@@ -8,6 +8,7 @@ import {
   Role,
   type Spec,
 } from "../src/core/domain.ts";
+import { dump } from "../src/orchestrator/slips.ts";
 import {
   type Action,
   AskHuman,
@@ -21,6 +22,7 @@ import {
   newLimits,
   payloadOf,
   planOf,
+  type Review,
   RunAgent,
   State,
   step,
@@ -214,19 +216,38 @@ test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_tog
     assert.ok(done10.text.includes(seen));
   }
 
-  // a reviewer that looks again is given what it left to a person: only what it repeats is listed
+  // a reviewer that looks again is given its notes and what it left to a person: only what it repeats is listed
   const again10 = new Feature("F10", { state: State.STAGING, spec: SPEC, fix_round: 1 });
   again10.reports.push(
-    [Role.QUALITY_ASSURANCE, { ...report, findings: [], verified: [] }],
+    [Role.QUALITY_ASSURANCE, { ...report, verified: [] } as Review],
     [Role.DEVOPS_ENGINEER, { ...PASS, unverified: ["rotate the key"], verified: [] }],
   );
   const [qa10] = step(again10, newEvent("F10", EventKind.STAGING_READY)) as RunAgent[];
   assert.match(qa10.instruction, /leave out what is settled now:\n- pytest stays green$/);
-  const [sec10] = step(again10, finished("F10", Role.QUALITY_ASSURANCE, PASS)) as RunAgent[];
+  assert.ok(qa10.instruction.includes(`leave out what is settled now:\n${dump([nit, unsure])}\n`));
+  const still = { ...PASS, findings: [nit] };
+  const [sec10] = step(again10, finished("F10", Role.QUALITY_ASSURANCE, still)) as RunAgent[];
   assert.match(sec10.instruction, /leave out what is settled now:\n- rotate the key$/);
+  assert.ok(!sec10.instruction.includes("also reported"));
   const kept = { ...PASS, unverified: ["rotate the key"] };
   const [last10] = step(again10, finished("F10", Role.DEVOPS_ENGINEER, kept)) as AskHuman[];
   assert.ok(last10.text.includes("- rotate the key") && !last10.text.includes("pytest stays"));
+  assert.ok(last10.text.includes("rename handler") && !last10.text.includes("maybe a 500"));
+
+  // the findings a round is about are not given twice to the reviewer that filed them; its notes are
+  const mixed = { ...report, findings: [FINDING, nit], unverified: [], verified: [] };
+  const round = {
+    state: State.STAGING,
+    spec: SPEC,
+    fix_round: 1,
+    findings: [FINDING],
+    findings_by: Role.QUALITY_ASSURANCE,
+    reports: [[Role.QUALITY_ASSURANCE, mixed]] as [Role, typeof mixed][],
+  } as ConstructorParameters<typeof Feature>[1];
+  const [mine] = step(new Feature("F10", round), newEvent("F10", EventKind.STAGING_READY));
+  const told = (mine as RunAgent).instruction;
+  assert.equal(told.split(dump([FINDING])).length, 2);
+  assert.ok(told.endsWith(`leave out what is settled now:\n${dump([nit])}`), told);
 
   // coders run together only on disjoint files and different roles
   const f11 = new Feature("F11", { bypass: true, state: State.PLANNING });
