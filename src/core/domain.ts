@@ -694,13 +694,11 @@ export type Spec = {
 export interface Changeset {
   readonly status: "changed" | "no_change";
   readonly summary: string;
-  /** suggested, for the PR */
-  readonly branch: string;
   readonly files: readonly string[];
 }
 
 export function newChangeset(
-  init: Pick<Changeset, "status" | "summary" | "branch"> & Partial<Changeset>,
+  init: Pick<Changeset, "status" | "summary"> & Partial<Changeset>,
 ): Changeset {
   return { files: [], ...init };
 }

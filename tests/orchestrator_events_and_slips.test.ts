@@ -58,7 +58,7 @@ const PLAN = {
   ],
 };
 const API = PLAN.tasks[0];
-const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct" };
 const FINDING = {
   title: "500",
@@ -174,12 +174,45 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
   const left = leftOpen(open, DEFAULT_LIMITS);
   assert.deepEqual(left.open, [BUG]);
   assert.ok(left.parts[0].startsWith("Not fixed:\n- [P1 · 90%] 500"), left.parts[0]);
-  assert.ok(
-    doneText(open, DEFAULT_LIMITS).startsWith("Findings below were not fixed. Deploy anyway?"),
-  );
+  assert.ok(doneText(open, DEFAULT_LIMITS).startsWith("Findings below were not fixed. Approve to"));
   const clean = new Feature("F", { state: State.DONE_GATE, spec: SPEC });
   assert.deepEqual(leftOpen(clean, DEFAULT_LIMITS).open, []);
-  assert.ok(doneText(clean, DEFAULT_LIMITS).startsWith("QA and security passed. Deploy to prod?"));
+  assert.equal(
+    doneText(clean, DEFAULT_LIMITS),
+    "QA and security passed. Approve to finish? (the deploy is yours to do)\n\nCost $0.00, fix rounds: 0",
+  );
+
+  // the slip of the whole work: every round's changes, each reviewer's last word, the cost
+  const said = (summary: string) => ({ findings: [], unverified: [], verified: [], summary });
+  const built = new Feature("F", {
+    git: { branch: "luxebots/x", base: "main", remote: "origin" },
+    cost_usd: 0.349,
+    fix_round: 1,
+    reports: [
+      [Role.QUALITY_ASSURANCE, said("broken")],
+      [Role.QUALITY_ASSURANCE, said("works now")],
+      [Role.DEVOPS_ENGINEER, said("")],
+    ],
+  });
+  const tests = [{ name: "tests", ok: true, output: "" }];
+  built.shipped.set("api", {
+    status: "changed",
+    summary: "done",
+    files: ["api.py"],
+    checks: tests,
+  });
+  built.shipped.set("ui", { status: "changed", summary: "two\nlines", files: [] });
+  assert.equal(
+    doneText(built, DEFAULT_LIMITS),
+    "QA and security passed. Approve to push it and open its request to merge into main?\n\n" +
+      "Changes:\n- api: done (api.py; tests passed)\n- ui: two lines\n\n" +
+      "Reviews:\n- quality-assurance: works now\n\nCost $0.35, fix rounds: 1",
+  );
+  built.pr = { ref: "#3", state: "open" } as Feature["pr"];
+  assert.match(
+    doneText(built, DEFAULT_LIMITS),
+    /^QA and security passed\. Approve to push the fix to #3\?/,
+  );
 });
 
 test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into_the_slips_the_prompt_and_the_record", () => {
@@ -358,6 +391,11 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
   const old = Feature.replay("F", new EventStore(file).load("F"));
   assert.equal(old.state, State.STAGING);
   assert.equal(old.fix_round, 1);
+  // its record has the plan of the fix round after the one it was approved with
+  assert.match(
+    record(old),
+    /## Plan\n- `api` .*\n\n### Fix round 1\n- `fix1-software-engineer` · software-engineer · /,
+  );
   assert.ok(Math.abs(old.cost_usd - 0.6) < 1e-9);
   assert.deepEqual(
     old.runs.map((r) => [r.role, r.task_id, r.start]),

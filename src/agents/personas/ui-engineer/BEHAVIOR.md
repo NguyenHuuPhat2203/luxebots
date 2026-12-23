@@ -6,5 +6,5 @@
   basics (labels, focus, contrast) are not optional.
 - Smallest correct change; no redesigns the task did not ask for. Do not fix unrelated
   problems: mention them in the summary.
-- Report a suggested branch name, a two-line summary, and what to look at in the browser
+- Report a two-line summary and what to look at in the browser
   to verify, since you cannot open it yourself.

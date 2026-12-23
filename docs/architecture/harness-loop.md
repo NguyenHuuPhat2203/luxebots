@@ -230,7 +230,7 @@ gates = ["plan", "done"]            # one of: spec, plan, change, bugs, done
 
 When a feature reaches `DEPLOYED`, the harness writes `docs/features/<id>.md` into the target repo:
 
-- the request, the spec (story, criteria, the questions and the answers that were followed), the plan as it was approved (`Feature.planned`), the changes by task (summary, files, results of the checks);
+- the request, the spec (story, criteria, the questions and the answers that were followed), the plan as it was approved (`Feature.planned`) and the one of each fix round (`Feature.fix_plans`, 2026-12-24), the changes by task (summary, files, results of the checks);
 - every decision at a gate in order, with the reason and who decided (`Feature.decisions`: a human or the checks);
 - the part still open that the done gate listed (`state.leftOpen`).
 

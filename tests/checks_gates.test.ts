@@ -54,7 +54,7 @@ const TASK = {
   depends_on: [],
   files: ["api.py"],
 };
-const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct" };
 const PASS_VERIFIED = { findings: [], unverified: [], summary: "correct", verified: [] };
 const RED = [{ name: "tests", ok: false, output: "1 failed" }];

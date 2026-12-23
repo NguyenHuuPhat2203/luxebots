@@ -98,7 +98,7 @@ test("test_the_qa_and_plan_agents_parse_their_answers_resume_their_session_and_r
       newBrainResult({
         session_id: "s",
         text: "",
-        structured: { status: "changed", summary: "s", branch: "b" },
+        structured: { status: "changed", summary: "s" },
       }),
     );
     const coder = new CoderAgent(brain, new InMemorySessionStore(), Role.SOFTWARE_ENGINEER);

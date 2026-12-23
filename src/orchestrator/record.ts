@@ -4,6 +4,7 @@
  * The harness's own log never reaches an agent; a file in the repo does, so the next
  * feature's business-analyst and tech-lead can read what was decided before and why.
  */
+import type { Plan } from "../core/domain.ts";
 import { redactTokens, verdict } from "../core/flow.ts";
 import { fixed } from "../std/compat.ts";
 import { criterionLines, leftOpen, seenRunning } from "./slips.ts";
@@ -28,16 +29,17 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
     }
     out.push(`## Spec\n${lines.join("\n")}`);
   }
-  if (f.planned) {
-    out.push(
-      `## Plan\n${f.planned.tasks
-        .map(
-          (t) =>
-            `- \`${t.id}\` · ${t.role} · ${t.files.length > 0 ? t.files.join(", ") : "files not named"}:` +
-            ` ${oneLine(t.instruction)}`,
-        )
-        .join("\n")}`,
-    );
+  const tasks = (plan: Plan): string =>
+    plan.tasks
+      .map(
+        (t) =>
+          `- \`${t.id}\` · ${t.role} · ${t.files.length > 0 ? t.files.join(", ") : "files not named"}:` +
+          ` ${oneLine(t.instruction)}`,
+      )
+      .join("\n");
+  if (f.planned) out.push(`## Plan\n${tasks(f.planned)}`);
+  for (const [i, plan] of f.fix_plans.entries()) {
+    out.push(`### Fix round ${i + 1}\n${tasks(plan)}`);
   }
   if (f.shipped.size > 0) {
     const lines: string[] = [];

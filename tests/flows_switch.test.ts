@@ -280,7 +280,7 @@ class Parallel extends FakeBrain {
   override async run(request: BrainRequest): Promise<BrainResult> {
     this.requests.push(request);
     const i = request.instruction;
-    const done = { status: "changed", summary: "s", branch: "b" };
+    const done = { status: "changed", summary: "s" };
     if (i.includes("The repo's checks failed")) return reply(done);
     if (i.includes("DO-API")) {
       await this.api.promise;
