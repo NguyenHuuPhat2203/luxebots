@@ -42,5 +42,6 @@ export function tokenPage(provider: GitProvider, url: string, owner = "", classi
   const q = new URLSearchParams({ name: "luxebots", description: NOTE });
   if (owner) q.set("target_name", owner);
   for (const right of ["contents", "pull_requests", "issues", "workflows"]) q.set(right, "write");
+  q.set("actions", "read"); // whether the CI of a pull request passed
   return `${base}/settings/personal-access-tokens/new?${q}`;
 }

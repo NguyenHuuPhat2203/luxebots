@@ -283,6 +283,25 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
     assert.equal(item.pr?.provider, "gitlab");
     assert.equal(item.pr?.state, "open");
 
+    // a fix says why it cannot start: nothing is wrong, or the host does not answer
+    assert.equal(
+      await say(`/fix ${fid}`),
+      "/fix failed: nothing is wrong with !1: say what to fix",
+    );
+    assert.equal(await say("/fix"), "usage: /fix <feature> [<what to fix>]");
+    const { health } = fakeHost;
+    fakeHost.health = async () => {
+      throw new GitHostError("GitLab HTTP 502: gateway", 502);
+    };
+    const refused = await fetch(`${srv.url}/api/features/${fid}/fix`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "" }),
+    });
+    assert.equal(refused.status, 409);
+    assert.deepEqual(await refused.json(), { error: "GitLab HTTP 502: gateway" });
+    fakeHost.health = health;
+
     // the status lists it with its request
     const open = await say("/git");
     assert.ok(open.includes(`- ${fid} (waiting_merge): !1 `), open);

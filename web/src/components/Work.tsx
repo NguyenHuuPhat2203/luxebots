@@ -9,7 +9,11 @@ import TodoPanel from "./TodoPanel";
 function prStateLabel(f: FeatureSummary): string {
   if (f.state === "shipping") return "Shipping";
   if (f.state === "ship_failed") return "Ship failed";
-  if (f.state === "waiting_merge") return "Waiting for merge";
+  if (f.state === "waiting_merge") {
+    const wrong = [f.pr?.checks === "failed" && "checks failed", f.pr?.conflict && "conflicts"];
+    const said = wrong.filter(Boolean).join(", ") || (f.pr?.checks === "passed" && "checks passed");
+    return said ? `Waiting for merge: ${said}` : "Waiting for merge";
+  }
   if (f.pr?.state === "merged") return "Merged";
   if (f.pr?.state === "closed") return "Closed";
   return f.state;
@@ -25,6 +29,7 @@ export default function Work(p: {
   halted: readonly FeatureSummary[];
   prs: readonly FeatureSummary[];
   onRetry: (fid: string) => void;
+  onFix: (fid: string) => void;
   onCancel: (fid: string) => void;
   todos: readonly Todo[] | null; // null: none to show
   rows: readonly JobRow[];
@@ -103,6 +108,11 @@ export default function Work(p: {
                     </a>
                   )}
                   {f.state === "ship_failed" && retry(f)}
+                  {f.state === "waiting_merge" && (f.pr?.checks === "failed" || f.pr?.conflict) && (
+                    <button type="button" className="primary" onClick={() => p.onFix(f.id)}>
+                      Fix
+                    </button>
+                  )}
                 </div>
               </li>
             ))}

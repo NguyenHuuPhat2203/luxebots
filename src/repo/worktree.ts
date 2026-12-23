@@ -8,7 +8,7 @@
  * never in argv or `.git/config`; every git call turns off hooks, fsmonitor and the `ext::`
  * transport, and never waits for a password.
  */
-import { existsSync, lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { PROVIDERS, type PushAuth, scrubToken } from "../integrations/git_host.ts";
 import { isAbort } from "../std/aio.ts";
@@ -48,6 +48,7 @@ const RISKY_KEYS: readonly RegExp[] = [
   /^remote\..+\.(uploadpack|receivepack|proxy|pushurl)$/,
   /^url\..+\.(insteadof|pushinsteadof)$/,
   /^filter\./,
+  /^merge\..+\.driver$/,
   /^lfs\./,
   /^include\.path$/,
   /^includeif\./,
@@ -322,6 +323,28 @@ async function isAhead(cwd: string, remote: string, base: string): Promise<boole
   return count !== null && Number(count.toString("utf-8").trim()) > 0;
 }
 
+/** True when a merge was started in the work tree and not committed. */
+async function isMerging(cwd: string): Promise<boolean> {
+  return (await query(["rev-parse", "--verify", "-q", "MERGE_HEAD"], cwd)) !== null;
+}
+
+/** The files a merge could not put together, until they are staged. */
+async function unmerged(cwd: string): Promise<string[]> {
+  const out = await query(["diff", "--name-only", "--diff-filter=U", "-z"], cwd);
+  return out === null ? [] : out.toString("utf-8").split("\0").filter(Boolean);
+}
+
+/** The user's own git identity, or `luxebots`'s where they set none, as flags of a git that commits. */
+async function identity(dir: string): Promise<string[]> {
+  const flags: string[] = [];
+  const name = await query(["config", "user.name"], dir);
+  const email = await query(["config", "user.email"], dir);
+  if (!name || name.toString("utf-8").trim() === "") flags.push("-c", "user.name=luxebots");
+  if (!email || email.toString("utf-8").trim() === "")
+    flags.push("-c", "user.email=luxebots@local");
+  return flags;
+}
+
 /** True when the work tree has changes not yet committed. */
 async function isDirty(cwd: string): Promise<boolean> {
   const status = await query(["status", "--porcelain"], cwd);
@@ -329,8 +352,8 @@ async function isDirty(cwd: string): Promise<boolean> {
 }
 
 /**
- * Stage everything in `dir` and commit it when there is something to commit (hooks off, the
- * user's own identity or `luxebots`'s): true when a commit was made.
+ * Stage everything in `dir` and commit it when there is something to commit, a merge to end
+ * included (hooks off, the user's own identity or `luxebots`'s): true when a commit was made.
  */
 async function commitDirty(
   dir: string,
@@ -339,15 +362,60 @@ async function commitDirty(
   token = "",
 ): Promise<boolean> {
   await runGit(dir, ["add", "-A"], { signal, token });
-  if (!(await isDirty(dir))) return false;
-  const args: string[] = [];
-  const name = await query(["config", "user.name"], dir);
-  const email = await query(["config", "user.email"], dir);
-  if (!name || name.toString("utf-8").trim() === "") args.push("-c", "user.name=luxebots");
-  if (!email || email.toString("utf-8").trim() === "") args.push("-c", "user.email=luxebots@local");
-  args.push("commit", "--no-verify", "-m", message);
+  if (!(await isDirty(dir)) && !(await isMerging(dir))) return false;
+  const args = [...(await identity(dir)), "commit", "--no-verify", "-m", message];
   await runGit(dir, args, { signal, token });
   return true;
+}
+
+/** Fetch `branch` from the project's address `url` into `refs/remotes/<remote>/<branch>` -> that ref. */
+async function fetchBranch(
+  cwd: string,
+  from: { url: string; auth?: PushAuth | null; remote: string; signal?: AbortSignal },
+  branch: string,
+): Promise<string> {
+  const ref = `refs/remotes/${from.remote}/${branch}`;
+  await runGit(cwd, ["fetch", "--no-tags", "--", from.url, `+refs/heads/${branch}:${ref}`], {
+    env: gitAuthEnv(from.url, from.auth),
+    timeoutMs: 120_000,
+    signal: from.signal,
+    token: from.auth?.token,
+  });
+  return ref;
+}
+
+/**
+ * Merge `base`, as it is on the project's host now, into the feature's worktree -> the files that
+ * conflict, left with git's markers in them for an agent to resolve (none: it is merged and
+ * committed). The next commit ends the merge. A merge already begun is not begun again.
+ */
+export async function mergeBase(opts: {
+  worktreesRoot: string;
+  dir: string;
+  base: string;
+  remote: string;
+  url: string;
+  auth?: PushAuth | null;
+  signal?: AbortSignal;
+}): Promise<string[]> {
+  const { dir, base, signal } = opts;
+  assertConfinedWorktreeDir(opts.worktreesRoot, dir);
+  assertSafeRemote(opts.remote);
+  assertSafeRefName(base, "base branch");
+  assertSafeRemoteUrl(opts.url);
+  await assertRepoConfigSafe(dir);
+  if (await isMerging(dir)) return unmerged(dir);
+  const ref = await fetchBranch(dir, opts, base);
+  const args = ["merge", "--no-verify", "--no-ff", "-m", `Merge ${base}`, ref];
+  try {
+    await runGit(dir, [...(await identity(dir)), ...args], { signal });
+  } catch (e) {
+    if (isAbort(e)) throw e;
+    const files = await unmerged(dir);
+    if (files.length === 0) throw e; // no conflict: git itself failed
+    return files;
+  }
+  return [];
 }
 
 /** Run `setup` inside the worktree; anything but exit 0 throws. */
@@ -420,7 +488,6 @@ export async function createWorktree(opts: {
     assertSafeRemoteUrl(opts.url);
     await assertRepoConfigSafe(opts.repo);
     mkdirSync(opts.worktreesRoot, { recursive: true });
-    const env = gitAuthEnv(opts.url, opts.auth);
     const token = opts.auth?.token;
     rmSync(marker, { force: true });
     if (existsSync(opts.dir)) {
@@ -430,16 +497,7 @@ export async function createWorktree(opts: {
 
     const ref = `refs/remotes/${opts.remote}/${start}`;
     try {
-      await runGit(
-        opts.repo,
-        ["fetch", "--no-tags", "--", opts.url, `+refs/heads/${start}:${ref}`],
-        {
-          env,
-          timeoutMs: 120_000,
-          signal: opts.signal,
-          token,
-        },
-      );
+      await fetchBranch(opts.repo, opts, start);
       fetched = true;
     } catch (e) {
       if (isAbort(e)) throw e;
@@ -447,7 +505,7 @@ export async function createWorktree(opts: {
       note = `fetch of ${start} failed, starting from the copy fetched before: ${scrubToken(errorText(e), token ?? "")}`;
     }
     await runGit(opts.repo, ["worktree", "add", "-B", opts.branch, "--", opts.dir, ref], {
-      env,
+      env: gitAuthEnv(opts.url, opts.auth), // a checkout may fetch (Git LFS)
       signal: opts.signal,
       token,
     });
@@ -562,6 +620,13 @@ export async function commitAndPush(opts: {
   assertSafeRemoteUrl(opts.url);
   await assertRepoConfigSafe(opts.dir);
 
+  const marked = (await unmerged(opts.dir)).filter((f) => {
+    const p = path.join(opts.dir, f);
+    return isFile(p) && /^(?:<{7}|>{7}) /m.test(readFileSync(p, "utf-8"));
+  });
+  if (marked.length > 0) {
+    throw new WorktreeError(`conflict markers left in ${marked.join(", ")} (in ${opts.dir})`);
+  }
   const token = opts.auth?.token ?? "";
   const committed = await commitDirty(opts.dir, opts.message, opts.signal, token);
   if (!committed && !(await isAhead(opts.dir, opts.remote, opts.base))) {

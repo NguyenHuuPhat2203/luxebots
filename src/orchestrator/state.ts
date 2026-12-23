@@ -98,7 +98,8 @@ export const EventKind = {
   PR_CLOSED: "pr_closed",
   PR_FAILED: "pr_failed",
   PR_RETRY: "pr_retry",
-  PR_FEEDBACK: "pr_feedback", // {author, text, url}: a review of the feature's open request
+  PR_FEEDBACK: "pr_feedback", // {author, text, url}: a review of the feature's open request, or what a human or its CI asks to fix
+  PR_HEALTH: "pr_health", // {head, checks, conflict, failed}: its CI ended, or its base came to conflict with it (or no longer does)
   DEPLOYED: "deployed",
 } as const;
 export type EventKind = (typeof EventKind)[keyof typeof EventKind];
@@ -130,6 +131,13 @@ export type Payloads = {
   pr_failed: { reason: string };
   pr_retry: Record<string, never>;
   pr_feedback: { author: string; text: string; url: string };
+  pr_health: {
+    head: string;
+    checks: "passed" | "failed" | null;
+    conflict: boolean;
+    /** the names of the runs that failed */
+    failed: string[];
+  };
   deployed: Record<string, never>;
 };
 
@@ -1246,6 +1254,26 @@ function onPrFeedback(f: Feature, e: Event): Action[] {
   return fixRound(f, `Plan a fix for this review of ${label} by ${p.author}`, p.text);
 }
 
+/** How the open request stands changed: kept on it, and said when it needs someone. */
+function onPrHealth(f: Feature, e: Event): Action[] {
+  const p = payloadOf(e, EventKind.PR_HEALTH);
+  if (f.pr === null) throw new Error(`feature ${f.id} has no request to merge`);
+  const was = f.pr;
+  f.pr = { ...was, head: p.head, checks: p.checks ?? undefined, conflict: p.conflict };
+  const label = prLabel(was.provider, was.number);
+  const said: string[] = [];
+  if (p.checks === "failed" && (was.checks !== "failed" || was.head !== p.head)) {
+    said.push(`the checks of ${label} failed (${p.failed.join(", ")})`);
+  }
+  if (p.conflict && !was.conflict) said.push(`${label} conflicts with ${was.base}`);
+  if (said.length > 0) {
+    return [new Notify(`${said.join("; ")}: /fix ${f.id} starts a fix round (${was.url})`)];
+  }
+  return was.checks === "failed" && p.checks === "passed"
+    ? [new Notify(`the checks of ${label} pass now`)]
+    : [];
+}
+
 function onPrFailed(f: Feature, e: Event): Action[] {
   const p = payloadOf(e, EventKind.PR_FAILED);
   f.state = State.SHIP_FAILED;
@@ -1335,5 +1363,6 @@ const HANDLERS = new Map<string, Handler>([
   [`${State.WAITING_MERGE}|${EventKind.PR_MERGED}`, onPrMerged],
   [`${State.WAITING_MERGE}|${EventKind.PR_CLOSED}`, onPrClosed],
   [`${State.WAITING_MERGE}|${EventKind.PR_FEEDBACK}`, onPrFeedback],
+  [`${State.WAITING_MERGE}|${EventKind.PR_HEALTH}`, onPrHealth],
   [`${State.DEPLOYING}|${EventKind.DEPLOYED}`, onDeployed],
 ]);

@@ -2,8 +2,10 @@
  * GitLab and GitHub as the place a pushed branch becomes a request to merge: what differs
  * between the two (`PROVIDERS`), a remote URL read as a project of one of them (`parseRemote`),
  * the account behind a token and the requests of one project (`Hosts`, `GitHost`; `FakeGitHost`
- * for tests). No token leaves in an error (`scrubToken`).
+ * for tests), with how an open one stands: its CI and its conflicts (`PRHealth`). No token
+ * leaves in an error (`scrubToken`).
  */
+import { stripVTControlCharacters } from "node:util";
 import type { FeaturePR, GitProvider, PRState } from "../core/wire.ts";
 import { errorText } from "../std/compat.ts";
 
@@ -57,12 +59,35 @@ export class HostDown extends GitHostError {
   }
 }
 
+/** A run of a host's CI that failed: a workflow run on GitHub, a pipeline on GitLab. */
+export interface FailedRun {
+  readonly id: number;
+  readonly name: string;
+  readonly url: string;
+}
+
+/** How an open request stands on its host. */
+export interface PRHealth {
+  /** the commit its CI runs on */
+  readonly head: string;
+  /** how the CI of `head` ended; null: it has none, it still runs, or it may not be read (`unread`) */
+  readonly checks: "passed" | "failed" | null;
+  readonly failed: readonly FailedRun[];
+  /** it cannot be merged as it is, since its base changed the same lines; null: the host is still working it out */
+  readonly conflict: boolean | null;
+  /** why the CI could not be read ("" when it was) */
+  readonly unread: string;
+}
+
 /** The requests to merge of one project on one host. */
 export interface GitHost {
   readonly provider: GitProvider;
   findOpenPR(branch: string, base: string): Promise<FeaturePR | null>;
   createPR(input: CreatePRInput): Promise<FeaturePR>;
   getPR(number: number): Promise<FeaturePR>;
+  health(number: number): Promise<PRHealth>;
+  /** What failed in those runs, for an agent to read: each failed job with the end of its log. */
+  failedJobs(runs: readonly FailedRun[]): Promise<string>;
   /**
    * The repo bot's reading: the comments created at or after `since` (ISO), oldest first, and
    * the reviews of the requests `prs`. ponytail: one page of 100 for each kind, which a poll
@@ -246,6 +271,10 @@ function trailingNumber(url: unknown): number | null {
   return m ? Number(m[1]) : null;
 }
 
+/** A comment written on a line of the diff, with where: its text alone does not say. */
+const onLine = (file: string | null, line: number | null, body: string): string =>
+  file === null ? body : `\`${file}${line === null ? "" : `:${line}`}\`: ${body}`;
+
 /** What GitHub calls the permission levels that may write. */
 const WRITE_LEVELS = ["admin", "maintain", "write"];
 
@@ -296,6 +325,67 @@ async function call(api: Api, pathname: string, init: RequestInit = {}): Promise
       res.status,
     );
   }
+}
+
+const LOG_BYTES = 64 * 1024;
+const LOG_LINES = 60;
+const LOG_CHARS = 4000;
+/** How many failed jobs are told, with their logs: the rest seldom say more. */
+const LOGS = 3;
+
+/** The end of a job's log, "" when it cannot be read. The host may answer with a signed address elsewhere: no token goes along. */
+async function logTail(api: Api, pathname: string): Promise<string> {
+  try {
+    const signal = AbortSignal.timeout(HTTP_TIMEOUT_MS);
+    const { headers } = api;
+    let res = await api.fetchFn(`${api.base}${pathname}`, { headers, redirect: "manual", signal });
+    const to = res.headers.get("location");
+    if (res.status >= 300 && res.status < 400 && to && /^https:\/\//i.test(to)) {
+      res = await api.fetchFn(to, { redirect: "error", signal });
+    }
+    if (!res.ok || res.body === null) return "";
+    let end = Buffer.alloc(0);
+    for await (const part of res.body) end = Buffer.concat([end, part]).subarray(-LOG_BYTES);
+    return scrubToken(cleanLog(end.toString("utf-8")), api.token);
+  } catch {
+    return ""; // the job's name and address are told all the same
+  }
+}
+
+/** A CI log's last lines up to its last error, without colours, timestamps and the runner's own marks. */
+function cleanLog(text: string): string {
+  const lines = stripVTControlCharacters(text)
+    .replace(/section_(?:start|end):\d+:[^\r\n]*\r?/g, "")
+    .split(/\r\n|\n|\r/)
+    .map((l) => l.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").trimEnd())
+    .filter((l) => l !== "");
+  const last = lines.findLastIndex((l) => l.startsWith("##[error]")); // what follows is GitHub's cleaning up
+  const kept = lines.slice(0, last < 0 ? undefined : last + 1).slice(-LOG_LINES);
+  return kept.join("\n").slice(-LOG_CHARS);
+}
+
+/** The failed jobs as an agent reads them. */
+async function toldJobs(
+  api: Api,
+  jobs: readonly { name: string; steps: string[]; url: string; log: string }[],
+): Promise<string> {
+  const out: string[] = [];
+  for (const j of jobs.slice(0, LOGS)) {
+    const at = j.steps.length > 0 ? ` at ${j.steps.join(", ")}` : "";
+    const log = await logTail(api, j.log);
+    out.push(
+      `Job "${j.name}" failed${at} (${j.url})${log ? `. The end of its log:\n${log}` : "; its log could not be read"}`,
+    );
+  }
+  if (jobs.length > LOGS) {
+    out.push(
+      `Also failed: ${jobs
+        .slice(LOGS)
+        .map((j) => j.name)
+        .join(", ")}`,
+    );
+  }
+  return out.join("\n\n");
 }
 
 /** What an error body says: the `message` both hosts answer in JSON (GitHub `Bad credentials`, GitLab `401 Unauthorized`), else the body itself. */
@@ -406,6 +496,44 @@ export class GitLabHost implements GitHost {
     return this.mapMR(await call(this.api, `${this.project}/merge_requests/${number}`));
   }
 
+  async health(number: number): Promise<PRHealth> {
+    const d = asObj(await call(this.api, `${this.project}/merge_requests/${number}`), "GitLab MR");
+    const p = d.head_pipeline;
+    // just after a push it is still the pipeline of the commit before; one of the merged result has a commit of its own
+    const own = nestedStr(p, "sha") === d.sha || nestedStr(p, "ref")?.endsWith("/merge") === true;
+    const status = own ? nestedStr(p, "status") : null;
+    const checks = status === "failed" ? "failed" : status === "success" ? "passed" : null;
+    const busy = ["checking", "unchecked", "preparing"].includes(String(d.detailed_merge_status));
+    const id = nestedNum(p, "id");
+    const url = safeHttpUrl(nestedStr(p, "web_url"));
+    return {
+      head: strOrNull(d.sha) ?? "",
+      checks,
+      failed: checks === "failed" && id !== null ? [{ id, name: `pipeline ${id}`, url }] : [],
+      conflict: d.has_conflicts === true ? true : busy ? null : false,
+      unread: "",
+    };
+  }
+
+  async failedJobs(runs: readonly FailedRun[]): Promise<string> {
+    const jobs: Parameters<typeof toldJobs>[1][number][] = [];
+    for (const { id } of runs) {
+      const q = "scope[]=failed&per_page=100";
+      const data = await call(this.api, `${this.project}/pipelines/${id}/jobs?${q}`);
+      if (!Array.isArray(data)) throw new GitHostError("unexpected GitLab jobs response");
+      for (const d of data.map((x) => asObj(x, "GitLab job"))) {
+        if (d.allow_failure === true) continue;
+        jobs.push({
+          name: strOrNull(d.name) ?? "job",
+          steps: [],
+          url: safeHttpUrl(d.web_url),
+          log: `${this.project}/jobs/${d.id}/trace`,
+        });
+      }
+    }
+    return toldJobs(this.api, jobs);
+  }
+
   async comments(since: string, _prs: readonly number[]): Promise<HostComment[]> {
     // `after` is a day, exclusive: the day before, then the exact time here
     const day = new Date(Date.parse(since) - 86_400_000).toISOString().slice(0, 10);
@@ -439,7 +567,11 @@ export class GitLabHost implements GitHost {
         author: nestedStr(note.author, "username") ?? "",
         author_id: nestedNum(note.author, "id"),
         association: null,
-        body: typeof note.body === "string" ? note.body : "",
+        body: onLine(
+          nestedStr(note.position, "new_path"),
+          nestedNum(note.position, "new_line"),
+          typeof note.body === "string" ? note.body : "",
+        ),
         created_at: created,
         review: null,
         url: `${this.web}/-/${on === "issue" ? "issues" : "merge_requests"}/${number}#note_${note.id}`,
@@ -479,6 +611,17 @@ export class GitLabHost implements GitHost {
     });
   }
 }
+
+/** How a workflow run or a job of GitHub Actions ends when it did not do its work. */
+const FAILED = ["failure", "timed_out", "startup_failure"];
+
+/** A comment on a line of a GitHub diff; `original_line` when the line is gone since. */
+const lineComment = (d: JsonObj): string =>
+  onLine(
+    strOrNull(d.path),
+    nestedNum(d, "line") ?? nestedNum(d, "original_line"),
+    typeof d.body === "string" ? d.body : "",
+  );
 
 /** GitHub's REST API v3 for one repository (github.com and GitHub Enterprise). */
 export class GitHubHost implements GitHost {
@@ -553,6 +696,65 @@ export class GitHubHost implements GitHost {
     return this.mapPR(await call(this.api, `${this.repo}/pulls/${number}`));
   }
 
+  /**
+   * ponytail: GitHub Actions only. Another CI reports check runs, which a fine-grained token
+   * cannot read at all; read `/commits/<sha>/check-runs` too when GitHub gives it that right.
+   */
+  async health(number: number): Promise<PRHealth> {
+    const d = asObj(await call(this.api, `${this.repo}/pulls/${number}`), "GitHub PR");
+    const head = nestedStr(d.head, "sha") ?? "";
+    const merging = String(d.mergeable_state);
+    const conflict = merging === "dirty" ? true : d.mergeable == null ? null : false;
+    let runs: JsonObj[];
+    try {
+      const q = new URLSearchParams({ head_sha: head, per_page: "100" });
+      const got = asObj(await call(this.api, `${this.repo}/actions/runs?${q}`), "GitHub runs");
+      runs = Array.isArray(got.workflow_runs)
+        ? got.workflow_runs.map((r) => asObj(r, "GitHub run"))
+        : [];
+    } catch (e) {
+      if (!(e instanceof GitHostError) || (e.status !== 403 && e.status !== 404)) throw e;
+      const unread = `the token may not read GitHub Actions (give it Actions: read): ${e.message}`;
+      return { head, checks: null, failed: [], conflict, unread };
+    }
+    const failed = runs
+      .filter((r) => FAILED.includes(String(r.conclusion)))
+      .map((r) => ({
+        id: Number(r.id),
+        name: strOrNull(r.name) ?? "workflow",
+        url: safeHttpUrl(r.html_url),
+      }));
+    const over = runs.length > 0 && runs.every((r) => r.status === "completed");
+    const passed = runs.some((r) => r.conclusion === "success"); // all skipped or cancelled says nothing
+    const checks = !over ? null : failed.length > 0 ? "failed" : passed ? "passed" : null;
+    return { head, checks, failed: checks === "failed" ? failed : [], conflict, unread: "" };
+  }
+
+  async failedJobs(runs: readonly FailedRun[]): Promise<string> {
+    const jobs: Parameters<typeof toldJobs>[1][number][] = [];
+    for (const { id } of runs) {
+      const q = "filter=latest&per_page=100";
+      const got = asObj(
+        await call(this.api, `${this.repo}/actions/runs/${id}/jobs?${q}`),
+        "GitHub jobs",
+      );
+      for (const x of Array.isArray(got.jobs) ? got.jobs : []) {
+        const d = asObj(x, "GitHub job");
+        if (!FAILED.includes(String(d.conclusion))) continue;
+        const steps = (Array.isArray(d.steps) ? d.steps : []).filter(
+          (s) => nestedStr(s, "conclusion") === "failure",
+        );
+        jobs.push({
+          name: strOrNull(d.name) ?? "job",
+          steps: steps.map((s) => `"${nestedStr(s, "name") ?? "a step"}"`),
+          url: safeHttpUrl(d.html_url),
+          log: `${this.repo}/actions/jobs/${d.id}/logs`,
+        });
+      }
+    }
+    return toldJobs(this.api, jobs);
+  }
+
   private mapComment(
     d: JsonObj,
     id: string,
@@ -594,16 +796,29 @@ export class GitHubHost implements GitHost {
       const onPr = safeHttpUrl(d.html_url).includes("/pull/");
       out.push(this.mapComment(d, `ic:${d.id}`, number, onPr ? "pr" : "issue"));
     }
-    for (const d of await this.list(`${this.repo}/pulls/comments?${qs}`)) {
-      const number = trailingNumber(d.pull_request_url);
-      if (number !== null) out.push(this.mapComment(d, `rc:${d.id}`, number, "pr"));
-    }
+    const lines = await this.list(`${this.repo}/pulls/comments?${qs}`);
+    /** the reviews that ask for changes: each carries its own line comments */
+    const asking = new Set<unknown>();
     for (const number of prs) {
-      for (const d of await this.list(`${this.repo}/pulls/${number}/reviews?per_page=100`)) {
+      const reviews = `${this.repo}/pulls/${number}/reviews`;
+      for (const d of await this.list(`${reviews}?per_page=100`)) {
+        if (!(Date.parse(strOrNull(d.submitted_at) ?? "") >= Date.parse(since))) continue;
         const asked = d.state === "CHANGES_REQUESTED" ? "changes_requested" : null;
         const c = this.mapComment(d, `rv:${d.id}`, number, "pr", asked);
-        if (Date.parse(strOrNull(d.submitted_at) ?? "") >= Date.parse(since)) out.push(c);
+        if (asked === null) {
+          out.push(c);
+          continue;
+        }
+        asking.add(d.id);
+        const said = await this.list(`${reviews}/${d.id}/comments?per_page=100`);
+        const body = [c.body, ...said.map(lineComment)].filter((t) => t !== "").join("\n");
+        out.push({ ...c, body });
       }
+    }
+    for (const d of lines) {
+      const number = trailingNumber(d.pull_request_url);
+      if (number === null || asking.has(d.pull_request_review_id)) continue;
+      out.push(this.mapComment({ ...d, body: lineComment(d) }, `rc:${d.id}`, number, "pr"));
     }
     return out.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
   }
@@ -732,6 +947,7 @@ export class FakeGitHost implements GitHost {
   private readonly issues = new Map<number, HostIssue>();
   /** what the bot said, in order */
   readonly replies: { number: number; on: "issue" | "pr"; body: string }[] = [];
+  private readonly stands = new Map<number, PRHealth>();
   /** how many times the bot read the comments, and the requests it asked the reviews of last */
   commentCalls = 0;
   lastPrs: number[] = [];
@@ -803,6 +1019,21 @@ export class FakeGitHost implements GitHost {
     const pr = this.prs.get(number);
     if (!pr) throw new GitHostError(`PR #${number} not found`, 404);
     return { ...pr };
+  }
+
+  /** how the request stands from now on (a test's); the fields not given: no CI, no conflict */
+  setHealth(number: number, h: Partial<PRHealth>): void {
+    const none = { head: "c0ffee", checks: null, failed: [], conflict: false, unread: "" };
+    this.stands.set(number, { ...none, ...h });
+  }
+
+  async health(number: number): Promise<PRHealth> {
+    if (!this.stands.has(number)) this.setHealth(number, {});
+    return this.stands.get(number) as PRHealth;
+  }
+
+  async failedJobs(runs: readonly FailedRun[]): Promise<string> {
+    return runs.map((r) => `Job "${r.name}" failed. The end of its log:\nboom`).join("\n\n");
   }
 
   /** a comment the project holds (a test's): the fields not given are an issue comment of a writer's */
