@@ -7,7 +7,7 @@ import { State } from "../../orchestrator/state.ts";
 import { type Part, unavailableCommands, words } from "./part.ts";
 
 const USAGE =
-  "usage: /git [gitlab|github <token> [url] | disconnect <gitlab|github> | on | off | interval <seconds> | poll | retry <fid> | bot on|off]";
+  "usage: /git [gitlab|github <token> [url] | disconnect <gitlab|github> | on | off | interval <seconds> | poll | bot on|off]";
 
 async function statusLines(git: GitConfig, orch: Orchestrator): Promise<string> {
   const st = git.status(await orch.shipping.remoteUrl(), orch.bot.on());
@@ -87,15 +87,6 @@ export function gitCommands(git: GitConfig | null, orch: Orchestrator): Part {
       if (sub === "poll") {
         const updated = await orch.pollPRs({ force: true });
         return say(`git poll: ${updated} update(s)`);
-      }
-      if (sub === "retry") {
-        const fid = rest[0];
-        if (!fid) {
-          await say("usage: /git retry <feature id>");
-          return false;
-        }
-        await orch.retryShip(fid);
-        return say(`retrying MR/PR for ${fid}`);
       }
       if (sub === "bot") {
         if (rest[0] !== "on" && rest[0] !== "off") {

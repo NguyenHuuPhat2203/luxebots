@@ -1,11 +1,11 @@
-/** The features of the project on screen: their summaries and QA's screenshots (a gate is answered as any slip: `routes/slips.ts`). */
+/** The features of the project on screen: their summaries, QA's screenshots, and retrying or cancelling one (a gate is answered as any slip: `routes/slips.ts`). */
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { Role } from "../../core/domain.ts";
 import type { FeatureSummary, TaskSummary } from "../../core/wire.ts";
 import { taskStatus, title, waitingGate } from "../../orchestrator/state.ts";
-import { isFile } from "../../std/compat.ts";
-import { type Req, type Route, sendFile, sendJson } from "../http.ts";
+import { errorText, isFile, ValueError } from "../../std/compat.ts";
+import { field, type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
@@ -66,8 +66,28 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
     sendFile(res, path.join(shots, fid, name));
   }
 
+  /** `POST /api/features/<id>/retry` and `/cancel` `{reason}`: 409 with why when the feature cannot. */
+  const act =
+    (what: (p: Project, fid: string, reason: string) => Promise<void>): RouteHandler =>
+    async (req, res) => {
+      const reason = field(await req.json(), "reason").trim();
+      try {
+        await what(cur(req), req.params.id, reason);
+      } catch (e) {
+        if (!(e instanceof ValueError)) throw e;
+        return sendJson(res, { error: errorText(e) }, 409);
+      }
+      sendJson(res, { ok: true });
+    };
+
   return [
     [["GET"], /^\/api\/features$/, features],
+    [["POST"], /^\/api\/features\/(?<id>[^/]+)\/retry$/, act((p, fid) => p.orch.retry(fid))],
+    [
+      ["POST"],
+      /^\/api\/features\/(?<id>[^/]+)\/cancel$/,
+      act((p, fid, reason) => p.orch.cancel(fid, reason)),
+    ],
     [["GET"], /^\/api\/features\/(?<id>[^/]+)\/shots\/(?<name>[^/]+)$/, shot],
   ];
 }

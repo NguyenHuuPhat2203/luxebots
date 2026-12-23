@@ -58,15 +58,15 @@ export const State = {
   DONE_GATE: "done_gate", // gate 5
   /** after the done gate, for a feature with a branch of its own: pushing it, opening its request to merge */
   SHIPPING: "shipping",
-  /** the push or the request failed for good: a human fixes the cause, then `/git retry` */
+  /** the push or the request failed for good: a human fixes the cause, then `/retry` */
   SHIP_FAILED: "ship_failed",
   /** the request is open on the git host: a human merges it there */
   WAITING_MERGE: "waiting_merge",
   DEPLOYING: "deploying",
   DEPLOYED: "deployed",
-  /** something went wrong: an agent failed, the cost limit, a log that cannot be replayed */
+  /** something went wrong: an agent failed, the cost limit (a human may `/retry` both), a log that cannot be replayed */
   HALTED: "halted",
-  /** a human said no at the done gate: an end, not a failure */
+  /** a human said no at the done gate, cancelled it, or closed its request: an end, not a failure */
   DECLINED: "declined",
 } as const;
 export type State = (typeof State)[keyof typeof State];
@@ -87,9 +87,11 @@ export type By = (typeof By)[keyof typeof By];
 export const EventKind = {
   REQUESTED: "requested", // {request, bypass}
   AGENT_FINISHED: "agent_finished", // {role, task_id?, output, cost_usd}
-  AGENT_FAILED: "agent_failed", // {role, task_id?, reason}
+  AGENT_FAILED: "agent_failed", // {role, task_id?, reason, cost_usd?}
+  RETRY: "retry", // a human starts a halted feature's failed work again
+  CANCELLED: "cancelled", // {reason?}: a human ends the feature where it is
   APPROVED: "approved", // {gate, task_id?}
-  REJECTED: "rejected", // {gate, task_id?, reason}
+  REJECTED: "rejected", // {gate, task_id?, reason, redo?}
   STAGING_READY: "staging_ready",
   PR_OPENED: "pr_opened",
   PR_MERGED: "pr_merged",
@@ -116,8 +118,11 @@ export type Payloads = {
   requested: Requested;
   agent_finished: Finished;
   agent_failed: Failed;
+  retry: Record<string, never>;
+  cancelled: { reason?: string };
   approved: Answered & { gate: Gate };
-  rejected: Answered & { gate: Gate };
+  /** `redo`: at the done gate, a fix round for `reason`; without it (older logs) the feature is declined */
+  rejected: Answered & { gate: Gate; redo?: boolean };
   staging_ready: Record<string, never>;
   pr_opened: { provider: GitProvider; number: number; url: string; branch: string; base: string };
   pr_merged: { merged_by: string | null; merged_at: string | null; merge_commit: string | null };
@@ -172,7 +177,7 @@ type Finished = {
   /** the repo lets a change that passes its checks skip its gate */
   auto?: boolean;
 };
-type Failed = { role: Role; task_id?: string | null; reason: string };
+type Failed = { role: Role; task_id?: string | null; reason: string; cost_usd?: number };
 type Answered = { task_id?: string | null; reason?: string; output?: unknown };
 
 /**
@@ -185,6 +190,11 @@ export function payloadOf<K extends EventKind>(e: Event, kind: K): Payloads[K] {
 }
 
 // --- Actions (what the service must do next) ---------------------------------
+
+/** Added once to the instruction of a run that is started again: it failed, or was stopped. */
+export const RETRIED =
+  "\n\n(Your last attempt on this ended early. Whatever it already wrote is still on disk:" +
+  " read what is in place before you redo any of it.)";
 
 export class RunAgent {
   readonly kind = "run_agent";
@@ -244,7 +254,7 @@ export class Notify {
   }
 }
 
-/** The feature is finished: its kept undo files are no longer needed. */
+/** The feature is over, or starts a fix round: every change kept so far is decided, its undo files go. */
 export class DropUndo {
   readonly kind = "drop_undo";
 }
@@ -399,6 +409,16 @@ interface FeatureInit {
   git?: FeatureGit | null;
   pr?: FeaturePR | null;
   issue?: IssueRef | null;
+  asked?: string;
+  budget?: number | null;
+  open?: Map<string, Action>;
+  stopped?: Stopped | null;
+}
+
+/** Where a halted feature was, and the runs that finished after the halt (or whose cost made it): `/retry` goes on from both. */
+interface Stopped {
+  state: State;
+  late: Event[];
 }
 
 export class Feature {
@@ -450,6 +470,14 @@ export class Feature {
   pr: FeaturePR | null;
   /** The issue a repo bot started it from, else null. */
   issue: IssueRef | null;
+  /** What a human asked to change in the finished work, when that is what this fix round is for; else "". */
+  asked: string;
+  /** What it may cost in USD since a human retried it over its limit; null: `Limits.max_cost_usd`. */
+  budget: number | null;
+  /** The work started and not answered yet, by what answers it (see `track`): a failed run stays, for `/retry`. */
+  open: Map<string, Action>;
+  /** Set while it is halted; null too when its log cannot be replayed: nothing can go on from there. */
+  stopped: Stopped | null;
 
   constructor(id: string, init: FeatureInit = {}) {
     this.id = id;
@@ -482,6 +510,10 @@ export class Feature {
     this.git = init.git ?? null;
     this.pr = init.pr ?? null;
     this.issue = init.issue ?? null;
+    this.asked = init.asked ?? "";
+    this.budget = init.budget ?? null;
+    this.open = init.open ?? new Map();
+    this.stopped = init.stopped ?? null;
   }
 
   /**
@@ -496,6 +528,7 @@ export class Feature {
         step(f, e, limits);
       } catch (err) {
         halt(f, `its event log cannot be replayed: ${errorText(err)}`);
+        f.stopped = null;
         break;
       }
     }
@@ -609,19 +642,38 @@ export function taskStatus(f: Feature, task_id: string): TaskSummary["status"] {
 type Handler = (f: Feature, e: Event, limits: Limits) => Action[];
 
 export function step(f: Feature, e: Event, limits: Limits = DEFAULT_LIMITS): Action[] {
+  const actions = advance(f, e, limits);
+  track(f, e, actions);
+  return actions;
+}
+
+function advance(f: Feature, e: Event, limits: Limits): Action[] {
   if (e.kind === EventKind.AGENT_FAILED) {
     const p = payloadOf(e, EventKind.AGENT_FAILED);
-    return halt(f, `${p.role} failed: ${p.reason}`);
+    f.cost_usd += p.cost_usd ?? 0.0;
+    // a run stopped because the human cancelled the feature is no failure of it
+    return f.state === State.DECLINED ? [] : halt(f, `${p.role} failed: ${p.reason}`);
+  }
+  if (e.kind === EventKind.CANCELLED && (isOpen(f) || f.state === State.HALTED)) {
+    const { reason } = payloadOf(e, EventKind.CANCELLED);
+    const out = decline(f, reason ? `cancelled: ${reason}` : "cancelled by the human");
+    if (f.pr?.state !== "open") return out;
+    const label = prLabel(f.pr.provider, f.pr.number); // cancelled in a fix round of it
+    return [...out, new Notify(`${label} is still open on its host (${f.pr.url}): close it there`)];
   }
   if (e.kind === EventKind.AGENT_FINISHED) {
     const p = payloadOf(e, EventKind.AGENT_FINISHED);
     f.cost_usd += p.cost_usd ?? 0.0;
     if (p.run) f.runs.push({ role: p.role, task_id: p.task_id ?? null, ...p.run });
-    if (f.cost_usd > limits.max_cost_usd) {
-      return halt(
-        f,
-        `cost ${fixed(f.cost_usd, 2)} USD over limit ${fixed(limits.max_cost_usd, 2)}`,
-      );
+    if (f.state === State.HALTED && f.stopped !== null) {
+      f.stopped.late.push(e);
+      return [new Notify(`${p.role} finished after the halt: kept for /retry ${f.id}`)];
+    }
+    const limit = f.budget ?? limits.max_cost_usd;
+    if (f.cost_usd > limit) {
+      const out = halt(f, `cost ${fixed(f.cost_usd, 2)} USD over limit ${fixed(limit, 2)}`);
+      f.stopped?.late.push(e); // paid for: a retry goes on from it
+      return out;
     }
   }
   const handler = HANDLERS.get(`${f.state}|${e.kind}`);
@@ -640,59 +692,55 @@ export function step(f: Feature, e: Event, limits: Limits = DEFAULT_LIMITS): Act
   return handler(f, e, limits);
 }
 
-/**
- * The work a feature's log shows as started and never answered (an agent run, staging,
- * a deploy): what a process that stopped mid-run has to start again. A feature waiting
- * at a gate, halted, declined or deployed has none.
- */
-export function inFlight(
-  feature_id: string,
-  events: Event[],
-  limits: Limits = DEFAULT_LIMITS,
-): Action[] {
-  const f = new Feature(feature_id);
-  const open = new Map<string, Action>();
-  const agentKey = (role: string, task_id: string | null | undefined) =>
-    JSON.stringify([role, task_id ?? null]);
-  for (const e of events) {
-    if (e.kind === EventKind.AGENT_FINISHED || e.kind === EventKind.AGENT_FAILED) {
-      const p = payloadOf(e, e.kind);
-      open.delete(agentKey(p.role, p.task_id));
-    } else if (e.kind === EventKind.PR_OPENED || e.kind === EventKind.PR_FAILED) {
-      open.delete(EventKind.PR_OPENED);
-    } else {
-      open.delete(e.kind);
-    }
-    for (const a of step(f, e, limits)) {
-      switch (a.kind) {
-        case "run_agent":
-          open.set(agentKey(a.role, a.task_id), a);
-          break;
-        case "staging":
-          open.set(EventKind.STAGING_READY, a);
-          break;
-        case "ship_pr":
-          open.set(EventKind.PR_OPENED, a);
-          break;
-        case "deploy":
-          open.set(EventKind.DEPLOYED, a);
-          break;
-        case "ask_human":
-        case "notify":
-        case "drop_undo":
-        case "write_record":
-        case "drop_worktree":
-        case "repushed":
-          break;
-        default: {
-          const unreachable: never = a;
-          throw new Error(`unhandled action ${JSON.stringify(unreachable)}`);
-        }
+const agentKey = (role: string, task_id: string | null | undefined) =>
+  JSON.stringify([role, task_id ?? null]);
+
+/** Keep `f.open`: the work `e` answers is struck out (a failed run is not: `/retry` starts it again), the work `actions` start goes in. */
+function track(f: Feature, e: Event, actions: readonly Action[]): void {
+  const { open } = f;
+  if (e.kind === EventKind.AGENT_FINISHED) {
+    const p = payloadOf(e, EventKind.AGENT_FINISHED);
+    open.delete(agentKey(p.role, p.task_id));
+  } else if (e.kind === EventKind.PR_OPENED || e.kind === EventKind.PR_FAILED) {
+    open.delete(EventKind.PR_OPENED);
+  } else {
+    open.delete(e.kind);
+  }
+  for (const a of actions) {
+    switch (a.kind) {
+      case "run_agent":
+        open.set(agentKey(a.role, a.task_id), a);
+        break;
+      case "staging":
+        open.set(EventKind.STAGING_READY, a);
+        break;
+      case "ship_pr":
+        open.set(EventKind.PR_OPENED, a);
+        break;
+      case "deploy":
+        open.set(EventKind.DEPLOYED, a);
+        break;
+      case "ask_human":
+      case "notify":
+      case "drop_undo":
+      case "write_record":
+      case "drop_worktree":
+      case "repushed":
+        break;
+      default: {
+        const unreachable: never = a;
+        throw new Error(`unhandled action ${JSON.stringify(unreachable)}`);
       }
     }
   }
-  return isOpen(f) ? [...open.values()] : [];
 }
+
+/**
+ * The work a feature started and never answered (an agent run, staging, a deploy): what a
+ * process that stopped mid-run has to start again. A feature waiting at a gate, halted,
+ * declined or deployed has none.
+ */
+export const inFlight = (f: Readonly<Feature>): Action[] => (isOpen(f) ? [...f.open.values()] : []);
 
 /**
  * A human signs at this gate: the flow keeps it, and `bypass` drops spec and plan. The one rule
@@ -715,9 +763,51 @@ function own(f: Feature, gate: Gate, task_id: string | null, reason: string, by:
 }
 
 function halt(f: Feature, reason: string): Action[] {
+  if (f.state !== State.HALTED) f.stopped = { state: f.state, late: [] };
   f.state = State.HALTED;
   f.halted = reason;
   return [new Notify(`HALTED: ${reason}`)];
+}
+
+/** The end a human chose: nothing of it is shipped, so its worktree and undo files go. */
+function decline(f: Feature, reason: string, where = ""): Action[] {
+  f.state = State.DECLINED;
+  f.halted = reason;
+  f.stopped = null;
+  return [new Notify(`DECLINED${where}: ${reason}`), new DropUndo(), new DropWorktree()];
+}
+
+/**
+ * A human retries a halted feature: it is back where it was, takes what finished meanwhile, and
+ * starts again each run that was never answered. Over its cost limit it may spend that much again.
+ */
+function onRetry(f: Feature, _e: Event, limits: Limits): Action[] {
+  if (f.stopped === null) return [new Notify("ignored retry: its event log cannot be replayed")];
+  const { state, late } = f.stopped;
+  const again = [...f.open.values()];
+  f.state = state;
+  f.halted = "";
+  f.stopped = null;
+  const out: Action[] = [];
+  if (f.cost_usd > (f.budget ?? limits.max_cost_usd)) {
+    f.budget = f.cost_usd + limits.max_cost_usd;
+    out.push(new Notify(`retried over its cost limit: it may now cost ${fixed(f.budget, 2)} USD`));
+  }
+  for (const e of late) {
+    // its cost and its run were counted when it came in
+    const handler = HANDLERS.get(`${f.state}|${e.kind}`);
+    if (handler !== undefined) out.push(...handler(f, e, limits));
+  }
+  for (const a of again) {
+    if (a.kind !== "run_agent") {
+      out.push(a);
+      continue;
+    }
+    const said = a.instruction.includes(RETRIED) ? a.instruction : a.instruction + RETRIED;
+    // its undo ran when the rework first started: again, it would undo the rework's own writes
+    out.push(new RunAgent(a.role, said, a.task_id, false));
+  }
+  return out;
 }
 
 /** The spec or plan a human changed before approving; null when they sent nothing. */
@@ -907,7 +997,14 @@ function startExecuting(f: Feature): Action[] {
   f.done_tasks = new Set();
   f.dispatched = new Set();
   f.changes = new Map();
-  return dispatchReady(f);
+  if (!f.fix_round) return dispatchReady(f);
+  // A fix plan may name a task as an earlier round did: it is another task, with its own check
+  // rounds, files and undo (else its Reject would put back work that was approved).
+  for (const { id } of plan.tasks) {
+    f.touched.delete(id);
+    f.check_rounds.delete(id);
+  }
+  return [new DropUndo(), ...dispatchReady(f)];
 }
 
 /**
@@ -990,7 +1087,8 @@ function changeApproved(f: Feature, task_id: string, limits: Limits): Action[] {
   if (change === undefined)
     throw new Error(`feature ${f.id}: task ${task_id} has no change to approve`);
   f.done_tasks.add(task_id);
-  f.shipped.set(task_id, change);
+  // a fix round's task named as an earlier one does not replace what that one shipped
+  f.shipped.set(f.shipped.has(task_id) ? `${task_id} (fix ${f.fix_round})` : task_id, change);
   if (f.done_tasks.size < plan.tasks.length) return dispatchReady(f);
   if (!(f.steps.has("qa") || f.steps.has("security"))) return askDone(f, limits);
   f.state = State.STAGING;
@@ -1060,6 +1158,7 @@ function onReviewDone(f: Feature, e: Event, limits: Limits): Action[] {
 
 function onBugsConfirmed(f: Feature): Action[] {
   f.fix_round += 1;
+  f.asked = "";
   if (f.findings.some((x) => x.kind === BugKind.INTEGRATION)) {
     return startPlanning(
       f,
@@ -1128,25 +1227,30 @@ function onPrOpened(f: Feature, e: Event): Action[] {
   return reopened ? [said, new Repushed()] : [said];
 }
 
+/** A fix round for what a human asked (`asked`), planned like the integration findings of `onBugsConfirmed`. Every gate is a human's again. */
+function fixRound(f: Feature, instruction: string, asked: string): Action[] {
+  f.fix_round += 1;
+  f.findings = [];
+  f.findings_by = null;
+  f.asked = asked;
+  return startPlanning(f, `${instruction}:\n${asked}`);
+}
+
 /**
- * A reviewer asked for more on the bot's own request (see `RepoBot`): a fix round, planned like
- * the integration findings of `onBugsConfirmed`. Every gate is a human's again, then the same
+ * A reviewer asked for more on the bot's own request (see `RepoBot`): a fix round, then the same
  * branch is pushed and the same request reported.
  */
 function onPrFeedback(f: Feature, e: Event): Action[] {
   const p = payloadOf(e, EventKind.PR_FEEDBACK);
-  f.fix_round += 1;
-  f.findings = [];
-  f.findings_by = null;
   const label = f.pr ? prLabel(f.pr.provider, f.pr.number) : "the request";
-  return startPlanning(f, `Plan a fix for this review of ${label} by ${p.author}:\n${p.text}`);
+  return fixRound(f, `Plan a fix for this review of ${label} by ${p.author}`, p.text);
 }
 
 function onPrFailed(f: Feature, e: Event): Action[] {
   const p = payloadOf(e, EventKind.PR_FAILED);
   f.state = State.SHIP_FAILED;
   f.halted = p.reason;
-  return [new Notify(`PR shipping failed: ${p.reason} (run /git retry ${f.id} after fixing)`)];
+  return [new Notify(`PR shipping failed: ${p.reason} (run /retry ${f.id} after fixing)`)];
 }
 
 function onPrRetry(f: Feature): Action[] {
@@ -1181,9 +1285,7 @@ function onPrClosed(f: Feature, e: Event): Action[] {
   if (f.pr !== null) {
     f.pr = { ...f.pr, state: "closed" };
   }
-  f.state = State.DECLINED;
-  f.halted = p.reason || "MR/PR closed without merging";
-  return [new Notify(`DECLINED: ${f.halted}`), new DropWorktree()];
+  return decline(f, p.reason || "MR/PR closed without merging");
 }
 
 function onDeployed(f: Feature): Action[] {
@@ -1195,13 +1297,21 @@ function onDeployed(f: Feature): Action[] {
   return f.git === null ? [said, new DropUndo(), new WriteRecord()] : [said, new DropUndo()];
 }
 
+/** Sent back with what to change: a fix round. With no word of it (and in older logs) the feature ends. */
 function onDoneRejected(f: Feature, e: Event): Action[] {
-  f.state = State.DECLINED;
-  f.halted = payloadOf(e, EventKind.REJECTED).reason || "no reason given";
-  return [new Notify(`DECLINED at the done gate: ${f.halted}`), new DropWorktree()];
+  const { reason, redo } = payloadOf(e, EventKind.REJECTED);
+  if (redo && reason) {
+    return fixRound(
+      f,
+      "Plan a fix for what the human asks after seeing the finished change",
+      reason,
+    );
+  }
+  return decline(f, reason || "no reason given", " at the done gate");
 }
 
 const HANDLERS = new Map<string, Handler>([
+  [`${State.HALTED}|${EventKind.RETRY}`, onRetry],
   [`${State.NEW}|${EventKind.REQUESTED}`, onRequested],
   [`${State.SPEC_DRAFTING}|${EventKind.AGENT_FINISHED}`, onSpecDone],
   [`${State.SPEC_GATE}|${EventKind.APPROVED}`, onSpecApproved],

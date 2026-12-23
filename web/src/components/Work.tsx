@@ -15,14 +15,17 @@ function prStateLabel(f: FeatureSummary): string {
   return f.state;
 }
 
-/** The Work pane: what wants the human across the project (every slip waiting, a click opens its chat and the slip),
+/** The Work pane: what wants the human across the project (every slip waiting, a click opens its chat and the slip), the
+ *  features that halted, to retry or cancel, those that ship,
  *  then the open chat's progress checklist, its running jobs and its agents' table. Only what has something to show is
  *  there; "Waiting for you" always is, with `none` when nothing waits. */
 export default function Work(p: {
   waiting: readonly WaitingSlip[];
   onOpen: (w: WaitingSlip) => void;
+  halted: readonly FeatureSummary[];
   prs: readonly FeatureSummary[];
-  onRetryPR: (fid: string) => void;
+  onRetry: (fid: string) => void;
+  onCancel: (fid: string) => void;
   todos: readonly Todo[] | null; // null: none to show
   rows: readonly JobRow[];
   onJump: (row: number) => void;
@@ -30,6 +33,22 @@ export default function Work(p: {
 }) {
   const agents = agentsOf(p.rows);
   const { prs } = p;
+  const retry = (f: FeatureSummary) => (
+    <>
+      <button type="button" className="primary" onClick={() => p.onRetry(f.id)}>
+        Retry
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          confirm(`Cancel "${f.title}"? What you have not approved yet is put back.`) &&
+          p.onCancel(f.id)
+        }
+      >
+        Cancel
+      </button>
+    </>
+  );
   return (
     <div className="work">
       <section aria-labelledby="work-waiting">
@@ -50,6 +69,22 @@ export default function Work(p: {
           </ul>
         )}
       </section>
+      {p.halted.length > 0 && (
+        <section aria-labelledby="work-halted">
+          <h2 id="work-halted">
+            Stopped<small>{p.halted.length}</small>
+          </h2>
+          <ul className="card-list">
+            {p.halted.map((f) => (
+              <li key={f.id}>
+                <span>{f.title}</span>
+                <small>{f.halted}</small>
+                <div>{retry(f)}</div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {prs.length > 0 && (
         <section aria-labelledby="work-prs">
           <h2 id="work-prs">
@@ -67,11 +102,7 @@ export default function Work(p: {
                       {f.pr.ref}
                     </a>
                   )}
-                  {f.state === "ship_failed" && (
-                    <button type="button" className="primary" onClick={() => p.onRetryPR(f.id)}>
-                      Retry PR
-                    </button>
-                  )}
+                  {f.state === "ship_failed" && retry(f)}
                 </div>
               </li>
             ))}

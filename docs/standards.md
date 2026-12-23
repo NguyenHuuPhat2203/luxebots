@@ -77,7 +77,7 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 - [habit] One concept, one name. No alias (`type PR = FeaturePR`), and no three words for one thing.
 - [habit] No abbreviation the code base does not already use (`wtLocks`). A boolean's name says what is on (`flowsOn()`, `hostingOn()`), not `on()`.
 - [rule] Product and feature names never contain "Claude".
-- [habit] A command's answer and an error message: English, lower case, no full stop at the end, saying plainly what happened and what to do (`usage: /git retry <feature id>`, `checks not run: <why>`).
+- [habit] A command's answer and an error message: English, lower case, no full stop at the end, saying plainly what happened and what to do (`usage: /cancel <feature> [<why>]`, `checks not run: <why>`).
 
 ## 6. Comments and JSDoc
 

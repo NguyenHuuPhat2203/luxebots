@@ -132,11 +132,11 @@ test("test_state_a_feature_ships_waits_for_its_merge_and_deploys_or_is_declined_
 
   // a cut-off ship is resumed; a failed one is left to its human; one waiting for its merge is left alone
   const approvedLog = [...log, newEvent(f.id, EventKind.APPROVED, { gate: Gate.DONE })];
-  const pending = inFlight(f.id, approvedLog, DEFAULT_LIMITS);
+  const pending = inFlight(Feature.replay(f.id, approvedLog));
   assert.equal(pending.length, 1);
   assert.ok(pending[0] instanceof ShipPR);
   const failedLog = [...approvedLog, newEvent(f.id, EventKind.PR_FAILED, { reason: "401" })];
-  assert.deepEqual(inFlight(f.id, failedLog, DEFAULT_LIMITS), []);
+  assert.deepEqual(inFlight(Feature.replay(f.id, failedLog)), []);
   const waitingLog = [
     ...approvedLog,
     newEvent(f.id, EventKind.PR_OPENED, {
@@ -147,7 +147,7 @@ test("test_state_a_feature_ships_waits_for_its_merge_and_deploys_or_is_declined_
       base: "main",
     }),
   ];
-  assert.deepEqual(inFlight(f.id, waitingLog, DEFAULT_LIMITS), []);
+  assert.deepEqual(inFlight(Feature.replay(f.id, waitingLog)), []);
 
   // a failed ship waits for a human with its reason and the retry command, and a retry ships again
   const failed = step(
@@ -158,7 +158,7 @@ test("test_state_a_feature_ships_waits_for_its_merge_and_deploys_or_is_declined_
   assert.equal(f.state, State.SHIP_FAILED);
   assert.equal(isOpen(f), true);
   assert.equal(f.halted, "GitLab HTTP 401: invalid token");
-  assert.ok(failed.some((a) => a instanceof Notify && a.text.includes("/git retry")));
+  assert.ok(failed.some((a) => a instanceof Notify && a.text.includes("/retry feat0001")));
   const retried = step(f, newEvent(f.id, EventKind.PR_RETRY), DEFAULT_LIMITS);
   assert.equal(f.state, State.SHIPPING);
   assert.equal(f.halted, "");
@@ -709,7 +709,7 @@ test("test_a_failed_ship_is_shipped_again_with_no_second_commit_a_closed_request
   const env = makeGitEnv();
   const orch = await orchestrate(env);
 
-  // a ship that failed on the host (the attempt and 3 back-offs) is shipped again by retryShip
+  // a ship that failed on the host (the attempt and 3 back-offs) is shipped again by a retry
   const first = await atDoneGate(orch, "Retry test");
   for (let i = 0; i < 4; i++) env.fakeHost.failNext(new GitHostError("GitLab HTTP 502", 502));
   await orch.decide(first, true);
@@ -720,7 +720,7 @@ test("test_a_failed_ship_is_shipped_again_with_no_second_commit_a_closed_request
   // the worktree stays intact so a retry can succeed without re-running agents
   assert.ok(existsSync(orch.shipping.dir(first)));
 
-  await orch.retryShip(first);
+  await orch.retry(first);
   await orch.waitIdle();
   const waiting = orch.feature(first);
   assert.equal(waiting.state, State.WAITING_MERGE);
@@ -768,14 +768,21 @@ test("test_a_failed_ship_is_shipped_again_with_no_second_commit_a_closed_request
   assert.notEqual(restarted.git.branch, oldBranch);
   assert.equal(restarted.state, State.DONE_GATE);
 
-  // a feature declined at the done gate has its worktree removed and opens no request
+  // finished work sent back with what to change keeps its worktree; a no with no word of it ends
+  // the feature, removes the worktree and opens no request
   queueFeature(env);
   const third = await atDoneGate(orch);
   const dir = orch.shipping.dir(third);
   assert.ok(existsSync(dir));
   assert.ok(existsSync(markerOf(orch, third)));
   const createdBefore = env.fakeHost.createCalls;
+  queueFixRound(env);
   await orch.decide(third, false, { reason: "not what I asked for" });
+  await orch.waitIdle();
+  assert.equal(orch.feature(third).state, State.DONE_GATE);
+  assert.equal(orch.feature(third).fix_round, 1);
+  assert.equal(readFileSync(path.join(dir, "app.txt"), "utf-8"), "built in worktree\nfixed\n");
+  await orch.decide(third, false);
   await orch.waitIdle();
   assert.equal(orch.feature(third).state, State.DECLINED);
   assert.ok(!existsSync(dir));
@@ -939,7 +946,7 @@ test("test_a_failing_git_setup_halts_the_feature_before_any_agent_runs_and_a_wor
   assert.equal(env.fakeHost.createCalls, 0);
 
   writeFileSync(flag, "");
-  await orch.retryShip(fid);
+  await orch.retry(fid);
   await orch.waitIdle();
   assert.equal(orch.feature(fid).state, State.WAITING_MERGE);
   assert.ok(existsSync(markerOf(orch, fid)));

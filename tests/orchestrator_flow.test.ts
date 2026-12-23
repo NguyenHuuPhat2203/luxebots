@@ -13,6 +13,7 @@ import {
   AskHuman,
   BringUpStaging,
   Deploy,
+  DropUndo,
   EventKind,
   Feature,
   Gate,
@@ -134,9 +135,10 @@ test("test_gated_happy_path_with_dag_parallelism_and_service_fix_loop", () => {
   assert.equal(f.state, State.BUGS_GATE);
 
   // service bug → only the owner reworks, then straight back to staging/QA
-  const fix = step(f, approved("F1", Gate.BUGS)) as RunAgent[];
+  const fix = step(f, approved("F1", Gate.BUGS)) as [DropUndo, RunAgent];
   assert.deepEqual(fix, [
-    new RunAgent(Role.SOFTWARE_ENGINEER, fix[0].instruction, "fix1-software-engineer"),
+    new DropUndo(), // the first round's changes are decided
+    new RunAgent(Role.SOFTWARE_ENGINEER, fix[1].instruction, "fix1-software-engineer"),
   ]);
   assert.equal(f.fix_round, 1);
   step(f, finished("F1", Role.SOFTWARE_ENGINEER, CHANGE, "fix1-software-engineer"));

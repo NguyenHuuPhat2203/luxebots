@@ -20,6 +20,7 @@ import { Orchestrator } from "../src/orchestrator/service.ts";
 import {
   type AskHuman,
   BringUpStaging,
+  type DropUndo,
   EventKind,
   Feature,
   Gate,
@@ -234,10 +235,10 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
     const found = { findings: [bug], unverified: [], summary: "broken" };
     const review = { role: Role.QUALITY_ASSURANCE, cost_usd: 0.0 };
     // No bugs gate either: the fix round starts by itself.
-    const [note2, fix] = step(
+    const [note2, , fix] = step(
       f,
       newEvent("F", EventKind.AGENT_FINISHED, { ...review, output: found }),
-    ) as [Notify, RunAgent];
+    ) as [Notify, DropUndo, RunAgent];
     assert.ok(
       note2.text.includes("keeps no bugs gate") && fix.task_id === "fix1-software-engineer",
     );

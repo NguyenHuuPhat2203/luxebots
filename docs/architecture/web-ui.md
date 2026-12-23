@@ -51,7 +51,8 @@ Diagram: [web-ui](../diagrams/web-ui.html).
 
 - The list is `prs` of `WorkPane.tsx`: a feature in `GET /api/features` (`FeatureSummary` of `core/wire.ts`) that has `pr` (`FeaturePR`: `provider`, `number`, `url`, `state` `open|merged|closed`, `branch`, `base`, `merged_by`, `merged_at`, `merge_commit`) or is `shipping` or `ship_failed`. A feature that does not run in a worktree has no row here. When the feature flow is off, `GET /api/features` is empty, so this part does not show.
 - Each row is a `.card-list`: the feature name, the state (`prStateLabel`: Shipping, Ship failed, Waiting for merge, Merged when `pr.state` is `merged`, Closed when it is `closed`, otherwise `state` itself), the reason (`FeatureSummary.halted`) when `ship_failed`, and a link `!<number>` (GitLab) or `#<number>` (GitHub) to the MR/PR. The link is drawn only when `pr.url` starts with `http://` or `https://`, and opens in a new tab (`rel="noreferrer"`).
-- The **Retry PR** button (only on `ship_failed`) calls `retryPR` of `App`: `POST /api/git` `{command: "/git retry <fid>"}`; the reply or error goes into the open chat as a `notify` line. The state of the feature changes through the SSE stream like any feature, not read again from the reply.
+- A `ship_failed` row has **Retry** and **Cancel**: `POST /api/features/<id>/retry` or `/cancel` (`act` of `WorkPane.tsx`; Cancel asks first). A refusal (409) goes into the open chat as a `notify` line; the state changes through the SSE stream like any feature.
+- **Stopped** (2026-12-23), above Merge / Pull Requests and shown only when there are any: every `halted` feature with its reason and the same two buttons. A halted feature is listed here only, also when it has an MR/PR.
 
 **Office pane**: `section.stage` with the HUD (`TeamStrip` also shows the name of a custom agent while it runs, the DAG of the turn, a chip when out of quota); see [office.md](office.md).
 

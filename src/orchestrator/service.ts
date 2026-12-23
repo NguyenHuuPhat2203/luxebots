@@ -353,8 +353,7 @@ export class Orchestrator {
     for (const fid of this._remote ? [] : this.store.featureIds()) {
       if (held.some(([id]) => id === fid)) continue;
       // A feature that ended has nothing in flight; one whose log cannot be replayed is halted by `feature`.
-      if (!isOpen(this.feature(fid))) continue;
-      const actions = inFlight(fid, this.store.load(fid), this.limits);
+      const actions = inFlight(this.feature(fid));
       if (actions.length === 0 || this.running(fid)) continue;
       await this.human.notify(
         fid,
@@ -432,20 +431,80 @@ export class Orchestrator {
     return { cwd: this.shipping.dir(f.id), state, own: true };
   }
 
-  /**
-   * Ship again a feature whose push or request failed for good (`ship_failed`). A `ValueError`
-   * when there is no such feature, it is in another state, or the flow is off.
-   */
-  async retryShip(feature_id: string): Promise<void> {
+  /** The feature a human's command names; a `ValueError` when there is none, or the flow is off. */
+  private named(feature_id: string): Readonly<Feature> {
     if (!this.settings.flowsOn()) throw new ValueError(FLOWS_OFF);
     if (!this.store.featureIds().includes(feature_id)) {
       throw new ValueError(`no feature ${feature_id}`);
     }
-    const f = this.feature(feature_id);
-    if (f.state !== State.SHIP_FAILED) {
-      throw new ValueError(`feature ${feature_id} is ${f.state}, not ship_failed`);
+    return this.feature(feature_id);
+  }
+
+  /**
+   * Start again what stopped a feature: the runs that failed of one that halted (what finished
+   * meanwhile is kept, and one over its cost limit may spend that much again), the push or the
+   * request of one that failed to ship. A `ValueError` when nothing of it can be retried.
+   */
+  async retry(feature_id: string): Promise<void> {
+    const f = this.named(feature_id);
+    if (f.state === State.SHIP_FAILED) {
+      return this.handle(newEvent(feature_id, EventKind.PR_RETRY));
     }
-    await this.handle(newEvent(feature_id, EventKind.PR_RETRY));
+    if (f.state !== State.HALTED) {
+      throw new ValueError(`feature ${feature_id} is ${f.state}: nothing of it failed`);
+    }
+    if (f.stopped === null) {
+      throw new ValueError(
+        `feature ${feature_id} cannot go on (${f.halted}): /delete starts it anew`,
+      );
+    }
+    await this.handle(newEvent(feature_id, EventKind.RETRY));
+    this.rehold(); // a halted feature held no file: what its undecided tasks wrote is theirs again
+  }
+
+  /**
+   * End a feature where it is (`declined`): its agents are stopped, and what its undecided tasks
+   * wrote is put back (its approved changes stay, unless they are in a worktree of its own, which
+   * goes). A `ValueError` when it is over, or its request to merge is open: that one is closed on
+   * its host.
+   */
+  async cancel(feature_id: string, reason = ""): Promise<void> {
+    const f = this.named(feature_id);
+    if (f.state === State.SHIPPING || f.state === State.WAITING_MERGE) {
+      throw new ValueError(
+        "cannot cancel a feature with an open MR/PR: close it on the host, that ends the feature",
+      );
+    }
+    if (!isOpen(f) && f.state !== State.HALTED) {
+      throw new ValueError(`feature ${feature_id} is ${f.state} already`);
+    }
+    await this.stopJobs(feature_id);
+    this.frozen.delete(feature_id);
+    await this.putBack(feature_id);
+    await this.handle(newEvent(feature_id, EventKind.CANCELLED, { reason }));
+  }
+
+  /** The files the feature's undecided tasks wrote, back as they were before each (said). */
+  private async putBack(feature_id: string): Promise<void> {
+    if (this._remote) return;
+    const f = this.feature(feature_id);
+    const put: string[] = [];
+    const left: string[] = [];
+    for (const t of f.plan?.tasks ?? []) {
+      if (!f.dispatched.has(t.id) || f.done_tasks.has(t.id) || !CODER_ROLES.has(t.role)) continue;
+      const { cwd, state } = this.where(f, t.role);
+      const kept = new Undo(path.join(state, "undo", f.id, t.id), cwd);
+      // cut off mid-run: what is there now is what it left (a finished run sealed its own)
+      if (!f.changes.has(t.id)) kept.seal();
+      const done = kept.restore();
+      put.push(...done.put);
+      left.push(...done.left);
+    }
+    const said = [
+      ...(put.length > 0 ? [`${put.join(", ")} put back as before`] : []),
+      ...(left.length > 0 ? [`${left.join(", ")} left as is (changed after the coder's run)`] : []),
+    ];
+    if (said.length > 0) await this.human.notify(feature_id, `undecided work: ${said.join("; ")}`);
   }
 
   /**
@@ -524,7 +583,9 @@ export class Orchestrator {
    * the feature does not wait there. `at` = the (gate, task) answered, default the
    * oldest waiting; `chat` = the chat it was answered in (`editor`: with its tools
    * for the agents this sets off), absent = the web card; `output` = the spec/plan as
-   * the human edited it. A `ValueError` (`FLOWS_OFF`) while the flow is off, as `startFeature`.
+   * the human edited it. A no at the done gate that says what to change starts a fix round; one
+   * that says nothing ends the feature. A `ValueError` (`FLOWS_OFF`) while the flow is off, as
+   * `startFeature`.
    */
   async decide(
     feature_id: string,
@@ -545,8 +606,9 @@ export class Orchestrator {
     } else {
       this.links.touch(chat, feature_id, editor);
     }
-    const payload: Payloads["approved"] = { gate, task_id, reason };
+    const payload: Payloads["rejected"] = { gate, task_id, reason };
     if (output !== undefined) payload.output = output;
+    if (!approved && gate === Gate.DONE && reason.trim()) payload.redo = true;
     const kind = approved ? EventKind.APPROVED : EventKind.REJECTED;
     const files = task_id ? (this.feature(feature_id).changes.get(task_id)?.files ?? []) : [];
     await this.handle(newEvent(feature_id, kind, payload));
@@ -575,10 +637,7 @@ export class Orchestrator {
         "cannot delete a feature with an open MR/PR: close the open MR/PR on remote first, or wait for it to merge",
       );
     }
-    for (let live = this.live(feature_id); live.length > 0; live = this.live(feature_id)) {
-      for (const job of live) job.abort();
-      await Promise.allSettled(live.map((job) => job.promise));
-    }
+    await this.stopJobs(feature_id);
     this.conductor.settle(feature_id, new Set());
     if (current) await this.shipping.drop(current);
     const first = this.store.load(feature_id).find((e) => e.kind === EventKind.REQUESTED);
@@ -601,8 +660,13 @@ export class Orchestrator {
     await this.background.waitIdle();
   }
 
-  private live(feature_id: string): { abort(): void; promise: Promise<void> }[] {
-    return [...(this.jobs.get(feature_id) ?? [])];
+  /** Every job of the feature aborted, and over: none is left writing. */
+  private async stopJobs(feature_id: string): Promise<void> {
+    const live = () => [...(this.jobs.get(feature_id) ?? [])];
+    for (let jobs = live(); jobs.length > 0; jobs = live()) {
+      for (const job of jobs) job.abort();
+      await Promise.allSettled(jobs.map((job) => job.promise));
+    }
   }
 
   private spawn(
@@ -615,9 +679,7 @@ export class Orchestrator {
         await job(signal);
       } finally {
         this.jobs.get(feature_id)?.delete(handle);
-        if (own && this.halts.get(feature_id)?.get(own.id) === own.halt) {
-          this.halts.get(feature_id)?.delete(own.id);
-        }
+        if (own) this.over(feature_id, own);
       }
     });
     let mine = this.jobs.get(feature_id);
@@ -631,6 +693,12 @@ export class Orchestrator {
       this.halts.set(feature_id, halts);
       halts.set(own.id, own.halt);
     }
+  }
+
+  /** The agent run is over: nothing of it is left to stop, and the same work may start again. */
+  private over(feature_id: string, run: { id: string; halt: AbortController }): void {
+    const halts = this.halts.get(feature_id);
+    if (halts?.get(run.id) === run.halt) halts.delete(run.id);
   }
 
   /**
@@ -656,21 +724,26 @@ export class Orchestrator {
     switch (action.kind) {
       case "run_agent": {
         const own = { id: action.task_id ?? String(action.role), halt: new AbortController() };
+        // a retry asks for every run that was not answered: one that is still at work goes on
+        if (this.halts.get(fid)?.has(own.id)) break;
         this.spawn(
           fid,
           async (signal) => {
             const { role, task_id } = action;
+            let event: Event;
             try {
-              await this.handle(
-                await this.runner.run(fid, action, AbortSignal.any([signal, own.halt.signal])),
+              event = await this.runner.run(
+                fid,
+                action,
+                AbortSignal.any([signal, own.halt.signal]),
               );
             } catch (e) {
               // only this run was stopped: the feature records it as a failed agent. The app's own stop (signal) goes on up.
               if (!isAbort(e) || signal.aborted || !own.halt.signal.aborted) throw e;
-              await this.handle(
-                newEvent(fid, EventKind.AGENT_FAILED, { role, task_id, reason: STOPPED }),
-              );
+              event = newEvent(fid, EventKind.AGENT_FAILED, { role, task_id, reason: STOPPED });
             }
+            this.over(fid, own);
+            await this.handle(event);
           },
           own,
         );

@@ -190,15 +190,14 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
       finished("F20", Role.TECH_LEAD, { tasks: PLAN.tasks.slice(0, 2) }), // api + model start
       finished("F20", Role.SOFTWARE_ENGINEER, CHANGE, "api"), // model was still running
     ];
-    assert.deepEqual(inFlight("F20", events.slice(0, 1)), [
-      new RunAgent(Role.BUSINESS_ANALYST, "r"),
-    ]);
+    const left = (log: typeof events) => inFlight(Feature.replay("F20", log));
+    assert.deepEqual(left(events.slice(0, 1)), [new RunAgent(Role.BUSINESS_ANALYST, "r")]);
     assert.deepEqual(
-      inFlight("F20", events).map((a) => (a as RunAgent).task_id),
+      left(events).map((a) => (a as RunAgent).task_id),
       ["model"],
     );
     const failed = newEvent("F20", EventKind.AGENT_FAILED, { role: "ai-engineer", reason: "x" });
-    assert.deepEqual(inFlight("F20", [...events, failed]), []);
+    assert.deepEqual(left([...events, failed]), []);
 
     const store = new EventStore(path.join(tmp, "events.db"));
     for (const e of events) store.append(e);

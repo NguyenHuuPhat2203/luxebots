@@ -59,6 +59,7 @@ import {
   type Feature,
   type Limits,
   newEvent,
+  RETRIED,
   type Review,
   RunAgent,
   type RunRecord,
@@ -71,10 +72,6 @@ import type { Links } from "./store.ts";
 const CUT_OFF =
   "\n\n(The harness restarted while you were on this. Whatever you already wrote is still" +
   " on disk: read what is in place before you redo any of it.)";
-// Added once to a coder's instruction when its run is tried again (it failed or was stopped).
-const RETRY =
-  "\n\n(Your last attempt on this ended early. Whatever it already wrote is still on disk:" +
-  " read what is in place before you redo any of it.)";
 // Added to an agent's first turn in a feature (`repo.mapOf`).
 const MAP =
   "\n\nThe repository's files, listed by the harness (no need to list folders yourself;" +
@@ -360,6 +357,7 @@ export class AgentRunner {
     }
     let brief = await this.brief(feature_id, action, place);
     const backoff = this.limits.retry_backoff_s;
+    let spent = 0; // by the attempts that failed
     for (let attempt = 0; ; attempt++) {
       const delay: number | undefined = backoff[attempt];
       let ran: Ran;
@@ -370,22 +368,24 @@ export class AgentRunner {
       } catch (e) {
         if (isAbort(e)) throw e;
         const reason = errorText(e);
+        if (e instanceof AgentError) spent += e.cost;
         // Provider-side failures (rate limit, auth flag, crash) are usually transient,
         // and so is a run stopped for showing no sign of work (`Agent.idleS`). Bad
         // output or a parse error is not retried: halt.
         if (!(e instanceof AgentError || e instanceof BrainError) || delay === undefined) {
-          return newEvent(feature_id, EventKind.AGENT_FAILED, { role, task_id, reason });
+          const cost_usd = spent;
+          return newEvent(feature_id, EventKind.AGENT_FAILED, { role, task_id, reason, cost_usd });
         }
         const note = `${role} failed (${reason}); retry ${attempt + 1}/${backoff.length} in ${pyG(delay)}s`;
         await this.notify(feature_id, note);
         await this.sleep(delay * 1000, signal);
         const { task } = brief;
-        if (CODER_ROLES.has(role) && !task.instruction.includes(RETRY)) {
-          brief = { ...brief, task: { ...task, instruction: task.instruction + RETRY } };
+        if (CODER_ROLES.has(role) && !task.instruction.includes(RETRIED)) {
+          brief = { ...brief, task: { ...task, instruction: task.instruction + RETRIED } };
         }
         continue;
       }
-      return this.finished(feature_id, action, brief, ran);
+      return this.finished(feature_id, action, brief, { ...ran, cost: ran.cost + spent });
     }
   }
 

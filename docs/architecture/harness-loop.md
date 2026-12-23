@@ -100,7 +100,7 @@ max_files = 10                                # the change has more files than t
   - A file that changed after the coder's last run (a human edited it by hand) is left as it is and named.
   - The human receives the note `change (task X) undone: … put back as before the task`; the coder is told in the brief to start again from the old version.
 - The red-checks loop (the task goes back to the coder before the gate) undoes nothing: the coder keeps fixing on its own change.
-- The kept copy is deleted once it has been undone, when the feature deploys, and on `/delete`.
+- The kept copy is deleted once it has been undone, when the feature deploys, is declined or starts a fix round, and on `/delete`.
 - Resuming after a restart does not undo again: the undo already ran when the redo started, and doing it again would delete what the redo has written.
 - Files changed through the lobby developer's shell commands are also kept (since 2026-11-24), by git snapshots around the command (see "Shell commands in the change" below). The flow's coder has no Bash, so there is nothing to keep; Claude Code's checkpoint does not see files that the shell changed, while luxebots's kept copy does. Files written by the editor's tools are kept (since 2026-11-23); VS Code's Undo button still works alongside: a file the human undid in VS Code is the same as the earlier version, so Reject has nothing left to put back.
 - Run for real (2026-11-18, haiku, the `claude` binary through the SDK): the agent created `hello.txt`, edited `keep.txt`, then created `done.txt` when the Stop hook sent it back; the hook saw all three writes before they happened, and the undo put `keep.txt` back to `before` and deleted the two new files, $0.0011.
