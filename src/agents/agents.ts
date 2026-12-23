@@ -671,7 +671,6 @@ const CODER_TOOLS = WRITE_TOOLS;
 interface ChangeOut {
   status: Changeset["status"];
   summary: string;
-  branch: string;
 }
 
 /** AI / SE / UI differ only in prompt and repo; all return a Changeset. */
@@ -695,7 +694,6 @@ export class CoderAgent extends Agent<Changeset> {
   protected override readonly outputSchema = schema({
     status: { type: "string", enum: ["changed", "no_change"] },
     summary: { type: "string" },
-    branch: { type: "string" },
   });
 
   /**
@@ -729,7 +727,7 @@ export class CoderAgent extends Agent<Changeset> {
 
   parse(result: BrainResult): Changeset {
     const d = result.structured as ChangeOut;
-    return newChangeset({ status: d.status, summary: d.summary, branch: d.branch });
+    return newChangeset({ status: d.status, summary: d.summary });
   }
 }
 

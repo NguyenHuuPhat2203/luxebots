@@ -336,7 +336,7 @@ test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
     ["plan", "Plan ready"],
     ["change", "Change ready to merge"],
     ["bugs", "Bugs found: confirm classification"],
-    ["done", "All passed: deploy?"],
+    ["done", "Work finished: approve?"],
     ["", "Your decision is needed"],
   ];
   for (const [name, want] of TITLES) assert.equal(slipTitle(gate("F", name)), want, name);

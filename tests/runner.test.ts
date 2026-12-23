@@ -28,7 +28,7 @@ const SPEC = {
   acceptance_criteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
-const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+const CHANGE = { status: "changed", summary: "done" };
 
 const result = (structured: unknown, cost_usd = 0.1): BrainResult =>
   newBrainResult({ session_id: "s", text: "", structured, cost_usd });

@@ -39,7 +39,7 @@ const PASS_VERIFIED = { findings: [], unverified: [], summary: "ok", verified: [
 
 function atQa(): Feature {
   const f = new Feature("F1", { request: "bell", state: State.QA, spec: SPEC });
-  f.shipped = new Map([["ui", { status: "changed", summary: "bell", branch: "b", files: [] }]]);
+  f.shipped = new Map([["ui", { status: "changed", summary: "bell", files: [] }]]);
   return f;
 }
 
@@ -103,7 +103,7 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
       const brain = new FakeBrain(
         res(SPEC),
         res({ tasks: [task] }),
-        res({ status: "changed", summary: "d", branch: "b" }),
+        res({ status: "changed", summary: "d" }),
         res(claim),
         res(PASS_VERIFIED),
       );

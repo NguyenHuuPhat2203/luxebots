@@ -286,6 +286,26 @@ test("test_a_job_stays_a_minute_after_its_end_a_stop_cuts_subagents_short_and_a_
   }
 });
 
+test("test_a_run_that_ended_shows_the_time_it_says_it_worked_not_the_whole_seconds_between_its_lines", () => {
+  // a planner that called no tool: its first line is its last
+  const ran = (duration_ms?: number) =>
+    jobRows(
+      source([
+        human(),
+        trace("result", {
+          channel: "f1",
+          role: "tech-lead",
+          id: 40,
+          at: 130,
+          input: { duration_ms },
+        }),
+      ]),
+    ).find((r) => r.kind === "flow");
+  assert.equal(agentCells(ran(3160) as JobRow, 200).time, "3.2s");
+  assert.equal(ran(3160)?.ended, 130); // the order of the table stays the stream's
+  assert.equal(agentCells(ran() as JobRow, 200).time, "0ms"); // an old line without it
+});
+
 test("test_the_agents_table_the_header_counts_and_a_check_row_say_how_things_went", () => {
   // the agents table lists the lead the subagents and the feature agents
   {

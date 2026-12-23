@@ -316,7 +316,7 @@ class Tasks extends FakeBrain {
       return newBrainResult({
         session_id: "s-m",
         text: "",
-        structured: { status: "changed", summary: "done", branch: "feat" },
+        structured: { status: "changed", summary: "done" },
       });
     }
     return super.run(request, trace, signal);

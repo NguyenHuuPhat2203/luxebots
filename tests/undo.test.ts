@@ -38,7 +38,7 @@ const TASK = {
   depends_on: [],
   files: ["api.py"],
 };
-const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+const CHANGE = { status: "changed", summary: "done" };
 
 const result = (session_id: string, structured: unknown): BrainResult =>
   newBrainResult({ session_id, text: "", structured });

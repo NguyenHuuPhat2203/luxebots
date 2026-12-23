@@ -59,7 +59,7 @@ const PLAN = {
     },
   ],
 };
-const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+const CHANGE = { status: "changed", summary: "done" };
 const ROUTE = {
   department: "it-department",
   model: "sonnet",

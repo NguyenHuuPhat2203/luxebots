@@ -244,7 +244,7 @@ const PLAN = {
     { id: "api", role: "software-engineer", instruction: "api", depends_on: [], files: ["api.py"] },
   ],
 };
-const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+const CHANGE = { status: "changed", summary: "done" };
 const everyRole = (dir: string) => Object.fromEntries(Object.values(Role).map((r) => [r, dir]));
 
 test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and_its_task_waits_for_a_chats_file", async () => {

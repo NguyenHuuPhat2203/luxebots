@@ -7,5 +7,5 @@
   the task did not ask for. Keep existing behaviour unless the acceptance criteria say
   otherwise. Do not fix unrelated bugs or broken tests: mention them in the summary.
 - Add or update the tests that cover the criteria, in the project's existing style.
-- Report a suggested branch name and a two-line summary of what changed and why. State
+- Report a two-line summary of what changed and why. State
   plainly what you could not verify.

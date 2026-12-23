@@ -289,7 +289,7 @@ test("test_the_checks_of_the_developer_and_of_a_features_change_gate_report_to_t
         questions: [],
       }),
       res("s-plan", { tasks: [task] }),
-      res("s-se", { status: "changed", summary: "done", branch: "feat" }),
+      res("s-se", { status: "changed", summary: "done" }),
       res("s-qa", pass),
       res("s-sec", pass),
     );

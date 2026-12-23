@@ -27,7 +27,7 @@ const API = {
   files: ["api.py"],
 };
 const ONE_TASK = { tasks: [API] };
-const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct" };
 
 const DEV = new Who("developer", { chat: "web:1" });

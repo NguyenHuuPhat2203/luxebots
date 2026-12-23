@@ -22,6 +22,8 @@ export interface JobRow {
   status: RunState;
   started?: number;
   ended?: number;
+  /** how long it says it worked (ms): the stream's times are whole seconds, and an agent's first line comes late */
+  ms?: number;
   view?: JobView;
   tool?: { name: string; target: string; at?: number };
   stats?: { tools?: number; requests?: number; tokens?: number; context?: number };
@@ -122,6 +124,7 @@ export function jobRows(p: JobSource): JobRow[] {
         status: running ? "running" : failed ? "failed" : "done",
         started,
         ended: result?.at ?? after(started, inp(result).duration_ms),
+        ms: inp(result).duration_ms,
         tool: running ? stepOf(uses(m.rows)?.at(-1) ?? m.rows[0]) : undefined,
         stats: {
           tools: uses(m.rows)?.length,
@@ -238,6 +241,7 @@ function leadRow(p: JobSource, turnFrom: number, result: Trace | undefined): Job
     status: p.turnRuns ? "running" : !result ? "stopped" : inp(result).is_error ? "failed" : "done",
     started,
     ended: p.turnRuns ? undefined : (result?.at ?? after(started, inp(result).duration_ms)),
+    ms: inp(result).duration_ms,
     tool: p.turnRuns && ran?.length ? stepOf(ran.at(-1) as Trace) : undefined,
     row: typed?.id,
     stats: {
@@ -299,6 +303,7 @@ export const cap = (rows: readonly JobRow[], max = MAX_ROWS) => ({
 
 /** How long a job has gone on (`0:41`) or went (`1m26s`); empty when its start is not known. */
 export function elapsed(r: JobRow, now: number): string {
+  if (r.status !== "running" && r.ms !== undefined) return fmtDur(r.ms);
   if (r.started === undefined) return "";
   if (r.status === "running") return clock(now - r.started);
   return r.ended === undefined ? "" : fmtDur(Math.max(0, r.ended - r.started) * 1000);

@@ -80,7 +80,7 @@ const TITLE: Record<string, string> = {
   plan: "Plan ready",
   change: "Change ready to merge",
   bugs: "Bugs found: confirm classification",
-  done: "All passed: deploy?",
+  done: "Work finished: approve?",
 };
 
 /** What differs between the kinds of slip, in one table: its card's title, what the screen reader says (`title` is the

@@ -8,7 +8,7 @@ import { type Criterion, describe, type Finding, Role, type Spec } from "../core
 import { text as checksText, redactTokens, verdict } from "../core/flow.ts";
 import type { Shots } from "../core/wire.ts";
 import { fixed, pyDumps, splitLines } from "../std/compat.ts";
-import type { Feature, Limits, Review, TaskChange } from "./state.ts";
+import { type Feature, type Limits, oneLine, type Review, type TaskChange } from "./state.ts";
 
 /** `json.dumps(obj, indent=2)`: how an object is put in a prompt. */
 export const dump = (obj: unknown): string => pyDumps(obj, 2);
@@ -131,7 +131,14 @@ export function leftOpen(
   return { parts, open };
 }
 
-/** Deploy? plus what QA saw in the running app and what the reviews left. */
+/** What a yes at the done gate does. The deploy is a human's act whatever they answer. */
+function doneAsk(f: Feature): string {
+  if (f.git === null) return "Approve to finish? (the deploy is yours to do)";
+  if (f.pr?.state === "open") return `Approve to push the fix to ${f.pr.ref}?`;
+  return `Approve to push it and open its request to merge into ${f.git.base}?`;
+}
+
+/** What a yes does, then what was built, what each reviewer said, what QA saw in the running app, what the reviews left and the cost. */
 export function doneText(f: Feature, limits: Limits): string {
   const { parts, open } = leftOpen(f, limits);
   const ran = (
@@ -144,16 +151,31 @@ export function doneText(f: Feature, limits: Limits): string {
     .map(([, name]) => name);
   const head =
     open.length > 0
-      ? "Findings below were not fixed. Deploy anyway?"
+      ? "Findings below were not fixed."
       : ran.length > 0
-        ? `${ran.join(" and ")} passed. Deploy to prod?`
-        : `The ${f.flow} flow has no review. Deploy to prod?`;
+        ? `${ran.join(" and ")} passed.`
+        : `The ${f.flow} flow has no review.`;
   const seen = seenRunning(f);
   if (seen.size > 0) {
     const lines = [...seen].map(([text, shot]) => `- ${text} (${shot})`).join("\n");
     parts.unshift(`Seen holding in the running app (screenshot):\n${lines}`);
   }
-  return [head, ...parts].join("\n\n");
+  const said = new Map(f.reports); // reviewer -> its last report
+  const reviews = [...said].filter(([, r]) => r.summary);
+  if (reviews.length > 0) {
+    const lines = reviews.map(([who, r]) => `- ${who}: ${oneLine(r.summary, 400)}`).join("\n");
+    parts.unshift(`Reviews:\n${lines}`);
+  }
+  if (f.shipped.size > 0) {
+    const lines = [...f.shipped].map(([task, c]) => {
+      const checks = (c.checks ?? []).map((x) => `${x.name} ${verdict(x.ok)}`);
+      const facts = [c.files.join(", "), ...checks].filter(Boolean).join("; ");
+      return `- ${task}: ${oneLine(c.summary, 400)}${facts ? ` (${facts})` : ""}`;
+    });
+    parts.unshift(`Changes:\n${lines.join("\n")}`);
+  }
+  parts.push(`Cost $${fixed(f.cost_usd, 2)}, fix rounds: ${f.fix_round}`);
+  return [`${head} ${doneAsk(f)}`, ...parts].join("\n\n");
 }
 
 /**

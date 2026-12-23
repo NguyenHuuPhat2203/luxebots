@@ -51,7 +51,6 @@ const UI = task("ui", Role.UI_ENGINEER, "ui.txt");
 const changed = (files: string[], ok: boolean | null = null) => ({
   status: "changed",
   summary: `wrote ${files.join(", ")}`,
-  branch: "",
   files,
   ...(ok !== null && { checks: [{ name: "test", ok, output: "out" }] }),
 });

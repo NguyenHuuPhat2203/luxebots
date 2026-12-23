@@ -409,6 +409,7 @@ interface FeatureInit {
   cost_usd?: number;
   halted?: string;
   planned?: Plan | null;
+  fix_plans?: Plan[];
   touched?: Map<string, string[]>;
   check_rounds?: Map<string, number>;
   check_failed?: string[];
@@ -459,6 +460,8 @@ export class Feature {
   halted: string;
   /** the plan as approved, before any fix round replaced it */
   planned: Plan | null;
+  /** the plan of each fix round that started, in order */
+  fix_plans: Plan[];
   /** task -> files, every run */
   touched: Map<string, string[]>;
   /** task -> times sent back */
@@ -510,6 +513,7 @@ export class Feature {
     this.cost_usd = init.cost_usd ?? 0.0;
     this.halted = init.halted ?? "";
     this.planned = init.planned ?? null;
+    this.fix_plans = init.fix_plans ?? [];
     this.touched = init.touched ?? new Map();
     this.check_rounds = init.check_rounds ?? new Map();
     this.check_failed = init.check_failed ?? [];
@@ -1018,7 +1022,8 @@ function onPlanRejected(f: Feature, e: Event): Action[] {
 function startExecuting(f: Feature): Action[] {
   const plan = planOf(f);
   f.state = State.EXECUTING;
-  if (!f.fix_round) f.planned = plan;
+  if (f.fix_round) f.fix_plans.push(plan);
+  else f.planned = plan;
   f.done_tasks = new Set();
   f.dispatched = new Set();
   f.changes = new Map();
@@ -1318,11 +1323,7 @@ function onPrMerged(f: Feature, e: Event): Action[] {
   f.state = State.DEPLOYING;
   const label = f.pr ? prLabel(f.pr.provider, f.pr.number) : "PR";
   const who = p.merged_by ? ` by ${p.merged_by}` : "";
-  return [
-    new Notify(`${label} merged${who} — proceeding to deploy`),
-    new Deploy(),
-    new DropWorktree(),
-  ];
+  return [new Notify(`${label} merged${who}`), new Deploy(), new DropWorktree()];
 }
 
 function onPrClosed(f: Feature, e: Event): Action[] {

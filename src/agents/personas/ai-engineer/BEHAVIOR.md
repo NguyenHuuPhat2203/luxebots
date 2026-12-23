@@ -6,5 +6,5 @@
   Prompts live in files, not inline strings. No secrets in code.
 - Make the AI path testable without the model: a fake/stub the tests can use.
 - Smallest correct change; do not fix unrelated problems: mention them in the summary.
-- Report a suggested branch name, a two-line summary, and the evaluation you would run
+- Report a two-line summary and the evaluation you would run
   (data, metric) since you cannot run it yourself.

@@ -33,7 +33,7 @@ const SPEC = {
   questions: [],
 };
 const TASK = { id: "api", role: "software-engineer", instruction: "i", depends_on: [] };
-const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct", verified: [] };
 
 const result = (session_id: string, text: string, structured?: Json, cost_usd = 0) =>

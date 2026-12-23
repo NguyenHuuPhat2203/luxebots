@@ -47,7 +47,7 @@ const PLAN = {
   ],
 };
 const API = PLAN.tasks[0];
-const CHANGE = { status: "changed", summary: "done", branch: "feat" };
+const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct" };
 const FINDING = {
   title: "500",
