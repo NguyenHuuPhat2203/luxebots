@@ -214,6 +214,20 @@ test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_tog
     assert.ok(done10.text.includes(seen));
   }
 
+  // a reviewer that looks again is given what it left to a person: only what it repeats is listed
+  const again10 = new Feature("F10", { state: State.STAGING, spec: SPEC, fix_round: 1 });
+  again10.reports.push(
+    [Role.QUALITY_ASSURANCE, { ...report, findings: [], verified: [] }],
+    [Role.DEVOPS_ENGINEER, { ...PASS, unverified: ["rotate the key"], verified: [] }],
+  );
+  const [qa10] = step(again10, newEvent("F10", EventKind.STAGING_READY)) as RunAgent[];
+  assert.match(qa10.instruction, /leave out what is settled now:\n- pytest stays green$/);
+  const [sec10] = step(again10, finished("F10", Role.QUALITY_ASSURANCE, PASS)) as RunAgent[];
+  assert.match(sec10.instruction, /leave out what is settled now:\n- rotate the key$/);
+  const kept = { ...PASS, unverified: ["rotate the key"] };
+  const [last10] = step(again10, finished("F10", Role.DEVOPS_ENGINEER, kept)) as AskHuman[];
+  assert.ok(last10.text.includes("- rotate the key") && !last10.text.includes("pytest stays"));
+
   // coders run together only on disjoint files and different roles
   const f11 = new Feature("F11", { bypass: true, state: State.PLANNING });
   const plan = {

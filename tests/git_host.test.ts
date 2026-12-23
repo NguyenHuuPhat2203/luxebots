@@ -691,6 +691,24 @@ test("test_gitlab_reads_the_notes_since_the_day_before_checks_developer_access_a
   assert.equal(await members.canWrite(by(null)), false);
 });
 
+test("test_a_request_s_description_is_read_and_replaced_on_both_hosts", async () => {
+  const GH = "https://api.github.com/repos/acme/web/pulls/5";
+  const GL = "https://gitlab.com/api/v4/projects/acme%2Fweb/merge_requests/5";
+  const hosts = [
+    [GitHubHost, "https://github.com", GH, "body", "PATCH"],
+    [GitLabHost, "https://gitlab.com", GL, "description", "PUT"],
+  ] as const;
+  for (const [Host, base, url, field, method] of hosts) {
+    const { fetchFn, calls } = routed([[/\/5$/, 200, { [field]: "old" }]]);
+    const host = new Host(base, "acme/web", "t", fetchFn);
+    assert.equal(await host.description(5), "old");
+    await host.setDescription(5, "new");
+    assert.deepEqual(calls.at(-1), { url, method, body: JSON.stringify({ [field]: "new" }) });
+    const none = routed([[/\/5$/, 200, { [field]: null }]]);
+    assert.equal(await new Host(base, "acme/web", "t", none.fetchFn).description(5), "");
+  }
+});
+
 test("test_github_says_how_a_pull_request_stands_and_what_failed_in_its_actions_with_the_end_of_each_log", async () => {
   const run = (id: number, status: string, conclusion: string | null) => ({
     id,
@@ -713,6 +731,24 @@ test("test_github_says_how_a_pull_request_stands_and_what_failed_in_its_actions_
     ["no workflow", [], null, []],
     ["all green", [ok, run(3, "completed", "skipped")], "passed", []],
     ["one red", [ok, bad], "failed", ["wf2"]],
+    [
+      "red for the push and for the request: told once",
+      [
+        { ...bad, id: 9, workflow_id: 1 },
+        { ...bad, workflow_id: 1 },
+      ],
+      "failed",
+      ["wf2"],
+    ],
+    [
+      "two workflows of one name",
+      [
+        { ...bad, id: 9, workflow_id: 1 },
+        { ...bad, workflow_id: 2 },
+      ],
+      "failed",
+      ["wf2", "wf2"],
+    ],
     ["timed out", [run(4, "completed", "timed_out")], "failed", ["wf4"]],
     ["one red, one still running: not over", [bad, run(5, "in_progress", null)], null, []],
     ["queued", [run(5, "queued", null)], null, []],

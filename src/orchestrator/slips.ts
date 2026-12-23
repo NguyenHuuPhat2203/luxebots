@@ -116,7 +116,7 @@ export function leftOpen(
     ...(f.spec?.acceptance_criteria ?? [])
       .filter((c) => c.verify !== "read" && !seen.has(c.text))
       .map((c) => c.text),
-    ...f.reports.flatMap(([, r]) => r.unverified),
+    ...[...latest.values()].flatMap((r) => r.unverified), // it was asked to repeat what still stands (`leftBy`)
   ]);
   const parts: string[] = [];
   if (open.length > 0) parts.push(`Not fixed:\n${findingsText(open)}`);
@@ -193,6 +193,16 @@ export function changeText(change: TaskChange, would = ""): string {
   }
   if (hints && hints.length > 0) body += `\n\nAlso:\n${hints.map((h) => `- ${h}`).join("\n")}`;
   return body;
+}
+
+/** For a reviewer that looks again: what its last review left to a person, since only its new report counts. */
+export function leftBy(f: Feature, role: Role): string {
+  const left = new Map(f.reports).get(role)?.unverified ?? [];
+  if (left.length === 0) return "";
+  return (
+    "\n\nYour last review left these for a person to check. Repeat in unverified each one that" +
+    ` still needs a person; leave out what is settled now:\n${left.map((x) => `- ${x}`).join("\n")}`
+  );
 }
 
 /**
