@@ -150,12 +150,12 @@ docs(readme): add the README and the MIT license
 - The title is the main commit's line, in the same `type(scope): message` form.
 - The body has three parts: **Why** (the problem, with what was observed), **What** (the change, by behaviour), **Verification** (each command that was run with its numbers, and what was **not** checked).
 - A pull request that changes behaviour carries the architecture docs, `guide.html` and the diagrams it affects in the same pull request, not later.
-- It is merged with a **merge commit** (`Merge pull request #N from <owner>/<branch>`), as all four merged so far were. No squash: the history keeps each commit.
+- It is merged with a **merge commit** whose title is the pull request's title and its number (`type(scope): message (#N)`) and whose message lists what changed (`gh pr merge N --merge --subject … --body-file …`). No squash: the history keeps each commit.
 - No force-push to `main`. A direct push to `main` happens only when the repo's owner decides it, and it must be a fast-forward.
 
 ### The commits luxebots makes in a user's repo
 
-These are not this project's own commits. When a feature ships, luxebots commits on the branch `luxebots/<fid>-<4 hex>[-<slug>]` with the first line `feat(<fid>): <the feature's title>` and a body of one line per task (`commitText` in `src/orchestrator/ship.ts`).
+These are not this project's own commits. When a feature ships, luxebots commits on the branch `luxebots/<fid>-<4 hex>[-<slug>]` with the first line `feat(<fid>): <the feature's title>` and a body of one line per task (`commitText` in `src/orchestrator/ship.ts`). A push after a fix round is `fix(<fid>): <its first change>` with a line for each change of that push only.
 
 ## 12. Before opening a pull request
 

@@ -85,6 +85,9 @@ export interface GitHost {
   findOpenPR(branch: string, base: string): Promise<FeaturePR | null>;
   createPR(input: CreatePRInput): Promise<FeaturePR>;
   getPR(number: number): Promise<FeaturePR>;
+  /** The request's text as it is now (a human may have edited it), and a new one in its place. */
+  description(number: number): Promise<string>;
+  setDescription(number: number, text: string): Promise<void>;
   health(number: number): Promise<PRHealth>;
   /** What failed in those runs, for an agent to read: each failed job with the end of its log. */
   failedJobs(runs: readonly FailedRun[]): Promise<string>;
@@ -496,6 +499,18 @@ export class GitLabHost implements GitHost {
     return this.mapMR(await call(this.api, `${this.project}/merge_requests/${number}`));
   }
 
+  async description(number: number): Promise<string> {
+    const d = await call(this.api, `${this.project}/merge_requests/${number}`);
+    return strOrNull(asObj(d, "GitLab MR").description) ?? "";
+  }
+
+  async setDescription(number: number, text: string): Promise<void> {
+    await call(this.api, `${this.project}/merge_requests/${number}`, {
+      method: "PUT",
+      body: JSON.stringify({ description: text }),
+    });
+  }
+
   async health(number: number): Promise<PRHealth> {
     const d = asObj(await call(this.api, `${this.project}/merge_requests/${number}`), "GitLab MR");
     const p = d.head_pipeline;
@@ -696,6 +711,18 @@ export class GitHubHost implements GitHost {
     return this.mapPR(await call(this.api, `${this.repo}/pulls/${number}`));
   }
 
+  async description(number: number): Promise<string> {
+    const d = await call(this.api, `${this.repo}/pulls/${number}`);
+    return strOrNull(asObj(d, "GitHub PR").body) ?? "";
+  }
+
+  async setDescription(number: number, text: string): Promise<void> {
+    await call(this.api, `${this.repo}/pulls/${number}`, {
+      method: "PATCH",
+      body: JSON.stringify({ body: text }),
+    });
+  }
+
   /**
    * ponytail: GitHub Actions only. Another CI reports check runs, which a fine-grained token
    * cannot read at all; read `/commits/<sha>/check-runs` too when GitHub gives it that right.
@@ -717,8 +744,11 @@ export class GitHubHost implements GitHost {
       const unread = `the token may not read GitHub Actions (give it Actions: read): ${e.message}`;
       return { head, checks: null, failed: [], conflict, unread };
     }
+    // a workflow that runs for the push and for the pull request fails twice the same way: its newest run (they come first) is told
+    const workflow = (r: JsonObj) => r.workflow_id ?? r.name;
     const failed = runs
       .filter((r) => FAILED.includes(String(r.conclusion)))
+      .filter((r, i, all) => all.findIndex((x) => workflow(x) === workflow(r)) === i)
       .map((r) => ({
         id: Number(r.id),
         name: strOrNull(r.name) ?? "workflow",
@@ -948,6 +978,8 @@ export class FakeGitHost implements GitHost {
   /** what the bot said, in order */
   readonly replies: { number: number; on: "issue" | "pr"; body: string }[] = [];
   private readonly stands = new Map<number, PRHealth>();
+  /** the text of each request, as the host holds it */
+  readonly texts = new Map<number, string>();
   /** how many times the bot read the comments, and the requests it asked the reviews of last */
   commentCalls = 0;
   lastPrs: number[] = [];
@@ -1011,7 +1043,16 @@ export class FakeGitHost implements GitHost {
       merge_commit: null,
     };
     this.prs.set(num, pr);
+    this.texts.set(num, input.body);
     return { ...pr };
+  }
+
+  async description(number: number): Promise<string> {
+    return this.texts.get(number) ?? "";
+  }
+
+  async setDescription(number: number, text: string): Promise<void> {
+    this.texts.set(number, text);
   }
 
   async getPR(number: number): Promise<FeaturePR> {

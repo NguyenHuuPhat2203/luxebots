@@ -22,7 +22,7 @@ import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { BOT_MARKER, BOT_SIGN } from "../src/orchestrator/bot.ts";
 import { record } from "../src/orchestrator/record.ts";
 import { Orchestrator } from "../src/orchestrator/service.ts";
-import { commitText } from "../src/orchestrator/ship.ts";
+import { commitText, marked, redescribed } from "../src/orchestrator/ship.ts";
 import { prBody } from "../src/orchestrator/slips.ts";
 import {
   DEFAULT_LIMITS,
@@ -381,6 +381,17 @@ test("test_prBody_carries_the_request_spec_changes_checks_and_qa_notes_names_the
       assert.ok(!text.includes(token), `${token} in ${text}`);
     }
   }
+});
+
+test("test_a_description_keeps_what_a_human_wrote_and_one_without_the_marks_is_left_alone", () => {
+  const old = marked("old");
+  assert.equal(redescribed(old, "new"), marked("new"));
+  assert.equal(redescribed(`a\n${old}\nb`, "$& new"), `a\n${marked("$& new")}\nb`);
+  assert.equal(redescribed(marked(`x ${marked("quoted")}`), "new"), marked("new"));
+  const cut = old.slice(0, -5);
+  const turned = `${old.slice(-26)}${old}`.slice(0, 60);
+  for (const text of ["", "a human's own", cut, turned])
+    assert.equal(redescribed(text, "new"), text);
 });
 
 // --- Integration tests (local bare remote + FakeBrain + FakeGitHost) ---------
@@ -1082,7 +1093,7 @@ test("test_the_bot_starts_one_feature_for_the_mention_of_a_writer_and_neither_a_
   await orch.decide(fid, true);
   await orch.waitIdle();
   assert.equal(orch.feature(fid).state, State.WAITING_MERGE);
-  assert.ok(env.fakeHost.created[0].body.startsWith("Closes #7\n"));
+  assert.ok(env.fakeHost.created[0].body.startsWith("<!-- luxebots:start -->\nCloses #7\n"));
 
   // the bot switch and its cursor survive a restart
   const again = await orchestrate(env, { now: () => T0 + 3600_000 });
@@ -1262,6 +1273,11 @@ test("test_an_open_requests_failed_ci_and_conflicts_are_told_once_and_fixed_on_i
   assert.equal(notes("the checks of MR !1 pass now"), 1);
   assert.equal(orch.feature(fid).pr?.conflict, false);
 
+  // a human writes around luxebots' part of the description
+  const first = await env.fakeHost.description(1);
+  assert.ok(first.includes("Implemented app.txt") && !first.includes("### t2"), first);
+  await env.fakeHost.setDescription(1, `Read me first\r\n${first}\nSee also !9`);
+
   // main changes the same file: the fix round gets the log and the conflict, with the markers in place
   writeFileSync(path.join(env.repo, "app.txt"), "from main\n", "utf-8");
   gitSync(env.repo, ["add", "app.txt"]);
@@ -1299,6 +1315,17 @@ test("test_an_open_requests_failed_ci_and_conflicts_are_told_once_and_fixed_on_i
     "built in worktree\nfixed",
   );
   assert.equal(gitSync(env.bare, ["rev-list", "--count", `refs/heads/${branch}..main`]), "0");
+  // the commit, the note and the description say what this push brought; the human's words stay
+  const message = () => gitSync(env.bare, ["log", "-1", "--format=%B", `refs/heads/${branch}`]);
+  assert.equal(message(), `fix(${fid}): Fixed\n\n- t2: Fixed`);
+  assert.equal(notes("Opened MR !1"), 1);
+  assert.equal(notes(`Pushed the fix to MR !1 (${url})`), 1);
+  const second = await env.fakeHost.description(1);
+  assert.ok(
+    second.startsWith("Read me first\r\n<!--") && second.endsWith("-->\nSee also !9"),
+    second,
+  );
+  assert.ok(second.includes("### t1") && second.includes("### t2\nFixed"), second);
 
   // with the bot on a red CI starts the round by itself, until the rounds are used up
   // (and jobs the token may not read do not stop it: the run is named)
@@ -1321,8 +1348,14 @@ test("test_an_open_requests_failed_ci_and_conflicts_are_told_once_and_fixed_on_i
   await assert.rejects(orch.fix(fid, "x"), {
     message: `feature ${fid} is done_gate: only one with an open MR/PR is fixed`,
   });
+  // a host that refuses the new description does not undo the push
+  env.fakeHost.setDescription = async () => {
+    throw new GitHostError("GitLab HTTP 403: no", 403);
+  };
   await orch.decide(fid, true);
   await orch.waitIdle();
+  assert.equal(notes("the description of !1 was not updated: GitLab HTTP 403: no"), 1);
+  assert.equal(message(), `fix(${fid}): Fixed\n\n- t3: Fixed`);
   env.fakeHost.setHealth(1, { head: "ddd4444", ...red });
   await look();
   await orch.waitIdle();

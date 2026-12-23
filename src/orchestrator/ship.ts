@@ -44,12 +44,32 @@ import {
 /** A feature id as a folder name: nothing in it climbs out of the folder it is joined to. */
 export const FEATURE_ID = /^[a-z0-9][a-z0-9_-]*$/i;
 
-/** The message of the commit a feature's work is pushed as: `feat(<id>): <title>`, then one line for each task's change. */
+/**
+ * The message of the commit a feature's work is pushed as: `feat(<id>): <title>`, then one line for
+ * each task's change. Pushed again after a fix round: `fix(<id>): <the first change>` and only the
+ * changes since the push before.
+ */
 export function commitText(f: Readonly<Feature>): string {
-  const subject = `feat(${f.id}): ${title(f, 72)}`;
-  const changes = f.shipped.size > 0 ? f.shipped : f.changes;
-  const body = [...changes].map(([task, c]) => `- ${task}: ${oneLine(c.summary) || "no summary"}`);
+  const changes = [...(f.shipped.size > 0 ? f.shipped : f.changes)].slice(f.pushed);
+  const fix = f.pushed > 0 && oneLine(changes[0]?.[1].summary ?? "", 72);
+  const subject = fix ? `fix(${f.id}): ${fix}` : `feat(${f.id}): ${title(f, 72)}`;
+  const body = changes.map(([task, c]) => `- ${task}: ${oneLine(c.summary) || "no summary"}`);
   return redactTokens(body.length > 0 ? `${subject}\n\n${body.join("\n")}` : subject);
+}
+
+const START = "<!-- luxebots:start -->";
+const END = "<!-- luxebots:end -->";
+
+/** luxebots' part of a request's description, between marks a reader does not see: what a later push replaces. */
+export const marked = (body: string): string => `${START}\n${body}\n${END}`;
+
+/** `text` with luxebots' part now `body` and what a human wrote around it kept; as it is when it has no such part. */
+export function redescribed(text: string, body: string): string {
+  const from = text.indexOf(START);
+  const to = text.lastIndexOf(END);
+  return from < 0 || to < from
+    ? text
+    : text.slice(0, from) + marked(body) + text.slice(to + END.length);
 }
 
 /** What `Shipping` works with. */
@@ -244,11 +264,12 @@ export class Shipping {
   ): Promise<Event> {
     const decl = this.declared();
     const message = commitText(f);
+    const body = prBody(f, this.limits);
     const request = {
       branch: git.branch,
       base: git.base,
       title: redactTokens(title(f, 120)),
-      body: prBody(f, this.limits),
+      body: marked(body),
       draft: decl?.draft ?? false,
       labels: decl?.labels ?? [],
     };
@@ -263,8 +284,9 @@ export class Shipping {
           auth: to.auth,
           signal,
         });
-        const pr =
-          (await to.host.findOpenPR(git.branch, git.base)) ?? (await to.host.createPR(request));
+        const open = await to.host.findOpenPR(git.branch, git.base);
+        if (open) await this.redescribe(f.id, to, open, body);
+        const pr = open ?? (await to.host.createPR(request));
         await this.git?.setError(to.ref.provider, "");
         return newEvent(f.id, EventKind.PR_OPENED, {
           provider: pr.provider,
@@ -286,6 +308,23 @@ export class Shipping {
         await this.notify(f.id, `PR shipping failed (${reason}); ${again}`);
         await this.sleep(delay * 1000, signal);
       }
+    }
+  }
+
+  /** An open request says what was pushed to it since. The push is done: a description the host refuses is told, not tried again. */
+  private async redescribe(
+    feature_id: string,
+    to: Resolved,
+    pr: FeaturePR,
+    body: string,
+  ): Promise<void> {
+    try {
+      const text = await to.host.description(pr.number);
+      const next = redescribed(text, body);
+      if (next !== text) await to.host.setDescription(pr.number, next);
+    } catch (e) {
+      const why = to.scrub(errorText(e));
+      await this.notify(feature_id, `the description of ${pr.ref} was not updated: ${why}`);
     }
   }
 

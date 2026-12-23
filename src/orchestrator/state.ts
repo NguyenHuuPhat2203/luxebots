@@ -39,6 +39,7 @@ import {
   doneText,
   dump,
   findingsText,
+  leftBy,
   reviewText,
   shotsOf,
   specText,
@@ -420,6 +421,7 @@ interface FeatureInit {
   runs?: Run[];
   git?: FeatureGit | null;
   pr?: FeaturePR | null;
+  pushed?: number;
   issue?: IssueRef | null;
   asked?: string;
   budget?: number | null;
@@ -482,6 +484,8 @@ export class Feature {
   git: FeatureGit | null;
   /** Opened/merged/closed MR or PR associated with this feature, else null. */
   pr: FeaturePR | null;
+  /** How many of the `shipped` changes its branch on the host has. */
+  pushed: number;
   /** The issue a repo bot started it from, else null. */
   issue: IssueRef | null;
   /** What a human asked to change in the finished work, when that is what this fix round is for; else "". */
@@ -524,6 +528,7 @@ export class Feature {
     this.runs = init.runs ?? [];
     this.git = init.git ?? null;
     this.pr = init.pr ?? null;
+    this.pushed = init.pushed ?? 0;
     this.issue = init.issue ?? null;
     this.asked = init.asked ?? "";
     this.budget = init.budget ?? null;
@@ -1146,7 +1151,7 @@ function onStagingReady(f: Feature): Action[] {
 /** Run a reviewer (`reviewText`: what it is asked). */
 function review(f: Feature, role: Role): Action[] {
   f.state = reviewState(role);
-  return [new RunAgent(role, reviewText(f, role))];
+  return [new RunAgent(role, reviewText(f, role) + leftBy(f, role))];
 }
 
 /**
@@ -1221,7 +1226,7 @@ function onBugsRejected(f: Feature, e: Event): Action[] {
   return [
     new RunAgent(
       role,
-      `Review again. The human disagrees with these findings: ${payloadOf(e, EventKind.REJECTED).reason}\n${dump(f.findings)}`,
+      `Review again. The human disagrees with these findings: ${payloadOf(e, EventKind.REJECTED).reason}\n${dump(f.findings)}${leftBy(f, role)}`,
     ),
   ];
 }
@@ -1238,6 +1243,8 @@ function onDoneApproved(f: Feature): Action[] {
 function onPrOpened(f: Feature, e: Event): Action[] {
   const p = payloadOf(e, EventKind.PR_OPENED);
   const reopened = f.pr !== null;
+  const said = f.pr?.number === p.number ? "Pushed the fix to" : "Opened";
+  f.pushed = f.shipped.size;
   f.state = State.WAITING_MERGE;
   f.halted = "";
   f.pr = {
@@ -1253,8 +1260,8 @@ function onPrOpened(f: Feature, e: Event): Action[] {
     merge_commit: null,
   };
   const label = prLabel(p.provider, p.number);
-  const said = new Notify(`Opened ${label} (${p.url}) — waiting for merge into ${p.base}`);
-  return reopened ? [said, new Repushed()] : [said];
+  const note = new Notify(`${said} ${label} (${p.url}) — waiting for merge into ${p.base}`);
+  return reopened ? [note, new Repushed()] : [note];
 }
 
 /** A fix round for what a human asked (`asked`), planned like the integration findings of `onBugsConfirmed`. Every gate is a human's again. */
