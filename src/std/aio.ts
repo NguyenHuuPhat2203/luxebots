@@ -89,6 +89,52 @@ export class Lock {
   }
 }
 
+/**
+ * At most `limit()` holders at a time, FIFO. The limit is read each time one comes, so it may
+ * change meanwhile; a raised one lets the waiters in at the next move.
+ */
+export class Slots {
+  private readonly limit: () => number;
+  private max = 0;
+  private taken = 0;
+  private readonly waiters: Array<() => void> = [];
+
+  constructor(limit: () => number) {
+    this.limit = limit;
+  }
+
+  /** `signal` only ends the wait for a slot, not `fn`. `waits` is told the limit before a wait. */
+  async run<T>(
+    fn: () => Promise<T>,
+    signal?: AbortSignal,
+    waits?: (limit: number) => Promise<void>,
+  ): Promise<T> {
+    this.max = this.limit();
+    this.next();
+    if (this.full()) await waits?.(this.max);
+    if (this.full())
+      await park(this.waiters, signal); // who wakes it has taken the slot for it
+    else this.taken += 1;
+    try {
+      return await fn();
+    } finally {
+      this.taken -= 1;
+      this.next();
+    }
+  }
+
+  private full(): boolean {
+    return this.waiters.length > 0 || this.taken >= this.max;
+  }
+
+  private next(): void {
+    while (this.waiters.length > 0 && this.taken < this.max) {
+      this.taken += 1;
+      this.waiters.shift()?.();
+    }
+  }
+}
+
 /** asyncio.Queue (unbounded): `get` waits for an item. */
 export class Queue<T> {
   private items: T[] = [];

@@ -1,11 +1,12 @@
 /**
  * What `/settings` keeps, edited from the chat box: per-role model/effort overrides, how long
  * agents' conversations stay cached, whether the gated flow is on, which tool calls ask a
- * human first, and whether a watchdog reviews the chat developer's turns (and on which model).
+ * human first, whether a watchdog reviews the chat developer's turns (and on which model), what a
+ * feature may cost, and how many of the features' agents work at once.
  *
  * Precedence when a role is spawned: this file > the feature's (or lobby's) picked model.
  */
-import { readJson, writeJson } from "../std/compat.ts";
+import { fixed, readJson, writeJson } from "../std/compat.ts";
 import {
   ALIASES,
   type Approval,
@@ -19,6 +20,9 @@ import {
 
 /** The model the watchdog runs on unless `/settings watchdog on <model>` names another. */
 export const WATCHDOG_MODEL = ALIASES.haiku;
+
+/** How many of the features' agents work at once on a personal install unless `/settings parallel` says otherwise. */
+export const PARALLEL = 4;
 
 /** What an approval mode means, as `/settings` says it. */
 export const APPROVAL_NOTE: Record<Approval, string> = {
@@ -40,6 +44,8 @@ interface Data {
   flows?: { on: boolean };
   approval?: { mode: string };
   watchdog?: { model: string };
+  cost?: { usd: number };
+  parallel?: { agents: number };
 }
 
 const SWITCHES = ["cache", "flows", "approval"];
@@ -75,6 +81,11 @@ function read(held: Record<string, unknown>): Data {
   const { watchdog } = held;
   if (isObject(watchdog) && typeof watchdog.model === "string") {
     data.watchdog = { model: watchdog.model };
+  }
+  const { cost, parallel } = held;
+  if (isObject(cost) && typeof cost.usd === "number" && cost.usd > 0) data.cost = { usd: cost.usd };
+  if (isObject(parallel) && Number.isInteger(parallel.agents) && Number(parallel.agents) > 0) {
+    data.parallel = { agents: Number(parallel.agents) };
   }
   return data;
 }
@@ -153,6 +164,30 @@ export class Settings {
     this.save(data);
   }
 
+  /** What a feature may cost in USD before it halts; null: the default (`Limits.max_cost_usd`). */
+  costLimit(): number | null {
+    return this.load().cost?.usd ?? null;
+  }
+
+  setCostLimit(usd: number | null): void {
+    const data = this.load();
+    if (usd === null) delete data.cost;
+    else data.cost = { usd };
+    this.save(data);
+  }
+
+  /** How many of the features' agents work at once, over every project; null: the default. */
+  parallel(): number | null {
+    return this.load().parallel?.agents ?? null;
+  }
+
+  setParallel(agents: number | null): void {
+    const data = this.load();
+    if (agents === null) delete data.parallel;
+    else data.parallel = { agents };
+    this.save(data);
+  }
+
   describe(): string {
     const data = this.load();
     const lines = Object.entries(data.roles).map(
@@ -165,6 +200,10 @@ export class Settings {
       `flows: feature flow ${this.flowsOn() ? "on" : "off"}`,
       ...(data.watchdog
         ? [`watchdog: reviews the developer's turns on ${data.watchdog.model}`]
+        : []),
+      ...(data.cost ? [`cost: a feature halts over ${fixed(data.cost.usd, 2)} USD`] : []),
+      ...(data.parallel
+        ? [`parallel: at most ${data.parallel.agents} of the features' agents work at once`]
         : []),
     ];
     if (lines.length === 0) {

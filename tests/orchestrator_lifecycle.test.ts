@@ -1,6 +1,6 @@
 /** What a human does to a feature beside its gates: retry what failed, cancel it, send finished work back. */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
@@ -135,6 +135,17 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
     "run business-analyst -",
   ]);
 
+  // what the human says goes to every agent that starts, also one the kept work leads to; with none, it is not lost in silence
+  const say = newEvent(F, EventKind.RETRY, { reason: "use the old API" });
+  const told = "\n\nThe human says, before you go on: use the old API";
+  assert.equal(run(walk([...halted, say]).last, "api").instruction, `do api${RETRIED}${told}`);
+  assert.equal(run(walk([...halted, say]).last, "ui").instruction, `do ui${RETRIED}${told}`);
+  const costly = [START, done(Role.BUSINESS_ANALYST, SPEC, null, 99), say];
+  assert.ok(run(walk(costly).last).instruction.endsWith(told));
+  const gated = newEvent(F, EventKind.REQUESTED, { request: "export" });
+  const asked = walk([gated, done(Role.BUSINESS_ANALYST, SPEC, null, 99), say]);
+  assert.deepEqual(asked.did, ["notify", "ask spec -", "notify"]);
+
   // a retry of a feature that did not halt changes nothing
   assert.deepEqual(walk([...PLANNED, RETRY]).did, ["notify"]);
   assert.equal(walk([...PLANNED, RETRY]).f.state, State.EXECUTING);
@@ -167,6 +178,13 @@ test("test_a_retry_over_the_cost_limit_keeps_the_paid_work_and_allows_that_much_
   const again = [...over, RETRY, done(Role.TECH_LEAD, { tasks: [API] }, null, 10.5)];
   assert.equal(walk(again, limits).f.halted, "cost 20.51 USD over limit 20.01");
   assert.deepEqual(walk([...again, RETRY], limits).did, ["notify", "run software-engineer api"]);
+
+  // a limit the settings named is the feature's own, whatever the default is when its log is read again
+  const named = newEvent(F, EventKind.REQUESTED, { request: "export", bypass: true, budget: 2 });
+  const small = [named, done(Role.BUSINESS_ANALYST, SPEC, null, 3)];
+  assert.equal(walk(small, limits).f.halted, "cost 3.00 USD over limit 2.00");
+  const more = newEvent(F, EventKind.RETRY, { budget: 4 });
+  assert.equal(walk([...small, more], limits).f.budget, 7);
 
   // a retry below the limit does not raise it
   assert.equal(walk([START, failed(Role.BUSINESS_ANALYST, null, 1), RETRY], limits).f.budget, null);
@@ -402,7 +420,10 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
   };
   const srv = await startServer(app);
   try {
-    assert.equal(await say("/retry"), "usage: /retry [<feature>]; stopped: none");
+    assert.equal(
+      await say("/retry"),
+      "usage: /retry [<feature> [<what to do differently>]]; stopped: none",
+    );
     assert.equal(await say("/cancel"), "usage: /cancel <feature> [<why>]");
     assert.match(await say("/retry deadbeef"), /no feature deadbeef/);
 
@@ -434,11 +455,77 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
     assert.equal(project.orch.feature(fid).halted, "cancelled: not needed");
     assert.deepEqual(await post("nope/cancel"), [409, { error: "no feature nope" }]);
 
+    // the settings' limits: a feature keeps the cost limit it started with
+    await say("/settings cost 3");
+    brain.queue(newBrainResult({ session_id: "s", text: "", structured: null }));
+    const twice = await halt();
+    await say("/settings cost default");
+    assert.equal(project.orch.feature(twice).budget, 3);
+    brain.queue(newBrainResult({ session_id: "s", text: "", structured: SPEC }));
+    assert.equal(await say(`/retry ${twice} keep it small`), `feature ${twice} goes on`);
+    await project.orch.waitIdle();
+    assert.match(brain.requests.at(-1)?.instruction ?? "", /before you go on: keep it small/);
+
     // the reason may be several words on the command line too
     const other = await project.orch.startFeature("again", { chat: "" });
     assert.equal(await say(`/cancel ${other} no longer wanted`), `feature ${other} cancelled`);
     assert.equal(project.orch.feature(other).halted, "cancelled: no longer wanted");
   } finally {
+    await srv.close();
+  }
+});
+
+test("test_the_agents_of_every_project_share_one_count_of_those_at_work_and_a_stopped_wait_starts_nothing", async () => {
+  const root = tmpDir();
+  let gate = new Signal();
+  let atWork = 0;
+  let most = 0;
+  class Holding extends FakeBrain {
+    override async run(r: BrainRequest, _t?: Trace, signal?: AbortSignal): Promise<BrainResult> {
+      this.requests.push(r);
+      atWork += 1;
+      most = Math.max(most, atWork);
+      try {
+        await gate.wait(signal);
+      } finally {
+        atWork -= 1;
+      }
+      return newBrainResult({ session_id: "s", text: "", structured: SPEC });
+    }
+  }
+  const brain = new Holding();
+  const { app, projects, project } = personalApp(root, brain);
+  const srv = await startServer(app);
+  try {
+    const elsewhere = path.join(root, "other");
+    mkdirSync(elsewhere);
+    const other = projects.for("", elsewhere);
+    project.settings.setParallel(1);
+    const one = await project.orch.startFeature("first");
+    await until("the first agent is at work", () => brain.requests.length === 1);
+    const two = await other.orch.startFeature("second");
+    const three = await other.orch.startFeature("third");
+    const said = (fid: string) =>
+      other.log
+        .load(fid)
+        .some((m) => m.type === "notify" && /waits its turn: at most 1 of/.test(m.text));
+    await until("both say that they wait", () => said(two) && said(three));
+    assert.equal(brain.requests.length, 1);
+
+    // one that waits is stopped: it never starts, and the next in line does
+    assert.equal(other.orch.stopRun(two, Role.BUSINESS_ANALYST), true);
+    await until("stopped", () => other.orch.feature(two).state === State.HALTED);
+    const first = gate;
+    gate = new Signal();
+    first.set();
+    await until("the third is at work", () => brain.requests.length === 2);
+    assert.equal(project.orch.feature(one).state, State.SPEC_GATE);
+    gate.set();
+    await other.orch.waitIdle();
+    assert.equal(other.orch.feature(three).state, State.SPEC_GATE);
+    assert.deepEqual([brain.requests.length, most], [2, 1]);
+  } finally {
+    gate.set();
     await srv.close();
   }
 });

@@ -88,7 +88,7 @@ export const EventKind = {
   REQUESTED: "requested", // {request, bypass}
   AGENT_FINISHED: "agent_finished", // {role, task_id?, output, cost_usd}
   AGENT_FAILED: "agent_failed", // {role, task_id?, reason, cost_usd?}
-  RETRY: "retry", // a human starts a halted feature's failed work again
+  RETRY: "retry", // {reason?, budget?}: a human starts a halted feature's failed work again
   CANCELLED: "cancelled", // {reason?}: a human ends the feature where it is
   APPROVED: "approved", // {gate, task_id?}
   REJECTED: "rejected", // {gate, task_id?, reason, redo?}
@@ -119,7 +119,8 @@ export type Payloads = {
   requested: Requested;
   agent_finished: Finished;
   agent_failed: Failed;
-  retry: Record<string, never>;
+  /** `reason`: what the human tells the agents that start again; `budget`: what it may cost more, in USD, when it was over its limit */
+  retry: { reason?: string; budget?: number };
   cancelled: { reason?: string };
   approved: Answered & { gate: Gate };
   /** `redo`: at the done gate, a fix round for `reason`; without it (older logs) the feature is declined */
@@ -175,6 +176,8 @@ type Requested = {
   git?: FeatureGit;
   /** the issue the repo bot started it from (older logs have none) */
   issue?: IssueRef;
+  /** what it may cost in USD (`/settings cost`), as it read when the feature started; none: `Limits.max_cost_usd` */
+  budget?: number;
 };
 type Finished = {
   role: Role;
@@ -480,7 +483,7 @@ export class Feature {
   issue: IssueRef | null;
   /** What a human asked to change in the finished work, when that is what this fix round is for; else "". */
   asked: string;
-  /** What it may cost in USD since a human retried it over its limit; null: `Limits.max_cost_usd`. */
+  /** What it may cost in USD, when the settings named it or a human retried it over its limit; null: `Limits.max_cost_usd`. */
   budget: number | null;
   /** The work started and not answered yet, by what answers it (see `track`): a failed run stays, for `/retry`. */
   open: Map<string, Action>;
@@ -543,6 +546,10 @@ export class Feature {
     return f;
   }
 }
+
+/** Whether `f` costs more than it may, with `more` USD not counted in it yet. */
+export const overCost = (f: Readonly<Feature>, limits: Limits, more = 0): boolean =>
+  f.cost_usd + more > (f.budget ?? limits.max_cost_usd);
 
 /** Neither deployed, halted nor declined: still on its way. */
 export const isOpen = (f: Feature): boolean =>
@@ -677,8 +684,8 @@ function advance(f: Feature, e: Event, limits: Limits): Action[] {
       f.stopped.late.push(e);
       return [new Notify(`${p.role} finished after the halt: kept for /retry ${f.id}`)];
     }
-    const limit = f.budget ?? limits.max_cost_usd;
-    if (f.cost_usd > limit) {
+    if (overCost(f, limits)) {
+      const limit = f.budget ?? limits.max_cost_usd;
       const out = halt(f, `cost ${fixed(f.cost_usd, 2)} USD over limit ${fixed(limit, 2)}`);
       f.stopped?.late.push(e); // paid for: a retry goes on from it
       return out;
@@ -787,24 +794,26 @@ function decline(f: Feature, reason: string, where = ""): Action[] {
 
 /**
  * A human retries a halted feature: it is back where it was, takes what finished meanwhile, and
- * starts again each run that was never answered. Over its cost limit it may spend that much again.
+ * starts again each run that was never answered, told what the human says. Over its cost limit it
+ * may spend that much again.
  */
-function onRetry(f: Feature, _e: Event, limits: Limits): Action[] {
+function onRetry(f: Feature, e: Event, limits: Limits): Action[] {
   if (f.stopped === null) return [new Notify("ignored retry: its event log cannot be replayed")];
+  const { reason = "", budget = limits.max_cost_usd } = payloadOf(e, EventKind.RETRY);
   const { state, late } = f.stopped;
   const again = [...f.open.values()];
   f.state = state;
   f.halted = "";
   f.stopped = null;
   const out: Action[] = [];
-  if (f.cost_usd > (f.budget ?? limits.max_cost_usd)) {
-    f.budget = f.cost_usd + limits.max_cost_usd;
+  if (overCost(f, limits)) {
+    f.budget = f.cost_usd + budget;
     out.push(new Notify(`retried over its cost limit: it may now cost ${fixed(f.budget, 2)} USD`));
   }
-  for (const e of late) {
+  for (const done of late) {
     // its cost and its run were counted when it came in
-    const handler = HANDLERS.get(`${f.state}|${e.kind}`);
-    if (handler !== undefined) out.push(...handler(f, e, limits));
+    const handler = HANDLERS.get(`${f.state}|${done.kind}`);
+    if (handler !== undefined) out.push(...handler(f, done, limits));
   }
   for (const a of again) {
     if (a.kind !== "run_agent") {
@@ -815,7 +824,14 @@ function onRetry(f: Feature, _e: Event, limits: Limits): Action[] {
     // its undo ran when the rework first started: again, it would undo the rework's own writes
     out.push(new RunAgent(a.role, said, a.task_id, false));
   }
-  return out;
+  if (!reason) return out;
+  if (!out.some((a) => a.kind === "run_agent")) {
+    return [...out, new Notify("no agent starts now, so none was told: say it at the gate")];
+  }
+  const told = `\n\nThe human says, before you go on: ${reason}`;
+  return out.map((a) =>
+    a.kind === "run_agent" ? new RunAgent(a.role, a.instruction + told, a.task_id, a.undo) : a,
+  );
 }
 
 /** The spec or plan a human changed before approving; null when they sent nothing. */
@@ -853,6 +869,7 @@ function onRequested(f: Feature, e: Event): Action[] {
   if (p.git) {
     f.git = { branch: p.git.branch, base: p.git.base, remote: p.git.remote };
   }
+  if (p.budget) f.budget = p.budget;
   if (p.issue) f.issue = { provider: p.issue.provider, number: p.issue.number, url: p.issue.url };
   if (!f.steps.has("spec")) {
     return startPlanning(f, `Plan this request (this flow writes no spec):\n${f.request}`);

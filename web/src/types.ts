@@ -29,6 +29,9 @@ export const MODELS = [
 export const EFFORTS = ["auto", "low", "medium", "high"];
 /** The prompt cache lifetimes: `default`, then TTLS of src/core/domain.ts. */
 export const CACHES = ["default", "5m", "1h"];
+/** What the Models tab offers for `/settings cost` (USD) and `/settings parallel`; the command takes any. */
+export const COSTS = ["default", "5", "10", "20", "50", "100", "200"];
+export const PARALLELS = ["default", "1", "2", "3", "4", "6", "8"];
 /** What `/settings approval` takes (= APPROVALS in src/core/domain.ts), each with what the developer asks the human before. */
 export const APPROVALS = [
   { mode: "yolo", asks: "nothing, every tool runs" },

@@ -129,12 +129,15 @@ export function featureCommands(
         .chatFeatures(chat)
         .filter((f) => f.state === State.HALTED || f.state === State.SHIP_FAILED)
         .map((f) => f.id);
-      const fid = arg.trim() || (stopped.length === 1 ? stopped[0] : "");
+      const [named, what] = partition(arg);
+      const fid = named || (stopped.length === 1 ? stopped[0] : "");
       if (!fid) {
-        await say(`usage: /retry [<feature>]; stopped: ${stopped.join(", ") || "none"}`);
+        await say(
+          `usage: /retry [<feature> [<what to do differently>]]; stopped: ${stopped.join(", ") || "none"}`,
+        );
         return false;
       }
-      await orch.retry(fid);
+      await orch.retry(fid, what.trim());
       return say(`feature ${fid} goes on`);
     },
     "/fix": async (arg, { say }) => {

@@ -86,7 +86,11 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
 
   return [
     [["GET"], /^\/api\/features$/, features],
-    [["POST"], /^\/api\/features\/(?<id>[^/]+)\/retry$/, act((p, fid) => p.orch.retry(fid))],
+    [
+      ["POST"],
+      /^\/api\/features\/(?<id>[^/]+)\/retry$/,
+      act((p, fid, reason) => p.orch.retry(fid, reason)),
+    ],
     [
       ["POST"],
       /^\/api\/features\/(?<id>[^/]+)\/fix$/,

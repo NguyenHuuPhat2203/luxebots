@@ -69,6 +69,8 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
         "flows",
         "approval",
         "watchdog",
+        "cost",
+        "parallel",
       ]);
       assert.equal(s.flows, true); // the helper turns it on: the real default is off
       assert.equal(s.approval, "yolo");
@@ -124,6 +126,26 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
         await post(server.url, "/api/settings", { command: "/settings cache 1h" })
       ).json()) as Json;
       assert.equal(body.status.cache, "1h");
+
+      // what a feature may cost and how many agents work at once: a number, or back to the default
+      for (const [line, key, want] of [
+        ["cost $12.5", "cost", 12.5],
+        ["cost 0", "cost", 12.5],
+        ["cost lots", "cost", 12.5],
+        ["cost default", "cost", null],
+        ["parallel 2", "parallel", 2],
+        ["parallel 0", "parallel", 2],
+        ["parallel 1.5", "parallel", 2],
+        ["parallel", "parallel", 2],
+        ["parallel default", "parallel", null],
+      ] as const) {
+        body = (await (
+          await post(server.url, "/api/settings", { command: `/settings ${line}` })
+        ).json()) as Json;
+        assert.equal(body.status[key], want, line);
+        const refused = /0$|lots|1\.5$|parallel$/.test(line) && !/12\.5/.test(line);
+        assert.equal(body.reply.startsWith("usage: "), refused, line);
+      }
 
       body = (await (
         await post(server.url, "/api/inbox", { command: "/inbox keep 7" })

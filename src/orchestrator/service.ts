@@ -21,7 +21,7 @@ import type { Memory } from "../memory/index.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
 import { Undo } from "../repo/undo.ts";
-import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
+import { isAbort, Lock, sleep as realSleep, type Slots } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
 import { errorText, type Json, pyRepr, ValueError } from "../std/compat.ts";
 import { RepoBot } from "./bot.ts";
@@ -72,6 +72,8 @@ function deepcopy<T>(x: T): T {
 
 interface OrchestratorOptions {
   limits?: Limits;
+  /** how many agents work at once, shared by every project of the process; default: no limit */
+  slots?: Slots;
   onTrace?:
     | ((feature_id: string, role: Role, ev: TraceEvent, task_id: string | null) => void)
     | null;
@@ -217,6 +219,7 @@ export class Orchestrator {
       repos,
       conductor: this.conductor,
       limits: this.limits,
+      slots: opts.slots,
       shots: this.shots,
       remote: this._remote,
       notify: (fid, text) => human.notify(fid, text),
@@ -442,12 +445,15 @@ export class Orchestrator {
 
   /**
    * Start again what stopped a feature: the runs that failed of one that halted (what finished
-   * meanwhile is kept, and one over its cost limit may spend that much again), the push or the
-   * request of one that failed to ship. A `ValueError` when nothing of it can be retried.
+   * meanwhile is kept, one over its cost limit may spend that much again, and `reason` is told to
+   * the agents that start), the push or the request of one that failed to ship. A `ValueError` when
+   * nothing of it can be retried.
    */
-  async retry(feature_id: string): Promise<void> {
+  async retry(feature_id: string, reason = ""): Promise<void> {
     const f = this.named(feature_id);
     if (f.state === State.SHIP_FAILED) {
+      if (reason)
+        throw new ValueError("only its push is tried again: no agent runs to be told that");
       return this.handle(newEvent(feature_id, EventKind.PR_RETRY));
     }
     if (f.state !== State.HALTED) {
@@ -458,8 +464,15 @@ export class Orchestrator {
         `feature ${feature_id} cannot go on (${f.halted}): /delete starts it anew`,
       );
     }
-    await this.handle(newEvent(feature_id, EventKind.RETRY));
+    const payload = { ...(reason && { reason }), ...this.budget() };
+    await this.handle(newEvent(feature_id, EventKind.RETRY, payload));
     this.rehold(); // a halted feature held no file: what its undecided tasks wrote is theirs again
+  }
+
+  /** What a feature may cost, for its log: a later `/settings cost` must not change how it replays. */
+  private budget(): { budget?: number } {
+    const budget = this.settings.costLimit();
+    return budget === null ? {} : { budget };
   }
 
   /**
@@ -605,7 +618,13 @@ export class Orchestrator {
     }
     const fid = randomBytes(4).toString("hex");
     this.links.touch(chat, fid, editor);
-    const payload: Payloads["requested"] = { request, bypass, model, effort };
+    const payload: Payloads["requested"] = {
+      request,
+      bypass,
+      model,
+      effort,
+      ...this.budget(),
+    };
     if (picked) {
       payload.flow = {
         name: flow || "default",
@@ -693,6 +712,8 @@ export class Orchestrator {
     if (first === undefined) return false;
     const req = { ...payloadOf(first, EventKind.REQUESTED) };
     delete req.git;
+    delete req.budget;
+    Object.assign(req, this.budget());
     const freshGit = await this.shipping.snapshot(req.request, feature_id);
     if (freshGit) req.git = freshGit;
     await this.handle(newEvent(feature_id, EventKind.REQUESTED, req));

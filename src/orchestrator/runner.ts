@@ -40,7 +40,7 @@ import { Browser, BrowserError, NOTE } from "../repo/browser.ts";
 import * as checks from "../repo/checks.ts";
 import { mapOf } from "../repo/repo.ts";
 import { Undo } from "../repo/undo.ts";
-import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
+import { isAbort, Lock, sleep as realSleep, Slots } from "../std/aio.ts";
 import {
   errorText,
   fixed,
@@ -59,6 +59,7 @@ import {
   type Feature,
   type Limits,
   newEvent,
+  overCost,
   RETRIED,
   type Review,
   RunAgent,
@@ -197,6 +198,8 @@ export interface RunnerDeps {
   /** which job holds which file (see `Conductor`) */
   conductor: Conductor;
   limits: Limits;
+  /** how many agents work at once, shared by every project of the process; default: no limit */
+  slots?: Slots;
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   shots: string | null;
   /** Company server: neither the repo nor its app is on this machine. */
@@ -231,6 +234,7 @@ export class AgentRunner {
   private readonly repos: Partial<Record<Role, string>>;
   private readonly conductor: Conductor;
   private readonly limits: Limits;
+  private readonly slots: Slots;
   private readonly shots: string | null;
   private readonly remote: boolean;
   private readonly notify: RunnerDeps["notify"];
@@ -260,6 +264,7 @@ export class AgentRunner {
     this.repos = deps.repos;
     this.conductor = deps.conductor;
     this.limits = deps.limits;
+    this.slots = deps.slots ?? new Slots(() => Number.POSITIVE_INFINITY);
     this.shots = deps.shots;
     this.remote = deps.remote;
     this.notify = deps.notify;
@@ -356,6 +361,12 @@ export class AgentRunner {
       await this.conductor.admit(holder, declared, place.cwd, signal, say);
     }
     let brief = await this.brief(feature_id, action, place);
+    const asked = brief.task.instruction;
+    const waits = (n: number) =>
+      this.notify(
+        feature_id,
+        `${holder?.label ?? role} waits its turn: at most ${n} of the features' agents work at once (/settings parallel)`,
+      );
     const backoff = this.limits.retry_backoff_s;
     let spent = 0; // by the attempts that failed
     for (let attempt = 0; ; attempt++) {
@@ -364,25 +375,29 @@ export class AgentRunner {
       try {
         await this.waitRateLimit(feature_id, signal);
         const one = () => this.once(feature_id, action, brief, trace, signal);
-        ran = holder !== null ? await this.conductor.running(holder, place.cwd, one) : await one();
+        const work = () =>
+          holder !== null ? this.conductor.running(holder, place.cwd, one) : one();
+        ran = await this.slots.run(work, signal, waits);
       } catch (e) {
         if (isAbort(e)) throw e;
         const reason = errorText(e);
         if (e instanceof AgentError) spent += e.cost;
         // Provider-side failures (rate limit, auth flag, crash) are usually transient,
         // and so is a run stopped for showing no sign of work (`Agent.idleS`). Bad
-        // output or a parse error is not retried: halt.
-        if (!(e instanceof AgentError || e instanceof BrainError) || delay === undefined) {
+        // output or a parse error is not retried: halt. Nor is one whose feature is over its cost limit.
+        const transient = e instanceof AgentError || e instanceof BrainError;
+        const over = overCost(this.feature(feature_id), this.limits, spent);
+        if (!transient || delay === undefined || over) {
           const cost_usd = spent;
           return newEvent(feature_id, EventKind.AGENT_FAILED, { role, task_id, reason, cost_usd });
         }
         const note = `${role} failed (${reason}); retry ${attempt + 1}/${backoff.length} in ${pyG(delay)}s`;
         await this.notify(feature_id, note);
         await this.sleep(delay * 1000, signal);
-        const { task } = brief;
-        if (CODER_ROLES.has(role) && !task.instruction.includes(RETRIED)) {
-          brief = { ...brief, task: { ...task, instruction: task.instruction + RETRIED } };
-        }
+        // what the attempt left on disk, and why it failed: a bad plan would else come back the same
+        const left = CODER_ROLES.has(role) && !asked.includes(RETRIED) ? RETRIED : "";
+        const why = `\n\n(Your last attempt failed: ${reason})`;
+        brief = { ...brief, task: { ...brief.task, instruction: asked + left + why } };
         continue;
       }
       return this.finished(feature_id, action, brief, { ...ran, cost: ran.cost + spent });

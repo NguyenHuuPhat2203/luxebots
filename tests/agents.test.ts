@@ -142,7 +142,11 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
   {
     // the planners prompt names the coder roles in plain words
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s", text: "", structured: { tasks: [] } }),
+      newBrainResult({
+        session_id: "s",
+        text: "",
+        structured: { tasks: [{ id: "a", role: "ui-engineer", instruction: "x" }] },
+      }),
     );
     const lead = new TechLeadAgent(brain, new InMemorySessionStore());
     await lead.run(newAgentTask({ channel: "F", instruction: "plan", cwd: "." }));

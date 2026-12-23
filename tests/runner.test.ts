@@ -155,6 +155,34 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     assert.equal(event.kind, kind);
     assert.equal(event.payload.cost_usd, 0.75, kind);
   }
+
+  // a plan that cannot be used says why to the next attempt, once: the last failure only
+  const plan = { tasks: [{ id: "a", role: Role.UI_ENGINEER, instruction: "x" }] };
+  const cycle = { tasks: [{ ...plan.tasks[0], depends_on: ["a"] }] };
+  const lead = new FakeBrain(result({ tasks: [] }), result(cycle), result(plan));
+  const planning = runnerOn(lead);
+  const planned = await planning.runner.run(
+    "F",
+    new RunAgent(Role.TECH_LEAD, "plan it"),
+    planning.signal,
+  );
+  assert.equal(planned.kind, EventKind.AGENT_FINISHED);
+  assert.deepEqual(
+    lead.requests.map((r) => /\(Your last attempt failed: (.*)\)/.exec(r.instruction)?.[1] ?? ""),
+    [
+      "",
+      "tech-lead: invalid plan: a plan needs at least one task",
+      "tech-lead: invalid plan: dependency cycle",
+    ],
+  );
+  assert.ok(lead.requests.every((r) => r.instruction.startsWith("plan it")));
+
+  // an attempt that takes the feature over its cost limit is the last one
+  const costly = new FakeBrain(failing(3), failing(3), failing(3));
+  const near = runnerOn(costly, new Feature("F", { cost_usd: 5, budget: 10 }));
+  const stopped = await near.runner.run("F", new RunAgent(Role.TECH_LEAD, "go"), near.signal);
+  assert.equal(stopped.kind, EventKind.AGENT_FAILED);
+  assert.deepEqual([costly.requests.length, stopped.payload.cost_usd], [2, 6]);
 });
 
 test("test_the_quota_wait_sleeps_until_the_window_resets_and_a_journal_that_fails_does_not_fail_the_run", async () => {

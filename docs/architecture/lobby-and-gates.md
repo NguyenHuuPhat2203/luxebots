@@ -163,7 +163,7 @@ When the gate is answered, `Orchestrator.remember` calls `HarnessMemory.settle` 
 - `/clear` (lobby: deletes the history + the lead session, no cost),
 - `/new` (a new lead session, keeps the history),
 - `/compact` (sends `/compact` into the lead session — Claude Code compacts the context, the id stays),
-- `/retry [<fid>]` (starts again what failed in a halted feature, or its push; without an id the chat's only stopped one), `/fix <fid> [<what>]` (a fix round on a feature whose MR/PR is open: what you say, its failed CI, its conflicts), `/cancel <fid> [<why>]` (ends a feature; see "Retrying and cancelling" in [orchestrator.md](orchestrator.md)),
+- `/retry [<fid> [<what>]]` (starts again what failed in a halted feature, or its push; without an id the chat's only stopped one), `/fix <fid> [<what>]` (a fix round on a feature whose MR/PR is open: what you say, its failed CI, its conflicts), `/cancel <fid> [<why>]` (ends a feature; see "Retrying and cancelling" in [orchestrator.md](orchestrator.md)),
 - `/delete <fid>` (deletes the feature's events + log + session, re-runs in place from the original request, cost from 0),
 - `/flow [<name> <request>]` (lists the repo's flows, or opens a feature by a flow; see [harness-loop.md](harness-loop.md)),
 - `/stats` (the project's scorecard).
