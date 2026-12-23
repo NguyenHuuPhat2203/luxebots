@@ -1,9 +1,11 @@
-/** The features of the project on screen: their summaries, QA's screenshots, and retrying or cancelling one (a gate is answered as any slip: `routes/slips.ts`). */
+/** The features of the project on screen: their summaries, QA's screenshots, and retrying, fixing or cancelling one (a gate is answered as any slip: `routes/slips.ts`). */
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { Role } from "../../core/domain.ts";
 import type { FeatureSummary, TaskSummary } from "../../core/wire.ts";
+import { GitHostError } from "../../integrations/git_host.ts";
 import { taskStatus, title, waitingGate } from "../../orchestrator/state.ts";
+import { WorktreeError } from "../../repo/worktree.ts";
 import { errorText, isFile, ValueError } from "../../std/compat.ts";
 import { field, type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
@@ -66,7 +68,7 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
     sendFile(res, path.join(shots, fid, name));
   }
 
-  /** `POST /api/features/<id>/retry` and `/cancel` `{reason}`: 409 with why when the feature cannot. */
+  /** `POST /api/features/<id>/retry`, `/fix` and `/cancel` `{reason}`: 409 with why when the feature cannot. */
   const act =
     (what: (p: Project, fid: string, reason: string) => Promise<void>): RouteHandler =>
     async (req, res) => {
@@ -74,7 +76,9 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
       try {
         await what(cur(req), req.params.id, reason);
       } catch (e) {
-        if (!(e instanceof ValueError)) throw e;
+        // the git host or git itself said no: the human reads why, as with a command
+        const told = [ValueError, WorktreeError, GitHostError].some((k) => e instanceof k);
+        if (!told) throw e;
         return sendJson(res, { error: errorText(e) }, 409);
       }
       sendJson(res, { ok: true });
@@ -83,6 +87,11 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
   return [
     [["GET"], /^\/api\/features$/, features],
     [["POST"], /^\/api\/features\/(?<id>[^/]+)\/retry$/, act((p, fid) => p.orch.retry(fid))],
+    [
+      ["POST"],
+      /^\/api\/features\/(?<id>[^/]+)\/fix$/,
+      act((p, fid, reason) => p.orch.fix(fid, reason)),
+    ],
     [
       ["POST"],
       /^\/api\/features\/(?<id>[^/]+)\/cancel$/,

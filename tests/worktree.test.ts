@@ -426,10 +426,11 @@ test("test_createWorktree_with_no_fetch_and_no_copy_before_stops_and_a_repo_whos
     const trap = `node -e "require('fs').appendFileSync('${ran}', 'x')"`;
     gitSync(repo, ["config", "core.sshCommand", trap]);
     gitSync(repo, ["config", "filter.trap.clean", trap]);
+    gitSync(repo, ["config", "merge.trap.driver", trap]);
     writeFileSync(path.join(ship.dir, ".gitattributes"), "*.txt filter=trap\n", "utf-8");
     const refused = (e: unknown) =>
       e instanceof WorktreeError &&
-      /sets core\.sshcommand, filter\.trap\.clean: .*Move it to your global git config/.test(
+      /sets core\.sshcommand, filter\.trap\.clean, merge\.trap\.driver: .*Move it to your global git config/.test(
         e.message,
       );
     await assert.rejects(() => hasChanges(ship), refused);

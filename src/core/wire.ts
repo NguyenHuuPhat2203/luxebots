@@ -754,6 +754,10 @@ export interface FeaturePR {
   merged_by: string | null;
   merged_at: string | null;
   merge_commit: string | null;
+  /** While it is open, as last seen on its host: the commit its CI ran on and how that ended (absent: none, or still running), whether it conflicts with its base. */
+  head?: string;
+  checks?: "passed" | "failed";
+  conflict?: boolean;
 }
 
 /** Parsed remote reference for the active repo, as shown by GET /api/git. */

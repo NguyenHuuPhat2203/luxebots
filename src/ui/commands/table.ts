@@ -82,6 +82,11 @@ export const COMMANDS: readonly CommandRow[] = [
     "start again what failed in a halted feature, or a push or MR/PR that failed; finished work is kept",
   ],
   [
+    "/fix",
+    "<feature> [<what to fix>]",
+    "a fix round on a feature whose MR/PR is open: for what you say, its failed CI, its conflicts",
+  ],
+  [
     "/cancel",
     "<feature> [<why>]",
     "end a feature: its agents stop, what no one approved yet is put back",

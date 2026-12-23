@@ -464,8 +464,28 @@ test("test_github_reads_comments_oldest_first_checks_who_may_write_and_reads_an_
           user: alice,
           author_association: "OWNER",
           body: "a line comment",
+          path: "src/a.ts",
+          line: null,
+          original_line: 12, // the line is gone since
+          pull_request_review_id: 32,
           created_at: "2026-12-04T10:01:00Z",
         },
+        {
+          id: 22, // told with its review
+          pull_request_url: "https://api.github.com/repos/acme/web/pulls/5",
+          user: alice,
+          body: "rename this",
+          pull_request_review_id: 31,
+          created_at: "2026-12-04T10:02:30Z",
+        },
+      ],
+    ],
+    [
+      /pulls\/5\/reviews\/31\/comments/,
+      200,
+      [
+        { path: "src/a.ts", line: 3, body: "rename this" },
+        { path: "đường dẫn/b.ts", line: null, body: "why?" },
       ],
     ],
     [
@@ -513,13 +533,16 @@ test("test_github_reads_comments_oldest_first_checks_who_may_write_and_reads_an_
   assert.equal(found[0].author, "alice");
   assert.equal(found[0].author_id, 1);
   assert.equal(found[0].association, "OWNER");
-  assert.equal(found[3].body, "");
+  // where a line comment was written, and a review that asks for changes with all of its own
+  assert.equal(found[1].body, "`src/a.ts:12`: a line comment");
+  assert.equal(found[3].body, "`src/a.ts:3`: rename this\n`đường dẫn/b.ts`: why?");
   assert.deepEqual(
     calls.map((c) => c.url),
     [
       `https://api.github.com/repos/acme/web/issues/comments?since=${encodeURIComponent(SINCE)}&sort=created&direction=asc&per_page=100`,
       `https://api.github.com/repos/acme/web/pulls/comments?since=${encodeURIComponent(SINCE)}&sort=created&direction=asc&per_page=100`,
       "https://api.github.com/repos/acme/web/pulls/5/reviews?per_page=100",
+      "https://api.github.com/repos/acme/web/pulls/5/reviews/31/comments?per_page=100",
     ],
   );
 
@@ -597,7 +620,9 @@ test("test_gitlab_reads_the_notes_since_the_day_before_checks_developer_access_a
       200,
       [
         note(1, "Issue", 4, "2026-12-04T10:05:00.000Z"),
-        note(2, "MergeRequest", 9, "2026-12-04T10:06:00.000Z"),
+        note(2, "MergeRequest", 9, "2026-12-04T10:06:00.000Z", {
+          position: { new_path: "a.go", new_line: 7 },
+        }),
         note(3, "Issue", 4, "2026-12-04T09:00:00.000Z"), // before `since`: the day filter let it through
         note(4, "Issue", 4, "2026-12-04T10:07:00.000Z", { system: true }),
         note(5, "Commit", 0, "2026-12-04T10:08:00.000Z"),
@@ -625,6 +650,7 @@ test("test_gitlab_reads_the_notes_since_the_day_before_checks_developer_access_a
     ],
   );
   assert.equal(found[1].url, "https://code.corp.local/team/sub/api/-/merge_requests/9#note_2");
+  assert.deepEqual([found[0].body, found[1].body], ["@luxebots 1", "`a.go:7`: @luxebots 2"]);
   assert.equal(
     calls[0].url,
     "https://code.corp.local/api/v4/projects/team%2Fsub%2Fapi/events?action=commented&after=2026-12-03&sort=asc&per_page=100",
@@ -663,4 +689,197 @@ test("test_gitlab_reads_the_notes_since_the_day_before_checks_developer_access_a
   assert.equal(await members.canWrite(by(8)), false);
   assert.equal(await members.canWrite(by(9)), false);
   assert.equal(await members.canWrite(by(null)), false);
+});
+
+test("test_github_says_how_a_pull_request_stands_and_what_failed_in_its_actions_with_the_end_of_each_log", async () => {
+  const run = (id: number, status: string, conclusion: string | null) => ({
+    id,
+    name: `wf${id}`,
+    status,
+    conclusion,
+    html_url: `https://github.com/acme/web/actions/runs/${id}`,
+  });
+  const ok = run(1, "completed", "success");
+  const bad = run(2, "completed", "failure");
+  const stands = async (pr: object, runs: unknown, status = 200) => {
+    const { fetchFn, calls } = routed([
+      [/\/actions\/runs\?/, status, status === 200 ? { workflow_runs: runs } : { message: "no" }],
+      [/\/pulls\/5$/, 200, { head: { sha: "abc123" }, mergeable: true, ...pr }],
+    ]);
+    const h = await new GitHubHost("https://github.com", "acme/web", "t", fetchFn).health(5);
+    return { h, calls };
+  };
+  const CI: [string, unknown[], "passed" | "failed" | null, string[]][] = [
+    ["no workflow", [], null, []],
+    ["all green", [ok, run(3, "completed", "skipped")], "passed", []],
+    ["one red", [ok, bad], "failed", ["wf2"]],
+    ["timed out", [run(4, "completed", "timed_out")], "failed", ["wf4"]],
+    ["one red, one still running: not over", [bad, run(5, "in_progress", null)], null, []],
+    ["queued", [run(5, "queued", null)], null, []],
+    ["only skipped or cancelled says nothing", [run(6, "completed", "cancelled")], null, []],
+  ];
+  for (const [name, runs, checks, failed] of CI) {
+    const { h } = await stands({}, runs);
+    assert.equal(h.checks, checks, name);
+    assert.deepEqual(
+      h.failed.map((r) => r.name),
+      failed,
+      name,
+    );
+  }
+  const { h, calls } = await stands({}, [ok]);
+  assert.equal(h.head, "abc123");
+  assert.equal(
+    calls.at(-1)?.url,
+    "https://api.github.com/repos/acme/web/actions/runs?head_sha=abc123&per_page=100",
+  );
+
+  // a conflict: yes, no, or GitHub still works it out
+  const MERGE: [object, boolean | null][] = [
+    [{ mergeable: false, mergeable_state: "dirty" }, true],
+    [{ mergeable: true, mergeable_state: "blocked" }, false],
+    [{ mergeable: null, mergeable_state: "unknown" }, null],
+  ];
+  for (const [pr, want] of MERGE) assert.equal((await stands(pr, [])).h.conflict, want);
+
+  // a token that may not read Actions is no error: the conflict is still told, and why the CI is not
+  for (const status of [403, 404]) {
+    const no = (await stands({ mergeable: false, mergeable_state: "dirty" }, [], status)).h;
+    assert.equal(no.checks, null);
+    assert.equal(no.conflict, true);
+    assert.match(no.unread, /give it Actions: read\): GitHub HTTP 40[34]: no$/);
+  }
+  await assert.rejects(stands({}, [], 502), (e: GitHostError) => e.transient);
+
+  // the failed jobs: the log is at a signed address elsewhere, which never gets the token
+  const seen: [string, string | null][] = [];
+  const job = (id: number, conclusion: string) => ({
+    id,
+    name: `job ${id}`,
+    conclusion,
+    html_url: `https://github.com/j/${id}`,
+    steps: [
+      { name: "Set up", conclusion: "success" },
+      { name: "Run tests", conclusion },
+    ],
+  });
+  const log = [
+    "2026-12-06T13:11:00.1234567Z \u001b[31m✖ đăng nhập fails\u001b[0m",
+    "2026-12-06T13:11:01.0000000Z token ghp_tok seen",
+    "2026-12-06T13:11:02.0000000Z ##[error]Process completed with exit code 1.",
+    "2026-12-06T13:11:03.0000000Z Post job cleanup.",
+  ].join("\r\n");
+  const fetchFn: typeof fetch = async (input, init) => {
+    const url = String(input);
+    seen.push([url, new Headers(init?.headers).get("authorization")]);
+    if (url.includes("/actions/runs/2/jobs")) {
+      const jobs = [
+        job(7, "failure"),
+        job(8, "success"),
+        ...[9, 10, 11].map((n) => job(n, "failure")),
+      ];
+      return Response.json({ jobs });
+    }
+    if (url.endsWith("/jobs/7/logs")) {
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "https://blob.example/7?sig=x" },
+      });
+    }
+    if (url.startsWith("https://blob.example/7"))
+      return new Response(`${"old line\n".repeat(20000)}${log}`);
+    if (url.endsWith("/jobs/9/logs")) {
+      return new Response(null, { status: 302, headers: { Location: "http://plain.example/9" } });
+    }
+    return new Response("gone", { status: 410 });
+  };
+  const host = new GitHubHost("https://github.com", "acme/web", "ghp_tok", fetchFn);
+  const told = await host.failedJobs([{ id: 2, name: "CI", url: "" }]);
+  const [first, second, third, rest] = told.split("\n\n");
+  assert.ok(
+    first.startsWith(
+      'Job "job 7" failed at "Run tests" (https://github.com/j/7). The end of its log:\n',
+    ),
+  );
+  const lines = first.split("\n").slice(1);
+  assert.equal(lines.length, 60);
+  assert.deepEqual(lines.slice(-4), [
+    "old line",
+    "✖ đăng nhập fails",
+    "token [redacted] seen",
+    "##[error]Process completed with exit code 1.",
+  ]);
+  assert.ok(second.endsWith("(https://github.com/j/9); its log could not be read")); // not over plain http
+  assert.ok(third.includes("job 10"));
+  assert.equal(rest, "Also failed: job 11");
+  assert.ok(!seen.some(([url]) => url.startsWith("http://")));
+  assert.deepEqual(
+    seen.filter(([url]) => url.includes("blob.example")),
+    [["https://blob.example/7?sig=x", null]],
+  );
+  assert.equal(await host.failedJobs([]), "");
+});
+
+test("test_gitlab_says_how_a_merge_request_stands_and_what_failed_in_its_pipeline", async () => {
+  const pipeline = (status: string, more: object = {}) => ({
+    id: 40,
+    status,
+    sha: "abc",
+    ref: "luxebots/x",
+    web_url: "https://gitlab.com/p/40",
+    ...more,
+  });
+  const CASES: [string, object, "passed" | "failed" | null, boolean | null][] = [
+    ["none", { head_pipeline: null }, null, false],
+    ["green", { head_pipeline: pipeline("success") }, "passed", false],
+    [
+      "red and in conflict",
+      { head_pipeline: pipeline("failed"), has_conflicts: true },
+      "failed",
+      true,
+    ],
+    ["running", { head_pipeline: pipeline("running") }, null, false],
+    ["skipped", { head_pipeline: pipeline("skipped") }, null, false],
+    ["of the commit before", { head_pipeline: pipeline("failed", { sha: "old" }) }, null, false],
+    [
+      "of the merged result",
+      { head_pipeline: pipeline("failed", { sha: "m", ref: "refs/merge-requests/9/merge" }) },
+      "failed",
+      false,
+    ],
+    ["still worked out", { has_conflicts: false, detailed_merge_status: "checking" }, null, null],
+  ];
+  const at = (routes: Parameters<typeof routed>[0]) =>
+    new GitLabHost("https://gitlab.com", "a/b", "glpat", routed(routes).fetchFn);
+  for (const [name, mr, checks, conflict] of CASES) {
+    const h = await at([[/merge_requests\/9$/, 200, { sha: "abc", ...mr }]]).health(9);
+    assert.equal(h.head, "abc", name);
+    assert.equal(h.checks, checks, name);
+    assert.equal(h.conflict, conflict, name);
+    assert.deepEqual(
+      h.failed,
+      checks === "failed" ? [{ id: 40, name: "pipeline 40", url: "https://gitlab.com/p/40" }] : [],
+      name,
+    );
+  }
+
+  // the failed jobs that count, each with its log, without GitLab's own marks
+  const fetchFn: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("/pipelines/40/jobs?scope[]=failed")) {
+      return Response.json([
+        { id: 1, name: "lint", web_url: "https://gitlab.com/j/1" },
+        { id: 2, name: "flaky", allow_failure: true },
+      ]);
+    }
+    assert.ok(url.endsWith("/jobs/1/trace"), url);
+    return new Response(
+      "section_start:1700000000:step\r\u001b[0Kunused variable x\nsection_end:1700000001:step\r\u001b[0K\nERROR: Job failed: exit code 1\n",
+    );
+  };
+  const host = new GitLabHost("https://gitlab.com", "a/b", "glpat", fetchFn);
+  assert.equal(
+    await host.failedJobs([{ id: 40, name: "pipeline 40", url: "" }]),
+    'Job "lint" failed (https://gitlab.com/j/1). The end of its log:\nunused variable x\nERROR: Job failed: exit code 1',
+  );
 });

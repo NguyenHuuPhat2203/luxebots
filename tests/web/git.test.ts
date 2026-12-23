@@ -23,6 +23,7 @@ test("test_token_pages_and_the_account_a_repo_ships_through", () => {
     for (const right of ["contents", "pull_requests", "issues", "workflows"]) {
       assert.equal(u.searchParams.get(right), "write", right);
     }
+    assert.equal(u.searchParams.get("actions"), "read"); // whether its CI passed
     assert.equal(
       new URL(tokenPage("github", "https://github.com")).searchParams.has("target_name"),
       false,

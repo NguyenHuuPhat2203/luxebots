@@ -1,14 +1,15 @@
 /**
  * A feature's git side, for the features that have one: the worktree its agents work in, the
  * push of its branch and the request to merge it becomes after the done gate, and the look
- * for that merge. Like `AgentRunner` it returns the events the flow goes on from and writes
- * none to the log itself.
+ * for that merge, its CI and its conflicts. Like `AgentRunner` it returns the events the flow
+ * goes on from and writes none to the log itself.
  */
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { redactTokens } from "../core/flow.ts";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
+import type { FeaturePR } from "../core/wire.ts";
 import { GitHostError } from "../integrations/git_host.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
@@ -18,6 +19,7 @@ import {
   defaultBase,
   hasChanges,
   makeBranchName,
+  mergeBase,
   ready,
   remoteUrl,
   removeWorktree,
@@ -296,8 +298,74 @@ export class Shipping {
   }
 
   /**
+   * What is wrong with the feature's open request, as a fix round is asked for it: what failed in
+   * its CI, and its conflicts, for which its base is merged into the worktree so that the markers
+   * are there to resolve. "" when nothing is.
+   */
+  async trouble(f: Readonly<Feature>, signal?: AbortSignal): Promise<string> {
+    if (f.git === null || f.pr === null) return "";
+    const at = await this.host(f.git.remote);
+    if (!at) throw new WorktreeError("git host is disconnected or the repo's remote is on none");
+    const h = await at.host.health(f.pr.number);
+    const out: string[] = [];
+    if (h.checks === "failed") {
+      let jobs: string;
+      try {
+        jobs = await at.host.failedJobs(h.failed);
+      } catch (e) {
+        if (!(e instanceof GitHostError) || e.transient) throw e;
+        const runs = h.failed.map((r) => `${r.name} (${r.url})`).join(", ");
+        jobs = `Failed: ${runs}; its jobs could not be read: ${errorText(e)}`;
+      }
+      out.push(`Its CI failed on commit ${h.head.slice(0, 7)}.\n${redactTokens(at.scrub(jobs))}`);
+    }
+    if (h.conflict ?? f.pr.conflict) {
+      const { base, remote } = f.git;
+      const dir = await this.worktree(f.id, signal);
+      const files = await mergeBase({
+        worktreesRoot: this.root(),
+        dir,
+        base,
+        remote,
+        url: at.url,
+        auth: at.auth,
+        signal,
+      });
+      out.push(
+        files.length > 0
+          ? `It conflicts with ${base}. ${base} is merged into the files you work in, and these` +
+              ` conflict: ${files.join(", ")}. Resolve each one so that it does what both sides` +
+              " meant, and leave no conflict marker (<<<<<<<, =======, >>>>>>>)."
+          : `It conflicted with ${base}, which is now merged into the files you work in without` +
+              " a conflict: check that the change still holds.",
+      );
+    }
+    return out.join("\n\n");
+  }
+
+  /**
+   * How the open request stands, when that changed since it was last seen: `PR_HEALTH`, else
+   * null. A CI that may not be read is said once.
+   */
+  private async stands(f: Readonly<Feature>, pr: FeaturePR, at: Resolved): Promise<Event | null> {
+    const h = await at.host.health(pr.number);
+    if (h.unread) await this.tell(f.id, `could not read the CI of the MR/PR: ${h.unread}`);
+    else this.told.delete(f.id);
+    const conflict = h.conflict ?? pr.conflict ?? false;
+    const ended = h.checks !== null && (h.checks !== pr.checks || h.head !== pr.head);
+    if (!ended && conflict === (pr.conflict ?? false)) return null;
+    return newEvent(f.id, EventKind.PR_HEALTH, {
+      head: h.head,
+      checks: h.checks,
+      conflict,
+      failed: h.failed.map((r) => r.name),
+    });
+  }
+
+  /**
    * Look at the hosts for every feature that waits for its merge: `emit` is handed
-   * `PR_MERGED` or `PR_CLOSED` for each one decided there. Returns how many. Not more often
+   * `PR_MERGED` or `PR_CLOSED` for each one decided there, and `PR_HEALTH` for one still open
+   * whose CI ended or that came to conflict. Returns how many were decided. Not more often
    * than the poll interval, unless `force`; nothing while hosting is off.
    */
   async poll(
@@ -323,9 +391,14 @@ export class Shipping {
         }
         try {
           const pr = await at.host.getPR(f.pr.number);
+          if (pr.state === "open") {
+            const changed = await this.stands(f, f.pr, at);
+            await git.setError(at.ref.provider, "");
+            if (changed !== null) await emit(changed);
+            continue;
+          }
           this.told.delete(f.id);
           await git.setError(at.ref.provider, "");
-          if (pr.state === "open") continue;
           await emit(
             pr.state === "merged"
               ? newEvent(f.id, EventKind.PR_MERGED, {

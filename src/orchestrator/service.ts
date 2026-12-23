@@ -23,7 +23,7 @@ import type { Trust } from "../repo/trust.ts";
 import { Undo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
-import { type Json, pyRepr, ValueError } from "../std/compat.ts";
+import { errorText, type Json, pyRepr, ValueError } from "../std/compat.ts";
 import { RepoBot } from "./bot.ts";
 import { Conductor, taskHolder } from "./conductor.ts";
 import { MemoryFeed } from "./feed.ts";
@@ -510,11 +510,54 @@ export class Orchestrator {
   /**
    * Look for the merge of every feature that waits for one (see `Shipping.poll`) -> how many
    * were merged or closed. `force`: now, whatever the poll interval. Nothing while the flow is off.
+   * With the repo bot on, a request whose CI failed or that conflicts starts a fix round by
+   * itself, as long as `max_fix_rounds` are not used up.
    */
   async pollPRs(opts: { force?: boolean; signal?: AbortSignal } = {}): Promise<number> {
     if (!this.settings.flowsOn()) return 0;
-    const merged = await this.shipping.poll((event) => this.handle(event), opts);
+    const merged = await this.shipping.poll(async (event) => {
+      await this.handle(event);
+      if (event.kind === EventKind.PR_HEALTH) await this.fixUnasked(event.feature_id, opts.signal);
+    }, opts);
     return merged + (await this.bot.poll(opts));
+  }
+
+  private async fixUnasked(feature_id: string, signal?: AbortSignal): Promise<void> {
+    const { pr, fix_round } = this.feature(feature_id);
+    if (!this.bot.on() || !(pr?.checks === "failed" || pr?.conflict)) return;
+    if (fix_round >= this.limits.max_fix_rounds) return; // said already, with `/fix`
+    await this.human.notify(feature_id, "the repo bot is on: starting a fix round for it");
+    try {
+      await this.fix(feature_id, "", signal);
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      await this.human.notify(feature_id, `the fix round did not start: ${errorText(e)}`);
+    }
+  }
+
+  /**
+   * A fix round on a feature whose request to merge is open: for what the human says (`asked`),
+   * and for what is wrong with the request itself (its CI, its conflicts: `Shipping.trouble`).
+   * The same branch is pushed after the done gate. A `ValueError` when the feature waits for no
+   * merge, or nothing is asked and nothing is wrong.
+   */
+  async fix(feature_id: string, asked = "", signal?: AbortSignal): Promise<void> {
+    const f = this.named(feature_id);
+    if (f.state !== State.WAITING_MERGE || f.pr === null) {
+      throw new ValueError(
+        `feature ${feature_id} is ${f.state}: only one with an open MR/PR is fixed`,
+      );
+    }
+    const wrong = await this.shipping.trouble(f, signal);
+    if (!asked && !wrong) {
+      throw new ValueError(`nothing is wrong with ${f.pr.ref}: say what to fix`);
+    }
+    const payload = {
+      author: asked ? "the human" : "its host",
+      text: [asked, wrong].filter(Boolean).join("\n\n"),
+      url: f.pr.url,
+    };
+    await this.handle(newEvent(feature_id, EventKind.PR_FEEDBACK, payload));
   }
 
   /**

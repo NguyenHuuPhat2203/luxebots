@@ -163,7 +163,7 @@ When the gate is answered, `Orchestrator.remember` calls `HarnessMemory.settle` 
 - `/clear` (lobby: deletes the history + the lead session, no cost),
 - `/new` (a new lead session, keeps the history),
 - `/compact` (sends `/compact` into the lead session — Claude Code compacts the context, the id stays),
-- `/retry [<fid>]` (starts again what failed in a halted feature, or its push; without an id the chat's only stopped one), `/cancel <fid> [<why>]` (ends a feature; see "Retrying and cancelling" in [orchestrator.md](orchestrator.md)),
+- `/retry [<fid>]` (starts again what failed in a halted feature, or its push; without an id the chat's only stopped one), `/fix <fid> [<what>]` (a fix round on a feature whose MR/PR is open: what you say, its failed CI, its conflicts), `/cancel <fid> [<why>]` (ends a feature; see "Retrying and cancelling" in [orchestrator.md](orchestrator.md)),
 - `/delete <fid>` (deletes the feature's events + log + session, re-runs in place from the original request, cost from 0),
 - `/flow [<name> <request>]` (lists the repo's flows, or opens a feature by a flow; see [harness-loop.md](harness-loop.md)),
 - `/stats` (the project's scorecard).
@@ -181,7 +181,7 @@ The server pushes `{"type":"reset","channel"}` so the UI drops its transcript ca
 | `setupCommands` | `/settings` `/agents` `/trust` | `settings`, `roster`, `flowsOn`, `trust` (see "Trusting a repo" in [harness-loop.md](harness-loop.md)) |
 | `contextCommands` | `/clear` `/new` `/compact` `/steer` | `context`, `reset`, `steer` (type `SteerFn` of `ui/commands/session.ts`; `commandsOf` of `ui/project.ts` builds it from `steer()`); `/new`, `/clear`, `/compact` also reach the session of a custom department and of the mail desk (inbox) used in that chat (kept as `department:<name>` in the chat, no longer a separate channel under the tech-lead role) |
 | `forkCommands` | `/fork` `/btw` | `log`, `fork` (type `ForkFn`; `commandsOf` builds it from `fork()` of `ui/project.ts`), `aside` (type `Aside`: `Lobby.aside`, awaited through the call's `signal` as `/steer` is) |
-| `featureCommands` | `/approve` `/reject` `/flow` `/retry` `/cancel` `/delete` | `orch`, `lobby` (the slip funnel), `context`, `reset` |
+| `featureCommands` | `/approve` `/reject` `/flow` `/retry` `/fix` `/cancel` `/delete` | `orch`, `lobby` (the slip funnel), `context`, `reset` |
 | `inboxCommands` | `/inbox` | `inbox` (null: the app has no such part), the app names |
 | `gitCommands` | `/git` | `git` (`GitConfig`; null: the app has no such part, that is the company server and the terminal chat's light app), `orch` (`features`, `pollPRs`), `repo` (null: company server; to read the repo's remote and `[git] remote`) |
 | `routineCommands` | `/routine` | `routines` (null: the app has no such part) |

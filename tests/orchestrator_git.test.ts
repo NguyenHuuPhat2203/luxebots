@@ -35,6 +35,7 @@ import {
   isOpen,
   Notify,
   newEvent,
+  newLimits,
   RunAgent,
   ShipPR,
   State,
@@ -462,7 +463,7 @@ function makeGitEnv(opts: { git?: string } = {}) {
   /** whether each coder run loads the repo's own settings (CLAUDE.md, `.claude/`) */
   const coderTrusted: boolean[] = [];
   /** whether the coders write their file (off: a change that changed nothing) */
-  const coder = { writes: true };
+  const coder: { writes: boolean; before?: (file: string) => void } = { writes: true };
   class WritingBrain extends FakeBrain {
     override async run(req: BrainRequest, onEvent?: Trace, signal?: AbortSignal) {
       if (coder.writes && req.instruction.includes("implement app")) {
@@ -470,6 +471,7 @@ function makeGitEnv(opts: { git?: string } = {}) {
         coderTrusted.push(req.trusted);
         const target = path.join(req.cwd, "app.txt");
         req.before_write?.(target);
+        coder.before?.(target);
         const fixing = req.instruction.includes("implement app fix 2")
           ? "fixed 2\n"
           : req.instruction.includes("implement app fix")
@@ -1220,4 +1222,150 @@ test("test_a_review_and_a_mention_on_the_bots_own_request_make_one_fix_round_pus
   assert.equal(told()[0][0], fid);
   assert.equal(await orch.pollPRs({ force: true }), 1);
   await orch.waitIdle();
+});
+
+test("test_an_open_requests_failed_ci_and_conflicts_are_told_once_and_fixed_on_its_branch_when_asked_or_by_the_bot", async () => {
+  const env = makeGitEnv();
+  const orch = await orchestrate(env, { limits: newLimits({ max_fix_rounds: 2 }) });
+  const fid = await shipped(orch);
+  const branch = orch.feature(fid).git?.branch ?? "";
+  const url = orch.feature(fid).pr?.url;
+  const notes = (text: string) => env.humans.notices.filter(([, t]) => t.includes(text)).length;
+  const look = () => orch.pollPRs({ force: true });
+  const red = { checks: "failed" as const, failed: [{ id: 1, name: "CI", url: "" }] };
+  const plans = () =>
+    env.brain.requests.map((r) => r.instruction).filter((i) => i.startsWith("Plan a fix"));
+
+  // nothing is wrong: a fix needs words; a CI that may not be read is said once
+  await assert.rejects(orch.fix(fid), { message: "nothing is wrong with !1: say what to fix" });
+  env.fakeHost.setHealth(1, { unread: "the token may not read it" });
+  await look();
+  await look();
+  assert.equal(notes("could not read the CI of the MR/PR: the token may not read it"), 1);
+
+  // green, then red on the next commit: kept on the request, told once, and nothing starts by itself
+  env.fakeHost.setHealth(1, { head: "aaa1111", checks: "passed" });
+  await look();
+  assert.equal(orch.feature(fid).pr?.checks, "passed");
+  env.fakeHost.setHealth(1, { head: "bbb2222", ...red });
+  await look();
+  await look();
+  assert.equal(
+    notes(`the checks of MR !1 failed (CI): /fix ${fid} starts a fix round (${url})`),
+    1,
+  );
+  assert.equal(orch.feature(fid).state, State.WAITING_MERGE);
+
+  // the host still works the merge out: what was known stays; run again and green, it says so
+  env.fakeHost.setHealth(1, { head: "bbb2222", checks: "passed", conflict: null });
+  await look();
+  assert.equal(notes("the checks of MR !1 pass now"), 1);
+  assert.equal(orch.feature(fid).pr?.conflict, false);
+
+  // main changes the same file: the fix round gets the log and the conflict, with the markers in place
+  writeFileSync(path.join(env.repo, "app.txt"), "from main\n", "utf-8");
+  gitSync(env.repo, ["add", "app.txt"]);
+  gitSync(env.repo, ["commit", "-m", "main moves"]);
+  gitSync(env.repo, ["push", env.bare, "main"]);
+  env.fakeHost.setHealth(1, { head: "bbb2222", ...red, conflict: true });
+  await look();
+  assert.equal(notes("the checks of MR !1 failed (CI); MR !1 conflicts with main: /fix"), 1);
+  let seen = "";
+  env.coder.before = (file) => {
+    seen = readFileSync(file, "utf-8");
+  };
+  queueFixRound(env);
+  await orch.fix(fid, "keep my words");
+  await orch.waitIdle();
+  const asked = plans().at(-1) ?? "";
+  assert.ok(
+    asked.startsWith(
+      "Plan a fix for this review of MR !1 by the human:\nkeep my words\n\nIts CI failed on commit bbb2222.",
+    ),
+    asked,
+  );
+  assert.ok(asked.includes('Job "CI" failed. The end of its log:\nboom'), asked);
+  assert.ok(asked.includes("these conflict: app.txt."), asked);
+  assert.ok(seen.includes("<<<<<<< ") && seen.includes("from main"), seen);
+
+  // approved, the merge is ended and pushed to the same request, which no longer conflicts
+  await orch.decide(fid, true);
+  await orch.waitIdle();
+  assert.equal(orch.feature(fid).state, State.WAITING_MERGE);
+  assert.equal(orch.feature(fid).pr?.checks, undefined); // of the commit before
+  assert.equal(env.fakeHost.createCalls, 1);
+  assert.equal(
+    gitSync(env.bare, ["show", `refs/heads/${branch}:app.txt`]),
+    "built in worktree\nfixed",
+  );
+  assert.equal(gitSync(env.bare, ["rev-list", "--count", `refs/heads/${branch}..main`]), "0");
+
+  // with the bot on a red CI starts the round by itself, until the rounds are used up
+  // (and jobs the token may not read do not stop it: the run is named)
+  env.fakeHost.failedJobs = async () => {
+    throw new GitHostError("GitHub HTTP 403: no", 403);
+  };
+  await orch.bot.setOn(true);
+  queueFixRound(env, 2);
+  env.fakeHost.setHealth(1, { head: "ccc3333", ...red });
+  await look();
+  await orch.waitIdle();
+  assert.equal(orch.feature(fid).fix_round, 2);
+  assert.ok(
+    plans()
+      .at(-1)
+      ?.startsWith(
+        "Plan a fix for this review of MR !1 by its host:\nIts CI failed on commit ccc3333.\nFailed: CI (); its jobs could not be read: GitHub HTTP 403: no",
+      ),
+  );
+  await assert.rejects(orch.fix(fid, "x"), {
+    message: `feature ${fid} is done_gate: only one with an open MR/PR is fixed`,
+  });
+  await orch.decide(fid, true);
+  await orch.waitIdle();
+  env.fakeHost.setHealth(1, { head: "ddd4444", ...red });
+  await look();
+  await orch.waitIdle();
+  assert.equal(orch.feature(fid).fix_round, 2);
+  assert.equal(orch.feature(fid).state, State.WAITING_MERGE);
+
+  // a merged request is still seen as merged, whatever its CI says
+  env.fakeHost.markMerged(1);
+  assert.equal(await look(), 1);
+  await orch.waitIdle();
+  assert.equal(orch.feature(fid).state, State.DEPLOYED);
+});
+
+test("test_a_conflict_left_unresolved_is_never_pushed_and_can_be_shipped_once_a_human_resolved_it", async () => {
+  const env = makeGitEnv();
+  const orch = await orchestrate(env);
+  const fid = await shipped(orch);
+  const branch = orch.feature(fid).git?.branch ?? "";
+  const pushed = () => gitSync(env.bare, ["rev-parse", `refs/heads/${branch}`]);
+  const before = pushed();
+  writeFileSync(path.join(env.repo, "app.txt"), "from main\n", "utf-8");
+  gitSync(env.repo, ["add", "app.txt"]);
+  gitSync(env.repo, ["commit", "-m", "main moves"]);
+  gitSync(env.repo, ["push", env.bare, "main"]);
+  env.fakeHost.setHealth(1, { conflict: true });
+
+  // the coder of the round changes nothing
+  env.coder.writes = false;
+  queueFixRound(env);
+  await orch.fix(fid);
+  await orch.waitIdle();
+  await orch.decide(fid, true);
+  await orch.waitIdle();
+  const f = orch.feature(fid);
+  assert.equal(f.state, State.SHIP_FAILED);
+  assert.match(f.halted, /^conflict markers left in app\.txt \(in /);
+  assert.equal(pushed(), before);
+
+  // resolved by hand to exactly what the branch had: the merge is still ended and pushed
+  writeFileSync(path.join(orch.shipping.dir(fid), "app.txt"), "built in worktree\n", "utf-8");
+  await orch.retry(fid);
+  await orch.waitIdle();
+  assert.equal(orch.feature(fid).state, State.WAITING_MERGE);
+  assert.equal(gitSync(env.bare, ["rev-list", "--count", `refs/heads/${branch}..main`]), "0");
+  assert.equal(gitSync(env.bare, ["show", `refs/heads/${branch}:app.txt`]), "built in worktree");
 });

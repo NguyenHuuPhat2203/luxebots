@@ -29,8 +29,8 @@ export default function WorkPane(p: {
     [features],
   );
   const halted = useMemo(() => features.filter((f) => f.state === "halted"), [features]);
-  /** Retry or Cancel a feature that stopped: the feature's own notes say how it goes on, a refusal is told here. */
-  const act = async (fid: string, what: "retry" | "cancel") => {
+  /** Retry, Cancel or Fix a feature: its own notes say how it goes on, a refusal is told here. */
+  const act = async (fid: string, what: "retry" | "fix" | "cancel") => {
     const r = await post(`/api/features/${fid}/${what}`, { reason: "" });
     if (!r.ok) notify(selected, r.error);
   };
@@ -49,6 +49,7 @@ export default function WorkPane(p: {
       halted={halted}
       prs={prs}
       onRetry={(fid) => void act(fid, "retry")}
+      onFix={(fid) => void act(fid, "fix")}
       onCancel={(fid) => void act(fid, "cancel")}
       todos={p.view.progress}
       rows={p.view.rows}
