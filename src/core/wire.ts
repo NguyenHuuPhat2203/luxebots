@@ -28,7 +28,7 @@ export interface FeatureSummary {
   state: string;
   /**
    * Why it stopped: what went wrong when `state` is "halted" or "ship_failed", the human's
-   * reason (or the closed merge request) when it is "declined".
+   * reason (or the closed merge request) when it is "declined" (at the done gate, or cancelled).
    */
   halted: string;
   /** The gate this feature waits at (the `change` gate included), else null. */

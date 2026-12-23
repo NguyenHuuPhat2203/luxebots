@@ -76,6 +76,16 @@ export const COMMANDS: readonly CommandRow[] = [
     "[stop <id> | steer <id> <text> | revive <id> <text>]",
     "the chat's subagents with their ids; stop one, tell a running one something, or revive one that ended",
   ],
+  [
+    "/retry",
+    "[<feature>]",
+    "start again what failed in a halted feature, or a push or MR/PR that failed; finished work is kept",
+  ],
+  [
+    "/cancel",
+    "<feature> [<why>]",
+    "end a feature: its agents stop, what no one approved yet is put back",
+  ],
   ["/delete", "<feature>", "wipe a feature and restart it, cost 0"],
   [
     "/approve",
@@ -96,7 +106,7 @@ export const COMMANDS: readonly CommandRow[] = [
   ],
   [
     "/git",
-    "[gitlab|github <token> [url] | disconnect <provider> | on | off | interval <seconds> | poll | retry <fid>]",
+    "[gitlab|github <token> [url] | disconnect <provider> | on | off | interval <seconds> | poll | bot on|off]",
     "GitLab/GitHub MR/PR shipping and merge polling",
   ],
   [

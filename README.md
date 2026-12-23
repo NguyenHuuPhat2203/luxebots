@@ -104,6 +104,7 @@ Each gate is a slip in the chat that started the feature. Approving the done gat
 | `/new`, `/clear`, `/compact` | Start over, or shorten, a chat's conversation |
 | `/steer` | Tell the running turn something now |
 | `/flow`, `/approve`, `/reject` | Start a feature on one of the repo's flows, answer its gates |
+| `/retry`, `/cancel` | Start again what failed in a feature, or end it |
 | `/delete` | Wipe a feature and restart it |
 | `/memory`, `/search` | The project's memory; search every chat and feature of the project |
 | `/learn` | Turn what a chat taught the developer into a repo skill |

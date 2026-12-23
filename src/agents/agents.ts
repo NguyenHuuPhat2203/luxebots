@@ -103,6 +103,8 @@ export function personaPrompt(name: string): string {
 
 export class AgentError extends Error {
   override name = "AgentError";
+  /** What the failed run cost in USD, when the provider said: it is paid for all the same. */
+  cost = 0;
 
   /** `who`: the agent's name, how its errors are labelled. */
   constructor(who: string, message: string) {
@@ -431,7 +433,13 @@ export abstract class Agent<T> {
    */
   async run(task: AgentTask, trace?: Trace, signal?: AbortSignal): Promise<Done<T>> {
     const tracked = this.tracked(task, trace);
-    return tracked.finish(await this.runOnce(task, tracked.trace, signal));
+    const result = await this.runOnce(task, tracked.trace, signal);
+    try {
+      return tracked.finish(result);
+    } catch (e) {
+      if (e instanceof AgentError) e.cost = result.cost_usd; // an output that cannot be read
+      throw e;
+    }
   }
 
   /** What a run does with its trace lines and its result: a kind may watch the lines to say more than the model reports. */
@@ -485,7 +493,11 @@ export abstract class Agent<T> {
     });
     const result = await this.watched(request, trace, signal);
     if (!this.stateless) this.sessions.set(task.channel, this.session, result.session_id);
-    if (result.is_error) throw this.failure(result.error || result.text);
+    if (result.is_error) {
+      const failed = this.failure(result.error || result.text);
+      failed.cost = result.cost_usd;
+      throw failed;
+    }
     this.onSession?.(result.session_id, result.tail);
     return result;
   }

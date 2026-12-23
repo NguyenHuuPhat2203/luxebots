@@ -112,7 +112,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     );
     assert.ok(notes[2].endsWith("retry 3/3 in 60s"));
     assert.equal(event.kind, EventKind.AGENT_FAILED);
-    assert.deepEqual(Object.keys(event.payload), ["role", "task_id", "reason"]);
+    assert.deepEqual(Object.keys(event.payload), ["role", "task_id", "reason", "cost_usd"]);
     assert.equal(event.payload.role, Role.BUSINESS_ANALYST);
     assert.equal(brain.requests.length, 4);
   }
@@ -141,6 +141,19 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     assert.deepEqual(slept, [500]);
     assert.ok(notes[0].endsWith("retry 1/1 in 0.5s"));
     assert.equal(event.kind, EventKind.AGENT_FAILED);
+  }
+  // an attempt that failed is paid for: its cost goes into the run's event, whether that one ends well or not
+  const failing = (cost_usd: number) => ({ ...result(SPEC, cost_usd), is_error: true, error: "x" });
+  const limits = newLimits({ retry_backoff_s: [0] });
+  for (const [last, kind] of [
+    [result(SPEC, 0.25), EventKind.AGENT_FINISHED],
+    [failing(0.25), EventKind.AGENT_FAILED],
+  ] as const) {
+    const brain = new FakeBrain(failing(0.5), last);
+    const { runner, signal } = runnerOn(brain, new Feature("F"), { limits });
+    const event = await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+    assert.equal(event.kind, kind);
+    assert.equal(event.payload.cost_usd, 0.75, kind);
   }
 });
 

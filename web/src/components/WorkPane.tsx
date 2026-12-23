@@ -7,7 +7,7 @@ import type { Feed } from "../useFeed";
 import type { Nav } from "../useNav";
 import Work from "./Work";
 
-/** The Work pane over the feed: every slip waiting (a click opens its chat and the slip), the features that ship, and the
+/** The Work pane over the feed: every slip waiting (a click opens its chat and the slip), the features that halted or ship, and the
  *  open chat's checklist, jobs and agents. `openSlip` brings a slip to the front in the chat that owns it. */
 export default function WorkPane(p: {
   feed: Pick<Feed, "features" | "slips" | "chats" | "notify">;
@@ -21,13 +21,18 @@ export default function WorkPane(p: {
   const waiting = useMemo(() => waitingSlips(slips, features, chats), [slips, features, chats]);
   const prs = useMemo(
     () =>
-      features.filter((f) => f.pr != null || f.state === "shipping" || f.state === "ship_failed"),
+      features.filter(
+        (f) =>
+          f.state !== "halted" &&
+          (f.pr != null || f.state === "shipping" || f.state === "ship_failed"),
+      ),
     [features],
   );
-  const retryPR = async (fid: string) => {
-    const r = await post<{ reply?: string }>("/api/git", { command: `/git retry ${fid}` });
+  const halted = useMemo(() => features.filter((f) => f.state === "halted"), [features]);
+  /** Retry or Cancel a feature that stopped: the feature's own notes say how it goes on, a refusal is told here. */
+  const act = async (fid: string, what: "retry" | "cancel") => {
+    const r = await post(`/api/features/${fid}/${what}`, { reason: "" });
     if (!r.ok) notify(selected, r.error);
-    else if (r.body.reply) notify(selected, r.body.reply);
   };
   /** Stop, Steer or Revive one agent of the Agents table: null when the server took it (its note is a line in the chat), else why not. */
   const actOn = async (row: JobRow, act: Act, text: string) => {
@@ -41,8 +46,10 @@ export default function WorkPane(p: {
     <Work
       waiting={waiting}
       onOpen={(n) => p.openSlip(n.id, n.chat)}
+      halted={halted}
       prs={prs}
-      onRetryPR={(fid) => void retryPR(fid)}
+      onRetry={(fid) => void act(fid, "retry")}
+      onCancel={(fid) => void act(fid, "cancel")}
       todos={p.view.progress}
       rows={p.view.rows}
       onJump={p.nav.jumpTo}

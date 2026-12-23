@@ -65,7 +65,7 @@
     <h1>Life cycle of a feature</h1>
 
     <div class="diagram-container">
-      <svg viewBox="0 0 1280 1020" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="feature-flow-title feature-flow-desc">
+      <svg viewBox="0 0 1280 1040" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="feature-flow-title feature-flow-desc">
         <title id="feature-flow-title">Life cycle of a feature in the gated flow</title>
         <desc id="feature-flow-desc">The eighteen states of a feature, from NEW through spec, plan, execution and checking; after the done gate, a feature with a git snapshot goes through SHIPPING and WAITING_MERGE to wait for a merge, a feature without one goes straight to DEPLOYING, then to DEPLOYED or DECLINED; each transition has its event or condition. Four gate states, the change gate in EXECUTING and SHIP_FAILED wait for the human, and every failure leads to HALTED.</desc>
         <defs>
@@ -288,7 +288,7 @@
         <circle cx="94" cy="436" r="8" fill="none" stroke="#2d3142" stroke-width="1"/>
         <circle cx="94" cy="436" r="5" fill="#2d3142"/>
         <text x="112" y="440" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif">DECLINED</text>
-        <text x="112" y="454" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">human rejects</text>
+        <text x="112" y="454" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">human ends it</text>
 
         <!-- Node: BUGS_GATE -->
         <rect x="552" y="532" width="384" height="64" rx="6" fill="#f5f5f5"/>
@@ -332,7 +332,7 @@
         <text x="384" y="708" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">WAITING_MERGE</text>
         <text x="384" y="722" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">poll MR/PR</text>
 
-        <!-- Node: SHIP_FAILED (waits for a human: /git retry) -->
+        <!-- Node: SHIP_FAILED (waits for a human: /retry) -->
         <rect x="792" y="668" width="144" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="792" y="668" width="144" height="64" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
         <rect x="800" y="674" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
@@ -340,7 +340,7 @@
         <text x="864" y="708" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SHIP_FAILED</text>
         <text x="864" y="722" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">human retries</text>
 
-        <!-- Node: HALTED (end, reached from any state: see the callout) -->
+        <!-- Node: HALTED (reached from any state, left by /retry: see the callout) -->
         <rect x="1040" y="84" width="200" height="64" rx="6" fill="#f5f5f5"/>
         <rect x="1040" y="84" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <rect x="1048" y="90" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
@@ -353,7 +353,7 @@
         <!-- Callouts -->
         <text x="736" y="104" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">From every state, AGENT_FAILED, cost over</text>
         <text x="736" y="124" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">max_cost_usd or a log that cannot replay</text>
-        <text x="736" y="144" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">all lead to HALTED.</text>
+        <text x="736" y="144" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">lead to HALTED; /retry goes back.</text>
         <text x="32" y="816" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">A repo may drop the spec, qa and security steps and the spec, plan, change and bugs gates (not done): the flow then takes a shortcut, not drawn separately.</text>
 
         <!-- Legend -->
@@ -383,7 +383,8 @@
         <text x="32" y="951" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">INTEGRATION: a finding of kind integration exists, the tech lead drafts a fix plan. BLOCKING: a blocking finding exists. ALL_TASKS_IN: every task has passed the change gate.</text>
         <text x="32" y="969" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">AGENT_FINISHED in EXECUTING: red checks send the coder back to redo it; green checks and a repo that allows self-pass (selfPass) let the change gate pass without a human.</text>
         <text x="32" y="987" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">GIT and NO_GIT: the done gate is signed (APPROVED) when the feature has or has no git snapshot. SHIPPING: commit, push, open or accept an MR/PR; a transient error retries after 5, 20, 60 seconds.</text>
-        <text x="32" y="1005" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">WAITING_MERGE: poll until the MR/PR is merged or closed; PR_FEEDBACK (a review of the bot's own MR/PR) starts a fix round at PLANNING. SHIP_FAILED: a non-transient error, then /git retry.</text>
+        <text x="32" y="1005" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">WAITING_MERGE: poll until the MR/PR is merged or closed; PR_FEEDBACK (a review of the bot's own MR/PR) starts a fix round at PLANNING. SHIP_FAILED: a non-transient error, then /retry.</text>
+        <text x="32" y="1023" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">REJECTED at DONE_GATE: with what to change, a fix round at PLANNING instead; with no word of it, DECLINED. /cancel ends any feature that has no open MR/PR in DECLINED.</text>
       </svg>
     </div>
   </div>

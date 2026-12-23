@@ -62,7 +62,7 @@ export class MemoryFeed {
       );
       if (settle) h.settle(f.id, task, { approved: d.approved, human: d.by === By.HUMAN });
       if (d.approved && d.gate === Gate.CHANGE && task) {
-        const shipped = f.shipped.get(task)?.files;
+        const shipped = (f.changes.get(task) ?? f.shipped.get(task))?.files;
         h.changed(f.id, task, shipped && shipped.length > 0 ? shipped : files);
       }
     }

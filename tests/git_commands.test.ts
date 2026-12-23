@@ -32,7 +32,7 @@ test("test_secretRefusal_blocks_a_git_token_outside_the_web_and_lets_the_git_com
     ]) {
       assert.ok(secretRefusal(text, via) !== null, `${via}: ${text}`);
     }
-    for (const text of ["/git", "/git poll", "/git retry abcd"]) {
+    for (const text of ["/git", "/git poll"]) {
       assert.equal(secretRefusal(text, via), null, `${via}: ${text}`);
     }
   }
@@ -132,10 +132,8 @@ test("test_the_git_commands_connect_a_host_say_its_status_and_never_a_token_in_c
     assert.ok((await run("/git")).includes("bot off"));
     assert.ok((await run("/git bot")).startsWith("usage: /git bot on|off"));
 
-    // poll, retry and the usage lines
+    // poll and the usage lines
     assert.ok((await run("/git poll")).includes("0 update(s)"));
-    assert.ok((await run("/git retry deadbeef")).includes("no feature deadbeef"));
-    assert.equal(await run("/git retry"), "usage: /git retry <feature id>");
     assert.equal(await run("/git disconnect"), "usage: /git disconnect <gitlab|github>");
     assert.equal(await run("/git disconnect nowhere"), "usage: /git disconnect <gitlab|github>");
     assert.ok((await run("/git frobnicate")).startsWith("usage: /git [gitlab|github <token>"));
@@ -256,7 +254,7 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
     await project.orch.waitIdle();
     // Write a change into the worktree so commitAndPush has a diff
     writeFileSync(path.join(project.orch.shipping.dir(fid), "a.txt"), "hello\n", "utf-8");
-    // Fail once non-transiently to test /git retry <fid> through Commands too
+    // Fail once non-transiently to test /retry through Commands too
     fakeHost.failNext(new GitHostError("GitLab HTTP 401", 401));
     await project.orch.decide(fid, true);
     await project.orch.waitIdle();
@@ -271,8 +269,7 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
     assert.ok(failed.includes("active MR/PR features:"), failed);
     assert.ok(failed.includes(`- ${fid} (ship_failed): GitLab HTTP 401`), failed);
 
-    const retryOut = await say(`/git retry ${fid}`);
-    assert.ok(retryOut.includes(`retrying MR/PR for ${fid}`));
+    assert.equal(await say("/retry"), `feature ${fid} goes on`);
     await project.orch.waitIdle();
 
     const res = await fetch(`${srv.url}/api/features`);

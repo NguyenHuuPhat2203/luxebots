@@ -129,7 +129,14 @@ test("test_while_the_flow_is_off_the_router_start_feature_decide_and_the_flow_co
   {
     const p = personalApp(tmpDir(), new FakeBrain()).project;
     p.settings.setFlows(false);
-    for (const line of ["/flow", "/flow default build it", "/delete", "/delete abc123"]) {
+    for (const line of [
+      "/flow",
+      "/flow default build it",
+      "/delete",
+      "/delete abc123",
+      "/retry",
+      "/cancel abc123",
+    ]) {
       assert.equal(await typed(p, line), FLOWS_OFF, line);
     }
     assert.match(await typed(p, "/approve abc123"), /flow is off/); // the general tools stay

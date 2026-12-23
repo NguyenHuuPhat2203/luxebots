@@ -1,10 +1,10 @@
-/** /approve /reject /flow /delete: the slips waiting for a human, a feature's flows and its start and end. */
+/** /approve /reject /flow /retry /cancel /delete: the slips waiting for a human, a feature's flows and its start and end. */
 import type { Context } from "../../chat/context.ts";
 import { ASK_ONLY } from "../../chat/seats.ts";
 import type { Toolkit } from "../../core/domain.ts";
 import { FILE, Flow, gateKey } from "../../core/flow.ts";
 import { FLOWS_OFF } from "../../orchestrator/service.ts";
-import { waitingGate } from "../../orchestrator/state.ts";
+import { State, waitingGate } from "../../orchestrator/state.ts";
 import {
   type Answering,
   type AnswerResult,
@@ -122,6 +122,31 @@ export function featureCommands(
     "/approve": (arg, call) => gate(host, "approve", arg, call),
     "/reject": (arg, call) => gate(host, "reject", arg, call),
     "/flow": (arg, { chat, kit, say }) => flow(host, arg, chat, kit, say),
+    "/retry": async (arg, { chat, say }) => {
+      const { orch } = host;
+      if (!orch.flowsOn) return say(FLOWS_OFF);
+      const stopped = orch
+        .chatFeatures(chat)
+        .filter((f) => f.state === State.HALTED || f.state === State.SHIP_FAILED)
+        .map((f) => f.id);
+      const fid = arg.trim() || (stopped.length === 1 ? stopped[0] : "");
+      if (!fid) {
+        await say(`usage: /retry [<feature>]; stopped: ${stopped.join(", ") || "none"}`);
+        return false;
+      }
+      await orch.retry(fid);
+      return say(`feature ${fid} goes on`);
+    },
+    "/cancel": async (arg, { say }) => {
+      if (!host.orch.flowsOn) return say(FLOWS_OFF);
+      const [fid, why] = partition(arg);
+      if (!fid) {
+        await say("usage: /cancel <feature> [<why>]");
+        return false;
+      }
+      await host.orch.cancel(fid, why.trim());
+      return say(`feature ${fid} cancelled`);
+    },
     "/delete": async (arg, { say }) => {
       if (!host.orch.flowsOn) return say(FLOWS_OFF);
       if (!arg) return say("usage: /delete <feature id>");

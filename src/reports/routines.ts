@@ -637,7 +637,7 @@ function featureLine(f: Feature): string {
       : f.state === State.HALTED
         ? `halted: ${f.halted}`
         : f.state === State.DECLINED
-          ? `declined at the done gate: ${f.halted}`
+          ? `declined: ${f.halted}`
           : String(f.state);
   return `- ${f.id} · ${title(f)} · ${where} · $${fixed(f.cost_usd, 2)}`;
 }

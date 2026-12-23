@@ -186,6 +186,13 @@ export function reviewText(f: Feature, role: Role): string {
       " finding again only if it is still there, a new one only if the fix introduced it."
     );
   }
+  if (f.asked && role === Role.QUALITY_ASSURANCE) {
+    return (
+      `A human asked for this change to the finished work:\n${f.asked}\nCheck that the fix does` +
+      ` it, and that it breaks none of the acceptance criteria:\n${criteria}\n` +
+      `The fix:\n${dump(f.changes)}`
+    );
+  }
   if (f.fix_round && role === Role.QUALITY_ASSURANCE) {
     return (
       "This fix answers security findings. Check it breaks none of the acceptance" +
