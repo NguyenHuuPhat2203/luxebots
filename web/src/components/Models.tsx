@@ -1,9 +1,9 @@
 import { settingsLine } from "../lines.ts";
 import { TabStatus, useResource, useRun } from "../shared.tsx";
 import type { RoleSetting, SettingsStatus } from "../../../src/core/wire.ts";
-import { APPROVALS, CACHES } from "../types.ts";
+import { APPROVALS, CACHES, COSTS, PARALLELS } from "../types.ts";
 
-const pick = (v: string | null | undefined) => v || "default";
+const pick = (v: string | number | null | undefined) => String(v || "default");
 /** The stored value is always a choice, even one the list no longer offers. */
 const withCurrent = (list: string[], cur: string) =>
   list.includes(cur) || cur === "default" ? list : [...list, cur];
@@ -101,6 +101,38 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
               <option value="on">on</option>
             </select>
             <small>spec, plan, code, review behind your gates; off pauses old features</small>
+          </label>
+          <label className="inline">
+            Feature cost
+            <select
+              aria-label="Feature cost limit"
+              value={pick(data.cost)}
+              disabled={!!busy}
+              onChange={(e) => run(`/settings cost ${e.target.value}`, "cost")}
+            >
+              {withCurrent(COSTS, pick(data.cost)).map((c) => (
+                <option key={c} value={c}>
+                  {c === "default" ? "default ($50)" : `$${c}`}
+                </option>
+              ))}
+            </select>
+            <small>a feature that costs more halts, until you retry it</small>
+          </label>
+          <label className="inline">
+            Agents at once
+            <select
+              aria-label="Agents at once"
+              value={pick(data.parallel)}
+              disabled={!!busy}
+              onChange={(e) => run(`/settings parallel ${e.target.value}`, "parallel")}
+            >
+              {withCurrent(PARALLELS, pick(data.parallel)).map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+            <small>of all your features; the others wait their turn</small>
           </label>
           <label className="inline">
             Tool approval

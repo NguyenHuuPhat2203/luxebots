@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { abortable, Event, isAbort, Lock, Queue, sleep, spawn, timeout } from "../src/std/aio.ts";
+import {
+  abortable,
+  Event,
+  isAbort,
+  Lock,
+  Queue,
+  Slots,
+  sleep,
+  spawn,
+  timeout,
+} from "../src/std/aio.ts";
 
 const tick = () => new Promise<void>((r) => setImmediate(r));
 
@@ -82,6 +92,66 @@ test("test_a_lock_lets_one_holder_in_at_a_time_in_arrival_order_and_is_freed_by_
     "x",
     "y",
   ]);
+});
+
+test("test_slots_let_in_as_many_as_the_limit_of_the_moment_in_order_and_an_abort_or_a_throw_leaves_none_taken", async () => {
+  let limit = 2;
+  const slots = new Slots(() => limit);
+  const order: string[] = [];
+  const told: number[] = [];
+  const ends = new Map<string, () => void>();
+  const run = (name: string, signal?: AbortSignal) =>
+    slots.run(
+      () => {
+        order.push(name);
+        return new Promise<void>((r) => ends.set(name, r));
+      },
+      signal,
+      async (n) => void told.push(n),
+    );
+  const end = async (name: string) => {
+    ends.get(name)?.();
+    await tick();
+  };
+  const gone = new AbortController();
+  const all = [run("a"), run("b"), run("c", gone.signal), run("d"), run("e")];
+  const dropped = assert.rejects(all[2] as Promise<void>, isAbort);
+  await tick();
+  assert.deepEqual(
+    [order, told],
+    [
+      ["a", "b"],
+      [2, 2, 2],
+    ],
+  );
+  gone.abort(); // it gives its place in the queue up
+  await dropped;
+  await end("a");
+  assert.deepEqual(order, ["a", "b", "d"]);
+
+  // lowered: two are still at work, so nobody goes in until one place is free under the new limit
+  limit = 1;
+  all.push(run("f"));
+  await tick();
+  await end("b");
+  assert.deepEqual(order, ["a", "b", "d"]);
+  await end("d");
+  assert.deepEqual(order, ["a", "b", "d", "e"]);
+
+  // raised: the one that comes lets the waiter in too
+  limit = 3;
+  all.push(run("g"));
+  await tick();
+  assert.deepEqual(order.slice(4).sort(), ["f", "g"]);
+  for (const name of ["e", "f", "g"]) await end(name);
+  await Promise.allSettled(all);
+
+  limit = 1;
+  const boom = async () => {
+    throw new Error("boom");
+  };
+  await assert.rejects(slots.run(boom), /boom/);
+  assert.equal(await slots.run(async () => 1), 1); // released by the throw
 });
 
 test("test_a_queue_hands_items_out_in_order_and_an_event_wakes_every_waiter_and_both_can_be_aborted", async () => {

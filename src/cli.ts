@@ -32,9 +32,10 @@ import { home, sealHome } from "./core/home.ts";
 import { McpConfig } from "./core/mcp.ts";
 import { Secrets } from "./core/secrets.ts";
 import { migrateSecrets } from "./core/secrets_migration.ts";
+import { PARALLEL, Settings } from "./core/settings.ts";
 import { Users } from "./core/users.ts";
 import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
-import { timeout } from "./std/aio.ts";
+import { Slots, timeout } from "./std/aio.ts";
 import { errorText, resolveReal, ValueError } from "./std/compat.ts";
 import type { ChatBridge } from "./ui/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "./ui/chat_apps/discord_chat.ts";
@@ -138,6 +139,9 @@ export function compose(
   const mcp = personal?.mcp ?? null;
   const botFactory = parts.bots ?? personal?.bots ?? null;
   const apps = new Map((botFactory?.(hub) ?? []).map((b) => [b.name, b] as const));
+  const settings = new Settings(path.join(home(), "settings.json"));
+  // a company server serves many people: no limit of its own until its admin sets one
+  const most = users ? Number.POSITIVE_INFINITY : PARALLEL;
   const shared: Shared = {
     auth,
     inbox,
@@ -147,6 +151,7 @@ export function compose(
     apps,
     nothing,
     editorKit: (chat) => editor.kit(chat),
+    slots: new Slots(() => settings.parallel() ?? most),
   };
   projects = new Projects(brain, shared, personal?.repo ?? null);
   const editor = new EditorEndpoint(

@@ -104,13 +104,13 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
       "a role that is no coder",
     ],
   ];
+  refused({ tasks: [] }, /a plan needs at least one task/, "no task: nothing would ever end it");
   for (const [d, message, why] of BAD) refused(d, message, why);
 
-  // no files, no dependencies, null ones: empty lists; no tasks at all is an empty plan
+  // no files, no dependencies, null ones: empty lists
   const bare = planFromDict({ tasks: [{ ...TASK, depends_on: null }] });
   assert.deepEqual(bare.tasks[0]?.files, []);
   assert.deepEqual(bare.tasks[0]?.depends_on, []);
-  assert.deepEqual(planFromDict({ tasks: [] }).tasks, []);
 
   const tasks = [
     {

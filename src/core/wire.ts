@@ -190,6 +190,10 @@ export interface SettingsStatus {
   approval: "yolo" | "exec" | "always-ask";
   /** The model the watchdog reviews the developer's turns on, null = off (`/settings watchdog`). */
   watchdog: string | null;
+  /** What a feature may cost in USD, null = the default (`/settings cost`). */
+  cost: number | null;
+  /** How many of the features' agents work at once, null = the default (`/settings parallel`). */
+  parallel: number | null;
 }
 
 /** Where mail comes from: Outlook (Microsoft Graph), Gmail, or the mock mailbox that stands in for one. */

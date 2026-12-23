@@ -38,11 +38,13 @@ export const COMMANDS: readonly CommandRow[] = [
   [
     "/settings",
     "[<role> <model> [effort] | <role> default | cache 1h|5m|default | flows on|off |" +
-      " approval yolo|exec|always-ask | watchdog on [model]|off]",
+      " approval yolo|exec|always-ask | watchdog on [model]|off |" +
+      " cost <usd>|default | parallel <n>|default]",
     "per-role model and effort (roles, the developer's review and test subagents; <model> an" +
       " alias, anthropic/<name>, or openai[/<name>] or google[/<name>] for a role that only reads);" +
       " cache: how long conversations stay cached; watchdog: a cheap reviewer that steers the" +
-      " developer's turn as it runs",
+      " developer's turn as it runs; cost: what a feature may cost before it halts; parallel: how" +
+      " many of the features' agents work at once",
   ],
   [
     "/secret",
@@ -78,8 +80,8 @@ export const COMMANDS: readonly CommandRow[] = [
   ],
   [
     "/retry",
-    "[<feature>]",
-    "start again what failed in a halted feature, or a push or MR/PR that failed; finished work is kept",
+    "[<feature> [<what to do differently>]]",
+    "start again what failed in a halted feature, or a push or MR/PR that failed; finished work is kept, and the agents that start are told what you say",
   ],
   [
     "/fix",

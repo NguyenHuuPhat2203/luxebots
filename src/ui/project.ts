@@ -44,7 +44,7 @@ import type { JobUpdate } from "../repo/checks.ts";
 import { Trust } from "../repo/trust.ts";
 import { Retro } from "../reports/retro.ts";
 import { ROUTINES_CHAT, Routines } from "../reports/routines.ts";
-import { abortable, type Handle, isAbort, Queue } from "../std/aio.ts";
+import { abortable, type Handle, isAbort, Queue, type Slots } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
 import { type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
@@ -362,6 +362,8 @@ export interface Shared {
   readonly editorKit: (chat: string) => Toolkit | null;
   /** What agents get when no editor lends tools. */
   readonly nothing: Toolkit | null;
+  /** how many of the features' agents work at once, over every project (`/settings parallel`) */
+  readonly slots: Slots;
 }
 
 /** What `steer` did with the words: the running turn took them, or they started `turn`. */
@@ -613,6 +615,7 @@ function orchestratorOf(w: Base, shared: Shared): Orchestrator {
       onState: (f, e) => channels.state(f, e, links.chat(f.id)),
       remote: w.place.remote,
       settings: w.settings,
+      slots: shared.slots,
       roster: w.roster,
       background: w.background,
       links,

@@ -37,6 +37,31 @@ test("test_a_settings_file_that_is_broken_names_itself_and_a_hand_edited_cache_t
   }
 });
 
+test("test_the_cost_limit_and_the_agents_at_once_are_kept_cleared_and_an_odd_value_is_the_default", () => {
+  const file = path.join(tmpDir(), "settings.json");
+  const s = new Settings(file);
+  assert.deepEqual([s.costLimit(), s.parallel()], [null, null]);
+  s.setCostLimit(7.5);
+  s.setParallel(2);
+  assert.deepEqual([new Settings(file).costLimit(), new Settings(file).parallel()], [7.5, 2]);
+  assert.match(s.describe(), /cost: a feature halts over 7\.50 USD\nparallel: at most 2 of/);
+  s.setCostLimit(null);
+  s.setParallel(null);
+  assert.deepEqual([s.costLimit(), s.parallel()], [null, null]);
+  assert.doesNotMatch(s.describe(), /cost:|parallel:/);
+  for (const [usd, agents] of [
+    ["0", "0"],
+    ["-1", "1.5"],
+    ['"9"', '"2"'],
+    ["null", "-1"],
+  ]) {
+    const odd = new Settings(
+      fileWith(`{"roles": {}, "cost": {"usd": ${usd}}, "parallel": {"agents": ${agents}}}`),
+    );
+    assert.deepEqual([odd.costLimit(), odd.parallel()], [null, null], `${usd} ${agents}`);
+  }
+});
+
 test("test_roles_the_watchdog_and_the_cache_are_kept_cleared_and_described", () => {
   const s = new Settings(path.join(tmpDir(), "settings.json")); // no file yet
   assert.deepEqual(s.role("coder"), { model: null, effort: null });

@@ -827,7 +827,7 @@ export class Plan {
 
 /**
  * A plan from its machine form; a ValueError for a missing `tasks`/`id`/`role`/`instruction`,
- * a value of the wrong type, or a bad role. A human can edit the plan at its gate: the JSON
+ * no task at all, a value of the wrong type, or a bad role. A human can edit the plan at its gate: the JSON
  * is checked, not trusted.
  */
 export function planFromDict(d: Record<string, unknown>): Plan {
@@ -849,6 +849,7 @@ export function planFromDict(d: Record<string, unknown>): Plan {
   };
   const tasks = need(d, "tasks");
   if (!Array.isArray(tasks)) throw new ValueError("tasks must be a list");
+  if (tasks.length === 0) throw new ValueError("a plan needs at least one task"); // nothing would ever end it
   return new Plan(
     tasks.map((t: unknown) => {
       if (typeof t !== "object" || t === null || Array.isArray(t)) {

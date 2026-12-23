@@ -13,8 +13,9 @@ import {
   EFFORTS,
   Role,
 } from "../../core/domain.ts";
-import { APPROVAL_NOTE, type Settings, WATCHDOG_MODEL } from "../../core/settings.ts";
+import { APPROVAL_NOTE, PARALLEL, type Settings, WATCHDOG_MODEL } from "../../core/settings.ts";
 import type { SettingsStatus } from "../../core/wire.ts";
+import { DEFAULT_LIMITS } from "../../orchestrator/state.ts";
 import type { Trust } from "../../repo/trust.ts";
 import { type Part, partition, type Say, words } from "./part.ts";
 
@@ -68,6 +69,29 @@ async function settingsCmd(
     } else {
       const named = parts[2]?.replace(/^anthropic\//, "");
       s.setWatchdog(arg === "off" ? null : (named ?? s.watchdog() ?? WATCHDOG_MODEL));
+      await say(s.describe());
+    }
+  } else if (parts[0] === "cost") {
+    const arg = parts[1] ?? "";
+    const usd = /^\$?(\d+(?:\.\d+)?)$/.exec(arg);
+    if (arg !== "default" && !(Number(usd?.[1]) > 0)) {
+      await say(
+        "usage: /settings cost <usd> | default (a feature that costs more halts, and /retry lets" +
+          ` it spend that much again; default ${DEFAULT_LIMITS.max_cost_usd} USD)`,
+      );
+    } else {
+      s.setCostLimit(usd ? Number(usd[1]) : null);
+      await say(`${s.describe()}\n(for features started or retried from now on)`);
+    }
+  } else if (parts[0] === "parallel") {
+    const arg = parts[1] ?? "";
+    if (arg !== "default" && !/^[1-9]\d?$/.test(arg)) {
+      await say(
+        "usage: /settings parallel <1-99> | default (how many of the features' agents work at once," +
+          ` over every project; the others wait their turn; default ${PARALLEL}, no limit on a company server)`,
+      );
+    } else {
+      s.setParallel(arg === "default" ? null : Number(arg));
       await say(s.describe());
     }
   } else if (!roles.includes(parts[0]) && !CREW.some((c) => c.name === parts[0])) {
@@ -160,5 +184,7 @@ export function settingsStatus(s: Settings): SettingsStatus {
     flows: s.flowsOn(),
     approval: s.approval(),
     watchdog: s.watchdog(),
+    cost: s.costLimit(),
+    parallel: s.parallel(),
   };
 }
