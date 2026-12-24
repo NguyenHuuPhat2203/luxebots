@@ -131,6 +131,7 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
     assert.ok(first[0].state === State.DONE_GATE && first[0].reports[0][1].verified.length === 0);
     assert.equal(first[1].requests[3].functions.length, 0);
     assert.ok(!first[1].requests[3].instruction.includes("browser_"));
+    assert.ok(!first[1].requests[0].instruction.includes("QA opens it"));
 
     mkdirSync(path.join(tmp, ".luxebots"));
     writeFileSync(
@@ -141,6 +142,9 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
     const [f, brain, human] = await flow(tmp);
     assert.ok(f.state === State.DONE_GATE && f.reports[0][1].verified.length === 0);
     assert.equal(brain.requests[3].functions.length, 0);
+    // With an app declared, whoever writes the spec knows QA can check a page by using it.
+    assert.ok(brain.requests[0].instruction.includes("QA opens it"));
+    assert.ok(!brain.requests[1].instruction.includes("QA opens it"));
     assert.ok(
       human.notices.some(([, n]) =>
         n.includes("QA reads only, the app was not started: not found"),
@@ -149,12 +153,14 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
   }
 });
 
-test("test_the_page_diff_keeps_content_lines_that_look_like_markers", async (t) => {
+test("test_qa_picks_an_option_and_the_page_diff_keeps_lines_that_look_like_markers", async (t) => {
   const server = createServer((_q, r) => {
     r.setHeader("content-type", "text/html; charset=utf-8");
     r.end(
       "<button onclick=\"p.textContent='++ x'\">Flip</button><p id=p>-- x</p>" +
-        "<p>a</p><p>b</p><p>c</p><p>d</p><p>e</p><p>f</p>",
+        "<p>a</p><p>b</p><p>c</p><p>d</p><p>e</p><p>f</p>" +
+        '<label>Show <select onchange="q.textContent=this.value"><option value=all>all</option>' +
+        "<option value=high>high only</option></select></label><p id=q>all</p>",
     );
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -173,6 +179,10 @@ test("test_the_page_diff_keeps_content_lines_that_look_like_markers", async (t) 
     const lines = (await use.browser_click({ ref })).split("\n");
     assert.ok(lines.some((l) => l.startsWith("-") && l.endsWith(`"-- x"`)));
     assert.ok(lines.some((l) => l.startsWith("+") && l.endsWith("++ x")));
+
+    const show = page.split('combobox "Show" [ref=')[1].split("]")[0];
+    const picked = await use.browser_fill({ ref: show, value: "high only" });
+    assert.ok(/^\+.*: high$/m.test(picked), picked); // the page heard the change
   } finally {
     await browser?.stop().catch(() => {});
     server.closeAllConnections();
