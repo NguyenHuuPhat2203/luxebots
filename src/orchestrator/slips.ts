@@ -99,24 +99,23 @@ export function shotsOf(f: Feature): Shots | null {
 /**
  * What the reviews left, a paragraph each (`parts`): findings still open (no progress, or
  * rounds used up: `open`), notes below the blocking bar, and what only a run or a person can
- * check (less what QA saw hold in the running app).
+ * check (less what QA saw hold in the running app). Each reviewer's last report counts: it was
+ * asked to repeat what still holds of the one before (`leftBy`).
  */
 export function leftOpen(
   f: Feature,
   limits: Limits,
 ): { parts: string[]; open: readonly Finding[] } {
-  const latest = new Map(f.reports); // reviewer -> its last report
-  const open = [...latest.values()].flatMap((r) => r.findings.filter((x) => blocks(x, limits)));
-  const notes = new Map<string, Finding>();
-  for (const [, r] of f.reports) {
-    for (const x of r.findings) if (!blocks(x, limits)) notes.set(x.title, x);
-  }
+  const latest = [...new Map(f.reports).values()];
+  const found = latest.flatMap((r) => r.findings);
+  const open = found.filter((x) => blocks(x, limits));
+  const notes = new Map(found.filter((x) => !blocks(x, limits)).map((x) => [x.title, x]));
   const seen = seenRunning(f);
   const check = new Set<string>([
     ...(f.spec?.acceptance_criteria ?? [])
       .filter((c) => c.verify !== "read" && !seen.has(c.text))
       .map((c) => c.text),
-    ...[...latest.values()].flatMap((r) => r.unverified), // it was asked to repeat what still stands (`leftBy`)
+    ...latest.flatMap((r) => r.unverified),
   ]);
   const parts: string[] = [];
   if (open.length > 0) parts.push(`Not fixed:\n${findingsText(open)}`);
@@ -195,14 +194,28 @@ export function changeText(change: TaskChange, would = ""): string {
   return body;
 }
 
-/** For a reviewer that looks again: what its last review left to a person, since only its new report counts. */
+/**
+ * For a reviewer that looks again: what else its last review said, since only its new report counts.
+ * The findings this round is about are in the prompt already.
+ */
 export function leftBy(f: Feature, role: Role): string {
-  const left = new Map(f.reports).get(role)?.unverified ?? [];
-  if (left.length === 0) return "";
-  return (
-    "\n\nYour last review left these for a person to check. Repeat in unverified each one that" +
-    ` still needs a person; leave out what is settled now:\n${left.map((x) => `- ${x}`).join("\n")}`
-  );
+  const last = new Map(f.reports).get(role);
+  if (last === undefined) return "";
+  const asked = new Set(f.findings_by === role ? f.findings.map((x) => x.title) : []);
+  const notes = last.findings.filter((x) => !asked.has(x.title));
+  let out = "";
+  if (notes.length > 0) {
+    out +=
+      "\n\nYour last review also reported these findings. Report again each one that still holds," +
+      ` even when the fix did not touch it; leave out what is settled now:\n${dump(notes)}`;
+  }
+  if (last.unverified.length > 0) {
+    const left = last.unverified.map((x) => `- ${x}`).join("\n");
+    out +=
+      "\n\nYour last review left these for a person to check. Repeat in unverified each one that" +
+      ` still needs a person; leave out what is settled now:\n${left}`;
+  }
+  return out;
 }
 
 /**
