@@ -11,6 +11,7 @@ import {
   type BrainResult,
   newBrainResult,
   newTraceEvent,
+  planFromDict,
   Role,
   type Trace,
 } from "../src/core/domain.ts";
@@ -178,6 +179,29 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     ],
   );
   assert.ok(lead.requests.every((r) => r.instruction.startsWith("plan it")));
+
+  // a task runs on the model its plan gives it, else on the feature's; the owner's own pick for the role wins
+  const tasks = [
+    { id: "a", role: Role.UI_ENGINEER, instruction: "x", model: "haiku" },
+    { id: "b", role: Role.UI_ENGINEER, instruction: "y" },
+  ];
+  const both = new FakeBrain(result(CHANGE), result(CHANGE), result(CHANGE));
+  const settings = new Settings(path.join(tmpDir(), "settings.json"));
+  const picked = runnerOn(
+    both,
+    new Feature("F", { plan: planFromDict({ tasks }), model: "claude-opus-5-5" }),
+    { settings },
+  );
+  const start = (id: string) =>
+    picked.runner.run("F", new RunAgent(Role.UI_ENGINEER, "go", id), picked.signal);
+  await start("a");
+  await start("b");
+  settings.set(Role.UI_ENGINEER, "sonnet");
+  await start("a");
+  assert.deepEqual(
+    both.requests.map((r) => r.model),
+    ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"],
+  );
 
   // an attempt that takes the feature over its cost limit is the last one
   const costly = new FakeBrain(failing(3), failing(3), failing(3));

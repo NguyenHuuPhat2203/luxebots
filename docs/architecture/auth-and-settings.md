@@ -117,6 +117,7 @@ The SDK's `RateLimitEvent` → `TraceEvent(kind=rate_limit)`.
 
 Chosen in the composer (default `claude-sonnet-5-5`/`medium`, remembered in `localStorage`), saved in the REQUESTED event → `Feature.model/effort` → `Task` → `BrainRequest` → the SDK's `Options` (`model`, `effort`, built by `ClaudeBrain`).
 Chat and lobby use the same choice.
+Inside a feature a plan task may name a model of its own, which the human sees at the plan gate; the order is `/settings <role>` > the task's > the feature's (see "A model per task" in [orchestrator.md](orchestrator.md)).
 
 ## Cost per turn
 

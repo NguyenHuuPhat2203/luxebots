@@ -20,6 +20,7 @@ import { Meter } from "../brains/meter.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import {
   type AgentTask,
+  ALIASES,
   CODER_ROLES,
   newAgentTask,
   Plan,
@@ -414,15 +415,22 @@ export class AgentRunner {
       : null;
   }
 
-  /** Model precedence: /settings override for the role > the feature's pick. */
-  private task(feature_id: string, instruction: string, role: Role, cwd: string): AgentTask {
+  /** Model precedence: /settings override for the role > the plan's for the task > the feature's pick. */
+  private task(
+    feature_id: string,
+    instruction: string,
+    role: Role,
+    cwd: string,
+    task_id: string | null,
+  ): AgentTask {
     const f = this.feature(feature_id);
     const o = this.settings.role(role);
+    const planned = f.plan?.tasks.find((t) => t.id === task_id)?.model;
     return newAgentTask({
       channel: feature_id,
       instruction,
       cwd,
-      model: o.model || f.model,
+      model: o.model || (planned ? ALIASES[planned] : f.model),
       effort: o.effort || f.effort,
     });
   }
@@ -641,7 +649,7 @@ export class AgentRunner {
    */
   private async brief(feature_id: string, action: RunAgent, place: Place): Promise<Brief> {
     const { role, instruction, task_id, undo } = action;
-    let task = this.task(feature_id, instruction, role, place.cwd);
+    let task = this.task(feature_id, instruction, role, place.cwd, task_id);
     let kept: Undo | null = null;
     if (CODER_ROLES.has(role) && task_id && !this.remote) {
       kept = new Undo(path.join(place.state, "undo", feature_id, task_id), task.cwd);

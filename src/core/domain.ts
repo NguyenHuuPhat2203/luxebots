@@ -51,6 +51,8 @@ export const ALIASES = {
   haiku: "claude-haiku-5-5",
 } as const satisfies Record<string, string>;
 
+export type Alias = keyof typeof ALIASES;
+
 /** The model an alias stands for; undefined for a name that is none (`toString` too). */
 export function modelOf(alias: string): string | undefined {
   return Object.entries(ALIASES).find(([a]) => a === alias)?.[1];
@@ -763,6 +765,22 @@ export interface PlanTask {
   readonly depends_on: readonly string[];
   /** what it will create or change; empty = not known */
   readonly files: readonly string[];
+  /** the model the plan gives it; none: the feature's */
+  readonly model?: Alias;
+}
+
+/** What a plan says of a task whose model is the feature's own. */
+export const DEFAULT_TASK_MODEL = "default";
+
+/** A task's model from a plan's `model`: undefined for the feature's own; a ValueError for a name that is no alias. */
+function taskModel(x: unknown): Alias | undefined {
+  if (x === undefined || x === null || x === "" || x === DEFAULT_TASK_MODEL) return undefined;
+  const names = Object.keys(ALIASES) as Alias[];
+  const known = names.find((a) => a === x);
+  if (known === undefined) {
+    throw new ValueError(`model must be one of ${[DEFAULT_TASK_MODEL, ...names].join(", ")}`);
+  }
+  return known;
 }
 
 export function newPlanTask(
@@ -854,9 +872,11 @@ export function planFromDict(d: Record<string, unknown>): Plan {
         throw new ValueError("each task must be an object");
       }
       const o: Record<string, unknown> = { ...t };
+      const model = taskModel(o.model);
       return {
         id: text(o, "id"),
         role: asRole(need(o, "role")),
+        ...(model ? { model } : {}),
         instruction: text(o, "instruction"),
         depends_on: texts(o, "depends_on"),
         files: texts(o, "files"),
@@ -871,6 +891,7 @@ export function planToDict(plan: Plan): { tasks: PlanTask[] } {
     tasks: plan.tasks.map((t) => ({
       id: t.id,
       role: t.role,
+      ...(t.model ? { model: t.model } : {}),
       instruction: t.instruction,
       depends_on: [...t.depends_on],
       files: [...t.files],

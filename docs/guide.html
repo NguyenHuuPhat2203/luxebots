@@ -588,6 +588,7 @@ max_files = 10</code></pre>
 <ul>
   <li><strong>Steps</strong>: spec (business-analyst), plan (tech-lead), code (the coders), qa, security.</li>
   <li><strong>Gates</strong>: spec, plan, change, bugs, done.</li>
+  <li><strong>Models in the plan</strong>: the tech-lead may put a mechanical task on <code>haiku</code> or a hard one on <code>opus</code>. The plan slip shows <code>model:</code> on those tasks, and <strong>Edit</strong> changes it (<code>default</code> = the feature's own model). A model you set for the role with <code>/settings</code> wins.</li>
   <li><strong>Tasks waiting their turn</strong>: a plan task that lists its files waits while one of those files belongs to a change that is not yet approved (of a chat or of another task), or when the git history shows it often changes together with a file that other work is editing. The feature says what it waits for (<code>task t2 of feature … waits: …</code>), then <code>… starts</code> when it is allowed to begin.</li>
 </ul>
 <h3>Answering a gate</h3>
