@@ -77,6 +77,12 @@ const CUT_OFF =
 const MAP =
   "\n\nThe repository's files, listed by the harness (no need to list folders yourself;" +
   " ignored files such as dependencies are left out):\n```\n{files}\n```";
+// Added to the spec writer's first turn when the repo declares its app and QA is in the flow.
+const APP =
+  "\n\n(This repository declares its app, so QA opens it in a browser and checks every verify=run" +
+  " criterion by using the page, with a screenshot. Here a criterion about what a page shows or" +
+  " does is verify=run, even when the code could be read for it; human is only for looks and" +
+  " taste.)";
 
 /**
  * The run a restart cut off, told so. A reject's undo ran when the rework started: again,
@@ -490,11 +496,11 @@ export class AgentRunner {
   }
 
   /**
-   * The app to start for this run: QA's, when the repo declares one. Not on a company
-   * server: neither the repo nor its app is on this machine.
+   * The app the repo declares for QA, null when it declares none. Null on a company
+   * server too: neither the repo nor its app is on this machine.
    */
-  private stage(role: Role, repo: string): checks.Staging | null {
-    if (role !== Role.QUALITY_ASSURANCE || this.remote || this.shots === null) return null;
+  private stage(repo: string): checks.Staging | null {
+    if (this.remote || this.shots === null) return null;
     const declared = declaredIn(repo);
     return declared instanceof ValueError ? null : declared.staging;
   }
@@ -513,7 +519,7 @@ export class AgentRunner {
     const { role, task_id } = action;
     const { task, kept, own } = brief;
     const start = this.now() / 1000;
-    const stage = this.stage(role, task.cwd);
+    const stage = role === Role.QUALITY_ASSURANCE ? this.stage(task.cwd) : null;
     if (stage !== null && this.shots !== null) {
       const app = { feature_id, role, task_id, stage, shots: this.shots, own };
       const ran = await this.inApp(app, task, trace, signal);
@@ -628,6 +634,14 @@ export class AgentRunner {
       // listing folders with tools (kept while the files stay the same).
       const files = await mapOf(task.cwd);
       task = { ...task, instruction: task.instruction + MAP.replace("{files}", () => files) };
+    }
+    if (
+      !resumed &&
+      role === Role.BUSINESS_ANALYST &&
+      this.feature(feature_id).steps.has("qa") &&
+      this.stage(task.cwd) !== null
+    ) {
+      task = { ...task, instruction: task.instruction + APP };
     }
     const block = this.recalled(feature_id, action, resumed);
     if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };

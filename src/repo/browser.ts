@@ -253,9 +253,15 @@ export class Browser {
       }),
       newHarnessTool({
         name: "browser_fill",
-        description: "Replace the value of a text field.",
-        schema: args({ ref, value: "the text to put in" }),
-        handler: (a) => this.on(a, (el) => el.fill(String(a.value ?? ""))),
+        description:
+          "Replace the value of a text field, or pick an option of a select (a combobox).",
+        schema: args({ ref, value: "the text to put in, or the option's label" }),
+        handler: (a) =>
+          this.on(a, async (el) => {
+            const value = String(a.value ?? "");
+            const select = await el.evaluate((node) => node.nodeName === "SELECT");
+            await (select ? el.selectOption(value) : el.fill(value));
+          }),
       }),
       newHarnessTool({
         name: "browser_press",

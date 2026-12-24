@@ -426,6 +426,7 @@ A routine's report and the inbox's 9:00 summary can also go to a Slack channel, 
 (2026-11-16, `src/repo/browser.ts`, `checks.serve`, `AgentRunner.once`)
 
 The criterion `verify: run` used to always end up in the "Check these yourself" section at the done gate. When the repo declares an app, QA does that criterion itself on the app and takes screenshots as proof.
+The business analyst is told so on its first turn (`APP` in `orchestrator/runner.ts`, 2026-12-24; only when the flow has a `qa` step), so it marks what a page shows or does as `run`: left to itself it marked every page criterion `read`, and QA never opened the page.
 
 ```toml
 [staging]                        # in .luxebots/checks.toml
@@ -442,7 +443,7 @@ env = { APP_USER = "test" }
 - **Browser** (`Browser`): Playwright drives an installed browser (`LUXEBOTS_BROWSER`, default `msedge`), hidden, with a new context each turn (no cookies, no sign-in of the user).
   `context.route` and `routeWebSocket` cancel every request to an origin other than the app's, including another port on the same machine (the luxebots web UI has an Approve button).
 - **7 tools** (`mcp__luxebots__browser_*`), driven the Orca way: `browser_open(path)`, `browser_snapshot()`, `browser_click(ref)`, `browser_fill(ref, value)`,
-  `browser_press(key)`, `browser_wait(text)`, `browser_shot(name)`.
+  `browser_press(key)`, `browser_wait(text)`, `browser_shot(name)`. `browser_fill` on a `<select>` picks the option with that label or value.
   - The page returned is an accessibility tree with `[ref=e12]` (`page.aria_snapshot(mode="ai")`); QA points at an element only by ref. A ref that is not in the tree it just saw gets an error at once, "snapshot again" (when the page reloads, the refs change).
   - Each action waits for the page to settle (two identical reads 150 ms apart) and then returns the effect: the URL if it changed, new console errors, the tree lines removed (-) and added (+). These lines are built from `getOpcodes`, so a content line that starts with `--` or `++` is still kept (the tests have both).
   - An action that leads outside the app makes the browser stop at an error page; the harness reopens the previous page and returns "refused".
