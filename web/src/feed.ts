@@ -61,7 +61,7 @@ export function subagentState(task?: Trace, result?: Trace): RunState {
 
 /** Append a batch to the transcript. Streaming model:
  *  - `delta` with `input.start` opens a live line (a tool call streams its JSON into it);
- *  - other `delta`s append to the last live line of the same feature/role/parent;
+ *  - other `delta`s append to the last live line of the same feature/role/task/parent;
  *  - `text` replaces the live text line, `tool_use` replaces the live line with the same `call`;
  *  - `task` (subagent progress) replaces the previous task line with the same `call`. */
 export function merge(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
@@ -70,6 +70,7 @@ export function merge(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
     o.type === "trace" &&
     o.channel === m.channel &&
     o.role === m.role &&
+    (o.task ?? null) === (m.task ?? null) && // a role may work on two tasks of a feature at once
     (o.parent ?? null) === (m.parent ?? null);
   const findLast = (pred: (o: Trace) => boolean, withinTurn = false) => {
     for (let i = out.length - 1; i >= 0; i--) {

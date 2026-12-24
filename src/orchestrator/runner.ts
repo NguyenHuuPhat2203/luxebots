@@ -13,6 +13,7 @@ import {
   type Done,
   type FlowOutput,
   type RunHooks,
+  sessionName,
 } from "../agents/agents.ts";
 import type { Roster } from "../agents/roster.ts";
 import { type Brain, BrainError, Unsupported } from "../brains/brain.ts";
@@ -533,6 +534,7 @@ export class AgentRunner {
     return agent(role, this.brain, this.sessions, {
       name,
       prompt,
+      seat: this.lane(feature_id, task_id),
       kit,
       confined: own || undefined,
       isolated: own || undefined, // the worktree's CLAUDE.md and .claude/ are the host's, not what its human read
@@ -678,7 +680,8 @@ export class AgentRunner {
         task = { ...task, instruction: task.instruction + told };
       }
     }
-    const resumed = this.sessions.get(feature_id, role) !== null;
+    const who = sessionName(role, this.lane(feature_id, task_id));
+    const resumed = this.sessions.get(feature_id, who) !== null;
     if (!resumed && this.repos[role] !== undefined && !this.remote) {
       // A first turn gets the repo's files listed: one map instead of each agent
       // listing folders with tools (kept while the files stay the same).
@@ -696,6 +699,15 @@ export class AgentRunner {
     const block = this.recalled(feature_id, action, resumed);
     if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
     return { task, kept, resumed, own: place.own };
+  }
+
+  /**
+   * Which conversation of its role a run goes on in: null for the role's own, else the number of
+   * another one, for a task that runs beside another task of the role (`Feature.lanes`).
+   */
+  private lane(feature_id: string, task_id: string | null): string | null {
+    const lane = task_id === null ? 1 : (this.feature(feature_id).lanes.get(task_id) ?? 1);
+    return lane > 1 ? String(lane) : null;
   }
 
   /** What the memory tells a run before it starts (`AgentMemory.briefFiles` and `briefRequest`); "" when nothing. */

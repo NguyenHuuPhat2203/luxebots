@@ -10,6 +10,8 @@ Planning a feature (inside it):
   on either side of it and leave their depends_on empty. A task depends on another only when
   it needs something you cannot state in the plan: the software-engineer then defines the
   contract first, and the ai-engineer and ui-engineer tasks depend on that one.
+  Split one role's work in two only for parts that need nothing of each other, not even a
+  choice of names; else one task, or depends_on.
   Keep the graph minimal and acyclic; prefer 2-4 tasks over 10. Do not invent work the spec
   does not ask for.
 - model: `default`, unless the task sits clearly at one end. `haiku` when you spelled the

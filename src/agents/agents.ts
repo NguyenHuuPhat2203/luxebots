@@ -147,7 +147,8 @@ export interface AgentOptions {
   kit?: Toolkit | null;
   /**
    * Who it works for when not the owner (a chat app's `member` or `guest`): its conversation in
-   * the channel is that seat's own, never the one another seat wrote.
+   * the channel is that seat's own, never the one another seat wrote. A feature's task that runs
+   * beside another of its role is given the number of its conversation (`Feature.lanes`).
    */
   seat?: string | null;
   /** its reads stay inside the task's cwd (`BrainRequest.read_root`); default: the kit's `confined`. A feature's git worktree sets it. */
@@ -839,8 +840,9 @@ export class TechLeadAgent extends Agent<Plan> {
   protected override readonly rules =
     ` Coder roles: ${SORTED_CODERS.join(", ")}. Tools per role: ` +
     SORTED_CODERS.map((r) => `${r}=${CODER_TOOLS.join(",")}`).join("; ") +
-    ". Tasks run at the same time only when their roles differ and their files lists" +
-    " do not overlap; a task with no files listed runs alone." +
+    ". Tasks that do not depend on each other run at the same time when their files lists" +
+    " do not overlap, two of one role as two agents that do not see each other's work;" +
+    " a task with no files listed runs alone." +
     ` A task's model: ${DEFAULT_TASK_MODEL} is the one this feature runs on; haiku is the` +
     " cheapest and weakest, then sonnet, then opus." +
     RECORDS;

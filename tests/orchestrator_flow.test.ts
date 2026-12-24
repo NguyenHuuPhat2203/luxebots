@@ -249,7 +249,7 @@ test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_tog
   assert.equal(told.split(dump([FINDING])).length, 2);
   assert.ok(told.endsWith(`leave out what is settled now:\n${dump([nit])}`), told);
 
-  // coders run together only on disjoint files and different roles
+  // coders run together only on disjoint files, two of one role each in a conversation of its own
   const f11 = new Feature("F11", { bypass: true, state: State.PLANNING });
   const plan = {
     tasks: [
@@ -257,17 +257,41 @@ test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_tog
       // the same file, written another way
       { id: "b", role: "ai-engineer", instruction: "b", depends_on: [], files: ["./APP.py"] },
       { id: "c", role: "ui-engineer", instruction: "c", depends_on: [], files: [] },
-      // own file, but a's role: one session per role
+      // own file, a's role
       { id: "d", role: "software-engineer", instruction: "d", depends_on: [], files: ["d.py"] },
     ],
   };
-  assert.deepEqual(tasks(step(f11, finished("F11", Role.TECH_LEAD, plan))), ["a"]);
+  assert.deepEqual(tasks(step(f11, finished("F11", Role.TECH_LEAD, plan))), ["a", "d"]);
+  assert.deepEqual(
+    [...f11.lanes],
+    [
+      ["a", 1],
+      ["d", 2],
+    ],
+  );
   step(f11, finished("F11", Role.SOFTWARE_ENGINEER, CHANGE, "a"));
-  assert.deepEqual(tasks(step(f11, approved("F11", Gate.CHANGE, "a"))), ["b", "d"]);
+  assert.deepEqual(tasks(step(f11, approved("F11", Gate.CHANGE, "a"))), ["b"]);
   step(f11, finished("F11", Role.AI_ENGINEER, CHANGE, "b"));
   assert.deepEqual(step(f11, approved("F11", Gate.CHANGE, "b")), []); // c lists no files: waits for d
   step(f11, finished("F11", Role.SOFTWARE_ENGINEER, CHANGE, "d"));
   assert.deepEqual(tasks(step(f11, approved("F11", Gate.CHANGE, "d"))), ["c"]); // alone
+
+  // a conversation is free again once its task's change is approved, not before: a rework goes on in it
+  const f12 = new Feature("F13", { bypass: true, state: State.PLANNING });
+  const own = (id: string, depends_on: string[] = []) => ({
+    id,
+    role: "software-engineer",
+    instruction: id,
+    depends_on,
+    files: [`${id}.py`],
+  });
+  const chain = { tasks: [own("a"), own("b"), own("c", ["b"]), own("d", ["a"])] };
+  step(f12, finished("F13", Role.TECH_LEAD, chain));
+  step(f12, finished("F13", Role.SOFTWARE_ENGINEER, CHANGE, "a"));
+  step(f12, finished("F13", Role.SOFTWARE_ENGINEER, CHANGE, "b"));
+  step(f12, approved("F13", Gate.CHANGE, "b")); // a still waits at its gate
+  step(f12, approved("F13", Gate.CHANGE, "a"));
+  assert.deepEqual(Object.fromEntries(f12.lanes), { a: 1, b: 2, c: 2, d: 1 });
 });
 
 test("test_the_state_machine_halts_for_cost_declines_at_the_done_gate_and_refuses_what_names_no_plan_task_or_change", () => {
