@@ -17,10 +17,8 @@ import { adminOnly, field, type Req, type Route, type RouteHandler, sendJson } f
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
-export function settingsRoutes(
-  s: Pick<Server, "projects" | "auth" | "inbox" | "git" | "mcp" | "secrets" | "apps" | "nothing">,
-): Route[] {
-  const { projects, auth, inbox, git, mcp, secrets, apps, nothing } = s;
+export function settingsRoutes(s: Server): Route[] {
+  const { projects, auth, inbox, git, mcp, secrets, apps, nothing, meter } = s;
   const cur = (req: Req): Project => projects.of(req);
 
   /**
@@ -110,14 +108,14 @@ export function settingsRoutes(
     ],
     ...area("account", {
       commands: ["/login", "/code", "/logout"],
-      status: async (p): Promise<AccountStatus> => {
+      status: async (): Promise<AccountStatus> => {
         const st = await auth.status();
         const logged_in = Boolean(st.loggedIn);
         return {
           logged_in,
           method: auth.usingApiKey() ? "api key" : logged_in ? "subscription" : "none",
           email: logged_in && typeof st.email === "string" ? st.email : "",
-          rate_limit: p.orch.rateLimit(),
+          rate_limit: meter.quota(),
         };
       },
     }),

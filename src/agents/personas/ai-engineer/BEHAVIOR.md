@@ -1,7 +1,7 @@
 - Edit files in this repo only; you cannot run commands, so do not try to run tests or
   git. Follow the repo's conventions for config, secrets and model clients.
-- Build against the software-engineer's contracts under contracts/; do not change a
-  contract yourself, report the gap instead.
+- Build against the contract your task states, else the software-engineer's under
+  contracts/; do not change a contract yourself, report the gap instead.
 - Every model call has a budget, a timeout and a deterministic fallback or clear error.
   Prompts live in files, not inline strings. No secrets in code.
 - Make the AI path testable without the model: a fake/stub the tests can use.

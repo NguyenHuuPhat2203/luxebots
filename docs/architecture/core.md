@@ -12,6 +12,8 @@ Diagrams: [system-overview](../diagrams/system-overview.html) (the parts and who
   - Depends on: nothing.
 - `src/brains/brain.ts`: the `Brain` contract, `BrainError` (a retryable error), `Unsupported(reason, message)` (the engine cannot serve the request: never retried; `reason` is an `UnsupportedReason`: `not_installed`, `writes`, `read_root`, `untrusted`, `not_served`), `Shaped(inner, shape, explain)` (a decorator: `explain` words a refusal for people; the project writes the `/trust` sentence for `untrusted`, a brain never names a UI command), `FakeBrain`, `costLine`, `runCost` (one `RunCost` from usage, shared by Claude and the CLI brains) and `resultEvent` (the shared `result` line). It loads no SDK: a test that needs only `FakeBrain` does not load the SDK, the MCP SDK or ajv.
   - Depends on: domain.
+- `src/brains/meter.ts`: `Meter`, what the process may still use of its provider (the last quota reading any agent reported), and `Metered`, the decorator that tells it. `compose` wraps the process's one brain in it, so every project, chat, routine and the inbox share a reading.
+  - Depends on: brain, domain, wire.
 - `src/brains/claude.ts`: `ClaudeBrain` (adapter for `@anthropic-ai/claude-agent-sdk`) and `Ledger` (the cost of each session): it builds a run's options and reads its messages; the rest is in five modules of its own. An SDK error (Claude Code exits midway) is wrapped as `BrainError` so that `runAgent` retries it as it does with Codex.
   - Depends on: brain, domain, home, SDK, and the five modules below.
 - `src/brains/claude_sdk.ts`: what Claude's SDK is lent: the in-process MCP server for the harness's tools (`sdkServer`; the name of its server is `RESERVED` of `core/mcp.ts`).

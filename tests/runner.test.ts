@@ -3,7 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Roster } from "../src/agents/roster.ts";
-import { FakeBrain } from "../src/brains/brain.ts";
+import { type Brain, FakeBrain } from "../src/brains/brain.ts";
+import { Meter, Metered } from "../src/brains/meter.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import {
   type BrainRequest,
@@ -20,6 +21,7 @@ import { Conductor } from "../src/orchestrator/conductor.ts";
 import { AgentRunner, type RunnerDeps } from "../src/orchestrator/runner.ts";
 import { By, EventKind, Feature, newLimits, RunAgent } from "../src/orchestrator/state.ts";
 import { Links } from "../src/orchestrator/store.ts";
+import { Slots } from "../src/std/aio.ts";
 import { noWait, tmpDir } from "./support/helpers.ts";
 
 const SPEC = {
@@ -34,7 +36,7 @@ const result = (structured: unknown, cost_usd = 0.1): BrainResult =>
   newBrainResult({ session_id: "s", text: "", structured, cost_usd });
 
 /** A runner over a feature built by hand: no event log, no orchestrator, nothing replayed. */
-function runnerOn(brain: FakeBrain, feature = new Feature("F"), deps: Partial<RunnerDeps> = {}) {
+function runnerOn(brain: Brain, feature = new Feature("F"), deps: Partial<RunnerDeps> = {}) {
   const tmp = tmpDir();
   const notes: string[] = [];
   const slept: number[] = [];
@@ -185,7 +187,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
   assert.deepEqual([costly.requests.length, stopped.payload.cost_usd], [2, 6]);
 });
 
-test("test_the_quota_wait_sleeps_until_the_window_resets_and_a_journal_that_fails_does_not_fail_the_run", async () => {
+test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a_journal_that_fails_does_not_fail_the_run", async () => {
   {
     const resets_at = Date.now() / 1000 + 120;
     class QuotaHit extends FakeBrain {
@@ -194,20 +196,30 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_and_a_journal_that_fail
         trace?: Trace,
         signal?: AbortSignal,
       ): Promise<BrainResult> {
+        while (other.notes.length === 0) await new Promise(setImmediate); // until the other is in line
         const input = { status: "rejected" as const, type: "five_hour", resets_at };
         trace?.(newTraceEvent({ kind: "rate_limit", text: "", input }));
         return super.run(request, trace, signal);
       }
     }
-    const { runner, signal, notes, slept } = runnerOn(new QuotaHit(result(SPEC), result(SPEC)));
-    assert.equal(runner.rateLimit(), null);
-    await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "one"), signal);
-    assert.equal(runner.rateLimit()?.status, "rejected");
-    assert.deepEqual(slept, []); // the first run did not wait
-    await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "two"), signal);
-    assert.equal(slept.length, 1);
-    assert.ok(slept[0] > 110_000 && slept[0] <= 120_000, String(slept[0]));
-    assert.equal(notes[0], "rate limit hit (five_hour); waiting 2 min");
+    // Two projects of one process: one meter, and one place to work in.
+    const meter = new Meter();
+    const slots = new Slots(() => 1);
+    const brain = new QuotaHit(result(SPEC), result(SPEC));
+    const one = runnerOn(new Metered(brain, meter), new Feature("F"), { meter, slots });
+    const other = runnerOn(new Metered(brain, meter), new Feature("F"), { meter, slots });
+    assert.equal(meter.quota(), null);
+    const first = one.runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "one"), one.signal);
+    const queued = other.runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "two"), other.signal);
+    await first;
+    assert.equal(meter.quota()?.status, "rejected");
+    assert.deepEqual(one.slept, []); // the first run did not wait
+    await queued; // it stood in line while the quota was hit, and does not burn a run on it
+    assert.equal(other.slept.length, 1);
+    assert.ok(other.slept[0] > 110_000 && other.slept[0] <= 120_000, String(other.slept[0]));
+    assert.match(other.notes[0], /waits its turn/);
+    assert.equal(other.notes[1], "rate limit hit (five_hour); waiting 2 min");
+    assert.equal(brain.requests.length, 2);
   }
   {
     const by: string[] = [];

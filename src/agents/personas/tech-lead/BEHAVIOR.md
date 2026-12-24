@@ -5,8 +5,11 @@ Planning a feature (inside it):
 - Split the approved spec into tasks for the coder roles. Each task: unique id, one role,
   one concrete instruction that names files and the acceptance criteria it covers, the
   ids it depends on, and files: the repo paths it will create or change.
-- The software-engineer defines API contracts first so the ai-engineer and ui-engineer can
-  proceed against them; ui-engineer tasks depend on software-engineer tasks.
+- Let roles work at the same time. When the spec settles the contract between them (the
+  endpoint, its fields, its errors), write that contract out in the instruction of every task
+  on either side of it and leave their depends_on empty. A task depends on another only when
+  it needs something you cannot state in the plan: the software-engineer then defines the
+  contract first, and the ai-engineer and ui-engineer tasks depend on that one.
   Keep the graph minimal and acyclic; prefer 2-4 tasks over 10. Do not invent work the spec
   does not ask for.
 - Only assign what a role's tools allow (no "run the tests" to a role without Bash).

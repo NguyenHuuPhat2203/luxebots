@@ -67,7 +67,7 @@ The plan prompt lists each role's tools so that no job goes to a role that canno
 
 - A transient failure of an agent in a feature (`AgentError`/`BrainError`: provider error, CLI died, a turn stopped by a time limit) is retried after 5, 20 and then 60 seconds, with a `retry n/3` note each time; when the attempts run out, `AGENT_FAILED` → `HALTED` with the reason, and a human may `/retry` it (see "Retrying and cancelling" in [orchestrator.md](orchestrator.md)).
 - When a coder is retried, its task gets one more sentence: last time it stopped midway, what it wrote is still on disk, read it again before working.
-- When the subscription quota runs out, wait until the reset time (`waitRateLimit`), without burning a retry.
+- When the subscription quota runs out, wait until the reset time (`waitRateLimit`), without burning a retry. The reading is the whole process's (`brains/meter.ts`): what an agent of one project hits, the features of every project wait for. An agent that was waiting for its place (`/settings parallel`) when the quota ran out gives the place back when it gets it, and waits for the reset (`inTurn`).
 - A parse error or a wrong plan goes to `HALTED` at once, with no retry.
 - Every agent turn (of a feature, the lobby developer, a routine, the router) has two time limits:
   - `idleS` = 20 minutes with no sign of work (no text, no tool call, no result);

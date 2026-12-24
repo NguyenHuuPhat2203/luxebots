@@ -26,6 +26,7 @@ import { ClaudeAuth } from "./brains/auth.ts";
 import { type Brain, ByModel } from "./brains/brain.ts";
 import { ClaudeBrain } from "./brains/claude.ts";
 import { CodexBrain, openaiRoute } from "./brains/codex.ts";
+import { Meter, Metered } from "./brains/meter.ts";
 import { asEffort, EFFORTS } from "./core/domain.ts";
 import { GitConfig } from "./core/git_config.ts";
 import { home, sealHome } from "./core/home.ts";
@@ -72,8 +73,8 @@ class UsageError extends Error {}
 /** A personal install: its default repo, and the mailbox and chat apps if it has them. */
 export interface Personal {
   readonly repo: string;
-  /** makes the mailbox, which posts its notes to `note`; null: none */
-  readonly inbox: ((note: (text: string) => void) => Inbox) | null;
+  /** makes the mailbox, which posts its notes to `note` and runs on `brain`; null: none */
+  readonly inbox: ((note: (text: string) => void, brain: Brain) => Inbox) | null;
   /** makes the chat apps, which talk back to the app through `hub`; null: none */
   readonly bots: ((hub: Hub) => ChatBridge<string | number>[]) | null;
   /** the owner's git hosts (`<home>/git.json`); null: a terminal chat's own app has none */
@@ -108,7 +109,9 @@ export function compose(
   parts: Parts,
   opts: Pick<AppOptions, "period" | "light"> = {},
 ): { app: App; projects: Projects } {
-  const { auth, brain, users, personal, editorTools } = parts;
+  const { auth, users, personal, editorTools } = parts;
+  const meter = new Meter();
+  const brain = new Metered(parts.brain, meter);
   const secrets = parts.secrets ?? Secrets.in(home());
   const nothing = users ? NO_TOOLS : null; // what agents get when no editor lends tools
   let projects: Projects;
@@ -134,7 +137,8 @@ export function compose(
       : {}),
   };
   const inbox =
-    personal?.inbox?.((text) => projects.current("").channels.alert(INBOX_CHAT, text)) ?? null;
+    personal?.inbox?.((text) => projects.current("").channels.alert(INBOX_CHAT, text), brain) ??
+    null;
   const git = personal?.git ?? null;
   const mcp = personal?.mcp ?? null;
   const botFactory = parts.bots ?? personal?.bots ?? null;
@@ -152,6 +156,7 @@ export function compose(
     nothing,
     editorKit: (chat) => editor.kit(chat),
     slots: new Slots(() => settings.parallel() ?? most),
+    meter,
   };
   projects = new Projects(brain, shared, personal?.repo ?? null);
   const editor = new EditorEndpoint(
@@ -159,7 +164,8 @@ export function compose(
     { tools: editorTools ?? "mcp" },
   );
   if (personal) projects.for("", ""); // the default project exists from the start
-  const app = createApp({ projects, auth, inbox, git, mcp, secrets, apps, nothing }, editor, {
+  const server = { projects, auth, inbox, git, mcp, secrets, apps, nothing, meter };
+  const app = createApp(server, editor, {
     ...(users ? { users } : {}),
     ...opts,
   });
@@ -250,7 +256,8 @@ function personalParts(secrets: Secrets): Parts {
   ];
   const personal = {
     repo,
-    inbox: (note: (text: string) => void) => new Inbox(root, brain, note, { secrets }),
+    inbox: (note: (text: string) => void, metered: Brain) =>
+      new Inbox(root, metered, note, { secrets }),
     bots,
     git: new GitConfig(path.join(root, "git.json"), { secrets }),
     mcp,

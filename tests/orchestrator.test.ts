@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { AgentError } from "../src/agents/agents.ts";
 import { DeveloperAgent } from "../src/agents/lobby_agents.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
+import { Meter, Metered } from "../src/brains/meter.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Context } from "../src/chat/context.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
@@ -110,15 +111,16 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
   );
   const human = new FakeChatHumans();
   const store = new EventStore(path.join(tmp, "events.db"));
+  const meter = new Meter();
   const orch = new Orchestrator(
     store,
-    brain,
+    new Metered(brain, meter),
     new InMemorySessionStore(),
     human,
     {
       [Role.SOFTWARE_ENGINEER]: tmp,
     },
-    { ...lobbyDeps(), sleep: noWait }, // the reset is an hour away: the wait is skipped, not slept
+    { ...lobbyDeps(), meter, sleep: noWait }, // the reset is an hour away: the wait is skipped, not slept
   );
 
   // Quota hit (the BA's run reports it): the plan waits for the reset instead of burning a retry.
@@ -126,7 +128,6 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
   await orch.handle(newEvent("F5", EventKind.REQUESTED, req));
   await orch.waitIdle();
   assert.ok(human.notices[0][1].startsWith("rate limit hit"));
-  assert.equal(orch.rateLimit()?.status, "rejected");
   assert.deepEqual(human.asked, [["F5", Gate.CHANGE, "api"]]);
   await orch.handle(approved("F5", Gate.CHANGE, "api"));
   await orch.waitIdle();

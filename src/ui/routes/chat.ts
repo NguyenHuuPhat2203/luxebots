@@ -41,8 +41,10 @@ function attached(raw: unknown): Image[] | string | null {
   return out.some((i) => Buffer.byteLength(i.data, "base64") > MAX_IMAGE_BYTES) ? null : out;
 }
 
-export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothing">): Route[] {
-  const { projects, auth, apps, nothing } = s;
+export function chatRoutes(
+  s: Pick<Server, "projects" | "auth" | "apps" | "nothing" | "meter">,
+): Route[] {
+  const { projects, auth, apps, nothing, meter } = s;
   const cur = (req: Req): Project => projects.of(req);
 
   /** The chat of a request body; never a feature's channel. */
@@ -55,7 +57,7 @@ export function chatRoutes(s: Pick<Server, "projects" | "auth" | "apps" | "nothi
     const p = cur(req);
     const body: StatusBody = {
       logged_in: await auth.loggedIn(),
-      rate_limit: p.orch.rateLimit(),
+      rate_limit: meter.quota(),
       repo: projects.label(p),
       repos: projects.known(p.user),
       user: req.user.name, // "" = a personal install: nobody to sign out

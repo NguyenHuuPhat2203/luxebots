@@ -61,7 +61,7 @@ const LAYERS: Set<string>[] = [
     "repo/trust",
     "core/mcp",
   ]),
-  new Set(["brains/cli", "brains/claude_sdk", "brains/claude_values"]),
+  new Set(["brains/cli", "brains/claude_sdk", "brains/claude_values", "brains/meter"]),
   new Set(["brains/claude_trace", "brains/claude_prompt"]),
   new Set(["brains/claude_hooks"]),
   new Set(["brains/codex", "brains/claude", "brains/antigravity", "mail/source"]),
