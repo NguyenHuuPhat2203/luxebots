@@ -24,13 +24,14 @@ export class BrainError extends Error {
   override name = "BrainError";
 }
 
-/** Why a provider cannot serve a request: its CLI is missing, the role writes, the reads must stay in the repo, the repo is not trusted, or the provider is not on this server. */
+/** Why a request is not served: the provider's CLI is missing, the role writes, the reads must stay in the repo, the repo is not trusted, the provider is not on this server, or the day's budget is used. */
 export type UnsupportedReason =
   | "not_installed"
   | "writes"
   | "read_root"
   | "untrusted"
-  | "not_served";
+  | "not_served"
+  | "over_budget";
 
 /** A request this provider can never serve here (no CLI, a role it may not run): retrying changes nothing. */
 export class Unsupported extends Error {

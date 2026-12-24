@@ -290,6 +290,7 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   fix_round: 0,
   model: "",
   effort: "",
+  urgent: false,
   tasks: [],
   sessions: {},
   branch: null,

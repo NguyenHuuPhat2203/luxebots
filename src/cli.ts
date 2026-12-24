@@ -110,7 +110,11 @@ export function compose(
   opts: Pick<AppOptions, "period" | "light"> = {},
 ): { app: App; projects: Projects } {
   const { auth, users, personal, editorTools } = parts;
-  const meter = new Meter();
+  const settings = new Settings(path.join(home(), "settings.json"));
+  const meter = new Meter({
+    file: path.join(home(), "spend.json"),
+    daily: () => settings.dailyLimit(),
+  });
   const brain = new Metered(parts.brain, meter);
   const secrets = parts.secrets ?? Secrets.in(home());
   const nothing = users ? NO_TOOLS : null; // what agents get when no editor lends tools
@@ -143,7 +147,6 @@ export function compose(
   const mcp = personal?.mcp ?? null;
   const botFactory = parts.bots ?? personal?.bots ?? null;
   const apps = new Map((botFactory?.(hub) ?? []).map((b) => [b.name, b] as const));
-  const settings = new Settings(path.join(home(), "settings.json"));
   // a company server serves many people: no limit of its own until its admin sets one
   const most = users ? Number.POSITIVE_INFINITY : PARALLEL;
   const shared: Shared = {

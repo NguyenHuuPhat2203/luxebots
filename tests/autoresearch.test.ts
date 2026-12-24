@@ -20,7 +20,7 @@ import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Trust } from "../src/repo/trust.ts";
-import { abortError } from "../src/std/aio.ts";
+import { abortError, Slots } from "../src/std/aio.ts";
 import { Background } from "../src/std/background.ts";
 import { autoresearchCommands } from "../src/ui/commands/autoresearch.ts";
 import type { Asked } from "../src/ui/commands/part.ts";
@@ -131,6 +131,7 @@ function rig(brain: Brain, opts: { repo?: string; trusted?: boolean } = {}) {
       : new Trust(null, repo);
   const research = new AutoResearch({
     repo,
+    slots: new Slots(() => 1),
     brain,
     sessions,
     settings: new Settings(path.join(tmpDir(), "settings.json")),

@@ -83,12 +83,25 @@ async function settingsCmd(
       s.setCostLimit(usd ? Number(usd[1]) : null);
       await say(`${s.describe()}\n(for features started or retried from now on)`);
     }
+  } else if (parts[0] === "daily") {
+    const arg = parts[1] ?? "";
+    const usd = /^\$?(\d+(?:\.\d+)?)$/.exec(arg);
+    if (arg !== "off" && !(Number(usd?.[1]) > 0)) {
+      await say(
+        "usage: /settings daily <usd> | off (what all agents together may cost in a day: over it" +
+          " features wait until tomorrow and chats are told so; off by default)",
+      );
+    } else {
+      s.setDailyLimit(usd ? Number(usd[1]) : null);
+      await say(s.describe());
+    }
   } else if (parts[0] === "parallel") {
     const arg = parts[1] ?? "";
     if (arg !== "default" && !/^[1-9]\d?$/.test(arg)) {
       await say(
-        "usage: /settings parallel <1-99> | default (how many of the features' agents work at once," +
-          ` over every project; the others wait their turn; default ${PARALLEL}, no limit on a company server)`,
+        "usage: /settings parallel <1-99> | default (how many agents work at once, over every project:" +
+          " a feature's wait their turn, a chat takes a place but never waits for one;" +
+          ` default ${PARALLEL}, no limit on a company server)`,
       );
     } else {
       s.setParallel(arg === "default" ? null : Number(arg));
@@ -166,8 +179,8 @@ export function setupCommands(
   };
 }
 
-/** What the Models tab shows: every role and subagent with its override, and the choices. */
-export function settingsStatus(s: Settings): SettingsStatus {
+/** What the Models tab shows: every role and subagent with its override, the choices, and what the day has cost (`spent_today`). */
+export function settingsStatus(s: Settings, spent_today: number): SettingsStatus {
   const row = (name: string, subagent: boolean) => {
     const { model, effort } = s.role(name);
     return { name, subagent, reader: !subagent && !CODER_ROLES.has(name as Role), model, effort };
@@ -185,6 +198,8 @@ export function settingsStatus(s: Settings): SettingsStatus {
     approval: s.approval(),
     watchdog: s.watchdog(),
     cost: s.costLimit(),
+    daily: s.dailyLimit(),
+    spent_today,
     parallel: s.parallel(),
   };
 }

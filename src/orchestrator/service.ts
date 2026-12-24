@@ -467,6 +467,18 @@ export class Orchestrator {
     this.rehold(); // a halted feature held no file: what its undecided tasks wrote is theirs again
   }
 
+  /**
+   * Puts the feature's agents ahead of the other features' in the line for a place to work
+   * (`/settings parallel`), or back in turn. A `ValueError` when it is over.
+   */
+  async urgent(feature_id: string, on: boolean): Promise<void> {
+    const f = this.named(feature_id);
+    if (!isOpen(f) && f.state !== State.HALTED) {
+      throw new ValueError(`feature ${feature_id} is ${f.state} already`);
+    }
+    if (f.urgent !== on) await this.handle(newEvent(feature_id, EventKind.URGENT, { on }));
+  }
+
   /** What a feature may cost, for its log: a later `/settings cost` must not change how it replays. */
   private budget(): { budget?: number } {
     const budget = this.settings.costLimit();

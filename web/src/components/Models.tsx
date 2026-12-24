@@ -1,7 +1,8 @@
+import { money } from "../fmt";
 import { settingsLine } from "../lines.ts";
 import { TabStatus, useResource, useRun } from "../shared.tsx";
 import type { RoleSetting, SettingsStatus } from "../../../src/core/wire.ts";
-import { APPROVALS, CACHES, COSTS, PARALLELS } from "../types.ts";
+import { APPROVALS, CACHES, COSTS, DAILIES, PARALLELS } from "../types.ts";
 
 const pick = (v: string | number | null | undefined) => String(v || "default");
 /** The stored value is always a choice, even one the list no longer offers. */
@@ -119,6 +120,26 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
             <small>a feature that costs more halts, until you retry it</small>
           </label>
           <label className="inline">
+            Daily budget
+            <select
+              aria-label="Daily budget"
+              value={String(data.daily ?? "off")}
+              disabled={!!busy}
+              onChange={(e) => run(`/settings daily ${e.target.value}`, "daily")}
+            >
+              <option value="off">no limit</option>
+              {withCurrent(DAILIES, String(data.daily ?? DAILIES[0])).map((c) => (
+                <option key={c} value={c}>
+                  ${c}
+                </option>
+              ))}
+            </select>
+            <small>
+              all agents together; {money(data.spent_today, 2)} today. Over it features wait until
+              tomorrow, chats are refused
+            </small>
+          </label>
+          <label className="inline">
             Agents at once
             <select
               aria-label="Agents at once"
@@ -132,7 +153,7 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
                 </option>
               ))}
             </select>
-            <small>of all your features; the others wait their turn</small>
+            <small>features wait their turn; a chat takes a place but never waits</small>
           </label>
           <label className="inline">
             Tool approval

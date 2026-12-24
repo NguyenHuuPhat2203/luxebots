@@ -31,7 +31,7 @@ import {
   removeWorktree,
   restoreWorktree,
 } from "../repo/worktree.ts";
-import { isAbort } from "../std/aio.ts";
+import { isAbort, type Slots } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 import { errorText, fixed } from "../std/compat.ts";
 import { exec } from "../std/proc.ts";
@@ -173,6 +173,8 @@ export interface Started {
 export interface AutoResearchDeps {
   /** the project's repo: the run branches from its HEAD */
   repo: string;
+  /** the places of the agents at work: its developer takes one at once */
+  slots: Pick<Slots, "hold">;
   brain: Brain;
   sessions: SessionStore;
   settings: Settings;
@@ -416,7 +418,7 @@ export class AutoResearch {
 
   /** One developer turn in the run's worktree, in a session of the run's own. */
   private develop(run: Active, signal: AbortSignal): Promise<Done<string>> {
-    const { settings, approvals, brain, sessions, trace } = this.deps;
+    const { settings, approvals, brain, sessions, slots, trace } = this.deps;
     const o = settings.role(String(Role.SOFTWARE_ENGINEER));
     const mode = settings.approval();
     const dev = new DeveloperAgent(brain, sessions, {
@@ -434,7 +436,9 @@ export class AutoResearch {
       model: o.model || DEFAULT_MODEL,
       effort: o.effort || DEFAULT_EFFORT,
     });
-    return dev.run(task, (ev) => trace(run.chat, Role.SOFTWARE_ENGINEER, ev), signal);
+    return slots.hold(() =>
+      dev.run(task, (ev) => trace(run.chat, Role.SOFTWARE_ENGINEER, ev), signal),
+    );
   }
 
   /** What the developer is told for a try: the goal, the contract, the numbers, the earlier tries. */

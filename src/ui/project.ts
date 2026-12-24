@@ -363,9 +363,9 @@ export interface Shared {
   readonly editorKit: (chat: string) => Toolkit | null;
   /** What agents get when no editor lends tools. */
   readonly nothing: Toolkit | null;
-  /** how many of the features' agents work at once, over every project (`/settings parallel`) */
+  /** how many agents work at once, over every project (`/settings parallel`); a chat's developer takes its place at once */
   readonly slots: Slots;
-  /** what every agent of the process says of the provider's quota */
+  /** the provider's quota and what the day has cost, over every agent of the process */
   readonly meter: Meter;
 }
 
@@ -560,13 +560,15 @@ export function shapedBy(provider: Brain, trust: Trust): Brain {
   return new Shaped(
     provider,
     (r) => (trust.on ? r : { ...r, trusted: false }),
-    (e) =>
-      e.reason === "untrusted"
-        ? new Unsupported(
-            "untrusted",
-            `${e.message}: /trust this folder first, or put the role on a Claude model`,
-          )
-        : e,
+    (e) => {
+      if (e.reason === "over_budget") {
+        const how = "it opens again tomorrow, or when /settings daily is raised";
+        return new Unsupported(e.reason, `${e.message}: ${how}`);
+      }
+      if (e.reason !== "untrusted") return e;
+      const how = "/trust this folder first, or put the role on a Claude model";
+      return new Unsupported(e.reason, `${e.message}: ${how}`);
+    },
   );
 }
 
@@ -638,7 +640,9 @@ function orchestratorOf(w: Base, shared: Shared): Orchestrator {
 function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
   const { channels, log, repo } = w;
   const changes = new Changes(w.db, w.place.dir, repo, channels, w.memory.harness);
-  const approvals = new Approvals(channels, path.join(w.place.dir, "web.json"));
+  const approvals = new Approvals(channels, path.join(w.place.dir, "web.json"), (wait) =>
+    shared.slots.away(wait),
+  );
   const steering = new Steering(channels, approvals);
   const fleet = new Fleet((chat) => log.load(chat).flatMap((m) => (m.type === "trace" ? [m] : [])));
   const lobby = new Lobby(orch, w.brain, w.sessions, channels, w.background, {
@@ -647,6 +651,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
     approvals,
     rewinds: w.rewinds,
     conductor: orch.conductor,
+    slots: shared.slots,
     steering,
     watchdog: new Watchdog(w.brain, w.sessions, w.background, w.settings),
     trust: w.trust,
@@ -714,6 +719,7 @@ function ownerOnly(w: Base, orch: Orchestrator, approvals: Approvals, shared: Sh
     }),
     autoresearch: new AutoResearch({
       repo: w.repo,
+      slots: shared.slots,
       brain: w.brain,
       sessions: w.sessions,
       settings: w.settings,

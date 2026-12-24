@@ -30,7 +30,7 @@ import type { JobUpdate } from "../repo/checks.ts";
 import * as checks from "../repo/checks.ts";
 import { fingerprint } from "../repo/repo.ts";
 import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
-import { isAbort } from "../std/aio.ts";
+import { isAbort, type Slots } from "../std/aio.ts";
 import { errorText, relativeTo, resolveReal } from "../std/compat.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Changes } from "./changes.ts";
@@ -97,6 +97,8 @@ export interface DeveloperDeps {
   readonly settings: Pick<Settings, "approval" | "cacheTtl" | "role">;
   readonly human: DeveloperHumans;
   readonly orch: Pick<Orchestrator, "runChecks">;
+  /** Where the developer takes its place among the agents at work: at once, a human waits for it. */
+  readonly slots: Pick<Slots, "hold">;
   readonly conductor: Pick<
     Conductor,
     "running" | "wake" | "shared" | "elsewhere" | "wrote" | "refuse"
@@ -244,7 +246,7 @@ export class DeveloperTurn {
         ask,
       });
       try {
-        const done = await dev.run(remembered.task, traced, signal);
+        const done = await this.d.slots.hold(() => dev.run(remembered.task, traced, signal));
         changes?.cost(chat, done.cost + (watch?.cost ?? 0));
       } catch (e) {
         if (isAbort(e)) throw e;

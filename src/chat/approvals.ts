@@ -93,13 +93,23 @@ export class Approvals {
   /** the chats that have read the web since their last fresh session (kept in `file`) */
   private readonly web: Set<string>;
   private readonly file: string | null;
+  private readonly away: <T>(wait: () => Promise<T>) => Promise<T>;
   /** chat -> the addresses its web calls returned: in memory, so after a restart one is asked about again */
   private readonly seen = new Map<string, Set<string>>();
 
-  /** `file`: where the chats that have read the web are kept; null: this process only. */
-  constructor(host: Slips, file: string | null = null) {
+  /**
+   * `file`: where the chats that have read the web are kept; null: this process only. `away`: what
+   * a chat's wait for its human runs in, so its developer's place is another agent's meanwhile
+   * (`Slots.away`).
+   */
+  constructor(
+    host: Slips,
+    file: string | null = null,
+    away: <T>(wait: () => Promise<T>) => Promise<T> = (wait) => wait(),
+  ) {
     this.host = host;
     this.file = file;
+    this.away = away;
     this.web = new Set(file === null ? [] : readJson<string[]>(file, []));
   }
 
@@ -164,11 +174,13 @@ export class Approvals {
       task_id: null,
       data,
     };
+    // a developer has one place, whatever number of its calls wait
+    const first = ![...this.waiting.values()].some((w) => w.chat === chat);
     this.waiting.set(key, { chat, tool, ask, settle });
     signal.addEventListener("abort", stopped, { once: true });
     this.host.slip(chat, "tool", key, text, data);
     if (signal.aborted) stopped();
-    return done.promise;
+    return first ? this.away(() => done.promise) : done.promise;
   }
 
   /**

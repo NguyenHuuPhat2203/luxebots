@@ -246,6 +246,37 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a
     assert.equal(brain.requests.length, 2);
   }
   {
+    // The day's budget: a feature waits, said once, until the next day or a raised budget. One that
+    // ran out just as the run started is no failed attempt.
+    let most = 0.05;
+    let looks = 0;
+    const meter = new Meter({ daily: () => most });
+    const brain = new FakeBrain(result(SPEC), result(SPEC), result(SPEC));
+    const metered = new Metered(brain, meter);
+    const { runner, signal, notes } = runnerOn(metered, new Feature("F"), {
+      meter,
+      sleep: async () => {
+        looks += 1;
+        if (looks === 3) most = 0.15;
+      },
+    });
+    const go = () => runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+    await go();
+    assert.deepEqual(notes, []);
+    assert.equal((await go()).kind, EventKind.AGENT_FINISHED);
+    assert.deepEqual([looks, brain.requests.length], [3, 2]);
+    assert.deepEqual(notes, [
+      "today's budget is used ($0.10 of $0.05): waits until tomorrow, or until /settings daily is raised",
+    ]);
+    most = 0.25;
+    const over = meter.over.bind(meter);
+    let asked = 0;
+    // the wait and the slot find room, the brain itself does not
+    meter.over = () => (++asked === 3 ? "used" : over());
+    assert.equal((await go()).kind, EventKind.AGENT_FINISHED);
+    assert.deepEqual([notes.length, brain.requests.length], [1, 3]);
+  }
+  {
     const by: string[] = [];
     const journal = {
       sync: (who: string) => {

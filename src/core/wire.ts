@@ -39,6 +39,8 @@ export interface FeatureSummary {
   fix_round: number;
   model: string;
   effort: string;
+  /** Its agents go ahead of the other features' in the line for a place (`/urgent`). */
+  urgent: boolean;
   tasks: TaskSummary[];
   /** Claude Code session id per role: the raw conversation memory, resumed on every turn. */
   sessions: Record<string, string>;
@@ -192,7 +194,11 @@ export interface SettingsStatus {
   watchdog: string | null;
   /** What a feature may cost in USD, null = the default (`/settings cost`). */
   cost: number | null;
-  /** How many of the features' agents work at once, null = the default (`/settings parallel`). */
+  /** What all agents together may cost in a day, in USD, null = no limit (`/settings daily`). */
+  daily: number | null;
+  /** What they have cost today, in USD. */
+  spent_today: number;
+  /** How many agents work at once, null = the default (`/settings parallel`). */
   parallel: number | null;
 }
 

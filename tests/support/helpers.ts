@@ -28,7 +28,7 @@ import { type Mail, MailSource } from "../../src/mail/source.ts";
 import type { Humans } from "../../src/orchestrator/ports.ts";
 import type { Orchestrator } from "../../src/orchestrator/service.ts";
 import { Links } from "../../src/orchestrator/store.ts";
-import { abortable, sleep } from "../../src/std/aio.ts";
+import { abortable, Slots, sleep } from "../../src/std/aio.ts";
 import { ChatBridge } from "../../src/ui/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "../../src/ui/chat_apps/discord_chat.ts";
 import type { Hub } from "../../src/ui/chat_apps/hub.ts";
@@ -320,14 +320,18 @@ export function newLobby(
   human: ChatHumans,
   opts: Omit<
     LobbyOptions,
-    "settings" | "conductor" | "steering" | "watchdog" | "approvals" | "fleet" | "rewinds"
+    "settings" | "conductor" | "slots" | "steering" | "watchdog" | "approvals" | "fleet" | "rewinds"
   > & { settings: Settings } & Partial<
-      Pick<LobbyOptions, "conductor" | "steering" | "watchdog" | "approvals" | "fleet" | "rewinds">
+      Pick<
+        LobbyOptions,
+        "conductor" | "slots" | "steering" | "watchdog" | "approvals" | "fleet" | "rewinds"
+      >
     >,
 ): Lobby {
   const approvals = opts.approvals ?? new Approvals(human);
   return new Lobby(orch, brain, sessions, human, orch.background, {
     conductor: orch.conductor,
+    slots: new Slots(() => Number.POSITIVE_INFINITY),
     approvals,
     fleet: new Fleet(),
     rewinds: new Rewinds(),

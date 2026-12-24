@@ -136,6 +136,7 @@ test("test_while_the_flow_is_off_the_router_start_feature_decide_and_the_flow_co
       "/delete abc123",
       "/retry",
       "/cancel abc123",
+      "/urgent abc123",
       "/fix abc123",
     ]) {
       assert.equal(await typed(p, line), FLOWS_OFF, line);

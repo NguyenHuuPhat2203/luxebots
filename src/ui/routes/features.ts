@@ -39,6 +39,7 @@ function summary(p: Project, fid: string): FeatureSummary {
     fix_round: f.fix_round,
     model: f.model,
     effort: f.effort,
+    urgent: f.urgent,
     tasks,
     // Claude Code session per role (.luxebots/claude/projects/<cwd>/<id>.jsonl): the raw
     // conversation memory; resumed on every turn, basis for history/memory features.
@@ -68,13 +69,14 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
     sendFile(res, path.join(shots, fid, name));
   }
 
-  /** `POST /api/features/<id>/retry`, `/fix` and `/cancel` `{reason}`: 409 with why when the feature cannot. */
+  /** `POST /api/features/<id>/retry`, `/fix` and `/cancel` `{reason}`, `/urgent` `{on}`: 409 with why when the feature cannot. */
   const act =
-    (what: (p: Project, fid: string, reason: string) => Promise<void>): RouteHandler =>
+    (what: (p: Project, fid: string, reason: string, on: boolean) => Promise<void>): RouteHandler =>
     async (req, res) => {
-      const reason = field(await req.json(), "reason").trim();
+      const body = await req.json();
+      const reason = field(body, "reason").trim();
       try {
-        await what(cur(req), req.params.id, reason);
+        await what(cur(req), req.params.id, reason, body.on === true);
       } catch (e) {
         // the git host or git itself said no: the human reads why, as with a command
         const told = [ValueError, WorktreeError, GitHostError].some((k) => e instanceof k);
@@ -100,6 +102,11 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
       ["POST"],
       /^\/api\/features\/(?<id>[^/]+)\/cancel$/,
       act((p, fid, reason) => p.orch.cancel(fid, reason)),
+    ],
+    [
+      ["POST"],
+      /^\/api\/features\/(?<id>[^/]+)\/urgent$/,
+      act((p, fid, _reason, on) => p.orch.urgent(fid, on)),
     ],
     [["GET"], /^\/api\/features\/(?<id>[^/]+)\/shots\/(?<name>[^/]+)$/, shot],
   ];

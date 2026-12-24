@@ -161,6 +161,8 @@ export interface LobbyOptions {
   conductor: DeveloperDeps["conductor"] & Pick<Conductor, "watch">;
   /** What the human types while a chat's developer works (`ui/project.ts` steers through the same one). */
   steering: DeveloperDeps["steering"];
+  /** The places of the agents at work, over every project. */
+  slots: DeveloperDeps["slots"];
   /** The subagents of the chats' developers. */
   fleet: DeveloperDeps["fleet"];
   /** The cheap reviewer of a developer's running turn. */
@@ -249,6 +251,7 @@ export class Lobby {
       conductor,
       turns: this.turns,
       approvals: this.approvals,
+      slots: opts.slots,
       steering: opts.steering,
       fleet: opts.fleet,
       watchdog: opts.watchdog,

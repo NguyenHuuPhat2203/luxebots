@@ -19,6 +19,7 @@ const feature = (over: Partial<FeatureSummary> = {}): FeatureSummary => ({
   fix_round: 0,
   model: "",
   effort: "",
+  urgent: false,
   tasks: [],
   sessions: {},
   branch: null,

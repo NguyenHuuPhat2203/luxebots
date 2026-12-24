@@ -29,9 +29,16 @@ export default function WorkPane(p: {
     [features],
   );
   const halted = useMemo(() => features.filter((f) => f.state === "halted"), [features]);
-  /** Retry, Cancel or Fix a feature: its own notes say how it goes on, a refusal is told here. */
-  const act = async (fid: string, what: "retry" | "fix" | "cancel") => {
-    const r = await post(`/api/features/${fid}/${what}`, { reason: "" });
+  const working = useMemo(
+    () =>
+      features.filter(
+        (f) => !prs.includes(f) && !["halted", "deployed", "declined"].includes(f.state),
+      ),
+    [features, prs],
+  );
+  /** Retry, Cancel or Fix a feature, or put it ahead: its own notes say how it goes on, a refusal is told here. */
+  const act = async (fid: string, what: "retry" | "fix" | "cancel" | "urgent", on = false) => {
+    const r = await post(`/api/features/${fid}/${what}`, { reason: "", on });
     if (!r.ok) notify(selected, r.error);
   };
   /** Stop, Steer or Revive one agent of the Agents table: null when the server took it (its note is a line in the chat), else why not. */
@@ -51,6 +58,8 @@ export default function WorkPane(p: {
       onRetry={(fid) => void act(fid, "retry")}
       onFix={(fid) => void act(fid, "fix")}
       onCancel={(fid) => void act(fid, "cancel")}
+      working={working}
+      onUrgent={(fid, on) => void act(fid, "urgent", on)}
       todos={p.view.progress}
       rows={p.view.rows}
       onJump={p.nav.jumpTo}

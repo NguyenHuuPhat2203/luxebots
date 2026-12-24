@@ -152,6 +152,39 @@ test("test_slots_let_in_as_many_as_the_limit_of_the_moment_in_order_and_an_abort
   };
   await assert.rejects(slots.run(boom), /boom/);
   assert.equal(await slots.run(async () => 1), 1); // released by the throw
+
+  // one place, held at once by someone a human waits for; lent out while that one only waits
+  const ended = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  const seen: string[] = [];
+  const held = slots.hold(async () => {
+    await slots.hold(async () => void seen.push("over the limit"));
+    await slots.away(() => answered.promise);
+    seen.push("back");
+    await ended.promise;
+  });
+  let rush = false;
+  const line = ["x", "y", "z"].map((name) =>
+    slots.run(
+      async () => {
+        seen.push(name);
+        if (name === "x") {
+          answered.resolve(); // the holder goes on while x has its place
+          rush = true; // said of z while it is in the line already
+        }
+        await tick();
+      },
+      undefined,
+      undefined,
+      () => rush && name === "z",
+    ),
+  );
+  await line[0];
+  await tick();
+  assert.deepEqual(seen, ["over the limit", "x", "back"]); // nobody else goes in beside the holder
+  ended.resolve();
+  await Promise.all([held, ...line]);
+  assert.deepEqual(seen.slice(3), ["z", "y"]); // the urgent one first
 });
 
 test("test_a_queue_hands_items_out_in_order_and_an_event_wakes_every_waiter_and_both_can_be_aborted", async () => {

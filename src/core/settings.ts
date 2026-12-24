@@ -2,7 +2,7 @@
  * What `/settings` keeps, edited from the chat box: per-role model/effort overrides, how long
  * agents' conversations stay cached, whether the gated flow is on, which tool calls ask a
  * human first, whether a watchdog reviews the chat developer's turns (and on which model), what a
- * feature may cost, and how many of the features' agents work at once.
+ * feature may cost, what all agents together may cost in a day, and how many work at once.
  *
  * Precedence when a role is spawned: this file > the feature's (or lobby's) picked model.
  */
@@ -21,7 +21,7 @@ import {
 /** The model the watchdog runs on unless `/settings watchdog on <model>` names another. */
 export const WATCHDOG_MODEL = ALIASES.haiku;
 
-/** How many of the features' agents work at once on a personal install unless `/settings parallel` says otherwise. */
+/** How many agents work at once on a personal install unless `/settings parallel` says otherwise. */
 export const PARALLEL = 4;
 
 /** What an approval mode means, as `/settings` says it. */
@@ -45,6 +45,7 @@ interface Data {
   approval?: { mode: string };
   watchdog?: { model: string };
   cost?: { usd: number };
+  daily?: { usd: number };
   parallel?: { agents: number };
 }
 
@@ -82,8 +83,11 @@ function read(held: Record<string, unknown>): Data {
   if (isObject(watchdog) && typeof watchdog.model === "string") {
     data.watchdog = { model: watchdog.model };
   }
-  const { cost, parallel } = held;
+  const { cost, daily, parallel } = held;
   if (isObject(cost) && typeof cost.usd === "number" && cost.usd > 0) data.cost = { usd: cost.usd };
+  if (isObject(daily) && typeof daily.usd === "number" && daily.usd > 0) {
+    data.daily = { usd: daily.usd };
+  }
   if (isObject(parallel) && Number.isInteger(parallel.agents) && Number(parallel.agents) > 0) {
     data.parallel = { agents: Number(parallel.agents) };
   }
@@ -176,7 +180,19 @@ export class Settings {
     this.save(data);
   }
 
-  /** How many of the features' agents work at once, over every project; null: the default. */
+  /** What every agent of the process may cost together in a day, in USD; null: no limit. */
+  dailyLimit(): number | null {
+    return this.load().daily?.usd ?? null;
+  }
+
+  setDailyLimit(usd: number | null): void {
+    const data = this.load();
+    if (usd === null) delete data.daily;
+    else data.daily = { usd };
+    this.save(data);
+  }
+
+  /** How many agents work at once, over every project; null: the default. */
   parallel(): number | null {
     return this.load().parallel?.agents ?? null;
   }
@@ -202,8 +218,11 @@ export class Settings {
         ? [`watchdog: reviews the developer's turns on ${data.watchdog.model}`]
         : []),
       ...(data.cost ? [`cost: a feature halts over ${fixed(data.cost.usd, 2)} USD`] : []),
+      ...(data.daily
+        ? [`daily: all agents together may cost ${fixed(data.daily.usd, 2)} USD a day`]
+        : []),
       ...(data.parallel
-        ? [`parallel: at most ${data.parallel.agents} of the features' agents work at once`]
+        ? [`parallel: at most ${data.parallel.agents} of the agents work at once`]
         : []),
     ];
     if (lines.length === 0) {
