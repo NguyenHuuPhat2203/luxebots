@@ -54,6 +54,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `claude_trace.ts`: the SDK's messages of a Claude run as trace lines (`traceMessage`, `RunTrace`).
 - `codex.ts`: the `openai` provider: Codex (a `CliBrain`) as a second brain for the roles that only read (`codex exec`; the key `openai.api_key` of `core/secrets.ts`, or the ChatGPT sign-in of `codex`), and its `openaiRoute`.
 - `antigravity.ts`: the `google` provider: Google's Antigravity CLI `agy` (a `CliBrain`) as a third brain for the roles that only read (one process per request, deny rules in its per-run settings), its key (`google.api_key` of `core/secrets.ts`, or the sign-in `agy` keeps) and `googleRoute`.
+- `meter.ts`: what the process may still use of its provider: `Meter` (the last quota reading any agent reported) and `Metered`, the brain `compose` gives every project, chat, routine and the inbox, which tells it.
 - `sessions.ts`: `SessionStore` = (channel, who) → provider session id, so an agent resumes its conversation (`entries` lists them); a channel is a feature's id or a chat's, `who` a role or `department:<name>`.
 - `auth.ts`: Claude Code identity isolated from the host's `~/.claude`; subscription or API key, one at a time; the run's environment is built at each use from the secret store (`runEnv`), the key is never kept in a field.
 
@@ -140,7 +141,7 @@ A folder is an area, not a layer: the layers run across the folders, inner to ou
 3. `repo/repo`, `repo/undo`, `repo/git_guard`, `repo/widgets`, `std/toml`, `std/proc`, `core/flow`, `mail/oauth`, `mail/mime`, `core/secrets_migration`, `core/notes_journal`, `integrations/*`
 4. `core/domain`, `chat/change_slip`, `core/home`, `core/users`, `core/git_config`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `repo/worktree`, `brains/auth`
 5. `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `core/mcp`, `repo/browser`, `repo/trust`, `memory`, `mail/graph`, `mail/google`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/fleet`, `chat/queue`, `chat/rewind`, `chat/seats`, `chat/turns`, `chat/turn_checks`
-6. `brains/cli`, `brains/claude_sdk`, `brains/claude_values`
+6. `brains/cli`, `brains/claude_sdk`, `brains/claude_values`, `brains/meter`
 7. `brains/claude_trace`, `brains/claude_prompt`
 8. `brains/claude_hooks`
 9. `brains/codex`, `brains/claude`, `brains/antigravity`, `mail/source`

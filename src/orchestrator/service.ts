@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import type { Roster } from "../agents/roster.ts";
 import type { Brain } from "../brains/brain.ts";
+import type { Meter } from "../brains/meter.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import { CODER_ROLES, type Effort, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { type CheckResult, checksFileIn, type Flow } from "../core/flow.ts";
@@ -16,7 +17,6 @@ import type { GitConfig } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
 import type { NotesJournal } from "../core/notes_journal.ts";
 import type { Settings } from "../core/settings.ts";
-import type { RateLimit } from "../core/wire.ts";
 import type { Memory } from "../memory/index.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
@@ -74,6 +74,8 @@ interface OrchestratorOptions {
   limits?: Limits;
   /** how many agents work at once, shared by every project of the process; default: no limit */
   slots?: Slots;
+  /** the provider's quota, shared by every project of the process; default: its own */
+  meter?: Meter;
   onTrace?:
     | ((feature_id: string, role: Role, ev: TraceEvent, task_id: string | null) => void)
     | null;
@@ -220,6 +222,7 @@ export class Orchestrator {
       conductor: this.conductor,
       limits: this.limits,
       slots: opts.slots,
+      meter: opts.meter,
       shots: this.shots,
       remote: this._remote,
       notify: (fid, text) => human.notify(fid, text),
@@ -271,11 +274,6 @@ export class Orchestrator {
    */
   get remote(): boolean {
     return this._remote;
-  }
-
-  /** The last quota reading any agent reported (`RateLimitEvent`), or null. */
-  rateLimit(): RateLimit | null {
-    return this.runner.rateLimit();
   }
 
   /**

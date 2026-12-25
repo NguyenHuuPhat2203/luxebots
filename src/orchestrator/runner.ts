@@ -16,6 +16,7 @@ import {
 } from "../agents/agents.ts";
 import type { Roster } from "../agents/roster.ts";
 import { type Brain, BrainError } from "../brains/brain.ts";
+import { Meter } from "../brains/meter.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import {
   type AgentTask,
@@ -206,6 +207,8 @@ export interface RunnerDeps {
   limits: Limits;
   /** how many agents work at once, shared by every project of the process; default: no limit */
   slots?: Slots;
+  /** the provider's quota as the whole process knows it; default: one nobody tells anything */
+  meter?: Meter;
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   shots: string | null;
   /** Company server: neither the repo nor its app is on this machine. */
@@ -241,6 +244,7 @@ export class AgentRunner {
   private readonly conductor: Conductor;
   private readonly limits: Limits;
   private readonly slots: Slots;
+  private readonly meter: Meter;
   private readonly shots: string | null;
   private readonly remote: boolean;
   private readonly notify: RunnerDeps["notify"];
@@ -252,8 +256,6 @@ export class AgentRunner {
   /** chat -> the tools its editor lends: a feature started from an editor chat runs its agents with them */
   private readonly editorKit: NonNullable<RunnerDeps["editorKit"]>;
   private readonly place: NonNullable<RunnerDeps["place"]>;
-  /** last RateLimitEvent seen, any agent */
-  private limit: RateLimit | null = null;
   /** one run of the repo's checks at a time */
   private readonly checking = new Lock();
   /** one app of the repo at a time: they share its port */
@@ -271,6 +273,7 @@ export class AgentRunner {
     this.conductor = deps.conductor;
     this.limits = deps.limits;
     this.slots = deps.slots ?? new Slots(() => Number.POSITIVE_INFINITY);
+    this.meter = deps.meter ?? new Meter();
     this.shots = deps.shots;
     this.remote = deps.remote;
     this.notify = deps.notify;
@@ -286,11 +289,6 @@ export class AgentRunner {
         const cwd = this.repos[role] ?? process.cwd();
         return { cwd, state: projectDir(cwd), own: false };
       });
-  }
-
-  /** The last quota reading any agent reported (`RateLimitEvent`), or null. */
-  rateLimit(): RateLimit | null {
-    return this.limit;
   }
 
   /**
@@ -348,7 +346,6 @@ export class AgentRunner {
   ): Promise<Event> {
     const { role, task_id } = action;
     const trace = (ev: TraceEvent): void => {
-      if (ev.kind === "rate_limit") this.limit = ev.input;
       if (this.onTrace) this.onTrace(feature_id, role, ev, task_id);
     };
     let place: Place;
@@ -379,11 +376,10 @@ export class AgentRunner {
       const delay: number | undefined = backoff[attempt];
       let ran: Ran;
       try {
-        await this.waitRateLimit(feature_id, signal);
         const one = () => this.once(feature_id, action, brief, trace, signal);
         const work = () =>
           holder !== null ? this.conductor.running(holder, place.cwd, one) : one();
-        ran = await this.slots.run(work, signal, waits);
+        ran = await this.inTurn(feature_id, work, signal, waits);
       } catch (e) {
         if (isAbort(e)) throw e;
         const reason = errorText(e);
@@ -431,9 +427,34 @@ export class AgentRunner {
     });
   }
 
-  /** Subscription quota hit: sleep until the window resets instead of burning retries. */
-  private async waitRateLimit(feature_id: string, signal: AbortSignal): Promise<void> {
-    const rl = this.limit;
+  /**
+   * `work` in a slot, once the subscription has quota. A run that stood in line while another
+   * one, of any project, hit the quota gives its slot back and waits for the reset too.
+   */
+  private async inTurn<T>(
+    feature_id: string,
+    work: () => Promise<T>,
+    signal: AbortSignal,
+    waits: (limit: number) => Promise<void>,
+  ): Promise<T> {
+    for (;;) {
+      const waited = await this.waitRateLimit(feature_id, signal);
+      const hit = () => {
+        const now = this.meter.quota();
+        return now !== waited && now?.status === "rejected" && Boolean(now.resets_at);
+      };
+      const ran = await this.slots.run(
+        async () => (hit() ? null : { result: await work() }),
+        signal,
+        waits,
+      );
+      if (ran !== null) return ran.result;
+    }
+  }
+
+  /** Subscription quota hit: sleep until the window resets instead of burning retries. The reading it went by. */
+  private async waitRateLimit(feature_id: string, signal: AbortSignal): Promise<RateLimit | null> {
+    const rl = this.meter.quota();
     if (rl?.status === "rejected" && rl.resets_at) {
       const wait = rl.resets_at - this.now() / 1000;
       if (wait > 0) {
@@ -444,6 +465,7 @@ export class AgentRunner {
         await this.sleep(wait * 1000, signal);
       }
     }
+    return rl;
   }
 
   /**

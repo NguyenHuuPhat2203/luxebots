@@ -5,6 +5,7 @@ import path from "node:path";
 import { Roster } from "../agents/roster.ts";
 import type { ClaudeAuth } from "../brains/auth.ts";
 import { type Brain, Shaped, Unsupported } from "../brains/brain.ts";
+import type { Meter } from "../brains/meter.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
 import { Approvals } from "../chat/approvals.ts";
 import { AutoResearch } from "../chat/autoresearch.ts";
@@ -364,6 +365,8 @@ export interface Shared {
   readonly nothing: Toolkit | null;
   /** how many of the features' agents work at once, over every project (`/settings parallel`) */
   readonly slots: Slots;
+  /** what every agent of the process says of the provider's quota */
+  readonly meter: Meter;
 }
 
 /** What `steer` did with the words: the running turn took them, or they started `turn`. */
@@ -616,6 +619,7 @@ function orchestratorOf(w: Base, shared: Shared): Orchestrator {
       remote: w.place.remote,
       settings: w.settings,
       slots: shared.slots,
+      meter: shared.meter,
       roster: w.roster,
       background: w.background,
       links,

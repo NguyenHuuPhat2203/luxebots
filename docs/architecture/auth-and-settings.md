@@ -110,7 +110,7 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 ## Quota
 
 The SDK's `RateLimitEvent` → `TraceEvent(kind=rate_limit)`.
-The orchestrator keeps the last `rate_limit`, and `waitRateLimit` sleeps until `resets_at` when `rejected` instead of burning retries.
+`Metered` (`brains/meter.ts`), the brain every agent of the process runs on, keeps the last `rate_limit` in the process's one `Meter` (2026-12-25; before, each project knew only what its own features hit). The runner's `waitRateLimit` sleeps until `resets_at` when `rejected` instead of burning retries. A run nobody traces (the inbox, a retro, a compaction) is not heard.
 `GET /api/status`; the web's status line shows the quota.
 
 ## Model/effort per feature
