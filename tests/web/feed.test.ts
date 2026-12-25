@@ -59,6 +59,14 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
   {
     const a = trace("delta", { text: "a", role: "tech-lead", input: { start: true } });
     const b = trace("delta", { text: "b", role: "quality-assurance", input: { start: true } });
+    const live = (task: string, text: string, start = false) =>
+      trace("delta", { text, task, ...(start && { input: { start } }) });
+    const two = merge([], [live("api", "a", true), live("db", "b", true), live("api", "2")]);
+    assert.deepEqual(
+      two.map((m) => (m.type === "trace" ? m.text : "")),
+      ["a2", "b"],
+      "two tasks of one role at once",
+    );
     const out = merge([a], [b, trace("delta", { text: "2", role: "tech-lead" })]);
     assert.deepEqual(
       out.map((m) => m.type === "trace" && m.text),

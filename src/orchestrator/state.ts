@@ -403,6 +403,7 @@ interface FeatureInit {
   plan?: Plan | null;
   done_tasks?: Set<string>;
   dispatched?: Set<string>;
+  lanes?: Map<string, number>;
   changes?: Map<string, TaskChange>;
   shipped?: Map<string, TaskChange>;
   reports?: [Role, Review][];
@@ -449,6 +450,11 @@ export class Feature {
   plan: Plan | null;
   done_tasks: Set<string>;
   dispatched: Set<string>;
+  /**
+   * task -> which of its role's conversations it works in, from 1: a conversation is one task's at a
+   * time, so tasks of one role that run together have one each, and one after another go on in the same.
+   */
+  lanes: Map<string, number>;
   /** this round's tasks */
   changes: Map<string, TaskChange>;
   /** every approved change */
@@ -513,6 +519,7 @@ export class Feature {
     this.plan = init.plan ?? null;
     this.done_tasks = init.done_tasks ?? new Set();
     this.dispatched = init.dispatched ?? new Set();
+    this.lanes = init.lanes ?? new Map();
     this.changes = init.changes ?? new Map();
     this.shipped = init.shipped ?? new Map();
     this.reports = init.reports ?? [];
@@ -1053,16 +1060,20 @@ function startExecuting(f: Feature): Action[] {
 }
 
 /**
- * Start ready tasks one at a time, or together when their files are disjoint and their
- * roles differ: parallel writers make conflicting choices, and a role has one session per
- * feature (two of its tasks at once would both resume it).
+ * Start ready tasks one at a time, or together when their files are disjoint: parallel writers
+ * of the same files make conflicting choices. A task keeps its lane (`Feature.lanes`) until its
+ * change is approved: a rework goes on in the conversation the change was made in.
  */
 function dispatchReady(f: Feature): Action[] {
   const plan = planOf(f);
   const busy = plan.tasks.filter((t) => f.dispatched.has(t.id) && !f.done_tasks.has(t.id));
   const start: PlanTask[] = [];
   for (const t of plan.ready(f.done_tasks)) {
-    if (!f.dispatched.has(t.id) && busy.every((b) => t.role !== b.role && disjoint(t, b))) {
+    if (!f.dispatched.has(t.id) && busy.every((b) => disjoint(t, b))) {
+      const taken = busy.filter((b) => b.role === t.role).map((b) => f.lanes.get(b.id) ?? 1);
+      let lane = 1;
+      while (taken.includes(lane)) lane += 1;
+      f.lanes.set(t.id, lane);
       busy.push(t);
       start.push(t);
     }

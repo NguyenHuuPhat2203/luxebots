@@ -566,7 +566,7 @@ export class Lines {
 
   private featureAgent(fid: string, msg: Trace): string | null {
     const kind = msg.kind;
-    const run = `${fid}\u0000${msg.role}`;
+    const run = `${fid}\u0000${msg.role}\u0000${msg.task ?? ""}`; // a role may work on two tasks at once
     if (kind === "rate_limit" || kind === "task") return null;
     let start: string | null = null;
     if (!this.runs.has(run)) {

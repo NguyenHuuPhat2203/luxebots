@@ -203,6 +203,24 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"],
   );
 
+  // two tasks of one role at once: a conversation each, which a rework of either goes on in
+  const lanes = new Map([
+    ["a", 1],
+    ["b", 2],
+  ]);
+  const said = (session_id: string) => ({ ...result(CHANGE), session_id });
+  const pair = new FakeBrain(said("s1"), said("s2"), said("s3"), said("s4"));
+  const team = runnerOn(pair, new Feature("F", { plan: planFromDict({ tasks }), lanes }));
+  const work = (id: string) =>
+    team.runner.run("F", new RunAgent(Role.UI_ENGINEER, "go", id), team.signal);
+  await Promise.all([work("a"), work("b")]);
+  await work("b");
+  await work("a");
+  assert.deepEqual(
+    pair.requests.map((r) => r.session_id),
+    [null, null, "s2", "s1"],
+  );
+
   // an attempt that takes the feature over its cost limit is the last one
   const costly = new FakeBrain(failing(3), failing(3), failing(3));
   const near = runnerOn(costly, new Feature("F", { cost_usd: 5, budget: 10 }));

@@ -150,7 +150,7 @@ export function entries(items: readonly Item[], live: boolean, ctx?: BlockContex
       let b = call ? blocks.get(call) : undefined;
       if (!b && m.kind === "diff")
         b = made.findLast(
-          (x) => toolInfo(x.b.tool)?.edit && !x.b.result && x.b.row.role === m.role,
+          (x) => toolInfo(x.b.tool)?.edit && !x.b.result && sameAgent(x.b.row, m),
         )?.b;
       (b ?? make(m, m.kind === "diff" ? "Edit" : (m.tool ?? "Tool"), i, call)).result = m;
     } else if (m.kind === "task") {
@@ -166,24 +166,28 @@ export function entries(items: readonly Item[], live: boolean, ctx?: BlockContex
   return grouped(out);
 }
 
+/** Two lines of one agent: a role may work on two tasks of a feature at once. */
+const sameAgent = (a: Trace, b: Trace): boolean =>
+  a.role === b.role && (a.task ?? null) === (b.task ?? null);
+
 /** Consecutive `Read` blocks, and consecutive `Agent` blocks, of one agent become one group each. */
 function grouped(es: Entry[]): Entry[] {
   const out: Entry[] = [];
   const same = (a: Entry | undefined, tool: string, b: Block): a is Block =>
-    !!a && "type" in a && a.type === "block" && a.tool === tool && a.row.role === b.row.role;
+    !!a && "type" in a && a.type === "block" && a.tool === tool && sameAgent(a.row, b.row);
   for (const e of es) {
     const last = out.at(-1);
     if (!("type" in e) || e.type !== "block" || (e.tool !== "Read" && e.tool !== "Agent")) {
       out.push(e);
     } else if (e.tool === "Agent") {
-      if (last && "type" in last && last.type === "tasks" && last.blocks[0].row.role === e.row.role)
+      if (last && "type" in last && last.type === "tasks" && sameAgent(last.blocks[0].row, e.row))
         last.blocks.push(e);
       else out.push({ type: "tasks", key: `t-${e.key}`, blocks: [e] });
     } else if (
       last &&
       "type" in last &&
       last.type === "reads" &&
-      last.blocks[0].row.role === e.row.role
+      sameAgent(last.blocks[0].row, e.row)
     ) {
       last.blocks.push(e);
     } else if (same(last, "Read", e)) {
