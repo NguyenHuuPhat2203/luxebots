@@ -438,11 +438,11 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
     await project.orch.waitIdle();
     assert.equal(project.orch.feature(fid).state, State.SPEC_GATE);
 
-    const post = async (what: string, reason = ""): Promise<[number, unknown]> => {
+    const post = async (what: string, reason = "", on = false): Promise<[number, unknown]> => {
       const r = await fetch(`${srv.url}/api/features/${what}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify({ reason, on }),
       });
       return [r.status, await r.json()];
     };
@@ -450,7 +450,19 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
       409,
       { error: `feature ${fid} is spec_gate: nothing of it failed` },
     ]);
+    // urgent: from a command or the Work pane, kept in its log, and only for a feature that goes on
+    for (const line of ["/urgent", `/urgent ${fid} now`]) {
+      assert.equal(await say(line), "usage: /urgent <feature> [off]");
+    }
+    assert.equal(await say(`/urgent ${fid}`), `feature ${fid} is urgent`);
+    assert.equal(project.orch.feature(fid).urgent, true);
+    assert.deepEqual(await post(`${fid}/urgent`), [200, { ok: true }]);
+    assert.equal(project.orch.feature(fid).urgent, false);
+    assert.deepEqual(await post(`${fid}/urgent`, "", true), [200, { ok: true }]);
+    assert.equal(await say(`/urgent ${fid} off`), `feature ${fid} is not urgent`);
+
     assert.deepEqual(await post(`${fid}/cancel`, "not needed"), [200, { ok: true }]);
+    assert.match(await say(`/urgent ${fid}`), /is declined already/);
     assert.equal(project.orch.feature(fid).halted, "cancelled: not needed");
     assert.deepEqual(await post("nope/cancel"), [409, { error: "no feature nope" }]);
 
@@ -474,7 +486,7 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
   }
 });
 
-test("test_the_agents_of_every_project_share_one_count_of_those_at_work_and_a_stopped_wait_starts_nothing", async () => {
+test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgent_feature_goes_first_and_a_stopped_wait_starts_nothing", async () => {
   const root = tmpDir();
   let gate = new Signal();
   let atWork = 0;
@@ -503,12 +515,14 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_and_a_st
     const one = await project.orch.startFeature("first");
     await until("the first agent is at work", () => brain.requests.length === 1);
     const two = await other.orch.startFeature("second");
+    const late = await project.orch.startFeature("late");
     const three = await other.orch.startFeature("third");
     const said = (fid: string) =>
       other.log
         .load(fid)
         .some((m) => m.type === "notify" && /waits its turn: at most 1 of/.test(m.text));
     await until("both say that they wait", () => said(two) && said(three));
+    await other.orch.urgent(three, true); // ahead of the one that came before it, in another project
     assert.equal(brain.requests.length, 1);
 
     // one that waits is stopped: it never starts, and the next in line does
@@ -518,11 +532,13 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_and_a_st
     gate = new Signal();
     first.set();
     await until("the third is at work", () => brain.requests.length === 2);
+    assert.match(brain.requests[1]?.instruction ?? "", /^third/);
     assert.equal(project.orch.feature(one).state, State.SPEC_GATE);
     gate.set();
-    await other.orch.waitIdle();
+    await Promise.all([other.orch.waitIdle(), project.orch.waitIdle()]);
     assert.equal(other.orch.feature(three).state, State.SPEC_GATE);
-    assert.deepEqual([brain.requests.length, most], [2, 1]);
+    assert.equal(project.orch.feature(late).state, State.SPEC_GATE);
+    assert.deepEqual([brain.requests.length, most], [3, 1]);
   } finally {
     gate.set();
     await srv.close();

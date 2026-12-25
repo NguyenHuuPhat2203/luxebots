@@ -40,15 +40,21 @@ test("test_a_settings_file_that_is_broken_names_itself_and_a_hand_edited_cache_t
 test("test_the_cost_limit_and_the_agents_at_once_are_kept_cleared_and_an_odd_value_is_the_default", () => {
   const file = path.join(tmpDir(), "settings.json");
   const s = new Settings(file);
-  assert.deepEqual([s.costLimit(), s.parallel()], [null, null]);
+  assert.deepEqual([s.costLimit(), s.dailyLimit(), s.parallel()], [null, null, null]);
   s.setCostLimit(7.5);
+  s.setDailyLimit(20);
   s.setParallel(2);
+  assert.equal(new Settings(file).dailyLimit(), 20);
   assert.deepEqual([new Settings(file).costLimit(), new Settings(file).parallel()], [7.5, 2]);
-  assert.match(s.describe(), /cost: a feature halts over 7\.50 USD\nparallel: at most 2 of/);
+  assert.match(
+    s.describe(),
+    /cost: a feature halts over 7\.50 USD\ndaily: .* 20\.00 USD a day\nparallel: at most 2 of/,
+  );
   s.setCostLimit(null);
+  s.setDailyLimit(null);
   s.setParallel(null);
-  assert.deepEqual([s.costLimit(), s.parallel()], [null, null]);
-  assert.doesNotMatch(s.describe(), /cost:|parallel:/);
+  assert.deepEqual([s.costLimit(), s.dailyLimit(), s.parallel()], [null, null, null]);
+  assert.doesNotMatch(s.describe(), /cost:|daily:|parallel:/);
   for (const [usd, agents] of [
     ["0", "0"],
     ["-1", "1.5"],
@@ -56,9 +62,12 @@ test("test_the_cost_limit_and_the_agents_at_once_are_kept_cleared_and_an_odd_val
     ["null", "-1"],
   ]) {
     const odd = new Settings(
-      fileWith(`{"roles": {}, "cost": {"usd": ${usd}}, "parallel": {"agents": ${agents}}}`),
+      fileWith(
+        `{"roles": {}, "cost": {"usd": ${usd}}, "daily": {"usd": ${usd}}, "parallel": {"agents": ${agents}}}`,
+      ),
     );
-    assert.deepEqual([odd.costLimit(), odd.parallel()], [null, null], `${usd} ${agents}`);
+    const read = [odd.costLimit(), odd.dailyLimit(), odd.parallel()];
+    assert.deepEqual(read, [null, null, null], `${usd} ${agents}`);
   }
 });
 

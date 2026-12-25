@@ -1,4 +1,4 @@
-/** /approve /reject /flow /retry /fix /cancel /delete: the slips waiting for a human, a feature's flows and its start and end. */
+/** /approve /reject /flow /retry /fix /urgent /cancel /delete: the slips waiting for a human, a feature's flows and its start and end. */
 import type { Context } from "../../chat/context.ts";
 import { ASK_ONLY } from "../../chat/seats.ts";
 import type { Toolkit } from "../../core/domain.ts";
@@ -149,6 +149,17 @@ export function featureCommands(
       }
       await host.orch.fix(fid, what.trim());
       return say(`feature ${fid}: fix round started`);
+    },
+    "/urgent": async (arg, { say }) => {
+      if (!host.orch.flowsOn) return say(FLOWS_OFF);
+      const [fid, word] = partition(arg);
+      const off = word.trim() === "off";
+      if (!fid || (word.trim() !== "" && !off)) {
+        await say("usage: /urgent <feature> [off]");
+        return false;
+      }
+      await host.orch.urgent(fid, !off);
+      return say(`feature ${fid} is ${off ? "not urgent" : "urgent"}`);
     },
     "/cancel": async (arg, { say }) => {
       if (!host.orch.flowsOn) return say(FLOWS_OFF);

@@ -91,6 +91,7 @@ export const EventKind = {
   AGENT_FAILED: "agent_failed", // {role, task_id?, reason, cost_usd?}
   RETRY: "retry", // {reason?, budget?}: a human starts a halted feature's failed work again
   CANCELLED: "cancelled", // {reason?}: a human ends the feature where it is
+  URGENT: "urgent", // {on}: a human puts its agents ahead of the other features', or back in turn
   APPROVED: "approved", // {gate, task_id?}
   REJECTED: "rejected", // {gate, task_id?, reason, redo?}
   STAGING_READY: "staging_ready",
@@ -123,6 +124,7 @@ export type Payloads = {
   /** `reason`: what the human tells the agents that start again; `budget`: what it may cost more, in USD, when it was over its limit */
   retry: { reason?: string; budget?: number };
   cancelled: { reason?: string };
+  urgent: { on: boolean };
   approved: Answered & { gate: Gate };
   /** `redo`: at the done gate, a fix round for `reason`; without it (older logs) the feature is declined */
   rejected: Answered & { gate: Gate; redo?: boolean };
@@ -425,6 +427,7 @@ interface FeatureInit {
   issue?: IssueRef | null;
   asked?: string;
   budget?: number | null;
+  urgent?: boolean;
   open?: Map<string, Action>;
   stopped?: Stopped | null;
 }
@@ -492,6 +495,8 @@ export class Feature {
   asked: string;
   /** What it may cost in USD, when the settings named it or a human retried it over its limit; null: `Limits.max_cost_usd`. */
   budget: number | null;
+  /** Its agents go ahead of the other features' in the line for a place (`Slots`). */
+  urgent: boolean;
   /** The work started and not answered yet, by what answers it (see `track`): a failed run stays, for `/retry`. */
   open: Map<string, Action>;
   /** Set while it is halted; null too when its log cannot be replayed: nothing can go on from there. */
@@ -532,6 +537,7 @@ export class Feature {
     this.issue = init.issue ?? null;
     this.asked = init.asked ?? "";
     this.budget = init.budget ?? null;
+    this.urgent = init.urgent ?? false;
     this.open = init.open ?? new Map();
     this.stopped = init.stopped ?? null;
   }
@@ -677,6 +683,10 @@ function advance(f: Feature, e: Event, limits: Limits): Action[] {
     f.cost_usd += p.cost_usd ?? 0.0;
     // a run stopped because the human cancelled the feature is no failure of it
     return f.state === State.DECLINED ? [] : halt(f, `${p.role} failed: ${p.reason}`);
+  }
+  if (e.kind === EventKind.URGENT) {
+    f.urgent = payloadOf(e, EventKind.URGENT).on;
+    return [new Notify(f.urgent ? "urgent: its agents go first" : "no longer urgent")];
   }
   if (e.kind === EventKind.CANCELLED && (isOpen(f) || f.state === State.HALTED)) {
     const { reason } = payloadOf(e, EventKind.CANCELLED);

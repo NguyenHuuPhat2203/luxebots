@@ -54,6 +54,7 @@ Diagram: [web-ui](../diagrams/web-ui.html).
 - A `ship_failed` row has **Retry** and **Cancel**: `POST /api/features/<id>/retry` or `/cancel` (`act` of `WorkPane.tsx`; Cancel asks first). A refusal (409) goes into the open chat as a `notify` line; the state changes through the SSE stream like any feature.
 - A `waiting_merge` row says how its MR/PR stands (`Waiting for merge: checks passed`, `checks failed`, `conflicts`); with one of the last two it has **Fix** (`POST /api/features/<id>/fix`).
 - **Stopped** (2026-12-23), above Merge / Pull Requests and shown only when there are any: every `halted` feature with its reason and the same two buttons. A halted feature is listed here only, also when it has an MR/PR.
+- **Features** (2026-12-25), after Stopped and shown only when there are any: every feature on its way that has no MR/PR yet, with its state and a toggle **Make urgent** / **Urgent ✓** (`POST /api/features/<id>/urgent` `{on}`).
 
 **Office pane**: `section.stage` with the HUD (`TeamStrip` also shows the name of a custom agent while it runs, the DAG of the turn, a chip when out of quota); see [office.md](office.md).
 

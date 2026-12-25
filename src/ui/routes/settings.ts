@@ -119,7 +119,10 @@ export function settingsRoutes(s: Server): Route[] {
         };
       },
     }),
-    ...area("settings", { commands: ["/settings"], status: (p) => settingsStatus(p.settings) }),
+    ...area("settings", {
+      commands: ["/settings"],
+      status: (p) => settingsStatus(p.settings, meter.spent()),
+    }),
     ...area("inbox", {
       commands: ["/inbox"],
       here: () => inbox !== null,

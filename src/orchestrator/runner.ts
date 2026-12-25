@@ -15,7 +15,7 @@ import {
   type RunHooks,
 } from "../agents/agents.ts";
 import type { Roster } from "../agents/roster.ts";
-import { type Brain, BrainError } from "../brains/brain.ts";
+import { type Brain, BrainError, Unsupported } from "../brains/brain.ts";
 import { Meter } from "../brains/meter.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import {
@@ -208,7 +208,7 @@ export interface RunnerDeps {
   limits: Limits;
   /** how many agents work at once, shared by every project of the process; default: no limit */
   slots?: Slots;
-  /** the provider's quota as the whole process knows it; default: one nobody tells anything */
+  /** the provider's quota and the day's budget, as the whole process knows them; default: one nobody tells anything */
   meter?: Meter;
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   shots: string | null;
@@ -369,7 +369,7 @@ export class AgentRunner {
     const waits = (n: number) =>
       this.notify(
         feature_id,
-        `${holder?.label ?? role} waits its turn: at most ${n} of the features' agents work at once (/settings parallel)`,
+        `${holder?.label ?? role} waits its turn: at most ${n} of the agents work at once (/settings parallel)`,
       );
     const backoff = this.limits.retry_backoff_s;
     let spent = 0; // by the attempts that failed
@@ -383,6 +383,10 @@ export class AgentRunner {
         ran = await this.inTurn(feature_id, work, signal, waits);
       } catch (e) {
         if (isAbort(e)) throw e;
+        if (e instanceof Unsupported && e.reason === "over_budget") {
+          attempt -= 1; // the budget ran out as it started: no attempt, it waits like the others
+          continue;
+        }
         const reason = errorText(e);
         if (e instanceof AgentError) spent += e.cost;
         // Provider-side failures (rate limit, auth flag, crash) are usually transient,
@@ -436,8 +440,9 @@ export class AgentRunner {
   }
 
   /**
-   * `work` in a slot, once the subscription has quota. A run that stood in line while another
-   * one, of any project, hit the quota gives its slot back and waits for the reset too.
+   * `work` in a slot, once the subscription has quota and the day's budget is not used up. A run
+   * that stood in line while another one, of any project, used either up gives its slot back and
+   * waits too. An urgent feature's goes ahead in the line.
    */
   private async inTurn<T>(
     feature_id: string,
@@ -446,17 +451,32 @@ export class AgentRunner {
     waits: (limit: number) => Promise<void>,
   ): Promise<T> {
     for (;;) {
+      await this.waitBudget(feature_id, signal);
       const waited = await this.waitRateLimit(feature_id, signal);
       const hit = () => {
         const now = this.meter.quota();
         return now !== waited && now?.status === "rejected" && Boolean(now.resets_at);
       };
       const ran = await this.slots.run(
-        async () => (hit() ? null : { result: await work() }),
+        async () => (hit() || this.meter.over() !== null ? null : { result: await work() }),
         signal,
         waits,
+        () => this.feature(feature_id).urgent,
       );
       if (ran !== null) return ran.result;
+    }
+  }
+
+  /** The day's budget is used up: wait until the next day begins, or the human raises it (looked at each minute). */
+  private async waitBudget(feature_id: string, signal: AbortSignal): Promise<void> {
+    for (let said = false; ; said = true) {
+      const why = this.meter.over();
+      if (why === null) return;
+      if (!said) {
+        const how = "waits until tomorrow, or until /settings daily is raised";
+        await this.notify(feature_id, `${why}: ${how}`);
+      }
+      await this.sleep(60_000, signal);
     }
   }
 

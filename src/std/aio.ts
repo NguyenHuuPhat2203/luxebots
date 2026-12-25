@@ -53,14 +53,18 @@ export function timeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
+/** One who waits in a line: called to let it go on. `first`: whether it goes ahead of the others (`Slots`). */
+type Waiter<T> = ((x: T) => void) & { first?: () => boolean };
+
 /** Park a caller in `list` until something calls the function it left there. */
-function park<T>(list: Array<(x: T) => void>, signal?: AbortSignal): Promise<T> {
+function park<T>(list: Waiter<T>[], signal?: AbortSignal, first?: () => boolean): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) return reject(abortError(signal));
-    const wake = (x: T) => {
+    const wake: Waiter<T> = (x) => {
       signal?.removeEventListener("abort", onAbort);
       resolve(x);
     };
+    wake.first = first;
     const onAbort = () => {
       list.splice(list.indexOf(wake), 1);
       reject(abortError(signal as AbortSignal));
@@ -90,36 +94,63 @@ export class Lock {
 }
 
 /**
- * At most `limit()` holders at a time, FIFO. The limit is read each time one comes, so it may
- * change meanwhile; a raised one lets the waiters in at the next move.
+ * At most `limit()` holders at a time, in order of arrival, those whose `first` says so ahead
+ * of the others. The limit is read each time one comes, so it may change meanwhile; a raised one
+ * lets the waiters in at the next move. `hold` takes a place without waiting for one.
  */
 export class Slots {
   private readonly limit: () => number;
   private max = 0;
   private taken = 0;
-  private readonly waiters: Array<() => void> = [];
+  private readonly waiters: Waiter<void>[] = [];
 
   constructor(limit: () => number) {
     this.limit = limit;
   }
 
-  /** `signal` only ends the wait for a slot, not `fn`. `waits` is told the limit before a wait. */
+  /**
+   * `signal` only ends the wait for a slot, not `fn`. `waits` is told the limit before a wait.
+   * `first`, asked each time a place frees, puts it ahead in the line.
+   */
   async run<T>(
     fn: () => Promise<T>,
     signal?: AbortSignal,
     waits?: (limit: number) => Promise<void>,
+    first?: () => boolean,
   ): Promise<T> {
     this.max = this.limit();
     this.next();
     if (this.full()) await waits?.(this.max);
     if (this.full())
-      await park(this.waiters, signal); // who wakes it has taken the slot for it
+      await park(this.waiters, signal, first); // who wakes it has taken the slot for it
     else this.taken += 1;
     try {
       return await fn();
     } finally {
       this.taken -= 1;
       this.next();
+    }
+  }
+
+  /** `fn` with a place taken at once, over the limit if need be: someone waits for it. */
+  async hold<T>(fn: () => Promise<T>): Promise<T> {
+    this.taken += 1;
+    try {
+      return await fn();
+    } finally {
+      this.taken -= 1;
+      this.next();
+    }
+  }
+
+  /** `fn` with the place its caller holds lent out meanwhile (it only waits), taken back at once after. */
+  async away<T>(fn: () => Promise<T>): Promise<T> {
+    this.taken -= 1;
+    this.next();
+    try {
+      return await fn();
+    } finally {
+      this.taken += 1;
     }
   }
 
@@ -130,7 +161,9 @@ export class Slots {
   private next(): void {
     while (this.waiters.length > 0 && this.taken < this.max) {
       this.taken += 1;
-      this.waiters.shift()?.();
+      const ahead = this.waiters.findIndex((w) => w.first?.());
+      const [wake] = this.waiters.splice(Math.max(ahead, 0), 1);
+      wake?.();
     }
   }
 }

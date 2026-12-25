@@ -20,7 +20,7 @@ function prStateLabel(f: FeatureSummary): string {
 }
 
 /** The Work pane: what wants the human across the project (every slip waiting, a click opens its chat and the slip), the
- *  features that halted, to retry or cancel, those that ship,
+ *  features that halted, to retry or cancel, those at work, to put one ahead of the others, those that ship,
  *  then the open chat's progress checklist, its running jobs and its agents' table. Only what has something to show is
  *  there; "Waiting for you" always is, with `none` when nothing waits. */
 export default function Work(p: {
@@ -31,6 +31,8 @@ export default function Work(p: {
   onRetry: (fid: string) => void;
   onFix: (fid: string) => void;
   onCancel: (fid: string) => void;
+  working: readonly FeatureSummary[];
+  onUrgent: (fid: string, on: boolean) => void;
   todos: readonly Todo[] | null; // null: none to show
   rows: readonly JobRow[];
   onJump: (row: number) => void;
@@ -85,6 +87,31 @@ export default function Work(p: {
                 <span>{f.title}</span>
                 <small>{f.halted}</small>
                 <div>{retry(f)}</div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {p.working.length > 0 && (
+        <section aria-labelledby="work-features">
+          <h2 id="work-features">
+            Features<small>{p.working.length}</small>
+          </h2>
+          <ul className="card-list">
+            {p.working.map((f) => (
+              <li key={f.id}>
+                <span>{f.title}</span>
+                <small>{f.state.replaceAll("_", " ")}</small>
+                <div>
+                  <button
+                    type="button"
+                    aria-pressed={f.urgent}
+                    title="An urgent feature's agents go first when there is a line for a place"
+                    onClick={() => p.onUrgent(f.id, !f.urgent)}
+                  >
+                    {f.urgent ? "Urgent ✓" : "Make urgent"}
+                  </button>
+                </div>
               </li>
             ))}
           </ul>

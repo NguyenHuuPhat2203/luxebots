@@ -70,6 +70,8 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
         "approval",
         "watchdog",
         "cost",
+        "daily",
+        "spent_today",
         "parallel",
       ]);
       assert.equal(s.flows, true); // the helper turns it on: the real default is off
@@ -133,6 +135,9 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
         ["cost 0", "cost", 12.5],
         ["cost lots", "cost", 12.5],
         ["cost default", "cost", null],
+        ["daily 25", "daily", 25],
+        ["daily 0", "daily", 25],
+        ["daily off", "daily", null],
         ["parallel 2", "parallel", 2],
         ["parallel 0", "parallel", 2],
         ["parallel 1.5", "parallel", 2],

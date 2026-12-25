@@ -137,10 +137,10 @@ test("test_each_approval_mode_asks_the_right_calls_and_the_request_and_settings_
     // settings approval sets the mode and the models tab carries it
     freshHome();
     const { project } = env();
-    assert.equal(settingsStatus(project.settings).approval, "yolo");
+    assert.equal(settingsStatus(project.settings, 0).approval, "yolo");
     assert.match(await typed(project, "/settings approval exec"), /^approval: exec: /);
     assert.equal(project.settings.approval(), "exec");
-    assert.equal(settingsStatus(project.settings).approval, "exec");
+    assert.equal(settingsStatus(project.settings, 0).approval, "exec");
     assert.match(project.settings.describe(), /approval: exec: .*\nflows: /);
     assert.match(
       await typed(project, "/settings approval maybe"),
