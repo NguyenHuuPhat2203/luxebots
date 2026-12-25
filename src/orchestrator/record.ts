@@ -33,7 +33,7 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
     plan.tasks
       .map(
         (t) =>
-          `- \`${t.id}\` · ${t.role} · ${t.files.length > 0 ? t.files.join(", ") : "files not named"}:` +
+          `- \`${t.id}\` · ${t.role}${t.model ? ` (${t.model})` : ""} · ${t.files.length > 0 ? t.files.join(", ") : "files not named"}:` +
           ` ${oneLine(t.instruction)}`,
       )
       .join("\n");

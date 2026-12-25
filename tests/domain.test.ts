@@ -104,6 +104,11 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
       "a role that is no coder",
     ],
   ];
+  refused(
+    { tasks: [{ ...TASK, model: "gpt" }] },
+    /model must be one of default, sonnet, opus, haiku/,
+    "a model that is none of ours",
+  );
   refused({ tasks: [] }, /a plan needs at least one task/, "no task: nothing would ever end it");
   for (const [d, message, why] of BAD) refused(d, message, why);
 
@@ -120,13 +125,20 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
       depends_on: [],
       files: ["src/a.ts", "src/b.ts"],
     },
-    { id: "b", role: "ui-engineer", instruction: "show it", depends_on: ["a"], files: [] },
+    {
+      id: "b",
+      role: "ui-engineer",
+      model: "haiku",
+      instruction: "show it",
+      depends_on: ["a"],
+      files: [],
+    },
     { id: "c", role: "ai-engineer", instruction: "tiếng Việt", depends_on: ["a", "b"], files: [] },
   ];
   const plan = planFromDict({
     tasks: [
-      { ...tasks[0], depends_on: undefined },
-      { id: "b", role: "ui-engineer", instruction: "show it", depends_on: ["a"] },
+      { ...tasks[0], depends_on: undefined, model: "default" }, // the feature's own: not kept
+      { id: "b", role: "ui-engineer", model: "haiku", instruction: "show it", depends_on: ["a"] },
       tasks[2],
     ],
   });

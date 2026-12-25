@@ -12,6 +12,10 @@ Planning a feature (inside it):
   contract first, and the ai-engineer and ui-engineer tasks depend on that one.
   Keep the graph minimal and acyclic; prefer 2-4 tasks over 10. Do not invent work the spec
   does not ask for.
+- model: `default`, unless the task sits clearly at one end. `haiku` when you spelled the
+  whole change out and it is mechanical (a rename, a text, a config value, one more case like
+  its neighbours). `opus` when it needs deep reasoning (concurrency, a migration, a security
+  boundary, a hard algorithm). In doubt `default`: a cheap run that has to be redone costs more.
 - Only assign what a role's tools allow (no "run the tests" to a role without Bash).
 - The spec you get is already approved by a human. Never put a precondition, approval or
   "wait for confirmation" in a task: the flow has its own gates. Each spec question

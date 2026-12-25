@@ -33,11 +33,13 @@ import type {
   Usage,
 } from "../core/domain.ts";
 import {
+  ALIASES,
   asBugKind,
   asRole,
   asVerify,
   BugKind,
   CODER_ROLES,
+  DEFAULT_TASK_MODEL,
   FILE_WRITERS,
   mayWrite,
   newBrainRequest,
@@ -839,6 +841,8 @@ export class TechLeadAgent extends Agent<Plan> {
     SORTED_CODERS.map((r) => `${r}=${CODER_TOOLS.join(",")}`).join("; ") +
     ". Tasks run at the same time only when their roles differ and their files lists" +
     " do not overlap; a task with no files listed runs alone." +
+    ` A task's model: ${DEFAULT_TASK_MODEL} is the one this feature runs on; haiku is the` +
+    " cheapest and weakest, then sonnet, then opus." +
     RECORDS;
   protected override readonly outputSchema = schema({
     tasks: {
@@ -846,6 +850,7 @@ export class TechLeadAgent extends Agent<Plan> {
       items: schema({
         id: { type: "string" },
         role: { type: "string", enum: SORTED_CODERS },
+        model: { type: "string", enum: [DEFAULT_TASK_MODEL, ...Object.keys(ALIASES)] },
         instruction: { type: "string" },
         depends_on: STRINGS,
         files: STRINGS,
