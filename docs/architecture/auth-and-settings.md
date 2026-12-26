@@ -45,12 +45,14 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 
 ## The portable package
 
-(2026-12-26, `scripts/package.ts`, `npm run package`, on Windows):
+(2026-12-27, `scripts/package.ts` and `scripts/launcher.cs`, `npm run package`, on Windows):
 
-- `release/luxebots-<version>-win-<arch>.zip`, about 50 MB: one folder `luxebots/` with `node.exe` (the Node that built it), `app/` (`src/`, the run-time packages, `web/dist`), `luxebots.cmd` and a `README.txt`. Nothing is compiled or bundled: it runs the same files as a checkout. The script writes in `release/` only and publishes nothing.
-- `luxebots.cmd` sets `LUXEBOTS_HOME` to `data/` beside it (unless it is set already) and works from its own folder, so state is never inside `app/`, which an update replaces. Without arguments it starts the app with `--open`; when this home's app already runs, `--open` opens its page and ends. `luxebots.cmd chat` stays in the folder it is typed in.
-- It changes nothing on the machine: no PATH, no registry, no service. Unsigned, so SmartScreen may warn about a downloaded copy.
-- The folder in the zip has no version in its name: an update is `app/` deleted and the new zip unpacked over the folder. A project's state is kept by the path of its repo, so a moved folder starts the default project (`workspaces/`) afresh.
+- `release/luxebots-<version>-win-<arch>.exe`, about 50 MB: one file. Inside is a zip of `node.exe` (the Node that built it), `src/`, the run-time packages and `web/dist`; nothing of it is compiled or bundled, so it runs the same files as a checkout. The script writes in `release/` only and publishes nothing.
+- The exe itself is `launcher.cs`, some 100 lines built with the C# compiler every Windows has (.NET Framework 4), so no tool is added. A single program made by Node or Bun was not chosen: the app would have to be bundled, and with Bun run on another engine than the one the tests use.
+- The first start unpacks to `luxebots-data/app-<version>-<hash>/` beside the exe. The file `unpacked` is written there last, so an unpacking that was cut off is done again; a mutex keeps two first starts apart. The folders of other builds are then removed, except one whose `node.exe` runs.
+- State is `luxebots-data/home/` (`LUXEBOTS_HOME`, unless it is set already) and `luxebots-data/workspaces/`, never inside the app's folder: an update is the new exe put beside `luxebots-data/`.
+- Without arguments it starts the app with `--open`; when this home's app already runs, `--open` opens its page and ends. Other arguments go on as typed, and `chat` stays in the folder it is typed in.
+- It changes nothing else on the machine: no PATH, no registry, no service. Unsigned, so SmartScreen may warn about a downloaded copy. A project's state is kept by the path of its repo, so after a move the default project (`workspaces/`) starts afresh.
 
 ## Login: a subscription or an API key, one at a time for each provider
 

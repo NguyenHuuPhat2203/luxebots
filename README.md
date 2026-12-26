@@ -35,7 +35,7 @@ npm start -- --port 8766  # another port
 
 The web UI is built once into `web/dist`, and again after each update of the code. The server listens on `127.0.0.1` only.
 
-On Windows, `npm run package` makes `release/luxebots-<version>-win-x64.zip`: a folder that runs on a machine without Node. Unpack it anywhere and double-click `luxebots.cmd`.
+On Windows, `npm run package` makes `release/luxebots-<version>-win-x64.exe`: one file that runs on a machine without Node. Double-click it; it keeps its data in `luxebots-data\` beside it.
 
 Open the address, go to Settings, Account, and sign in with a subscription or an API key (one at a time). Keys, sign-in codes and bot tokens are entered in the web UI only.
 

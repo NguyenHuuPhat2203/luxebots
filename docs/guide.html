@@ -169,13 +169,13 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li><strong>The personal install listens only to this machine</strong>: open the web UI with <code>http://127.0.0.1:8765</code> or <code>http://localhost:8765</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
 </ul>
 <h3>Portable package for Windows</h3>
-<p>A folder that runs on a Windows machine without Node. <code>npm run package</code> makes it: <code>release/luxebots-&lt;version&gt;-win-x64.zip</code>, about 50 MB.</p>
+<p>One file that runs on a Windows machine without Node. <code>npm run package</code> makes it: <code>release/luxebots-&lt;version&gt;-win-x64.exe</code>, about 50 MB.</p>
 <ul>
-  <li><strong>Start:</strong> unpack it anywhere and double-click <code>luxebots.cmd</code>. A window opens, then the page. Close the window to stop. A second double click only opens the page again.</li>
-  <li><strong>Terminal chat:</strong> run <code>luxebots.cmd chat</code> by its full path, from the folder you want to work in.</li>
-  <li><strong>Your data</strong> is beside it, in <code>data\</code> (sign-in, chats, settings) and <code>workspaces\</code> (the default project). Nothing else on the machine is changed: no PATH, no registry.</li>
-  <li><strong>Update:</strong> stop it, delete <code>app\</code>, and unpack the new zip over the folder. <strong>Remove:</strong> delete the folder.</li>
-  <li>The package is not signed, so Windows may warn about a copy you downloaded.</li>
+  <li><strong>Start:</strong> put it in a folder you can write to and double-click it. A window opens, then the page. The first start takes longer: it unpacks itself. Close the window to stop. A second double click only opens the page again.</li>
+  <li><strong>Terminal chat:</strong> run the exe by its full path with <code>chat</code> after it, from the folder you want to work in.</li>
+  <li><strong>Your data</strong> is beside it, in <code>luxebots-data\</code> (sign-in, chats, settings, the default project). Nothing else on the machine is changed: no PATH, no registry.</li>
+  <li><strong>Update:</strong> stop it and put the new exe in the same folder. <strong>Remove:</strong> delete the exe and <code>luxebots-data\</code>.</li>
+  <li>The exe is not signed, so Windows may warn about a copy you downloaded.</li>
 </ul>
 <h3>Updating Claude Code</h3>
 <p>When a newer stable Claude Code is out, the gear gets a badge and Settings › Account says which. <strong>Update Claude Code</strong> (or <code>/update</code>) runs its own <code>claude update</code> on your machine, once no agent works. luxebots never updates it by itself. The same tab links to a newer luxebots when there is one.</p>

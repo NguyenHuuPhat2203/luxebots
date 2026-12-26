@@ -1,54 +1,29 @@
 /**
- * `npm run package`: luxebots as one folder that runs on a Windows machine without Node, zipped:
- * `release/luxebots-<version>-win-<arch>.zip`. In it: this Node, the sources with their run-time
- * packages, the built web UI and `luxebots.cmd`. Claude Code is not in it: luxebots uses the one
- * the machine has. It writes in `release/` only, installs nothing on this machine, and publishes nothing.
- * ponytail: Windows only, with the Node that runs it; another system needs its own launcher and Node.
+ * `npm run package`: luxebots as one portable program for a Windows machine without Node,
+ * `release/luxebots-<version>-win-<arch>.exe`. In it: this Node, the sources with their run-time
+ * packages and the built web UI, zipped inside `launcher.cs`, which unpacks and runs them. Claude
+ * Code is not in it: luxebots uses the one the machine has. It writes in `release/` only, installs
+ * nothing on this machine, and publishes nothing.
+ * ponytail: Windows only, with the Node that runs it, and not signed; another system needs its own launcher.
  */
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { VERSION } from "../src/core/release.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const OUT = path.join(ROOT, "release");
-/** One name in every version, so that a new zip unpacked over an old folder replaces its files. */
-const TOP = path.join(OUT, "luxebots");
-const APP = path.join(TOP, "app");
-
-/**
- * A double click starts the app and opens the page; `luxebots chat` keeps the folder it is typed
- * in. State is beside the launcher, so the folder can be moved or deleted as a whole.
- */
-const LAUNCHER = `@echo off
-setlocal
-if not defined LUXEBOTS_HOME set "LUXEBOTS_HOME=%~dp0data"
-if /i "%~1"=="chat" goto run
-cd /d "%~dp0"
-if "%~1"=="" goto app
-:run
-"%~dp0node.exe" "%~dp0app\\src\\cli.ts" %*
-exit /b %errorlevel%
-:app
-title luxebots
-echo luxebots runs while this window is open.
-"%~dp0node.exe" "%~dp0app\\src\\cli.ts" --open
-if errorlevel 1 pause
-`;
-
-const README = `luxebots ${VERSION}
-
-Start: double-click luxebots.cmd. The page opens at http://127.0.0.1:8765.
-Stop:  close the window.
-
-You need Claude Code on this machine: https://code.claude.com/docs/en/setup
-luxebots uses it as it is and never installs or updates it by itself. Sign in once in
-luxebots (Settings, Account); your own Claude Code sign-in is not touched.
-
-Your data is in data\\ (the sign-in, chats, settings) and workspaces\\ (the default project).
-Update: stop luxebots, delete app\\, then unpack the new zip over this folder.
-Remove: delete this folder. Nothing else on the machine was changed.
-`;
+const APP = path.join(OUT, "app");
+const WINDOWS = process.env.SystemRoot ?? "C:\\Windows";
 
 /** `npm <args>` in `cwd`, by the npm that runs this script. */
 function npm(cwd: string, ...args: string[]): void {
@@ -57,11 +32,17 @@ function npm(cwd: string, ...args: string[]): void {
   execFileSync(process.execPath, [cli, ...args], { cwd, stdio: "inherit" });
 }
 
+/** Removes what this script makes on the way, and nothing else: an exe run in `release/` keeps its data there. */
+function clean(): void {
+  for (const made of ["app", "app.zip", "build.cs"])
+    rmSync(path.join(OUT, made), { recursive: true, force: true });
+}
+
 if (process.platform !== "win32") throw new Error("the package is for Windows: build it there");
 if (!existsSync(path.join(ROOT, "web", "node_modules"))) npm(path.join(ROOT, "web"), "ci");
 npm(path.join(ROOT, "web"), "run", "build");
 
-rmSync(TOP, { recursive: true, force: true });
+clean();
 mkdirSync(APP, { recursive: true });
 for (const name of [
   "src",
@@ -73,13 +54,40 @@ for (const name of [
   cpSync(path.join(ROOT, name), path.join(APP, name), { recursive: true });
 // the optional packages are Claude Code's own program, 370 MB of it for this system
 npm(APP, "ci", "--omit=dev", "--omit=optional", "--ignore-scripts", "--no-audit", "--no-fund");
-cpSync(process.execPath, path.join(TOP, "node.exe"));
-writeFileSync(path.join(TOP, "luxebots.cmd"), LAUNCHER.replaceAll("\n", "\r\n"));
-writeFileSync(path.join(TOP, "README.txt"), README.replaceAll("\n", "\r\n"));
+cpSync(process.execPath, path.join(APP, "node.exe"));
 
-const zip = path.join(OUT, `luxebots-${VERSION}-win-${process.arch}.zip`);
-rmSync(zip, { force: true });
 // Windows' own tar writes zips; the one of Git for Windows, often first on PATH, does not
-const tar = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
-execFileSync(tar, ["-acf", path.basename(zip), "luxebots"], { cwd: OUT, stdio: "inherit" });
-console.log(`${zip} (${Math.round(statSync(zip).size / 1e6)} MB)`);
+const tar = path.join(WINDOWS, "System32", "tar.exe");
+execFileSync(tar, ["-acf", path.join("..", "app.zip"), "*"], { cwd: APP, stdio: "inherit" });
+
+/** Which build it is: a changed app unpacks beside the old one, also under the same version. */
+const hash = createHash("sha256").update(readFileSync(path.join(OUT, "app.zip")));
+const id = `${VERSION}-${hash.digest("hex").slice(0, 8)}`;
+writeFileSync(
+  path.join(OUT, "build.cs"),
+  `using System.Reflection;
+[assembly: AssemblyTitle("luxebots")]
+[assembly: AssemblyProduct("luxebots")]
+[assembly: AssemblyVersion("${VERSION}.0")]
+static class Build { public const string Id = "${id}"; }
+`,
+);
+const exe = `luxebots-${VERSION}-win-${process.arch}.exe`;
+execFileSync(
+  path.join(WINDOWS, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe"),
+  [
+    "/nologo",
+    "/optimize",
+    "/warnaserror",
+    `/out:${exe}`,
+    "/resource:app.zip,app.zip",
+    "/reference:System.IO.Compression.dll",
+    "/reference:System.IO.Compression.FileSystem.dll",
+    "build.cs",
+    path.join("..", "scripts", "launcher.cs"),
+  ],
+  { cwd: OUT, stdio: "inherit" },
+);
+clean();
+const file = path.join(OUT, exe);
+console.log(`${file} (${Math.round(statSync(file).size / 1e6)} MB)`);
