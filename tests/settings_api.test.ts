@@ -51,7 +51,14 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
     const { server, auth } = await personal();
     try {
       const account = await get(server.url, "/api/account");
-      assert.deepEqual(Object.keys(account), ["logged_in", "method", "email", "rate_limit"]);
+      assert.deepEqual(Object.keys(account), [
+        "logged_in",
+        "method",
+        "email",
+        "rate_limit",
+        "claude_code",
+        "luxebots",
+      ]);
       assert.equal(account.logged_in, true);
       assert.equal(account.method, "subscription");
       auth.holdKey("sk-ant-SECRETKEY");

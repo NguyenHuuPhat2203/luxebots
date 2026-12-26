@@ -18,7 +18,7 @@ import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
 export function settingsRoutes(s: Server): Route[] {
-  const { projects, auth, inbox, git, mcp, secrets, apps, nothing, meter } = s;
+  const { projects, auth, inbox, git, mcp, secrets, apps, nothing, meter, luxebots } = s;
   const cur = (req: Req): Project => projects.of(req);
 
   /**
@@ -107,7 +107,7 @@ export function settingsRoutes(s: Server): Route[] {
       async (_, res) => sendJson(res, [...COMMANDS, ...appRows(apps)]),
     ],
     ...area("account", {
-      commands: ["/login", "/code", "/logout"],
+      commands: ["/login", "/code", "/logout", "/update"],
       status: async (): Promise<AccountStatus> => {
         const st = await auth.status();
         const logged_in = Boolean(st.loggedIn);
@@ -116,6 +116,8 @@ export function settingsRoutes(s: Server): Route[] {
           method: auth.usingApiKey() ? "api key" : logged_in ? "subscription" : "none",
           email: logged_in && typeof st.email === "string" ? st.email : "",
           rate_limit: meter.quota(),
+          claude_code: await auth.cli.view(),
+          luxebots: luxebots(),
         };
       },
     }),

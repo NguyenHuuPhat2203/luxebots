@@ -148,6 +148,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
 
 <section id="install">
 <h2>Install and run</h2>
+<p>You need <a href="https://code.claude.com/docs/en/setup">Claude Code</a> on the machine: luxebots uses the one you have (from PATH or <code>~/.local/bin</code>; the <code>LUXEBOTS_CLAUDE</code> variable names another), with a sign-in of its own, and never installs it. When it is missing or too old, the web UI says so under the composer.</p>
 <p>You need <strong>Node 24</strong> or later. The server runs <code>.ts</code> files directly, with no build. Only the web UI must be built once (into <code>web/dist</code>), and again after each code update.</p>
 <pre><code>cd luxebots                  <span class="c"># the folder you cloned</span>
 npm install
@@ -167,6 +168,17 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li><strong>Only your account can open that folder</strong>: at start-up, luxebots closes <code>.luxebots/</code> to the other accounts on the machine (Windows: it drops inherited permissions and leaves only you, SYSTEM and Administrators). If it cannot, it prints one warning line and still runs. An agent cannot open this folder with the file-reading tool either.</li>
   <li><strong>The personal install listens only to this machine</strong>: open the web UI with <code>http://127.0.0.1:8765</code> or <code>http://localhost:8765</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
 </ul>
+<h3>Portable package for Windows</h3>
+<p>A folder that runs on a Windows machine without Node. <code>npm run package</code> makes it: <code>release/luxebots-&lt;version&gt;-win-x64.zip</code>, about 50 MB.</p>
+<ul>
+  <li><strong>Start:</strong> unpack it anywhere and double-click <code>luxebots.cmd</code>. A window opens, then the page. Close the window to stop. A second double click only opens the page again.</li>
+  <li><strong>Terminal chat:</strong> run <code>luxebots.cmd chat</code> by its full path, from the folder you want to work in.</li>
+  <li><strong>Your data</strong> is beside it, in <code>data\</code> (sign-in, chats, settings) and <code>workspaces\</code> (the default project). Nothing else on the machine is changed: no PATH, no registry.</li>
+  <li><strong>Update:</strong> stop it, delete <code>app\</code>, and unpack the new zip over the folder. <strong>Remove:</strong> delete the folder.</li>
+  <li>The package is not signed, so Windows may warn about a copy you downloaded.</li>
+</ul>
+<h3>Updating Claude Code</h3>
+<p>When a newer stable Claude Code is out, the gear gets a badge and Settings › Account says which. <strong>Update Claude Code</strong> (or <code>/update</code>) runs its own <code>claude update</code> on your machine, once no agent works. luxebots never updates it by itself. The same tab links to a newer luxebots when there is one.</p>
 <h3>Trusting a repo: <code>/trust</code></h3>
 <p>A freshly cloned repo is someone else's text: its <code>CLAUDE.md</code> gives instructions to the agent, <code>.claude/</code> may hold hooks that run commands, and <code>.luxebots/checks.toml</code> is commands luxebots runs by itself. So each repo starts <strong>untrusted</strong>, including a repo you used before this version.</p>
 <ul>
@@ -695,7 +707,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
 <table>
   <thead><tr><th>Tab</th><th>Used for</th></tr></thead>
   <tbody>
-    <tr><td><strong>Account</strong></td><td class="wrap">Signing in with a plan or an API key, and signing out.</td></tr>
+    <tr><td><strong>Account</strong></td><td class="wrap">Signing in with a plan or an API key, and signing out; the versions of Claude Code and luxebots, and updating Claude Code.</td></tr>
     <tr><td><strong>Models</strong></td><td class="wrap">A model and effort for each role; choose <code>default</code> and that role follows your model box. Also: the prompt cache time (<code>default</code>, <code>5m</code>, <code>1h</code>), the <strong>Feature flow</strong> on/off switch, <strong>Tool approval</strong> (<code>yolo</code>, <code>exec</code>, <code>always-ask</code>), the <strong>Watchdog</strong> (off, or the model it runs on; see <a href="#watchdog">The watchdog</a>), <strong>Feature cost</strong> (a feature that costs more stops until you retry it; $50 by default), <strong>Daily budget</strong> (what all agents together may cost in a day, chats included; no limit by default; over it features wait until tomorrow and a chat is told so; today's cost is beside it) and <strong>Agents at once</strong> (how many agents work at the same time, over every project; 4 by default; a feature's wait their turn, a chat takes a place but never waits).</td></tr>
     <tr><td><strong>Connections</strong></td><td class="wrap">One line per card, folded; its state is beside the name (<code>not connected</code>, <code>@bot on</code>, <code>0 of 100</code>…), and a click opens it. A chat app's card opens by itself while someone waits for your Allow. The cards: Telegram, Discord, Slack, the <strong>Inbox</strong> card (add, sign in and remove Outlook and Gmail mailboxes; Fetch now; ignored senders; days to keep mail; the mailbox's Slack webhook), the <strong>Git Hosting</strong> card (connect GitLab, GitHub; turn on and off; the host polling interval; see <a href="#git">Git hosting</a>), the <strong>MCP servers</strong> card (add, switch and drop your own tool servers; see <a href="#mcp">Your own MCP servers</a>), the <strong>Keys &amp; tokens</strong> card (every key and token luxebots keeps; see <a href="#secrets">Keys and tokens</a>).</td></tr>
     <tr><td><strong>Routines</strong></td><td class="wrap">Add, run, pause and delete routines; a Slack webhook for each routine.</td></tr>
@@ -751,7 +763,8 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
   <tbody>
     <tr><td><code>/login</code></td><td class="wrap"><code>anthropic|openai|google subscription | api-key &lt;key&gt;</code></td><td class="wrap">Sign a provider in with its plan or an API key; one way at a time for each provider (keys on the web only).</td></tr>
     <tr><td><code>/code</code></td><td class="wrap"><code>&lt;code&gt;</code></td><td class="wrap">Finish Anthropic's plan sign-in with the code from the link.</td></tr>
-    <tr><td><code>/status</code></td><td></td><td class="wrap">Who is signed in with each provider, quota.</td></tr>
+    <tr><td><code>/status</code></td><td></td><td class="wrap">Which Claude Code runs, and who is signed in with each provider.</td></tr>
+    <tr><td><code>/update</code></td><td></td><td class="wrap">Update the Claude Code installed on this machine.</td></tr>
     <tr><td><code>/logout</code></td><td class="wrap"><code>anthropic|openai|google</code></td><td class="wrap">Sign Anthropic out the way in use; for OpenAI and Google, drop the key so the plan is used.</td></tr>
     <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|exec|always-ask | watchdog on [model]|off | cost &lt;usd&gt;|default | daily &lt;usd&gt;|off | parallel &lt;n&gt;|default]</code></td><td class="wrap">The model and effort of each role (the subagents <code>review</code>, <code>test</code> too; <code>openai</code>, <code>openai/&lt;name&gt;</code>, <code>google</code> or <code>google/&lt;name&gt;</code> for a read-only role), the cache time, the feature flow, the tool approval mode, the watchdog (<code>watchdog on [model]</code>, <code>watchdog off</code>), what a feature may cost (<code>cost 20</code>; for features started or retried from then on), what all agents together may cost in a day (<code>daily 20</code>, <code>daily off</code>), how many agents work at once (<code>parallel 2</code>).</td></tr>
     <tr><td><code>/secret</code></td><td class="wrap"><code>[set &lt;name&gt; &lt;value&gt; | drop &lt;name&gt;]</code></td><td class="wrap">Keep or drop a key or token of the Keys &amp; tokens card (web UI only); with nothing after it, which are kept (names only).</td></tr>
@@ -1014,7 +1027,7 @@ npm run user -- remove bob          <span class="c"># revoked at once</span>
 npm run serve                       <span class="c"># port 8765; refuses to run while there is no user</span></code></pre>
 <ul>
   <li><strong>Signing in</strong>: a user pastes the key into the sign-in box on the web, or puts the key into the <code>apiKey</code> of the luxebots model in VS Code.</li>
-  <li><strong>Only an admin</strong> can use <code>/login</code>, <code>/code</code>, <code>/logout</code>, <code>/status</code>, <code>/settings</code>, <code>/agents</code>, <code>/secret</code>, <code>/slack</code>, <code>/subagent</code> and <code>/autoresearch</code>, and sees the Account, Models and Connections tabs (Connections is the shared Slack bot).</li>
+  <li><strong>Only an admin</strong> can use <code>/login</code>, <code>/code</code>, <code>/logout</code>, <code>/status</code>, <code>/update</code>, <code>/settings</code>, <code>/agents</code>, <code>/secret</code>, <code>/slack</code>, <code>/subagent</code> and <code>/autoresearch</code>, and sees the Account, Models and Connections tabs (Connections is the shared Slack bot).</li>
   <li><strong>Not available</strong> on the company server: Telegram and Discord, the mailbox, routines, the repo's checks, OpenAI, Google, and any file or shell on the server machine. The one chat app is the shared Slack bot: each person it maps to a server user talks to it in a direct message, never in a channel.</li>
   <li>The server listens on <code>127.0.0.1</code> only. To let other machines use it, put it behind a reverse proxy.</li>
   <li>One home runs only one app: <code>serve</code> is refused while the home has a server or a terminal chat running.</li>

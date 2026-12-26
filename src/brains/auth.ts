@@ -1,8 +1,9 @@
 /**
  * Claude Code identity for the harness, isolated from the host user's ~/.claude.
  *
- * `CLAUDE_CONFIG_DIR` makes the Claude Code binary keep credentials, settings and session
- * transcripts under `configDir`; the host's own Claude Code login is never read or touched.
+ * The program is the Claude Code installed on this machine (`ClaudeCli`); the sign-in is our own:
+ * `CLAUDE_CONFIG_DIR` makes it keep credentials, settings and session transcripts under
+ * `configDir`, so the host's own Claude Code login is never read or touched.
  * Exactly one of two credentials exists at a time:
  * - subscription: the official OAuth flow driven through the CLI; the harness never reads
  *   or forwards the token.
@@ -14,12 +15,13 @@
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { Secrets } from "../core/secrets.ts";
 import { timeout } from "../std/aio.ts";
+import { errorText } from "../std/compat.ts";
 import { exec, exited } from "../std/proc.ts";
+import { ClaudeCli } from "./claude_cli.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stops at OSC-8 hyperlink escapes
 const URL_RE = /https:\/\/[^\s\x1b\x07]+/;
@@ -57,15 +59,17 @@ interface AuthStatus {
 
 export class ClaudeAuth {
   readonly configDir: string;
+  /** the machine's Claude Code, which every sign-in and every run goes through */
+  readonly cli: ClaudeCli;
   /**
    * What every `claude` process gets whatever the login: the config dir, the host's credentials
-   * blanked. The API key is not here: `runEnv` reads it from the store at each use, so switching
-   * method at runtime applies to the next turn without a restart and no field holds the key.
+   * blanked, and no update of itself behind the owner's back. The API key is not here: `runEnv`
+   * reads it from the store at each use, so switching method at runtime applies to the next turn
+   * without a restart and no field holds the key.
    */
   private readonly env: Record<string, string>;
   private login: ChildProcess | null = null;
   private readonly cliTimeoutMs: number;
-  private readonly bin: () => string;
   private readonly fetchFn: typeof fetch;
   protected readonly secrets: Secrets;
   /** `setApiKey` is writing the key: it has signed the subscription out itself */
@@ -74,15 +78,15 @@ export class ClaudeAuth {
   private generation = 0; // bumped by every credential change
 
   /**
-   * `bin` finds the CLI to run (a function, so a missing package throws only when it is used);
-   * `cliTimeoutMs` stops one that hangs; `fetchFn` makes the one HTTP call (the key check).
+   * `cli` is the Claude Code to run (default: the machine's); `cliTimeoutMs` stops one that hangs;
+   * `fetchFn` makes the one HTTP call (the key check).
    * `secrets`: the home's store (default: the one beside `configDir`). Tests pass all of them.
    */
   constructor(
     configDir: string,
     opts: {
       cliTimeoutMs?: number;
-      bin?: () => string;
+      cli?: ClaudeCli;
       fetchFn?: typeof fetch;
       secrets?: Secrets;
       /** more for every `claude` process (a test points it at a fake CLI) */
@@ -91,11 +95,11 @@ export class ClaudeAuth {
   ) {
     this.configDir = configDir;
     this.cliTimeoutMs = opts.cliTimeoutMs ?? CLI_TIMEOUT_MS;
-    this.bin = opts.bin ?? ClaudeAuth.bin;
     this.fetchFn = opts.fetchFn ?? fetch;
     this.secrets = opts.secrets ?? Secrets.in(path.dirname(configDir));
-    this.env = { ...opts.env, CLAUDE_CONFIG_DIR: configDir };
+    this.env = { ...opts.env, CLAUDE_CONFIG_DIR: configDir, DISABLE_AUTOUPDATER: "1" };
     for (const k of CREDENTIAL_ENV) this.env[k] = "";
+    this.cli = opts.cli ?? new ClaudeCli({ env: () => this.env });
     this.secrets.on(KEY_NAME, (_name, key) => this.follow(key));
   }
 
@@ -145,6 +149,11 @@ export class ClaudeAuth {
   }
 
   async status(): Promise<AuthStatus> {
+    try {
+      this.cli.bin();
+    } catch (e) {
+      return { loggedIn: false, error: errorText(e) }; // no Claude Code here: nobody is signed in to it
+    }
     const { output } = await this.run("auth", "status", "--json");
     try {
       return JSON.parse(output);
@@ -176,7 +185,7 @@ export class ClaudeAuth {
   async startLogin(): Promise<string> {
     await this.cancelLogin();
     mkdirSync(this.configDir, { recursive: true });
-    const child = spawn(this.bin(), ["auth", "login", "--claudeai"], {
+    const child = spawn(this.cli.bin(), ["auth", "login", "--claudeai"], {
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, ...this.runEnv() },
       windowsHide: true,
@@ -228,28 +237,12 @@ export class ClaudeAuth {
 
   /**
    * `claude <args>` to its end: its exit code and its output. Stopped after `cliTimeoutMs`.
-   * Async, so a missing binary rejects like any failed run (`follow` catches it) instead of throwing.
+   * Async, so a missing program rejects like any failed run (`follow` catches it) instead of throwing.
    */
   private async run(...args: string[]): Promise<{ code: number | null; output: string }> {
-    return await exec(this.bin(), args, {
+    return await exec(this.cli.bin(), args, {
       env: { ...process.env, ...this.runEnv() },
       ms: this.cliTimeoutMs,
     });
-  }
-
-  /**
-   * The Claude Code binary bundled with the SDK (the platform package the SDK itself resolves),
-   * not whatever `claude` is on PATH.
-   */
-  private static bin(): string {
-    const ext = process.platform === "win32" ? ".exe" : "";
-    const pkg = `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}`;
-    try {
-      return createRequire(import.meta.url).resolve(`${pkg}/claude${ext}`);
-    } catch {
-      throw new Error(
-        `Claude Code binary not found (${pkg}): reinstall @anthropic-ai/claude-agent-sdk without --omit=optional`,
-      );
-    }
   }
 }

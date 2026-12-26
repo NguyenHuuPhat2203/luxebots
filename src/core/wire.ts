@@ -65,6 +65,30 @@ export interface StatusBody {
   routines: boolean;
   /** The repo's `[staging] url` in `.luxebots/checks.toml`, for the Preview pane; null when it declares none, its file does not load, or the repo is not on this server's disk. */
   preview: string | null;
+  /** Why no agent can run until the human does something about the machine's Claude Code; null: one can. */
+  setup: string | null;
+  /** A newer luxebots, or a newer Claude Code than the machine's, is out (Settings › Account names it); false for who is no admin. */
+  updates: boolean;
+}
+
+/** The Claude Code installed on the server's machine (`brains/claude_cli.ts`). */
+export interface ClaudeCodeView {
+  /** the program; "" when there is none */
+  path: string;
+  version: string | null;
+  /** why it cannot serve a run, and what to do about it; null: it can */
+  problem: string | null;
+  /** the version to suggest; null: it is recent enough */
+  newer: string | null;
+}
+
+/** luxebots itself (`core/release.ts`). */
+export interface LuxebotsView {
+  version: string;
+  /** a newer release; null: none known */
+  newer: string | null;
+  /** where the releases are */
+  url: string;
 }
 
 /** One row of GET /api/chats: `""` is the default web chat, `web:<8hex>` extra web chats, `vscode:<8hex>` Copilot conversations, `<app>:<chat>` the chats of a chat app (`telegram:<chat>[-<topic>]`, `discord:<channel>`), `web:inbox` and `web:routines` the notes the harness posts on its own. `source` is null for a feature's channel. */
@@ -122,6 +146,8 @@ export interface AccountStatus {
   method: "subscription" | "api key" | "none";
   email: string;
   rate_limit: RateLimit | null;
+  claude_code: ClaudeCodeView;
+  luxebots: LuxebotsView;
 }
 
 /** One key or token of the home's store (`core/secrets.ts`): what it is and how it was set; never its value. */

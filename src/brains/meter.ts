@@ -23,6 +23,7 @@ export class Meter {
   private readonly daily: () => number | null;
   private readonly now: () => number;
   private reading: RateLimit | null = null;
+  private working = 0;
   /** the day (`2026-12-25`, the machine's zone) and what it has cost */
   private day: { date: string; usd: number };
 
@@ -45,6 +46,21 @@ export class Meter {
 
   heard(reading: RateLimit): void {
     this.reading = reading;
+  }
+
+  /** How many runs of the process are under way. */
+  running(): number {
+    return this.working;
+  }
+
+  /** `run` counted as under way until it ends. */
+  async during<T>(run: Promise<T>): Promise<T> {
+    this.working++;
+    try {
+      return await run;
+    } finally {
+      this.working--;
+    }
   }
 
   /** What today's runs have cost so far, in USD. */
@@ -97,7 +113,7 @@ export class Metered extends Brain {
         if (ev.kind === "rate_limit") this.meter.heard(ev.input);
         trace(ev);
       });
-    const result = await this.inner.run(request, heard, signal);
+    const result = await this.meter.during(this.inner.run(request, heard, signal));
     this.meter.paid(result.cost_usd);
     return result;
   }

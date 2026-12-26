@@ -19,6 +19,7 @@ You talk to it from a web UI, a terminal, VS Code, Telegram, Discord or Slack. E
 ## Requirements
 
 - Node.js 24 or later. The server runs the TypeScript sources directly; there is no build step for it.
+- [Claude Code](https://code.claude.com/docs/en/setup) on the machine. luxebots uses the one you have, with a sign-in of its own, and never installs or updates it by itself.
 - A Claude subscription or an Anthropic API key. You sign in from the web UI.
 - Optional: the Codex CLI, as a second provider for the roles that only read.
 - Optional: Microsoft Edge, Chrome or Chromium for QA's browser (`LUXEBOTS_BROWSER`, default `msedge`).
@@ -33,6 +34,8 @@ npm start -- --port 8766  # another port
 ```
 
 The web UI is built once into `web/dist`, and again after each update of the code. The server listens on `127.0.0.1` only.
+
+On Windows, `npm run package` makes `release/luxebots-<version>-win-x64.zip`: a folder that runs on a machine without Node. Unpack it anywhere and double-click `luxebots.cmd`.
 
 Open the address, go to Settings, Account, and sign in with a subscription or an API key (one at a time). Keys, sign-in codes and bot tokens are entered in the web UI only.
 
@@ -99,6 +102,7 @@ Each gate is a slip in the chat that started the feature. Approving the done gat
 | Command | What it does |
 | --- | --- |
 | `/login`, `/code`, `/logout`, `/status` | Sign in and out, see who is signed in and the quota left |
+| `/update` | Update the Claude Code installed on the machine |
 | `/settings` | Model and effort per role, prompt cache, feature flow, tool approval |
 | `/agents` | Custom personas; copy a built-in one to edit |
 | `/new`, `/clear`, `/compact` | Start over, or shorten, a chat's conversation |

@@ -42,9 +42,9 @@ function attached(raw: unknown): Image[] | string | null {
 }
 
 export function chatRoutes(
-  s: Pick<Server, "projects" | "auth" | "apps" | "nothing" | "meter">,
+  s: Pick<Server, "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots">,
 ): Route[] {
-  const { projects, auth, apps, nothing, meter } = s;
+  const { projects, auth, apps, nothing, meter, luxebots } = s;
   const cur = (req: Req): Project => projects.of(req);
 
   /** The chat of a request body; never a feature's channel. */
@@ -55,6 +55,7 @@ export function chatRoutes(
 
   async function status(req: Req, res: ServerResponse): Promise<void> {
     const p = cur(req);
+    const claude = await auth.cli.view();
     const body: StatusBody = {
       logged_in: await auth.loggedIn(),
       rate_limit: meter.quota(),
@@ -65,6 +66,8 @@ export function chatRoutes(
       routines: cur(req).routines !== null,
       // a company server's repo is an empty folder on its disk, not the app the user runs
       preview: projects.remote ? null : (loadOrNone(p.repo)?.staging?.url ?? null),
+      setup: claude.problem,
+      updates: req.user.admin && (claude.newer !== null || luxebots().newer !== null),
     };
     sendJson(res, body);
   }
@@ -125,7 +128,8 @@ export function chatRoutes(
       return sendJson(res, { ok: true });
     }
     if (!(await auth.loggedIn())) {
-      return sendJson(res, { error: "not logged in: type /login" }, 409);
+      const problem = await auth.cli.problem();
+      return sendJson(res, { error: problem?.text ?? "not logged in: type /login" }, 409);
     }
     const base = {
       chat,

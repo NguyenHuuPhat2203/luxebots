@@ -50,6 +50,7 @@ export default function Composer(p: {
   onStop: () => void; // Esc (nothing open) or the Stop button, while a turn runs
   onOpen: (ui: Opens, text: string) => void;
   onTyping: (typing: boolean) => void; // there is text or an image in the input
+  setup: string | null; // why no agent can run here, until the human sees to it
 }) {
   const [text, setText] = useState("");
   const [box, setBox] = useState<Box | null>(null);
@@ -163,6 +164,7 @@ export default function Composer(p: {
         />
       </div>
       <ComposerNotes
+        setup={p.setup}
         note={imgs.note}
         hasImages={images.length > 0}
         slip={p.slip}
