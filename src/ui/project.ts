@@ -28,7 +28,7 @@ import { NotesJournal } from "../core/notes_journal.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
 import { UiLog } from "../core/uilog.ts";
-import type { ChannelMsg, ForkBody, JobMsg, WatchSeverity } from "../core/wire.ts";
+import type { ChannelMsg, ForkBody, JobMsg, LuxebotsView, WatchSeverity } from "../core/wire.ts";
 import type { Inbox } from "../mail/inbox.ts";
 import { Memory } from "../memory/index.ts";
 import { Humans } from "../orchestrator/ports.ts";
@@ -65,6 +65,7 @@ import { secretCommands } from "./commands/secrets.ts";
 import { contextCommands, type SteerFn } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { subagentCommands } from "./commands/subagent.ts";
+import { updateCommands } from "./commands/update.ts";
 import { LIVE, SLIP } from "./lines.ts";
 import { Subagents } from "./subagents.ts";
 
@@ -367,6 +368,8 @@ export interface Shared {
   readonly slots: Slots;
   /** the provider's quota and what the day has cost, over every agent of the process */
   readonly meter: Meter;
+  /** which luxebots this is, and whether a newer one is out */
+  readonly luxebots: () => LuxebotsView;
 }
 
 /** What `steer` did with the words: the running turn took them, or they started `turn`. */
@@ -453,6 +456,7 @@ function commandsOf(
   return new Commands(
     [
       authCommands(shared.auth, place.secrets),
+      updateCommands(shared.auth.cli, () => shared.meter.running()),
       secretCommands(place.secrets),
       setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
       contextCommands(p.context, reset, steering),

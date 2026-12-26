@@ -120,6 +120,7 @@ export default function App(p: { status: StatusBody | null }) {
           hasText: composerHasText,
           onTyping: setComposerHasText,
           onOpen: open,
+          setup: p.status?.setup ?? null,
         }}
       />
     ),
@@ -166,12 +167,13 @@ export default function App(p: { status: StatusBody | null }) {
             <button
               type="button"
               ref={gear}
-              title="Settings"
-              aria-label="Settings"
+              title={p.status?.updates ? "Settings: an update is out" : "Settings"}
+              aria-label={p.status?.updates ? "Settings, an update is out" : "Settings"}
               aria-expanded={sheet !== null}
               onClick={() => setSheet(sheet ? null : "account")}
             >
               <Icon name="settings" />
+              {p.status?.updates && <b>1</b>}
             </button>
           </div>
           <Bell

@@ -32,6 +32,28 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 - A `/` command in the chat window (same `POST /api/lobby`) does not reach an agent: `/login <provider> subscription|api-key <key>` (for Anthropic the subscription shows the OAuth link), `/code <code>`, `/status`, `/logout <provider>`, `/settings`, `/clear`, `/new`, `/compact`, `/delete <fid>`.
 - Talking to the lead while not signed in → 409.
 
+## The machine's Claude Code
+
+(2026-12-26, `src/brains/claude_cli.ts`, `core/release.ts`, `ui/commands/update.ts`):
+
+- **luxebots brings no Claude Code.** The program comes from the machine, the sign-in is luxebots' own (above). `findClaude` looks at `LUXEBOTS_CLAUDE` (a full path; when it names no file nothing else is tried), then PATH, then `~/.local/bin` (the native installer's folder: a PATH may be older than the install). Behind npm's `claude.cmd` on Windows it takes the `claude.exe` the shim runs, since the SDK cannot start a `.cmd`. It is looked for at each use, so one installed meanwhile is found without a restart.
+- **The current folder is never looked in** (`which` in `std/compat.ts`, for every program): `luxebots chat` starts in a repo nobody may trust yet, whose `claude.exe` or `git.exe` is not ours to run.
+- `ClaudeBrain` hands it to the SDK as `pathToClaudeCodeExecutable`, and `ClaudeAuth` runs its `auth` commands with it. The copy that `npm install` brings into a checkout with the SDK is not used; the package leaves it out.
+- **Too old, or missing.** `problem()` answers why no run can be served: `not_installed`, or `too_old` below `MIN_CLAUDE` (the version the Agent SDK was released with: raise it with the SDK). A run is then refused as `Unsupported` (never retried), `POST /api/lobby` answers 409 with the same words, and the page shows them under the composer (`setup` of `/api/status`). One that is newer than the SDK is run as it is.
+- **An update is suggested, never made.** `newer` is the version of the `stable` channel when the machine's is older. `stable` and not `latest`: an install that updates itself is ahead of it and is left in peace. The lookup is at most once an hour and nothing waits for it; offline, nothing is suggested. `/update`, or the button of Settings › Account, runs Claude Code's own `claude update` with the owner's environment (which channel it follows is the owner's setting), and is refused while an agent works (`Meter.running`: Windows may hold the program). Every other `claude` luxebots starts gets `DISABLE_AUTOUPDATER=1`.
+- luxebots itself: `ownRelease` compares `VERSION` with the newest GitHub release, on the same clock, and the tab links to the releases. A terminal chat's own app does not ask.
+
+## The portable package
+
+(2026-12-27, `scripts/package.ts` and `scripts/launcher.cs`, `npm run package`, on Windows):
+
+- `release/luxebots-<version>-win-<arch>.exe`, about 50 MB: one file. Inside is a zip of `node.exe` (the Node that built it), `src/`, the run-time packages and `web/dist`; nothing of it is compiled or bundled, so it runs the same files as a checkout. The script writes in `release/` only and publishes nothing.
+- The exe itself is `launcher.cs`, some 100 lines built with the C# compiler every Windows has (.NET Framework 4), so no tool is added. A single program made by Node or Bun was not chosen: the app would have to be bundled, and with Bun run on another engine than the one the tests use.
+- The first start unpacks to `luxebots-data/app-<version>-<hash>/` beside the exe. The file `unpacked` is written there last, so an unpacking that was cut off is done again; a mutex keeps two first starts apart. The folders of other builds are then removed, except one whose `node.exe` runs.
+- State is `luxebots-data/home/` (`LUXEBOTS_HOME`, unless it is set already) and `luxebots-data/workspaces/`, never inside the app's folder: an update is the new exe put beside `luxebots-data/`.
+- Without arguments it starts the app with `--open`; when this home's app already runs, `--open` opens its page and ends. Other arguments go on as typed, and `chat` stays in the folder it is typed in.
+- It changes nothing else on the machine: no PATH, no registry, no service. Unsigned, so SmartScreen may warn about a downloaded copy. A project's state is kept by the path of its repo, so after a move the default project (`workspaces/`) starts afresh.
+
 ## Login: a subscription or an API key, one at a time for each provider
 
 (2026-11-10, `brains/auth.ts`, `ui/commands/auth.ts`, `web/src/components/CommandBox.tsx`):
@@ -43,10 +65,10 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 - The host's Claude Code login (`~/.claude`) is neither read nor changed: every `claude` command runs with its own `CLAUDE_CONFIG_DIR`.
 - `/logout anthropic` signs out of Claude Code the way that is in use. `/logout openai` and `/logout google` drop the provider's key, so its subscription is used; that subscription is signed out in the CLI itself (`codex logout`, `agy`).
 - `/login openai api-key <key>`: the key must start `sk-` and is checked with `GET https://api.openai.com/v1/models`; kept as `openai.api_key`, it reaches `codex exec` as the environment variable `CODEX_API_KEY`. `/login google api-key <key>` checks the key with Google's models list and keeps it as `google.api_key`; it reaches `agy` as `GEMINI_API_KEY` plus the per-run setting `modelProvider: "gemini"`. `/login openai subscription` and `/login google subscription` drop the key. With no key, `codex` uses the ChatGPT sign-in it keeps in `~/.codex` and `agy` the sign-in it keeps in the OS keyring (Google AI Pro/Ultra or the free plan); luxebots never reads those tokens.
-- `/status` prints one line per provider: `anthropic: <account>`, `openai: API key` or ``subscription (the sign-in of `codex`)``, `google: API key` or the same for `agy`; on a company server `not on this server` for the last two.
+- `/status` prints the version of luxebots and which Claude Code it runs (or why it cannot), then one line per provider: `anthropic: <account>`, `openai: API key` or ``subscription (the sign-in of `codex`)``, `google: API key` or the same for `agy`; on a company server `not on this server` for the last two.
 - Each one-shot `claude` command (`auth status`, `auth logout`) runs through `proc.exec`: after 30 seconds it stops the whole process tree and reports `TimeoutError`; the result has both the exit code and the output. If `auth logout` exits non-zero, `setApiKey` throws (`claude auth logout exited with code N: …`) and does not write the key, so there are never two credentials at once.
 - `ClaudeAuth.loggedIn()` remembers its answer for 30 seconds (every chat message asks, and every ask runs a `claude` process). `setApiKey`, `dropApiKey`, `submitCode` and `logout` clear that memory and raise a generation counter: an ask that started before the credential changed still returns its answer but does not store it, so the old answer does not live another 30 seconds; `status()` always asks again.
-- `ClaudeAuth(configDir, {cliTimeoutMs?, bin?})`: `bin` is a function that finds the `claude` executable (by default the one bundled with the SDK; a function so that a missing package fails only on use), and `run` and `startLogin` both call `this.bin()`. A test passes a fake `claude` through here, no longer reaching into a private member.
+- `ClaudeAuth(configDir, {cliTimeoutMs?, cli?})`: `cli` is the `ClaudeCli` whose program `run` and `startLogin` start (by default the machine's; a missing one fails only on use, and `status()` answers signed out with the reason). A test passes a fake `claude` through here, no longer reaching into a private member.
 - A `/` command does not enter the log and does not echo the key.
 - `/v1/chat/completions` refuses a message that starts with `/login`, `/code` or contains `sk-ant-` (400), and says that Copilot may already have sent the first message to GitHub to set a title (see [vscode.md](vscode.md)); Agent mode wraps the message in `<userRequest>`, and the server takes only that part.
 

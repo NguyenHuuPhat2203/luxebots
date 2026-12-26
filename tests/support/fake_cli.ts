@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ClaudeAuth } from "../../src/brains/auth.ts";
+import { ClaudeCli } from "../../src/brains/claude_cli.ts";
 import type { Secrets } from "../../src/core/secrets.ts";
 import { tmpDir } from "./helpers.ts";
 
@@ -58,7 +59,7 @@ ${body}`;
   return {
     auth: (configDir, opts = {}) => {
       return new ClaudeAuth(configDir, {
-        bin: () => process.execPath,
+        cli: new ClaudeCli({ find: () => process.execPath }),
         cliTimeoutMs: opts.cliTimeoutMs,
         fetchFn: opts.fetchFn ?? keyAnswering(200),
         secrets: opts.secrets,
