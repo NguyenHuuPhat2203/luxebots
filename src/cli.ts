@@ -31,13 +31,16 @@ import { asEffort, EFFORTS } from "./core/domain.ts";
 import { GitConfig } from "./core/git_config.ts";
 import { home, sealHome } from "./core/home.ts";
 import { McpConfig } from "./core/mcp.ts";
+import { luxebotsView, ownRelease, VERSION } from "./core/release.ts";
 import { Secrets } from "./core/secrets.ts";
 import { migrateSecrets } from "./core/secrets_migration.ts";
 import { PARALLEL, Settings } from "./core/settings.ts";
 import { Users } from "./core/users.ts";
+import type { LuxebotsView } from "./core/wire.ts";
 import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
 import { Slots, timeout } from "./std/aio.ts";
 import { errorText, resolveReal, ValueError } from "./std/compat.ts";
+import { openBrowser } from "./std/proc.ts";
 import type { ChatBridge } from "./ui/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "./ui/chat_apps/discord_chat.ts";
 import type { Hub } from "./ui/chat_apps/hub.ts";
@@ -61,7 +64,7 @@ import { ApiError, Client } from "./ui/tui/client.ts";
 import type { Terminal, TerminalInput } from "./ui/tui/screen.ts";
 
 const USAGE =
-  "usage: luxebots [-h] [--port PORT] {serve,user,secret,chat} ...\n" +
+  "usage: luxebots [-h] [--version] [--port PORT] [--open] {serve,user,secret,chat} ...\n" +
   "       luxebots serve [--port PORT]\n" +
   "       luxebots user {add,remove,list} [name] [--admin]\n" +
   "       luxebots secret {list,set,drop} [name] [--no-check]\n" +
@@ -97,6 +100,8 @@ interface Parts {
   readonly editorTools?: EditorTools;
   /** the home's credentials, the one instance every consumer shares; default: the store of `home()` */
   readonly secrets?: Secrets;
+  /** whether a newer luxebots is out; default: nobody asks */
+  readonly luxebots?: () => LuxebotsView;
 }
 
 /**
@@ -145,6 +150,7 @@ export function compose(
     null;
   const git = personal?.git ?? null;
   const mcp = personal?.mcp ?? null;
+  const luxebots = parts.luxebots ?? (() => luxebotsView());
   const botFactory = parts.bots ?? personal?.bots ?? null;
   const apps = new Map((botFactory?.(hub) ?? []).map((b) => [b.name, b] as const));
   // a company server serves many people: no limit of its own until its admin sets one
@@ -160,6 +166,7 @@ export function compose(
     editorKit: (chat) => editor.kit(chat),
     slots: new Slots(() => settings.parallel() ?? most),
     meter,
+    luxebots,
   };
   projects = new Projects(brain, shared, personal?.repo ?? null);
   const editor = new EditorEndpoint(
@@ -167,7 +174,7 @@ export function compose(
     { tools: editorTools ?? "mcp" },
   );
   if (personal) projects.for("", ""); // the default project exists from the start
-  const server = { projects, auth, inbox, git, mcp, secrets, apps, nothing, meter };
+  const server = { projects, auth, inbox, git, mcp, secrets, apps, nothing, meter, luxebots };
   const app = createApp(server, editor, {
     ...(users ? { users } : {}),
     ...opts,
@@ -205,7 +212,8 @@ function identity(secrets: Secrets) {
 function personalBase(secrets: Secrets) {
   const { root, auth, ledger } = identity(secrets);
   const mcp = new McpConfig(path.join(root, "mcp.json"), secrets);
-  const brain = new ByModel(new ClaudeBrain({ env: () => auth.runEnv(), ledger, mcp }), [
+  const claude = new ClaudeBrain({ env: () => auth.runEnv(), cli: auth.cli, ledger, mcp });
+  const brain = new ByModel(claude, [
     openaiRoute(new CodexBrain(secrets)),
     googleRoute(new AntigravityBrain(root, secrets)),
   ]);
@@ -219,7 +227,12 @@ const editorToolsFromEnv = () => editorToolsOf(process.env.LUXEBOTS_EDITOR_TOOLS
 function serverParts(users: Users, secrets: Secrets): Parts {
   const { root, auth, ledger } = identity(secrets);
   // No OpenAI and no Google: their CLIs would read this machine's disk, on the owner's sign-in.
-  const claude = new ClaudeBrain({ env: () => auth.runEnv(), disk: false, ledger });
+  const claude = new ClaudeBrain({
+    env: () => auth.runEnv(),
+    cli: auth.cli,
+    disk: false,
+    ledger,
+  });
   const brain = new ByModel(claude, [openaiRoute(null), googleRoute(null)]);
   const bots = (hub: Hub) => [new SlackChat(root, hub, { secrets })];
   return {
@@ -230,6 +243,7 @@ function serverParts(users: Users, secrets: Secrets): Parts {
     bots,
     editorTools: editorToolsFromEnv(),
     secrets,
+    luxebots: ownRelease(),
   };
 }
 
@@ -265,7 +279,15 @@ function personalParts(secrets: Secrets): Parts {
     git: new GitConfig(path.join(root, "git.json"), { secrets }),
     mcp,
   };
-  return { auth, brain, users: null, personal, editorTools: editorToolsFromEnv(), secrets };
+  return {
+    auth,
+    brain,
+    users: null,
+    personal,
+    editorTools: editorToolsFromEnv(),
+    secrets,
+    luxebots: ownRelease(),
+  };
 }
 
 /** `luxebots user ...`: what it prints. */
@@ -661,9 +683,17 @@ async function chatCommand(values: Values, port: number): Promise<number> {
   return code;
 }
 
-/** `luxebots` and `luxebots serve`: the app of this home (`build` makes what it is made of, once nobody else serves the home), until a signal ends it. */
-async function serve(build: () => Parts, port: number): Promise<number> {
+/**
+ * `luxebots` and `luxebots serve`: the app of this home (`build` makes what it is made of, once
+ * nobody else serves the home), until a signal ends it. `open`: the page is opened in the
+ * browser once it listens, or at once when this home's app already runs.
+ */
+async function serve(build: () => Parts, port: number, open: boolean): Promise<number> {
   const live = await liveRecord();
+  if (live && open) {
+    openBrowser(`http://127.0.0.1:${live.port}`);
+    return 0;
+  }
   if (live) {
     console.error(`luxebots: this home is already served by ${holder(live)}`);
     return 1;
@@ -681,10 +711,18 @@ async function serve(build: () => Parts, port: number): Promise<number> {
   try {
     await listen(app, port);
   } catch (e) {
-    if (!(e instanceof ClaimError)) throw e;
-    console.error(`luxebots: ${e.message}`); // another process claimed the home, or kept taking it, while this one started
+    const taken = (e as NodeJS.ErrnoException).code === "EADDRINUSE";
+    if (!taken && !(e instanceof ClaimError)) throw e;
+    // the port is another program's; or another process claimed the home, or kept taking it, while this one started
+    console.error(
+      `luxebots: ${taken ? `port ${port} is taken: choose another with --port` : errorText(e)}`,
+    );
     return 1;
   }
+  // the first look at what is new, so the page that opens knows
+  parts.luxebots?.();
+  void parts.auth.cli.view();
+  if (open) openBrowser(`http://127.0.0.1:${port}`);
   return 0;
 }
 
@@ -692,6 +730,10 @@ async function run(argv: string[]): Promise<number> {
   const { values, positionals } = parse(argv);
   if (values.help) {
     console.log(USAGE);
+    return 0;
+  }
+  if (values.version) {
+    console.log(`luxebots ${VERSION}`);
     return 0;
   }
   const [cmd, ...rest] = positionals;
@@ -724,10 +766,10 @@ async function run(argv: string[]): Promise<number> {
     });
   }
   const store = secrets ?? Secrets.in(home());
-  if (cmd !== "serve") return serve(() => personalParts(store), port);
+  if (cmd !== "serve") return serve(() => personalParts(store), port, values.open);
   if (users.all().length === 0)
     throw new UsageError("no users yet: luxebots user add <name> --admin");
-  return serve(() => serverParts(users, store), port);
+  return serve(() => serverParts(users, store), port, values.open);
 }
 
 /** The command line: runs `argv` (without `node` and the script), answers the exit code. */
@@ -763,6 +805,8 @@ const OPTIONS = {
   effort: { type: "string" },
   print: { type: "string", short: "p" },
   "no-check": { type: "boolean", default: false },
+  open: { type: "boolean", default: false },
+  version: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
 

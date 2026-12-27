@@ -48,6 +48,7 @@ export default function ChatPane(p: {
     hasText: boolean;
     onTyping: (typing: boolean) => void;
     onOpen: (ui: Opens, text: string) => void;
+    setup: string | null;
   };
 }) {
   const { feed, nav, panes, view, dock, sending: s } = p;
@@ -134,6 +135,7 @@ export default function ChatPane(p: {
         onStop={s.onStop}
         onOpen={p.composer.onOpen}
         onTyping={p.composer.onTyping}
+        setup={p.composer.setup}
       />
       <StatusLine
         repo={feed.me ? repoName(feed.me.repo) : ""}

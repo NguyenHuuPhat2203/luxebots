@@ -9,6 +9,7 @@ import { GOOGLE_KEY } from "../../brains/antigravity.ts";
 import type { ClaudeAuth } from "../../brains/auth.ts";
 import { OPENAI_KEY } from "../../brains/codex.ts";
 import { describe } from "../../core/domain.ts";
+import { VERSION } from "../../core/release.ts";
 import type { Secrets } from "../../core/secrets.ts";
 import { pyReprJson } from "../../std/compat.ts";
 import { type Part, partition, type Say } from "./part.ts";
@@ -68,9 +69,13 @@ async function logout(auth: ClaudeAuth, secrets: Secrets | null, arg: string): P
   return `${provider}: no API key was kept; the subscription is \`${by.cli}\`'s own: sign out there`;
 }
 
-/** One line per provider: which sign-in is in use. */
+/** The versions at work, then one line per provider: which sign-in is in use. */
 async function status(auth: ClaudeAuth, secrets: Secrets | null): Promise<string> {
-  const lines = [`anthropic: ${describe(await auth.status())}`];
+  const { version, path, problem } = await auth.cli.view();
+  const lines = [
+    `luxebots ${VERSION}, ${problem ?? `Claude Code ${version ?? "(version unknown)"} (${path})`}`,
+    `anthropic: ${describe(await auth.status())}`,
+  ];
   for (const [provider, by] of Object.entries(BY_CLI)) {
     if (secrets === null) lines.push(`${provider}: not on this server`);
     else if (secrets.has(by.key)) lines.push(`${provider}: API key`);

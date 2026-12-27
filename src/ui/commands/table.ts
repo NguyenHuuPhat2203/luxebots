@@ -33,7 +33,12 @@ export const COMMANDS: readonly CommandRow[] = [
     "sign a provider in: its subscription or its API key (only one at a time per provider)",
   ],
   ["/code", "<code>", "finish Anthropic's subscription sign-in with the code from its link"],
-  ["/status", "", "how each provider is signed in, quota"],
+  ["/status", "", "which Claude Code runs, how each provider is signed in"],
+  [
+    "/update",
+    "",
+    "update the Claude Code installed on this machine with its own update command; luxebots never does it by itself",
+  ],
   ["/logout", "anthropic|openai|google", "sign a provider out of the sign-in in use"],
   [
     "/settings",
@@ -181,6 +186,7 @@ export const ADMIN: readonly string[] = [
   "/code",
   "/logout",
   "/status",
+  "/update",
   "/settings",
   "/agents",
   "/secret",

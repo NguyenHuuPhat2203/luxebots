@@ -234,7 +234,11 @@ export function isDir(p: string): boolean {
   }
 }
 
-/** `shutil.which`: the file `cmd` names on PATH (with PATHEXT on Windows), or null. */
+/**
+ * `shutil.which`: the file `cmd` names on PATH (with PATHEXT on Windows), or null. Unlike it, the
+ * current folder is not looked in first on Windows: that may be a repo nobody trusts yet, and
+ * its `git.exe` or `claude.exe` is not ours to run.
+ */
 export function which(cmd: string): string | null {
   const win = process.platform === "win32";
   const exts = win
@@ -247,7 +251,7 @@ export function which(cmd: string): string | null {
       : exts.map((e) => cmd + e);
   if (path.dirname(cmd) !== ".") return names.find(isFile) ?? null;
   const dirs = (process.env.PATH ?? "").split(path.delimiter).filter((d) => d !== "");
-  for (const dir of win ? [process.cwd(), ...dirs] : dirs) {
+  for (const dir of dirs) {
     for (const name of names) {
       const full = path.join(dir, name);
       if (isFile(full)) return full;

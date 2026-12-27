@@ -8,7 +8,7 @@ import { test } from "node:test";
 const PACKAGES = new Set(["memory", "orchestrator", "ui"]);
 const LAYERS: Set<string>[] = [
   new Set(["std/aio", "std/compat", "std/difflib", "std/redact", "std/seal", "core/wire"]),
-  new Set(["core/secrets", "std/web_call"]),
+  new Set(["core/secrets", "std/web_call", "std/proc"]),
   new Set([
     "repo/repo",
     "repo/undo",
@@ -19,8 +19,8 @@ const LAYERS: Set<string>[] = [
     "integrations/slack_bot",
     "integrations/git_host",
     "std/toml",
-    "std/proc",
     "core/flow",
+    "core/release",
     "repo/widgets",
     "mail/oauth",
     "mail/mime",
@@ -34,13 +34,14 @@ const LAYERS: Set<string>[] = [
     "core/users",
     "std/background",
     "repo/checks",
-    "brains/auth",
+    "brains/claude_cli",
     "repo/shadow",
     "repo/cochange",
     "repo/worktree",
     "core/git_config",
   ]),
   new Set([
+    "brains/auth",
     "brains/brain",
     "brains/sessions",
     "core/settings",

@@ -6,6 +6,7 @@ import path from "node:path";
 import { Roster } from "../../src/agents/roster.ts";
 import { ClaudeAuth } from "../../src/brains/auth.ts";
 import { type Brain, FakeBrain } from "../../src/brains/brain.ts";
+import { ClaudeCli, MIN_CLAUDE } from "../../src/brains/claude_cli.ts";
 import { InMemorySessionStore } from "../../src/brains/sessions.ts";
 import { Approvals } from "../../src/chat/approvals.ts";
 import { Changes } from "../../src/chat/changes.ts";
@@ -144,6 +145,20 @@ export async function startServer(app: Servable): Promise<{ url: string; close()
   };
 }
 
+/** A Claude Code recent enough for luxebots, never the machine's: it is not run, and nobody asks the network for a newer one. */
+class QuietCli extends ClaudeCli {
+  constructor() {
+    super({
+      find: () => process.execPath,
+      run: async (_bin, args) => {
+        if (args[0] !== "--version") throw new Error("FakeAuth runs no claude");
+        return { code: 0, output: MIN_CLAUDE };
+      },
+      fetchFn: async () => new Response("", { status: 404 }),
+    });
+  }
+}
+
 /** `ClaudeAuth` that is logged in (or not, with `ok = false`) and never runs `claude`. */
 export class FakeAuth extends ClaudeAuth {
   ok = true;
@@ -154,9 +169,7 @@ export class FakeAuth extends ClaudeAuth {
     const dir = tmpDir();
     super(path.join(dir, "claude"), {
       secrets: Secrets.in(dir),
-      bin: () => {
-        throw new Error("FakeAuth runs no claude");
-      },
+      cli: new QuietCli(),
     });
   }
 

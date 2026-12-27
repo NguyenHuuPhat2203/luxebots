@@ -20,7 +20,8 @@ import { memoryDir } from "../core/home.ts";
 import { type McpConfig, RESERVED } from "../core/mcp.ts";
 import { abortError } from "../std/aio.ts";
 import { errorText, readJson, writeJson } from "../std/compat.ts";
-import { Brain, BrainError } from "./brain.ts";
+import { Brain, BrainError, Unsupported } from "./brain.ts";
+import type { ClaudeCli } from "./claude_cli.ts";
 import { Budget, Crew, claudeHooks, lentWriters, permit, sealed } from "./claude_hooks.ts";
 import { FollowUps } from "./claude_prompt.ts";
 import { sdkServer } from "./claude_sdk.ts";
@@ -44,6 +45,7 @@ interface ClaudeBrainOptions {
   ledger?: string | null;
   query?: QueryFn;
   mcp?: McpConfig;
+  cli?: ClaudeCli;
 }
 
 /**
@@ -87,6 +89,7 @@ export class ClaudeBrain extends Brain {
   private readonly ledger: Ledger;
   private readonly query: QueryFn;
   private readonly mcp: McpConfig | null;
+  private readonly cli: ClaudeCli | null;
 
   /**
    * `sandbox: false` while testing features on native Windows (Claude Code's
@@ -98,6 +101,8 @@ export class ClaudeBrain extends Brain {
    * `ledger`: file keeping what each session has cost so far (null: this process only).
    * `query`: the SDK's `query`; a test passes its own. `mcp`: the owner's MCP servers, handed
    * to the runs that ask for them (`BrainRequest.mcp`); never on a company server.
+   * `cli`: the machine's Claude Code, which every run is started with; none in a test that
+   * passes its own `query`.
    */
   constructor(init: ClaudeBrainOptions = {}) {
     super();
@@ -107,6 +112,7 @@ export class ClaudeBrain extends Brain {
     this.ledger = new Ledger(init.ledger ?? null);
     this.query = init.query ?? sdkQuery;
     this.mcp = init.disk === false ? null : (init.mcp ?? null);
+    this.cli = init.cli ?? null;
   }
 
   /** The environment of the `claude` process: the host's, then ours (blanks kept). */
@@ -140,6 +146,7 @@ export class ClaudeBrain extends Brain {
     const ask = request.approval !== "yolo" ? request.can_use_tool : null;
     const writers = lentWriters(request, ask);
     return {
+      pathToClaudeCodeExecutable: this.cli?.bin(),
       env: this.processEnv(request),
       // Claude Code's own prompt (tool use, scope, verifying work) with ours after it.
       systemPrompt: cc
@@ -203,6 +210,8 @@ export class ClaudeBrain extends Brain {
     trace?: Trace,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
+    const problem = this.cli && (await this.cli.problem());
+    if (problem) throw new Unsupported(problem.reason, problem.text);
     const budget = new Budget(request.max_calls);
     const crew = new Crew(request.after_edits);
     // a copy is a session of its own: Claude Code counts its cost from nothing (unlike a resumed one)

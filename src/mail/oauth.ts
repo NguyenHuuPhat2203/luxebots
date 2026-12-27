@@ -3,30 +3,13 @@
  * authorization code with PKCE in the system browser, tokens kept in the home's `Secrets`, refreshed
  * when they run short. A provider (`GraphAuth`, `GoogleAuth`) says where, with what, and who.
  */
-import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Secrets } from "../core/secrets.ts";
 import { errorText, OSError } from "../std/compat.ts";
+import { openBrowser } from "../std/proc.ts";
 import { CALL_TIMEOUT_MS } from "../std/web_call.ts";
-
-/** The system browser, as Python's `webbrowser.open` does it. */
-async function openBrowser(url: string): Promise<void> {
-  const [cmd, args]: [string, string[]] =
-    process.platform === "win32"
-      ? ["explorer.exe", [url]]
-      : process.platform === "darwin"
-        ? ["open", [url]]
-        : ["xdg-open", [url]];
-  const child = spawn(cmd, args, {
-    stdio: "ignore",
-    windowsHide: true,
-    detached: true,
-  });
-  child.on("error", () => {}); // no browser: the owner can paste the link, see `login`
-  child.unref();
-}
 
 /** The claims of an id token (not verified: it only names who signed in). */
 export function idClaims(idToken: unknown): Record<string, string> {
@@ -105,7 +88,7 @@ export abstract class OAuth {
     this.secrets = secrets;
     this.name = name;
     this.http = opts.http ?? fetch;
-    this.open = opts.open ?? openBrowser;
+    this.open = opts.open ?? (async (url) => openBrowser(url));
     this.waitMs = opts.waitMs ?? 300_000;
     this.now = opts.now ?? Date.now;
   }

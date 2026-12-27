@@ -83,6 +83,19 @@ export function sink(): {
   };
 }
 
+/** Open `url` in the machine's browser; nothing happens where there is none. */
+export function openBrowser(url: string): void {
+  const [cmd, args]: [string, string[]] =
+    process.platform === "win32"
+      ? ["explorer.exe", [url]]
+      : process.platform === "darwin"
+        ? ["open", [url]]
+        : ["xdg-open", [url]];
+  const child = spawn(cmd, args, { stdio: "ignore", windowsHide: true, detached: true });
+  child.on("error", () => {}); // no browser: the caller has printed or shown the address
+  child.unref();
+}
+
 /** Resolves when `proc` has ended (at once if it already has). */
 export function exited(proc: ChildProcess): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<void>();

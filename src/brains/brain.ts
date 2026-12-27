@@ -24,9 +24,10 @@ export class BrainError extends Error {
   override name = "BrainError";
 }
 
-/** Why a request is not served: the provider's CLI is missing, the role writes, the reads must stay in the repo, the repo is not trusted, the provider is not on this server, or the day's budget is used. */
+/** Why a request is not served: the provider's CLI is missing or too old, the role writes, the reads must stay in the repo, the repo is not trusted, the provider is not on this server, or the day's budget is used. */
 export type UnsupportedReason =
   | "not_installed"
+  | "too_old"
   | "writes"
   | "read_root"
   | "untrusted"
