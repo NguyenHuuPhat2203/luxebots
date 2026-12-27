@@ -104,6 +104,14 @@ test("test_a_line_begins_a_turn_a_refusal_takes_it_back_and_a_follow_up_goes_whe
     assert.deepEqual(r.given, [[msg("id1", "after")]]);
     assert.equal(r.posts[0].body.kind, "follow_up");
   }
+  // so does a line that would have begun a turn; a refused command does not
+  {
+    const r = rig(() => refused("not logged in"));
+    sendDraft(r.ports, CHAT, { text: "hi", images: [] }, false);
+    sendDraft(r.ports, CHAT, { text: "/stats", images: [] }, false);
+    await new Promise((res) => setImmediate(res));
+    assert.deepEqual(r.given, [[msg("id1", "hi")]]);
+  }
   // a follow up with no turn running is a plain send
   {
     const r = rig(() => ok({}));

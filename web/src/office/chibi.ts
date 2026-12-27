@@ -19,7 +19,7 @@ type C = CanvasRenderingContext2D;
 
 const INK = "#27323f",
   PANTS = "#3f4d62",
-  FONT = "Inter, system-ui, sans-serif";
+  FONT = "'Be Vietnam Pro', system-ui, sans-serif";
 const SIT = 0.2; // a seated figure's hips rest this much higher than a standing one's
 const TALL = 1.95; // where the labels start, above the feet
 const NECK = 0.95,

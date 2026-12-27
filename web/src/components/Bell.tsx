@@ -11,17 +11,11 @@ import { ack, type BellOpen, type BellTab, bellRows, type Note, readAcked } from
 import Icon from "./Icon.tsx";
 import { ago, useDismiss, useTablist } from "../shared.tsx";
 import type { Connections, FeatureSummary, SlipMsg } from "../../../src/core/wire.ts";
+import { desktop } from "../desktop.ts";
 import { FEEDS, type Tab as SheetTab } from "../types.ts";
 import { useStored } from "../useStored.ts";
 
 const isOn = (raw: string | null) => raw === "on";
-declare global {
-  interface Window {
-    /** Only inside the desktop app (`desktop/preload.cjs`). */
-    luxebotsApp?: { show(): void };
-  }
-}
-
 const onOff = (on: boolean) => (on ? "on" : "off");
 
 const TABS = [
@@ -124,7 +118,7 @@ function Bell(p: {
         const n = new Notification(a.head, { body: a.body, tag: a.tag });
         n.onclick = () => {
           window.focus();
-          window.luxebotsApp?.show(); // a page cannot open the closed window of the desktop app
+          desktop?.show(); // a page cannot open the closed window of the desktop app
           goNow.current(a.open);
           n.close();
         };
@@ -149,6 +143,7 @@ function Bell(p: {
     <div className="pop" ref={box}>
       <button
         type="button"
+        className="ib"
         title="Notifications"
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
         aria-expanded={open}
@@ -159,7 +154,7 @@ function Bell(p: {
         }}
       >
         <Icon name="bell" />
-        {unread > 0 && <b>{unread > 9 ? "9+" : unread}</b>}
+        {unread > 0 && <b className="badge">{unread > 9 ? "9+" : unread}</b>}
       </button>
       {open && (
         <div className="pop-panel">

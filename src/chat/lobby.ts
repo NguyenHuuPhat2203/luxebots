@@ -77,7 +77,12 @@ export interface SayOptions {
   seat?: Seat;
   /** the id its sender gave the message (the log's `client`): the point a new chat can be forked from is kept under it */
   id?: string;
+  /** who the human asked for; absent: the router decides */
+  mode?: Mode;
 }
+
+/** Who a human gives a new task to: the developer alone, or the whole team (the gated flow). */
+export type Mode = "one" | "team";
 
 /** A human's answer to a slip of a chat, as the answer funnel (`ui/slips.ts`) hands it over. */
 export interface ChatSlipAnswer {
@@ -103,6 +108,7 @@ interface Said {
   seat: Seat | null;
   /** the sender's id of the message; `""`: none */
   id: string;
+  mode: Mode | null;
 }
 
 /** Where a message goes; the desk carries the agent that answers it. */
@@ -134,6 +140,12 @@ export function classify<D>(
   if (route.department === DESK && desk !== null) return { desk };
   if (route.department !== IT) return "department";
   return flow === "start" ? "start" : "developer";
+}
+
+/** The router's `route` with who the human asked for: `team` starts a feature, `one` never does; an answer to a gate or a question for a department goes where the router says. */
+export function asked(route: Route, mode: Mode | null): Route {
+  if (mode === "team") return { ...route, department: IT, flow: "start" };
+  return mode === "one" && route.flow === "start" ? { ...route, flow: "none" } : route;
 }
 
 export interface LobbyOptions {
@@ -265,7 +277,10 @@ export class Lobby {
       journal: opts.journal ?? null,
       trust: this.trust,
       again: (carried: Carried, signal) =>
-        this.turn({ ...carried, model: null, effort: null, editorContext: "", id: "" }, signal),
+        this.turn(
+          { ...carried, model: null, effort: null, editorContext: "", id: "", mode: null },
+          signal,
+        ),
     });
   }
 
@@ -287,6 +302,7 @@ export class Lobby {
       images,
       seat: opts.seat ?? null,
       id: opts.id ?? "",
+      mode: opts.mode ?? null,
     };
     if (!opts.followUp) this.approvals.denyForText(chat, text);
     return this.turns.start(chat, (signal) => this.turn(t, signal));
@@ -366,7 +382,7 @@ export class Lobby {
     }
     const flows = this.settings.flowsOn();
     const [waiting, open] = this.gates(chat, flows);
-    const route = await this.route(text, chat, waiting, open, desk !== null, signal);
+    const route = asked(await this.route(text, chat, waiting, open, desk !== null, signal), t.mode);
     const o = this.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > router
     const task = newAgentTask({
       channel: chat,

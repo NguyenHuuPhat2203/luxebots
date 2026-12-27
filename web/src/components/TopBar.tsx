@@ -1,115 +1,60 @@
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { call, post } from "../api";
+import { type ReactNode, useRef, useState } from "react";
 import Icon from "./Icon";
 import type { PanesApi } from "../usePanes";
 import { IDS, PANES } from "../panes";
-import { useDismiss, useMenuKeys } from "../shared";
-import ThemeToggle from "./ThemeToggle";
-import type { Me } from "../types";
+import { setTheme, useDismiss, useMenuKeys } from "../shared";
 
-/** The picker's last option on a personal install: type a folder's path instead. */
-const OPEN = "\u0000open";
-
-/** The bar over the panes: the wordmark, who is signed in (a company server), the workspace picker, then the
- *  `children` (what App puts there: search, the agents' memory, the chat apps, the settings, the bell), the theme switch
- *  and the Panes menu. On a personal install the picker's "Open a folder…" turns it into a box for any folder's full
- *  path, with the known ones offered as it is typed.
- *  The quota is in the status line under the composer. */
-export default function TopBar(p: { me: Me | null; panes: PanesApi; children: ReactNode }) {
-  const [refused, setRefused] = useState(""); // why the server kept the repo (an unknown workspace, no such folder)
-  const [typing, setTyping] = useState(false); // the picker is a box for a folder's path
-  const box = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (typing) box.current?.focus();
-  }, [typing]);
-  /** Whether the server took it; it then sends the page to that folder, which reloads it. */
-  const switchRepo = async (repo: string): Promise<boolean> => {
-    const r = await post("/api/project", { repo });
-    setRefused(r.ok ? "" : r.error);
-    return r.ok;
-  };
-  const leave = () => {
-    setTyping(false);
-    setRefused("");
-  };
-  const open = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const typed = box.current?.value.trim() ?? "";
-    if (typed !== "" && (await switchRepo(typed))) leave(); // the folder already shown: no reload
-  };
-  const signOut = () => call("/api/session", { method: "DELETE" }).then(() => location.reload());
-  const personal = p.me?.user === "";
+/** The bar over everything, which is also the desktop app's title bar (it drags the window; Windows draws its buttons at
+ *  the right end): the task list's button, Back and Forward through the chats, the `search` box in the middle, then the
+ *  `children` (what App puts there: the agents' memory, the bell) and the View menu. */
+export default function TopBar(p: {
+  panes: PanesApi;
+  side: boolean;
+  onSide: () => void;
+  back: (() => void) | null;
+  forward: (() => void) | null;
+  search: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <header className="topbar">
-      <h1>luxebots</h1>
-      {p.me?.user && (
-        <div className="who">
-          <span>{p.me.user}</span>
-          <button type="button" onClick={signOut}>
-            Sign out
-          </button>
-        </div>
-      )}
-      {p.me && typing && (
-        <form className="repo" onSubmit={open}>
-          <input
-            ref={box}
-            aria-label="Folder path"
-            list="known-repos"
-            placeholder="Full path of a folder, then Enter"
-            spellCheck={false}
-            autoComplete="off"
-            onKeyDown={(e) => {
-              if (e.key !== "Escape") return;
-              e.preventDefault(); // not the Settings sheet's Escape too
-              leave();
-            }}
-            onBlur={(e) => {
-              if (e.currentTarget.value.trim() === "") leave();
-            }}
-          />
-          <datalist id="known-repos">
-            {p.me.repos.map((r) => (
-              <option key={r} value={r} />
-            ))}
-          </datalist>
-        </form>
-      )}
-      {p.me && !typing && (p.me.repo || p.me.repos.length > 0 || personal) && (
-        <label className="repo" title={p.me.repo}>
-          <select
-            aria-label="Workspace"
-            value={p.me.repo}
-            onChange={(e) =>
-              e.target.value === OPEN ? setTyping(true) : switchRepo(e.target.value)
-            }
+      <div className="bar-left">
+        <button
+          type="button"
+          className="ib"
+          title={p.side ? "Hide the task list (Ctrl+B)" : "Show the task list (Ctrl+B)"}
+          aria-label="Task list"
+          aria-pressed={p.side}
+          onClick={p.onSide}
+        >
+          <Icon name="panel-left" />
+        </button>
+        {(["back", "forward"] as const).map((way) => (
+          <button
+            key={way}
+            type="button"
+            className="ib"
+            title={way === "back" ? "Back" : "Forward"}
+            aria-label={way === "back" ? "Back" : "Forward"}
+            disabled={p[way] === null}
+            onClick={p[way] ?? undefined}
           >
-            {!p.me.repo && <option value="">Pick a workspace</option>}
-            {p.me.repos.map((r) => (
-              <option key={r} value={r}>
-                {r.replace(/^.*[\\/]/, "")}
-              </option>
-            ))}
-            {personal && <option value={OPEN}>Open a folder…</option>}
-          </select>
-        </label>
-      )}
-      {refused && (
-        <p className="note refused" role="alert">
-          {refused}
-        </p>
-      )}
-      <span className="topbar-gap" />
-      {p.children}
-      <ThemeToggle />
-      <PanesMenu panes={p.panes} />
+            <Icon name={way === "back" ? "chevron-left" : "chevron-right"} />
+          </button>
+        ))}
+      </div>
+      {p.search}
+      <div className="bar-right">
+        {p.children}
+        <ViewMenu panes={p.panes} />
+      </div>
     </header>
   );
 }
 
-/** The Panes menu: each pane is a checkbox that opens or closes it (Chat stays), and "Reset layout" puts the panes back
- *  where a fresh install has them. */
-function PanesMenu(p: { panes: PanesApi }) {
+/** The View menu: each tool beside the chat is a checkbox that opens or closes it, the theme, and "Reset layout", which
+ *  puts everything back where a fresh install has it. */
+function ViewMenu(p: { panes: PanesApi }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -119,22 +64,24 @@ function PanesMenu(p: { panes: PanesApi }) {
   };
   useDismiss(open, box, shut);
   const keys = useMenuKeys(open, shut);
+  const light = document.documentElement.dataset.theme === "light";
   return (
-    <div className="pop panes-menu" ref={box}>
+    <div className="pop view-menu" ref={box}>
       <button
         type="button"
+        className="ib"
         ref={button}
-        title="Panes"
-        aria-label="Panes"
+        title="View"
+        aria-label="View"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <Icon name="layout-panel-left" />
+        <Icon name="sliders-horizontal" />
       </button>
       {open && (
-        <div className="pop-panel menu" role="menu" aria-label="Panes" {...keys}>
-          {IDS.map((id) => {
+        <div className="pop-panel menu" role="menu" aria-label="View" {...keys}>
+          {IDS.filter((id) => id !== "chat").map((id) => {
             const on = p.panes.isOpen(id);
             return (
               <button
@@ -142,24 +89,35 @@ function PanesMenu(p: { panes: PanesApi }) {
                 role="menuitemcheckbox"
                 key={id}
                 aria-checked={on}
-                aria-disabled={id === "chat" || undefined}
-                onClick={() => id !== "chat" && p.panes.setOpen(id, !on)}
+                onClick={() => p.panes.setOpen(id, !on)}
               >
                 <span>{PANES[id].title}</span>
                 {on && <Icon name="check" />}
               </button>
             );
           })}
+          <hr />
           <button
             type="button"
             role="menuitem"
-            className="reset"
+            onClick={() => {
+              setTheme(light ? "dark" : "light");
+              shut();
+            }}
+          >
+            <span>{light ? "Dark theme" : "Light theme"}</span>
+            <Icon name={light ? "moon" : "sun"} />
+          </button>
+          <button
+            type="button"
+            role="menuitem"
             onClick={() => {
               p.panes.reset();
               shut();
             }}
           >
-            Reset layout
+            <span>Reset layout</span>
+            <Icon name="rotate-ccw" />
           </button>
         </div>
       )}

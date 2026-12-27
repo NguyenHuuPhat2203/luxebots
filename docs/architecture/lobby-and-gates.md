@@ -41,10 +41,10 @@ In a VS Code chat each agent of the feature is left with only `` `[/] role fid` 
 
 ## Gate popup
 
-A waiting slip (a feature's gate, the change gate included, and a chat's `change` or `tool`) is pinned at the top of the Chat pane, whichever chat is open (App takes the list from `GET /api/slips`, then follows the `ask` and `decision` messages of the SSE stream; it no longer loads each feature's log).
+A waiting slip (a feature's gate, the change gate included, and a chat's `change` or `tool`) is a card under the transcript of the chat it belongs to; a gate of a feature no chat owns is in every chat (App takes the list from `GET /api/slips`, then follows the `ask` and `decision` messages of the SSE stream; it no longer loads each feature's log).
 
-- `.gate-dock`: 1 line id·gate·name, an Approve / Reject list chosen by mouse or ↑↓ + Enter; Reject asks what to fix; "details" opens the text and Edit.
-- In the transcript, a slip is history only (no button).
+- `.slip-dock`: the title, what it is about (the plan's tasks, the spec's criteria, the files), Approve and Ask for changes (mouse, or the arrows + Enter); the second asks what to change; "Details" opens the text and Edit.
+- In the transcript, a slip is a receipt that opens (no button to answer).
 - Reject at gate 5 (`done_gate`) with what to change (the card asks for it) -> a fix round: the tech-lead plans it, every gate again, back to the done gate (2026-12-23). With no word of it (`/reject <fid>`) the feature ends `declined` (not `halted`; `halted` only means something broke), with the note `DECLINED at the done gate: <reason>`. Approve writes a note saying the feature is done and the deploy is the human's (the harness deploys nothing).
 - The done gate and the bugs gate have QA screenshots taken on the running app (`data.shots`, 2026-11-16): a strip of thumbnails under the text, click to open the full image;
   an image that is evidence for a criterion has that criterion written below it. See "QA tries the running app" in [harness-loop.md](harness-loop.md).

@@ -1,3 +1,4 @@
+import { roleName } from "../fmt.ts";
 import { money } from "../fmt";
 import { settingsLine } from "../lines.ts";
 import { TabStatus, useResource, useRun } from "../shared.tsx";
@@ -20,7 +21,7 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
     return (
       <tr key={r.name}>
         <td>
-          {r.name}
+          {r.subagent ? r.name : roleName(r.name)}
           {r.subagent && <small> subagent</small>}
         </td>
         <td>

@@ -1,49 +1,51 @@
-/* The panes: a tree of splits and groups of tabs filling the window under the top bar. Quiet on purpose: small tab
-   labels, the shown one in the text colour and the rest muted, hairline splitters that show on hover and focus, neutral
-   drop zones. No gold here: the human's side is marked where the human acts (the Needs-you dot). */
-.panes { --tabs-h: 32px; position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden; border-top: 1px solid var(--border); background: var(--surface); } /* relative: the sheets sit over it */
+/* The panes: a tree of splits and groups of tabs, each group a card on the shell. Tabs are pills; the gap between two cards
+   is where they are resized. No gold here: the human's side is marked where the human acts. */
+.panes { --gap: 8px; position: relative; min-width: 0; min-height: 0; display: flex; padding: 0 var(--gap) var(--gap) 0; } /* relative: the sheets sit over it */
+.app:not([data-side]) .panes { padding-left: 0; }
 .psplit { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
 .psplit[data-dir=col] { flex-direction: column; }
 .pcell { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; } /* the share of its split is the inline flex-grow */
-.psplit[data-dir=row] > .pcell { min-width: 180px; }
+.psplit[data-dir=row] > .pcell { min-width: 280px; }
 .psplit[data-dir=col] > .pcell { min-height: 120px; }
 
-/* splitters: a hairline, a wider place to grab it, brighter while it is used */
-.psep { position: relative; z-index: 2; flex: none; background: var(--border); touch-action: none; transition: background var(--m-in) var(--m-ease); }
-.psep::before { content: ""; position: absolute; }
-.psplit[data-dir=row] > .psep { width: 1px; cursor: col-resize; }
-.psplit[data-dir=row] > .psep::before { inset: 0 -4px; }
-.psplit[data-dir=col] > .psep { height: 1px; cursor: row-resize; }
-.psplit[data-dir=col] > .psep::before { inset: -4px 0; }
-.psep:hover, .psep:focus-visible, .psep[data-held] { background: var(--muted); }
-.psep:focus-visible { outline-offset: 1px; }
+/* splitters: the gap itself, a short line in it while it is pointed at or held */
+.psep { position: relative; z-index: 2; flex: none; touch-action: none; }
+.psep::before { content: ""; position: absolute; margin: auto; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity var(--m-in) var(--m-ease); }
+.psplit[data-dir=row] > .psep { width: var(--gap); cursor: col-resize; }
+.psplit[data-dir=row] > .psep::before { inset: 0; width: 3px; height: 48px; }
+.psplit[data-dir=col] > .psep { height: var(--gap); cursor: row-resize; }
+.psplit[data-dir=col] > .psep::before { inset: 0; width: 48px; height: 3px; }
+.psep:hover::before, .psep:focus-visible::before, .psep[data-held]::before { opacity: 1; }
+.psep:focus-visible { outline-offset: -2px; border-radius: 4px; }
 
 /* a group: its tab strip, then the shown pane */
-.pgroup { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); }
-.ptabs { flex: none; display: flex; align-items: stretch; height: var(--tabs-h); padding: 0 var(--s-1); border-bottom: 1px solid var(--border); }
-.ptablist { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.pgroup { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
+.ptabs { flex: none; display: flex; align-items: center; gap: var(--s-1); padding: 10px 10px 6px; }
+.ptabs[hidden] { display: none; }
+.ptablist { display: flex; gap: var(--s-1); min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .ptablist::-webkit-scrollbar { display: none; }
 .ptab { flex: none; display: flex; align-items: center; color: var(--muted); }
-.ptab > [role=tab] { display: flex; align-items: center; height: 100%; padding: 0 var(--s-2); font: 400 var(--t-label) var(--sans); cursor: pointer; user-select: none; -webkit-user-select: none; white-space: nowrap; }
+.ptab > [role=tab] { display: flex; align-items: center; height: 32px; padding: 0 13px; border-radius: 9px; font: 500 13.5px var(--sans); cursor: pointer; user-select: none; -webkit-user-select: none; white-space: nowrap; }
 .ptab > [role=tab]:focus-visible { outline-offset: -2px; }
-.ptab[data-active] { color: var(--fg); box-shadow: inset 0 -1px 0 var(--fg); }
+.ptab[data-active] { color: var(--fg); }
+.ptab[data-active] > [role=tab] { background: var(--raised); }
 @media (hover: hover) { .ptab:hover { color: var(--fg); } }
 .ptab-tools { flex: none; margin-left: auto; display: flex; align-items: center; }
-.ptab-menu { width: 22px; height: 22px; padding: 0; margin-right: 2px; display: grid; place-items: center; border-color: transparent; color: var(--muted); font-size: 14px; opacity: 0; transition: opacity var(--m-in) var(--m-ease); }
+.ptab-menu { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; background: transparent; color: var(--muted); font-size: 16px; opacity: 0; transition: opacity var(--m-in) var(--m-ease); }
 .ptabs:hover .ptab-menu, .ptabs:focus-within .ptab-menu, .ptab-menu[aria-expanded=true] { opacity: 1; }
 @media (hover: none) { .ptab-menu { opacity: 1; } }
 .pbody { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .pslot { flex: 1; min-height: 0; }
 /* the kept pane (Chat): its content is always mounted and laid over the group's empty slot by PaneArea (inline left, top,
    width, height); above the groups, under the splitters' drop layers and the sheets; hidden and inert while it has no slot */
-.pkeep { position: absolute; z-index: 1; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; visibility: hidden; background: var(--surface); }
+.pkeep { position: absolute; z-index: 1; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; visibility: hidden; background: var(--surface); border-radius: calc(var(--r-lg) - 1px); }
 
 /* the tab's menu: over everything, at its ⋯ button */
-.pmenu { position: fixed; z-index: 20; min-width: 188px; display: flex; flex-direction: column; padding: var(--s-1); background: var(--raised); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); animation: rise var(--m-out); }
+.pmenu { position: fixed; z-index: 20; min-width: 188px; display: flex; flex-direction: column; padding: 6px; background: var(--surface-2); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); animation: rise var(--m-out); }
 @media (prefers-reduced-motion: reduce) { .pmenu { animation: none; } }
 
 /* dragging a tab: a layer over the body of every group it can land on, and the zone it would take (neutral) */
-.pdrop { position: absolute; z-index: 3; inset: var(--tabs-h) 0 0 0; }
+.pdrop { position: absolute; z-index: 3; inset: 0; }
 .pzone { position: absolute; inset: 0; pointer-events: none; background: color-mix(in srgb, var(--fg) 9%, transparent); border: 1px solid var(--border2); }
 .pzone[data-zone=left] { right: 50%; }
 .pzone[data-zone=right] { left: 50%; }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import path from "node:path";
 import { mock, test } from "node:test";
@@ -466,6 +466,40 @@ test("test_ui_flow", async () => {
 
     auth.ok = false;
     assert.equal((await post(server.url, "/api/lobby", { text: "r" })).status, 409);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_new_task_goes_to_who_the_human_picked_and_its_project_says_how_many_slips_wait", async () => {
+  const dir = realDir();
+  const gone = path.join(dir, "gone");
+  mkdirSync(gone);
+  const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-ba", "", SPEC, 0.1));
+  const { app, project, projects } = personalApp(dir, brain, { repo: dir });
+  projects.for("", gone);
+  const server = await startServer(app);
+  try {
+    const task = (mode: unknown) =>
+      post(server.url, "/api/lobby", { text: "add a login", chat: "web:0000000a", mode });
+    assert.equal((await task("both")).status, 400);
+    const team = async () => {
+      const r = await fetch(`${server.url}/api/status`);
+      return ((await r.json()) as { flows: boolean }).flows;
+    };
+    project.settings.setFlows(false);
+    assert.equal(await team(), false);
+    assert.equal((await task("team")).status, 409); // the team is off: said, not handed to the developer
+    assert.deepEqual(project.log.load("web:0000000a"), []);
+    project.settings.setFlows(true);
+    assert.equal(await team(), true);
+    assert.equal((await task("team")).status, 200); // the router said developer: the human's pick wins
+    await project.orch.waitIdle();
+    const [f] = (await (await fetch(`${server.url}/api/features`)).json()) as Json[];
+    assert.deepEqual([f.state, f.chat], ["spec_gate", "web:0000000a"]);
+    rmSync(gone, { recursive: true });
+    const rows = await (await fetch(`${server.url}/api/projects`)).json();
+    assert.deepEqual(rows, [{ repo: project.repo, waiting: 1 }]); // a folder that is gone is not listed
   } finally {
     await server.close();
   }

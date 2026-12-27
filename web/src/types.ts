@@ -19,6 +19,8 @@ export const ROLES: Role[] = [
   "quality-assurance",
   "devops-engineer",
 ];
+/** The ones with a face: every role but the router, which nobody sees. */
+export const TEAM = ROLES.filter((r) => r !== "router");
 /** The models a person picks from (= src/core/domain.ts ALIASES): `id` is what a request carries, `alias` what a `/routine` line takes. */
 export const MODELS = [
   { id: "claude-sonnet-5-5", alias: "sonnet", label: "sonnet 5.5" },
@@ -41,6 +43,8 @@ export const APPROVALS = [
 ] as const;
 /** The model and effort the composer's two selects hold, sent with every line typed: `auto` leaves the choice to the router. */
 export type ModelPick = { model: string; effort: string };
+/** Who a new task goes to (`Mode` of src/chat/lobby.ts): the developer alone, or the whole team. */
+export type Mode = "one" | "team";
 /** A trace line of the channel. */
 export type Trace = Extract<ChannelMsg, { type: "trace" }>;
 /** What the `input` of a `tool_use` of the `Agent` tool carries. */

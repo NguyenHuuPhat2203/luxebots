@@ -7,7 +7,7 @@ import type { Feed } from "../useFeed";
 import type { Nav } from "../useNav";
 import Work from "./Work";
 
-/** The Work pane over the feed: every slip waiting (a click opens its chat and the slip), the features that halted or ship, and the
+/** The Team pane over the feed: every slip waiting (a click opens its chat and the slip), the features that halted or ship, and the
  *  open chat's checklist, jobs and agents. `openSlip` brings a slip to the front in the chat that owns it. */
 export default function WorkPane(p: {
   feed: Pick<Feed, "features" | "slips" | "chats" | "notify">;

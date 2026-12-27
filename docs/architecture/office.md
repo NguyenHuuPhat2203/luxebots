@@ -5,7 +5,7 @@ Back to [core.md](core.md).
 
 ## 3D office
 
-(`web/src/office/`, the Office pane: a tab of the right column's group, or wherever the user drags it (see "Layout" in [web-ui.md](web-ui.md)). `three` is lazy-loaded as its own chunk of ~150 KB gzip when the Office tab is first selected; a pane that is not shown is not built: switching the tab away makes `Stage.dispose()` release the scene, and switching back builds it again, with the figures seated at their desks as on page load. The `Ctrl+\` key opens or closes the pane.)
+(`web/src/office/`, the Office pane: a tab of the tools beside the chat, or wherever the user drags it (see "Layout" in [web-ui.md](web-ui.md)). `three` is lazy-loaded as its own chunk of ~150 KB gzip when the Office tab is first selected; a pane that is not shown is not built: switching the tab away makes `Stage.dispose()` release the scene, and switching back builds it again, with the figures seated at their desks as on page load. The `Ctrl+\` key opens or closes the pane.)
 
 History: 3D with Kenney GLB (2026-11-10) → 2D canvas (2026-11-16) → procedural 3D (2026-11-17). This version has no asset file: everything is put together from rounded shapes in code.
 
@@ -99,4 +99,4 @@ Gates (2026-11-11):
 - when a slip is decided (a `decision` matching `slipId` = channel + `key`, from anywhere; a `decision` for a slip that is not open closes nothing) the figure goes back to the desk, and `approved` chooses a nod or a shrug. A slip put up again with the same `key` (a chat's change after a turn) is still one paper;
 - `state=halted`, `declined` or `reset` closes every slip of that channel.
 - A role that still has other slips waiting (2 features, 2 change tasks, 2 tool commands) stays at the meeting table until the last slip; held for more than 10 minutes, it goes back to the desk by itself.
-- After a page reload `open` is empty: the director listens only to live messages, so a slip that was waiting then has no one holding a paper (like the gate before); the real slip is still in the `gate-dock` and the bell, taken from `GET /api/slips`.
+- After a page reload `open` is empty: the director listens only to live messages, so a slip that was waiting then has no one holding a paper (like the gate before); the real slip is still in the `.slip-dock` and the bell, taken from `GET /api/slips`.

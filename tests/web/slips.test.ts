@@ -14,17 +14,20 @@ import {
   changeOf,
   checksNote,
   choices,
+  criteriaOf,
   fetchSlips,
   frontOf,
   headFeature,
   keepFront,
   oneLine,
+  planOf,
   reasonHint,
   reasonRequired,
   shown,
   slipId,
   slipSays,
   slipTitle,
+  slipWho,
   takesFocus,
   toolOf,
   touchesSlips,
@@ -178,7 +181,7 @@ test("test_the_slip_list_follows_asks_decisions_resets_and_the_servers_list", as
 });
 
 test("test_the_slip_in_front_is_the_open_chats_tool_call_then_the_bells_pick_and_a_card_being_answered_keeps_the_dock", () => {
-  // the open chat shows its tool calls then its change then every gate and not another chats slips
+  // the open chat shows its tool calls then its change then its features gates and not another chats slips
   {
     const list = [
       gate("F", "plan"),
@@ -188,41 +191,46 @@ test("test_the_slip_in_front_is_the_open_chats_tool_call_then_the_bells_pick_and
       change("web:b", 2),
       gate("G", "spec"),
     ];
-    assert.deepEqual(ids(shown(list, "web:a")), [
+    const features = [feature("F", { chat: "web:a" }), feature("G")];
+    assert.deepEqual(ids(shown(list, "web:a", features)), [
       "web:a|tool:1",
       "web:a|change:1",
       "F|gate:plan:",
       "G|gate:spec:",
     ]);
-    assert.deepEqual(ids(shown(list, "web:c")), ["F|gate:plan:", "G|gate:spec:"]); // a gate shows whichever chat is open
+    assert.deepEqual(ids(shown(list, "web:c", features)), ["G|gate:spec:"]); // no chat owns G: it shows whichever is open
   }
   // a tool call of the open chat is in front of the slip the bell opened else the bell pick or the first
   {
-    const list = shown([gate("F", "plan"), tool("web:a", "tool:1"), gate("G", "spec")], "web:a");
+    const list = shown(
+      [gate("F", "plan"), tool("web:a", "tool:1"), gate("G", "spec")],
+      "web:a",
+      [],
+    );
     assert.equal(frontOf(list, "")?.key, "tool:1");
     assert.equal(frontOf(list, "G|gate:spec:")?.key, "tool:1"); // a stale pick never hides a waiting call
     assert.equal(frontOf(list, "gone|x")?.key, "tool:1");
     assert.equal(frontOf([], "G|gate:spec:"), undefined);
-    const calls = shown([tool("web:a", "tool:1"), tool("web:a", "tool:2")], "web:a");
+    const calls = shown([tool("web:a", "tool:1"), tool("web:a", "tool:2")], "web:a", []);
     assert.equal(frontOf(calls, "web:a|tool:2")?.key, "tool:2"); // a call the bell picked among several
-    const gates = shown([gate("F", "plan"), gate("G", "spec")], "web:a");
+    const gates = shown([gate("F", "plan"), gate("G", "spec")], "web:a", []);
     assert.equal(frontOf(gates, "G|gate:spec:")?.channel, "G"); // no call waits: the bell's pick comes first
     assert.equal(frontOf(gates, "")?.channel, "F");
   }
   // a card being answered keeps the dock when a tool call comes up and the call takes it once the card is done
   {
     const gateCard = gate("F", "plan");
-    const before = shown([gateCard], "web:a");
+    const before = shown([gateCard], "web:a", []);
     assert.equal(frontOf(before, "", "F|gate:plan:")?.channel, "F");
     // a tool call comes up while the human types the reject reason: the card stays, its text and focus with it
-    const list = shown([gateCard, tool("web:a", "tool:1")], "web:a");
+    const list = shown([gateCard, tool("web:a", "tool:1")], "web:a", []);
     assert.equal(frontOf(list, "", "F|gate:plan:")?.kind, "gate");
     assert.equal(frontOf(list, "G|x", "F|gate:plan:")?.kind, "gate");
     // not answering any more, or that card is gone from the list: the call takes the dock
     assert.equal(frontOf(list, "", "")?.kind, "tool");
     assert.equal(frontOf(list, "", "gone|x")?.kind, "tool");
     assert.equal(
-      frontOf(shown([tool("web:a", "tool:1")], "web:a"), "", "F|gate:plan:")?.kind,
+      frontOf(shown([tool("web:a", "tool:1")], "web:a", []), "", "F|gate:plan:")?.kind,
       "tool",
     );
   }
@@ -238,12 +246,13 @@ test("test_the_slip_in_front_is_the_open_chats_tool_call_then_the_bells_pick_and
     assert.equal(takesFocus("gate", true), false); // the human is typing
   }
   // edges: no slips, the same slip many times over, and every gate in its place after the change and the calls
-  assert.deepEqual(shown([], "web:a"), []);
+  assert.deepEqual(shown([], "web:a", []), []);
   assert.equal(frontOf([], ""), undefined);
   assert.equal(frontOf([], "", "x|y"), undefined);
   const all = shown(
     [gate("F", "spec"), change("web:a", 2), tool("web:a", "t2"), tool("web:a", "t1")],
     "web:a",
+    [],
   );
   assert.deepEqual(ids(all), ["web:a|t2", "web:a|t1", "web:a|change:2", "F|gate:spec:"]); // the order the server gave among calls
   assert.equal(takesFocus("tool", true), false);
@@ -251,18 +260,15 @@ test("test_the_slip_in_front_is_the_open_chats_tool_call_then_the_bells_pick_and
 });
 
 test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
-  assert.equal(slipTitle(gate("F", "plan")), "Plan ready");
+  assert.equal(slipTitle(gate("F", "plan")), "The plan is ready for you");
   assert.equal(slipTitle(gate("F", "weird")), "Your decision is needed");
-  assert.equal(slipTitle(change("web:a", 1)), "Keep these changes?");
-  assert.equal(slipTitle(tool("web:a", "tool:1")), "Allow this tool call?");
-  assert.match(
-    slipSays(tool("web:a", "tool:1")),
-    /Allow this tool call\? - A Bash call is waiting/,
-  );
-  assert.match(slipSays(change("web:a", 1)), /Keep these changes\? - Changes are waiting/);
+  assert.equal(slipTitle(change("web:a", 1)), "The change is ready for you");
+  assert.equal(slipTitle(tool("web:a", "tool:1")), "Allow this step?");
+  assert.match(slipSays(tool("web:a", "tool:1")), /Allow this step\? - A Bash call is waiting/);
+  assert.match(slipSays(change("web:a", 1)), /The change is ready for you - Changes are waiting/);
   assert.equal(
     slipSays(gate("F", "plan"), "Login"),
-    "Plan ready - Login: the plan gate is waiting for you",
+    "The plan is ready for you - Login: the plan gate is waiting for you",
   );
   assert.deepEqual(choices(tool("web:a", "tool:1")), [
     { label: "Approve", approve: true },
@@ -271,11 +277,11 @@ test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
   ]);
   assert.deepEqual(
     choices(change("web:a", 1)).map((c) => c.label),
-    ["Approve", "Reject"],
+    ["Approve", "Ask for changes"],
   );
   assert.deepEqual(
     choices(gate("F", "plan"), true).map((c) => c.label),
-    ["Approve edited", "Reject"],
+    ["Approve edited", "Ask for changes"],
   );
   assert.equal(reasonRequired(tool("web:a", "tool:1")), false);
   assert.equal(reasonRequired(change("web:a", 1)), true);
@@ -308,6 +314,29 @@ test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
     const cut = oneLine("x".repeat(300), 10);
     assert.deepEqual([cut.line, cut.more], [`${"x".repeat(9)}…`, true]);
   }
+  // the card shows a plans tasks and a specs criteria and leaves out what has not their shape
+  {
+    const plan = {
+      ...gate("F", "plan"),
+      data: {
+        tasks: [{ id: "t1", role: "ui-engineer", instruction: "Draw it\nwell" }, { id: "t2" }],
+      },
+    };
+    assert.deepEqual(planOf(plan), [{ id: "t1", role: "ui-engineer", text: "Draw it" }]);
+    const spec = {
+      ...gate("F", "spec"),
+      data: { acceptance_criteria: [{ text: "It adds up" }, 5] },
+    };
+    assert.deepEqual(criteriaOf(spec), ["It adds up"]);
+    assert.deepEqual([planOf(spec), criteriaOf(plan), planOf(gate("F", "plan"))], [[], [], []]);
+    // whose work it is: the task's own role at the change gate, else the gate's
+    const tasks = [{ id: "t1", role: "ui-engineer", depends_on: [], status: "gate" as const }];
+    const part = { ...gate("F", "change"), task_id: "t1" } as SlipMsg;
+    assert.equal(slipWho(part, [feature("F", { tasks })]), "ui-engineer");
+    assert.equal(slipWho(part, []), "software-engineer");
+    assert.equal(slipWho(gate("F", "bugs"), []), "quality-assurance");
+    assert.equal(slipWho(tool("web:a", "t"), []), "software-engineer");
+  }
   // the checks of a change read in words
   {
     const d = changeOf(change("web:a", 1, { rounds: 2 }));
@@ -322,22 +351,22 @@ test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
     const none = changeOf(change("web:a", 1, { rounds: 0, checks: [] }));
     assert.equal(none && checksNote(none), "No checks ran on it.");
   }
-  // a slips head names the feature only for a gate of another chats feature
+  // a slips head names the feature only for a gate of a feature the chat does not own
   {
     const own = ["F1"];
     assert.equal(headFeature(gate("F1", "plan"), own), undefined); // this chat's feature
-    assert.equal(headFeature(gate("F2", "plan"), own), "F2"); // docked from another chat
+    assert.equal(headFeature(gate("F2", "plan"), own), "F2"); // no chat owns it: docked in every one
     assert.equal(headFeature(change("web:a", 1), own), undefined);
     assert.equal(headFeature(change("web:a", 1), []), undefined);
   }
   // edges: every gate has its own title, a tool call with no data is still named, an edited plan says so,
   // each kind has a hint for its box, and a detail of only blank lines is one empty line
   const TITLES: [string, string][] = [
-    ["spec", "Spec ready"],
-    ["plan", "Plan ready"],
-    ["change", "Change ready to merge"],
-    ["bugs", "Bugs found: confirm classification"],
-    ["done", "Work finished: approve?"],
+    ["spec", "The requirements are ready for you"],
+    ["plan", "The plan is ready for you"],
+    ["change", "A finished part is ready for you"],
+    ["bugs", "QA found bugs: is this list right?"],
+    ["done", "The work is ready for you"],
     ["", "Your decision is needed"],
   ];
   for (const [name, want] of TITLES) assert.equal(slipTitle(gate("F", name)), want, name);
@@ -385,10 +414,10 @@ test("test_the_bell_lists_each_waiting_slip_and_the_transcript_never_holds_a_too
     assert.deepEqual(
       rows.map((r) => [r.key, r.head, r.when]),
       [
-        ["F|gate:plan:", "Plan ready", "gate"],
-        ["web:a|tool:1", "Allow this tool call?", "tool"],
-        ["web:a|tool:2", "Allow this tool call?", "tool"],
-        ["web:b|change:4", "Keep these changes?", "change"],
+        ["F|gate:plan:", "The plan is ready for you", "gate"],
+        ["web:a|tool:1", "Allow this step?", "tool"],
+        ["web:a|tool:2", "Allow this step?", "tool"],
+        ["web:b|change:4", "The change is ready for you", "change"],
       ],
     );
     assert.deepEqual(

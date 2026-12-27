@@ -60,15 +60,14 @@ export default function Search(p: {
   };
 
   return (
-    <div className="pop" ref={box}>
+    <div className="pop find" ref={box}>
       <button
         type="button"
-        title="Search chats"
-        aria-label="Search chats"
         aria-expanded={shown}
         onClick={() => (shown ? close() : setShown(true))}
       >
         <Icon name="search" />
+        <span>Search tasks and chats</span>
       </button>
       {shown && (
         <div className="pop-panel search">

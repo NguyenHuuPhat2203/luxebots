@@ -68,7 +68,7 @@ export default function PaneArea(p: {
     if (f === null) return;
     const now = document.activeElement;
     if (f.lost && now && now !== document.body && !now.closest("[inert]")) return; // the focus has a home still
-    document.getElementById(tabId(f.id))?.focus();
+    (document.getElementById(tabId(f.id)) ?? slot.current)?.focus(); // the chat alone in its group has no tab
   });
   const c: Ctx = { api: p.api, body: p.body, drag, setDrag, slot };
   return (
@@ -357,9 +357,11 @@ function GroupView(p: { g: Group; c: Ctx }) {
   };
   return (
     <section className="pgroup" aria-label={`${PANES[g.active].title} group`}>
+      {/* the chat alone has no tabs: its own head says what it is */}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target; the tab menu's Join items are the keyboard way */}
       <div
         className="ptabs"
+        hidden={g.ids.length === 1 && g.ids[0] === KEPT}
         onDragOver={onto === null ? undefined : (e) => over(e, "center")}
         onDragLeave={onto === null ? undefined : leave}
         onDrop={onto === null ? undefined : dropOnTabs}

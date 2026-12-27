@@ -4,10 +4,10 @@ import type { StatusBody } from "../../src/core/wire.ts";
 import App from "./App";
 import { call } from "./api";
 import Login from "./components/Login.tsx";
-import { initialTheme } from "./shared";
+import { initialTheme, showTheme } from "./shared";
 import "./styles/app.css";
 
-document.documentElement.dataset.theme = initialTheme(); // before the sign-in screen too
+showTheme(initialTheme()); // before the sign-in screen too
 
 /** A company server answers 401 until the browser holds a personal key; a personal
  *  install never does, so the app opens straight away. This is the page's one GET

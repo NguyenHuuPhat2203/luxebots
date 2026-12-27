@@ -1,15 +1,22 @@
 import { useRef } from "react";
 import { IMAGE_LIMITS, IMAGE_TYPES, imageFiles } from "../compose.ts";
-import type { ModelPick } from "../types.ts";
+import type { Mode, ModelPick } from "../types.ts";
 import Icon from "./Icon.tsx";
 import ModelPill from "./ModelPill.tsx";
 
-/** The bar under the composer's field: attach images (the `+` button is the keyboard way in), the model and effort, and
+const MODES: readonly [Mode, string][] = [
+  ["one", "One agent"],
+  ["team", "Whole team"],
+];
+
+/** The bar under the composer's field: attach images (the `+` button is the keyboard way in), the model and effort, for a
+ *  new task who it goes to (`start`), and
  *  the round button, which is Send, or Stop while the turn runs and the field is empty (`denying`: Enter denies the
  *  waiting tool call and sends the text). */
 export default function ComposerBar(p: {
   pick: ModelPick;
   onPick: (pick: ModelPick) => void;
+  start: { mode: Mode; onMode: ((mode: Mode) => void) | null } | null;
   stop: boolean;
   denying: boolean;
   canSend: boolean;
@@ -18,6 +25,7 @@ export default function ComposerBar(p: {
   onStop: () => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
+  const { mode, onMode = null } = p.start ?? {};
   return (
     <div className="bar">
       <input
@@ -41,6 +49,16 @@ export default function ComposerBar(p: {
         <Icon name="plus" />
       </button>
       <ModelPill pick={p.pick} onPick={p.onPick} />
+      {onMode && (
+        <fieldset className="seg" aria-label="Who works on it">
+          {MODES.map(([id, label]) => (
+            <label key={id}>
+              <input type="radio" name="mode" checked={mode === id} onChange={() => onMode(id)} />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+      )}
       <button
         type="button"
         className={p.stop ? "round stop" : "round"}

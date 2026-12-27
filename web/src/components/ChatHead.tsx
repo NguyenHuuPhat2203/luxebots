@@ -1,9 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import { chatName, exportHref, sourceLabel } from "../chats.ts";
-import { money } from "../fmt.ts";
+import { exportHref } from "../chats.ts";
 import Icon from "./Icon.tsx";
-import { ago, useDismiss, useMenuKeys } from "../shared.tsx";
-import type { Chat } from "../../../src/core/wire.ts";
+import { useDismiss, useMenuKeys } from "../shared.tsx";
 
 /** What the ⋯ menu sends into the open chat, as if typed there (`sure`: asks first). */
 const MENU = [
@@ -17,17 +15,18 @@ const MENU = [
   { label: "Save as skill", text: "/learn" },
 ] as const;
 
-/** The head of the Chat pane: the open chat's title, and the ⋯ menu of that chat (each item goes through `onSend` like
- *  text typed in it). While the Chats pane is not on screen the title is a select of every chat and New chat is a
- *  button here (`list`: the Chats pane is there to do both). */
+/** The head of the Chat pane: the open chat's title, who works on it and where (`about`), Stop while its turn runs, the
+ *  button of the tools beside the chat, and the ⋯ menu (each item goes through `onSend` like text typed in the chat). */
 export default function ChatHead(p: {
-  chats: Chat[];
+  title: string;
+  about: string;
   selected: string;
-  list: boolean;
+  /** the tools beside the chat are on screen */
+  tools: boolean;
+  onTools: () => void;
+  onStop: (() => void) | null; // null: no turn runs
   /** the server's admin: the only one who may keep an export's secrets and personal data */
   admin: boolean;
-  onSelect: (id: string) => void;
-  onNew: () => void;
   onSend: (text: string) => void;
 }) {
   const [menu, setMenu] = useState(false);
@@ -44,64 +43,33 @@ export default function ChatHead(p: {
   }, []);
   useDismiss(menu, box, shut);
   const keys = useMenuKeys(menu, shut);
-  // A brand-new chat is not on the server until its first message.
-  const rows: Chat[] = p.chats.some((c) => c.id === p.selected)
-    ? p.chats
-    : [
-        {
-          id: p.selected,
-          title: "New chat",
-          updated: Date.now() / 1000,
-          cost_usd: 0,
-          source: "web",
-          running: false,
-        },
-        ...p.chats,
-      ];
-  const current = rows.find((c) => c.id === p.selected);
   return (
     <div className="chat-head">
-      {p.list ? (
-        <h2 className="chat-title" title={current ? chatName(current) : ""}>
-          {current ? chatName(current) : ""}
-        </h2>
-      ) : (
-        <div className="chat-pick">
-          <select
-            value={p.selected}
-            onChange={(e) => p.onSelect(e.target.value)}
-            title="Chat"
-            aria-label="Chat"
-          >
-            {rows.map((c) => (
-              <option
-                key={c.id}
-                value={c.id}
-                title={[
-                  sourceLabel(c.source),
-                  c.updated ? ago(c.updated) : "",
-                  money(c.cost_usd, 2),
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
-              >
-                {chatName(c)}
-              </option>
-            ))}
-          </select>
-          <Icon name="chevron-down" />
-        </div>
-      )}
-      {!p.list && (
-        <button type="button" title="New chat" aria-label="New chat" onClick={p.onNew}>
-          <Icon name="plus" />
+      <div className="chat-title">
+        <h1 title={p.title}>{p.title}</h1>
+        <small>{p.about}</small>
+      </div>
+      {p.onStop && (
+        <button type="button" onClick={p.onStop}>
+          Stop
         </button>
       )}
+      <button
+        type="button"
+        className="ib"
+        title={"Team, changes and preview (Ctrl+\\)"}
+        aria-label="Tools beside the chat"
+        aria-pressed={p.tools}
+        onClick={p.onTools}
+      >
+        <Icon name="panel-right" />
+      </button>
       <div className="pop" ref={box}>
         <button
           ref={button}
           type="button"
-          title="This chat"
+          className="ib"
+          title="More"
           aria-label="Chat menu"
           aria-haspopup="menu"
           aria-expanded={menu}

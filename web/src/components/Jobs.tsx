@@ -4,7 +4,7 @@ import JobView from "./JobView";
 import { cap, type JobRow, jobs, rowText, SHOW_DONE, stepText, summary } from "../jobrows";
 
 /** The jobs of the open chat, as the lines of a terminal (see `jobrows.ts` for what each says): above the composer, or in
- *  the Work pane:
+ *  the Team pane:
  *  `[~] [agent] review: Review the export - 14 tools    0:41` with its step under it, a check with its meter, and the
  *  ones that ended a minute ago as `[+] review done    1m26s`. Hidden when there is nothing to show. A row jumps to its
  *  card in the transcript (`onJump`); `Agents` (`onAgents`, absent where the table of agents is already beside it)

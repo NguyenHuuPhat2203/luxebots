@@ -1,4 +1,8 @@
-/** What the page may ask of the app around it: `luxebotsApp.show()` brings a closed window back (a notification was clicked). */
+/** What the page may ask of the app around it (`web/src/desktop.ts` says what each is for). */
 const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("luxebotsApp", { show: () => ipcRenderer.send("show") });
+contextBridge.exposeInMainWorld("luxebotsApp", {
+  show: () => ipcRenderer.send("show"),
+  pickFolder: () => ipcRenderer.invoke("pickFolder"),
+  theme: (name) => ipcRenderer.send("theme", name),
+});

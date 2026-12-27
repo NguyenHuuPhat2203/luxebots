@@ -1,7 +1,7 @@
-import { forkable } from "../chats";
+import { chatName, forkable, sourceLabel } from "../chats";
 import { contextOf, lastQueued, repoName } from "../dock";
 import { headFeature, slipId } from "../slips";
-import type { ModelPick, Opens } from "../types";
+import type { Mode, ModelPick, Opens } from "../types";
 import type { ChatView } from "../useChatView";
 import type { Feed } from "../useFeed";
 import type { Nav } from "../useNav";
@@ -14,17 +14,20 @@ import Jobs from "./Jobs";
 import Log from "./Log";
 import Queue from "./Queue";
 import SlipCard from "./SlipCard";
+import { Hello, How } from "./Start";
 import StatusLine from "./StatusLine";
 import TodoPanel from "./TodoPanel";
+import Way from "./Way";
 
-/** The Chat pane: the chat's head, the slip in front, the transcript, the dock (what runs, the checklist, the queued
- *  messages), the composer and the status line. `composer` is what App holds for the composer: the model and effort its
- *  two selects pick (every line carries them), whether it has text (a gate that opens leaves the focus there), and how
- *  a bare command opens its UI. */
+/** The Chat pane: the chat's head with the way of its feature, the transcript, the slip in front, the dock (what runs, the
+ *  checklist, the queued messages), the composer and the status line. A new task (`view.fresh`) is the composer in the
+ *  middle, under the team's faces and the question. The composer is one and the same in both, so what is typed stays.
+ *  `composer` is what App holds for it: the model and effort (every line carries them), whether it has text (a gate that
+ *  opens leaves the focus there), and how a bare command opens its UI; `start` is who a new task goes to. */
 export default function ChatPane(p: {
-  feed: Pick<Feed, "chats" | "features" | "subscribe" | "marks" | "me" | "msgs" | "rate">;
-  nav: Pick<Nav, "selected" | "setSelected" | "newChat" | "jump" | "clearJump" | "jumpTo">;
-  panes: Pick<PanesApi, "visible" | "show">;
+  feed: Pick<Feed, "chats" | "features" | "slips" | "subscribe" | "marks" | "me" | "msgs">;
+  nav: Pick<Nav, "selected" | "jump" | "clearJump" | "jumpTo">;
+  panes: Pick<PanesApi, "visible" | "show" | "tools" | "toggleTools">;
   view: Pick<
     ChatView,
     | "fids"
@@ -38,6 +41,8 @@ export default function ChatPane(p: {
     | "progress"
     | "history"
     | "agentCount"
+    | "feature"
+    | "fresh"
   >;
   dock: Pick<SlipDock, "slip" | "reportAnswering" | "answer" | "composerSlip" | "approve">;
   sending: Sending;
@@ -50,25 +55,75 @@ export default function ChatPane(p: {
     onOpen: (ui: Opens, text: string) => void;
     setup: string | null;
   };
+  start: {
+    name: string;
+    mode: Mode;
+    onMode: ((mode: Mode) => void) | null; // null: this server has no choice (a company server's web chat only reads)
+    teamOn: boolean;
+    onTurnOn: (() => void) | null;
+    onSignIn: (() => void) | null; // null: someone is signed in
+  };
 }) {
-  const { feed, nav, panes, view, dock, sending: s } = p;
+  const { feed, nav, panes, view, dock, sending: s, start } = p;
   const { selected } = nav;
   const { slip } = dock;
   const { visible, show } = panes;
   const waiting = feed.features.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []));
+  const chat = feed.chats.find((c) => c.id === selected);
+  const repo = feed.me ? repoName(feed.me.repo) : "";
+  const source = sourceLabel(chat?.source ?? null);
+  const about = view.feature
+    ? view.feature.branch
+      ? `The whole team, on its own copy: ${view.feature.branch}`
+      : "The whole team"
+    : ["One agent", repo && `in ${repo}`, source && `from ${source}`].filter(Boolean).join(", ");
+  const { fresh } = view;
   return (
-    <>
-      <ChatHead
-        chats={feed.chats}
-        selected={selected}
-        list={visible.has("chats")}
-        admin={p.admin}
-        onSelect={nav.setSelected}
-        onNew={nav.newChat}
-        onSend={s.send}
-      />
+    <div className={fresh ? "chat fresh" : "chat"}>
+      {fresh ? (
+        <Hello name={start.name} mode={start.onMode ? start.mode : "one"} />
+      ) : (
+        <>
+          <ChatHead
+            title={chatName(chat ?? { id: selected, title: "New task" })}
+            about={about}
+            selected={selected}
+            tools={panes.tools}
+            onTools={panes.toggleTools}
+            onStop={view.turnRuns ? s.onStop : null}
+            admin={p.admin}
+            onSend={s.send}
+          />
+          {view.feature && <Way feature={view.feature} />}
+          <Log
+            key={selected}
+            chat={selected}
+            subscribe={feed.subscribe}
+            items={view.items}
+            steps={view.steps}
+            tasks={view.tasks}
+            results={view.results}
+            gateTexts={view.gateTexts}
+            jump={nav.jump}
+            onJumped={nav.clearJump}
+            running={view.turnRuns}
+            marks={feed.marks}
+            waiting={new Set(s.queue.of(selected).steer.map((x) => x.id))}
+            up={new Set(feed.slips.map(slipId))}
+            shown={visible.has("chat")}
+            forking={
+              forkable(selected)
+                ? {
+                    fork: (row) => void s.forkFrom(row, null),
+                    resend: (row, text) => void s.forkFrom(row, text),
+                  }
+                : null
+            }
+          />
+        </>
+      )}
       {slip && (
-        <div className="gate-dock">
+        <div className="slip-dock">
           <SlipCard
             key={`${slipId(slip)}|${slip.kind === "gate" ? slip.id : ""}`}
             fid={headFeature(slip, view.fids)}
@@ -79,30 +134,6 @@ export default function ChatPane(p: {
           />
         </div>
       )}
-      <Log
-        key={selected}
-        chat={selected}
-        subscribe={feed.subscribe}
-        items={view.items}
-        steps={view.steps}
-        tasks={view.tasks}
-        results={view.results}
-        gateTexts={view.gateTexts}
-        jump={nav.jump}
-        onJumped={nav.clearJump}
-        running={view.turnRuns}
-        marks={feed.marks}
-        waiting={new Set(s.queue.of(selected).steer.map((x) => x.id))}
-        shown={visible.has("chat")}
-        forking={
-          forkable(selected)
-            ? {
-                fork: (row) => void s.forkFrom(row, null),
-                resend: (row, text) => void s.forkFrom(row, text),
-              }
-            : null
-        }
-      />
       <div className="dock">
         {!visible.has("work") && (
           <Jobs rows={view.rows} onJump={nav.jumpTo} onAgents={() => show("work")} />
@@ -128,6 +159,7 @@ export default function ChatPane(p: {
         refill={s.refill}
         queued={lastQueued(s.queue.of(selected)) !== null}
         slip={dock.composerSlip}
+        start={fresh ? { mode: start.mode, onMode: start.onMode } : null}
         onSend={s.onSend}
         onFollowUp={s.onFollowUp}
         onDequeue={s.onDequeue}
@@ -137,14 +169,23 @@ export default function ChatPane(p: {
         onTyping={p.composer.onTyping}
         setup={p.composer.setup}
       />
-      <StatusLine
-        repo={feed.me ? repoName(feed.me.repo) : ""}
-        context={contextOf(feed.msgs, selected)}
-        cost={feed.chats.find((c) => c.id === selected)?.cost_usd ?? 0}
-        rate={feed.rate}
-        agents={view.agentCount}
-        onAgents={() => show("work")}
-      />
-    </>
+      {fresh ? (
+        start.onMode && (
+          <How
+            mode={start.mode}
+            teamOn={start.teamOn}
+            onTurnOn={start.onTurnOn}
+            onSignIn={start.onSignIn}
+          />
+        )
+      ) : (
+        <StatusLine
+          context={contextOf(feed.msgs, selected)}
+          cost={chat?.cost_usd ?? 0}
+          agents={view.agentCount}
+          onAgents={() => show("work")}
+        />
+      )}
+    </div>
   );
 }

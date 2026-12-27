@@ -9,7 +9,7 @@ import {
   type Pic,
   replaceAt,
 } from "../compose.ts";
-import type { Box, Opens, ModelPick } from "../types.ts";
+import type { Box, Mode, Opens, ModelPick } from "../types.ts";
 import { useDropTarget } from "../useDropTarget.ts";
 import { useComposerKeys } from "../useComposerKeys.ts";
 import { useCommands } from "../useCommands.ts";
@@ -43,6 +43,7 @@ export default function Composer(p: {
   refill: { text: string; images: readonly Pic[]; n: number } | null; // App puts messages back (Edit, Esc, Alt+Up) before the typed text; a new `n` each time
   queued: boolean; // a queued message can be taken back (Alt+Up)
   slip: { tool: string; since: number } | null; // a tool call waits in this chat, and since when (ms, `Date.now()`)
+  start: { mode: Mode; onMode: ((mode: Mode) => void) | null } | null; // a new task: who it goes to is picked here
   onSend: (d: Draft) => void; // Enter (Ctrl/Cmd+Enter when no turn runs); `/` lines too, always with images []
   onFollowUp: (d: Draft) => void; // Ctrl/Cmd+Enter or Ctrl+Q while a turn runs: after the turn
   onDequeue: () => void; // Alt+Up or Shift+Up
@@ -73,6 +74,10 @@ export default function Composer(p: {
     walk.reset();
     restore(pics); // they were attached here
   });
+  const starting = p.start !== null;
+  useEffect(() => {
+    if (starting) input.current?.focus(); // a new task is there to be typed
+  }, [starting, input]);
   const chooseFile = (path: string) => {
     const at = atWord(text, caret);
     if (!at) return;
@@ -121,7 +126,7 @@ export default function Composer(p: {
         {images.length > 0 && <Thumbs images={images} remove={imgs.remove} />}
         <textarea
           className="req"
-          rows={1}
+          rows={p.start ? 2 : 1}
           role="combobox"
           aria-label="Message"
           aria-autocomplete="list"
@@ -139,7 +144,11 @@ export default function Composer(p: {
           placeholder={
             p.slip
               ? "A tool call waits: Ctrl+Enter approves, Esc denies, or type to deny it"
-              : "Ask the team, @ for files, / for commands"
+              : p.start
+                ? "Describe a fix or a feature"
+                : p.turnRuns
+                  ? "Add something while they work"
+                  : "Message the team, @ for files, / for commands"
           }
           onChange={(e) => {
             setText(e.target.value);
@@ -155,6 +164,7 @@ export default function Composer(p: {
         <ComposerBar
           pick={p.pick}
           onPick={p.onPick}
+          start={p.start}
           stop={stop}
           denying={denying}
           canSend={canSend(text, images.length)}

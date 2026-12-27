@@ -1,28 +1,25 @@
-import Agents, { type OnAct } from "./Agents";
+import Agents, { type OnAct, Person } from "./Agents";
 import type { FeatureSummary } from "../../../src/core/wire.ts";
 import type { WaitingSlip } from "../chats";
 import type { Todo } from "../blocks";
 import { agentsOf, type JobRow } from "../jobrows";
+import { stageOf } from "../stage";
+import { TEAM } from "../types";
 import Jobs from "./Jobs";
 import TodoPanel from "./TodoPanel";
 
-function prStateLabel(f: FeatureSummary): string {
-  if (f.state === "shipping") return "Shipping";
-  if (f.state === "ship_failed") return "Ship failed";
-  if (f.state === "waiting_merge") {
-    const wrong = [f.pr?.checks === "failed" && "checks failed", f.pr?.conflict && "conflicts"];
-    const said = wrong.filter(Boolean).join(", ") || (f.pr?.checks === "passed" && "checks passed");
-    return said ? `Waiting for merge: ${said}` : "Waiting for merge";
-  }
-  if (f.pr?.state === "merged") return "Merged";
-  if (f.pr?.state === "closed") return "Closed";
-  return f.state;
+/** What stands at the host's side of a feature that ships: its request, and what is wrong with it. */
+function shipSays(f: FeatureSummary): string {
+  if (f.state !== "waiting_merge") return f.pr?.state === "closed" ? "Closed" : stageOf(f).say;
+  const wrong = [f.pr?.checks === "failed" && "checks failed", f.pr?.conflict && "conflicts"];
+  const said = wrong.filter(Boolean).join(", ") || (f.pr?.checks === "passed" && "checks passed");
+  return said ? `Waiting for the merge: ${said}` : "Waiting for the merge";
 }
 
-/** The Work pane: what wants the human across the project (every slip waiting, a click opens its chat and the slip), the
- *  features that halted, to retry or cancel, those at work, to put one ahead of the others, those that ship,
- *  then the open chat's progress checklist, its running jobs and its agents' table. Only what has something to show is
- *  there; "Waiting for you" always is, with `none` when nothing waits. */
+/** The Team pane: what wants the human across the project (every slip waiting, a click opens its chat and the slip), then
+ *  the open chat's agents at work, its checklist and jobs, those over and those at rest; and the project's features: the
+ *  ones that halted, to retry or cancel, those on their way, to put one ahead of the others, those that ship. Only what has
+ *  something to show is there. */
 export default function Work(p: {
   waiting: readonly WaitingSlip[];
   onOpen: (w: WaitingSlip) => void;
@@ -39,6 +36,11 @@ export default function Work(p: {
   onAct?: OnAct; // absent: the agents' table has no buttons (not the owner's)
 }) {
   const agents = agentsOf(p.rows);
+  const at = agents.filter((r) => r.status === "running");
+  const over = agents.filter((r) => r.status !== "running");
+  const rest = TEAM.filter(
+    (r) => !agents.some((a) => a.name === r) && !p.waiting.some((w) => w.who === r),
+  );
   const { prs } = p;
   const retry = (f: FeatureSummary) => (
     <>
@@ -58,24 +60,35 @@ export default function Work(p: {
   );
   return (
     <div className="work">
-      <section aria-labelledby="work-waiting">
-        <h2 id="work-waiting">
-          Waiting for you<small>{p.waiting.length || "none"}</small>
-        </h2>
-        {p.waiting.length > 0 && (
-          <ul className="needs">
+      {p.waiting.length > 0 && (
+        <section aria-labelledby="work-waiting">
+          <h2 id="work-waiting">Waiting for you</h2>
+          <ul className="crew">
             {p.waiting.map((w) => (
               <li key={w.id}>
-                <button type="button" onClick={() => p.onOpen(w)}>
-                  <i className="need-dot" aria-hidden />
-                  <span>{w.head}</span>
-                  {w.sub && <small>{w.sub}</small>}
-                </button>
+                <Person
+                  name={w.who}
+                  state="need"
+                  head={w.head}
+                  says={w.sub}
+                  onPick={() => p.onOpen(w)}
+                />
               </li>
             ))}
           </ul>
-        )}
-      </section>
+        </section>
+      )}
+      {at.length > 0 && (
+        <section aria-labelledby="work-at">
+          <h2 id="work-at">Working</h2>
+          <Agents rows={at} onPick={p.onJump} onAct={p.onAct} />
+        </section>
+      )}
+      {p.todos && <TodoPanel todos={p.todos} startOpen />}
+      <Jobs
+        rows={p.rows.filter((r) => r.kind === "bash" || r.kind === "check")}
+        onJump={p.onJump}
+      />
       {p.halted.length > 0 && (
         <section aria-labelledby="work-halted">
           <h2 id="work-halted">
@@ -101,7 +114,7 @@ export default function Work(p: {
             {p.working.map((f) => (
               <li key={f.id}>
                 <span>{f.title}</span>
-                <small>{f.state.replaceAll("_", " ")}</small>
+                <small>{stageOf(f).say}</small>
                 <div>
                   <button
                     type="button"
@@ -126,7 +139,7 @@ export default function Work(p: {
             {prs.map((f) => (
               <li key={f.id}>
                 <span>{f.title}</span>
-                <small>{prStateLabel(f)}</small>
+                <small>{shipSays(f)}</small>
                 {f.state === "ship_failed" && f.halted && <small>{f.halted}</small>}
                 <div>
                   {f.pr && /^https?:\/\//i.test(f.pr.url) && (
@@ -146,14 +159,22 @@ export default function Work(p: {
           </ul>
         </section>
       )}
-      {p.todos && <TodoPanel todos={p.todos} startOpen />}
-      <Jobs rows={p.rows} onJump={p.onJump} />
-      {agents.length > 0 && (
-        <section aria-labelledby="work-agents">
-          <h2 id="work-agents">Agents</h2>
-          <Agents rows={agents} onPick={p.onJump} onAct={p.onAct} />
+      {over.length > 0 && (
+        <section aria-labelledby="work-over">
+          <h2 id="work-over">Worked here</h2>
+          <Agents rows={over} onPick={p.onJump} onAct={p.onAct} />
         </section>
       )}
+      <section aria-labelledby="work-rest">
+        <h2 id="work-rest">Resting</h2>
+        <ul className="crew rest">
+          {rest.map((r) => (
+            <li key={r}>
+              <Person name={r} state="off" says="Ready" />
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   );
 }

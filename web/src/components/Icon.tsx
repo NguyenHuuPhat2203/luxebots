@@ -42,7 +42,12 @@ export type IconName =
   | "triangle-alert"
   | "git-branch"
   | "eye"
-  | "layout-panel-left";
+  | "panel-left"
+  | "panel-right"
+  | "chevron-left"
+  | "rotate-ccw"
+  | "log-out"
+  | "sliders-horizontal";
 
 export default function Icon({ name }: { name: IconName }) {
   return (

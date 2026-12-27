@@ -33,7 +33,7 @@ export function useFeed(status: StatusBody | null) {
   const [me] = useState<Me | null>(
     status && { repo: status.repo, repos: status.repos, user: status.user },
   );
-  const [ready, setReady] = useState(false); // the first lists of features and slips have come back
+  const [ready, setReady] = useState(false); // the first lists of features, slips and chats have come back
   const { features, refresh: refreshFeatures } = useFeatures();
   const { slips, refresh: refreshSlips, apply: applySlipBatch } = useSlips();
   const jobs = useJobs();
@@ -48,6 +48,8 @@ export function useFeed(status: StatusBody | null) {
   const chatList = useChats(changeTurns);
   const { conns, load: loadConns } = useConnections();
   const { marks, back: markBack, read: markRead } = useMarks();
+  const latest = useRef(msgs);
+  latest.current = msgs;
   const loaded = useRef(new Set<string>());
   const listeners = useRef(new Set<(m: ChannelMsg) => void>());
 
@@ -62,7 +64,9 @@ export function useFeed(status: StatusBody | null) {
     });
   }, []);
   const notify = useCallback((channel: string, text: string) => {
-    const m: ChannelMsg = { type: "notify", channel, text };
+    // no row of the log: a place of its own after the last line the page has
+    const last = latest.current.reduce((n, x) => Math.max(n, x.id ?? 0), 0);
+    const m: ChannelMsg = { type: "notify", channel, text, id: last + 1e-6 };
     for (const fn of listeners.current) fn(m);
     setMsgs((p) => [...p, m]);
   }, []);
@@ -73,8 +77,9 @@ export function useFeed(status: StatusBody | null) {
   const { refresh: refreshQueues, apply: applyQueue } = queueViews;
   const { refresh: refreshChats, resync: resyncChats } = chatList;
   useEffect(() => {
-    Promise.all([refreshFeatures(), refreshSlips(), loadConns()]).then(() => setReady(true));
-    void refreshChats();
+    Promise.all([refreshFeatures(), refreshSlips(), loadConns(), refreshChats()]).then(() =>
+      setReady(true),
+    );
     void seedJobs();
     void refreshQueues();
   }, [refreshFeatures, refreshSlips, loadConns, refreshChats, seedJobs, refreshQueues]);

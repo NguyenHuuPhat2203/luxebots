@@ -5,18 +5,18 @@ import { type Answer, answerBody, frontOf, keepFront, shown } from "./slips";
 import type { Feed } from "./useFeed";
 import { useSlipKeys } from "./useSlipKeys";
 
-/** The slips docked in the open chat: whatever waits on the human is pinned at the top of the chat (a feature's gate
- *  whichever chat is open, a change or a tool call in its own chat); `slip` is the one in front. The card being answered
+/** The slips docked in the open chat: whatever waits on the human there is pinned under its transcript (`shown`); `slip`
+ *  is the one in front. The card being answered
  *  (typing a reject reason, or an answer on its way) keeps the front: a tool call that comes up meanwhile waits behind it,
  *  so its typed text and focus stay (`frontOf`). The bell's pick (`setFront`, a `slipId`) is for one slip: once that is
  *  answered or gone it is dropped, so a later slip is not held back. A tool call waiting in the open chat is answered by
  *  the composer's keys (`useSlipKeys`: Ctrl+Enter approves, Esc denies), also while a card being answered keeps the front. */
 export function useSlipDock(
-  feed: Pick<Feed, "slips" | "notify" | "refreshSlips">,
+  feed: Pick<Feed, "slips" | "features" | "notify" | "refreshSlips">,
   selected: string,
 ) {
-  const { slips, notify, refreshSlips } = feed;
-  const docked = useMemo(() => shown(slips, selected), [slips, selected]);
+  const { slips, features, notify, refreshSlips } = feed;
+  const docked = useMemo(() => shown(slips, selected, features), [slips, selected, features]);
   const [front, setFront] = useState("");
   const [answering, setAnswering] = useState("");
   const reportAnswering = useCallback(

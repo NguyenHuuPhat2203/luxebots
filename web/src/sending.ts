@@ -5,6 +5,7 @@ import type { QueuedMsg, StopBody, WithdrawBody } from "../../src/core/wire.ts";
 import { type Called, lobbyBody, type Sending } from "./api.ts";
 import { canSend, type Draft, type Pic } from "./compose.ts";
 import { lastQueued, type Queue, type Queued, queuedOf } from "./dock.ts";
+import type { Mode } from "./types.ts";
 
 /** What the protocol changes in the queues (`useQueues` gives them). */
 export type QueueOps = {
@@ -26,8 +27,8 @@ export type QueueOps = {
 /** Everything outside the protocol: the server, the turns, the chat's notes, the composer, the clock's ids. */
 export type Ports = {
   post: <T>(url: string, body: unknown) => Promise<Called<T>>;
-  /** the model and effort every line carries */
-  pick: { model: string; effort: string };
+  /** the model and effort every line carries, and who a new task goes to */
+  pick: { model: string; effort: string; mode?: Mode };
   /** `chat` runs a turn from now on; false when it ran already */
   begin: (chat: string) => boolean;
   abort: (chat: string) => void;
@@ -73,10 +74,15 @@ export function steer(p: Ports, chat: string, m: Queued): void {
   });
 }
 
-/** Enter: a command goes at once, a line starts a turn when none runs and steers the one that does. */
+/** Enter: a command goes at once, a line starts a turn when none runs and steers the one that does. A line the server
+ *  refused (nobody signed in, the team is off) goes back to the composer. */
 export function sendDraft(p: Ports, chat: string, d: Draft, turnRuns: boolean): void {
   if (!canSend(d.text, d.images.length)) return;
-  if (d.text.startsWith("/") || !turnRuns) void deliver(p, chat, d.text, d.images);
+  if (d.text.startsWith("/")) void deliver(p, chat, d.text, d.images);
+  else if (!turnRuns)
+    void deliver(p, chat, d.text, d.images).then((ok) => {
+      if (!ok) p.give([{ id: p.newId(), text: d.text, images: d.images }]);
+    });
   else steer(p, chat, { id: p.newId(), text: d.text, images: d.images });
 }
 

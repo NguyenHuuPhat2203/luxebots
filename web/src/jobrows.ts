@@ -227,7 +227,7 @@ const after = (from: number | undefined, ms: number | undefined) =>
 function leadRow(p: JobSource, turnFrom: number, result: Trace | undefined): JobRow | undefined {
   const turn = p.view.items
     .slice(turnFrom + 1)
-    .filter((m): m is Trace => !("rows" in m) && m.type === "trace");
+    .filter((m): m is Trace => !("rows" in m) && m.type === "trace" && m.kind !== "rate_limit"); // a quota line is the router's
   if (!turn.length && !p.turnRuns) return undefined;
   const human = turnFrom >= 0 ? p.view.items[turnFrom] : undefined;
   const typed = human && !("rows" in human) && human.type === "human" ? human : undefined;

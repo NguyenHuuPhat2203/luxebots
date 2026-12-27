@@ -10,7 +10,7 @@ const ICON: Record<Todo["status"], IconName> = {
 };
 
 /** The agent's checklist (its latest `TodoWrite`): `Progress 2/4`, and open, each item with its state. It starts shut
- *  above the composer and `startOpen` in the Work pane, which has the room. */
+ *  above the composer and `startOpen` in the Team pane, which has the room. */
 export default function TodoPanel(p: { todos: readonly Todo[]; startOpen?: boolean }) {
   const [open, setOpen] = useState(p.startOpen ?? false);
   return (

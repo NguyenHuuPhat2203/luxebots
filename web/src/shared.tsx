@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { AreaReply, ChannelMsg, RateLimit } from "../../src/core/wire.ts";
 import { call, post } from "./api.ts";
+import { desktop } from "./desktop.ts";
 
 /** The raw event feed of the stream: every message as it came; returns the stop. */
 export type Subscribe = (fn: (m: ChannelMsg) => void) => () => void;
@@ -48,6 +49,16 @@ export type Theme = "dark" | "light";
  *  load, so it never recorded a choice). Always "dark" or "light": anything else stored falls back. */
 export const initialTheme = (): Theme =>
   localStorage.getItem("theme-pick") === "light" ? "light" : "dark";
+
+/** The page (and the desktop app's window) in `theme`; `setTheme` also keeps it as the human's pick. */
+export function showTheme(theme: Theme) {
+  document.documentElement.dataset.theme = theme;
+  desktop?.theme(theme);
+}
+export function setTheme(theme: Theme) {
+  localStorage.setItem("theme-pick", theme);
+  showTheme(theme);
+}
 
 /** A popover's dismissal: while `open`, a click outside `box` or Escape calls `close` (the latest one, so it may
  *  read fresh state). Escape is the innermost layer's: the listener runs first (capture) and marks the key handled

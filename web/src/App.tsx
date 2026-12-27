@@ -1,47 +1,59 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { StatusBody } from "../../src/core/wire.ts";
+import { call, post } from "./api";
 import { RepoRoot } from "./blocks/Frame";
+import { standings } from "./chats";
 import Bell from "./components/Bell.tsx";
 import ChangesPane from "./components/ChangesPane.tsx";
 import ChatPane from "./components/ChatPane.tsx";
-import ChatsPane from "./components/ChatsPane.tsx";
-import Icon from "./components/Icon.tsx";
+import Me from "./components/Me.tsx";
 import Memory from "./components/Memory.tsx";
 import OfficePane from "./components/OfficePane.tsx";
 import PaneArea from "./components/PaneArea.tsx";
-import { usePanes } from "./usePanes";
 import PreviewPane from "./components/PreviewPane.tsx";
+import ProjectRail from "./components/ProjectRail.tsx";
 import Search from "./components/Search.tsx";
 import Settings from "./components/Settings.tsx";
 import SettingsPanel from "./components/SettingsPanel.tsx";
+import Sidebar from "./components/Sidebar.tsx";
 import TopBar from "./components/TopBar.tsx";
 import WorkPane from "./components/WorkPane.tsx";
-import type { PaneId } from "./panes";
+import { humanName } from "./fmt";
+import { chatOnly, type PaneId } from "./panes";
 import { slipSays } from "./slips";
-import { hiddenTabs, INBOX, type ModelPick, type Opens, type Tab } from "./types";
+import { hiddenTabs, INBOX, type Mode, type ModelPick, type Opens, type Tab } from "./types";
 import { useChatView } from "./useChatView";
 import { useFeed } from "./useFeed";
 import { useNav } from "./useNav";
+import { useCtrlKey, usePanes } from "./usePanes";
 import { useSending } from "./useSending";
+import { useSide } from "./useSide";
 import { useSlipDock } from "./useSlipDock";
 import { useStoredText } from "./useStored";
-import type { StatusBody } from "../../src/core/wire.ts";
+import "./styles/shell.css";
 import "./styles/dock.css";
 
 /** `status`: the one GET /api/status of the page load (main.tsx asked it), null when the server did not answer it.
  *  App holds the navigation (`useNav`: the open chat), the gate in front (`useSlipDock`), the Settings sheet, what the
- *  composer's two selects pick, and lays out what each pane shows; where the panes sit is `usePanes`, what the open chat
- *  shows is `useChatView`, what happens when a message is sent is `useSending`, how the chat scrolls is `Log`. */
+ *  composer picks (model, effort, who a new task goes to), and lays out the screen: the bar, the projects and their tasks,
+ *  and the panes; where those sit is `usePanes`, what the open chat shows is `useChatView`, what happens when a message is
+ *  sent is `useSending`, how the chat scrolls is `Log`. */
 export default function App(p: { status: StatusBody | null }) {
+  const [status, setStatus] = useState(p.status);
   const feed = useFeed(p.status);
   const { features, chats, conns, slips, turns } = feed;
   const panes = usePanes();
   const { show } = panes;
-  const nav = useNav(show);
-  const { selected, setSelected } = nav;
+  const side = useSide(panes.narrow);
+  const nav = useNav(show, p.status?.repo ?? "");
+  const { selected, setSelected, newChat } = nav;
   const admin = p.status?.admin ?? true;
-  // The model and effort of the composer's two selects: kept here, because every line App sends carries them.
+  const personal = p.status?.user === "";
+  // What the composer picks: kept here, because every line App sends carries it.
   const [model, setModel] = useStoredText("model", "auto");
   const [effort, setEffort] = useStoredText("effort", "auto");
+  const [picked, setMode] = useStoredText("mode", "one");
+  const mode: Mode = picked === "team" ? "team" : "one";
   const pick = useMemo<ModelPick>(() => ({ model, effort }), [model, effort]);
   const setPick = useCallback(
     (to: ModelPick) => {
@@ -52,12 +64,34 @@ export default function App(p: { status: StatusBody | null }) {
   );
   const view = useChatView(feed, selected);
   const dock = useSlipDock(feed, selected);
-  const sending = useSending({ feed, selected, pick, turnRuns: view.turnRuns, setSelected });
+  const sending = useSending({
+    feed,
+    selected,
+    pick: view.fresh && personal ? { ...pick, mode } : pick,
+    turnRuns: view.turnRuns,
+    setSelected,
+  });
   const { send } = sending;
   const { setFront } = dock;
   useEffect(() => {
     document.title = slips.length ? `(${slips.length}) luxebots` : "luxebots";
   }, [slips.length]);
+  const { leave } = side;
+  const openChat = (chat: string) => {
+    setSelected(chat);
+    leave();
+  };
+  const startTask = () => {
+    if (!view.fresh) newChat();
+    show("chat");
+    leave();
+  };
+  const start = useRef(startTask);
+  start.current = startTask;
+  useCtrlKey(
+    "n",
+    useCallback(() => start.current(), []),
+  ); // the desktop app's: a browser keeps the key
 
   // The slip picked in the bell comes to the front, in the chat that owns it.
   const openSlip = useCallback(
@@ -72,10 +106,15 @@ export default function App(p: { status: StatusBody | null }) {
   const [sheet, setSheet] = useState<Tab | null>(null);
   const [ping, setPing] = useState<{ to: "search" | "memory" } | null>(null);
   const gear = useRef<HTMLButtonElement>(null);
+  const askStatus = useCallback(
+    () => void call<StatusBody>("/api/status").then((r) => r.ok && setStatus(r.body)),
+    [],
+  );
   const closeSheet = useCallback(() => {
     setSheet(null);
+    askStatus(); // someone may have signed in or out there
     gear.current?.focus(); // the sheet took the focus when it opened: it goes back to the button
-  }, []);
+  }, [askStatus]);
   // Tabs the server does not offer: the admin's and Routines (`admin`, `routines` of the one /api/status); Connections is `conns` null.
   const gone = useMemo(
     () => hiddenTabs(p.status?.admin ?? true, p.status?.routines ?? true),
@@ -89,22 +128,31 @@ export default function App(p: { status: StatusBody | null }) {
     else setSheet(ui);
   };
   const titles = useMemo(() => Object.fromEntries(chats.map((c) => [c.id, c.title])), [chats]);
+  const stands = useMemo(() => standings(slips, features), [slips, features]);
   const connsWaiting = Object.values(conns ?? {}).reduce((n, s) => n + s.requests.length, 0);
+  const name = humanName(status?.user ?? "", status?.email ?? "");
+  /** The feature flow was switched: the gates, the features and what a new task may ask for come or go with it. */
+  const flowsMoved = () => {
+    void feed.refreshSlips();
+    void feed.refreshFeatures();
+    askStatus();
+  };
+  const turnTeamOn = async () => {
+    const r = await post("/api/settings", { command: "/settings flows on" });
+    if (!r.ok) feed.notify(selected, r.error);
+    flowsMoved();
+  };
 
-  // What each pane shows (a pane is built only while its tab is shown). The Work pane has the jobs and the checklist, so
+  // a new task has the card to itself: there is nothing to show beside it yet
+  const alone = view.fresh && !panes.narrow;
+  const screen = useMemo(
+    () => (alone ? { ...panes, view: chatOnly(panes.view) } : panes),
+    [alone, panes],
+  );
+
+  // What each pane shows (a pane is built only while its tab is shown). The Team pane has the jobs and the checklist, so
   // the dock above the composer leaves them out while it is on screen.
   const body: Record<PaneId, () => ReactNode> = {
-    chats: () => (
-      <ChatsPane
-        chats={chats}
-        selected={selected}
-        slips={slips}
-        features={features}
-        running={turns.running}
-        onSelect={setSelected}
-        onNew={nav.newChat}
-      />
-    ),
     chat: () => (
       <ChatPane
         feed={feed}
@@ -122,6 +170,14 @@ export default function App(p: { status: StatusBody | null }) {
           onOpen: open,
           setup: p.status?.setup ?? null,
         }}
+        start={{
+          name,
+          mode,
+          onMode: personal ? setMode : null,
+          teamOn: status?.flows ?? true,
+          onTurnOn: admin ? () => void turnTeamOn() : null,
+          onSignIn: status?.logged_in === false && admin ? () => setSheet("account") : null,
+        }}
       />
     ),
     work: () => <WorkPane feed={feed} nav={nav} view={view} admin={admin} openSlip={openSlip} />,
@@ -134,48 +190,29 @@ export default function App(p: { status: StatusBody | null }) {
 
   return (
     <RepoRoot value={feed.me?.repo ?? ""}>
-      <div className="app">
+      <div className="app" data-side={side.open || undefined}>
         {/* outside the panes: the Chat pane is hidden and inert while it has no slot, which would silence it */}
         <p className="sr-only" role="status">
           {dock.slip
             ? slipSays(dock.slip, features.find((f) => f.id === dock.slip?.channel)?.title)
             : ""}
         </p>
-        <TopBar me={feed.me} panes={panes}>
-          <Search
-            chats={chats}
-            features={features}
-            open={nav.openHit}
-            ping={ping?.to === "search" ? ping : null}
-          />
+        <TopBar
+          panes={panes}
+          side={side.open}
+          onSide={side.toggle}
+          back={nav.back}
+          forward={nav.forward}
+          search={
+            <Search
+              chats={chats}
+              features={features}
+              open={nav.openHit}
+              ping={ping?.to === "search" ? ping : null}
+            />
+          }
+        >
           <Memory ping={ping?.to === "memory" ? ping : null} />
-          {conns && (
-            <div className="pop">
-              <button
-                type="button"
-                title="Connect the chat apps and the inbox"
-                aria-label={connsWaiting ? `Connections, ${connsWaiting} waiting` : "Connections"}
-                aria-expanded={sheet === "connections"}
-                onClick={() => setSheet(sheet === "connections" ? null : "connections")}
-              >
-                <Icon name="plug" />
-                {connsWaiting > 0 && <b>{connsWaiting > 9 ? "9+" : connsWaiting}</b>}
-              </button>
-            </div>
-          )}
-          <div className="pop">
-            <button
-              type="button"
-              ref={gear}
-              title={p.status?.updates ? "Settings: an update is out" : "Settings"}
-              aria-label={p.status?.updates ? "Settings, an update is out" : "Settings"}
-              aria-expanded={sheet !== null}
-              onClick={() => setSheet(sheet ? null : "account")}
-            >
-              <Icon name="settings" />
-              {p.status?.updates && <b>1</b>}
-            </button>
-          </div>
           <Bell
             notes={feed.notes}
             features={features}
@@ -190,7 +227,37 @@ export default function App(p: { status: StatusBody | null }) {
             ready={feed.ready}
           />
         </TopBar>
-        <PaneArea api={panes} body={body}>
+        <ProjectRail me={feed.me} waiting={slips.length} fresh={view.fresh} onNew={startTask} />
+        {side.open && (
+          <Sidebar
+            repo={feed.me?.repo ?? ""}
+            chats={chats}
+            selected={selected}
+            fresh={view.fresh}
+            standings={stands}
+            running={turns.running}
+            onSelect={openChat}
+            onNew={startTask}
+          />
+        )}
+        <Me
+          name={name}
+          user={p.status?.user ?? ""}
+          rate={feed.rate}
+          small={!side.open}
+          apps={
+            conns && {
+              waiting: connsWaiting,
+              open: sheet === "connections",
+              onOpen: () => setSheet(sheet === "connections" ? null : "connections"),
+            }
+          }
+          gear={gear}
+          updates={!!p.status?.updates}
+          sheet={sheet !== null}
+          onSettings={() => (sheet ? closeSheet() : setSheet("account"))}
+        />
+        <PaneArea api={screen} body={body}>
           {sheet && (
             <Settings tab={sheet} setTab={setSheet} close={closeSheet} conns={conns} gone={gone}>
               {(tab) => (
@@ -198,10 +265,7 @@ export default function App(p: { status: StatusBody | null }) {
                   tab={tab}
                   conns={conns}
                   reload={feed.loadConns}
-                  onFlows={() => {
-                    void feed.refreshSlips(); // gates come or go with the flow: the slips and the features are asked again
-                    void feed.refreshFeatures();
-                  }}
+                  onFlows={flowsMoved}
                   fetchInbox={() => {
                     void send("/inbox", INBOX); // as if typed in the Inbox chat
                     setSelected(INBOX);

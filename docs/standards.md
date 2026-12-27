@@ -65,7 +65,7 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 | What | Convention | Example |
 | --- | --- | --- |
 | Server file | `snake_case.ts`, named after what it holds | `git_config.ts`, `turn_checks.ts` |
-| Web file | a component is `PascalCase.tsx`, a pure module `lowercase.ts` | `ChatsPane.tsx`, `chats.ts` |
+| Web file | a component is `PascalCase.tsx`, a pure module `lowercase.ts` | `Sidebar.tsx`, `chats.ts` |
 | Class, type | `PascalCase`, a noun; no `Manager`, `Helper`, `Util` | `Shipping`, `Conductor`, `Place` |
 | Function, variable | `camelCase`, short, says what it is or does | `fence`, `sealed`, `hostingOn()` |
 | Constant | `UPPER_SNAKE` | `WORKTREE_DENIED`, `FEATURE_ID` |
