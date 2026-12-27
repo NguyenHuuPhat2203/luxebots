@@ -39,13 +39,13 @@ Not done yet (steps 2-5 of the spec): cost quota, a cap on turns, web UI sign-in
 
 ## Company server mode, step 3: web UI per user
 
-(2026-11-13, `ui/server.ts`, `web/src/{main,Login,TopBar}.tsx`, `orchestrator/service.ts`):
+(2026-11-13, `ui/server.ts`, `web/src/{main,Login,Me}.tsx`, `orchestrator/service.ts`):
 
 1. **Web sign-in**:
    - `authed` takes the key from the Bearer header or the cookie `luxebots_key`;
    - `POST /api/session {key}` sets the cookie (HttpOnly, SameSite=Strict, Secure when the request is HTTPS, 30 days), `DELETE /api/session` clears it; a cookie because the browser's `EventSource` cannot send a header.
    - `main.tsx` calls `/api/status` once per page load: 401 → `Login`, anything else → `App` takes that body as it is (the personal install never answers 401); `App` and `useFeed` do not call it again.
-   - `/api/status` adds `user`, `admin`; `TopBar` shows the name and a Sign out button when `user` is not empty, and the picker is hidden while there is no workspace.
+   - `/api/status` adds `user`, `admin`; `Me` shows the name and a Sign out button when `user` is not empty.
 2. **The project a user is viewing** (`Projects.current(user)`):
    - the first time after a restart it is the workspace with that user's most recently modified `events.db`;
    - an editor request that names no workspace also uses this project (personal install: the default project `workspaces/` as before).

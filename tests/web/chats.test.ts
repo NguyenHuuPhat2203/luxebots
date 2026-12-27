@@ -6,8 +6,9 @@ import {
   exportHref,
   forkable,
   groupChats,
+  type Standing,
   sourceLabel,
-  waitingChats,
+  standings,
   waitingSlips,
 } from "../../web/src/chats.ts";
 
@@ -27,14 +28,16 @@ const chat = (id: string, updated: number, extra: Partial<Chat> = {}): Chat => (
   ...extra,
 });
 const none = new Set<string>();
+const WAITS: Standing = { say: "Plan is ready", who: "tech-lead", waiting: true, works: false };
 const group = (
   chats: Chat[],
-  p: { selected?: string; waiting?: Set<string>; running?: Set<string> } = {},
+  p: { selected?: string; fresh?: boolean; waiting?: Set<string>; running?: Set<string> } = {},
 ) =>
   groupChats({
     chats,
     selected: p.selected ?? chats[0]?.id ?? "",
-    waiting: p.waiting ?? none,
+    fresh: p.fresh ?? false,
+    standings: new Map([...(p.waiting ?? none)].map((id) => [id, WAITS])),
     running: p.running ?? none,
     now: NOW,
   });
@@ -114,7 +117,7 @@ test("test_chats_group_by_day_then_needs_you_and_running_come_first", () => {
       sections.map((s) => [s.label, ids(s)]),
       [
         ["Needs you", ["d", "b"]], // a waiting chat that also runs is listed once, under Needs you
-        ["Running", ["c"]],
+        ["Working", ["c"]],
         ["Today", ["a"]],
       ],
     );
@@ -129,7 +132,7 @@ test("test_chats_group_by_day_then_needs_you_and_running_come_first", () => {
     });
     assert.deepEqual(
       sections.map((s) => [s.label, ids(s)]),
-      [["Running", ["a", "b"]]],
+      [["Working", ["a", "b"]]],
     );
   }
   // the day boundaries are local midnights, to the second, and a tie keeps the order the server gave
@@ -153,7 +156,7 @@ test("test_chats_group_by_day_then_needs_you_and_running_come_first", () => {
   );
   // no chat at all: the open one only; a chat that is waiting and a chat that is not, with no title
   assert.deepEqual(group([], { selected: "web:x" }).sections.map(ids), [["web:x"]]);
-  assert.deepEqual(group([], { selected: "" }).sections[0].rows[0].name, "New chat");
+  assert.deepEqual(group([], { selected: "" }).sections[0].rows[0].name, "New task");
   assert.equal(
     group([chat("é", at(0), { title: "Sửa lỗi đăng nhập" })]).sections[0].rows[0].name,
     "Sửa lỗi đăng nhập",
@@ -177,7 +180,7 @@ test("test_inbox_routines_and_an_unknown_open_chat_sit_where_they_belong", () =>
       ],
     );
   }
-  // the open chat the server does not know yet is a new chat in today
+  // the open chat the server does not know yet is a new task in today
   {
     const { sections } = group([chat("a", at(1))], { selected: "web:abcd1234" });
     assert.deepEqual(
@@ -187,7 +190,7 @@ test("test_inbox_routines_and_an_unknown_open_chat_sit_where_they_belong", () =>
         ["Yesterday", ["a"]],
       ],
     );
-    assert.equal(sections[0].rows[0].name, "New chat");
+    assert.equal(sections[0].rows[0].name, "New task");
     assert.equal(sections[0].rows[0].selected, true);
     assert.equal(group([chat("a", at(1))], { selected: "a" }).sections.length, 1); // a known one adds nothing
   }
@@ -248,8 +251,59 @@ test("test_the_slips_of_a_project_wait_in_the_chats_they_name_and_are_listed_for
   // a slip waits in the chat it names and a gate in the chat its feature answers to
   {
     const features = [feature("f1", { chat: "web:a" }), feature("f2")];
-    const w = waitingChats([tool("web:b"), gate("f1"), gate("f2")], features);
-    assert.deepEqual([...w].sort(), ["web:a", "web:b"]); // f2 answers to no chat
+    const w = standings([tool("web:b"), gate("f1"), gate("f2")], features);
+    assert.deepEqual([...w.keys()].sort(), ["web:a", "web:b"]); // f2 answers to no chat
+    assert.deepEqual(w.get("web:a"), {
+      say: "Requirements are ready",
+      who: "business-analyst",
+      waiting: true,
+      works: false,
+    });
+  }
+  // with no slip a chat stands as its feature does: one at work before one that ended after it
+  {
+    const tasks = [{ id: "t1", role: "ui-engineer", depends_on: [], status: "running" as const }];
+    const s = standings(
+      [],
+      [
+        feature("f1", { chat: "web:a", state: "executing", tasks }),
+        feature("f2", { chat: "web:a", state: "declined" }),
+        feature("f3", { chat: "web:b", state: "halted" }),
+      ],
+    );
+    assert.deepEqual(
+      [...s.values()].map((x) => [x.say, x.who, x.works]),
+      [
+        ["Writing code", "ui-engineer", true],
+        ["Stopped", "tech-lead", false],
+      ],
+    );
+    const { sections } = groupChats({
+      chats: [
+        chat("web:a", at(3)),
+        chat("web:b", at(0), { source: "slack" }),
+        chat("web:c", at(0)),
+      ],
+      selected: "web:n",
+      fresh: true,
+      standings: s,
+      running: new Set(["web:c"]),
+      now: NOW,
+    });
+    // a feature at work puts its chat under Working; a new task nothing was said in has no row
+    assert.deepEqual(
+      sections.map((x) => [x.label, x.rows.map((r) => [r.id, r.say])]),
+      [
+        [
+          "Working",
+          [
+            ["web:c", "Working"],
+            ["web:a", "Writing code"],
+          ],
+        ],
+        ["Today", [["web:b", "Stopped, from Slack"]]],
+      ],
+    );
   }
   // every slip of the project is listed for the work pane with the chat it opens
   {
@@ -262,9 +316,9 @@ test("test_the_slips_of_a_project_wait_in_the_chats_they_name_and_are_listed_for
     assert.deepEqual(
       needs.map((n) => [n.head, n.sub, n.chat]),
       [
-        ["Allow this tool call?", "run the tests", "web:b"],
-        ["Plan ready", "Add login · f1", "web:a"],
-        ["Spec ready", "Orphan · f2", null],
+        ["Allow this step?", "run the tests", "web:b"],
+        ["The plan is ready for you", "Add login", "web:a"],
+        ["The requirements are ready for you", "Orphan", null],
       ],
     );
     assert.equal(new Set(needs.map((n) => n.id)).size, 3);
@@ -279,8 +333,8 @@ test("test_the_slips_of_a_project_wait_in_the_chats_they_name_and_are_listed_for
   );
   // a tool slip with no channel names no chat at all
   assert.equal(waitingSlips([tool("")], [], [])[0].sub, "");
-  assert.deepEqual([...waitingChats([], [])], []);
-  assert.deepEqual([...waitingChats([tool("web:b"), tool("web:b", "t2")], [])], ["web:b"]); // one chat, once
+  assert.equal(standings([], []).size, 0);
+  assert.equal(standings([tool("web:b"), tool("web:b", "t2")], []).size, 1); // one chat, once
   // a gate whose feature has no title is named by its id alone
   assert.equal(waitingSlips([gate("f9")], [feature("f9", { chat: "web:a" })], [])[0].sub, "f9");
 });

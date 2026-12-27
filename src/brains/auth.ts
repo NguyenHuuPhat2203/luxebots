@@ -74,7 +74,7 @@ export class ClaudeAuth {
   protected readonly secrets: Secrets;
   /** `setApiKey` is writing the key: it has signed the subscription out itself */
   private writing = false;
-  private seen: { loggedIn: boolean; at: number } | null = null;
+  private seen: { loggedIn: boolean; email: string; at: number } | null = null;
   private generation = 0; // bumped by every credential change
 
   /**
@@ -166,10 +166,21 @@ export class ClaudeAuth {
   async loggedIn(): Promise<boolean> {
     if (this.seen && performance.now() - this.seen.at < LOGGED_IN_TTL_MS) return this.seen.loggedIn;
     const generation = this.generation;
-    const loggedIn = Boolean((await this.status()).loggedIn);
+    const { loggedIn: signed, email } = await this.status();
+    const loggedIn = Boolean(signed);
     // a credential change while the cli ran made this answer stale: give it, do not keep it
-    if (generation === this.generation) this.seen = { loggedIn, at: performance.now() };
+    if (generation === this.generation)
+      this.seen = {
+        loggedIn,
+        email: typeof email === "string" ? email : "",
+        at: performance.now(),
+      };
     return loggedIn;
+  }
+
+  /** The address of the signed-in subscription as the last `loggedIn` found it; "" when it found none. */
+  email(): string {
+    return this.seen?.email ?? "";
   }
 
   /** The credentials changed: the kept `loggedIn` answer, and any still being fetched, no longer holds. */

@@ -5,6 +5,7 @@ import { ForkRefused } from "../../chat/context.ts";
 import { asEffort, asImageType, type Image } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
 import type { Chat, JobsBody, QueuedMsg, StatusBody, StopBody } from "../../core/wire.ts";
+import { FLOWS_OFF } from "../../orchestrator/service.ts";
 import { loadOrNone } from "../../repo/checks.ts";
 import { searchFiles } from "../../repo/repo.ts";
 import { type Json, resolveReal } from "../../std/compat.ts";
@@ -68,8 +69,15 @@ export function chatRoutes(
       preview: projects.remote ? null : (loadOrNone(p.repo)?.staging?.url ?? null),
       setup: claude.problem,
       updates: req.user.admin && (claude.newer !== null || luxebots().newer !== null),
+      email: req.user.admin ? auth.email() : "",
+      flows: p.orch.flowsOn,
     };
     sendJson(res, body);
+  }
+
+  /** The projects the web UI lists beside the chats. */
+  async function projectList(req: Req, res: ServerResponse): Promise<void> {
+    sendJson(res, projects.list(req.user.name));
   }
 
   /**
@@ -112,6 +120,10 @@ export function chatRoutes(
     const images = attached(body.images);
     if (typeof images === "string") return sendJson(res, { error: images }, 400);
     if (images === null) return sendJson(res, { error: "an image is over 5 MB" }, 413);
+    const { mode } = body;
+    if (mode !== undefined && mode !== "one" && mode !== "team") {
+      return sendJson(res, { error: 'mode must be "one" or "team"' }, 400);
+    }
     if (text === "" && images.length === 0) {
       return sendJson(res, { error: "a message needs text or an image" }, 400);
     }
@@ -131,6 +143,7 @@ export function chatRoutes(
       const problem = await auth.cli.problem();
       return sendJson(res, { error: problem?.text ?? "not logged in: type /login" }, 409);
     }
+    if (mode === "team" && !p.orch.flowsOn) return sendJson(res, { error: FLOWS_OFF }, 409);
     const base = {
       chat,
       model: auto(body.model),
@@ -149,7 +162,7 @@ export function chatRoutes(
       });
     } else {
       // the running turn reads it, else it is a turn of its own, and a paused queue runs again
-      steer(p, chat, text, { ...base, ...(id === "" ? {} : { id }) });
+      steer(p, chat, text, { ...base, mode, ...(id === "" ? {} : { id }) });
     }
     sendJson(res, { ok: true });
   }
@@ -292,6 +305,7 @@ export function chatRoutes(
     [["GET"], /^\/api\/log$/, channelLog],
     [["GET"], /^\/api\/status$/, status],
     [["POST"], /^\/api\/project$/, switchProject],
+    [["GET"], /^\/api\/projects$/, projectList],
     [["POST"], /^\/api\/lobby$/, say],
     [["POST"], /^\/api\/lobby\/stop$/, stop],
     [["POST"], /^\/api\/lobby\/withdraw$/, withdraw],

@@ -8,7 +8,7 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Approvals } from "../src/chat/approvals.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
-import { classify } from "../src/chat/lobby.ts";
+import { asked, classify } from "../src/chat/lobby.ts";
 import { Steering } from "../src/chat/steering.ts";
 import {
   type BrainRequest,
@@ -119,6 +119,13 @@ test("test_classify_says_where_a_message_goes_without_a_brain", () => {
     assert.equal(classify(route(IT, "decide"), null, ask(true)), "decide"); // a company server's feature keeps its own chat's tools
     assert.equal(classify(route(IT), null, ask(false)), "developer"); // a question is still answered
   }
+  // who the human asked for goes over the router: the whole team starts a feature, one agent never does
+  assert.equal(asked(route("legal"), "team").flow, "start");
+  assert.equal(asked(route("legal"), "team").department, IT);
+  assert.equal(asked(route(IT, "start"), "one").flow, "none");
+  assert.equal(asked(route(IT, "decide"), "one").flow, "decide"); // an answer to a gate stays one
+  assert.equal(asked(route("legal"), "one").department, "legal");
+  assert.deepEqual(asked(route(IT, "start"), null), route(IT, "start"));
 });
 
 test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () => {

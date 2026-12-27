@@ -282,7 +282,7 @@ export const PENDING_HEAD = "Memory (kept if you approve):";
 
 export type Item = ChannelMsg | Run;
 /** What the open chat shows, read off the transcript (`chatView`):
- *  - `items`: the chat's lines in order, with each feature run of this chat slotted in by row id;
+ *  - `items`: the chat's lines in order, with each run and each gate of this chat's features slotted in by row id;
  *  - `gateTexts`: the texts of this chat's gate slips (a run's result equal to one is shown by the slip);
  *  - `steps`, `results`, `tasks`, `activity`: the subagents (see `subagents`);
  *  - `turnCalls`, `turnResult`: the developer's current turn (after the last human line), whose Agent calls fan out in parallel;
@@ -317,8 +317,11 @@ export function chatView(
     ),
   );
   const items: Item[] = [...top];
-  for (const r of runs) {
-    const at = items.findIndex((m) => !("rows" in m) && m.id !== undefined && m.id > r.at);
+  // what its features did and asked goes between the chat's own lines, where the log has it
+  const asks = msgs.filter((m) => m.type === "ask" && fids.includes(m.channel));
+  for (const r of [...runs, ...asks]) {
+    const from = "rows" in r ? r.at : (r.id ?? Infinity);
+    const at = items.findIndex((m) => ("rows" in m ? m.at : (m.id ?? -1)) > from);
     items.splice(at < 0 ? items.length : at, 0, r);
   }
   const turn = shown.slice(shown.findLastIndex((m) => m.type === "human") + 1);

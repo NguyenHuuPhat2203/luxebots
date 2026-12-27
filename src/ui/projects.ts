@@ -3,9 +3,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node
 import path from "node:path";
 import type { Brain } from "../brains/brain.ts";
 import { projectDir, projectsOf, userProjectDir } from "../core/home.ts";
+import type { ProjectRow } from "../core/wire.ts";
 import { errorText, isDir, isFile, resolveReal } from "../std/compat.ts";
 import { BadRequest, REPO_HEADER, type Req } from "./http.ts";
 import { buildProject, type Project, type Shared } from "./project.ts";
+import { listSlips } from "./slips.ts";
 
 /** A path that names its folder whatever the server's own is: on Windows with its drive (`\x` is on the server's). */
 const isFull = (p: string): boolean =>
@@ -146,6 +148,16 @@ export class Projects {
   /** What the web UI names a project by: its folder, or on a company server the workspace. */
   label(p: Project): string {
     return this.remote ? p.workspace : p.repo;
+  }
+
+  /** What the web UI lists for `user`: every project they can switch to whose folder is still there, and how many slips wait in it (none in one not built yet). */
+  list(user: string): ProjectRow[] {
+    return this.known(user)
+      .filter((repo) => this.remote || isDir(repo))
+      .map((repo) => {
+        const p = this.built.get(`${user}\u0000${repo}`);
+        return { repo, waiting: p === undefined ? 0 : listSlips(p).length };
+      });
   }
 
   /** Every project built so far. */

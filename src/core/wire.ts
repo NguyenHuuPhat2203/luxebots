@@ -69,6 +69,16 @@ export interface StatusBody {
   setup: string | null;
   /** A newer luxebots, or a newer Claude Code than the machine's, is out (Settings › Account names it); false for who is no admin. */
   updates: boolean;
+  /** The address of the signed-in subscription, to the admin; "" when there is none or it is not known. */
+  email: string;
+  /** Whether a task can go to the whole team (`/settings flows`). */
+  flows: boolean;
+}
+
+/** One row of GET /api/projects: a project the requester can switch to, and how many slips wait for a human in it. */
+export interface ProjectRow {
+  repo: string;
+  waiting: number;
 }
 
 /** The Claude Code installed on the server's machine (`brains/claude_cli.ts`). */

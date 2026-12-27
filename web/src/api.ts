@@ -1,5 +1,6 @@
 // How the page talks to the server: pure, no React, so the transcript's history load (feed.ts) and node's tests use it too.
 import type { Pic } from "./compose.ts";
+import type { Mode } from "./types.ts";
 
 /** A request init that sends `body` as JSON with `method`. */
 export const jsonInit = (method: string, body: unknown): RequestInit => ({
@@ -52,11 +53,11 @@ export const post = <T = Record<string, unknown>>(url: string, body: unknown) =>
  *  `follow_up` waits for the turn to end. `id` is the client's own: `delivered` and the transcript's line name it. */
 export type Sending = { kind?: "steer" | "follow_up"; id?: string };
 
-/** The body of POST /api/lobby: a line typed in `chat`, the model and effort picked, and its images (`name` stays in the browser). */
+/** The body of POST /api/lobby: a line typed in `chat`, the model and effort picked, who a new task goes to, and its images (`name` stays in the browser). */
 export const lobbyBody = (
   text: string,
   chat: string,
-  pick: { model: string; effort: string },
+  pick: { model: string; effort: string; mode?: Mode },
   images: readonly Pick<Pic, "media_type" | "data">[] = [],
   sending: Sending = {},
 ) => ({

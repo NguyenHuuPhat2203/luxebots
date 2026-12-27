@@ -1,6 +1,7 @@
-// The layout of the panes: kept in `localStorage["panes"]`, and what follows from it.
+// The layout of the panes: kept in `localStorage["layout"]`, and what follows from it.
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
+  chatOnly,
   close as closePane,
   even,
   flatten,
@@ -17,7 +18,7 @@ import {
   type Side,
   type Zone,
 } from "./panes";
-import { useStored } from "./useStored";
+import { useStored, useStoredText } from "./useStored";
 
 /** Under this width the panes are one group of tabs. */
 const NARROW = "(max-width: 900px)";
@@ -43,11 +44,11 @@ export type PanesApi = {
   isOpen: (id: PaneId) => boolean;
   /** open it if closed, bring its tab forward either way */
   show: (id: PaneId) => void;
-  /** a key's toggle (Ctrl+B, Ctrl+\): a pane on screen closes, one behind a tab or closed comes to the front. On a narrow
-   *  screen an open pane only changes the tab shown (back to chat when it is the one shown) and leaves the saved layout
-   *  alone; a closed one is opened in the saved layout and brought to the front. A focus the change leaves nowhere goes
-   *  to a tab (`focusAfter`). */
-  toggle: (id: PaneId) => void;
+  /** whether the tools beside the chat are on screen */
+  tools: boolean;
+  /** the tools beside the chat put away or brought back (the button, Ctrl+\); the saved layout stays as it is. On a narrow
+   *  screen it changes the tab shown: the chat, or the team. A focus the change leaves nowhere goes to the chat. */
+  toggleTools: () => void;
   /** the menu's toggle: an open pane closes, a closed one opens */
   setOpen: (id: PaneId, on: boolean) => void;
   reset: () => void;
@@ -65,9 +66,10 @@ export type PanesApi = {
   takeFocus: () => FocusAfter | null;
 };
 
-/** The layout, kept in `localStorage["panes"]`, and what follows from it. The narrow screen's shown tab is not saved. */
+/** The layout, kept in `localStorage["layout"]`, and what follows from it. The narrow screen's shown tab is not saved. */
 export function usePanes(): PanesApi {
-  const [layout, setLayout] = useStored("panes", parse, JSON.stringify);
+  const [layout, setLayout] = useStored("layout", parse, JSON.stringify);
+  const [side, setSide] = useStoredText("tools", "on"); // "off": the tools are put away
   const [pick, setPick] = useState<PaneId>("chat");
   const narrow = useSyncExternalStore(watchNarrow, isNarrow);
   const focusAfter = useRef<FocusAfter | null>(null);
@@ -78,34 +80,28 @@ export function usePanes(): PanesApi {
     },
     [setLayout],
   );
-  const view = useMemo(() => (narrow ? flatten(layout, pick) : layout), [narrow, layout, pick]);
+  const view = useMemo(
+    () => (narrow ? flatten(layout, pick) : side === "off" ? chatOnly(layout) : layout),
+    [narrow, layout, pick, side],
+  );
   const visible = useMemo(() => onScreen(view), [view]);
-  const latest = useRef({ layout, visible, narrow, pick });
-  latest.current = { layout, visible, narrow, pick };
+  const tools = [...visible].some((id) => id !== "chat");
   const show = useCallback(
     (id: PaneId) => {
       setLayout((l) => openPane(l, id));
       setPick(id);
+      if (id !== "chat") setSide("on");
     },
-    [setLayout],
+    [setLayout, setSide],
   );
-  const toggle = useCallback(
-    (id: PaneId) => {
-      const now = latest.current;
-      let to = id; // the tab that takes the focus if the change leaves it nowhere
-      if (now.narrow && isOpen(now.layout, id)) {
-        to = now.pick === id ? "chat" : id;
-        setPick((p) => (p === id ? "chat" : id));
-      } else if (!now.narrow && id !== "chat" && now.visible.has(id)) {
-        to = "chat";
-        setLayout((l) => closePane(l, id));
-      } else show(id);
-      // anything of the pane area can hold the focus that the change takes away: a pane's body, its tab, its menu
-      // button, a splitter beside it
-      if (document.activeElement?.closest(".panes")) focusAfter.current = { id: to, lost: true };
-    },
-    [show, setLayout],
-  );
+  const toggleTools = useCallback(() => {
+    // anything of the pane area can hold the focus that the change takes away: a pane's body, its tab, its menu button
+    if (tools && document.activeElement?.closest(".panes"))
+      focusAfter.current = { id: "chat", lost: true };
+    if (tools) narrow ? setPick("chat") : setSide("off");
+    else if (narrow || onScreen(layout).size === 1) show("work");
+    else setSide("on");
+  }, [tools, narrow, layout, show, setSide]);
   const setOpen = useCallback(
     (id: PaneId, on: boolean) => (on ? show(id) : setLayout((l) => closePane(l, id))),
     [show, setLayout],
@@ -113,33 +109,39 @@ export function usePanes(): PanesApi {
   const reset = useCallback(() => {
     setLayout(initial());
     setPick("chat");
-  }, [setLayout]);
-  useFlipKeys(toggle);
+    setSide("on");
+  }, [setLayout, setSide]);
+  useCtrlKey("\\", toggleTools);
   return useMemo(
-    () => apiOf({ view, narrow, visible, layout, show, toggle, setOpen, reset, edit, focusAfter }),
-    [view, narrow, visible, layout, show, toggle, setOpen, reset, edit],
+    () =>
+      apiOf({
+        ...{ view, narrow, visible, layout, tools, show, toggleTools, setOpen, reset, edit },
+        focusAfter,
+      }),
+    [view, narrow, visible, layout, tools, show, toggleTools, setOpen, reset, edit],
   );
 }
 
-/** Ctrl+\ opens or closes the Office pane and Ctrl+B the Chats pane, from anywhere, the composer too: taken in the
- *  capture phase, like Ctrl+O. */
-function useFlipKeys(toggle: (id: PaneId) => void) {
+/** `fn` on Ctrl and `key`, from anywhere, the composer too: taken in the capture phase, like Ctrl+O. */
+export function useCtrlKey(key: string, fn: () => void) {
   useEffect(() => {
-    const flip = (e: KeyboardEvent) => {
+    const on = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
-      const pane = e.key === "\\" ? "office" : e.key.toLowerCase() === "b" ? "chats" : null;
-      if (pane === null) return;
+      if (e.key.toLowerCase() !== key) return;
       e.preventDefault();
-      toggle(pane);
+      fn();
     };
-    window.addEventListener("keydown", flip, true);
-    return () => window.removeEventListener("keydown", flip, true);
-  }, [toggle]);
+    window.addEventListener("keydown", on, true);
+    return () => window.removeEventListener("keydown", on, true);
+  }, [key, fn]);
 }
 
 /** What `usePanes` hands out: the named edits over `edit`, which sets the layout and may leave a tab to take the focus. */
 function apiOf(
-  s: Pick<PanesApi, "view" | "narrow" | "visible" | "show" | "toggle" | "setOpen" | "reset"> & {
+  s: Pick<
+    PanesApi,
+    "view" | "narrow" | "visible" | "tools" | "show" | "toggleTools" | "setOpen" | "reset"
+  > & {
     layout: Layout;
     edit: (fn: (l: Layout) => Layout, focus?: PaneId) => void;
     focusAfter: { current: FocusAfter | null };
@@ -152,7 +154,8 @@ function apiOf(
     visible: s.visible,
     isOpen: (id) => isOpen(s.layout, id),
     show: s.show,
-    toggle: s.toggle,
+    tools: s.tools,
+    toggleTools: s.toggleTools,
     setOpen: s.setOpen,
     reset: s.reset,
     resize: (path, at, first) => edit((l) => resize(l, path, at, first)),

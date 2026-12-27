@@ -4,22 +4,20 @@
 // invariants: a pane is in the tree at most once, `chat` is always in it, no group is empty, no split has fewer than two
 // kids, the shares of a split sum to 1, and a pane is either in the tree or in `closed`.
 
-/** Where a pane goes when it is opened (or when a saved layout does not know it yet): `left` the list at the left
- *  edge, `main` the conversation, `rail` the column at the right, `dock` under the rail (a tab beside any pane of the
- *  same place that is open). */
-export type Home = "left" | "main" | "rail" | "dock";
+/** Where a pane goes when it is opened (or when a saved layout does not know it yet): `main` the conversation, `tools`
+ *  the column at the right (a tab beside any pane of the same place that is open). */
+export type Home = "main" | "tools";
 
 /** Every pane: its title, its default place and whether the default layout opens it. A new pane is one line here and one
  *  entry in App's pane table. Panes that share a place form one group of tabs in the default layout, in the order of this
  *  table: the first is the tab shown, the others are open behind it (a pane that is not shown is not built, so Office's 3D
  *  scene loads when its tab is picked). */
 export const PANES = {
-  chats: { title: "Chats", home: "left", start: true },
   chat: { title: "Chat", home: "main", start: true },
-  work: { title: "Work", home: "rail", start: true },
-  changes: { title: "Changes", home: "dock", start: true },
-  preview: { title: "Preview", home: "dock", start: true },
-  office: { title: "Office", home: "dock", start: true },
+  work: { title: "Team", home: "tools", start: true },
+  changes: { title: "Changes", home: "tools", start: true },
+  preview: { title: "Preview", home: "tools", start: true },
+  office: { title: "Office", home: "tools", start: true },
 } as const satisfies Record<string, { title: string; home: Home; start: boolean }>;
 
 export type PaneId = keyof typeof PANES;
@@ -38,9 +36,10 @@ export type Zone = Side | "center";
 
 /** The smallest share a kid keeps when a splitter moves. */
 export const MIN_SHARE = 0.08;
-/** The share a pane pinned to a window edge takes, and the share of a pane opened at the edge of its place. */
+/** The share a pane pinned to a window edge takes. */
 const EDGE = 0.25;
-const SHARE: Record<Home, number> = { left: 0.15, main: 0.5, rail: 0.3, dock: 0.3 };
+/** The share of the tools beside the chat. */
+const TOOLS = 0.44;
 
 const homeOf = (id: PaneId): Home => PANES[id].home;
 const isPane = (x: unknown): x is PaneId => typeof x === "string" && Object.hasOwn(PANES, x);
@@ -110,31 +109,14 @@ function beside(t: Tree, fresh: Tree, side: Side, share: number): Tree {
 }
 
 /** The default layout of `table` (the panes' table; a parameter so a test can try another one): the panes whose `start`
- *  is set, each in its place: the list, the chat, then the rail with the dock under it. */
+ *  is set, each in its place: the chat, then the tools as one group of tabs. */
 export function initial(table: Record<PaneId, { home: Home; start: boolean }> = PANES): Layout {
   const start = IDS.filter((id) => table[id].start);
-  const at = (h: Home): Tree | null => {
+  const at = (h: Home): Tree => {
     const ids = start.filter((id) => table[id].home === h);
-    return ids.length ? { kind: "tabs", ids, active: ids[0] } : null;
+    return { kind: "tabs", ids, active: ids[0] };
   };
-  const stack = (dir: "row" | "col", parts: [Tree | null, number][]) => {
-    const there = parts.filter((p): p is [Tree, number] => p[0] !== null);
-    return tidy({
-      kind: "split",
-      dir,
-      kids: there.map((p) => p[0]),
-      sizes: there.map((p) => p[1]),
-    });
-  };
-  const rail = stack("col", [
-    [at("rail"), 0.6],
-    [at("dock"), 0.4],
-  ]);
-  const root = stack("row", [
-    [at("left"), 0.15],
-    [at("main"), 0.55],
-    [rail, 0.3],
-  ]);
+  const root = tidy(beside(at("main"), at("tools"), "right", TOOLS));
   return { root: root ?? solo("chat"), closed: IDS.filter((id) => !table[id].start) };
 }
 
@@ -182,20 +164,12 @@ export function close(l: Layout, id: PaneId): Layout {
 }
 
 /** `id` open and, when `front`, in front: an open pane's tab comes forward; a closed one goes to its place, as a tab of the
- *  group of a pane of the same place when one is open (`home` says each pane's place; the tab comes forward unless `front`
- *  is false), else at the edge of the window that place is (the dock goes under the rail when there is one). */
-export function open(
-  l: Layout,
-  id: PaneId,
-  home: (id: PaneId) => Home = homeOf,
-  front = true,
-): Layout {
+ *  group of a pane of the same place when one is open (the tab comes forward unless `front` is false), else at the right
+ *  edge of the window. */
+export function open(l: Layout, id: PaneId, front = true): Layout {
   if (isOpen(l, id)) return activate(l, id);
   const closed = l.closed.filter((c) => c !== id);
-  const here = paneIds(l.root);
-  const mate = here.find((x) => home(x) === home(id));
-  const h = home(id);
-  const rail = here.find((x) => home(x) === "rail");
+  const mate = paneIds(l.root).find((x) => homeOf(x) === homeOf(id));
   const root =
     mate !== undefined
       ? mapGroup(l.root, mate, (g) => ({
@@ -203,9 +177,7 @@ export function open(
           ids: [...g.ids, id],
           active: front ? id : g.active,
         }))
-      : h === "dock" && rail !== undefined
-        ? mapGroup(l.root, rail, (g) => beside(g, solo(id), "bottom", 0.4))
-        : beside(l.root, solo(id), h === "left" ? "left" : "right", SHARE[h]);
+      : beside(l.root, solo(id), "right", TOOLS);
   return { root: tidy(root) ?? l.root, closed };
 }
 
@@ -288,6 +260,9 @@ export function beyond<T>(
   return undefined;
 }
 
+/** The chat alone, its tools put away: what is saved is not touched. */
+export const chatOnly = (l: Layout): Layout => ({ root: solo("chat"), closed: l.closed });
+
 /** A narrow screen: one group with every open pane, `pick` shown (chat when `pick` is not open). The saved layout is not touched. */
 export function flatten(l: Layout, pick: PaneId): Layout {
   const ids = paneIds(l.root);
@@ -331,7 +306,7 @@ function read(x: unknown): Tree | null {
   return { kind: "split", dir: x.dir, kids: read1 as Tree[], sizes };
 }
 
-/** The layout saved as text (`localStorage["panes"]`): the default when it is missing or broken, else what was saved,
+/** The layout saved as text (`localStorage["layout"]`): the default when it is missing or broken, else what was saved,
  *  with panes this build no longer has dropped, and every pane it does not know that the human has not closed opened at
  *  its place (as a tab behind the one shown when its place has a group already: a pane the human did not ask for does not
  *  take the screen from the one they were looking at). */
@@ -358,7 +333,6 @@ export function parse(raw: string | null): Layout {
     root,
     closed: [...new Set(data.closed.filter(isPane))].filter((c) => !here.includes(c)),
   };
-  for (const id of IDS)
-    if (!isOpen(l, id) && !l.closed.includes(id)) l = open(l, id, homeOf, false);
+  for (const id of IDS) if (!isOpen(l, id) && !l.closed.includes(id)) l = open(l, id, false);
   return l;
 }

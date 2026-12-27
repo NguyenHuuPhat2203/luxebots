@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   activate,
   beyond,
+  chatOnly,
   clampShare,
   close,
   even,
@@ -81,31 +82,34 @@ function sound(l: Layout) {
   return l;
 }
 
-// Four panes, every one a group of its own, for the operations that move them around (Changes and Preview are closed).
-const four = () => lay(row(tabs(["chats"]), tabs(["chat"]), col(tabs(["work"]), tabs(["office"]))));
-// The first three columns with the dock panes closed: what the default layout was before Changes and Preview came.
-const tabsOnly = () => lay(tabs(["chat"]), ["chats", "work", "office"]);
+// Four panes, every one a group of its own, for the operations that move them around (Preview is closed).
+const four = () =>
+  lay(row(tabs(["changes"]), tabs(["chat"]), col(tabs(["work"]), tabs(["office"]))));
+const tabsOnly = () => lay(tabs(["chat"]), ["changes", "work", "office"]);
+const three = () => lay(row(tabs(["changes"]), tabs(["chat"]), tabs(["work"])));
+// The chat with the team alone beside it.
 const quiet = () => close(close(close(initial(), "changes"), "preview"), "office");
 
 test("test_the_default_layout_the_pane_table_the_tabs_on_screen_the_drop_zones_and_the_group_order_are_what_the_screen_shows", () => {
-  // the default layout is a list the chat and a work rail with changes preview and the office as tabs under it
+  // the default layout is the chat with its tools in one group beside it
   {
     const l = sound(initial());
-    assert.equal(show(l.root), "row(chats,chat,col(work,{changes*,preview,office}))");
+    assert.equal(show(l.root), "row(chat,{work*,changes,preview,office})");
     assert.deepEqual(l.closed, []);
-    assert.ok(l.root.kind === "split" && l.root.sizes[1] > l.root.sizes[0]); // the chat is the wide one
-    // Changes is the tab shown: Preview and the Office are open behind it, so the Office's scene is not built
-    assert.deepEqual([...onScreen(l)].sort(), ["changes", "chat", "chats", "work"]);
+    assert.ok(l.root.kind === "split" && l.root.sizes[0] > l.root.sizes[1]); // the chat is the wide one
+    // the team is the tab shown: the Office is open behind it, so its scene is not built
+    assert.deepEqual([...onScreen(l)].sort(), ["chat", "work"]);
+    // the tools put away: only the chat is drawn, and what is saved is the same
+    assert.equal(show(chatOnly(l).root), "chat");
   }
   // only the active tab of each group is on screen
   {
-    const l = lay(row(tabs(["chats", "work"], "work"), tabs(["chat", "office"], "chat")));
+    const l = lay(row(tabs(["changes", "work"], "work"), tabs(["chat", "office"], "chat")));
     assert.deepEqual([...onScreen(l)].sort(), ["chat", "work"]);
-    assert.deepEqual([...onScreen(initial())].sort(), ["changes", "chat", "chats", "work"]);
   }
   for (const id of Object.keys(PANES) as PaneId[]) {
     assert.ok(PANES[id].title.length > 0);
-    assert.ok(["left", "main", "rail", "dock"].includes(PANES[id].home));
+    assert.ok(["main", "tools"].includes(PANES[id].home));
   }
   assert.equal(PANES.chat.start, true);
   assert.equal(zoneAt(0.5, 0.5), "center");
@@ -120,10 +124,10 @@ test("test_the_default_layout_the_pane_table_the_tabs_on_screen_the_drop_zones_a
   assert.equal(zoneAt(1.5, 0.5), "right");
   // the groups are listed in screen order
   {
-    const l = lay(row(tabs(["chats"]), tabs(["chat", "work"]), col(tabs(["office"]))));
+    const l = lay(row(tabs(["changes"]), tabs(["chat", "work"]), col(tabs(["office"]))));
     assert.deepEqual(
       groups(l.root).map((g) => g.ids),
-      [["chats"], ["chat", "work"], ["office"]],
+      [["changes"], ["chat", "work"], ["office"]],
     );
   }
   // edges: the drop zones at the exact quarter lines and at the corners
@@ -139,37 +143,37 @@ test("test_moving_a_pane_joins_a_group_splits_one_or_pins_it_to_the_window_edge"
   // dropping on the middle of a group joins its tabs
   {
     const l = sound(move(four(), "office", "work", "center"));
-    assert.equal(show(l.root), "row(chats,chat,{work,office*})");
-    const sole = sound(move(four(), "chats", "chat", "center"));
-    assert.equal(show(sole.root), "row({chat,chats*},col(work,office))"); // the emptied group is gone, not left blank
+    assert.equal(show(l.root), "row(changes,chat,{work,office*})");
+    const sole = sound(move(four(), "changes", "chat", "center"));
+    assert.equal(show(sole.root), "row({chat,changes*},col(work,office))"); // the emptied group is gone, not left blank
   }
   // dropping on an edge splits the group that side and the pane is the new half
   {
     const side = (zone: "left" | "right" | "top" | "bottom") =>
       show(sound(move(four(), "office", "chat", zone)).root);
-    assert.equal(side("left"), "row(chats,office,chat,work)");
-    assert.equal(side("right"), "row(chats,chat,office,work)");
-    assert.equal(side("top"), "row(chats,col(office,chat),work)");
-    assert.equal(side("bottom"), "row(chats,col(chat,office),work)");
+    assert.equal(side("left"), "row(changes,office,chat,work)");
+    assert.equal(side("right"), "row(changes,chat,office,work)");
+    assert.equal(side("top"), "row(changes,col(office,chat),work)");
+    assert.equal(side("bottom"), "row(changes,col(chat,office),work)");
   }
   // a split next to one that runs the same way joins it and splits its share
   {
-    const l = sound(move(four(), "chats", "work", "bottom"));
-    assert.equal(show(l.root), "row(chat,col(work,chats,office))"); // not col(col(work,chats),office)
+    const l = sound(move(four(), "changes", "work", "bottom"));
+    assert.equal(show(l.root), "row(chat,col(work,changes,office))"); // not col(col(work,changes),office)
     const inner = l.root.kind === "split" ? l.root.kids[1] : null;
     assert.ok(inner?.kind === "split");
     if (inner?.kind !== "split") return;
-    assert.deepEqual(inner.sizes, [0.25, 0.25, 0.5]); // work and chats share what work had
+    assert.deepEqual(inner.sizes, [0.25, 0.25, 0.5]); // work and changes share what work had
   }
   // a tab can leave its own group and dropping it on itself changes nothing
   {
-    const joined = lay(row(tabs(["chats"]), tabs(["chat", "work"], "work")), ["office"]);
+    const joined = lay(row(tabs(["changes"]), tabs(["chat", "work"], "work")), ["office"]);
     const out = sound(move(joined, "work", "chat", "right"));
-    assert.equal(show(out.root), "row(chats,chat,work)");
+    assert.equal(show(out.root), "row(changes,chat,work)");
     assert.equal(move(joined, "work", "chat", "center"), joined); // its own group's middle
     assert.equal(move(joined, "work", "work", "left"), joined);
     const alone = four();
-    assert.equal(move(alone, "chats", "chats", "right"), alone);
+    assert.equal(move(alone, "changes", "changes", "right"), alone);
   }
   // a pane that is not open cannot be moved
   {
@@ -181,16 +185,16 @@ test("test_moving_a_pane_joins_a_group_splits_one_or_pins_it_to_the_window_edge"
   {
     const edge = (side: "left" | "right" | "top" | "bottom") =>
       show(sound(moveToEdge(four(), "work", side)).root);
-    assert.equal(edge("left"), "row(work,chats,chat,office)");
-    assert.equal(edge("right"), "row(chats,chat,office,work)");
-    assert.equal(edge("top"), "col(work,row(chats,chat,office))");
-    assert.equal(edge("bottom"), "col(row(chats,chat,office),work)");
+    assert.equal(edge("left"), "row(work,changes,chat,office)");
+    assert.equal(edge("right"), "row(changes,chat,office,work)");
+    assert.equal(edge("top"), "col(work,row(changes,chat,office))");
+    assert.equal(edge("bottom"), "col(row(changes,chat,office),work)");
     const l = quiet();
     assert.equal(
-      moveToEdge(lay(tabs(["chat"]), ["chats", "work", "office"]), "chat", "left").root.kind,
+      moveToEdge(lay(tabs(["chat"]), ["changes", "work", "office"]), "chat", "left").root.kind,
       "tabs",
     ); // nothing else to pin beside
-    assert.equal(show(sound(moveToEdge(l, "chat", "left")).root), "row(chat,chats,work)");
+    assert.equal(show(sound(moveToEdge(l, "chat", "left")).root), "row(chat,work)");
   }
   // edges: a pane that is not open as the target, one pane left alone, a tab moved onto a group of its own kind
   const q = quiet();
@@ -198,11 +202,11 @@ test("test_moving_a_pane_joins_a_group_splits_one_or_pins_it_to_the_window_edge"
   const lone = tabsOnly();
   assert.equal(move(lone, "chat", "chat", "left"), lone);
   assert.equal(moveToEdge(lone, "chat", "top"), lone);
-  const three = sound(move(four(), "work", "office", "center"));
-  assert.equal(show(three.root), "row(chats,chat,{office,work*})");
+  const joined = sound(move(four(), "work", "office", "center"));
+  assert.equal(show(joined.root), "row(changes,chat,{office,work*})");
   assert.equal(
-    show(sound(move(three, "work", "chats", "top")).root),
-    "row(col(work,chats),chat,office)",
+    show(sound(move(joined, "work", "changes", "top")).root),
+    "row(col(work,changes),chat,office)",
   );
 });
 
@@ -210,24 +214,24 @@ test("test_closing_a_pane_keeps_chat_gives_the_share_to_the_others_and_activates
   // closing a pane puts it in the closed list and chat cannot be closed
   {
     const l = sound(close(four(), "office"));
-    assert.equal(show(l.root), "row(chats,chat,work)"); // the split of one is gone
-    assert.deepEqual(l.closed, ["changes", "preview", "office"]);
+    assert.equal(show(l.root), "row(changes,chat,work)"); // the split of one is gone
+    assert.deepEqual(l.closed, ["preview", "office"]);
     const f = four();
     assert.equal(close(f, "chat"), f);
     const shut = sound(close(close(f, "work"), "office"));
-    assert.deepEqual(shut.closed.sort(), ["changes", "office", "preview", "work"]);
+    assert.deepEqual(shut.closed.sort(), ["office", "preview", "work"]);
     assert.equal(close(shut, "office"), shut); // already closed
   }
   // closing the active tab activates another of its group
   {
-    const l = lay(row(tabs(["chat", "work", "office"], "work"), tabs(["chats"])));
+    const l = lay(row(tabs(["chat", "work", "office"], "work"), tabs(["changes"])));
     const out = sound(close(l, "work"));
-    assert.equal(show(out.root), "row({chat*,office},chats)");
-    assert.deepEqual(out.closed, ["changes", "preview", "work"]);
+    assert.equal(show(out.root), "row({chat*,office},changes)");
+    assert.deepEqual(out.closed, ["preview", "work"]);
   }
   // closing the last pane of a column gives its share to the others
   {
-    const l = lay(col(tabs(["chats"]), tabs(["work"]), tabs(["office"])), []);
+    const l = lay(col(tabs(["changes"]), tabs(["work"]), tabs(["office"])), []);
     const withChat = lay(row(tabs(["chat"]), l.root));
     const out = sound(close(withChat, "work"));
     const split = out.root;
@@ -239,47 +243,33 @@ test("test_closing_a_pane_keeps_chat_gives_the_share_to_the_others_and_activates
   }
   // edges: closing and reopening every pane but chat leaves only chat; a closed list keeps the order it was closed in
   let all = four();
-  for (const id of ["chats", "work", "office"] as const) all = sound(close(all, id));
+  for (const id of ["changes", "work", "office"] as const) all = sound(close(all, id));
   assert.equal(show(all.root), "chat");
-  assert.deepEqual(all.closed, ["changes", "preview", "chats", "work", "office"]);
+  assert.deepEqual(all.closed, ["preview", "changes", "work", "office"]);
   assert.equal(close(all, "chat"), all);
 });
 
 test("test_opening_a_pane_puts_it_where_its_kind_lives_in_front_or_behind_the_shown_tab", () => {
-  // a pane opens as a tab beside one of its kind when there is one
+  // a tool opens as a tab beside another one, in front
   {
-    // the panes the table has do not share a place yet: say that Office and Work do
-    const home = (id: PaneId) => (id === "office" ? "rail" : PANES[id].home);
-    const out = sound(open(quiet(), "office", home));
-    assert.equal(show(out.root), "row(chats,chat,{work,office*})");
-  }
-  // opening a closed pane puts it back at its default place
-  {
-    // Office is a dock pane: under the Work rail
-    assert.equal(show(sound(open(quiet(), "office")).root), "row(chats,chat,col(work,office))");
-    // and as a tab of the dock group when one of its kind is open, in front
-    const tabbed = sound(open(close(initial(), "office"), "office"));
-    assert.equal(show(tabbed.root), "row(chats,chat,col(work,{changes,preview,office*}))");
-    // with no rail it takes the right edge
-    const noRail = sound(close(quiet(), "work"));
-    assert.equal(show(sound(open(noRail, "office")).root), "row(chats,chat,office)");
-    // Chats goes to the left edge, even when the layout was rearranged
-    const moved = sound(close(moveToEdge(quiet(), "work", "left"), "chats"));
-    assert.equal(show(sound(open(moved, "chats")).root), "row(chats,work,chat)");
+    assert.equal(show(sound(open(quiet(), "office")).root), "row(chat,{work,office*})");
     assert.deepEqual(sound(open(quiet(), "office")).closed, ["changes", "preview"]);
+    // with none open it takes the right edge
+    const none = sound(close(quiet(), "work"));
+    assert.equal(show(sound(open(none, "office")).root), "row(chat,office)");
   }
   // a pane that joins a group without being asked for stays behind the shown tab
   {
-    const l = lay(col(tabs(["chat", "office"], "office")), ["changes", "preview", "chats", "work"]);
-    assert.equal(show(open(l, "changes", undefined, false).root), "{chat,office*,changes}");
+    const l = lay(tabs(["chat", "office"], "office"));
+    assert.equal(show(open(l, "changes", false).root), "{chat,office*,changes}");
     assert.equal(show(open(l, "changes").root), "{chat,office,changes*}");
   }
   // opening an open pane brings its tab forward
   {
-    const l = lay(row(tabs(["chats"]), tabs(["chat", "work"], "chat")), ["office"]);
+    const l = lay(row(tabs(["changes"]), tabs(["chat", "work"], "chat")), ["office"]);
     const out = sound(open(l, "work"));
-    assert.equal(show(out.root), "row(chats,{chat,work*})");
-    assert.equal(show(sound(activate(l, "work")).root), "row(chats,{chat,work*})");
+    assert.equal(show(out.root), "row(changes,{chat,work*})");
+    assert.equal(show(sound(activate(l, "work")).root), "row(changes,{chat,work*})");
     assert.equal(activate(l, "office"), l); // a closed pane has no tab to bring forward
   }
 });
@@ -287,7 +277,7 @@ test("test_opening_a_pane_puts_it_where_its_kind_lives_in_front_or_behind_the_sh
 test("test_resizing_keeps_the_total_and_the_minimum_share_and_reaches_a_nested_split", () => {
   // resizing moves the boundary between two kids and keeps the total
   {
-    const l = initial();
+    const l = three();
     const out = sound(resize(l, [], 0, 0.3));
     assert.ok(out.root.kind === "split");
     if (out.root.kind !== "split" || l.root.kind !== "split") return;
@@ -298,9 +288,9 @@ test("test_resizing_keeps_the_total_and_the_minimum_share_and_reaches_a_nested_s
   }
   // a kid never shrinks below its minimum share
   {
-    const small = resize(initial(), [], 1, 0);
+    const small = resize(three(), [], 1, 0);
     assert.ok(small.root.kind === "split" && small.root.sizes[1] > 0.05);
-    const big = sound(resize(initial(), [], 1, 5));
+    const big = sound(resize(three(), [], 1, 5));
     assert.ok(big.root.kind === "split" && big.root.sizes[2] > 0.05);
   }
   // a drag clamps its share the way a resize does
@@ -310,8 +300,8 @@ test("test_resizing_keeps_the_total_and_the_minimum_share_and_reaches_a_nested_s
     assert.equal(clampShare(0.6, -1), MIN_SHARE);
     assert.equal(clampShare(0.6, 5), 0.6 - MIN_SHARE);
     assert.equal(clampShare(0.1, 0.09), 0.05); // two kids that cannot both have the minimum share it between them
-    const l = initial();
-    if (l.root.kind !== "split") return assert.fail("the default layout is a split");
+    const l = three();
+    if (l.root.kind !== "split") return assert.fail("three panes are a split");
     const total = l.root.sizes[0] + l.root.sizes[1];
     for (const first of [-1, 0.05, 0.3, 5]) {
       const out = resize(l, [], 0, first);
@@ -329,13 +319,13 @@ test("test_resizing_keeps_the_total_and_the_minimum_share_and_reaches_a_nested_s
   }
   // evening out makes every kid of a split equal
   {
-    const l = sound(even(initial(), []));
+    const l = sound(even(three(), []));
     assert.ok(l.root.kind === "split");
     if (l.root.kind === "split")
       for (const s of l.root.sizes) assert.ok(Math.abs(s - 1 / 3) < 1e-9);
   }
   // edges: a share that is not a number, a kid that is not there, a path through a group of tabs, a split that is a single path
-  const base = initial();
+  const base = three();
   assert.equal(resize(base, [], 0, Number.NaN), base);
   assert.equal(resize(base, [], 0, Number.POSITIVE_INFINITY), base);
   assert.equal(resize(base, [], -1, 0.3), base);
@@ -370,7 +360,7 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
       JSON.stringify({ root: null, closed: [] }),
       JSON.stringify({ root: { kind: "tabs", ids: [], active: "chat" }, closed: [] }),
       JSON.stringify({
-        root: { kind: "tabs", ids: ["chats", "work"], active: "chats" },
+        root: { kind: "tabs", ids: ["changes", "work"], active: "changes" },
         closed: [],
       }), // no chat
       JSON.stringify({ root: tabs(["chat", "chat"]), closed: [] }), // twice
@@ -409,45 +399,17 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
     ];
     for (const raw of bad) assert.deepEqual(parse(raw), dflt, String(raw));
   }
-  // a pane the saved layout does not know and the human has not closed appears at its default place
+  // a pane the saved layout does not know and the human has not closed joins the tools, behind the shown one
   {
-    // saved by an older build that had only Chat and Work, nothing closed
     const old = JSON.stringify({ root: row(tabs(["chat"]), tabs(["work"])), closed: [] });
-    assert.equal(
-      show(sound(parse(old)).root),
-      "row(chats,chat,col(work,{changes*,preview,office}))",
-    );
-    // the same save with the Office closed by hand: the list still comes, the Office does not
-    const kept = JSON.stringify({ root: row(tabs(["chat"]), tabs(["work"])), closed: ["office"] });
-    assert.equal(show(sound(parse(kept)).root), "row(chats,chat,col(work,{changes*,preview}))");
-  }
-  // a layout saved before changes and preview shows them under work and the office stays where it was
-  {
-    // the first build of the panes: three columns, the Office closed
-    const first = JSON.stringify({
-      root: row(tabs(["chats"]), tabs(["chat"]), tabs(["work"])),
-      closed: ["office"],
+    assert.equal(show(sound(parse(old)).root), "row(chat,{work*,changes,preview,office})");
+    const kept = JSON.stringify({
+      root: row(tabs(["chat"]), tabs(["office"])),
+      closed: ["changes", "work"],
     });
-    const l = sound(parse(first));
-    assert.equal(show(l.root), "row(chats,chat,col(work,{changes*,preview}))"); // Changes is the tab shown
-    assert.deepEqual(l.closed, ["office"]);
-    // the Office was open as a tab of Work's group, and the shown one: the new panes join its tabs behind it
-    const tab = JSON.stringify({
-      root: row(tabs(["chats"]), tabs(["chat"]), tabs(["work", "office"], "office")),
-      closed: [],
-    });
-    const joined = sound(parse(tab));
-    assert.equal(show(joined.root), "row(chats,chat,{work,office*,changes,preview})");
-    assert.deepEqual([...onScreen(joined)].sort(), ["chats", "chat", "office"].sort());
-    // the Office in a group of its own at the right edge stays there; the new panes go under Work
-    const edge = JSON.stringify({
-      root: row(tabs(["chats"]), tabs(["chat"]), tabs(["work"]), tabs(["office"])),
-      closed: [],
-    });
-    assert.equal(show(sound(parse(edge)).root), "row(chats,chat,work,{office*,changes,preview})");
-    // a pane the human closed is not brought back
-    const shut = JSON.stringify({ root: tabs(["chat"]), closed: ["changes"] });
-    assert.ok(sound(parse(shut)).closed.includes("changes"));
+    const l = sound(parse(kept));
+    assert.equal(show(l.root), "row(chat,{office*,preview})"); // what the human closed is not brought back
+    assert.deepEqual(l.closed, ["changes", "work"]);
   }
   // a pane the human closed stays closed when the layout is loaded
   {
@@ -460,14 +422,14 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
   {
     const saved = JSON.stringify({
       root: row(
-        tabs(["chats"]),
+        tabs(["changes"]),
         tabs(["chat"]),
         tabs(["work", "terminal" as PaneId], "terminal" as PaneId),
       ),
       closed: ["office", "files"],
     });
     const l = sound(parse(saved));
-    assert.equal(show(l.root), "row(chats,chat,col(work,{changes*,preview}))");
+    assert.equal(show(l.root), "row({changes*,preview},chat,work)");
     assert.deepEqual(l.closed, ["office"]);
   }
   // a pane both open and closed in the save is open
@@ -502,7 +464,7 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
   assert.deepEqual(parse('"chat"'), initial());
   assert.deepEqual(parse("true"), initial());
   const only = sound(parse(JSON.stringify({ root: tabs(["chat"]), closed: [] })));
-  assert.ok(["chats", "chat", "work"].every((id) => paneIds(only.root).includes(id as PaneId)));
+  assert.ok(["changes", "chat", "work"].every((id) => paneIds(only.root).includes(id as PaneId)));
 });
 
 test("test_a_narrow_screen_flattens_the_layout_and_a_default_group_keeps_the_shown_tab_in_front", () => {
@@ -512,14 +474,7 @@ test("test_a_narrow_screen_flattens_the_layout_and_a_default_group_keeps_the_sho
     const n = flatten(l, "chat");
     assert.ok(n.root.kind === "tabs");
     if (n.root.kind !== "tabs") return;
-    assert.deepEqual([...n.root.ids].sort(), [
-      "changes",
-      "chat",
-      "chats",
-      "office",
-      "preview",
-      "work",
-    ]);
+    assert.deepEqual([...n.root.ids].sort(), ["changes", "chat", "office", "preview", "work"]);
     assert.equal(n.root.active, "chat");
     assert.deepEqual([...onScreen(n)], ["chat"]);
     assert.equal(n.closed.length, 0);
@@ -528,21 +483,21 @@ test("test_a_narrow_screen_flattens_the_layout_and_a_default_group_keeps_the_sho
     assert.deepEqual([...onScreen(flatten(l, "preview"))], ["preview"]);
     assert.deepEqual([...onScreen(flatten(close(l, "office"), "office"))], ["chat"]);
     // the wide layout was not touched
-    assert.equal(show(l.root), "row(chats,chat,col(work,{changes*,preview,office}))");
+    assert.equal(show(l.root), "row(chat,{work*,changes,preview,office})");
   }
   // a pane can sit in a default group behind the tab that is shown
   {
-    // a table where Office starts open in the rail with Work, and the dock panes are closed: Work is first in the table, so it is the tab shown
+    // a table where only Work and Office start open: Work is first in the table, so it is the tab shown
     const table = {
       ...PANES,
       changes: { ...PANES.changes, start: false },
       preview: { ...PANES.preview, start: false },
-      office: { ...PANES.office, home: "rail", start: true },
+      office: PANES.office,
     } as const;
     const l = sound(initial(table));
-    assert.equal(show(l.root), "row(chats,chat,{work*,office})");
+    assert.equal(show(l.root), "row(chat,{work*,office})");
     assert.deepEqual(l.closed, ["changes", "preview"]);
-    assert.deepEqual([...onScreen(l)].sort(), ["chat", "chats", "work"]); // Office is open but not on screen
+    assert.deepEqual([...onScreen(l)].sort(), ["chat", "work"]); // Office is open but not on screen
     // a save of that layout comes back the same
     assert.deepEqual(parse(JSON.stringify(l)), l);
   }

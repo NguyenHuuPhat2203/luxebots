@@ -103,6 +103,7 @@ export default function Memory(p: { ping: object | null }) {
     <div className="pop" ref={box}>
       <button
         type="button"
+        className="ib"
         title="What the agents remember"
         aria-label="Agent memory"
         aria-expanded={open}

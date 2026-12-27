@@ -633,7 +633,12 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
     const [gate, request, stopped] = rows.need;
     assert.deepEqual(
       [gate.head, gate.sub, gate.when, gate.open],
-      ["Plan ready", "A plan · g1", "gate", { kind: "slip", id: "g1|gate:plan:", chat: "web:c1" }],
+      [
+        "The plan is ready for you",
+        "A plan · g1",
+        "gate",
+        { kind: "slip", id: "g1|gate:plan:", chat: "web:c1" },
+      ],
     );
     assert.deepEqual(
       [request.head, request.sub, request.when, request.open],

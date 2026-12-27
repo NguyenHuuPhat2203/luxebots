@@ -12,6 +12,7 @@ import {
   entries,
   fmtBytes,
   fmtDur,
+  folded,
   foundCount,
   globPaths,
   grepTree,
@@ -29,11 +30,13 @@ import {
   readRange,
   relPath,
   rowIndex,
+  type Steps,
   sameBlock,
   sameReads,
   sameTasks,
   sameThought,
   spoken,
+  stepsText,
   type TaskGroup,
   type Thought,
   target,
@@ -599,4 +602,39 @@ test("test_text_of_a_tool_answer_is_cut_into_lines_counted_and_named_without_sur
   assert.equal(moreTail(7, 10, 17), "… (7 earlier lines, showing 10 of 17)");
   assert.equal(KEPT.head(3), "… 3 more lines not kept");
   assert.equal(KEPT.tail(3), "… 3 earlier lines not kept");
+});
+
+test("test_what_an_agent_did_between_two_things_it_said_is_one_line_that_counts_it", () => {
+  const items = [
+    human(),
+    trace("text", { text: "hm", input: { thinking: true } }),
+    use("Read", "r1", { file_path: "a.ts" }),
+    use("Read", "r2", { file_path: "a.ts" }),
+    use("Grep", "g", { pattern: "x" }),
+    use("Edit", "e1", { file_path: "a.ts" }),
+    use("Edit", "e2", { file_path: "b.ts" }),
+    use("Bash", "b", { command: "npm test" }),
+    res("b", "boom", { is_error: true }),
+    use("TodoWrite", "t", { todos: [] }),
+    trace("text", { text: "Done." }),
+    use("remember", "m"),
+    use("Bash", "o", { command: "ls" }),
+    trace("tool_use", { tool: "Read", call: "q", role: "quality-assurance", input: {} }),
+  ] as ChannelMsg[];
+  const lines = folded(entries(items, false));
+  const steps = lines.filter((e): e is Steps => "type" in e && e.type === "steps");
+  assert.deepEqual(kinds(lines as Entry[]), ["human", "steps", "text", "steps", "steps"]);
+  assert.deepEqual(steps.map(stepsText), [
+    "Read 1 file, searched 1 time, changed 2 files, ran 1 command, 1 failed", // a file counts once; the list it kept does not
+    "Ran 1 command, used 1 other tool",
+    "Read 1 file", // another agent's: a line of its own
+  ]);
+  assert.equal(steps[0].row, steps[0].of[0].type === "thought" ? steps[0].of[0].row.id : -1);
+  const thought = folded(entries(items.slice(0, 2), false))[1] as Steps;
+  assert.equal(stepsText(thought), "Thought");
+  // a subagent's card is no step: it stands on its own and parts what is around it
+  const crew = folded(
+    entries([human(), use("Bash", "x"), use("Agent", "s"), use("Bash", "y")], true),
+  );
+  assert.deepEqual(kinds(crew as Entry[]), ["human", "steps", "tasks", "steps"]);
 });

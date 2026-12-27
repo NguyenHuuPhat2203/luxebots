@@ -1,6 +1,6 @@
 /**
  * What humans saw: per channel (a chat or a feature), the traces, asks and notes of the
- * UI log, which `/search` and the Chats pane read. Never replayed into state.
+ * UI log, which `/search` and the task list read. Never replayed into state.
  */
 import { DatabaseSync } from "node:sqlite";
 import { type Json, pyDumps, unixNow } from "../std/compat.ts";
@@ -74,7 +74,7 @@ function around(body: string, at: number, width: number): string {
 /** A line of a chat that matched `UiLog.find`: `text` is a snippet around the match. */
 export interface ChatHit {
   chat: string;
-  /** the chat's first line, as the Chats pane titles it */
+  /** the chat's first line, as the task list titles it */
   title: string;
   type: "human" | "trace" | "notify";
   /** the agent that said it, for a trace line */
@@ -183,7 +183,7 @@ export class UiLog {
    * The chat `to` as a fork of `from` before its log row `before`: a first line that says so (its
    * `title` is the original's, marked), then a copy of every earlier line but the slips (a card
    * waits in the chat it was put to). Returns the copied lines. `from` is not changed.
-   * ponytail: the copied results keep their cost, so the Chats pane's cost of a fork counts what
+   * ponytail: the copied results keep their cost, so the cost shown for a fork counts what
    * it inherited; a flag on the copy when that matters.
    */
   fork(from: string, to: string, before: number): ChannelMsg[] {

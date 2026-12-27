@@ -41,7 +41,7 @@ For one file without installing, `npm run package` makes `release/luxebots-<vers
 
 Open the address, go to Settings, Account, and sign in with a subscription or an API key (one at a time). Keys, sign-in codes and bot tokens are entered in the web UI only.
 
-A chat typed in the web UI works in `workspaces/` under the folder the server started in. To work in another repo, pick it in the Workspace box (Open a folder).
+A chat typed in the web UI works in `workspaces/` under the folder the server started in. To work in another repo, press + under the projects at the left (Add a project).
 
 ## Where you can chat
 

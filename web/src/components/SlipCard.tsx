@@ -6,15 +6,19 @@ import {
   changeOf,
   checksNote,
   choices,
+  criteriaOf,
   oneLine,
+  planOf,
   reasonHint,
   reasonRequired,
   slipId,
+  slipTitle,
   toolOf,
 } from "../slips.ts";
 import { fileNotes } from "../changes.ts";
 import { checkText } from "../fmt.ts";
-import { GateHead, GateShots, shotsOf } from "./GateRecord.tsx";
+import Face from "./Face.tsx";
+import { GateShots, shotsOf } from "./GateRecord.tsx";
 
 /** What a chat's developer left since the last approval: the files with their lines, what keeps it for a human, the
  *  state of the checks. */
@@ -61,6 +65,26 @@ function ChangeBody({ slip }: { slip: SlipMsg }) {
         </>
       )}
     </div>
+  );
+}
+
+/** What a spec asks for or what a plan gives to whom, in short; the details hold the rest. */
+function PaperBody({ slip }: { slip: SlipMsg }) {
+  const tasks = planOf(slip);
+  const criteria = criteriaOf(slip);
+  if (!tasks.length && !criteria.length) return null;
+  return (
+    <ol className={tasks.length ? "ask-plan" : "ask-plan criteria"}>
+      {tasks.map((t) => (
+        <li key={t.id}>
+          <Face name={t.role} size={30} />
+          <span>{t.text}</span>
+        </li>
+      ))}
+      {criteria.map((c) => (
+        <li key={c}>{c}</li>
+      ))}
+    </ol>
   );
 }
 
@@ -163,17 +187,20 @@ export default function SlipCard(p: {
   };
   return (
     <div className={`ask${done !== null ? " off" : ""}`} aria-busy={sending}>
-      <GateHead kind={slip.kind} gate={slip.gate} fid={p.fid}>
+      <div className="ask-title">
+        <h2>{slipTitle(slip)}</h2>
+        {p.fid && <small>{p.fid}</small>}
         {done !== null ? (
           <span className="ask-stamp">{done ? "Approved" : tool ? "Denied" : "Rejected"}</span>
         ) : (
           (slip.kind !== "tool" || long) && (
             <button type="button" className="edit" onClick={() => setOpen(!open)}>
-              {open ? "less" : "details"}
+              {open ? "Less" : "Details"}
             </button>
           )
         )}
-      </GateHead>
+      </div>
+      {!open && <PaperBody slip={slip} />}
       {slip.kind === "change" && <ChangeBody slip={slip} />}
       {tool && <ToolBody slip={slip} />}
       {open &&
@@ -261,13 +288,14 @@ export default function SlipCard(p: {
             tabIndex={0}
             ref={picks}
             aria-label="Decision"
+            aria-orientation="horizontal"
             aria-activedescendant={`${id}-${cur}`}
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
+              if (e.key === "ArrowDown" || e.key === "ArrowRight") {
                 e.preventDefault();
                 setCur((cur + 1) % options.length);
               }
-              if (e.key === "ArrowUp") {
+              if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
                 e.preventDefault();
                 setCur((cur + options.length - 1) % options.length);
               }
@@ -285,14 +313,15 @@ export default function SlipCard(p: {
                 // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
                 role="option"
                 aria-selected={i === cur}
-                className={i === cur ? "cur" : ""}
+                className={i === cur ? "cur" : undefined}
+                data-main={o.approve && o.scope === undefined ? "" : undefined}
                 onMouseEnter={() => setCur(i)}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   choose(i);
                 }}
               >
-                <b>{o.label}</b>
+                {o.label}
               </li>
             ))}
           </ul>

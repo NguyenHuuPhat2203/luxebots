@@ -1,13 +1,23 @@
 import { memo, useState } from "react";
 import { fmtDur, target } from "../blocks.ts";
-import { Body, dash, Frame, lead, useClock, useRel } from "../blocks/Frame.tsx";
-import { AgentName, Nested } from "../blocks/task.tsx";
-import { money } from "../fmt.ts";
+import { Glyph, useClock, useRel } from "../blocks/Frame.tsx";
+import { Nested } from "../blocks/task.tsx";
+import { count, money } from "../fmt.ts";
 import { latestTool, type Run, resultInput } from "../feed.ts";
+import type { RunState } from "../types.ts";
+import Icon from "./Icon.tsx";
+import Markdown from "./Markdown.tsx";
 
-/** One agent run on a feature channel, drawn as one subagent row in a card: `role fid` with the state's dot, the tool it
- *  is at, and in the foot `N tools - $0.12 - 1m04s`. A click on the name opens the run's own
- *  blocks. `gateTexts` = gate slip texts: a result equal to one is shown by the gate card, not repeated here. */
+const LABEL: Record<RunState, string> = {
+  running: "Working",
+  done: "Finished",
+  failed: "Failed",
+  stopped: "Stopped",
+};
+
+/** One agent's run on a feature, under its face: one line with the state's dot, what it is at while it works, else how much
+ *  it took (`14 tools, $0.12, 1m04s`), and under it the last thing it said. A click opens the run's own blocks. `gateTexts` = gate slip texts: a result equal to
+ *  one is shown by the gate card, not repeated here. */
 function FeatureRun({ run, gateTexts }: { run: Run; gateTexts: Set<string> }) {
   const [open, setOpen] = useState(false);
   const rel = useRel();
@@ -31,43 +41,28 @@ function FeatureRun({ run, gateTexts }: { run: Run; gateTexts: Set<string> }) {
   const what =
     at &&
     (target(at.tool ?? "", (at.input ?? {}) as Record<string, unknown>) || at.text.split("\n")[0]);
-  const meta = [`${tools} ${tools === 1 ? "tool" : "tools"}`];
+  const meta = [count(tools, "tool")];
   if (info.cost_usd != null) meta.push(money(info.cost_usd, 2));
   if (ms !== undefined) meta.push(fmtDur(ms));
+  const said = own.findLast((m) => m.kind === "text" && !m.input?.thinking)?.text;
+  const doing = at && `${at.tool}${what ? `: ${rel(what)}` : ""}`;
   return (
-    <div className="blk-wrap" data-row={run.at}>
-      <Frame
-        state={state}
-        head={
-          <button
-            type="button"
-            className="row-toggle fg"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            <AgentName name={run.role} /> {run.fid}
-          </button>
-        }
-        foot={dash(meta)}
-      >
-        {at && (
-          <Body>
-            <div className="ln blk-dim">
-              {lead("'- ")}
-              {at.tool}
-              {what && `: ${rel(what)}`}
-            </div>
-          </Body>
-        )}
-        {open && (
-          <Body>
-            <Nested
-              rows={own.filter((m) => !(m.kind === "result" && gateTexts.has(m.text)))}
-              live={run.live}
-            />
-          </Body>
-        )}
-      </Frame>
+    <div className="steps-line run" data-row={run.at}>
+      <button type="button" aria-expanded={open} title={run.fid} onClick={() => setOpen(!open)}>
+        <Glyph state={state} />
+        <span className="run-doing">{doing ?? LABEL[state]}</span>
+        <small>{meta.join(", ")}</small>
+        <Icon name="chevron-right" />
+      </button>
+      {said && !open && <Markdown text={said} />}
+      {open && (
+        <div className="steps-of">
+          <Nested
+            rows={own.filter((m) => !(m.kind === "result" && gateTexts.has(m.text)))}
+            live={run.live}
+          />
+        </div>
+      )}
     </div>
   );
 }

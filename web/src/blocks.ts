@@ -3,6 +3,7 @@
 // `Block`; the rest of this file is the small readings the renderers share (state, clipping, trees, formatters).
 import type { ChannelMsg, JobView, TraceInput } from "../../src/core/wire.ts";
 import { diffStat, type Item, latestTool, subagentState } from "./feed.ts";
+import { count } from "./fmt.ts";
 import { TARGETS, toolInfo } from "./tools.ts";
 import type { RunState, Trace } from "./types.ts";
 
@@ -47,6 +48,16 @@ export interface Thought {
   live: boolean;
   ms: number | null;
   redacted: boolean;
+}
+/** What an agent did between two things it said: its tool calls and thoughts in a row, folded into one line. */
+export interface Steps {
+  type: "steps";
+  key: string;
+  role: string;
+  /** unix s of the first one */
+  at?: number;
+  row?: number;
+  of: (Block | ReadGroup | Thought)[];
 }
 /** What the transcript draws, in order: an item (prose, human, gate, feature run…) or one of the entries made here. */
 export type Entry = Item | Block | ReadGroup | TaskGroup | Thought;
@@ -164,6 +175,63 @@ export function entries(items: readonly Item[], live: boolean, ctx?: BlockContex
     b.state = blockState(b, running);
   }
   return grouped(out);
+}
+
+/** The entries with each stretch of tool calls and thoughts of one agent made one `Steps`. Subagents keep their own card. */
+export function folded(es: readonly Entry[]): (Entry | Steps)[] {
+  const out: (Entry | Steps)[] = [];
+  for (const e of es) {
+    if (!("type" in e) || (e.type !== "block" && e.type !== "reads" && e.type !== "thought")) {
+      out.push(e);
+      continue;
+    }
+    const { row } = e.type === "reads" ? e.blocks[0] : e;
+    const last = out.at(-1);
+    if (last && "type" in last && last.type === "steps" && last.role === row.role) last.of.push(e);
+    else
+      out.push({
+        type: "steps",
+        key: `s-${e.key}`,
+        role: row.role,
+        at: row.at,
+        row: row.id,
+        of: [e],
+      });
+  }
+  return out;
+}
+
+/** What a tool call is counted as in the line of a stretch of steps; "": not worth a word (a list kept, a shell looked at). */
+function deed(tool: string): "read" | "search" | "page" | "change" | "command" | "other" | "" {
+  const t = toolInfo(tool);
+  if (t?.edit || t?.view === "files") return "change";
+  if (t?.view === "read") return "read";
+  if (t?.view === "search") return "search";
+  if (t?.view === "web-fetch" || t?.view === "web-search") return "page";
+  if (t?.view === "bash") return "command";
+  return t?.view === "todo" || t?.view === "proc" || t?.view === "kill" ? "" : "other";
+}
+
+/** A stretch of steps in one line: `Read 6 files, changed 2 files, ran 3 commands`, what failed last; `Thought` when it only thought. */
+export function stepsText(s: Pick<Steps, "of">): string {
+  const blocks = s.of.flatMap((e) =>
+    e.type === "thought" ? [] : e.type === "reads" ? e.blocks : [e],
+  );
+  const of = (kind: ReturnType<typeof deed>) => blocks.filter((b) => deed(b.tool) === kind);
+  const files = (kind: "read" | "change") =>
+    new Set(of(kind).map((b) => target(b.tool, argsOfBlock(b)) || b.key)).size;
+  const parts = [
+    [files("read"), "read", "file"],
+    [of("search").length, "searched", "time"],
+    [of("page").length, "looked up", "page"],
+    [files("change"), "changed", "file"],
+    [of("command").length, "ran", "command"],
+    [of("other").length, "used", "other tool"],
+  ].flatMap(([n, did, what]) => (n ? [`${did} ${count(Number(n), String(what))}`] : []));
+  const failed = blocks.filter((b) => b.state === "failed").length;
+  if (failed) parts.push(`${failed} failed`);
+  const text = parts.join(", ") || (blocks.length ? "kept its list" : "thought");
+  return text[0].toUpperCase() + text.slice(1);
 }
 
 /** Two lines of one agent: a role may work on two tasks of a feature at once. */

@@ -1,6 +1,8 @@
-import { Fragment, useState } from "react";
-import { Glyph, useClock, useRepoRoot } from "../blocks/Frame";
+import { type ReactNode, useState } from "react";
+import { useClock, useRepoRoot } from "../blocks/Frame";
+import { roleName } from "../fmt";
 import { type Act, actsOn, agentCells, type JobRow } from "../jobrows";
+import Face from "./Face";
 
 /** What the human did to a row: null when the server took it, else its reason. `text` is empty for a stop. */
 export type OnAct = (row: JobRow, act: Act, text: string) => Promise<string | null>;
@@ -11,12 +13,19 @@ const PROMPT: Record<Exclude<Act, "stop">, string> = {
   revive: "What should it do next",
 };
 
-/** The table of agents (the Work pane has it): a row for the chat's developer, each of its subagents and each agent of its
- *  features (`agentsOf`): the agent with its state's dot (state and kind in its tooltip), what it does on one line, tools,
- *  requests, tokens, context, time. A row jumps to its card in the transcript (`onPick`). When the pane is narrow the
- *  secondary columns (requests, context) are left out. With `onAct` (the owner's) a row also has what the human may do to
- *  that one agent (`actsOn`): Stop, Steer (a text box opens) on a running subagent, Revive (the same) on one that ended,
- *  Stop on a feature's run. */
+/** What a row says when the agent does nothing now. */
+const OVER: Record<JobRow["status"], string> = {
+  running: "Working",
+  done: "Finished",
+  failed: "Failed",
+  stopped: "Stopped",
+};
+
+/** Agents as people: the chat's developer, each of its subagents and each agent of its features (`agentsOf`), with a face,
+ *  what each does on one line and how long; tools, requests, tokens and context are in the row's tooltip. A row jumps to
+ *  its place in the transcript (`onPick`). With `onAct` (the owner's) a row also has what the human may do to that one agent
+ *  (`actsOn`): Stop, Steer (a text box opens) on a running subagent, Revive (the same) on one that ended, Stop on a
+ *  feature's run. */
 export default function Agents(p: {
   rows: readonly JobRow[];
   onPick: (row: number) => void;
@@ -44,116 +53,114 @@ export default function Agents(p: {
     }
   }
 
+  const label = (act: Act, r: JobRow) => `${LABEL[act]} ${roleName(r.name)}`;
   return (
-    <div className="agents">
-      <table>
-        <thead>
-          <tr>
-            <th>Agent</th>
-            <th>Doing</th>
-            <th className="num">Tools</th>
-            <th className="num opt">Req</th>
-            <th className="num">Tok</th>
-            <th className="num opt">Ctx</th>
-            <th className="num">Time</th>
-            {p.onAct && <th />}
-          </tr>
-        </thead>
-        <tbody>
-          {p.rows.map((r) => {
-            const c = agentCells(r, now, root);
-            const go = r.row;
-            const acts = p.onAct ? actsOn(r) : [];
-            const asking = open?.key === r.key ? open.act : null;
-            const failed = error?.key === r.key ? error.text : null;
-            return (
-              <Fragment key={r.key}>
-                <tr
-                  className={go === undefined ? undefined : "go"}
-                  onClick={go === undefined ? undefined : () => p.onPick(go)}
+    <ul className="crew">
+      {p.rows.map((r) => {
+        const c = agentCells(r, now, root);
+        const acts = p.onAct ? actsOn(r) : [];
+        const asking = open?.key === r.key ? open.act : null;
+        const failed = error?.key === r.key ? error.text : null;
+        const numbers = [
+          c.tools && `${c.tools} tools`,
+          c.requests && `${c.requests} requests`,
+          c.tokens && `${c.tokens} tokens`,
+          c.context && `${c.context} in context`,
+        ];
+        const says = [r.status === "running" ? "" : OVER[r.status], c.doing]
+          .filter(Boolean)
+          .join(": ");
+        return (
+          <li key={r.key}>
+            <Person
+              name={r.name}
+              state={r.status === "running" ? "run" : "off"}
+              says={says || OVER[r.status]}
+              title={[says, numbers.filter(Boolean).join(", ")].filter(Boolean).join("\n")}
+              onPick={r.row === undefined ? undefined : () => p.onPick(r.row as number)}
+            >
+              <time>{c.time}</time>
+              {acts.map((act) => (
+                <button
+                  key={act}
+                  type="button"
+                  className="ghost act"
+                  disabled={busy}
+                  aria-pressed={asking === act}
+                  aria-label={label(act, r)}
+                  onClick={() => {
+                    setError(null);
+                    if (act === "stop") return void send(r, act, "");
+                    setOpen(asking === act ? null : { key: r.key, act });
+                    setText("");
+                  }}
                 >
-                  <td className="name" title={`${c.status} - ${c.kind}`}>
-                    <Glyph state={r.status} />{" "}
-                    {go === undefined ? (
-                      c.name
-                    ) : (
-                      <button
-                        type="button"
-                        className="ghost"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          p.onPick(go);
-                        }}
-                      >
-                        {c.name}
-                      </button>
-                    )}
-                  </td>
-                  <td className="doing" title={c.doing}>
-                    {c.doing}
-                  </td>
-                  <td className="num">{c.tools}</td>
-                  <td className="num opt">{c.requests}</td>
-                  <td className="num">{c.tokens}</td>
-                  <td className="num opt">{c.context}</td>
-                  <td className="num">{c.time}</td>
-                  {p.onAct && (
-                    <td className="acts">
-                      {acts.map((act) => (
-                        <button
-                          key={act}
-                          type="button"
-                          className="ghost"
-                          disabled={busy}
-                          aria-pressed={asking === act}
-                          title={`${LABEL[act]} ${r.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation(); // the row jumps to its card on a click
-                            setError(null);
-                            if (act === "stop") return void send(r, act, "");
-                            setOpen(asking === act ? null : { key: r.key, act });
-                            setText("");
-                          }}
-                        >
-                          {LABEL[act]}
-                        </button>
-                      ))}
-                    </td>
-                  )}
-                </tr>
-                {(asking !== null || failed !== null) && (
-                  <tr className="agent-ask">
-                    <td colSpan={8}>
-                      {asking !== null && (
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            if (text.trim() !== "") void send(r, asking, text.trim());
-                          }}
-                        >
-                          <input
-                            // biome-ignore lint/a11y/noAutofocus: opened by the click that asked for it
-                            autoFocus
-                            value={text}
-                            placeholder={`${PROMPT[asking]} (${r.name})`}
-                            aria-label={`${PROMPT[asking]} (${r.name})`}
-                            onChange={(e) => setText(e.target.value)}
-                            onKeyDown={(e) => e.key === "Escape" && setOpen(null)}
-                          />
-                          <button type="submit" disabled={busy || text.trim() === ""}>
-                            Send
-                          </button>
-                        </form>
-                      )}
-                      {failed !== null && <p className="agent-error">{failed}</p>}
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+                  {LABEL[act]}
+                </button>
+              ))}
+            </Person>
+            {asking !== null && (
+              <form
+                className="crew-ask"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (text.trim() !== "") void send(r, asking, text.trim());
+                }}
+              >
+                <input
+                  // biome-ignore lint/a11y/noAutofocus: opened by the click that asked for it
+                  autoFocus
+                  value={text}
+                  placeholder={PROMPT[asking]}
+                  aria-label={`${PROMPT[asking]} (${roleName(r.name)})`}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && setOpen(null)}
+                />
+                <button type="submit" disabled={busy || text.trim() === ""}>
+                  Send
+                </button>
+              </form>
+            )}
+            {failed !== null && (
+              <p className="note" role="alert">
+                {failed}
+              </p>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** One row of the Team pane: a face, a name and what it says of them; `children` is what stands at its right. A row with
+ *  `onPick` leads somewhere. */
+export function Person(p: {
+  name: string;
+  state: "run" | "need" | "off";
+  head?: string; // in place of the agent's name
+  says: string;
+  title?: string;
+  onPick?: () => void;
+  children?: ReactNode;
+}) {
+  const body = (
+    <>
+      <Face name={p.name} size={36} state={p.state} />
+      <b>{p.head ?? roleName(p.name)}</b>
+      <small>{p.says}</small>
+    </>
+  );
+  return (
+    <div className="person" title={p.title}>
+      {p.onPick ? (
+        <button type="button" onClick={p.onPick}>
+          {body}
+        </button>
+      ) : (
+        <div>{body}</div>
+      )}
+      {p.children}
     </div>
   );
 }

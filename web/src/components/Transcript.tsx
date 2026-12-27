@@ -2,12 +2,32 @@ import { memo, useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar.tsx";
 import { fmtDur } from "../blocks.ts";
 import { resultInput } from "../feed.ts";
-import { money } from "../fmt.ts";
+import { money, roleName } from "../fmt.ts";
+import Face from "./Face.tsx";
 import Icon from "./Icon.tsx";
 import Markdown from "./Markdown.tsx";
 import type { Trace } from "../types.ts";
 
 const Role = ({ r }: { r: string }) => <span className={`role r-${r}`}>{r}</span>;
+
+/** Who speaks or works in the stretch below: the face in the margin, the name, and when it began (`at`: unix s). */
+export function Speaker(p: { role: string; at?: number }) {
+  return (
+    <div className="speaker">
+      <Face name={p.role} size={38} />
+      <b>{roleName(p.role)}</b>
+      {p.at !== undefined && (
+        <time title={new Date(p.at * 1000).toLocaleString()}>
+          {new Date(p.at * 1000).toLocaleTimeString([], {
+            hour: "2-digit",
+            minute: "2-digit",
+            hourCycle: "h23",
+          })}
+        </time>
+      )}
+    </div>
+  );
+}
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -37,8 +57,8 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-/** An agent's words in the chat: Markdown with no box. `head` puts the avatar and the role above it (the first of a stretch
- *  of one speaker); hovering it shows a button that copies the Markdown as written. A streaming one has no button. */
+/** An agent's words: Markdown with no box. `head` puts a small face and the role above it (inside a card; the chat's own
+ *  lines have a `Speaker`); hovering it shows a button that copies the Markdown as written. A streaming one has no button. */
 export function Prose({ m, head }: { m: Trace; head: boolean }) {
   const live = m.kind === "delta";
   return (

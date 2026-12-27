@@ -1,10 +1,14 @@
-// What the Chats and Work panes list: pure, no React and no DOM, so node checks it (tests/web/chats.test.ts).
+// What the task list and the Team pane list: pure, no React and no DOM, so node checks it (tests/web/chats.test.ts).
 import type { SlipMsg, Chat, FeatureSummary } from "../../src/core/wire.ts";
-import { slipChat, slipId, slipTitle } from "./slips.ts";
+import { slipBrief, slipChat, slipId, slipTitle, slipWho } from "./slips.ts";
+import { stageOf } from "./stage.ts";
 import { INBOX, ROUTINES } from "./types.ts";
 
 /** The chats that are not conversations but feeds: pinned at the end of the list, under their own names. */
 const PINNED: Record<string, string> = { [INBOX]: "Inbox", [ROUTINES]: "Routines" };
+
+/** The one a chat's work is done by until a feature says otherwise. */
+export const DEVELOPER = "software-engineer";
 
 /** What a chat is called: its feed's name, else its first line, else `Untitled` (`Web` for the default chat). */
 export const chatName = (c: Pick<Chat, "id" | "title">) =>
@@ -31,15 +35,27 @@ export function sourceLabel(source: string | null): string {
 export const exportHref = (chat: string, format: "md" | "html", raw: boolean) =>
   `/api/export?channel=${encodeURIComponent(chat)}&format=${format}&raw=${raw ? 1 : 0}`;
 
-/** The chats a slip waits in: a tool or change slip is in the chat it names, a gate in the chat its feature answers to. */
-export function waitingChats(
+/** How a chat stands beside its turn: what waits or goes on in it, whose face it shows, and whether that is a slip for
+ *  the human (`waiting`) or a feature at work (`works`). */
+export type Standing = { say: string; who: string; waiting: boolean; works: boolean };
+
+/** How the chats stand: the latest feature each one owns says it, and a slip that waits there says it first (a tool or
+ *  change slip is in the chat it names, a gate in the chat its feature answers to). A chat with neither is not in it. */
+export function standings(
   slips: readonly SlipMsg[],
   features: readonly FeatureSummary[],
-): Set<string> {
-  const out = new Set<string>();
+): Map<string, Standing> {
+  const out = new Map<string, Standing>();
+  for (const f of features) {
+    if (f.chat === null) continue;
+    const { say, who, works = false } = stageOf(f);
+    if (out.get(f.chat)?.works && !works) continue; // one at work beside one that ended
+    out.set(f.chat, { say, who, waiting: false, works });
+  }
   for (const a of slips) {
     const chat = slipChat(a, features);
-    if (chat !== null) out.add(chat);
+    if (chat === null || out.get(chat)?.waiting) continue;
+    out.set(chat, { say: slipBrief(a), who: slipWho(a, features), waiting: true, works: false });
   }
   return out;
 }
@@ -54,6 +70,10 @@ export type ChatRow = {
   running: boolean;
   /** a slip waits in it */
   waiting: boolean;
+  /** the role whose face it shows */
+  who: string;
+  /** its second line: what goes on in it and which app it came from; "" for neither */
+  say: string;
   selected: boolean;
 };
 export type Section = {
@@ -64,47 +84,58 @@ export type Section = {
 
 const LABELS: Record<Section["key"], string> = {
   need: "Needs you",
-  running: "Running",
+  running: "Working",
   today: "Today",
   yesterday: "Yesterday",
   earlier: "Earlier",
 };
 
-/** The list the Chats pane draws: a chat with a slip waiting under "Needs you", the others that run under "Running",
+/** The task list: a chat with a slip waiting under "Needs you", the others with an agent at work under "Working",
  *  the rest by the day of their last line (`now` in unix s; local days), newest first in each; empty sections are left
- *  out. Inbox and Routines are `pinned`, in that order, whatever they are doing. A chat that is open and not on the
- *  server yet (a new one has no line until its first message) is listed as "New chat". */
+ *  out. Inbox and Routines are `pinned`, in that order, whatever they are doing. A chat whose first
+ *  message is on its way, which the server does not list yet, is "New task". */
 export function groupChats(p: {
   chats: readonly Chat[];
   selected: string;
-  waiting: ReadonlySet<string>;
+  /** the open one is a new task nothing was said in yet: no row for it */
+  fresh: boolean;
+  standings: ReadonlyMap<string, Standing>;
   running: ReadonlySet<string>;
   now: number;
 }): { sections: Section[]; pinned: ChatRow[] } {
-  const all: Chat[] = p.chats.some((c) => c.id === p.selected)
-    ? [...p.chats]
-    : [
-        ...p.chats,
-        {
-          id: p.selected,
-          title: "New chat",
-          updated: p.now,
-          cost_usd: 0,
-          source: "web",
-          running: false,
-        },
-      ];
-  const rows = all.map(
-    (c): ChatRow => ({
+  const all: Chat[] =
+    p.fresh || p.chats.some((c) => c.id === p.selected)
+      ? [...p.chats]
+      : [
+          ...p.chats,
+          {
+            id: p.selected,
+            title: "New task",
+            updated: p.now,
+            cost_usd: 0,
+            source: "web",
+            running: false,
+          },
+        ];
+  const rows = all.map((c): ChatRow => {
+    const s = p.standings.get(c.id);
+    const running = c.running || p.running.has(c.id) || !!s?.works;
+    const source = sourceLabel(c.source);
+    const say = [s?.say ?? (running ? "Working" : ""), source && `from ${source}`]
+      .filter(Boolean)
+      .join(", ");
+    return {
       id: c.id,
       name: chatName(c),
-      source: sourceLabel(c.source),
+      source,
       at: c.updated,
-      running: c.running || p.running.has(c.id),
-      waiting: p.waiting.has(c.id),
+      running,
+      waiting: !!s?.waiting,
+      who: s?.who ?? DEVELOPER,
+      say: say.replace(/^from/, "From"),
       selected: c.id === p.selected,
-    }),
-  );
+    };
+  });
   const midnight = new Date(p.now * 1000);
   midnight.setHours(0, 0, 0, 0);
   const today = midnight.getTime() / 1000;
@@ -137,10 +168,17 @@ export function groupChats(p: {
   return { sections, pinned };
 }
 
-/** One slip of the Work pane's "Waiting for you" list: `chat` is where it opens (a gate whose feature no chat owns has none). */
-export type WaitingSlip = { id: string; head: string; sub: string; chat: string | null };
+/** One slip of the Team pane's "Waiting for you" list: `chat` is where it opens (a gate whose feature no chat owns has
+ *  none), `who` whose work it is. */
+export type WaitingSlip = {
+  id: string;
+  head: string;
+  sub: string;
+  chat: string | null;
+  who: string;
+};
 
-/** Every slip waiting in the project, for the Work pane: what it asks, and the chat (or the feature) it is about. */
+/** Every slip waiting in the project, for the Team pane: what it asks, and the chat (or the feature) it is about. */
 export function waitingSlips(
   slips: readonly SlipMsg[],
   features: readonly FeatureSummary[],
@@ -154,9 +192,10 @@ export function waitingSlips(
     return {
       id,
       head: slipTitle(a),
+      who: slipWho(a, features),
       sub:
         a.kind === "gate"
-          ? [f?.title, a.channel].filter(Boolean).join(" · ")
+          ? f?.title || a.channel
           : named
             ? chatName(named)
             : chat

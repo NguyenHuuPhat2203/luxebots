@@ -111,7 +111,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
   <a href="#branching">Going back, and asking on the side</a>
   <a href="#watchdog">The watchdog</a>
   <a href="#transcript">Reading the transcript</a>
-  <a href="#review">Review: the gold slip</a>
+  <a href="#review">Review: the slip</a>
   <a href="#checks">Declarations for the repo</a>
   <a href="#feature">Feature flow</a>
   <a href="#git">Git hosting: MR/PR</a>
@@ -140,9 +140,9 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
 <ol class="steps">
   <li>Install once: <code>npm install</code> in the luxebots folder and in <code>web/</code>, then <code>npm run build</code> in <code>web/</code>.</li>
   <li>Run <code>npm start</code>, then open <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a>.</li>
-  <li>Click the <strong>Settings</strong> gear, the <strong>Account</strong> tab, and choose <strong>Use subscription</strong> (a Claude plan) or <strong>Use API key</strong>.</li>
-  <li>Type your request into the composer and press <kbd>Enter</kbd>. The developer works in the repo chosen in the <strong>Workspace</strong> box.</li>
-  <li>When a turn ends and the developer has written files, a <strong>gold slip</strong> appears at the top of the chat. <strong>Approve</strong> keeps the change. <strong>Reject</strong> with a reason puts the files back as they were, and the developer tries again.</li>
+  <li>Click the <strong>Settings</strong> gear (bottom left), the <strong>Account</strong> tab, and choose <strong>Use subscription</strong> (a Claude plan) or <strong>Use API key</strong>.</li>
+  <li>Click <strong>New task</strong>, type your request into the composer and press <kbd>Enter</kbd>. <strong>One agent</strong> is the default: the developer works in the project picked on the left edge.</li>
+  <li>When a turn ends and the developer has written files, a <strong>slip</strong> (a sheet of yellow paper) appears above the composer. <strong>Approve</strong> keeps the change. <strong>Ask for changes</strong>, with words, puts the files back as they were, and the developer tries again.</li>
 </ol>
 </section>
 
@@ -200,13 +200,12 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <ul>
   <li>A chat typed on the web works in the <code>workspaces/</code> folder, under the place where you ran <code>npm start</code> (created if missing).</li>
   <li>A chat from VS Code works in the workspace VS Code has open.</li>
-  <li>A chat from the <a href="#terminal">terminal</a> (<code>luxebots chat</code>) works in the folder you are standing in when you run the command. The chat shows in the web's <strong>Chats</strong> list with a <strong>Terminal</strong> label.</li>
-  <li>The <strong>Workspace</strong> box on the web lists every repo luxebots has ever worked in, VS Code workspaces included. Choose a repo and the page reloads into it.</li>
-  <li>Another repo (personal install only; the company server has no such entry): choose <strong>Open a folder…</strong> at the bottom of the list, type or paste the full path of the folder (for example <code>D:/Work/my-app</code>; the quotes of "Copy as path" are fine too), then press <kbd>Enter</kbd>.
+  <li>A chat from the <a href="#terminal">terminal</a> (<code>luxebots chat</code>) works in the folder you are standing in when you run the command. The chat shows in the task list, with <code>From Terminal</code> under its title.</li>
+  <li>The project tiles on the left edge are every repo luxebots has ever worked in, VS Code workspaces included. Click a tile and the page switches to that project.</li>
+  <li>Another repo (personal install only; the company server has no <strong>+</strong>): click the <strong>+</strong> (<strong>Add a project</strong>) under the tiles. The desktop app opens the system's folder dialog. A browser asks for the full path of the folder: type or paste it (for example <code>D:/Work/my-app</code>; the quotes of "Copy as path" are fine too), then press <kbd>Enter</kbd>.
     <ul>
-      <li>As you type, the box suggests the repos it knows. <kbd>Esc</kbd> to stop.</li>
       <li>A relative path, or a folder that does not exist, is refused with the reason right under the box; what you typed stays so you can fix it.</li>
-      <li>Once opened, the repo stays in the list, also after the server restarts.</li>
+      <li>Once added, the repo keeps its tile, also after the server restarts.</li>
     </ul>
   </li>
 </ul>
@@ -235,105 +234,144 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 
 <section id="screen">
 <h2>The screen</h2>
-<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Diagram of the luxebots screen: the top bar, three columns Chats, Chat and Work with the tabs Changes, Preview, Office, numbered like the list below">
+<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Diagram of the luxebots screen: the top bar; at the left the projects, the task list and your corner; in the middle the chat card with its steps, transcript, slip and composer; at the right a card with the tabs Team, Changes, Preview and Office; numbered like the list below">
   <rect class="wf-panel" x="8" y="8" width="624" height="404" rx="16"/>
-  <text class="strong" x="26" y="36" style="font-size:15px">luxebots</text>
-  <rect class="wf-box" x="104" y="21" width="124" height="22" rx="6"/>
-  <text x="114" y="36">Workspace ▾</text>
-  <circle class="wf-box" cx="400" cy="32" r="9"/><circle class="wf-box" cx="426" cy="32" r="9"/>
-  <circle class="wf-box" cx="452" cy="32" r="9"/><circle class="wf-box" cx="478" cy="32" r="9"/>
-  <circle class="wf-box" cx="504" cy="32" r="9"/><circle class="wf-box" cx="530" cy="32" r="9"/>
-  <rect class="wf-box" x="552" y="23" width="54" height="18" rx="6"/>
-  <text class="muted" x="579" y="36" text-anchor="middle">Panes</text>
-  <rect class="wf-box" x="16" y="56" width="116" height="340" rx="10"/>
-  <text class="strong" x="28" y="76">Chats</text>
-  <text x="28" y="98">+ New chat</text>
-  <text class="muted" x="28" y="120">Needs you</text>
-  <text x="28" y="138">Export CSV</text><circle cx="118" cy="134" r="4" style="fill:var(--accent)"/>
-  <text class="muted" x="28" y="162">Running</text>
-  <text x="28" y="180">Fix sign-in bug</text>
-  <text class="muted" x="28" y="204">Today</text>
-  <text x="28" y="222">Rename table</text>
-  <text class="muted" x="28" y="240">Terminal</text>
-  <text class="muted" x="28" y="382">Inbox · Routines</text>
-  <rect class="wf-panel" x="140" y="56" width="276" height="340" rx="10"/>
-  <text class="strong" x="152" y="76">Chat</text>
-  <text class="strong" x="396" y="76" text-anchor="middle">⋯</text>
-  <rect class="wf-slip" x="150" y="88" width="256" height="46" rx="8"/>
-  <text class="ink" x="160" y="106" style="font-weight:600">Change #1: 2 files (+2 -1)</text>
-  <rect x="160" y="112" width="58" height="16" rx="5" style="fill:none;stroke:var(--paper-ink);opacity:.45"/>
-  <text class="ink" x="189" y="124" text-anchor="middle">Approve</text>
-  <rect x="224" y="112" width="52" height="16" rx="5" style="fill:none;stroke:var(--paper-ink);opacity:.45"/>
-  <text class="ink" x="250" y="124" text-anchor="middle">Reject</text>
-  <text class="strong" x="152" y="158">software-engineer</text>
-  <text x="152" y="176">I will add a CSV export button.</text>
-  <rect class="wf-line" x="152" y="186" width="200" height="40" rx="4"/>
-  <text class="mono" x="160" y="203">● Read report.tsx</text>
-  <text class="mono muted" x="160" y="219">  58 lines</text>
-  <rect class="wf-human" x="238" y="240" width="168" height="24" rx="12"/>
-  <text x="250" y="256">Add a PDF button too</text>
-  <rect class="wf-box" x="150" y="322" width="256" height="40" rx="12"/>
-  <text class="muted" x="162" y="346">Message</text>
-  <rect class="wf-line" x="300" y="332" width="48" height="20" rx="10"/><text x="324" y="346" text-anchor="middle">auto</text>
-  <circle class="wf-send" cx="384" cy="342" r="13"/><text class="on-accent" x="384" y="347" text-anchor="middle">↑</text>
-  <text class="muted" x="152" y="384" style="font-size:10px">repo · 38% · $0.04 · quota 42% · AG 2 · ?</text>
-  <rect class="wf-box" x="424" y="56" width="200" height="190" rx="10"/>
-  <text class="strong" x="436" y="76">Work</text>
-  <text class="muted" x="436" y="98">Waiting for you</text>
-  <circle cx="442" cy="112" r="4" style="fill:var(--accent)"/><text x="452" y="116">Export CSV: change slip</text>
-  <text class="muted" x="436" y="140">Progress 2/4</text>
-  <text class="muted" x="436" y="170">Jobs · 1 running</text>
-  <text class="mono" x="436" y="186">[~] tests - 38 passed</text>
-  <text class="muted" x="436" y="214">Agents</text>
-  <text class="mono" x="436" y="230">review · 14 tools</text>
-  <rect class="wf-box" x="424" y="254" width="200" height="142" rx="10"/>
-  <rect class="wf-line" x="430" y="260" width="64" height="20" rx="5" style="fill:var(--surface)"/>
-  <text class="strong" x="462" y="274" text-anchor="middle">Changes</text>
-  <text class="muted" x="526" y="274" text-anchor="middle">Preview</text>
-  <text class="muted" x="586" y="274" text-anchor="middle">Office</text>
-  <text class="mono" x="436" y="300">report.tsx   +12 -3</text>
-  <text class="mono" x="436" y="318">csv.ts       +30 -0</text>
-  <text class="mono muted" x="436" y="340">- const rows = …</text>
-  <text class="mono" x="436" y="356">+ const rows = sort(…)</text>
-  <text class="muted" x="436" y="382">tests passed</text>
+  <circle class="wf-box" cx="34" cy="28" r="9"/><rect class="wf-line" x="29" y="23" width="10" height="10" rx="2"/>
+  <circle class="wf-box" cx="60" cy="28" r="9"/><text class="muted" x="60" y="32" text-anchor="middle">‹</text>
+  <circle class="wf-box" cx="84" cy="28" r="9"/><text class="muted" x="84" y="32" text-anchor="middle">›</text>
+  <rect class="wf-box" x="188" y="17" width="264" height="22" rx="11"/>
+  <text class="muted" x="320" y="32" text-anchor="middle">Search tasks and chats</text>
+  <circle class="wf-box" cx="540" cy="28" r="9"/><circle class="wf-box" cx="566" cy="28" r="9"/><circle class="wf-box" cx="592" cy="28" r="9"/>
+  <circle cx="34" cy="74" r="13" style="fill:var(--accent)"/>
+  <line class="wf-line" x1="22" y1="98" x2="46" y2="98"/>
+  <rect class="wf-box" x="20" y="108" width="28" height="28" rx="8"/><text class="strong" x="34" y="126" text-anchor="middle" style="font-size:10px">LU</text>
+  <circle cx="47" cy="110" r="7" style="fill:var(--accent)"/><text class="on-accent" x="47" y="113" text-anchor="middle" style="font-size:9px">2</text>
+  <rect class="wf-box" x="20" y="144" width="28" height="28" rx="8"/><text class="strong" x="34" y="162" text-anchor="middle" style="font-size:10px">MY</text>
+  <rect class="wf-dash" x="20" y="180" width="28" height="28" rx="8"/><text class="muted" x="34" y="199" text-anchor="middle" style="font-size:15px">+</text>
+  <rect class="wf-box" x="56" y="52" width="140" height="306" rx="10"/>
+  <text class="strong" x="66" y="72">luxebots</text>
+  <text class="muted" x="66" y="85" style="font-size:9.5px">D:/Work/luxebots</text>
+  <rect class="wf-panel" x="62" y="92" width="128" height="22" rx="8"/>
+  <text x="72" y="107">+ New task</text><text class="muted" x="182" y="106" text-anchor="end" style="font-size:9px">Ctrl N</text>
+  <text class="muted" x="66" y="133" style="font-size:10px">Needs you</text>
+  <circle class="wf-panel" cx="76" cy="150" r="8"/><circle cx="83" cy="157" r="3.5" style="fill:var(--accent)"/>
+  <text x="90" y="150">Export CSV</text><text class="muted" x="184" y="150" text-anchor="end" style="font-size:9px">2m</text>
+  <text class="muted" x="90" y="162" style="font-size:9.5px">Plan is ready</text>
+  <text class="muted" x="66" y="186" style="font-size:10px">Working</text>
+  <circle class="wf-panel" cx="76" cy="203" r="8"/><circle cx="83" cy="210" r="3.5" style="fill:#4cae6a"/>
+  <text x="90" y="203">Fix login bug</text><text class="muted" x="184" y="203" text-anchor="end" style="font-size:9px">9m</text>
+  <text class="muted" x="90" y="215" style="font-size:9.5px">Writing code</text>
+  <text class="muted" x="66" y="239" style="font-size:10px">Today</text>
+  <circle class="wf-panel" cx="76" cy="256" r="8"/><circle class="wf-box" cx="83" cy="263" r="3.5"/>
+  <text x="90" y="256">Rename table</text><text class="muted" x="184" y="256" text-anchor="end" style="font-size:9px">1h</text>
+  <text class="muted" x="90" y="268" style="font-size:9.5px">From Slack</text>
+  <text class="muted" x="66" y="298" style="font-size:10px">Feeds</text>
+  <text x="66" y="314">Inbox</text><text x="66" y="332">Routines</text>
+  <rect class="wf-box" x="16" y="366" width="180" height="32" rx="10"/>
+  <circle class="wf-line" cx="33" cy="382" r="9"/><text class="strong" x="33" y="386" text-anchor="middle" style="font-size:10px">A</text>
+  <text class="strong" x="48" y="379" style="font-size:10.5px">Ada</text>
+  <text class="muted" x="48" y="391" style="font-size:8.5px">62% of the session left</text>
+  <circle class="wf-line" cx="164" cy="382" r="8"/><circle class="wf-line" cx="184" cy="382" r="8"/>
+  <rect class="wf-panel" x="204" y="52" width="254" height="344" rx="10"/>
+  <text class="strong" x="216" y="72">Export CSV</text>
+  <text class="muted" x="216" y="85" style="font-size:9.5px">The whole team, on its own copy: feat/csv</text>
+  <circle class="wf-box" cx="410" cy="66" r="8"/><text class="strong" x="436" y="70" text-anchor="middle">⋯</text>
+  <rect x="216" y="98" width="62" height="3" rx="1.5" style="fill:#4cae6a"/><text class="muted" x="216" y="113" style="font-size:9px">Requirements</text>
+  <rect x="282" y="98" width="38" height="3" rx="1.5" style="fill:var(--accent)"/><text class="strong" x="282" y="113" style="font-size:9px">Plan</text>
+  <rect x="324" y="98" width="38" height="3" rx="1.5" style="fill:var(--border2)"/><text class="muted" x="324" y="113" style="font-size:9px">Code</text>
+  <rect x="366" y="98" width="38" height="3" rx="1.5" style="fill:var(--border2)"/><text class="muted" x="366" y="113" style="font-size:9px">Test</text>
+  <rect x="408" y="98" width="38" height="3" rx="1.5" style="fill:var(--border2)"/><text class="muted" x="408" y="113" style="font-size:9px">Ship</text>
+  <circle class="wf-box" cx="224" cy="134" r="8"/><text class="strong" x="238" y="138">tech-lead</text><text class="muted" x="300" y="138" style="font-size:10px">10:42</text>
+  <text x="216" y="158">The plan is below. Please check it.</text>
+  <rect class="wf-line" x="216" y="166" width="188" height="20" rx="5"/>
+  <text class="muted" x="224" y="180" style="font-size:10px">Read 6 files, ran 1 command ›</text>
+  <rect class="wf-human" x="302" y="192" width="146" height="22" rx="11"/>
+  <text x="312" y="207">Add a PDF button too</text>
+  <path class="wf-slip" stroke-linejoin="round" d="M212 222 H420 L450 252 V322 H212 Z"/>
+  <path d="M420 222 V252 H450 Z" style="fill:var(--paper-line)"/>
+  <text class="ink" x="222" y="242" style="font-weight:600">The plan is ready for you</text>
+  <text class="ink" x="386" y="242" style="font-size:10px;opacity:.7">Details</text>
+  <circle cx="228" cy="262" r="6" style="fill:none;stroke:var(--paper-ink);opacity:.45"/><text class="ink" x="240" y="266" style="font-size:11px">Add the export button</text>
+  <circle cx="228" cy="280" r="6" style="fill:none;stroke:var(--paper-ink);opacity:.45"/><text class="ink" x="240" y="284" style="font-size:11px">Test the download</text>
+  <rect x="222" y="298" width="58" height="18" rx="6" style="fill:var(--paper-ink)"/>
+  <text x="251" y="311" text-anchor="middle" style="fill:var(--paper);font-size:11px;font-weight:600">Approve</text>
+  <rect x="286" y="298" width="92" height="18" rx="6" style="fill:none;stroke:var(--paper-ink);opacity:.45"/>
+  <text class="ink" x="332" y="311" text-anchor="middle" style="font-size:11px">Ask for changes</text>
+  <rect class="wf-box" x="212" y="330" width="238" height="32" rx="12"/>
+  <text class="muted" x="224" y="350">Message</text>
+  <rect class="wf-line" x="340" y="337" width="40" height="18" rx="9"/><text x="360" y="350" text-anchor="middle" style="font-size:10px">auto</text>
+  <circle class="wf-send" cx="430" cy="346" r="11"/><text class="on-accent" x="430" y="351" text-anchor="middle">↑</text>
+  <text class="muted" x="216" y="382" style="font-size:10px">38% · $0.04 · 2 agents · keys</text>
+  <rect class="wf-panel" x="466" y="52" width="158" height="344" rx="10"/>
+  <rect class="wf-box" x="472" y="58" width="32" height="18" rx="5"/>
+  <text class="strong" x="488" y="71" text-anchor="middle" style="font-size:9.5px">Team</text>
+  <text class="muted" x="526" y="71" text-anchor="middle" style="font-size:9.5px">Changes</text>
+  <text class="muted" x="568" y="71" text-anchor="middle" style="font-size:9.5px">Preview</text>
+  <text class="muted" x="606" y="71" text-anchor="middle" style="font-size:9.5px">Office</text>
+  <text class="muted" x="476" y="100" style="font-size:10px">Waiting for you</text>
+  <circle cx="482" cy="114" r="4" style="fill:var(--accent)"/><text x="492" y="117" style="font-size:9.5px">The plan is ready for you</text>
+  <text class="muted" x="492" y="129" style="font-size:9px">Export CSV</text>
+  <text class="muted" x="476" y="152" style="font-size:10px">Features</text>
+  <text x="476" y="168" style="font-size:10.5px">Export CSV</text>
+  <text class="muted" x="476" y="180" style="font-size:9px">Plan is ready</text>
+  <rect class="wf-line" x="476" y="186" width="64" height="16" rx="5"/><text x="508" y="197" text-anchor="middle" style="font-size:9px">Make urgent</text>
+  <text class="muted" x="476" y="226" style="font-size:10px">Worked here</text>
+  <circle class="wf-box" cx="483" cy="241" r="7"/><text x="496" y="245" style="font-size:10px">business-analyst</text>
+  <text class="muted" x="476" y="274" style="font-size:10px">Resting</text>
+  <circle class="wf-box" cx="483" cy="290" r="7"/><circle class="wf-box" cx="505" cy="290" r="7"/><circle class="wf-box" cx="527" cy="290" r="7"/><circle class="wf-box" cx="549" cy="290" r="7"/><circle class="wf-box" cx="571" cy="290" r="7"/>
   <circle class="wf-num" cx="14" cy="14" r="9"/><text class="num" x="14" y="18">1</text>
-  <circle class="wf-num" cx="100" cy="21" r="9"/><text class="num" x="100" y="25">2</text>
-  <circle class="wf-num" cx="16" cy="56" r="9"/><text class="num" x="16" y="60">3</text>
-  <circle class="wf-num" cx="140" cy="56" r="9"/><text class="num" x="140" y="60">4</text>
-  <circle class="wf-num" cx="150" cy="88" r="9"/><text class="num" x="150" y="92">5</text>
-  <circle class="wf-num" cx="150" cy="322" r="9"/><text class="num" x="150" y="326">6</text>
-  <circle class="wf-num" cx="424" cy="56" r="9"/><text class="num" x="424" y="60">7</text>
-  <circle class="wf-num" cx="424" cy="254" r="9"/><text class="num" x="424" y="258">8</text>
-  <circle class="wf-num" cx="140" cy="396" r="9"/><text class="num" x="140" y="400">9</text>
+  <circle class="wf-num" cx="16" cy="56" r="9"/><text class="num" x="16" y="60">2</text>
+  <circle class="wf-num" cx="56" cy="56" r="9"/><text class="num" x="56" y="60">3</text>
+  <circle class="wf-num" cx="16" cy="366" r="9"/><text class="num" x="16" y="370">4</text>
+  <circle class="wf-num" cx="204" cy="56" r="9"/><text class="num" x="204" y="60">5</text>
+  <circle class="wf-num" cx="204" cy="126" r="9"/><text class="num" x="204" y="130">6</text>
+  <circle class="wf-num" cx="204" cy="222" r="9"/><text class="num" x="204" y="226">7</text>
+  <circle class="wf-num" cx="204" cy="330" r="9"/><text class="num" x="204" y="334">8</text>
+  <circle class="wf-num" cx="466" cy="56" r="9"/><text class="num" x="466" y="60">9</text>
 </svg>
 <ol class="legend">
-  <li>The top bar. From the left after the Workspace box: search, the agents' memory, Connections (only when chat apps are in use), Settings, the bell, the theme switch, and the <strong>Panes</strong> menu. On the company server, the user name and the <strong>Sign out</strong> button sit next to the luxebots name.</li>
-  <li>The <strong>Workspace</strong> box: the repo being worked on. On a personal install, the last entry <strong>Open a folder…</strong> lets you type the path of another repo.</li>
-  <li>The <strong>Chats</strong> pane: every chat of the repo, in groups Needs you, Running, Today, Yesterday, Earlier; Inbox and Routines at the bottom. The mark on the left of a row: a gold dot when a slip waits in that chat, a pulsing dot while it runs. A chat that did not start on the web has a source label (VS Code, Telegram, Discord, Slack, Terminal). The <strong>New chat</strong> button is at the top.</li>
-  <li>The <strong>Chat</strong> pane: the chat's name is the first line you typed (a chat with only images is named <code>1 image</code> or <code>N images</code>), and the ⋯ menu (New session, Compact, Clear history, Save as skill). When the Chats pane is not shown, the chat name is a chat picker and there is a New chat button.</li>
-  <li>The gold slip: what is waiting for you to decide. Below it is the transcript: the agent's words, the tool blocks, your messages.</li>
-  <li>The composer, with a <code>+</code> button to attach images, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor images). Above it is the message queue.</li>
-  <li>The <strong>Work</strong> pane: <strong>Waiting for you</strong> (every slip waiting in the repo, or <code>none</code>; click a row to open its chat and bring the slip up), then, only when they have something to show, <strong>Progress N/M</strong>, <strong>Jobs</strong> and the <strong>Agents</strong> table.</li>
-  <li>The tab group <strong>Changes</strong>, <strong>Preview</strong>, <strong>Office</strong>: see the entries below.</li>
-  <li>The status line: repo, share of context used, the chat's cost, quota, the <code>AG N</code> button (opens the Work pane) and <code>?</code> (the key table).</li>
+  <li>The top bar; in the desktop app it is also the window's title bar. From the left: the button that hides or shows the task list (<kbd>Ctrl</kbd>+<kbd>B</kbd>), <strong>Back</strong> and <strong>Forward</strong> through the chats you opened, and the search box in the middle. At the right: the agents' memory (the book), the bell, and the <strong>View</strong> menu. In it, tick <strong>Team</strong>, <strong>Changes</strong>, <strong>Preview</strong> or <strong>Office</strong> to show or hide that tab; switch between the light and the dark theme (dark is the default); or choose <strong>Reset layout</strong>.</li>
+  <li>The projects, down the left edge. The luxebots mark starts a new task. Each project is a tile with two letters, and a gold number on it says how many slips wait there. Click a tile to switch to that project. The <strong>+</strong> adds a project (<a href="#install">see below</a>); the company server has no <strong>+</strong>.</li>
+  <li>The task list of the open project: its name and path, <strong>New task</strong> (<kbd>Ctrl</kbd>+<kbd>N</kbd> in the desktop app), then the chats of every source (this page, VS Code, Telegram, Discord, Slack, the terminal) in the groups Needs you, Working, Today, Yesterday and Earlier, and last the feeds, Inbox and Routines. A row has the face of the agent whose work it is, a dot (gold: it waits for you; green: it is at work; hollow: at rest), the title, how long ago, and a second line such as <code>Plan is ready</code>, <code>Writing code</code> or <code>From Slack</code>.</li>
+  <li>Bottom left: you; what is left of your quota (for example <code>62% of the session left</code>); the plug, which opens Settings › Connections (chat apps, the inbox, git); the gear (Settings, with a badge when an update is out); and, on a company server, <strong>Sign out</strong>. With the task list hidden, only the gear stays.</li>
+  <li>The head of the chat card: the chat's name (the first line you typed; a chat with only images is named <code>1 image</code> or <code>N images</code>), and under it <code>One agent, in &lt;project&gt;</code> or <code>The whole team, on its own copy: &lt;branch&gt;</code> (<code>from Slack</code> and so on when the chat did not start on this page). At the right: <strong>Stop</strong> while a turn runs, the button that hides or shows the tools beside the chat (<kbd>Ctrl</kbd>+<kbd>\</kbd>), and the ⋯ menu (New session, Compact, Clear history, Save as skill, Export…). A chat that has a feature also shows a bar of five steps under the head: Requirements, Plan, Code, Test, Ship. A step is green while agents work on it and gold while it waits for you.</li>
+  <li>The transcript. Each agent shows with its face, its name and the time. Its tool calls between two things it says are folded into one line, for example <code>Read 6 files, changed 2 files, ran 1 command</code>: click it to open them, or press <kbd>Ctrl</kbd>+<kbd>O</kbd> to open all. The step an agent is at shows under the line while it works. Your messages are the bubbles.</li>
+  <li>The slip: what is waiting for you to decide, as a sheet of yellow paper with a folded corner, under the transcript and over the composer. It shows only in the chat it belongs to (a gate of a feature that no chat owns shows in every chat). See <a href="#review">Review: the slip</a>.</li>
+  <li>The composer, with a <code>+</code> button to attach images, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor images). Above it is the message queue. Under it, small and grey: the share of the context used, the chat's cost, <code>N agents</code> (opens the Team tab) and the keyboard button (the key table).</li>
+  <li>The card beside the chat, with the tabs <strong>Team</strong>, <strong>Changes</strong>, <strong>Preview</strong> and <strong>Office</strong>: see the entries below.</li>
 </ol>
-<h3>Arranging the panes</h3>
+<h3>A new task</h3>
 <ul>
-  <li>Each box is a <strong>pane</strong>: Chats, Chat, Work, Changes, Preview, Office. The default is Chats, Chat, then a right column with Work on top and the tab group Changes, Preview, Office below.</li>
-  <li><strong>Drag and drop</strong>: drag a tab and drop it on a pane. Dropped in the middle, it becomes a tab of that pane; dropped near an edge (the outer quarter), the pane splits off on that side. Drag the splitter between two panes to resize; double-click the splitter to even them out.</li>
-  <li><strong>Keyboard</strong>: each tab has a ⋯ menu with <strong>Move left/right/up/down</strong> (pins the pane to the window edge), <strong>Join …</strong> (merges it into another tab group) and <strong>Close</strong>. The splitter takes <kbd>←</kbd> <kbd>→</kbd> (or <kbd>↑</kbd> <kbd>↓</kbd>; add <kbd>Shift</kbd> for a bigger step) and <kbd>Enter</kbd> to even out.</li>
-  <li>The <strong>Panes</strong> menu in the top bar shows or hides each pane, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
-  <li>The browser remembers the layout. The Chat pane keeps the text you are composing and its scroll position wherever you drag it. The other panes are built only while their tab is shown, so after you switch tabs and come back, Changes and Preview reload.</li>
-  <li>A narrow screen (up to 900px, like a phone): there is one row of tabs for all open panes, Chat is shown first, and drag and drop does not work. The saved layout is still there when the screen is wide again.</li>
+  <li>The luxebots mark, <strong>New task</strong> or <kbd>Ctrl</kbd>+<kbd>N</kbd> (desktop app) opens a new task: the composer in the middle, under the team's faces and the question <code>What should we build?</code>. It has the whole width, because there is nothing to show beside it yet.</li>
+  <li>On a personal install the composer has two choices. <strong>One agent</strong>: the software engineer starts right away, and you look at the change at the end. <strong>Whole team</strong>: requirements, plan, code, test and ship, with your approval at the gates (the <a href="#feature">feature flow</a>).</li>
+  <li>When the feature flow is off, picking <strong>Whole team</strong> says so and offers <strong>Turn it on</strong>, which is the same as <code>/settings flows on</code> (the server's admin only). The company server's web chat has no choice: it is the one agent.</li>
+  <li>The choice is for the first message. In the later messages of a chat, the router decides as before.</li>
 </ul>
-<h3>The panes</h3>
+<h3>Arranging the cards</h3>
 <ul>
+  <li>Beside the chat there is one card with the tabs Team, Changes, Preview and Office. The button in the chat's head (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
+  <li><strong>Drag and drop</strong>: drag a tab and drop it on a card. Dropped in the middle, it becomes a tab of that card; dropped near an edge (the outer quarter), the card splits off on that side. Drag the gap between two cards to resize; double-click the gap to even them out.</li>
+  <li><strong>Keyboard</strong>: each card has a ⋯ menu (or the context-menu key on a tab) with <strong>Move left/right/up/down</strong> (pins the tab to the window edge), <strong>Join …</strong> (merges it into another card) and <strong>Close</strong>. The gap takes <kbd>←</kbd> <kbd>→</kbd> (or <kbd>↑</kbd> <kbd>↓</kbd>; add <kbd>Shift</kbd> for a bigger step) and <kbd>Enter</kbd> to even out.</li>
+  <li>The browser remembers the layout. The Chat card keeps the text you are composing and its scroll position wherever you drag it. The other tabs are built only while they are shown, so after you switch tabs and come back, Changes and Preview reload.</li>
+  <li><strong>Adding a project.</strong> The <strong>+</strong> under the project tiles (personal install only; the company server has none). The desktop app opens the system's folder dialog. A browser asks for the folder's full path: see <a href="#install">Which repo the work happens in</a>.</li>
+  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Changes, Preview and Office as tabs, and the task list is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
+</ul>
+<h3>The tabs</h3>
+<ul>
+  <li><strong>Team</strong>: who works and what waits, in the order below; only what has something to show is there.
+    <ul>
+      <li><strong>Waiting for you</strong>: every slip waiting in the project. Click a row to open its chat and bring the slip up.</li>
+      <li><strong>Working</strong>: the agents at work in the open chat. Each row has <strong>Stop</strong>, and on a subagent <strong>Steer</strong>, as described in <a href="#transcript">Reading the transcript</a>. Then the chat's checklist (<strong>Progress N/M</strong>) and its <strong>Jobs</strong>.</li>
+      <li><strong>Stopped</strong>: features that halted, with <strong>Retry</strong> and <strong>Cancel</strong>. <strong>Features</strong>: those on their way, with <strong>Make urgent</strong>. <strong>Merge / Pull Requests</strong>: those that ship.</li>
+      <li><strong>Worked here</strong>: agents that ended or were stopped, with <strong>Revive</strong>. <strong>Resting</strong>: the rest of the team, ready.</li>
+    </ul>
+  </li>
   <li><strong>Changes</strong>: what the chat's developer has changed in the repo since you last approved, even while its turn is still running.
     <ul>
-      <li>Each file has its added and removed line counts. Click a file (or press <kbd>Enter</kbd>) to see its diff, which is exactly what <strong>Reject</strong> would give back. A long diff is folded at 40 lines; beyond 2000 lines it is cut.</li>
-      <li>A file that changed only its line endings (CRLF to LF) has no diff: the line says <code>line endings</code> beside the file name, and the sentence <code>Line endings changed: CRLF to LF, 240 lines</code> spells it out. A line saying <code>edited since</code> means you edited the file yourself after the developer's turn: Reject will leave that file as it is.</li>
+      <li>Each file has its added and removed line counts. The first file's diff is open at once; click another file (or press <kbd>Enter</kbd>) to see its diff, which is exactly what <strong>Ask for changes</strong> would give back. A long diff is folded at 40 lines; beyond 2000 lines it is cut.</li>
+      <li>A file that changed only its line endings (CRLF to LF) has no diff: the line says <code>line endings</code> beside the file name, and the sentence <code>Line endings changed: CRLF to LF, 240 lines</code> spells it out. A line saying <code>edited since</code> means you edited the file yourself after the developer's turn: asking for changes will leave that file as it is.</li>
       <li>Under the list: the result of the checks of the latest round, what is held for a human to look at (<strong>Held</strong>) and the places worth a second look.</li>
-      <li>When the change's slip is waiting, one row opens that slip in the chat. This pane has no Approve or Reject button: answer on the slip.</li>
+      <li>When the change's slip is waiting, one row opens that slip in the chat. This tab has no Approve or Ask for changes button: answer on the slip.</li>
       <li>Files written by the developer's shell commands show only when the turn ends.</li>
     </ul>
   </li>
@@ -345,7 +383,6 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     </ul>
   </li>
   <li><strong>Office</strong>: the 3D office. Each agent is a character at a desk, acting out what the agent is doing. The office sits on a city rooftop, and turns to evening when you use the dark theme. The 3D part loads only when you choose this tab.</li>
-  <li>The dark theme is the default; the sun and moon button switches between them.</li>
 </ul>
 </section>
 
@@ -411,7 +448,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <section id="branching">
 <h2>Going back, and asking on the side</h2>
 <ul>
-  <li><strong>Fork from an earlier message.</strong> Hover over one of your messages in a web or terminal chat: <strong>Fork from here</strong> opens a new chat with the conversation as it was <em>before</em> that message (the chat's lines up to it, and the developer's session as it stood there) and the message in its composer; <strong>Edit &amp; resend</strong> lets you change the words and sends them in the new chat at once. A message you typed in VS Code while a turn was running is a fork point too. The chat you forked from is left as it was, and the Chats pane lists the new one as <code>fork: …</code>.
+  <li><strong>Fork from an earlier message.</strong> Hover over one of your messages in a web or terminal chat: <strong>Fork from here</strong> opens a new chat with the conversation as it was <em>before</em> that message (the chat's lines up to it, and the developer's session as it stood there) and the message in its composer; <strong>Edit &amp; resend</strong> lets you change the words and sends them in the new chat at once. A message you typed in VS Code while a turn was running is a fork point too. The chat you forked from is left as it was, and the task list shows the new one as <code>fork: …</code>.
     <ul>
       <li>The files are not rewound: a fork continues the conversation, not the work tree. When the chat you forked from has a change open, the fork says so once and does not take it over.</li>
       <li>Only messages that began a developer turn can be forked (not one typed while the developer was working, not one sent before this existed, not one of a chat app's chat or of a guest), and only while the developer runs on Claude: the buttons are absent or the fork is refused with the reason.</li>
@@ -435,8 +472,9 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <section id="transcript">
 <h2>Reading the transcript</h2>
 <ul>
-  <li>The agent's words show as markdown, with an avatar and the role name.</li>
-  <li>Each tool call is a <strong>block</strong>: a card whose head names the tool, or a single line with a tree under it for light calls (searches, a run of reads, memory):
+  <li>The agent's words show as markdown, with its face, its name and the time.</li>
+  <li>The tool calls between two things an agent says are folded into one line, for example <code>Read 6 files, changed 2 files, ran 1 command</code> (a failure adds <code>1 failed</code>). Click the line to open the calls; <kbd>Ctrl</kbd>+<kbd>O</kbd> opens all of them, or folds them again. While the agent works, the step it is at shows under the line.</li>
+  <li>Opened, each tool call is a <strong>block</strong>: a card whose head names the tool, or a single line with a tree under it for light calls (searches, a run of reads, memory):
     <ul>
       <li>The dot before the name is the state: a turning ring while it runs, green done, red error, amber warning, grey cancelled, a hollow ring waiting. A card's left edge takes the same colour, so a failed call stands out in a long turn. Hover the dot for its name.</li>
       <li>A long block is cut short. The line <code>… N more lines [Ctrl+O: Expand]</code> opens that block alone; <kbd>Ctrl</kbd>+<kbd>O</kbd> opens or folds all of them.</li>
@@ -450,17 +488,17 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li>Click an agent's name to see its steps.</li>
     </ul>
   </li>
-  <li>The <strong>Jobs table</strong> in the Work pane lists the agents, background shells and the repo's checks that are running. When the Work pane is not shown, this table (and Progress) sits right above the composer.
+  <li>The <strong>Jobs</strong> list in the Team tab shows the background shells and the repo's checks that are running. When the Team tab is not shown, this list (and Progress, and the agents too) sits right above the composer.
     <ul>
       <li>A check shows live progress, for example <code>38 passed</code>.</li>
       <li>A finished row stays for 60 seconds.</li>
     </ul>
   </li>
-  <li>The <strong>Agents table</strong> is also in the Work pane; the <strong>Agents</strong> button of the Jobs table or <code>AG N</code> on the status line brings the Work pane up.
+  <li>The <strong>agents</strong> are also in the Team tab (<strong>Working</strong> while they run, <strong>Worked here</strong> after); the <strong>Agents</strong> button of the Jobs list or the <code>N agents</code> button under the composer brings the Team tab up.
     <ul>
-      <li>Columns: Agent (its state's dot before the name; hover it for the state and the kind), Doing (one line; hover for all of it), Tools, Req, Tok, Ctx, Time. A narrow pane drops Req and Ctx.</li>
+      <li>A row has the agent's face, its name, what it does on one line and the time. Hover it for the state and the numbers: tools, requests, tokens, context.</li>
       <li>Click a row to jump to its place in the transcript.</li>
-      <li>The last column has the buttons for that one agent, beside the chat's own Stop. On a running subagent: <strong>Stop</strong> ends it and the developer goes on; <strong>Steer</strong> opens a box and tells the developer what to pass on to it. On a subagent that ended or was stopped: <strong>Revive</strong> opens a box, and the developer resumes it with your words (a new turn starts when the developer is not working). On a feature's agent that works: <strong>Stop</strong> ends that task alone; the feature stops with <code>&lt;role&gt; failed: stopped by the human</code> and its other tasks go on. A feature's task takes no words: say what to change when you reject at its gate. A subagent is steered through the developer, so it hears you at the developer's next step, not at once.</li>
+      <li>A row has the buttons for that one agent, beside the chat's own Stop. On a running subagent: <strong>Stop</strong> ends it and the developer goes on; <strong>Steer</strong> opens a box and tells the developer what to pass on to it. On a subagent that ended or was stopped: <strong>Revive</strong> opens a box, and the developer resumes it with your words (a new turn starts when the developer is not working). On a feature's agent that works: <strong>Stop</strong> ends that task alone; the feature stops with <code>&lt;role&gt; failed: stopped by the human</code> and its other tasks go on. A feature's task takes no words: say what to change when you ask for changes at its gate. A subagent is steered through the developer, so it hears you at the developer's next step, not at once.</li>
     </ul>
   </li>
   <li><strong>Progress N/M</strong> is the developer's job checklist.</li>
@@ -468,27 +506,28 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </section>
 
 <section id="review">
-<h2>Review: the gold slip</h2>
-<p>What waits for you to decide shows as a gold slip pinned at the top of the chat. The bell and the tab title (<code>(N) luxebots</code>) count the waiting slips. In the bell's popover, the <strong>Desktop alerts</strong> button (off by default) lets the browser raise an operating system notification when something new waits for you (a slip, a feature that stopped by itself, a stranger asking to chat through an app), or when a turn ends or fails, while you are not looking at the page. Clicking the notification opens the right place.</p>
-<p>Pick an answer with <kbd>↑</kbd> <kbd>↓</kbd> then <kbd>Enter</kbd>, or click. The <strong>details</strong> button shows it in full. The server answers with a line in the chat, for example the files that Reject gave back.</p>
+<h2>Review: the slip</h2>
+<p>What waits for you to decide shows as a <strong>slip</strong>: a sheet of yellow paper with a folded corner, under the transcript and over the composer, in the chat it belongs to only (a gate of a feature that no chat owns shows in every chat). The bell and the tab title (<code>(N) luxebots</code>) count the waiting slips. In the bell's popover, the <strong>Desktop alerts</strong> button (off by default) lets the browser raise an operating system notification when something new waits for you (a slip, a feature that stopped by itself, a stranger asking to chat through an app), or when a turn ends or fails, while you are not looking at the page. Clicking the notification opens the right place.</p>
+<p>Pick an answer with <kbd>↑</kbd> <kbd>↓</kbd> then <kbd>Enter</kbd>, or click. The <strong>Details</strong> button shows the whole text. The slip's title says what it is: <code>The change is ready for you</code>, <code>Allow this step?</code> (a tool call), or for a gate <code>The requirements are ready for you</code>, <code>The plan is ready for you</code>, <code>A finished part is ready for you</code>, <code>QA found bugs: is this list right?</code> and <code>The work is ready for you</code>. A plan slip lists who does what, and a requirements slip its criteria and questions. The server answers with a line in the chat, for example the files that were given back.</p>
+<p>In the web, the answer that sends work back is <strong>Ask for changes</strong> (it needs words) on a change or a gate, and <strong>Deny</strong> on a tool call. The chat apps, VS Code and the terminal, and the <code>/reject</code> command, still call it <strong>Reject</strong>.</p>
 
 <div class="slip">
   <h3>Change slip (change)</h3>
-  <p>It appears when the developer's turn ends and it has written files with a file-writing tool (Claude Code's, or VS Code's when you chat from VS Code), or has run a shell command that changed files (in a git repo). Files changed by a shell command are also in the slip and are given back on Reject, with a few limits in the section <a href="#notes">Notes and limits</a>. The slip shows:</p>
+  <p>It appears when the developer's turn ends and it has written files with a file-writing tool (Claude Code's, or VS Code's when you chat from VS Code), or has run a shell command that changed files (in a git repo). Files changed by a shell command are also in the slip and are given back when you ask for changes, with a few limits in the section <a href="#notes">Notes and limits</a>. The slip shows:</p>
   <ul>
     <li>each file with its added and removed line counts (<code>+N −N</code>);</li>
-    <li>the first line: the number of files, the added and removed lines, and the number of turns gathered into it (for example <code>Change #1: 2 files (+2 -1), 1 turn</code>);</li>
+    <li>in <strong>Details</strong>, the first line: the number of files, the added and removed lines, and the number of turns gathered into it (for example <code>Change #1: 2 files (+2 -1), 1 turn</code>);</li>
     <li>the result of the checks of the latest round (<code>Checks, round N</code>), or <code>No checks ran on it.</code>;</li>
     <li>the <strong>Held for you</strong> section: the reasons a human must look.</li>
   </ul>
-  <p>To see what changed in each file before you decide, open the <strong>Changes</strong> pane.</p>
+  <p>To see what changed in each file before you decide, open the <strong>Changes</strong> tab.</p>
   <p>Two answers:</p>
   <ul>
     <li><strong>Approve</strong>: keep the change.</li>
-    <li><strong>Reject</strong>, with a required reason: every file the developer wrote goes back as it was and is named. A file the developer created is deleted, with every empty folder above it (up to the repo root), including a folder that was already empty before. A file you edited yourself afterwards is kept as it is, and is also named. Then the developer tries again following your reason.</li>
+    <li><strong>Ask for changes</strong> (<strong>Reject</strong> in the chat apps, VS Code and the terminal), with required words: every file the developer wrote goes back as it was and is named. A file the developer created is deleted, with every empty folder above it (up to the repo root), including a folder that was already empty before. A file you edited yourself afterwards is kept as it is, and is also named. Then the developer tries again following your reason.</li>
   </ul>
   <p>One change counts from the previous approval. If the developer works several turns that you have not approved, the turns are gathered into the same slip.</p>
-  <p>While a change waits for you, its files belong to that chat. The developer of another chat (a Discord thread included, and your own other chat) and the coder of a feature cannot edit them with a file-writing tool: the write is refused, and the developer is told which change holds the files so that it can tell you. Approve or Reject that change and the files are released. Shell commands are not blocked; if one changes the files of another change, the chat says <code>a shell command changed files another job holds: …</code> when the turn ends. A feature that works in its own worktree (<a href="#git">Git hosting</a>) is not held back by your chats, nor holds them back: when both change the same file, the chat and the slip say <code>also changed in another working tree of this repo: …</code>, so you know the merge of that feature's branch will have to put the two together.</p>
+  <p>While a change waits for you, its files belong to that chat. The developer of another chat (a Discord thread included, and your own other chat) and the coder of a feature cannot edit them with a file-writing tool: the write is refused, and the developer is told which change holds the files so that it can tell you. Approve that change or send it back and the files are released. Shell commands are not blocked; if one changes the files of another change, the chat says <code>a shell command changed files another job holds: …</code> when the turn ends. A feature that works in its own worktree (<a href="#git">Git hosting</a>) is not held back by your chats, nor holds them back: when both change the same file, the chat and the slip say <code>also changed in another working tree of this repo: …</code>, so you know the merge of that feature's branch will have to put the two together.</p>
   <p>A change passes by itself, without you, when all three hold:</p>
   <ul>
     <li>the repo sets <code>auto_approve_change = true</code>;</li>
@@ -530,7 +569,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 
 <div class="slip">
   <h3>Gate slip (gate)</h3>
-  <p>Only when the <a href="#feature">feature flow</a> is on. The answers: <strong>Approve</strong> and <strong>Reject</strong> (a reason is required). For a spec or plan, the <strong>Edit</strong> button lets you edit the JSON first, then choose <strong>Approve edited</strong>.</p>
+  <p>Only when the <a href="#feature">feature flow</a> is on. The answers: <strong>Approve</strong> and <strong>Ask for changes</strong> (words are required; <strong>Reject</strong> in the chat apps, VS Code and the terminal). For a spec or plan, <strong>Details</strong> opens the whole text and the <strong>Edit</strong> button lets you edit the JSON first, then choose <strong>Approve edited</strong>.</p>
 </div>
 
 <p>You can also type a command, anywhere (only the Ask mode of <a href="#vscode">VS Code</a> cannot Reject a change and does not answer gates):</p>
@@ -614,13 +653,13 @@ max_files = 10</code></pre>
 </ul>
 <h3>Answering a gate</h3>
 <ul>
-  <li>Each gate is a gold slip. Answer on the slip, or type <code>/approve &lt;feature&gt;</code>, <code>/reject &lt;feature&gt; &lt;reason&gt;</code>.</li>
+  <li>Each gate is a slip. Answer on the slip, or type <code>/approve &lt;feature&gt;</code>, <code>/reject &lt;feature&gt; &lt;reason&gt;</code>.</li>
   <li>The <strong>done</strong> gate's card sums the work up: each change with its files and checks, what each reviewer said, what is left open and the cost. It says what your approval does: finish the feature, or push it and open its MR/PR.</li>
-  <li>Approving the <strong>done</strong> gate: a note says the feature is done and deploying is up to you (the harness deploys nothing). Rejecting it with what to change starts a fix round: the tech-lead plans the change you asked for, and the feature comes back to the done gate. Rejecting it with no reason (<code>/reject &lt;feature&gt;</code>) ends the feature in the state <strong>declined</strong>, which differs from <strong>halted</strong>, a stop because something broke; the bell does not list a declined feature as a stopped feature.</li>
+  <li>Approving the <strong>done</strong> gate: a note says the feature is done and deploying is up to you (the harness deploys nothing). Asking for changes at it (or <code>/reject &lt;feature&gt; &lt;reason&gt;</code>) starts a fix round: the tech-lead plans the change you asked for, and the feature comes back to the done gate. Rejecting it with no reason (<code>/reject &lt;feature&gt;</code>) ends the feature in the state <strong>declined</strong>, which differs from <strong>halted</strong>, a stop because something broke; the bell does not list a declined feature as a stopped feature.</li>
   <li>A feature that runs in a worktree (when <a href="#git">Git hosting</a> is on): approving the <strong>done</strong> gate makes luxebots commit, push and open a Merge/Pull Request instead of ending at once.</li>
-  <li><strong>A feature that stopped</strong> (an agent failed, you stopped one of its tasks, or it went over its cost limit) is listed under <strong>Stopped</strong> in the Work pane with its reason. <strong>Retry</strong>, or <code>/retry &lt;feature&gt;</code>, starts again only what failed; everything already done is kept. Over the cost limit, a retry lets it spend that much again.</li>
+  <li><strong>A feature that stopped</strong> (an agent failed, you stopped one of its tasks, or it went over its cost limit) is listed under <strong>Stopped</strong> in the Team tab with its reason. <strong>Retry</strong>, or <code>/retry &lt;feature&gt;</code>, starts again only what failed; everything already done is kept. Over the cost limit, a retry lets it spend that much again.</li>
   <li><strong>Cancel</strong>, or <code>/cancel &lt;feature&gt; [why]</code>, ends a feature you no longer want: its agents stop, files of changes you have not approved are put back, and it ends <strong>declined</strong>.</li>
-  <li><strong>Make urgent</strong> in the Work pane, or <code>/urgent &lt;feature&gt;</code>, puts a feature ahead of the others when its agents have to wait for a place. <code>/urgent &lt;feature&gt; off</code> puts it back in turn.</li>
+  <li><strong>Make urgent</strong> in the Team tab, or <code>/urgent &lt;feature&gt;</code>, puts a feature ahead of the others when its agents have to wait for a place. <code>/urgent &lt;feature&gt; off</code> puts it back in turn.</li>
   <li><code>/delete &lt;feature&gt;</code> deletes the feature and runs it again from the original request, with the cost back to 0.</li>
 </ul>
 <p>A finished feature leaves a record <code>docs/features/&lt;id&gt;.md</code> in the repo.</p>
@@ -672,12 +711,12 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
   <li>A worktree whose <code>setup</code> has not finished (the server stopped midway, or you clicked Stop) runs <code>setup</code> again before any agent works there. A failure of <code>setup</code> is reported as <code>worktree setup failed (exit N): …</code>, with the tail of its output.</li>
 </ul>
 <h3>The states after the done gate</h3>
-<p>The Work pane has a <strong>Merge / Pull Requests</strong> entry: one row per feature, with the link <code>!12</code> (GitLab) or <code>#12</code> (GitHub) once there is one.</p>
+<p>The Team tab has a <strong>Merge / Pull Requests</strong> entry: one row per feature, with the link <code>!12</code> (GitLab) or <code>#12</code> (GitHub) once there is one.</p>
 <ul>
   <li><strong>Shipping</strong> (<code>SHIPPING</code>): luxebots writes the record <code>docs/features/&lt;id&gt;.md</code> into the worktree, commits with the title <code>feat(&lt;id&gt;): &lt;feature name&gt;</code> (the body lists a summary of each task), pushes the branch, then opens the MR/PR; if this branch already has an open MR/PR, it takes that one and does not open a second. After a fix round the commit is <code>fix(&lt;id&gt;): …</code> with that round's changes, and luxebots' part of the MR/PR's description is updated; what you wrote above or below that part stays. A temporary failure (network, host) is retried after 5, 20, 60 seconds, and the chat says <code>PR shipping failed (…); retry 1/3 in 5s</code>.</li>
   <li><strong>Waiting for merge</strong> (<code>WAITING_MERGE</code>): the chat says <code>Opened MR !12 (…) — waiting for merge into main</code>. You review and merge right on GitLab or GitHub. luxebots asks the host on a cycle (default 30 seconds), or at once when you type <code>/git poll</code> or click <strong>Check now</strong>. When it sees the merge, the feature is done and the worktree and the local branch are cleaned up; deploying is still your job. With the <a href="#git-bot">bot</a> on, a review that asks for changes on this MR/PR starts a fix round.</li>
-  <li><strong>CI and conflicts</strong>: while it waits, luxebots also looks at the MR/PR's CI (GitHub Actions or the GitLab pipeline) and at conflicts with the target branch. The row in Work says <code>checks passed</code>, <code>checks failed</code> or <code>conflicts</code>, and the chat says a failure once. Click <strong>Fix</strong>, or type <code>/fix &lt;id&gt;</code>, for a fix round: the agents get the end of the failed jobs' logs, and the target branch merged into the worktree with the conflicts to resolve. <code>/fix &lt;id&gt; &lt;what to fix&gt;</code> asks for anything else on the open MR/PR. With the bot on, the round starts by itself (at most 3 fix rounds for a feature). You still approve every gate before anything is pushed. On GitHub this needs a token with <strong>Actions: read</strong>: a token made before this version lacks it, so make a new one from the card (<strong>New token</strong>).</li>
-  <li><strong>Ship failed</strong> (<code>SHIP_FAILED</code>): an error that cannot be retried (the token expired or was refused by the host, the host was disconnected or the remote is not recognized: <code>git host is disconnected or remote is unrecognized</code>, there are no changes to send: <code>no changes to ship in a merge/pull request</code>) or the 3 tries are used up. The chat says <code>PR shipping failed: &lt;reason&gt; (run /retry &lt;id&gt; after fixing)</code>, the feature's row in Work shows the reason, and the Git Hosting card shows <code>error: …</code>. Fix the cause, then type <code>/retry &lt;id&gt;</code> or click <strong>Retry</strong> in Work: the feature goes back to Shipping.</li>
+  <li><strong>CI and conflicts</strong>: while it waits, luxebots also looks at the MR/PR's CI (GitHub Actions or the GitLab pipeline) and at conflicts with the target branch. The row in Team says <code>checks passed</code>, <code>checks failed</code> or <code>conflicts</code>, and the chat says a failure once. Click <strong>Fix</strong>, or type <code>/fix &lt;id&gt;</code>, for a fix round: the agents get the end of the failed jobs' logs, and the target branch merged into the worktree with the conflicts to resolve. <code>/fix &lt;id&gt; &lt;what to fix&gt;</code> asks for anything else on the open MR/PR. With the bot on, the round starts by itself (at most 3 fix rounds for a feature). You still approve every gate before anything is pushed. On GitHub this needs a token with <strong>Actions: read</strong>: a token made before this version lacks it, so make a new one from the card (<strong>New token</strong>).</li>
+  <li><strong>Ship failed</strong> (<code>SHIP_FAILED</code>): an error that cannot be retried (the token expired or was refused by the host, the host was disconnected or the remote is not recognized: <code>git host is disconnected or remote is unrecognized</code>, there are no changes to send: <code>no changes to ship in a merge/pull request</code>) or the 3 tries are used up. The chat says <code>PR shipping failed: &lt;reason&gt; (run /retry &lt;id&gt; after fixing)</code>, the feature's row in Team shows the reason, and the Git Hosting card shows <code>error: …</code>. Fix the cause, then type <code>/retry &lt;id&gt;</code> or click <strong>Retry</strong> in Team: the feature goes back to Shipping.</li>
   <li><strong>Closed</strong>: if the MR/PR is closed on the host without a merge, the feature ends <strong>declined</strong> (<code>DECLINED: closed on remote</code>), the worktree is cleaned up and the feature does not run again.</li>
   <li><code>/delete &lt;id&gt;</code> is refused while the feature is Shipping or Waiting for merge: <code>cannot delete a feature with an open MR/PR: close the open MR/PR on remote first, or wait for it to merge</code>.</li>
 </ul>
@@ -812,7 +851,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
 
 <section id="keys">
 <h2>Keyboard shortcuts</h2>
-<p>The <code>?</code> button on the status line, or the <kbd>?</kbd> key when you are not typing in any box, opens this key table right in the app.</p>
+<p>The keyboard button under the composer, or the <kbd>?</kbd> key when you are not typing in any box, opens this key table right in the app.</p>
 <table>
   <thead><tr><th>Key</th><th>What it does</th></tr></thead>
   <tbody>
@@ -828,9 +867,10 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><kbd>/</kbd></td><td class="wrap">Commands.</td></tr>
     <tr><td><kbd>@</kbd></td><td class="wrap">Insert a file path.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Paste an image.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Open every tool block, or fold them again.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Open or close the Office pane, even while typing. If the pane is shown, it closes; if it is behind another tab or closed, it comes to the front. Narrow screen: it only switches the shown tab.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Open or close the Chats pane, as above.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Open every folded line of tool calls, or fold them again.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Hide or show the tools beside the chat (Team, Changes, Preview, Office), even while typing. With none shown it brings up Team. Narrow window: it switches between the chat and Team.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Hide or show the task list, even while typing. Narrow window: it opens or closes the drawer.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td class="wrap">A new task (the desktop app only: a browser keeps this key).</td></tr>
     <tr><td><kbd>?</kbd></td><td class="wrap">This table.</td></tr>
   </tbody>
 </table>
@@ -838,7 +878,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
 
 <section id="terminal">
 <h2>Terminal: <code>luxebots chat</code></h2>
-<p>The same chat and the same developer as on the web, but typed in a terminal. A terminal chat works in the <strong>folder you are standing in</strong> when you run the command, and shows in the web's Chats list with the Terminal label.</p>
+<p>The same chat and the same developer as on the web, but typed in a terminal. A terminal chat works in the <strong>folder you are standing in</strong> when you run the command, and shows in the web's task list with <code>From Terminal</code> under its title.</p>
 <pre><code>cd D:/Work/my-app
 node /path/to/luxebots/src/cli.ts chat                  <span class="c"># an interactive chat in my-app</span>
 node /path/to/luxebots/src/cli.ts chat --continue       <span class="c"># reopen the latest terminal chat of this folder</span>
@@ -1047,7 +1087,7 @@ npm run serve                       <span class="c"># port 8765; refuses to run 
 <h2>Notes and limits</h2>
 <h3>Review</h3>
 <ul>
-  <li>Reject gives back the files the developer wrote with a file-writing tool, and the files the developer's shell commands changed. The shell part has these limits:
+  <li>Reject (<strong>Ask for changes</strong> on the web) gives back the files the developer wrote with a file-writing tool, and the files the developer's shell commands changed. The shell part has these limits:
     <ul>
       <li>Only in a repo that is a git work tree, and git must be 2.40 or later. Outside that, shell commands run as usual but nothing is kept.</li>
       <li>Not kept: files that <code>.gitignore</code> skips, files outside the repo, symlinks and submodules.</li>
@@ -1086,9 +1126,9 @@ npm run serve                       <span class="c"># port 8765; refuses to run 
 </ul>
 <h3>The screen and the terminal</h3>
 <ul>
-  <li>A pane that is not shown is not built (except Chat): switch the tab away from Changes or Preview and come back and it reloads, losing the open diff and any address typed without pressing <kbd>Enter</kbd>.</li>
+  <li>A tab that is not shown is not built (except Chat): switch away from Changes or Preview and come back and it reloads, losing the open diff and any address typed without pressing <kbd>Enter</kbd>.</li>
   <li>Preview cannot show an app that sends <code>X-Frame-Options</code> or <code>frame-ancestors</code> (a white frame): use <strong>Open in a tab</strong>. It only accepts an app on the machine that runs the server.</li>
-  <li>A narrow screen (up to 900px) cannot drag and drop panes.</li>
+  <li>A narrow window (up to 900px) cannot drag and drop tabs.</li>
   <li>Terminal: no images, cannot join the company server, and a message missed while the connection was down is not replayed (the chat says <code>connection lost, retrying</code> when the connection drops, then reads the state again when it is back).</li>
   <li>Export: redaction lowers the risk and is no guarantee (see <a href="#tools">Search, memory, retro, skills</a>); a secret that luxebots does not keep and that is not shaped like a known credential, a person's name, a postal address and words that say something private are not found. A reply's markdown is kept in the Markdown file and shown as plain text (with its code blocks) in the HTML page.</li>
 </ul>
@@ -1100,7 +1140,7 @@ npm run serve                       <span class="c"># port 8765; refuses to run 
   <li>Tracking of shell commands has only run through Claude Code's hook in tests (a simulated SDK), not with a real Claude Code session.</li>
   <li>Desktop notifications have only been seen in a headless browser, through a recorded <code>Notification</code>, not on a real screen.</li>
   <li>The terminal chat has not been tried on every terminal; the reaction to SIGINT, SIGTERM, SIGHUP of a real process has not been tried (only through tests).</li>
-  <li>Panes and drag and drop have not been tried on Firefox, Safari and touch screens.</li>
+  <li>The cards and drag and drop have not been tried on Firefox, Safari and touch screens.</li>
 </ul>
 </section>
 

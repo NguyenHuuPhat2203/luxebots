@@ -11,8 +11,9 @@ import "../styles/changes.css";
 
 const DIFF = 40; // diff lines before the fold, in at most 8 hunks, as in the transcript
 
-/** The file open in each chat's Changes pane, kept while the page lives: the tab picked again opens it again. */
-const opened = new Map<string, string>();
+/** The file open in each chat's Changes pane, kept while the page lives: the tab picked again opens it again. Null: the
+ *  human shut it; none yet: the first file is open. */
+const opened = new Map<string, string | null>();
 
 /** What the diff of the open file is: its body, or why there is none. */
 type Shown = { file: string; body: ChangeDiffBody | null; why: string };
@@ -63,10 +64,10 @@ export default function ChangesPane(p: {
 }) {
   const slip = changeSlip(p.slips, p.chat); // undefined: the slip has not reached the page yet
   const [change, setChange] = useState<Change | null | undefined>(undefined); // undefined: not answered yet
-  const [file, setFile] = useState(() => opened.get(p.chat) ?? "");
+  const [file, setFile] = useState(() => opened.get(p.chat));
   const [shown, setShown] = useState<Shown | null>(null);
   const [why, setWhy] = useState(""); // why the last ask failed; the next change that comes clears it
-  const pick = (f: string) => {
+  const pick = (f: string | null) => {
     opened.set(p.chat, f);
     setFile(f);
   };
@@ -74,7 +75,7 @@ export default function ChangesPane(p: {
   useEffect(() => {
     setChange(undefined);
     setWhy("");
-    setFile(opened.get(p.chat) ?? "");
+    setFile(opened.get(p.chat));
     const loader = new Loader<Change | null>(
       async () => {
         const r = await call<ChangeBody>(`/api/changes?chat=${encodeURIComponent(p.chat)}`);
@@ -98,7 +99,9 @@ export default function ChangesPane(p: {
   }, [p.chat, p.subscribe]);
 
   // the open file is one of the change's files (a change that was decided, or a file written back, takes it away)
-  const open = change?.files.some((f) => f.file === file) ? file : "";
+  const files = change?.files ?? [];
+  const mine = files.find((f) => f.file === file)?.file;
+  const open = mine ?? (file === null ? "" : (files[0]?.file ?? ""));
   // biome-ignore lint/correctness/useExhaustiveDependencies: the diff is read again whenever the change is
   useEffect(() => {
     if (open === "") return setShown(null);
@@ -156,7 +159,7 @@ export default function ChangesPane(p: {
                   type="button"
                   aria-pressed={open === f.file}
                   title={[f.file, ...notes.map((n) => n.title)].join("\n")}
-                  onClick={() => pick(open === f.file ? "" : f.file)}
+                  onClick={() => pick(open === f.file ? null : f.file)}
                 >
                   <span className="cf-name">
                     <Path path={f.file} />
