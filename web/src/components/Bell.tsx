@@ -15,6 +15,13 @@ import { FEEDS, type Tab as SheetTab } from "../types.ts";
 import { useStored } from "../useStored.ts";
 
 const isOn = (raw: string | null) => raw === "on";
+declare global {
+  interface Window {
+    /** Only inside the desktop app (`desktop/preload.cjs`). */
+    luxebotsApp?: { show(): void };
+  }
+}
+
 const onOff = (on: boolean) => (on ? "on" : "off");
 
 const TABS = [
@@ -117,6 +124,7 @@ function Bell(p: {
         const n = new Notification(a.head, { body: a.body, tag: a.tag });
         n.onclick = () => {
           window.focus();
+          window.luxebotsApp?.show(); // a page cannot open the closed window of the desktop app
           goNow.current(a.open);
           n.close();
         };

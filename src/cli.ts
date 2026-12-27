@@ -715,7 +715,7 @@ async function serve(build: () => Parts, port: number, open: boolean): Promise<n
     if (!taken && !(e instanceof ClaimError)) throw e;
     // the port is another program's; or another process claimed the home, or kept taking it, while this one started
     console.error(
-      `luxebots: ${taken ? `port ${port} is taken: choose another with --port` : errorText(e)}`,
+      `luxebots: ${taken ? `port ${port} is taken by another program: close it, or choose another port with --port` : errorText(e)}`,
     );
     return 1;
   }

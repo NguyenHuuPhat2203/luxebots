@@ -1,0 +1,199 @@
+/**
+ * luxebots as a desktop app: its window, its icon beside the clock, and the core (`core.ts`,
+ * the same server `npm start` runs) in a process of its own, so a busy core never freezes the
+ * window. Closing the window hides it: the agents and the chat channels go on until Quit.
+ * What it keeps is in `DATA`, which neither an update nor an uninstall touches.
+ */
+import { createWriteStream, mkdirSync } from "node:fs";
+import path from "node:path";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  Notification,
+  nativeTheme,
+  session,
+  shell,
+  Tray,
+  type UtilityProcess,
+  utilityProcess,
+} from "electron";
+
+/** What the installer registers the app as; Windows shows no notification of a program under another name. */
+const APP_ID = "dev.luxebots.app";
+const PORT = 8765; // VS Code and the terminal chat look for luxebots here
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const ICON = path.join(import.meta.dirname, "icon.ico");
+const DATA = app.isPackaged
+  ? path.join(process.env.LOCALAPPDATA ?? app.getPath("appData"), "luxebots")
+  : path.join(import.meta.dirname, ".cache", "data");
+const LOG = path.join(DATA, "luxebots.log");
+/** How long the core gets to stop its agents on Quit; it gives up by itself after 5 s. */
+const STOP_MS = 8000;
+/** Started with Windows: no window, only the icon beside the clock. */
+const HIDDEN = "--hidden";
+/** What the page may use of what a browser asks its user for. */
+const PERMISSIONS = ["notifications", "clipboard-sanitized-write"];
+
+let win: BrowserWindow | null = null;
+let tray: Tray | null = null; // kept here: a tray icon nobody holds is taken away
+let core: UtilityProcess | null = null;
+let leaving = false;
+let told = false; // the note that a closed window is not the end, once a run
+
+/** A page of the web opens in the user's browser; nothing else a page names is started. */
+function openOutside(url: string): void {
+  if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+}
+
+function show(): void {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function createWindow(): BrowserWindow {
+  const w = new BrowserWindow({
+    name: "main",
+    windowStatePersistence: true,
+    width: 1440,
+    height: 900,
+    minWidth: 720,
+    minHeight: 480,
+    show: false,
+    title: "luxebots",
+    icon: ICON,
+    backgroundColor: "#0b0c0d",
+    webPreferences: { preload: path.join(import.meta.dirname, "preload.cjs") },
+  });
+  w.setMenuBarVisibility(false);
+  w.on("close", (e) => {
+    if (leaving) return;
+    e.preventDefault();
+    w.hide();
+    if (told) return;
+    told = true;
+    new Notification({
+      title: "luxebots is still running",
+      body: "The agents and your chat channels go on. Open or quit it from the icon beside the clock.",
+    }).show();
+  });
+  void w.loadURL(ORIGIN);
+  return w;
+}
+
+/** The core stopped by itself: why, as it said it, and what to do now. */
+async function fell(said: string, code: number): Promise<void> {
+  const { response } = await dialog.showMessageBox({
+    type: "error",
+    title: "luxebots",
+    message: "luxebots stopped",
+    detail: `${said.trim() || `It ended with code ${code} and did not say why.`}\n\nThe whole log: ${LOG}`,
+    buttons: ["Start again", "Quit"],
+    cancelId: 1,
+  });
+  if (response === 0) startCore();
+  else app.quit();
+}
+
+function startCore(): void {
+  const log = createWriteStream(LOG);
+  let said = ""; // the end of its errors, for `fell`
+  const child = utilityProcess.fork(
+    path.join(import.meta.dirname, "core.ts"),
+    ["--port", String(PORT)],
+    {
+      cwd: DATA,
+      env: { ...process.env, LUXEBOTS_HOME: process.env.LUXEBOTS_HOME || path.join(DATA, "home") },
+      stdio: "pipe",
+      serviceName: "luxebots core",
+    },
+  );
+  core = child;
+  child.stdout?.on("data", (text: Buffer) => log.write(text));
+  child.stderr?.on("data", (text: Buffer) => {
+    log.write(text);
+    said = (said + text).slice(-1500);
+  });
+  // the one thing it sends: it listens
+  child.on("message", () => {
+    if (win) return void win.loadURL(ORIGIN);
+    win = createWindow();
+    if (!process.argv.includes(HIDDEN)) win.once("ready-to-show", show);
+  });
+  child.on("exit", (code) => {
+    core = null;
+    log.end();
+    if (leaving) app.quit();
+    else void fell(said, code);
+  });
+}
+
+function trayMenu(): Menu {
+  const start = { args: [HIDDEN] };
+  return Menu.buildFromTemplate([
+    { label: "Open luxebots", click: show },
+    { type: "separator" },
+    {
+      label: "Start with Windows",
+      type: "checkbox",
+      visible: app.isPackaged,
+      checked: app.getLoginItemSettings(start).openAtLogin,
+      click: (item) => app.setLoginItemSettings({ ...start, openAtLogin: item.checked }),
+    },
+    { label: "Quit and stop all agents", click: () => app.quit() },
+  ]);
+}
+
+function start(): void {
+  nativeTheme.themeSource = "dark"; // the window's frame, like the page's default theme
+  // never shown; it is what makes the zoom, reload and full-screen keys work
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "editMenu" }, { role: "viewMenu" }]));
+  const mayUse = (permission: string, from: string) =>
+    PERMISSIONS.includes(permission) && URL.parse(from)?.origin === ORIGIN;
+  session.defaultSession.setPermissionRequestHandler((_page, permission, answer, details) =>
+    answer(mayUse(permission, details.requestingUrl)),
+  );
+  session.defaultSession.setPermissionCheckHandler((_page, permission, from) =>
+    mayUse(permission, from),
+  );
+  ipcMain.on("show", show);
+  tray = new Tray(ICON);
+  tray.setToolTip("luxebots");
+  tray.setContextMenu(trayMenu());
+  tray.on("click", show);
+  startCore();
+}
+
+mkdirSync(DATA, { recursive: true });
+app.setPath("userData", path.join(DATA, "window"));
+app.setAppUserModelId(APP_ID);
+if (app.requestSingleInstanceLock()) {
+  app.on("second-instance", show);
+  app.on("window-all-closed", () => {}); // the icon beside the clock keeps it alive
+  app.on("web-contents-created", (_event, page) => {
+    page.setWindowOpenHandler(({ url }) => {
+      openOutside(url);
+      return { action: "deny" };
+    });
+    page.on("will-navigate", (e) => {
+      if (URL.parse(e.url)?.origin === ORIGIN) return;
+      e.preventDefault();
+      openOutside(e.url);
+    });
+  });
+  app.on("before-quit", (e) => {
+    leaving = true;
+    if (!core) return;
+    e.preventDefault(); // again once the core has stopped its agents
+    win?.hide();
+    core.postMessage("stop");
+    setTimeout(() => core?.kill(), STOP_MS);
+  });
+  void app.whenReady().then(start);
+} else {
+  app.quit(); // the one that runs shows its window
+}

@@ -5,3 +5,5 @@ web/dist/
 .superpowers/
 workspaces/
 release/
+desktop/node_modules/
+desktop/.cache/

@@ -168,6 +168,15 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li><strong>Only your account can open that folder</strong>: at start-up, luxebots closes <code>.luxebots/</code> to the other accounts on the machine (Windows: it drops inherited permissions and leaves only you, SYSTEM and Administrators). If it cannot, it prints one warning line and still runs. An agent cannot open this folder with the file-reading tool either.</li>
   <li><strong>The personal install listens only to this machine</strong>: open the web UI with <code>http://127.0.0.1:8765</code> or <code>http://localhost:8765</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
 </ul>
+<h3>The app for Windows</h3>
+<p>luxebots as an app you install, with its own window. <code>cd desktop &amp;&amp; npm install &amp;&amp; npm run build</code> makes the installer: <code>release/luxebots-&lt;version&gt;-setup.exe</code>, about 125 MB. The machine needs no Node; it needs Claude Code.</p>
+<ul>
+  <li><strong>Install:</strong> double-click the installer. It asks nothing, needs no admin rights, and opens luxebots when it is done. Shortcuts are on the desktop and in the Start menu. The installer is not signed, so Windows may warn: <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+  <li><strong>Close the window</strong> and luxebots keeps running: the agents go on working and the chat apps stay connected. Its icon beside the clock opens the window again, and <strong>Quit and stop all agents</strong> in the icon's menu ends it. <strong>Start with Windows</strong> is in the same menu, off by default.</li>
+  <li><strong>Your data</strong> is in <code>%LOCALAPPDATA%\luxebots\</code> (sign-in, chats, settings, the default project). It is apart from the data of a luxebots you run from its source folder, so you sign in once more.</li>
+  <li><strong>Update:</strong> quit it and run the newer installer. <strong>Remove:</strong> Windows Settings › Apps. Both keep your data; delete that folder yourself to remove it too.</li>
+  <li>When it cannot start, a message says why. The usual reason is another luxebots on the same port: close that one.</li>
+</ul>
 <h3>Portable package for Windows</h3>
 <p>One file that runs on a Windows machine without Node. <code>npm run package</code> makes it: <code>release/luxebots-&lt;version&gt;-win-x64.exe</code>, about 50 MB.</p>
 <ul>

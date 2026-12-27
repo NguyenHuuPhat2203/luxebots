@@ -1,0 +1,15 @@
+{
+  "name": "luxebots-desktop",
+  "private": true,
+  "type": "module",
+  "main": "main.ts",
+  "scripts": {
+    "start": "electron .",
+    "build": "node build.ts",
+    "check": "node ../node_modules/typescript/bin/tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}
