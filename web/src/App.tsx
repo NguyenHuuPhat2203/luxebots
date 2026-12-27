@@ -21,7 +21,15 @@ import WorkPane from "./components/WorkPane.tsx";
 import { humanName } from "./fmt";
 import { chatOnly, type PaneId } from "./panes";
 import { slipSays } from "./slips";
-import { hiddenTabs, INBOX, type Mode, type ModelPick, type Opens, type Tab } from "./types";
+import {
+  hiddenTabs,
+  INBOX,
+  type Mode,
+  type ModelPick,
+  type Opens,
+  type Place,
+  type Tab,
+} from "./types";
 import { useChatView } from "./useChatView";
 import { useFeed } from "./useFeed";
 import { useNav } from "./useNav";
@@ -54,6 +62,9 @@ export default function App(p: { status: StatusBody | null }) {
   const [effort, setEffort] = useStoredText("effort", "auto");
   const [picked, setMode] = useStoredText("mode", "one");
   const mode: Mode = picked === "team" ? "team" : "one";
+  const [placed, setPlace] = useStoredText("place", "copy");
+  const canCopy = status?.copies ?? false;
+  const place: Place = canCopy && placed !== "folder" ? "copy" : "folder";
   const pick = useMemo<ModelPick>(() => ({ model, effort }), [model, effort]);
   const setPick = useCallback(
     (to: ModelPick) => {
@@ -67,7 +78,7 @@ export default function App(p: { status: StatusBody | null }) {
   const sending = useSending({
     feed,
     selected,
-    pick: view.fresh && personal ? { ...pick, mode } : pick,
+    pick: view.fresh && personal ? { ...pick, mode, ...(mode === "one" ? { place } : {}) } : pick,
     turnRuns: view.turnRuns,
     setSelected,
   });
@@ -174,6 +185,8 @@ export default function App(p: { status: StatusBody | null }) {
           name,
           mode,
           onMode: personal ? setMode : null,
+          place,
+          onPlace: canCopy ? setPlace : null,
           teamOn: status?.flows ?? true,
           onTurnOn: admin ? () => void turnTeamOn() : null,
           onSignIn: status?.logged_in === false && admin ? () => setSheet("account") : null,
@@ -189,7 +202,7 @@ export default function App(p: { status: StatusBody | null }) {
   };
 
   return (
-    <RepoRoot value={feed.me?.repo ?? ""}>
+    <RepoRoot value={chats.find((c) => c.id === selected)?.copy?.dir ?? feed.me?.repo ?? ""}>
       <div className="app" data-side={side.open || undefined}>
         {/* outside the panes: the Chat pane is hidden and inert while it has no slot, which would silence it */}
         <p className="sr-only" role="status">

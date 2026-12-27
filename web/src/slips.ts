@@ -2,6 +2,8 @@
 // A slip is an `ask` message of kind `gate` (a feature's gate), `change` (what a chat's developer left) or `tool` (a call
 // waiting to run); the server's list of them is `GET /api/slips`, and the stream says when it changed.
 import type {
+  CopyTo,
+  CopyView,
   SlipKind,
   SlipMsg,
   SlipsBody,
@@ -106,6 +108,16 @@ const APPROVE_OR_CHANGE = (_: SlipMsg, edited: boolean): Choice[] => [
   { label: "Ask for changes", approve: false },
 ];
 
+/** Where the work of a task's copy can go, the usual first: once the human's folder changed the same lines, the agent puts
+ *  both together; a request to merge only where the project is on a connected git host. */
+export const waysOf = (c: CopyView): { label: string; to: CopyTo }[] => [
+  ...(c.clash.length > 0 ? [{ label: "Let the agent combine them", to: "mix" as const }] : []),
+  { label: "Bring into my folder", to: "folder" },
+  ...(c.pr || c.host
+    ? [{ label: c.pr ? `Push to ${c.pr.ref}` : "Create pull request", to: "pr" as const }]
+    : []),
+];
+
 /** What differs between the kinds of slip, in one table: its card's title, the few words of the task list (`brief`), what
  *  the screen reader says (`title` is the feature's, for a gate), the placeholder of the box a no opens, whether that no needs words (a rejected gate or change
  *  says what to change; a denied call may say nothing), whether it takes the focus when it opens (not while the human
@@ -147,7 +159,15 @@ const SLIP: Record<
     hint: "What should change? (Enter sends, Esc back)",
     reasonRequired: true,
     takesFocus: true,
-    choices: APPROVE_OR_CHANGE,
+    // a change in a copy is kept by saying where it goes
+    choices: (a, edited) => {
+      const copy = changeOf(a)?.copy;
+      if (!copy) return APPROVE_OR_CHANGE(a, edited);
+      return [
+        ...waysOf(copy).map((w) => ({ ...w, approve: true })),
+        { label: "Ask for changes", approve: false },
+      ];
+    },
   },
   gate: {
     title: (s) => gateOf(s.gate).title,
@@ -223,8 +243,9 @@ export const checksNote = (d: ChangeData) =>
       ? `Checks, round ${d.rounds}: none declared.`
       : `Checks, round ${d.rounds}:`;
 
-/** One way to answer a slip: `scope` "chat" approves every call of that tool in this chat from now on. */
-export type Choice = { label: string; approve: boolean; scope?: "chat" };
+/** One way to answer a slip: `scope` "chat" approves every call of that tool in this chat from now on; `to`: where a
+ *  change in a copy goes. */
+export type Choice = { label: string; approve: boolean; scope?: "chat"; to?: CopyTo };
 
 /** The choices of a card, in the order of its list. */
 export const choices = (a: SlipMsg, edited = false): Choice[] => SLIP[a.kind].choices(a, edited);
@@ -240,7 +261,13 @@ export const slipSays = (a: SlipMsg, title?: string) =>
 export const reasonHint = (a: SlipMsg) => SLIP[a.kind].hint;
 
 /** One answer of the human: `output` = the spec or plan as edited. */
-export type Answer = { approved: boolean; reason: string; output?: object; scope?: "chat" };
+export type Answer = {
+  approved: boolean;
+  reason: string;
+  output?: object;
+  scope?: "chat";
+  to?: CopyTo;
+};
 
 /** The body of `POST /api/slips/answer` for an answer to a slip. */
 export const answerBody = (a: SlipMsg, r: Answer) => ({
@@ -250,4 +277,5 @@ export const answerBody = (a: SlipMsg, r: Answer) => ({
   reason: r.reason || undefined,
   output: r.output,
   scope: r.scope,
+  to: r.to,
 });

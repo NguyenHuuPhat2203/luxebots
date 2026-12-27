@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { SlipMsg, SpecData } from "../../../src/core/wire.ts";
 import {
   type Answer,
+  type Choice,
   takesFocus,
   changeOf,
   checksNote,
@@ -163,7 +164,7 @@ export default function SlipCard(p: {
   const tool = toolOf(slip);
   const long = tool ? oneLine(tool.detail).more : false;
   const options = choices(slip, edit !== null);
-  const go = async (approved: boolean, scope?: "chat") => {
+  const go = async (approved: boolean, way: Pick<Choice, "scope" | "to"> = {}) => {
     if (sending) return;
     const answered = picked.some((x, i) => x !== qs[i].recommended)
       ? { ...slip.data, questions: qs.map((q, i) => ({ ...q, answer: q.options[picked[i]] })) }
@@ -174,7 +175,8 @@ export default function SlipCard(p: {
       approved,
       reason: approved ? "" : reason.trim(),
       output: approved ? (parsed ?? answered) : undefined,
-      scope,
+      scope: way.scope,
+      to: way.to,
     });
     setSending(false);
     if (error === null) setDone(approved);
@@ -183,7 +185,7 @@ export default function SlipCard(p: {
   const choose = (i: number) => {
     const c = options[i];
     if (!c.approve) setRejecting(true);
-    else if (parsed !== null) go(true, c.scope);
+    else if (parsed !== null) go(true, c);
   };
   return (
     <div className={`ask${done !== null ? " off" : ""}`} aria-busy={sending}>
@@ -314,7 +316,7 @@ export default function SlipCard(p: {
                 role="option"
                 aria-selected={i === cur}
                 className={i === cur ? "cur" : undefined}
-                data-main={o.approve && o.scope === undefined ? "" : undefined}
+                data-main={i === 0 ? "" : undefined}
                 onMouseEnter={() => setCur(i)}
                 onMouseDown={(e) => {
                   e.preventDefault();

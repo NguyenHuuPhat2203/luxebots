@@ -1,6 +1,6 @@
 /** The words and data of the slip that puts a chat's change to a human: its files, what the checks said, what to look at first. */
 import { type CheckResult, text as checksText } from "../core/flow.ts";
-import type { ChangeData } from "../core/wire.ts";
+import type { ChangeData, CopyView } from "../core/wire.ts";
 
 /** What of a change the slip tells (a `ChatChange` has all of it). */
 export interface SlipView {
@@ -14,11 +14,11 @@ export interface SlipView {
 
 /**
  * The slip of `change`. `stale`: the developer wrote after the last round of checks. `ended`:
- * how the last turn ended, when it is worth saying (`""`: nothing).
+ * how the last turn ended, when it is worth saying (`""`: nothing). `copy`: the copy it is in, or null.
  */
 export function changeSlip(
   change: SlipView,
-  { stale, ended }: { stale: boolean; ended: string },
+  { stale, ended, copy }: { stale: boolean; ended: string; copy: CopyView | null },
 ): { text: string; data: ChangeData } {
   const { files, rounds } = change;
   const sum = files.reduce(
@@ -45,6 +45,11 @@ export function changeSlip(
     lines.push("", "Look at these first:", ...change.held.map((h) => `- ${h}`));
   if (change.hints.length > 0) lines.push("", "Also:", ...change.hints.map((h) => `- ${h}`));
   if (ended !== "") lines.push("", `(${ended})`);
+  if (copy !== null)
+    lines.push(
+      "",
+      `It is in this task's own copy (${copy.branch}): Approve brings it into your folder.`,
+    );
   return {
     text: lines.join("\n"),
     data: {
@@ -55,6 +60,7 @@ export function changeSlip(
       checks: (last?.results ?? []).map((c) => ({ name: c.name, ok: c.ok })),
       rounds: rounds.length,
       turns: change.turns,
+      ...(copy === null ? {} : { copy }),
     },
   };
 }

@@ -5,7 +5,7 @@ import type { QueuedMsg, StopBody, WithdrawBody } from "../../src/core/wire.ts";
 import { type Called, lobbyBody, type Sending } from "./api.ts";
 import { canSend, type Draft, type Pic } from "./compose.ts";
 import { lastQueued, type Queue, type Queued, queuedOf } from "./dock.ts";
-import type { Mode } from "./types.ts";
+import type { Mode, Place } from "./types.ts";
 
 /** What the protocol changes in the queues (`useQueues` gives them). */
 export type QueueOps = {
@@ -27,8 +27,8 @@ export type QueueOps = {
 /** Everything outside the protocol: the server, the turns, the chat's notes, the composer, the clock's ids. */
 export type Ports = {
   post: <T>(url: string, body: unknown) => Promise<Called<T>>;
-  /** the model and effort every line carries, and who a new task goes to */
-  pick: { model: string; effort: string; mode?: Mode };
+  /** the model and effort every line carries, and who a new task goes to and where it works */
+  pick: { model: string; effort: string; mode?: Mode; place?: Place };
   /** `chat` runs a turn from now on; false when it ran already */
   begin: (chat: string) => boolean;
   abort: (chat: string) => void;

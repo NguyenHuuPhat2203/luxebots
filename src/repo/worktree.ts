@@ -1,6 +1,7 @@
 /**
  * The git worktree a feature works in, from its creation inside a sandbox folder to the commit
- * and push that ships it (and the local one of an optimise run, which is never pushed), with the
+ * and push that ships it (and the local ones: of an optimise run, which is never pushed, and of a
+ * chat's task, whose work is brought back into the repo's folder), with the
  * user's own git: their global and system config, their credentials. The repo's own config is
  * not trusted (`assertRepoConfigSafe`): a setting there that makes git run a program or send a
  * request elsewhere stops every git call of luxebots, since anything that can write to the repo,
@@ -8,7 +9,17 @@
  * never in argv or `.git/config`; every git call turns off hooks, fsmonitor and the `ext::`
  * transport, and never waits for a password.
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { PROVIDERS, type PushAuth, scrubToken } from "../integrations/git_host.ts";
 import { isAbort } from "../std/aio.ts";
@@ -72,7 +83,10 @@ export class Unreachable extends WorktreeError {
 
 function slugify(text: string): string {
   return text
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "") // letters keep their base: `ậ` is `a`
     .toLowerCase()
+    .replaceAll("đ", "d")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 }
@@ -278,7 +292,14 @@ function programIn(dir: string, name: string): string | null {
 async function runGit(
   cwd: string,
   args: string[],
-  opts: { env?: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal; token?: string } = {},
+  opts: {
+    env?: NodeJS.ProcessEnv;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    token?: string;
+    /** exit codes that are an answer, not a failure; default: 0 alone */
+    codes?: readonly number[];
+  } = {},
 ): Promise<string> {
   const gitExe = which("git");
   if (gitExe === null) throw new WorktreeError("git is not installed");
@@ -300,7 +321,7 @@ async function runGit(
     const Failure = TRANSIENT_GIT.test(msg) ? Unreachable : WorktreeError;
     throw new Failure(`git ${args[0]} failed: ${msg}`);
   }
-  if (res.code !== 0) {
+  if (res.code === null || !(opts.codes ?? [0]).includes(res.code)) {
     const cleaned = scrubToken(res.output.trim(), token);
     const tail = cleaned.slice(-400);
     const Failure = TRANSIENT_GIT.test(cleaned) ? Unreachable : WorktreeError;
@@ -310,7 +331,11 @@ async function runGit(
 }
 
 /** The base branch as last fetched from the remote: never a local branch, which may hold commits not pushed. */
-async function resolveBaseRef(cwd: string, remote: string, base: string): Promise<string | null> {
+export async function resolveBaseRef(
+  cwd: string,
+  remote: string,
+  base: string,
+): Promise<string | null> {
   const ref = `refs/remotes/${remote}/${base}`;
   return (await query(["rev-parse", "--verify", "-q", ref], cwd)) !== null ? ref : null;
 }
@@ -332,6 +357,14 @@ async function isMerging(cwd: string): Promise<boolean> {
 async function unmerged(cwd: string): Promise<string[]> {
   const out = await query(["diff", "--name-only", "--diff-filter=U", "-z"], cwd);
   return out === null ? [] : out.toString("utf-8").split("\0").filter(Boolean);
+}
+
+/** Those of `files` (in the work tree `dir`) with git's conflict markers still in them. */
+export function markedIn(dir: string, files: readonly string[]): string[] {
+  return files.filter((f) => {
+    const p = path.join(dir, f);
+    return isFile(p) && /^(?:<{7}|>{7}) /m.test(readFileSync(p, "utf-8"));
+  });
 }
 
 /** The user's own git identity, or `luxebots`'s where they set none, as flags of a git that commits. */
@@ -525,10 +558,11 @@ export async function isRepoRoot(dir: string): Promise<boolean> {
 }
 
 /**
- * A worktree at `opts.dir` (strictly inside `opts.worktreesRoot`) on the new local branch
- * `opts.branch` (`autoresearch/<id>`), started from the repo's HEAD with no remote involved, with
- * `setup` run in it. The branch is never pushed. A failed setup throws and leaves the worktree
- * for `removeWorktree`.
+ * A worktree at `opts.dir` (strictly inside `opts.worktreesRoot`) on the local branch
+ * `opts.branch` (an optimise run's `autoresearch/<id>`, a task's `luxebots/<id>`), started from the
+ * repo's HEAD with no remote involved, with `setup` run in it. A ready one is left alone; a folder
+ * that is gone comes back on the branch it was on. A failed setup throws and leaves the worktree:
+ * the next call runs the setup again.
  */
 export async function createLocalWorktree(opts: {
   repo: string;
@@ -542,13 +576,23 @@ export async function createLocalWorktree(opts: {
   assertConfinedWorktreeDir(opts.worktreesRoot, opts.dir, opts.repo);
   const marker = markerOf(opts.dir);
   assertConfinedWorktreeDir(opts.worktreesRoot, marker);
-  assertManagedBranch(opts.branch, RESEARCH_BRANCH);
+  if (!RESEARCH_BRANCH.test(opts.branch)) assertManagedBranch(opts.branch);
   if (opts.setup && opts.setup.length > 0) assertSafeSetupPath(opts.dir, opts.setup[0]);
+  if (ready(opts.dir)) return;
   await assertRepoConfigSafe(opts.repo);
-  mkdirSync(opts.worktreesRoot, { recursive: true });
-  await runGit(opts.repo, ["worktree", "add", "-b", opts.branch, "--", opts.dir, "HEAD"], {
-    signal: opts.signal,
-  });
+  if (!existsSync(path.join(opts.dir, ".git"))) {
+    mkdirSync(opts.worktreesRoot, { recursive: true });
+    rmSync(marker, { force: true });
+    rmSync(opts.dir, { recursive: true, force: true }); // half made
+    await runGit(opts.repo, ["worktree", "prune"], { signal: opts.signal });
+    const kept = await query(
+      ["rev-parse", "--verify", "-q", `refs/heads/${opts.branch}`],
+      opts.repo,
+    );
+    const at =
+      kept === null ? ["-b", opts.branch, "--", opts.dir, "HEAD"] : ["--", opts.dir, opts.branch];
+    await runGit(opts.repo, ["worktree", "add", ...at], { signal: opts.signal });
+  }
   if (opts.setup && opts.setup.length > 0) {
     await runSetup(opts.dir, opts.setup, opts.setupTimeoutS ?? 300, opts.signal);
   }
@@ -568,6 +612,155 @@ export async function commitAll(opts: {
   const head = await query(["rev-parse", "HEAD"], opts.dir);
   if (head === null) throw new WorktreeError("cannot read the commit just made");
   return head.toString("utf-8").trim();
+}
+
+/** The commit the work tree `dir` is on; null: none yet (or no repository). */
+export async function headOf(dir: string): Promise<string | null> {
+  const out = await query(["rev-parse", "--verify", "-q", "HEAD"], dir);
+  return out === null ? null : out.toString("utf-8").trim();
+}
+
+/** The branch the work tree `dir` is on; null: none (a detached HEAD). */
+export async function branchOf(dir: string): Promise<string | null> {
+  const out = await query(["symbolic-ref", "--short", "-q", "HEAD"], dir);
+  return out === null ? null : out.toString("utf-8").trim();
+}
+
+/** How many files of the work tree `dir` differ from its last commit, new ones too. */
+export async function uncommitted(dir: string): Promise<number> {
+  const out = await query(["status", "--porcelain", "-z", "--no-renames"], dir);
+  return out === null ? 0 : out.toString("utf-8").split("\0").filter(Boolean).length;
+}
+
+/** The object id git printed for `args` (a warning may stand beside it). */
+async function objectOf(
+  cwd: string,
+  args: string[],
+  opts: { env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
+): Promise<string> {
+  const id = /^[0-9a-f]{40,64}$/m.exec((await runGit(cwd, args, opts)).replaceAll("\r", ""));
+  if (id === null) throw new WorktreeError(`git ${args[0]} printed no object id`);
+  return id[0];
+}
+
+/** A commit of `tree` on `parents` that no branch names. */
+async function commitTree(
+  cwd: string,
+  tree: string,
+  parents: readonly string[],
+  message: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const on = parents.flatMap((p) => ["-p", p]);
+  const args = [...(await identity(cwd)), "commit-tree", tree, ...on, "-m", message];
+  return objectOf(cwd, args, { signal });
+}
+
+/**
+ * The work tree `dir` as it is now, what is not committed included, as a commit on its HEAD that
+ * no branch names (HEAD itself when nothing differs). Its index, branch and files are not touched.
+ */
+async function snapshot(dir: string, signal?: AbortSignal): Promise<string> {
+  const head = await headOf(dir);
+  if (head === null) throw new WorktreeError("the folder has no commit yet");
+  const tmp = mkdtempSync(path.join(tmpdir(), "luxebots-index-"));
+  try {
+    const index = path.join(tmp, "index");
+    const own = await query(["rev-parse", "--git-path", "index"], dir);
+    const from = own === null ? "" : path.resolve(dir, own.toString("utf-8").trim());
+    if (isFile(from)) copyFileSync(from, index); // what git knows of each file: only changed ones are read
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    await runGit(dir, ["add", "-A"], { env, signal });
+    const tree = await objectOf(dir, ["write-tree"], { env, signal });
+    const same = await objectOf(dir, ["rev-parse", `${head}^{tree}`], { signal });
+    if (tree === same) return head;
+    return await commitTree(dir, tree, [head], "The folder as it was, not committed", signal);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * What `ours` and `theirs` changed since `base`, put together as a tree, and the files where the
+ * two do not go together (their text in the tree has git's conflict markers). `base` need not be
+ * an ancestor of either: each is first rewritten as one commit on it. Needs git 2.38.
+ */
+async function together(
+  cwd: string,
+  base: string,
+  ours: string,
+  theirs: string,
+  signal?: AbortSignal,
+): Promise<{ tree: string; conflicts: string[] }> {
+  if (ours === base) return { tree: `${theirs}^{tree}`, conflicts: [] }; // nothing to merge with
+  const a = await commitTree(cwd, `${ours}^{tree}`, [base], "ours", signal);
+  const b = await commitTree(cwd, `${theirs}^{tree}`, [base], "theirs", signal);
+  const args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", a, b];
+  const out = await runGit(cwd, args, { signal, codes: [0, 1] }); // 1: it conflicts
+  const [tree, ...conflicts] = out.split("\0").filter(Boolean);
+  if (!/^[0-9a-f]{40,64}$/.test(tree ?? "")) throw new WorktreeError(`git merge-tree: ${out}`);
+  return { tree, conflicts };
+}
+
+/** What `bringBack` and `takeIn` work on: the repo, a task's worktree and the commit both last had in common. */
+interface Apart {
+  readonly repo: string;
+  readonly worktreesRoot: string;
+  readonly dir: string;
+  readonly from: string;
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * Bring what the worktree `dir` committed since `from` into the repo's own folder, as changes not
+ * committed: the human commits. What the human changed there meanwhile, committed or not, is kept.
+ * `conflicts`: the files both sides changed in ways that do not go together; the folder is then
+ * left as it was, as it is when the patch cannot be put in whole. `files`: what changed in the folder.
+ */
+export async function bringBack(o: Apart): Promise<{ files: string[]; conflicts: string[] }> {
+  assertConfinedWorktreeDir(o.worktreesRoot, o.dir, o.repo);
+  await assertRepoConfigSafe(o.repo);
+  const work = await headOf(o.dir);
+  if (work === null) throw new WorktreeError(`no commit in ${o.dir}`);
+  const folder = await snapshot(o.repo, o.signal);
+  const { tree, conflicts } = await together(o.repo, o.from, folder, work, o.signal);
+  if (conflicts.length > 0) return { files: [], conflicts };
+  const names = await query(["diff", "--name-only", "--no-renames", "-z", folder, tree], o.repo);
+  if (names === null) throw new WorktreeError("git diff failed");
+  const files = names.toString("utf-8").split("\0").filter(Boolean);
+  if (files.length === 0) return { files, conflicts };
+  const tmp = mkdtempSync(path.join(tmpdir(), "luxebots-patch-"));
+  try {
+    const patch = path.join(tmp, "patch");
+    const plain = ["--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv"];
+    await runGit(o.repo, ["diff", ...plain, `--output=${patch}`, folder, tree], {
+      signal: o.signal,
+    });
+    // all of it or none: git checks every file against the patch before it writes the first. Not
+    // stopped half way by a signal, which would leave some files written.
+    await runGit(o.repo, ["apply", "--whitespace=nowarn", "--", patch]);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  return { files, conflicts };
+}
+
+/**
+ * Take what changed in the repo's own folder since `from`, committed or not, into the worktree
+ * `dir`, whose work is committed. `conflicts`: the files left with git's markers in them, for an
+ * agent to resolve. `from`: the commit both have in common from now on.
+ */
+export async function takeIn(o: Apart): Promise<{ from: string; conflicts: string[] }> {
+  assertConfinedWorktreeDir(o.worktreesRoot, o.dir, o.repo);
+  await assertRepoConfigSafe(o.repo);
+  const work = await headOf(o.dir);
+  if (work === null) throw new WorktreeError(`no commit in ${o.dir}`);
+  const from = await snapshot(o.repo, o.signal);
+  const { tree, conflicts } = await together(o.repo, o.from, work, from, o.signal);
+  const message = "Take in what changed in the folder";
+  const merged = await commitTree(o.repo, tree, [work, from], message, o.signal);
+  await runGit(o.dir, ["reset", "--hard", merged], { signal: o.signal });
+  return { from, conflicts };
 }
 
 /** Put the worktree `dir` back to its last commit: changed files restored, new ones gone (ignored files stay). */
@@ -620,10 +813,7 @@ export async function commitAndPush(opts: {
   assertSafeRemoteUrl(opts.url);
   await assertRepoConfigSafe(opts.dir);
 
-  const marked = (await unmerged(opts.dir)).filter((f) => {
-    const p = path.join(opts.dir, f);
-    return isFile(p) && /^(?:<{7}|>{7}) /m.test(readFileSync(p, "utf-8"));
-  });
+  const marked = markedIn(opts.dir, await unmerged(opts.dir));
   if (marked.length > 0) {
     throw new WorktreeError(`conflict markers left in ${marked.join(", ")} (in ${opts.dir})`);
   }

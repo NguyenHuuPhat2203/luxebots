@@ -1,7 +1,9 @@
+import type { CopyTo } from "../../../src/core/wire.ts";
+import { post } from "../api";
 import { chatName, forkable, sourceLabel } from "../chats";
 import { contextOf, lastQueued, repoName } from "../dock";
 import { headFeature, slipId } from "../slips";
-import type { Mode, ModelPick, Opens } from "../types";
+import type { Mode, ModelPick, Opens, Place } from "../types";
 import type { ChatView } from "../useChatView";
 import type { Feed } from "../useFeed";
 import type { Nav } from "../useNav";
@@ -23,9 +25,20 @@ import Way from "./Way";
  *  checklist, the queued messages), the composer and the status line. A new task (`view.fresh`) is the composer in the
  *  middle, under the team's faces and the question. The composer is one and the same in both, so what is typed stays.
  *  `composer` is what App holds for it: the model and effort (every line carries them), whether it has text (a gate that
- *  opens leaves the focus there), and how a bare command opens its UI; `start` is who a new task goes to. */
+ *  opens leaves the focus there), and how a bare command opens its UI; `start` is who a new task goes to and where it works. */
 export default function ChatPane(p: {
-  feed: Pick<Feed, "chats" | "features" | "slips" | "subscribe" | "marks" | "me" | "msgs">;
+  feed: Pick<
+    Feed,
+    | "chats"
+    | "features"
+    | "slips"
+    | "subscribe"
+    | "marks"
+    | "me"
+    | "msgs"
+    | "notify"
+    | "refreshChats"
+  >;
   nav: Pick<Nav, "selected" | "jump" | "clearJump" | "jumpTo">;
   panes: Pick<PanesApi, "visible" | "show" | "tools" | "toggleTools">;
   view: Pick<
@@ -58,6 +71,8 @@ export default function ChatPane(p: {
   start: {
     name: string;
     mode: Mode;
+    place: Place;
+    onPlace: ((place: Place) => void) | null; // null: a task has no copy of this project to work in
     onMode: ((mode: Mode) => void) | null; // null: this server has no choice (a company server's web chat only reads)
     teamOn: boolean;
     onTurnOn: (() => void) | null;
@@ -72,11 +87,20 @@ export default function ChatPane(p: {
   const chat = feed.chats.find((c) => c.id === selected);
   const repo = feed.me ? repoName(feed.me.repo) : "";
   const source = sourceLabel(chat?.source ?? null);
+  const copy = chat?.copy ?? null;
+  /** What the human picked for the task's copy; what came of it is a line of the chat. */
+  const onCopy = async (to: CopyTo | "discard") => {
+    const r = await post<{ note: string }>("/api/copy", { chat: selected, to });
+    feed.notify(selected, r.ok ? r.body.note : r.error);
+    void feed.refreshChats();
+  };
   const about = view.feature
     ? view.feature.branch
       ? `The whole team, on its own copy: ${view.feature.branch}`
       : "The whole team"
-    : ["One agent", repo && `in ${repo}`, source && `from ${source}`].filter(Boolean).join(", ");
+    : copy
+      ? `One agent, on its own copy: ${copy.branch}`
+      : ["One agent", repo && `in ${repo}`, source && `from ${source}`].filter(Boolean).join(", ");
   const { fresh } = view;
   return (
     <div className={fresh ? "chat fresh" : "chat"}>
@@ -93,6 +117,8 @@ export default function ChatPane(p: {
             onStop={view.turnRuns ? s.onStop : null}
             admin={p.admin}
             onSend={s.send}
+            copy={copy}
+            onCopy={(to) => void onCopy(to)}
           />
           {view.feature && <Way feature={view.feature} />}
           <Log
@@ -173,6 +199,8 @@ export default function ChatPane(p: {
         start.onMode && (
           <How
             mode={start.mode}
+            place={start.place}
+            onPlace={start.onPlace}
             teamOn={start.teamOn}
             onTurnOn={start.onTurnOn}
             onSignIn={start.onSignIn}

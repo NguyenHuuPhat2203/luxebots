@@ -141,7 +141,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
   <li>Install once: <code>npm install</code> in the luxebots folder and in <code>web/</code>, then <code>npm run build</code> in <code>web/</code>.</li>
   <li>Run <code>npm start</code>, then open <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a>.</li>
   <li>Click the <strong>Settings</strong> gear (bottom left), the <strong>Account</strong> tab, and choose <strong>Use subscription</strong> (a Claude plan) or <strong>Use API key</strong>.</li>
-  <li>Click <strong>New task</strong>, type your request into the composer and press <kbd>Enter</kbd>. <strong>One agent</strong> is the default: the developer works in the project picked on the left edge.</li>
+  <li>Click <strong>New task</strong>, type your request into the composer and press <kbd>Enter</kbd>. <strong>One agent</strong> is the default: the developer works on the project picked on the left edge, in <a href="#copies">a copy of the code of its own</a>.</li>
   <li>When a turn ends and the developer has written files, a <strong>slip</strong> (a sheet of yellow paper) appears above the composer. <strong>Approve</strong> keeps the change. <strong>Ask for changes</strong>, with words, puts the files back as they were, and the developer tries again.</li>
 </ol>
 </section>
@@ -334,7 +334,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>The projects, down the left edge. The luxebots mark starts a new task. Each project is a tile with two letters, and a gold number on it says how many slips wait there. Click a tile to switch to that project. The <strong>+</strong> adds a project (<a href="#install">see below</a>); the company server has no <strong>+</strong>.</li>
   <li>The task list of the open project: its name and path, <strong>New task</strong> (<kbd>Ctrl</kbd>+<kbd>N</kbd> in the desktop app), then the chats of every source (this page, VS Code, Telegram, Discord, Slack, the terminal) in the groups Needs you, Working, Today, Yesterday and Earlier, and last the feeds, Inbox and Routines. A row has the face of the agent whose work it is, a dot (gold: it waits for you; green: it is at work; hollow: at rest), the title, how long ago, and a second line such as <code>Plan is ready</code>, <code>Writing code</code> or <code>From Slack</code>.</li>
   <li>Bottom left: you; what is left of your quota (for example <code>62% of the session left</code>); the plug, which opens Settings › Connections (chat apps, the inbox, git); the gear (Settings, with a badge when an update is out); and, on a company server, <strong>Sign out</strong>. With the task list hidden, only the gear stays.</li>
-  <li>The head of the chat card: the chat's name (the first line you typed; a chat with only images is named <code>1 image</code> or <code>N images</code>), and under it <code>One agent, in &lt;project&gt;</code> or <code>The whole team, on its own copy: &lt;branch&gt;</code> (<code>from Slack</code> and so on when the chat did not start on this page). At the right: <strong>Stop</strong> while a turn runs, the button that hides or shows the tools beside the chat (<kbd>Ctrl</kbd>+<kbd>\</kbd>), and the ⋯ menu (New session, Compact, Clear history, Save as skill, Export…). A chat that has a feature also shows a bar of five steps under the head: Requirements, Plan, Code, Test, Ship. A step is green while agents work on it and gold while it waits for you.</li>
+  <li>The head of the chat card: the chat's name (the first line you typed; a chat with only images is named <code>1 image</code> or <code>N images</code>), and under it <code>One agent, on its own copy: &lt;branch&gt;</code>, <code>One agent, in &lt;project&gt;</code> or <code>The whole team, on its own copy: &lt;branch&gt;</code> (<code>from Slack</code> and so on when the chat did not start on this page). At the right: <strong>Stop</strong> while a turn runs, the button that hides or shows the tools beside the chat (<kbd>Ctrl</kbd>+<kbd>\</kbd>), and the ⋯ menu (New session, Compact, Clear history, Save as skill, Export…). A chat that has a feature also shows a bar of five steps under the head: Requirements, Plan, Code, Test, Ship. A step is green while agents work on it and gold while it waits for you.</li>
   <li>The transcript. Each agent shows with its face, its name and the time. Its tool calls between two things it says are folded into one line, for example <code>Read 6 files, changed 2 files, ran 1 command</code>: click it to open them, or press <kbd>Ctrl</kbd>+<kbd>O</kbd> to open all. The step an agent is at shows under the line while it works. Your messages are the bubbles.</li>
   <li>The slip: what is waiting for you to decide, as a sheet of yellow paper with a folded corner, under the transcript and over the composer. It shows only in the chat it belongs to (a gate of a feature that no chat owns shows in every chat). See <a href="#review">Review: the slip</a>.</li>
   <li>The composer, with a <code>+</code> button to attach images, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor images). Above it is the message queue. Under it, small and grey: the share of the context used, the chat's cost, <code>N agents</code> (opens the Team tab) and the keyboard button (the key table).</li>
@@ -346,6 +346,22 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>On a personal install the composer has two choices. <strong>One agent</strong>: the software engineer starts right away, and you look at the change at the end. <strong>Whole team</strong>: requirements, plan, code, test and ship, with your approval at the gates (the <a href="#feature">feature flow</a>).</li>
   <li>When the feature flow is off, picking <strong>Whole team</strong> says so and offers <strong>Turn it on</strong>, which is the same as <code>/settings flows on</code> (the server's admin only). The company server's web chat has no choice: it is the one agent.</li>
   <li>The choice is for the first message. In the later messages of a chat, the router decides as before.</li>
+</ul>
+<h3 id="copies">A task's own copy of the code</h3>
+<ul>
+  <li>One agent works in <strong>its own copy of the code</strong> (a git worktree on a branch of its own), so several tasks can run at once and your folder stays as it is. The line under the composer says so, and its button picks <strong>Work in my folder</strong> instead; the choice is remembered.</li>
+  <li>The copy starts from your <strong>last commit</strong>. Files you have not committed are not in it, and the chat tells you how many there are.</li>
+  <li>When the change is ready, its slip asks where it goes:
+    <ul>
+      <li><strong>Bring into my folder</strong>: the change is put into your project's folder, not committed, beside your own edits. You commit.</li>
+      <li><strong>Create pull request</strong> (when the project is on a connected GitHub or GitLab): the branch is pushed and a request opened. Later changes of the same task are pushed to it with <strong>Push to #N</strong>. The chat's head links to it.</li>
+      <li><strong>Ask for changes</strong>: the files go back in the copy, and the developer does it again.</li>
+    </ul>
+  </li>
+  <li>If you and the task changed the same lines, nothing is written into your folder and the slip names the files. <strong>Let the agent combine them</strong> gives the agent both sides to put together in the copy; then bring it in.</li>
+  <li>The ⋯ menu of the chat has the same choices at any time, and <strong>Discard this copy</strong>, which throws the copy away with what you did not bring or push. The chat stays; its next message starts a new copy.</li>
+  <li>A project that is no git repository, or has no commit yet, has no copies: the task works in the folder. So do the chats of VS Code, the terminal and the chat apps.</li>
+  <li>Libraries such as <code>node_modules</code> are not in a new copy. Have them installed by declaring <code>[git] setup</code> in <code>.luxebots/checks.toml</code>, for example <code>setup = ["npm", "ci"]</code>. Each copy takes that much room on the disk until you discard it (<code>projects/&lt;project&gt;/worktrees/</code> in luxebots' home).</li>
 </ul>
 <h3>Arranging the cards</h3>
 <ul>
@@ -523,7 +539,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <p>To see what changed in each file before you decide, open the <strong>Changes</strong> tab.</p>
   <p>Two answers:</p>
   <ul>
-    <li><strong>Approve</strong>: keep the change.</li>
+    <li><strong>Approve</strong>: keep the change. A task in <a href="#copies">its own copy</a> asks where the change goes instead: <strong>Bring into my folder</strong> or <strong>Create pull request</strong>.</li>
     <li><strong>Ask for changes</strong> (<strong>Reject</strong> in the chat apps, VS Code and the terminal), with required words: every file the developer wrote goes back as it was and is named. A file the developer created is deleted, with every empty folder above it (up to the repo root), including a folder that was already empty before. A file you edited yourself afterwards is kept as it is, and is also named. Then the developer tries again following your reason.</li>
   </ul>
   <p>One change counts from the previous approval. If the developer works several turns that you have not approved, the turns are gathered into the same slip.</p>
@@ -534,7 +550,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     <li>the repo has checks, and every check is green;</li>
     <li>no reason holds it back for a human: touching <code>[change_gate]</code>, editing or deleting an existing line in a test file (only adding tests does not hold it), adding a line that turns a check off (<code>eslint-disable</code>, <code>@ts-ignore</code>, <code>noqa</code>, <code>it.skip</code>…), editing a check's configuration (tsconfig, eslint, biome, pyproject…), or editing <code>checks.toml</code>. These reasons show in the <strong>Held for you</strong> section.</li>
   </ul>
-  <p>A repo that declares no checks always has the slip wait for you.</p>
+  <p>A repo that declares no checks always has the slip wait for you, and so does a task in its own copy: only you say where its change goes.</p>
 </div>
 
 <div class="slip">

@@ -9,15 +9,15 @@
 
 import { planFromDict, type Toolkit } from "../core/domain.ts";
 import { gateKey, gateOfKey } from "../core/flow.ts";
-import type { SlipMsg } from "../core/wire.ts";
+import type { CopyTo, SlipMsg } from "../core/wire.ts";
 import { FLOWS_OFF } from "../orchestrator/service.ts";
 import { asGate, Gate, specFromDict, waitingGates } from "../orchestrator/state.ts";
-import { type Json, ValueError } from "../std/compat.ts";
+import { errorText, type Json, ValueError } from "../std/compat.ts";
 import { answerOf, SLIP, type Verb } from "./lines.ts";
 import type { Project } from "./project.ts";
 
 /** What the funnel needs of a project to answer. */
-export type Answering = Pick<Project, "orch" | "lobby" | "changes" | "approvals">;
+export type Answering = Pick<Project, "orch" | "lobby" | "changes" | "approvals" | "copies">;
 
 /** One answer: `reason` = what to change (a Reject) or why a tool call is denied; `output` = the spec or plan as the human edited it. */
 export interface SlipAnswer {
@@ -26,6 +26,8 @@ export interface SlipAnswer {
   output?: Json;
   /** a tool call: only this one (default), or every one of that tool in the chat */
   scope?: "once" | "chat";
+  /** a change in a task's copy that is approved: where it goes (default: the project's folder) */
+  to?: CopyTo;
   /** the chat the answer was typed in (none: the web card) and the tools its editor lends */
   chat?: string;
   kit?: Toolkit;
@@ -105,6 +107,72 @@ export function chatSlips(
 }
 
 /**
+ * What the copy `chat` works in holds goes where its human says (`to`), and the change it has up
+ * (`key`; null: none) is approved with it. When it cannot go there nothing is approved: the slip
+ * stays, with what is in the way. `mix` has the chat's developer put both sides together, in a turn of its own.
+ */
+export async function takeCopy(
+  p: Answering,
+  chat: string,
+  to: CopyTo,
+  key: string | null = p.changes.asking(chat),
+  kit?: Toolkit,
+): Promise<AnswerResult> {
+  const { copies, lobby, changes } = p;
+  if (copies === null || copies.view(chat) === null) {
+    return { error: "this chat works in your folder, not in a copy", status: 409 };
+  }
+  // a slip that is up says its own chat's turn is over
+  if (copies.sharing(chat).some((c) => (c !== chat || key === null) && lobby.running(c))) {
+    return {
+      error: "the agent is still at work in this copy: wait, or stop it first",
+      status: 409,
+    };
+  }
+  let said: string;
+  let ask: string | null = null;
+  try {
+    if (to === "folder") said = await copies.bring(chat);
+    else if (to === "pr") said = await copies.request(chat);
+    else {
+      ask = await copies.mix(chat);
+      said =
+        ask === null
+          ? await copies.bring(chat) // the two go together by now
+          : "the agent puts your changes and its own together";
+    }
+  } catch (e) {
+    changes.again(chat);
+    return { error: errorText(e), status: 409 };
+  }
+  const kept =
+    key === null
+      ? null
+      : lobby.answerSlip(chat, key, { approved: true, reason: "", scope: "once" });
+  if (ask !== null) lobby.develop(ask, { chat, kit });
+  return { note: kept === null ? said : `${kept}; ${said}` };
+}
+
+/** The copy `chat` works in is thrown away, with what was not brought or pushed; its next turn makes a new one. */
+export async function dropCopy(p: Answering, chat: string): Promise<AnswerResult> {
+  const { copies, lobby, changes } = p;
+  if (copies === null || copies.view(chat) === null) {
+    return { error: "this chat works in your folder, not in a copy", status: 409 };
+  }
+  const chats = copies.sharing(chat);
+  if (chats.some((c) => lobby.running(c))) {
+    return { error: "the agent is still at work in this copy: stop it first", status: 409 };
+  }
+  try {
+    await copies.discard(chat);
+  } catch (e) {
+    return { error: errorText(e), status: 409 };
+  }
+  for (const c of chats) changes.discard(c);
+  return { note: "the copy is gone; the next message starts from a new one" };
+}
+
+/**
  * The answer to the slip `key` of `channel`. The key says whose it is: a feature's gate
  * (`gateKey`) goes to the orchestrator, any other (a chat's change, a tool call) to the lobby.
  */
@@ -114,9 +182,12 @@ export async function answer(
   key: string,
   reply: SlipAnswer,
 ): Promise<AnswerResult> {
-  const { approved, reason = "", output, scope = "once", chat, kit } = reply;
+  const { approved, reason = "", output, scope = "once", to = "folder", chat, kit } = reply;
   const at = gateOfKey(key);
   if (at === null) {
+    if (approved && p.copies?.view(channel) && kindOf(p, channel, key) === "change") {
+      return takeCopy(p, channel, to, key, kit);
+    }
     const note = p.lobby.answerSlip(channel, key, { approved, reason, scope, kit });
     return note === null ? nothing(channel, key) : { note };
   }

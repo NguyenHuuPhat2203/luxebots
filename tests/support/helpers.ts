@@ -319,6 +319,7 @@ export function answeringOf(orch: Orchestrator, lobby: Lobby, human: ChatHumans)
     lobby,
     changes: new Changes(":memory:", tmpDir(), tmpDir(), human),
     approvals: new Approvals(human),
+    copies: null,
   };
 }
 

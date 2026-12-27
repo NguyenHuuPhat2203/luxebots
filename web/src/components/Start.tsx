@@ -1,6 +1,6 @@
 import Avatar from "./Avatar.tsx";
 import { DEVELOPER } from "../chats.ts";
-import { type Mode, TEAM } from "../types.ts";
+import { type Mode, type Place, TEAM } from "../types.ts";
 
 /** Over the composer of a new task: the team, and the question. The ones who will not work on it are greyed. */
 export function Hello(p: { name: string; mode: Mode }) {
@@ -18,15 +18,28 @@ export function Hello(p: { name: string; mode: Mode }) {
   );
 }
 
-const HOW: Record<Mode, string> = {
-  one: "The software engineer starts right away. You look at the change at the end.",
-  team: "The team plans, codes and tests. You approve the requirements, the plan and the result.",
+const HOW =
+  "The team plans, codes and tests. You approve the requirements, the plan and the result.";
+
+/** Where one agent works, in words, and the button that picks the other place. */
+const WHERE: Record<Place, { how: string; other: string }> = {
+  copy: {
+    how: "The software engineer works in its own copy of the code. Your folder changes only when you say so.",
+    other: "Work in my folder",
+  },
+  folder: {
+    how: "The software engineer works straight in your folder. You look at the change at the end.",
+    other: "Use its own copy",
+  },
 };
 
-/** Under it: what the picked mode means; before that, what has to be done first: signing in (`onSignIn`; null: someone
- *  is), or turning the team on where it is off. */
+/** Under it: what the picked mode means, and for one agent where it works (`onPlace` null: the project is no git
+ *  repository, so there is no copy to pick); before that, what has to be done first: signing in (`onSignIn`; null:
+ *  someone is), or turning the team on where it is off. */
 export function How(p: {
   mode: Mode;
+  place: Place;
+  onPlace: ((place: Place) => void) | null;
   teamOn: boolean;
   onTurnOn: (() => void) | null;
   onSignIn: (() => void) | null;
@@ -53,5 +66,17 @@ export function How(p: {
         )}
       </p>
     );
-  return <p className="how">{HOW[p.mode]}</p>;
+  if (p.mode === "team") return <p className="how">{HOW}</p>;
+  const { onPlace } = p;
+  const { how, other } = WHERE[p.place];
+  return (
+    <p className="how">
+      {how}{" "}
+      {onPlace && (
+        <button type="button" onClick={() => onPlace(p.place === "copy" ? "folder" : "copy")}>
+          {other}
+        </button>
+      )}
+    </p>
+  );
 }

@@ -10,7 +10,9 @@
  *                       sessions.json, repo.txt (whose folder it is), routines.json (src/reports/routines.ts),
  *                       bot.json (whether the repo bot is on and how far it has read, src/orchestrator/bot.ts);
  *                       memory/ the agents' memory of it (Claude Code's auto memory, `memoryDir`);
- *                       shots/<feature>/ QA's screenshots of the running app (src/repo/browser.ts)
+ *                       shots/<feature>/ QA's screenshots of the running app (src/repo/browser.ts);
+ *                       worktrees/ the git worktrees of features, optimise runs and tasks, copies.json (which
+ *                       chat works in which copy, src/chat/copies.ts)
  *   inbox.json, inbox.db, inbox-mock/   the Outlook and Gmail inbox (see src/mail/inbox.ts)
  *   secrets.json        every key and token luxebots keeps, plain JSON mode 0600 (src/core/secrets.ts)
  *   pre-secrets/<time>/ the older files `core/secrets_migration.ts` changed, copied before it did (a rollback)
@@ -28,7 +30,14 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { userInfo } from "node:os";
 import path from "node:path";
-import { byCodePoint, errorText, isFile, resolveReal, sha256Hex } from "../std/compat.ts";
+import {
+  byCodePoint,
+  errorText,
+  isFile,
+  relativeTo,
+  resolveReal,
+  sha256Hex,
+} from "../std/compat.ts";
 import { isNoteName } from "./notes_journal.ts";
 
 export function home(): string {
@@ -96,7 +105,11 @@ function own(dir: string, ...names: string[]): string {
   return `${dir}-${sha256Hex(names[0]).slice(0, 8)}`;
 }
 
-/** Per-repo state folder, named after the resolved path (`D--Work-app`), like Claude does. */
+/**
+ * Per-repo state folder, named after the resolved path (`D--Work-app`), like Claude does. A git
+ * worktree luxebots made for the repo (`<folder>/worktrees/<name>`) is the repo's: the agents
+ * working in it share its folder, their memory included.
+ */
 export function projectDir(repo: string): string {
   // the real on-disk spelling (case, links); a path that does not exist stays as given
   let real = path.resolve(repo);
@@ -105,6 +118,10 @@ export function projectDir(repo: string): string {
   } catch {
     // a folder that is gone keeps its path as given
   }
+  const all = path.join(home(), "projects");
+  const inside = relativeTo(resolveReal(all), resolveReal(real));
+  const copy = inside === null ? null : /^([^/]+)\/worktrees\/[^/]+$/.exec(inside);
+  if (copy) return path.join(all, copy[1]);
   // `repo.txt` holds `resolveReal(repo)`, which differs for a folder that is gone
   return own(path.join(home(), "projects", slug(real)), real, resolveReal(repo));
 }

@@ -28,12 +28,13 @@ export class Context {
   private readonly brain: Brain;
   private readonly human: Humans;
   private readonly background: Background;
-  private readonly cwd: string;
+  private readonly where: (channel: string) => string;
   private readonly approvals: Approvals | null;
   private readonly rewinds: Rewinds | null;
 
   /**
    * `approvals`: the tool calls a chat approved for itself are forgotten with its session (`new`).
+   * `where`: the folder a channel's sessions are bound to.
    * `rewinds`: where the developers stood before each message, forgotten with the chat's context
    * (null: no chat can be forked).
    */
@@ -43,7 +44,7 @@ export class Context {
     brain: Brain,
     human: Humans,
     background: Background,
-    cwd?: string,
+    where: (channel: string) => string = () => process.cwd(),
     approvals: Approvals | null = null,
     rewinds: Rewinds | null = null,
   ) {
@@ -52,7 +53,7 @@ export class Context {
     this.brain = brain;
     this.human = human;
     this.background = background;
-    this.cwd = cwd ?? process.cwd();
+    this.where = where;
     this.approvals = approvals;
     this.rewinds = rewinds;
   }
@@ -124,7 +125,7 @@ export class Context {
     const req = newBrainRequest({
       system_prompt: "",
       instruction: "/compact",
-      cwd: this.cwd,
+      cwd: this.where(channel),
       max_calls: 1,
       session_id: this.sessions.get(channel, role),
     });

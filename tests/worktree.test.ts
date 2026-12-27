@@ -91,8 +91,7 @@ test("test_a_tests_own_git_reaches_no_network_branch_names_are_sanitized_and_pus
     ["Fix: a/b\\c d..e", "luxebots/abcd1234-a1b2-fix-a-b-c-d-e"],
     ["UPPER Case_Under", "luxebots/abcd1234-a1b2-upper-case-under"],
     ["---x---", "luxebots/abcd1234-a1b2-x"],
-    // BUG?: Vietnamese diacritics are dropped, not transliterated: "đăng nhập" becomes "ng-nh-p"
-    ["Thêm đăng nhập hai bước", "luxebots/abcd1234-a1b2-th-m-ng-nh-p-hai-b-c"],
+    ["Thêm Đăng nhập hai bước", "luxebots/abcd1234-a1b2-them-dang-nhap-hai-buoc"],
   ];
   for (const [title, want] of NAMES) {
     assert.equal(makeBranchName("abcd1234", "a1b2", title), want, JSON.stringify(title));
