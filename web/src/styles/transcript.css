@@ -115,3 +115,7 @@
 .md table { border-collapse: collapse; font-size: var(--t-ui); }
 .md th, .md td { padding: 4px var(--s-3); border: 1px solid var(--border); text-align: left; vertical-align: top; }
 .md th { color: var(--fg); font-weight: 600; background: var(--pill-bg); }
+/* a file named in the chat */
+.md-file { height: auto; padding: 0; border-radius: var(--r-xs); background: transparent; font: inherit; vertical-align: baseline; }
+.md-file code { text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 3px; }
+@media (hover: hover) { .md-file:hover:not(:disabled) { background: transparent; } .md-file:hover code { background: var(--raised-2); text-decoration-color: currentColor; } }

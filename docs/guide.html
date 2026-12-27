@@ -361,12 +361,12 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </ul>
 <h3>Arranging the cards</h3>
 <ul>
-  <li>Beside the chat there is one card with the tabs Team, Changes, Canvas, Preview and Office. The <strong>Tools</strong> button in the chat's head (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
+  <li>Beside the chat there is one card with the tabs Team, Changes, Files, Canvas, Preview and Office. The <strong>Tools</strong> button in the chat's head (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
   <li><strong>Drag and drop</strong>: drag a tab and drop it on a card. Dropped in the middle, it becomes a tab of that card; dropped near an edge (the outer quarter), the card splits off on that side. Drag the gap between two cards to resize; double-click the gap to even them out.</li>
   <li><strong>Keyboard</strong>: each card has a ⋯ menu (or the context-menu key on a tab) with <strong>Move left/right/up/down</strong> (pins the tab to the window edge), <strong>Join …</strong> (merges it into another card) and <strong>Close</strong>. The gap takes <kbd>←</kbd> <kbd>→</kbd> (or <kbd>↑</kbd> <kbd>↓</kbd>; add <kbd>Shift</kbd> for a bigger step) and <kbd>Enter</kbd> to even out.</li>
   <li>The browser remembers the layout. The Chat card keeps the text you are composing and its scroll position wherever you drag it. The other tabs are built only while they are shown, so after you switch tabs and come back, Changes and Preview reload.</li>
   <li><strong>Adding a project.</strong> The <strong>+</strong> beside <strong>Projects</strong> (personal install only; the company server has none). The desktop app opens the system's folder dialog. A browser asks for the folder's full path: see <a href="#install">Which repo the work happens in</a>.</li>
-  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Changes, Canvas, Preview and Office as tabs, and the left column is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
+  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Changes, Files, Canvas, Preview and Office as tabs, and the left column is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
 </ul>
 <h3>The tabs</h3>
 <ul>
@@ -388,6 +388,15 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li>Notes keep the change and have it corrected; <strong>Ask for changes</strong> on the slip throws the change away first and has it done again. Use notes when the work is mostly right.</li>
       <li>If the agent rewrites a line before you send, its note moves along; when the line is gone, the note is listed above the button and can still be sent. Notes you have not sent are lost when the page is reloaded.</li>
       <li>Files written by the developer's shell commands show only when the turn ends.</li>
+    </ul>
+  </li>
+  <li id="files"><strong>Files</strong>: the project's files, as the open task sees them: its own copy of the code when it has one, else your folder. The line over the list says which.
+    <ul>
+      <li>Open folders, or type part of a name in <strong>Find a file</strong> and press <kbd>Enter</kbd>. Drag the edge of the card to make it wider, and the list stays beside the file.</li>
+      <li>Click any line to write a note on it, as in <a href="#line-notes">Changes</a>: this is how you point at code the agent has not touched.</li>
+      <li><strong>Edit</strong> lets you change the text yourself; <strong>Save</strong> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes it. When the agent wrote the same file while you were typing, nothing is overwritten: you choose <strong>Show the new one</strong> or <strong>Save mine over it</strong>.</li>
+      <li>A file the agent names in the chat, such as <code>src/cart.js:20</code>, is a link: click it and the file opens at that line. <strong>Whole file</strong> in Changes does the same for a changed file.</li>
+      <li>Files git ignores (<code>.env</code>, <code>node_modules</code>) are not listed. Pictures and files over 1 MB are listed but not shown. To add, rename or delete a file, ask the agent or use your editor. Not on the company server.</li>
     </ul>
   </li>
   <li id="canvas"><strong>Canvas</strong>: the figures your agents made, to look at closely and to answer on the picture itself.
@@ -893,7 +902,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><kbd>@</kbd></td><td class="wrap">Insert a file path.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Paste an image.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Open every folded line of tool calls, or fold them again.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Hide or show the tools beside the chat (Team, Changes, Canvas, Preview, Office), even while typing. With none shown it brings up Team. Narrow window: it switches between the chat and Team.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Hide or show the tools beside the chat (Team, Changes, Files, Canvas, Preview, Office), even while typing. With none shown it brings up Team. Narrow window: it switches between the chat and Team.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Fold the left column to the projects' squares, or open it, even while typing. Narrow window: it opens or closes the drawer.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td class="wrap">A new task (the desktop app only: a browser keeps this key).</td></tr>
     <tr><td><kbd>?</kbd></td><td class="wrap">This table.</td></tr>

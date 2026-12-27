@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ChangeBody, ChangeDiffBody, ChannelMsg, SlipMsg } from "../../../src/core/wire.ts";
 import { call } from "../api.ts";
 import { diffLines } from "../blocks.ts";
-import { Path } from "../blocks/Frame.tsx";
+import { Path, useOpenFile } from "../blocks/Frame.tsx";
 import {
   type Change,
   changeSlip,
@@ -14,7 +14,6 @@ import {
   Loader,
   numbered,
   type Row,
-  spotOf,
   totals,
   touches,
 } from "../changes.ts";
@@ -22,12 +21,13 @@ import type { Draft } from "../compose.ts";
 import { slipId } from "../slips.ts";
 import { checkText } from "../fmt.ts";
 import ChangeDiff, { type Shown } from "./ChangeDiff.tsx";
+import { useLineNotes } from "../useLineNotes.ts";
 import Icon from "./Icon.tsx";
+import UnsentNotes from "./UnsentNotes.tsx";
 import "../styles/changes.css";
 
 /** The notes on lines written in each chat and not sent: kept while the page lives, for the tab picked again. */
 const drafts = new Map<string, LineNote[]>();
-const NONE: LineNote[] = [];
 
 /** The Changes pane: the open chat's change, what its developer has written since a human last looked: its files with
  *  the lines each gained and lost, what the checks said, what keeps it for a human. A click on a file shows its diff under
@@ -50,14 +50,8 @@ export default function ChangesPane(p: {
   const [change, setChange] = useState<Change | null | undefined>(undefined); // undefined: not answered yet
   const [shown, setShown] = useState<Shown | null>(null);
   const [why, setWhy] = useState(""); // why the last ask failed; the next change that comes clears it
-  const [, redraw] = useState(0);
-  const keep = useCallback(
-    (next: (now: LineNote[]) => LineNote[]) => {
-      drafts.set(chat, next(drafts.get(chat) ?? NONE));
-      redraw((n) => n + 1);
-    },
-    [chat],
-  );
+  const { keep, add, write, drop, ...line } = useLineNotes(drafts, chat);
+  const openFile = useOpenFile();
 
   useEffect(() => {
     setChange(undefined);
@@ -88,25 +82,7 @@ export default function ChangesPane(p: {
   const files = change?.files ?? [];
   const mine = files.find((f) => f.file === file)?.file;
   const open = mine ?? (file === null ? "" : (files[0]?.file ?? ""));
-  const note = useCallback(
-    (row: Row, place: number) => {
-      const at = (n: LineNote) => n.file === open && !n.gone && spotOf(n) === spotOf(row);
-      const has = (drafts.get(chat) ?? NONE).find(at);
-      if (has) return document.getElementById(`note-${has.id}`)?.focus();
-      const { side, n, t } = row;
-      const fresh = {
-        id: crypto.randomUUID(),
-        file: open,
-        side,
-        n,
-        at: place,
-        quote: t.slice(1),
-        text: "",
-      };
-      keep((now) => [...now.filter((x) => x.text.trim() !== ""), fresh]); // one left empty makes room
-    },
-    [chat, open, keep],
-  );
+  const note = useCallback((row: Row, at: number) => add(open, row, at), [add, open]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the diff is read again whenever the change is
   useEffect(() => {
     if (open === "") return setShown(null);
@@ -124,24 +100,22 @@ export default function ChangesPane(p: {
   }, [p.chat, open, change]);
 
   const notes = inOrder(
-    drafts.get(chat) ?? NONE,
+    line.notes,
     files.map((f) => f.file),
   );
   const written = notes.filter((n) => n.text.trim() !== "");
-  const drop = (id: string) => keep((now) => now.filter((n) => n.id !== id));
   const send = () => {
     if (written.length === 0) return;
     keep(() => []);
     p.onSend({ text: lineNotesText(written), images: [] });
   };
   const unsent = change !== undefined && notes.length > 0 && (
-    <Unsent
+    <UnsentNotes
+      where="the change"
       lost={notes.filter((n) => n.gone || !files.some((f) => f.file === n.file))}
       written={written.length}
       onDrop={drop}
-      onDiscard={() => {
-        if (written.length === 0 || confirm("Throw these notes away?")) keep(() => []);
-      }}
+      onDiscard={() => keep(() => [])}
       onSend={send}
     />
   );
@@ -214,17 +188,23 @@ export default function ChangesPane(p: {
           </ul>
           {open !== "" && shown?.file === open && (
             <>
-              {notes.length === 0 && shown.rows.length > 0 && (
-                <p className="work-none">Click a line to write a note on it for the agent.</p>
-              )}
+              <div className="ch-hint">
+                {notes.length === 0 && shown.rows.length > 0 && (
+                  <p className="work-none">Click a line to write a note on it for the agent.</p>
+                )}
+                {openFile && (
+                  <button type="button" className="ghost" onClick={() => openFile({ file: open })}>
+                    <Icon name="file" />
+                    Whole file
+                  </button>
+                )}
+              </div>
               <ChangeDiff
                 key={open}
                 shown={shown}
                 notes={notes}
                 onNote={note}
-                onText={(id, text) =>
-                  keep((now) => now.map((n) => (n.id === id ? { ...n, text } : n)))
-                }
+                onText={write}
                 onDrop={drop}
                 onSend={send}
               />
@@ -271,61 +251,5 @@ export default function ChangesPane(p: {
       </div>
       {unsent}
     </>
-  );
-}
-
-/** Under the pane while notes wait: those whose line is no longer in the change (approved, sent back or written over since),
- *  and what to do with all of them. */
-function Unsent(p: {
-  lost: readonly LineNote[];
-  written: number;
-  onDrop: (id: string) => void;
-  onDiscard: () => void;
-  onSend: () => void;
-}) {
-  return (
-    <div className="ch-unsent">
-      {p.lost.length > 0 && (
-        <>
-          <p>These lines are no longer in the change. Their notes can still be sent.</p>
-          <ul>
-            {p.lost.map((n) => (
-              <li key={n.id}>
-                <span>
-                  <small>
-                    {n.file}, line {n.n}
-                  </small>
-                  {n.text}
-                </span>
-                <button
-                  type="button"
-                  className="ib"
-                  title="Delete this note"
-                  aria-label={`Delete the note on line ${n.n} of ${n.file}`}
-                  onClick={() => p.onDrop(n.id)}
-                >
-                  <Icon name="x" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      <div className="cv-send">
-        <b>{p.written === 1 ? "1 note to send" : `${p.written} notes to send`}</b>
-        <button type="button" onClick={p.onDiscard}>
-          Discard
-        </button>
-        <button
-          type="button"
-          className="primary"
-          disabled={p.written === 0}
-          title="Ctrl+Enter in a note"
-          onClick={p.onSend}
-        >
-          Send to the agent
-        </button>
-      </div>
-    </div>
   );
 }

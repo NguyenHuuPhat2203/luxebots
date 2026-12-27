@@ -679,6 +679,17 @@ export interface ChangeDiffBody {
   truncated: boolean;
 }
 
+/** GET /api/code?chat=: the files of the folder the chat works in (git's, not ignored); `copy`: that is the task's own copy of the code. */
+export interface CodeBody {
+  files: string[];
+  copy: boolean;
+}
+
+/** GET /api/code/file?chat=&file=: one of them. `hash` is what a save (PUT, `{text, base}`) names as its `base`; `text` null: it is not shown, `why` says why. */
+export type CodeFileBody =
+  | { text: string; hash: string; why?: undefined }
+  | { text: null; why: string };
+
 /** The `data` of a tool slip: the call a chat's developer waits to make; `detail` is what it would do (the command, the file, the task). */
 export type ToolData = {
   tool: string;
