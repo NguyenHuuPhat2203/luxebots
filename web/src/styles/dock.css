@@ -55,7 +55,7 @@
 .person small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13.5px; }
 .person time { flex: none; color: var(--dim); font-size: var(--t-meta); }
 .person .act { height: 32px; padding: 0 8px; font-size: var(--t-meta); }
-@media (hover: hover) { .person:has(> button:first-child):hover { background: var(--raised); } .person:has(> button:first-child):hover .face { --ring: var(--raised); } }
+@media (hover: hover) { .person > button:first-child:hover:not(:disabled) { background: transparent; } .person:has(> button:first-child):hover { background: var(--raised); } .person:has(> button:first-child):hover .face { --ring: var(--raised); } }
 .crew.rest .person { opacity: .62; }
 .crew-ask { display: flex; gap: var(--s-2); padding: 0 10px 8px 64px; }
 .crew-ask input { flex: 1; min-width: 0; }
