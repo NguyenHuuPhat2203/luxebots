@@ -141,7 +141,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
   <li>Install once: <code>npm install</code> in the luxebots folder and in <code>web/</code>, then <code>npm run build</code> in <code>web/</code>.</li>
   <li>Run <code>npm start</code>, then open <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a>.</li>
   <li>Click the <strong>Settings</strong> gear (bottom left), the <strong>Account</strong> tab, and choose <strong>Use subscription</strong> (a Claude plan) or <strong>Use API key</strong>.</li>
-  <li>Click <strong>New task</strong>, type your request into the composer and press <kbd>Enter</kbd>. <strong>One agent</strong> is the default: the developer works on the project picked on the left edge, in <a href="#copies">a copy of the code of its own</a>.</li>
+  <li>Click <strong>New task</strong>, type your request into the composer and press <kbd>Enter</kbd>. <strong>One agent</strong> is the default: the developer works on the project that is open in the left column, in <a href="#copies">a copy of the code of its own</a>.</li>
   <li>When a turn ends and the developer has written files, a <strong>slip</strong> (a sheet of yellow paper) appears above the composer. <strong>Approve</strong> keeps the change. <strong>Ask for changes</strong>, with words, puts the files back as they were, and the developer tries again.</li>
 </ol>
 </section>
@@ -201,11 +201,11 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>A chat typed on the web works in the <code>workspaces/</code> folder, under the place where you ran <code>npm start</code> (created if missing).</li>
   <li>A chat from VS Code works in the workspace VS Code has open.</li>
   <li>A chat from the <a href="#terminal">terminal</a> (<code>luxebots chat</code>) works in the folder you are standing in when you run the command. The chat shows in the task list, with <code>From Terminal</code> under its title.</li>
-  <li>The project tiles on the left edge are every repo luxebots has ever worked in, VS Code workspaces included. Click a tile and the page switches to that project.</li>
-  <li>Another repo (personal install only; the company server has no <strong>+</strong>): click the <strong>+</strong> (<strong>Add a project</strong>) under the tiles. The desktop app opens the system's folder dialog. A browser asks for the full path of the folder: type or paste it (for example <code>D:/Work/my-app</code>; the quotes of "Copy as path" are fine too), then press <kbd>Enter</kbd>.
+  <li>The projects in the left column are every repo luxebots has ever worked in, VS Code workspaces included. Click one and the page switches to that project.</li>
+  <li>Another repo (personal install only; the company server has no <strong>+</strong>): click the <strong>+</strong> (<strong>Add a project</strong>) beside <strong>Projects</strong>. The desktop app opens the system's folder dialog. A browser asks for the full path of the folder: type or paste it (for example <code>D:/Work/my-app</code>; the quotes of "Copy as path" are fine too), then press <kbd>Enter</kbd>.
     <ul>
       <li>A relative path, or a folder that does not exist, is refused with the reason right under the box; what you typed stays so you can fix it.</li>
-      <li>Once added, the repo keeps its tile, also after the server restarts.</li>
+      <li>Once added, the repo stays in the list, also after the server restarts.</li>
     </ul>
   </li>
 </ul>
@@ -234,7 +234,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 
 <section id="screen">
 <h2>The screen</h2>
-<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Diagram of the luxebots screen: the top bar; at the left the projects, the task list and your corner; in the middle the chat card with its steps, transcript, slip and composer; at the right a card with the tabs Team, Changes, Preview and Office; numbered like the list below">
+<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Diagram of the luxebots screen: the top bar; at the left a column with New task, the projects, the tasks of the open one and your corner; in the middle the chat card with its steps, transcript, slip and composer; at the right a card with the tabs Team, Changes, Preview and Office; numbered like the list below">
   <rect class="wf-panel" x="8" y="8" width="624" height="404" rx="16"/>
   <circle class="wf-box" cx="34" cy="28" r="9"/><rect class="wf-line" x="29" y="23" width="10" height="10" rx="2"/>
   <circle class="wf-box" cx="60" cy="28" r="9"/><text class="muted" x="60" y="32" text-anchor="middle">‹</text>
@@ -242,31 +242,27 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <rect class="wf-box" x="188" y="17" width="264" height="22" rx="11"/>
   <text class="muted" x="320" y="32" text-anchor="middle">Search tasks and chats</text>
   <circle class="wf-box" cx="540" cy="28" r="9"/><circle class="wf-box" cx="566" cy="28" r="9"/><circle class="wf-box" cx="592" cy="28" r="9"/>
-  <circle cx="34" cy="74" r="13" style="fill:var(--accent)"/>
-  <line class="wf-line" x1="22" y1="98" x2="46" y2="98"/>
-  <rect class="wf-box" x="20" y="108" width="28" height="28" rx="8"/><text class="strong" x="34" y="126" text-anchor="middle" style="font-size:10px">LU</text>
-  <circle cx="47" cy="110" r="7" style="fill:var(--accent)"/><text class="on-accent" x="47" y="113" text-anchor="middle" style="font-size:9px">2</text>
-  <rect class="wf-box" x="20" y="144" width="28" height="28" rx="8"/><text class="strong" x="34" y="162" text-anchor="middle" style="font-size:10px">MY</text>
-  <rect class="wf-dash" x="20" y="180" width="28" height="28" rx="8"/><text class="muted" x="34" y="199" text-anchor="middle" style="font-size:15px">+</text>
-  <rect class="wf-box" x="56" y="52" width="140" height="306" rx="10"/>
-  <text class="strong" x="66" y="72">luxebots</text>
-  <text class="muted" x="66" y="85" style="font-size:9.5px">D:/Work/luxebots</text>
-  <rect class="wf-panel" x="62" y="92" width="128" height="22" rx="8"/>
-  <text x="72" y="107">+ New task</text><text class="muted" x="182" y="106" text-anchor="end" style="font-size:9px">Ctrl N</text>
-  <text class="muted" x="66" y="133" style="font-size:10px">Needs you</text>
-  <circle class="wf-panel" cx="76" cy="150" r="8"/><circle cx="83" cy="157" r="3.5" style="fill:var(--accent)"/>
-  <text x="90" y="150">Export CSV</text><text class="muted" x="184" y="150" text-anchor="end" style="font-size:9px">2m</text>
-  <text class="muted" x="90" y="162" style="font-size:9.5px">Plan is ready</text>
-  <text class="muted" x="66" y="186" style="font-size:10px">Working</text>
-  <circle class="wf-panel" cx="76" cy="203" r="8"/><circle cx="83" cy="210" r="3.5" style="fill:#4cae6a"/>
-  <text x="90" y="203">Fix login bug</text><text class="muted" x="184" y="203" text-anchor="end" style="font-size:9px">9m</text>
-  <text class="muted" x="90" y="215" style="font-size:9.5px">Writing code</text>
-  <text class="muted" x="66" y="239" style="font-size:10px">Today</text>
-  <circle class="wf-panel" cx="76" cy="256" r="8"/><circle class="wf-box" cx="83" cy="263" r="3.5"/>
-  <text x="90" y="256">Rename table</text><text class="muted" x="184" y="256" text-anchor="end" style="font-size:9px">1h</text>
-  <text class="muted" x="90" y="268" style="font-size:9.5px">From Slack</text>
-  <text class="muted" x="66" y="298" style="font-size:10px">Feeds</text>
-  <text x="66" y="314">Inbox</text><text x="66" y="332">Routines</text>
+  <rect class="wf-panel" x="16" y="52" width="180" height="28" rx="9"/>
+  <rect x="23" y="58" width="16" height="16" rx="5" style="fill:var(--accent)"/><text class="strong" x="48" y="70">New task</text><text class="muted" x="188" y="70" text-anchor="end" style="font-size:9px">Ctrl N</text>
+  <text class="muted" x="24" y="99" style="font-size:10px">Projects</text><text class="muted" x="186" y="100" text-anchor="end" style="font-size:15px">+</text>
+  <rect class="wf-box" x="16" y="106" width="180" height="188" rx="10"/>
+  <rect class="wf-line" x="26" y="111" width="20" height="20" rx="6"/><text class="strong" x="36" y="125" text-anchor="middle" style="font-size:9px">LU</text><text class="strong" x="54" y="125">luxebots</text>
+  <circle cx="184" cy="121" r="7" style="fill:var(--accent)"/><text class="on-accent" x="184" y="124" text-anchor="middle" style="font-size:9px">2</text>
+  <text class="muted" x="26" y="147" style="font-size:10px">Needs you</text>
+  <circle class="wf-panel" cx="36" cy="163" r="9"/><circle style="fill:var(--accent)" cx="43" cy="170" r="3.5"/>
+  <text x="52" y="163">Export CSV</text><text class="muted" x="184" y="163" text-anchor="end" style="font-size:9px">2m</text>
+  <text class="muted" x="52" y="175" style="font-size:9.5px">Plan is ready</text>
+  <text class="muted" x="26" y="195" style="font-size:10px">Working</text>
+  <circle class="wf-panel" cx="36" cy="211" r="9"/><circle style="fill:#4cae6a" cx="43" cy="218" r="3.5"/>
+  <text x="52" y="211">Fix login bug</text><text class="muted" x="184" y="211" text-anchor="end" style="font-size:9px">9m</text>
+  <text class="muted" x="52" y="223" style="font-size:9.5px">Writing code</text>
+  <text class="muted" x="26" y="243" style="font-size:10px">Today</text>
+  <circle class="wf-panel" cx="36" cy="259" r="9"/><circle class="wf-box" cx="43" cy="266" r="3.5"/>
+  <text x="52" y="259">Rename table</text><text class="muted" x="184" y="259" text-anchor="end" style="font-size:9px">1h</text>
+  <text class="muted" x="52" y="271" style="font-size:9.5px">From Slack</text>
+  <text class="muted" x="26" y="287" style="font-size:10px">Feeds: Inbox, Routines</text>
+  <rect class="wf-line" x="26" y="302" width="20" height="20" rx="6"/><text class="strong" x="36" y="316" text-anchor="middle" style="font-size:9px">MY</text><text class="strong" x="54" y="316">my-app</text>
+  <rect class="wf-line" x="26" y="330" width="20" height="20" rx="6"/><text class="strong" x="36" y="344" text-anchor="middle" style="font-size:9px">SW</text><text class="strong" x="54" y="344">shop-web</text>
   <rect class="wf-box" x="16" y="366" width="180" height="32" rx="10"/>
   <circle class="wf-line" cx="33" cy="382" r="9"/><text class="strong" x="33" y="386" text-anchor="middle" style="font-size:10px">A</text>
   <text class="strong" x="48" y="379" style="font-size:10.5px">Ada</text>
@@ -320,8 +316,8 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <text class="muted" x="476" y="274" style="font-size:10px">Resting</text>
   <circle class="wf-box" cx="483" cy="290" r="7"/><circle class="wf-box" cx="505" cy="290" r="7"/><circle class="wf-box" cx="527" cy="290" r="7"/><circle class="wf-box" cx="549" cy="290" r="7"/><circle class="wf-box" cx="571" cy="290" r="7"/>
   <circle class="wf-num" cx="14" cy="14" r="9"/><text class="num" x="14" y="18">1</text>
-  <circle class="wf-num" cx="16" cy="56" r="9"/><text class="num" x="16" y="60">2</text>
-  <circle class="wf-num" cx="56" cy="56" r="9"/><text class="num" x="56" y="60">3</text>
+  <circle class="wf-num" cx="16" cy="52" r="9"/><text class="num" x="16" y="56">2</text>
+  <circle class="wf-num" cx="16" cy="132" r="9"/><text class="num" x="16" y="136">3</text>
   <circle class="wf-num" cx="16" cy="366" r="9"/><text class="num" x="16" y="370">4</text>
   <circle class="wf-num" cx="204" cy="56" r="9"/><text class="num" x="204" y="60">5</text>
   <circle class="wf-num" cx="204" cy="126" r="9"/><text class="num" x="204" y="130">6</text>
@@ -330,10 +326,10 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <circle class="wf-num" cx="466" cy="56" r="9"/><text class="num" x="466" y="60">9</text>
 </svg>
 <ol class="legend">
-  <li>The top bar; in the desktop app it is also the window's title bar. From the left: the button that hides or shows the task list (<kbd>Ctrl</kbd>+<kbd>B</kbd>), <strong>Back</strong> and <strong>Forward</strong> through the chats you opened, and the search box in the middle. At the right: the agents' memory (the book), the bell, and the <strong>View</strong> menu. In it, tick <strong>Team</strong>, <strong>Changes</strong>, <strong>Preview</strong> or <strong>Office</strong> to show or hide that tab; switch between the light and the dark theme (dark is the default); or choose <strong>Reset layout</strong>.</li>
-  <li>The projects, down the left edge. The luxebots mark starts a new task. Each project is a tile with two letters, and a gold number on it says how many slips wait there. Click a tile to switch to that project. The <strong>+</strong> adds a project (<a href="#install">see below</a>); the company server has no <strong>+</strong>.</li>
-  <li>The task list of the open project: its name and path, <strong>New task</strong> (<kbd>Ctrl</kbd>+<kbd>N</kbd> in the desktop app), then the chats of every source (this page, VS Code, Telegram, Discord, Slack, the terminal) in the groups Needs you, Working, Today, Yesterday and Earlier, and last the feeds, Inbox and Routines. A row has the face of the agent whose work it is, a dot (gold: it waits for you; green: it is at work; hollow: at rest), the title, how long ago, and a second line such as <code>Plan is ready</code>, <code>Writing code</code> or <code>From Slack</code>.</li>
-  <li>Bottom left: you; what is left of your quota (for example <code>62% of the session left</code>); the plug, which opens Settings › Connections (chat apps, the inbox, git); the gear (Settings, with a badge when an update is out); and, on a company server, <strong>Sign out</strong>. With the task list hidden, only the gear stays.</li>
+  <li>The top bar; in the desktop app it is also the window's title bar. From the left: the button that folds the left column to the projects' squares and back (<kbd>Ctrl</kbd>+<kbd>B</kbd>), <strong>Back</strong> and <strong>Forward</strong> through the chats you opened, and the search box in the middle. At the right: <strong>Memory</strong> (what the agents remember), <strong>Notifications</strong> (the bell), and the <strong>View</strong> menu; in a narrower window only their icons show. In it, tick <strong>Team</strong>, <strong>Changes</strong>, <strong>Preview</strong> or <strong>Office</strong> to show or hide that tab; switch between the light and the dark theme (dark is the default); or choose <strong>Reset layout</strong>.</li>
+  <li>The left column: <strong>New task</strong> (<kbd>Ctrl</kbd>+<kbd>N</kbd> in the desktop app), then your projects. Each has a square in a colour of its own and its name, and a gold number says how many slips wait there. Click one to switch to it; point at it to see its folder. The <strong>+</strong> adds a project (<a href="#install">see below</a>); the company server has no <strong>+</strong>.</li>
+  <li>The tasks of the open project, under its name: the chats of every source (this page, VS Code, Telegram, Discord, Slack, the terminal) in the groups Needs you, Working, Today, Yesterday and Earlier, and last the feeds, Inbox and Routines. A row has the face of the agent whose work it is, a dot (gold: it waits for you; green: it is at work; hollow: at rest), the title, how long ago, and a second line such as <code>Plan is ready</code>, <code>Writing code</code> or <code>From Slack</code>.</li>
+  <li>Bottom left: you; what is left of your quota (for example <code>62% of the session left</code>); the plug, which opens Settings › Connections (chat apps, the inbox, git); the gear (Settings, with a badge when an update is out); and, on a company server, <strong>Sign out</strong>. With the left column folded, only the gear stays.</li>
   <li>The head of the chat card: the chat's name (the first line you typed; a chat with only images is named <code>1 image</code> or <code>N images</code>), and under it <code>One agent, on its own copy: &lt;branch&gt;</code>, <code>One agent, in &lt;project&gt;</code> or <code>The whole team, on its own copy: &lt;branch&gt;</code> (<code>from Slack</code> and so on when the chat did not start on this page). At the right: <strong>Stop</strong> while a turn runs, the button that hides or shows the tools beside the chat (<kbd>Ctrl</kbd>+<kbd>\</kbd>), and the ⋯ menu (New session, Compact, Clear history, Save as skill, Export…). A chat that has a feature also shows a bar of five steps under the head: Requirements, Plan, Code, Test, Ship. A step is green while agents work on it and gold while it waits for you.</li>
   <li>The transcript. Each agent shows with its face, its name and the time. Its tool calls between two things it says are folded into one line, for example <code>Read 6 files, changed 2 files, ran 1 command</code>: click it to open them, or press <kbd>Ctrl</kbd>+<kbd>O</kbd> to open all. The step an agent is at shows under the line while it works. Your messages are the bubbles.</li>
   <li>The slip: what is waiting for you to decide, as a sheet of yellow paper with a folded corner, under the transcript and over the composer. It shows only in the chat it belongs to (a gate of a feature that no chat owns shows in every chat). See <a href="#review">Review: the slip</a>.</li>
@@ -365,12 +361,12 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </ul>
 <h3>Arranging the cards</h3>
 <ul>
-  <li>Beside the chat there is one card with the tabs Team, Changes, Preview and Office. The button in the chat's head (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
+  <li>Beside the chat there is one card with the tabs Team, Changes, Preview and Office. The <strong>Tools</strong> button in the chat's head (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
   <li><strong>Drag and drop</strong>: drag a tab and drop it on a card. Dropped in the middle, it becomes a tab of that card; dropped near an edge (the outer quarter), the card splits off on that side. Drag the gap between two cards to resize; double-click the gap to even them out.</li>
   <li><strong>Keyboard</strong>: each card has a ⋯ menu (or the context-menu key on a tab) with <strong>Move left/right/up/down</strong> (pins the tab to the window edge), <strong>Join …</strong> (merges it into another card) and <strong>Close</strong>. The gap takes <kbd>←</kbd> <kbd>→</kbd> (or <kbd>↑</kbd> <kbd>↓</kbd>; add <kbd>Shift</kbd> for a bigger step) and <kbd>Enter</kbd> to even out.</li>
   <li>The browser remembers the layout. The Chat card keeps the text you are composing and its scroll position wherever you drag it. The other tabs are built only while they are shown, so after you switch tabs and come back, Changes and Preview reload.</li>
-  <li><strong>Adding a project.</strong> The <strong>+</strong> under the project tiles (personal install only; the company server has none). The desktop app opens the system's folder dialog. A browser asks for the folder's full path: see <a href="#install">Which repo the work happens in</a>.</li>
-  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Changes, Preview and Office as tabs, and the task list is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
+  <li><strong>Adding a project.</strong> The <strong>+</strong> beside <strong>Projects</strong> (personal install only; the company server has none). The desktop app opens the system's folder dialog. A browser asks for the folder's full path: see <a href="#install">Which repo the work happens in</a>.</li>
+  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Changes, Preview and Office as tabs, and the left column is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
 </ul>
 <h3>The tabs</h3>
 <ul>
@@ -885,7 +881,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Paste an image.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Open every folded line of tool calls, or fold them again.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Hide or show the tools beside the chat (Team, Changes, Preview, Office), even while typing. With none shown it brings up Team. Narrow window: it switches between the chat and Team.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Hide or show the task list, even while typing. Narrow window: it opens or closes the drawer.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Fold the left column to the projects' squares, or open it, even while typing. Narrow window: it opens or closes the drawer.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td class="wrap">A new task (the desktop app only: a browser keeps this key).</td></tr>
     <tr><td><kbd>?</kbd></td><td class="wrap">This table.</td></tr>
   </tbody>

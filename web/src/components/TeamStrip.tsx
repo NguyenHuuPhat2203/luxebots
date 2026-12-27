@@ -9,7 +9,7 @@ import { CREW } from "../types";
 function TeamStrip(p: { activity: Activity; leadBusy: boolean }) {
   const chip = (name: string, state: "idle" | "running" | "done") => (
     <span key={name} className={`chip ${state}`}>
-      <Avatar name={name} size={18} />
+      <Avatar name={name} size={22} />
       {name}
       {state === "running" && <span className="dot" />}
       {state === "done" && (

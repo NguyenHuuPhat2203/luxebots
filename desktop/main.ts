@@ -36,10 +36,10 @@ const STOP_MS = 8000;
 const HIDDEN = "--hidden";
 /** The page's bar is the window's title bar: its height, and the colours of Windows' own buttons on it (`--bg` and
  *  `--muted` of the page's two themes). */
-const BAR = 44;
+const BAR = 52;
 const THEMES = {
-  dark: { color: "#1b1a18", symbolColor: "#a39e93" },
-  light: { color: "#e9e5dc", symbolColor: "#6b6558" },
+  dark: { color: "#161513", symbolColor: "#dfdacf" },
+  light: { color: "#e2ddd1", symbolColor: "#383329" },
 };
 /** What the page may use of what a browser asks its user for. */
 const PERMISSIONS = ["notifications", "clipboard-sanitized-write"];

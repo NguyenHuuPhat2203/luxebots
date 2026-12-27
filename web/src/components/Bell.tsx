@@ -143,7 +143,7 @@ function Bell(p: {
     <div className="pop" ref={box}>
       <button
         type="button"
-        className="ib"
+        className="ib named"
         title="Notifications"
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
         aria-expanded={open}
@@ -154,6 +154,7 @@ function Bell(p: {
         }}
       >
         <Icon name="bell" />
+        <span>Notifications</span>
         {unread > 0 && <b className="badge">{unread > 9 ? "9+" : unread}</b>}
       </button>
       {open && (

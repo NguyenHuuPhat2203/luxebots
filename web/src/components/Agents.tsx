@@ -146,7 +146,7 @@ export function Person(p: {
 }) {
   const body = (
     <>
-      <Face name={p.name} size={36} state={p.state} />
+      <Face name={p.name} size={42} state={p.state} />
       <b>{p.head ?? roleName(p.name)}</b>
       <small>{p.says}</small>
     </>

@@ -9,7 +9,7 @@ export function Hello(p: { name: string; mode: Mode }) {
       <div className="gang" aria-hidden>
         {TEAM.map((r) => (
           <span key={r} className={p.mode === "one" && r !== DEVELOPER ? "face away" : "face"}>
-            <Avatar name={r} size={45} />
+            <Avatar name={r} size={52} />
           </span>
         ))}
       </div>

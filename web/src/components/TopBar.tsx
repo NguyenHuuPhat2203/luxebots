@@ -69,7 +69,7 @@ function ViewMenu(p: { panes: PanesApi }) {
     <div className="pop view-menu" ref={box}>
       <button
         type="button"
-        className="ib"
+        className="ib named"
         ref={button}
         title="View"
         aria-label="View"
@@ -78,6 +78,7 @@ function ViewMenu(p: { panes: PanesApi }) {
         onClick={() => setOpen(!open)}
       >
         <Icon name="sliders-horizontal" />
+        <span>View</span>
       </button>
       {open && (
         <div className="pop-panel menu" role="menu" aria-label="View" {...keys}>

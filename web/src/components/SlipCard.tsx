@@ -78,7 +78,7 @@ function PaperBody({ slip }: { slip: SlipMsg }) {
     <ol className={tasks.length ? "ask-plan" : "ask-plan criteria"}>
       {tasks.map((t) => (
         <li key={t.id}>
-          <Face name={t.role} size={30} />
+          <Face name={t.role} size={36} />
           <span>{t.text}</span>
         </li>
       ))}

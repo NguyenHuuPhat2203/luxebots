@@ -14,7 +14,7 @@ const Role = ({ r }: { r: string }) => <span className={`role r-${r}`}>{r}</span
 export function Speaker(p: { role: string; at?: number }) {
   return (
     <div className="speaker">
-      <Face name={p.role} size={38} />
+      <Face name={p.role} size={44} />
       <b>{roleName(p.role)}</b>
       {p.at !== undefined && (
         <time title={new Date(p.at * 1000).toLocaleString()}>

@@ -103,7 +103,7 @@ export default function Memory(p: { ping: object | null }) {
     <div className="pop" ref={box}>
       <button
         type="button"
-        className="ib"
+        className="ib named"
         title="What the agents remember"
         aria-label="Agent memory"
         aria-expanded={open}
@@ -113,6 +113,7 @@ export default function Memory(p: { ping: object | null }) {
         }}
       >
         <Icon name="book-open" />
+        <span>Memory</span>
       </button>
       {open && (
         <div className="pop-panel memory">

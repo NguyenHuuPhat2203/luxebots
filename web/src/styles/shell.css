@@ -1,65 +1,85 @@
-/* the screen: the bar over everything, the projects and their tasks on the shell, the panes as cards at the right */
-.app { overflow: hidden; display: grid; grid-template: 44px minmax(0, 1fr) auto / 68px minmax(0, 1fr); height: 100%; }
-.app[data-side] { grid-template-columns: 68px 268px minmax(0, 1fr); }
-.app > .panes { grid-row: 2 / -1; grid-column: -2 / -1; }
+/* the screen: the bar over everything, the projects with the tasks of the open one on the shell, the panes as cards at the right */
+.app { overflow: hidden; display: grid; grid-template: 52px minmax(0, 1fr) auto / 76px minmax(0, 1fr); height: 100%; }
+.app[data-side] { grid-template-columns: 324px minmax(0, 1fr); }
+.app > .panes { grid-row: 2 / -1; grid-column: 2; }
 
-/* the bar is the desktop app's title bar: it drags the window, and leaves Windows' own buttons their room at the right */
-.topbar { grid-column: 1 / -1; position: relative; z-index: 5; display: grid; grid-template-columns: 1fr minmax(0, 420px) 1fr; align-items: center; gap: var(--s-2); padding-right: calc(100vw - env(titlebar-area-width, 100vw)); -webkit-app-region: drag; }
+/* the bar is the desktop app's title bar (its height is `BAR` of desktop/main.ts too): it drags the window, and leaves
+   Windows' own buttons their room at the right */
+.topbar { grid-column: 1 / -1; position: relative; z-index: 5; display: grid; grid-template-columns: 1fr minmax(0, 440px) 1fr; align-items: center; gap: var(--s-2); padding-right: calc(100vw - env(titlebar-area-width, 100vw)); -webkit-app-region: drag; }
 .topbar button, .topbar .pop-panel { -webkit-app-region: no-drag; }
-.bar-left, .bar-right { display: flex; align-items: center; gap: 2px; padding: 0 14px; }
+.bar-left, .bar-right { display: flex; align-items: center; gap: 4px; padding: 0 12px; }
 .bar-right { justify-content: flex-end; padding-right: var(--s-2); }
 .find { position: relative; min-width: 0; }
-.find > button { display: flex; align-items: center; justify-content: center; gap: var(--s-2); width: 100%; height: 30px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); font-weight: 400; font-size: var(--t-label); }
+.find > button { display: flex; align-items: center; gap: 10px; width: 100%; height: 38px; padding: 0 14px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border2); color: var(--muted); font-weight: 400; font-size: var(--t-ui); }
+.find > button .icon { font-size: 18px; }
 .find > button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) { .find > button:hover:not(:disabled) { background: var(--raised); color: var(--fg); } }
 .find .pop-panel { top: 0; }
+@media (max-width: 1280px) { .bar-right .ib.named { width: 40px; padding: 0; display: grid; } .bar-right .ib.named > span { display: none; } .bar-right .ib.named .badge { position: absolute; box-shadow: 0 0 0 3px var(--bg); } }
 
-/* the projects */
-.rail-projects { grid-row: 2; display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 0; padding-top: var(--s-1); }
-.rail-projects hr { flex: none; width: 28px; margin: 0; border: 0; border-top: 2px solid var(--border2); }
-.tiles { flex: 0 1 auto; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 2px 0 6px; overflow-y: auto; scrollbar-width: none; }
-.tile { position: relative; flex: none; width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border-radius: var(--r-lg); background: var(--surface); color: var(--prose); font: 600 14px/1 var(--sans); }
-.tile .icon { font-size: 17px; }
-.tile::before { content: ""; position: absolute; left: -12px; width: 4px; height: 0; border-radius: 0 4px 4px 0; background: var(--fg); transition: height var(--m-out) var(--m-ease); }
-@media (hover: hover) { .tile:hover::before { height: 18px; } }
-.tile[aria-current]::before { height: 34px; }
-.tile[aria-current]:not(.home) { background: var(--tint); color: #14110a; }
-.tile.home, .tile.home:hover:not(:disabled) { background: none; }
+/* the left column: a new task, the projects, and under the open one its tasks */
+.projects { grid-row: 2; grid-column: 1; display: flex; flex-direction: column; min-height: 0; padding: var(--s-1) 12px 0; }
+.projects-head { flex: none; display: flex; align-items: center; justify-content: space-between; margin: 10px 0 2px; padding-left: 10px; }
+.projects-head h2 { margin: 0; font: 600 var(--t-label)/1.5 var(--sans); color: var(--muted); }
+.new-task { flex: none; position: relative; display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 14px 0 10px; border-radius: var(--r-lg); background: var(--raised); box-shadow: inset 0 0 0 1px var(--border2); font: 600 16px/1 var(--sans); text-align: left; }
+.new-task span { flex: 1; }
+.new-task kbd { font: var(--t-meta) var(--sans); color: var(--muted); }
+.new-task[aria-current] { box-shadow: inset 0 0 0 1.5px var(--muted); }
+.tiles { flex: 1; min-height: 0; margin: 0 -12px; padding: 4px 12px 12px; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 4px; }
+/* a project: its square, in a colour of its own, and its name */
+.project { flex: none; position: relative; display: flex; align-items: center; gap: 12px; width: 100%; height: 50px; padding: 0 12px; border-radius: var(--r-md); background: transparent; color: var(--prose); font: 600 var(--t-ui)/1.3 var(--sans); text-align: left; }
+.project > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project .badge { position: static; box-shadow: none; }
+.square { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--tint, var(--raised)); color: #14110a; font: 700 14px/1 var(--sans); }
+@media (hover: hover) { .project:hover:not(:disabled) { background: var(--raised); color: var(--fg); } }
+.project[aria-current] { color: var(--fg); }
+/* the open one is a card that holds its tasks */
+.open-project { flex: none; padding: 4px; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+.open-project .project { padding: 0 8px; font-size: 16.5px; }
 .add { position: relative; }
-.add .pop-panel { left: calc(100% + var(--s-2)); right: auto; top: 0; width: 360px; padding: var(--s-2); }
+.add .pop-panel { left: auto; right: 0; width: 298px; padding: var(--s-2); }
 .add form { display: flex; gap: var(--s-2); }
 .add form input { flex: 1; min-width: 0; }
 .add .note { margin: var(--s-1); }
 
+/* the column folded: the squares alone, a bar at the edge beside the open one */
+.projects.small { align-items: center; padding: var(--s-1) 0 0; }
+.projects.small .new-task { width: 52px; height: 52px; padding: 0; justify-content: center; background: none; box-shadow: none; }
+.projects.small hr { flex: none; width: 32px; margin: 8px 0 4px; border: 0; border-top: 2px solid var(--border2); }
+.projects.small .tiles { flex: 0 1 auto; width: 100%; margin: 0; padding: 4px 0 8px; align-items: center; gap: 10px; }
+.projects.small .project { width: 48px; height: 48px; padding: 0; overflow: visible; }
+.projects.small .square { width: 48px; height: 48px; border-radius: var(--r-lg); font-size: 16px; }
+.projects.small .project::before { content: ""; position: absolute; left: -14px; width: 5px; height: 0; border-radius: 0 5px 5px 0; background: var(--fg); transition: height var(--m-out) var(--m-ease); }
+@media (hover: hover) { .projects.small .project:hover::before { height: 20px; } }
+.projects.small .project[aria-current]::before { height: 38px; }
+.projects.small .badge { position: absolute; box-shadow: 0 0 0 3px var(--bg); }
+.projects.small .add .ib { width: 48px; height: 48px; border-radius: var(--r-lg); background: var(--surface); }
+.projects.small .add .pop-panel { left: calc(100% + var(--s-2)); right: auto; top: 0; width: 360px; }
+
 /* the tasks */
-.sidebar { grid-row: 2; display: flex; flex-direction: column; min-height: 0; padding-right: var(--s-2); }
-.sidebar h2 { margin: var(--s-1) var(--s-2) 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 17px/1.3 var(--sans); letter-spacing: -.01em; }
-.sidebar .where { margin: 0 var(--s-2) 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; direction: ltr; }
-.new-task { flex: none; display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 10px; background: var(--surface); text-align: left; }
-.new-task span { flex: 1; }
-.new-task kbd { font: 11.5px var(--sans); color: var(--dim); }
-.tasks { flex: 1; min-height: 0; overflow-y: auto; margin-top: 6px; padding-bottom: 10px; scrollbar-gutter: stable; margin-right: -6px; }
-.tasks h3 { margin: 14px var(--s-2) var(--s-1); font: 600 12.5px/1.5 var(--sans); color: var(--muted); }
-.tasks ul { margin: 0; padding: 0; list-style: none; }
-.task { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; width: 100%; height: auto; min-height: 46px; padding: 7px var(--s-2); background: transparent; font: 400 var(--t-ui)/1.45 var(--sans); text-align: left; }
-@media (hover: hover) { .task:hover:not(:disabled) { background: var(--surface); } .task:hover .face { --ring: var(--surface); } }
-.task[aria-current], .task[aria-current]:hover:not(:disabled) { background: var(--raised); }
+.tasks h3 { margin: 10px 10px 4px; font: 600 var(--t-meta)/1.5 var(--sans); color: var(--muted); }
+.tasks ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.task { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 1px 12px; width: 100%; height: auto; min-height: 58px; padding: 9px 10px; border-radius: var(--r-md); background: transparent; font: 400 var(--t-ui)/1.4 var(--sans); text-align: left; }
+.task .face { --ring: var(--surface); grid-row: 1 / span 2; }
+@media (hover: hover) { .task:hover:not(:disabled) { background: var(--raised); } .task:hover .face { --ring: var(--raised); } }
+.task[aria-current], .task[aria-current]:hover:not(:disabled) { background: var(--raised); box-shadow: inset 0 0 0 1.5px var(--border2); }
 .task[aria-current] .face { --ring: var(--raised); }
-.task .face { grid-row: 1 / span 2; }
 .task:not(:has(small)) .face { grid-row: 1; }
 .task-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .task time { color: var(--dim); font-size: var(--t-meta); }
-.task small { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
-.task.need .task-title { font-weight: 600; }
+.task small { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13.5px; }
+.task.need .task-title, .task[aria-current] .task-title { font-weight: 600; }
 .task.need small { color: var(--accent-ink); }
 
 /* the human, under both */
-.me { grid-row: 3; grid-column: 1 / 3; display: flex; align-items: center; gap: 2px; margin: 0 var(--s-2) var(--s-2); padding: 8px 8px 8px 10px; border-radius: var(--r-md); background: var(--surface); }
-.me .who { flex: none; width: 32px; height: 32px; margin-right: var(--s-2); display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-weight: 700; }
+.me { grid-row: 3; grid-column: 1; display: flex; align-items: center; gap: 4px; margin: var(--s-2) 12px 12px; padding: 8px 8px 8px 12px; border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+.me .who { flex: none; width: 38px; height: 38px; margin-right: 10px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-weight: 700; font-size: 16px; }
 .me-name { flex: 1; min-width: 0; line-height: 1.3; }
 .me-name b, .me-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .me-name b { font-weight: 600; }
 .me-name small { color: var(--muted); font-size: var(--t-meta); }
-.me.small { grid-column: 1; justify-content: center; margin: 0 0 var(--s-2); padding: 0; background: none; }
+.me.small { justify-content: center; margin: 0 0 12px; padding: 0; background: none; box-shadow: none; }
+.me.small .ib { width: 48px; height: 48px; font-size: 22px; }
 .me .badge { box-shadow: 0 0 0 3px var(--surface); }
 
 /* a new task: the composer in the middle of its card, under the team */
@@ -68,30 +88,31 @@
 .hello { display: grid; justify-items: center; gap: 22px; padding: 0 var(--s-4); }
 .hello h1 { margin: 0; font: 600 34px/1.2 var(--sans); letter-spacing: -.025em; text-align: center; text-wrap: balance; }
 .gang { display: flex; padding-left: 10px; }
-.gang .face { width: 52px; height: 52px; margin-left: -10px; box-shadow: 0 0 0 4px var(--surface); transition: opacity var(--m-out), filter var(--m-out); }
+.gang .face { width: 60px; height: 60px; margin-left: -10px; box-shadow: 0 0 0 4px var(--surface); transition: opacity var(--m-out), filter var(--m-out); }
 .gang .away { filter: grayscale(1); opacity: .3; }
-.chat.fresh .composer-wrap { width: min(720px, calc(100% - 2 * var(--s-4))); margin: 0 auto; }
+.chat.fresh .composer-wrap { width: min(780px, calc(100% - 2 * var(--s-4))); margin: 0 auto; }
 .chat.fresh .composer { border-radius: var(--r-xl); padding: 14px 12px 10px 18px; }
-.chat.fresh .composer .req { font-size: 16px; }
+.chat.fresh .composer .req { font-size: 18px; }
 .chat.fresh .dock, .chat.fresh .slip-dock { margin-bottom: 0; }
-.how { margin: -4px auto 0; padding: 0 var(--s-4); max-width: 62ch; color: var(--muted); font-size: 13.5px; text-align: center; text-wrap: balance; }
-.how button { height: 26px; padding: 0 10px; margin-left: 4px; font-size: var(--t-label); }
+.how { margin: -4px auto 0; padding: 0 var(--s-4); max-width: 62ch; color: var(--muted); font-size: 14.5px; text-align: center; text-wrap: balance; }
+.how button { height: 32px; padding: 0 10px; margin-left: 4px; font-size: var(--t-label); }
 /* one of two: the picked one stands out of the groove */
 .seg { display: flex; margin: 0; padding: 3px; border: 0; border-radius: 10px; background: var(--surface); }
-.seg label { position: relative; padding: 4px 12px; border-radius: 8px; color: var(--muted); font: 500 var(--t-label)/1.4 var(--sans); white-space: nowrap; cursor: pointer; }
+.seg label { position: relative; padding: 7px 14px; border-radius: 8px; color: var(--muted); font: 500 var(--t-label)/1.4 var(--sans); white-space: nowrap; cursor: pointer; }
 .seg input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+@media (hover: hover) { .seg label:hover { color: var(--fg); } }
 .seg label:has(:checked) { background: var(--raised-2); color: var(--fg); }
 .seg label:has(:focus-visible) { outline: 2px solid var(--accent-ink); }
 
 /* the chat's head, and the way of its feature */
 .chat-head { flex: none; display: flex; align-items: center; gap: var(--s-1); padding: 12px 12px 12px 20px; }
 .chat-title { flex: 1; min-width: 0; margin-right: var(--s-2); }
-.chat-title h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15.5px/1.4 var(--sans); }
-.chat-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
-.chat-pr { flex: none; display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--raised-2); color: var(--fg); font: 500 var(--t-label)/1 var(--sans); text-decoration: none; }
+.chat-title h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 17px/1.4 var(--sans); }
+.chat-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13.5px; }
+.chat-pr { flex: none; display: flex; align-items: center; gap: 5px; height: 34px; padding: 0 10px; border-radius: 8px; background: var(--raised-2); color: var(--fg); font: 500 var(--t-label)/1 var(--sans); text-decoration: none; }
 .chat-pr:hover { background: var(--pill-bg); }
 .chat-head .pop { position: relative; }
-.way { flex: none; display: flex; gap: 6px; margin: 0 20px; padding: 0 0 12px; list-style: none; color: var(--dim); font-size: 12.5px; }
+.way { flex: none; display: flex; gap: 6px; margin: 0 20px; padding: 0 0 12px; list-style: none; color: var(--dim); font-size: 13.5px; }
 .way li { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .way li::before { content: ""; display: block; height: 4px; margin-bottom: 6px; border-radius: 2px; background: var(--raised-2); }
 .way .past { color: var(--muted); }
@@ -102,12 +123,12 @@
 
 /* a narrow window: the task list is a drawer over the card */
 @media (max-width: 900px) {
-  .app, .app[data-side] { grid-template-columns: 60px minmax(0, 1fr); }
-  .sidebar { z-index: 4; grid-column: 2; width: min(300px, calc(100vw - 72px)); margin: 0 0 var(--s-2); padding: var(--s-2); background: var(--bg); border-radius: 0 var(--r-lg) var(--r-lg) 0; box-shadow: var(--pop); }
-  .me:not(.small) { z-index: 4; justify-self: start; width: min(352px, calc(100vw - 20px)); }
+  .app, .app[data-side] { grid-template-columns: 72px minmax(0, 1fr); }
+  .projects:not(.small) { z-index: 4; grid-row: 2 / -1; width: min(340px, calc(100vw - 20px)); margin-bottom: var(--s-2); padding-bottom: 84px; background: var(--bg); border-radius: 0 var(--r-lg) var(--r-lg) 0; box-shadow: var(--pop); }
+  .me:not(.small) { z-index: 4; width: min(316px, calc(100vw - 44px)); margin-bottom: 20px; }
   .topbar { grid-template-columns: auto minmax(0, 1fr) auto; }
   .bar-left { padding: 0 var(--s-2) 0 14px; }
   .hello h1 { font-size: 26px; }
   .gang .face:nth-child(n + 6) { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .tile::before, .gang .face { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .project::before, .gang .face { transition: none; } }
