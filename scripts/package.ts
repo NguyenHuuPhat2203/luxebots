@@ -8,29 +8,13 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { VERSION } from "../src/core/release.ts";
+import { OUT, stage } from "./stage.ts";
 
-const ROOT = path.resolve(import.meta.dirname, "..");
-const OUT = path.join(ROOT, "release");
 const APP = path.join(OUT, "app");
 const WINDOWS = process.env.SystemRoot ?? "C:\\Windows";
-
-/** `npm <args>` in `cwd`, by the npm that runs this script. */
-function npm(cwd: string, ...args: string[]): void {
-  const cli = process.env.npm_execpath;
-  if (cli === undefined) throw new Error("run it as: npm run package");
-  execFileSync(process.execPath, [cli, ...args], { cwd, stdio: "inherit" });
-}
 
 /** Removes what this script makes on the way, and nothing else: an exe run in `release/` keeps its data there. */
 function clean(): void {
@@ -38,22 +22,8 @@ function clean(): void {
     rmSync(path.join(OUT, made), { recursive: true, force: true });
 }
 
-if (process.platform !== "win32") throw new Error("the package is for Windows: build it there");
-if (!existsSync(path.join(ROOT, "web", "node_modules"))) npm(path.join(ROOT, "web"), "ci");
-npm(path.join(ROOT, "web"), "run", "build");
-
 clean();
-mkdirSync(APP, { recursive: true });
-for (const name of [
-  "src",
-  "package.json",
-  "package-lock.json",
-  "LICENSE",
-  path.join("web", "dist"),
-])
-  cpSync(path.join(ROOT, name), path.join(APP, name), { recursive: true });
-// the optional packages are Claude Code's own program, 370 MB of it for this system
-npm(APP, "ci", "--omit=dev", "--omit=optional", "--ignore-scripts", "--no-audit", "--no-fund");
+stage(APP);
 cpSync(process.execPath, path.join(APP, "node.exe"));
 
 // Windows' own tar writes zips; the one of Git for Windows, often first on PATH, does not

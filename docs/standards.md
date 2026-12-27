@@ -21,7 +21,7 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 | Line endings | `.gitattributes` | [tool] every file is LF |
 
 - [rule] Node 24 runs the TypeScript directly; the server has no build step.
-- [rule] No package beyond those in `package.json` and `web/package.json`. Ask the repo's owner before adding one.
+- [rule] No package beyond those in `package.json`, `web/package.json` and `desktop/package.json`. Ask the repo's owner before adding one.
 - [rule] Never restart a running luxebots server without asking; never touch `.luxebots/claude` or `~/.claude`.
 
 ## 2. Architecture

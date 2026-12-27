@@ -43,6 +43,19 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 - **An update is suggested, never made.** `newer` is the version of the `stable` channel when the machine's is older. `stable` and not `latest`: an install that updates itself is ahead of it and is left in peace. The lookup is at most once an hour and nothing waits for it; offline, nothing is suggested. `/update`, or the button of Settings › Account, runs Claude Code's own `claude update` with the owner's environment (which channel it follows is the owner's setting), and is refused while an agent works (`Meter.running`: Windows may hold the program). Every other `claude` luxebots starts gets `DISABLE_AUTOUPDATER=1`.
 - luxebots itself: `ownRelease` compares `VERSION` with the newest GitHub release, on the same clock, and the tab links to the releases. A terminal chat's own app does not ask.
 
+## The desktop app
+
+(2026-12-27, `desktop/`, a package of its own like `web/`; `cd desktop && npm install && npm run build`, on Windows):
+
+- luxebots is an app one installs; the web UI, the terminal, VS Code, Telegram, Discord and Slack are chat channels into it. `release/luxebots-<version>-setup.exe`, about 125 MB, installs it for one user without admin rights, with shortcuts and an entry in Windows' list of apps (electron-builder, NSIS). Not signed.
+- **Electron**, because it carries the same Node line the core is written for: `main.ts` and the core run as the `.ts` files they are, unbundled (`asar: false`, since Node strips the types of files on disk), and no second Node is shipped. The window shows the page the core serves; the app's own screens come later.
+- **Two processes.** `main.ts` owns the window, the icon beside the clock and Quit. The core (`core.ts` around `main` of `src/cli.ts`) is an Electron utility process, so a busy core never freezes the window and one that dies does not take it along: a dialog says why, with **Start again**. Windows has no signal to stop a process gently, so Quit is a message that `core.ts` turns into the `SIGTERM` the server already handles: agents are aborted, the home's record is dropped; after 8 seconds it is killed.
+- **Closing the window hides it.** The agents and the chat channels go on until **Quit** in the menu of the icon beside the clock; a note says so the first time in a run. **Start with Windows** in that menu is off until chosen, and then starts without a window. A second start shows the window of the first.
+- **Its data** is `%LOCALAPPDATA%\luxebots\`: `home/` (`LUXEBOTS_HOME`, unless it is set already), `workspaces/`, `window/` (Electron's own) and `luxebots.log` (of the last start). An update or an uninstall leaves it. It is not the home of a checkout: its sign-in and chats are its own.
+- **What the page may do** is what it may do in a browser, less: no Node, only notifications and writing to the clipboard are allowed, and only to luxebots' own address; a link elsewhere opens in the user's browser, and only `http(s)`. The one thing added is `luxebotsApp.show()` (`preload.cjs`): a clicked notification brings a closed window back.
+- The port is 8765, where VS Code and a terminal chat look; another program (or another luxebots) on it is named in the dialog.
+- ponytail: an installer run over a running app ends it hard, and its cut-off work is picked up at the next start; ask it to quit first once updates install themselves.
+
 ## The portable package
 
 (2026-12-27, `scripts/package.ts` and `scripts/launcher.cs`, `npm run package`, on Windows):
