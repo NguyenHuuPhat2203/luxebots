@@ -55,6 +55,7 @@ export default function Log(p: Props) {
 function LogBody(p: Props) {
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const top = useRef(0); // where the log stood at its last scroll
   const { items, jump, onJumped } = p;
   const { open } = useExpandApi();
   const live = p.running && turnRunning(items); // a turn the server ended without a `result` (stopped, failed) has no live call
@@ -162,7 +163,10 @@ function LogBody(p: Props) {
           ref={log}
           onScroll={(e) => {
             const el = e.currentTarget;
-            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            // far from the end without having moved up: the log grew (a figure loaded), nobody left the end
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) stick.current = true;
+            else if (el.scrollTop < top.current) stick.current = false;
+            top.current = el.scrollTop;
           }}
         >
           {lines.map((m, i) => {
