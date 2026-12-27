@@ -22,6 +22,8 @@ function git(cwd: string, ...args: string[]): string {
   }).trimEnd();
 }
 
+const LONG = `and ${"every other button ".repeat(12)}too`; // more than a chat's title keeps
+
 /** A developer that keeps what each of its runs was asked and where. */
 class Watched extends Writer {
   readonly runs: BrainRequest[] = [];
@@ -232,7 +234,7 @@ test("test_a_copy_becomes_one_request_to_merge_outlives_a_restart_is_shared_by_a
   try {
     // no host connected: it says where to connect one, and the change goes on waiting
     e.hosts.disconnect("github");
-    await s.turn({ "a.txt": "changed\r\n" }, undefined, { place: "copy" });
+    await s.turn({ "a.txt": "changed\r\n" }, `đổi màu nút\n\n${LONG}`, { place: "copy" });
     assert.equal(s.change().copy?.host, false);
     const none = await s.answer(true, { to: "pr" });
     assert.deepEqual([none.status, /connect GitHub or GitLab/.test(none.body.error)], [409, true]);
@@ -247,12 +249,15 @@ test("test_a_copy_becomes_one_request_to_merge_outlives_a_restart_is_shared_by_a
     const [asked] = e.host.created;
     const branch = (await s.row())?.copy?.branch ?? "";
     assert.deepEqual([asked.branch, asked.base, asked.title], [branch, "main", "đổi màu nút"]);
+    assert.equal(asked.body, `Asked for in luxebots:\n\n> đổi màu nút\n> \n> ${LONG}`);
     assert.equal(git(e.bare, "show", `${branch}:a.txt`), "changed");
     assert.notEqual(e.read("a.txt"), "changed\r\n"); // the folder is not touched
     await s.turn({ "a.txt": "changed twice\r\n" }, "more");
     assert.match((await s.answer(true, { to: "pr" })).body.note, /pushed to #1/);
     assert.equal(e.host.createCalls, 1);
     assert.equal(git(e.bare, "show", `${branch}:a.txt`), "changed twice");
+    // each commit is named after what was asked for it
+    assert.equal(git(e.bare, "log", "--format=%s", `main..${branch}`), "more\nđổi màu nút");
 
     // a restart finds the copy, its request and the change that waited
     await s.turn({ "c.txt": "c\r\n" }, "and this");

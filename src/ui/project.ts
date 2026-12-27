@@ -662,6 +662,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
         git: w.place.git,
         trust: w.trust,
         title: (chat) => log.title(chat),
+        asked: (chat) => log.load(chat).filter((m) => m.type === "human"),
         notify: (chat, text) => channels.notify(chat, text),
       });
   const changes = new Changes(w.db, w.place.dir, repo, channels, w.memory.harness, copies);

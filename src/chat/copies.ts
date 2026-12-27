@@ -35,7 +35,7 @@ import {
   WorktreeError,
 } from "../repo/worktree.ts";
 import { Lock } from "../std/aio.ts";
-import { errorText, isDir, readJson, writeJson } from "../std/compat.ts";
+import { errorText, isDir, readJson, unixNow, writeJson } from "../std/compat.ts";
 
 /** One copy, as it is kept. */
 interface Rec {
@@ -56,6 +56,8 @@ interface Rec {
   clash: string[];
   /** the files an agent was given with git's conflict markers in them */
   mixed: string[];
+  /** when its work was last committed (unix seconds): what was asked later is what the next commit holds */
+  at?: number;
 }
 
 export interface CopiesDeps {
@@ -68,6 +70,8 @@ export interface CopiesDeps {
   trust: Pick<Trust, "covers">;
   /** what a chat is about: its human's first words */
   title: (chat: string) => string;
+  /** what its human typed in it, whole, oldest first */
+  asked: (chat: string) => { text: string; at?: number }[];
   notify: (chat: string, text: string) => Promise<void>;
 }
 
@@ -215,7 +219,7 @@ export class Copies {
   /** The copy's branch is pushed and its request to merge opened, or brought up to date -> what to say. */
   request(chat: string): Promise<string> {
     return this.job(chat, async (rec, at) => {
-      const { repo, title } = this.d;
+      const { repo, title, asked } = this.d;
       const decl = this.declared();
       const remote = decl?.remote ?? "origin";
       const to = await this.host(remote);
@@ -229,7 +233,6 @@ export class Copies {
           ? rec.base
           : null;
       const base = decl?.base ?? own ?? (await defaultBase(repo, remote));
-      const subject = redactTokens(subjectOf(title(chat)));
       try {
         await commitAndPush({
           ...at,
@@ -237,7 +240,7 @@ export class Copies {
           base,
           remote,
           url: to.url,
-          message: subject,
+          message: this.message(chat, rec),
           auth: to.auth,
         });
         const open = await to.host.findOpenPR(rec.branch, base);
@@ -246,8 +249,11 @@ export class Copies {
           (await to.host.createPR({
             branch: rec.branch,
             base,
-            title: subject,
-            body: redactTokens(`Asked for in luxebots:\n\n> ${title(chat).replace(/\s+/g, " ")}`),
+            title: redactTokens(subjectOf(title(chat))),
+            // the first request only: what else is said in a chat is not for the request's readers
+            body: redactTokens(
+              `Asked for in luxebots:\n\n${(asked(chat)[0]?.text ?? title(chat)).trim().replace(/^/gm, "> ")}`,
+            ),
             draft: decl?.draft ?? false,
             labels: decl?.labels ?? [],
           }));
@@ -311,9 +317,19 @@ export class Copies {
           `conflict markers are left in ${listed(left)}: ask the agent to finish them`,
         );
       }
-      await commitAll({ ...at, message: redactTokens(subjectOf(this.d.title(chat))) });
+      if ((await commitAll({ ...at, message: this.message(chat, rec) })) !== null) {
+        rec.at = unixNow();
+        this.save();
+      }
       return fn(rec, at);
     });
+  }
+
+  /** What the next commit of the copy says: the first thing asked since the last one. */
+  private message(chat: string, rec: Rec): string {
+    const next = this.d.asked(chat).find((m) => (m.at ?? 0) > (rec.at ?? 0));
+    if (next === undefined && rec.mixed.length > 0) return "Put together with the project's folder";
+    return redactTokens(subjectOf(next?.text ?? this.d.title(chat)));
   }
 
   private of(chat: string): Rec | null {
