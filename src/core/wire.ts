@@ -804,6 +804,31 @@ export interface NoteVersion {
  */
 export type Shots = { feature: string; shots: { name: string; note: string }[] };
 
+/**
+ * One version of a figure on the Canvas (`chat/canvas.ts`): a picture, a PDF or a page an agent of the project
+ * made. The versions of one figure share `chat` and `of`.
+ */
+export interface Figure {
+  /** what `DELETE /api/canvas/<id>` takes; null: QA's screenshot, which stays with its feature */
+  id: number | null;
+  /** the chat whose agent made it, or the one its feature answers to; null: no chat's */
+  chat: string | null;
+  title: string;
+  of: string;
+  /** its path in the repo; null: it is no file of it */
+  file: string | null;
+  /** how it is drawn: an `<img>`, or a frame */
+  kind: "image" | "pdf" | "page";
+  url: string;
+  /** unix s */
+  at: number;
+}
+
+/** GET /api/canvas: every figure of the project, newest first. */
+export interface CanvasBody {
+  figures: Figure[];
+}
+
 /** The git hosts a feature's branch can become a request to merge on. */
 export type GitProvider = "gitlab" | "github";
 

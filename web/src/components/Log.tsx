@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { entries as toEntries, folded, rowIndex, spoken } from "../blocks";
 import { ExpandProvider, useExpandApi } from "../blocks/Frame";
+import BlockView from "../blocks/BlockView";
 import StepsView from "../blocks/Steps";
 import TaskView from "../blocks/task";
 import { type ChatView, turnRunning } from "../feed";
@@ -79,7 +80,15 @@ function LogBody(p: Props) {
       if (stick.current) el.scrollTop = el.scrollHeight;
     });
     watch.observe(el);
-    return () => watch.disconnect();
+    // a figure's height is known once it has loaded (`load` does not bubble: it is caught on its way down)
+    const loaded = () => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    };
+    el.addEventListener("load", loaded, true);
+    return () => {
+      watch.disconnect();
+      el.removeEventListener("load", loaded, true);
+    };
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `items.length` is the trigger, the hit's line may only appear later; the effect reads only `jump` and the index
   useEffect(() => {
@@ -186,7 +195,16 @@ function LogBody(p: Props) {
                 </Fragment>
               );
             }
-            if (m.type === "block" || m.type === "reads" || m.type === "thought") return null; // in a stretch, always
+            if (m.type === "block") {
+              const head = spoke(m.row.role, m.at);
+              return (
+                <Fragment key={m.key}>
+                  {head}
+                  <BlockView b={m} />
+                </Fragment>
+              );
+            }
+            if (m.type === "reads" || m.type === "thought") return null; // in a stretch, always
             if (m.type === "trace") {
               if (m.kind === "text" || (m.kind === "delta" && !m.tool)) {
                 const head = spoke(m.role, m.at);

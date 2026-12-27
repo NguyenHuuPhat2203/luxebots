@@ -246,11 +246,17 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
   ".ttf": "font/ttf",
   ".txt": "text/plain; charset=utf-8",
+  ".pdf": "application/pdf",
 };
 
-export function sendFile(res: ServerResponse, file: string): void {
+export function sendFile(
+  res: ServerResponse,
+  file: string,
+  headers: Record<string, string> = {},
+): void {
   const data = readFileSync(file);
   res.writeHead(200, {
+    ...headers,
     "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream",
     "content-length": data.length,
   });

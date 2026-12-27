@@ -186,7 +186,7 @@ export default function ChatPane(p: {
         queued={lastQueued(s.queue.of(selected)) !== null}
         slip={dock.composerSlip}
         start={fresh ? { mode: start.mode, onMode: start.onMode } : null}
-        onSend={s.onSend}
+        onSend={(d) => s.onSend(d)}
         onFollowUp={s.onFollowUp}
         onDequeue={s.onDequeue}
         onApprove={(ok) => void dock.approve(ok)}

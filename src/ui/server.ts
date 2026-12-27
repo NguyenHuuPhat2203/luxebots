@@ -6,6 +6,7 @@ import { errorText } from "../std/compat.ts";
 import type { EditorEndpoint } from "./editor/chat.ts";
 import { authed, OwnHostOnly, type Route, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
+import { canvasRoutes } from "./routes/canvas.ts";
 import { changeRoutes } from "./routes/changes.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { exportRoutes } from "./routes/export.ts";
@@ -104,6 +105,7 @@ export function createApp(s: Server, editor: EditorEndpoint, opts: AppOptions = 
       ...exportRoutes(s),
       ...chatRoutes(s),
       ...changeRoutes(s),
+      ...canvasRoutes(s),
       ...settingsRoutes(s),
       ...memoryRoutes(s),
       [["POST"], /^\/v1\/chat\/completions$/, (req, res) => editor.completions(req, res)],

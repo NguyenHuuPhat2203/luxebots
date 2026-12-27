@@ -50,6 +50,7 @@ const LAYERS: Set<string>[] = [
     "mail/graph",
     "mail/google",
     "core/uilog",
+    "chat/canvas",
     "chat/changes",
     "chat/approvals",
     "chat/steering",

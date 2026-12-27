@@ -168,6 +168,8 @@ export interface LobbyOptions {
   desk?: Desk | null;
   /** What the developer leaves in the repo, kept as changes for a human to decide; null: none are kept. */
   changes?: (DeveloperDeps["changes"] & Pick<Changes, "held" | "noting" | "answer">) | null;
+  /** Where the figures of the chats' developers are shown; null: nowhere. */
+  canvas?: DeveloperDeps["canvas"];
   /** The copies of the repo that chats work in; null: every chat works in the repo. */
   copies?: Pick<Copies, "enter" | "where"> | null;
   /** The tool calls waiting for a human (`Context` forgets a chat's grants through the same one). */
@@ -274,6 +276,7 @@ export class Lobby {
       watchdog: opts.watchdog,
       rewinds: this.rewinds,
       changes,
+      canvas: opts.canvas ?? null,
       memory: opts.memory,
       cwd: this.cwd,
       onTrace: this.onTrace,

@@ -3,6 +3,7 @@ import { type Block, sameBlock } from "../blocks.ts";
 import { toolInfo, type View } from "../tools.ts";
 import Bash from "./bash";
 import Edit from "./edit";
+import Figure from "./figure";
 import Files from "./files";
 import Generic from "./generic";
 import Memory from "./memory";
@@ -17,6 +18,7 @@ import { WebFetch, WebSearch } from "./web";
 const VIEWS: Record<View, ComponentType<{ b: Block }>> = {
   bash: Bash,
   edit: Edit,
+  figure: Figure,
   files: Files,
   kill: Kill,
   memory: Memory,

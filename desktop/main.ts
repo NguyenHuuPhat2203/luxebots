@@ -42,7 +42,7 @@ const THEMES = {
   light: { color: "#e2ddd1", symbolColor: "#383329" },
 };
 /** What the page may use of what a browser asks its user for. */
-const PERMISSIONS = ["notifications", "clipboard-sanitized-write"];
+const PERMISSIONS = ["notifications", "clipboard-sanitized-write", "fullscreen"];
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null; // kept here: a tray icon nobody holds is taken away
@@ -76,7 +76,10 @@ function createWindow(): BrowserWindow {
     backgroundColor: THEMES.dark.color,
     titleBarStyle: "hidden",
     titleBarOverlay: { ...THEMES.dark, height: BAR },
-    webPreferences: { preload: path.join(import.meta.dirname, "preload.cjs") },
+    webPreferences: {
+      preload: path.join(import.meta.dirname, "preload.cjs"),
+      plugins: true, // Chromium's own PDF viewer, for the Canvas
+    },
   });
   w.setMenuBarVisibility(false);
   w.on("close", (e) => {

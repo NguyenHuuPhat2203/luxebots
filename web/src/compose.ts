@@ -181,7 +181,7 @@ export const KEYS: readonly { keys: readonly (readonly string[])[]; does: string
   { keys: [["Ctrl", "O"]], does: "Open every tool block, or fold them again" },
   {
     keys: [["Ctrl", "\\"]],
-    does: "Show or hide what is beside the chat: team, changes, preview, office",
+    does: "Show or hide what is beside the chat: team, changes, canvas, preview, office",
   },
   { keys: [["Ctrl", "B"]], does: "Show or hide the task list" },
   { keys: [["Ctrl", "N"]], does: "New task (in the desktop app)" },

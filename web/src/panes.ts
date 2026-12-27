@@ -16,6 +16,7 @@ export const PANES = {
   chat: { title: "Chat", home: "main", start: true },
   work: { title: "Team", home: "tools", start: true },
   changes: { title: "Changes", home: "tools", start: true },
+  canvas: { title: "Canvas", home: "tools", start: true },
   preview: { title: "Preview", home: "tools", start: true },
   office: { title: "Office", home: "tools", start: true },
 } as const satisfies Record<string, { title: string; home: Home; start: boolean }>;
