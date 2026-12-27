@@ -311,8 +311,9 @@ details.card[open] > summary::after { transform: rotate(45deg); }
 .ask-body { display: grid; gap: var(--s-2); margin: var(--s-2) 0; padding-top: var(--s-2); border-top: 1px solid var(--paper-line); font-size: var(--t-label); min-height: 0; overflow-y: auto; }
 .ask-files, .ask-held { margin: 0; padding: 0; list-style: none; font: var(--t-label)/1.5 var(--mono); }
 .ask-files li { display: flex; justify-content: space-between; gap: var(--s-3); }
-.ask-files li span:first-child { overflow-wrap: anywhere; }
-.ask-files li span:last-child { color: var(--paper-muted); white-space: nowrap; }
+.ask .ask-files button { height: auto; box-shadow: none; padding: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
+@media (hover: hover) { .ask .ask-files button:hover:not(:disabled) { background: transparent; text-decoration-color: currentColor; } }
+.ask-files li > span { color: var(--paper-muted); white-space: nowrap; }
 .ask-files .ask-note { margin-left: var(--s-2); color: var(--paper-muted); font: 400 var(--t-meta) var(--sans); white-space: nowrap; }
 .ask-held li::before { content: "- "; color: var(--paper-muted); }
 .ask-sub { color: var(--paper-muted); }

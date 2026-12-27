@@ -1,6 +1,7 @@
 // What the Changes pane reads and when it asks again: pure, no React and no DOM, so node checks it (tests/web/changes.test.ts).
 import type { SlipMsg, ChangeBody, ChannelMsg } from "../../src/core/wire.ts";
 import { Latest } from "./api.ts";
+import type { DiffLine } from "./blocks.ts";
 
 /** The open change of a chat, as `GET /api/changes` gives it. */
 export type Change = NonNullable<ChangeBody["change"]>;
@@ -56,6 +57,78 @@ export function fileNotes(f: {
  *  (the change says it waits a moment before the slip reaches the page). */
 export const changeSlip = (slips: readonly SlipMsg[], chat: string) =>
   slips.find((a) => a.kind === "change" && a.channel === chat);
+
+/** A line of a diff with its number: `n` in the file as it is now, or as it was for a line taken away (`side` "old"); a
+ *  hunk's head has none (0). */
+export type Row = DiffLine & { side: "now" | "old"; n: number };
+
+/** The lines of a diff numbered from their hunks' heads. */
+export function numbered(lines: readonly DiffLine[]): Row[] {
+  let [old, now] = [0, 0];
+  return lines.map((l) => {
+    if (l.k === "hunk") {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l.t);
+      [old, now] = [Number(m?.[1] ?? 0), Number(m?.[2] ?? 0)];
+      return { ...l, side: "now", n: 0 };
+    }
+    if (l.k === "del") return { ...l, side: "old", n: old++ };
+    if (l.k === "ctx") old++;
+    return { ...l, side: "now", n: now++ };
+  });
+}
+
+/** What the human wrote on one line of the change, not sent yet. `quote`: the line's own text, which finds it again when the
+ *  file moved on; `at`: its place in the diff, removed lines counted; `gone`: the diff no longer has it. */
+export type LineNote = {
+  id: string;
+  file: string;
+  side: Row["side"];
+  n: number;
+  at: number;
+  quote: string;
+  text: string;
+  gone?: boolean;
+};
+
+/** Where a line is, as one word: a file has one line of each. */
+export const spotOf = (l: Pick<Row, "side" | "n">) => `${l.side}:${l.n}`;
+
+/** The notes after `file`'s diff was read again: each stands on the line with its text, the nearest to where it was; one
+ *  whose line is no more keeps its words and is `gone`.
+ *  ponytail: a line that repeats (a lone brace) may be taken for its twin when lines moved; the message quotes the line */
+export function follow(notes: readonly LineNote[], file: string, rows: readonly Row[]): LineNote[] {
+  return notes.map((note) => {
+    if (note.file !== file) return note;
+    let best = -1;
+    for (const [i, r] of rows.entries()) {
+      if (r.n === 0 || r.side !== note.side || r.t.slice(1) !== note.quote) continue;
+      if (best < 0 || Math.abs(r.n - note.n) < Math.abs(rows[best].n - note.n)) best = i;
+    }
+    return best < 0 ? { ...note, gone: true } : { ...note, n: rows[best].n, at: best, gone: false };
+  });
+}
+
+/** The notes in the order the pane shows their lines: by file, then down the file. */
+export function inOrder(notes: readonly LineNote[], files: readonly string[]): LineNote[] {
+  const at = (n: LineNote) => (files.includes(n.file) ? files.indexOf(n.file) : files.length);
+  return [...notes].sort((a, b) => at(a) - at(b) || a.at - b.at);
+}
+
+const QUOTE = 200; // a line longer than this is quoted in part
+
+/** The notes as one message to the chat's developer: each with its file, its line and the line's own text. */
+export function lineNotesText(notes: readonly LineNote[]): string {
+  const said = notes.map((n, i) => {
+    const line = n.side === "old" ? `the removed line ${n.n}` : `line ${n.n}`;
+    const quote = n.quote.trim().slice(0, QUOTE);
+    return [
+      `${i + 1}. ${n.file}, ${line}`,
+      ...(quote ? [`> ${quote}`] : []),
+      ...n.text.trim().split("\n"),
+    ].join("\n   ");
+  });
+  return `My notes on the lines of your change:\n\n${said.join("\n\n")}`;
+}
 
 /** The two asks a pane may make at most once in `COOLDOWN` ms: the first goes at once, the rest wait and go as one. */
 export const COOLDOWN = 500;

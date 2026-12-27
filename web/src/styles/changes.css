@@ -19,7 +19,31 @@
 .cf-note { margin-left: var(--s-2); color: var(--dim); font: 400 var(--t-meta) var(--sans); white-space: nowrap; }
 /* the open file's diff, under the list */
 .cdiff { margin: var(--s-2) -10px 0; padding: var(--s-2) 0; overflow-x: auto; border-block: 1px solid var(--border); font: 400 var(--t-mono)/1.75 var(--mono); }
-.cdiff .ln { width: max-content; min-width: 100%; padding: 0 20px; white-space: pre; overflow-wrap: normal; }
+.cdiff { container-type: inline-size; display: grid; grid-template-columns: minmax(max-content, 1fr); }
+.cdiff > .work-none { width: 0; min-width: 100%; }
+.cdiff .ln { padding: 0 20px 0 0; white-space: pre; overflow-wrap: normal; }
+.cdiff .d-hunk { padding-left: 20px; }
+.cdiff .ln:not(.d-hunk) { cursor: pointer; }
+/* a line's number: the button that writes a note on it; the note's own number, in the human's gold, once it has one */
+.lno { display: inline-block; width: 52px; height: auto; margin-right: 10px; padding: 0 8px 0 0; border-radius: 0; background: transparent; color: var(--dim); font: inherit; text-align: right; user-select: none; }
+.lno.pin { background: var(--accent); color: var(--accent-fg); font-weight: 700; }
+@media (hover: hover) {
+  .cdiff .ln:not(.d-hunk):hover { box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 12%, transparent); }
+  .cdiff .ln:hover .lno:not(.pin), .lno:hover:not(:disabled, .pin) { background: transparent; color: var(--accent-ink); font-weight: 700; }
+  .lno.pin:hover:not(:disabled) { background: var(--accent); }
+}
+.ln-note { position: sticky; left: 0; justify-self: start; display: flex; align-items: flex-start; gap: var(--s-1); width: 100cqw; padding: 8px 10px 10px 62px; background: var(--surface); }
+.ln-note textarea { flex: 1; min-width: 0; min-height: 40px; max-height: 160px; padding: 8px 12px; field-sizing: content; resize: none; font: 400 var(--t-ui)/1.5 var(--sans); white-space: pre-wrap; }
+.cf-mine { margin-left: var(--s-2); color: var(--accent-ink); font: 600 var(--t-meta) var(--sans); white-space: nowrap; }
+/* the notes that wait, under the pane */
+.ch-unsent { flex: none; max-height: 45%; overflow-y: auto; padding: 10px 12px 12px; border-top: 1px solid var(--border); background: var(--surface); }
+.ch-unsent p { margin: 0 0 6px; color: var(--muted); font-size: var(--t-label); }
+.ch-unsent ul { margin: 0 0 8px; padding: 0; list-style: none; }
+.ch-unsent li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.ch-unsent li span { min-width: 0; overflow-wrap: anywhere; font-size: var(--t-ui); }
+.ch-unsent li small { display: block; color: var(--muted); font: 400 var(--t-meta)/1.5 var(--mono); }
+.ch-unsent .cv-send { flex-wrap: wrap; align-items: center; }
+.ch-unsent .cv-send b { flex: 1 0 auto; font: 500 var(--t-label)/1.4 var(--sans); color: var(--muted); }
 .cdiff .d-add { background: var(--add-bg); color: var(--add-fg); }
 .cdiff .d-del { background: var(--del-bg); color: var(--del-fg); }
 .cdiff .work-none { margin-top: var(--s-2); font-family: var(--sans); }

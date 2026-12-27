@@ -139,6 +139,11 @@ const Figures = createContext<(url: string) => void>(() => {});
 export const OpenFigure = Figures.Provider;
 export const useOpenFigure = () => useContext(Figures);
 
+const ChangedFiles = createContext<(file: string) => void>(() => {});
+/** Opens a file of the open chat's change in the Changes pane. */
+export const OpenChangedFile = ChangedFiles.Provider;
+export const useOpenChangedFile = () => useContext(ChangedFiles);
+
 const Repo = createContext("");
 /** The open repo's root, for every block under it: a path inside it is shown from the root (`useRel`, `Path`). */
 export const RepoRoot = Repo.Provider;
