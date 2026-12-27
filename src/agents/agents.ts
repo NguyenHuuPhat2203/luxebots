@@ -145,6 +145,8 @@ export interface AgentOptions {
    * served over MCP, so they come before `functions`.
    */
   kit?: Toolkit | null;
+  /** what it is told of the place it works in, after its persona and the kit's note */
+  note?: string;
   /**
    * Who it works for when not the owner (a chat app's `member` or `guest`): its conversation in
    * the channel is that seat's own, never the one another seat wrote. A feature's task that runs
@@ -351,7 +353,7 @@ export abstract class Agent<T> {
   private readonly subagents: readonly Subagent[];
   /** subagents due once it changed a file */
   private readonly afterEdits: readonly string[];
-  /** `Toolkit.note` of the kit it was lent */
+  /** `Toolkit.note` of the kit it was lent, and its options' own */
   private readonly note: string;
   /** `Toolkit.denied` of the kit it was lent */
   private readonly denied: readonly string[];
@@ -413,7 +415,7 @@ export abstract class Agent<T> {
     this.tools = gear.tools;
     this.functions = gear.functions;
     this.subagents = gear.subagents;
-    this.note = gear.note;
+    this.note = [gear.note, opts.note ?? ""].filter(Boolean).join("\n\n");
     this.denied = [...(opts.kit?.denied ?? []), ...(opts.denied ?? [])];
     this.stranger = (opts.kit?.confined ?? false) || (opts.isolated ?? false);
     this.confined = opts.confined ?? this.stranger;

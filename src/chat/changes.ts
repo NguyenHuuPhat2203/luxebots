@@ -10,16 +10,17 @@
  * a git work tree is found by snapshots around it (`shadow.ts`, `shellWatch`); a file outside
  * the repo, or one `.gitignore` leaves out, is not put back.
  */
+import { rmSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ShellWatch } from "../core/domain.ts";
 import { type CheckResult, checksFileIn, selfPass, signals } from "../core/flow.ts";
 import { slug } from "../core/home.ts";
-import type { ChangeBody, ChangeData, ChangeDiffBody, SlipMsg } from "../core/wire.ts";
+import type { ChangeBody, ChangeData, ChangeDiffBody, CopyView, SlipMsg } from "../core/wire.ts";
 import * as checks from "../repo/checks.ts";
 import { Shadow, type ShadowWindow } from "../repo/shadow.ts";
 import { endingLines, endingsText, Undo } from "../repo/undo.ts";
-import { errorText, unixNow } from "../std/compat.ts";
+import { errorText, isDir, unixNow } from "../std/compat.ts";
 import { changeSlip } from "./change_slip.ts";
 
 /** Where the slips of a change go: `Humans` is one. */
@@ -38,6 +39,12 @@ export interface ChangeMemory {
     reason: string,
     files: readonly string[],
   ): void;
+}
+
+/** The folder each chat works in, when it is not the repo's: `Copies` is one. */
+export interface Places {
+  where(chat: string): string;
+  view(chat: string): CopyView | null;
 }
 
 export type ChangeState = "open" | "approved" | "rejected" | "auto";
@@ -118,6 +125,7 @@ export class Changes {
   private readonly cwd: string;
   private readonly host: Slips;
   private readonly memory: ChangeMemory | null;
+  private readonly places: Places | null;
   /** chat -> the change it has open */
   private readonly open = new Map<string, Entry>();
   /** chat -> the developer turns running in it (a turn may start another inside itself), whether this one wrote, what the change held before its first write, and whether it waits for a human whatever the repo says (someone but the owner asked) */
@@ -125,7 +133,8 @@ export class Changes {
     string,
     { depth: number; wrote: boolean; from: string; held: boolean }
   >();
-  private readonly shadow: Shadow;
+  /** folder -> the watch of the shell commands that run in it */
+  private readonly shadows = new Map<string, Shadow>();
   /** shell command id -> its window, while it is watched (`from`: what the change held before the turn's first write, when this command is a turn's first) */
   private readonly shells = new Map<
     string,
@@ -149,7 +158,8 @@ export class Changes {
   /**
    * `file`: the project's `events.db`; `dir`: the project's state folder (the kept files go in
    * `undo/` under it); `cwd`: the repo. The changes still open are loaded, their slips up.
-   * `memory`: told each human answer (null: none is).
+   * `memory`: told each human answer (null: none is). `places`: the chats that work in a copy of
+   * the repo (null: none does).
    */
   constructor(
     file: string,
@@ -157,12 +167,13 @@ export class Changes {
     cwd: string,
     host: Slips,
     memory: ChangeMemory | null = null,
+    places: Places | null = null,
   ) {
     this.dir = dir;
     this.cwd = cwd;
     this.host = host;
     this.memory = memory;
-    this.shadow = new Shadow(path.join(dir, "shadow"), cwd);
+    this.places = places;
     this.db = new DatabaseSync(file);
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS changes (" +
@@ -185,7 +196,6 @@ export class Changes {
         }[]
       ).map((r) => [Number(r.id), Number(r.sealed) === 1]),
     );
-    const declared = checks.loadOrNone(cwd);
     for (const rec of this.read("WHERE state = 'open' ORDER BY id")) {
       const e: Entry = {
         rec,
@@ -198,9 +208,33 @@ export class Changes {
       };
       this.open.set(rec.chat, e);
       // the server died mid-turn: nothing sealed or described this change, as `end` would have
+      if (!isDir(this.where(rec.chat))) {
+        this.forget(e); // its copy is gone, and the change with it
+        continue;
+      }
       if (!e.sealed) this.seal(e);
-      if (this.describe(e, declared) === 0) this.forget(e);
+      if (this.describe(e, checks.loadOrNone(this.where(rec.chat))) === 0) this.forget(e);
     }
+  }
+
+  /** The folder `chat` works in. */
+  private where(chat: string): string {
+    return this.places?.where(chat) ?? this.cwd;
+  }
+
+  /** Where the watch of the folder `cwd` keeps its snapshots: the repo's own, or a copy's. */
+  private shadowDir(cwd: string): string {
+    return path.join(this.dir, cwd === this.cwd ? "shadow" : `shadow-${path.basename(cwd)}`);
+  }
+
+  private shadowOf(chat: string): Shadow {
+    const cwd = this.where(chat);
+    let shadow = this.shadows.get(cwd);
+    if (shadow === undefined) {
+      shadow = new Shadow(this.shadowDir(cwd), cwd);
+      this.shadows.set(cwd, shadow);
+    }
+    return shadow;
   }
 
   /** Every change, oldest first, closed ones too. */
@@ -237,7 +271,7 @@ export class Changes {
     return [...this.open.values()].map((e) => ({
       chat: e.rec.chat,
       id: e.rec.id,
-      cwd: this.cwd,
+      cwd: this.where(e.rec.chat),
       files: e.undo.files(),
     }));
   }
@@ -250,7 +284,7 @@ export class Changes {
   view(chat: string): ChangeBody["change"] {
     const e = this.open.get(chat);
     if (e === undefined) return null;
-    const m = this.measure(e, checks.loadOrNone(this.cwd));
+    const m = this.measure(e, checks.loadOrNone(this.where(chat)));
     if (m.files.length === 0) return null;
     const last = e.rec.rounds.at(-1)?.results ?? [];
     // a file the human changed after the turn is one a Reject leaves as it is: known once the turn has sealed the undo, and
@@ -354,7 +388,7 @@ export class Changes {
           const l = this.live.get(chat);
           const from =
             l !== undefined && !l.wrote ? (this.open.get(chat)?.undo.stamp() ?? "") : undefined;
-          const win = await this.shadow.open(chat);
+          const win = await this.shadowOf(chat).open(chat);
           if (win === null) return;
           if (!this.live.has(chat)) {
             await win.close(); // the turn ended while it opened: its change has been put to a human already
@@ -431,7 +465,9 @@ export class Changes {
     await this.finish(chat, ended);
     if (this.grew && this.shells.size === 0) {
       this.grew = false; // the objects of the shadow may have grown: a look now that the windows are closed
-      await this.guarded(chat, () => this.shadow.settle());
+      await this.guarded(chat, async () => {
+        for (const shadow of this.shadows.values()) await shadow.settle();
+      });
     }
   }
 
@@ -453,7 +489,7 @@ export class Changes {
     if (e === undefined) return;
     if (l.wrote && e.undo.stamp() === l.from) e.rec.turns -= 1; // every write of the turn was denied or failed
     if (!e.sealed) this.seal(e); // a turn that wrote nothing must not take a hand edit for the turn's own
-    const declared = checks.loadOrNone(this.cwd);
+    const declared = checks.loadOrNone(this.where(chat));
     if (this.describe(e, declared) === 0) {
       this.forget(e);
       return;
@@ -490,6 +526,26 @@ export class Changes {
         this.raise(e);
       }
     }
+  }
+
+  /** The slip `chat` has up is put up again, with what is known of its copy now. */
+  again(chat: string): void {
+    const e = this.open.get(chat);
+    if (e?.asked) this.raise(e);
+  }
+
+  /** The copy `chat` works in is about to be removed: its open change is closed with it, its slip withdrawn, no file put back. */
+  discard(chat: string): void {
+    const e = this.open.get(chat);
+    if (e !== undefined) {
+      e.undo.drop();
+      this.close(e, "rejected", "human", "its copy was discarded");
+      if (e.asked) this.host.settle(chat, "change", changeKey(e.rec.id), null);
+    }
+    const cwd = this.where(chat);
+    if (cwd === this.cwd) return;
+    this.shadows.delete(cwd);
+    rmSync(this.shadowDir(cwd), { recursive: true, force: true });
   }
 
   private raise(e: Entry): void {
@@ -592,6 +648,7 @@ export class Changes {
     return changeSlip(e.rec, {
       stale: e.rec.rounds.length > 0 && this.fresh(e) === null,
       ended: e.ended,
+      copy: this.places?.view(e.rec.chat) ?? null,
     });
   }
 
@@ -650,7 +707,7 @@ export class Changes {
 
   private undoOf(rec: ChatChange): Undo {
     const folder = path.join(this.dir, "undo", `chat-${slug(rec.chat) || "web"}`, String(rec.id));
-    return new Undo(folder, this.cwd);
+    return new Undo(folder, this.where(rec.chat));
   }
 
   private close(

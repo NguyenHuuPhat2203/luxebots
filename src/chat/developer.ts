@@ -91,6 +91,12 @@ const WEB_READ =
   " your OK, and a page opens on its own only at an address you typed or a search returned." +
   " /new starts clean.";
 
+/** What the developer of a task in a copy (at `cwd`) is told of the human's own folder, `repo`. */
+const inCopy = (cwd: string, repo: string): string =>
+  `You work in this task's own copy of the project, a git worktree at ${cwd}. The human's folder is ${repo}:` +
+  " never write there, by a command either; a path they give inside it means the same file in your copy." +
+  " The human brings your change into their folder, or makes it a pull request, once you are done.";
+
 export interface DeveloperDeps {
   readonly brain: Brain;
   readonly sessions: SessionStore;
@@ -159,7 +165,8 @@ export class DeveloperTurn {
     const { changes, conductor, human, turns } = this.d;
     const chat = task.channel;
     const holder = chatHolder(chat);
-    changes?.begin(chat, policyOf(seat).held);
+    // a change in a copy always waits: its human says where it goes
+    changes?.begin(chat, policyOf(seat).held || task.cwd !== this.d.cwd);
     let ended: Ended = "done";
     try {
       await conductor.running(holder, task.cwd, () => this.work(task, kit, signal, seat, id));
@@ -279,8 +286,9 @@ export class DeveloperTurn {
       ...policy.run,
       copy: rewinds.copyOf(chat, who),
       onSession: policy.owns ? (s, tail) => rewinds.settle(chat, who, s, tail) : null,
-      skillsIn: kit || !policy.owns ? null : this.d.cwd,
+      skillsIn: kit || !policy.owns ? null : task.cwd,
       saved: memory ? (name, about) => memory.harness.skillSaved(name, about, chat) : null,
+      note: task.cwd === this.d.cwd ? "" : inCopy(task.cwd, this.d.cwd),
       subagents: CREW.map((s) => this.ownModel(s)),
       cacheTtl: settings.cacheTtl(),
       functions: w.remembered.functions,
@@ -290,9 +298,9 @@ export class DeveloperTurn {
         on_control: w.control,
         before_stop: w.beforeStop,
         before_write: (file) => {
-          if (approvals.readWeb(chat) && this.isNote(file)) return NOTES_CLOSED;
+          if (approvals.readWeb(chat) && this.isNote(file, task.cwd)) return NOTES_CLOSED;
           if (changes === null) return null;
-          const refused = conductor.refuse(chatHolder(chat), file, this.d.cwd);
+          const refused = conductor.refuse(chatHolder(chat), file, task.cwd);
           if (refused === null) changes.keep(chat, file);
           return refused;
         },
@@ -387,10 +395,10 @@ export class DeveloperTurn {
     return this.d.trust?.on ?? true;
   }
 
-  /** Whether `file`, as a file tool got it, is one of the notes of Claude Code's auto memory. */
-  private isNote(file: string): boolean {
+  /** Whether `file`, as a file tool working in `cwd` got it, is one of the notes of Claude Code's auto memory. */
+  private isNote(file: string, cwd: string): boolean {
     const notes = resolveReal(memoryDir(this.d.cwd));
-    return relativeTo(notes, resolveReal(path.resolve(this.d.cwd, file))) !== null;
+    return relativeTo(notes, resolveReal(path.resolve(cwd, file))) !== null;
   }
 
   /**

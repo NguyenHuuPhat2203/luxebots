@@ -123,6 +123,7 @@ export function useFeed(status: StatusBody | null) {
     ready,
     refreshSlips,
     refreshFeatures,
+    refreshChats,
     marks,
     markBack,
   };

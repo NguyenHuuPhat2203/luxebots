@@ -12,10 +12,10 @@ import { useSlipKeys } from "./useSlipKeys";
  *  answered or gone it is dropped, so a later slip is not held back. A tool call waiting in the open chat is answered by
  *  the composer's keys (`useSlipKeys`: Ctrl+Enter approves, Esc denies), also while a card being answered keeps the front. */
 export function useSlipDock(
-  feed: Pick<Feed, "slips" | "features" | "notify" | "refreshSlips">,
+  feed: Pick<Feed, "slips" | "features" | "notify" | "refreshSlips" | "refreshChats">,
   selected: string,
 ) {
-  const { slips, features, notify, refreshSlips } = feed;
+  const { slips, features, notify, refreshSlips, refreshChats } = feed;
   const docked = useMemo(() => shown(slips, selected, features), [slips, selected, features]);
   const [front, setFront] = useState("");
   const [answering, setAnswering] = useState("");
@@ -32,6 +32,7 @@ export function useSlipDock(
     const r = await post<{ note?: string }>("/api/slips/answer", answerBody(m, a));
     if (r.ok) {
       if (r.body.note) notify(selected, r.body.note);
+      if (a.to) void refreshChats(); // its copy may have a request to merge now
       return null;
     }
     if (r.status === 409) void refreshSlips();

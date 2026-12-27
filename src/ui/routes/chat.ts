@@ -56,6 +56,7 @@ export function chatRoutes(
 
   async function status(req: Req, res: ServerResponse): Promise<void> {
     const p = cur(req);
+    const copies = p.copies?.can() ?? false; // asked beside the rest: the page waits for this answer
     const claude = await auth.cli.view();
     const body: StatusBody = {
       logged_in: await auth.loggedIn(),
@@ -71,6 +72,7 @@ export function chatRoutes(
       updates: req.user.admin && (claude.newer !== null || luxebots().newer !== null),
       email: req.user.admin ? auth.email() : "",
       flows: p.orch.flowsOn,
+      copies: await copies,
     };
     sendJson(res, body);
   }
@@ -124,6 +126,10 @@ export function chatRoutes(
     if (mode !== undefined && mode !== "one" && mode !== "team") {
       return sendJson(res, { error: 'mode must be "one" or "team"' }, 400);
     }
+    const { place } = body;
+    if (place !== undefined && place !== "copy" && place !== "folder") {
+      return sendJson(res, { error: 'place must be "copy" or "folder"' }, 400);
+    }
     if (text === "" && images.length === 0) {
       return sendJson(res, { error: "a message needs text or an image" }, 400);
     }
@@ -144,6 +150,14 @@ export function chatRoutes(
       return sendJson(res, { error: problem?.text ?? "not logged in: type /login" }, 409);
     }
     if (mode === "team" && !p.orch.flowsOn) return sendJson(res, { error: FLOWS_OFF }, 409);
+    if (place === "copy") {
+      if (p.copies === null || !(await p.copies.can())) {
+        const why =
+          "this folder is no git repository with a commit in it: a task has no copy of it";
+        return sendJson(res, { error: why }, 409);
+      }
+      p.copies.choose(chat, text);
+    }
     const base = {
       chat,
       model: auto(body.model),
@@ -174,9 +188,11 @@ export function chatRoutes(
 
   async function chatList(req: Req, res: ServerResponse): Promise<void> {
     const p = cur(req);
-    const rows: Chat[] = p.log
-      .chats(apps.keys())
-      .map((c) => ({ ...c, running: p.lobby.running(c.id) }));
+    const rows: Chat[] = p.log.chats(apps.keys()).map((c) => ({
+      ...c,
+      running: p.lobby.running(c.id),
+      copy: p.copies?.view(c.id) ?? undefined,
+    }));
     sendJson(res, rows);
   }
 

@@ -41,7 +41,7 @@ export interface Shell {
 }
 
 /**
- * The chat's developer as a script: each turn writes `script` the way Claude Code's file tools
+ * The chat's developer as a script: each turn writes `script`, in the folder it runs in, the way Claude Code's file tools
  * do (`before_write`, then the write), runs its Stop hook, then writes `after` (a file written
  * once the checks have run). `hang`: it waits to be stopped. `script` null: a scripted
  * `FakeBrain` result, for the agents of a feature.
@@ -67,7 +67,7 @@ export class Writer extends FakeBrain {
 
   private write(request: BrainRequest, files: Record<string, string>): void {
     for (const [rel, text] of Object.entries(files)) {
-      const file = path.join(this.repo, rel);
+      const file = path.join(request.cwd, rel);
       const no = request.before_write?.(file) ?? null;
       if (no !== null) {
         this.refused.push(no);

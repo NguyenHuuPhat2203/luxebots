@@ -11,6 +11,7 @@ import { Approvals } from "../chat/approvals.ts";
 import { AutoResearch } from "../chat/autoresearch.ts";
 import { Changes } from "../chat/changes.ts";
 import { Context } from "../chat/context.ts";
+import { Copies } from "../chat/copies.ts";
 import { Fleet } from "../chat/fleet.ts";
 import { type ChatSlipKind, watchdogLine } from "../chat/humans.ts";
 import { Lobby, type SayOptions } from "../chat/lobby.ts";
@@ -310,6 +311,8 @@ export interface Project {
   readonly log: UiLog;
   /** What the chats' developers left in the repo, to be decided (`/stats` and `/retro` read them). */
   readonly changes: Changes;
+  /** The copies of the code that tasks work in; null on a company server, whose repo is not on its disk. */
+  readonly copies: Copies | null;
   readonly channels: Channels;
   readonly user: string;
   readonly workspace: string;
@@ -413,16 +416,24 @@ export function steer(
 const HELD =
   "this chat continues the conversation, not the work tree: the change open in the chat it was forked from stays there";
 
+/** What the first line of a fork says when the chat it came from works in a copy of the code. */
+const SHARED = "this chat works in the same copy of the code as the one it was forked from";
+
 /**
  * A new chat forked from `chat` at its message at log row `row` (`Context.fork`; a `ForkRefused` says why
  * it cannot be): when the chat has a change open, the new one says once that the change stays where it is.
+ * A chat that works in a copy of the code shares it with its fork.
  */
 export async function fork(
-  p: Pick<Project, "context" | "changes" | "channels">,
+  p: Pick<Project, "context" | "changes" | "channels" | "copies">,
   chat: string,
   row: number,
 ): Promise<ForkBody> {
   const forked = p.context.fork(chat, row);
+  if (p.copies?.view(chat)) {
+    p.copies.share(chat, forked.channel);
+    await p.channels.notify(forked.channel, SHARED);
+  }
   if (p.changes.files(chat).length > 0) await p.channels.notify(forked.channel, HELD);
   return forked;
 }
@@ -643,7 +654,18 @@ function orchestratorOf(w: Base, shared: Shared): Orchestrator {
 /** The chat side of a project: what its developers changed, the calls that wait, the lobby, its follow-up queue, its subagents and the contexts. */
 function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
   const { channels, log, repo } = w;
-  const changes = new Changes(w.db, w.place.dir, repo, channels, w.memory.harness);
+  const copies = w.place.remote
+    ? null
+    : new Copies({
+        repo,
+        file: path.join(w.place.dir, "copies.json"),
+        git: w.place.git,
+        trust: w.trust,
+        title: (chat) => log.title(chat),
+        asked: (chat) => log.load(chat).filter((m) => m.type === "human"),
+        notify: (chat, text) => channels.notify(chat, text),
+      });
+  const changes = new Changes(w.db, w.place.dir, repo, channels, w.memory.harness, copies);
   const approvals = new Approvals(channels, path.join(w.place.dir, "web.json"), (wait) =>
     shared.slots.away(wait),
   );
@@ -652,6 +674,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
   const lobby = new Lobby(orch, w.brain, w.sessions, channels, w.background, {
     settings: w.settings,
     changes,
+    copies,
     approvals,
     rewinds: w.rewinds,
     conductor: orch.conductor,
@@ -700,14 +723,14 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
     w.brain,
     channels,
     w.background,
-    repo,
+    (chat) => copies?.where(chat) ?? repo,
     approvals,
     w.rewinds,
   );
   const subagents = new Subagents(fleet, steering, orch, (chat, text, { shown, kit }) =>
     steer({ lobby, steering, channels, queue }, chat, text, { kit, shown }),
   );
-  return { changes, approvals, steering, lobby, queue, context, subagents };
+  return { changes, copies, approvals, steering, lobby, queue, context, subagents };
 }
 
 /** What only a personal install has, its repo being on its disk: the scheduled runs and the optimise loop. */

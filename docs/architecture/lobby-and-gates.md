@@ -79,6 +79,7 @@ no layer infers state from wording.
 | Route | What it does |
 |---|---|
 | `POST /api/lobby` | one typed message: a `/` command goes to the harness, anything else to the lobby. Needs text or an image (both empty gets 400 `a message needs text or an image`); a `/` command with an image gets 400. `kind: "steer"` (the default) goes into the running turn or becomes a new turn and lets the chat's queue run again; `kind: "follow_up"` goes into the server's queue (returns `{ok: true}`: it runs as soon as the chat is free) |
+| `POST /api/copy {chat, to}` | what the copy a chat works in holds goes where `to` says: `folder`, `pr`, `mix`, or `discard` throws it away; `{note}`, or 409 with what is in the way. A slip that is up is answered with it |
 | `POST /api/lobby/stop {chat}` | stops the chat, returns `{stopped, back, follow_ups}`: `back` is the steer not yet read, `follow_ups` is the whole follow-up queue (taken first, so the `stopped` message sees an empty queue); both carry images (`{id, text, images}`) |
 | `POST /api/agents/stop\|steer\|revive {channel, id, text}` | one agent beside the chat's Stop (see "One agent at a time" in [agents.md](agents.md)): `channel` is a chat (`id` a subagent's task id; steer and revive take `text`) or a feature (`id` a plan task's id or a role; stop only); `{ok, note}` or `409 {error}`; `403` for a non-admin |
 | `GET /api/queues` | `Record<chat, QueueView>`: the queue of every chat that has a card (`cards`: id, text, image count; `paused`: `stopped` · `failed` · `restart` · null) |
@@ -89,6 +90,19 @@ no layer infers state from wording.
 - Each time a chat's turn ends `done`, exactly one card is sent, even when no tab is open. The card's `human` line is written when the server sends it, not when it was queued.
 - When a turn ends `stopped` or `failed` the queue stops; after the server restarts, the cards still in `queue.json` wait for Send next (`restart`: the turn that was running before is gone).
 - A message with only images does not go through the router (see "Router" in [agents.md](agents.md)); the chat's title is the first line that has text, or `N image(s)` if none.
+
+## A task's own copy of the code (2026-12-28)
+
+A new task of one agent works in a git worktree of its own (`chat/copies.ts` `Copies`), so tasks run side by side and the human's folder changes only when they say so. The page sends `place: "copy"` with the first message; the other windows (VS Code, the terminal, the chat apps) send none and work in the folder.
+
+- **Where.** `<project>/worktrees/task-<id>`, on the branch `luxebots/task-<tag>-<title>`, from the last commit of the branch the folder is on. What is not committed is not in it, and the chat says so. It is made at the chat's first developer turn (`Copies.enter`), with the repo's `[git] setup`. A copy that cannot be made ends the turn with the reason: it never falls back to the folder.
+- **The path never changes**, also after Discard, since a Claude session is bound to its folder. A fork shares the copy of its chat for the same reason. `projectDir` gives a worktree its repo's state folder, so the agents' memory is one.
+- **Everything of a chat follows its folder**: `Changes` asks `where(chat)` for the undo, the checks and the shell's snapshots, `Context` for `/compact`, the lobby for `/btw`. The developer is told whose folder the other one is (`inCopy`), and the file fence refuses a write there. A shell command could still write there: the fence does not read commands.
+- **Its change always waits**, whatever `auto_approve_change` says: approving is saying where it goes (`takeCopy` of `ui/slips.ts`). A plain Approve (`/approve`) brings it into the folder.
+- **Into the folder** (`bringBack`): the copy's work is committed on its branch, then merged with the folder as it is now, uncommitted edits included, on trees alone (`git merge-tree`, git 2.38), and the difference goes in with `git apply`: all of it or none. The index and HEAD of the folder are not touched; the human commits. `from` (the last commit both had) moves on, so the next time only what is new is brought.
+- **Both changed the same lines**: nothing is written, the slip stays and names the files (`clash`). "Let the agent combine them" (`mix`, `takeIn`) takes the folder's state into the copy with git's conflict markers and has the developer resolve them; nothing leaves the copy while a marker is left.
+- **As a request to merge** (`request`): the branch is pushed to the connected host and one request opened, which quotes the chat's first message whole; the next time it is pushed to. Each commit is named after the first thing asked since the last one. ponytail: its CI and its merge are not watched as a feature's are; the request's own page tells.
+- **Discard** removes the worktree, the branch and the open change; the chat's next message starts a new copy. Nothing else removes one. ponytail: copies stay until then, each as large as the checkout and what its setup installs.
 
 ## The watchdog
 

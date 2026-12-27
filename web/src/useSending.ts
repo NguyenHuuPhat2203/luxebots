@@ -15,7 +15,7 @@ import {
   takeBack,
   takeCard,
 } from "./sending";
-import type { Mode, ModelPick } from "./types";
+import type { Mode, ModelPick, Place } from "./types";
 import type { useFeed } from "./useFeed";
 import { useQueues } from "./useQueues";
 
@@ -30,7 +30,7 @@ export function useSending(a: {
     "notify" | "startTurn" | "abortTurn" | "queues" | "turns" | "marks" | "markBack"
   >;
   selected: string;
-  pick: ModelPick & { mode?: Mode };
+  pick: ModelPick & { mode?: Mode; place?: Place };
   turnRuns: boolean;
   setSelected: (chat: string) => void;
 }) {

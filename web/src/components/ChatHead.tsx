@@ -1,7 +1,12 @@
 import { useCallback, useRef, useState } from "react";
+import type { CopyTo, CopyView } from "../../../src/core/wire.ts";
 import { exportHref } from "../chats.ts";
+import { waysOf } from "../slips.ts";
 import Icon from "./Icon.tsx";
 import { useDismiss, useMenuKeys } from "../shared.tsx";
+
+const DISCARD =
+  "Throw away this task's copy of the code? What you did not bring into your folder or push is lost.";
 
 /** What the ⋯ menu sends into the open chat, as if typed there (`sure`: asks first). */
 const MENU = [
@@ -15,8 +20,9 @@ const MENU = [
   { label: "Save as skill", text: "/learn" },
 ] as const;
 
-/** The head of the Chat pane: the open chat's title, who works on it and where (`about`), Stop while its turn runs, the
- *  button of the tools beside the chat, and the ⋯ menu (each item goes through `onSend` like text typed in the chat). */
+/** The head of the Chat pane: the open chat's title, who works on it and where (`about`), its request to merge, Stop
+ *  while its turn runs, the button of the tools beside the chat, and the ⋯ menu: what can be done with the task's copy of
+ *  the code (`copy`), then the chat's own items, each going through `onSend` like text typed in the chat. */
 export default function ChatHead(p: {
   title: string;
   about: string;
@@ -28,6 +34,8 @@ export default function ChatHead(p: {
   /** the server's admin: the only one who may keep an export's secrets and personal data */
   admin: boolean;
   onSend: (text: string) => void;
+  copy: CopyView | null; // null: the chat works in the project's folder
+  onCopy: (to: CopyTo | "discard") => void;
 }) {
   const [menu, setMenu] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -47,8 +55,14 @@ export default function ChatHead(p: {
     <div className="chat-head">
       <div className="chat-title">
         <h1 title={p.title}>{p.title}</h1>
-        <small>{p.about}</small>
+        <small title={p.copy?.dir}>{p.about}</small>
       </div>
+      {p.copy?.pr && (
+        <a className="chat-pr" href={p.copy.pr.url} target="_blank" rel="noreferrer">
+          <Icon name="git-branch" />
+          {p.copy.pr.ref}
+        </a>
+      )}
       {p.onStop && (
         <button type="button" onClick={p.onStop}>
           Stop
@@ -80,6 +94,35 @@ export default function ChatHead(p: {
         {menu && (
           <div className="pop-panel menu" role="menu" aria-label="This chat" {...keys}>
             <ul className="pop-list" role="none">
+              {p.copy &&
+                waysOf(p.copy).map((w) => (
+                  <li key={w.to} role="none">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        shut();
+                        p.onCopy(w.to);
+                      }}
+                    >
+                      <span>{w.label}</span>
+                    </button>
+                  </li>
+                ))}
+              {p.copy && (
+                <li role="none">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      shut();
+                      if (confirm(DISCARD)) p.onCopy("discard");
+                    }}
+                  >
+                    <span>Discard this copy</span>
+                  </button>
+                </li>
+              )}
               {MENU.map((m) => (
                 <li key={m.text} role="none">
                   <button

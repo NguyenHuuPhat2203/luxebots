@@ -45,9 +45,10 @@ import { isOpen, waitingGate } from "../orchestrator/state.ts";
 import type { Trust } from "../repo/trust.ts";
 import { type Handle, isAbort } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { errorText, fixed } from "../std/compat.ts";
+import { errorText, fixed, isDir } from "../std/compat.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Changes } from "./changes.ts";
+import type { Copies } from "./copies.ts";
 import { type Carried, type DeveloperDeps, DeveloperTurn, type Hear } from "./developer.ts";
 import type { ChatHumans } from "./humans.ts";
 import type { Rewinds } from "./rewind.ts";
@@ -167,6 +168,8 @@ export interface LobbyOptions {
   desk?: Desk | null;
   /** What the developer leaves in the repo, kept as changes for a human to decide; null: none are kept. */
   changes?: (DeveloperDeps["changes"] & Pick<Changes, "held" | "noting" | "answer">) | null;
+  /** The copies of the repo that chats work in; null: every chat works in the repo. */
+  copies?: Pick<Copies, "enter" | "where"> | null;
   /** The tool calls waiting for a human (`Context` forgets a chat's grants through the same one). */
   approvals: DeveloperDeps["approvals"] & Pick<Approvals, "denyForText" | "denyAll" | "answer">;
   /** Which job holds which file (the orchestrator's). */
@@ -208,6 +211,7 @@ export class Lobby {
   private readonly desk: Desk | null;
   /** The changes the developer's turns leave (null: this lobby keeps none). */
   private readonly changes: LobbyOptions["changes"];
+  private readonly copies: NonNullable<LobbyOptions["copies"]> | null;
   /** The tool calls the chat's developer waits to make, and what the chat approved for itself. */
   private readonly approvals: LobbyOptions["approvals"];
   private readonly conductor: LobbyOptions["conductor"];
@@ -224,6 +228,7 @@ export class Lobby {
     opts: LobbyOptions,
   ) {
     this.changes = opts.changes ?? null;
+    this.copies = opts.copies ?? null;
     this.conductor = opts.conductor;
     const { changes, conductor } = this;
     // a chat holds the files of its open change until a human decides it; its slip says what
@@ -231,7 +236,7 @@ export class Lobby {
     if (changes !== null) {
       conductor.watch(() => changes.held());
       changes.noting((chat, files) => {
-        const apart = conductor.elsewhere(chatHolder(chat), files, this.cwd);
+        const apart = conductor.elsewhere(chatHolder(chat), files, this.where(chat));
         return apart.length > 0 ? [apartNote(apart)] : [];
       });
     }
@@ -322,6 +327,34 @@ export class Lobby {
     return this.turns.running(chat);
   }
 
+  /** The folder `chat` works in. */
+  private where(chat: string): string {
+    return this.copies?.where(chat) ?? this.cwd;
+  }
+
+  /** The developer works on `task` in its chat's folder; a copy that cannot be made ends the turn with the reason, before anything runs. */
+  private async work(
+    task: AgentTask,
+    kit: Toolkit | null,
+    signal: AbortSignal,
+    seat: Seat | null,
+    id: string,
+  ): Promise<void> {
+    let cwd = this.cwd;
+    try {
+      cwd = (await this.copies?.enter(task.channel, signal)) ?? cwd;
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      this.turns.fail(signal);
+      await this.human.notify(
+        task.channel,
+        `this task's own copy of the code could not be made: ${errorText(e)}`,
+      );
+      return;
+    }
+    await this.developer.run({ ...task, cwd }, kit, signal, seat, id);
+  }
+
   /**
    * A turn the harness itself asks of the chat's developer (/learn, /retro apply):
    * no router, the model /settings names for it or the default. Returns its handle.
@@ -337,7 +370,7 @@ export class Lobby {
         model: o.model || DEFAULT_MODEL,
         effort: o.effort || DEFAULT_EFFORT,
       });
-      await this.developer.run(task, kit, signal, null, "");
+      await this.work(task, kit, signal, null, "");
     };
     return this.turns.start(chat, turn);
   }
@@ -353,7 +386,10 @@ export class Lobby {
     const done = this.changes?.answer(chat, key, a.approved, a.reason) ?? null;
     if (done === null) return null;
     // a human read the change that edits the checks file: it is the one that counts now
-    if (a.approved && checksFileIn(files) !== null) this.trust?.pin();
+    if (a.approved && checksFileIn(files) !== null) {
+      const dir = this.where(chat);
+      this.trust?.pin(...(dir === this.cwd ? [] : [dir]));
+    }
     this.conductor.wake(); // its files are free now
     if (done.redo !== undefined) this.develop(done.redo, { chat, kit: a.kit });
     return done.note;
@@ -426,7 +462,7 @@ export class Lobby {
         break;
       }
       case "developer":
-        await this.developer.run(task, kit, signal, seat, t.id);
+        await this.work(task, kit, signal, seat, t.id);
         break;
       default: {
         const never: never = dest;
@@ -468,13 +504,14 @@ export class Lobby {
     const copy = stands !== null && isClaudeSession(stands.session) ? stands : null;
     const recent = copy === null ? (this.recent?.(chat) ?? "") : "";
     const o = this.settings.role(String(Role.SOFTWARE_ENGINEER));
+    const at = this.where(chat);
     const task = newAgentTask({
       channel: chat,
       instruction:
         recent === ""
           ? question
           : `The chat so far:\n\n${recent}\n\nThe side question: ${question}`,
-      cwd: this.cwd,
+      cwd: isDir(at) ? at : this.cwd, // its copy may not be made yet
       ...modelFor(seat, { model: o.model || DEFAULT_MODEL, effort: o.effort || DEFAULT_EFFORT }),
     });
     const agent = new AsideAgent(this.brain, this.sessions, {

@@ -861,7 +861,10 @@ test("test_a_paste_a_history_tab_completion_the_keys_and_model_commands_and_expo
       await t.say("write to jane@corp.io");
       await t.idle();
       await t.say("/export html");
-      await t.until("where it was saved", () => t.screen().includes("redacted: read it"));
+      // a long temp folder wraps the line anywhere
+      await t.until("where it was saved", () =>
+        t.screen().replaceAll("\n", "").includes("redacted: read it"),
+      );
       const files = readdirSync(t.server.repo).filter((f) => f.startsWith("luxebots-"));
       assert.equal(files.length, 1);
       assert.match(files[0], /^luxebots-write-to-email-1-\d{4}-\d{2}-\d{2}\.html$/);

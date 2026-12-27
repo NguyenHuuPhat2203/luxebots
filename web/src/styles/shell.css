@@ -88,6 +88,8 @@
 .chat-title { flex: 1; min-width: 0; margin-right: var(--s-2); }
 .chat-title h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15.5px/1.4 var(--sans); }
 .chat-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
+.chat-pr { flex: none; display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--raised-2); color: var(--fg); font: 500 var(--t-label)/1 var(--sans); text-decoration: none; }
+.chat-pr:hover { background: var(--pill-bg); }
 .chat-head .pop { position: relative; }
 .way { flex: none; display: flex; gap: 6px; margin: 0 20px; padding: 0 0 12px; list-style: none; color: var(--dim); font-size: 12.5px; }
 .way li { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

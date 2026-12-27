@@ -73,7 +73,25 @@ export interface StatusBody {
   email: string;
   /** Whether a task can go to the whole team (`/settings flows`). */
   flows: boolean;
+  /** Whether a new task can work in a copy of its own: the project's folder is a git repository, on this server's disk. */
+  copies: boolean;
 }
+
+/** The copy of the code a chat's task works in: a git worktree of the project on a branch of its own. */
+export interface CopyView {
+  branch: string;
+  /** its folder */
+  dir: string;
+  /** the request to merge its branch, once there is one (`ref`: as its host writes it) */
+  pr: { ref: string; url: string } | null;
+  /** its work can become a request to merge: the project's remote is on a connected host, as last seen */
+  host: boolean;
+  /** the files both it and the project's folder changed, which kept it from going there; empty: none known */
+  clash: string[];
+}
+
+/** What a human does with a task's copy: brings it into the folder, makes it a request to merge, has the agent put both sides together. */
+export type CopyTo = "folder" | "pr" | "mix";
 
 /** One row of GET /api/projects: a project the requester can switch to, and how many slips wait for a human in it. */
 export interface ProjectRow {
@@ -112,6 +130,8 @@ export interface Chat {
   source: string | null;
   /** a turn of this chat runs or waits in line */
   running: boolean;
+  /** the copy of the code it works in; absent: the project's folder */
+  copy?: CopyView;
 }
 
 /** One row of GET /api/search: a /search hit, the line's channel and place, and a snippet of its text. */
@@ -632,6 +652,8 @@ export type ChangeData = {
   checks: { name: string; ok: boolean | null }[];
   rounds: number;
   turns: number;
+  /** the copy the change is in: approving it says where it goes (absent: it is in the project's folder already) */
+  copy?: CopyView;
 };
 
 /** GET /api/changes?chat=: the change the chat has open, also while its turn still runs (the files it has written so far); `null`: none. `waiting`: its slip is up. */

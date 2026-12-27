@@ -279,6 +279,26 @@ test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
     choices(change("web:a", 1)).map((c) => c.label),
     ["Approve", "Ask for changes"],
   );
+  // a change in a copy is kept by saying where it goes: what is offered depends on its git host, its request and a clash
+  const copy = { branch: "luxebots/t", dir: "/c", pr: null, host: false, clash: [] as string[] };
+  const PR = { ref: "#12", url: "https://github.com/a/b/pull/12" };
+  for (const [over, want] of [
+    [{}, ["Bring into my folder"]],
+    [{ host: true }, ["Bring into my folder", "Create pull request"]],
+    [{ pr: PR }, ["Bring into my folder", "Push to #12"]],
+    [{ clash: ["a.ts"] }, ["Let the agent combine them", "Bring into my folder"]],
+  ] as const) {
+    const slip = change("web:a", 1);
+    const inCopy = { ...slip, data: { ...slip.data, copy: { ...copy, ...over } } };
+    assert.deepEqual(
+      choices(inCopy).map((c) => c.label),
+      [...want, "Ask for changes"],
+    );
+    assert.equal(
+      answerBody(inCopy, { approved: true, reason: "", ...choices(inCopy)[1] }).to,
+      choices(inCopy)[1].to,
+    );
+  }
   assert.deepEqual(
     choices(gate("F", "plan"), true).map((c) => c.label),
     ["Approve edited", "Ask for changes"],
@@ -295,6 +315,7 @@ test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
       reason: "smaller",
       output: undefined,
       scope: undefined,
+      to: undefined,
     });
     const t = answerBody(tool("web:a", "tool:1"), { approved: true, reason: "", scope: "chat" });
     assert.equal(t.scope, "chat");

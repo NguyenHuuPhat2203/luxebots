@@ -45,6 +45,8 @@ export const APPROVALS = [
 export type ModelPick = { model: string; effort: string };
 /** Who a new task goes to (`Mode` of src/chat/lobby.ts): the developer alone, or the whole team. */
 export type Mode = "one" | "team";
+/** Where a new task of one agent works: in a copy of the code of its own, or in the project's folder. */
+export type Place = "copy" | "folder";
 /** A trace line of the channel. */
 export type Trace = Extract<ChannelMsg, { type: "trace" }>;
 /** What the `input` of a `tool_use` of the `Agent` tool carries. */

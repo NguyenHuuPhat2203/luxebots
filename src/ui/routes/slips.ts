@@ -1,11 +1,13 @@
 /** The slips waiting for a human, and the one route that answers any of them (`../slips.ts`). */
 import type { ServerResponse } from "node:http";
-import type { SlipsBody } from "../../core/wire.ts";
+import type { CopyTo, SlipsBody } from "../../core/wire.ts";
 import type { Json } from "../../std/compat.ts";
-import { BadRequest, field, type Req, type Route, sendJson } from "../http.ts";
+import { adminOnly, BadRequest, field, type Req, type Route, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
-import { answer, listSlips } from "../slips.ts";
+import { answer, dropCopy, listSlips, takeCopy } from "../slips.ts";
+
+const isTo = (x: unknown): x is CopyTo => x === "folder" || x === "pr" || x === "mix";
 
 export function slipRoutes(s: Pick<Server, "projects">): Route[] {
   const cur = (req: Req): Project => s.projects.of(req);
@@ -15,7 +17,7 @@ export function slipRoutes(s: Pick<Server, "projects">): Route[] {
     sendJson(res, body);
   }
 
-  /** The web card's answer to any slip: `{channel, key, approved, reason?, output?, scope?}`. */
+  /** The web card's answer to any slip: `{channel, key, approved, reason?, output?, scope?, to?}`. */
   async function answered(req: Req, res: ServerResponse): Promise<void> {
     const body = await req.json();
     const { channel, key, approved, output } = body;
@@ -30,12 +32,30 @@ export function slipRoutes(s: Pick<Server, "projects">): Route[] {
     ) {
       throw new BadRequest("output must be an object");
     }
+    if (body.to !== undefined && !isTo(body.to)) {
+      throw new BadRequest('to must be "folder", "pr" or "mix"');
+    }
     const done = await answer(cur(req), channel, key, {
       approved,
       reason: field(body, "reason"),
       ...(output ? { output: output as Json } : {}),
       scope: body.scope === "chat" ? "chat" : "once",
+      to: body.to,
     });
+    if ("error" in done) return sendJson(res, { error: done.error }, done.status);
+    sendJson(res, { note: done.note });
+  }
+
+  /** `POST /api/copy` `{chat, to}`: what the chat's copy holds goes where `to` says, a slip up or not; `to: "discard"` throws the copy away. */
+  async function copy(req: Req, res: ServerResponse): Promise<void> {
+    const body = await req.json();
+    const chat = field(body, "chat");
+    const { to } = body;
+    if (to !== "discard" && !isTo(to)) {
+      throw new BadRequest('to must be "folder", "pr", "mix" or "discard"');
+    }
+    const p = cur(req);
+    const done = to === "discard" ? await dropCopy(p, chat) : await takeCopy(p, chat, to);
     if ("error" in done) return sendJson(res, { error: done.error }, done.status);
     sendJson(res, { note: done.note });
   }
@@ -43,5 +63,6 @@ export function slipRoutes(s: Pick<Server, "projects">): Route[] {
   return [
     [["GET"], /^\/api\/slips$/, waiting],
     [["POST"], /^\/api\/slips\/answer$/, answered],
+    [["POST"], /^\/api\/copy$/, adminOnly(copy)],
   ];
 }
