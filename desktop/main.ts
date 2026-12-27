@@ -19,6 +19,7 @@ import {
   Tray,
   type UtilityProcess,
   utilityProcess,
+  type WebContents,
 } from "electron";
 
 /** What the installer registers the app as; Windows shows no notification of a program under another name. */
@@ -43,6 +44,9 @@ const THEMES = {
 };
 /** What the page may use of what a browser asks its user for. */
 const PERMISSIONS = ["notifications", "clipboard-sanitized-write", "fullscreen"];
+/** The pages of the Browser pane: their own cookies and storage, none of luxebots' (`web/src/components/BrowserPane.tsx`). */
+const BROWSER = "persist:browser";
+const isWeb = (url: string) => /^https?:\/\//i.test(url);
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null; // kept here: a tray icon nobody holds is taken away
@@ -52,7 +56,7 @@ let told = false; // the note that a closed window is not the end, once a run
 
 /** A page of the web opens in the user's browser; nothing else a page names is started. */
 function openOutside(url: string): void {
-  if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+  if (isWeb(url)) void shell.openExternal(url);
 }
 
 function show(): void {
@@ -79,6 +83,7 @@ function createWindow(): BrowserWindow {
     webPreferences: {
       preload: path.join(import.meta.dirname, "preload.cjs"),
       plugins: true, // Chromium's own PDF viewer, for the Canvas
+      webviewTag: true, // the Browser pane; `guard` says what one may be
     },
   });
   w.setMenuBarVisibility(false);
@@ -160,6 +165,35 @@ function trayMenu(): Menu {
   ]);
 }
 
+/** What a page of the web may do in the Browser pane: nothing it would ask a browser's user for, and never reach luxebots. */
+function fenceBrowser(): void {
+  const web = session.fromPartition(BROWSER);
+  web.setPermissionRequestHandler((_page, _permission, answer) => answer(false));
+  web.setPermissionCheckHandler(() => false);
+  const urls = ["127.0.0.1", "localhost", "[::1]"].map((host) => `http://${host}:${PORT}/*`);
+  web.webRequest.onBeforeRequest({ urls }, (_request, answer) => answer({ cancel: true }));
+}
+
+/** Where a page may go: luxebots' own window stays on luxebots, a page of the Browser pane anywhere on the web. */
+function guard(page: WebContents): void {
+  const web = page.getType() === "webview";
+  page.setWindowOpenHandler(({ url }) => {
+    if (!web) openOutside(url);
+    else if (isWeb(url)) page.loadURL(url).catch(() => {}); // the pane says why it did not load
+    return { action: "deny" };
+  });
+  page.on("will-navigate", (e) => {
+    if (web ? isWeb(e.url) : URL.parse(e.url)?.origin === ORIGIN) return;
+    e.preventDefault();
+    if (!web) openOutside(e.url);
+  });
+  page.on("will-attach-webview", (e, prefs, params) => {
+    delete prefs.preload;
+    Object.assign(prefs, { nodeIntegration: false, contextIsolation: true, sandbox: true });
+    if (params.partition !== BROWSER || !isWeb(params.src)) e.preventDefault();
+  });
+}
+
 function start(): void {
   nativeTheme.themeSource = "dark"; // the dialogs and menus, like the page's default theme
   // never shown; it is what makes the zoom, reload and full-screen keys work
@@ -172,6 +206,7 @@ function start(): void {
   session.defaultSession.setPermissionCheckHandler((_page, permission, from) =>
     mayUse(permission, from),
   );
+  fenceBrowser();
   ipcMain.on("show", show);
   ipcMain.on("theme", (_event, name: unknown) => {
     const theme = name === "light" ? "light" : "dark";
@@ -200,17 +235,7 @@ app.setAppUserModelId(APP_ID);
 if (app.requestSingleInstanceLock()) {
   app.on("second-instance", show);
   app.on("window-all-closed", () => {}); // the icon beside the clock keeps it alive
-  app.on("web-contents-created", (_event, page) => {
-    page.setWindowOpenHandler(({ url }) => {
-      openOutside(url);
-      return { action: "deny" };
-    });
-    page.on("will-navigate", (e) => {
-      if (URL.parse(e.url)?.origin === ORIGIN) return;
-      e.preventDefault();
-      openOutside(e.url);
-    });
-  });
+  app.on("web-contents-created", (_event, page) => guard(page));
   app.on("before-quit", (e) => {
     leaving = true;
     if (!core) return;

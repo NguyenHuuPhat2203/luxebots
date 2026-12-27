@@ -51,7 +51,8 @@ export type IconName =
   | "minus"
   | "maximize"
   | "download"
-  | "file";
+  | "file"
+  | "crosshair";
 
 export default function Icon({ name }: { name: IconName }) {
   return (

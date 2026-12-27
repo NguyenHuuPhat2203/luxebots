@@ -1,4 +1,4 @@
-/* The Preview pane: an address bar over a frame that fills the rest. The frame sits on a white page (the app brings its own
+/* The Browser pane: an address bar over a frame that fills the rest, and the notes on its parts under it (canvas.css). The frame sits on a white page (the app brings its own
    look, in either theme). */
 .preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pv-bar { flex: none; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--border); }
@@ -11,3 +11,13 @@
 .pv-none { padding: var(--s-3); }
 .pv-none code { font: var(--t-meta) var(--mono); color: var(--muted); }
 .preview iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
+.pv-bar .ib { width: 34px; padding: 0; }
+.pv-bar .pv-point { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; font-weight: 500; }
+.pv-bar .pv-point[aria-pressed=true] { background: var(--accent); color: var(--accent-fg); }
+.pv-page { position: relative; flex: 1; min-height: 120px; display: flex; background: #fff; }
+.pv-page webview { flex: 1; }
+.pv-page .pv-none { position: absolute; inset: 0; margin: 0; background: var(--surface); }
+.preview .cv-notes li { align-items: flex-end; }
+.preview .cv-notes li .cv-pin { margin-bottom: 6px; }
+.preview .cv-notes li > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.preview .cv-notes li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--t-meta); }

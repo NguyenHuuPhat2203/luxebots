@@ -81,6 +81,30 @@ test("test_an_address_anywhere_else_or_not_an_address_is_refused_with_a_reason",
     assert.match(why(input), /not an address/, input);
 });
 
+test("test_in_the_desktop_app_any_site_loads_but_not_luxebots_itself", () => {
+  const own = "http://127.0.0.1:8765";
+  for (const [typed, loads] of [
+    ["example.com", "https://example.com/"],
+    ["example.com/a?b#c", "https://example.com/a?b#c"],
+    ["http://example.com", "http://example.com/"],
+    ["localhost:5173", "http://localhost:5173/"],
+    ["localhost", "http://localhost/"],
+    ["192.168.1.20:3000", "http://192.168.1.20:3000/"],
+  ])
+    assert.deepEqual(address(typed, own, true), { ok: true, url: loads }, typed);
+  for (const typed of [
+    "127.0.0.1:8765",
+    "localhost:8765/x",
+    "http://[::1]:8765",
+    "file:///c:/x",
+    "a b",
+    "u:p@a.com",
+    "",
+  ])
+    assert.ok(!address(typed, own, true).ok, typed);
+  assert.equal(startAddress("https://example.com", null, own, true), "https://example.com/");
+});
+
 test("test_the_page_itself_is_not_framed_and_the_first_address_and_the_key_belong_to_the_repo", () => {
   assert.match(why("localhost:8765", "http://localhost:8765"), /this page itself/);
   assert.equal(url("localhost:8766", "http://localhost:8765"), "http://localhost:8766/"); // another port is another app

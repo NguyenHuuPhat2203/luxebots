@@ -4,6 +4,7 @@ import { call, post } from "./api";
 import { OpenChangedFile, OpenFigure, OpenFile, RepoRoot } from "./blocks/Frame";
 import { standings } from "./chats";
 import Bell from "./components/Bell.tsx";
+import BrowserPane from "./components/BrowserPane.tsx";
 import CanvasPane from "./components/CanvasPane.tsx";
 import ChangesPane from "./components/ChangesPane.tsx";
 import ChatPane from "./components/ChatPane.tsx";
@@ -20,6 +21,8 @@ import SettingsPanel from "./components/SettingsPanel.tsx";
 import Sidebar from "./components/Sidebar.tsx";
 import TopBar from "./components/TopBar.tsx";
 import WorkPane from "./components/WorkPane.tsx";
+import type { Draft } from "./compose";
+import { desktop } from "./desktop";
 import { humanName } from "./fmt";
 import type { Spot } from "./files";
 import { chatOnly, type PaneId } from "./panes";
@@ -202,6 +205,12 @@ export default function App(p: { status: StatusBody | null }) {
     [alone, panes],
   );
 
+  /** Notes written in a pane go to the open chat; a narrow screen turns to it, where the answer comes. */
+  const sendNotes = (draft: Draft) => {
+    sending.onSend(draft, selected);
+    setSelected(selected);
+  };
+
   // What each pane shows (a pane is built only while its tab is shown). The Team pane has the jobs and the checklist, so
   // the dock above the composer leaves them out while it is on screen.
   const body: Record<PaneId, () => ReactNode> = {
@@ -243,10 +252,7 @@ export default function App(p: { status: StatusBody | null }) {
         onOpenSlip={openSlip}
         file={files[selected]}
         onFile={setFile}
-        onSend={(draft) => {
-          sending.onSend(draft, selected);
-          setSelected(selected); // a narrow screen turns to the chat, where the answer comes
-        }}
+        onSend={sendNotes}
       />
     ),
     files: () => (
@@ -256,10 +262,7 @@ export default function App(p: { status: StatusBody | null }) {
         subscribe={feed.subscribe}
         at={spots[selected] ?? null}
         onOpen={setSpot}
-        onSend={(draft) => {
-          sending.onSend(draft, selected);
-          setSelected(selected);
-        }}
+        onSend={sendNotes}
       />
     ),
     canvas: () => (
@@ -275,7 +278,11 @@ export default function App(p: { status: StatusBody | null }) {
         }}
       />
     ),
-    preview: () => <PreviewPane repo={feed.me?.repo ?? ""} declared={p.status?.preview ?? null} />,
+    preview: () => {
+      const at = { repo: feed.me?.repo ?? "", declared: p.status?.preview ?? null };
+      if (!desktop) return <PreviewPane {...at} />;
+      return <BrowserPane key={at.repo} {...at} chat={selected} onSend={sendNotes} />;
+    },
     office: () => <OfficePane feed={feed} view={view} />,
   };
 
