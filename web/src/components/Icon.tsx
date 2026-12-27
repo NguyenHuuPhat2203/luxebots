@@ -47,7 +47,11 @@ export type IconName =
   | "chevron-left"
   | "rotate-ccw"
   | "log-out"
-  | "sliders-horizontal";
+  | "sliders-horizontal"
+  | "minus"
+  | "maximize"
+  | "download"
+  | "file";
 
 export default function Icon({ name }: { name: IconName }) {
   return (

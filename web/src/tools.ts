@@ -4,6 +4,7 @@
 export type View =
   | "bash"
   | "edit"
+  | "figure"
   | "files"
   | "kill"
   | "memory"
@@ -46,6 +47,7 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   remember: { view: "memory" },
   forget: { view: "memory" },
   FileChange: { view: "files" },
+  show_figure: { view: "figure" },
   read_file: { fetch: true },
   file_search: { fetch: true },
   grep_search: { fetch: true },

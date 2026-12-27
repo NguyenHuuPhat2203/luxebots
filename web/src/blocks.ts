@@ -2,6 +2,7 @@
 // `entries` turns the chat's items into what Log draws: a tool call, its result, its diff and its progress become one
 // `Block`; the rest of this file is the small readings the renderers share (state, clipping, trees, formatters).
 import type { ChannelMsg, JobView, TraceInput } from "../../src/core/wire.ts";
+import { shownBy } from "./canvas.ts";
 import { diffStat, type Item, latestTool, subagentState } from "./feed.ts";
 import { count } from "./fmt.ts";
 import { TARGETS, toolInfo } from "./tools.ts";
@@ -177,11 +178,18 @@ export function entries(items: readonly Item[], live: boolean, ctx?: BlockContex
   return grouped(out);
 }
 
-/** The entries with each stretch of tool calls and thoughts of one agent made one `Steps`. Subagents keep their own card. */
+/** The entries with each stretch of tool calls and thoughts of one agent made one `Steps`. Subagents keep their own card, and
+ *  so does a figure once it is shown: it is what the human asked for, not a step on the way. */
 export function folded(es: readonly Entry[]): (Entry | Steps)[] {
   const out: (Entry | Steps)[] = [];
   for (const e of es) {
-    if (!("type" in e) || (e.type !== "block" && e.type !== "reads" && e.type !== "thought")) {
+    const step =
+      "type" in e &&
+      (e.type === "reads" ||
+        e.type === "thought" ||
+        (e.type === "block" &&
+          !(e.tool === "show_figure" && shownBy(e.result?.text ?? "") !== null)));
+    if (!step) {
       out.push(e);
       continue;
     }

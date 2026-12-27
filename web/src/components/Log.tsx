@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { entries as toEntries, folded, rowIndex, spoken } from "../blocks";
 import { ExpandProvider, useExpandApi } from "../blocks/Frame";
+import BlockView from "../blocks/BlockView";
 import StepsView from "../blocks/Steps";
 import TaskView from "../blocks/task";
 import { type ChatView, turnRunning } from "../feed";
@@ -54,6 +55,7 @@ export default function Log(p: Props) {
 function LogBody(p: Props) {
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const top = useRef(0); // where the log stood at its last scroll
   const { items, jump, onJumped } = p;
   const { open } = useExpandApi();
   const live = p.running && turnRunning(items); // a turn the server ended without a `result` (stopped, failed) has no live call
@@ -79,7 +81,15 @@ function LogBody(p: Props) {
       if (stick.current) el.scrollTop = el.scrollHeight;
     });
     watch.observe(el);
-    return () => watch.disconnect();
+    // a figure's height is known once it has loaded (`load` does not bubble: it is caught on its way down)
+    const loaded = () => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    };
+    el.addEventListener("load", loaded, true);
+    return () => {
+      watch.disconnect();
+      el.removeEventListener("load", loaded, true);
+    };
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `items.length` is the trigger, the hit's line may only appear later; the effect reads only `jump` and the index
   useEffect(() => {
@@ -153,7 +163,10 @@ function LogBody(p: Props) {
           ref={log}
           onScroll={(e) => {
             const el = e.currentTarget;
-            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            // far from the end without having moved up: the log grew (a figure loaded), nobody left the end
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) stick.current = true;
+            else if (el.scrollTop < top.current) stick.current = false;
+            top.current = el.scrollTop;
           }}
         >
           {lines.map((m, i) => {
@@ -186,7 +199,16 @@ function LogBody(p: Props) {
                 </Fragment>
               );
             }
-            if (m.type === "block" || m.type === "reads" || m.type === "thought") return null; // in a stretch, always
+            if (m.type === "block") {
+              const head = spoke(m.row.role, m.at);
+              return (
+                <Fragment key={m.key}>
+                  {head}
+                  <BlockView b={m} />
+                </Fragment>
+              );
+            }
+            if (m.type === "reads" || m.type === "thought") return null; // in a stretch, always
             if (m.type === "trace") {
               if (m.kind === "text" || (m.kind === "delta" && !m.tool)) {
                 const head = spoke(m.role, m.at);

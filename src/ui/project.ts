@@ -9,6 +9,7 @@ import type { Meter } from "../brains/meter.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
 import { Approvals } from "../chat/approvals.ts";
 import { AutoResearch } from "../chat/autoresearch.ts";
+import { Canvas } from "../chat/canvas.ts";
 import { Changes } from "../chat/changes.ts";
 import { Context } from "../chat/context.ts";
 import { Copies } from "../chat/copies.ts";
@@ -311,6 +312,8 @@ export interface Project {
   readonly log: UiLog;
   /** What the chats' developers left in the repo, to be decided (`/stats` and `/retro` read them). */
   readonly changes: Changes;
+  /** The figures its agents made (the Canvas pane). */
+  readonly canvas: Canvas;
   /** The copies of the code that tasks work in; null on a company server, whose repo is not on its disk. */
   readonly copies: Copies | null;
   readonly channels: Channels;
@@ -564,6 +567,7 @@ interface Base {
   readonly channels: Channels;
   readonly background: Background;
   readonly links: Links;
+  readonly canvas: Canvas;
   readonly memory: Memory;
   readonly journal: NotesJournal;
   readonly settings: Settings;
@@ -595,6 +599,7 @@ function openBase(repo: string, provider: Brain, place: Place): Base {
   const trust = new Trust(place.trustFile, repo);
   const log = new UiLog(db);
   const kept = place.secrets;
+  const links = new Links(path.join(place.dir, "links.json"));
   return {
     repo,
     place,
@@ -606,7 +611,12 @@ function openBase(repo: string, provider: Brain, place: Place): Base {
     rewinds: new Rewinds(db),
     channels: new Channels(log),
     background: new Background(),
-    links: new Links(path.join(place.dir, "links.json")),
+    links,
+    canvas: new Canvas({
+      dir: path.join(place.dir, "canvas"),
+      shots: place.shots,
+      chatOf: (fid) => links.chat(fid),
+    }),
     // `remember` refuses the home's secret values (a credential's shape is refused anyway)
     memory: new Memory(
       path.join(place.dir, "memory.db"),
@@ -641,6 +651,7 @@ function orchestratorOf(w: Base, shared: Shared): Orchestrator {
       background: w.background,
       links,
       memory: w.memory,
+      canvas: w.canvas,
       journal: w.journal,
       editorKit: shared.editorKit,
       trust: w.trust,
@@ -674,6 +685,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
   const lobby = new Lobby(orch, w.brain, w.sessions, channels, w.background, {
     settings: w.settings,
     changes,
+    canvas: w.canvas,
     copies,
     approvals,
     rewinds: w.rewinds,
@@ -779,7 +791,8 @@ export function buildProject(
   const { routines, autoresearch } = place.remote
     ? { routines: null, autoresearch: null }
     : ownerOnly(base, orch, talk.approvals, shared);
-  const { background, log, channels, memory, journal, settings, roster, links, trust } = base;
+  const { background, log, channels, canvas, memory, journal, settings, roster, links, trust } =
+    base;
   const built = {
     repo,
     orch,
@@ -787,6 +800,7 @@ export function buildProject(
     background,
     log,
     channels,
+    canvas,
     memory,
     journal,
     settings,

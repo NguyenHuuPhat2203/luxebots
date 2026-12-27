@@ -11,6 +11,7 @@
  *                       bot.json (whether the repo bot is on and how far it has read, src/orchestrator/bot.ts);
  *                       memory/ the agents' memory of it (Claude Code's auto memory, `memoryDir`);
  *                       shots/<feature>/ QA's screenshots of the running app (src/repo/browser.ts);
+ *                       canvas/ the figures the agents made, canvas.json their list (src/chat/canvas.ts);
  *                       worktrees/ the git worktrees of features, optimise runs and tasks, copies.json (which
  *                       chat works in which copy, src/chat/copies.ts)
  *   inbox.json, inbox.db, inbox-mock/   the Outlook and Gmail inbox (see src/mail/inbox.ts)

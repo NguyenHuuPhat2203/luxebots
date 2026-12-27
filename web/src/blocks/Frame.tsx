@@ -134,6 +134,11 @@ const Expand = createContext<ExpandApi>({
 });
 export const useExpandApi = () => useContext(Expand);
 
+const Figures = createContext<(url: string) => void>(() => {});
+/** Opens a figure, by its address, in the Canvas pane. */
+export const OpenFigure = Figures.Provider;
+export const useOpenFigure = () => useContext(Figures);
+
 const Repo = createContext("");
 /** The open repo's root, for every block under it: a path inside it is shown from the root (`useRel`, `Path`). */
 export const RepoRoot = Repo.Provider;

@@ -1,9 +1,10 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StatusBody } from "../../src/core/wire.ts";
 import { call, post } from "./api";
-import { RepoRoot } from "./blocks/Frame";
+import { OpenFigure, RepoRoot } from "./blocks/Frame";
 import { standings } from "./chats";
 import Bell from "./components/Bell.tsx";
+import CanvasPane from "./components/CanvasPane.tsx";
 import ChangesPane from "./components/ChangesPane.tsx";
 import ChatPane from "./components/ChatPane.tsx";
 import Me from "./components/Me.tsx";
@@ -39,6 +40,7 @@ import { useSide } from "./useSide";
 import { useSlipDock } from "./useSlipDock";
 import { useStoredText } from "./useStored";
 import "./styles/shell.css";
+import "./styles/canvas.css";
 import "./styles/dock.css";
 
 /** `status`: the one GET /api/status of the page load (main.tsx asked it), null when the server did not answer it.
@@ -113,6 +115,17 @@ export default function App(p: { status: StatusBody | null }) {
     },
     [setFront, setSelected, show],
   );
+  // The figure open on the Canvas, by its address ("": the list); another chat starts at its list.
+  const [figure, setFigure] = useState("");
+  const openFigure = useCallback(
+    (url: string) => {
+      setFigure(url);
+      show("canvas");
+    },
+    [show],
+  );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another chat on screen is the trigger
+  useEffect(() => setFigure(""), [selected]);
   // The Settings sheet over the panes: its tab, `null` = shut. A bare /search or /memory pings its popover.
   const [sheet, setSheet] = useState<Tab | null>(null);
   const [ping, setPing] = useState<{ to: "search" | "memory" } | null>(null);
@@ -197,102 +210,117 @@ export default function App(p: { status: StatusBody | null }) {
     changes: () => (
       <ChangesPane chat={selected} subscribe={feed.subscribe} slips={slips} onOpenSlip={openSlip} />
     ),
+    canvas: () => (
+      <CanvasPane
+        chat={selected}
+        titles={titles}
+        subscribe={feed.subscribe}
+        open={figure}
+        onOpen={setFigure}
+        onSend={(draft, chat) => {
+          sending.onSend(draft, chat);
+          setSelected(chat);
+        }}
+      />
+    ),
     preview: () => <PreviewPane repo={feed.me?.repo ?? ""} declared={p.status?.preview ?? null} />,
     office: () => <OfficePane feed={feed} view={view} />,
   };
 
   return (
     <RepoRoot value={chats.find((c) => c.id === selected)?.copy?.dir ?? feed.me?.repo ?? ""}>
-      <div className="app" data-side={side.open || undefined}>
-        {/* outside the panes: the Chat pane is hidden and inert while it has no slot, which would silence it */}
-        <p className="sr-only" role="status">
-          {dock.slip
-            ? slipSays(dock.slip, features.find((f) => f.id === dock.slip?.channel)?.title)
-            : ""}
-        </p>
-        <TopBar
-          panes={panes}
-          side={side.open}
-          onSide={side.toggle}
-          back={nav.back}
-          forward={nav.forward}
-          search={
-            <Search
-              chats={chats}
-              features={features}
-              open={nav.openHit}
-              ping={ping?.to === "search" ? ping : null}
-            />
-          }
-        >
-          <Memory ping={ping?.to === "memory" ? ping : null} />
-          <Bell
-            notes={feed.notes}
-            features={features}
-            slips={slips}
-            selected={selected}
-            onChat={setSelected}
-            onSlip={openSlip}
-            conns={conns}
-            setSheet={setSheet}
-            ended={turns.ended}
-            titles={titles}
-            ready={feed.ready}
-          />
-        </TopBar>
-        <ProjectRail
-          me={feed.me}
-          waiting={slips.length}
-          fresh={view.fresh}
-          onNew={startTask}
-          small={!side.open}
-        >
-          <Sidebar
-            chats={chats}
-            selected={selected}
-            fresh={view.fresh}
-            standings={stands}
-            running={turns.running}
-            onSelect={openChat}
-          />
-        </ProjectRail>
-        <Me
-          name={name}
-          user={p.status?.user ?? ""}
-          rate={feed.rate}
-          small={!side.open}
-          apps={
-            conns && {
-              waiting: connsWaiting,
-              open: sheet === "connections",
-              onOpen: () => setSheet(sheet === "connections" ? null : "connections"),
+      <OpenFigure value={openFigure}>
+        <div className="app" data-side={side.open || undefined}>
+          {/* outside the panes: the Chat pane is hidden and inert while it has no slot, which would silence it */}
+          <p className="sr-only" role="status">
+            {dock.slip
+              ? slipSays(dock.slip, features.find((f) => f.id === dock.slip?.channel)?.title)
+              : ""}
+          </p>
+          <TopBar
+            panes={panes}
+            side={side.open}
+            onSide={side.toggle}
+            back={nav.back}
+            forward={nav.forward}
+            search={
+              <Search
+                chats={chats}
+                features={features}
+                open={nav.openHit}
+                ping={ping?.to === "search" ? ping : null}
+              />
             }
-          }
-          gear={gear}
-          updates={!!p.status?.updates}
-          sheet={sheet !== null}
-          onSettings={() => (sheet ? closeSheet() : setSheet("account"))}
-        />
-        <PaneArea api={screen} body={body}>
-          {sheet && (
-            <Settings tab={sheet} setTab={setSheet} close={closeSheet} conns={conns} gone={gone}>
-              {(tab) => (
-                <SettingsPanel
-                  tab={tab}
-                  conns={conns}
-                  reload={feed.loadConns}
-                  onFlows={flowsMoved}
-                  fetchInbox={() => {
-                    void send("/inbox", INBOX); // as if typed in the Inbox chat
-                    setSelected(INBOX);
-                  }}
-                  retroApply={(n) => void send(`/retro apply ${n}`)} // the open chat's developer does it
-                />
-              )}
-            </Settings>
-          )}
-        </PaneArea>
-      </div>
+          >
+            <Memory ping={ping?.to === "memory" ? ping : null} />
+            <Bell
+              notes={feed.notes}
+              features={features}
+              slips={slips}
+              selected={selected}
+              onChat={setSelected}
+              onSlip={openSlip}
+              conns={conns}
+              setSheet={setSheet}
+              ended={turns.ended}
+              titles={titles}
+              ready={feed.ready}
+            />
+          </TopBar>
+          <ProjectRail
+            me={feed.me}
+            waiting={slips.length}
+            fresh={view.fresh}
+            onNew={startTask}
+            small={!side.open}
+          >
+            <Sidebar
+              chats={chats}
+              selected={selected}
+              fresh={view.fresh}
+              standings={stands}
+              running={turns.running}
+              onSelect={openChat}
+            />
+          </ProjectRail>
+          <Me
+            name={name}
+            user={p.status?.user ?? ""}
+            rate={feed.rate}
+            small={!side.open}
+            apps={
+              conns && {
+                waiting: connsWaiting,
+                open: sheet === "connections",
+                onOpen: () => setSheet(sheet === "connections" ? null : "connections"),
+              }
+            }
+            gear={gear}
+            updates={!!p.status?.updates}
+            sheet={sheet !== null}
+            onSettings={() => (sheet ? closeSheet() : setSheet("account"))}
+          />
+          <PaneArea api={screen} body={body}>
+            {sheet && (
+              <Settings tab={sheet} setTab={setSheet} close={closeSheet} conns={conns} gone={gone}>
+                {(tab) => (
+                  <SettingsPanel
+                    tab={tab}
+                    conns={conns}
+                    reload={feed.loadConns}
+                    onFlows={flowsMoved}
+                    fetchInbox={() => {
+                      void send("/inbox", INBOX); // as if typed in the Inbox chat
+                      setSelected(INBOX);
+                    }}
+                    retroApply={(n) => void send(`/retro apply ${n}`)} // the open chat's developer does it
+                  />
+                )}
+              </Settings>
+            )}
+          </PaneArea>
+        </div>
+      </OpenFigure>
     </RepoRoot>
   );
 }

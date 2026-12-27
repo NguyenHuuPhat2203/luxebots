@@ -71,7 +71,7 @@ export default function ChatHead(p: {
       <button
         type="button"
         className="ib named"
-        title={"Team, changes and preview (Ctrl+\\)"}
+        title={"Team, changes, canvas and preview (Ctrl+\\)"}
         aria-label="Tools beside the chat"
         aria-pressed={p.tools}
         onClick={p.onTools}

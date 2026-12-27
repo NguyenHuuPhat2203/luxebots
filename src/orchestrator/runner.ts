@@ -19,6 +19,7 @@ import type { Roster } from "../agents/roster.ts";
 import { type Brain, BrainError, Unsupported } from "../brains/brain.ts";
 import { Meter } from "../brains/meter.ts";
 import type { SessionStore } from "../brains/sessions.ts";
+import type { Canvas } from "../chat/canvas.ts";
 import {
   type AgentTask,
   ALIASES,
@@ -199,6 +200,8 @@ export interface RunnerDeps {
   settings: Settings;
   /** null: the agents remember nothing */
   memory: Memory | null;
+  /** Where the figures an agent makes are shown; default: nowhere */
+  canvas?: Pick<Canvas, "tool"> | null;
   /** The auto memory notes, journaled when an agent's run ends; default: not kept */
   journal?: Pick<NotesJournal, "sync"> | null;
   /** the editor chat a feature's agents use the tools of */
@@ -240,6 +243,7 @@ export class AgentRunner {
   private readonly roster: Roster;
   private readonly settings: Settings;
   private readonly memory: Memory | null;
+  private readonly canvas: Pick<Canvas, "tool"> | null;
   private readonly journal: NonNullable<RunnerDeps["journal"]> | null;
   private readonly links: Links;
   private readonly repos: Partial<Record<Role, string>>;
@@ -269,6 +273,7 @@ export class AgentRunner {
     this.roster = deps.roster;
     this.settings = deps.settings;
     this.memory = deps.memory;
+    this.canvas = deps.canvas ?? null;
     this.journal = deps.journal ?? null;
     this.links = deps.links;
     this.repos = deps.repos;
@@ -592,7 +597,8 @@ export class AgentRunner {
             return refused;
           }
         : null;
-    const a = this.build(role, feature_id, task_id, { before_write: keep, own });
+    const functions = this.canvas ? [this.canvas.tool(feature_id, task.cwd)] : [];
+    const a = this.build(role, feature_id, task_id, { before_write: keep, own, functions });
     return { ...(await a.run(task, trace, signal)), shots: null, agent: a, start };
   }
 

@@ -119,7 +119,7 @@ test("test_a_members_turn_waits_for_the_owner_to_execute_and_each_seat_has_a_con
     assert.equal(r.approval, "exec");
     assert.equal(r.read_root, repo);
     assert.equal(r.trusted, true); // the repo's own settings are its owner's choice, for a member too
-    assert.deepEqual(tools(r), ["recall"]); // it recalls, and writes neither a fact nor a skill
+    assert.deepEqual(tools(r), ["recall", "show_figure"]); // it recalls and shows, and writes neither a fact nor a skill
   }
   {
     // a members checks wait for the owner too

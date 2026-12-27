@@ -11,6 +11,7 @@ import type { Roster } from "../agents/roster.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { Meter } from "../brains/meter.ts";
 import type { SessionStore } from "../brains/sessions.ts";
+import type { Canvas } from "../chat/canvas.ts";
 import { CODER_ROLES, type Effort, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { type CheckResult, checksFileIn, type Flow } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
@@ -91,6 +92,8 @@ interface OrchestratorOptions {
   /** QA's screenshots of the running app go to <shots>/<feature>/; null: QA only reads. */
   shots?: string | null;
   memory?: Memory | null;
+  /** Where the figures an agent makes are shown; default: nowhere. */
+  canvas?: Pick<Canvas, "tool"> | null;
   /** The auto memory notes, journaled when a feature agent's run ends; null: not kept. */
   journal?: Pick<NotesJournal, "sync"> | null;
   /** Company server (see `Orchestrator.remote`). */
@@ -216,6 +219,7 @@ export class Orchestrator {
       roster: opts.roster,
       settings: opts.settings,
       memory: this.memory,
+      canvas: opts.canvas,
       journal: opts.journal ?? null,
       links: this.links,
       repos,

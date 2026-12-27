@@ -33,6 +33,7 @@ import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
 import { errorText, relativeTo, resolveReal } from "../std/compat.ts";
 import type { Approvals } from "./approvals.ts";
+import type { Canvas } from "./canvas.ts";
 import type { Changes } from "./changes.ts";
 import { searchChatsTool } from "./chat_search.ts";
 import type { Fleet } from "./fleet.ts";
@@ -120,6 +121,8 @@ export interface DeveloperDeps {
     Changes,
     "begin" | "end" | "files" | "checked" | "cost" | "keep" | "shellWatch"
   > | null;
+  /** Where the figures the developer makes are shown; null: nowhere. */
+  readonly canvas: Pick<Canvas, "collect" | "tool"> | null;
   /** null: the developer remembers nothing */
   readonly memory: Pick<Memory, "agents" | "harness"> | null;
   readonly cwd: string;
@@ -175,6 +178,7 @@ export class DeveloperTurn {
       throw e;
     } finally {
       if (turns.failed(signal)) ended = "failed";
+      if (changes) this.d.canvas?.collect(chat, task.cwd, changes.files(chat)); // before the change may pass
       await changes?.end(chat, ended);
       await this.journaled(chat, seat);
       conductor.wake(); // the change may have passed or been dropped: its files are free
@@ -291,7 +295,11 @@ export class DeveloperTurn {
       note: task.cwd === this.d.cwd ? "" : inCopy(task.cwd, this.d.cwd),
       subagents: CREW.map((s) => this.ownModel(s)),
       cacheTtl: settings.cacheTtl(),
-      functions: w.remembered.functions,
+      functions: [
+        ...w.remembered.functions,
+        // a seat with tools of its own (a guest) gets those and no more
+        ...(this.d.canvas && policy.kit === null ? [this.d.canvas.tool(chat, task.cwd)] : []),
+      ],
       hooks: {
         steers: (s) => heard.next(s),
         on_delivered: (id) => heard.delivered(id),
