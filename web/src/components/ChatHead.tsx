@@ -70,13 +70,14 @@ export default function ChatHead(p: {
       )}
       <button
         type="button"
-        className="ib"
+        className="ib named"
         title={"Team, changes and preview (Ctrl+\\)"}
         aria-label="Tools beside the chat"
         aria-pressed={p.tools}
         onClick={p.onTools}
       >
         <Icon name="panel-right" />
+        <span>Tools</span>
       </button>
       <div className="pop" ref={box}>
         <button

@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { ProjectRow } from "../../../src/core/wire.ts";
 import { call, post } from "../api.ts";
 import { desktop } from "../desktop.ts";
@@ -12,14 +12,17 @@ import Mark from "./Mark.tsx";
 /** How often the rail asks how many slips wait in the other projects, in ms: the stream only speaks of the open one. */
 const POLL_MS = 5000;
 
-/** The projects down the left edge: the mark (a new task), a tile for each project with how many slips wait in it, and on
- *  a personal install "Add a project". Picking one points the page at it: the server says so on the stream, and the page
- *  loads again. `waiting` is the open project's own count, live. */
+/** The left column: a new task, then each project (its square and its name) with how many slips wait in it, the open one
+ *  over its tasks (`children`), and on a personal install "Add a project". `small`: the column folded to the squares.
+ *  Picking a project points the page at it: the server says so on the stream, and the page loads again. `waiting` is the
+ *  open project's own count, live. */
 export default function ProjectRail(p: {
   me: Me | null;
   waiting: number;
   fresh: boolean; // a new task is on screen
   onNew: () => void;
+  small: boolean;
+  children: ReactNode;
 }) {
   const [rows, setRows] = useState<ProjectRow[]>([]);
   const [refused, setRefused] = useState(""); // why the server kept the project
@@ -37,43 +40,63 @@ export default function ProjectRail(p: {
   };
   const shown =
     rows.some((r) => r.repo === here) || !here ? rows : [{ repo: here, waiting: 0 }, ...rows];
+  const add = p.me?.user === "" && (
+    <AddProject pick={pick} refused={refused} clear={() => setRefused("")} />
+  );
   return (
-    <nav className="rail-projects" aria-label="Projects">
+    <nav className={p.small ? "projects small" : "projects"} aria-label="Projects and tasks">
       <button
         type="button"
-        className="tile home"
+        className="new-task"
         title="New task"
         aria-label="New task"
         aria-current={p.fresh || undefined}
         onClick={p.onNew}
       >
-        <Mark size={44} />
+        <Mark size={p.small ? 48 : 32} />
+        {!p.small && <span>New task</span>}
+        {!p.small && desktop && <kbd>Ctrl N</kbd>}
       </button>
-      <hr />
+      {p.small ? (
+        <hr />
+      ) : (
+        <div className="projects-head">
+          <h2>Projects</h2>
+          {add}
+        </div>
+      )}
       <div className="tiles">
         {shown.map((r) => {
-          const n = r.repo === here ? p.waiting : r.waiting;
+          const open = r.repo === here;
+          const n = open ? p.waiting : r.waiting;
           const name = repoName(r.repo);
-          return (
+          const row = (
             <button
               key={r.repo}
               type="button"
-              className="tile"
+              className="project"
               style={{ "--tint": tint(r.repo) } as React.CSSProperties}
               title={`${name}\n${r.repo}`}
               aria-label={n ? `${name}, ${n} waiting for you` : name}
-              aria-current={(r.repo === here && !p.fresh) || undefined}
-              onClick={() => r.repo !== here && void pick(r.repo)}
+              aria-current={open || undefined}
+              onClick={() => !open && void pick(r.repo)}
             >
-              {initials(r.repo)}
+              <i className="square">{initials(r.repo)}</i>
+              {!p.small && <span>{name}</span>}
               {n > 0 && <b className="badge">{n > 9 ? "9+" : n}</b>}
             </button>
           );
+          return open && !p.small ? (
+            <div className="open-project" key={r.repo}>
+              {row}
+              {p.children}
+            </div>
+          ) : (
+            row
+          );
         })}
       </div>
-      {p.me?.user === "" && (
-        <AddProject pick={pick} refused={refused} clear={() => setRefused("")} />
-      )}
+      {p.small && add}
     </nav>
   );
 }
@@ -105,7 +128,7 @@ function AddProject(p: {
     <div className="pop add" ref={box}>
       <button
         type="button"
-        className="tile"
+        className="ib"
         title="Add a project"
         aria-label="Add a project"
         aria-expanded={open}

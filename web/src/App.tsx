@@ -240,19 +240,22 @@ export default function App(p: { status: StatusBody | null }) {
             ready={feed.ready}
           />
         </TopBar>
-        <ProjectRail me={feed.me} waiting={slips.length} fresh={view.fresh} onNew={startTask} />
-        {side.open && (
+        <ProjectRail
+          me={feed.me}
+          waiting={slips.length}
+          fresh={view.fresh}
+          onNew={startTask}
+          small={!side.open}
+        >
           <Sidebar
-            repo={feed.me?.repo ?? ""}
             chats={chats}
             selected={selected}
             fresh={view.fresh}
             standings={stands}
             running={turns.running}
             onSelect={openChat}
-            onNew={startTask}
           />
-        )}
+        </ProjectRail>
         <Me
           name={name}
           user={p.status?.user ?? ""}

@@ -9,7 +9,7 @@ const MODES: readonly [Mode, string][] = [
   ["team", "Whole team"],
 ];
 
-/** The bar under the composer's field: attach images (the `+` button is the keyboard way in), the model and effort, for a
+/** The bar under the composer's field: attach images (the picture button is the keyboard way in), the model and effort, for a
  *  new task who it goes to (`start`), and
  *  the round button, which is Send, or Stop while the turn runs and the field is empty (`denying`: Enter denies the
  *  waiting tool call and sends the text). */
@@ -46,7 +46,7 @@ export default function ComposerBar(p: {
         title={IMAGE_LIMITS}
         onClick={() => picker.current?.click()}
       >
-        <Icon name="plus" />
+        <Icon name="image" />
       </button>
       <ModelPill pick={p.pick} onPick={p.onPick} />
       {onMode && (

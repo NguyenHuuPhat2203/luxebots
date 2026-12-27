@@ -12,7 +12,7 @@ export function initials(repo: string): string {
   return (b ? [...a][0] + [...b][0] : [...a].slice(0, 2).join("")).toUpperCase();
 }
 
-/** The colour of a project's tile while it is open: its own, from its path, never violet; dark letters read on every one. */
+/** The colour of a project's square: its own, from its path, never violet; dark letters read on every one. */
 export function tint(repo: string): string {
   const hue = hash(repo) % 280;
   return `hsl(${hue < 230 ? hue : hue + 80} 52% 74%)`;

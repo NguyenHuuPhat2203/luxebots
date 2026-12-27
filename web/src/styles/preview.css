@@ -2,9 +2,9 @@
    look, in either theme). */
 .preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pv-bar { flex: none; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--border); }
-.pv-bar input { flex: 1; min-width: 0; height: 28px; font: var(--t-label) var(--mono); }
+.pv-bar input { flex: 1; min-width: 0; height: 34px; font: var(--t-label) var(--mono); }
 .pv-bar input[aria-invalid=true] { border-color: var(--danger); }
-.pv-bar button { flex: none; height: 28px; padding: 0 var(--s-2); font-size: var(--t-label); font-weight: 400; }
+.pv-bar button { flex: none; height: 34px; padding: 0 var(--s-2); font-size: var(--t-label); font-weight: 400; }
 .pv-open { flex: none; padding: 0 var(--s-1); color: var(--muted); font-size: var(--t-label); white-space: nowrap; }
 @media (hover: hover) { .pv-open:hover { color: var(--fg); } }
 .pv-why { flex: none; margin: 0; padding: var(--s-2) var(--s-3); color: var(--danger); font-size: var(--t-label); }
