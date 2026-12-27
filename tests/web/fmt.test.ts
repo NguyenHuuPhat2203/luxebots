@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { humanName, quotaLeft } from "../../web/src/fmt.ts";
-import { initials, tint } from "../../web/src/projects.ts";
+import { initials, tints } from "../../web/src/projects.ts";
 
 test("test_the_human_their_quota_and_a_projects_tile_are_named_in_few_words", () => {
   assert.equal(humanName("", "phat@example.com"), "Phat");
@@ -25,8 +25,9 @@ test("test_the_human_their_quota_and_a_projects_tile_are_named_in_few_words", ()
     "": "?",
   };
   for (const [repo, want] of Object.entries(TILES)) assert.equal(initials(repo), want, repo);
-  for (let i = 0; i < 500; i++) {
-    const hue = Number(/hsl\((\d+)/.exec(tint(`/repo/${i}`))?.[1]);
-    assert.ok(hue < 230 || hue >= 310, `violet: ${hue}`);
-  }
+  const repos = Array.from({ length: 7 }, (_, i) => `/repo/${i}`);
+  const colours = tints(repos);
+  assert.equal(new Set(colours.values()).size, 7); // no two alike while there are hues left
+  assert.deepEqual(tints(repos.toReversed()).get("/repo/3"), colours.get("/repo/3")); // whatever the order
+  assert.equal(tints([...repos, "/repo/7"]).size, 8); // more projects than hues: some share one
 });

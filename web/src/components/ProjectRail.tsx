@@ -3,7 +3,7 @@ import type { ProjectRow } from "../../../src/core/wire.ts";
 import { call, post } from "../api.ts";
 import { desktop } from "../desktop.ts";
 import { repoName } from "../dock.ts";
-import { initials, tint } from "../projects.ts";
+import { initials, tints } from "../projects.ts";
 import { useDismiss, usePoll } from "../shared.tsx";
 import type { Me } from "../types.ts";
 import Icon from "./Icon.tsx";
@@ -40,6 +40,7 @@ export default function ProjectRail(p: {
   };
   const shown =
     rows.some((r) => r.repo === here) || !here ? rows : [{ repo: here, waiting: 0 }, ...rows];
+  const colours = tints(shown.map((r) => r.repo));
   const add = p.me?.user === "" && (
     <AddProject pick={pick} refused={refused} clear={() => setRefused("")} />
   );
@@ -75,7 +76,7 @@ export default function ProjectRail(p: {
               key={r.repo}
               type="button"
               className="project"
-              style={{ "--tint": tint(r.repo) } as React.CSSProperties}
+              style={{ "--tint": colours.get(r.repo) } as React.CSSProperties}
               title={`${name}\n${r.repo}`}
               aria-label={n ? `${name}, ${n} waiting for you` : name}
               aria-current={open || undefined}
