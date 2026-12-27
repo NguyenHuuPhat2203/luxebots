@@ -384,6 +384,9 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li>A file that changed only its line endings (CRLF to LF) has no diff: the line says <code>line endings</code> beside the file name, and the sentence <code>Line endings changed: CRLF to LF, 240 lines</code> spells it out. A line saying <code>edited since</code> means you edited the file yourself after the developer's turn: asking for changes will leave that file as it is.</li>
       <li>Under the list: the result of the checks of the latest round, what is held for a human to look at (<strong>Held</strong>) and the places worth a second look.</li>
       <li>When the change's slip is waiting, one row opens that slip in the chat. This tab has no Approve or Ask for changes button: answer on the slip.</li>
+      <li id="line-notes"><strong>Notes on lines</strong>: click a line of the diff, write what is wrong or what you want to know, and do the same for the next line, in any file. <strong>Send to the agent</strong> (or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>) sends them all as one message, each with its file and line. With the keyboard: <kbd>Tab</kbd> to the first line number, the arrows, <kbd>Enter</kbd>.</li>
+      <li>Notes keep the change and have it corrected; <strong>Ask for changes</strong> on the slip throws the change away first and has it done again. Use notes when the work is mostly right.</li>
+      <li>If the agent rewrites a line before you send, its note moves along; when the line is gone, the note is listed above the button and can still be sent. Notes you have not sent are lost when the page is reloaded.</li>
       <li>Files written by the developer's shell commands show only when the turn ends.</li>
     </ul>
   </li>
@@ -542,7 +545,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     <li>the result of the checks of the latest round (<code>Checks, round N</code>), or <code>No checks ran on it.</code>;</li>
     <li>the <strong>Held for you</strong> section: the reasons a human must look.</li>
   </ul>
-  <p>To see what changed in each file before you decide, open the <strong>Changes</strong> tab.</p>
+  <p>To see what changed in each file before you decide, click its name on the slip: the <strong>Changes</strong> tab opens there, where you can also <a href="#line-notes">write notes on its lines</a>.</p>
   <p>Two answers:</p>
   <ul>
     <li><strong>Approve</strong>: keep the change. A task in <a href="#copies">its own copy</a> asks where the change goes instead: <strong>Bring into my folder</strong> or <strong>Create pull request</strong>.</li>

@@ -2,11 +2,18 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { ChangeData, ChannelMsg, SlipKind, SlipMsg } from "../../src/core/wire.ts";
+import { diffLines } from "../../web/src/blocks.ts";
 import {
   type Change,
   changeSlip,
   fileNotes,
+  follow,
+  inOrder,
+  type LineNote,
   Loader,
+  lineNotesText,
+  numbered,
+  spotOf,
   totals,
   touches,
 } from "../../web/src/changes.ts";
@@ -272,4 +279,88 @@ test("test_a_loader_asks_once_per_burst_and_drops_late_replies_and_failures", as
   assert.deepEqual(slow.failed, ["plain text", ""]);
   slow.l.stop();
   slow.l.stop(); // a second stop is harmless
+});
+
+test("test_a_note_on_a_line_follows_it_through_later_writes_and_is_sent_with_its_place_and_text", () => {
+  const diff = (...lines: string[]) => numbered(diffLines(lines.join("\n")));
+  const rows = diff(
+    "--- a.js",
+    "+++ a.js",
+    "@@ -1,3 +1,3 @@",
+    " one",
+    "-two",
+    "+2",
+    " }",
+    "@@ -9 +9,2 @@",
+    " }",
+    "+end",
+  );
+  // the numbers of the file now, or (a removed line) as it was; a hunk's head has none
+  assert.deepEqual(
+    rows.map((r) => (r.n ? spotOf(r) : r.t)),
+    ["@@ -1,3 +1,3 @@", "now:1", "old:2", "now:2", "now:3", "@@ -9 +9,2 @@", "now:9", "now:10"],
+  );
+  const note = (at: number, text: string, f = "a.js"): LineNote => {
+    const { side, n, t } = rows[at];
+    return { id: text, file: f, side, n, at, quote: t.slice(1), text };
+  };
+  const notes = [note(6, "brace"), note(3, "two\nlines"), note(2, "why"), note(1, "b", "b.js")];
+  // down the file as it is drawn (a removed line above the one that took its place), by the order of the files
+  const order = (n: LineNote[], files = ["b.js", "a.js"]) => inOrder(n, files).map((x) => x.text);
+  assert.deepEqual(order(notes), ["b", "why", "two\nlines", "brace"]);
+  assert.deepEqual(order(notes, ["a.js"]), ["why", "two\nlines", "brace", "b"]); // a file no longer in the change: last
+  assert.equal(
+    lineNotesText(inOrder(notes, ["a.js", "b.js"])),
+    [
+      "My notes on the lines of your change:",
+      "",
+      "1. a.js, the removed line 2",
+      "   > two",
+      "   why",
+      "",
+      "2. a.js, line 2",
+      "   > 2",
+      "   two",
+      "   lines",
+      "",
+      "3. a.js, line 9",
+      "   > }",
+      "   brace",
+      "",
+      "4. b.js, line 1",
+      "   > one",
+      "   b",
+    ].join("\n"),
+  );
+  // two lines came in above: each note goes with its line, of two alike the nearer; the line written over keeps its words
+  const later = diff(
+    "@@ -1,3 +1,5 @@",
+    "+a",
+    "+b",
+    " one",
+    "-two",
+    "+II",
+    " }",
+    "@@ -9 +11 @@",
+    " }",
+  );
+  const moved = follow(notes, "a.js", later);
+  assert.deepEqual(
+    moved.map((n) => [n.text, n.gone ? "gone" : n.n]),
+    [
+      ["brace", 11],
+      ["two\nlines", "gone"],
+      ["why", 2],
+      ["b", 1],
+    ],
+  );
+  // and it stands on its line again when that comes back
+  assert.equal(follow(moved, "a.js", rows)[1].gone, false);
+  // an empty line has no text to quote, a long one is quoted in part
+  const one = (quote: string) =>
+    lineNotesText([{ ...notes[0], quote }])
+      .split("\n")
+      .slice(3);
+  assert.deepEqual(one("  "), ["   brace"]);
+  assert.equal(one("x".repeat(900))[0].length, 205);
 });

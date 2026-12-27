@@ -16,29 +16,31 @@ import {
   slipTitle,
   toolOf,
 } from "../slips.ts";
+import { useOpenChangedFile } from "../blocks/Frame.tsx";
 import { fileNotes } from "../changes.ts";
 import { checkText } from "../fmt.ts";
 import Face from "./Face.tsx";
 import { GateShots, shotsOf } from "./GateRecord.tsx";
 
 /** What a chat's developer left since the last approval: the files with their lines, what keeps it for a human, the
- *  state of the checks. */
+ *  state of the checks. A file opens its diff in the Changes pane, where its lines take notes. */
 function ChangeBody({ slip }: { slip: SlipMsg }) {
   const d = changeOf(slip);
+  const open = useOpenChangedFile();
   if (!d) return null;
   return (
     <div className="ask-body">
       <ul className="ask-files">
         {d.files.map((f) => (
           <li key={f.file}>
-            <span>
+            <button type="button" title="See what changed in it" onClick={() => open(f.file)}>
               {f.file}
               {fileNotes(f).map((n) => (
                 <small key={n.word} className="ask-note" title={n.title}>
                   {n.word}
                 </small>
               ))}
-            </span>
+            </button>
             <span>
               +{f.added} −{f.removed}
             </span>

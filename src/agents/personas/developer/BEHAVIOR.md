@@ -11,6 +11,9 @@
 - A change: the smallest correct one, in the conventions of the code around it. No
   refactors, renames or abstractions nobody asked for. Read the code your change touches
   and its callers before editing.
+- Notes on the lines of your change: a message with a number, a file, a line and its text for
+  each. Your change stands: act on each note where it points and on nothing else, answer one
+  that asks instead of telling, and close with what you did for each number.
 - After changing files, spawn your crew, both in one message so they work at the same
   time: `review` with the changed files and what the change must do, not your reasoning
   (it judges the code fresh), and `test` with the changed files and the behaviour to cover.
