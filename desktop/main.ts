@@ -13,7 +13,6 @@ import {
   ipcMain,
   Menu,
   Notification,
-  nativeImage,
   nativeTheme,
   session,
   shell,
@@ -26,7 +25,7 @@ import {
 const APP_ID = "dev.luxebots.app";
 const PORT = 8765; // VS Code and the terminal chat look for luxebots here
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-const ICON = path.join(import.meta.dirname, "icon.png");
+const ICON = path.join(import.meta.dirname, "icon.ico");
 const DATA = app.isPackaged
   ? path.join(process.env.LOCALAPPDATA ?? app.getPath("appData"), "luxebots")
   : path.join(import.meta.dirname, ".cache", "data");
@@ -162,7 +161,7 @@ function start(): void {
     mayUse(permission, from),
   );
   ipcMain.on("show", show);
-  tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 32, quality: "best" }));
+  tray = new Tray(ICON);
   tray.setToolTip("luxebots");
   tray.setContextMenu(trayMenu());
   tray.on("click", show);

@@ -22,7 +22,7 @@ const { build } = await import("electron-builder"); // reads the variables above
 
 const dir = path.join(OUT, "desktop-app");
 stage(dir);
-for (const name of ["main.ts", "core.ts", "preload.cjs", "icon.png"])
+for (const name of ["main.ts", "core.ts", "preload.cjs", "icon.ico"])
   cpSync(path.join(HERE, name), path.join(dir, "desktop", name));
 const { name, version, license, type, dependencies } = readJson<Record<string, unknown>>(
   path.join(dir, "package.json"),
@@ -49,7 +49,7 @@ const made = await build({
     electronLanguages: ["en-US", "vi"],
     npmRebuild: false,
     asar: false, // Node strips the types of the .ts files on disk
-    win: { target: "nsis", icon: path.join(HERE, "icon.png") },
+    win: { target: "nsis", icon: path.join(HERE, "icon.ico") },
     nsis: { artifactName: "luxebots-$" + "{version}-setup.$" + "{ext}", shortcutName: "luxebots" },
   },
 });
