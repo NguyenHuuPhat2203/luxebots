@@ -331,6 +331,15 @@ export class Conductor {
     return [...out];
   }
 
+  /** Whether a job runs in the tree `cwd` now, or left files in it that a human has not decided on yet (a Reject would put them back). */
+  inUse(cwd: string): boolean {
+    const root = keyOf(".", cwd);
+    return (
+      [...this.runs.keys()].some((k) => this.trees.get(k) === root) ||
+      this.holds("").some((h) => h.root === root && h.files.size > 0)
+    );
+  }
+
   /** Resolves once no job but `me` has work half done in the tree `cwd`, or after `quietMs` all the same. */
   async quiet(me: Holder, cwd: string, signal?: AbortSignal): Promise<void> {
     const root = keyOf(".", cwd);

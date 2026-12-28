@@ -62,6 +62,7 @@ const LAYERS: Set<string>[] = [
     "chat/turns",
     "chat/turn_checks",
     "repo/trust",
+    "repo/history",
     "core/mcp",
   ]),
   new Set([
@@ -70,6 +71,7 @@ const LAYERS: Set<string>[] = [
     "brains/claude_values",
     "brains/meter",
     "chat/copies",
+    "repo/branches",
   ]),
   new Set(["brains/claude_trace", "brains/claude_prompt"]),
   new Set(["brains/claude_hooks"]),

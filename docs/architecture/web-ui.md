@@ -1,6 +1,6 @@
 # Web UI
 
-Design, the screen, composer, queue and dock, the Changes, Files, Canvas and Browser panes, transcript, stream and subagent, API, history, icons, bell.
+Design, the screen, composer, queue and dock, the Changes, Files, Git, Canvas and Browser panes, transcript, stream and subagent, API, history, icons, bell.
 Back to [core.md](core.md).
 Diagram: [web-ui](../diagrams/web-ui.html).
 
@@ -23,7 +23,7 @@ Diagram: [web-ui](../diagrams/web-ui.html).
 (2026-12-28, `channel` in `App.tsx`.)
 
 - luxebots is the app; a browser that opens the server **the desktop app runs** is one more chat channel, like Slack or the terminal. It has the projects and their tasks, the chat with its slips, Search, the bell, and one tool: Changes, because a slip cannot be answered without reading the change (`CHANNEL` in `panes.ts`).
-- What it has not: Team, Files, Canvas, Browser, Office, the agents' memory, Settings and its Connections, Add a project. The human's corner says that the settings are in the app. A figure opens in a tab of its own, a file named in the chat is plain text, and a bare `/settings`, `/memory` or `/login` is sent and answered in the chat as in every other channel.
+- What it has not: Team, Files, Git, Canvas, Browser, Office, the agents' memory, Settings and its Connections, Add a project. The human's corner says that the settings are in the app. A figure opens in a tab of its own, a file named in the chat is plain text, and a bare `/settings`, `/memory` or `/login` is sent and answered in the chat as in every other channel.
 - The chat starts alone; Changes comes from its button, `Ctrl+\` or a file name on a slip. Its layout is kept apart (`localStorage["channel-layout"]`, `["channel-tools"]`).
 - **Every other server gives a browser the whole page**: a company server and `npm start` have no other window, so taking the settings away would leave them none. The desktop app starts the core with `--app`, `StatusBody.app` says so, and the page is a channel when it is set and `luxebotsApp` is not there.
 - It is what the page shows, not a right: the same routes answer a browser on this machine as before.
@@ -33,7 +33,7 @@ Diagram: [web-ui](../diagrams/web-ui.html).
 (2026-12-27; before it the chat list was a pane and Work sat over the others. `App.tsx`, `shell.css`; the panes: `panes.ts` pure, `PaneArea.tsx`, `panes.css`, test `tests/ui/panes.test.ts`.)
 
 - The screen is a grid: the bar over everything; under it the left column (324px; 76px when folded) with the human's corner under it, and the **panes** at the right.
-- The panes are Chat and its **tools**: Team, Changes, Files, Canvas, Browser, Office. By default Chat has 0.56 of the room and the tools are one card with tabs beside it. The user may arrange them.
+- The panes are Chat and its **tools**: Team, Changes, Files, Git, Canvas, Browser, Office. By default Chat has 0.56 of the room and the tools are one card with tabs beside it. The user may arrange them.
 - **The tree** (`panes.ts`): `Tree` is a tab group (`kind: "tabs"`: panes sharing one place, one of them shown) or a split (`dir` `row` or `col`, `kids`, `sizes` summing to 1). `Layout = {root, closed}`. Every operation (`move`, `moveToEdge`, `close`, `open`, `activate`, `resize`, `even`) returns a new layout and keeps the invariants through `tidy`: a pane is in the tree at most once; `chat` is always in the tree and cannot be closed; no empty group; a split has at least two children, and nested splits of the same direction merge; each pane is either in the tree or in `closed`.
 - **The `PANES` table**: name, default place (`home`: `main` or `tools`) and `start` (whether the default layout opens it). Adding a pane is one line here and one entry in the `body` table of `App` (TypeScript forces it).
 - **The tools put away**: the button in the chat's head or `Ctrl+\` (`toggleTools`, `localStorage["tools"]`) draws the chat alone (`chatOnly`); the saved layout is not touched, and showing any tool brings them back. A new task is always alone.
@@ -301,6 +301,31 @@ The files of the folder the open chat works in: to read, to write notes on for t
 - **Where a file is opened from**: a path in code marks in the transcript (`fileRef`: with a folder or a line, `src/a.ts`, `a.ts:12`; a bare `Math.floor` is none) and **Whole file** of the Changes pane, over `OpenFile` of `Frame.tsx`. A line scrolls to the middle and takes the focus. Which file is open in which chat is `App`'s state.
 - Over 3000 lines the rest is folded, unless a note or the line asked for is there.
 - Not here: a new file, a rename, a deletion, colours for the code.
+
+## The Git pane
+
+(2026-12-28; `GitPane.tsx` with `History.tsx`, `CommitView.tsx`, `Uncommitted.tsx` and `Branches.tsx`, the pure `graph.ts`, `git.css`; on the server `repo/history.ts`, `repo/branches.ts`, `routes/repo.ts`; tests `tests/repo_api.test.ts`, `tests/ui/graph.test.ts`.)
+
+The branches and the history of the project's folder, whichever chat is open. It belongs to the project and not to a task, so the button on the open project's row in the left column opens it too, also beside a new task. Not on a company server (its code is on its users' machines) and not in a browser beside the desktop app.
+
+- **History** draws the commits of every branch, remote branch and tag as a graph (stashes are not in it), or those of one branch. `graphRows` turns the commits, children before parents, into rows: a lane is a line on its way down to a commit that has not come yet, a commit takes the leftmost lane that waits for it, its first parent goes on in the same lane and colour. Each row draws its own part of the lines, so the list is plain rows of one height; rows off the screen are not laid out (`content-visibility`). 300 commits are read, 300 more with each **Show older commits**. A branch and the remote one it follows are one chip when they are at the same commit. Gold is where the human's folder is.
+- **A commit** opens beside the graph in a pane 720 px wide, in its place in a narrow one: message, author, parents, files with their lines, each file's diff. A merge shows what it brought into its first parent. **New branch here**, **Cherry-pick** and **Revert** start from it.
+- **Not committed**: the first row while the folder has such files. It lists them with their diffs; the ticked ones are committed with the message typed, and no other, whatever is staged by hand.
+- **Branches**: those on this machine (with what is to push and to pull), then those only the remote has. A click shows what can be done: **Switch to it**, **Its history**, **Merge into** the current one, **Delete**. The branch of a task's copy names the task and leads to it; git lets it be neither switched to nor deleted here.
+- **Fetch, Pull and Push** are for the branch the folder is on. Nothing reaches the network unasked, so what is to pull is as of the last fetch. A push asks first.
+
+The rules (`branches.ts`), so that nothing of the human's is lost:
+
+- Every act is the human's click; no agent has a tool for it, and the git guard goes on refusing agents' own git writes.
+- What moves the folder's files (switch, pull, merge, cherry-pick, revert, commit, a new branch switched to) is refused with 409 while a job runs in the folder or a change in it waits for an answer (`Conductor.inUse`): a Reject would put files of another branch back. ponytail: an agent that starts while git runs is not held back.
+- Nothing is forced. git's own refusal to write over what is not committed stands and names the files; a pull only goes forward; a push the remote is ahead of is refused; a merge, cherry-pick or revert that conflicts is taken back whole and names the files. One the human began elsewhere is left for them to finish.
+- A delete that would lose commits no other branch or tag has answers `{ok: false, only: n}`, and the page asks; the note of every delete has the commit the branch was at.
+- git runs as in `worktree.ts`: the repo's hooks are off (a `pre-commit` or Git LFS's `pre-push` does not run), a repo config that runs programs stops it, and the connected host's token signs in, else what the human's git keeps.
+- The folder must be the top of its repository: a folder inside another one (the default workspace of a checkout) shows no history, so nobody switches the branch of the repository around it.
+
+API: `GET /api/repo?ref=&limit=` (`GitBody`), `GET /api/repo/commit?id=` (`GitCommitBody`), `GET /api/repo/diff?id=&file=` (`ChangeDiffBody`; an empty `id` is what is not committed), `POST /api/repo` (`GitAct`; 409 with the reason when it was not done). Branches are named by their full `ref`, commits by their whole id. The page reads it again after each act, when a turn or a slip ends, and when its window gets the focus.
+
+Not in it: rename a branch, delete one on the remote, stash, rebase, amend, checking a commit out by itself.
 
 ## The Canvas
 

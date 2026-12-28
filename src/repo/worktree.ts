@@ -39,6 +39,8 @@ const SAFE_GIT_FLAGS = [
   "core.fsmonitor=false",
   "-c",
   `core.hooksPath=${NO_HOOKS}`,
+  "-c",
+  "core.quotepath=false", // a file's name as it is, in what git says too
 ] as const;
 const GIT_ENV = {
   GIT_TERMINAL_PROMPT: "0",
@@ -73,6 +75,8 @@ const TRANSIENT_GIT =
 export class WorktreeError extends Error {
   override name = "WorktreeError";
   readonly transient: boolean = false;
+  /** all git printed, when it was git that failed (the message has its end) */
+  output = "";
 }
 
 /** The remote did not answer, or git timed out: another try may pass. */
@@ -122,7 +126,7 @@ function assertSafeRefName(ref: string, label: string): void {
   if (!safeRef(ref)) throw new WorktreeError(`refusing unsafe git ${label}: ${ref}`);
 }
 
-function assertSafeRemoteUrl(url: string): void {
+export function assertSafeRemoteUrl(url: string): void {
   const trimmed = url.trim();
   if (!trimmed || trimmed.startsWith("-") || /^ext::/i.test(trimmed)) {
     throw new WorktreeError("refusing unsafe git remote URL");
@@ -210,7 +214,7 @@ export function gitAuthEnv(
 }
 
 /** A read-only git query with the hardened flags: its output, null when it fails. */
-function query(args: string[], cwd: string): Promise<Buffer | null> {
+export function query(args: string[], cwd: string): Promise<Buffer | null> {
   return git([...SAFE_GIT_FLAGS, ...args], cwd);
 }
 
@@ -289,7 +293,7 @@ function programIn(dir: string, name: string): string | null {
  * `repo.gitRun` because a time limit or a Stop must end git's whole process tree, which
  * `gitRun` cannot. Throws `Unreachable` when the remote did not answer or git timed out.
  */
-async function runGit(
+export async function runGit(
   cwd: string,
   args: string[],
   opts: {
@@ -303,6 +307,7 @@ async function runGit(
 ): Promise<string> {
   const gitExe = which("git");
   if (gitExe === null) throw new WorktreeError("git is not installed");
+  const name = args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-c");
   const token = opts.token ?? "";
   const env = quiet(opts.env ?? process.env);
   let res: { code: number | null; output: string };
@@ -315,17 +320,19 @@ async function runGit(
   } catch (e) {
     if (isAbort(e)) throw e;
     if (e instanceof Error && e.name === "TimeoutError") {
-      throw new Unreachable(`git ${args[0]} timed out`);
+      throw new Unreachable(`git ${name} timed out`);
     }
     const msg = scrubToken(errorText(e), token);
     const Failure = TRANSIENT_GIT.test(msg) ? Unreachable : WorktreeError;
-    throw new Failure(`git ${args[0]} failed: ${msg}`);
+    throw new Failure(`git ${name} failed: ${msg}`);
   }
   if (res.code === null || !(opts.codes ?? [0]).includes(res.code)) {
     const cleaned = scrubToken(res.output.trim(), token);
     const tail = cleaned.slice(-400);
     const Failure = TRANSIENT_GIT.test(cleaned) ? Unreachable : WorktreeError;
-    throw new Failure(`git ${args[0]} failed${tail ? `: ${tail}` : ` (exit ${res.code})`}`);
+    const failed = new Failure(`git ${name} failed${tail ? `: ${tail}` : ` (exit ${res.code})`}`);
+    failed.output = cleaned;
+    throw failed;
   }
   return res.output;
 }
@@ -354,7 +361,7 @@ async function isMerging(cwd: string): Promise<boolean> {
 }
 
 /** The files a merge could not put together, until they are staged. */
-async function unmerged(cwd: string): Promise<string[]> {
+export async function unmerged(cwd: string): Promise<string[]> {
   const out = await query(["diff", "--name-only", "--diff-filter=U", "-z"], cwd);
   return out === null ? [] : out.toString("utf-8").split("\0").filter(Boolean);
 }
@@ -368,7 +375,7 @@ export function markedIn(dir: string, files: readonly string[]): string[] {
 }
 
 /** The user's own git identity, or `luxebots`'s where they set none, as flags of a git that commits. */
-async function identity(dir: string): Promise<string[]> {
+export async function identity(dir: string): Promise<string[]> {
   const flags: string[] = [];
   const name = await query(["config", "user.name"], dir);
   const email = await query(["config", "user.email"], dir);

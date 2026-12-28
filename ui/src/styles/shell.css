@@ -36,6 +36,8 @@
 /* the open one is a card that holds its tasks */
 .open-project { flex: none; padding: 4px; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
 .open-project .project { padding: 0 8px; font-size: 16.5px; }
+.open-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
+.open-head .project { flex: 1; min-width: 0; width: auto; }
 .add { position: relative; }
 .add .pop-panel { left: auto; right: 0; width: 298px; padding: var(--s-2); }
 .add form { display: flex; gap: var(--s-2); }

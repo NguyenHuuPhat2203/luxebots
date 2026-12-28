@@ -23,6 +23,10 @@ export default function ProjectRail(p: {
   onNew: () => void;
   small: boolean;
   adds: boolean;
+  /** shows the open project's branches and history, or puts them away; null: this page has none */
+  onGit: (() => void) | null;
+  /** they are on screen */
+  git: boolean;
   children: ReactNode;
 }) {
   const [rows, setRows] = useState<ProjectRow[]>([]);
@@ -88,7 +92,21 @@ export default function ProjectRail(p: {
           );
           return open && !p.small ? (
             <div className="open-project" key={r.repo}>
-              {row}
+              <div className="open-head">
+                {row}
+                {p.onGit && (
+                  <button
+                    type="button"
+                    className="ib"
+                    title="Git: branches and history"
+                    aria-label="Git: branches and history"
+                    aria-pressed={p.git}
+                    onClick={p.onGit}
+                  >
+                    <Icon name="git-branch" />
+                  </button>
+                )}
+              </div>
               {p.children}
             </div>
           ) : (

@@ -692,6 +692,84 @@ export type CodeFileBody =
   | { text: string; hash: string; why?: undefined }
   | { text: null; why: string };
 
+/** A commit of the project's history, as the graph draws it; `at`: when it was written (unix seconds). */
+export interface GitCommit {
+  id: string;
+  /** the first is the branch it was made on, the others were merged into it */
+  parents: string[];
+  subject: string;
+  author: string;
+  at: number;
+}
+
+/** A branch or tag. `ref` is its full name (`refs/heads/main`), which every request names it by. */
+export interface GitRef {
+  ref: string;
+  name: string;
+  kind: "branch" | "remote" | "tag";
+  /** the commit it is at */
+  id: string;
+  at: number;
+  /** a branch's: the remote branch it follows, and how many commits each has that the other has not */
+  follows?: { name: string; ahead: number; behind: number };
+  /** the channel (a chat, or a feature without one) whose copy of the code it is checked out in */
+  task?: string;
+  /** the other folder it is checked out in: it cannot be switched to or deleted here */
+  elsewhere?: string;
+}
+
+/** GET /api/repo?ref=&limit=: the newest `limit` commits (of every branch and tag, or of `ref`); `git` null: the project's folder is not the top of a git repository. */
+export interface GitBody {
+  git: {
+    /** the branch the folder is on; null: none (a commit was checked out by itself) */
+    branch: string | null;
+    /** the commit the folder is on; null: none yet */
+    head: string | null;
+    refs: GitRef[];
+    commits: GitCommit[];
+    /** there are older ones */
+    more: boolean;
+    /** the files of the folder that differ from its last commit; a renamed one is there twice, gone and new */
+    left: { file: string; status: "added" | "deleted" | "changed" }[];
+    /** the repository has a remote */
+    remote: boolean;
+    /** an agent works in the folder, or a change in it waits for an answer: until then its files stay as they are */
+    busy: boolean;
+  } | null;
+}
+
+/** GET /api/repo/commit?id= (and /api/repo/diff?id=&file=, a `ChangeDiffBody`, where an empty `id` is what is not committed): one commit; a merge's `files` are what it brought into its first parent. */
+export interface GitCommitBody extends GitCommit {
+  email: string;
+  /** what its message says under the subject */
+  body: string;
+  /** `was`: the name a renamed file had; the counts are 0 for a `binary` one */
+  files: {
+    file: string;
+    was?: string;
+    status: "added" | "deleted" | "renamed" | "changed";
+    added: number;
+    removed: number;
+    binary: boolean;
+  }[];
+  /** how many files it changed: `files` is cut when there are very many */
+  total: number;
+}
+
+/** POST /api/repo: what the human does with a branch (a `ref`) or a commit (an `id`). */
+export type GitAct =
+  | { do: "fetch" | "pull" | "push" }
+  /** a remote branch: the local one of its name, made when there is none */
+  | { do: "switch"; ref: string }
+  | { do: "merge"; ref: string }
+  /** `sure`: also when it has commits no other branch has */
+  | { do: "delete"; ref: string; sure?: boolean }
+  /** at `from` (a `ref` or an `id`); `go`: and the folder switches to it */
+  | { do: "create"; name: string; from: string; go: boolean }
+  | { do: "pick" | "revert"; id: string }
+  /** those of the folder's files that are not committed, and no other */
+  | { do: "commit"; message: string; files: string[] };
+
 /** The `data` of a tool slip: the call a chat's developer waits to make; `detail` is what it would do (the command, the file, the task). */
 export type ToolData = {
   tool: string;
