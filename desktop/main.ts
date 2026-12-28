@@ -2,7 +2,7 @@
  * luxebots as a desktop app: its window, its icon beside the clock, and the core (`core.ts`,
  * the same server `npm start` runs) in a process of its own, so a busy core never freezes the
  * window. Closing the window hides it: the agents and the chat channels go on until Quit.
- * What it keeps is in `DATA`, which neither an update nor an uninstall touches.
+ * What it keeps is in `DATA`, beside the program: neither an update nor an uninstall touches it.
  */
 import { createWriteStream, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -28,7 +28,7 @@ const PORT = 8765; // VS Code and the terminal chat look for luxebots here
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const ICON = path.join(import.meta.dirname, "icon.ico");
 const DATA = app.isPackaged
-  ? path.join(process.env.LOCALAPPDATA ?? app.getPath("appData"), "luxebots")
+  ? path.join(path.dirname(app.getPath("exe")), "data")
   : path.join(import.meta.dirname, ".cache", "data");
 const LOG = path.join(DATA, "luxebots.log");
 /** How long the core gets to stop its agents on Quit; it gives up by itself after 5 s. */

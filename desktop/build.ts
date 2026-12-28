@@ -1,11 +1,11 @@
 /**
  * `npm run build` here: the installer of the desktop app for Windows,
- * `release/luxebots-<version>-setup.exe`. It installs for one user without admin rights, with
- * shortcuts and an entry in Windows' list of apps. Everything it downloads stays in `.cache/`
+ * `release/luxebots-<version>-setup.exe`. It asks where to install, for one user without admin
+ * rights, with shortcuts and an entry in Windows' list of apps (`installer.nsh`). Everything it downloads stays in `.cache/`
  * beside it; it installs nothing on this machine and publishes nothing.
  * ponytail: Windows only, for the architecture that builds it, and not signed.
  */
-import { cpSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { OUT, stage } from "../scripts/stage.ts";
 import { readJson } from "../src/std/compat.ts";
@@ -38,6 +38,17 @@ writeFileSync(
   }),
 );
 
+/** The names the installer puts in its folder, as the commands that remove them and nothing else there. */
+function listInstalled(folder: string): void {
+  const lines = readdirSync(folder, { withFileTypes: true }).map(
+    (f) => `  ${f.isDirectory() ? "RMDir /r" : "Delete"} "$INSTDIR\\${f.name}"`,
+  );
+  writeFileSync(
+    path.join(OUT, "desktop", "installed.nsh"),
+    ["!macro removeInstalled", ...lines, "!macroend", ""].join("\n"),
+  );
+}
+
 const made = await build({
   projectDir: HERE,
   publish: "never",
@@ -50,7 +61,13 @@ const made = await build({
     npmRebuild: false,
     asar: false, // Node strips the types of the .ts files on disk
     win: { target: "nsis", icon: path.join(HERE, "icon.ico") },
-    nsis: { artifactName: "luxebots-$" + "{version}-setup.$" + "{ext}", shortcutName: "luxebots" },
+    afterPack: ({ appOutDir }) => listInstalled(appOutDir),
+    nsis: {
+      artifactName: "luxebots-$" + "{version}-setup.$" + "{ext}",
+      shortcutName: "luxebots",
+      oneClick: false,
+      include: path.join(HERE, "installer.nsh"),
+    },
   },
 });
 const setup = made.find((f) => f.endsWith(".exe"));
