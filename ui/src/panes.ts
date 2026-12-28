@@ -17,6 +17,7 @@ export const PANES = {
   work: { title: "Team", home: "tools", start: true },
   changes: { title: "Changes", home: "tools", start: true },
   files: { title: "Files", home: "tools", start: true },
+  git: { title: "Git", home: "tools", start: true },
   canvas: { title: "Canvas", home: "tools", start: true },
   preview: { title: "Browser", home: "tools", start: true },
   office: { title: "Office", home: "tools", start: true },
@@ -170,6 +171,12 @@ export function close(l: Layout, id: PaneId): Layout {
   return root ? { root, closed: [...l.closed, id] } : l;
 }
 
+/** `ids` with `id` after the last of them that comes before it in the panes' table, at the end when none does. */
+const joined = (ids: readonly PaneId[], id: PaneId): PaneId[] => {
+  const before = ids.findLastIndex((x) => IDS.indexOf(x) < IDS.indexOf(id));
+  return before < 0 ? [...ids, id] : ids.toSpliced(before + 1, 0, id);
+};
+
 /** `id` open and, when `front`, in front: an open pane's tab comes forward; a closed one goes to its place, as a tab of the
  *  group of a pane of the same place when one is open (the tab comes forward unless `front` is false), else at the right
  *  edge of the window. */
@@ -181,7 +188,7 @@ export function open(l: Layout, id: PaneId, front = true): Layout {
     mate !== undefined
       ? mapGroup(l.root, mate, (g) => ({
           ...g,
-          ids: [...g.ids, id],
+          ids: joined(g.ids, id),
           active: front ? id : g.active,
         }))
       : beside(l.root, solo(id), "right", TOOLS);

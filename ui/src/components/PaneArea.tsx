@@ -329,6 +329,12 @@ type TabMenuAt = { id: PaneId; x: number; y: number };
 function GroupView(p: { g: Group; c: Ctx }) {
   const { g, c } = p;
   const tabs = useTablist(g.ids, g.active, c.api.show, tabId);
+  const strip = tabs.ref;
+  // more tabs than the group has room for: the shown one is in sight, also when a button elsewhere picked it
+  useEffect(() => {
+    const tab = strip.current?.querySelector(`[id="${tabId(g.active)}"]`);
+    tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [strip, g.active]);
   const [zone, setZone] = useState<Zone | null>(null);
   const [menu, setMenu] = useState<TabMenuAt | null>(null); // the open tab menu: which tab's, and where
   // the pane a drop here moves: not offered on the group that is the dragged pane alone

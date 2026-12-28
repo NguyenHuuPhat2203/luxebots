@@ -323,7 +323,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <circle class="wf-num" cx="204" cy="330" r="9"/><text class="num" x="204" y="334">8</text>
   <circle class="wf-num" cx="466" cy="56" r="9"/><text class="num" x="466" y="60">9</text>
 </svg>
-<p id="beside"><strong>While the desktop app runs, a browser is a chat channel into it</strong>, like Slack or the terminal. <code>http://127.0.0.1:8765</code> then shows your projects and tasks, the chat with its slips, Search, the bell and the <strong>Changes</strong> tab, so you can give work, read a change and approve it. Team, Files, Canvas, Browser, Office, Memory, Settings and adding a project are in the app. Without the desktop app (a company server, <code>npm start</code>, the portable program) a browser shows everything.</p>
+<p id="beside"><strong>While the desktop app runs, a browser is a chat channel into it</strong>, like Slack or the terminal. <code>http://127.0.0.1:8765</code> then shows your projects and tasks, the chat with its slips, Search, the bell and the <strong>Changes</strong> tab, so you can give work, read a change and approve it. Team, Files, Git, Canvas, Browser, Office, Memory, Settings and adding a project are in the app. Without the desktop app (a company server, <code>npm start</code>, the portable program) a browser shows everything.</p>
 <ol class="legend">
   <li>The top bar; in the desktop app it is also the window's title bar. From the left: the button that folds the left column to the projects' squares and back (<kbd>Ctrl</kbd>+<kbd>B</kbd>), <strong>Back</strong> and <strong>Forward</strong> through the chats you opened, and the search box in the middle. At the right: <strong>Memory</strong> (what the agents remember), <strong>Notifications</strong> (the bell), and the <strong>View</strong> menu; in a narrower window only their icons show. In it, tick <strong>Team</strong>, <strong>Changes</strong>, <strong>Files</strong>, <strong>Browser</strong> or <strong>Office</strong> to show or hide that tab; switch between the light and the dark theme (dark is the default); or choose <strong>Reset layout</strong>.</li>
   <li>The left column: <strong>New task</strong> (<kbd>Ctrl</kbd>+<kbd>N</kbd> in the desktop app), then your projects. Each has a square in a colour of its own and its name, and a gold number says how many slips wait there. Click one to switch to it; point at it to see its folder. The <strong>+</strong> adds a project (<a href="#install">see below</a>); the company server has no <strong>+</strong>.</li>
@@ -333,7 +333,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>The transcript. Each agent shows with its face, its name and the time. Its tool calls between two things it says are folded into one line, for example <code>Read 6 files, changed 2 files, ran 1 command</code>: click it to open them, or press <kbd>Ctrl</kbd>+<kbd>O</kbd> to open all. The step an agent is at shows under the line while it works. Your messages are the bubbles.</li>
   <li>The slip: what is waiting for you to decide, as a sheet of yellow paper with a folded corner, under the transcript and over the composer. It shows only in the chat it belongs to (a gate of a feature that no chat owns shows in every chat). See <a href="#review">Review: the slip</a>.</li>
   <li>The composer, with a <code>+</code> button to attach images, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor images). Above it is the message queue. Under it, small and grey: the share of the context used, the chat's cost, <code>N agents</code> (opens the Team tab) and the keyboard button (the key table).</li>
-  <li>The card beside the chat, with the tabs <strong>Team</strong>, <strong>Changes</strong>, <strong>Files</strong>, <strong>Canvas</strong>, <strong>Browser</strong> and <strong>Office</strong>: see the entries below.</li>
+  <li>The card beside the chat, with the tabs <strong>Team</strong>, <strong>Changes</strong>, <strong>Files</strong>, <strong>Git</strong>, <strong>Canvas</strong>, <strong>Browser</strong> and <strong>Office</strong>: see the entries below.</li>
 </ol>
 <h3>A new task</h3>
 <ul>
@@ -360,12 +360,12 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </ul>
 <h3>Arranging the cards</h3>
 <ul>
-  <li>Beside the chat there is one card with the tabs Team, Changes, Files, Canvas, Browser and Office. The <strong>Tools</strong> button in the chat's head (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
+  <li>Beside the chat there is one card with the tabs Team, Changes, Files, Git, Canvas, Browser and Office. The <strong>Tools</strong> button in the chat's head (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
   <li><strong>Drag and drop</strong>: drag a tab and drop it on a card. Dropped in the middle, it becomes a tab of that card; dropped near an edge (the outer quarter), the card splits off on that side. Drag the gap between two cards to resize; double-click the gap to even them out.</li>
   <li><strong>Keyboard</strong>: each card has a ⋯ menu (or the context-menu key on a tab) with <strong>Move left/right/up/down</strong> (pins the tab to the window edge), <strong>Join …</strong> (merges it into another card) and <strong>Close</strong>. The gap takes <kbd>←</kbd> <kbd>→</kbd> (or <kbd>↑</kbd> <kbd>↓</kbd>; add <kbd>Shift</kbd> for a bigger step) and <kbd>Enter</kbd> to even out.</li>
   <li>The browser remembers the layout. The Chat card keeps the text you are composing and its scroll position wherever you drag it. The other tabs are built only while they are shown, so after you switch tabs and come back, Changes and Browser reload.</li>
   <li><strong>Adding a project.</strong> The <strong>+</strong> beside <strong>Projects</strong> (personal install only; the company server has none). The desktop app opens the system's folder dialog. A browser asks for the folder's full path: see <a href="#install">Which repo the work happens in</a>.</li>
-  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Changes, Files, Canvas, Browser and Office as tabs, and the left column is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
+  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Changes, Files, Git, Canvas, Browser and Office as tabs, and the left column is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
 </ul>
 <h3>The tabs</h3>
 <ul>
@@ -396,6 +396,17 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li><strong>Edit</strong> lets you change the text yourself; <strong>Save</strong> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes it. When the agent wrote the same file while you were typing, nothing is overwritten: you choose <strong>Show the new one</strong> or <strong>Save mine over it</strong>.</li>
       <li>A file the agent names in the chat, such as <code>src/cart.js:20</code>, is a link: click it and the file opens at that line. <strong>Whole file</strong> in Changes does the same for a changed file.</li>
       <li>Files git ignores (<code>.env</code>, <code>node_modules</code>) are not listed. Pictures and files over 1 MB are listed but not shown. To add, rename or delete a file, ask the agent or use your editor. Not on the company server.</li>
+    </ul>
+  </li>
+  <li id="git"><strong>Git</strong>: the branches and the history of the project in your folder. The branch button on the project's row in the left column opens it too.
+    <ul>
+      <li><strong>History</strong> draws every commit with its branches, newest first. Your folder is on the gold one. Click a commit to read it, with what it changed in each file. The list at the right shows one branch only.</li>
+      <li><strong>Commit:</strong> while files of your folder are not committed, the first row says so. Click it, look at them, untick what you leave out, say what the commit is for, and press <strong>Commit</strong> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>).</li>
+      <li><strong>Branches</strong>: click one to switch your folder to it, see its history, merge it into the one you are on, or delete it. <strong>New branch</strong> starts one from where you are, or from any commit (<strong>New branch here</strong>). The branch of a task's own copy leads to its task.</li>
+      <li><strong>Fetch</strong> asks the remote what is new, <strong>Pull</strong> takes it, <strong>Push</strong> sends your commits, after asking you. They sign in with the GitHub or GitLab you connected, else as git does on your machine.</li>
+      <li><strong>Cherry-pick</strong> copies one commit onto your branch; <strong>Revert</strong> takes one back with a new commit.</li>
+      <li>Nothing you have not committed is written over, and nothing is forced. When two sides changed the same lines, everything is put back as it was and luxebots names the files. While an agent works in your folder, or a change in it waits for your answer, its branch cannot be changed.</li>
+      <li>The repo's own git hooks do not run on these commits and pushes (with Git LFS, push with git itself). Not on the company server, and not in a browser beside the desktop app.</li>
     </ul>
   </li>
   <li id="canvas"><strong>Canvas</strong>: the figures your agents made, to look at closely and to answer on the picture itself.
@@ -904,7 +915,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><kbd>@</kbd></td><td class="wrap">Insert a file path.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Paste an image.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Open every folded line of tool calls, or fold them again.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Hide or show the tools beside the chat (Team, Changes, Files, Canvas, Browser, Office), even while typing. With none shown it brings up Team. Narrow window: it switches between the chat and Team.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Hide or show the tools beside the chat (Team, Changes, Files, Git, Canvas, Browser, Office), even while typing. With none shown it brings up Team. Narrow window: it switches between the chat and Team.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Fold the left column to the projects' squares, or open it, even while typing. Narrow window: it opens or closes the drawer.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td class="wrap">A new task (the desktop app only: a browser keeps this key).</td></tr>
     <tr><td><kbd>?</kbd></td><td class="wrap">This table.</td></tr>

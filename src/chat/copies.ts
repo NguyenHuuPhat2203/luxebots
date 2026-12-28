@@ -141,6 +141,13 @@ export class Copies {
     return { branch, dir: this.dir(rec), pr, host, clash: [...clash] };
   }
 
+  /** The branch of every copy that was made, with the chat it is for. */
+  branches(): { branch: string; chat: string }[] {
+    return this.recs.flatMap((r) =>
+      r.from === null ? [] : { branch: r.branch, chat: r.chats[0] },
+    );
+  }
+
   /** The chats that work in the same copy as `chat`, itself included; none when it has none. */
   sharing(chat: string): readonly string[] {
     return this.of(chat)?.chats ?? [];

@@ -9,6 +9,7 @@ import CanvasPane from "./components/CanvasPane.tsx";
 import ChangesPane from "./components/ChangesPane.tsx";
 import ChatPane from "./components/ChatPane.tsx";
 import FilesPane from "./components/FilesPane.tsx";
+import GitPane from "./components/GitPane.tsx";
 import Me from "./components/Me.tsx";
 import Memory from "./components/Memory.tsx";
 import OfficePane from "./components/OfficePane.tsx";
@@ -203,8 +204,9 @@ export default function App(p: { status: StatusBody | null }) {
     flowsMoved();
   };
 
-  // a new task has the card to itself: there is nothing to show beside it yet
-  const alone = view.fresh && !panes.narrow;
+  // a new task has the card to itself: there is nothing of its own to show beside it yet, only the project's history
+  const git = panes.visible.has("git");
+  const alone = view.fresh && !panes.narrow && !git;
   const screen = useMemo(
     () => (alone ? { ...panes, view: chatOnly(panes.view) } : panes),
     [alone, panes],
@@ -269,6 +271,14 @@ export default function App(p: { status: StatusBody | null }) {
         at={spots[selected] ?? null}
         onOpen={setSpot}
         onSend={sendNotes}
+      />
+    ),
+    git: () => (
+      <GitPane
+        key={feed.me?.repo ?? ""}
+        subscribe={feed.subscribe}
+        titles={titles}
+        onTask={(chat) => setSelected(chat)}
       />
     ),
     canvas: () => (
@@ -341,6 +351,10 @@ export default function App(p: { status: StatusBody | null }) {
                 onNew={startTask}
                 small={!side.open}
                 adds={personal && !channel}
+                onGit={
+                  personal && !channel ? () => (git ? panes.toggleTools() : show("git")) : null
+                }
+                git={git}
               >
                 <Sidebar
                   chats={chats}
