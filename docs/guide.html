@@ -138,7 +138,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
 <section id="quick">
 <h2>Quick start</h2>
 <ol class="steps">
-  <li>Install once: <code>npm install</code> in the luxebots folder and in <code>web/</code>, then <code>npm run build</code> in <code>web/</code>.</li>
+  <li>Install once: <code>npm install</code> in the luxebots folder and in <code>ui/</code>, then <code>npm run build</code> in <code>ui/</code>.</li>
   <li>Run <code>npm start</code>, then open <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a>.</li>
   <li>Click the <strong>Settings</strong> gear (bottom left), the <strong>Account</strong> tab, and choose <strong>Use subscription</strong> (a Claude plan) or <strong>Use API key</strong>.</li>
   <li>Click <strong>New task</strong>, type your request into the composer and press <kbd>Enter</kbd>. <strong>One agent</strong> is the default: the developer works on the project that is open in the left column, in <a href="#copies">a copy of the code of its own</a>.</li>
@@ -149,10 +149,10 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
 <section id="install">
 <h2>Install and run</h2>
 <p>You need <a href="https://code.claude.com/docs/en/setup">Claude Code</a> on the machine: luxebots uses the one you have (from PATH or <code>~/.local/bin</code>; the <code>LUXEBOTS_CLAUDE</code> variable names another), with a sign-in of its own, and never installs it. When it is missing or too old, the web UI says so under the composer.</p>
-<p>You need <strong>Node 24</strong> or later. The server runs <code>.ts</code> files directly, with no build. Only the web UI must be built once (into <code>web/dist</code>), and again after each code update.</p>
+<p>You need <strong>Node 24</strong> or later. The server runs <code>.ts</code> files directly, with no build. Only the web UI must be built once (into <code>ui/dist</code>), and again after each code update.</p>
 <pre><code>cd luxebots                  <span class="c"># the folder you cloned</span>
 npm install
-cd web &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; cd ..
+cd ui &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; cd ..
 npm start                    <span class="c"># http://127.0.0.1:8765</span>
 npm start -- --port 8766     <span class="c"># run on another port</span></code></pre>
 <ul>
@@ -325,6 +325,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <circle class="wf-num" cx="204" cy="330" r="9"/><text class="num" x="204" y="334">8</text>
   <circle class="wf-num" cx="466" cy="56" r="9"/><text class="num" x="466" y="60">9</text>
 </svg>
+<p id="beside"><strong>While the desktop app runs, a browser is a chat channel into it</strong>, like Slack or the terminal. <code>http://127.0.0.1:8765</code> then shows your projects and tasks, the chat with its slips, Search, the bell and the <strong>Changes</strong> tab, so you can give work, read a change and approve it. Team, Files, Canvas, Browser, Office, Memory, Settings and adding a project are in the app. Without the desktop app (a company server, <code>npm start</code>, the portable program) a browser shows everything.</p>
 <ol class="legend">
   <li>The top bar; in the desktop app it is also the window's title bar. From the left: the button that folds the left column to the projects' squares and back (<kbd>Ctrl</kbd>+<kbd>B</kbd>), <strong>Back</strong> and <strong>Forward</strong> through the chats you opened, and the search box in the middle. At the right: <strong>Memory</strong> (what the agents remember), <strong>Notifications</strong> (the bell), and the <strong>View</strong> menu; in a narrower window only their icons show. In it, tick <strong>Team</strong>, <strong>Changes</strong>, <strong>Files</strong>, <strong>Browser</strong> or <strong>Office</strong> to show or hide that tab; switch between the light and the dark theme (dark is the default); or choose <strong>Reset layout</strong>.</li>
   <li>The left column: <strong>New task</strong> (<kbd>Ctrl</kbd>+<kbd>N</kbd> in the desktop app), then your projects. Each has a square in a colour of its own and its name, and a gold number says how many slips wait there. Click one to switch to it; point at it to see its folder. The <strong>+</strong> adds a project (<a href="#install">see below</a>); the company server has no <strong>+</strong>.</li>

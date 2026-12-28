@@ -43,7 +43,7 @@ function attached(raw: unknown): Image[] | string | null {
 }
 
 export function chatRoutes(
-  s: Pick<Server, "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots">,
+  s: Pick<Server, "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots" | "app">,
 ): Route[] {
   const { projects, auth, apps, nothing, meter, luxebots } = s;
   const cur = (req: Req): Project => projects.of(req);
@@ -64,6 +64,7 @@ export function chatRoutes(
       repo: projects.label(p),
       repos: projects.known(p.user),
       user: req.user.name, // "" = a personal install: nobody to sign out
+      app: s.app,
       admin: req.user.admin,
       routines: cur(req).routines !== null,
       // a company server's repo is an empty folder on its disk, not the app the user runs

@@ -28,14 +28,14 @@ You talk to it from a web UI, a terminal, VS Code, Telegram, Discord or Slack. E
 
 ```sh
 npm install
-cd web && npm install && npm run build && cd ..
+cd ui && npm install && npm run build && cd ..
 npm start                 # http://127.0.0.1:8765
 npm start -- --port 8766  # another port
 ```
 
-The web UI is built once into `web/dist`, and again after each update of the code. The server listens on `127.0.0.1` only.
+The web UI is built once into `ui/dist`, and again after each update of the code. The server listens on `127.0.0.1` only.
 
-On Windows, luxebots is also an app with its own window: `cd desktop && npm install && npm run build` makes its installer, `release/luxebots-<version>-setup.exe`. The machine it is installed on needs Claude Code, but no Node.
+On Windows, luxebots is also an app with its own window: `cd desktop && npm install && npm run build` makes its installer, `release/luxebots-<version>-setup.exe`. The machine it is installed on needs Claude Code, but no Node. While it runs, `http://127.0.0.1:8765` in a browser is a chat channel into it, like Slack or the terminal: the tasks, the chat and the changes to approve.
 
 For one file without installing, `npm run package` makes `release/luxebots-<version>-win-x64.exe`: one file that runs on a machine without Node. Double-click it; it keeps its data in `luxebots-data\` beside it.
 
@@ -137,10 +137,10 @@ luxebots keeps its own state in `.luxebots/` under the install folder (override 
 npm run check    # tsc --noEmit
 npm run lint     # Biome
 npm test         # node --test, no network
-cd web && npm run build
+cd ui && npm run build
 ```
 
-Sources are in `src/` (server, TypeScript on Node 24), `web/` (React and Vite) and `tests/`. `CLAUDE.md` has the module map, the layer rule and the house rules.
+Sources are in `src/` (server, TypeScript on Node 24), `ui/` (React and Vite) and `tests/`. `CLAUDE.md` has the module map, the layer rule and the house rules.
 
 ## Documentation
 

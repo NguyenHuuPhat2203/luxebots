@@ -7,8 +7,8 @@
       "scripts/**/*.ts",
       "desktop/*.ts",
       "!tests/support/fixtures",
-      "web/src/**/*.ts",
-      "web/src/**/*.tsx"
+      "ui/src/**/*.ts",
+      "ui/src/**/*.tsx"
     ]
   },
   "formatter": {
@@ -17,6 +17,6 @@
     "indentWidth": 2,
     "lineWidth": 100
   },
-  "assist": { "includes": ["**", "!web/src/**"] },
+  "assist": { "includes": ["**", "!ui/src/**"] },
   "linter": { "enabled": true, "rules": { "preset": "recommended" } }
 }

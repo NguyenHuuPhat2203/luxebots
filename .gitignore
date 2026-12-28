@@ -1,6 +1,6 @@
 node_modules/
-web/node_modules/
-web/dist/
+ui/node_modules/
+ui/dist/
 .luxebots/
 .superpowers/
 workspaces/

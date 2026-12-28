@@ -44,7 +44,7 @@ const THEMES = {
 };
 /** What the page may use of what a browser asks its user for. */
 const PERMISSIONS = ["notifications", "clipboard-sanitized-write", "fullscreen"];
-/** The pages of the Browser pane: their own cookies and storage, none of luxebots' (`web/src/components/BrowserPane.tsx`). */
+/** The pages of the Browser pane: their own cookies and storage, none of luxebots' (`ui/src/components/BrowserPane.tsx`). */
 const BROWSER = "persist:browser";
 const isWeb = (url: string) => /^https?:\/\//i.test(url);
 
@@ -121,7 +121,7 @@ function startCore(): void {
   let said = ""; // the end of its errors, for `fell`
   const child = utilityProcess.fork(
     path.join(import.meta.dirname, "core.ts"),
-    ["--port", String(PORT)],
+    ["--port", String(PORT), "--app"],
     {
       cwd: DATA,
       env: { ...process.env, LUXEBOTS_HOME: process.env.LUXEBOTS_HOME || path.join(DATA, "home") },

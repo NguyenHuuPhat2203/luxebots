@@ -20,7 +20,11 @@ export function folderRefusal(dir: string): string | null {
 }
 
 /** What the routes read of the process: the registry and the objects every project shares. */
-export type Server = Omit<Shared, "editorKit" | "slots"> & { readonly projects: Projects };
+export type Server = Omit<Shared, "editorKit" | "slots"> & {
+  readonly projects: Projects;
+  /** the desktop app runs this server: a page in a browser is a chat channel */
+  readonly app: boolean;
+};
 
 export class Projects {
   /** `${user}\0${workspace}` -> project */

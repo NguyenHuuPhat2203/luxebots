@@ -5,7 +5,7 @@ import { fixed, relativeTo } from "../std/compat.ts";
 
 type Trace = Extract<ChannelMsg, { type: "trace" }>;
 
-/** 184 -> `184ms`, 1200 -> `1.2s`, 88000 -> `1m28s`. The same as `fmtDur` of `web/src/blocks.ts` (a test pins them equal). */
+/** 184 -> `184ms`, 1200 -> `1.2s`, 88000 -> `1m28s`. The same as `fmtDur` of `ui/src/blocks.ts` (a test pins them equal). */
 export function fmtDur(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
   if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;

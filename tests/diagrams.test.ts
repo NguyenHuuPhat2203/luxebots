@@ -61,7 +61,7 @@ test("test_each_diagram_is_one_self_contained_english_page_sized_to_its_viewbox"
 });
 
 test("test_every_source_file_a_diagram_names_exists", () => {
-  const bases = [path.join(ROOT, "src"), ROOT, path.join(ROOT, "web", "src")];
+  const bases = [path.join(ROOT, "src"), ROOT, path.join(ROOT, "ui", "src")];
   const missing: string[] = [];
   for (const slug of slugs) {
     const shown = [...page(slug).matchAll(/<text\b[^>]*>([^<]+)<\/text>/g)].map(

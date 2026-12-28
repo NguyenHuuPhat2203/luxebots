@@ -1,11 +1,11 @@
-/** The web UI's own files: the page and its assets (the built `web/dist`). */
+/** The web UI's own files: the page and its assets (the built `ui/dist`). */
 
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { isFile } from "../../std/compat.ts";
 import { type Req, type Route, sendFile, sendPlain } from "../http.ts";
 
-const DIST = path.resolve(import.meta.dirname, "..", "..", "..", "web", "dist");
+const DIST = path.resolve(import.meta.dirname, "..", "..", "..", "ui", "dist");
 
 async function index(_: Req, res: ServerResponse): Promise<void> {
   sendFile(res, path.join(DIST, "index.html"));

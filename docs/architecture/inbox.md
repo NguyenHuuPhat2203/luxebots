@@ -117,7 +117,7 @@ There is no longer a "mail becomes a feature" path: not every mail is a bug repo
 
 ### Notifications inside the web page only
 
-(`web/src/components/Bell.tsx`, Lucide icon `bell.svg`, in the bar):
+(`ui/src/components/Bell.tsx`, Lucide icon `bell.svg`, in the bar):
 
 - the bell listens to the raw SSE stream (`subscribe`) and reads the `web:inbox` channel log when the page opens, taking the `notify` lines that have `at`;
 - the unread count = notes whose `at` is greater than the read marker (`localStorage.bell`); the marker moves when the list is closed or while the Inbox chat is open;

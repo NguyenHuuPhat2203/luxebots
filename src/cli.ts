@@ -102,6 +102,8 @@ interface Parts {
   readonly secrets?: Secrets;
   /** whether a newer luxebots is out; default: nobody asks */
   readonly luxebots?: () => LuxebotsView;
+  /** the desktop app runs it (`--app`); default: no */
+  readonly app?: boolean;
 }
 
 /**
@@ -174,7 +176,8 @@ export function compose(
     { tools: editorTools ?? "mcp" },
   );
   if (personal) projects.for("", ""); // the default project exists from the start
-  const server = { projects, auth, inbox, git, mcp, secrets, apps, nothing, meter, luxebots };
+  const shell = { nothing, meter, luxebots, app: parts.app ?? false };
+  const server = { projects, auth, inbox, git, mcp, secrets, apps, ...shell };
   const app = createApp(server, editor, {
     ...(users ? { users } : {}),
     ...opts,
@@ -766,7 +769,8 @@ async function run(argv: string[]): Promise<number> {
     });
   }
   const store = secrets ?? Secrets.in(home());
-  if (cmd !== "serve") return serve(() => personalParts(store), port, values.open);
+  if (cmd !== "serve")
+    return serve(() => ({ ...personalParts(store), app: values.app }), port, values.open);
   if (users.all().length === 0)
     throw new UsageError("no users yet: luxebots user add <name> --admin");
   return serve(() => serverParts(users, store), port, values.open);
@@ -806,6 +810,7 @@ const OPTIONS = {
   print: { type: "string", short: "p" },
   "no-check": { type: "boolean", default: false },
   open: { type: "boolean", default: false },
+  app: { type: "boolean", default: false }, // the desktop app's own: its window is the interface, a browser a chat channel
   version: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;

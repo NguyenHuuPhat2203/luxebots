@@ -235,6 +235,8 @@ export function personalApp(
     repo?: string;
     period?: number;
     editorTools?: EditorTools;
+    /** the desktop app runs it (`--app`) */
+    app?: boolean;
   } = {},
 ): PersonalApp {
   flowsOn();
@@ -255,6 +257,7 @@ export function personalApp(
       personal,
       editorTools: opts.editorTools,
       secrets: opts.secrets,
+      app: opts.app,
     },
     { period: opts.period },
   );
