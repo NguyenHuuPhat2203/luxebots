@@ -85,7 +85,7 @@ export default function App(p: { status: StatusBody | null }) {
   const sending = useSending({
     feed,
     selected,
-    pick: view.fresh && personal ? { ...pick, mode, ...(mode === "one" ? { place } : {}) } : pick,
+    pick: view.toStart && personal ? { ...pick, mode, ...(mode === "one" ? { place } : {}) } : pick,
     turnRuns: view.turnRuns,
     setSelected,
   });

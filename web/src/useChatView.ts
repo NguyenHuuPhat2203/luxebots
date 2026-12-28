@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from "react";
+import { unasked } from "./chats";
 import { latestTodos, sentLines, showProgress } from "./dock";
 import { chatView, ownedFeatures } from "./feed";
 import type { Feed } from "./useFeed";
@@ -36,15 +37,13 @@ export function useChatView(feed: Feed, selected: string) {
   const progress = todos && showProgress(todos, turnRuns) ? todos : null;
   /** the chat's latest feature: the head says how far it is */
   const feature = features.findLast((f) => f.chat === selected) ?? null;
+  const known = chats.find((c) => c.id === selected);
+  /** its first message is still to come: it carries who works on it and where */
+  const toStart =
+    ready && !turnRuns && feature === null && !FEEDS.includes(selected) && unasked(known, items);
   // nothing said in it and none of the server's lists knows it: a new task
-  const fresh =
-    ready &&
-    items.length === 0 &&
-    !turnRuns &&
-    feature === null &&
-    !FEEDS.includes(selected) &&
-    !chats.some((c) => c.id === selected);
-  return { ...view, fids, turnRuns, rows, agentCount, history, progress, feature, fresh };
+  const fresh = toStart && items.length === 0 && known === undefined;
+  return { ...view, fids, turnRuns, rows, agentCount, history, progress, feature, toStart, fresh };
 }
 
 export type ChatView = ReturnType<typeof useChatView>;

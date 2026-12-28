@@ -9,6 +9,7 @@ import {
   type Standing,
   sourceLabel,
   standings,
+  unasked,
   waitingSlips,
 } from "../../web/src/chats.ts";
 
@@ -337,4 +338,19 @@ test("test_the_slips_of_a_project_wait_in_the_chats_they_name_and_are_listed_for
   assert.equal(standings([tool("web:b"), tool("web:b", "t2")], []).size, 1); // one chat, once
   // a gate whose feature has no title is named by its id alone
   assert.equal(waitingSlips([gate("f9")], [feature("f9", { chat: "web:a" })], [])[0].sub, "f9");
+});
+
+test("a chat is still to be started until its human asks for something: a command does not start it", () => {
+  const notice = { type: "notify" };
+  const human = { type: "human" };
+  const cases: [Pick<Chat, "title" | "source"> | undefined, object[], boolean][] = [
+    [undefined, [], true],
+    [{ title: "", source: "web" }, [notice], true],
+    [{ title: "", source: "web" }, [notice, human], false], // the list is older than the line
+    [{ title: "Fix it", source: "web" }, [], false], // its lines are not here yet
+    [{ title: "", source: "slack" }, [notice], false],
+  ];
+  for (const [known, lines, expected] of cases) {
+    assert.equal(unasked(known, lines), expected, JSON.stringify([known, lines]));
+  }
 });

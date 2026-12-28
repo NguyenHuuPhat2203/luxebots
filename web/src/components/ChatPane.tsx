@@ -56,6 +56,7 @@ export default function ChatPane(p: {
     | "agentCount"
     | "feature"
     | "fresh"
+    | "toStart"
   >;
   dock: Pick<SlipDock, "slip" | "reportAnswering" | "answer" | "composerSlip" | "approve">;
   sending: Sending;
@@ -94,14 +95,19 @@ export default function ChatPane(p: {
     feed.notify(selected, r.ok ? r.body.note : r.error);
     void feed.refreshChats();
   };
+  const { fresh } = view;
+  const starts = fresh || (view.toStart && start.onMode !== null);
   const about = view.feature
     ? view.feature.branch
       ? `The whole team, on its own copy: ${view.feature.branch}`
       : "The whole team"
     : copy
       ? `One agent, on its own copy: ${copy.branch}`
-      : ["One agent", repo && `in ${repo}`, source && `from ${source}`].filter(Boolean).join(", ");
-  const { fresh } = view;
+      : starts
+        ? "Nothing asked yet"
+        : ["One agent", repo && `in ${repo}`, source && `from ${source}`]
+            .filter(Boolean)
+            .join(", ");
   return (
     <div className={fresh ? "chat fresh" : "chat"}>
       {fresh ? (
@@ -185,7 +191,7 @@ export default function ChatPane(p: {
         refill={s.refill}
         queued={lastQueued(s.queue.of(selected)) !== null}
         slip={dock.composerSlip}
-        start={fresh ? { mode: start.mode, onMode: start.onMode } : null}
+        start={starts ? { mode: start.mode, onMode: start.onMode } : null}
         onSend={(d) => s.onSend(d)}
         onFollowUp={s.onFollowUp}
         onDequeue={s.onDequeue}
@@ -195,7 +201,7 @@ export default function ChatPane(p: {
         onTyping={p.composer.onTyping}
         setup={p.composer.setup}
       />
-      {fresh ? (
+      {starts ? (
         start.onMode && (
           <How
             mode={start.mode}

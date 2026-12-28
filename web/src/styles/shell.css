@@ -94,7 +94,7 @@
 .chat.fresh .composer { border-radius: var(--r-xl); padding: 14px 12px 10px 18px; }
 .chat.fresh .composer .req { font-size: 18px; }
 .chat.fresh .dock, .chat.fresh .slip-dock { margin-bottom: 0; }
-.how { margin: -4px auto 0; padding: 0 var(--s-4); max-width: 62ch; color: var(--muted); font-size: 14.5px; text-align: center; text-wrap: balance; }
+.how { margin: -4px auto 0; padding: 0 var(--s-4) var(--s-2); max-width: 62ch; color: var(--muted); font-size: 14.5px; text-align: center; text-wrap: balance; }
 .how button { height: 32px; padding: 0 10px; margin-left: 4px; font-size: var(--t-label); }
 /* one of two: the picked one stands out of the groove */
 .seg { display: flex; margin: 0; padding: 3px; border: 0; border-radius: 10px; background: var(--surface); }
