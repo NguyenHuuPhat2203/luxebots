@@ -13,9 +13,10 @@ Diagram: [web-ui](../diagrams/web-ui.html).
 - Tokens: the shell `--bg`, a card `--surface`, on it `--surface-2`, `--raised`, `--raised-2`; text `--fg`, `--prose`, `--muted`, `--dim`; borders `--border`, `--border2`; font sizes `--t-prose` 16px, `--t-ui` 15px, `--t-label` 14px, `--t-meta` 13px, `--t-mono` 13.5px, an icon `--t-icon` 20px; spacing `--s-1` to `--s-6` (4 to 32px).
 - Things to press are large and look it (2026-12-28: at 32px with 17px icons they were hard to tell apart). A button is a quiet fill with no border, 40px tall (`--btn-h`); `.primary` is the one filled action of a view, `.ghost` has no fill, `.ib` is a 40px square with an icon, `.ib.named` has its name beside it (Memory, Notifications, View, Tools; in the bar only wider than 1280px). Under the pointer a thing gets a fill, the picked one a fill and an outline, a pressed one shrinks a little. A card's corners are 14px, a button's 10px, the composer's 18px.
 - Type: Be Vietnam Pro for the interface (its Vietnamese marks are drawn for it), JetBrains Mono for data (paths, code, diffs). From Google Fonts, with a system fallback.
-- The one loud thing: the **slip** = a sheet of yellow paper with a folded corner (`--paper`, yellow in the dark theme too, black ink), a readable title ("The plan is ready for you"), Approve in ink, after the decision a stamp; only it slides in. The app's icon is that sheet with two eyes (`ui/public/icon.svg`, `Mark.tsx`, `desktop/icon.ico`).
+- The one loud thing: the **slip** = a sheet of yellow paper with a folded corner (`--paper`, yellow in the dark theme too, black ink), a readable title ("The plan is ready for you"), Approve in ink, after the decision a stamp; only it slides in. The app's icon is that sheet with two eyes (`ui/public/assets/icon.svg`, `Mark.tsx`, `desktop/icon.ico`).
 - Gold (`--accent`, `--accent-ink` where it is text) is only for the human side: what needs them, Send, their own circle. Green is an agent at work: the dot on a face (`Face.tsx`: `run` green, `need` gold, `off` hollow), the step of the way. No violet, also not a project's square (`tints`). An agent's role colour does not use the gold: a custom agent skips the yellow, violet, red and green hue bands (`colorFor`); only tech-lead still has yellow, until the repo owner decides. Links in Settings use `--fg` with an underline.
 - Agents are people: `roleName` (`fmt.ts`) is what the page calls a role ("QA", not `quality-assurance`). No uppercase, no emoji.
+- Every picture is a file of `ui/public/assets/`: `icons/` (Lucide's line icons, painted in the text's colour by `Icon.tsx`), `faces/`, and `icon.svg`, the app's mark. None is drawn in code or typed as a character; what is drawn in code is data (the turn's graph, the context ring).
 
 ## In a browser beside the app
 
@@ -70,7 +71,7 @@ Diagram: [web-ui](../diagrams/web-ui.html).
 - A `ship_failed` row has **Retry** and **Cancel**: `POST /api/features/<id>/retry` or `/cancel` (`act` of `WorkPane.tsx`; Cancel asks first). A refusal (409) goes into the open chat as a `notify` line; the state changes through the SSE stream like any feature.
 - A `waiting_merge` row says how its MR/PR stands (`Waiting for merge: checks passed`, `checks failed`, `conflicts`); with one of the last two it has **Fix** (`POST /api/features/<id>/fix`).
 - **Stopped** (2026-12-23), above Merge / Pull Requests and shown only when there are any: every `halted` feature with its reason and the same two buttons. A halted feature is listed here only, also when it has an MR/PR.
-- **Features** (2026-12-25), after Stopped and shown only when there are any: every feature on its way that has no MR/PR yet, with its state and a toggle **Make urgent** / **Urgent ✓** (`POST /api/features/<id>/urgent` `{on}`).
+- **Features** (2026-12-25), after Stopped and shown only when there are any: every feature on its way that has no MR/PR yet, with its state and a toggle **Make urgent** / **Urgent** (`POST /api/features/<id>/urgent` `{on}`).
 
 **Office pane**: `section.stage` with the HUD (`TeamStrip` also shows the name of a custom agent while it runs, the DAG of the turn, a chip when out of quota); see [office.md](office.md).
 
@@ -141,7 +142,7 @@ The popovers (search, memory, ⋯, the bell, and the plug and gear buttons) shar
 - `Icon.tsx` draws with CSS `mask` + `background: currentColor`, so an icon follows the text colour and the theme.
 - To add an icon: put the SVG file in that folder, and add the name to `IconName`.
 - The set that exists (2026-11-23, 40 icons): `sun`, `moon`, `check`, `x`, `chevron-right`, `chevron-down`, `wrench`, `hourglass`, `corner-down-right`, `bell`, `search`, `book-open`, `plug`, `settings`, `ellipsis`, `arrow-up`, `square`, `plus`, `image`, `copy`, `list-checks`, `list-tree`, `at-sign`, `keyboard`, `pencil`, `trash-2`, `terminal`, `file-pen`, `file-search`, `globe`, `bot`, `circle`, `circle-check`, `circle-x`, `circle-dot`, `loader-circle`, `clock`, `triangle-alert`, `git-branch`, `eye`.
-- **Avatar** (`Avatar.tsx`): a chibi head as a small SVG, the face taken from `lookFor(name)` of `office/colors.ts` (the same face as the 3D figure), the collar in the role colour (`colorFor`); a custom agent takes its face from a hash of its name.
+- **Avatar** (`Avatar.tsx`): a chibi head, its picture a file of `ui/public/assets/faces/` (one for each role, one for each hair style of the custom agents), its colours from `lookFor(name)` of `office/colors.ts` (the same face as the 3D figure), the collar in the role colour (`colorFor`); a custom agent takes its face from a hash of its name.
 
 ## Composer
 

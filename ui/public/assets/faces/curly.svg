@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <g id="face" style="--o: var(--own, #6b7f95); --s: var(--skin, #eebd99); --h: var(--hair, #5a4033)">
+    <path d="M3 24c0-4.6 3.8-7 9-7s9 2.4 9 7z" style="fill: var(--o)"/>
+    <ellipse cx="12" cy="11" rx="7.6" ry="7.2" style="fill: var(--s)"/>
+    <circle cx="5.5" cy="5.8" r="2.7" style="fill: var(--h)"/>
+    <circle cx="8.5" cy="5.8" r="2.7" style="fill: var(--h)"/>
+    <circle cx="12" cy="4.4" r="2.7" style="fill: var(--h)"/>
+    <circle cx="15.5" cy="5.8" r="2.7" style="fill: var(--h)"/>
+    <circle cx="18.5" cy="5.8" r="2.7" style="fill: var(--h)"/>
+    <circle cx="9" cy="12" r="1.1" fill="#27323f"/>
+    <circle cx="15" cy="12" r="1.1" fill="#27323f"/>
+    <path d="M10.5 15a2 2 0 0 0 3 0" stroke="#b3554b" fill="none" stroke-linecap="round"/>
+  </g>
+</svg>
