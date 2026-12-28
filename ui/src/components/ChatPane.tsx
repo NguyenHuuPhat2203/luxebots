@@ -110,7 +110,11 @@ export default function ChatPane(p: {
       ? `One agent, on its own copy: ${copy.branch}`
       : starts
         ? "Nothing asked yet"
-        : ["One agent", repo && `in ${repo}`, source && `from ${source}`]
+        : [
+            chat?.analysis ? "Data analysis" : "One agent",
+            repo && `in ${repo}`,
+            source && `from ${source}`,
+          ]
             .filter(Boolean)
             .join(", ");
   return (

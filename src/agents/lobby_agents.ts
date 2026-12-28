@@ -123,27 +123,31 @@ interface DeveloperOptions extends AgentOptions {
   skillsIn?: string | null;
   /** told after each skill is saved */
   saved?: ((name: string, about: string) => void) | null;
+  /** it works as a data analyst: another persona, and alone */
+  analysis?: boolean;
 }
 
 /**
  * The one writer behind the lobby (Cursor / Claude Code / Devin shape): answers or edits
  * the repo itself, review and test as its subagents. Free text out, no feature. It is the
  * team's software engineer in a chat: that role's `/settings` entry, trace label and session
- * are its own, with the `developer` persona.
+ * are its own, with the `developer` persona, or in an analysis task the `analyst` one: no crew then,
+ * since what it leaves is numbers and figures, not code to review.
  */
 export class DeveloperAgent extends TextAgent {
   constructor(brain: Brain, sessions: SessionStore, opts: DeveloperOptions = {}) {
-    const { skillsIn, saved, ...wiring } = opts;
+    const { skillsIn, saved, analysis = false, ...wiring } = opts;
+    const crew = analysis ? [] : (opts.subagents ?? CREW);
     super(brain, sessions, Role.SOFTWARE_ENGINEER, {
       ...wiring,
       name: "developer",
-      prompt: promptFor("developer"),
+      prompt: promptFor(analysis ? "analyst" : "developer"),
       maxCalls: opts.maxCalls ?? 60,
       // the web through Claude Code's own tools, never the shell; the flow's coders have neither
-      tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, "Agent", "SendMessage"],
-      subagents: opts.subagents ?? CREW,
+      tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, ...(analysis ? [] : ["Agent", "SendMessage"])],
+      subagents: crew,
       // each of its subagents, once it changed a file (Stop hook)
-      afterEdits: (opts.subagents ?? CREW).map((s) => s.name),
+      afterEdits: crew.map((s) => s.name),
       functions: [...(skillsIn ? [skillWriter(skillsIn, saved)] : []), ...(opts.functions ?? [])],
     });
   }

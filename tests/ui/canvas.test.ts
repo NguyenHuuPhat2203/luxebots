@@ -24,6 +24,8 @@ const fig = (id: number, chat: string | null, of: string): Figure => ({
   title: of,
   file: of.includes(".") ? of : null,
   kind: "image",
+  script: null,
+  data: [],
   url: `/api/canvas/${id}.png`,
   at: id,
 });
@@ -86,6 +88,18 @@ test("test_the_notes_say_where_they_stand_and_a_shown_figure_stands_alone_in_the
   assert.match(
     notesText(fig(1, "web:1", "The flow"), 1, notes),
     /^My notes on the figure "The flow", version 1:/,
+  );
+  // what it was made from goes with the question: the agent asked may not be the one that made it
+  const pick = { label: "Revenue · 120", words: 'the point "Revenue": y = 120', pin: null };
+  assert.equal(
+    notesText(
+      { ...fig(1, "web:1", "sales.json"), script: "plot.py", data: ["sales.csv", "D:/fx.csv"] },
+      1,
+      [{ id: "a", at: null, pick, text: "" }],
+      "explain",
+    ),
+    "Explain this in the figure sales.json, version 1:\n\n" +
+      '1. (the point "Revenue": y = 120)\n\nThe figure was made by plot.py from sales.csv, D:/fx.csv.',
   );
 
   const trace = (

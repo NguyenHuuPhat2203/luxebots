@@ -43,8 +43,8 @@ export const APPROVALS = [
 ] as const;
 /** The model and effort the composer's two selects hold, sent with every line typed: `auto` leaves the choice to the router. */
 export type ModelPick = { model: string; effort: string };
-/** Who a new task goes to (`Mode` of src/chat/lobby.ts): the developer alone, or the whole team. */
-export type Mode = "one" | "team";
+/** Who a new task goes to (`Mode` of src/chat/lobby.ts): the developer alone, the developer as a data analyst, or the whole team. */
+export type Mode = "one" | "analysis" | "team";
 /** Where a new task of one agent works: in a copy of the code of its own, or in the project's folder. */
 export type Place = "copy" | "folder";
 /** A trace line of the channel. */

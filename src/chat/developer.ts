@@ -31,7 +31,8 @@ import * as checks from "../repo/checks.ts";
 import { fingerprint } from "../repo/repo.ts";
 import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
-import { errorText, relativeTo, resolveReal } from "../std/compat.ts";
+import { errorText, isFile, relativeTo, resolveReal } from "../std/compat.ts";
+import type { Analyses } from "./analyses.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Canvas } from "./canvas.ts";
 import type { Changes } from "./changes.ts";
@@ -86,6 +87,14 @@ const NOTES_CLOSED =
   "this chat has read the web: no note is written from it. Say what is worth keeping, for the" +
   " human to tell you in a chat that has not.";
 
+/** What a data file is called: an analysis reads it, and its agent's file tools leave it alone. */
+const RAW_DATA = /\.(csv|tsv|xlsx?|parquet|feather|sqlite|db)$/i;
+
+/** What the analyst reads when it would write over a data file. */
+const DATA_KEPT =
+  "a data file is not edited in an analysis: write what you make to a new file, with a script." +
+  " Say what is wrong in the data, for the human to decide.";
+
 /** What a chat hears, once, when its developer first reads the web. */
 const WEB_READ =
   "this chat has read the web: from here a command, a fact to remember and a skill wait for" +
@@ -123,6 +132,8 @@ export interface DeveloperDeps {
   > | null;
   /** Where the figures the developer makes are shown; null: nowhere. */
   readonly canvas: Pick<Canvas, "collect" | "tool"> | null;
+  /** Which chats are analysis tasks; null: none. */
+  readonly analyses: Pick<Analyses, "has"> | null;
   /** null: the developer remembers nothing */
   readonly memory: Pick<Memory, "agents" | "harness"> | null;
   readonly cwd: string;
@@ -282,6 +293,7 @@ export class DeveloperTurn {
     const { task, kit, seat, who, heard } = w;
     const policy = policyOf(seat);
     const chat = task.channel;
+    const analysis = this.d.analyses?.has(chat) ?? false;
     const typed = () => `${this.d.said?.(chat) ?? ""}\n${task.instruction}`;
     return new DeveloperAgent(brain, sessions, {
       kit,
@@ -293,6 +305,7 @@ export class DeveloperTurn {
       skillsIn: kit || !policy.owns ? null : task.cwd,
       saved: memory ? (name, about) => memory.harness.skillSaved(name, about, chat) : null,
       note: task.cwd === this.d.cwd ? "" : inCopy(task.cwd, this.d.cwd),
+      analysis,
       subagents: CREW.map((s) => this.ownModel(s)),
       cacheTtl: settings.cacheTtl(),
       functions: [
@@ -307,6 +320,8 @@ export class DeveloperTurn {
         before_stop: w.beforeStop,
         before_write: (file) => {
           if (approvals.readWeb(chat) && this.isNote(file, task.cwd)) return NOTES_CLOSED;
+          if (analysis && RAW_DATA.test(file) && isFile(path.resolve(task.cwd, file)))
+            return DATA_KEPT;
           if (changes === null) return null;
           const refused = conductor.refuse(chatHolder(chat), file, task.cwd);
           if (refused === null) changes.keep(chat, file);

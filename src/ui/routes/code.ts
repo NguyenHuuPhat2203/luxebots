@@ -1,11 +1,14 @@
-/** What the Files pane reads and saves: the files of the folder the open chat works in. */
+/** What the Files pane and the file tabs read and save: the files of the folder the open chat works in, a table by its rows. */
 import type { ServerResponse } from "node:http";
-import type { CodeBody, CodeFileBody } from "../../core/wire.ts";
-import { readSource, saveSource } from "../../repo/files.ts";
-import { files } from "../../repo/repo.ts";
+import type { CodeBody, CodeFileBody, TableBody } from "../../core/wire.ts";
+import { locate, readSource, readTable, saveSource, shown } from "../../repo/files.ts";
 import { isDir } from "../../std/compat.ts";
-import { type Req, type Route, type RouteHandler, sendJson } from "../http.ts";
+import { type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Server } from "../projects.ts";
+import { APART } from "./canvas.ts";
+
+/** The most rows of a table one request takes. */
+const ROWS = 500;
 
 export function codeRoutes(s: Pick<Server, "projects">): Route[] {
   /** `fn` with the folder `?chat=` works in: its copy of the code once that is made, else the project's own (`copy` false). */
@@ -23,7 +26,7 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
     sendJson(res, { error: `There is no file ${file} here.` }, 404);
 
   const list = inFolder(async (_req, res, root, copy) => {
-    const body: CodeBody = { files: await files(root), copy };
+    const body: CodeBody = { files: await shown(root), copy };
     sendJson(res, body);
   });
 
@@ -32,6 +35,30 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
     const body: CodeFileBody | null = await readSource(root, file);
     if (body === null) return missing(res, file);
     sendJson(res, body);
+  });
+
+  const table = inFolder(async (req, res, root) => {
+    const file = req.query.get("file") ?? "";
+    const from = Number(req.query.get("from") ?? 0);
+    const count = Number(req.query.get("count") ?? 100);
+    if (!Number.isInteger(from) || from < 0 || !Number.isInteger(count) || count < 1)
+      return sendJson(res, { error: "from and count must be whole numbers" }, 400);
+    const got = await readTable(root, file, from, Math.min(count, ROWS));
+    if (got === null) return missing(res, file);
+    const body: TableBody = typeof got === "string" ? { why: got } : { ...got, from };
+    sendJson(res, body);
+  });
+
+  /** A picture of the repo, for the page of a report. */
+  const picture = inFolder(async (req, res, root) => {
+    const file = req.query.get("file") ?? "";
+    const at = /\.(png|jpe?g|gif|webp|svg)$/i.test(file) ? await locate(root, file) : null;
+    if (at === null) return missing(res, file);
+    sendFile(res, at, {
+      "cache-control": "no-cache",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": APART,
+    });
   });
 
   /** 409: the file is not as the human opened it. */
@@ -50,5 +77,7 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
     [["GET"], /^\/api\/code$/, list],
     [["GET"], /^\/api\/code\/file$/, read],
     [["PUT"], /^\/api\/code\/file$/, save],
+    [["GET"], /^\/api\/code\/table$/, table],
+    [["GET"], /^\/api\/code\/picture$/, picture],
   ];
 }

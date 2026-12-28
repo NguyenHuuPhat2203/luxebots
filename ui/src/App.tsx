@@ -9,7 +9,7 @@ import CanvasPane from "./components/CanvasPane.tsx";
 import ChangesPane from "./components/ChangesPane.tsx";
 import ChatPane from "./components/ChatPane.tsx";
 import FilesPane from "./components/FilesPane.tsx";
-import FileTab from "./components/FileTab.tsx";
+import FileView from "./components/FileView.tsx";
 import GitPane from "./components/GitPane.tsx";
 import Me from "./components/Me.tsx";
 import Memory from "./components/Memory.tsx";
@@ -89,7 +89,7 @@ export default function App(p: { status: StatusBody | null }) {
   const [model, setModel] = useStoredText("model", "auto");
   const [effort, setEffort] = useStoredText("effort", "auto");
   const [picked, setMode] = useStoredText("mode", "one");
-  const mode: Mode = picked === "team" ? "team" : "one";
+  const mode: Mode = picked === "team" || picked === "analysis" ? picked : "one";
   const [placed, setPlace] = useStoredText("place", "copy");
   const canCopy = status?.copies ?? false;
   const place: Place = canCopy && placed !== "folder" ? "copy" : "folder";
@@ -300,7 +300,7 @@ export default function App(p: { status: StatusBody | null }) {
   const middle = (t: MiddleTab) => {
     if (t.kind === "file")
       return (
-        <FileTab
+        <FileView
           key={tabs.buffer(t.file)}
           id={tabs.buffer(t.file)}
           chat={selected}

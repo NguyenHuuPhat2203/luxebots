@@ -107,6 +107,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
   <a href="#sign-in">Sign-in</a>
   <a href="#screen">The screen</a>
   <a href="#working">Working with the developer</a>
+  <a href="#data">Working with data</a>
   <a href="#running">While the agent works</a>
   <a href="#branching">Going back, and asking on the side</a>
   <a href="#watchdog">The watchdog</a>
@@ -329,7 +330,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>The left column: <strong>New task</strong> (<kbd>Ctrl</kbd>+<kbd>N</kbd> in the desktop app), then your projects. Each has a square in a colour of its own and its name, and a gold number says how many slips wait there. Click one to switch to it; point at it to see its folder. The <strong>+</strong> adds a project (<a href="#install">see below</a>); the company server has no <strong>+</strong>.</li>
   <li>The tasks of the open project, under its name: the chats of every source (this page, VS Code, Telegram, Discord, Slack, the terminal) in the groups Needs you, Working, Today, Yesterday and Earlier, and last the feeds, Inbox and Routines. A row has the face of the agent whose work it is, a dot (gold: it waits for you; green: it is at work; hollow: at rest), the title, how long ago, and a second line such as <code>Plan is ready</code>, <code>Writing code</code> or <code>From Slack</code>.</li>
   <li>Bottom left: you; what is left of your quota (for example <code>62% of the session left</code>); the plug, which opens Settings › Connections (chat apps, the inbox, git); the gear (Settings, with a badge when an update is out); and, on a company server, <strong>Sign out</strong>. With the left column folded, only the gear stays.</li>
-  <li>The head of the chat card: the chat's name (the first line you typed; a chat with only images is named <code>1 image</code> or <code>N images</code>), and under it <code>One agent, on its own copy: &lt;branch&gt;</code>, <code>One agent, in &lt;project&gt;</code> or <code>The whole team, on its own copy: &lt;branch&gt;</code> (<code>from Slack</code> and so on when the chat did not start on this page). At the right: <strong>Stop</strong> while a turn runs, the button that hides or shows the tools beside the chat (<kbd>Ctrl</kbd>+<kbd>\</kbd>), and the ⋯ menu (New session, Compact, Clear history, Save as skill, Export…). A chat that has a feature also shows a bar of five steps under the head: Requirements, Plan, Code, Test, Ship. A step is green while agents work on it and gold while it waits for you.</li>
+  <li>The head of the chat card: the chat's name (the first line you typed; a chat with only images is named <code>1 image</code> or <code>N images</code>), and under it <code>One agent, on its own copy: &lt;branch&gt;</code>, <code>One agent, in &lt;project&gt;</code>, <code>Data analysis, in &lt;project&gt;</code> or <code>The whole team, on its own copy: &lt;branch&gt;</code> (<code>from Slack</code> and so on when the chat did not start on this page). At the right: <strong>Stop</strong> while a turn runs, the button that hides or shows the tools beside the chat (<kbd>Ctrl</kbd>+<kbd>\</kbd>), and the ⋯ menu (New session, Compact, Clear history, Save as skill, Export…). A chat that has a feature also shows a bar of five steps under the head: Requirements, Plan, Code, Test, Ship. A step is green while agents work on it and gold while it waits for you.</li>
   <li>The transcript. Each agent shows with its face, its name and the time. Its tool calls between two things it says are folded into one line, for example <code>Read 6 files, changed 2 files, ran 1 command</code>: click it to open them, or press <kbd>Ctrl</kbd>+<kbd>O</kbd> to open all. The step an agent is at shows under the line while it works. Your messages are the bubbles.</li>
   <li>The slip: what is waiting for you to decide, as a sheet of yellow paper with a folded corner, under the transcript and over the composer. It shows only in the chat it belongs to (a gate of a feature that no chat owns shows in every chat). See <a href="#review">Review: the slip</a>.</li>
   <li>The composer, with a <code>+</code> button to attach images, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor images). Above it is the message queue. Under it, small and grey: the share of the context used, the chat's cost, <code>N agents</code> (opens the Team tab) and the keyboard button (the key table).</li>
@@ -338,9 +339,9 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <h3>A new task</h3>
 <ul>
   <li>The luxebots mark, <strong>New task</strong> or <kbd>Ctrl</kbd>+<kbd>N</kbd> (desktop app) opens a new task: the composer in the middle, under the team's faces and the question <code>What should we build?</code>. It has the whole width, because there is nothing to show beside it yet.</li>
-  <li>On a personal install the composer has two choices. <strong>One agent</strong>: the software engineer starts right away, and you look at the change at the end. <strong>Whole team</strong>: requirements, plan, code, test and ship, with your approval at the gates (the <a href="#feature">feature flow</a>).</li>
+  <li>On a personal install the composer has three choices. <strong>One agent</strong>: the software engineer starts right away, and you look at the change at the end. <strong>Analysis</strong>: the same agent works as a data analyst, for questions about your data (<a href="#data">Working with data</a>). <strong>Whole team</strong>: requirements, plan, code, test and ship, with your approval at the gates (the <a href="#feature">feature flow</a>).</li>
   <li>When the feature flow is off, picking <strong>Whole team</strong> says so and offers <strong>Turn it on</strong>, which is the same as <code>/settings flows on</code> (the server's admin only). The company server's web chat has no choice: it is the one agent.</li>
-  <li>The choice is for the first message. In the later messages of a chat, the router decides as before.</li>
+  <li>The choice is for the first message. In the later messages of a chat, the router decides as before; an analysis stays one.</li>
 </ul>
 <h3 id="copies">A task's own copy of the code</h3>
 <ul>
@@ -413,7 +414,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li id="files"><strong>Files</strong>: the project's files, as the open task sees them: its own copy of the code when it has one, else your folder. The line over the list says which. A click opens a file <a href="#middle">beside the chat</a>.
     <ul>
       <li>Open folders, or type part of a name in <strong>Find a file</strong> and press <kbd>Enter</kbd>. <kbd>Ctrl</kbd>+<kbd>P</kbd> goes there from anywhere.</li>
-      <li>Files git ignores (<code>.env</code>, <code>node_modules</code>) are not listed. Pictures and files over 1 MB are listed but not shown. To add, rename or delete a file, ask the agent or use your editor. Not on the company server.</li>
+      <li>Files git ignores (<code>.env</code>, <code>node_modules</code>) are not listed, except your tables and notebooks (<code>.csv</code>, <code>.tsv</code>, <code>.ipynb</code>), which open <a href="#data">in a form to read</a>. Pictures and files over 1 MB are listed but not shown. To add, rename or delete a file, ask the agent or use your editor. Not on the company server.</li>
     </ul>
   </li>
   <li id="git"><strong>Git</strong>: the branches and the history of the project in your folder. The branch button on the project's row in the left column opens it too.
@@ -431,7 +432,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     <ul>
       <li>Ask for one in the chat: "draw the login flow", "plot the loss of both runs", "sketch the new cart page". The agent puts it here, and it also shows in the chat; click it there to open it. A picture or a PDF the developer wrote into the project comes here by itself when its turn ends, and so do QA's screenshots. A picture written to a folder git ignores does not: ask the agent to show it.</li>
       <li>Click a tile to open it. Scroll to zoom, drag to move; <strong>Fit</strong> shows all of it, and the frame button fills the screen (<kbd>Esc</kbd> leaves it). With the keyboard: arrows, <kbd>+</kbd>, <kbd>-</kbd> and <kbd>0</kbd>.</li>
-      <li><strong>Notes</strong>: click a spot of the picture, write what should change there, and do the same for the next spot. <strong>Send to the agent</strong> sends them all as one message, with the numbered picture. The new picture is the next <strong>version</strong> (<code>v1</code>, <code>v2</code>); the older ones stay. On a PDF or a page use <strong>Add a note</strong>.</li>
+      <li><strong>Notes</strong>: click a spot of the picture, or a point of a chart, write what should change there, and do the same for the next spot. <strong>Send to the agent</strong> sends them all as one message, with the numbered picture. <strong>Explain</strong> and <strong>Report a problem</strong> ask about them instead: see <a href="#data">Working with data</a>. The new picture is the next <strong>version</strong> (<code>v1</code>, <code>v2</code>); the older ones stay. On a PDF or a page use <strong>Add a note</strong>.</li>
       <li><strong>Compare with</strong> puts another version or another figure beside it; zooming or moving one moves the other.</li>
       <li><strong>This task</strong> and <strong>All tasks</strong> choose whose figures are listed. The bin takes one version off the Canvas; a file of your project is not touched.</li>
       <li>An interactive page an agent drew runs closed off: it cannot reach luxebots or your files.</li>
@@ -477,6 +478,42 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     </ul>
   </li>
   <li>A turn is stopped if 20 minutes pass with no sign of work (the time spent waiting for your approval does not count), and it runs 3 hours at most.</li>
+</ul>
+</section>
+
+<section id="data">
+<h2>Working with data</h2>
+<p>For data analysts, scientists and engineers: give an agent a question about your data, and ask back on the charts it draws.</p>
+<h3>Give it a question</h3>
+<ul>
+  <li>Open the project (or just the folder) your data is in, press <strong>New task</strong> and pick <strong>Analysis</strong>. Ask in plain words: "why is April low in data/sales.csv?", "compare the two runs", "is this difference real?".</li>
+  <li>The agent looks at the data first, computes with Python and shows charts on the <a href="#canvas">Canvas</a>. It works in your folder, not in a copy, because data is often kept out of git. Its scripts and what they make go into <code>analysis/&lt;topic&gt;/</code>, and wait for your approval like any change.</li>
+  <li>It needs Python 3 on your machine. It installs packages such as pandas into the project's own <code>.venv</code> only.</li>
+</ul>
+<h3>Ask on the chart</h3>
+<ul>
+  <li><strong>Click a point, a bar, a slice or a cell</strong>, or press <strong>Select an area</strong> and drag over a part. A gold number marks it. The agent gets its exact values, not only a picture.</li>
+  <li><strong>Explain</strong>: what it shows, and why, with the rows it rests on. You need not write anything. With nothing marked it explains the whole chart.</li>
+  <li><strong>Report a problem</strong>: something looks wrong. The agent follows the value back, computes it again and tells you whether the <strong>data</strong>, the <strong>calculation</strong> or the <strong>drawing</strong> is wrong, or that it is right after all, with the evidence.</li>
+  <li><strong>Send to the agent</strong>: what you wrote is a change to make. The new chart is the next version.</li>
+  <li>Over a figure stands what it was <strong>made from</strong>: click the script or the data file to open it.</li>
+  <li>On a static picture you mark a spot, and what the agent reads there is an estimate unless it knows the data. A PDF or an interactive page takes notes about the whole of it only.</li>
+</ul>
+<h3>See the data</h3>
+<ul>
+  <li>A <strong>CSV or TSV file</strong> opens as a table, 100 rows at a time, however large it is. Click a cell to ask about it, with the same buttons. <strong>Text</strong> shows the file itself.</li>
+  <li>A <strong>Jupyter notebook</strong> opens to read: text, code, charts and errors of its last run. <strong>Ask</strong> beside a cell marks it. Nothing runs here. An interactive HTML output is shown as its text.</li>
+</ul>
+<h3>Share what you found</h3>
+<ul>
+  <li><strong>Write a report</strong>, over the figures of a task, asks the agent for one file with the answer, the findings and their charts. Open it from the chat or from Files: a Markdown file is shown as a page.</li>
+  <li><strong>Save as web page</strong> makes one HTML file with its charts in it as pictures. Send it to anyone, or open it and print it to PDF.</li>
+</ul>
+<h3>Good to know</h3>
+<ul>
+  <li><strong>What the agent reads is sent to the model's provider.</strong> It is told to print a few rows and summaries, never a whole file. If the data is private or names people, say so in your question: then it is told to print only columns, counts and totals. That is an instruction, not a lock; data that must not leave the machine at all should not be in the folder.</li>
+  <li><strong>Your raw data is left as it is</strong>: the agent's file tools are refused on an existing data file. A script it runs could still write over one, though it is told never to; keep a copy of data you cannot get again.</li>
+  <li>Check a number that matters: open the script, or press <strong>Report a problem</strong> on it and have it computed again.</li>
 </ul>
 </section>
 

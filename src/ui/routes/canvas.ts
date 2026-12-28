@@ -8,7 +8,7 @@ import type { Server } from "../projects.ts";
  * An agent wrote it, so it never acts as this page: opened by itself or in a frame it has an origin of its own
  * (`sandbox`), and its scripts call no server, this one least of all. A chart library and pictures from the web load.
  */
-const APART =
+export const APART =
   "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:;" +
   " style-src 'unsafe-inline' https:; img-src https: data: blob:; font-src https: data:; media-src data: blob:;" +
   " worker-src blob:";

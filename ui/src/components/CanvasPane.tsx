@@ -6,8 +6,13 @@ import { Loader } from "../changes.ts";
 import type { Draft } from "../compose.ts";
 import { ago } from "../shared.tsx";
 import { useStoredText } from "../useStored.ts";
+import { ChartPicture } from "./Chart.tsx";
 import FigureView from "./FigureView.tsx";
 import Icon from "./Icon.tsx";
+
+/** What "Write a report" asks the task's agent. */
+const REPORT =
+  "Write a report of what we found in this task, with the figures on the Canvas that matter, as one Markdown file I can read and share. Write it, and your answer, in the language of my own messages above: a button typed this one.";
 
 /** The Canvas pane: the figures the agents made, as tiles with the newest version of each; one that is picked fills the pane
  *  (`FigureView`: zoom, versions, compare, notes). `open`: the address of the figure picked, "" for the tiles. The list is
@@ -93,6 +98,16 @@ export default function CanvasPane(p: {
           ))}
         </fieldset>
         {why && <small role="alert">{why}</small>}
+        {!all && list.length > 0 && (
+          <button
+            type="button"
+            className="cv-report"
+            title="The agent writes what this task found, with its figures, as one file"
+            onClick={() => p.onSend({ text: REPORT, images: [] }, p.chat)}
+          >
+            Write a report
+          </button>
+        )}
       </div>
       {list.length === 0 ? (
         <p className="cv-none">
@@ -125,6 +140,8 @@ function Tile({ s, of, onOpen }: { s: Stack; of: string; onOpen: (url: string) =
       <button type="button" title={last.file ?? last.title} onClick={() => onOpen(last.url)}>
         {last.kind === "image" ? (
           <img src={last.url} alt="" loading="lazy" />
+        ) : last.kind === "chart" ? (
+          <ChartPicture url={last.url} />
         ) : (
           <i className="cv-kind">
             <Icon name={last.kind === "pdf" ? "file" : "globe"} />

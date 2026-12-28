@@ -7,7 +7,15 @@ import { test } from "node:test";
 // (`<folder>/<file>`), or one whole package: files of a package may import each other.
 const PACKAGES = new Set(["memory", "orchestrator", "ui"]);
 const LAYERS: Set<string>[] = [
-  new Set(["std/aio", "std/compat", "std/difflib", "std/redact", "std/seal", "core/wire"]),
+  new Set([
+    "std/aio",
+    "std/compat",
+    "std/csv",
+    "std/difflib",
+    "std/redact",
+    "std/seal",
+    "core/wire",
+  ]),
   new Set(["core/secrets", "std/web_call", "std/proc"]),
   new Set([
     "repo/repo",
@@ -51,6 +59,7 @@ const LAYERS: Set<string>[] = [
     "mail/graph",
     "mail/google",
     "core/uilog",
+    "chat/analyses",
     "chat/canvas",
     "chat/changes",
     "chat/approvals",

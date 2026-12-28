@@ -125,6 +125,10 @@ test("test_classify_says_where_a_message_goes_without_a_brain", () => {
   assert.equal(asked(route(IT, "start"), "one").flow, "none");
   assert.equal(asked(route(IT, "decide"), "one").flow, "decide"); // an answer to a gate stays one
   assert.equal(asked(route("legal"), "one").department, "legal");
+  for (const [department, flow] of [["legal"], [IT, "start"], [IT, "decide"]] as const) {
+    const to = asked(route(department, flow), "analysis");
+    assert.deepEqual([to.department, to.flow], [IT, "none"]);
+  }
   assert.deepEqual(asked(route(IT, "start"), null), route(IT, "start"));
 });
 

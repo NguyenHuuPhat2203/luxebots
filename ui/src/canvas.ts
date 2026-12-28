@@ -1,5 +1,7 @@
 // What the Canvas pane shows and how a figure is zoomed: pure, no React and no DOM, so node checks it (tests/ui/canvas.test.ts).
 import type { ChannelMsg, Figure } from "../../src/core/wire.ts";
+import { askText, type Intent } from "./ask.ts";
+import type { Picked } from "./chart.ts";
 
 /** The versions of one figure, the oldest first. */
 export type Stack = { key: string; versions: Figure[]; last: Figure };
@@ -97,17 +99,32 @@ export function zoomed(
   };
 }
 
-/** What the human wrote on a figure: at a point of the picture, or (null) about the whole of it. */
-export type Note = { id: string; at: Spot | null; text: string };
+/** What the human wrote on a figure: at a point of the picture, on what they picked in a chart, or (neither) about the whole of it. */
+export type Note = { id: string; at: Spot | null; pick?: Picked; text: string };
 
 const percent = (n: number) => `${Math.round(n * 100)}%`;
 
-/** The notes on `f` as a message to its agent; the marked picture goes with it, a number where each note stands. */
-export function notesText(f: Figure, version: number, notes: readonly Note[]): string {
-  const name = f.file ?? `"${f.title}"`;
-  const lines = notes.map((n, i) => {
-    const where = n.at && ` (${percent(n.at.x)} from the left, ${percent(n.at.y)} from the top)`;
-    return `${i + 1}.${where ?? ""} ${n.text.trim()}`;
-  });
-  return `My notes on the figure ${name}, version ${version}:\n\n${lines.join("\n")}`;
+/** What the notes on `f` ask, as a message to its agent, with what the figure was made from; the marked picture goes with it,
+ *  a number where each note stands. */
+export function notesText(
+  f: Figure,
+  version: number,
+  notes: readonly Note[],
+  intent: Intent = "change",
+): string {
+  const marks = notes.map((n) => ({
+    where:
+      n.pick?.words ??
+      (n.at ? `${percent(n.at.x)} from the left, ${percent(n.at.y)} from the top` : ""),
+    text: n.text,
+  }));
+  const made = [f.script && `by ${f.script}`, f.data.length > 0 && `from ${f.data.join(", ")}`]
+    .filter(Boolean)
+    .join(" ");
+  return askText(
+    intent,
+    `the figure ${f.file ?? `"${f.title}"`}, version ${version}`,
+    marks,
+    made && `The figure was made ${made}.`,
+  );
 }

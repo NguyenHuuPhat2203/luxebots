@@ -2,11 +2,14 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import type { Figure } from "../../../src/core/wire.ts";
 import { call } from "../api.ts";
+import type { Intent } from "../ask.ts";
+import { useOpenFile } from "../blocks/Frame.tsx";
 import {
   type Look,
   type Note,
@@ -20,7 +23,11 @@ import {
   WHOLE,
   zoomed,
 } from "../canvas.ts";
+import { type Picked, type Pin, type Spec, selects } from "../chart.ts";
 import type { Draft, Pic } from "../compose.ts";
+import { pictureOf } from "../plotly.ts";
+import AskNotes from "./AskNotes.tsx";
+import Chart, { useSpec } from "./Chart.tsx";
 import Icon from "./Icon.tsx";
 
 /** The notes written on each figure and not sent, by its address: kept while the page lives, for the tab picked again. */
@@ -28,9 +35,10 @@ const drafts = new Map<string, Note[]>();
 
 const STEP = 1.4; // one press of a zoom button
 
-/** One figure, filling the pane: its versions, another figure beside it (`Compare with`; both show the same part), and the
- *  notes the human writes on it. A click on the picture leaves a numbered note there; Send takes the notes, with the
- *  picture marked, to the agent as one message. */
+/** One figure, filling the pane: what it was made from, its versions, another figure beside it (`Compare with`; both pictures
+ *  show the same part), and the notes the human writes on it. A click on the picture leaves a numbered note there, one on a
+ *  chart on the point it hit, a drag with "Select an area" on the points inside. They go to the agent as one message, with
+ *  the picture marked: to be explained, to find what is wrong, or as changes to make. */
 export default function FigureView(p: {
   stack: Stack;
   /** the address of the version shown */
@@ -69,13 +77,30 @@ export default function FigureView(p: {
   };
   const add = (spot: Spot | null) =>
     keep([...notes, { id: crypto.randomUUID(), at: spot, text: "" }]);
-  const written = notes.filter((n) => n.text.trim() !== "");
-  const send = async () => {
+  // the same point again takes its mark away, unless something is written on it
+  const onPick = (pick: Picked) => {
+    const has = notes.find((n) => n.pick?.words === pick.words);
+    if (!has) keep([...notes, { id: crypto.randomUUID(), at: null, pick, text: "" }]);
+    else if (has.text.trim() === "") keep(notes.filter((n) => n !== has));
+  };
+  const chart = useSpec(f.kind === "chart" ? f.url : null, true);
+  const [tool, setTool] = useState<"zoom" | "select">("zoom");
+  const [fit, setFit] = useState(0);
+  const pins = useMemo(() => notes.map((n) => n.pick?.pin ?? null), [notes]);
+  const openFile = useOpenFile();
+  const send = async (intent: Intent, ids: readonly string[]) => {
+    const sent = notes.filter((n) => ids.includes(n.id));
     setSending(true);
+    setFailed("");
     try {
-      const images = f.kind === "image" ? [await marked(f, written)] : [];
-      keep([]);
-      p.onSend({ text: notesText(f, at + 1, written), images });
+      const images =
+        f.kind === "image"
+          ? [await marked(f, sent)]
+          : chart.spec
+            ? [await drawn(f, chart.spec, sent)]
+            : [];
+      keep(notes.filter((n) => !sent.includes(n)));
+      p.onSend({ text: notesText(f, at + 1, sent, intent), images });
     } catch {
       setFailed("The picture could not be drawn, so the notes were not sent.");
     } finally {
@@ -93,6 +118,21 @@ export default function FigureView(p: {
   const zoom = (by: number) => () =>
     root.current?.dispatchEvent(new CustomEvent("zoom", { detail: by }));
   const picture = f.kind === "image";
+  const savePicture = async () => {
+    if (!chart.spec) return;
+    const a = document.createElement("a");
+    a.href = await pictureOf(chart.spec);
+    a.download = `${f.title}.png`;
+    a.click();
+  };
+  const source = (file: string) =>
+    openFile && !/^(\/|[a-z]:)/i.test(file) ? (
+      <button key={file} type="button" title={`Open ${file}`} onClick={() => openFile({ file })}>
+        {file}
+      </button>
+    ) : (
+      <span key={file}>{file}</span>
+    );
   return (
     <div className="canvas figure" ref={root}>
       <div className="cv-bar">
@@ -150,15 +190,28 @@ export default function FigureView(p: {
         >
           <Icon name="maximize" />
         </button>
-        <a
-          className="ib"
-          href={f.url}
-          download={`${f.title}${f.url.slice(f.url.lastIndexOf("."))}`}
-          title="Save the file"
-          aria-label="Save the file"
-        >
-          <Icon name="download" />
-        </a>
+        {f.kind === "chart" ? (
+          <button
+            type="button"
+            className="ib"
+            title="Save as a picture"
+            aria-label="Save as a picture"
+            disabled={!chart.spec}
+            onClick={() => void savePicture()}
+          >
+            <Icon name="download" />
+          </button>
+        ) : (
+          <a
+            className="ib"
+            href={f.url}
+            download={`${f.title}${f.url.slice(f.url.lastIndexOf("."))}`}
+            title="Save the file"
+            aria-label="Save the file"
+          >
+            <Icon name="download" />
+          </a>
+        )}
         {f.id !== null && (
           <button
             type="button"
@@ -172,6 +225,33 @@ export default function FigureView(p: {
         )}
       </div>
       <div className="cv-bar">
+        {chart.spec && (
+          <>
+            {selects(chart.spec) && (
+              <fieldset className="seg" aria-label="What a drag does">
+                {(["zoom", "select"] as const).map((t) => (
+                  <label key={t}>
+                    <input
+                      type="radio"
+                      name="canvas-tool"
+                      checked={tool === t}
+                      onChange={() => setTool(t)}
+                    />
+                    {t === "zoom" ? "Zoom" : "Select an area"}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            <button
+              type="button"
+              className="ghost"
+              title="Show all of it"
+              onClick={() => setFit(fit + 1)}
+            >
+              Fit
+            </button>
+          </>
+        )}
         {versions.length > 1 && (
           <fieldset className="seg" aria-label="Version">
             {versions.map((v, i) => (
@@ -208,66 +288,70 @@ export default function FigureView(p: {
           ))}
         </select>
       </div>
+      {(f.script || f.data.length > 0) && (
+        <p className="cv-made">
+          {f.script && <>Made by {source(f.script)}</>}
+          {f.data.length > 0 && <>{f.script ? " from " : "Made from "}</>}
+          {f.data.flatMap((d, i) => (i === 0 ? [source(d)] : [", ", source(d)]))}
+        </p>
+      )}
       <div className="cv-stages">
-        <Stage f={f} look={look} setLook={setLook} notes={notes} onSpot={add} zoomOn={root} />
-        {other && (
-          <Stage f={other} look={look} setLook={setLook} notes={[]} onSpot={null} zoomOn={null} />
-        )}
-      </div>
-      <div className="cv-notes">
-        {notes.length === 0 ? (
-          <p>
-            {picture
-              ? "Click the picture to leave a note there. Drag to move it, scroll to zoom."
-              : "Write what to change, and send it to the agent."}
-          </p>
+        {f.kind === "chart" ? (
+          <ChartStage f={f} tool={tool} pins={pins} fit={fit} onPick={onPick} />
         ) : (
-          <ol>
-            {notes.map((n, i) => (
-              <li key={n.id}>
-                <b className="cv-pin">{i + 1}</b>
-                <textarea
-                  id={`note-${n.id}`}
-                  rows={1}
-                  // biome-ignore lint/a11y/noAutofocus: the human just made this note, to write in it
-                  autoFocus={n.text === ""}
-                  aria-label={`Note ${i + 1}`}
-                  placeholder="What should change here?"
-                  value={n.text}
-                  onChange={(e) =>
-                    keep(notes.map((x) => (x === n ? { ...x, text: e.target.value } : x)))
-                  }
-                />
-                <button
-                  type="button"
-                  className="ib"
-                  title={`Delete note ${i + 1}`}
-                  aria-label={`Delete note ${i + 1}`}
-                  onClick={() => keep(notes.filter((x) => x !== n))}
-                >
-                  <Icon name="x" />
-                </button>
-              </li>
-            ))}
-          </ol>
+          <Stage f={f} look={look} setLook={setLook} notes={notes} onSpot={add} zoomOn={root} />
         )}
-        {failed && <p role="alert">{failed}</p>}
-        <div className="cv-send">
-          <button type="button" onClick={() => add(null)}>
-            Add a note
-          </button>
-          {notes.length > 0 && (
-            <button
-              type="button"
-              className="primary"
-              disabled={written.length === 0 || sending}
-              onClick={() => void send()}
-            >
-              Send to the agent
-            </button>
-          )}
-        </div>
+        {other?.kind === "chart" ? (
+          <ChartStage f={other} tool="zoom" />
+        ) : (
+          other && (
+            <Stage f={other} look={look} setLook={setLook} notes={[]} onSpot={null} zoomOn={null} />
+          )
+        )}
       </div>
+      <AskNotes
+        notes={notes.map((n) => ({
+          id: n.id,
+          label: n.pick?.label ?? "",
+          placed: n.at !== null || n.pick !== undefined,
+          text: n.text,
+        }))}
+        hint={
+          picture
+            ? "Click the picture to ask about a spot or leave a note there. Drag to move it, scroll to zoom."
+            : f.kind === "chart"
+              ? "Click a point or a slice to ask about it. Explain asks about the whole chart."
+              : "Ask about it, or write what to change."
+        }
+        failed={failed}
+        busy={sending || (f.kind === "chart" && !chart.spec)}
+        whole
+        onText={(id, text) => keep(notes.map((n) => (n.id === id ? { ...n, text } : n)))}
+        onDrop={(id) => keep(notes.filter((n) => n.id !== id))}
+        onAdd={() => add(null)}
+        onAsk={(intent, ids) => void send(intent, ids)}
+      />
+    </div>
+  );
+}
+
+/** A chart in its box, or why it is not there. */
+function ChartStage(p: {
+  f: Figure;
+  tool: "zoom" | "select";
+  pins?: readonly (Pin | null)[];
+  fit?: number;
+  onPick?: (picked: Picked) => void;
+}) {
+  const { f, ...rest } = p;
+  const { spec, why } = useSpec(f.url, true);
+  return (
+    <div className="cv-stage of-chart">
+      {spec ? (
+        <Chart title={f.title} spec={spec} {...rest} />
+      ) : (
+        <p role="status">{why || "Loading…"}</p>
+      )}
     </div>
   );
 }
@@ -457,5 +541,15 @@ async function marked(f: Figure, notes: readonly Note[]): Promise<Pic> {
     g.fillText(String(i + 1), x, y);
   });
   const url = c.toDataURL("image/jpeg", 0.92);
+  return { media_type: "image/jpeg", data: url.slice(url.indexOf(",") + 1), name: f.title };
+}
+
+/** The chart of `f` as a picture with the notes' numbers on it, as the message carries it. */
+async function drawn(f: Figure, spec: Spec, notes: readonly Note[]): Promise<Pic> {
+  const url = await pictureOf(
+    spec,
+    "jpeg",
+    notes.map((n) => n.pick?.pin ?? null),
+  );
   return { media_type: "image/jpeg", data: url.slice(url.indexOf(",") + 1), name: f.title };
 }

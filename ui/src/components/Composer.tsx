@@ -145,7 +145,9 @@ export default function Composer(p: {
             p.slip
               ? "A tool call waits: Ctrl+Enter approves, Esc denies, or type to deny it"
               : p.start
-                ? "Describe a fix or a feature"
+                ? p.start?.mode === "analysis"
+                  ? "Ask about your data, or name a file to look into"
+                  : "Describe a fix or a feature"
                 : p.turnRuns
                   ? "Add something while they work"
                   : "Message the team, @ for files, / for commands"

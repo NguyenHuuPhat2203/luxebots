@@ -46,6 +46,7 @@ import type { Trust } from "../repo/trust.ts";
 import { type Handle, isAbort } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 import { errorText, fixed, isDir } from "../std/compat.ts";
+import type { Analyses } from "./analyses.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Changes } from "./changes.ts";
 import type { Copies } from "./copies.ts";
@@ -82,8 +83,8 @@ export interface SayOptions {
   mode?: Mode;
 }
 
-/** Who a human gives a new task to: the developer alone, or the whole team (the gated flow). */
-export type Mode = "one" | "team";
+/** Who a human gives a new task to: the developer alone, the developer as a data analyst, or the whole team (the gated flow). */
+export type Mode = "one" | "analysis" | "team";
 
 /** A human's answer to a slip of a chat, as the answer funnel (`ui/slips.ts`) hands it over. */
 export interface ChatSlipAnswer {
@@ -143,9 +144,10 @@ export function classify<D>(
   return flow === "start" ? "start" : "developer";
 }
 
-/** The router's `route` with who the human asked for: `team` starts a feature, `one` never does; an answer to a gate or a question for a department goes where the router says. */
+/** The router's `route` with who the human asked for: `team` starts a feature, `one` never does; an answer to a gate or a question for a department goes where the router says. `analysis` is always the developer's. */
 export function asked(route: Route, mode: Mode | null): Route {
   if (mode === "team") return { ...route, department: IT, flow: "start" };
+  if (mode === "analysis") return { ...route, department: IT, flow: "none" };
   return mode === "one" && route.flow === "start" ? { ...route, flow: "none" } : route;
 }
 
@@ -170,6 +172,8 @@ export interface LobbyOptions {
   changes?: (DeveloperDeps["changes"] & Pick<Changes, "held" | "noting" | "answer">) | null;
   /** Where the figures of the chats' developers are shown; null: nowhere. */
   canvas?: DeveloperDeps["canvas"];
+  /** Which chats are analysis tasks, for good once their first message said so; null: none is. */
+  analyses?: Pick<Analyses, "has" | "add"> | null;
   /** The copies of the repo that chats work in; null: every chat works in the repo. */
   copies?: Pick<Copies, "enter" | "where"> | null;
   /** The tool calls waiting for a human (`Context` forgets a chat's grants through the same one). */
@@ -213,6 +217,7 @@ export class Lobby {
   private readonly desk: Desk | null;
   /** The changes the developer's turns leave (null: this lobby keeps none). */
   private readonly changes: LobbyOptions["changes"];
+  private readonly analyses: NonNullable<LobbyOptions["analyses"]> | null;
   private readonly copies: NonNullable<LobbyOptions["copies"]> | null;
   /** The tool calls the chat's developer waits to make, and what the chat approved for itself. */
   private readonly approvals: LobbyOptions["approvals"];
@@ -230,6 +235,7 @@ export class Lobby {
     opts: LobbyOptions,
   ) {
     this.changes = opts.changes ?? null;
+    this.analyses = opts.analyses ?? null;
     this.copies = opts.copies ?? null;
     this.conductor = opts.conductor;
     const { changes, conductor } = this;
@@ -277,6 +283,7 @@ export class Lobby {
       rewinds: this.rewinds,
       changes,
       canvas: opts.canvas ?? null,
+      analyses: this.analyses,
       memory: opts.memory,
       cwd: this.cwd,
       onTrace: this.onTrace,
@@ -312,6 +319,7 @@ export class Lobby {
       id: opts.id ?? "",
       mode: opts.mode ?? null,
     };
+    if (t.mode === "analysis") this.analyses?.add(chat);
     if (!opts.followUp) this.approvals.denyForText(chat, text);
     return this.turns.start(chat, (signal) => this.turn(t, signal));
   }
@@ -421,7 +429,8 @@ export class Lobby {
     }
     const flows = this.settings.flowsOn();
     const [waiting, open] = this.gates(chat, flows);
-    const route = asked(await this.route(text, chat, waiting, open, desk !== null, signal), t.mode);
+    const mode = this.analyses?.has(chat) ? "analysis" : t.mode;
+    const route = asked(await this.route(text, chat, waiting, open, desk !== null, signal), mode);
     const o = this.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > router
     const task = newAgentTask({
       channel: chat,

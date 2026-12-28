@@ -134,6 +134,8 @@ export interface Chat {
   running: boolean;
   /** the copy of the code it works in; absent: the project's folder */
   copy?: CopyView;
+  /** an analysis task: its agent works as a data analyst (`chat/analyses.ts`) */
+  analysis?: true;
 }
 
 /** One row of GET /api/search: a /search hit, the line's channel and place, and a snippet of its text. */
@@ -681,7 +683,7 @@ export interface ChangeDiffBody {
   truncated: boolean;
 }
 
-/** GET /api/code?chat=: the files of the folder the chat works in (git's, not ignored); `copy`: that is the task's own copy of the code. */
+/** GET /api/code?chat=: the files of the folder the chat works in (git's, not ignored, and the data files it ignores); `copy`: that is the task's own copy of the code. */
 export interface CodeBody {
   files: string[];
   copy: boolean;
@@ -691,6 +693,18 @@ export interface CodeBody {
 export type CodeFileBody =
   | { text: string; hash: string; why?: undefined }
   | { text: null; why: string };
+
+/** GET /api/code/table?chat=&file=&from=&count=: some rows of a CSV or TSV file. `why`: it could not be read as a table. */
+export type TableBody =
+  | {
+      columns: string[];
+      /** the rows from `from` on, the first being 0; the line with the columns' names is none */
+      rows: string[][];
+      from: number;
+      total: number;
+      why?: undefined;
+    }
+  | { why: string };
 
 /** A commit of the project's history, as the graph draws it; `at`: when it was written (unix seconds). */
 export interface GitCommit {
@@ -896,7 +910,7 @@ export interface NoteVersion {
 export type Shots = { feature: string; shots: { name: string; note: string }[] };
 
 /**
- * One version of a figure on the Canvas (`chat/canvas.ts`): a picture, a PDF or a page an agent of the project
+ * One version of a figure on the Canvas (`chat/canvas.ts`): a picture, a chart, a PDF or a page an agent of the project
  * made. The versions of one figure share `chat` and `of`.
  */
 export interface Figure {
@@ -908,8 +922,12 @@ export interface Figure {
   of: string;
   /** its path in the repo; null: it is no file of it */
   file: string | null;
-  /** how it is drawn: an `<img>`, or a frame */
-  kind: "image" | "pdf" | "page";
+  /** how it is drawn: an `<img>`, a chart of its values (Plotly's JSON), or a frame */
+  kind: "image" | "chart" | "pdf" | "page";
+  /** the script that made it; null: not known */
+  script: string | null;
+  /** the data files it was made from: a path in the repo, or a full one outside it */
+  data: string[];
   url: string;
   /** unix s */
   at: number;

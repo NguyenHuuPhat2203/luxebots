@@ -93,7 +93,7 @@ no layer infers state from wording.
 
 ## A task's own copy of the code (2026-12-28)
 
-A new task of one agent works in a git worktree of its own (`chat/copies.ts` `Copies`), so tasks run side by side and the human's folder changes only when they say so. The page sends `place: "copy"` with the first message; the other windows (VS Code, the terminal, the chat apps) send none and work in the folder.
+A new task of one agent, unless it is an analysis (see "An analysis task" in [agents.md](agents.md)), works in a git worktree of its own (`chat/copies.ts` `Copies`), so tasks run side by side and the human's folder changes only when they say so. The page sends `place: "copy"` with the first message; the other windows (VS Code, the terminal, the chat apps) send none and work in the folder.
 
 - **Where.** `<project>/worktrees/task-<id>`, on the branch `luxebots/task-<tag>-<title>`, from the last commit of the branch the folder is on. What is not committed is not in it, and the chat says so. It is made at the chat's first developer turn (`Copies.enter`), with the repo's `[git] setup`. A copy that cannot be made ends the turn with the reason: it never falls back to the folder.
 - **The path never changes**, also after Discard, since a Claude session is bound to its folder. A fork shares the copy of its chat for the same reason. `projectDir` gives a worktree its repo's state folder, so the agents' memory is one.

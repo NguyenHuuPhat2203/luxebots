@@ -6,6 +6,7 @@ import ModelPill from "./ModelPill.tsx";
 
 const MODES: readonly [Mode, string][] = [
   ["one", "One agent"],
+  ["analysis", "Analysis"],
   ["team", "Whole team"],
 ];
 
