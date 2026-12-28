@@ -37,6 +37,7 @@ const LAYERS: Set<string>[] = [
     "brains/claude_cli",
     "repo/shadow",
     "repo/cochange",
+    "repo/files",
     "repo/worktree",
     "core/git_config",
   ]),

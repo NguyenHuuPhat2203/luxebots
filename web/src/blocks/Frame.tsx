@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type BlockState, pathParts, relPath } from "../blocks.ts";
+import type { Spot } from "../files.ts";
 import "../styles/blocks.css";
 
 /** The one clock the spinners and the running times share: it ticks every 100 ms and only while something runs. */
@@ -143,6 +144,11 @@ const ChangedFiles = createContext<(file: string) => void>(() => {});
 /** Opens a file of the open chat's change in the Changes pane. */
 export const OpenChangedFile = ChangedFiles.Provider;
 export const useOpenChangedFile = () => useContext(ChangedFiles);
+
+const AnyFile = createContext<((at: Spot) => void) | null>(null);
+/** Opens a file of the folder the open chat works in, at a line, in the Files pane; null: its code is not on this server. */
+export const OpenFile = AnyFile.Provider;
+export const useOpenFile = () => useContext(AnyFile);
 
 const Repo = createContext("");
 /** The open repo's root, for every block under it: a path inside it is shown from the root (`useRel`, `Path`). */

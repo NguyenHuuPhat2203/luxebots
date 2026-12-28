@@ -131,7 +131,7 @@ export async function fingerprint(repo: string): Promise<string | null> {
  * Relative paths, forward slashes: git's (tracked and untracked, not ignored), else a
  * walk that skips `SKIP` and stops at `WALK_LIMIT` files.
  */
-async function files(repo: string): Promise<string[]> {
+export async function files(repo: string): Promise<string[]> {
   const tracked = await git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo);
   if (tracked !== null) return nulList(tracked).sort(byCodePoint);
   const found: string[] = [];

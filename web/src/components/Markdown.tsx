@@ -1,4 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { useOpenFile, useRel } from "../blocks/Frame.tsx";
+import { fileRef } from "../files.ts";
 import Icon from "./Icon";
 import { type Block, type Inline, linkHost, parse } from "../md";
 
@@ -12,7 +14,7 @@ function Inlines(p: { nodes: Inline[] }): ReactNode {
         return <span key={i}>{n.v}</span>;
       case "code":
         // biome-ignore lint/suspicious/noArrayIndexKey: see above
-        return <code key={i}>{n.v}</code>;
+        return <Code key={i} v={n.v} />;
       case "link": {
         const host = linkHost(n.href, n.c);
         return (
@@ -36,6 +38,18 @@ function Inlines(p: { nodes: Inline[] }): ReactNode {
       }
     }
   });
+}
+
+/** Words in code marks; those that name a file of the repo, with its folder or a line, open it in the Files pane. */
+function Code({ v }: { v: string }) {
+  const open = useOpenFile();
+  const at = fileRef(useRel()(v));
+  if (!open || !at) return <code>{v}</code>;
+  return (
+    <button type="button" className="md-file" title="Open the file" onClick={() => open(at)}>
+      <code>{v}</code>
+    </button>
+  );
 }
 
 /** A fenced block: its text as written, in mono, with a Copy button. */

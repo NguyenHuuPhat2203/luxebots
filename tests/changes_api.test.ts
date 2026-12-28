@@ -148,7 +148,7 @@ test("test_the_change_of_a_chat_is_listed_while_open_gone_once_approved_and_the_
     assert.equal(await preview("this is not toml ="), null);
   }
   {
-    // a company server answers no change and no preview
+    // a company server answers no change, no preview and no files
     freshHome();
     const users = new Users(path.join(tmpDir(), "users.json"));
     const key = users.add("alice");
@@ -164,7 +164,9 @@ test("test_the_change_of_a_chat_is_listed_while_open_gone_once_approved_and_the_
         headers: { authorization: `Bearer ${key}` },
       });
       assert.equal(gone.status, 404);
-      assert.equal((await fetch(`${server.url}/api/changes?chat=${CHAT}`)).status, 401); // no key, no answer
+      for (const what of ["changes", "code"])
+        assert.equal((await fetch(`${server.url}/api/${what}?chat=${CHAT}`)).status, 401); // no key, no answer
+      assert.deepEqual(await get("/api/code"), { error: "The code is not on this server." });
     } finally {
       await server.close();
     }

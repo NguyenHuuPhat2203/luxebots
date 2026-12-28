@@ -9,6 +9,7 @@ import type { Server } from "./projects.ts";
 import { canvasRoutes } from "./routes/canvas.ts";
 import { changeRoutes } from "./routes/changes.ts";
 import { chatRoutes } from "./routes/chat.ts";
+import { codeRoutes } from "./routes/code.ts";
 import { exportRoutes } from "./routes/export.ts";
 import { featureRoutes } from "./routes/features.ts";
 import { memoryRoutes } from "./routes/memory.ts";
@@ -106,6 +107,7 @@ export function createApp(s: Server, editor: EditorEndpoint, opts: AppOptions = 
       ...chatRoutes(s),
       ...changeRoutes(s),
       ...canvasRoutes(s),
+      ...codeRoutes(s),
       ...settingsRoutes(s),
       ...memoryRoutes(s),
       [["POST"], /^\/v1\/chat\/completions$/, (req, res) => editor.completions(req, res)],

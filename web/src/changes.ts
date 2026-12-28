@@ -116,8 +116,9 @@ export function inOrder(notes: readonly LineNote[], files: readonly string[]): L
 
 const QUOTE = 200; // a line longer than this is quoted in part
 
-/** The notes as one message to the chat's developer: each with its file, its line and the line's own text. */
-export function lineNotesText(notes: readonly LineNote[]): string {
+/** The notes as one message to the chat's developer: each with its file, its line and the line's own text. `on`: what lines
+ *  they are. */
+export function lineNotesText(notes: readonly LineNote[], on = "the lines of your change"): string {
   const said = notes.map((n, i) => {
     const line = n.side === "old" ? `the removed line ${n.n}` : `line ${n.n}`;
     const quote = n.quote.trim().slice(0, QUOTE);
@@ -127,7 +128,7 @@ export function lineNotesText(notes: readonly LineNote[]): string {
       ...n.text.trim().split("\n"),
     ].join("\n   ");
   });
-  return `My notes on the lines of your change:\n\n${said.join("\n\n")}`;
+  return `My notes on ${on}:\n\n${said.join("\n\n")}`;
 }
 
 /** The two asks a pane may make at most once in `COOLDOWN` ms: the first goes at once, the rest wait and go as one. */

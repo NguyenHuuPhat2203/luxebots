@@ -22,7 +22,7 @@ Diagram: [web-ui](../diagrams/web-ui.html).
 (2026-12-27; before it the chat list was a pane and Work sat over the others. `App.tsx`, `shell.css`; the panes: `panes.ts` pure, `PaneArea.tsx`, `panes.css`, test `tests/web/panes.test.ts`.)
 
 - The screen is a grid: the bar over everything; under it the left column (324px; 76px when folded) with the human's corner under it, and the **panes** at the right.
-- The panes are Chat and its **tools**: Team, Changes, Canvas, Preview, Office. By default Chat has 0.56 of the room and the tools are one card with tabs beside it. The user may arrange them.
+- The panes are Chat and its **tools**: Team, Changes, Files, Canvas, Preview, Office. By default Chat has 0.56 of the room and the tools are one card with tabs beside it. The user may arrange them.
 - **The tree** (`panes.ts`): `Tree` is a tab group (`kind: "tabs"`: panes sharing one place, one of them shown) or a split (`dir` `row` or `col`, `kids`, `sizes` summing to 1). `Layout = {root, closed}`. Every operation (`move`, `moveToEdge`, `close`, `open`, `activate`, `resize`, `even`) returns a new layout and keeps the invariants through `tidy`: a pane is in the tree at most once; `chat` is always in the tree and cannot be closed; no empty group; a split has at least two children, and nested splits of the same direction merge; each pane is either in the tree or in `closed`.
 - **The `PANES` table**: name, default place (`home`: `main` or `tools`) and `start` (whether the default layout opens it). Adding a pane is one line here and one entry in the `body` table of `App` (TypeScript forces it).
 - **The tools put away**: the button in the chat's head or `Ctrl+\` (`toggleTools`, `localStorage["tools"]`) draws the chat alone (`chatOnly`); the saved layout is not touched, and showing any tool brings them back. A new task is always alone.
@@ -246,7 +246,7 @@ The Composer is not locked while the agent is working, and reads keys like omp (
 
 ## Changes and Preview panes
 
-(2026-11-24; `ChangesPane.tsx`, `ChangeDiff.tsx` and the pure `changes.ts`, `PreviewPane.tsx` and the pure `preview.ts`, `changes.css`, `preview.css`; tests `tests/web/changes.test.ts`, `tests/web/preview.test.ts`, `tests/changes_api.test.ts`.)
+(2026-11-24; `ChangesPane.tsx`, `ChangeDiff.tsx`, `NotedLines.tsx`, `UnsentNotes.tsx`, `useLineNotes.ts` and the pure `changes.ts`, `PreviewPane.tsx` and the pure `preview.ts`, `changes.css`, `preview.css`; tests `tests/web/changes.test.ts`, `tests/web/preview.test.ts`, `tests/changes_api.test.ts`.)
 
 **Changes** shows the change that the developer of the open chat has left in the repo, even while its turn is still running. The data comes from `GET /api/changes?chat=` (`ChangeBody`) and, for a file the user clicks, `GET /api/changes/diff?chat=&file=` (`ChangeDiffBody`); for the server see [harness-loop.md](harness-loop.md).
 
@@ -259,12 +259,29 @@ The Composer is not locked while the agent is working, and reads keys like omp (
 - **Notes on lines** (2026-12-28): a click on a line of the diff (or Enter on its number: Tab stops at the first, ↑↓ walk them) opens a field under it, and the line's number turns into the note's, in gold. A drag that selects text is no click. Notes of every file of the change are counted on the file's row and numbered down the pane, removed lines counted (`inOrder`); one left empty goes when the next is opened. They are kept for each chat while the page lives (`drafts`), and nothing is written on the server.
   - **Send to the agent** (or Ctrl+Enter in a note) is one ordinary message to the chat (`lineNotesText`: the file, the line number, the line's own text quoted, the words); a running turn gets it as a steer, and a refused one comes back to the composer. The change stands while the developer works on them, unlike the slip's **Ask for changes**, which puts every file back first. How the developer reads such a message is in its `BEHAVIOR.md`.
   - The diff read again (`follow`) moves each note to the line with its text, the nearest to where it was. A note whose line was written over, or whose change was approved or sent back, is `gone`: it is listed over the Send button and can still be sent, with its quote. A line that repeats (a lone brace) may be taken for its twin.
+  - **Whole file** opens the file in the Files pane, where any line of it takes a note.
   - A file's name on the `change` slip opens its diff here (`OpenChangedFile` of `Frame.tsx`). Which file is open in which chat is `App`'s state.
 
 **Preview** is the app the developer is building, running on this machine, in an `iframe` (`sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"`, `referrerPolicy="no-referrer"`). An address field (Enter loads), a Reload button (a new frame) and an "Open in a tab" link (for an app that does not allow embedding, such as when it sends `X-Frame-Options`).
 
 - `address()` accepts only `http` and `https` on `localhost`, `127.0.0.1`, `[::1]` (every port and path); it adds `http://` itself when it is missing (`localhost:5173`). It refuses: an account in the URL, another host, another scheme, text that is not an address, and the origin of the page itself (a frame with `allow-same-origin` is a sandbox only when the app is on another origin). The reason shows under the field (`role=alert`).
 - The first address: the one remembered for the repo (`localStorage["preview:<repo>"]`, if it is still accepted), otherwise the `[staging] url` of `checks.toml` (`StatusBody.preview`, null on the company server), otherwise the empty field.
+
+## The Files pane
+
+(2026-12-28; `FilesPane.tsx`, the pure `files.ts`, `files.css`; on the server `repo/files.ts`, `routes/code.ts`; tests `tests/code_api.test.ts`, `tests/web/files.test.ts`.)
+
+The files of the folder the open chat works in: to read, to write notes on for the agent, and to change a few words by hand. The folder is the task's own copy of the code once that is made, else the project's; the line over the tree says which.
+
+- **The server.** `GET /api/code?chat=` (`CodeBody`) lists what `repo.ts` lists: git's files, tracked and untracked, not ignored. `GET /api/code/file?chat=&file=` (`CodeFileBody`) and `PUT` of it take only a path of that list whose real place is inside the folder, so an ignored `.env`, a `..` and a link that leads out are all a 404. A file over 1 MB, or one whose bytes are not UTF-8 (a save would change bytes nobody touched), is not shown and says so. A company server has no repo on its disk: a 404 the pane shows.
+- **Saving** names the hash of the text it was made from (`base`); a file that holds something else by now is a 409 and is not written. The browser's field ends every line in LF, so `endedAs` gives each line above and below the edit its own ending back, and those between the file's usual one.
+- **The tree**: folders first; folders that hold nothing but one folder are one row. The field finds files by words of their path (the name first; Enter opens the first). A pane 720 px wide shows the tree beside the file, a narrower one shows one of the two.
+- **Notes** are those of the Changes pane (`useLineNotes`, `NotedLines`, `UnsentNotes`), on any line of any file, kept apart from the change's; the message begins "My notes on these lines:".
+- **Edit** turns the lines into a plain field (no colours, no completion), at the same place; Ctrl+S or **Save** writes it. What is typed and not saved is kept for each file while the page lives. When the file is written meanwhile, the pane says so and asks which one stays: the new one, or yours over it.
+- **Read again** (`Loader`) when the chat's turn starts or ends, its change is answered, or a tool wrote a file; not when another program writes: the tab picked again reads anew.
+- **Where a file is opened from**: a path in code marks in the transcript (`fileRef`: with a folder or a line, `src/a.ts`, `a.ts:12`; a bare `Math.floor` is none) and **Whole file** of the Changes pane, over `OpenFile` of `Frame.tsx`. A line scrolls to the middle and takes the focus. Which file is open in which chat is `App`'s state.
+- Over 3000 lines the rest is folded, unless a note or the line asked for is there.
+- Not here: a new file, a rename, a deletion, colours for the code.
 
 ## The Canvas
 
