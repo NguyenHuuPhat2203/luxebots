@@ -146,7 +146,7 @@ export const OpenChangedFile = ChangedFiles.Provider;
 export const useOpenChangedFile = () => useContext(ChangedFiles);
 
 const AnyFile = createContext<((at: Spot) => void) | null>(null);
-/** Opens a file of the folder the open chat works in, at a line, in the Files pane; null: its code is not on this server. */
+/** Opens a file of the folder the open chat works in, at a line, in the middle column; null: its code is not on this server. */
 export const OpenFile = AnyFile.Provider;
 export const useOpenFile = () => useContext(AnyFile);
 

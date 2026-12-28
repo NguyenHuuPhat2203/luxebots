@@ -131,7 +131,7 @@ export const isTyping = (text: string, images: number) => text !== "" || images 
 export const joinDraft = (restored: string, typed: string) =>
   restored && typed ? `${restored}\n\n${typed}` : restored || typed;
 
-/** Every key of the chat: what the composer reads, then the page's own (Ctrl+O in `Frame.tsx`, Ctrl+\ in `usePanes.ts`, Ctrl+B in `useSide.ts`, Ctrl+N in `App.tsx`).
+/** Every key of the chat: what the composer reads, then the page's own (Ctrl+O in `Frame.tsx`, Ctrl+\ in `usePanes.ts`, Ctrl+B in `useSide.ts`, Ctrl+N, Ctrl+P and Ctrl+W in `App.tsx`).
  *  `keys` are alternatives; each is a chord of keys pressed together. */
 export const KEYS: readonly { keys: readonly (readonly string[])[]; does: string }[] = [
   {
@@ -181,8 +181,10 @@ export const KEYS: readonly { keys: readonly (readonly string[])[]; does: string
   { keys: [["Ctrl", "O"]], does: "Open every tool block, or fold them again" },
   {
     keys: [["Ctrl", "\\"]],
-    does: "Show or hide what is beside the chat: team, changes, canvas, preview, office",
+    does: "Show or hide what is beside the chat: team, changes, files, git, canvas, office",
   },
+  { keys: [["Ctrl", "P"]], does: "Find a file and open it beside the chat" },
+  { keys: [["Ctrl", "W"]], does: "Close the open file or web page (in the desktop app)" },
   { keys: [["Ctrl", "B"]], does: "Show or hide the task list" },
   { keys: [["Ctrl", "N"]], does: "New task (in the desktop app)" },
   { keys: [["?"]], does: "This list" },

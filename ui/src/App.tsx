@@ -9,9 +9,11 @@ import CanvasPane from "./components/CanvasPane.tsx";
 import ChangesPane from "./components/ChangesPane.tsx";
 import ChatPane from "./components/ChatPane.tsx";
 import FilesPane from "./components/FilesPane.tsx";
+import FileTab from "./components/FileTab.tsx";
 import GitPane from "./components/GitPane.tsx";
 import Me from "./components/Me.tsx";
 import Memory from "./components/Memory.tsx";
+import Middle from "./components/Middle.tsx";
 import OfficePane from "./components/OfficePane.tsx";
 import PaneArea from "./components/PaneArea.tsx";
 import PreviewPane from "./components/PreviewPane.tsx";
@@ -27,7 +29,9 @@ import { desktop } from "./desktop";
 import { humanName } from "./fmt";
 import type { Spot } from "./files";
 import { chatOnly, type PaneId } from "./panes";
+import { startAddress, storeKey } from "./preview";
 import { slipSays } from "./slips";
+import { CHAT, type Tab as MiddleTab } from "./tabs";
 import {
   hiddenTabs,
   INBOX,
@@ -45,6 +49,7 @@ import { useSending } from "./useSending";
 import { useSide } from "./useSide";
 import { useSlipDock } from "./useSlipDock";
 import { useStoredText } from "./useStored";
+import { useTabs } from "./useTabs";
 import "./styles/shell.css";
 import "./styles/canvas.css";
 import "./styles/dock.css";
@@ -52,7 +57,7 @@ import "./styles/dock.css";
 /** `status`: the one GET /api/status of the page load (main.tsx asked it), null when the server did not answer it.
  *  App holds the navigation (`useNav`: the open chat), the gate in front (`useSlipDock`), the Settings sheet, what the
  *  composer picks (model, effort, who a new task goes to), and lays out the screen: the bar, the projects and their tasks,
- *  and the panes; where those sit is `usePanes`, what the open chat shows is `useChatView`, what happens when a message is
+ *  the middle column (`Middle`: the chat, and the files and pages open beside it, `useTabs`) and the panes; where those sit is `usePanes`, what the open chat shows is `useChatView`, what happens when a message is
  *  sent is `useSending`, how the chat scrolls is `Log`.
  *  In a browser beside the desktop app (`channel`) the page is one more chat channel: the tasks, the chat, its slips and
  *  the change they ask about; the other tools, the agents' memory and the settings are the app's. */
@@ -63,10 +68,21 @@ export default function App(p: { status: StatusBody | null }) {
   const { features, chats, slips, turns } = feed;
   const conns = channel ? null : feed.conns;
   const panes = usePanes(channel);
-  const { show } = panes;
+  // The tab shown in the middle column; whatever asks for the chat puts the chat's own in front.
+  const [front, setFront] = useState(CHAT);
+  const { show: showPane } = panes;
+  const show = useCallback(
+    (id: PaneId) => {
+      if (id === "chat") setFront(CHAT);
+      showPane(id);
+    },
+    [showPane],
+  );
   const side = useSide(panes.narrow);
   const nav = useNav(show, p.status?.repo ?? "");
   const { selected, setSelected, newChat } = nav;
+  const repo = p.status?.repo ?? "";
+  const tabs = useTabs(repo, selected, front, setFront);
   const admin = p.status?.admin ?? true;
   const personal = p.status?.user === "";
   // What the composer picks: kept here, because every line App sends carries it.
@@ -95,7 +111,7 @@ export default function App(p: { status: StatusBody | null }) {
     setSelected,
   });
   const { send } = sending;
-  const { setFront } = dock;
+  const { setFront: setSlip } = dock;
   useEffect(() => {
     document.title = slips.length ? `(${slips.length}) luxebots` : "luxebots";
   }, [slips.length]);
@@ -119,11 +135,11 @@ export default function App(p: { status: StatusBody | null }) {
   // The slip picked in the bell comes to the front, in the chat that owns it.
   const openSlip = useCallback(
     (id: string, chat: string | null) => {
-      setFront(id);
+      setSlip(id);
       if (chat !== null) setSelected(chat);
       else show("chat");
     },
-    [setFront, setSelected, show],
+    [setSlip, setSelected, show],
   );
   // The figure open on the Canvas, by its address ("": the list); another chat starts at its list.
   const [figure, setFigure] = useState("");
@@ -149,19 +165,44 @@ export default function App(p: { status: StatusBody | null }) {
     },
     [setFile, show],
   );
-  // The file open in each chat's Files pane (null: none), and the line it was opened at.
-  const [spots, setSpots] = useState<Record<string, Spot | null>>({});
-  const setSpot = useCallback(
-    (at: Spot | null) => setSpots((now) => ({ ...now, [selected]: at })),
-    [selected],
-  );
+  // The file last opened in the middle column, and at which line.
+  const [spot, setSpot] = useState<Spot | null>(null);
+  const { openFile: openTab, openWeb, active } = tabs;
   const openFile = useCallback(
-    (at: Spot) => {
+    (at: Spot, loose = true) => {
       setSpot({ ...at }); // the same line again scrolls to it again
-      show("files");
+      openTab(at.file, loose);
+      showPane("chat");
     },
-    [setSpot, show],
+    [openTab, showPane],
   );
+  // Files are read and changed where the code is: not on a company server, nor in a browser beside the app.
+  const hasFiles = personal && !channel;
+  const [finding, setFinding] = useState(false); // the Files pane is asked for its field
+  const find = useCallback(() => {
+    if (!hasFiles) return;
+    setFinding(true);
+    showPane("files");
+  }, [hasFiles, showPane]);
+  const found = useCallback(() => setFinding(false), []);
+  useCtrlKey("p", find);
+  const closing = useRef(() => {});
+  closing.current = () => {
+    if (desktop && active !== CHAT) document.getElementById(`mclose-${active}`)?.click(); // it asks when something is not saved
+  };
+  useCtrlKey(
+    "w",
+    useCallback(() => closing.current(), []),
+  ); // the desktop app's, as Ctrl+N
+  const openPage = () =>
+    openWeb(
+      startAddress(
+        localStorage.getItem(storeKey(repo)),
+        p.status?.preview ?? null,
+        location.origin,
+        !!desktop,
+      ),
+    );
   // The Settings sheet over the panes: its tab, `null` = shut. A bare /search or /memory pings its popover.
   const [sheet, setSheet] = useState<Tab | null>(null);
   const [ping, setPing] = useState<{ to: "search" | "memory" } | null>(null);
@@ -204,9 +245,9 @@ export default function App(p: { status: StatusBody | null }) {
     flowsMoved();
   };
 
-  // a new task has the card to itself: there is nothing of its own to show beside it yet, only the project's history
+  // a new task has the card to itself: there is nothing of its own to show beside it yet, only the project's files and history
   const git = panes.visible.has("git");
-  const alone = view.fresh && !panes.narrow && !git;
+  const alone = view.fresh && !panes.narrow && !git && !panes.visible.has("files");
   const screen = useMemo(
     () => (alone ? { ...panes, view: chatOnly(panes.view) } : panes),
     [alone, panes],
@@ -218,39 +259,86 @@ export default function App(p: { status: StatusBody | null }) {
     setSelected(selected);
   };
 
+  // The chat, as the middle column shows it: behind another tab it is not on screen.
+  const seen = useMemo(() => {
+    const visible = new Set(panes.visible);
+    if (active !== CHAT) visible.delete("chat");
+    return { ...panes, show, visible };
+  }, [panes, show, active]);
+  const chat = () => (
+    <ChatPane
+      feed={feed}
+      nav={nav}
+      panes={seen}
+      strip={!channel}
+      view={view}
+      dock={dock}
+      sending={sending}
+      admin={admin}
+      composer={{
+        pick,
+        onPick: setPick,
+        hasText: composerHasText,
+        onTyping: setComposerHasText,
+        onOpen: open,
+        setup: p.status?.setup ?? null,
+      }}
+      start={{
+        name,
+        mode,
+        onMode: personal ? setMode : null,
+        place,
+        onPlace: canCopy ? setPlace : null,
+        teamOn: status?.flows ?? true,
+        onTurnOn: admin ? () => void turnTeamOn() : null,
+        signedOut: status?.logged_in === false && admin,
+        onSignIn: channel ? null : () => setSheet("account"),
+      }}
+    />
+  );
+  /** A file or a page of the middle column. */
+  const middle = (t: MiddleTab) => {
+    if (t.kind === "file")
+      return (
+        <FileTab
+          key={tabs.buffer(t.file)}
+          id={tabs.buffer(t.file)}
+          chat={selected}
+          file={t.file}
+          at={spot?.file === t.file ? spot : null}
+          subscribe={feed.subscribe}
+          onChange={() => tabs.keep(t.id)}
+          onOpen={openFile}
+          onSend={sendNotes}
+        />
+      );
+    const onMoved = (to: { url?: string; title?: string }) => {
+      if (to.url) localStorage.setItem(storeKey(repo), to.url); // where the next page starts
+      tabs.moved(t.id, to);
+    };
+    return desktop ? (
+      <BrowserPane id={t.id} url={t.url} onMoved={onMoved} onSend={sendNotes} />
+    ) : (
+      <PreviewPane url={t.url} onMoved={onMoved} />
+    );
+  };
   // What each pane shows (a pane is built only while its tab is shown). The Team pane has the jobs and the checklist, so
   // the dock above the composer leaves them out while it is on screen.
   const body: Record<PaneId, () => ReactNode> = {
-    chat: () => (
-      <ChatPane
-        feed={feed}
-        nav={nav}
-        panes={panes}
-        view={view}
-        dock={dock}
-        sending={sending}
-        admin={admin}
-        composer={{
-          pick,
-          onPick: setPick,
-          hasText: composerHasText,
-          onTyping: setComposerHasText,
-          onOpen: open,
-          setup: p.status?.setup ?? null,
-        }}
-        start={{
-          name,
-          mode,
-          onMode: personal ? setMode : null,
-          place,
-          onPlace: canCopy ? setPlace : null,
-          teamOn: status?.flows ?? true,
-          onTurnOn: admin ? () => void turnTeamOn() : null,
-          signedOut: status?.logged_in === false && admin,
-          onSignIn: channel ? null : () => setSheet("account"),
-        }}
-      />
-    ),
+    chat: () =>
+      channel ? (
+        chat()
+      ) : (
+        <Middle
+          tabs={tabs}
+          dot={stands.get(selected)?.waiting ? "waits" : view.turnRuns ? "works" : null}
+          onFind={hasFiles ? find : null}
+          onPage={openPage}
+          tools={alone || panes.narrow ? null : { on: panes.tools, toggle: panes.toggleTools }}
+          chat={chat()}
+          view={middle}
+        />
+      ),
     work: () => <WorkPane feed={feed} nav={nav} view={view} admin={admin} openSlip={openSlip} />,
     changes: () => (
       <ChangesPane
@@ -268,9 +356,10 @@ export default function App(p: { status: StatusBody | null }) {
         key={selected}
         chat={selected}
         subscribe={feed.subscribe}
-        at={spots[selected] ?? null}
-        onOpen={setSpot}
-        onSend={sendNotes}
+        open={tabs.tabs.reduce((at, t) => (t.id === active && t.kind === "file" ? t.file : at), "")}
+        onOpen={(file, loose) => openFile({ file }, loose)}
+        find={finding}
+        onFound={found}
       />
     ),
     git: () => (
@@ -294,11 +383,6 @@ export default function App(p: { status: StatusBody | null }) {
         }}
       />
     ),
-    preview: () => {
-      const at = { repo: feed.me?.repo ?? "", declared: p.status?.preview ?? null };
-      if (!desktop) return <PreviewPane {...at} />;
-      return <BrowserPane key={at.repo} {...at} chat={selected} onSend={sendNotes} />;
-    },
     office: () => <OfficePane feed={feed} view={view} />,
   };
 
@@ -306,7 +390,7 @@ export default function App(p: { status: StatusBody | null }) {
     <RepoRoot value={chats.find((c) => c.id === selected)?.copy?.dir ?? feed.me?.repo ?? ""}>
       <OpenFigure value={channel ? null : openFigure}>
         <OpenChangedFile value={openChangedFile}>
-          <OpenFile value={personal && !channel ? openFile : null}>
+          <OpenFile value={hasFiles ? openFile : null}>
             <div className="app" data-side={side.open || undefined}>
               {/* outside the panes: the Chat pane is hidden and inert while it has no slot, which would silence it */}
               <p className="sr-only" role="status">

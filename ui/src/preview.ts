@@ -1,5 +1,5 @@
-// What the Browser pane may load: pure, no React and no DOM, so node checks it (tests/ui/preview.test.ts). In a browser the
-// pane frames the app the developer is building, which runs on this machine: an address anywhere else is refused, not framed.
+// What a web page tab may load: pure, no React and no DOM, so node checks it (tests/ui/preview.test.ts). In a browser the
+// tab frames the app the developer is building, which runs on this machine: an address anywhere else is refused, not framed.
 // In the desktop app it is a browser of its own, apart from this page, and any site loads (`anywhere`).
 
 /** An address as typed: the URL to load, or why it is refused. */
@@ -35,7 +35,7 @@ export function address(input: string, own = "", anywhere = false): Address {
   return { ok: true, url: url.href };
 }
 
-/** The address the pane opens with: the one remembered for the repo while it is still accepted, else the one the repo
+/** The address a new page starts at: the one remembered for the repo while it is still accepted, else the one the repo
  *  declares (`[staging] url`), else none (an empty field). */
 export function startAddress(
   saved: string | null,

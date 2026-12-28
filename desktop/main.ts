@@ -44,7 +44,7 @@ const THEMES = {
 };
 /** What the page may use of what a browser asks its user for. */
 const PERMISSIONS = ["notifications", "clipboard-sanitized-write", "fullscreen"];
-/** The pages of the Browser pane: their own cookies and storage, none of luxebots' (`ui/src/components/BrowserPane.tsx`). */
+/** The web pages opened beside the chat: their own cookies and storage, none of luxebots' (`ui/src/components/BrowserPane.tsx`). */
 const BROWSER = "persist:browser";
 const isWeb = (url: string) => /^https?:\/\//i.test(url);
 
@@ -83,7 +83,7 @@ function createWindow(): BrowserWindow {
     webPreferences: {
       preload: path.join(import.meta.dirname, "preload.cjs"),
       plugins: true, // Chromium's own PDF viewer, for the Canvas
-      webviewTag: true, // the Browser pane; `guard` says what one may be
+      webviewTag: true, // the web pages beside the chat; `guard` says what one may be
     },
   });
   w.setMenuBarVisibility(false);
@@ -165,7 +165,7 @@ function trayMenu(): Menu {
   ]);
 }
 
-/** What a page of the web may do in the Browser pane: nothing it would ask a browser's user for, and never reach luxebots. */
+/** What a page of the web may do beside the chat: nothing it would ask a browser's user for, and never reach luxebots. */
 function fenceBrowser(): void {
   const web = session.fromPartition(BROWSER);
   web.setPermissionRequestHandler((_page, _permission, answer) => answer(false));
@@ -174,7 +174,7 @@ function fenceBrowser(): void {
   web.webRequest.onBeforeRequest({ urls }, (_request, answer) => answer({ cancel: true }));
 }
 
-/** Where a page may go: luxebots' own window stays on luxebots, a page of the Browser pane anywhere on the web. */
+/** Where a page may go: luxebots' own window stays on luxebots, a page opened beside the chat anywhere on the web. */
 function guard(page: WebContents): void {
   const web = page.getType() === "webview";
   page.setWindowOpenHandler(({ url }) => {

@@ -1,4 +1,4 @@
-// Notes on the parts of a page in the Browser pane: pure, no React and no DOM, so node checks it (tests/ui/pointing.test.ts).
+// Notes on the parts of a page in a web page tab: pure, no React and no DOM, so node checks it (tests/ui/pointing.test.ts).
 // What runs in the page itself is `overlay.ts`.
 
 /** A part of a page the human clicked, as an agent finds it in the code. */

@@ -42,6 +42,8 @@ export default function ChatPane(p: {
   >;
   nav: Pick<Nav, "selected" | "jump" | "clearJump" | "jumpTo">;
   panes: Pick<PanesApi, "offered" | "visible" | "show" | "tools" | "toggleTools">;
+  /** the middle column's strip is over it, and has the button of the tools */
+  strip: boolean;
   view: Pick<
     ChatView,
     | "fids"
@@ -122,8 +124,8 @@ export default function ChatPane(p: {
             about={about}
             selected={selected}
             tools={panes.tools}
-            toolsName={panes.offered.length > 2 ? "Tools" : PANES[panes.offered[1]].title}
-            onTools={panes.toggleTools}
+            toolsName={PANES[panes.offered[1]].title}
+            onTools={p.strip ? null : panes.toggleTools}
             onStop={view.turnRuns ? s.onStop : null}
             admin={p.admin}
             onSend={s.send}
