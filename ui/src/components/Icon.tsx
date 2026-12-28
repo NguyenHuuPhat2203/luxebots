@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 export type IconName =
   | "sun"
   | "moon"
+  | "chart-line"
   | "check"
   | "x"
   | "chevron-right"

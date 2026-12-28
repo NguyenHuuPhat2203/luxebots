@@ -7,6 +7,7 @@ import type { ClaudeAuth } from "../brains/auth.ts";
 import { type Brain, Shaped, Unsupported } from "../brains/brain.ts";
 import type { Meter } from "../brains/meter.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
+import { Analyses } from "../chat/analyses.ts";
 import { Approvals } from "../chat/approvals.ts";
 import { AutoResearch } from "../chat/autoresearch.ts";
 import { Canvas } from "../chat/canvas.ts";
@@ -314,6 +315,8 @@ export interface Project {
   readonly changes: Changes;
   /** The figures its agents made (the Canvas pane). */
   readonly canvas: Canvas;
+  /** Which chats are analysis tasks. */
+  readonly analyses: Analyses;
   /** The copies of the code that tasks work in; null on a company server, whose repo is not on its disk. */
   readonly copies: Copies | null;
   readonly channels: Channels;
@@ -425,14 +428,15 @@ const SHARED = "this chat works in the same copy of the code as the one it was f
 /**
  * A new chat forked from `chat` at its message at log row `row` (`Context.fork`; a `ForkRefused` says why
  * it cannot be): when the chat has a change open, the new one says once that the change stays where it is.
- * A chat that works in a copy of the code shares it with its fork.
+ * A chat that works in a copy of the code shares it with its fork, and an analysis is forked into one.
  */
 export async function fork(
-  p: Pick<Project, "context" | "changes" | "channels" | "copies">,
+  p: Pick<Project, "analyses" | "context" | "changes" | "channels" | "copies">,
   chat: string,
   row: number,
 ): Promise<ForkBody> {
   const forked = p.context.fork(chat, row);
+  if (p.analyses.has(chat)) p.analyses.add(forked.channel);
   if (p.copies?.view(chat)) {
     p.copies.share(chat, forked.channel);
     await p.channels.notify(forked.channel, SHARED);
@@ -676,6 +680,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
         asked: (chat) => log.load(chat).filter((m) => m.type === "human"),
         notify: (chat, text) => channels.notify(chat, text),
       });
+  const analyses = new Analyses(path.join(w.place.dir, "analyses.json"));
   const changes = new Changes(w.db, w.place.dir, repo, channels, w.memory.harness, copies);
   const approvals = new Approvals(channels, path.join(w.place.dir, "web.json"), (wait) =>
     shared.slots.away(wait),
@@ -686,6 +691,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
     settings: w.settings,
     changes,
     canvas: w.canvas,
+    analyses,
     copies,
     approvals,
     rewinds: w.rewinds,
@@ -742,7 +748,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
   const subagents = new Subagents(fleet, steering, orch, (chat, text, { shown, kit }) =>
     steer({ lobby, steering, channels, queue }, chat, text, { kit, shown }),
   );
-  return { changes, copies, approvals, steering, lobby, queue, context, subagents };
+  return { analyses, changes, copies, approvals, steering, lobby, queue, context, subagents };
 }
 
 /** What only a personal install has, its repo being on its disk: the scheduled runs and the optimise loop. */

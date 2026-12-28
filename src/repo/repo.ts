@@ -20,6 +20,8 @@ const SKIP = new Set([
 ]); // biome-ignore format: one line per few names
 const WALK_LIMIT = 20_000; // files listed outside git before the walk stops
 const MAP_LINES = 150;
+const DATA_SPECS = ["csv", "tsv", "ipynb"].map((ext) => `:(icase)*.${ext}`);
+const DATA_LIMIT = 500;
 const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its map)
 
 let gitExe: string | null | undefined; // `which("git")`, looked up once; a missing git stays null for the process on purpose (installing one means a restart)
@@ -165,6 +167,20 @@ export async function files(repo: string): Promise<string[]> {
   };
   await walk(repo, "");
   return found;
+}
+
+/**
+ * The tables and notebooks git ignores, relative and with forward slashes: data is often kept out of git, and its
+ * human looks at it all the same. A dependency's own (`SKIP`) are none of the project's. At most `DATA_LIMIT`.
+ */
+export async function ignoredData(repo: string): Promise<string[]> {
+  const found = await git(
+    ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...DATA_SPECS],
+    repo,
+  );
+  return nulList(found ?? Buffer.alloc(0))
+    .filter((f) => !f.split("/").some((part) => SKIP.has(part) || part === "site-packages"))
+    .slice(0, DATA_LIMIT);
 }
 
 /**

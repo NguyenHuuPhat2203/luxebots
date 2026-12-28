@@ -124,8 +124,8 @@ export function chatRoutes(
     if (typeof images === "string") return sendJson(res, { error: images }, 400);
     if (images === null) return sendJson(res, { error: "an image is over 5 MB" }, 413);
     const { mode } = body;
-    if (mode !== undefined && mode !== "one" && mode !== "team") {
-      return sendJson(res, { error: 'mode must be "one" or "team"' }, 400);
+    if (mode !== undefined && mode !== "one" && mode !== "analysis" && mode !== "team") {
+      return sendJson(res, { error: 'mode must be "one", "analysis" or "team"' }, 400);
     }
     const { place } = body;
     if (place !== undefined && place !== "copy" && place !== "folder") {
@@ -193,6 +193,7 @@ export function chatRoutes(
       ...c,
       running: p.lobby.running(c.id),
       copy: p.copies?.view(c.id) ?? undefined,
+      analysis: p.analyses.has(c.id) || undefined,
     }));
     sendJson(res, rows);
   }

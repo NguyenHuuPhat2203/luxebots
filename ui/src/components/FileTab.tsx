@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { ChannelMsg, CodeFileBody } from "../../../src/core/wire.ts";
 import { call, jsonInit } from "../api.ts";
 import { Path } from "../blocks/Frame.tsx";
@@ -17,6 +17,7 @@ import { follow, inOrder, type LineNote, lineNotesText, Loader, touches } from "
 import type { Draft } from "../compose.ts";
 import { rowsOf, type Spot } from "../files.ts";
 import { unsaved } from "../unsaved.ts";
+import { fileAt } from "../useFileText.ts";
 import { useLineNotes } from "../useLineNotes.ts";
 import Icon from "./Icon.tsx";
 import "../styles/files.css";
@@ -45,6 +46,8 @@ export default function FileTab(p: {
   onChange: () => void;
   onOpen: (at: Spot) => void;
   onSend: (draft: Draft) => void;
+  /** the switch to the file's form to read, when it has one */
+  views?: ReactNode;
 }) {
   const { id, chat, file, at, subscribe } = p;
   const host = useRef<HTMLDivElement>(null);
@@ -62,7 +65,7 @@ export default function FileTab(p: {
   useEffect(() => {
     const l = new Loader<CodeFileBody>(
       async () => {
-        const r = await call<CodeFileBody>(address(chat, file));
+        const r = await call<CodeFileBody>(fileAt("file", chat, file));
         return r.ok ? r.body : { text: null, why: r.error };
       },
       (now) => {
@@ -251,7 +254,7 @@ export default function FileTab(p: {
     const version = b.model.getAlternativeVersionId();
     const text = textOf(made.kit, b);
     const r = await call<{ hash: string }>(
-      address(chat, file),
+      fileAt("file", chat, file),
       jsonInit("PUT", { text, base: over?.hash ?? b.base }),
     );
     setSaving(false);
@@ -315,6 +318,7 @@ export default function FileTab(p: {
         >
           Save
         </button>
+        {p.views}
       </div>
       {(failed || (why && disk)) && (
         <p className="fl-why" role="alert">
@@ -400,9 +404,6 @@ export default function FileTab(p: {
     </section>
   );
 }
-
-const address = (chat: string, file: string) =>
-  `/api/code/file?chat=${encodeURIComponent(chat)}&file=${encodeURIComponent(file)}`;
 
 const textOf = (kit: Kit, b: Buffer) =>
   plain(b.model.getValue(kit.editor.EndOfLinePreference.LF, true));

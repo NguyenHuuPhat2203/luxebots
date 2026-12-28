@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readNotebook } from "../../ui/src/notebook.ts";
+
+const code = (outputs: unknown[], more = {}) => ({
+  cell_type: "code",
+  source: ["import x\n", "x.run()"],
+  outputs,
+  ...more,
+});
+
+test("test_a_notebook_is_its_cells_with_the_best_form_of_each_output", () => {
+  const rich = (data: Record<string, unknown>) => ({ output_type: "display_data", data });
+  const cells = readNotebook(
+    JSON.stringify({
+      cells: [
+        { cell_type: "markdown", source: "# Loss" },
+        code(
+          [
+            { output_type: "stream", text: ["one\n", "\u001b[31mtwo\u001b[0m"] },
+            rich({ "text/plain": "<Figure>", "image/png": "QUJD\n" }),
+            rich({ "text/html": "<table>", "text/plain": ["a  b\n", "1  2"] }),
+            rich({
+              "application/vnd.plotly.v1+json": { data: [{ y: [1] }] },
+              "text/html": "<div>",
+            }),
+            rich({ "text/html": "<script>" }), // nothing here can show it
+            { output_type: "error", ename: "KeyError", evalue: "'a'", traceback: [] },
+          ],
+          { execution_count: 7 },
+        ),
+        { cell_type: "raw", source: "r" },
+        { source: 5 },
+      ],
+    }),
+  );
+  assert.deepEqual(cells, [
+    { kind: "markdown", source: "# Loss", run: null, outputs: [] },
+    {
+      kind: "code",
+      source: "import x\nx.run()",
+      run: 7,
+      outputs: [
+        { t: "text", v: "one\ntwo", failed: false },
+        { t: "image", src: "data:image/png;base64,QUJD" },
+        { t: "text", v: "a  b\n1  2", failed: false },
+        { t: "chart", spec: { data: [{ y: [1] }] } },
+        { t: "text", v: "KeyError: 'a'", failed: true },
+      ],
+    },
+    { kind: "raw", source: "r", run: null, outputs: [] },
+    { kind: "raw", source: "", run: null, outputs: [] },
+  ]);
+  for (const text of ["", "[]", "null", "not json", '{"worksheets": []}'])
+    assert.equal(readNotebook(text), null, text);
+});

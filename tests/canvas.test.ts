@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Canvas } from "../src/chat/canvas.ts";
@@ -127,6 +127,9 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
   writeFileSync(path.join(dir, "secret.svg"), SVG);
   writeFileSync(path.join(repo, "notes.txt"), "x");
   writeFileSync(path.join(repo, "report.pdf"), "pdf");
+  writeFileSync(path.join(repo, "settings.json"), '{"data": 1}');
+  writeFileSync(path.join(repo, "plot.py"), "x");
+  writeFileSync(path.join(dir, "raw.csv"), "a\n1\n");
   const make = () =>
     new Canvas({ dir: path.join(dir, "canvas"), shots, chatOf: (f) => (f === "f1" ? CHAT : null) });
   const canvas = make();
@@ -139,6 +142,10 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
     [{ title: "x", file: "../secret.svg" }, /outside the repo/],
     [{ title: "x", file: "notes.txt" }, /not one of \.png/],
     [{ title: "x", file: "gone.png" }, /no such file/],
+    [{ title: "x", file: "settings.json" }, /settings\.json is not a Plotly figure/],
+    [{ title: "x", chart: '{"data": [NaN]}' }, /not a Plotly figure/],
+    [{ title: "x", chart: { data: [] }, script: "gone.py" }, /no such file: gone\.py/],
+    [{ title: "x", chart: { data: [] }, data_files: ["gone.csv"] }, /no such file: gone\.csv/],
   ];
   for (const [args, why] of refused)
     assert.match(await tool.handler(args), why, JSON.stringify(args));
@@ -146,6 +153,29 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
     await tool.handler({ title: "Report", file: "report.pdf" }),
     /"Report", version 1 \([0-9a-f]+\.pdf\)$/,
   );
+  // a chart is its values, and knows its script and its data, in the repo or outside it
+  const made = { script: "plot.py", data_files: ["../raw.csv", path.join(repo, "notes.txt")] };
+  const loss = { title: "Loss", chart: { data: [{ y: [3, 1] }], layout: {} } };
+  assert.match(await tool.handler({ ...loss, ...made }), /version 1 \([0-9a-f]+\.json\)$/);
+  const chart = () => canvas.list().filter((f) => f.title === "Loss");
+  const outside = realpathSync(path.join(dir, "raw.csv")).replaceAll("\\", "/");
+  assert.deepEqual(
+    [chart()[0].kind, chart()[0].script, chart()[0].data],
+    ["chart", "plot.py", [outside, "notes.txt"]],
+  );
+  const next = { title: "Loss", chart: JSON.stringify({ data: [{ y: [3, 2] }] }) }; // a model may send it as text
+  assert.match(await tool.handler(next), /version 2/);
+  assert.deepEqual(chart()[0].script, "plot.py"); // nothing said: made as the version before
+  for (const f of chart()) canvas.remove(f.id ?? 0);
+  // of a change's JSON only a file named as a chart is one, and only when it is
+  writeFileSync(path.join(repo, "a.plotly.json"), '{"data": []}');
+  writeFileSync(path.join(repo, "b.plotly.json"), "{}");
+  canvas.collect("f1", repo, ["a.plotly.json", "b.plotly.json", "settings.json"]);
+  assert.deepEqual(
+    canvas.list().flatMap((f) => (f.kind === "chart" ? [f.file] : [])),
+    ["a.plotly.json"],
+  );
+  for (const f of canvas.list()) if (f.kind === "chart") canvas.remove(f.id ?? 0);
   assert.match(await tool.handler({ title: "Board", html: "<h1>1</h1>" }), /version 1/);
   assert.match(await tool.handler({ title: "Board", html: "<h1>2</h1>" }), /version 2/);
   assert.match(await tool.handler({ title: "Board", html: "<h1>2</h1>" }), /version 2/); // the same again

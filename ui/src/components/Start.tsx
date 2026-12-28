@@ -4,22 +4,26 @@ import { type Mode, type Place, TEAM } from "../types.ts";
 
 /** Over the composer of a new task: the team, and the question. The ones who will not work on it are greyed. */
 export function Hello(p: { name: string; mode: Mode }) {
+  const what = p.mode === "analysis" ? "What should we look into" : "What should we build";
   return (
     <div className="hello">
       <div className="gang" aria-hidden>
         {TEAM.map((r) => (
-          <span key={r} className={p.mode === "one" && r !== DEVELOPER ? "face away" : "face"}>
+          <span key={r} className={p.mode !== "team" && r !== DEVELOPER ? "face away" : "face"}>
             <Avatar name={r} size={52} />
           </span>
         ))}
       </div>
-      <h1>{p.name ? `What should we build, ${p.name}?` : "What should we build?"}</h1>
+      <h1>{p.name ? `${what}, ${p.name}?` : `${what}?`}</h1>
     </div>
   );
 }
 
 const HOW =
   "The team plans, codes and tests. You approve the requirements, the plan and the result.";
+
+const ANALYSIS =
+  "One agent reads your data, computes and draws charts you can click. It works in your folder and leaves the raw data as it is.";
 
 /** Where one agent works, in words, and the button that picks the other place. */
 const WHERE: Record<Place, { how: string; other: string }> = {
@@ -69,7 +73,7 @@ export function How(p: {
         )}
       </p>
     );
-  if (p.mode === "team") return <p className="how">{HOW}</p>;
+  if (p.mode !== "one") return <p className="how">{p.mode === "team" ? HOW : ANALYSIS}</p>;
   const { onPlace } = p;
   const { how, other } = WHERE[p.place];
   return (

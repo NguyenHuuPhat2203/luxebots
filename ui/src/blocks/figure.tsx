@@ -1,5 +1,6 @@
 import { argsOfBlock, type Block } from "../blocks.ts";
 import { shownBy } from "../canvas.ts";
+import { ChartPicture } from "../components/Chart.tsx";
 import Icon from "../components/Icon.tsx";
 import { Err, Plain, useOpenFigure } from "./Frame";
 
@@ -18,9 +19,13 @@ export default function Figure({ b }: { b: Block }) {
     );
   const face = (
     <>
-      {!/\.(pdf|html)$/.test(url) && <img src={url} alt="" />}
+      {url.endsWith(".json") ? (
+        <ChartPicture url={url} />
+      ) : (
+        !/\.(pdf|html)$/.test(url) && <img src={url} alt="" />
+      )}
       <span>
-        <Icon name="image" />
+        <Icon name={url.endsWith(".json") ? "chart-line" : "image"} />
         {title}
       </span>
     </>

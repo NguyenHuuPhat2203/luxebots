@@ -6,7 +6,8 @@ export type Inline =
   | { t: "text"; v: string }
   | { t: "code"; v: string }
   | { t: "strong" | "em" | "del"; c: Inline[] }
-  | { t: "link"; href: string; c: Inline[] };
+  | { t: "link"; href: string; c: Inline[] }
+  | { t: "image"; src: string; alt: string };
 
 export type Align = "left" | "center" | "right" | null;
 export type Item = { check: boolean | null; c: Inline[]; blocks: Block[] };
@@ -24,7 +25,9 @@ const HR = /^ {0,3}([-*_])( *\1){2,} *$/;
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
 const ITEM = /^( *)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const DELIM_ROW = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-const SAFE_HREF = /^(https?:|mailto:)/i;
+export const SAFE_HREF = /^(https?:|mailto:)/i;
+/** What a link's or a picture's label is followed by: `(address "title")`. */
+const TARGET = /^\(\s*<?((?:[^\s()<>]|\([^\s()]*\))*)>?(?:\s+"[^"]*")?\s*\)/;
 const indentOf = (l: string) => l.length - l.trimStart().length;
 
 /** The blocks of a Markdown text (CRLF welcome). */
@@ -249,12 +252,20 @@ export function inline(s: string): Inline[] {
       flush();
       out.push({ t: "code", v });
       i = end + n;
+    } else if (c === "!" && s[i + 1] === "[") {
+      const close = bracketEnd(s, i + 1);
+      const m = close === -1 ? null : TARGET.exec(s.slice(close + 1));
+      if (close === -1 || !m) {
+        buf += c;
+        i++;
+        continue;
+      }
+      flush();
+      out.push({ t: "image", src: m[1], alt: plain(inline(s.slice(i + 2, close))) });
+      i = close + 1 + m[0].length;
     } else if (c === "[") {
       const close = bracketEnd(s, i);
-      const m =
-        close === -1
-          ? null
-          : /^\(\s*<?((?:[^\s()<>]|\([^\s()]*\))*)>?(?:\s+"[^"]*")?\s*\)/.exec(s.slice(close + 1));
+      const m = close === -1 ? null : TARGET.exec(s.slice(close + 1));
       if (close === -1 || !m) {
         buf += c;
         i++;
@@ -312,7 +323,15 @@ const count = (s: string, ch: string) => s.split(ch).length - 1;
 
 const plain = (nodes: Inline[]): string =>
   nodes
-    .map((n) => (n.t === "text" || n.t === "code" ? n.v : n.t === "link" ? "" : plain(n.c)))
+    .map((n) =>
+      n.t === "text" || n.t === "code"
+        ? n.v
+        : n.t === "image"
+          ? n.alt
+          : n.t === "link"
+            ? ""
+            : plain(n.c),
+    )
     .join("");
 
 /**

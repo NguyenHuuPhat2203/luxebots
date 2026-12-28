@@ -7,6 +7,7 @@ You talk to it from a web UI, a terminal, VS Code, Telegram, Discord or Slack. E
 ## What it does
 
 - **A developer agent per chat.** By default each chat has one developer: the only agent that edits files in the repo. You give it work, steer it while it runs, and keep or reject what it changed.
+- **Data analysis.** Give the agent a question about your CSV files: it computes in Python and draws charts whose points you click to have them explained or a problem traced to the data, the calculation or the drawing. Tables, notebooks and reports open in the app.
 - **Changes wait for you.** What a turn left in the repo is one change with its diff and the result of the repo's checks. Approve keeps it; Reject puts every file back as it was.
 - **A gated feature flow (optional, off by default).** A request runs through spec (business analyst), plan (tech lead), code (engineers), QA and a security review. You sign at the gates: spec, plan, change, bugs, done. A repo can declare shorter flows of its own.
 - **Checks the repo declares.** The harness runs your test, lint and build commands after an agent's work and sends a red result back to the agent before it reaches you.

@@ -1,10 +1,34 @@
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useOpenFile, useRel } from "../blocks/Frame.tsx";
 import { fileRef } from "../files.ts";
 import Icon from "./Icon";
-import { type Block, type Inline, linkHost, parse } from "../md";
+import { type Block, type Inline, linkHost, parse, SAFE_HREF } from "../md";
 
 /* The tree has no ids and never reorders under the reader: a node's place is its key. */
+
+/** Draws a picture the text names, or null when it will not. Where nothing does (a chat), a picture is a link or its words:
+ *  one from the web would tell its server that the text was read. */
+const PictureOf = createContext<((src: string, alt: string) => ReactNode) | null>(null);
+export const Pictures = PictureOf.Provider;
+
+function Picture({ src, alt }: { src: string; alt: string }): ReactNode {
+  const drawn = useContext(PictureOf)?.(src, alt);
+  if (drawn) return drawn;
+  if (!SAFE_HREF.test(src)) return alt;
+  return (
+    <a href={src} target="_blank" rel="noreferrer">
+      {alt || src}
+    </a>
+  );
+}
 
 function Inlines(p: { nodes: Inline[] }): ReactNode {
   return p.nodes.map((n, i) => {
@@ -27,6 +51,9 @@ function Inlines(p: { nodes: Inline[] }): ReactNode {
           </Fragment>
         );
       }
+      case "image":
+        // biome-ignore lint/suspicious/noArrayIndexKey: see above
+        return <Picture key={i} src={n.src} alt={n.alt} />;
       default: {
         const Tag = n.t === "strong" ? "strong" : n.t === "em" ? "em" : "del";
         return (
@@ -96,6 +123,13 @@ function Blocks(p: { blocks: Block[] }): ReactNode {
         );
       }
       case "p":
+        // a picture on a line of its own is no text: a chart may stand there, which no paragraph can hold
+        if (b.c.length === 1 && b.c[0].t === "image")
+          return (
+            <div key={key}>
+              <Inlines nodes={b.c} />
+            </div>
+          );
         return (
           <p key={key}>
             <Inlines nodes={b.c} />

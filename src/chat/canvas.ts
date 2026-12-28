@@ -1,6 +1,7 @@
 /**
  * The Canvas: the figures the agents of a project made (charts, diagrams, mockups, PDFs, pages), kept so the
- * human can zoom into them, compare their versions and write notes on them. A figure gets here in two ways: an
+ * human can zoom into them, compare their versions and write notes on them. A chart is kept as its values (Plotly's
+ * JSON), so its points can be asked about, and a figure knows the script and the data files it was made from. A figure gets here in two ways: an
  * agent shows it (`show_figure`, `tool`), or a chat's developer left a picture in its change (`collect`). Its
  * bytes are copied, named by their hash, so a version stays when its file is written again or its copy of the
  * code is discarded. QA's screenshots are listed with them and stay where they are. Kept in `<project>/canvas/`,
@@ -29,11 +30,28 @@ const KINDS: Readonly<Record<string, Figure["kind"]>> = {
   ".gif": "image",
   ".webp": "image",
   ".svg": "image",
+  ".json": "chart",
   ".pdf": "pdf",
   ".html": "page",
 };
 const kindOf = (file: string): Figure["kind"] | undefined =>
   KINDS[path.extname(file).toLowerCase()];
+
+/** What a chart's file is called in a repo, so that another JSON file of a change is not taken for one. */
+const CHART_FILE = /\.plotly\.json$/i;
+
+/** Whether `bytes` are a chart as Plotly writes it (`fig.write_json`): its traces under `data`. */
+function isChart(bytes: string): boolean {
+  try {
+    const fig = JSON.parse(bytes) as { data?: unknown } | null;
+    return Array.isArray(fig?.data) && fig.data.every((t) => typeof t === "object" && t !== null);
+  } catch {
+    return false;
+  }
+}
+
+const NO_CHART =
+  "is not a Plotly figure: JSON with its traces in the array data (NaN is not JSON: use null)";
 
 /** The largest figure kept. */
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -48,6 +66,9 @@ interface Rec {
   title: string;
   /** its path in the repo; null: the agent drew it for the Canvas only */
   file: string | null;
+  /** the script and the data files it was made from, when its agent said */
+  script?: string;
+  data?: string[];
   /** its bytes: `<hash>.<ext>` in the folder */
   name: string;
   /** unix s */
@@ -67,6 +88,12 @@ export interface CanvasDeps {
 const of = (r: Pick<Rec, "file" | "title">): string => r.file ?? r.title;
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+
+/** `file`, named from `cwd`, as it is kept: its path in the repo, a full one outside it (data often is); null: there is none. */
+function named(cwd: string, file: string): string | null {
+  const full = resolveReal(path.resolve(cwd, file));
+  return isFile(full) ? (relativeTo(resolveReal(cwd), full) ?? full).replaceAll("\\", "/") : null;
+}
 
 /** An SVG as a picture needs it: with its namespace (a browser shows nothing without), and as large as its viewBox when it says no size. */
 function asPicture(svg: string): string {
@@ -99,6 +126,8 @@ export class Canvas {
         of: of(r),
         file: r.file,
         kind: kindOf(r.name) ?? "image",
+        script: r.script ?? null,
+        data: r.data ?? [],
         url: `/api/canvas/${r.name}`,
         at: r.at,
       }),
@@ -127,6 +156,8 @@ export class Canvas {
           of: `${feature}/${name}`,
           file: null,
           kind: "image",
+          script: null,
+          data: [],
           url: `/api/features/${feature}/shots/${name}`,
           at: statSync(path.join(root, rel)).mtimeMs / 1000,
         },
@@ -152,35 +183,48 @@ export class Canvas {
   }
 
   /**
-   * The pictures among `files` (relative to `cwd`), the files a chat's change holds: each one whose bytes the
-   * Canvas has not got yet is a new version. A page is not taken: in a repo it is usually the app's own source.
+   * The pictures and the charts (`*.plotly.json`) among `files` (relative to `cwd`), the files a chat's change holds:
+   * each one whose bytes the Canvas has not got yet is a new version. A page is not taken: in a repo it is usually the
+   * app's own source.
    */
   collect(channel: string, cwd: string, files: readonly string[]): void {
-    const pictures = files.filter((f) => (kindOf(f) ?? "page") !== "page").slice(0, MAX_TAKEN);
+    const pictures = files
+      .filter((f) => CHART_FILE.test(f) || ["image", "pdf"].includes(kindOf(f) ?? ""))
+      .slice(0, MAX_TAKEN);
     for (const rel of pictures) {
       const full = path.join(cwd, rel);
       if (!isFile(full) || statSync(full).size > MAX_BYTES) continue; // deleted by the change, or too large
-      this.add(channel, { file: rel, title: null, bytes: readFileSync(full), from: rel });
+      const bytes = readFileSync(full);
+      if (kindOf(rel) === "chart" && !isChart(bytes.toString("utf-8"))) continue;
+      this.add(channel, { file: rel, title: null, bytes, from: rel });
     }
   }
 
   /**
    * One version kept: its record, and which version of its figure it is. The same bytes as the version before
-   * are no new one (a new title renames it). `title` null: the figure keeps its own, else its file's name.
+   * are no new one (a new title renames it). `title` null: the figure keeps its own, else its file's name; so it
+   * does what it was made from when nothing is said of it.
    */
   private add(
     channel: string,
-    f: { file: string | null; title: string | null; bytes: Buffer; from: string },
+    f: {
+      file: string | null;
+      title: string | null;
+      bytes: Buffer;
+      from: string;
+      script?: string;
+      data?: string[];
+    },
   ): { rec: Rec; version: number } {
     const name = `${sha256Hex(f.bytes).slice(0, 32)}${path.extname(f.from).toLowerCase()}`;
     const key = f.file ?? f.title;
     const before = this.recs.filter((r) => r.channel === channel && of(r) === key);
     const last = before.at(-1);
+    const script = f.script ?? last?.script;
+    const data = f.data ?? last?.data;
     if (last?.name === name) {
-      if (f.title !== null && f.title !== last.title) {
-        last.title = f.title;
-        this.save();
-      }
+      Object.assign(last, { title: f.title ?? last.title, script, data });
+      this.save();
       return { rec: last, version: before.length };
     }
     mkdirSync(this.d.dir, { recursive: true });
@@ -190,6 +234,8 @@ export class Canvas {
       channel,
       title: f.title ?? last?.title ?? path.basename(f.from),
       file: f.file,
+      script,
+      data,
       name,
       at: unixNow(),
     };
@@ -209,31 +255,63 @@ export class Canvas {
       description:
         "Put a figure on the Canvas, where the human zooms into it, compares its versions and writes notes on it:" +
         " a chart, a diagram, a mockup, a screenshot. Use it whenever they ask to see, draw, sketch or plot" +
-        " something. Give exactly one of: file (a png, jpg, gif, webp, svg, pdf or html file of the repo, by its" +
-        " path), svg (a whole SVG document you draw, with a viewBox and a white background) or html (a whole page," +
-        " its styles and scripts inline). svg and html are kept for the Canvas only: no file is written to the" +
-        " repo. The same file, or the same title, again is a new version.",
+        " something. Give exactly one of: file (a png, jpg, gif, webp, svg, pdf, html or .plotly.json file of the" +
+        " repo, by its path), chart (a Plotly figure as JSON: {data, layout}), svg (a whole SVG document you draw," +
+        " with a viewBox and a white background) or html (a whole page, its styles and scripts inline). Show" +
+        " numbers as a chart (chart, or a .plotly.json file written with fig.write_json): the human clicks its" +
+        " points and asks about them; html cannot be clicked. chart, svg and html are kept for the Canvas only:" +
+        " no file is written to the repo. The same file, or the same title, again is a new version. Of a figure" +
+        " made from data, name the script and the data_files: the human sees them, and a question about the" +
+        " figure is answered from them.",
       schema: {
         type: "object",
         properties: {
           title: { type: "string", description: "a few words that name the figure" },
           file: { type: "string" },
+          chart: {
+            type: "object",
+            description: "a Plotly figure: {data: [traces], layout: {...}}",
+          },
           svg: { type: "string" },
           html: { type: "string" },
+          script: { type: "string", description: "the path of the script that made it" },
+          data_files: {
+            type: "array",
+            items: { type: "string" },
+            description: "the paths of the data files it was made from",
+          },
         },
         required: ["title"],
         additionalProperties: false,
       },
       handler: async (a): Promise<string> => {
-        const [title, file, svg, html] = [a.title, a.file, a.svg, a.html].map(text);
+        const [title, file, svg, html, script] = [a.title, a.file, a.svg, a.html, a.script].map(
+          text,
+        );
+        const chart =
+          typeof a.chart === "object" && a.chart ? JSON.stringify(a.chart) : text(a.chart);
         if (title === "") return "error: title is empty";
-        if ([file, svg, html].filter((x) => x !== "").length !== 1)
-          return "error: give exactly one of file, svg and html";
+        if ([file, chart, svg, html].filter((x) => x !== "").length !== 1)
+          return "error: give exactly one of file, chart, svg and html";
+        if (chart !== "" && !isChart(chart)) return `error: chart ${NO_CHART}`;
+        const made: { script?: string; data?: string[] } = {};
+        for (const f of [script, ...(Array.isArray(a.data_files) ? a.data_files.map(text) : [])]) {
+          if (f === "") continue;
+          const kept = named(cwd, f);
+          if (kept === null) return `error: no such file: ${f}`;
+          if (f === script) made.script = kept;
+          else made.data = [...(made.data ?? []), kept];
+        }
         if (svg !== "" && !/<svg\b/.test(svg)) return "error: svg is not an SVG document";
         let shown: { file: string | null; bytes: Buffer; from: string };
         if (file === "") {
-          const bytes = Buffer.from(svg === "" ? html : asPicture(svg), "utf-8");
-          shown = { file: null, bytes, from: svg === "" ? "drawn.html" : "drawn.svg" };
+          const [drawn, from] =
+            chart !== ""
+              ? [chart, "drawn.json"]
+              : svg !== ""
+                ? [asPicture(svg), "drawn.svg"]
+                : [html, "drawn.html"];
+          shown = { file: null, bytes: Buffer.from(drawn, "utf-8"), from };
         } else {
           const full = resolveReal(path.resolve(cwd, file));
           const rel = relativeTo(resolveReal(cwd), full);
@@ -243,8 +321,10 @@ export class Canvas {
           if (!isFile(full)) return `error: no such file: ${file}`;
           if (statSync(full).size > MAX_BYTES) return `error: ${file} is larger than 20 MB`;
           shown = { file: rel, bytes: readFileSync(full), from: rel };
+          if (kindOf(rel) === "chart" && !isChart(shown.bytes.toString("utf-8")))
+            return `error: ${file} ${NO_CHART}`;
         }
-        const { rec, version } = this.add(channel, { ...shown, title });
+        const { rec, version } = this.add(channel, { ...shown, ...made, title });
         return `on the Canvas: "${title}", version ${version} (${rec.name})`;
       },
     });

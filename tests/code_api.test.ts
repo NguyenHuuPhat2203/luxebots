@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { CodeBody, CodeFileBody } from "../src/core/wire.ts";
+import type { CodeBody, CodeFileBody, TableBody } from "../src/core/wire.ts";
 import { endedAs } from "../src/repo/files.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
@@ -93,6 +93,67 @@ test("test_the_files_of_the_folder_a_chat_works_in_are_listed_read_and_saved_and
     await save("new.txt", { text: "by hand\n", base: fresh.hash }, "web:copy");
     const copy = project.copies?.where("web:copy") ?? "";
     assert.equal(readFileSync(path.join(copy, "new.txt"), "utf-8"), "by hand\n");
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_table_is_read_by_its_rows_also_one_git_ignores_and_a_report_shows_the_repos_pictures", async () => {
+  freshHome();
+  const dir = tmpDir();
+  const repo = path.join(dir, "repo");
+  mkdirSync(path.join(repo, "data"), { recursive: true });
+  mkdirSync(path.join(repo, ".venv"));
+  const put = (name: string, data: string | Buffer) => writeFileSync(path.join(repo, name), data);
+  const rows = Array.from({ length: 1200 }, (_, i) => `2026-01-01;"n;${i + 1}";${i * 2}`);
+  put("data/sales.csv", `\uFEFFday;name;value\r\n${rows.join("\r\n")}\r\n`);
+  put("data/empty.csv", "");
+  put("data/utf16.csv", Buffer.from("a,b\n", "utf16le"));
+  put(".venv/theirs.csv", "a,b\n");
+  put("run.ipynb", JSON.stringify({ cells: [], pad: "x".repeat(1_500_000) }));
+  put("loss.png", Buffer.from([0x89, 0x50, 0, 0xff]));
+  put("secret.env", "KEY=1");
+  put(".gitignore", "data/\n*.env\n.venv/\n");
+  writeFileSync(path.join(dir, "outside.csv"), "a\n");
+  git(repo, "init", "-q");
+  const { app } = personalApp(dir, new Writer(repo), { repo });
+  const server = await startServer(app);
+  const ask = (what: string, q: Record<string, string>) =>
+    fetch(`${server.url}/api/code/${what}?${new URLSearchParams({ chat: CHAT, ...q })}`);
+  const table = async (q: Record<string, string>) =>
+    (await (await ask("table", q)).json()) as TableBody;
+  try {
+    const { files } = (await (await fetch(`${server.url}/api/code?chat=`)).json()) as CodeBody;
+    assert.ok(files.includes("data/sales.csv") && files.includes("run.ipynb"));
+    assert.ok(!files.some((f) => /\.env|\.venv/.test(f)), files.join());
+
+    const file = "data/sales.csv";
+    const last = await table({ file, from: "1198", count: "100" });
+    assert.deepEqual(last, {
+      columns: ["day", "name", "value"],
+      rows: [
+        ["2026-01-01", "n;1199", "2396"],
+        ["2026-01-01", "n;1200", "2398"],
+      ],
+      from: 1198,
+      total: 1200,
+    });
+    const most = await table({ file, count: "9999" });
+    assert.ok(most.why === undefined && most.rows.length === 500); // one answer stays small
+    assert.match((await table({ file: "data/empty.csv" })).why ?? "", /empty/);
+    assert.match((await table({ file: "data/utf16.csv" })).why ?? "", /not UTF-8/);
+    assert.equal((await ask("table", { file, from: "-1" })).status, 400);
+    for (const f of ["../outside.csv", "secret.env", "loss.png", ".venv/theirs.csv", "gone.csv"])
+      assert.equal((await ask("table", { file: f })).status, 404, f);
+
+    // a notebook carries its pictures: it may be larger than a text
+    const nb = (await (await ask("file", { file: "run.ipynb" })).json()) as CodeFileBody;
+    assert.ok(nb.text !== null);
+    const png = await ask("picture", { file: "loss.png" });
+    assert.equal(png.headers.get("content-type"), "image/png");
+    assert.match(png.headers.get("content-security-policy") ?? "", /^sandbox/);
+    for (const f of ["secret.env", file, "../loss.png"])
+      assert.equal((await ask("picture", { file: f })).status, 404, f);
   } finally {
     await server.close();
   }
