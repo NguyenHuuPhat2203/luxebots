@@ -178,11 +178,11 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>When it cannot start, a message says why. The usual reason is another luxebots on the same port: close that one.</li>
 </ul>
 <h3>The app without installing (portable)</h3>
-<p>The same build makes <code>release/luxebots-&lt;version&gt;-portable.zip</code>: the same app, to unpack and run.</p>
+<p>The same build makes <code>release/luxebots-&lt;version&gt;-portable.exe</code>: the same app as one file, to open without installing.</p>
 <ul>
-  <li><strong>Start:</strong> right-click the zip, <strong>Extract All</strong>, into a folder your account can write to. Then double-click <code>luxebots.exe</code> in it. Do not start it from inside the zip.</li>
-  <li><strong>Your data</strong> is in <code>data\</code> of that folder. Nothing else on the machine is changed, unless you turn on <strong>Start with Windows</strong>.</li>
-  <li><strong>Update:</strong> quit it and unpack the new zip over the same folder; <code>data\</code> stays. <strong>Remove:</strong> turn <strong>Start with Windows</strong> off if you had it on, quit, and delete the folder.</li>
+  <li><strong>Start:</strong> put the file in a folder your account can write to and double-click it. The first time it unpacks itself into <code>luxebots-portable\</code> beside it, which takes a moment; later it starts at once.</li>
+  <li><strong>Your data</strong> is in <code>luxebots-portable\data\</code>. Outside that folder there is only a <strong>luxebots</strong> shortcut in the Start menu and what Windows keeps for its notifications, and <strong>Start with Windows</strong> if you turn it on.</li>
+  <li><strong>Update:</strong> quit it, put the new file where the old one was and open it; your data stays. <strong>From the zip of before:</strong> rename the folder you unpacked to <code>luxebots-portable</code> and put the new file beside it. <strong>Remove:</strong> turn <strong>Start with Windows</strong> off if you had it on, quit, and delete the file, the folder and the shortcut.</li>
 </ul>
 <h3>Updating Claude Code</h3>
 <p>When a newer stable Claude Code is out, the gear gets a badge and Settings › Account says which. <strong>Update Claude Code</strong> (or <code>/update</code>) runs its own <code>claude update</code> on your machine, once no agent works. luxebots never updates it by itself. The same tab links to a newer luxebots when there is one.</p>
