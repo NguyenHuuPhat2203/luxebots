@@ -215,8 +215,8 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <div class="cols">
   <div class="box">
     <h3>Anthropic: Claude plan (subscription)</h3>
-    <p>Go to Settings › Account › <strong>Use subscription</strong>. Open the sign-in link, sign in, then paste the code into the <strong>Sign-in code</strong> box.</p>
-    <p>You can also type in the web chat: <code>/login anthropic subscription</code>, then <code>/code &lt;code&gt;</code>.</p>
+    <p>Go to Settings › Account › <strong>Use subscription</strong>. Claude Code opens a window of its own and your browser: sign in there. When it is done the window closes, and you go on in luxebots as before. To cancel, close that window.</p>
+    <p>luxebots does not see the sign-in: it is Claude Code's own. You can also type <code>/login anthropic subscription</code> in the web chat. On macOS, Linux and a company server luxebots opens no window: it gives you the line to type in a terminal there.</p>
   </div>
   <div class="box">
     <h3>Anthropic: API key</h3>
@@ -226,7 +226,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <ul>
   <li><strong>OpenAI and Google</strong> only read (see Models). OpenAI runs through the Codex CLI and Google through the Antigravity CLI (<code>agy</code>), so each must be installed on the machine. With no key, they use the plan you signed in with in the CLI itself (<code>codex</code>: a ChatGPT plan; <code>agy</code>: Google AI Pro/Ultra or the free plan); luxebots never reads those sign-ins. To use a key instead, keep it in Settings › Connections › <strong>Keys &amp; tokens</strong> or type <code>/login openai api-key &lt;key&gt;</code> or <code>/login google api-key &lt;key&gt;</code> in the web chat; <code>/login openai subscription</code> and <code>/login google subscription</code> drop the key again.</li>
   <li><strong>Sign out</strong> (or <code>/logout anthropic</code>) signs out of Claude Code. <code>/logout openai</code> and <code>/logout google</code> drop the key, so the plan is used (sign out of the plan in the CLI). <code>/status</code> says, for each provider, who is signed in and how.</li>
-  <li>Keys, sign-in codes, bot tokens, Gmail's client secret and Slack webhooks are <strong>entered on the web only</strong>. Typing them through VS Code or a chat app is refused, so that secrets do not pass through someone else's server.</li>
+  <li>Keys, bot tokens, Gmail's client secret and Slack webhooks are <strong>entered on the web only</strong>. Typing them through VS Code or a chat app is refused, so that secrets do not pass through someone else's server.</li>
 </ul>
 </section>
 
@@ -865,7 +865,6 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
   <thead><tr><th>Command</th><th>Arguments</th><th>What it does</th></tr></thead>
   <tbody>
     <tr><td><code>/login</code></td><td class="wrap"><code>anthropic|openai|google subscription | api-key &lt;key&gt;</code></td><td class="wrap">Sign a provider in with its plan or an API key; one way at a time for each provider (keys on the web only).</td></tr>
-    <tr><td><code>/code</code></td><td class="wrap"><code>&lt;code&gt;</code></td><td class="wrap">Finish Anthropic's plan sign-in with the code from the link.</td></tr>
     <tr><td><code>/status</code></td><td></td><td class="wrap">Which Claude Code runs, and who is signed in with each provider.</td></tr>
     <tr><td><code>/update</code></td><td></td><td class="wrap">Update the Claude Code installed on this machine.</td></tr>
     <tr><td><code>/logout</code></td><td class="wrap"><code>anthropic|openai|google</code></td><td class="wrap">Sign Anthropic out the way in use; for OpenAI and Google, drop the key so the plan is used.</td></tr>
@@ -1052,7 +1051,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
   <li>Stop a turn: <code>/stop</code> or the <strong>Stop</strong> button. In a Slack thread the reply streams as it is written, and the bot posts a separate <strong>Stop</strong> message under it that goes away when the reply ends; a Slack direct message shows one message with the button instead of streaming.</li>
   <li>Change repo: <code>/repo</code> lists, <code>/repo &lt;n&gt;</code> switches. <code>/repo</code> and <code>/stop</code> are listed by <code>/help</code> and in the command palette; typed anywhere but a chat app's chat, they say they work there.</li>
   <li><strong>Slips</strong> have buttons: a tool slip has Approve, "Approve &lt;tool&gt; for this chat" and Deny; a change slip and a gate have Approve and Reject. Reject asks for a reason: on Telegram and Discord, the next message you type is the reason; on Slack, a dialog opens for you to type it.</li>
-  <li>luxebots' <code>/</code> commands can be typed, except sign-in (<code>/login</code>, <code>/code</code>, <code>/logout</code>) and the <code>/telegram</code>, <code>/discord</code>, <code>/slack</code> commands: type those on the web.</li>
+  <li>luxebots' <code>/</code> commands can be typed, except sign-in (<code>/login</code>, <code>/logout</code>) and the <code>/telegram</code>, <code>/discord</code>, <code>/slack</code> commands: type those on the web.</li>
   <li>Slack uses one command <code>/lux</code>, for example <code>/lux approve f1</code> or <code>/lux stop</code> (a bare <code>/lux</code> is <code>/help</code>), and only in direct messages with the bot.</li>
 </ul>
 </section>
@@ -1133,7 +1132,7 @@ npm run user -- remove bob          <span class="c"># revoked at once</span>
 npm run serve                       <span class="c"># port 8765; refuses to run while there is no user</span></code></pre>
 <ul>
   <li><strong>Signing in</strong>: a user pastes the key into the sign-in box on the web, or puts the key into the <code>apiKey</code> of the luxebots model in VS Code.</li>
-  <li><strong>Only an admin</strong> can use <code>/login</code>, <code>/code</code>, <code>/logout</code>, <code>/status</code>, <code>/update</code>, <code>/settings</code>, <code>/agents</code>, <code>/secret</code>, <code>/slack</code>, <code>/subagent</code> and <code>/autoresearch</code>, and sees the Account, Models and Connections tabs (Connections is the shared Slack bot).</li>
+  <li><strong>Only an admin</strong> can use <code>/login</code>, <code>/logout</code>, <code>/status</code>, <code>/update</code>, <code>/settings</code>, <code>/agents</code>, <code>/secret</code>, <code>/slack</code>, <code>/subagent</code> and <code>/autoresearch</code>, and sees the Account, Models and Connections tabs (Connections is the shared Slack bot).</li>
   <li><strong>Not available</strong> on the company server: Telegram and Discord, the mailbox, routines, the repo's checks, OpenAI, Google, and any file or shell on the server machine. The one chat app is the shared Slack bot: each person it maps to a server user talks to it in a direct message, never in a channel.</li>
   <li>The server listens on <code>127.0.0.1</code> only. To let other machines use it, put it behind a reverse proxy.</li>
   <li>One home runs only one app: <code>serve</code> is refused while the home has a server or a terminal chat running.</li>

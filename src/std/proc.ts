@@ -83,6 +83,30 @@ export function sink(): {
   };
 }
 
+/**
+ * Start `prog` in a console window of its own, for the human to use (Windows). It resolves with the window's process, which
+ * ends when `prog` does; after a failure the window stays until a key is pressed, so what went wrong can be read.
+ * ponytail: cmd.exe reads the line twice, so a path with `&` or `%` in it does not start.
+ */
+export function openConsole(
+  prog: string,
+  args: string[],
+  opts: { title: string; env: NodeJS.ProcessEnv },
+): Promise<ChildProcess> {
+  const shell = process.env.ComSpec ?? "cmd.exe";
+  const run = `"${shell}" /d /s /c ""${prog}" ${args.join(" ")} || pause"`;
+  const child = spawn(shell, ["/d", "/s", "/c", `"start "${opts.title}" /wait ${run}"`], {
+    env: opts.env,
+    stdio: "ignore",
+    windowsHide: true, // the shell that waits; `start` gives `prog` its own window
+    windowsVerbatimArguments: true,
+  });
+  const { promise, resolve, reject } = Promise.withResolvers<ChildProcess>();
+  child.once("spawn", () => resolve(child));
+  child.once("error", reject);
+  return promise;
+}
+
 /** Open `url` in the machine's browser; nothing happens where there is none. */
 export function openBrowser(url: string): void {
   const [cmd, args]: [string, string[]] =

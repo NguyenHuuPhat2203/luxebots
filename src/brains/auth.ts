@@ -5,26 +5,24 @@
  * `CLAUDE_CONFIG_DIR` makes it keep credentials, settings and session transcripts under
  * `configDir`, so the host's own Claude Code login is never read or touched.
  * Exactly one of two credentials exists at a time:
- * - subscription: the official OAuth flow driven through the CLI; the harness never reads
- *   or forwards the token.
+ * - subscription: the human signs in to Claude Code itself, in its own window (`signIn`);
+ *   the harness sees neither the code nor the token.
  * - Anthropic API key: kept as `anthropic.api_key` in the home's `Secrets` and passed as
  *   `ANTHROPIC_API_KEY`; the env follows the store whoever changes it (this process, or
  *   `luxebots secret` once the server's clock has looked).
  * Switching to one removes the other (`claude auth logout` on the isolated dir, or dropping
  * the key), and credential env vars the host may have set are blanked for the binary.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { PassThrough } from "node:stream";
 import { Secrets } from "../core/secrets.ts";
-import { timeout } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
-import { exec, exited } from "../std/proc.ts";
+import { exec, exited, openConsole, stop } from "../std/proc.ts";
 import { ClaudeCli } from "./claude_cli.ts";
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: stops at OSC-8 hyperlink escapes
-const URL_RE = /https:\/\/[^\s\x1b\x07]+/;
+/** What `claude` is asked for a sign-in with a plan. */
+const LOGIN = ["auth", "login", "--claudeai"];
 export const KEY_ENV = "ANTHROPIC_API_KEY";
 /** The store's name for the API key. */
 const KEY_NAME = "anthropic.api_key";
@@ -34,19 +32,6 @@ const CREDENTIAL_ENV = [KEY_ENV, "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKE
 const CLI_TIMEOUT_MS = 30_000;
 /** `loggedIn` keeps its answer this long: every chat message asks, and each ask runs the binary. */
 const LOGGED_IN_TTL_MS = 30_000;
-
-/** A child's stdout and stderr as one stream, like Python's `stderr=STDOUT`. */
-function merged(child: ChildProcess): PassThrough {
-  const out = new PassThrough();
-  let open = 2;
-  for (const s of [child.stdout, child.stderr]) {
-    s?.on("data", (d) => out.write(d));
-    s?.on("end", () => {
-      if (--open === 0) out.end();
-    });
-  }
-  return out;
-}
 
 /** What `claude auth status --json` says: the fields read here, anything else it adds kept as is. */
 interface AuthStatus {
@@ -68,7 +53,9 @@ export class ClaudeAuth {
    * without a restart and no field holds the key.
    */
   private readonly env: Record<string, string>;
-  private login: ChildProcess | null = null;
+  /** the sign-in window that is open */
+  private window: ChildProcess | null = null;
+  private readonly openWindow: typeof openConsole;
   private readonly cliTimeoutMs: number;
   private readonly fetchFn: typeof fetch;
   protected readonly secrets: Secrets;
@@ -79,7 +66,7 @@ export class ClaudeAuth {
 
   /**
    * `cli` is the Claude Code to run (default: the machine's); `cliTimeoutMs` stops one that hangs;
-   * `fetchFn` makes the one HTTP call (the key check).
+   * `fetchFn` makes the one HTTP call (the key check); `openWindow` opens the sign-in's window.
    * `secrets`: the home's store (default: the one beside `configDir`). Tests pass all of them.
    */
   constructor(
@@ -88,6 +75,7 @@ export class ClaudeAuth {
       cliTimeoutMs?: number;
       cli?: ClaudeCli;
       fetchFn?: typeof fetch;
+      openWindow?: typeof openConsole;
       secrets?: Secrets;
       /** more for every `claude` process (a test points it at a fake CLI) */
       env?: Record<string, string>;
@@ -96,6 +84,7 @@ export class ClaudeAuth {
     this.configDir = configDir;
     this.cliTimeoutMs = opts.cliTimeoutMs ?? CLI_TIMEOUT_MS;
     this.fetchFn = opts.fetchFn ?? fetch;
+    this.openWindow = opts.openWindow ?? openConsole;
     this.secrets = opts.secrets ?? Secrets.in(path.dirname(configDir));
     this.env = { ...opts.env, CLAUDE_CONFIG_DIR: configDir, DISABLE_AUTOUPDATER: "1" };
     for (const k of CREDENTIAL_ENV) this.env[k] = "";
@@ -190,52 +179,28 @@ export class ClaudeAuth {
   }
 
   /**
-   * Spawn `claude auth login`; returns the URL the human must open. The CLI then
-   * waits on stdin for the code shown after consent (`submitCode`).
+   * Claude Code's own sign-in, in a window of its own: the human signs in to it there, and nothing of that sign-in passes
+   * through luxebots. Resolves with who is signed in once the window is closed; a second call closes the first one's.
    */
-  async startLogin(): Promise<string> {
-    await this.cancelLogin();
+  async signIn(): Promise<AuthStatus> {
+    const bin = this.cli.bin();
+    if (this.window) await stop(this.window);
     mkdirSync(this.configDir, { recursive: true });
-    const child = spawn(this.cli.bin(), ["auth", "login", "--claudeai"], {
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, ...this.runEnv() },
-      windowsHide: true,
-    });
-    this.login = child;
-    const failed = new Promise<never>((_, reject) => child.once("error", reject));
-    const it = merged(child)[Symbol.asyncIterator]();
-    let buf = "";
-    for (;;) {
-      const next = await timeout(Promise.race([it.next(), failed]), 30_000);
-      if (next.done) {
-        throw new Error(`claude auth login exited: ${buf.trim().slice(0, 300)}`);
-      }
-      buf += Buffer.from(next.value).toString("utf-8");
-      const m = URL_RE.exec(buf);
-      if (m) return m[0];
-    }
-  }
-
-  async submitCode(code: string): Promise<AuthStatus> {
-    const child = this.login;
-    if (!child?.stdin) throw new Error("no login in progress; run /login first");
-    child.stdin.end(`${code.trim()}\n`);
-    try {
-      await timeout(exited(child), 60_000);
-    } finally {
-      this.login = null;
-      this.forgetLogin();
-    }
+    const env = { ...process.env, ...this.runEnv() };
+    const child = await this.openWindow(bin, LOGIN, { title: "Sign in to Claude Code", env });
+    this.window = child;
+    await exited(child);
+    if (this.window === child) this.window = null;
+    this.forgetLogin();
     return await this.status();
   }
 
-  async cancelLogin(): Promise<void> {
-    const child = this.login;
-    if (child && child.exitCode === null && child.signalCode === null) {
-      child.kill();
-      await exited(child);
-    }
-    this.login = null;
+  /** The same sign-in as a line to type in a terminal, where luxebots cannot open a window for its human. */
+  signInLine(): string {
+    const bin = this.cli.bin();
+    return process.platform === "win32"
+      ? `$env:CLAUDE_CONFIG_DIR = '${this.configDir}'; & '${bin}' ${LOGIN.join(" ")}`
+      : `CLAUDE_CONFIG_DIR='${this.configDir}' '${bin}' ${LOGIN.join(" ")}`;
   }
 
   /** Sign out of whichever method is in use. */

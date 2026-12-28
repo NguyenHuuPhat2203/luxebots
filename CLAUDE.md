@@ -13,7 +13,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `difflib.ts`: the part of Python's `difflib` the harness uses: `SequenceMatcher`, and the `FileDiff` type.
 - `redact.ts`: text with its secrets and personal data taken out: `Redactor` finds them (the store's secrets in every encoding, vendor credentials, values of secret-named keys, emails, phones, cards, IBANs, ids next to their word, public IPs, MACs, home folders, the names the machine knows) and keeps one numbering of placeholders (`[email-1]`, `[secret:github.token]`) across a whole export; pure, no I/O; lowers the risk, no guarantee.
 - `toml.ts`: a small TOML reader for a repo's `.luxebots/checks.toml` (Node has none).
-- `proc.ts`: child processes: start one (a `.cmd` too, on Windows), wait for it with a time limit while its output is gathered (`onOutput` hands over new text every 500 ms), stop it with everything it started; `openBrowser`.
+- `proc.ts`: child processes: start one (a `.cmd` too, on Windows), wait for it with a time limit while its output is gathered (`onOutput` hands over new text every 500 ms), stop it with everything it started; `openConsole` (a program in a window of its own, for the human), `openBrowser`.
 - `seal.ts`: reads back what an older luxebots sealed for this OS user (DPAPI through PowerShell on Windows): `unseal` only, for `core/secrets_migration.ts`; nothing seals any more.
 - `background.ts`: tracked fire-and-forget tasks, so tests and shutdown can wait for them (`stop` aborts them and waits).
 - `web_call.ts`: what the HTTP clients of outside services share: a JSON call that retries once on a 429, a download capped by size, and the reconnect back-off.
@@ -61,7 +61,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `meter.ts`: what the process may still use of its provider: `Meter` (the last quota reading any agent reported, and what the day has cost, in `<home>/spend.json`) and `Metered`, the brain `compose` gives every project, chat, routine and the inbox, which tells it and starts no run over the day's budget.
 - `sessions.ts`: `SessionStore` = (channel, who) → provider session id, so an agent resumes its conversation (`entries` lists them); a channel is a feature's id or a chat's, `who` a role or `department:<name>`.
 - `claude_cli.ts`: the Claude Code installed on this machine, which luxebots uses and never brings, installs or updates by itself: `findClaude` (`LUXEBOTS_CLAUDE`, PATH, `~/.local/bin`), its version, why it cannot serve a run (`problem`: missing, or older than `MIN_CLAUDE`), a newer stable one, and `update` (its own `claude update`, only when a human asks).
-- `auth.ts`: Claude Code identity isolated from the host's `~/.claude`; subscription or API key, one at a time; the run's environment is built at each use from the secret store (`runEnv`), the key is never kept in a field.
+- `auth.ts`: Claude Code identity isolated from the host's `~/.claude`; subscription or API key, one at a time; the subscription is signed in to in Claude Code's own window (`signIn`), and luxebots sees neither code nor token; the run's environment is built at each use from the secret store (`runEnv`), the key is never kept in a field.
 
 `agents/`: the agents.
 - `agents.ts`: `Agent` = a behaviour over a Brain (Template Method: `tracked`/`done` are its hooks), roles = data (personas); the callbacks lent to a run are one `RunHooks`; the feature's kinds (business analyst, coder, reviewer, tech lead); `schema` and `WRITE_TOOLS` are shared with the lobby's agents.

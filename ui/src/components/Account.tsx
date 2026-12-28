@@ -1,16 +1,14 @@
-import { useState } from "react";
 import FieldForm from "./FieldForm.tsx";
 import { quotaText, TabStatus, useResource, useRun } from "../shared.tsx";
 import type { AccountStatus } from "../../../src/core/wire.ts";
 
 /** Who is signed in and how, the quota, which Claude Code runs (with its update, when there is one), and the same
- *  `/login`, `/code`, `/logout`, `/update` lines the chat takes.
+ *  `/login`, `/logout`, `/update` lines the chat takes.
  *  The API key lives only in the field's state, and the field clears once the server answered (it keeps the key only
  *  when the request failed); a refusal such as "not an Anthropic API key" shows under the form. */
 export default function Account() {
   const { data, error, loading, load } = useResource<AccountStatus>("/api/account");
   const { busy, reply, run, label } = useRun("/api/account", load);
-  const [asked, setAsked] = useState(false); // "Use subscription" was pressed: ask for the code until signed in
   const rl = data?.rate_limit;
   const claude = data?.claude_code;
   const own = data?.luxebots;
@@ -85,25 +83,23 @@ export default function Account() {
           )}
           <section className="card">
             <h3>Use subscription</h3>
-            <p className="note">Your Claude plan. It signs the API key out.</p>
+            <p className="note">
+              Your Claude plan. Claude Code opens a window of its own and you sign in there;
+              luxebots does not see the sign-in. It signs the API key out.
+            </p>
+            {busy === "sub" && (
+              <p className="note" role="status">
+                Finish the sign-in in Claude Code's window and the browser it opened. To cancel,
+                close that window.
+              </p>
+            )}
             <button
               type="button"
               disabled={!!busy}
-              onClick={() => {
-                setAsked(true);
-                run("/login anthropic subscription", "sub");
-              }}
+              onClick={() => run("/login anthropic subscription", "sub")}
             >
               {label("sub", "Use subscription")}
             </button>
-            {asked && !data.logged_in && (
-              <FieldForm
-                fields={[{ label: "Sign-in code", placeholder: "Code from the sign-in link" }]}
-                submit={label("code", "Send code")}
-                busy={!!busy}
-                send={([code]) => run(`/code ${code}`, "code")}
-              />
-            )}
           </section>
           <section className="card">
             <h3>Use API key</h3>

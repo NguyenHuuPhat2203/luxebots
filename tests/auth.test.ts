@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -73,9 +74,8 @@ test("test_logged_in_asks_the_cli_once_for_calls_close_together_and_again_after_
     await askedAgain("dropApiKey");
     await a.setApiKey("sk-ant-good");
     await askedAgain("setApiKey");
-    await a.startLogin();
-    await a.submitCode("123");
-    await askedAgain("submitCode");
+    await a.signIn();
+    await askedAgain("signIn");
     assert.equal(asked, 4);
   }
 
@@ -203,40 +203,65 @@ test("test_an_api_key_replaces_the_subscription_follows_the_store_and_a_failed_l
   }
 });
 
-test("test_a_login_gives_its_url_takes_its_code_and_is_stopped_when_waiting_or_when_the_cli_says_no_url", async () => {
+test("test_a_sign_in_happens_in_claude_codes_own_window_and_ends_when_that_closes", async () => {
   {
-    // start login gives the url and submit code sends the code to the cli
+    // it is asked for in luxebots' own config folder, and a second one closes the first one's window
+    const dir = path.join(tmpDir(), "claude");
+    const opened: { args: string[]; dir?: string; child: ChildProcess }[] = [];
     const cli = fakeCli();
-    const a = cli.auth(path.join(tmpDir(), "claude"));
-    assert.equal(await a.startLogin(), "https://claude.ai/oauth/authorize?x=1");
-    assert.deepEqual(cli.calls()[0], ["auth", "login", "--claudeai"]);
-    const status = await a.submitCode("  abc-123 \n");
-    assert.equal(cli.code(), "abc-123\n");
-    assert.equal(status.loggedIn, true);
-    await assert.rejects(a.submitCode("again"), /no login in progress/);
+    const a = cli.auth(dir, {
+      openWindow: async (_prog, args, { env }) => {
+        const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+          stdio: "ignore",
+        });
+        opened.push({ args, dir: env.CLAUDE_CONFIG_DIR, child });
+        return child;
+      },
+    });
+    const first = a.signIn();
+    await until(() => opened.length === 1, "the first window");
+    const second = a.signIn();
+    await until(() => opened.length === 2, "the second window");
+    assert.equal((await first).loggedIn, true); // its window was closed
+    assert.ok(!alive(opened[0].child.pid as number));
+    assert.ok(alive(opened[1].child.pid as number));
+    opened[1].child.kill(); // the human closes it
+    assert.equal((await second).loggedIn, true);
+    assert.deepEqual(
+      opened.map((o) => [o.args, o.dir]),
+      Array(2).fill([["auth", "login", "--claudeai"], dir]),
+    );
   }
 
   {
-    // start login stops the login still waiting and cancel login ends it
-    const pidFile = path.join(tmpDir(), "pid");
-    const js = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); console.log('https://claude.ai/x'); setInterval(() => {}, 1000)`;
-    const cli = fakeCli({ js });
-    const a = cli.auth(path.join(tmpDir(), "claude"));
-    assert.equal(await a.startLogin(), "https://claude.ai/x");
-    const first = Number(readFileSync(pidFile, "utf-8"));
-    writeFileSync(pidFile, "");
-    await a.startLogin(); // a second login first stops the one waiting
-    await until(() => !alive(first), "the first login's stop");
-    await a.cancelLogin();
-    await until(() => !alive(Number(readFileSync(pidFile, "utf-8"))), "the second login's stop");
-    await assert.rejects(a.submitCode("x"), /no login in progress/);
-  }
-
-  {
-    // start login names what the cli said when it exits without a url
-    const cli = fakeCli({ js: "console.log('no luck'); process.exit(1)" });
-    const a = cli.auth(path.join(tmpDir(), "claude"));
-    await assert.rejects(a.startLogin(), /claude auth login exited: no luck/);
+    // the command says where to sign in and how it ended; a company server's admin gets the line to type
+    const said: string[] = [];
+    let signsIn = true;
+    class WindowAuth extends FakeAuth {
+      override async signIn() {
+        this.ok = signsIn;
+        return { loggedIn: signsIn, email: "me@x" };
+      }
+    }
+    const auth = new WindowAuth();
+    const say = async (_chat: string, text: string): Promise<void> => void said.push(text);
+    const own = new Commands([authCommands(auth, Secrets.in(tmpDir()))], say);
+    const company = new Commands([authCommands(auth, null)], say);
+    const type = async (c: Commands) => {
+      auth.ok = false;
+      said.length = 0;
+      await c.run("/login anthropic subscription", WEB);
+      return said;
+    };
+    assert.match((await type(company)).join("\n"), /in a terminal .*\n.*auth login --claudeai$/);
+    if (process.platform === "win32") {
+      assert.deepEqual(await type(own), [
+        "Claude Code opened a window of its own: sign in there.",
+        "anthropic: using the subscription as me@x",
+      ]);
+      signsIn = false;
+      assert.match((await type(own))[1], /not signed in, the window was closed/);
+    }
   }
 
   {

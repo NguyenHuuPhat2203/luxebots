@@ -109,13 +109,9 @@ test("test_secrets_and_apps_commands_are_refused_where_they_are_not_the_owners",
     freshHome();
     const web = (what: string) => `${what} go in the web UI`;
     for (const via of ["editor", "app"] as const) {
-      assert.equal(secretRefusal("/login api sk-ant-x", via), web("/login, /code and keys"));
-      assert.equal(secretRefusal("/login subscription", via), web("/login, /code and keys"));
-      assert.equal(secretRefusal("/code 123", via), web("/login, /code and keys"));
-      assert.equal(
-        secretRefusal("here is my key: sk-ant-x ok", via),
-        web("/login, /code and keys"),
-      );
+      assert.equal(secretRefusal("/login api sk-ant-x", via), web("/login and keys"));
+      assert.equal(secretRefusal("/login subscription", via), web("/login and keys"));
+      assert.equal(secretRefusal("here is my key: sk-ant-x ok", via), web("/login and keys"));
       const token = web("bot tokens").concat(" (Connections)");
       assert.equal(secretRefusal("/telegram token 1:a", via), token);
       assert.equal(secretRefusal("/discord  token abc", via), token);
@@ -251,7 +247,6 @@ test("test_help_and_the_table_are_one_place_for_the_commands_of_a_project", asyn
     for (const [name, , about] of COMMANDS) {
       assert.ok(HELP.includes(name) && about !== "", name);
     }
-    assert.ok(COMMANDS.some(([n]) => n === "/code")); // the palette used to lack it
     assert.ok(ADMIN.every((cmd) => COMMANDS.some(([n]) => n === cmd)));
 
     const dir = tmpDir();

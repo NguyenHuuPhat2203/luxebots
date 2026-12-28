@@ -37,7 +37,7 @@ The web UI is built once into `ui/dist`, and again after each update of the code
 
 On Windows, luxebots is also an app with its own window: `cd desktop && npm install && npm run build` makes its installer, `release/luxebots-<version>-setup.exe`, and the same app as one file to open without installing, `release/luxebots-<version>-portable.exe`. It keeps its data in `data\` of its own folder. The machine needs Claude Code, but no Node. While it runs, `http://127.0.0.1:8765` in a browser is a chat channel into it, like Slack or the terminal: the tasks, the chat and the changes to approve.
 
-Open the address, go to Settings, Account, and sign in with a subscription or an API key (one at a time). Keys, sign-in codes and bot tokens are entered in the web UI only.
+Open the address, go to Settings, Account, and sign in with a subscription or an API key (one at a time). With a subscription you sign in to Claude Code itself, in the window it opens. Keys and bot tokens are entered in the web UI only.
 
 A chat typed in the web UI works in `workspaces/` under the folder the server started in. To work in another repo, press + under the projects at the left (Add a project).
 
@@ -101,7 +101,7 @@ Each gate is a slip in the chat that started the feature. Approving the done gat
 
 | Command | What it does |
 | --- | --- |
-| `/login`, `/code`, `/logout`, `/status` | Sign in and out, see who is signed in and the quota left |
+| `/login`, `/logout`, `/status` | Sign in and out, see who is signed in and the quota left |
 | `/update` | Update the Claude Code installed on the machine |
 | `/settings` | Model and effort per role, prompt cache, feature flow, tool approval |
 | `/agents` | Custom personas; copy a built-in one to edit |

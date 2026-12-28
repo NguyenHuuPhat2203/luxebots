@@ -32,7 +32,6 @@ export const COMMANDS: readonly CommandRow[] = [
     "anthropic|openai|google subscription | api-key <key>",
     "sign a provider in: its subscription or its API key (only one at a time per provider)",
   ],
-  ["/code", "<code>", "finish Anthropic's subscription sign-in with the code from its link"],
   ["/status", "", "which Claude Code runs, how each provider is signed in"],
   [
     "/update",
@@ -183,7 +182,6 @@ export const HELP = `commands: ${COMMANDS.map(([name, args, about]) => `${name}$
  */
 export const ADMIN: readonly string[] = [
   "/login",
-  "/code",
   "/logout",
   "/status",
   "/update",
@@ -200,7 +198,7 @@ export const ROUTE = "type it in the web UI";
 
 /**
  * Why `said` may not come in `via`, or null: the secrets that never go through a chat, the
- * editor's included: a key, an OAuth code, a bot's token (Slack's too), a Slack webhook URL or a
+ * editor's included: a key, a bot's token (Slack's too), a Slack webhook URL or a
  * Gmail client secret. Every way in
  * asks this, and ends its own refusal with where it was (the editor adds why a title may
  * already have leaked it). The web UI is the owner's: nothing is refused there.
@@ -212,8 +210,8 @@ export function secretRefusal(said: string, via: Via): string | null {
     return "keys and tokens go in the web UI (Settings › Connections) or `luxebots secret set`";
   const holds = (whose: keyof typeof TOKEN_PREFIXES) =>
     TOKEN_PREFIXES[whose].some((t) => said.includes(t));
-  if (holds("anthropic") || ["/login", "/code"].includes(word)) {
-    return "/login, /code and keys go in the web UI";
+  if (holds("anthropic") || word === "/login") {
+    return "/login and keys go in the web UI";
   }
   // `/<app> token <t>`: any word but a command of `COMMANDS` that is not a chat app's (`/search
   // token` is a search). Unknown words count as apps, so one added later is covered without

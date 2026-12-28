@@ -51,7 +51,7 @@ test("test_secretRefusal_blocks_a_git_token_outside_the_web_and_lets_the_git_com
   );
   assert.equal(
     secretRefusal("/login google api-key abc", "app"),
-    "/login, /code and keys go in the web UI",
+    "/login and keys go in the web UI",
   );
   assert.equal(secretRefusal("", "app"), null);
 });
