@@ -17,6 +17,16 @@ export const chatName = (c: Pick<Chat, "id" | "title">) =>
 /** Whether the chat can be forked from one of its messages: the web's own and the terminal's (a chat app's, VS Code's and a feature's cannot). */
 export const forkable = (chat: string): boolean => chat === "" || /^(web|tui):/.test(chat);
 
+/** Whether nobody has asked for anything in a chat of the web yet, so who works on it and where is still to be picked: a
+ *  `/command` typed first is no line of the human's. `known`: its row in the server's list, whose title is the first
+ *  thing asked. */
+export const unasked = (
+  known: Pick<Chat, "title" | "source"> | undefined,
+  lines: readonly object[], // a run among them has no `type`
+): boolean =>
+  (known === undefined || (known.source === "web" && known.title === "")) &&
+  !lines.some((m) => "type" in m && m.type === "human");
+
 const SOURCES: Record<string, string> = {
   vscode: "VS Code",
   telegram: "Telegram",

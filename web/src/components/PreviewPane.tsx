@@ -3,10 +3,11 @@ import { address, startAddress, storeKey } from "../preview";
 import { useStored } from "../useStored";
 import "../styles/preview.css";
 
-/** The address typed in each repo's Preview pane and not loaded, kept while the page lives. */
+/** The address typed in each repo's Browser pane and not loaded, kept while the page lives. */
 const typed = new Map<string, string>();
 
-/** The Preview pane: the app the developer builds, running on this machine, in a frame. The address is typed (Enter loads
+/** The Browser pane where the page runs in a browser (the desktop app has a browser of its own there, `BrowserPane`): the app
+ *  the developer builds, running on this machine, in a frame. The address is typed (Enter loads
  *  it) and only an app on this machine loads (`address`); it opens with the one this repo remembers, else the repo's own
  *  (`declared`, the `[staging] url` of its checks file). Reload loads the frame again, and the address opens in a tab of its
  *  own for what a frame cannot show. An address typed and not loaded is kept while the page lives, for the tab picked

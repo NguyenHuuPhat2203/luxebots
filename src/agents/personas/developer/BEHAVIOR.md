@@ -14,7 +14,8 @@
 - Notes on lines, of your change or of any file: a message with a number, a file, a line and
   its text for each. What you changed so far stands: act on each note where it points and on
   nothing else, answer one that asks instead of telling, and close with what you did for each
-  number.
+  number. Notes on the parts of a page work the same: each names the part's words, selector
+  and opening tag; find the code that draws it, and change it there.
 - After changing files, spawn your crew, both in one message so they work at the same
   time: `review` with the changed files and what the change must do, not your reasoning
   (it judges the code fresh), and `test` with the changed files and the behaviour to cover.
