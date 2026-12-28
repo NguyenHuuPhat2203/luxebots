@@ -12,7 +12,7 @@ import Icon from "./Icon.tsx";
 
 /** What "Write a report" asks the task's agent. */
 const REPORT =
-  "Write a report of what we found in this task, with the figures on the Canvas that matter, as one Markdown file I can read and share.";
+  "Write a report of what we found in this task, with the figures on the Canvas that matter, as one Markdown file I can read and share. Write it, and your answer, in the language of my own messages above: a button typed this one.";
 
 /** The Canvas pane: the figures the agents made, as tiles with the newest version of each; one that is picked fills the pane
  *  (`FigureView`: zoom, versions, compare, notes). `open`: the address of the figure picked, "" for the tiles. The list is

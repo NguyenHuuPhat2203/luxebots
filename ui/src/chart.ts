@@ -55,12 +55,14 @@ const rounded = (v: unknown): string =>
     : shown(v).replace(/(\d\d:\d\d(?::\d\d)?)\.\d+$/, "$1");
 const has = (v: unknown) => v !== undefined && v !== null && v !== "";
 
+/** An axis nobody named carries Plotly's own "Click to enter X axis title". */
 const axisName = (axis: Axis | undefined, fallback: string): string =>
-  axis?.title?.text?.replace(/<[^>]*>/g, "").trim() || fallback;
+  axis?.title?.text?.replace(/<[^>]*>|^Click to enter .* title$/g, "").trim() || fallback;
 
 /** The values of a point, each with its axis' name, written by `say`. */
 function values(p: RawPoint, say = shown): [string, string][] {
-  if (has(p.label) || (has(p.value) && !has(p.x)))
+  // a bar has a label and a value too, beside its axes
+  if (!has(p.x) && (has(p.label) || has(p.value)))
     return [
       ["slice", say(p.label)],
       ["value", say(p.value)],
@@ -85,7 +87,7 @@ export function pointOf(p: RawPoint): Picked {
     ? `made of ${p.pointNumbers.length} values`
     : p.pointNumber === undefined
       ? ""
-      : `index ${shown(p.pointNumber)} of its trace, counted from 0`;
+      : `index ${shown(p.pointNumber)} of trace ${p.curveNumber}, both counted from 0`; // two panels may name theirs the same
   const more = [
     has(p.text) ? `text ${cut(shown(p.text), 120)}` : "",
     has(p.customdata) ? `customdata ${cut(JSON.stringify(p.customdata), 200)}` : "",

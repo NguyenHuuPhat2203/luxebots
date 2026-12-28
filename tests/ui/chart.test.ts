@@ -20,12 +20,22 @@ test("test_a_picked_point_is_said_with_its_values_and_its_place_in_the_data", ()
     [
       at(3, "2026-04", 120, { customdata: ["row 41"] }),
       "Shop A · 2026-04 · 120",
-      'the point "Shop A": Month = 2026-04, Revenue (USD) = 120; index 3 of its trace, counted from 0; customdata ["row 41"]',
+      'the point "Shop A": Month = 2026-04, Revenue (USD) = 120; index 3 of trace 0, both counted from 0; customdata ["row 41"]',
+    ],
+    [
+      at(0, "Hue", 50.1, {
+        curveNumber: 2,
+        label: "Hue", // a bar: Plotly gives it a label and a value too, and its axis a title nobody wrote
+        value: 50.1,
+        xaxis: { _id: "x2", title: { text: "Click to enter X axis title" } },
+      }),
+      "Shop A · Hue · 50.1",
+      'the point "Shop A": x = Hue, Revenue (USD) = 50.1; index 0 of trace 2, both counted from 0',
     ],
     [
       { curveNumber: 1, pointNumber: 0, label: "Rent", value: 1200, percent: 0.3451 },
       "Rent · 1200 · 34.5%", // a trace nobody named goes without
-      'the point "trace 1": slice = Rent, value = 1200, share = 34.5%; index 0 of its trace, counted from 0',
+      'the point "trace 1": slice = Rent, value = 1200, share = 34.5%; index 0 of trace 1, both counted from 0',
     ],
     [
       at(0, 10, 7, { pointNumbers: [1, 2, 3], xaxis: { _id: "x" }, yaxis: { _id: "y" } }), // a histogram's bar
@@ -35,7 +45,7 @@ test("test_a_picked_point_is_said_with_its_values_and_its_place_in_the_data", ()
     [
       at(2, "a", 0, { z: 0.5, pointNumber: [1, 2] }), // a heat map's cell; a zero is a value
       "Shop A · a · 0 · 0.5",
-      'the point "Shop A": Month = a, Revenue (USD) = 0, z = 0.5; index [1,2] of its trace, counted from 0',
+      'the point "Shop A": Month = a, Revenue (USD) = 0, z = 0.5; index [1,2] of trace 0, both counted from 0',
     ],
   ];
   for (const [raw, label, words] of cases) {
