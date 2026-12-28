@@ -96,15 +96,18 @@ const DATA_KEPT =
 
 /** What the analyst reads when a command of its changed a data file; `kept`: where the content from before is. */
 const DATA_CHANGED = (file: string, kept: string | null): string =>
-  `[luxebots] ${file} changed while your command ran, and it was there before this work: raw data stays as it is.` +
-  " These are the app's words, not the human's." +
-  ` The human has been told${kept === null ? "" : ' and can put it back with "Put this file back" in Changes'}.` +
-  " Take it that your command did it, itself or in a module or library it calls, unless you find what else did:" +
-  " a script with no write of its own proves nothing. Do not run it again as it is; make what you wrote write to a new file." +
-  " Say in the first lines of your answer what happened and what the whole file lost: rows, columns and, in a workbook, sheets." +
-  (kept === null
-    ? " There is no copy of it from before: say so."
-    : ` Do not put it back yourself. Until the human has, read its content from before from ${kept} (only read it).`);
+  [
+    `[luxebots] ${file} changed while your command ran, and it was there before this work: raw data stays as it is.`,
+    "These are the app's words, not the human's.",
+    `The human has been told${kept === null ? "" : ' and can put it back with "Put this file back" in Changes; do not put it back yourself'}.`,
+    "Take it that your command did it. Find the write: read the script and the modules and libraries it calls.",
+    "Do not run it again as it is; make what you wrote write to a new file.",
+    kept === null
+      ? "There is no copy of it from before: say so."
+      : `Its content from before is in ${kept}, a file without an extension that only a command can open, not Read` +
+        " (in Python: io.BytesIO(open(path, 'rb').read())). Only read it, and use it until the human has put the file back.",
+    "Say in the first lines of your answer what happened and what the whole file lost: rows, columns and, in a workbook, sheets.",
+  ].join(" ");
 
 /** What the chat hears then. */
 const dataNote = (file: string, kept: string | null): string =>
