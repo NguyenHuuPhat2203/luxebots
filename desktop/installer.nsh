@@ -12,6 +12,7 @@
 !macroend
 
 !macro customPageAfterChangeDir
+  AllowRootDirInstall true # else Next is greyed on "D:\" with no word why; folderOwn makes it D:\luxebots
   # an update goes where luxebots is, with its data
   Function folderPre
     ${if} $perUserInstallationFolder != ""
@@ -41,6 +42,11 @@
 
   # a folder with other files in it gets one for luxebots; $0 as above, for the folder it ends with
   Function folderOwn
+    StrLen $3 $INSTDIR
+    ${if} $3 <= 3 # a drive
+      StrCpy $INSTDIR $INSTDIR 2
+      StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
+    ${endIf}
     Call folderTaken
     ${if} $0 == "1"
       ${GetFileName} "$INSTDIR" $3
