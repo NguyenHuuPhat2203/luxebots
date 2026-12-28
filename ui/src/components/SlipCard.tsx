@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { SlipMsg, SpecData } from "../../../src/core/wire.ts";
+import type { ChangeData, SlipMsg, SpecData } from "../../../src/core/wire.ts";
 import {
   type Answer,
   type Choice,
@@ -22,8 +22,11 @@ import { checkText } from "../fmt.ts";
 import Face from "./Face.tsx";
 import { GateShots, shotsOf } from "./GateRecord.tsx";
 
-/** What a chat's developer left since the last approval: the files with their lines, what keeps it for a human, the
- *  state of the checks. A file opens its diff in the Changes pane, where its lines take notes. */
+/** What the checks said of a change and what keeps it for a human, in words. */
+const changeNote = (d: ChangeData) =>
+  [checksNote(d), ...(d.held.length > 0 ? [`Held for you: ${d.held.join("; ")}.`] : [])].join(" ");
+
+/** What a chat's developer left since the last approval: the files with their lines, the state of the checks. A file opens its diff in the Changes pane, where its lines take notes. */
 function ChangeBody({ slip }: { slip: SlipMsg }) {
   const d = changeOf(slip);
   const open = useOpenChangedFile();
@@ -47,7 +50,6 @@ function ChangeBody({ slip }: { slip: SlipMsg }) {
           </li>
         ))}
       </ul>
-      <div className="ask-sub">{checksNote(d)}</div>
       {d.checks.length > 0 && (
         <div className="ask-checks">
           {d.checks.map((c) => (
@@ -56,16 +58,6 @@ function ChangeBody({ slip }: { slip: SlipMsg }) {
             </span>
           ))}
         </div>
-      )}
-      {d.held.length > 0 && (
-        <>
-          <div className="ask-sub">Held for you:</div>
-          <ul className="ask-held">
-            {d.held.map((h) => (
-              <li key={h}>{h}</li>
-            ))}
-          </ul>
-        </>
       )}
     </div>
   );
@@ -164,6 +156,7 @@ export default function SlipCard(p: {
     }
   })();
   const tool = toolOf(slip);
+  const change = changeOf(slip);
   const long = tool ? oneLine(tool.detail).more : false;
   const options = choices(slip, edit !== null);
   const go = async (approved: boolean, way: Pick<Choice, "scope" | "to"> = {}) => {
@@ -265,71 +258,76 @@ export default function SlipCard(p: {
           ))}
         </ol>
       )}
-      {done === null &&
-        (rejecting ? (
-          <input
-            // biome-ignore lint/a11y/noAutofocus: the box opens on the human's no and its one field takes focus
-            autoFocus
-            className="ask-reject"
-            placeholder={reasonHint(slip)}
-            aria-label={tool ? "Why deny it" : "What should change"}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (reason.trim() || !reasonRequired(slip))) go(false);
-              if (e.key === "Escape") {
-                e.preventDefault();
-                setRejecting(false);
-                setTimeout(() => picks.current?.focus());
-              }
-            }}
-          />
-        ) : (
-          <ul
-            className="picks"
-            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: this list's own onKeyDown moves the choice
-            role="listbox"
-            tabIndex={0}
-            ref={picks}
-            aria-label="Decision"
-            aria-orientation="horizontal"
-            aria-activedescendant={`${id}-${cur}`}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown" || e.key === "ArrowRight") {
-                e.preventDefault();
-                setCur((cur + 1) % options.length);
-              }
-              if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
-                e.preventDefault();
-                setCur((cur + options.length - 1) % options.length);
-              }
-              if (e.key === "Enter") {
-                e.preventDefault();
-                choose(cur);
-              }
-            }}
-          >
-            {options.map((o, i) => (
-              // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the listbox's keys choose
-              <li
-                key={o.label}
-                id={`${id}-${i}`}
-                // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
-                role="option"
-                aria-selected={i === cur}
-                className={i === cur ? "cur" : undefined}
-                data-main={i === 0 ? "" : undefined}
-                onMouseEnter={() => setCur(i)}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  choose(i);
+      {(change || done === null) && (
+        <div className="ask-foot">
+          {change && !rejecting && <p className="ask-sub">{changeNote(change)}</p>}
+          {done === null &&
+            (rejecting ? (
+              <input
+                // biome-ignore lint/a11y/noAutofocus: the box opens on the human's no and its one field takes focus
+                autoFocus
+                className="ask-reject"
+                placeholder={reasonHint(slip)}
+                aria-label={tool ? "Why deny it" : "What should change"}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (reason.trim() || !reasonRequired(slip))) go(false);
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setRejecting(false);
+                    setTimeout(() => picks.current?.focus());
+                  }
+                }}
+              />
+            ) : (
+              <ul
+                className="picks"
+                // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: this list's own onKeyDown moves the choice
+                role="listbox"
+                tabIndex={0}
+                ref={picks}
+                aria-label="Decision"
+                aria-orientation="horizontal"
+                aria-activedescendant={`${id}-${cur}`}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    setCur((cur + 1) % options.length);
+                  }
+                  if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    setCur((cur + options.length - 1) % options.length);
+                  }
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    choose(cur);
+                  }
                 }}
               >
-                {o.label}
-              </li>
+                {options.map((o, i) => (
+                  // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the listbox's keys choose
+                  <li
+                    key={o.label}
+                    id={`${id}-${i}`}
+                    // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
+                    role="option"
+                    aria-selected={i === cur}
+                    className={i === cur ? "cur" : undefined}
+                    data-main={i === 0 ? "" : undefined}
+                    onMouseEnter={() => setCur(i)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      choose(i);
+                    }}
+                  >
+                    {o.label}
+                  </li>
+                ))}
+              </ul>
             ))}
-          </ul>
-        ))}
+        </div>
+      )}
     </div>
   );
 }

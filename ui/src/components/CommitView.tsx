@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ChangeDiffBody, GitAct, GitBody, GitCommitBody } from "../../../src/core/wire.ts";
+import type { ChangeDiffBody, GitAct, GitCommitBody } from "../../../src/core/wire.ts";
 import { call } from "../api.ts";
 import { diffLines, moreHead } from "../blocks.ts";
 import { Path } from "../blocks/Frame.tsx";
 import { numbered, type Row, totals } from "../changes.ts";
 import { chipsAt, shortId } from "../graph.ts";
 import { linkify } from "../shared.tsx";
+import type { Git } from "../useGit.ts";
 import { RefChip } from "./History.tsx";
 import Icon from "./Icon.tsx";
-
-type Git = NonNullable<GitBody["git"]>;
 
 /** Lines of a diff before the fold. */
 const FOLD = 200;
@@ -21,6 +20,7 @@ export default function CommitView(p: {
   git: Git;
   locked: boolean;
   act: (a: GitAct) => Promise<boolean>;
+  /** another commit, "": none */
   onOpen: (id: string) => void;
   /** opens the form for a new branch at this commit */
   onBranch: (from: string, label: string) => void;
@@ -44,24 +44,26 @@ export default function CommitView(p: {
     };
   }, [id]);
   const chips = useMemo(() => chipsAt(git.refs, git.branch).get(id) ?? [], [git, id]);
-  const back = (
+  const close = (
     <button
       type="button"
-      className="ib fl-back"
-      title="Back to the history"
-      aria-label="Back to the history"
+      className="ib"
+      title="Close the commit"
+      aria-label="Close the commit"
       onClick={() => p.onOpen("")}
     >
-      <Icon name="chevron-left" />
+      <Icon name="x" />
     </button>
   );
   if (!commit)
     return (
       <section className="gt-commit">
-        {back}
-        <p className="work-none fl-none" role="status">
-          {why || "Loading…"}
-        </p>
+        <header>
+          <p className="work-none fl-none" role="status">
+            {why || "Loading…"}
+          </p>
+          {close}
+        </header>
       </section>
     );
   const name = shortId(id);
@@ -74,8 +76,8 @@ export default function CommitView(p: {
   return (
     <section className="gt-commit" aria-label={commit.subject}>
       <header>
-        {back}
         <h3>{commit.subject || "(no message)"}</h3>
+        {close}
       </header>
       {chips.length > 0 && (
         <p className="gt-chips">

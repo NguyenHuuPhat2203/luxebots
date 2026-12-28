@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
-import type { GitAct, GitBody } from "../../../src/core/wire.ts";
+import { useState } from "react";
+import type { GitAct } from "../../../src/core/wire.ts";
 import { Path } from "../blocks/Frame.tsx";
 import { count } from "../fmt.ts";
+import type { Git } from "../useGit.ts";
 import { FileDiff } from "./CommitView.tsx";
-import Icon from "./Icon.tsx";
 
-type Git = NonNullable<GitBody["git"]>;
 const WORD = { added: "new", deleted: "deleted", changed: "" } as const;
 
 /** What was typed and not committed yet: kept while the page lives, for the tab picked again. */
@@ -17,16 +16,11 @@ export default function Uncommitted(p: {
   locked: boolean;
   /** false: it was not done */
   act: (a: GitAct) => Promise<boolean>;
-  onClose: () => void;
 }) {
   const { left, branch, busy } = p.git;
   const [message, setMessage] = useState(draft);
   const [out, setOut] = useState<ReadonlySet<string>>(new Set()); // the files left out
   const [file, setFile] = useState<string | null>(null); // the one whose diff is open
-  const { onClose } = p;
-  useEffect(() => {
-    if (left.length === 0) onClose(); // committed, or put back elsewhere
-  }, [left, onClose]);
   const chosen = left.filter((f) => !out.has(f.file)).map((f) => f.file);
   const say = (text: string) => {
     draft = text;
@@ -45,19 +39,7 @@ export default function Uncommitted(p: {
     setOut(next);
   };
   return (
-    <section className="gt-commit" aria-label="Not committed">
-      <header>
-        <button
-          type="button"
-          className="ib fl-back"
-          title="Back to the history"
-          aria-label="Back to the history"
-          onClick={onClose}
-        >
-          <Icon name="chevron-left" />
-        </button>
-        <h3>Not committed yet</h3>
-      </header>
+    <div className="gt-left">
       <form
         className="gt-new"
         onSubmit={(e) => {
@@ -84,9 +66,6 @@ export default function Uncommitted(p: {
           </button>
         </div>
       </form>
-      <h4>
-        Files<small>{left.length}</small>
-      </h4>
       <ul className="cfiles gt-ticks">
         {left.map((f) => (
           <li key={f.file}>
@@ -112,6 +91,6 @@ export default function Uncommitted(p: {
           </li>
         ))}
       </ul>
-    </section>
+    </div>
   );
 }

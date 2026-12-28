@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import Icon from "./Icon";
+import Icon, { type IconName } from "./Icon";
 import {
   beyond,
   clampShare,
@@ -33,6 +33,15 @@ import { useDismiss, useMenuKeys, useTablist } from "../shared";
 import type { PanesApi } from "../usePanes";
 import "../styles/panes.css";
 
+/** What a tool's tab shows in place of its name, which is its tooltip; the chat has its name. */
+const ICONS: Record<Exclude<PaneId, "chat">, IconName> = {
+  work: "users-round",
+  files: "files",
+  canvas: "chart-line",
+  git: "git-branch",
+  changes: "file-pen",
+};
+
 const MIME = "application/x-luxebots-pane";
 const tabId = (id: PaneId) => `ptab-${id}`;
 const panelId = (id: PaneId) => `ppanel-${id}`;
@@ -46,6 +55,7 @@ const KEPT: PaneId = "chat";
 type Ctx = {
   api: PanesApi;
   body: Record<PaneId, () => ReactNode>;
+  waits: PaneId | null;
   /** the pane being dragged */
   drag: PaneId | null;
   setDrag: (id: PaneId | null) => void;
@@ -54,10 +64,12 @@ type Ctx = {
 };
 
 /** The panes, drawn from the layout `api` holds: `body` gives each pane's content (called only for the tab shown, so
- *  a tab that is not shown is not mounted; the kept pane is the exception); `children` are the sheets over the pane area. */
+ *  a tab that is not shown is not mounted; the kept pane is the exception); `waits`: the pane with something that waits for
+ *  the human, whose tab has the gold dot; `children` are the sheets over the pane area. */
 export default function PaneArea(p: {
   api: PanesApi;
   body: Record<PaneId, () => ReactNode>;
+  waits: PaneId | null;
   children?: ReactNode;
 }) {
   const [drag, setDrag] = useState<PaneId | null>(null);
@@ -70,7 +82,7 @@ export default function PaneArea(p: {
     if (f.lost && now && now !== document.body && !now.closest("[inert]")) return; // the focus has a home still
     (document.getElementById(tabId(f.id)) ?? slot.current)?.focus(); // the chat alone in its group has no tab
   });
-  const c: Ctx = { api: p.api, body: p.body, drag, setDrag, slot };
+  const c: Ctx = { api: p.api, body: p.body, waits: p.waits, drag, setDrag, slot };
   return (
     <div className="panes">
       <TreeView t={p.api.view.root} path={[]} c={c} />
@@ -431,11 +443,15 @@ function TabView(p: { id: PaneId; g: Group; c: Ctx; onMenu: (m: TabMenuAt) => vo
   const { api } = c;
   const active = id === g.active;
   const choose = () => api.show(id);
+  const { title } = PANES[id];
+  const waits = c.waits === id;
   return (
     <div className="ptab" role="presentation" data-active={active || undefined}>
       <div
         role="tab"
         id={tabId(id)}
+        title={id === "chat" ? undefined : title}
+        aria-label={waits ? `${title}, waits for you` : title}
         aria-selected={active}
         aria-controls={active ? panelId(id) : undefined}
         tabIndex={active ? 0 : -1}
@@ -458,7 +474,8 @@ function TabView(p: { id: PaneId; g: Group; c: Ctx; onMenu: (m: TabMenuAt) => vo
         }}
         onDragEnd={() => c.setDrag(null)}
       >
-        {PANES[id].title}
+        {id === "chat" ? title : <Icon name={ICONS[id]} />}
+        {waits && <span className="mdot waits" />}
       </div>
     </div>
   );

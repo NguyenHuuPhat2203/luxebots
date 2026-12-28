@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { GitCommit, GitRef } from "../../src/core/wire.ts";
-import { branchLists, branchName, chipsAt, graphRows, HUES } from "../../ui/src/graph.ts";
+import {
+  branchLists,
+  branchName,
+  chipsAt,
+  graphRows,
+  HUES,
+  linePath,
+  room,
+} from "../../ui/src/graph.ts";
 
 /** `"d>b,c"`: the commit d, whose parents are b and c. */
 const history = (...rows: string[]): GitCommit[] =>
@@ -22,13 +30,13 @@ test("test_the_graph_draws_each_line_down_to_the_commit_it_waits_for", () => {
     [
       "a branch merged back",
       ["m>b,s", "s>a", "b>a", "a"],
-      ["0 *-0 *-1", "1 0-0 1-* *-1", "0 0-* 1-1 *-1", "1 1-*"],
+      ["0 *-0 *-1", "1 0-0 1-* *-1", "0 0-* 1-1 *-0", "0 0-* 1-*"], // both lines turn into the commit they began at
     ],
-    ["two tips of one commit", ["x>a", "y>a", "a"], ["0 *-0", "1 0-0 *-0", "0 0-*"]],
+    ["two tips of one commit", ["x>a", "y>a", "a"], ["0 *-0", "1 0-0 *-1", "0 0-* 1-*"]],
     [
       "a lane that ended is used again",
       ["x>a", "y", "z>a", "a"],
-      ["0 *-0", "1 0-0", "1 0-0 *-0", "0 0-*"],
+      ["0 *-0", "1 0-0", "1 0-0 *-1", "0 0-* 1-*"],
     ],
     [
       "three parents",
@@ -49,11 +57,27 @@ test("test_a_line_keeps_its_colour_and_its_row_says_how_wide_it_is", () => {
       [0, 2],
       [1, 2],
       [0, 2],
-      [1, 2],
+      [0, 2],
     ],
   );
   const many = graphRows(history(...Array.from({ length: 20 }, (_, i) => `t${i}>root`)));
-  assert.ok(many.every((r) => r.hue < HUES && r.lanes <= 2));
+  assert.ok(many.every((r) => r.hue < HUES && r.lanes <= 7)); // the seventh and later join a line that is there
+  assert.equal(many.slice(1).filter((r) => r.hue === 0).length, 0); // the first line's colour is its own
+  // the words beside the graph keep the room of the widest row near them
+  assert.deepEqual(room(graphRows(history("m>b,s", "s>b", "b>a", "a")), 1), [2, 2, 2, 2]);
+  assert.deepEqual(room(graphRows(history("c>b", "b>a", "a")), 1), [1, 1, 1]);
+});
+
+test("test_the_lines_of_two_rows_meet_at_their_edge_and_turn_into_the_dot_with_a_round_corner", () => {
+  const s = { row: 28, lane: 12 };
+  const path = (from: number | null, to: number | null, dot: number) =>
+    linePath({ from, to, hue: 0 }, dot, s);
+  assert.equal(path(0, 0, 1), "M8 0V28"); // it passes
+  assert.equal(path(0, null, 0), "M8 0V14"); // it ends at the dot
+  assert.equal(path(null, 0, 0), "M8 14V28"); // it starts there
+  assert.equal(path(2, null, 0), "M32 0V2Q32 14 20 14H8"); // from the right into the dot
+  assert.equal(path(null, 1, 0), "M8 14H8Q20 14 20 26V28"); // from the dot one lane to the right
+  assert.equal(path(0, null, 1), "M8 0V2Q8 14 20 14H20"); // from the left
 });
 
 const ref = (full: string, id: string, over: Partial<GitRef> = {}): GitRef => {

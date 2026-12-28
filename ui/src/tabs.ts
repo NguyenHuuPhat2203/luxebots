@@ -1,10 +1,15 @@
 // The tabs of the middle column: the chat's own, then the files and web pages open beside it. Pure, no React and no DOM, so
 // node checks it (tests/ui/tabs.test.ts).
 
-/** A file, or a web page. `loose`: the file is only being looked at, so the next one takes its tab. */
+/** The parts of the app that want the room of this column, each a tab at most once, by its id. */
+export const VIEWS = { graph: "Git graph", office: "Office" } as const;
+export type View = keyof typeof VIEWS;
+
+/** A file, a web page, or one of `VIEWS`. `loose`: the file is only being looked at, so the next one takes its tab. */
 export type Tab =
   | { kind: "file"; id: string; file: string; loose?: boolean }
-  | { kind: "web"; id: string; url: string; title?: string };
+  | { kind: "web"; id: string; url: string; title?: string }
+  | { kind: "view"; id: View };
 
 /** The id of the chat's own tab, which is always there, first. */
 export const CHAT = "chat";
@@ -19,6 +24,10 @@ export function openFile(tabs: readonly Tab[], file: string, loose: boolean): Ta
   const at = loose ? tabs.findIndex((t) => t.kind === "file" && t.loose) : -1;
   return at < 0 ? [...tabs, fresh] : tabs.with(at, fresh);
 }
+
+/** The view `id` open. */
+export const openView = (tabs: readonly Tab[], id: View): Tab[] =>
+  tabs.some((t) => t.id === id) ? [...tabs] : [...tabs, { kind: "view", id }];
 
 /** The tab `id` is there to stay: its file was changed, or asked for twice. */
 export const keep = (tabs: readonly Tab[], id: string): Tab[] =>
@@ -44,6 +53,7 @@ const base = (file: string) => file.slice(file.lastIndexOf("/") + 1);
 export function names(tabs: readonly Tab[]): { name: string; folder: string }[] {
   const files = tabs.flatMap((t) => (t.kind === "file" ? [base(t.file)] : []));
   return tabs.map((t) => {
+    if (t.kind === "view") return { name: VIEWS[t.id], folder: "" };
     if (t.kind === "web")
       return { name: t.title || URL.parse(t.url)?.host || "New page", folder: "" };
     const name = base(t.file);
@@ -69,9 +79,9 @@ export function readTabs(raw: string | null): Record<string, Tab[]> {
 function isTab(x: unknown): x is Tab {
   const t = x as Partial<Record<string, unknown>> | null;
   if (typeof t !== "object" || t === null || typeof t.id !== "string") return false;
-  return t.kind === "file"
-    ? typeof t.file === "string"
-    : t.kind === "web" && typeof t.url === "string";
+  if (t.kind === "file") return typeof t.file === "string";
+  if (t.kind === "web") return typeof t.url === "string";
+  return t.kind === "view" && Object.hasOwn(VIEWS, t.id);
 }
 
 /** Whose tabs they are: a chat's, in its project. */

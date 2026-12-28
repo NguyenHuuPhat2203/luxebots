@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StatusBody } from "../../src/core/wire.ts";
 import { call, post } from "./api";
+import { changeSlip } from "./changes";
 import { OpenChangedFile, OpenFigure, OpenFile, RepoRoot } from "./blocks/Frame";
 import { standings } from "./chats";
 import Bell from "./components/Bell.tsx";
@@ -10,7 +11,9 @@ import ChangesPane from "./components/ChangesPane.tsx";
 import ChatPane from "./components/ChatPane.tsx";
 import FilesPane from "./components/FilesPane.tsx";
 import FileView from "./components/FileView.tsx";
-import GitPane from "./components/GitPane.tsx";
+import type { Asked } from "./components/Branches.tsx";
+import GitGraph from "./components/GitGraph.tsx";
+import GitPane, { type GitTab, type Rest } from "./components/GitPane.tsx";
 import Me from "./components/Me.tsx";
 import Memory from "./components/Memory.tsx";
 import Middle from "./components/Middle.tsx";
@@ -21,6 +24,7 @@ import ProjectRail from "./components/ProjectRail.tsx";
 import Search from "./components/Search.tsx";
 import Settings from "./components/Settings.tsx";
 import SettingsPanel from "./components/SettingsPanel.tsx";
+import SideGrip from "./components/SideGrip.tsx";
 import Sidebar from "./components/Sidebar.tsx";
 import TopBar from "./components/TopBar.tsx";
 import WorkPane from "./components/WorkPane.tsx";
@@ -28,6 +32,7 @@ import type { Draft } from "./compose";
 import { desktop } from "./desktop";
 import { humanName } from "./fmt";
 import type { Spot } from "./files";
+import { SIDE, sideWidth } from "./float";
 import { chatOnly, type PaneId } from "./panes";
 import { startAddress, storeKey } from "./preview";
 import { slipSays } from "./slips";
@@ -48,16 +53,16 @@ import { useCtrlKey, usePanes } from "./usePanes";
 import { useSending } from "./useSending";
 import { useSide } from "./useSide";
 import { useSlipDock } from "./useSlipDock";
-import { useStoredText } from "./useStored";
+import { useStored, useStoredText } from "./useStored";
 import { useTabs } from "./useTabs";
 import "./styles/shell.css";
 import "./styles/canvas.css";
 import "./styles/dock.css";
 
 /** `status`: the one GET /api/status of the page load (main.tsx asked it), null when the server did not answer it.
- *  App holds the navigation (`useNav`: the open chat), the gate in front (`useSlipDock`), the Settings sheet, what the
+ *  App holds the navigation (`useNav`: the open chat), the gate in front (`useSlipDock`), the Settings window, what the
  *  composer picks (model, effort, who a new task goes to), and lays out the screen: the bar, the projects and their tasks,
- *  the middle column (`Middle`: the chat, and the files and pages open beside it, `useTabs`) and the panes; where those sit is `usePanes`, what the open chat shows is `useChatView`, what happens when a message is
+ *  the middle column (`Middle`: the chat, and what is open beside it, `useTabs`) and the panes; where those sit is `usePanes`, what the open chat shows is `useChatView`, what happens when a message is
  *  sent is `useSending`, how the chat scrolls is `Log`.
  *  In a browser beside the desktop app (`channel`) the page is one more chat channel: the tasks, the chat, its slips and
  *  the change they ask about; the other tools, the agents' memory and the settings are the app's. */
@@ -79,6 +84,11 @@ export default function App(p: { status: StatusBody | null }) {
     [showPane],
   );
   const side = useSide(panes.narrow);
+  const [width, setWidth] = useStored(
+    "side-width",
+    (raw) => sideWidth(raw ? +raw : SIDE.start),
+    String,
+  );
   const nav = useNav(show, p.status?.repo ?? "");
   const { selected, setSelected, newChat } = nav;
   const repo = p.status?.repo ?? "";
@@ -152,7 +162,11 @@ export default function App(p: { status: StatusBody | null }) {
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: another chat on screen is the trigger
   useEffect(() => setFigure(""), [selected]);
-  // The file open in each chat's Changes pane (null: the human shut it), kept for the tab picked again.
+  // The part of the Git pane that is shown, the branch being named there, and the commit open in the Git graph.
+  const [gitTab, setGitTab] = useState<GitTab>("changes");
+  const [asked, setAsked] = useState<Asked>(null);
+  const [commit, setCommit] = useState("");
+  // The file open in each chat's Changes (null: the human shut it), kept for the tab picked again.
   const [files, setFiles] = useState<Record<string, string | null>>({});
   const setFile = useCallback(
     (f: string | null) => setFiles((now) => ({ ...now, [selected]: f })),
@@ -161,13 +175,14 @@ export default function App(p: { status: StatusBody | null }) {
   const openChangedFile = useCallback(
     (f: string) => {
       setFile(f);
-      show("changes");
+      setGitTab("changes");
+      show(channel ? "changes" : "git");
     },
-    [setFile, show],
+    [setFile, show, channel],
   );
   // The file last opened in the middle column, and at which line.
   const [spot, setSpot] = useState<Spot | null>(null);
-  const { openFile: openTab, openWeb, active } = tabs;
+  const { openFile: openTab, openWeb, openView, active } = tabs;
   const openFile = useCallback(
     (at: Spot, loose = true) => {
       setSpot({ ...at }); // the same line again scrolls to it again
@@ -203,7 +218,21 @@ export default function App(p: { status: StatusBody | null }) {
         !!desktop,
       ),
     );
-  // The Settings sheet over the panes: its tab, `null` = shut. A bare /search or /memory pings its popover.
+  const openGraph = useCallback(
+    (id: string) => {
+      setCommit(id);
+      openView("graph");
+      showPane("chat");
+    },
+    [openView, showPane],
+  );
+  const officeOn = active === "office" && panes.visible.has("chat");
+  const toggleOffice = () => {
+    if (officeOn) return setFront(CHAT);
+    openView("office");
+    showPane("chat");
+  };
+  // The Settings window: its tab, `null` = shut. A bare /search or /memory pings its popover.
   const [sheet, setSheet] = useState<Tab | null>(null);
   const [ping, setPing] = useState<{ to: "search" | "memory" } | null>(null);
   const gear = useRef<HTMLButtonElement>(null);
@@ -214,7 +243,7 @@ export default function App(p: { status: StatusBody | null }) {
   const closeSheet = useCallback(() => {
     setSheet(null);
     askStatus(); // someone may have signed in or out there
-    gear.current?.focus(); // the sheet took the focus when it opened: it goes back to the button
+    gear.current?.focus(); // the window took the focus when it opened: it goes back to the button
   }, [askStatus]);
   // Tabs the server does not offer: the admin's and Routines (`admin`, `routines` of the one /api/status); Connections is `conns` null.
   const gone = useMemo(
@@ -248,6 +277,19 @@ export default function App(p: { status: StatusBody | null }) {
   // a new task has the card to itself: there is nothing of its own to show beside it yet, only the project's files and history
   const git = panes.visible.has("git");
   const alone = view.fresh && !panes.narrow && !git && !panes.visible.has("files");
+  const tools = {
+    on: panes.tools && !alone,
+    toggle: () => (alone ? show("files") : panes.toggleTools()),
+  };
+  const canTool = !alone || hasFiles;
+  const flipTools = useRef(() => {});
+  flipTools.current = () => {
+    if (canTool) tools.toggle();
+  };
+  useCtrlKey(
+    "\\",
+    useCallback(() => flipTools.current(), []),
+  );
   const screen = useMemo(
     () => (alone ? { ...panes, view: chatOnly(panes.view) } : panes),
     [alone, panes],
@@ -270,7 +312,6 @@ export default function App(p: { status: StatusBody | null }) {
       feed={feed}
       nav={nav}
       panes={seen}
-      strip={!channel}
       view={view}
       dock={dock}
       sending={sending}
@@ -296,8 +337,23 @@ export default function App(p: { status: StatusBody | null }) {
       }}
     />
   );
-  /** A file or a page of the middle column. */
+  /** What a tab of the middle column holds. */
   const middle = (t: MiddleTab) => {
+    if (t.kind === "view")
+      return t.id === "office" ? (
+        <OfficePane feed={feed} view={view} />
+      ) : (
+        <GitGraph
+          subscribe={feed.subscribe}
+          commit={commit}
+          onCommit={setCommit}
+          onBranch={(from, label) => {
+            setAsked({ from, label });
+            setGitTab("branches");
+            show("git");
+          }}
+        />
+      );
     if (t.kind === "file")
       return (
         <FileView
@@ -322,6 +378,18 @@ export default function App(p: { status: StatusBody | null }) {
       <PreviewPane url={t.url} onMoved={onMoved} />
     );
   };
+  const changes = (rest: Rest | null) => (
+    <ChangesPane
+      chat={selected}
+      subscribe={feed.subscribe}
+      slips={slips}
+      onOpenSlip={openSlip}
+      file={files[selected]}
+      onFile={setFile}
+      onSend={sendNotes}
+      rest={rest}
+    />
+  );
   // What each pane shows (a pane is built only while its tab is shown). The Team pane has the jobs and the checklist, so
   // the dock above the composer leaves them out while it is on screen.
   const body: Record<PaneId, () => ReactNode> = {
@@ -334,23 +402,12 @@ export default function App(p: { status: StatusBody | null }) {
           dot={stands.get(selected)?.waiting ? "waits" : view.turnRuns ? "works" : null}
           onFind={hasFiles ? find : null}
           onPage={openPage}
-          tools={alone || panes.narrow ? null : { on: panes.tools, toggle: panes.toggleTools }}
           chat={chat()}
           view={middle}
         />
       ),
     work: () => <WorkPane feed={feed} nav={nav} view={view} admin={admin} openSlip={openSlip} />,
-    changes: () => (
-      <ChangesPane
-        chat={selected}
-        subscribe={feed.subscribe}
-        slips={slips}
-        onOpenSlip={openSlip}
-        file={files[selected]}
-        onFile={setFile}
-        onSend={sendNotes}
-      />
-    ),
+    changes: () => changes(null),
     files: () => (
       <FilesPane
         key={selected}
@@ -365,9 +422,16 @@ export default function App(p: { status: StatusBody | null }) {
     git: () => (
       <GitPane
         key={feed.me?.repo ?? ""}
+        folder={hasFiles}
         subscribe={feed.subscribe}
         titles={titles}
         onTask={(chat) => setSelected(chat)}
+        tab={gitTab}
+        onTab={setGitTab}
+        asked={asked}
+        setAsked={setAsked}
+        onGraph={openGraph}
+        changes={changes}
       />
     ),
     canvas: () => (
@@ -383,7 +447,6 @@ export default function App(p: { status: StatusBody | null }) {
         }}
       />
     ),
-    office: () => <OfficePane feed={feed} view={view} />,
   };
 
   return (
@@ -391,7 +454,11 @@ export default function App(p: { status: StatusBody | null }) {
       <OpenFigure value={channel ? null : openFigure}>
         <OpenChangedFile value={openChangedFile}>
           <OpenFile value={hasFiles ? openFile : null}>
-            <div className="app" data-side={side.open || undefined}>
+            <div
+              className="app"
+              data-side={side.open || undefined}
+              style={{ "--side": `${width}px` } as React.CSSProperties}
+            >
               {/* outside the panes: the Chat pane is hidden and inert while it has no slot, which would silence it */}
               <p className="sr-only" role="status">
                 {dock.slip
@@ -404,6 +471,8 @@ export default function App(p: { status: StatusBody | null }) {
                 onSide={side.toggle}
                 back={nav.back}
                 forward={nav.forward}
+                office={channel ? null : { on: officeOn, toggle: toggleOffice }}
+                tools={canTool ? tools : null}
                 search={
                   <Search
                     chats={chats}
@@ -436,7 +505,12 @@ export default function App(p: { status: StatusBody | null }) {
                 small={!side.open}
                 adds={personal && !channel}
                 onGit={
-                  personal && !channel ? () => (git ? panes.toggleTools() : show("git")) : null
+                  hasFiles
+                    ? () => {
+                        setGitTab("history");
+                        git ? panes.toggleTools() : show("git");
+                      }
+                    : null
                 }
                 git={git}
               >
@@ -467,7 +541,12 @@ export default function App(p: { status: StatusBody | null }) {
                 sheet={sheet !== null}
                 onSettings={() => (sheet ? closeSheet() : setSheet("account"))}
               />
-              <PaneArea api={screen} body={body}>
+              {side.open && !panes.narrow && <SideGrip width={width} onWidth={setWidth} />}
+              <PaneArea
+                api={screen}
+                body={body}
+                waits={changeSlip(slips, selected) ? (channel ? "changes" : "git") : null}
+              >
                 {sheet && (
                   <Settings
                     tab={sheet}
@@ -475,6 +554,7 @@ export default function App(p: { status: StatusBody | null }) {
                     close={closeSheet}
                     conns={conns}
                     gone={gone}
+                    narrow={panes.narrow}
                   >
                     {(tab) => (
                       <SettingsPanel

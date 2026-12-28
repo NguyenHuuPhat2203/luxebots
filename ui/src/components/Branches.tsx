@@ -1,11 +1,11 @@
 import { useState } from "react";
-import type { GitAct, GitBody, GitRef } from "../../../src/core/wire.ts";
+import type { GitAct, GitRef } from "../../../src/core/wire.ts";
 import { count } from "../fmt.ts";
 import { branchLists, branchName } from "../graph.ts";
 import { ago } from "../shared.tsx";
+import type { Git } from "../useGit.ts";
 import Icon from "./Icon.tsx";
 
-type Git = NonNullable<GitBody["git"]>;
 /** Where the new branch that is being named starts: a `ref` or a commit, and what it is called; null: none is. */
 export type Asked = { from: string; label: string } | null;
 

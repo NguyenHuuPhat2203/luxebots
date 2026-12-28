@@ -8,6 +8,7 @@ import {
   moved,
   names,
   openFile,
+  openView,
   readTabs,
   type Tab,
 } from "../../ui/src/tabs.ts";
@@ -15,7 +16,11 @@ import {
 const page = (id: string, url: string, title?: string): Tab => ({ kind: "web", id, url, title });
 /** The tabs as the strip has them: a file only looked at in brackets. */
 const show = (tabs: readonly Tab[]) =>
-  tabs.map((t) => (t.kind === "web" ? t.url : t.loose ? `(${t.file})` : t.file)).join(" ");
+  tabs
+    .map((t) =>
+      t.kind === "view" ? t.id : t.kind === "web" ? t.url : t.loose ? `(${t.file})` : t.file,
+    )
+    .join(" ");
 
 test("test_a_file_looked_at_gives_its_tab_to_the_next_one_until_it_is_kept", () => {
   let tabs = openFile([], "a.ts", true);
@@ -64,7 +69,10 @@ test("test_closing_shows_the_next_tab_and_two_files_of_one_name_say_their_folder
 });
 
 test("test_saved_tabs_come_back_and_what_is_not_one_is_left_out", () => {
-  const tabs = [...openFile([], "a.ts", true), page("w", "http://localhost:1/", "T")];
+  const files = [...openFile([], "a.ts", true), page("w", "http://localhost:1/", "T")];
+  const tabs = openView(openView(files, "graph"), "graph"); // asked for twice, there once
+  assert.equal(show(tabs), "(a.ts) http://localhost:1/ graph");
+  assert.equal(names(tabs)[2].name, "Git graph");
   assert.deepEqual(readTabs(JSON.stringify({ "r|c": tabs })), { "r|c": tabs });
   for (const raw of [null, "", "{", "[]", "3", '"x"', "null"])
     assert.deepEqual(readTabs(raw), {}, String(raw));
@@ -74,6 +82,7 @@ test("test_saved_tabs_come_back_and_what_is_not_one_is_left_out", () => {
     { kind: "file", id: "x" },
     { kind: "web", url: "u" },
     { kind: "term", id: "t" },
+    { kind: "view", id: "attic" },
   ];
   assert.deepEqual(readTabs(JSON.stringify({ a: [...bad, tabs[0]], b: bad, c: "no" })), {
     a: [tabs[0]],

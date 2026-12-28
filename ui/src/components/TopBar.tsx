@@ -4,9 +4,13 @@ import type { PanesApi } from "../usePanes";
 import { PANES } from "../panes";
 import { setTheme, useDismiss, useMenuKeys } from "../shared";
 
+/** Something the bar shows and puts away. */
+type Toggle = { on: boolean; toggle: () => void };
+
 /** The bar over everything, which is also the desktop app's title bar (it drags the window; Windows draws its buttons at
  *  the right end): the task list's button, Back and Forward through the chats, the `search` box in the middle, then the
- *  `children` (what App puts there: the agents' memory, the bell) and the View menu. */
+ *  `office` (null: this page has none), the `children` (what App puts there: the agents' memory, the bell), the View menu
+ *  and, at the edge it folds to, the button of the `tools` at the right (null: there is nothing to show now). */
 export default function TopBar(p: {
   panes: PanesApi;
   side: boolean;
@@ -14,6 +18,8 @@ export default function TopBar(p: {
   back: (() => void) | null;
   forward: (() => void) | null;
   search: ReactNode;
+  office: Toggle | null;
+  tools: Toggle | null;
   children: ReactNode;
 }) {
   return (
@@ -45,8 +51,32 @@ export default function TopBar(p: {
       </div>
       {p.search}
       <div className="bar-right">
+        {p.office && (
+          <button
+            type="button"
+            className="ib named office-button"
+            title="Office: the agents at their desks"
+            aria-label="Office"
+            aria-pressed={p.office.on}
+            onClick={p.office.toggle}
+          >
+            <Icon name="building-2" />
+            <span>Office</span>
+          </button>
+        )}
         {p.children}
         <ViewMenu panes={p.panes} />
+        <button
+          type="button"
+          className="ib"
+          title={p.tools?.on ? "Hide the tools (Ctrl+\\)" : "Show the tools (Ctrl+\\)"}
+          aria-label="Tools at the right"
+          aria-pressed={p.tools?.on ?? false}
+          disabled={p.tools === null}
+          onClick={p.tools?.toggle}
+        >
+          <Icon name="panel-right" />
+        </button>
       </div>
     </header>
   );

@@ -5,7 +5,7 @@ Back to [core.md](core.md).
 
 ## 3D office
 
-(`ui/src/office/`, the Office pane: a tab of the tools beside the chat, or wherever the user drags it (see "Layout" in [web-ui.md](web-ui.md)). `three` is lazy-loaded as its own chunk of ~150 KB gzip when the Office tab is first selected; a pane that is not shown is not built: switching the tab away makes `Stage.dispose()` release the scene, and switching back builds it again, with the figures seated at their desks as on page load. The `Ctrl+\` key opens or closes the pane.)
+(`ui/src/office/`, a tab of the middle column that the bar's Office button opens (see "The middle column" in [web-ui.md](web-ui.md)). `three` is lazy-loaded as its own chunk of ~150 KB gzip when the Office tab is first selected; it is not built while another tab is shown: switching the tab away makes `Stage.dispose()` release the scene, and switching back builds it again, with the figures seated at their desks as on page load.)
 
 History: 3D with Kenney GLB (2026-11-10) → 2D canvas (2026-11-16) → procedural 3D (2026-11-17). This version has no asset file: everything is put together from rounded shapes in code.
 

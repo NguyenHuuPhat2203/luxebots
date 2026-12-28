@@ -3,13 +3,22 @@ import { useDismiss, useMenuKeys, useTablist } from "../shared.tsx";
 import { CHAT, names, type Tab } from "../tabs.ts";
 import { unsaved } from "../unsaved.ts";
 import type { Tabs } from "../useTabs.ts";
-import Icon from "./Icon.tsx";
+import Icon, { type IconName } from "./Icon.tsx";
 import "../styles/middle.css";
+
+const iconOf = (t: Tab): IconName =>
+  t.kind === "file"
+    ? "file"
+    : t.kind === "web"
+      ? "globe"
+      : t.id === "graph"
+        ? "git-graph"
+        : "building-2";
 
 const domId = (id: string) => `mtab-${id}`;
 
-/** The middle column: a strip of tabs, the chat's own first, then the files and the web pages opened beside it, and under it the
- *  one that is shown. The chat and the pages stay built while another tab is shown, so neither loses its place; a file's
+/** The middle column: a strip of tabs, the chat's own first, then what is opened beside it (files, web pages, the Git graph,
+ *  the Office), and under it the one that is shown. The chat and the pages stay built while another tab is shown, so neither loses its place; a file's
  *  text lives in `buffers.ts`. `dot`: what goes on in the chat while another tab hides it. */
 export default function Middle(p: {
   tabs: Tabs;
@@ -17,8 +26,6 @@ export default function Middle(p: {
   /** to the tree of the files; null: this page has none */
   onFind: (() => void) | null;
   onPage: () => void;
-  /** the tools beside this column, and whether they are on screen; null: nothing to show or put away now */
-  tools: { on: boolean; toggle: () => void } | null;
   chat: ReactNode;
   view: (tab: Tab) => ReactNode;
 }) {
@@ -106,7 +113,7 @@ export default function Middle(p: {
             return tab(
               t.id,
               <>
-                <Icon name={t.kind === "file" ? "file" : "globe"} />
+                <Icon name={iconOf(t)} />
                 <span className="mname">{name}</span>
                 {folder && <small>{folder}</small>}
                 {more && <span className="mdot typed" role="img" aria-label="not saved" />}
@@ -117,19 +124,6 @@ export default function Middle(p: {
           })}
         </div>
         <Add onFind={p.onFind} onPage={p.onPage} />
-        {p.tools && (
-          <button
-            type="button"
-            className="ib named mtools"
-            title={"The tools at the right (Ctrl+\\)"}
-            aria-label="Tools at the right"
-            aria-pressed={p.tools.on}
-            onClick={p.tools.toggle}
-          >
-            <Icon name="panel-right" />
-            <span>Tools</span>
-          </button>
-        )}
       </div>
       <div className="mbody">
         <Panel id={CHAT} on={active === CHAT}>

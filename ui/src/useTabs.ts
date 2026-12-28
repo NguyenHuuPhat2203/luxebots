@@ -7,9 +7,11 @@ import {
   keep,
   moved,
   openFile,
+  openView,
   readTabs,
   type Tab,
   tabsKey,
+  type View,
 } from "./tabs.ts";
 import { useStored } from "./useStored.ts";
 
@@ -48,6 +50,10 @@ export function useTabs(repo: string, chat: string, front: string, setFront: (id
       openWeb: (url: string) => {
         const id = `web:${crypto.randomUUID()}`;
         change((now) => [...now, { kind: "web", id, url }]);
+        setFront(id);
+      },
+      openView: (id: View) => {
+        change((now) => openView(now, id));
         setFront(id);
       },
       keep: (id: string) => change((now) => keep(now, id)),

@@ -6,7 +6,6 @@ import {
   CHANNEL,
   even,
   flatten,
-  IDS,
   initial,
   isOpen,
   type Layout,
@@ -18,6 +17,7 @@ import {
   parse,
   resize,
   type Side,
+  WHOLE,
   type Zone,
 } from "./panes";
 import { useStored, useStoredText } from "./useStored";
@@ -37,8 +37,8 @@ export type FocusAfter = { id: PaneId; lost?: boolean };
 
 /** What differs between the whole interface and a chat channel: the panes, where their layout is kept, whether the tools
  *  start on screen. */
-const WHOLE = {
-  offered: IDS,
+const AS_WHOLE = {
+  offered: WHOLE,
   key: "layout",
   tools: "tools",
   first: "on",
@@ -67,7 +67,7 @@ export type PanesApi = {
   show: (id: PaneId) => void;
   /** whether the tools beside the chat are on screen */
   tools: boolean;
-  /** the tools beside the chat put away or brought back (the button, Ctrl+\); the saved layout stays as it is. On a narrow
+  /** the tools beside the chat put away or brought back (the bar's button, Ctrl+\); the saved layout stays as it is. On a narrow
    *  screen it changes the tab shown: the chat, or the first tool. A focus the change leaves nowhere goes to the chat. */
   toggleTools: () => void;
   /** the menu's toggle: an open pane closes, a closed one opens */
@@ -90,7 +90,7 @@ export type PanesApi = {
 /** The layout, kept in `localStorage["layout"]`, and what follows from it. The narrow screen's shown tab is not saved. A
  *  page that `isChannel` has the panes of one and a layout of its own, and starts with the chat alone. */
 export function usePanes(isChannel: boolean): PanesApi {
-  const { offered, key, tools: toolsKey, first, read } = isChannel ? AS_CHANNEL : WHOLE;
+  const { offered, key, tools: toolsKey, first, read } = isChannel ? AS_CHANNEL : AS_WHOLE;
   const [layout, setLayout] = useStored(key, read, JSON.stringify);
   const [side, setSide] = useStoredText(toolsKey, first); // "off": the tools are put away
   const [pick, setPick] = useState<PaneId>("chat");
@@ -134,7 +134,6 @@ export function usePanes(isChannel: boolean): PanesApi {
     setPick("chat");
     setSide(first);
   }, [offered, first, setLayout, setSide]);
-  useCtrlKey("\\", toggleTools);
   return useMemo(
     () =>
       apiOf({
