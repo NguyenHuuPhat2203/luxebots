@@ -1,6 +1,6 @@
 /**
  * `npm run build` here: the desktop app for Windows in its two packages, with the same files in both.
- * `release/luxebots-<version>-portable.zip` is unpacked and run. `release/luxebots-<version>-setup.exe`
+ * `release/luxebots-<version>-portable.exe` is opened where it is (`portable.nsi`). `release/luxebots-<version>-setup.exe`
  * asks where to install, for one user without admin rights, with shortcuts and an entry in Windows'
  * list of apps (`installer.nsh`). Everything the build downloads stays in `.cache/` beside it; it
  * installs nothing on this machine and publishes nothing.
@@ -30,6 +30,8 @@ process.env.ELECTRON_BUILDER_CACHE = path.join(CACHE, "electron-builder");
 process.env.electron_config_cache = path.join(CACHE, "electron");
 await import("electron"); // downloads Electron the first time
 const { build } = await import("electron-builder"); // reads the variables above as it loads
+// its own way to the NSIS compiler it downloads; not public, so an update of electron-builder may move it
+const { getMakeNsisPath } = await import("app-builder-lib/out/toolsets/windows.js");
 
 /** `npm <args>` in `cwd`, by the npm that runs this script. */
 function npm(cwd: string, ...args: string[]): void {
@@ -75,17 +77,17 @@ writeFileSync(
   }),
 );
 
-/** The names the installer puts in its folder, as the commands that remove them and nothing else there. */
+const INSTALLED = path.join(OUT, "desktop", "installed.nsh");
+
+/** The names a package puts in its folder, as the commands that remove them and nothing else there. */
 function listInstalled(folder: string): void {
   const lines = readdirSync(folder, { withFileTypes: true }).map(
     (f) => `  ${f.isDirectory() ? "RMDir /r" : "Delete"} "$INSTDIR\\${f.name}"`,
   );
-  writeFileSync(
-    path.join(OUT, "desktop", "installed.nsh"),
-    ["!macro removeInstalled", ...lines, "!macroend", ""].join("\n"),
-  );
+  writeFileSync(INSTALLED, ["!macro removeInstalled", ...lines, "!macroend", ""].join("\n"));
 }
 
+let packed = "";
 const made = await build({
   projectDir: HERE,
   publish: "never",
@@ -98,11 +100,13 @@ const made = await build({
     npmRebuild: false,
     asar: false, // Node strips the types of the .ts files on disk
     win: {
-      target: ["nsis", "zip"],
+      target: ["nsis"],
       icon: path.join(HERE, "icon.ico"),
-      artifactName: "luxebots-$" + "{version}-portable.$" + "{ext}", // the zip; the installer has its own
     },
-    afterPack: ({ appOutDir }) => listInstalled(appOutDir),
+    afterPack: ({ appOutDir }) => {
+      packed = appOutDir;
+      listInstalled(packed);
+    },
     nsis: {
       artifactName: "luxebots-$" + "{version}-setup.$" + "{ext}",
       shortcutName: "luxebots",
@@ -111,10 +115,29 @@ const made = await build({
     },
   },
 });
-for (const end of ["-setup.exe", "-portable.zip"]) {
-  const one = made.find((f) => f.endsWith(end));
-  if (one === undefined) throw new Error(`no ${end} was made`);
-  const file = path.join(OUT, path.basename(one));
-  cpSync(one, file);
+const setup = made.find((f) => f.endsWith("-setup.exe"));
+if (setup === undefined) throw new Error("no installer was made");
+cpSync(setup, path.join(OUT, path.basename(setup)));
+
+const portable = path.join(OUT, `luxebots-${version}-portable.exe`);
+const nsis = await getMakeNsisPath(undefined);
+const values = {
+  APP: packed,
+  OUT: portable,
+  BUILD: Date.now(),
+  VERSION: version,
+  ICON: path.join(HERE, "icon.ico"),
+  INSTALLED,
+};
+execFileSync(
+  nsis.path,
+  [
+    "-V2",
+    "-WX",
+    ...Object.entries(values).map(([k, v]) => `-D${k}=${v}`),
+    path.join(HERE, "portable.nsi"),
+  ],
+  { env: { ...process.env, ...nsis.env }, stdio: "inherit" },
+);
+for (const file of [path.join(OUT, path.basename(setup)), portable])
   console.log(`${file} (${Math.round(statSync(file).size / 1e6)} MB)`);
-}
