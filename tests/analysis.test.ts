@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { type Changed, Originals } from "../src/chat/originals.ts";
 import type { BrainRequest, BrainResult } from "../src/core/domain.ts";
-import type { Chat } from "../src/core/wire.ts";
+import type { ChangeBody, Chat } from "../src/core/wire.ts";
 import { fork } from "../src/ui/project.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
@@ -22,6 +24,129 @@ class Seen extends Writer {
     return super.run(request, trace, signal);
   }
 }
+
+test("test_a_script_that_writes_over_a_data_file_is_seen_at_once_and_the_file_can_be_put_back", async () => {
+  for (const inGit of [true, false]) {
+    freshHome();
+    const dir = tmpDir();
+    const repo = path.join(dir, "repo");
+    const at = (f: string) => path.join(repo, f);
+    const read = (f: string) => readFileSync(at(f), "utf-8");
+    mkdirSync(at("data"), { recursive: true });
+    if (inGit) {
+      execFileSync("git", ["init", "-q"], { cwd: repo });
+      writeFileSync(at(".gitignore"), "data/\n"); // git sees none of it
+    }
+    writeFileSync(at("data/sales.csv"), "a\n1\n");
+    writeFileSync(at("data/shops.csv"), "s\n1\n");
+    const brain = new Seen(repo);
+    const { app, project } = personalApp(dir, brain, { repo });
+    const server = await startServer(app);
+    const said = () =>
+      project.log
+        .load(CHAT)
+        .flatMap((m) => (m.type === "notify" ? [m.text] : []))
+        .join("\n");
+    const change = async () =>
+      ((await (await fetch(`${server.url}/api/changes?chat=${CHAT}`)).json()) as ChangeBody).change;
+    const back = async (file: string) =>
+      (
+        await fetch(`${server.url}/api/changes/back`, {
+          method: "POST",
+          body: JSON.stringify({ chat: CHAT, file }),
+        })
+      ).status;
+    const turn = async (text: string) => {
+      await project.lobby.say(text, { chat: CHAT, mode: "analysis" }).promise;
+      await project.orch.waitIdle();
+    };
+    try {
+      let during = "";
+      brain.shells = [
+        { run: () => writeFileSync(at("data/out.csv"), "o\n1\n") }, // its own: not a word
+        { run: () => writeFileSync(at("data/sales.csv"), "a\n1\n") }, // the same again: neither
+        { run: () => writeFileSync(at("data/sales.csv"), "a\n9\n") },
+        {
+          run: () => {
+            during = said();
+            writeFileSync(at("data/out.csv"), "o\n2\n");
+            rmSync(at("data/shops.csv"));
+          },
+        },
+      ];
+      await turn("clean it");
+      assert.match(during, /data file data\/sales\.csv changed while a command/); // said while it worked
+      assert.doesNotMatch(said(), /out\.csv changed/);
+      const c = await change();
+      assert.ok(c?.waiting);
+      assert.ok(c.held.some((h) => /was there before: data\/sales\.csv, data\/shops\.csv/.test(h)));
+
+      assert.equal(await back("data/nothing.csv"), 404);
+      assert.equal(await back("data/sales.csv"), 200);
+      assert.equal(await back("data/shops.csv"), 200);
+      assert.deepEqual([read("data/sales.csv"), read("data/shops.csv")], ["a\n1\n", "s\n1\n"]);
+      assert.deepEqual(await change(), null); // nothing is left of it, and no slip
+      assert.equal(project.changes.asking(CHAT), null);
+
+      // what the human corrects between two turns is the data from then on, and its own table stays its own
+      writeFileSync(at("data/sales.csv"), "a\n5\n");
+      brain.shells = [
+        { run: () => writeFileSync(at("data/out.csv"), "o\n3\n") },
+        { background: true, later: () => writeFileSync(at("data/sales.csv"), "a\n0\n") },
+      ];
+      await turn("again");
+      assert.deepEqual(
+        (await change())?.files.map((f) => f.file),
+        ["data/sales.csv"],
+      );
+      writeFileSync(at("data/sales.csv"), "a\n6\n"); // the human's, after the turn
+      assert.equal(await back("data/sales.csv"), 409);
+      assert.equal(read("data/sales.csv"), "a\n6\n");
+    } finally {
+      await server.close();
+    }
+  }
+});
+
+test("test_a_data_file_too_large_to_copy_is_named_and_a_change_of_it_is_still_seen", async () => {
+  const dir = tmpDir();
+  const root = path.join(dir, "root");
+  mkdirSync(root);
+  const put = (f: string, text: string) => writeFileSync(path.join(root, f), text);
+  put("big.csv", "0123456789");
+  put("a.csv", "1234");
+  put("b.xlsx", "12345");
+  put("~$b.xlsx", "x");
+  const data = new Originals(path.join(dir, "kept"), root, { each: 8, all: 8 });
+  const seen: [string, string | null][] = [];
+  const changed: Changed = (f, was) => seen.push([f, was?.toString() ?? null]);
+  const one = await data.begin();
+  assert.deepEqual([...one.bare].sort(), ["b.xlsx", "big.csv"]); // one alone is too large, one with the others
+  const two = await data.begin(); // another analysis beside it
+  assert.deepEqual(two.bare, []); // said once
+
+  await one.before("1");
+  put("a.csv", "changed");
+  put("big.csv", "changed");
+  await two.before("2"); // the first one's command still runs: not taken for the human's
+  await two.after("2", true, changed);
+  assert.deepEqual(seen.splice(0).sort(), [
+    ["a.csv", "1234"],
+    ["big.csv", null],
+  ]);
+  await one.after("1", true, changed);
+  put("a.csv", "mine"); // no command runs: the human's own
+  await one.before("3");
+  await one.end(changed);
+  await two.end(changed);
+  assert.deepEqual(seen, []);
+
+  const later = await new Originals(path.join(dir, "kept"), root, { each: 8, all: 20 }).begin();
+  await later.before("4");
+  put("a.csv", "4");
+  await later.end(changed); // stopped before the command came back
+  assert.deepEqual(seen, [["a.csv", "mine"]]);
+});
 
 test("test_an_analysis_task_works_as_an_analyst_for_good_and_leaves_the_raw_data_alone", async () => {
   freshHome();

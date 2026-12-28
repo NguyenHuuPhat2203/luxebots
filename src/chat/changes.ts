@@ -7,8 +7,9 @@
  * developer never waits for it. Each change is a row of `changes` in the project's `events.db`,
  * so an open one is back after a restart. Writes made with Claude Code's own file tools and an
  * editor's file tools are seen as they happen (see `undo.ts`); what a shell command changes in
- * a git work tree is found by snapshots around it (`shadow.ts`, `shellWatch`); a file outside
- * the repo, or one `.gitignore` leaves out, is not put back.
+ * a git work tree is found by snapshots around it (`shadow.ts`, `shellWatch`), and what one changes in
+ * an analysis's data by the copies of `originals.ts` (`original`); a file outside the repo, or any other
+ * one `.gitignore` leaves out, is not put back.
  */
 import { rmSync } from "node:fs";
 import path from "node:path";
@@ -45,6 +46,13 @@ export interface ChangeMemory {
 export interface Places {
   where(chat: string): string;
   view(chat: string): CopyView | null;
+}
+
+/** What of a chat's change is data it must leave as it is (`Originals`, for an analysis). */
+export interface DataFiles {
+  among(chat: string, files: string[]): string[];
+  /** these files were put back as they were */
+  back(files: string[]): void;
 }
 
 export type ChangeState = "open" | "approved" | "rejected" | "auto";
@@ -126,6 +134,7 @@ export class Changes {
   private readonly host: Slips;
   private readonly memory: ChangeMemory | null;
   private readonly places: Places | null;
+  private readonly data: DataFiles | null;
   /** chat -> the change it has open */
   private readonly open = new Map<string, Entry>();
   /** chat -> the developer turns running in it (a turn may start another inside itself), whether this one wrote, what the change held before its first write, and whether it waits for a human whatever the repo says (someone but the owner asked) */
@@ -159,7 +168,7 @@ export class Changes {
    * `file`: the project's `events.db`; `dir`: the project's state folder (the kept files go in
    * `undo/` under it); `cwd`: the repo. The changes still open are loaded, their slips up.
    * `memory`: told each human answer (null: none is). `places`: the chats that work in a copy of
-   * the repo (null: none does).
+   * the repo (null: none does). `data`: which of a change's files are data (null: none is told apart).
    */
   constructor(
     file: string,
@@ -168,12 +177,14 @@ export class Changes {
     host: Slips,
     memory: ChangeMemory | null = null,
     places: Places | null = null,
+    data: DataFiles | null = null,
   ) {
     this.dir = dir;
     this.cwd = cwd;
     this.host = host;
     this.memory = memory;
     this.places = places;
+    this.data = data;
     this.db = new DatabaseSync(file);
     this.db.exec(
       "CREATE TABLE IF NOT EXISTS changes (" +
@@ -345,6 +356,33 @@ export class Changes {
     for (const s of this.shells.values()) {
       if (s.chat === chat) for (const rel of added) s.fresh.add(rel);
     }
+  }
+
+  /** A command of `chat`'s developer changed the data file `file`, which held `before`: it enters the change. -> where that content is kept; null: it is not (the file is outside the folder). */
+  original(chat: string, file: string, before: Buffer): string | null {
+    const from = this.open.get(chat)?.undo.stamp() ?? "";
+    this.take(chat, [{ file, before }], from);
+    return this.open.get(chat)?.undo.kept(file) ?? null;
+  }
+
+  /**
+   * One file of `chat`'s open change goes back as it was before it; the rest stays, and a change with nothing left is
+   * dropped with its slip. "none": it is no file of the change; "edited": the human changed it after the turn.
+   */
+  putBack(chat: string, file: string): "done" | "none" | "edited" {
+    const e = this.open.get(chat);
+    if (e === undefined || !e.undo.changed().includes(file)) return "none";
+    const working = this.live.has(chat);
+    if (e.sealed && !working && e.undo.edited().includes(file)) return "edited";
+    e.undo.putBack(file);
+    this.data?.back([file]);
+    if (working) return "done"; // its turn's end says what is left
+    if (this.describe(e, checks.loadOrNone(this.where(chat))) > 0) this.again(chat);
+    else {
+      this.host.settle(chat, "change", changeKey(e.rec.id), null);
+      this.forget(e);
+    }
+    return "done";
   }
 
   /**
@@ -573,6 +611,7 @@ export class Changes {
     const diffs = new Map(e.undo.diffs().map((d) => [d.file, d]));
     const seen = signals([...diffs.values()]);
     const edited = checksFileIn(files);
+    const data = this.data?.among(e.rec.chat, files) ?? [];
     return {
       files: files.map((file) => {
         const d = diffs.get(file);
@@ -585,6 +624,7 @@ export class Changes {
         };
       }),
       held: [
+        ...(data.length > 0 ? [`changes data that was there before: ${data.join(", ")}`] : []),
         ...(declared?.hold_rules.held(files) ?? []),
         ...seen.held,
         ...(edited !== null
@@ -627,6 +667,7 @@ export class Changes {
       return { note: `change #${id} approved` };
     }
     const { put, left } = e.undo.restore();
+    this.data?.back(put);
     this.close(e, "rejected", "human", reason);
     this.host.settle(chat, "change", key, false);
     const why = reason.trim();

@@ -22,6 +22,9 @@ const WALK_LIMIT = 20_000; // files listed outside git before the walk stops
 const MAP_LINES = 150;
 const DATA_SPECS = ["csv", "tsv", "ipynb"].map((ext) => `:(icase)*.${ext}`);
 const DATA_LIMIT = 500;
+/** What a data file is called: an analysis reads it and leaves it as it is. */
+const RAW_EXTS = ["csv", "tsv", "xls", "xlsx", "parquet", "feather", "sqlite", "db"];
+export const RAW_DATA = new RegExp(`\\.(${RAW_EXTS.join("|")})$`, "i");
 const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its map)
 
 let gitExe: string | null | undefined; // `which("git")`, looked up once; a missing git stays null for the process on purpose (installing one means a restart)
@@ -181,6 +184,21 @@ export async function ignoredData(repo: string): Promise<string[]> {
   return nulList(found ?? Buffer.alloc(0))
     .filter((f) => !f.split("/").some((part) => SKIP.has(part) || part === "site-packages"))
     .slice(0, DATA_LIMIT);
+}
+
+/** The data files of the folder `repo` (`RAW_DATA`), git's, ignored ones and any outside git; none of a dependency's. */
+export async function dataFiles(repo: string): Promise<string[]> {
+  const specs = RAW_EXTS.map((ext) => `:(icase)*.${ext}`);
+  const listed = await git(["ls-files", "-z", "--cached", "--others", "--", ...specs], repo);
+  return (listed === null ? await files(repo) : nulList(listed)).filter((f) => {
+    const parts = f.split("/");
+    // `~$sales.xlsx` is what Excel leaves beside a book it has open
+    return (
+      RAW_DATA.test(f) &&
+      !(parts.at(-1) ?? "").startsWith("~$") &&
+      !parts.some((p) => SKIP.has(p) || p === "site-packages")
+    );
+  });
 }
 
 /**

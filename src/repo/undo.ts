@@ -109,18 +109,36 @@ export class Undo {
         left.push(rel);
         continue;
       }
-      const p = path.join(this.cwd, rel);
-      if (f.before === null) {
-        unlinkSync(p);
-        pruneEmpty(path.dirname(p), this.cwd);
-      } else {
-        mkdirSync(path.dirname(p), { recursive: true }); // a shell command may have removed the folder
-        writeFileSync(p, readFileSync(path.join(this.folder, "blobs", f.before)));
-      }
+      this.back(rel, f.before);
       put.push(rel);
     }
     this.drop();
     return { put, left };
+  }
+
+  /** One changed file (`changed`) back as it was before the task, whoever changed it last; it is kept no longer. */
+  putBack(rel: string): void {
+    const { [rel]: f, ...rest } = this.load();
+    this.back(rel, f.before);
+    this.save(rest);
+  }
+
+  /** Where the content `rel` had before the task is kept; null: it is not (the file was new, or is not one of the task's). */
+  kept(rel: string): string | null {
+    const before = this.load()[rel]?.before ?? null;
+    return before === null ? null : path.join(this.folder, "blobs", before);
+  }
+
+  /** `rel` holds what the blob `before` does (null: it is removed). */
+  private back(rel: string, before: string | null): void {
+    const p = path.join(this.cwd, rel);
+    if (before === null) {
+      unlinkSync(p);
+      pruneEmpty(path.dirname(p), this.cwd);
+    } else {
+      mkdirSync(path.dirname(p), { recursive: true }); // a shell command may have removed the folder
+      writeFileSync(p, readFileSync(path.join(this.folder, "blobs", before)));
+    }
   }
 
   drop(): void {
@@ -185,7 +203,7 @@ export class Undo {
     if (old.includes(0) || now.includes(0)) return null;
     const a = lines(old.toString("utf-8"));
     const b = lines(now.toString("utf-8"));
-    const ops = new SequenceMatcher(a.body, b.body, false).getOpcodes();
+    const ops = compared(a.body, b.body);
     const removed: string[] = [];
     const added: string[] = [];
     for (const [tag, i1, i2, j1, j2] of ops) {
@@ -243,6 +261,29 @@ export class Undo {
 /** A file's lines without their endings, and each line's ending (`""`: the last line has none). */
 type Lines = { body: string[]; end: string[] };
 type Ops = ReturnType<SequenceMatcher["getOpcodes"]>;
+
+/** The most lines of one side times those of the other that are matched line by line (a second or so). */
+const MATCHED = 25_000_000;
+
+/**
+ * The steps from `a` to `b`. Of two long files (a table a script wrote again: minutes) the lines both begin and end
+ * with are the same, and all between is one replacement.
+ */
+function compared(a: string[], b: string[]): Ops {
+  if (a.length * b.length <= MATCHED) return new SequenceMatcher(a, b, false).getOpcodes();
+  const most = Math.min(a.length, b.length);
+  let top = 0;
+  while (top < most && a[top] === b[top]) top++;
+  let end = 0;
+  while (end < most - top && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const [i, j] = [a.length - end, b.length - end];
+  const steps: Ops = [
+    ["equal", 0, top, 0, top],
+    [i === top ? "insert" : j === top ? "delete" : "replace", top, i, top, j],
+    ["equal", i, a.length, j, b.length],
+  ];
+  return steps.filter(([, i1, i2, j1, j2]) => i2 > i1 || j2 > j1);
+}
 
 /** What changed on the endings of lines whose text did not: from one ending to another, on this many lines. */
 export type Endings = { from: string; to: string; lines: number }[];

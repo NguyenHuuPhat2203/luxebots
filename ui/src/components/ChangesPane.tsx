@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeBody, ChangeDiffBody, ChannelMsg, SlipMsg } from "../../../src/core/wire.ts";
-import { call } from "../api.ts";
+import { call, post } from "../api.ts";
 import { diffLines } from "../blocks.ts";
 import { Path, useOpenFile } from "../blocks/Frame.tsx";
 import {
@@ -52,6 +52,7 @@ export default function ChangesPane(p: {
   const [why, setWhy] = useState(""); // why the last ask failed; the next change that comes clears it
   const { keep, add, write, drop, ...line } = useLineNotes(drafts, chat);
   const openFile = useOpenFile();
+  const reload = useRef(() => {});
 
   useEffect(() => {
     setChange(undefined);
@@ -68,6 +69,7 @@ export default function ChangesPane(p: {
       },
       setWhy,
     );
+    reload.current = () => loader.poke();
     loader.poke();
     const off = p.subscribe((m) => {
       if (touches(m, p.chat)) loader.poke();
@@ -99,6 +101,17 @@ export default function ChangesPane(p: {
     };
   }, [p.chat, open, change]);
 
+  const putBack = async () => {
+    if (
+      !confirm(
+        `Put ${open} back as it was before the agent's change? What it holds now is lost, and a file the agent made is deleted.`,
+      )
+    )
+      return;
+    const r = await post("/api/changes/back", { chat, file: open });
+    setWhy(r.ok ? "" : r.error);
+    reload.current();
+  };
   const notes = inOrder(
     line.notes,
     files.map((f) => f.file),
@@ -192,6 +205,10 @@ export default function ChangesPane(p: {
                 {notes.length === 0 && shown.rows.length > 0 && (
                   <p className="work-none">Click a line to write a note on it for the agent.</p>
                 )}
+                <button type="button" className="ghost" onClick={() => void putBack()}>
+                  <Icon name="rotate-ccw" />
+                  Put this file back
+                </button>
                 {openFile && (
                   <button type="button" className="ghost" onClick={() => openFile({ file: open })}>
                     <Icon name="file" />
@@ -199,6 +216,11 @@ export default function ChangesPane(p: {
                   </button>
                 )}
               </div>
+              {why && (
+                <p className="work-none" role="alert">
+                  {why}
+                </p>
+              )}
               <ChangeDiff
                 key={open}
                 shown={shown}

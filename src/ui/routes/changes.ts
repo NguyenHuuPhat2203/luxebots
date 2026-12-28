@@ -21,8 +21,25 @@ export function changeRoutes(s: Pick<Server, "projects">): Route[] {
     sendJson(res, body);
   }
 
+  /** One file of that change goes back as it was before it; 409: the human changed it since. */
+  async function putBack(req: Req, res: ServerResponse): Promise<void> {
+    const { chat, file } = await req.json();
+    if (typeof chat !== "string" || typeof file !== "string")
+      return sendJson(res, { error: "chat and file must be strings" }, 400);
+    const { changes, channels, orch, steering } = s.projects.of(req);
+    const done = changes.putBack(chat, file);
+    if (done === "none") return sendJson(res, { error: `not part of the change: ${file}` }, 404);
+    if (done === "edited")
+      return sendJson(res, { error: `${file} changed after the agent's turn: it stays` }, 409);
+    orch.conductor.wake(); // the file is free now
+    steering.note(chat, `[luxebots] The human put ${file} back as it was before your change.`);
+    await channels.notify(chat, `${file} is back as it was`);
+    sendJson(res, { ok: true });
+  }
+
   return [
     [["GET"], /^\/api\/changes$/, change],
+    [["POST"], /^\/api\/changes\/back$/, putBack],
     [["GET"], /^\/api\/changes\/diff$/, diff],
   ];
 }

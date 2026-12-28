@@ -406,6 +406,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li>A file that changed only its line endings (CRLF to LF) has no diff: the line says <code>line endings</code> beside the file name, and the sentence <code>Line endings changed: CRLF to LF, 240 lines</code> spells it out. A line saying <code>edited since</code> means you edited the file yourself after the developer's turn: asking for changes will leave that file as it is.</li>
       <li>Under the list: the result of the checks of the latest round, what is held for a human to look at (<strong>Held</strong>) and the places worth a second look.</li>
       <li>When the change's slip is waiting, one row opens that slip in the chat. This tab has no Approve or Ask for changes button: answer on the slip.</li>
+      <li><strong>Put this file back</strong>, over a file's diff, puts that one file back as it was before the change and leaves the rest. A file the agent made is deleted.</li>
       <li id="line-notes"><strong>Notes on lines</strong>: click a line of the diff, write what is wrong or what you want to know, and do the same for the next line, in any file. <strong>Send to the agent</strong> (or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>) sends them all as one message, each with its file and line. With the keyboard: <kbd>Tab</kbd> to the first line number, the arrows, <kbd>Enter</kbd>.</li>
       <li>Notes keep the change and have it corrected; <strong>Ask for changes</strong> on the slip throws the change away first and has it done again. Use notes when the work is mostly right.</li>
       <li>If the agent rewrites a line before you send, its note moves along; when the line is gone, the note is listed above the button and can still be sent. Notes you have not sent are lost when the page is reloaded.</li>
@@ -513,7 +514,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <h3>Good to know</h3>
 <ul>
   <li><strong>What the agent reads is sent to the model's provider.</strong> It is told to print a few rows and summaries, never a whole file. If the data is private or names people, say so in your question: then it is told to print only columns, counts and totals. That is an instruction, not a lock; data that must not leave the machine at all should not be in the folder.</li>
-  <li><strong>Your raw data is left as it is</strong>: the agent's file tools are refused on an existing data file. A script it runs could still write over one, though it is told never to; keep a copy of data you cannot get again.</li>
+  <li><strong>Your raw data is left as it is</strong>: the agent's file tools are refused on an existing data file. If a script it runs changes or deletes one all the same, the chat says so at once and the agent is told: open <strong>Changes</strong>, pick the file and press <strong>Put this file back</strong>. A file over 256 MB, or one past 2 GB in all, has no copy to put back, and the chat names it: keep a copy of that one yourself.</li>
   <li>Check a number that matters: open the script, or press <strong>Report a problem</strong> on it and have it computed again.</li>
 </ul>
 </section>

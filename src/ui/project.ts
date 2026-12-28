@@ -17,6 +17,7 @@ import { Copies } from "../chat/copies.ts";
 import { Fleet } from "../chat/fleet.ts";
 import { type ChatSlipKind, watchdogLine } from "../chat/humans.ts";
 import { Lobby, type SayOptions } from "../chat/lobby.ts";
+import { Originals } from "../chat/originals.ts";
 import { FollowUpQueue } from "../chat/queue.ts";
 import { Rewinds } from "../chat/rewind.ts";
 import type { Seat } from "../chat/seats.ts";
@@ -681,7 +682,22 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
         notify: (chat, text) => channels.notify(chat, text),
       });
   const analyses = new Analyses(path.join(w.place.dir, "analyses.json"));
-  const changes = new Changes(w.db, w.place.dir, repo, channels, w.memory.harness, copies);
+  // a company server's data is on its users' machines
+  const originals = w.place.remote
+    ? null
+    : new Originals(path.join(w.place.dir, "originals"), repo);
+  const changes = new Changes(
+    w.db,
+    w.place.dir,
+    repo,
+    channels,
+    w.memory.harness,
+    copies,
+    originals && {
+      among: (chat, files) => (analyses.has(chat) ? originals.among(files) : []),
+      back: (files) => void w.background.spawn(() => originals.accept(files)),
+    },
+  );
   const approvals = new Approvals(channels, path.join(w.place.dir, "web.json"), (wait) =>
     shared.slots.away(wait),
   );
@@ -692,6 +708,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
     changes,
     canvas: w.canvas,
     analyses,
+    originals,
     copies,
     approvals,
     rewinds: w.rewinds,
