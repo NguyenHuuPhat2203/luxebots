@@ -1,6 +1,6 @@
 /**
  * What the server answers the web UI with: the shape of each JSON body, one place for both
- * sides (`web/src` imports these as types; the server's handlers and `status()` methods
+ * sides (`ui/src` imports these as types; the server's handlers and `status()` methods
  * return them). Types only: no import.
  */
 
@@ -59,6 +59,8 @@ export interface StatusBody {
   /** The ones they can switch to. */
   repos: string[];
   user: string;
+  /** The desktop app runs this server: a page in a browser is then one more chat channel, not the whole interface. */
+  app: boolean;
   /** May run the `ADMIN` commands; always true on a personal install. */
   admin: boolean;
   /** Whether this server has routines: a company server has none (the repo is not on its disk). */

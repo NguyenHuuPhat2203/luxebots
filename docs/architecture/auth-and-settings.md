@@ -45,15 +45,16 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 
 ## The desktop app
 
-(2026-12-27, `desktop/`, a package of its own like `web/`; `cd desktop && npm install && npm run build`, on Windows):
+(2026-12-27, `desktop/`, a package of its own like `ui/`; `cd desktop && npm install && npm run build`, on Windows):
 
 - luxebots is an app one installs; the web UI, the terminal, VS Code, Telegram, Discord and Slack are chat channels into it. `release/luxebots-<version>-setup.exe`, about 125 MB, installs it for one user without admin rights, with shortcuts and an entry in Windows' list of apps (electron-builder, NSIS). Not signed.
 - **Electron**, because it carries the same Node line the core is written for: `main.ts` and the core run as the `.ts` files they are, unbundled (`asar: false`, since Node strips the types of files on disk), and no second Node is shipped. The window shows the page the core serves, and has no title bar of its own: the page's bar is it (`titleBarStyle: "hidden"`), with Windows' own buttons drawn over its right end in the theme's colours.
 - **Two processes.** `main.ts` owns the window, the icon beside the clock and Quit. The core (`core.ts` around `main` of `src/cli.ts`) is an Electron utility process, so a busy core never freezes the window and one that dies does not take it along: a dialog says why, with **Start again**. Windows has no signal to stop a process gently, so Quit is a message that `core.ts` turns into the `SIGTERM` the server already handles: agents are aborted, the home's record is dropped; after 8 seconds it is killed.
 - **Closing the window hides it.** The agents and the chat channels go on until **Quit** in the menu of the icon beside the clock; a note says so the first time in a run. **Start with Windows** in that menu is off until chosen, and then starts without a window. A second start shows the window of the first.
 - **Its data** is `%LOCALAPPDATA%\luxebots\`: `home/` (`LUXEBOTS_HOME`, unless it is set already), `workspaces/`, `window/` (Electron's own) and `luxebots.log` (of the last start). An update or an uninstall leaves it. It is not the home of a checkout: its sign-in and chats are its own.
-- **What the page may do** is what it may do in a browser, less: no Node, only notifications and writing to the clipboard are allowed, and only to luxebots' own address; a link elsewhere opens in the user's browser, and only `http(s)`. What the app adds is `luxebotsApp` (`preload.cjs`, typed in `web/src/desktop.ts`): `show()` brings a closed window back when a notification is clicked, `pickFolder()` is the system's folder dialog for Add a project, `theme(name)` colours the window's buttons.
+- **What the page may do** is what it may do in a browser, less: no Node, only notifications and writing to the clipboard are allowed, and only to luxebots' own address; a link elsewhere opens in the user's browser, and only `http(s)`. What the app adds is `luxebotsApp` (`preload.cjs`, typed in `ui/src/desktop.ts`): `show()` brings a closed window back when a notification is clicked, `pickFolder()` is the system's folder dialog for Add a project, `theme(name)` colours the window's buttons.
 - **The Browser pane's pages** (2026-12-28; `BrowserPane.tsx`, see "Changes and Browser panes" in [web-ui.md](web-ui.md)) are `<webview>`s, each in a process of its own: no preload, no Node, sandboxed, whatever the tag asks for (`will-attach-webview` in `guard`). They have a session of their own (`persist:browser`): their cookies stay between starts and are not luxebots', every permission is refused, and a request to luxebots' own port is cancelled (`fenceBrowser`), so a page there cannot open luxebots or call it. Only `http(s)` addresses load.
+- **A browser on the same server is a chat channel**: `main.ts` starts the core with `--app` (no option of the usage text: it is the app's own), and a page opened in a browser then shows the chat and its changes only. See "In a browser beside the app" in [web-ui.md](web-ui.md).
 - The port is 8765, where VS Code and a terminal chat look; another program (or another luxebots) on it is named in the dialog.
 - ponytail: an installer run over a running app ends it hard, and its cut-off work is picked up at the next start; ask it to quit first once updates install themselves.
 
@@ -61,7 +62,7 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 
 (2026-12-27, `scripts/package.ts` and `scripts/launcher.cs`, `npm run package`, on Windows):
 
-- `release/luxebots-<version>-win-<arch>.exe`, about 50 MB: one file. Inside is a zip of `node.exe` (the Node that built it), `src/`, the run-time packages and `web/dist`; nothing of it is compiled or bundled, so it runs the same files as a checkout. The script writes in `release/` only and publishes nothing.
+- `release/luxebots-<version>-win-<arch>.exe`, about 50 MB: one file. Inside is a zip of `node.exe` (the Node that built it), `src/`, the run-time packages and `ui/dist`; nothing of it is compiled or bundled, so it runs the same files as a checkout. The script writes in `release/` only and publishes nothing.
 - The exe itself is `launcher.cs`, some 100 lines built with the C# compiler every Windows has (.NET Framework 4), so no tool is added. A single program made by Node or Bun was not chosen: the app would have to be bundled, and with Bun run on another engine than the one the tests use.
 - The first start unpacks to `luxebots-data/app-<version>-<hash>/` beside the exe. The file `unpacked` is written there last, so an unpacking that was cut off is done again; a mutex keeps two first starts apart. The folders of other builds are then removed, except one whose `node.exe` runs.
 - State is `luxebots-data/home/` (`LUXEBOTS_HOME`, unless it is set already) and `luxebots-data/workspaces/`, never inside the app's folder: an update is the new exe put beside `luxebots-data/`.
@@ -70,7 +71,7 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 
 ## Login: a subscription or an API key, one at a time for each provider
 
-(2026-11-10, `brains/auth.ts`, `ui/commands/auth.ts`, `web/src/components/CommandBox.tsx`):
+(2026-11-10, `brains/auth.ts`, `ui/commands/auth.ts`, `ui/src/components/CommandBox.tsx`):
 
 - Providers are named by vendor: `anthropic` (Claude Code, the main brain), `openai` (the Codex CLI) and `google` (the Antigravity CLI `agy`); the last two only read (see [agents.md](agents.md)). `/login anthropic|openai|google subscription | api-key <key>` signs one provider in; the Anthropic-only form of before 2026-12-05 is gone. Each provider uses its subscription or its API key, one at a time.
 - `/login anthropic subscription` → removes the key, and if not yet signed in, OAuth (`/code <code>`, Anthropic's subscription sign-in).

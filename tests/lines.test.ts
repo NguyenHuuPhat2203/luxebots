@@ -11,7 +11,7 @@ import {
   lastUserText,
 } from "../src/ui/editor/messages.ts";
 import { Calls, fmtBytes, fmtDur, fmtTok, Lines } from "../src/ui/lines.ts";
-import { fmtBytes as webBytes, fmtDur as webDur } from "../web/src/blocks.ts";
+import { fmtBytes as webBytes, fmtDur as webDur } from "../ui/src/blocks.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: messages are JSON, as the editor sends them

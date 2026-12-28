@@ -16,8 +16,8 @@ function npm(cwd: string, ...args: string[]): void {
 /** Builds the web UI and fills `dir`, emptied first, with what luxebots needs to run. Claude Code is not in it: luxebots uses the one the machine has. */
 export function stage(dir: string): void {
   if (process.platform !== "win32") throw new Error("the package is for Windows: build it there");
-  if (!existsSync(path.join(ROOT, "web", "node_modules"))) npm(path.join(ROOT, "web"), "ci");
-  npm(path.join(ROOT, "web"), "run", "build");
+  if (!existsSync(path.join(ROOT, "ui", "node_modules"))) npm(path.join(ROOT, "ui"), "ci");
+  npm(path.join(ROOT, "ui"), "run", "build");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   for (const name of [
@@ -25,7 +25,7 @@ export function stage(dir: string): void {
     "package.json",
     "package-lock.json",
     "LICENSE",
-    path.join("web", "dist"),
+    path.join("ui", "dist"),
   ])
     cpSync(path.join(ROOT, name), path.join(dir, name), { recursive: true });
   // the optional packages are Claude Code's own program, 370 MB of it for this system

@@ -17,11 +17,11 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 | Types | `npm run check` (`tsc --noEmit`) | [tool] `strict`; `erasableSyntaxOnly`, so no `enum`, no `namespace`, no parameter property; `verbatimModuleSyntax`, so a type is an `import type`; an import carries its `.ts` ending |
 | Format and lint | `npm run lint` (Biome) | [tool] indent of 2 spaces, lines of 100 columns, the `recommended` rule set; fix with `npx biome check --write <file>` |
 | Tests | `npm test`, one file: `node --test --import ./tests/support/setup.ts tests/<file>.test.ts` | [tool] |
-| Web UI | `cd web && npm run build` | [tool] `tsc --noEmit && vite build` into `web/dist` |
+| Web UI | `cd ui && npm run build` | [tool] `tsc --noEmit && vite build` into `ui/dist` |
 | Line endings | `.gitattributes` | [tool] every file is LF |
 
 - [rule] Node 24 runs the TypeScript directly; the server has no build step.
-- [rule] No package beyond those in `package.json`, `web/package.json` and `desktop/package.json`. Ask the repo's owner before adding one.
+- [rule] No package beyond those in `package.json`, `ui/package.json` and `desktop/package.json`. Ask the repo's owner before adding one.
 - [rule] Never restart a running luxebots server without asking; never touch `.luxebots/claude` or `~/.claude`.
 
 ## 2. Architecture
@@ -90,8 +90,8 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 
 - [rule] `node:test`, with `FakeBrain`, never the network. A temporary git repo and a bare remote on disk are fine.
 - [tool] `tests/support/setup.ts` isolates `LUXEBOTS_HOME`; a test never writes into the real home.
-- [rule] A file is named after what it tests; the server's tests are at the root of `tests/`, the web's pure modules' in `tests/web/`, shared helpers in `tests/support/`.
-- [habit] Few tests, each deep (2026-12-06; the suite went from 2126 tests to about 590 with no line or branch of `src/` and `web/src/` left uncovered). A test is one behaviour a user of the module can see, walked as a scenario: one setup (a repo, a server, a fake transport, a feature) and every step of it asserted, with a comment line per step. A pure function gets one test with a table of cases, each assertion naming its case; the table holds the edges (empty, one, the limit and one past it, CRLF, Vietnamese and emoji, duplicates, ties, the error path). A behaviour two modules share (the chat apps' bridge, the CLI brains) is tested once, looped over them. No subtests; no test of wiring, of source text, of an incidental default, or of "does not throw".
+- [rule] A file is named after what it tests; the server's tests are at the root of `tests/`, the web's pure modules' in `tests/ui/`, shared helpers in `tests/support/`.
+- [habit] Few tests, each deep (2026-12-06; the suite went from 2126 tests to about 590 with no line or branch of `src/` and `ui/src/` left uncovered). A test is one behaviour a user of the module can see, walked as a scenario: one setup (a repo, a server, a fake transport, a feature) and every step of it asserted, with a comment line per step. A pure function gets one test with a table of cases, each assertion naming its case; the table holds the edges (empty, one, the limit and one past it, CRLF, Vietnamese and emoji, duplicates, ties, the error path). A behaviour two modules share (the chat apps' bridge, the CLI brains) is tested once, looped over them. No subtests; no test of wiring, of source text, of an incidental default, or of "does not throw".
 - [habit] A merge or a cut of tests keeps coverage: every line covered before is covered after, and no line gains an uncovered branch (`lcov` of `node --test --experimental-test-coverage`, before and after).
 - [habit] A behaviour the feature's spec names has a test at that layer; the error path and the restart path count too.
 - [habit] When what a function returns changes, the tests of its callers are run.
@@ -108,8 +108,8 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 
 - [rule] No violet. One accent colour, gold, the human side. The gate slip is the only bold element.
 - [habit] The type of what the server sends comes by `import type` from `src/core/wire.ts`, never copied by hand.
-- [habit] Logic lives in a pure module with tests in `tests/web/`; a component only draws. A stale reply is dropped by `Latest` (`api.ts`), not by a hand-written counter.
-- [tool] The server serves `web/dist`, so a change in `web/src` needs a build.
+- [habit] Logic lives in a pure module with tests in `tests/ui/`; a component only draws. A stale reply is dropped by `Latest` (`api.ts`), not by a hand-written counter.
+- [tool] The server serves `ui/dist`, so a change in `ui/src` needs a build.
 
 ## 10. Security
 
@@ -126,11 +126,11 @@ Host: `github.com/NguyenHuuPhat2203/luxebots`, default branch `main`, no branch 
 
 - [rule] One line: `type(scope): message`. No body. All 319 non-merge commits on `main` have this form.
 - **`type`** (times used so far): `fix` 128, `feat` 70, `refactor` 53, `docs` 47, `test` 16, `chore` 4, `style` 1. No other type is used.
-- **`scope`**: one lower-case word, the area or module that changed: `web`, `chat`, `orchestrator`, `inbox`, `ui`, `discord`, `checks`, `git`, `security`…
+- **`scope`**: one lower-case word, the area or module that changed: `ui`, `chat`, `orchestrator`, `inbox`, `discord`, `checks`, `git`, `security`…
 - **`message`**: English, lower case, no full stop at the end. It states the behaviour after the change, not how it was made. It is as long as its meaning needs: the average in the history is 115 characters, and there is no limit of 72.
 - One commit is one whole change that passed `check`, `lint` and the tests.
 - [rule] Agents never commit on their own; a commit is made only when the repo's owner says so.
-- Never commit `.luxebots/`, `web/dist/`, `workspaces/`, or a secret (`.gitignore` already lists them).
+- Never commit `.luxebots/`, `ui/dist/`, `workspaces/`, or a secret (`.gitignore` already lists them).
 
 Examples from the history:
 
@@ -159,7 +159,7 @@ These are not this project's own commits. When a feature ships, luxebots commits
 
 ## 12. Before opening a pull request
 
-1. `npm run check`, `npm run lint`, `npm test` and `cd web && npm run build` are all green.
+1. `npm run check`, `npm run lint`, `npm test` and `cd ui && npm run build` are all green.
 2. A new module is in `LAYERS`, `CLAUDE.md` and `core.md`.
 3. No branch on a variant outside its table; no regex or rule copied into two places.
 4. Names: one concept one name, no new abbreviation, a test is a sentence of one behaviour.

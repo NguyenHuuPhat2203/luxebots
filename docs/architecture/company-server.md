@@ -39,7 +39,7 @@ Not done yet (steps 2-5 of the spec): cost quota, a cap on turns, web UI sign-in
 
 ## Company server mode, step 3: web UI per user
 
-(2026-11-13, `ui/server.ts`, `web/src/{main,Login,Me}.tsx`, `orchestrator/service.ts`):
+(2026-11-13, `ui/server.ts`, `ui/src/{main,Login,Me}.tsx`, `orchestrator/service.ts`):
 
 1. **Web sign-in**:
    - `authed` takes the key from the Bearer header or the cookie `luxebots_key`;

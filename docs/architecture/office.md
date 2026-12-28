@@ -5,7 +5,7 @@ Back to [core.md](core.md).
 
 ## 3D office
 
-(`web/src/office/`, the Office pane: a tab of the tools beside the chat, or wherever the user drags it (see "Layout" in [web-ui.md](web-ui.md)). `three` is lazy-loaded as its own chunk of ~150 KB gzip when the Office tab is first selected; a pane that is not shown is not built: switching the tab away makes `Stage.dispose()` release the scene, and switching back builds it again, with the figures seated at their desks as on page load. The `Ctrl+\` key opens or closes the pane.)
+(`ui/src/office/`, the Office pane: a tab of the tools beside the chat, or wherever the user drags it (see "Layout" in [web-ui.md](web-ui.md)). `three` is lazy-loaded as its own chunk of ~150 KB gzip when the Office tab is first selected; a pane that is not shown is not built: switching the tab away makes `Stage.dispose()` release the scene, and switching back builds it again, with the figures seated at their desks as on page load. The `Ctrl+\` key opens or closes the pane.)
 
 History: 3D with Kenney GLB (2026-11-10) → 2D canvas (2026-11-16) → procedural 3D (2026-11-17). This version has no asset file: everything is put together from rounded shapes in code.
 
@@ -38,7 +38,7 @@ History: 3D with Kenney GLB (2026-11-10) → 2D canvas (2026-11-16) → procedur
 
 The office receives the **raw SSE** (`App.subscribe`), not the merged transcript (a tool_use replaces the live line in place, so it does not appear through `msgs`).
 
-Check: `tests/web/director.test.ts` (`node:test`, runs in `npm test`; `director.ts` uses `TERMINAL`, `subagentDone`, `agentName`, `web/src/feed.ts` and `fmtDur` of `web/src/blocks.ts`, so the rule "the subagent is done" and the way a duration is written have only one copy). `npm run build` in `web/` checks the types of the rest.
+Check: `tests/ui/director.test.ts` (`node:test`, runs in `npm test`; `director.ts` uses `TERMINAL`, `subagentDone`, `agentName`, `ui/src/feed.ts` and `fmtDur` of `ui/src/blocks.ts`, so the rule "the subagent is done" and the way a duration is written have only one copy). `npm run build` in `ui/` checks the types of the rest.
 
 Run for real 2026-11-17 (browser, cues simulated through `Director`): the lead goes to the shelf for a book → goes back to read; SE/QA type with the laptop lit; a subagent enters the door, lines up in front of the desk, `+N` past 4; BA and tech-lead take a paper to the meeting table, each to a seat of their own; dark theme; quota red; reduced motion jumps straight to the spot. The city scene (2026-11-23) was viewed in a browser through a page that builds only `Stage`, by day and at dusk, the default angle and a wide turned angle; about 338 thousand triangles per frame (the whole shadow pass included; the old garden version about 390 thousand).
 
