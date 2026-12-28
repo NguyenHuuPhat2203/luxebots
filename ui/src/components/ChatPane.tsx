@@ -3,7 +3,6 @@ import { post } from "../api";
 import { chatName, forkable, sourceLabel } from "../chats";
 import { contextOf, lastQueued, repoName } from "../dock";
 import { headFeature, slipId } from "../slips";
-import { PANES } from "../panes";
 import type { Mode, ModelPick, Opens, Place } from "../types";
 import type { ChatView } from "../useChatView";
 import type { Feed } from "../useFeed";
@@ -41,9 +40,7 @@ export default function ChatPane(p: {
     | "refreshChats"
   >;
   nav: Pick<Nav, "selected" | "jump" | "clearJump" | "jumpTo">;
-  panes: Pick<PanesApi, "offered" | "visible" | "show" | "tools" | "toggleTools">;
-  /** the middle column's strip is over it, and has the button of the tools */
-  strip: boolean;
+  panes: Pick<PanesApi, "offered" | "visible" | "show">;
   view: Pick<
     ChatView,
     | "fids"
@@ -127,9 +124,6 @@ export default function ChatPane(p: {
             title={chatName(chat ?? { id: selected, title: "New task" })}
             about={about}
             selected={selected}
-            tools={panes.tools}
-            toolsName={PANES[panes.offered[1]].title}
-            onTools={p.strip ? null : panes.toggleTools}
             onStop={view.turnRuns ? s.onStop : null}
             admin={p.admin}
             onSend={s.send}

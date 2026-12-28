@@ -21,17 +21,12 @@ const MENU = [
 ] as const;
 
 /** The head of the Chat pane: the open chat's title, who works on it and where (`about`), its request to merge, Stop
- *  while its turn runs, the button of the tools beside the chat, and the ⋯ menu: what can be done with the task's copy of
+ *  while its turn runs, and the ⋯ menu: what can be done with the task's copy of
  *  the code (`copy`), then the chat's own items, each going through `onSend` like text typed in the chat. */
 export default function ChatHead(p: {
   title: string;
   about: string;
   selected: string;
-  /** the tools beside the chat are on screen */
-  tools: boolean;
-  /** what their button is called */
-  toolsName: string;
-  onTools: (() => void) | null; // null: it is not here
   onStop: (() => void) | null; // null: no turn runs
   /** the server's admin: the only one who may keep an export's secrets and personal data */
   admin: boolean;
@@ -68,19 +63,6 @@ export default function ChatHead(p: {
       {p.onStop && (
         <button type="button" onClick={p.onStop}>
           Stop
-        </button>
-      )}
-      {p.onTools && (
-        <button
-          type="button"
-          className="ib named"
-          title={"The tools beside the chat (Ctrl+\\)"}
-          aria-label="Tools beside the chat"
-          aria-pressed={p.tools}
-          onClick={p.onTools}
-        >
-          <Icon name="panel-right" />
-          <span>{p.toolsName}</span>
         </button>
       )}
       <div className="pop" ref={box}>

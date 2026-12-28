@@ -21,6 +21,7 @@ import type { Draft } from "../compose.ts";
 import { slipId } from "../slips.ts";
 import { checkText } from "../fmt.ts";
 import ChangeDiff, { type Shown } from "./ChangeDiff.tsx";
+import type { Rest } from "./GitPane.tsx";
 import { useLineNotes } from "../useLineNotes.ts";
 import Icon from "./Icon.tsx";
 import UnsentNotes from "./UnsentNotes.tsx";
@@ -29,13 +30,14 @@ import "../styles/changes.css";
 /** The notes on lines written in each chat and not sent: kept while the page lives, for the tab picked again. */
 const drafts = new Map<string, LineNote[]>();
 
-/** The Changes pane: the open chat's change, what its developer has written since a human last looked: its files with
+/** The Changes part of the Git pane (in a browser beside the desktop app a pane of its own): the open chat's change, what its developer has written since a human last looked: its files with
  *  the lines each gained and lost, what the checks said, what keeps it for a human. A click on a file shows its diff under
  *  the list. A change whose slip is up says so, and the line leads to the slip, the one place that answers it. The change is
  *  asked again when the chat changes, when its turn starts or ends, when its slip comes or goes, and after a file is
  *  written (at most one request in 500 ms). `file`: the file whose diff is open (null: the human shut it; none yet: the
  *  first is). A click on a line of the diff writes a note there; `onSend` takes them all to the developer as one message,
- *  which leaves the change as it is, where the slip's "Ask for changes" puts the files back. */
+ *  which leaves the change as it is, where the slip's "Ask for changes" puts the files back.
+ *  `rest`: what is not committed in the project's folder, folded under the change, or alone when there is none. */
 export default function ChangesPane(p: {
   chat: string;
   subscribe: (fn: (m: ChannelMsg) => void) => () => void;
@@ -44,8 +46,9 @@ export default function ChangesPane(p: {
   file: string | null | undefined;
   onFile: (file: string | null) => void;
   onSend: (draft: Draft) => void;
+  rest: Rest | null;
 }) {
-  const { chat, file } = p;
+  const { chat, file, rest } = p;
   const slip = changeSlip(p.slips, p.chat); // undefined: the slip has not reached the page yet
   const [change, setChange] = useState<Change | null | undefined>(undefined); // undefined: not answered yet
   const [shown, setShown] = useState<Shown | null>(null);
@@ -136,9 +139,18 @@ export default function ChangesPane(p: {
     return (
       <>
         <div className="changes">
-          <p className="work-none" role="status">
-            {change === null ? "No changes yet." : why || "Loading…"}
-          </p>
+          {change === null && rest ? (
+            <section aria-labelledby="ch-left">
+              <h2 id="ch-left">
+                Not committed in your folder<small>{rest.files}</small>
+              </h2>
+              {rest.form}
+            </section>
+          ) : (
+            <p className="work-none" role="status">
+              {change === null ? "No changes yet." : why || "Loading…"}
+            </p>
+          )}
         </div>
         {unsent}
       </>
@@ -269,6 +281,14 @@ export default function ChangesPane(p: {
               ))}
             </ul>
           </section>
+        )}
+        {rest && (
+          <details className="ch-left">
+            <summary>
+              Not committed in your folder<small>{rest.files}</small>
+            </summary>
+            {rest.form}
+          </details>
         )}
       </div>
       {unsent}

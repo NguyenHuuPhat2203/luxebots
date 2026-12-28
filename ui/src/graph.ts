@@ -1,22 +1,29 @@
-// The history as the Git pane draws it: pure, no React and no DOM, so node checks it (tests/ui/graph.test.ts).
+// The history as the Git pane and the Git graph draw it: pure, no React and no DOM, so node checks it (tests/ui/graph.test.ts).
 import type { GitCommit, GitRef } from "../../src/core/wire.ts";
+
+/** Lanes that run on to their parent by themselves; one further right joins the line that waits for it already, so many
+ *  old branches of one commit do not make the graph wide. */
+const OWN = 6;
 
 /** A line of one row of the graph, from a lane at its top or its dot to a lane at its bottom or its dot (`null`: the dot). */
 export type Line = { from: number | null; to: number | null; hue: number };
 /** A commit's row: the lane its dot is in, and the lines that pass, reach or leave it. */
 export type GraphRow = { lane: number; hue: number; lines: Line[]; lanes: number };
 
-/** How many colours the lanes take turns with (`--g0` … in git.css). */
+/** How many colours there are (`--g0` … in git.css): the first is the newest commit's line's own, the lanes beside it take
+ *  turns with the others. */
 export const HUES = 6;
 
 /**
  * The commits (children before parents) as rows. A lane is a line on its way down to a commit that has not come yet: a
  * commit takes the leftmost lane that waits for it, the others that do join it there; its first parent goes on in the
- * same lane and colour, each further one has a lane of its own. A lane never moves, and one that ended is used again.
+ * same lane and colour (see `OWN`), each further one in the lane that waits for it already, else in one of its own. A lane never
+ * moves, and one that ended is used again.
  */
 export function graphRows(commits: readonly GitCommit[]): GraphRow[] {
   const lanes: ({ id: string; hue: number } | null)[] = [];
   let hues = 0;
+  const fresh = () => (hues === 0 ? hues++ : 1 + ((hues++ - 1) % (HUES - 1)));
   const free = () => {
     const i = lanes.indexOf(null);
     return i < 0 ? lanes.length : i;
@@ -24,7 +31,7 @@ export function graphRows(commits: readonly GitCommit[]): GraphRow[] {
   return commits.map((c) => {
     const waiting = lanes.findIndex((l) => l?.id === c.id);
     const lane = waiting < 0 ? free() : waiting;
-    const hue = lanes[lane]?.hue ?? hues++ % HUES;
+    const hue = lanes[lane]?.hue ?? fresh();
     const lines: Line[] = [];
     const width = Math.max(lanes.length, lane + 1);
     for (const [i, l] of lanes.entries()) {
@@ -34,15 +41,44 @@ export function graphRows(commits: readonly GitCommit[]): GraphRow[] {
       if (here) lanes[i] = null;
     }
     for (const [nth, id] of c.parents.entries()) {
-      const joined = lanes.findIndex((l) => l?.id === id); // a line waits for this parent already
+      // a line waits for this parent already
+      const joined = nth === 0 && lane < OWN ? -1 : lanes.findIndex((l) => l?.id === id);
       const at = joined >= 0 ? joined : nth === 0 ? lane : free();
-      if (joined < 0) lanes[at] = { id, hue: nth === 0 ? hue : hues++ % HUES };
+      if (joined < 0) lanes[at] = { id, hue: nth === 0 ? hue : fresh() };
       lines.push({ from: null, to: at, hue: nth === 0 ? hue : (lanes[at]?.hue ?? hue) });
     }
     const wide = Math.max(width, lanes.length);
     while (lanes.length > 0 && lanes.at(-1) === null) lanes.pop();
     return { lane, hue, lines, lanes: wide };
   });
+}
+
+/** How many lanes to leave room for at each row: the most of the rows near it, so the words beside a graph follow its edge
+ *  without a jump at every row. */
+export function room(rows: readonly GraphRow[], near = 8): number[] {
+  return rows.map((_, i) =>
+    Math.max(...rows.slice(Math.max(0, i - near), i + near + 1).map((r) => r.lanes)),
+  );
+}
+
+/** What a graph measures, in px: a row's height and a lane's width. */
+export type Scale = { row: number; lane: number };
+
+/** The middle of a lane. */
+export const laneAt = (lane: number, s: Scale) => s.lane / 2 + 2 + lane * s.lane;
+
+/** A line of a row as an SVG path: straight down its lane, or between its lane and the dot (in the lane `dot`) along the
+ *  row's middle, with a round corner. */
+export function linePath(l: Line, dot: number, s: Scale): string {
+  const mid = s.row / 2;
+  const a = laneAt(l.from ?? dot, s);
+  const b = laneAt(l.to ?? dot, s);
+  if (a === b) return `M${a} ${l.from === null ? mid : 0}V${l.to === null ? mid : s.row}`;
+  const r = Math.min(mid, s.lane);
+  const way = Math.sign(b - a) * r;
+  return l.to === null
+    ? `M${a} 0V${mid - r}Q${a} ${mid} ${a + way} ${mid}H${b}`
+    : `M${a} ${mid}H${b - way}Q${b} ${mid} ${b} ${mid + r}V${s.row}`;
 }
 
 /** What a commit's row says of the branches and tags at it: a branch and the remote one of the same commit it follows are

@@ -8,22 +8,23 @@
  *  the column at the right (a tab beside any pane of the same place that is open). */
 export type Home = "main" | "tools";
 
-/** Every pane: its title, its default place and whether the default layout opens it. A new pane is one line here and one
- *  entry in App's pane table. Panes that share a place form one group of tabs in the default layout, in the order of this
- *  table: the first is the tab shown, the others are open behind it (a pane that is not shown is not built, so Office's 3D
- *  scene loads when its tab is picked). */
+/** Every pane: its title, its default place and whether the default layout opens it. A new pane is one line here, its icon in
+ *  `PaneArea` and one entry in App's pane table. Panes that share a place form one group of tabs in the default layout, in
+ *  the order of this table: the first is the tab shown, the others are open behind it (a pane that is not shown is not
+ *  built). */
 export const PANES = {
   chat: { title: "Chat", home: "main", start: true },
   work: { title: "Team", home: "tools", start: true },
-  changes: { title: "Changes", home: "tools", start: true },
   files: { title: "Files", home: "tools", start: true },
-  git: { title: "Git", home: "tools", start: true },
   canvas: { title: "Canvas", home: "tools", start: true },
-  office: { title: "Office", home: "tools", start: true },
+  git: { title: "Git", home: "tools", start: true },
+  changes: { title: "Changes", home: "tools", start: true },
 } as const satisfies Record<string, { title: string; home: Home; start: boolean }>;
 
 export type PaneId = keyof typeof PANES;
 export const IDS = Object.keys(PANES) as PaneId[];
+/** What the whole interface offers: a chat's change is a part of its Git pane. */
+export const WHOLE: readonly PaneId[] = IDS.filter((id) => id !== "changes");
 /** What a page that is only a chat channel offers: the chat, and the change it asks about. */
 export const CHANNEL: readonly PaneId[] = ["chat", "changes"];
 
@@ -115,7 +116,7 @@ function beside(t: Tree, fresh: Tree, side: Side, share: number): Tree {
 /** The default layout of the panes a page `offered`: those whose `start` is set, each in its place: the chat, then the
  *  tools as one group of tabs. `table`: the panes' table (a parameter so a test can try another one). */
 export function initial(
-  offered: readonly PaneId[] = IDS,
+  offered: readonly PaneId[] = WHOLE,
   table: Record<PaneId, { home: Home; start: boolean }> = PANES,
 ): Layout {
   const start = offered.filter((id) => table[id].start);
@@ -289,19 +290,16 @@ const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
 
 /** A tree as saved: null when its shape is wrong (a kind, a direction, shares that are not positive numbers summing to 1,
- *  a split of fewer than two kids, a group whose active tab is not its own). A pane this build does not know is dropped. */
-function read(x: unknown): Tree | null {
+ *  a split of fewer than two kids, a group whose active tab is not its own). A pane that is not `offered` is dropped. */
+function read(x: unknown, offered: readonly PaneId[]): Tree | null {
   if (!isObj(x)) return null;
   if (x.kind === "tabs") {
     const { ids, active } = x;
     if (!Array.isArray(ids) || ids.length === 0 || !ids.every((i) => typeof i === "string"))
       return null;
     if (typeof active !== "string" || !ids.includes(active)) return null;
-    return {
-      kind: "tabs",
-      ids: ids.filter(isPane),
-      active: isPane(active) ? active : ids.filter(isPane)[0],
-    };
+    const here = ids.filter(isPane).filter((id) => offered.includes(id));
+    return { kind: "tabs", ids: here, active: here.find((id) => id === active) ?? here[0] };
   }
   if (x.kind !== "split" || (x.dir !== "row" && x.dir !== "col")) return null;
   const { kids, sizes } = x;
@@ -314,7 +312,7 @@ function read(x: unknown): Tree | null {
     return null;
   if (!sizes.every((s) => typeof s === "number" && Number.isFinite(s) && s > 0)) return null;
   if (Math.abs(sizes.reduce((a, b) => a + b, 0) - 1) > 1e-6) return null;
-  const read1 = kids.map(read);
+  const read1 = kids.map((k) => read(k, offered));
   if (read1.some((k) => k === null)) return null;
   return { kind: "split", dir: x.dir, kids: read1 as Tree[], sizes };
 }
@@ -323,7 +321,7 @@ function read(x: unknown): Tree | null {
  *  with panes this build no longer has dropped, and every pane it does not know that the human has not closed opened at
  *  its place (as a tab behind the one shown when its place has a group already: a pane the human did not ask for does not
  *  take the screen from the one they were looking at). */
-export function parse(raw: string | null, offered: readonly PaneId[] = IDS): Layout {
+export function parse(raw: string | null, offered: readonly PaneId[] = WHOLE): Layout {
   if (raw === null) return initial(offered);
   let data: unknown;
   try {
@@ -337,14 +335,16 @@ export function parse(raw: string | null, offered: readonly PaneId[] = IDS): Lay
     !data.closed.every((c) => typeof c === "string")
   )
     return initial(offered);
-  const tree = read(data.root);
+  const tree = read(data.root, offered);
   const root = tree && tidy(tree);
   if (!root) return initial(offered);
   const here = paneIds(root);
   if (new Set(here).size !== here.length || !here.includes("chat")) return initial(offered);
   let l: Layout = {
     root,
-    closed: [...new Set(data.closed.filter(isPane))].filter((c) => !here.includes(c)),
+    closed: [...new Set(data.closed.filter(isPane))].filter(
+      (c) => offered.includes(c) && !here.includes(c),
+    ),
   };
   for (const id of offered) if (!isOpen(l, id) && !l.closed.includes(id)) l = open(l, id, false);
   return l;

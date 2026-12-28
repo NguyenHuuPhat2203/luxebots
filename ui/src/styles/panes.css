@@ -26,6 +26,8 @@
 .ptablist::-webkit-scrollbar { display: none; }
 .ptab { flex: none; display: flex; align-items: center; color: var(--muted); }
 .ptab > [role=tab] { display: flex; align-items: center; height: 38px; padding: 0 10px; border-radius: 9px; font: 500 14.5px var(--sans); cursor: pointer; user-select: none; -webkit-user-select: none; white-space: nowrap; }
+.ptabs .ptab > [role=tab]:has(> .icon:first-child) { position: relative; width: 42px; padding: 0; justify-content: center; font-size: var(--t-icon); }
+.ptabs [role=tab] > .icon + .mdot { position: absolute; right: 6px; top: 6px; }
 .ptab > [role=tab]:focus-visible { outline-offset: -2px; }
 .ptab[data-active] { color: var(--fg); }
 .ptab[data-active] > [role=tab] { background: var(--raised); }

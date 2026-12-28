@@ -56,7 +56,11 @@ export type IconName =
   | "maximize"
   | "download"
   | "file"
-  | "crosshair";
+  | "crosshair"
+  | "users-round"
+  | "files"
+  | "building-2"
+  | "git-graph";
 
 export default function Icon({ name }: { name: IconName }) {
   return (

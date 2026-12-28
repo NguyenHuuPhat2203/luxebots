@@ -131,7 +131,7 @@ export const isTyping = (text: string, images: number) => text !== "" || images 
 export const joinDraft = (restored: string, typed: string) =>
   restored && typed ? `${restored}\n\n${typed}` : restored || typed;
 
-/** Every key of the chat: what the composer reads, then the page's own (Ctrl+O in `Frame.tsx`, Ctrl+\ in `usePanes.ts`, Ctrl+B in `useSide.ts`, Ctrl+N, Ctrl+P and Ctrl+W in `App.tsx`).
+/** Every key of the chat: what the composer reads, then the page's own (Ctrl+O in `Frame.tsx`, Ctrl+B in `useSide.ts`, Ctrl+\, Ctrl+N, Ctrl+P and Ctrl+W in `App.tsx`).
  *  `keys` are alternatives; each is a chord of keys pressed together. */
 export const KEYS: readonly { keys: readonly (readonly string[])[]; does: string }[] = [
   {
