@@ -95,6 +95,12 @@ test("test_a_script_that_writes_over_a_data_file_is_seen_at_once_and_the_file_ca
         { background: true, later: () => writeFileSync(at("data/sales.csv"), "a\n0\n") },
       ];
       await turn("again");
+      // put back while no turn ran: the next one is told, once
+      assert.match(
+        brain.asked.at(-1) ?? "",
+        /^again\n\n\[luxebots\] The human put data\/sales\.csv back/,
+      );
+      assert.equal(project.steering.owed(CHAT).match(/\[luxebots\]/g)?.length, 1); // seen as the turn ended
       assert.deepEqual(
         (await change())?.files.map((f) => f.file),
         ["data/sales.csv"],
