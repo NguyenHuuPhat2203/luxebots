@@ -232,7 +232,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 
 <section id="screen">
 <h2>The screen</h2>
-<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Diagram of the luxebots screen: the top bar; at the left a column with New task, the projects, the tasks of the open one and your corner; in the middle the chat card with its steps, transcript, slip and composer; at the right a card with the tabs Team, Changes, Preview and Office; numbered like the list below">
+<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Diagram of the luxebots screen: the top bar; at the left a column with New task, the projects, the tasks of the open one and your corner; in the middle the chat card with its steps, transcript, slip and composer; at the right a card with the tabs Team, Changes, Files and Canvas; numbered like the list below">
   <rect class="wf-panel" x="8" y="8" width="624" height="404" rx="16"/>
   <circle class="wf-box" cx="34" cy="28" r="9"/><rect class="wf-line" x="29" y="23" width="10" height="10" rx="2"/>
   <circle class="wf-box" cx="60" cy="28" r="9"/><text class="muted" x="60" y="32" text-anchor="middle">‹</text>
@@ -300,8 +300,8 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <rect class="wf-box" x="472" y="58" width="32" height="18" rx="5"/>
   <text class="strong" x="488" y="71" text-anchor="middle" style="font-size:9.5px">Team</text>
   <text class="muted" x="526" y="71" text-anchor="middle" style="font-size:9.5px">Changes</text>
-  <text class="muted" x="568" y="71" text-anchor="middle" style="font-size:9.5px">Canvas</text>
-  <text class="muted" x="606" y="71" text-anchor="middle" style="font-size:9.5px">Browser</text>
+  <text class="muted" x="568" y="71" text-anchor="middle" style="font-size:9.5px">Files</text>
+  <text class="muted" x="602" y="71" text-anchor="middle" style="font-size:9.5px">Canvas</text>
   <text class="muted" x="476" y="100" style="font-size:10px">Waiting for you</text>
   <circle cx="482" cy="114" r="4" style="fill:var(--accent)"/><text x="492" y="117" style="font-size:9.5px">The plan is ready for you</text>
   <text class="muted" x="492" y="129" style="font-size:9px">Export CSV</text>
@@ -323,7 +323,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <circle class="wf-num" cx="204" cy="330" r="9"/><text class="num" x="204" y="334">8</text>
   <circle class="wf-num" cx="466" cy="56" r="9"/><text class="num" x="466" y="60">9</text>
 </svg>
-<p id="beside"><strong>While the desktop app runs, a browser is a chat channel into it</strong>, like Slack or the terminal. <code>http://127.0.0.1:8765</code> then shows your projects and tasks, the chat with its slips, Search, the bell and the <strong>Changes</strong> tab, so you can give work, read a change and approve it. Team, Files, Git, Canvas, Browser, Office, Memory, Settings and adding a project are in the app. Without the desktop app (a company server, <code>npm start</code>, the portable program) a browser shows everything.</p>
+<p id="beside"><strong>While the desktop app runs, a browser is a chat channel into it</strong>, like Slack or the terminal. <code>http://127.0.0.1:8765</code> then shows your projects and tasks, the chat with its slips, Search, the bell and the <strong>Changes</strong> tab, so you can give work, read a change and approve it. Opening files and web pages, Team, Files, Git, Canvas, Office, Memory, Settings and adding a project are in the app. Without the desktop app (a company server, <code>npm start</code>, the portable program) a browser shows everything.</p>
 <ol class="legend">
   <li>The top bar; in the desktop app it is also the window's title bar. From the left: the button that folds the left column to the projects' squares and back (<kbd>Ctrl</kbd>+<kbd>B</kbd>), <strong>Back</strong> and <strong>Forward</strong> through the chats you opened, and the search box in the middle. At the right: <strong>Memory</strong> (what the agents remember), <strong>Notifications</strong> (the bell), and the <strong>View</strong> menu; in a narrower window only their icons show. In it, tick <strong>Team</strong>, <strong>Changes</strong>, <strong>Files</strong>, <strong>Browser</strong> or <strong>Office</strong> to show or hide that tab; switch between the light and the dark theme (dark is the default); or choose <strong>Reset layout</strong>.</li>
   <li>The left column: <strong>New task</strong> (<kbd>Ctrl</kbd>+<kbd>N</kbd> in the desktop app), then your projects. Each has a square in a colour of its own and its name, and a gold number says how many slips wait there. Click one to switch to it; point at it to see its folder. The <strong>+</strong> adds a project (<a href="#install">see below</a>); the company server has no <strong>+</strong>.</li>
@@ -333,7 +333,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>The transcript. Each agent shows with its face, its name and the time. Its tool calls between two things it says are folded into one line, for example <code>Read 6 files, changed 2 files, ran 1 command</code>: click it to open them, or press <kbd>Ctrl</kbd>+<kbd>O</kbd> to open all. The step an agent is at shows under the line while it works. Your messages are the bubbles.</li>
   <li>The slip: what is waiting for you to decide, as a sheet of yellow paper with a folded corner, under the transcript and over the composer. It shows only in the chat it belongs to (a gate of a feature that no chat owns shows in every chat). See <a href="#review">Review: the slip</a>.</li>
   <li>The composer, with a <code>+</code> button to attach images, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor images). Above it is the message queue. Under it, small and grey: the share of the context used, the chat's cost, <code>N agents</code> (opens the Team tab) and the keyboard button (the key table).</li>
-  <li>The card beside the chat, with the tabs <strong>Team</strong>, <strong>Changes</strong>, <strong>Files</strong>, <strong>Git</strong>, <strong>Canvas</strong>, <strong>Browser</strong> and <strong>Office</strong>: see the entries below.</li>
+  <li>The card beside the chat, with the tabs <strong>Team</strong>, <strong>Changes</strong>, <strong>Files</strong>, <strong>Git</strong>, <strong>Canvas</strong> and <strong>Office</strong>: see the entries below.</li>
 </ol>
 <h3>A new task</h3>
 <ul>
@@ -360,12 +360,33 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </ul>
 <h3>Arranging the cards</h3>
 <ul>
-  <li>Beside the chat there is one card with the tabs Team, Changes, Files, Git, Canvas, Browser and Office. The <strong>Tools</strong> button in the chat's head (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
+  <li>Beside the chat there is one card with the tabs Team, Changes, Files, Git, Canvas and Office. The <strong>Tools</strong> button at the right end of the chat's tabs (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
   <li><strong>Drag and drop</strong>: drag a tab and drop it on a card. Dropped in the middle, it becomes a tab of that card; dropped near an edge (the outer quarter), the card splits off on that side. Drag the gap between two cards to resize; double-click the gap to even them out.</li>
   <li><strong>Keyboard</strong>: each card has a ⋯ menu (or the context-menu key on a tab) with <strong>Move left/right/up/down</strong> (pins the tab to the window edge), <strong>Join …</strong> (merges it into another card) and <strong>Close</strong>. The gap takes <kbd>←</kbd> <kbd>→</kbd> (or <kbd>↑</kbd> <kbd>↓</kbd>; add <kbd>Shift</kbd> for a bigger step) and <kbd>Enter</kbd> to even out.</li>
-  <li>The browser remembers the layout. The Chat card keeps the text you are composing and its scroll position wherever you drag it. The other tabs are built only while they are shown, so after you switch tabs and come back, Changes and Browser reload.</li>
+  <li>The browser remembers the layout. The Chat card keeps the text you are composing and its scroll position wherever you drag it. The other tabs are built only while they are shown, so after you switch tabs and come back, Changes reloads.</li>
   <li><strong>Adding a project.</strong> The <strong>+</strong> beside <strong>Projects</strong> (personal install only; the company server has none). The desktop app opens the system's folder dialog. A browser asks for the folder's full path: see <a href="#install">Which repo the work happens in</a>.</li>
-  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Changes, Files, Git, Canvas, Browser and Office as tabs, and the left column is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
+  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Changes, Files, Git, Canvas and Office as tabs, and the left column is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
+</ul>
+<h3 id="middle">Files and web pages beside the chat</h3>
+<p>The middle card has tabs of its own: <strong>Chat</strong>, always the first, then the files and web pages you opened in this task. Pick a file in the <strong>Files</strong> list at the right, or press <strong>+</strong> for a file or a web page.</p>
+<ul>
+  <li><strong>A file opens in the editor of VS Code</strong>, with its colours and its keys: find and replace (<kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>Ctrl</kbd>+<kbd>H</kbd>), several cursors (<kbd>Alt</kbd>+click), comment a line (<kbd>Ctrl</kbd>+<kbd>/</kbd>), every command (<kbd>F1</kbd>). Type, then <strong>Save</strong> (<kbd>Ctrl</kbd>+<kbd>S</kbd>). It knows one file at a time: it does not follow an import to another file, and has no extensions.</li>
+  <li>A dot on the tab means not saved. What you typed is kept when you switch tabs, reload or quit; closing the tab asks first.</li>
+  <li>A file you only look at has its name in <em>italics</em>, and the next one you click takes its tab. Double-click it, or change it, and it stays.</li>
+  <li>When the agent writes a file you have open, you see the new text. When you were changing it too, nothing is overwritten: you choose <strong>Show the new one</strong> or <strong>Save mine over it</strong>.</li>
+  <li><strong>A note for the agent on any line</strong>: point beside the line's number and press the plus, or press <strong>Note</strong>. Write what should change, do the same on other lines and in other files, then <strong>Send to the agent</strong> sends them all as one message. This is how you point at code the agent has not touched; for its own change there are the <a href="#line-notes">notes in Changes</a>.</li>
+  <li>A file the agent names in the chat, such as <code>src/cart.js:20</code>, is a link: click it and the file opens at that line. <strong>Whole file</strong> in Changes does the same for a changed file.</li>
+  <li>While another tab hides the chat, a dot on <strong>Chat</strong> tells you: gold, something waits for you; green, an agent works.</li>
+  <li>Close a tab with its cross, a middle click, <kbd>Delete</kbd> on it, or <kbd>Ctrl</kbd>+<kbd>W</kbd> (desktop app).</li>
+</ul>
+<h4 id="browser">A web page</h4>
+<ul>
+  <li>Most of all for the app the developer is building: type its address and press <kbd>Enter</kbd>, for example <code>localhost:5173</code>. In the luxebots desktop app it is a full browser, and any site opens; luxebots opened in a web browser shows only an app on this machine (<code>localhost</code>, <code>127.0.0.1</code>, <code>[::1]</code>), and cannot point.</li>
+  <li><strong>Point</strong> (desktop app): press it, click a button, a title or a picture on the page, and write what should change: "make this bigger", "why is this blue?". Click the next part and do the same. <strong>Send to the agent</strong> sends them all as one message, with a picture of the page that has the numbers on it. <kbd>Esc</kbd> stops pointing, and the page works as usual again.</li>
+  <li>In the desktop app it has its own sign-ins, apart from your usual browser. It cannot open luxebots itself, and sites get no camera, microphone, location or notifications.</li>
+  <li>A task that works in its own copy of the code: start the app from that copy to see the task's version. Ask the agent to start it and to tell you the address.</li>
+  <li>A new page starts at the last address of this project, or at the <code>url</code> in the <code>[staging]</code> table of <code>checks.toml</code> (not on the company server).</li>
+  <li><strong>Reload</strong> reloads; <strong>Open in a tab</strong> (web browser) opens it in its own tab, for an app that does not allow framing.</li>
 </ul>
 <h3>The tabs</h3>
 <ul>
@@ -389,12 +410,9 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li>Files written by the developer's shell commands show only when the turn ends.</li>
     </ul>
   </li>
-  <li id="files"><strong>Files</strong>: the project's files, as the open task sees them: its own copy of the code when it has one, else your folder. The line over the list says which.
+  <li id="files"><strong>Files</strong>: the project's files, as the open task sees them: its own copy of the code when it has one, else your folder. The line over the list says which. A click opens a file <a href="#middle">beside the chat</a>.
     <ul>
-      <li>Open folders, or type part of a name in <strong>Find a file</strong> and press <kbd>Enter</kbd>. Drag the edge of the card to make it wider, and the list stays beside the file.</li>
-      <li>Click any line to write a note on it, as in <a href="#line-notes">Changes</a>: this is how you point at code the agent has not touched.</li>
-      <li><strong>Edit</strong> lets you change the text yourself; <strong>Save</strong> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes it. When the agent wrote the same file while you were typing, nothing is overwritten: you choose <strong>Show the new one</strong> or <strong>Save mine over it</strong>.</li>
-      <li>A file the agent names in the chat, such as <code>src/cart.js:20</code>, is a link: click it and the file opens at that line. <strong>Whole file</strong> in Changes does the same for a changed file.</li>
+      <li>Open folders, or type part of a name in <strong>Find a file</strong> and press <kbd>Enter</kbd>. <kbd>Ctrl</kbd>+<kbd>P</kbd> goes there from anywhere.</li>
       <li>Files git ignores (<code>.env</code>, <code>node_modules</code>) are not listed. Pictures and files over 1 MB are listed but not shown. To add, rename or delete a file, ask the agent or use your editor. Not on the company server.</li>
     </ul>
   </li>
@@ -417,16 +435,6 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li><strong>Compare with</strong> puts another version or another figure beside it; zooming or moving one moves the other.</li>
       <li><strong>This task</strong> and <strong>All tasks</strong> choose whose figures are listed. The bin takes one version off the Canvas; a file of your project is not touched.</li>
       <li>An interactive page an agent drew runs closed off: it cannot reach luxebots or your files.</li>
-    </ul>
-  </li>
-  <li id="browser"><strong>Browser</strong>: the app the developer is building, beside the chat. In the luxebots desktop app it is a full browser; luxebots opened in a web browser shows only an app on this machine, and cannot point.
-    <ul>
-      <li><strong>Point</strong> (desktop app): press it, click a button, a title or a picture on the page, and write what should change: "make this bigger", "why is this blue?". Click the next part and do the same. <strong>Send to the agent</strong> sends them all as one message, with a picture of the page that has the numbers on it. <kbd>Esc</kbd> stops pointing, and the page works as usual again.</li>
-      <li>In the desktop app any site opens, with Back, Forward and Reload. It has its own sign-ins, apart from your usual browser. It cannot open luxebots itself, and sites get no camera, microphone, location or notifications.</li>
-      <li>A task that works in its own copy of the code: start the app from that copy to see the task's version. Ask the agent to start it and to tell you the address.</li>
-      <li>Type an address and press <kbd>Enter</kbd>, for example <code>localhost:5173</code>. In a web browser only <code>localhost</code>, <code>127.0.0.1</code> and <code>[::1]</code> are accepted (any port); another address is refused with the reason.</li>
-      <li>The first time it opens, the box fills in the address used for this repo, or the <code>url</code> in the <code>[staging]</code> table of <code>checks.toml</code> (not on the company server).</li>
-      <li><strong>Reload</strong> reloads; <strong>Open in a tab</strong> (web browser) opens it in its own tab, for an app that does not allow framing.</li>
     </ul>
   </li>
   <li><strong>Office</strong>: the 3D office. Each agent is a character at a desk, acting out what the agent is doing. The office sits on a city rooftop, and turns to evening when you use the dark theme. The 3D part loads only when you choose this tab.</li>
@@ -915,8 +923,10 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><kbd>@</kbd></td><td class="wrap">Insert a file path.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Paste an image.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Open every folded line of tool calls, or fold them again.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Hide or show the tools beside the chat (Team, Changes, Files, Git, Canvas, Browser, Office), even while typing. With none shown it brings up Team. Narrow window: it switches between the chat and Team.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Hide or show the tools beside the chat (Team, Changes, Files, Git, Canvas, Office), even while typing. With none shown it brings up Team. Narrow window: it switches between the chat and Team.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Fold the left column to the projects' squares, or open it, even while typing. Narrow window: it opens or closes the drawer.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td class="wrap">Find a file of the project and open it beside the chat.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td class="wrap">Close the file or web page shown (the desktop app only: a browser keeps this key).</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td class="wrap">A new task (the desktop app only: a browser keeps this key).</td></tr>
     <tr><td><kbd>?</kbd></td><td class="wrap">This table.</td></tr>
   </tbody>

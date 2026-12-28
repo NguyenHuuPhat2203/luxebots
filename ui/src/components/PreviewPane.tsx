@@ -1,29 +1,15 @@
 import { type FormEvent, useState } from "react";
-import { address, startAddress, storeKey } from "../preview";
-import { useStored } from "../useStored";
+import { address } from "../preview";
 import "../styles/preview.css";
 
-/** The address typed in each repo's Browser pane and not loaded, kept while the page lives. */
-const typed = new Map<string, string>();
-
-/** The Browser pane where the page runs in a browser (the desktop app has a browser of its own there, `BrowserPane`): the app
+/** A web page in the middle column where luxebots itself runs in a browser (the desktop app has a browser of its own there, `BrowserPane`): the app
  *  the developer builds, running on this machine, in a frame. The address is typed (Enter loads
- *  it) and only an app on this machine loads (`address`); it opens with the one this repo remembers, else the repo's own
- *  (`declared`, the `[staging] url` of its checks file). Reload loads the frame again, and the address opens in a tab of its
- *  own for what a frame cannot show. An address typed and not loaded is kept while the page lives, for the tab picked
- *  again. */
-export default function PreviewPane(p: { repo: string; declared: string | null }) {
+ *  it) and only an app on this machine loads (`address`); Reload loads the
+ *  frame again, and the address opens in a tab of the browser for what a frame cannot show. */
+export default function PreviewPane(p: { url: string; onMoved: (to: { url: string }) => void }) {
+  const { url } = p;
   const own = location.origin;
-  const [url, setUrl] = useStored(
-    storeKey(p.repo),
-    (raw) => startAddress(raw, p.declared, own),
-    String,
-  );
-  const [text, setText] = useState(() => typed.get(p.repo) ?? url);
-  const type = (t: string) => {
-    typed.set(p.repo, t);
-    setText(t);
-  };
+  const [text, setText] = useState(url);
   const [why, setWhy] = useState("");
   const [round, setRound] = useState(0); // a new frame each time the same address is loaded again
 
@@ -33,9 +19,8 @@ export default function PreviewPane(p: { repo: string; declared: string | null }
     if (!a.ok) return setWhy(a.why);
     setWhy("");
     setText(a.url);
-    setUrl(a.url);
+    p.onMoved({ url: a.url });
     setRound((n) => n + 1);
-    typed.delete(p.repo);
   };
 
   return (
@@ -51,7 +36,7 @@ export default function PreviewPane(p: { repo: string; declared: string | null }
           autoComplete="off"
           spellCheck={false}
           value={text}
-          onChange={(e) => type(e.target.value)}
+          onChange={(e) => setText(e.target.value)}
         />
         <button type="button" disabled={url === ""} onClick={() => setRound((n) => n + 1)}>
           Reload

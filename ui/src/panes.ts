@@ -19,7 +19,6 @@ export const PANES = {
   files: { title: "Files", home: "tools", start: true },
   git: { title: "Git", home: "tools", start: true },
   canvas: { title: "Canvas", home: "tools", start: true },
-  preview: { title: "Browser", home: "tools", start: true },
   office: { title: "Office", home: "tools", start: true },
 } as const satisfies Record<string, { title: string; home: Home; start: boolean }>;
 

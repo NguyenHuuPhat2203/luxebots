@@ -1,0 +1,65 @@
+import { useCallback, useMemo } from "react";
+import { closeBuffer } from "./buffers.ts";
+import {
+  after,
+  CHAT,
+  fileTab,
+  keep,
+  moved,
+  openFile,
+  readTabs,
+  type Tab,
+  tabsKey,
+} from "./tabs.ts";
+import { useStored } from "./useStored.ts";
+
+const NONE: Tab[] = [];
+
+/** The tabs open beside the chat `chat` of `repo`, kept in `localStorage["tabs"]` for each chat; `front` is the one App shows
+ *  (a chat that is opened shows itself, so it is not kept). */
+export function useTabs(repo: string, chat: string, front: string, setFront: (id: string) => void) {
+  const [all, setAll] = useStored("tabs", readTabs, JSON.stringify);
+  const key = tabsKey(repo, chat);
+  const tabs = all[key] ?? NONE;
+  const change = useCallback(
+    (fn: (now: Tab[]) => Tab[]) =>
+      setAll((every) => {
+        const now = every[key] ?? NONE;
+        const next = fn(now);
+        for (const t of now)
+          if (t.kind === "file" && !next.some((x) => x.id === t.id))
+            closeBuffer(`${key}|${t.file}`);
+        const { [key]: _, ...rest } = every;
+        return next.length > 0 ? { ...rest, [key]: next } : rest;
+      }),
+    [setAll, key],
+  );
+  return useMemo(
+    () => ({
+      tabs,
+      active: tabs.some((t) => t.id === front) ? front : CHAT,
+      show: setFront,
+      /** the name its text goes by in `buffers.ts` and `unsaved.ts` */
+      buffer: (file: string) => `${key}|${file}`,
+      openFile: (file: string, loose: boolean) => {
+        change((now) => openFile(now, file, loose));
+        setFront(fileTab(file));
+      },
+      openWeb: (url: string) => {
+        const id = `web:${crypto.randomUUID()}`;
+        change((now) => [...now, { kind: "web", id, url }]);
+        setFront(id);
+      },
+      keep: (id: string) => change((now) => keep(now, id)),
+      moved: (id: string, to: { url?: string; title?: string }) =>
+        change((now) => moved(now, id, to)),
+      close: (id: string) => {
+        if (front === id) setFront(after(tabs, id));
+        change((now) => now.filter((t) => t.id !== id));
+      },
+    }),
+    [tabs, front, setFront, change, key],
+  );
+}
+
+export type Tabs = ReturnType<typeof useTabs>;

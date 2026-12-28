@@ -65,7 +65,7 @@ export interface StatusBody {
   admin: boolean;
   /** Whether this server has routines: a company server has none (the repo is not on its disk). */
   routines: boolean;
-  /** The repo's `[staging] url` in `.luxebots/checks.toml`, for the Preview pane; null when it declares none, its file does not load, or the repo is not on this server's disk. */
+  /** The repo's `[staging] url` in `.luxebots/checks.toml`, where the first web page beside the chat starts; null when it declares none, its file does not load, or the repo is not on this server's disk. */
   preview: string | null;
   /** Why no agent can run until the human does something about the machine's Claude Code; null: one can. */
   setup: string | null;

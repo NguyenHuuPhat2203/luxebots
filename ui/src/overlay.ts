@@ -1,4 +1,4 @@
-// What runs inside a page of the Browser pane while the human points at its parts (`BrowserPane.tsx` sends it there).
+// What runs inside a web page tab while the human points at its parts (`BrowserPane.tsx` sends it there).
 import type { Part } from "./pointing.ts";
 
 /** What `overlay` leaves in the page as `window.__luxebots`. */

@@ -1,4 +1,4 @@
-/* The Browser pane: an address bar over a frame that fills the rest, and the notes on its parts under it (canvas.css). The frame sits on a white page (the app brings its own
+/* A web page tab: an address bar over a frame that fills the rest, and the notes on its parts under it (canvas.css). The frame sits on a white page (the app brings its own
    look, in either theme). */
 .preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pv-bar { flex: none; display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--border); }

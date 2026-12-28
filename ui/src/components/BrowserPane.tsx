@@ -2,8 +2,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useStat
 import type { Draft, Pic } from "../compose.ts";
 import { overlay } from "../overlay.ts";
 import { type Part, type PartNote, partNotesText } from "../pointing.ts";
-import { address, startAddress, storeKey } from "../preview.ts";
-import { useStored } from "../useStored.ts";
+import { address } from "../preview.ts";
 import Icon from "./Icon.tsx";
 import "../styles/preview.css";
 
@@ -23,28 +22,25 @@ type Web = HTMLElement & {
 type Shot = { pic: Pic; ids: string[] };
 type Kept = { notes: PartNote[]; shots: Shot[] };
 const NONE: Kept = { notes: [], shots: [] };
-/** The notes written in each chat and not sent: kept while the page lives, for the tab picked again. */
+/** The notes written on each tab's page and not sent, kept while the page lives. */
 const drafts = new Map<string, Kept>();
 
 const PICTURES = 4; // what one message takes
 
-/** The Browser pane of the desktop app: a browser of its own (`desktop/main.ts` fences it), so any page loads, the app that is
+/** A web page in the middle column of the desktop app: a browser of its own (`desktop/main.ts` fences it), so any page loads, the app that is
  *  being built first of all. **Point** lets the human click parts of the page and write a note on each; Send takes them to
- *  the agent as one message, with what each part is in the code and pictures of the page with the numbers on it. The page
- *  is built while the tab is shown: picked again, it loads where it was. */
+ *  the agent as one message, with what each part is in the code and pictures of the page with the numbers on it. It
+ *  stays built while its chat is open. `id`: its tab; `onMoved`: where the page went, and its title. */
 export default function BrowserPane(p: {
-  repo: string;
-  declared: string | null;
-  chat: string;
+  id: string;
+  url: string;
+  onMoved: (to: { url?: string; title?: string }) => void;
   onSend: (draft: Draft) => void;
 }) {
-  const { chat } = p;
+  const { id: tab, url } = p;
   const own = location.origin;
-  const [url, setUrl] = useStored(
-    storeKey(p.repo),
-    (raw) => startAddress(raw, p.declared, own, true),
-    String,
-  );
+  const moved = useRef(p.onMoved);
+  moved.current = p.onMoved;
   const [text, setText] = useState(url);
   const [why, setWhy] = useState(""); // why the address was refused
   const [down, setDown] = useState(""); // why the page did not load
@@ -53,42 +49,42 @@ export default function BrowserPane(p: {
   const web = useRef<Web | null>(null);
   const first = useRef(url); // later addresses go through `src` of the element, which React must not write again
   const [, redraw] = useState(0);
-  const { notes } = drafts.get(chat) ?? NONE;
+  const { notes } = drafts.get(tab) ?? NONE;
   const keep = useCallback((to: string, next: (now: Kept) => Kept) => {
     drafts.set(to, next(drafts.get(to) ?? NONE));
     redraw((n) => n + 1);
   }, []);
 
-  const attach = useCallback(
-    (el: HTMLElement | null) => {
-      const view = el as Web | null;
-      web.current = view;
-      if (!view) return;
-      const moved = (e: Event) => {
-        const { url: to, isMainFrame = true } = e as Event & { url: string; isMainFrame?: boolean };
-        if (!isMainFrame || !/^https?:/.test(to)) return;
-        setUrl(to);
-        setText(to);
-        setCan({ back: view.canGoBack(), forward: view.canGoForward() });
+  const attach = useCallback((el: HTMLElement | null) => {
+    const view = el as Web | null;
+    web.current = view;
+    if (!view) return;
+    const went = (e: Event) => {
+      const { url: to, isMainFrame = true } = e as Event & { url: string; isMainFrame?: boolean };
+      if (!isMainFrame || !/^https?:/.test(to)) return;
+      moved.current({ url: to });
+      setText(to);
+      setCan({ back: view.canGoBack(), forward: view.canGoForward() });
+    };
+    view.addEventListener("did-navigate", went);
+    view.addEventListener("did-navigate-in-page", went);
+    view.addEventListener("page-title-updated", (e) =>
+      moved.current({ title: (e as Event & { title: string }).title }),
+    );
+    view.addEventListener("dom-ready", () => setPointing(false)); // another page: what was put in the last one is gone
+    view.addEventListener("did-start-loading", () => setDown(""));
+    view.addEventListener("did-fail-load", (e) => {
+      const { errorCode, errorDescription, isMainFrame, validatedURL } = e as Event & {
+        errorCode: number;
+        errorDescription: string;
+        isMainFrame: boolean;
+        validatedURL: string;
       };
-      view.addEventListener("did-navigate", moved);
-      view.addEventListener("did-navigate-in-page", moved);
-      view.addEventListener("dom-ready", () => setPointing(false)); // another page: what was put in the last one is gone
-      view.addEventListener("did-start-loading", () => setDown(""));
-      view.addEventListener("did-fail-load", (e) => {
-        const { errorCode, errorDescription, isMainFrame, validatedURL } = e as Event & {
-          errorCode: number;
-          errorDescription: string;
-          isMainFrame: boolean;
-          validatedURL: string;
-        };
-        if (isMainFrame && errorCode !== -3)
-          // -3: another address took its place
-          setDown(`${validatedURL} did not load (${errorDescription}).`);
-      });
-    },
-    [setUrl],
-  );
+      if (isMainFrame && errorCode !== -3)
+        // -3: another address took its place
+        setDown(`${validatedURL} did not load (${errorDescription}).`);
+    });
+  }, []);
 
   const load = (e: FormEvent) => {
     e.preventDefault();
@@ -98,7 +94,7 @@ export default function BrowserPane(p: {
     setText(a.url);
     if (web.current) web.current.src = a.url;
     else first.current = a.url;
-    setUrl(a.url);
+    p.onMoved({ url: a.url });
   };
 
   /** Asks the page's own `__luxebots`; it throws when the page went away. */
@@ -113,16 +109,16 @@ export default function BrowserPane(p: {
         const id = crypto.randomUUID();
         const part = await ask<Part | null>(`__luxebots.pick("${id}")`);
         if (!part) break;
-        keep(chat, (now) => {
+        keep(tab, (now) => {
           const kept = now.notes.filter((n) => n.text.trim() !== ""); // one left empty makes room
           const n = Math.max(0, ...kept.map((x) => x.n)) + 1;
           return { ...now, notes: [...kept, { ...part, id, n, text: "" }] };
         });
         const ids = await ask<string[]>(
-          `__luxebots.show(${numbers(drafts.get(chat)?.notes ?? [])})`,
+          `__luxebots.show(${numbers(drafts.get(tab)?.notes ?? [])})`,
         );
         const pic = await pictureOf(web.current);
-        keep(chat, (now) => ({
+        keep(tab, (now) => ({
           ...now, // a picture whose notes are all on the new one is not needed any more
           shots: [...now.shots.filter((s) => s.ids.some((x) => !ids.includes(x))), { pic, ids }],
         }));
@@ -134,21 +130,18 @@ export default function BrowserPane(p: {
   };
   const stop = () => void ask("window.__luxebots?.stop()")?.catch(() => {});
   const change = (next: PartNote[]) => {
-    keep(chat, (now) => ({ ...now, notes: next }));
+    keep(tab, (now) => ({ ...now, notes: next }));
     void ask(`window.__luxebots?.show(${numbers(next)})`)?.catch(() => {});
   };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another chat's notes are not the ones marked on the page
-  useEffect(() => stop, [chat]);
-
   const written = notes.filter((n) => n.text.trim() !== "");
   const send = () => {
     if (written.length === 0) return;
-    const images = (drafts.get(chat) ?? NONE).shots
+    const images = (drafts.get(tab) ?? NONE).shots
       .filter((s) => s.ids.some((id) => written.some((n) => n.id === id)))
       .slice(-PICTURES)
       .map((s) => s.pic);
     stop();
-    keep(chat, () => NONE);
+    keep(tab, () => NONE);
     void ask("window.__luxebots?.show({})")?.catch(() => {});
     p.onSend({ text: partNotesText(written, images.length), images });
   };
@@ -230,7 +223,7 @@ export default function BrowserPane(p: {
                   key={n.id}
                   note={n}
                   onText={(t) =>
-                    keep(chat, (now) => ({
+                    keep(tab, (now) => ({
                       ...now,
                       notes: now.notes.map((x) => (x.id === n.id ? { ...x, text: t } : x)),
                     }))
