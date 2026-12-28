@@ -22,8 +22,9 @@ import {
   type WebContents,
 } from "electron";
 
-/** What the installer registers the app as; Windows shows no notification of a program under another name. */
-const APP_ID = "dev.luxebots.app";
+/** What the installer registers the app as; Windows shows no notification of a program under another name. A checkout has
+ *  one of its own: the shortcut Electron writes for it goes stale with it, and would blank the installed app's icon. */
+const APP_ID = app.isPackaged ? "dev.luxebots.app" : "dev.luxebots.dev";
 const PORT = 8765; // VS Code and the terminal chat look for luxebots here
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const ICON = path.join(import.meta.dirname, "icon.ico");
@@ -222,6 +223,9 @@ function start(): void {
     });
     return picked.filePaths[0] ?? null;
   });
+  // asked for what it does: Electron points its Start menu shortcut at this program, wherever it was moved. The taskbar takes
+  // its icon from that shortcut, and a blank page from one whose program is gone.
+  Notification.isSupported();
   tray = new Tray(ICON);
   tray.setToolTip("luxebots");
   tray.setContextMenu(trayMenu());
