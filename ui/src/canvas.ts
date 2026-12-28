@@ -105,10 +105,10 @@ export type Note = { id: string; at: Spot | null; pick?: Picked; text: string };
 const percent = (n: number) => `${Math.round(n * 100)}%`;
 
 /** What the notes on `f` ask, as a message to its agent, with what the figure was made from; the marked picture goes with it,
- *  a number where each note stands. */
+ *  a number where each note stands. `version` null: a picture or a PDF of the project, opened as a file. */
 export function notesText(
   f: Figure,
-  version: number,
+  version: number | null,
   notes: readonly Note[],
   intent: Intent = "change",
 ): string {
@@ -123,7 +123,9 @@ export function notesText(
     .join(" ");
   return askText(
     intent,
-    `the figure ${f.file ?? `"${f.title}"`}, version ${version}`,
+    version === null
+      ? `the ${f.kind === "pdf" ? "PDF" : "picture"} ${f.file}`
+      : `the figure ${f.file ?? `"${f.title}"`}, version ${version}`,
     marks,
     made && `The figure was made ${made}.`,
   );

@@ -694,7 +694,7 @@ export type CodeFileBody =
   | { text: string; hash: string; why?: undefined }
   | { text: null; why: string };
 
-/** GET /api/code/table?chat=&file=&from=&count=: some rows of a CSV or TSV file. `why`: it could not be read as a table. */
+/** GET /api/code/table?chat=&file=&from=&count=&sheet=: some rows of a CSV, TSV, Excel or Parquet file (`sheet`: of a workbook, the first when it has none of that name). `why`: it could not be read as a table. */
 export type TableBody =
   | {
       columns: string[];
@@ -702,6 +702,9 @@ export type TableBody =
       rows: string[][];
       from: number;
       total: number;
+      /** a workbook's sheets, and the one these rows are of */
+      sheets?: string[];
+      sheet?: string;
       why?: undefined;
     }
   | { why: string };

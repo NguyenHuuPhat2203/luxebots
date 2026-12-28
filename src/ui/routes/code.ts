@@ -1,7 +1,9 @@
 /** What the Files pane and the file tabs read and save: the files of the folder the open chat works in, a table by its rows. */
+import { statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import type { CodeBody, CodeFileBody, TableBody } from "../../core/wire.ts";
-import { locate, readSource, readTable, saveSource, shown } from "../../repo/files.ts";
+import { locate, readSource, saveSource, shown } from "../../repo/files.ts";
+import { readTable, TABLE } from "../../repo/tables.ts";
 import { isDir } from "../../std/compat.ts";
 import { type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Server } from "../projects.ts";
@@ -43,21 +45,25 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
     const count = Number(req.query.get("count") ?? 100);
     if (!Number.isInteger(from) || from < 0 || !Number.isInteger(count) || count < 1)
       return sendJson(res, { error: "from and count must be whole numbers" }, 400);
-    const got = await readTable(root, file, from, Math.min(count, ROWS));
-    if (got === null) return missing(res, file);
+    const at = TABLE.test(file) ? await locate(root, file) : null;
+    if (at === null) return missing(res, file);
+    const got = await readTable(at, from, Math.min(count, ROWS), req.query.get("sheet") ?? "");
     const body: TableBody = typeof got === "string" ? { why: got } : { ...got, from };
     sendJson(res, body);
   });
 
-  /** A picture of the repo, for the page of a report. */
+  /** A picture or a PDF of the repo. Its `etag` changes when the file does. */
   const picture = inFolder(async (req, res, root) => {
     const file = req.query.get("file") ?? "";
-    const at = /\.(png|jpe?g|gif|webp|svg)$/i.test(file) ? await locate(root, file) : null;
+    const at = /\.(png|jpe?g|gif|webp|svg|pdf)$/i.test(file) ? await locate(root, file) : null;
     if (at === null) return missing(res, file);
+    const { size, mtimeMs } = statSync(at);
     sendFile(res, at, {
       "cache-control": "no-cache",
+      etag: `"${size}-${mtimeMs}"`,
       "x-content-type-options": "nosniff",
-      "content-security-policy": APART,
+      // the browser's own reader of PDFs does not open in a sandbox; it runs no script of the page's origin
+      ...(/\.pdf$/i.test(file) ? {} : { "content-security-policy": APART }),
     });
   });
 

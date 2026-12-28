@@ -89,6 +89,10 @@ test("test_the_notes_say_where_they_stand_and_a_shown_figure_stands_alone_in_the
     notesText(fig(1, "web:1", "The flow"), 1, notes),
     /^My notes on the figure "The flow", version 1:/,
   );
+  assert.match(
+    notesText(fig(1, "web:1", "a.png"), null, notes),
+    /^My notes on the picture a\.png:/,
+  ); // a file, not a figure
   // what it was made from goes with the question: the agent asked may not be the one that made it
   const pick = { label: "Revenue · 120", words: 'the point "Revenue": y = 120', pin: null };
   assert.equal(

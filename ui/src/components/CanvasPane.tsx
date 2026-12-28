@@ -74,6 +74,7 @@ export default function CanvasPane(p: {
         others={everything.filter((s) => s !== stack)}
         titles={p.titles}
         onOpen={p.onOpen}
+        onAll={() => p.onOpen("")}
         onRemoved={() => loader.current?.poke()}
         onSend={(d) => p.onSend(d, chat)}
       />

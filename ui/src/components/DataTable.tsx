@@ -16,23 +16,28 @@ type Note = { id: string; row: number; column: string; value: string; text: stri
 /** What was marked in each table and not sent, and the page it stood on: kept for the tab picked again. */
 const drafts = new Map<string, Note[]>();
 const pages = new Map<string, number>();
+/** The sheet each workbook stood on. */
+const sheets = new Map<string, string>();
 
 const n = (v: number) => v.toLocaleString("en");
 
-/** A CSV or TSV file as a table, a page of rows at a time. A click marks a cell to ask about. The page is read again when the
+/** A CSV, TSV or Parquet file, or a sheet of an Excel workbook, as a table, a page of rows at a time. A click marks a cell to ask about. The page is read again when the
  *  chat's agent writes. */
 export default function DataTable(p: {
   chat: string;
   file: string;
-  /** the switch to the file's text */
+  /** the switch to the file's text; null: it has none */
   views: ReactNode;
   subscribe: (fn: (m: ChannelMsg) => void) => () => void;
   onSend: (draft: Draft) => void;
 }) {
   const { chat, file, subscribe } = p;
-  const key = `${chat}|${file}`;
+  const book = `${chat}|${file}`;
+  const [sheet, setSheet] = useState(() => sheets.get(book) ?? "");
+  const key = `${book}|${sheet}`;
   const [from, setFrom] = useState(() => pages.get(key) ?? 0);
   const [table, setTable] = useState<Exclude<TableBody, { why: string }> | null>(null);
+  const [names, setNames] = useState<string[]>([]);
   const [why, setWhy] = useState("");
   const [notes, setNotes] = useState(() => drafts.get(key) ?? []);
   const box = useRef<HTMLDivElement>(null);
@@ -44,7 +49,13 @@ export default function DataTable(p: {
     pages.set(key, from);
     const l = new Loader<TableBody>(
       async () => {
-        const q = new URLSearchParams({ chat, file, from: String(from), count: String(PAGE) });
+        const q = new URLSearchParams({
+          chat,
+          file,
+          from: String(from),
+          count: String(PAGE),
+          sheet,
+        });
         const r = await call<TableBody>(`/api/code/table?${q}`);
         return r.ok ? r.body : { why: r.error };
       },
@@ -52,6 +63,7 @@ export default function DataTable(p: {
         setWhy(now.why ?? "");
         if (now.why !== undefined) return;
         setTable(now);
+        setNames(now.sheets ?? []);
         if (from > 0 && from >= now.total) setFrom(pageOf(now.total, now.total)); // it got shorter
       },
       setWhy,
@@ -64,7 +76,15 @@ export default function DataTable(p: {
       off();
       l.stop();
     };
-  }, [chat, file, from, key, subscribe]);
+  }, [chat, file, from, key, sheet, subscribe]);
+  const turn = (to: string) => {
+    const next = `${book}|${to}`;
+    sheets.set(book, to);
+    setSheet(to);
+    setTable(null);
+    setFrom(pages.get(next) ?? 0);
+    setNotes(drafts.get(next) ?? []);
+  };
   const go = (to: number) => {
     setFrom(to);
     if (box.current) box.current.scrollTop = 0;
@@ -81,7 +101,8 @@ export default function DataTable(p: {
     else document.getElementById(`note-${has.id}`)?.focus();
   };
   const spot = (x: Note) => `row ${x.row}, ${x.column}: ${x.value === "" ? "empty" : x.value}`;
-  const shown: NoteRow[] = notes.map((x) => ({
+  const shown = table?.sheet ?? sheet;
+  const rows: NoteRow[] = notes.map((x) => ({
     id: x.id,
     label: spot(x),
     placed: true,
@@ -95,6 +116,13 @@ export default function DataTable(p: {
             <Path path={file} />
           </bdi>
         </p>
+        {names.length > 1 && (
+          <select aria-label="Sheet" value={shown} onChange={(e) => turn(e.target.value)}>
+            {names.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        )}
         {p.views}
       </div>
       {why && table && (
@@ -200,7 +228,7 @@ export default function DataTable(p: {
             )}
           </div>
           <AskNotes
-            notes={shown}
+            notes={rows}
             hint="Click a cell to ask about it."
             whole
             onText={(id, text) => keep(notes.map((x) => (x.id === id ? { ...x, text } : x)))}
@@ -212,7 +240,7 @@ export default function DataTable(p: {
               p.onSend({
                 text: askText(
                   intent,
-                  `the table ${file}`,
+                  `the table ${file}${names.length > 1 ? `, sheet "${shown}"` : ""}`,
                   marks.map((x) => ({ where: spot(x), text: x.text })),
                   marks.length > 0 ? "Row 1 is the first one under the column names." : "",
                 ),
