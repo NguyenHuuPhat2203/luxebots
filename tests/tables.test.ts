@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { deflateRawSync } from "node:zlib";
+import { readTable, type Table } from "../src/repo/tables.ts";
+import { tmpDir } from "./support/helpers.ts";
+
+/** A zip of `files`; `stored`: those that are not packed. */
+function zip(files: Record<string, string>, stored: readonly string[] = []): Buffer {
+  const parts: Buffer[] = [];
+  const list: Buffer[] = [];
+  let at = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const method = stored.includes(name) ? 0 : 8;
+    const data = method === 0 ? Buffer.from(text) : deflateRawSync(text);
+    const own = Buffer.alloc(30);
+    own.writeUInt32LE(0x04034b50, 0);
+    own.writeUInt16LE(method, 8);
+    own.writeUInt16LE(name.length, 26);
+    own.writeUInt16LE(4, 28); // an extra field the list below does not have
+    const item = Buffer.alloc(46);
+    item.writeUInt32LE(0x02014b50, 0);
+    item.writeUInt16LE(method, 10);
+    item.writeUInt32LE(data.length, 20);
+    item.writeUInt16LE(name.length, 28);
+    item.writeUInt32LE(at, 42);
+    const whole = Buffer.concat([own, Buffer.from(name), Buffer.alloc(4), data]);
+    parts.push(whole);
+    list.push(item, Buffer.from(name));
+    at += whole.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt32LE(Buffer.concat(list).length, 12);
+  end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, ...list, end]);
+}
+
+const BOOK = {
+  "xl/workbook.xml":
+    '<workbook xmlns:r="r"><sheets><sheet name="S &amp; T" sheetId="1" r:id="rId1"/><sheet name="Chart" sheetId="2" r:id="rId2"/><sheet name="Two" sheetId="3" r:id="rId3"/></sheets></workbook>',
+  "xl/_rels/workbook.xml.rels":
+    '<Relationships><Relationship Id="rId1" Target="worksheets/one.xml"/><Relationship Id="rId2" Target="chartsheets/c.xml"/><Relationship Target="/xl/worksheets/two.xml" Id="rId3"/></Relationships>',
+  "xl/styles.xml":
+    '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="&quot;day&quot; yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="[h]:mm"/><numFmt numFmtId="166" formatCode="0.0&quot; days&quot;"/></numFmts><cellStyleXfs><xf numFmtId="14"/></cellStyleXfs><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164" fontId="1"><alignment/></xf><xf numFmtId="22"/><xf numFmtId="165"/><xf numFmtId="166"/></cellXfs></styleSheet>',
+  "xl/sharedStrings.xml":
+    "<sst><si><t>when</t></si><si><r><t>Hà </t></r><r><rPr/><t>Nội</t></r><rPh><t>no</t></rPh></si><si/><si><t>a &lt; b_x000D_ &#233;</t></si></sst>",
+  "xl/worksheets/one.xml": `<worksheet><cols><col min="1"/></cols><sheetData>
+<row r="2"><c r="A2" s="1"/></row>
+<row r="3"><c r="A3" t="s"><v>0</v></c><c r="C3" t="inlineStr"><is><t>where</t></is></c></row>
+<row r="4"><c r="A4" s="1"><v>46113</v></c><c r="B4" s="3"><v>46113.395833333336</v></c><c r="C4" t="s"><v>1</v></c></row>
+<row r="5"><c r="A5" s="2"><v>15</v></c><c r="B5" s="3"><v>0.5</v></c><c r="C5" t="s"><v>3</v></c></row>
+<row r="8"><c r="A8" s="4"><v>1.25</v></c><c r="B8" s="5"><v>0.30000000000000004</v></c><c r="C8" t="b"><v>1</v></c><c r="D8" t="e"><v>#N/A</v></c><c r="AB8" t="str"><f>A1&amp;"x"</f><v>x</v></c></row>
+<row r="9"><c r="A9"><f>SUM(A1:A2)</f></c></row>
+<row r="90"><c r="A90" s="1"/></row>
+</sheetData></worksheet>`,
+  // another writer: a prefix on every name, no references, and stored as it is
+  "xl/worksheets/two.xml":
+    "<x:worksheet><x:sheetData><x:row><x:c><x:v>1</x:v></x:c><x:c><x:v>2</x:v></x:c></x:row><x:row/><x:row><x:c/><x:c><x:v>3</x:v></x:c></x:row></x:sheetData></x:worksheet>",
+};
+
+test("test_a_workbook_is_read_by_its_sheets_as_what_its_cells_hold", async () => {
+  const dir = tmpDir();
+  const at = path.join(dir, "book.xlsx");
+  writeFileSync(at, zip(BOOK, ["xl/worksheets/two.xml"]));
+  const read = async (from: number, count: number, sheet = "") =>
+    (await readTable(at, from, count, sheet)) as Table;
+  const all = await read(0, 100);
+  assert.deepEqual([all.sheets, all.sheet], [["S & T", "Two"], "S & T"]); // a chart's sheet has no cells
+  assert.equal(all.columns.length, 28); // as far as the widest row reaches
+  assert.deepEqual(all.columns.slice(0, 4), ["when", "", "where", ""]);
+  assert.deepEqual(all.rows.slice(0, 2), [
+    ["2026-04-01", "2026-04-01 09:30:00", "Hà Nội"],
+    ["1900-01-15", "12:00:00", "a < b\r é"],
+  ]);
+  assert.deepEqual(all.rows.slice(2, 4), [[], []]); // empty rows between two others count
+  assert.deepEqual(all.rows[4].slice(0, 4), ["30:00:00", "0.30000000000000004", "TRUE", "#N/A"]);
+  assert.equal(all.rows[4][27], "x");
+  assert.deepEqual(all.rows[5], ["=SUM(A1:A2)"]); // never calculated
+  assert.equal(all.total, 6);
+  // the rows that are only counted count the same
+  for (let i = 0; i <= 6; i++)
+    assert.deepEqual(await read(i, 1), { ...all, rows: all.rows.slice(i, i + 1) }, `${i}`);
+
+  const two = await read(0, 10, "Two");
+  assert.deepEqual([two.columns, two.rows, two.sheet], [["1", "2"], [[], ["", "3"]], "Two"]);
+  assert.equal((await read(0, 10, "gone")).sheet, "S & T");
+
+  // Excel on an old Mac counted from 1904; a cut file and a file of another kind say what they are
+  const mac = {
+    ...BOOK,
+    "xl/workbook.xml": BOOK["xl/workbook.xml"].replace(
+      "<sheets>",
+      '<workbookPr date1904="1"/><sheets>',
+    ),
+  };
+  writeFileSync(at, zip(mac));
+  assert.equal((await read(0, 1)).rows[0][0], "2030-04-02");
+  const whole = zip(BOOK);
+  for (const [bytes, why] of [
+    [whole.subarray(0, 900), /not an Excel workbook/],
+    [Buffer.from(""), /not an Excel workbook/],
+    [Buffer.from("d0cf11e0a1b11ae1", "hex"), /old Excel file.*password/],
+    [zip({ "a.txt": "x" }), /not an Excel workbook/],
+    [
+      Buffer.concat([whole.subarray(0, 60), Buffer.alloc(40, 1), whole.subarray(100)]),
+      /could not be read/,
+    ],
+  ] as const) {
+    writeFileSync(at, bytes);
+    assert.match(String(await readTable(at, 0, 1)), why);
+  }
+});
+
+/** Written by pyarrow, packed with zstd: a date, a time in microseconds, a large whole number, a list, bytes. */
+const PARQUET = Buffer.from(
+  "UEFSMRUGFRQVFFwVBhUCFQYVABUEFQASHAAAAAMFQFAAAP////8VBhUkFSRcFQYVAhUGFQAVBBUAEhwAAAADA/qWUrpi" +
+    "TgYAwL3w//////8VBhU0FTRcFQYVABUGFQAVBBUAEhwAAAAGAQAAil14RWMBAgAAAAAAAAADAAAAAAAAABUGFRQVFFwV" +
+    "BhUEFQYVABUGFQQSHAAAAAYAAwcAAQAAAGEVBhUYFRhcFQYVAhUGFQAVBBUAEhwAAAADBQIAAAAAAQAAAAAVBBmMNQAY" +
+    "BnNjaGVtYRUKABUCJQIYA2RheSUMTGwAAAAVBCUCGAJhdCUUTIwSHCwAAAAAABUEJQIYAW4ANQIYBHRhZ3MVAhUGTDwA" +
+    "AAA1BBgEbGlzdBUCABUMJQIYB2VsZW1lbnQlAEwcAAAAFQwlAhgDcmF3ABYGGRwZXCYAHBUCGSUGABkYA2RheRUMFgYW" +
+    "RBZEJghJHBUAFQAVAgA8KQYZJgIEAAAAJgAcFQQZJQYAGRgCYXQVDBYGFlQWVCZMSRwVABUAFQIAPCkGGSYCBAAAACYA" +
+    "HBUEGSUGABkYAW4VDBYGFmQWZCagAUkcFQAVABUCADwpBhkmAAYAAAAmABwVDBklBgAZOAR0YWdzBGxpc3QHZWxlbWVu" +
+    "dBUMFgYWRBZEJoQCSRwVABUAFQIAPBYCGSYGABlGAgIAAgAAACYAHBUMGSUGABkYA3JhdxUMFgYWSBZIJsgCSRwVABUA" +
+    "FQIAPBYEGQYZJgIEAAAAFogDFgYmCBaIAwAoIHBhcnF1ZXQtY3BwLWFycm93IHZlcnNpb24gMjcuMC4wGVwcAAAcAAAc" +
+    "AAAcAAAcAAAArgEAAFBBUjE=",
+  "base64",
+);
+
+test("test_a_parquet_file_is_read_where_the_page_is", async () => {
+  const at = path.join(tmpDir(), "t.parquet");
+  writeFileSync(at, PARQUET);
+  const all = (await readTable(at, 0, 10)) as Table;
+  assert.deepEqual(all, {
+    columns: ["day", "at", "n", "tags", "raw"],
+    rows: [
+      ["2026-04-01", "2026-04-01 09:30:00.000250", "100000000000000000", '["a"]', "(bytes)"],
+      ["", "1969-12-31 23:59:59", "2", "[]", ""],
+      ["1969-12-31", "", "3", "", ""],
+    ],
+    total: 3,
+  });
+  assert.deepEqual(await readTable(at, 2, 10), { ...all, rows: all.rows.slice(2) });
+  assert.deepEqual(await readTable(at, 5, 10), { ...all, rows: [] });
+  writeFileSync(at, PARQUET.subarray(0, 300));
+  assert.match(String(await readTable(at, 0, 1)), /could not be read/);
+});

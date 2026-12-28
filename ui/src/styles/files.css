@@ -36,3 +36,4 @@
 .fl-notes .fl-spot { justify-self: start; max-width: 100%; height: auto; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; color: var(--muted); font: 400 var(--t-meta)/1.5 var(--sans); }
 .fl-notes .fl-spot:disabled { opacity: 1; }
 @media (hover: hover) { .fl-notes .fl-spot:hover:not(:disabled) { background: none; color: var(--fg); } }
+.fl-bar select { flex: none; width: auto; max-width: 240px; height: 34px; padding: 0 10px; font-size: var(--t-label); }

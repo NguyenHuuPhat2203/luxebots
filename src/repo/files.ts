@@ -1,14 +1,13 @@
 /**
  * The files of a repo as the Files pane shows and saves them: the ones `repo.ts` lists (git's, not
- * ignored, and the tables and notebooks git ignores) and no other, so neither a path that leaves the
+ * ignored, and the tables, notebooks, PDFs and pictures git ignores) and no other, so neither a path that leaves the
  * repo nor another file git ignores (`.env`, a dependency) is read or written. A save names the content it was made from: a file somebody
  * changed since is not written over.
  */
 import { createHash } from "node:crypto";
-import { createReadStream, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isFile, relativeTo, resolveReal } from "../std/compat.ts";
-import { CsvReader, separatorOf } from "../std/csv.ts";
 import { files, ignoredData } from "./repo.ts";
 
 /** The largest file that is shown as text, in bytes; a notebook and a chart carry their pictures and values. */
@@ -46,49 +45,6 @@ export async function readSource(root: string, file: string): Promise<Source | n
   return text.includes("\0") || !Buffer.from(text).equals(bytes)
     ? { text: null, why: "This file is not text." }
     : { text, hash: hashOf(bytes) };
-}
-
-/** Some rows of a table, and how many it has. */
-export interface Table {
-  columns: string[];
-  rows: string[][];
-  total: number;
-}
-
-/**
- * `count` rows of the CSV or TSV file `file` from row `from` on (0 is the first under the columns' names); a string
- * says why it is no table; null: it is no file of the repo. Of any size: it is read through, never held whole.
- * ponytail: every page reads the file from its start (a second or so for 100 MB); keep offsets if that is felt.
- */
-export async function readTable(
-  root: string,
-  file: string,
-  from: number,
-  count: number,
-): Promise<Table | string | null> {
-  const at = /\.(csv|tsv)$/i.test(file) ? await locate(root, file) : null;
-  if (at === null) return null;
-  let columns: string[] | null = null;
-  const rows: string[][] = [];
-  let total = 0;
-  let reader: CsvReader | null = null;
-  for await (const chunk of createReadStream(at, { encoding: "utf-8", highWaterMark: 1 << 20 })) {
-    let text = chunk as string;
-    if (reader === null) {
-      if (text.includes("\0")) return "This file is not UTF-8 text.";
-      if (text.startsWith("\uFEFF")) text = text.slice(1);
-      reader = new CsvReader(separatorOf(text), (row) => {
-        if (columns === null) columns = row;
-        else {
-          if (total >= from && total < from + count) rows.push(row);
-          total++;
-        }
-      });
-    }
-    reader.push(text);
-  }
-  reader?.finish();
-  return columns === null ? "This file is empty." : { columns, rows, total };
 }
 
 /**

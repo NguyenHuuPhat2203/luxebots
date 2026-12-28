@@ -1,6 +1,7 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   useEffect,
   useMemo,
   useRef,
@@ -38,7 +39,8 @@ const STEP = 1.4; // one press of a zoom button
 /** One figure, filling the pane: what it was made from, its versions, another figure beside it (`Compare with`; both pictures
  *  show the same part), and the notes the human writes on it. A click on the picture leaves a numbered note there, one on a
  *  chart on the point it hit, a drag with "Select an area" on the points inside. They go to the agent as one message, with
- *  the picture marked: to be explained, to find what is wrong, or as changes to make. */
+ *  the picture marked: to be explained, to find what is wrong, or as changes to make. The project's own pictures and PDFs are
+ *  shown with it too (`PictureFile`): one version, no other figures (`onAll` null). */
 export default function FigureView(p: {
   stack: Stack;
   /** the address of the version shown */
@@ -46,6 +48,10 @@ export default function FigureView(p: {
   others: readonly Stack[];
   titles: Readonly<Record<string, string>>;
   onOpen: (url: string) => void;
+  /** back to all figures; null: it is a file, not one of the Canvas */
+  onAll: (() => void) | null;
+  /** the switch to the file's text, when it has one */
+  views?: ReactNode;
   onRemoved: () => void;
   onSend: (draft: Draft) => void;
 }) {
@@ -54,11 +60,12 @@ export default function FigureView(p: {
   const f = versions[at];
   const [look, setLook] = useState<Look>(WHOLE);
   const [beside, setBeside] = useState("");
-  const [notes, setNotes] = useState(() => drafts.get(f.url) ?? []);
-  const [ofNotes, setOfNotes] = useState(f.url);
-  if (ofNotes !== f.url) {
-    setOfNotes(f.url); // another version: its own notes
-    setNotes(drafts.get(f.url) ?? []);
+  const noted = p.onAll ? f.url : p.stack.key; // a file written again keeps its notes
+  const [notes, setNotes] = useState(() => drafts.get(noted) ?? []);
+  const [ofNotes, setOfNotes] = useState(noted);
+  if (ofNotes !== noted) {
+    setOfNotes(noted); // another version: its own notes
+    setNotes(drafts.get(noted) ?? []);
   }
   // the newest version was on screen and a newer one came: it takes its place, unless a note is being written
   const newest = versions[versions.length - 1].url;
@@ -72,7 +79,7 @@ export default function FigureView(p: {
   const [sending, setSending] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const keep = (next: Note[]) => {
-    drafts.set(f.url, next);
+    drafts.set(noted, next);
     setNotes(next);
   };
   const add = (spot: Spot | null) =>
@@ -100,7 +107,7 @@ export default function FigureView(p: {
             ? [await drawn(f, chart.spec, sent)]
             : [];
       keep(notes.filter((n) => !sent.includes(n)));
-      p.onSend({ text: notesText(f, at + 1, sent, intent), images });
+      p.onSend({ text: notesText(f, p.onAll ? at + 1 : null, sent, intent), images });
     } catch {
       setFailed("The picture could not be drawn, so the notes were not sent.");
     } finally {
@@ -136,15 +143,17 @@ export default function FigureView(p: {
   return (
     <div className="canvas figure" ref={root}>
       <div className="cv-bar">
-        <button
-          type="button"
-          className="ib"
-          title="All figures"
-          aria-label="All figures"
-          onClick={() => p.onOpen("")}
-        >
-          <Icon name="chevron-left" />
-        </button>
+        {p.onAll && (
+          <button
+            type="button"
+            className="ib"
+            title="All figures"
+            aria-label="All figures"
+            onClick={p.onAll}
+          >
+            <Icon name="chevron-left" />
+          </button>
+        )}
         <h2 title={f.file ?? f.title}>{f.title}</h2>
         {picture && (
           <>
@@ -205,7 +214,7 @@ export default function FigureView(p: {
           <a
             className="ib"
             href={f.url}
-            download={`${f.title}${f.url.slice(f.url.lastIndexOf("."))}`}
+            download={p.onAll ? `${f.title}${f.url.slice(f.url.lastIndexOf("."))}` : f.title}
             title="Save the file"
             aria-label="Save the file"
           >
@@ -223,71 +232,74 @@ export default function FigureView(p: {
             <Icon name="trash-2" />
           </button>
         )}
+        {p.views}
       </div>
-      <div className="cv-bar">
-        {chart.spec && (
-          <>
-            {selects(chart.spec) && (
-              <fieldset className="seg" aria-label="What a drag does">
-                {(["zoom", "select"] as const).map((t) => (
-                  <label key={t}>
-                    <input
-                      type="radio"
-                      name="canvas-tool"
-                      checked={tool === t}
-                      onChange={() => setTool(t)}
-                    />
-                    {t === "zoom" ? "Zoom" : "Select an area"}
-                  </label>
-                ))}
-              </fieldset>
-            )}
-            <button
-              type="button"
-              className="ghost"
-              title="Show all of it"
-              onClick={() => setFit(fit + 1)}
-            >
-              Fit
-            </button>
-          </>
-        )}
-        {versions.length > 1 && (
-          <fieldset className="seg" aria-label="Version">
-            {versions.map((v, i) => (
-              <label key={v.url + v.id}>
-                <input
-                  type="radio"
-                  name="canvas-version"
-                  checked={v === f}
-                  onChange={() => p.onOpen(v.url)}
-                />
-                v{i + 1}
-              </label>
-            ))}
-          </fieldset>
-        )}
-        <select
-          aria-label="Compare with"
-          value={other ? beside : ""}
-          onChange={(e) => setBeside(e.target.value)}
-        >
-          <option value="">Compare with…</option>
-          {versions.map(
-            (v, i) =>
-              v !== f && (
-                <option key={v.url + v.id} value={v.url}>
-                  Version {i + 1}
-                </option>
-              ),
+      {p.onAll && (
+        <div className="cv-bar">
+          {chart.spec && (
+            <>
+              {selects(chart.spec) && (
+                <fieldset className="seg" aria-label="What a drag does">
+                  {(["zoom", "select"] as const).map((t) => (
+                    <label key={t}>
+                      <input
+                        type="radio"
+                        name="canvas-tool"
+                        checked={tool === t}
+                        onChange={() => setTool(t)}
+                      />
+                      {t === "zoom" ? "Zoom" : "Select an area"}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              <button
+                type="button"
+                className="ghost"
+                title="Show all of it"
+                onClick={() => setFit(fit + 1)}
+              >
+                Fit
+              </button>
+            </>
           )}
-          {p.others.map((s) => (
-            <option key={s.key} value={s.last.url}>
-              {[s.last.title, p.titles[s.last.chat ?? ""]].filter(Boolean).join(" · ")}
-            </option>
-          ))}
-        </select>
-      </div>
+          {versions.length > 1 && (
+            <fieldset className="seg" aria-label="Version">
+              {versions.map((v, i) => (
+                <label key={v.url + v.id}>
+                  <input
+                    type="radio"
+                    name="canvas-version"
+                    checked={v === f}
+                    onChange={() => p.onOpen(v.url)}
+                  />
+                  v{i + 1}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          <select
+            aria-label="Compare with"
+            value={other ? beside : ""}
+            onChange={(e) => setBeside(e.target.value)}
+          >
+            <option value="">Compare with…</option>
+            {versions.map(
+              (v, i) =>
+                v !== f && (
+                  <option key={v.url + v.id} value={v.url}>
+                    Version {i + 1}
+                  </option>
+                ),
+            )}
+            {p.others.map((s) => (
+              <option key={s.key} value={s.last.url}>
+                {[s.last.title, p.titles[s.last.chat ?? ""]].filter(Boolean).join(" · ")}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {(f.script || f.data.length > 0) && (
         <p className="cv-made">
           {f.script && <>Made by {source(f.script)}</>}
@@ -514,7 +526,7 @@ async function marked(f: Figure, notes: readonly Note[]): Promise<Pic> {
   await img.decode();
   const w = img.naturalWidth || 300;
   const h = img.naturalHeight || 150;
-  const k = f.url.endsWith(".svg") ? SIDE / Math.max(w, h) : Math.min(1, SIDE / Math.max(w, h));
+  const k = /\.svg(&|$)/i.test(f.url) ? SIDE / Math.max(w, h) : Math.min(1, SIDE / Math.max(w, h));
   const c = document.createElement("canvas");
   c.width = Math.round(w * k);
   c.height = Math.round(h * k);

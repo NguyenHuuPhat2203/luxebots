@@ -416,7 +416,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li id="files"><strong>Files</strong>: the project's files, as the open task sees them: its own copy of the code when it has one, else your folder. The line over the list says which. A click opens a file <a href="#middle">beside the chat</a>.
     <ul>
       <li>Open folders, or type part of a name in <strong>Find a file</strong> and press <kbd>Enter</kbd>. <kbd>Ctrl</kbd>+<kbd>P</kbd> goes there from anywhere.</li>
-      <li>Files git ignores (<code>.env</code>, <code>node_modules</code>) are not listed, except your tables and notebooks (<code>.csv</code>, <code>.tsv</code>, <code>.ipynb</code>), which open <a href="#data">in a form to read</a>. Pictures and files over 1 MB are listed but not shown. To add, rename or delete a file, ask the agent or use your editor. Not on the company server.</li>
+      <li>Files git ignores (<code>.env</code>, <code>node_modules</code>) are not listed, except your tables, notebooks, PDFs and pictures, which open <a href="#data">in a form to read</a>. A text file over 1 MB is listed but not shown. To add, rename or delete a file, ask the agent or use your editor. Not on the company server.</li>
     </ul>
   </li>
   <li id="git"><strong>Git</strong>: the branches and the history of the project in your folder. The branch button on the project's row in the left column opens it too.
@@ -503,7 +503,9 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </ul>
 <h3>See the data</h3>
 <ul>
-  <li>A <strong>CSV or TSV file</strong> opens as a table, 100 rows at a time, however large it is. Click a cell to ask about it, with the same buttons. <strong>Text</strong> shows the file itself.</li>
+  <li>A <strong>CSV, TSV, Excel or Parquet file</strong> opens as a table, 100 rows at a time, however large it is. Click a cell to ask about it, with the same buttons. <strong>Text</strong> shows a CSV or TSV file itself.</li>
+  <li>In an <strong>Excel workbook</strong> pick the sheet over the table. Cells show what is stored in them, so a number is not rounded and a date reads <code>2026-04-01</code>. An old <code>.xls</code> file, or one with a password, has to be saved as <code>.xlsx</code> without one first.</li>
+  <li>A <strong>picture or a PDF</strong> opens as on the Canvas: zoom a picture and click a spot to ask about it, or press <strong>Explain</strong> to have the whole of it explained. In a PDF, write which page you mean.</li>
   <li>A <strong>Jupyter notebook</strong> opens to read: text, code, charts and errors of its last run. <strong>Ask</strong> beside a cell marks it. Nothing runs here. An interactive HTML output is shown as its text.</li>
 </ul>
 <h3>Share what you found</h3>

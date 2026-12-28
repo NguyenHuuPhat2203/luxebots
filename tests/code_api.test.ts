@@ -112,6 +112,7 @@ test("test_a_table_is_read_by_its_rows_also_one_git_ignores_and_a_report_shows_t
   put(".venv/theirs.csv", "a,b\n");
   put("run.ipynb", JSON.stringify({ cells: [], pad: "x".repeat(1_500_000) }));
   put("loss.png", Buffer.from([0x89, 0x50, 0, 0xff]));
+  put("data/paper.PDF", "%PDF-1.4");
   put("secret.env", "KEY=1");
   put(".gitignore", "data/\n*.env\n.venv/\n");
   writeFileSync(path.join(dir, "outside.csv"), "a\n");
@@ -124,7 +125,8 @@ test("test_a_table_is_read_by_its_rows_also_one_git_ignores_and_a_report_shows_t
     (await (await ask("table", q)).json()) as TableBody;
   try {
     const { files } = (await (await fetch(`${server.url}/api/code?chat=`)).json()) as CodeBody;
-    assert.ok(files.includes("data/sales.csv") && files.includes("run.ipynb"));
+    for (const f of ["data/sales.csv", "data/paper.PDF", "run.ipynb"])
+      assert.ok(files.includes(f), f);
     assert.ok(!files.some((f) => /\.env|\.venv/.test(f)), files.join());
 
     const file = "data/sales.csv";
@@ -152,6 +154,12 @@ test("test_a_table_is_read_by_its_rows_also_one_git_ignores_and_a_report_shows_t
     const png = await ask("picture", { file: "loss.png" });
     assert.equal(png.headers.get("content-type"), "image/png");
     assert.match(png.headers.get("content-security-policy") ?? "", /^sandbox/);
+    put("loss.png", "another");
+    const again = await ask("picture", { file: "loss.png" });
+    assert.notEqual(again.headers.get("etag"), png.headers.get("etag")); // the page draws it again
+    const pdf = await ask("picture", { file: "data/paper.PDF" });
+    assert.equal(pdf.headers.get("content-type"), "application/pdf");
+    assert.equal(pdf.headers.get("content-security-policy"), null); // the browser's reader needs none
     for (const f of ["secret.env", file, "../loss.png"])
       assert.equal((await ask("picture", { file: f })).status, 404, f);
   } finally {

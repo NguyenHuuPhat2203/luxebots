@@ -20,10 +20,14 @@ const SKIP = new Set([
 ]); // biome-ignore format: one line per few names
 const WALK_LIMIT = 20_000; // files listed outside git before the walk stops
 const MAP_LINES = 150;
-const DATA_SPECS = ["csv", "tsv", "ipynb"].map((ext) => `:(icase)*.${ext}`);
+/** What is listed though git ignores it, the kind that counts most first. */
+const DATA_EXTS = [
+  ["csv", "tsv", "xlsx", "xlsm", "parquet", "ipynb"],
+  ["pdf", "png", "jpg", "jpeg", "gif", "webp", "svg"],
+];
 const DATA_LIMIT = 500;
 /** What a data file is called: an analysis reads it and leaves it as it is. */
-const RAW_EXTS = ["csv", "tsv", "xls", "xlsx", "parquet", "feather", "sqlite", "db"];
+const RAW_EXTS = ["csv", "tsv", "xls", "xlsx", "xlsm", "parquet", "feather", "sqlite", "db"];
 export const RAW_DATA = new RegExp(`\\.(${RAW_EXTS.join("|")})$`, "i");
 const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its map)
 
@@ -173,17 +177,20 @@ export async function files(repo: string): Promise<string[]> {
 }
 
 /**
- * The tables and notebooks git ignores, relative and with forward slashes: data is often kept out of git, and its
- * human looks at it all the same. A dependency's own (`SKIP`) are none of the project's. At most `DATA_LIMIT`.
+ * The tables, notebooks, PDFs and pictures git ignores, relative and with forward slashes: data is often kept out of git, and its
+ * human looks at it all the same. A dependency's own (`SKIP`) are none of the project's. At most `DATA_LIMIT`, tables and notebooks before the rest.
  */
 export async function ignoredData(repo: string): Promise<string[]> {
+  const specs = DATA_EXTS.flat().map((ext) => `:(icase)*.${ext}`);
   const found = await git(
-    ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...DATA_SPECS],
+    ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...specs],
     repo,
   );
-  return nulList(found ?? Buffer.alloc(0))
-    .filter((f) => !f.split("/").some((part) => SKIP.has(part) || part === "site-packages"))
-    .slice(0, DATA_LIMIT);
+  const own = nulList(found ?? Buffer.alloc(0)).filter(
+    (f) => !f.split("/").some((part) => SKIP.has(part) || part === "site-packages"),
+  );
+  const first = (f: string) => DATA_EXTS[0].includes(f.slice(f.lastIndexOf(".") + 1).toLowerCase());
+  return [...own.filter(first), ...own.filter((f) => !first(f))].slice(0, DATA_LIMIT);
 }
 
 /** The data files of the folder `repo` (`RAW_DATA`), git's, ignored ones and any outside git; none of a dependency's. */
