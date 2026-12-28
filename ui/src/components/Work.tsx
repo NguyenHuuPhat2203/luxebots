@@ -5,6 +5,7 @@ import type { Todo } from "../blocks";
 import { agentsOf, type JobRow } from "../jobrows";
 import { stageOf } from "../stage";
 import { TEAM } from "../types";
+import Icon from "./Icon";
 import Jobs from "./Jobs";
 import TodoPanel from "./TodoPanel";
 
@@ -122,7 +123,7 @@ export default function Work(p: {
                     title="An urgent feature's agents go first when there is a line for a place"
                     onClick={() => p.onUrgent(f.id, !f.urgent)}
                   >
-                    {f.urgent ? "Urgent ✓" : "Make urgent"}
+                    {f.urgent ? "Urgent" : "Make urgent"} {f.urgent && <Icon name="check" />}
                   </button>
                 </div>
               </li>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <g id="face" style="--o: var(--own, #84cc16); --s: var(--skin, #f1f4f7); --h: var(--hair, #b9c3ce)">
+    <path d="M3 24c0-4.6 3.8-7 9-7s9 2.4 9 7z" style="fill: var(--o)"/>
+    <rect x="4.5" y="4" width="15" height="13" rx="4.5" style="fill: var(--s); stroke: var(--h)"/>
+    <rect x="6.5" y="8" width="11" height="6" rx="2.5" fill="#27323f"/>
+    <circle cx="9.5" cy="11" r="1.2" fill="#6fe3ff"/>
+    <circle cx="14.5" cy="11" r="1.2" fill="#6fe3ff"/>
+    <path d="M12 4V1.5" stroke-width="1.2" style="stroke: var(--h)"/>
+    <circle cx="12" cy="1.5" r="1.2" style="fill: var(--o)"/>
+  </g>
+</svg>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { CREW } from "../../src/agents/lobby_agents.ts";
 import {
@@ -14,7 +15,7 @@ import { PENDING_HEAD as SERVER_PENDING_HEAD } from "../../src/memory/model.ts";
 import { Gate } from "../../src/orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../../src/reports/routines.ts";
 import { PENDING_HEAD } from "../../ui/src/feed.ts";
-import { colorFor, ROLE_COLOR } from "../../ui/src/office/colors.ts";
+import { colorFor, faceFile, ROLE_COLOR } from "../../ui/src/office/colors.ts";
 import { GATE_ROLE } from "../../ui/src/office/director.ts";
 import {
   APPROVALS,
@@ -101,6 +102,16 @@ test("test_no_agent_role_or_custom_agent_wears_gold_violet_or_a_status_hue", () 
         `agent-${i} hue ${h}`,
       );
     }
+  }
+});
+
+test("test_every_role_has_a_picture_of_its_own_and_every_custom_agent_one_of_a_hair_style", () => {
+  const custom = Array.from({ length: 300 }, (_, i) => faceFile(`agent-${i}`));
+  assert.deepEqual([...new Set(custom)].sort(), ["bun", "curly", "long", "short"]);
+  assert.deepEqual(Object.keys(ROLE_COLOR).map(faceFile), Object.keys(ROLE_COLOR));
+  for (const name of [...Object.keys(ROLE_COLOR), ...new Set(custom)]) {
+    const file = new URL(`../../ui/public/assets/faces/${name}.svg`, import.meta.url);
+    assert.match(readFileSync(file, "utf-8"), /<g id="face"/, name); // what `Avatar` points at
   }
 });
 

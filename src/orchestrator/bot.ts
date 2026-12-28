@@ -26,7 +26,7 @@ import {
 export const BOT_MARKER = "<!-- luxebots -->";
 
 /** The visible start of every reply: it posts with the owner's name, so a reader tells it apart by this. */
-export const BOT_SIGN = "**🤖 luxebots:**";
+export const BOT_SIGN = "**luxebots:**";
 
 const MENTION = /(?<!\w)@luxebots(?![\w-])/i;
 const MAX_TEXT = 4000;

@@ -63,3 +63,6 @@ export function lookFor(name: string): Look {
     LOOK[name] ?? { skin: SKIN[h % 4], hair: HAIR[(h >>> 3) % 5], style: STYLE[(h >>> 6) % 4] }
   );
 }
+/** The picture of an agent's face, by its name in `public/assets/faces`. */
+export const faceFile = (name: string): string =>
+  Object.hasOwn(LOOK, name) ? name : lookFor(name).style;

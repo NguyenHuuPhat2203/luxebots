@@ -179,7 +179,7 @@ export default function CommandBox(p: {
         <p>Nothing to choose.</p>
       )}
       <div className="keys">
-        {step.input ? "Enter send" : "↑↓ move · Enter choose"} · Esc{" "}
+        {step.input ? "Enter send" : "Up or Down move · Enter choose"} · Esc{" "}
         {stack.length > 1 ? "back" : "close"}
       </div>
     </div>
