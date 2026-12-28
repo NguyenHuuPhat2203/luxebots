@@ -43,6 +43,25 @@ const CHANGE = { status: "changed", summary: "done" };
 const result = (session_id: string, structured: unknown): BrainResult =>
   newBrainResult({ session_id, text: "", structured });
 
+test("test_a_long_table_written_again_is_compared_without_matching_every_line", () => {
+  const dir = tmpDir();
+  const row = (i: number) => `${i % 365},shop${i % 7},${(i * 37) % 1000}`;
+  const rows = Array.from({ length: 60_000 }, (_, i) => row(i));
+  const undo = new Undo(path.join(dir, "undo"), dir);
+  write(path.join(dir, "sales.csv"), rows.join("\n"));
+  undo.keep("sales.csv");
+  write(path.join(dir, "sales.csv"), rows.map((r, i) => (i % 3 === 1 ? `${r}0` : r)).join("\n"));
+  const at = performance.now();
+  const [d] = undo.diffs();
+  assert.ok(performance.now() - at < 10_000); // minutes, line by line
+  assert.deepEqual([d.removed.length, d.added.length], [59_998, 59_998]); // all but the first and the last
+  assert.deepEqual(undo.patch("sales.csv")?.lines.slice(2, 5), [
+    "@@ -1,60000 +1,60000 @@",
+    ` ${row(0)}`,
+    `-${row(1)}`,
+  ]);
+});
+
 /**
  * A coder writes its files the way Claude Code's file tools do: the PreToolUse hook
  * (`before_write`) first, then the write, seen as a tool call.

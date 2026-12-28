@@ -28,7 +28,7 @@ import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor
 import type { Orchestrator } from "../orchestrator/service.ts";
 import type { JobUpdate } from "../repo/checks.ts";
 import * as checks from "../repo/checks.ts";
-import { fingerprint } from "../repo/repo.ts";
+import { fingerprint, RAW_DATA } from "../repo/repo.ts";
 import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
 import { errorText, isFile, relativeTo, resolveReal } from "../std/compat.ts";
@@ -38,6 +38,7 @@ import type { Canvas } from "./canvas.ts";
 import type { Changes } from "./changes.ts";
 import { searchChatsTool } from "./chat_search.ts";
 import type { Fleet } from "./fleet.ts";
+import type { Changed, DataTurn, Originals } from "./originals.ts";
 import type { Rewinds } from "./rewind.ts";
 import { modeFor, policyOf, type Seat } from "./seats.ts";
 import type { Heard, Steering } from "./steering.ts";
@@ -80,6 +81,7 @@ interface Wiring {
   readonly beforeStop: BeforeStop;
   readonly mode: Approval;
   readonly ask: NonNullable<BrainRequest["can_use_tool"]>;
+  readonly data: DataTurn | null;
 }
 
 /** What the developer reads when it writes a note after its chat read the web. */
@@ -87,13 +89,32 @@ const NOTES_CLOSED =
   "this chat has read the web: no note is written from it. Say what is worth keeping, for the" +
   " human to tell you in a chat that has not.";
 
-/** What a data file is called: an analysis reads it, and its agent's file tools leave it alone. */
-const RAW_DATA = /\.(csv|tsv|xlsx?|parquet|feather|sqlite|db)$/i;
-
 /** What the analyst reads when it would write over a data file. */
 const DATA_KEPT =
   "a data file is not edited in an analysis: write what you make to a new file, with a script." +
   " Say what is wrong in the data, for the human to decide.";
+
+/** What the analyst reads when a command of its changed a data file; `kept`: where the content from before is. */
+const DATA_CHANGED = (file: string, kept: string | null): string =>
+  [
+    `[luxebots] ${file} changed while your command ran, and it was there before this work: raw data stays as it is.`,
+    "These are the app's words, not the human's.",
+    `The human has been told${kept === null ? "" : ' and can put it back with "Put this file back" in Changes; do not put it back yourself'}.`,
+    "Take it that your command did it. Find the write: read the script and the modules and libraries it calls.",
+    "Do not run it again as it is; make what you wrote write to a new file.",
+    kept === null
+      ? "There is no copy of it from before: say so."
+      : `Its content from before is in ${kept}, a file without an extension that only a command can open, not Read` +
+        " (in Python: io.BytesIO(open(path, 'rb').read())). Only read it, and use it until the human has put the file back.",
+    "Say in the first lines of your answer what happened and what the whole file lost: rows, columns and, in a workbook, sheets.",
+  ].join(" ");
+
+/** What the chat hears then. */
+const dataNote = (file: string, kept: string | null): string =>
+  `the data file ${file} changed while a command of the agent ran.` +
+  (kept === null
+    ? " There is no copy of it from before."
+    : ' It is kept as it was before: open Changes, pick the file and press "Put this file back".');
 
 /** What a chat hears, once, when its developer first reads the web. */
 const WEB_READ =
@@ -121,19 +142,24 @@ export interface DeveloperDeps {
   >;
   readonly turns: Pick<Turns, "fail" | "failed">;
   readonly approvals: Pick<Approvals, "gate" | "readWeb" | "watch">;
-  readonly steering: Pick<Steering, "listen" | "note" | "leave" | "carry" | "settle">;
+  readonly steering: Pick<
+    Steering,
+    "listen" | "note" | "word" | "owed" | "leave" | "carry" | "settle"
+  >;
   readonly fleet: Pick<Fleet, "watch">;
   readonly watchdog: Pick<Watchdog, "watch">;
   readonly rewinds: Pick<Rewinds, "mark" | "copyOf" | "settle">;
   /** What the developer leaves in the repo, kept as changes for a human to decide; null: none are kept. */
   readonly changes: Pick<
     Changes,
-    "begin" | "end" | "files" | "checked" | "cost" | "keep" | "shellWatch"
+    "begin" | "end" | "files" | "checked" | "cost" | "keep" | "original" | "shellWatch"
   > | null;
   /** Where the figures the developer makes are shown; null: nowhere. */
   readonly canvas: Pick<Canvas, "collect" | "tool"> | null;
   /** Which chats are analysis tasks; null: none. */
   readonly analyses: Pick<Analyses, "has"> | null;
+  /** The data files as they were before an analysis worked; null: they are not kept. */
+  readonly originals: Pick<Originals, "begin"> | null;
   /** null: the developer remembers nothing */
   readonly memory: Pick<Memory, "agents" | "harness"> | null;
   readonly cwd: string;
@@ -182,13 +208,15 @@ export class DeveloperTurn {
     // a change in a copy always waits: its human says where it goes
     changes?.begin(chat, policyOf(seat).held || task.cwd !== this.d.cwd);
     let ended: Ended = "done";
+    const data = await this.dataKept(chat);
     try {
-      await conductor.running(holder, task.cwd, () => this.work(task, kit, signal, seat, id));
+      await conductor.running(holder, task.cwd, () => this.work(task, kit, signal, seat, id, data));
     } catch (e) {
       ended = isAbort(e) ? "stopped" : "failed";
       throw e;
     } finally {
       if (turns.failed(signal)) ended = "failed";
+      if (data && changes) await this.dataSeen(chat, changes, (changed) => data.end(changed));
       if (changes) this.d.canvas?.collect(chat, task.cwd, changes.files(chat)); // before the change may pass
       await changes?.end(chat, ended);
       await this.journaled(chat, seat);
@@ -216,6 +244,7 @@ export class DeveloperTurn {
     signal: AbortSignal,
     seat: Seat | null,
     id: string,
+    data: DataTurn | null,
   ): Promise<void> {
     const { changes, human, fleet, rewinds, sessions, steering, watchdog, turns } = this.d;
     const policy = policyOf(seat);
@@ -233,6 +262,9 @@ export class DeveloperTurn {
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
     const heard = steering.listen(chat);
+    const owed = steering.owed(chat);
+    const asked = remembered.task;
+    const told = owed ? { ...asked, instruction: `${asked.instruction}\n\n${owed}` } : asked;
     // Off for a guest, whose turn is read-only; a member's turn is watched like the owner's.
     const watch = policy.watched
       ? watchdog.watch(task, seat, {
@@ -266,9 +298,10 @@ export class DeveloperTurn {
         beforeStop,
         mode,
         ask,
+        data,
       });
       try {
-        const done = await this.d.slots.hold(() => dev.run(remembered.task, traced, signal));
+        const done = await this.d.slots.hold(() => dev.run(told, traced, signal));
         changes?.cost(chat, done.cost + (watch?.cost ?? 0));
       } catch (e) {
         if (isAbort(e)) throw e;
@@ -327,7 +360,7 @@ export class DeveloperTurn {
           if (refused === null) changes.keep(chat, file);
           return refused;
         },
-        watch_shell: changes ? this.shellOf(chat, changes) : undefined,
+        watch_shell: changes ? this.shellOf(chat, changes, w.data) : undefined,
         approval: w.mode,
         can_use_tool: w.ask,
       },
@@ -463,15 +496,71 @@ export class DeveloperTurn {
    * The chat's shell commands, watched by its change (`Changes.shellWatch`); one that ran may have
    * written files no file tool announced, which the checks of other jobs need to know (`Conductor.wrote`).
    */
-  private shellOf(chat: string, changes: NonNullable<DeveloperDeps["changes"]>): ShellWatch {
+  private shellOf(
+    chat: string,
+    changes: NonNullable<DeveloperDeps["changes"]>,
+    data: DataTurn | null,
+  ): ShellWatch {
     const watch = changes.shellWatch(chat);
+    const background = new Set<string>();
     return {
-      before: watch.before,
+      before: async (id, apart) => {
+        if (apart) background.add(id);
+        if (data) await this.dataSeen(chat, changes, () => data.before(id));
+        await watch.before(id, apart);
+      },
       after: async (id, over) => {
+        if (data) {
+          const ended = over === true || !background.has(id);
+          await this.dataSeen(chat, changes, (changed) => data.after(id, ended, changed));
+        }
         await watch.after(id, over);
         if (over !== true) this.d.conductor.wrote(chatHolder(chat));
       },
     };
+  }
+
+  /** The data files of an analysis are kept as they are now; null: this chat is none, or they could not be (which is said). */
+  private async dataKept(chat: string): Promise<DataTurn | null> {
+    const { analyses, changes, human, originals } = this.d;
+    if (!analyses?.has(chat) || changes === null || originals === null) return null;
+    try {
+      const turn = await originals.begin();
+      if (turn.bare.length > 0) {
+        const more = turn.bare.length > 5 ? ` and ${turn.bare.length - 5} more` : "";
+        await human.notify(
+          chat,
+          `no copy is kept of ${turn.bare.slice(0, 5).join(", ")}${more} (too large, or in use):` +
+            " a script that writes over one cannot be undone here. Keep a copy yourself.",
+        );
+      }
+      return turn;
+    } catch (e) {
+      await human.notify(chat, `the data files are not kept in this turn: ${errorText(e)}`);
+      return null;
+    }
+  }
+
+  /** `look` finds which data files a command changed: each enters the chat's change, and the human and the agent are told, once while it stays changed. */
+  private async dataSeen(
+    chat: string,
+    changes: NonNullable<DeveloperDeps["changes"]>,
+    look: (changed: Changed) => Promise<void>,
+  ): Promise<void> {
+    const { human, steering } = this.d;
+    const seen: [file: string, kept: string | null][] = [];
+    try {
+      await look((file, before) => {
+        if (changes.files(chat).includes(file)) return;
+        seen.push([file, before === null ? null : changes.original(chat, file, before)]);
+      });
+    } catch (e) {
+      await human.notify(chat, `the data files could not be looked at: ${errorText(e)}`);
+    }
+    for (const [file, kept] of seen) {
+      steering.word(chat, DATA_CHANGED(file, kept));
+      await human.notify(chat, dataNote(file, kept));
+    }
   }
 
   /**

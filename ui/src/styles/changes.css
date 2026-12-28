@@ -18,8 +18,8 @@
 .cf-n { font: var(--t-mono) var(--mono); flex: none; white-space: nowrap; color: var(--dim); }
 .cf-note { margin-left: var(--s-2); color: var(--dim); font: 400 var(--t-meta) var(--sans); white-space: nowrap; }
 /* the open file's diff, under the list */
-.ch-hint { display: flex; align-items: center; justify-content: flex-end; min-height: 40px; }
-.ch-hint p { flex: 1; margin: 0; padding: 0 10px; }
+.ch-hint { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; min-height: 40px; }
+.ch-hint p { flex: 1 1 100%; margin: 0; padding: 4px 10px 0; }
 .cdiff { margin: var(--s-2) -10px 0; padding: var(--s-2) 0; overflow-x: auto; border-block: 1px solid var(--border); font: 400 var(--t-mono)/1.75 var(--mono); }
 .cdiff { container-type: inline-size; display: grid; grid-template-columns: minmax(max-content, 1fr); }
 .cdiff > .work-none { width: 0; min-width: 100%; }

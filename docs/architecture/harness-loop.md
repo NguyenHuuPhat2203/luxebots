@@ -154,6 +154,7 @@ The lobby developer also leaves changes, and a human approves them like the feat
   - `GET /api/changes/diff?chat=&file=` → `{file, diff, endings, binary, truncated}`: a unified diff (3 lines of context, `--- file` / `+++ file`, then the hunks `@@ -a,b +c,d @@`; the same form as the trace's `diff`, so the web reads it with `diffLines`) from the kept copy **before** the change to the file now, which is exactly what Reject puts back. The file must be in `Undo.changed()` and in the manifest (compared with `Object.hasOwn`; the name is only compared, never joined to a repo path); otherwise 404 `{error}`. A binary file (a NUL on one side) → `binary: true`, empty `diff`. Past `MAX_DIFF` = 2000 lines it is cut and `truncated: true`. A new file (`@@ -0,0 +1,N @@`) and a deleted file (`@@ -1,N +0,0 @@`) both have a diff.
   - **Line endings**: `Undo` splits each file into the text and the line ending of each line (the same break characters as `splitLines`) and compares the text, so a file that only changed from CRLF to LF has no hunk and does not move `+A -R`. Lines with the same text but a changed ending are counted apart by kind (`Endings`: `{from, to, lines}`): `files[].endings` is the number of lines, `ChangeDiffBody.endings` is the sentence `Line endings changed: CRLF to LF, 240 lines` (several kinds are joined with `; `, `no line end` is a last line that gained or lost its ending). The `change` slip writes `(+0 -0, line endings of 3 lines)`; `ChangeData.files[].endings` is present only when it is greater than 0.
   - **`edited`**: `Undo.edited()` returns exactly the files that `restore()` would leave as they are (the hash is neither the earlier version nor the turn's later version, including a file the turn deleted and a human created again). `Changes.view` asks only when the change has been through `seal` and the chat has no running turn; otherwise a file sealed in an earlier turn has an old `after`, and the mark would be wrong.
+  - **Two long files** (more than 25 million pairs of lines, such as a table of 10,000 rows a script wrote again) are not matched line by line, which took minutes: the lines both begin and end with are the same, and all between shows as removed and added (`compared` in `repo/undo.ts`).
   - `Undo.diffs()` remembers the comparison of each file by (kept copy, size, mtime) and trusts it only for a file that has been still for more than 2 seconds (git's "racy" rule); `patch()` does not remember.
 
 ## Shell commands in the change
@@ -175,6 +176,19 @@ The lobby developer's shell commands (Claude Code's `Bash`, the editor's `run_in
   - a file that another chat writes while this chat's command runs can land in this chat's change (there are only snapshots, it is not known which process wrote);
   - each command costs about 0.35 seconds (two snapshots, measured on this repo);
   - `Undo.keep` writes the whole manifest again for each file, so a command that changes thousands of files takes quadratic time (not measured).
+
+## An analysis's data files
+
+(2026-12-28; `src/chat/originals.ts` `Originals`, `DeveloperTurn.dataSeen`, `Changes.original`, `Changes.putBack`; test `tests/analysis.test.ts`.)
+
+The snapshots above miss what git ignores and a folder without git, which is where data often is. In an analysis task the data files (`dataFiles` of `repo/repo.ts`: the `RAW_DATA` endings, ignored ones too, none of a dependency's) have a copy of their own.
+
+- **The copies** are in `<project>/originals/`: one per file, made when a turn begins and made again only when the file changed (size and time are compared, then the content), so a turn costs one `stat` per file. A file over 256 MB, or one that does not fit in 2 GB for the project, has none: the chat is told its name once, and a change of it is still seen.
+- **An original** is a data file that was there before an analysis worked. One that appears while a turn works is what the analysis made: `index.json` lists it under `made`, and it is written over freely.
+- **After each command** (and at the turn's end, for a command that was stopped or left in the background) the originals are compared. One that changed or is gone enters the chat's change with what it held before. The chat hears of it, and the agent reads a note (`Steering.word`, beginning `[luxebots]`; when no turn runs it goes along with the human's next message) with the path of the kept content. The note says to take its own command for the cause, also through a library it calls, and to say what the whole file lost. It is said once while the file stays changed.
+- **The change is held for a human** whatever `auto_approve_change` says. **Put this file back** in the Changes pane (`POST /api/changes/back {chat, file}`, for any file of a change) puts back that file and leaves the rest; 409 when the human changed the file after the turn. A Reject puts it back with the others.
+- **What the human changes** between two commands, while none runs, is the data from then on.
+- **Limits:** a file the human saves while a command runs counts as the command's; a data file that arrives with a new date while a turn works is taken for the analysis's own; only analysis tasks are watched so. Nothing stops the write itself.
 
 ## Git guard
 

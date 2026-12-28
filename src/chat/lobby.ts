@@ -174,6 +174,8 @@ export interface LobbyOptions {
   canvas?: DeveloperDeps["canvas"];
   /** Which chats are analysis tasks, for good once their first message said so; null: none is. */
   analyses?: Pick<Analyses, "has" | "add"> | null;
+  /** The data files as they were before an analysis worked; null: they are not kept. */
+  originals?: DeveloperDeps["originals"];
   /** The copies of the repo that chats work in; null: every chat works in the repo. */
   copies?: Pick<Copies, "enter" | "where"> | null;
   /** The tool calls waiting for a human (`Context` forgets a chat's grants through the same one). */
@@ -284,6 +286,7 @@ export class Lobby {
       changes,
       canvas: opts.canvas ?? null,
       analyses: this.analyses,
+      originals: opts.originals ?? null,
       memory: opts.memory,
       cwd: this.cwd,
       onTrace: this.onTrace,
