@@ -32,7 +32,7 @@ export function changeRoutes(s: Pick<Server, "projects">): Route[] {
     if (done === "edited")
       return sendJson(res, { error: `${file} changed after the agent's turn: it stays` }, 409);
     orch.conductor.wake(); // the file is free now
-    steering.note(chat, `[luxebots] The human put ${file} back as it was before your change.`);
+    steering.word(chat, `[luxebots] The human put ${file} back as it was before your change.`);
     await channels.notify(chat, `${file} is back as it was`);
     sendJson(res, { ok: true });
   }

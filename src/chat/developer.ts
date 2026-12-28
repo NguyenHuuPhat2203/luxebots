@@ -99,8 +99,9 @@ const DATA_CHANGED = (file: string, kept: string | null): string =>
   `[luxebots] ${file} changed while your command ran, and it was there before this work: raw data stays as it is.` +
   " These are the app's words, not the human's." +
   ` The human has been told${kept === null ? "" : ' and can put it back with "Put this file back" in Changes'}.` +
-  " If your command did it, make what you wrote write to a new file, and say in the first lines of your answer" +
-  " what happened and what the whole file lost: rows, columns and, in a workbook, sheets." +
+  " Take it that your command did it, itself or in a module or library it calls, unless you find what else did:" +
+  " a script with no write of its own proves nothing. Do not run it again as it is; make what you wrote write to a new file." +
+  " Say in the first lines of your answer what happened and what the whole file lost: rows, columns and, in a workbook, sheets." +
   (kept === null
     ? " There is no copy of it from before: say so."
     : ` Do not put it back yourself. Until the human has, read its content from before from ${kept} (only read it).`);
@@ -138,7 +139,10 @@ export interface DeveloperDeps {
   >;
   readonly turns: Pick<Turns, "fail" | "failed">;
   readonly approvals: Pick<Approvals, "gate" | "readWeb" | "watch">;
-  readonly steering: Pick<Steering, "listen" | "note" | "leave" | "carry" | "settle">;
+  readonly steering: Pick<
+    Steering,
+    "listen" | "note" | "word" | "owed" | "leave" | "carry" | "settle"
+  >;
   readonly fleet: Pick<Fleet, "watch">;
   readonly watchdog: Pick<Watchdog, "watch">;
   readonly rewinds: Pick<Rewinds, "mark" | "copyOf" | "settle">;
@@ -255,6 +259,9 @@ export class DeveloperTurn {
     // It listens while it works: what the human types meanwhile reaches it (`tell`), from
     // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
     const heard = steering.listen(chat);
+    const owed = steering.owed(chat);
+    const asked = remembered.task;
+    const told = owed ? { ...asked, instruction: `${asked.instruction}\n\n${owed}` } : asked;
     // Off for a guest, whose turn is read-only; a member's turn is watched like the owner's.
     const watch = policy.watched
       ? watchdog.watch(task, seat, {
@@ -291,7 +298,7 @@ export class DeveloperTurn {
         data,
       });
       try {
-        const done = await this.d.slots.hold(() => dev.run(remembered.task, traced, signal));
+        const done = await this.d.slots.hold(() => dev.run(told, traced, signal));
         changes?.cost(chat, done.cost + (watch?.cost ?? 0));
       } catch (e) {
         if (isAbort(e)) throw e;
@@ -548,7 +555,7 @@ export class DeveloperTurn {
       await human.notify(chat, `the data files could not be looked at: ${errorText(e)}`);
     }
     for (const [file, kept] of seen) {
-      steering.note(chat, DATA_CHANGED(file, kept));
+      steering.word(chat, DATA_CHANGED(file, kept));
       await human.notify(chat, dataNote(file, kept));
     }
   }

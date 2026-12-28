@@ -111,6 +111,11 @@ export class Steering {
   private readonly listening = new Map<string, Heard>();
   /** steers drained at the end of a run into the chat's next turn, until its developer run has them in `pending` */
   private readonly carried = new Map<string, Steer[]>();
+  /**
+   * what the harness had to say while nobody listened, for the chat's next developer run (`owed`)
+   * ponytail: in memory, a restart drops it; keep it in the project's folder if that hurts
+   */
+  private readonly words = new Map<string, string[]>();
 
   constructor(reports: Reports, waiting: Waiting) {
     this.reports = reports;
@@ -175,6 +180,18 @@ export class Steering {
     if (s === undefined) return false;
     s.note(text);
     return true;
+  }
+
+  /** `note`, and when nobody is listening the chat's next developer run reads it with the human's message (`owed`). */
+  word(chat: string, text: string): void {
+    if (!this.note(chat, text)) this.words.set(chat, [...(this.words.get(chat) ?? []), text]);
+  }
+
+  /** What `word` kept for the run of `chat` that starts now, given once; "": nothing. */
+  owed(chat: string): string {
+    const words = this.words.get(chat) ?? [];
+    this.words.delete(chat);
+    return words.join("\n");
   }
 
   /**

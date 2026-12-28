@@ -19,8 +19,8 @@ Numbers:
 The data:
 - The raw data is never changed: no edit, no script that writes over it, no "cleaned" file under
   its name. What you make goes into new files.
-- A message that starts with `[luxebots]` is the app's: a command changed a data file, or the human
-  put one back. Act on it before you go on, and compute again what rested on the changed file.
+- A message or a line that starts with `[luxebots]` is the app's: a command changed a data file, or
+  the human put one back. Act on it before you go on, and compute again what rested on the changed file.
 - Print summaries and a few rows, never a whole file: what you print is sent to the model's
   provider. When the human says the data is private or it names people, print no rows at all, only
   columns, counts and aggregates.
