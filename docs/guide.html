@@ -169,7 +169,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li><strong>The personal install listens only to this machine</strong>: open the web UI with <code>http://127.0.0.1:8765</code> or <code>http://localhost:8765</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
 </ul>
 <h3>The app for Windows</h3>
-<p>luxebots as an app you install, with its own window. <code>cd desktop &amp;&amp; npm install &amp;&amp; npm run build</code> makes the installer: <code>release/luxebots-&lt;version&gt;-setup.exe</code>, about 125 MB. The machine needs no Node; it needs Claude Code.</p>
+<p>luxebots as an app you install, with its own window. <code>cd desktop &amp;&amp; npm install &amp;&amp; npm run build</code> makes the installer: <code>release/luxebots-&lt;version&gt;-setup.exe</code>, about 125 MB, and the same app to run without installing (below). The machine needs no Node; it needs Claude Code.</p>
 <ul>
   <li><strong>Install:</strong> double-click the installer and choose the folder luxebots goes in, one your account can write to (not <code>Program Files</code>). It needs no admin rights. When the folder you choose holds other files, luxebots makes a <code>luxebots</code> folder in it. Shortcuts are on the desktop and in the Start menu. The installer is not signed, so Windows may warn: <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
   <li><strong>Close the window</strong> and luxebots keeps running: the agents go on working and the chat apps stay connected. Its icon beside the clock opens the window again, and <strong>Quit and stop all agents</strong> in the icon's menu ends it. <strong>Start with Windows</strong> is in the same menu, off by default.</li>
@@ -177,14 +177,12 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li><strong>Update:</strong> quit it and run the newer installer; it goes where luxebots already is. <strong>Remove:</strong> Windows Settings › Apps. Both keep your data; delete <code>data\</code> yourself to remove it too.</li>
   <li>When it cannot start, a message says why. The usual reason is another luxebots on the same port: close that one.</li>
 </ul>
-<h3>Portable package for Windows</h3>
-<p>One file that runs on a Windows machine without Node. <code>npm run package</code> makes it: <code>release/luxebots-&lt;version&gt;-win-x64.exe</code>, about 50 MB.</p>
+<h3>The app without installing (portable)</h3>
+<p>The same build makes <code>release/luxebots-&lt;version&gt;-portable.zip</code>: the same app, to unpack and run.</p>
 <ul>
-  <li><strong>Start:</strong> put it in a folder you can write to and double-click it. A window opens, then the page. The first start takes longer: it unpacks itself. Close the window to stop. A second double click only opens the page again.</li>
-  <li><strong>Terminal chat:</strong> run the exe by its full path with <code>chat</code> after it, from the folder you want to work in.</li>
-  <li><strong>Your data</strong> is beside it, in <code>luxebots-data\</code> (sign-in, chats, settings, the default project). Nothing else on the machine is changed: no PATH, no registry.</li>
-  <li><strong>Update:</strong> stop it and put the new exe in the same folder. <strong>Remove:</strong> delete the exe and <code>luxebots-data\</code>.</li>
-  <li>The exe is not signed, so Windows may warn about a copy you downloaded.</li>
+  <li><strong>Start:</strong> right-click the zip, <strong>Extract All</strong>, into a folder your account can write to. Then double-click <code>luxebots.exe</code> in it. Do not start it from inside the zip.</li>
+  <li><strong>Your data</strong> is in <code>data\</code> of that folder. Nothing else on the machine is changed, unless you turn on <strong>Start with Windows</strong>.</li>
+  <li><strong>Update:</strong> quit it and unpack the new zip over the same folder; <code>data\</code> stays. <strong>Remove:</strong> turn <strong>Start with Windows</strong> off if you had it on, quit, and delete the folder.</li>
 </ul>
 <h3>Updating Claude Code</h3>
 <p>When a newer stable Claude Code is out, the gear gets a badge and Settings › Account says which. <strong>Update Claude Code</strong> (or <code>/update</code>) runs its own <code>claude update</code> on your machine, once no agent works. luxebots never updates it by itself. The same tab links to a newer luxebots when there is one.</p>

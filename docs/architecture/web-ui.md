@@ -25,7 +25,7 @@ Diagram: [web-ui](../diagrams/web-ui.html).
 - luxebots is the app; a browser that opens the server **the desktop app runs** is one more chat channel, like Slack or the terminal. It has the projects and their tasks, the chat with its slips, Search, the bell, and one tool: Changes, because a slip cannot be answered without reading the change (`CHANNEL` in `panes.ts`).
 - What it has not: Team, Files, Canvas, Browser, Office, the agents' memory, Settings and its Connections, Add a project. The human's corner says that the settings are in the app. A figure opens in a tab of its own, a file named in the chat is plain text, and a bare `/settings`, `/memory` or `/login` is sent and answered in the chat as in every other channel.
 - The chat starts alone; Changes comes from its button, `Ctrl+\` or a file name on a slip. Its layout is kept apart (`localStorage["channel-layout"]`, `["channel-tools"]`).
-- **Every other server gives a browser the whole page**: a company server, `npm start` and the portable exe have no other window, so taking the settings away would leave them none. The desktop app starts the core with `--app`, `StatusBody.app` says so, and the page is a channel when it is set and `luxebotsApp` is not there.
+- **Every other server gives a browser the whole page**: a company server and `npm start` have no other window, so taking the settings away would leave them none. The desktop app starts the core with `--app`, `StatusBody.app` says so, and the page is a channel when it is set and `luxebotsApp` is not there.
 - It is what the page shows, not a right: the same routes answer a browser on this machine as before.
 
 ## Layout

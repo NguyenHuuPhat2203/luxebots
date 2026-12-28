@@ -1,16 +1,27 @@
 /**
- * `npm run build` here: the installer of the desktop app for Windows,
- * `release/luxebots-<version>-setup.exe`. It asks where to install, for one user without admin
- * rights, with shortcuts and an entry in Windows' list of apps (`installer.nsh`). Everything it downloads stays in `.cache/`
- * beside it; it installs nothing on this machine and publishes nothing.
+ * `npm run build` here: the desktop app for Windows in its two packages, with the same files in both.
+ * `release/luxebots-<version>-portable.zip` is unpacked and run. `release/luxebots-<version>-setup.exe`
+ * asks where to install, for one user without admin rights, with shortcuts and an entry in Windows'
+ * list of apps (`installer.nsh`). Everything the build downloads stays in `.cache/` beside it; it
+ * installs nothing on this machine and publishes nothing.
  * ponytail: Windows only, for the architecture that builds it, and not signed.
  */
-import { cpSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
-import { OUT, stage } from "../scripts/stage.ts";
 import { readJson } from "../src/std/compat.ts";
 
 const HERE = import.meta.dirname;
+const ROOT = path.resolve(HERE, "..");
+const OUT = path.join(ROOT, "release");
 const CACHE = path.join(HERE, ".cache");
 mkdirSync(CACHE, { recursive: true });
 // electron-builder's own tools are CommonJS; without this file they are read as this package's modules
@@ -19,6 +30,32 @@ process.env.ELECTRON_BUILDER_CACHE = path.join(CACHE, "electron-builder");
 process.env.electron_config_cache = path.join(CACHE, "electron");
 await import("electron"); // downloads Electron the first time
 const { build } = await import("electron-builder"); // reads the variables above as it loads
+
+/** `npm <args>` in `cwd`, by the npm that runs this script. */
+function npm(cwd: string, ...args: string[]): void {
+  const cli = process.env.npm_execpath;
+  if (cli === undefined) throw new Error("run it with npm run");
+  execFileSync(process.execPath, [cli, ...args], { cwd, stdio: "inherit" });
+}
+
+/** Builds the web UI and fills `dir`, emptied first, with what the core needs to run. Claude Code is not in it: luxebots uses the one the machine has. */
+function stage(dir: string): void {
+  if (process.platform !== "win32") throw new Error("the app is for Windows: build it there");
+  if (!existsSync(path.join(ROOT, "ui", "node_modules"))) npm(path.join(ROOT, "ui"), "ci");
+  npm(path.join(ROOT, "ui"), "run", "build");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  for (const name of [
+    "src",
+    "package.json",
+    "package-lock.json",
+    "LICENSE",
+    path.join("ui", "dist"),
+  ])
+    cpSync(path.join(ROOT, name), path.join(dir, name), { recursive: true });
+  // the optional packages are Claude Code's own program, 370 MB of it for this system
+  npm(dir, "ci", "--omit=dev", "--omit=optional", "--ignore-scripts", "--no-audit", "--no-fund");
+}
 
 const dir = path.join(OUT, "desktop-app");
 stage(dir);
@@ -60,7 +97,11 @@ const made = await build({
     electronLanguages: ["en-US", "vi"],
     npmRebuild: false,
     asar: false, // Node strips the types of the .ts files on disk
-    win: { target: "nsis", icon: path.join(HERE, "icon.ico") },
+    win: {
+      target: ["nsis", "zip"],
+      icon: path.join(HERE, "icon.ico"),
+      artifactName: "luxebots-$" + "{version}-portable.$" + "{ext}", // the zip; the installer has its own
+    },
     afterPack: ({ appOutDir }) => listInstalled(appOutDir),
     nsis: {
       artifactName: "luxebots-$" + "{version}-setup.$" + "{ext}",
@@ -70,8 +111,10 @@ const made = await build({
     },
   },
 });
-const setup = made.find((f) => f.endsWith(".exe"));
-if (setup === undefined) throw new Error("no installer was made");
-const file = path.join(OUT, path.basename(setup));
-cpSync(setup, file);
-console.log(`${file} (${Math.round(statSync(file).size / 1e6)} MB)`);
+for (const end of ["-setup.exe", "-portable.zip"]) {
+  const one = made.find((f) => f.endsWith(end));
+  if (one === undefined) throw new Error(`no ${end} was made`);
+  const file = path.join(OUT, path.basename(one));
+  cpSync(one, file);
+  console.log(`${file} (${Math.round(statSync(file).size / 1e6)} MB)`);
+}
