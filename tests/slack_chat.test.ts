@@ -471,7 +471,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_key_in_the_mod
   assert.deepEqual(errors("use sk-ant-secret-key please"), {
     response_action: "errors",
     errors: {
-      why: "luxebots: /login, /code and keys go in the web UI, not Slack: it would keep it on its servers.",
+      why: "luxebots: /login and keys go in the web UI, not Slack: it would keep it on its servers.",
     },
   });
   assert.equal(

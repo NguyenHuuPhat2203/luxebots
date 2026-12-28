@@ -597,7 +597,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_waiting_slip_i
   assert.equal(answer.data.flags, 64);
   assert.equal(
     answer.data.content,
-    "luxebots: /login, /code and keys go in the web UI, not Discord: it would keep it on its servers.",
+    "luxebots: /login and keys go in the web UI, not Discord: it would keep it on its servers.",
   );
   assert.equal(p.orch.feature(fid).state, State.SPEC_GATE);
   await p.orch.waitIdle();

@@ -1,9 +1,9 @@
 /**
- * /login /code /status /logout: how each provider signs in: `anthropic` (Claude Code, the
+ * /login /status /logout: how each provider signs in: `anthropic` (Claude Code, the
  * harness's main brain), `openai` (the Codex CLI) and `google` (the Antigravity CLI), each with
- * its subscription or its API key, one at a time. Anthropic's subscription is the Claude Code
- * identity in the home; the other two are the sign-in their CLI keeps itself, which luxebots
- * never reads: their key, when one is kept in the home's `Secrets`, wins over it.
+ * its subscription or its API key, one at a time. A subscription is always the sign-in its CLI
+ * keeps itself, which luxebots never reads (Claude Code's is one apart, in the home): for
+ * OpenAI and Google their key, when one is kept in the home's `Secrets`, wins over it.
  */
 import { GOOGLE_KEY } from "../../brains/antigravity.ts";
 import type { ClaudeAuth } from "../../brains/auth.ts";
@@ -11,7 +11,6 @@ import { OPENAI_KEY } from "../../brains/codex.ts";
 import { describe } from "../../core/domain.ts";
 import { VERSION } from "../../core/release.ts";
 import type { Secrets } from "../../core/secrets.ts";
-import { pyReprJson } from "../../std/compat.ts";
 import { type Part, partition, type Say } from "./part.ts";
 
 /** The providers whose subscription is the sign-in of their own CLI, and their key's name. */
@@ -40,10 +39,24 @@ async function login(
     }
     if (method !== "subscription") return say(USAGE);
     auth.dropApiKey();
-    const s = await auth.status();
-    if (s.loggedIn) return say(`anthropic: using the subscription as ${s.email || "this account"}`);
-    const url = await auth.startLogin();
-    return say(`Open this link, sign in, then paste the code in the login box:\n${url}`);
+    let s = await auth.status();
+    if (!s.loggedIn) {
+      // a company server's human is at another machine
+      if (secrets === null || process.platform !== "win32") {
+        const line = auth.signInLine();
+        return say(
+          `Sign in to Claude Code in a terminal on the machine luxebots runs on:\n${line}`,
+        );
+      }
+      auth.cli.bin(); // none on this machine: the error says so, before a window is promised
+      await say("Claude Code opened a window of its own: sign in there.");
+      s = await auth.signIn();
+    }
+    return say(
+      s.loggedIn
+        ? `anthropic: using the subscription as ${s.email || "this account"}`
+        : "anthropic: not signed in, the window was closed before the sign-in was done",
+    );
   }
   const by = BY_CLI[provider];
   if (by === undefined || !["api-key", "subscription"].includes(method)) return say(USAGE);
@@ -92,11 +105,6 @@ export function authCommands(
 ): Part {
   return {
     "/login": (arg, { say }) => login(auth, secrets, arg, say, fetchFn),
-    "/code": async (arg, { say }) => {
-      const s = await auth.submitCode(arg);
-      const who = s.email || s.authMethod;
-      await say(s.loggedIn ? `logged in as ${who}` : `login failed: ${pyReprJson(s)}`);
-    },
     "/status": async (_arg, { say }) => say(await status(auth, secrets)),
     "/logout": async (arg, { say }) => say(await logout(auth, secrets, arg)),
   };

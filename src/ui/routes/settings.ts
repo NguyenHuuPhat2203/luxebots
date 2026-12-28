@@ -107,7 +107,7 @@ export function settingsRoutes(s: Server): Route[] {
       async (_, res) => sendJson(res, [...COMMANDS, ...appRows(apps)]),
     ],
     ...area("account", {
-      commands: ["/login", "/code", "/logout", "/update"],
+      commands: ["/login", "/logout", "/update"],
       status: async (): Promise<AccountStatus> => {
         const st = await auth.status();
         const logged_in = Boolean(st.loggedIn);

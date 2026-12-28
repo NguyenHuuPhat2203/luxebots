@@ -191,7 +191,7 @@ The server pushes `{"type":"reset","channel"}` so the UI drops its transcript ca
 
 | Array | Commands | Takes |
 |---|---|---|
-| `authCommands` | `/login` `/code` `/status` `/logout` | `auth` |
+| `authCommands` | `/login` `/status` `/logout` | `auth` |
 | `updateCommands` | `/update` | `auth.cli`, how many agents work |
 | `setupCommands` | `/settings` `/agents` `/trust` | `settings`, `roster`, `flowsOn`, `trust` (see "Trusting a repo" in [harness-loop.md](harness-loop.md)) |
 | `contextCommands` | `/clear` `/new` `/compact` `/steer` | `context`, `reset`, `steer` (type `SteerFn` of `ui/commands/session.ts`; `commandsOf` of `ui/project.ts` builds it from `steer()`); `/new`, `/clear`, `/compact` also reach the session of a custom department and of the mail desk (inbox) used in that chat (kept as `department:<name>` in the chat, no longer a separate channel under the tech-lead role) |

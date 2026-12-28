@@ -226,7 +226,7 @@ test("test_chat_completions_streams_one_lobby_turn_and_an_editor_that_names_its_
       const cmd = { ...body, stream: false, messages: [{ role: "user", content: "/status" }] };
       r = await post(server.url, complete, cmd);
       assert.ok(((await r.json()) as Json).choices[0].message.content.includes("loggedIn: True"));
-      for (const secret of ["/login api sk-ant-x", "/code 123", "here: sk-ant-x"]) {
+      for (const secret of ["/login api sk-ant-x", "here: sk-ant-x"]) {
         cmd.messages = [{ role: "user", content: secret }];
         assert.equal((await post(server.url, complete, cmd)).status, 400);
       }
