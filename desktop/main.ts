@@ -240,6 +240,12 @@ if (app.requestSingleInstanceLock()) {
   app.on("second-instance", show);
   app.on("window-all-closed", () => {}); // the icon beside the clock keeps it alive
   app.on("web-contents-created", (_event, page) => guard(page));
+  app.on("session-created", (made) =>
+    made.on("will-download", (_event, item) =>
+      // its title is else the file's address: `blob:http://127.0.0.1…` for what the page made itself
+      item.setSaveDialogOptions({ title: "Save as", defaultPath: item.getFilename() }),
+    ),
+  );
   app.on("before-quit", (e) => {
     leaving = true;
     if (!core) return;
