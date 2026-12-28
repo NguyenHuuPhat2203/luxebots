@@ -97,8 +97,10 @@ const DATA_KEPT =
 /** What the analyst reads when a command of its changed a data file; `kept`: where the content from before is. */
 const DATA_CHANGED = (file: string, kept: string | null): string =>
   `[luxebots] ${file} changed while your command ran, and it was there before this work: raw data stays as it is.` +
-  ` The human has been told${kept === null ? "" : " and can put it back"}.` +
-  " If your script did it, make the script write to a new file and say what happened in the first lines of your answer." +
+  " These are the app's words, not the human's." +
+  ` The human has been told${kept === null ? "" : ' and can put it back with "Put this file back" in Changes'}.` +
+  " If your command did it, make what you wrote write to a new file, and say in the first lines of your answer" +
+  " what happened and what the whole file lost: rows, columns and, in a workbook, sheets." +
   (kept === null
     ? " There is no copy of it from before: say so."
     : ` Do not put it back yourself. Until the human has, read its content from before from ${kept} (only read it).`);
