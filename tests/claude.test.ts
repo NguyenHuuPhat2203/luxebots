@@ -82,6 +82,30 @@ test("test_a_run_that_fails_is_a_retryable_brain_error_or_not_by_where_it_failed
   }
 
   {
+    // a sign-in that ran out says where luxebots signs in, not Claude Code's own `claude auth login`
+    const query: QueryFn = () =>
+      (async function* (): AsyncGenerator<SDKMessage> {
+        yield {
+          type: "assistant",
+          error: "authentication_failed",
+          parent_tool_use_id: null,
+          message: { content: [{ type: "text", text: "Run `claude auth login`" }] },
+        } as unknown as SDKMessage;
+        throw new Error("Claude Code process exited with code 1");
+      })();
+    const seen: string[] = [];
+    await assert.rejects(
+      new ClaudeBrain({ query }).run(ask(), (e) => seen.push(e.text)),
+      (e) => {
+        assert.ok(e instanceof BrainError);
+        assert.match(e.message, /sign in again in Settings, Account, or with \/login$/);
+        return true;
+      },
+    );
+    assert.deepEqual(seen, []);
+  }
+
+  {
     // a ledger write that fails after a result is not a retryable brain error
     const dir = tmpDir();
     const file = path.join(dir, "taken");
