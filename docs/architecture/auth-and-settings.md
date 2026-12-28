@@ -61,14 +61,11 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 
 ## The portable package
 
-(2026-12-27, `scripts/package.ts` and `scripts/launcher.cs`, `npm run package`, on Windows):
+(2026-12-28, the same `npm run build` in `desktop/`):
 
-- `release/luxebots-<version>-win-<arch>.exe`, about 50 MB: one file. Inside is a zip of `node.exe` (the Node that built it), `src/`, the run-time packages and `ui/dist`; nothing of it is compiled or bundled, so it runs the same files as a checkout. The script writes in `release/` only and publishes nothing.
-- The exe itself is `launcher.cs`, some 100 lines built with the C# compiler every Windows has (.NET Framework 4), so no tool is added. A single program made by Node or Bun was not chosen: the app would have to be bundled, and with Bun run on another engine than the one the tests use.
-- The first start unpacks to `luxebots-data/app-<version>-<hash>/` beside the exe. The file `unpacked` is written there last, so an unpacking that was cut off is done again; a mutex keeps two first starts apart. The folders of other builds are then removed, except one whose `node.exe` runs.
-- State is `luxebots-data/home/` (`LUXEBOTS_HOME`, unless it is set already) and `luxebots-data/workspaces/`, never inside the app's folder: an update is the new exe put beside `luxebots-data/`.
-- Without arguments it starts the app with `--open`; when this home's app already runs, `--open` opens its page and ends. Other arguments go on as typed, and `chat` stays in the folder it is typed in.
-- It changes nothing else on the machine: no PATH, no registry, no service. Unsigned, so SmartScreen may warn about a downloaded copy. A project's state is kept by the path of its repo, so after a move the default project (`workspaces/`) starts afresh.
+- `release/luxebots-<version>-portable.zip` is the desktop app as the installer carries it, file for file: unpack it, run `luxebots.exe`. It works because the app keeps everything in `data/` of its own folder. No shortcut, no entry in Windows' list of apps, and nothing in the registry unless **Start with Windows** is chosen.
+- An update is the new zip unpacked over the same folder; `data/` is not in the zip.
+- It took the place of a single exe that carried a Node and opened the page in a browser (`scripts/package.ts`, 2026-12-27): that was a second launcher to keep, and once the app had its own window it was the lesser of the two. What went with it is the terminal chat without a Node; `luxebots chat` needs a checkout. Its data (`luxebots-data/`) is not read by the new one.
 
 ## Login: a subscription or an API key, one at a time for each provider
 

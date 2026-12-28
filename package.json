@@ -12,7 +12,6 @@
     "serve": "node src/cli.ts serve",
     "chat": "node src/cli.ts chat",
     "user": "node src/cli.ts user",
-    "package": "node scripts/package.ts",
     "test": "node --test --import ./tests/support/setup.ts \"tests/**/*.test.ts\"",
     "check": "tsc --noEmit -p .",
     "lint": "biome check",
