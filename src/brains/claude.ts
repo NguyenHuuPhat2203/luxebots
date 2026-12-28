@@ -253,6 +253,8 @@ export class ClaudeBrain extends Brain {
         // what follows is ours, not the provider's: a failed trace sink or ledger write must not
         // read as a provider failure, or a finished (and paid) run would be retried
         const message = next.value;
+        if (message.type === "assistant" && message.error === "authentication_failed")
+          throw new BrainError(SIGNED_OUT);
         budget.count(message);
         if (message.type === "stream_event" && !message.parent_tool_use_id) {
           const event = message.event;
@@ -282,6 +284,10 @@ export class ClaudeBrain extends Brain {
     return result;
   }
 }
+
+/** Instead of Claude Code's own words: a `claude auth login` typed in a terminal signs in the host's Claude Code, not luxebots'. */
+const SIGNED_OUT =
+  "Claude did not accept the sign-in luxebots uses (it ran out, or the API key is wrong): sign in again in Settings, Account, or with /login";
 
 /** What a run may use without being asked: its tools the mode does not hold back, the lent tools that do not write, the owner's MCP servers when nobody is asked. */
 function allowed(
