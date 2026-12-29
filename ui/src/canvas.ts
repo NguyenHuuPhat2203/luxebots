@@ -127,6 +127,12 @@ export function notesText(
       ? `the ${f.kind === "pdf" ? "PDF" : "picture"} ${f.file}`
       : `the figure ${f.file ?? `"${f.title}"`}, version ${version}`,
     marks,
-    made && `The figure was made ${made}.`,
+    [
+      made && `The figure was made ${made}.`,
+      // what it was is told by show_figure, when the agent draws over it
+      f.hand !== null && "I changed this version by hand: keep my changes.",
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
   );
 }

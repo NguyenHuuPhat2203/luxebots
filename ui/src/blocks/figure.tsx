@@ -40,7 +40,7 @@ export default function Figure({ b }: { b: Block }) {
       </a>
     );
   return (
-    <button type="button" className="fig" title="Open it on the Canvas" onClick={() => open(url)}>
+    <button type="button" className="fig" title="Open it" onClick={() => open(url, title)}>
       {face}
     </button>
   );

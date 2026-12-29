@@ -41,7 +41,7 @@ Diagrams: [system-overview](../diagrams/system-overview.html) (the parts and who
 - `src/chat/originals.ts` (layer 4): `Originals`: the data files as they were before an analysis works beside them, and which of them a command changed. See "An analysis's data files" in [harness-loop.md](harness-loop.md).
 - `src/chat/analyses.ts` (layer 4): `Analyses`: which chats are analysis tasks. See "An analysis task" in [agents.md](agents.md).
 - `src/chat/answer_check.ts` (layer 11): `AnswerCheck`: holds an analysis's answer against what its commands printed before the turn ends. See "An analysis task" in [agents.md](agents.md).
-- `src/chat/canvas.ts` (layer 4): `Canvas`: the figures the project's agents made, what they were made from, their versions and the tool `show_figure`. See "The Canvas" in [web-ui.md](web-ui.md).
+- `src/chat/canvas.ts` (layer 4): `Canvas`: the figures the project's agents made, what they were made from, their versions, those the human changed by hand among them, and the tool `show_figure`. See "The Canvas" in [web-ui.md](web-ui.md).
   - Depends on: domain, wire, compat.
 - `src/chat/chat_search.ts` (layer 11): `searchChatsTool`, `whenOf`: `search_chats`, a read-only tool of the owner's developer over `UiLog.find`. See "Agent memory" in [agents.md](agents.md).
   - Depends on: domain, uilog, compat.

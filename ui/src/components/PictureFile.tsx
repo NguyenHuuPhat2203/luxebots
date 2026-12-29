@@ -52,6 +52,8 @@ export default function PictureFile(p: {
     script: null,
     data: [],
     url: `${fileAt("picture", chat, file)}&v=${encodeURIComponent(tag)}`,
+    hand: null,
+    drawn: null,
     at: 0,
   };
   return (
@@ -61,9 +63,9 @@ export default function PictureFile(p: {
       others={[]}
       titles={{}}
       onOpen={() => {}}
-      onAll={null}
+      canvas={false}
       views={p.views}
-      onRemoved={() => {}}
+      onChanged={() => {}}
       onSend={p.onSend}
     />
   );

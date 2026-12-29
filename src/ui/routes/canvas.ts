@@ -1,7 +1,7 @@
-/** What the Canvas pane reads: the project's figures, and each one's bytes. */
+/** What the Canvas reads: the project's figures, and each one's bytes; and the human's own version of one, put after them. */
 import type { ServerResponse } from "node:http";
 import type { CanvasBody } from "../../core/wire.ts";
-import { type Req, type Route, sendFile, sendJson } from "../http.ts";
+import { BadRequest, type Req, type Route, sendFile, sendJson } from "../http.ts";
 import type { Server } from "../projects.ts";
 
 /**
@@ -35,9 +35,17 @@ export function canvasRoutes(s: Pick<Server, "projects">): Route[] {
     sendJson(res, { ok: true });
   }
 
+  async function change(req: Req, res: ServerResponse): Promise<void> {
+    const made = s.projects.of(req).canvas.change(Number(req.params.id), await req.json());
+    if (made === null) return sendJson(res, { error: "no such figure" }, 404);
+    if (typeof made === "string") throw new BadRequest(made);
+    sendJson(res, made);
+  }
+
   return [
     [["GET"], /^\/api\/canvas$/, figures],
     [["GET"], /^\/api\/canvas\/(?<name>[0-9a-f]+\.[a-z]+)$/, figure],
     [["DELETE"], /^\/api\/canvas\/(?<id>[0-9]+)$/, remove],
+    [["POST"], /^\/api\/canvas\/(?<id>[0-9]+)$/, change],
   ];
 }

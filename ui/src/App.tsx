@@ -6,7 +6,7 @@ import { OpenChangedFile, OpenFigure, OpenFile, RepoRoot } from "./blocks/Frame"
 import { standings } from "./chats";
 import Bell from "./components/Bell.tsx";
 import BrowserPane from "./components/BrowserPane.tsx";
-import CanvasPane from "./components/CanvasPane.tsx";
+import CanvasPane, { FigureTab } from "./components/CanvasPane.tsx";
 import ChangesPane from "./components/ChangesPane.tsx";
 import ChatPane from "./components/ChatPane.tsx";
 import FilesPane from "./components/FilesPane.tsx";
@@ -36,7 +36,7 @@ import { SIDE, sideWidth } from "./float";
 import { chatOnly, type PaneId } from "./panes";
 import { startAddress, storeKey } from "./preview";
 import { slipSays } from "./slips";
-import { CHAT, fileTab, type Tab as MiddleTab, tabsKey } from "./tabs";
+import { CHAT, FIGURE, fileTab, type Tab as MiddleTab, tabsKey } from "./tabs";
 import { unsaved } from "./unsaved";
 import {
   hiddenTabs,
@@ -49,6 +49,7 @@ import {
 } from "./types";
 import { useChatView } from "./useChatView";
 import { useFeed } from "./useFeed";
+import { useFigures } from "./useFigures";
 import { useNav } from "./useNav";
 import { useCtrlKey, usePanes } from "./usePanes";
 import { useSending } from "./useSending";
@@ -162,22 +163,7 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
     },
     [setSlip, setSelected, show],
   );
-  // The figure open on the Canvas, by its address ("": the list); another chat starts at its list.
-  const [figure, setFigure] = useState("");
-  const [hasFigure, setHasFigure] = useState(false); // one was opened in this chat
-  const openFigure = useCallback(
-    (url: string) => {
-      setFigure(url);
-      setHasFigure(true);
-      show("canvas");
-    },
-    [show],
-  );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another chat on screen is the trigger
-  useEffect(() => {
-    setFigure("");
-    setHasFigure(false);
-  }, [selected]);
+  const figures = useFigures(feed.subscribe, !channel);
   // The part of the Git pane that is shown, the branch being named there, and the commit open in the Git graph.
   const [gitTab, setGitTab] = useState<GitTab>("changes");
   const [asked, setAsked] = useState<Asked>(null);
@@ -198,7 +184,14 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
   );
   // The file last opened in the middle column, and at which line.
   const [spot, setSpot] = useState<Spot | null>(null);
-  const { openFile: openTab, openWeb, openView, active } = tabs;
+  const { openFile: openTab, openFigure: figureTab, openWeb, openView, active } = tabs;
+  const openFigure = useCallback(
+    (url: string, title?: string) => {
+      figureTab(url, title);
+      showPane("chat");
+    },
+    [figureTab, showPane],
+  );
   const openFile = useCallback(
     (at: Spot, loose = true) => {
       setSpot({ ...at }); // the same line again scrolls to it again
@@ -290,10 +283,10 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
     flowsMoved();
   };
 
-  // a new task has the card to itself: there is nothing of its own to show beside it yet, only the project's files and history, and an ERD it drew
+  // a new task has the card to itself: there is nothing of its own to show beside it yet, only the project's files, history and figures
   const git = panes.visible.has("git");
-  const drew = hasFigure && panes.visible.has("canvas");
-  const alone = view.fresh && !panes.narrow && !git && !drew && !panes.visible.has("files");
+  const drawn = panes.visible.has("canvas") && !!figures.figures?.length;
+  const alone = view.fresh && !panes.narrow && !git && !drawn && !panes.visible.has("files");
   const tools = {
     on: panes.tools && !alone,
     toggle: () => (alone ? show("files") : panes.toggleTools()),
@@ -316,6 +309,12 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
   const sendNotes = (draft: Draft) => {
     sending.onSend(draft, selected);
     setSelected(selected);
+  };
+
+  /** Notes on a figure go to the chat whose agent made it. */
+  const sendFigure = (draft: Draft, chat: string) => {
+    sending.onSend(draft, chat);
+    setSelected(chat);
   };
 
   // The chat, as the middle column shows it: behind another tab it is not on screen.
@@ -397,6 +396,17 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
           talk={talk}
         />
       );
+    if (t.kind === "figure")
+      return (
+        <FigureTab
+          chat={selected}
+          titles={titles}
+          list={figures}
+          open={t.url}
+          onOpen={(url, title) => (url === "" ? tabs.close(FIGURE) : openFigure(url, title))}
+          onSend={sendFigure}
+        />
+      );
     const onMoved = (to: { url?: string; title?: string }) => {
       if (to.url) localStorage.setItem(storeKey(repo), to.url); // where the next page starts
       tabs.moved(t.id, to);
@@ -471,13 +481,13 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
       <CanvasPane
         chat={selected}
         titles={titles}
-        subscribe={feed.subscribe}
-        open={figure}
-        onOpen={setFigure}
-        onSend={(draft, chat) => {
-          sending.onSend(draft, chat);
-          setSelected(chat);
-        }}
+        list={figures}
+        open={tabs.tabs.reduce(
+          (at, t) => (t.id === active && t.kind === "figure" ? t.url : at),
+          "",
+        )}
+        onOpen={openFigure}
+        onSend={sendNotes}
       />
     ),
   };

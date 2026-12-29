@@ -3,9 +3,11 @@ import { closeBuffer } from "./buffers.ts";
 import {
   after,
   CHAT,
+  FIGURE,
   fileTab,
   keep,
   moved,
+  openFigure,
   openFile,
   openView,
   readTabs,
@@ -64,6 +66,10 @@ export function useTabs(repo: string, chat: string, front: string, setFront: (id
         const id = `web:${crypto.randomUUID()}`;
         change((now) => [...now, { kind: "web", id, url }]);
         setFront(id);
+      },
+      openFigure: (url: string, title?: string) => {
+        change((now) => openFigure(now, url, title));
+        setFront(FIGURE);
       },
       openView: (id: View) => {
         change((now) => openView(now, id));
