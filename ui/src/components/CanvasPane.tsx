@@ -7,6 +7,7 @@ import type { Draft } from "../compose.ts";
 import { ago } from "../shared.tsx";
 import { useStoredText } from "../useStored.ts";
 import { ChartPicture } from "./Chart.tsx";
+import DiagramPicture from "./DiagramPicture.tsx";
 import FigureView from "./FigureView.tsx";
 import Icon from "./Icon.tsx";
 
@@ -53,6 +54,10 @@ export default function CanvasPane(p: {
       l.stop();
     };
   }, [subscribe]);
+  // a figure the app itself put there (an ERD) is opened before the list has it
+  useEffect(() => {
+    if (p.open !== "") loader.current?.poke();
+  }, [p.open]);
 
   if (figures === null)
     return (
@@ -143,6 +148,8 @@ function Tile({ s, of, onOpen }: { s: Stack; of: string; onOpen: (url: string) =
           <img src={last.url} alt="" loading="lazy" />
         ) : last.kind === "chart" ? (
           <ChartPicture url={last.url} />
+        ) : last.kind === "diagram" ? (
+          <DiagramPicture url={last.url} />
         ) : (
           <i className="cv-kind">
             <Icon name={last.kind === "pdf" ? "file" : "globe"} />

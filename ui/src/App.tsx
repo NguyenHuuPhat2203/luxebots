@@ -164,15 +164,20 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
   );
   // The figure open on the Canvas, by its address ("": the list); another chat starts at its list.
   const [figure, setFigure] = useState("");
+  const [hasFigure, setHasFigure] = useState(false); // one was opened in this chat
   const openFigure = useCallback(
     (url: string) => {
       setFigure(url);
+      setHasFigure(true);
       show("canvas");
     },
     [show],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: another chat on screen is the trigger
-  useEffect(() => setFigure(""), [selected]);
+  useEffect(() => {
+    setFigure("");
+    setHasFigure(false);
+  }, [selected]);
   // The part of the Git pane that is shown, the branch being named there, and the commit open in the Git graph.
   const [gitTab, setGitTab] = useState<GitTab>("changes");
   const [asked, setAsked] = useState<Asked>(null);
@@ -285,9 +290,10 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
     flowsMoved();
   };
 
-  // a new task has the card to itself: there is nothing of its own to show beside it yet, only the project's files and history
+  // a new task has the card to itself: there is nothing of its own to show beside it yet, only the project's files and history, and an ERD it drew
   const git = panes.visible.has("git");
-  const alone = view.fresh && !panes.narrow && !git && !panes.visible.has("files");
+  const drew = hasFigure && panes.visible.has("canvas");
+  const alone = view.fresh && !panes.narrow && !git && !drew && !panes.visible.has("files");
   const tools = {
     on: panes.tools && !alone,
     toggle: () => (alone ? show("files") : panes.toggleTools()),

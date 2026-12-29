@@ -1,6 +1,7 @@
 import { argsOfBlock, type Block } from "../blocks.ts";
 import { shownBy } from "../canvas.ts";
 import { ChartPicture } from "../components/Chart.tsx";
+import DiagramPicture from "../components/DiagramPicture.tsx";
 import Icon from "../components/Icon.tsx";
 import { Err, Plain, useOpenFigure } from "./Frame";
 
@@ -21,6 +22,8 @@ export default function Figure({ b }: { b: Block }) {
     <>
       {url.endsWith(".json") ? (
         <ChartPicture url={url} />
+      ) : url.endsWith(".mmd") ? (
+        <DiagramPicture url={url} />
       ) : (
         !/\.(pdf|html)$/.test(url) && <img src={url} alt="" />
       )}

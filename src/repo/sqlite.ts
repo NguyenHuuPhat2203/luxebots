@@ -1,5 +1,5 @@
 /**
- * A SQLite file, read and never written: some rows of one of its tables or views. Each read is a process of its own (this file,
+ * A SQLite file, read and never written: some rows of one of its tables or views, or what its tables are (`shapeOf`). Each read is a process of its own (this file,
  * run by `exec`): `node:sqlite` cannot be interrupted, and a view can take any time to work out.
  */
 import { closeSync, existsSync, openSync, readSync } from "node:fs";
@@ -20,12 +20,19 @@ interface Rows {
   sheet: string;
 }
 
-interface Ask {
-  readonly at: string;
-  readonly table: string;
-  readonly from: number;
-  readonly count: number;
+/** What a table is, without its rows. */
+export interface TableShape {
+  readonly name: string;
+  readonly columns: readonly { name: string; type: string; pk: boolean; required: boolean }[];
+  /** the sets of columns that name one row, the primary key among them */
+  readonly unique: readonly string[][];
+  /** the foreign keys it declares: its columns, and the table and columns they name */
+  readonly refs: readonly { columns: string[]; table: string; to: string[] }[];
 }
+
+type Ask =
+  | { readonly at: string; readonly table: string; readonly from: number; readonly count: number }
+  | { readonly at: string; readonly shape: true };
 
 /** How long one read may take. */
 const LIMIT_MS = 30_000;
@@ -34,22 +41,27 @@ const BUSY_MS = 3_000;
 /** The most of one value that is shown. */
 const LONGEST = 10_000;
 const MAGIC = "SQLite format 3\0";
+const NONE = "This database has no tables.";
 
 /** `count` rows of `table` ("" or one it has not: the first) from row `from` on. A string says why there are none. */
-export async function readSqlite(
+export const readSqlite = (
   at: string,
   table: string,
   from: number,
   count: number,
-): Promise<Rows | string> {
-  const ask: Ask = { at, table, from, count };
+): Promise<Rows | string> => asked({ at, table, from, count });
+
+/** The tables of the database, without its views. A string says why there are none. */
+export const shapeOf = (at: string): Promise<TableShape[] | string> => asked({ at, shape: true });
+
+async function asked<T>(ask: Ask): Promise<T | string> {
   try {
     const { output } = await exec(process.execPath, [import.meta.filename, JSON.stringify(ask)], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, // the desktop app's own program is Electron
       ms: LIMIT_MS,
     });
     // a warning of Node's may stand before it
-    return JSON.parse(output.trimEnd().split("\n").at(-1) ?? "") as Rows | string;
+    return JSON.parse(output.trimEnd().split("\n").at(-1) ?? "") as T | string;
   } catch (e) {
     return e instanceof Error && e.name === "TimeoutError"
       ? `This took longer than ${LIMIT_MS / 1000} seconds to read. Ask the agent for the part you need.`
@@ -90,37 +102,79 @@ function cellOf(v: unknown): string {
 /** A name as SQL writes it, whatever is in it. */
 const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
-function read({ at, table, from, count }: Ask): Rows | string {
-  const head = headOf(at);
+/** The database's own tables, and its views last: not SQLite's, nor those behind a text search. */
+const NAMES =
+  "SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'shadow'" +
+  " AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type = 'view', name";
+
+function read(ask: Ask): Rows | TableShape[] | string {
+  const head = headOf(ask.at);
   if (head.toString("latin1", 0, 16) !== MAGIC)
     return "This is not a SQLite database, or it is encrypted.";
-  const db = open(at, head);
-  const names = db
-    .prepare(
-      "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type <> 'shadow'" +
-        " AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type = 'view', name",
-    )
-    .all()
-    .map((r) => String(r.name));
-  if (names.length === 0) return "This database has no tables.";
+  const db = open(ask.at, head);
+  const all = db.prepare(NAMES).all();
+  if ("shape" in ask) {
+    const tables = all.filter((r) => r.type === "table");
+    return tables.length === 0 ? NONE : tables.map((r) => shape(db, String(r.name)));
+  }
+  const names = all.map((r) => String(r.name));
+  return names.length === 0 ? NONE : page(db, names, ask);
+}
+
+function page(db: DatabaseSync, names: string[], ask: Extract<Ask, { table: string }>): Rows {
+  const { table, from, count } = ask;
   const sheet = names.includes(table) ? table : names[0];
-  const page = db.prepare(`SELECT * FROM ${quoted(sheet)} LIMIT ? OFFSET ?`);
-  page.setReadBigInts(true); // a whole number past 2^53 is an error otherwise
-  page.setReturnArrays(true); // two columns of a view may have one name
+  const rows = db.prepare(`SELECT * FROM ${quoted(sheet)} LIMIT ? OFFSET ?`);
+  rows.setReadBigInts(true); // a whole number past 2^53 is an error otherwise
+  rows.setReturnArrays(true); // two columns of a view may have one name
   // ponytail: a page far down, and the count, walk the table each time; keep the count if that is felt
-  const rows = page.all(count, from) as unknown as unknown[][];
+  const got = rows.all(count, from) as unknown as unknown[][];
   const total = db.prepare(`SELECT count(*) AS n FROM ${quoted(sheet)}`).get()?.n;
   return {
-    columns: page.columns().map((c) => c.name),
-    rows: rows.map((r) => r.map(cellOf)),
+    columns: rows.columns().map((c) => c.name),
+    rows: got.map((r) => r.map(cellOf)),
     total: Number(total),
     sheets: names,
     sheet,
   };
 }
 
+function shape(db: DatabaseSync, name: string): TableShape {
+  const all = (sql: string, of = name) => db.prepare(sql).all(of);
+  const columns = all(
+    'SELECT name, type, "notnull", pk FROM pragma_table_xinfo(?) WHERE hidden <> 1',
+  );
+  const key = columns.filter((c) => Number(c.pk) > 0).map((c) => String(c.name));
+  const indexes = all('SELECT name FROM pragma_index_list(?) WHERE "unique" AND NOT partial');
+  const refs = new Map<unknown, { columns: string[]; table: string; to: string[] }>();
+  for (const r of all(
+    'SELECT id, "table", "from", "to" FROM pragma_foreign_key_list(?) ORDER BY id, seq',
+  )) {
+    const ref = refs.get(r.id) ?? { columns: [], table: String(r.table), to: [] };
+    ref.columns.push(String(r.from));
+    if (r.to !== null) ref.to.push(String(r.to)); // none named: the primary key
+    refs.set(r.id, ref);
+  }
+  return {
+    name,
+    columns: columns.map((c) => ({
+      name: String(c.name),
+      type: String(c.type),
+      pk: Number(c.pk) > 0,
+      required: Number(c.notnull) > 0 || Number(c.pk) > 0,
+    })),
+    unique: [
+      ...(key.length > 0 ? [key] : []),
+      ...indexes.map((x) =>
+        all("SELECT name FROM pragma_index_info(?)", String(x.name)).map((c) => String(c.name)),
+      ),
+    ],
+    refs: [...refs.values()],
+  };
+}
+
 if (import.meta.main) {
-  let said: Rows | string;
+  let said: ReturnType<typeof read>;
   try {
     said = read(JSON.parse(process.argv[2]) as Ask);
   } catch (e) {

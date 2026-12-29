@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@types/three": "^0.187.0",
+    "mermaid": "^12.4.1",
     "monaco-editor": "^0.58.0",
     "plotly.js-dist-min": "^4.4.0",
     "react": "^19.0.0",

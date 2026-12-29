@@ -934,8 +934,8 @@ export interface Figure {
   of: string;
   /** its path in the repo; null: it is no file of it */
   file: string | null;
-  /** how it is drawn: an `<img>`, a chart of its values (Plotly's JSON), or a frame */
-  kind: "image" | "chart" | "pdf" | "page";
+  /** how it is drawn: an `<img>`, a chart of its values (Plotly's JSON), a diagram of its words (Mermaid), or a frame */
+  kind: "image" | "chart" | "diagram" | "pdf" | "page";
   /** the script that made it; null: not known */
   script: string | null;
   /** the data files it was made from: a path in the repo, or a full one outside it */
@@ -943,6 +943,12 @@ export interface Figure {
   url: string;
   /** unix s */
   at: number;
+}
+
+/** POST /api/code/erd?chat=&file=: the ERD of a SQLite file, drawn from its structure and put on the Canvas of that chat. Refused: 409 with the reason. */
+export interface ErdBody {
+  /** the figure's address on the Canvas */
+  url: string;
 }
 
 /** GET /api/canvas: every figure of the project, newest first. */

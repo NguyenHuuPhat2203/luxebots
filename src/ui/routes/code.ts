@@ -1,7 +1,9 @@
 /** What the Files pane and the file tabs read, save, make, rename and delete: the files of the folder the open chat works in, a table by its rows. */
 import { statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
-import type { CodeBody, CodeFileBody, TableBody } from "../../core/wire.ts";
+import path from "node:path";
+import type { CodeBody, CodeFileBody, ErdBody, TableBody } from "../../core/wire.ts";
+import { erd } from "../../repo/erd.ts";
 import {
   deleteFile,
   locate,
@@ -11,6 +13,7 @@ import {
   saveSource,
   shown,
 } from "../../repo/files.ts";
+import { SQLITE, shapeOf } from "../../repo/sqlite.ts";
 import { readTable, TABLE } from "../../repo/tables.ts";
 import { isDir } from "../../std/compat.ts";
 import { field, type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
@@ -66,6 +69,20 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
     sendJson(res, body);
   });
 
+  /** The ERD of a database goes on the Canvas of `?chat=`. 409: it could not be drawn, and why. */
+  const draw = inFolder(async (req, res, root) => {
+    const file = req.query.get("file") ?? "";
+    const at = SQLITE.test(file) ? await locate(root, file) : null;
+    if (at === null) return missing(res, file);
+    const tables = await shapeOf(at);
+    if (typeof tables === "string") return sendJson(res, { error: tables }, 409);
+    const { source, keysOnly } = erd(tables);
+    const title = `ERD of ${path.basename(file)}${keysOnly ? ", keys only" : ""}`;
+    const { canvas } = s.projects.of(req);
+    const body: ErdBody = { url: canvas.draw(req.query.get("chat") ?? "", title, source, file) };
+    sendJson(res, body);
+  });
+
   /** A picture or a PDF of the repo. Its `etag` changes when the file does. */
   const picture = inFolder(async (req, res, root) => {
     const file = req.query.get("file") ?? "";
@@ -118,6 +135,7 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
     [["PUT"], /^\/api\/code\/file$/, save],
     [["POST"], /^\/api\/code\/file$/, act],
     [["GET"], /^\/api\/code\/table$/, table],
+    [["POST"], /^\/api\/code\/erd$/, draw],
     [["GET"], /^\/api\/code\/picture$/, picture],
   ];
 }

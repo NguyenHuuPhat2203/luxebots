@@ -177,7 +177,11 @@ export class ClaudeBrain extends Brain {
       mcpServersDelivery: servers.length > 0 ? "initialize" : undefined,
       permissionMode: ask !== null && request.approval === "always-ask" ? "default" : "acceptEdits",
       canUseTool: ask === null ? undefined : permit(ask, request.watch_shell, writers),
-      maxTurns: request.max_calls + Math.floor(request.max_calls / 2), // hard stop: 1.5x the budget
+      // hard stop: 1.5x the budget; an answer in a shape is a tool call, which may come after words or be asked for again
+      maxTurns:
+        request.max_calls +
+        Math.floor(request.max_calls / 2) +
+        (request.output_schema !== null && truthy(request.output_schema) ? 2 : 0),
       hooks:
         request.tools.length > 0 || request.functions.length > 0 || servers.length > 0
           ? hooks
