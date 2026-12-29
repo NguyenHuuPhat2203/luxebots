@@ -38,11 +38,15 @@ process.env.electron_config_cache = path.join(CACHE, "electron");
 await import("electron"); // downloads Electron the first time
 const { build } = await import("electron-builder"); // reads the variables above as it loads
 
-/** `npm <args>` in `cwd`, by the npm that runs this script. */
+/** `npm <args>` in `cwd`, by the npm that runs this script. The page's build needs more memory than Node takes on a machine with 8 GB. */
 function npm(cwd: string, ...args: string[]): void {
   const cli = process.env.npm_execpath;
   if (cli === undefined) throw new Error("run it with npm run");
-  execFileSync(process.execPath, [cli, ...args], { cwd, stdio: "inherit" });
+  execFileSync(process.execPath, [cli, ...args], {
+    cwd,
+    env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096" },
+    stdio: "inherit",
+  });
 }
 
 /** Builds the web UI and fills `dir`, emptied first, with what the core needs to run. Claude Code is not in it: luxebots uses the one the machine has. */
