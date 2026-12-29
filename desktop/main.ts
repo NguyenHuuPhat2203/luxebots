@@ -12,7 +12,9 @@ import {
   dialog,
   ipcMain,
   Menu,
+  type MenuItemConstructorOptions,
   Notification,
+  nativeImage,
   nativeTheme,
   session,
   shell,
@@ -27,10 +29,14 @@ import {
 const APP_ID = app.isPackaged ? "dev.luxebots.app" : "dev.luxebots.dev";
 const PORT = 8765; // VS Code and the terminal chat look for luxebots here
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-const ICON = path.join(import.meta.dirname, "icon.ico");
-const DATA = app.isPackaged
-  ? path.join(path.dirname(app.getPath("exe")), "data")
-  : path.join(import.meta.dirname, ".cache", "data");
+const MAC = process.platform === "darwin";
+const ICON = path.join(import.meta.dirname, MAC ? "icon.png" : "icon.ico");
+const EXE = app.getPath("exe");
+/** In the program's own folder; on macOS beside `luxebots.app`, whose signature a file inside would break. */
+const PACKAGED = MAC
+  ? path.resolve(EXE, "../../../../luxebots-data")
+  : path.join(path.dirname(EXE), "data");
+const DATA = app.isPackaged ? PACKAGED : path.join(import.meta.dirname, ".cache", "data");
 const LOG = path.join(DATA, "luxebots.log");
 /** How long the core gets to stop its agents on Quit; it gives up by itself after 5 s. */
 const STOP_MS = 8000;
@@ -81,6 +87,7 @@ function createWindow(): BrowserWindow {
     backgroundColor: THEMES.dark.color,
     titleBarStyle: "hidden",
     titleBarOverlay: { ...THEMES.dark, height: BAR },
+    trafficLightPosition: { x: 18, y: (BAR - 14) / 2 }, // macOS' own buttons, in the middle of the bar
     webPreferences: {
       preload: path.join(import.meta.dirname, "preload.cjs"),
       plugins: true, // Chromium's own PDF viewer, for the Canvas
@@ -117,6 +124,15 @@ async function fell(said: string, code: number): Promise<void> {
   else app.quit();
 }
 
+/** What the core starts with. A Mac app gets no PATH of the human's shell: Homebrew's folders are where their tools are. */
+function coreEnv(): NodeJS.ProcessEnv {
+  const env = {
+    ...process.env,
+    LUXEBOTS_HOME: process.env.LUXEBOTS_HOME || path.join(DATA, "home"),
+  };
+  return MAC ? { ...env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` } : env;
+}
+
 function startCore(): void {
   const log = createWriteStream(LOG);
   let said = ""; // the end of its errors, for `fell`
@@ -125,7 +141,7 @@ function startCore(): void {
     ["--port", String(PORT), "--app"],
     {
       cwd: DATA,
-      env: { ...process.env, LUXEBOTS_HOME: process.env.LUXEBOTS_HOME || path.join(DATA, "home") },
+      env: coreEnv(),
       stdio: "pipe",
       serviceName: "luxebots core",
     },
@@ -158,7 +174,7 @@ function trayMenu(): Menu {
     {
       label: "Start with Windows",
       type: "checkbox",
-      visible: app.isPackaged,
+      visible: app.isPackaged && !MAC,
       checked: app.getLoginItemSettings(start).openAtLogin,
       click: (item) => app.setLoginItemSettings({ ...start, openAtLogin: item.checked }),
     },
@@ -197,8 +213,10 @@ function guard(page: WebContents): void {
 
 function start(): void {
   nativeTheme.themeSource = "dark"; // the dialogs and menus, like the page's default theme
-  // never shown; it is what makes the zoom, reload and full-screen keys work
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: "editMenu" }, { role: "viewMenu" }]));
+  // never shown on Windows; it is what makes the zoom, reload and full-screen keys work
+  const menus: MenuItemConstructorOptions[] = [{ role: "editMenu" }, { role: "viewMenu" }];
+  if (MAC) menus.unshift({ role: "appMenu" }); // shown there, and the first one is the app's own
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menus));
   const mayUse = (permission: string, from: string) =>
     PERMISSIONS.includes(permission) && URL.parse(from)?.origin === ORIGIN;
   session.defaultSession.setPermissionRequestHandler((_page, permission, answer, details) =>
@@ -213,7 +231,7 @@ function start(): void {
     const theme = name === "light" ? "light" : "dark";
     nativeTheme.themeSource = theme;
     win?.setBackgroundColor(THEMES[theme].color);
-    win?.setTitleBarOverlay({ ...THEMES[theme], height: BAR });
+    if (!MAC) win?.setTitleBarOverlay({ ...THEMES[theme], height: BAR });
   });
   ipcMain.handle("pickFolder", async () => {
     if (!win) return null;
@@ -226,18 +244,29 @@ function start(): void {
   // asked for what it does: Electron points its Start menu shortcut at this program, wherever it was moved. The taskbar takes
   // its icon from that shortcut, and a blank page from one whose program is gone.
   Notification.isSupported();
-  tray = new Tray(ICON);
+  tray = new Tray(MAC ? nativeImage.createFromPath(ICON).resize({ height: 20 }) : ICON);
   tray.setToolTip("luxebots");
   tray.setContextMenu(trayMenu());
   tray.on("click", show);
   startCore();
 }
 
+// macOS runs a downloaded app from a read-only copy elsewhere until its human lets it go
+if (EXE.includes("/AppTranslocation/")) {
+  dialog.showErrorBox(
+    "luxebots cannot keep its data here",
+    "macOS opened a read-only copy of luxebots, as it does with an app that was just downloaded.\n\n" +
+      "Once, open Terminal, type\n\nxattr -dr com.apple.quarantine \n\n" +
+      "with a space at the end, drag the luxebots-portable folder into the window and press Return. Then open luxebots again.",
+  );
+  app.exit(1);
+}
 mkdirSync(DATA, { recursive: true });
 app.setPath("userData", path.join(DATA, "window"));
-app.setAppUserModelId(APP_ID);
+if (!MAC) app.setAppUserModelId(APP_ID);
 if (app.requestSingleInstanceLock()) {
   app.on("second-instance", show);
+  app.on("activate", show); // its icon in macOS' Dock
   app.on("window-all-closed", () => {}); // the icon beside the clock keeps it alive
   app.on("web-contents-created", (_event, page) => guard(page));
   app.on("session-created", (made) =>

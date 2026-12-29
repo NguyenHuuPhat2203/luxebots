@@ -185,6 +185,15 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li><strong>Your data</strong> is in <code>luxebots-portable\data\</code>. Outside that folder there is only a <strong>luxebots</strong> shortcut in the Start menu and what Windows keeps for its notifications, and <strong>Start with Windows</strong> if you turn it on.</li>
   <li><strong>Update:</strong> quit it, put the new file where the old one was and open it; your data stays. <strong>From the zip of before:</strong> rename the folder you unpacked to <code>luxebots-portable</code> and put the new file beside it. <strong>Remove:</strong> turn <strong>Start with Windows</strong> off if you had it on, quit, and delete the file, the folder and the shortcut.</li>
 </ul>
+<h3>The app for macOS</h3>
+<p><code>luxebots-&lt;version&gt;-portable-mac-arm64.zip</code> is the same app for a Mac with an Apple chip (M1 or newer). There is nothing to install; the Mac needs Claude Code. To build it yourself: <code>cd desktop &amp;&amp; npm install &amp;&amp; npm run build</code> on a Mac.</p>
+<ul>
+  <li><strong>Start:</strong> unpack the zip. The app is not signed with an Apple account, so macOS says <strong>“luxebots” Not Opened</strong> (choose <strong>Done</strong>, not Move to Trash) until you allow it, once: open Terminal, type <code>xattr -dr com.apple.quarantine </code> with a space at the end, drag the <code>luxebots-portable</code> folder into the window and press <kbd>Return</kbd>. Then open <code>luxebots</code> in that folder. Do this only with a file you took from luxebots' own releases page.</li>
+  <li><strong>Your data</strong> is in <code>luxebots-data/</code> beside the app. Move the two together.</li>
+  <li><strong>Close the window</strong> and luxebots keeps running; its icon in the menu bar opens it again or quits it.</li>
+  <li><strong>Update:</strong> quit it, allow the new one as above, and put its <code>luxebots.app</code> in the place of the old one. <strong>Remove:</strong> quit it and delete the folder.</li>
+  <li>The keys are the same as on Windows, with <kbd>Ctrl</kbd>. Deleting a file in the Files pane works on Windows only.</li>
+</ul>
 <h3>Updating Claude Code</h3>
 <p>When a newer stable Claude Code is out, the gear gets a badge and Settings › Account says which. <strong>Update Claude Code</strong> (or <code>/update</code>) runs its own <code>claude update</code> on your machine, once no agent works. luxebots never updates it by itself. The same tab links to a newer luxebots when there is one.</p>
 <h3>Trusting a repo: <code>/trust</code></h3>

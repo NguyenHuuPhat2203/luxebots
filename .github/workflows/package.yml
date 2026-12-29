@@ -1,0 +1,72 @@
+# The packages of the desktop app, built and tried on GitHub's machines: the installer and the portable exe for Windows,
+# the portable zip for macOS. Start it by hand (Actions > Package > Run workflow); a pull request that touches the
+# packaging runs it too. It publishes nothing: the packages are the run's artifacts.
+name: Package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/package.yml", "desktop/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: windows }
+          - { os: macos-latest, name: mac }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build
+        working-directory: desktop
+        run: npm ci && npm run build
+
+      - name: Try the portable exe
+        if: runner.os == 'Windows'
+        run: |
+          $dir = New-Item -ItemType Directory "$env:RUNNER_TEMP\portable"
+          Copy-Item release\luxebots-*-portable.exe $dir
+          node desktop\try.ts (Get-Item "$dir\*.exe").FullName tried\portable.png
+      - name: Install, try and remove it
+        if: runner.os == 'Windows'
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          $setup = (Get-Item release\luxebots-*-setup.exe).FullName
+          Start-Process $setup -ArgumentList '/S', "/D=$dir" -Wait
+          node desktop\try.ts "$dir\luxebots.exe" tried\installed.png
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Process "$dir\Uninstall luxebots.exe" -ArgumentList '/S', "_?=$dir" -Wait
+          if (Test-Path "$dir\luxebots.exe") { throw "the program is still there" }
+          if (-not (Test-Path "$dir\data\home")) { throw "the data went with the program" }
+
+      - name: Try the portable zip
+        if: runner.os == 'macOS'
+        run: |
+          ditto -x -k release/luxebots-*-portable-mac-*.zip "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/luxebots-portable"
+          codesign --verify --deep --strict luxebots.app
+          node "$GITHUB_WORKSPACE/desktop/try.ts" "$PWD/luxebots.app/Contents/MacOS/luxebots" "$GITHUB_WORKSPACE/tried/mac.png"
+          test -d luxebots-data/home
+          codesign --verify --deep --strict luxebots.app
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: luxebots-${{ matrix.name }}
+          path: release/luxebots-*.*
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tried-${{ matrix.name }}
+          path: tried
