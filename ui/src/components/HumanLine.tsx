@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import type { ChannelMsg } from "../../../src/core/wire.ts";
+import { useOpenFile } from "../blocks/Frame.tsx";
 import { count } from "../fmt.ts";
 import Icon from "./Icon.tsx";
 
@@ -22,6 +23,24 @@ function Attached({ m }: { m: Human }) {
       <Icon name={icon} /> {says}
     </span>
   ));
+}
+
+/** Where in a PDF the message was asked: it leads there. */
+function InPdf({ about }: { about: NonNullable<Human["about"]> }) {
+  const open = useOpenFile();
+  const { file, page, label, thread } = about;
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  return (
+    <button
+      type="button"
+      className="ghost in-pdf"
+      title={`${label}: open it in ${file}`}
+      disabled={open === null}
+      onClick={() => open?.({ file, thread })}
+    >
+      <Icon name="file" /> {name}, page {page}: {label}
+    </button>
+  );
 }
 
 /** A message of the human, in a bubble. One whose turn kept a fork point (`fork`, never a steer) shows two buttons
@@ -65,7 +84,8 @@ export default function HumanLine(p: { m: Human; note: ReactNode; forking: Forki
           </div>
         </div>
       )}
-      {!!(m.images || m.pdfs) && !!m.text && (
+      {m.about && <InPdf about={m.about} />}
+      {!!(m.images || m.pdfs) && !!m.text && !m.about && (
         <div className="told">
           <Attached m={m} />
         </div>

@@ -354,6 +354,17 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
       }}
     />
   );
+  // what the questions asked in a PDF need: their answers come there, so the PDF stays in front
+  const talk = {
+    msgs: feed.msgs,
+    queue: feed.queues[selected],
+    runs: view.turnRuns,
+    slip: slips.some((s) => s.kind === "tool" && s.channel === selected),
+    paused: !!feed.queues[selected]?.paused,
+    ask: sending.askIn,
+    next: () => void sending.onNext(),
+    show: () => setFront(CHAT),
+  };
   /** What a tab of the middle column holds. */
   const middle = (t: MiddleTab) => {
     if (t.kind === "view")
@@ -383,6 +394,7 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
           onChange={() => tabs.keep(t.id)}
           onOpen={openFile}
           onSend={sendNotes}
+          talk={talk}
         />
       );
     const onMoved = (to: { url?: string; title?: string }) => {

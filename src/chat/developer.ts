@@ -28,6 +28,7 @@ import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor
 import type { Orchestrator } from "../orchestrator/service.ts";
 import type { JobUpdate } from "../repo/checks.ts";
 import * as checks from "../repo/checks.ts";
+import { pdfTool } from "../repo/pdf.ts";
 import { fingerprint, RAW_DATA } from "../repo/repo.ts";
 import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
@@ -353,6 +354,7 @@ export class DeveloperTurn {
       functions: [
         ...w.remembered.functions,
         // a seat with tools of its own (a guest) gets those and no more
+        ...(policy.kit === null ? [pdfTool(task.cwd)] : []),
         ...(this.d.canvas && policy.kit === null ? [this.d.canvas.tool(chat, task.cwd)] : []),
       ],
       hooks: {

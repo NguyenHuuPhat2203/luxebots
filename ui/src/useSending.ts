@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import type { ForkBody } from "../../src/core/wire.ts";
-import { post } from "./api";
-import type { Draft } from "./compose";
+import type { ForkBody, PdfSpot } from "../../src/core/wire.ts";
+import { lobbyBody, post } from "./api";
+import type { Draft, Pic } from "./compose";
 import { gather, type Queued } from "./dock";
 import {
   deliver,
@@ -62,9 +62,26 @@ export function useSending(a: {
     if (resend === null) setRefill((f) => ({ text: r.body.text, images: [], n: (f?.n ?? 0) + 1 }));
     else void deliver(ports, r.body.channel, resend, []);
   };
+  /** A question asked in a PDF -> why the server did not take it, or "": it has a turn of its own, so that its answer is one.
+   *  A task it starts works in the project's folder: a copy may lack the PDF. */
+  const askIn = async (text: string, images: readonly Pic[], about: PdfSpot) => {
+    const { mode, place } = a.pick;
+    const pick = {
+      ...a.pick,
+      ...(mode && { mode: mode === "team" ? ("one" as const) : mode }),
+      ...(place && { place: "folder" as const }),
+    };
+    const began = !turnRuns && feed.startTurn(chat);
+    const kind = turnRuns ? "follow_up" : undefined;
+    const sent = { kind, id: crypto.randomUUID(), about } as const;
+    const r = await post("/api/lobby", lobbyBody(text, chat, pick, images, sent));
+    if (!r.ok && began) feed.abortTurn(chat);
+    return r.ok ? "" : r.error;
+  };
   return {
     queue,
     refill,
+    askIn,
     /** a line typed in `to` (the open chat unless named) as if by the composer, no images */
     send: (text: string, to = chat) => deliver(ports, to, text, []),
     /** a draft to `to` (the open chat unless named): refused, it comes back to the composer */

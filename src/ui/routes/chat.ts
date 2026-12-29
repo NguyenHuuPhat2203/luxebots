@@ -4,7 +4,7 @@ import type { ServerResponse } from "node:http";
 import { ForkRefused } from "../../chat/context.ts";
 import { asEffort, asImageType, type Image, PDF } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
-import type { Chat, JobsBody, QueuedMsg, StatusBody, StopBody } from "../../core/wire.ts";
+import type { Chat, JobsBody, PdfSpot, QueuedMsg, StatusBody, StopBody } from "../../core/wire.ts";
 import { FLOWS_OFF } from "../../orchestrator/service.ts";
 import { loadOrNone } from "../../repo/checks.ts";
 import { searchFiles } from "../../repo/repo.ts";
@@ -46,6 +46,20 @@ function attached(raw: unknown): Image[] | string | null {
   }
   const most = (i: Image) => (i.media_type === PDF ? MAX_PDF_BYTES : MAX_IMAGE_BYTES);
   return out.some((i) => Buffer.byteLength(i.data, "base64") > most(i)) ? null : out;
+}
+
+/** `about` of a message: where in a PDF it was asked; undefined: nowhere, or not well said. */
+function spotOf(raw: unknown): PdfSpot | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const { thread, file, page, box, label, quote } = raw as Record<string, unknown>;
+  const share = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1;
+  if (typeof thread !== "string" || typeof file !== "string") return undefined;
+  if (typeof label !== "string" || typeof quote !== "string") return undefined;
+  if (thread === "" || thread.length > 64 || file.length > 1000 || quote.length > 4000)
+    return undefined;
+  if (typeof page !== "number" || !Number.isInteger(page) || page < 1) return undefined;
+  if (!Array.isArray(box) || box.length !== 4 || !box.every(share)) return undefined;
+  return { thread, file, page, box: box as PdfSpot["box"], label: label.slice(0, 200), quote };
 }
 
 export function chatRoutes(
@@ -144,6 +158,10 @@ export function chatRoutes(
     if (place !== undefined && place !== "copy" && place !== "folder") {
       return sendJson(res, { error: 'place must be "copy" or "folder"' }, 400);
     }
+    const about = spotOf(body.about);
+    if (body.about !== undefined && about === undefined) {
+      return sendJson(res, { error: "about must be a part of a PDF" }, 400);
+    }
     if (text === "" && images.length === 0) {
       return sendJson(res, { error: "a message needs text, an image or a PDF" }, 400);
     }
@@ -188,10 +206,11 @@ export function chatRoutes(
         images,
         model: base.model,
         effort: base.effort,
+        ...(about ? { about } : {}),
       });
     } else {
       // the running turn reads it, else it is a turn of its own, and a paused queue runs again
-      steer(p, chat, text, { ...base, mode, ...(id === "" ? {} : { id }) });
+      steer(p, chat, text, { ...base, mode, about, ...(id === "" ? {} : { id }) });
     }
     sendJson(res, { ok: true });
   }

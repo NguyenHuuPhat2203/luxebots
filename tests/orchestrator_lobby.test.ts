@@ -99,7 +99,7 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
     for (const t of ["Edit", "Write", "Bash", "Agent"]) assert.ok(dev.tools.includes(t), t);
     assert.deepEqual(
       dev.functions.map((f) => f.name),
-      ["save_skill"],
+      ["save_skill", "read_pdf"],
     ); // its one harness tool
     const crew = new Map(dev.subagents.map((s) => [s.name, s]));
     assert.deepEqual([...crew.keys()].sort(), ["review", "test"]);

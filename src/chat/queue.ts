@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Effort, Image } from "../core/domain.ts";
-import type { QueuePause, QueueView } from "../core/wire.ts";
+import type { PdfSpot, QueuePause, QueueView } from "../core/wire.ts";
 import { readJson } from "../std/compat.ts";
 
 /** A follow-up as the human sent it: `id` is the client's own (the transcript's line is known by it). */
@@ -16,6 +16,8 @@ export interface QueueItem {
   images: Image[];
   model: string | null;
   effort: Effort | null;
+  /** the part of a PDF it asks about */
+  about?: PdfSpot;
 }
 
 /** What the queue asks of its owner: whether a chat's turn runs, to send a card as a turn, and to hear of a change. */
@@ -115,7 +117,12 @@ export class FollowUpQueue {
   view(chat: string): QueueView {
     const w = this.chats.get(chat);
     return {
-      cards: (w?.items ?? []).map((i) => ({ id: i.id, text: i.text, images: i.images.length })),
+      cards: (w?.items ?? []).map((i) => ({
+        id: i.id,
+        text: i.text,
+        images: i.images.length,
+        ...(i.about ? { about: i.about } : {}),
+      })),
       paused: w?.paused ?? null,
     };
   }

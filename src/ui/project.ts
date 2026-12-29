@@ -32,7 +32,14 @@ import { NotesJournal } from "../core/notes_journal.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
 import { UiLog } from "../core/uilog.ts";
-import type { ChannelMsg, ForkBody, JobMsg, LuxebotsView, WatchSeverity } from "../core/wire.ts";
+import type {
+  ChannelMsg,
+  ForkBody,
+  JobMsg,
+  LuxebotsView,
+  PdfSpot,
+  WatchSeverity,
+} from "../core/wire.ts";
 import type { Inbox } from "../mail/inbox.ts";
 import { Memory } from "../memory/index.ts";
 import { Humans } from "../orchestrator/ports.ts";
@@ -47,6 +54,7 @@ import {
 } from "../orchestrator/state.ts";
 import { EventStore, Links } from "../orchestrator/store.ts";
 import type { JobUpdate } from "../repo/checks.ts";
+import { askedIn } from "../repo/pdf.ts";
 import { Trust } from "../repo/trust.ts";
 import { Retro } from "../reports/retro.ts";
 import { ROUTINES_CHAT, Routines } from "../reports/routines.ts";
@@ -136,7 +144,7 @@ export class Channels extends Humans {
    * and reads it at its next step instead of a new turn. `at`: when (default now). `images`: what
    * it carried, kept as how many pictures and the PDFs' names. `client`: the id its sender gave it, if any. `seat`:
    * who typed it when it was not the owner. `fork`: its turn keeps the point a new chat can be
-   * forked from (it needs `client`).
+   * forked from (it needs `client`). `about`: the part of a PDF it asks about.
    */
   human(
     chat: string,
@@ -148,6 +156,7 @@ export class Channels extends Humans {
       client?: string;
       seat?: Seat;
       fork?: boolean;
+      about?: PdfSpot;
     } = {},
   ): void {
     const { told = false, at = unixNow(), images = [], client = "", seat, fork = false } = opts;
@@ -164,6 +173,7 @@ export class Channels extends Humans {
       ...(client !== "" ? { client } : {}),
       ...(seat ? { seat } : {}),
       ...(fork && client !== "" ? { fork: true as const } : {}),
+      ...(opts.about ? { about: opts.about } : {}),
     });
   }
 
@@ -395,17 +405,18 @@ export type Steered = { told: true } | { told: false; turn: Handle<void> };
  * turn of their own (`opts` as `Lobby.say` takes them), which sets a paused follow-up queue
  * going again. `shown`: what the log keeps when the model reads more than the human typed (a
  * word for one subagent, wrapped in what the developer needs to pass it on). `at`: when it was
- * typed (default now). A told steer carries the `editorContext` too, which a turn reads with its words.
+ * typed (default now). `about`: the part of a PDF it asks about, for the log. A told steer carries the `editorContext` too, which a turn reads with its words.
  */
 export function steer(
   p: Pick<Project, "lobby" | "steering" | "channels" | "queue">,
   chat: string,
   text: string,
-  opts: SayOptions & { shown?: string; at?: number } = {},
+  opts: SayOptions & { shown?: string; at?: number; about?: PdfSpot } = {},
 ): Steered {
-  const { id = randomUUID(), shown = text, at, ...say } = opts;
+  const { id = randomUUID(), shown = text, at, about, ...say } = opts;
   const images = opts.images ?? [];
-  const read = opts.editorContext ? `${text}\n\n${opts.editorContext}` : text;
+  const asked = about ? askedIn(about, text) : text;
+  const read = opts.editorContext ? `${asked}\n\n${opts.editorContext}` : asked;
   const told = p.steering.tell(chat, read, { id, images });
   // the owner's own turn keeps a point to fork from; a steer is read inside a turn that began before it
   const fork = !told && opts.seat === undefined;
@@ -416,9 +427,10 @@ export function steer(
     seat: opts.seat,
     fork,
     at,
+    about,
   });
   if (told) return { told };
-  const turn = p.lobby.say(text, { ...say, chat, id });
+  const turn = p.lobby.say(asked, { ...say, chat, id });
   p.queue.resume(chat);
   return { told, turn };
 }
@@ -778,8 +790,9 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
         images: item.images,
         client: item.id,
         fork: true,
+        about: item.about,
       });
-      lobby.say(item.text, {
+      lobby.say(item.about ? askedIn(item.about, item.text) : item.text, {
         chat,
         id: item.id,
         model: item.model,

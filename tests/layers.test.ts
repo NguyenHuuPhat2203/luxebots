@@ -59,6 +59,7 @@ const LAYERS: Set<string>[] = [
     "brains/sessions",
     "core/settings",
     "repo/browser",
+    "repo/pdf",
     "memory",
     "mail/graph",
     "mail/google",
