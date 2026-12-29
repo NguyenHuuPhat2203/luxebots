@@ -10,6 +10,7 @@ import {
   openFile,
   openView,
   readTabs,
+  renamed,
   type Tab,
 } from "../../ui/src/tabs.ts";
 
@@ -32,6 +33,10 @@ test("test_a_file_looked_at_gives_its_tab_to_the_next_one_until_it_is_kept", () 
   // one that is open stays where it is, looked at again or not
   assert.equal(show(openFile(tabs, "src/b.ts", true)), show(tabs));
   assert.equal(show(openFile(tabs, "c.ts", false)), "src/b.ts http://localhost:1/ c.ts");
+  // a file with a new name keeps its place, and there is one tab of it
+  assert.equal(show(renamed(tabs, "c.ts", "lib/c.ts")), "src/b.ts http://localhost:1/ (lib/c.ts)");
+  assert.equal(show(renamed(tabs, "c.ts", "src/b.ts")), "http://localhost:1/ (src/b.ts)");
+  assert.equal(show(renamed(tabs, "none.ts", "src/b.ts")), show(tabs));
   // the next one takes the place of the one looked at, not the end
   tabs = openFile([...tabs, page("x", "http://localhost:2/")], "d.ts", true);
   assert.equal(show(tabs), "src/b.ts http://localhost:1/ (d.ts) http://localhost:2/");

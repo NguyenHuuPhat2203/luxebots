@@ -327,7 +327,7 @@ What it does is under "Changes and web pages". Each tab has its own address, and
 
 ## The Files pane
 
-(2026-12-28; `FilesPane.tsx`, the pure `files.ts`, `files.css`; on the server `repo/files.ts`, `routes/code.ts`; tests `tests/code_api.test.ts`, `tests/ui/files.test.ts`.)
+(2026-12-28; `FilesPane.tsx`, the pure `files.ts`, `files.css`; on the server `repo/files.ts`, `routes/code.ts`; tests `tests/code_api.test.ts`, `tests/ui/files.test.ts`, `tests/ui/tabs.test.ts`.)
 
 The files of the folder the open chat works in, as a tree; a click opens one in the middle column. The folder is the task's own copy of the code once that is made, else the project's; the line over the tree says which. It shows beside a new task too: the files are the project's.
 
@@ -335,7 +335,8 @@ The files of the folder the open chat works in, as a tree; a click opens one in 
 - **A save** names the hash of the text it was made from (`base`); a file that holds something else by now is a 409 and is not written. The editor's text ends every line in LF, so `endedAs` gives each line above and below the edit its own ending back, and those between the file's usual one.
 - **The tree**: folders first; folders that hold nothing but one folder are one row. The field finds files by words of their path (the name first; Enter opens the first); Ctrl+P goes to it from anywhere.
 - **Where else a file is opened from**: a path in code marks in the transcript (`fileRef`: with a folder or a line, `src/a.ts`, `a.ts:12`; a bare `Math.floor` is none) and **Whole file** of the Changes pane, over `OpenFile` of `Frame.tsx`.
-- Not here: a new file, a rename, a deletion. A file another program writes is read again with the chat's next turn, or when its tab is opened.
+- **New file, rename, delete** (2026-12-29): `POST /api/code/file?chat=` (`FileAct`), refused with a 409 and its reason. A name is typed with its folder, so a rename also moves, and folders that are not there are made. It is taken only where the file would be listed afterwards (`vacant`, `placed`): not outside the folder, not under `.git`, not under a name git ignores, and never over a file that is there. **New file** is over the tree and on each folder; a file's row has a pencil (F2) and a bin (Delete), which show when it is pointed at. An open tab goes along with a rename, with what was typed in it and not saved (its undo starts afresh); a deleted file's tab closes. A deleted file goes to the Recycle Bin (`recycle` of `std/proc.ts`, through PowerShell); on a drive that has none, or outside Windows, it is refused.
+- Not here: a folder renamed or deleted, an undo in the page. A file another program writes is read again with the chat's next turn, or when its tab is opened.
 
 ## The Git pane
 

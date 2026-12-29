@@ -1,11 +1,19 @@
-/** What the Files pane and the file tabs read and save: the files of the folder the open chat works in, a table by its rows. */
+/** What the Files pane and the file tabs read, save, make, rename and delete: the files of the folder the open chat works in, a table by its rows. */
 import { statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import type { CodeBody, CodeFileBody, TableBody } from "../../core/wire.ts";
-import { locate, readSource, saveSource, shown } from "../../repo/files.ts";
+import {
+  deleteFile,
+  locate,
+  makeFile,
+  readSource,
+  renameFile,
+  saveSource,
+  shown,
+} from "../../repo/files.ts";
 import { readTable, TABLE } from "../../repo/tables.ts";
 import { isDir } from "../../std/compat.ts";
-import { type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
+import { field, type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Server } from "../projects.ts";
 import { APART } from "./canvas.ts";
 
@@ -13,7 +21,8 @@ import { APART } from "./canvas.ts";
 const ROWS = 500;
 
 export function codeRoutes(s: Pick<Server, "projects">): Route[] {
-  /** `fn` with the folder `?chat=` works in: its copy of the code once that is made, else the project's own (`copy` false). */
+  /** `fn` with the folder `?chat=` works in: its copy of the code once that is made, else the project's own (`copy` false).
+   *  423: another program holds the file (Windows). */
   const inFolder =
     (fn: (req: Req, res: ServerResponse, root: string, copy: boolean) => Promise<void>) =>
     async (...[req, res]: Parameters<RouteHandler>): Promise<void> => {
@@ -22,7 +31,12 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
       if (copies === null) return sendJson(res, { error: "The code is not on this server." }, 404);
       const at = copies.where(req.query.get("chat") ?? "");
       const copy = at !== repo && isDir(at);
-      return fn(req, res, copy ? at : repo, copy);
+      try {
+        await fn(req, res, copy ? at : repo, copy);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EBUSY" || res.headersSent) throw e;
+        sendJson(res, { error: "Another program has this file open. Close it there first." }, 423);
+      }
     };
   const missing = (res: ServerResponse, file: string) =>
     sendJson(res, { error: `There is no file ${file} here.` }, 404);
@@ -79,10 +93,30 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
     sendJson(res, { ok: true, hash: done.hash });
   });
 
+  /** `FileAct`. 409: it was not done, and why. */
+  const act = inFolder(async (req, res, root) => {
+    const body = await req.json();
+    const file = field(body, "file");
+    const done =
+      body.do === "create"
+        ? await makeFile(root, file)
+        : body.do === "rename"
+          ? await renameFile(root, file, field(body, "to"))
+          : body.do === "delete"
+            ? await deleteFile(root, file)
+            : undefined;
+    if (done === undefined)
+      return sendJson(res, { error: 'do must be "create", "rename" or "delete"' }, 400);
+    if (done === null) return missing(res, file);
+    if ("why" in done) return sendJson(res, { error: done.why }, 409);
+    sendJson(res, done);
+  });
+
   return [
     [["GET"], /^\/api\/code$/, list],
     [["GET"], /^\/api\/code\/file$/, read],
     [["PUT"], /^\/api\/code\/file$/, save],
+    [["POST"], /^\/api\/code\/file$/, act],
     [["GET"], /^\/api\/code\/table$/, table],
     [["GET"], /^\/api\/code\/picture$/, picture],
   ];
