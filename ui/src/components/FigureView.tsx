@@ -666,9 +666,9 @@ export default function FigureView(p: {
         {open && (
           <PartBox label={picked(open).label} at={open.at} onClose={goneOpen} onAsk={onAsk(open)}>
             {open.k === "chart" ? (
-              spec && <ChartPartControls spec={spec} part={open.part} put={put} onGone={goneOpen} />
+              spec && <ChartPartControls spec={spec} part={open.part} put={put} onDone={goneOpen} />
             ) : open.k === "drawn" ? (
-              <MarkControls marks={marks} i={open.i} put={put} onGone={goneOpen} />
+              <MarkControls marks={marks} i={open.i} put={put} onDone={goneOpen} />
             ) : (
               flow && (
                 <FlowPartControls
@@ -677,7 +677,7 @@ export default function FigureView(p: {
                   part={open.part}
                   put={putFlow}
                   onNew={(id) => setOpen({ ...open, part: { k: "node", id } })}
-                  onGone={goneOpen}
+                  onDone={goneOpen}
                 />
               )
             )}

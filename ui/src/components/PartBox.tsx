@@ -91,11 +91,12 @@ export default function PartBox(p: {
   );
 }
 
-/** The words of a part, picked whole so that typing replaces them. */
+/** The words of a part, picked whole so that typing replaces them. Enter is the end of it, Shift+Enter a new line. */
 export function Words(p: {
   label: string;
   value: string;
   onChange: (text: string) => void;
+  onDone: () => void;
   auto?: boolean;
 }) {
   return (
@@ -108,6 +109,11 @@ export function Words(p: {
       value={p.value}
       onFocus={(e) => e.target.select()}
       onChange={(e) => p.onChange(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        p.onDone();
+      }}
     />
   );
 }

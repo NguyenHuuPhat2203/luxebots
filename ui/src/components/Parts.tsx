@@ -35,12 +35,17 @@ export function ChartPartControls(p: {
   spec: Spec;
   part: ChartPart;
   put: Put<Spec>;
-  onGone: () => void;
+  onDone: () => void;
 }) {
   const { spec, part, put } = p;
   if (part.k === "title")
     return (
-      <Words label="Title" value={titleOf(spec)} onChange={(t) => put(titled(spec, t), "title")} />
+      <Words
+        label="Title"
+        value={titleOf(spec)}
+        onChange={(t) => put(titled(spec, t), "title")}
+        onDone={p.onDone}
+      />
     );
   if (part.k === "axis") {
     const { axis, type, ends } = part;
@@ -52,6 +57,7 @@ export function ChartPartControls(p: {
           label="Name of the axis"
           value={axisTitle(spec, axis)}
           onChange={(t) => put(axisNamed(spec, axis, t), axis)}
+          onDone={p.onDone}
         />
         {ends && (
           <>
@@ -77,6 +83,7 @@ export function ChartPartControls(p: {
             label="Words"
             value={text}
             onChange={(t) => put(markWritten(spec, mark, t === "" ? " " : t), `mark ${mark.i}`)}
+            onDone={p.onDone}
           />
         )}
         <Colours
@@ -89,7 +96,7 @@ export function ChartPartControls(p: {
             className="part-delete"
             onClick={() => {
               put(unmarked(spec, mark));
-              p.onGone();
+              p.onDone();
             }}
           >
             Delete
@@ -120,6 +127,7 @@ export function ChartPartControls(p: {
         value={nameOf(spec, i)}
         auto={false}
         onChange={(t) => put(renamedTrace(spec, i, t), `name ${i}`)}
+        onDone={p.onDone}
       />
       {colour !== null && (
         <Colours now={colour} onPick={(c, going) => put(recoloured(spec, i, c), going)} />
@@ -205,12 +213,12 @@ export function FlowPartControls(p: {
   put: Put<Flow>;
   /** the new box, to be named */
   onNew: (id: string) => void;
-  onGone: () => void;
+  onDone: () => void;
 }) {
   const { flow, part, put } = p;
   const gone = (next: Flow) => {
     put(next);
-    p.onGone();
+    p.onDone();
   };
   if (part.k === "node") {
     const node = flow.nodes.get(part.id);
@@ -221,6 +229,7 @@ export function FlowPartControls(p: {
           label="Words"
           value={node.text.replace(/<br\s*\/?>/g, "\n")}
           onChange={(t) => put(named(flow, part.id, t === "" ? " " : t), `node ${part.id}`)}
+          onDone={p.onDone}
         />
         <Colours
           of={PAPERS}
@@ -257,6 +266,7 @@ export function FlowPartControls(p: {
         label="Words on it"
         value={edge.text}
         onChange={(text) => put(rewired(flow, part.i, { text }), `edge ${part.i}`)}
+        onDone={p.onDone}
       />
       <div className="part-row">
         <button
@@ -282,7 +292,7 @@ export function MarkControls(p: {
   marks: readonly FigureMark[];
   i: number;
   put: Put<FigureMark[]>;
-  onGone: () => void;
+  onDone: () => void;
 }) {
   const m = p.marks[p.i];
   if (!m) return null;
@@ -293,6 +303,7 @@ export function MarkControls(p: {
           label="Words"
           value={m.t}
           onChange={(t) => p.put(p.marks.with(p.i, { ...m, t: t === "" ? " " : t }), `mark ${p.i}`)}
+          onDone={p.onDone}
         />
       )}
       <Colours now={m.c} onPick={(c, going) => p.put(p.marks.with(p.i, { ...m, c }), going)} />
@@ -302,7 +313,7 @@ export function MarkControls(p: {
           className="part-delete"
           onClick={() => {
             p.put(p.marks.toSpliced(p.i, 1));
-            p.onGone();
+            p.onDone();
           }}
         >
           Delete
