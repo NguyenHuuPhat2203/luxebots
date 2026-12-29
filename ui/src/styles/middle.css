@@ -16,8 +16,9 @@
 .mdot.waits { background: var(--accent); }
 .mdot.works { background: var(--success); }
 .madd { flex: none; }
-.madd .ib { width: 38px; height: 38px; }
-.madd .pop-panel { left: 0; right: auto; width: 200px; }
+/* under the plus; to its left when the strip is full and there is no room */
+.madd > .ib { width: 38px; height: 38px; anchor-name: --plus; }
+.madd .pop-panel { position-anchor: --plus; inset: calc(anchor(bottom) + var(--s-1)) auto auto anchor(left); position-try-fallbacks: flip-inline; width: 200px; padding: 6px; }
 .mbody { position: relative; flex: 1; min-height: 0; }
 .mpanel { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
 .mpanel[data-away] { visibility: hidden; } /* it keeps its size: nothing in it moves while it is away */

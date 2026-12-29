@@ -229,11 +229,11 @@ details.card[open] > summary::after { transform: rotate(45deg); }
 .pop-list .export a { display: block; padding: 4px var(--s-2); text-align: center; border: 1px solid var(--border2); border-radius: var(--r-sm); color: var(--fg); text-decoration: none; }
 .pop-list .export a:hover, .pop-list .export a:focus-visible { background: var(--pill-bg); }
 
-/* a menu's items, in the View menu and in the tab menu of the panes (panes.css) */
+/* a menu's items: the View menu, the tab menu of the panes (panes.css) and the plus of the middle column (middle.css) */
 .view-menu { position: relative; }
 .bar-right .view-menu .pop-panel { right: 0; width: 210px; display: flex; flex-direction: column; padding: 6px; }
-.pmenu button, .view-menu .pop-panel button { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 38px; padding: 0 10px; border-radius: 7px; background: transparent; font: var(--t-label) var(--sans); color: var(--fg); text-align: left; }
-.pmenu button:hover:not(:disabled), .pmenu button:focus-visible, .view-menu .pop-panel button:hover:not(:disabled), .view-menu .pop-panel button:focus-visible { background: var(--raised); outline-offset: -2px; }
+.pmenu button, :is(.view-menu, .madd) .pop-panel button { display: flex; align-items: center; justify-content: space-between; width: 100%; height: 38px; padding: 0 10px; border-radius: 7px; background: transparent; font: var(--t-label) var(--sans); color: var(--fg); text-align: left; }
+.pmenu button:hover:not(:disabled), .pmenu button:focus-visible, :is(.view-menu, .madd) .pop-panel button:hover:not(:disabled), :is(.view-menu, .madd) .pop-panel button:focus-visible { background: var(--raised); outline-offset: -2px; }
 .pmenu .icon, .view-menu .pop-panel .icon { font-size: 18px; }
 .view-menu hr { width: calc(100% - 12px); margin: 6px; border: 0; border-top: 1px solid var(--border); }
 .need-dot { display: inline-block; flex: none; width: 8px; height: 8px; margin: 0 4px; border-radius: 50%; background: var(--accent); }
