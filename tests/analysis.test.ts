@@ -3,8 +3,15 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { BrainError } from "../src/brains/brain.ts";
 import { type Changed, Originals } from "../src/chat/originals.ts";
-import type { BrainRequest, BrainResult } from "../src/core/domain.ts";
+import {
+  type BrainRequest,
+  type BrainResult,
+  newBrainResult,
+  newTraceEvent,
+  type Trace,
+} from "../src/core/domain.ts";
 import type { ChangeBody, Chat } from "../src/core/wire.ts";
 import { fork } from "../src/ui/project.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
@@ -22,6 +29,41 @@ class Seen extends Writer {
   ): Promise<BrainResult> {
     if (request.claude_code) this.runs.push(request);
     return super.run(request, trace, signal);
+  }
+}
+
+/** An analyst that prints `printed` and gives `answers` one after the other, and the reader of them, who says `found`. */
+class Answering extends Writer {
+  printed = "city  total\nHue   40\nHanoi 25";
+  answers: string[] = [];
+  /** what the reader finds wrong at each look; null: it cannot be asked */
+  found: (string | null)[] = [];
+  readonly looks: string[] = [];
+  /** what the analyst read when it wanted to stop */
+  readonly sent: (string | null)[] = [];
+
+  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
+    if (request.output_schema?.properties && "wrong" in Object(request.output_schema.properties)) {
+      this.looks.push(request.instruction);
+      const wrong = this.found.shift();
+      if (wrong === null) throw new BrainError("no budget is left");
+      return newBrainResult({
+        session_id: "s-c",
+        text: "",
+        structured: { wrong: wrong ?? "" },
+        cost_usd: 0.01,
+      });
+    }
+    if (!request.claude_code) return super.run(request, trace);
+    trace?.(newTraceEvent({ kind: "tool_use", text: "python totals.py", tool: "Bash", call: "1" }));
+    trace?.(newTraceEvent({ kind: "tool_result", text: this.printed, tool: "Bash", call: "1" }));
+    for (const answer of this.answers) {
+      const back = (await request.before_stop?.(false, answer)) ?? null;
+      this.sent.push(back);
+      if (back === null) break;
+    }
+    trace?.(newTraceEvent({ kind: "result", text: "", input: { cost_usd: 0.5 } }));
+    return newBrainResult({ session_id: "s-dev", text: "", cost_usd: 0.5 });
   }
 }
 
@@ -217,5 +259,72 @@ test("test_an_analysis_task_works_as_an_analyst_for_good_and_leaves_the_raw_data
     assert.equal(chats.find((c) => c.id === CHAT)?.analysis, true);
   } finally {
     await server.close();
+  }
+});
+
+test("test_an_analysis_answer_that_contradicts_its_numbers_goes_back_once_and_then_the_human_is_told", async () => {
+  const wrong = "It says Hanoi sold the most; the table has Hue 40, Hanoi 25.";
+  const cases: {
+    answers: string[];
+    found?: (string | null)[];
+    mode?: "analysis" | "one";
+    looks: number;
+    sent: RegExp[];
+    said: RegExp[];
+  }[] = [
+    { answers: ["Hue sold most: 40."], looks: 1, sent: [], said: [] },
+    { answers: ["Which file do you mean?"], looks: 0, sent: [], said: [] }, // no number in it
+    { answers: ["Hanoi leads: 25."], mode: "one", looks: 0, sent: [], said: [] }, // no analysis
+    {
+      answers: ["Hanoi leads: 25.", "Correction: Hue leads, 40."],
+      found: [wrong],
+      looks: 2,
+      sent: [/^\[luxebots\] .*Hue 40, Hanoi 25/],
+      said: [/goes back to the agent: It says Hanoi/],
+    },
+    {
+      answers: ["Hanoi leads: 25.", "It stands: 25.", "never asked for: 1"],
+      found: [wrong, wrong],
+      looks: 2,
+      sent: [/^\[luxebots\]/],
+      said: [/goes back to the agent/, /before you use it.* It says Hanoi/],
+    },
+    { answers: ["Hue: 40."], found: [null], looks: 1, sent: [], said: [/not checked.*no budget/] },
+  ];
+  for (const c of cases) {
+    freshHome();
+    const dir = tmpDir();
+    const repo = path.join(dir, "repo");
+    mkdirSync(repo);
+    const brain = new Answering(repo);
+    brain.answers = c.answers;
+    brain.found = [...(c.found ?? [])];
+    const { project } = personalApp(dir, brain, { repo });
+    const mode = c.mode ?? "analysis";
+    await project.lobby.say("which city sold most?", { chat: CHAT, mode }).promise;
+    await project.orch.waitIdle();
+    const name = c.answers[0];
+    assert.equal(brain.looks.length, c.looks, name);
+    const back = brain.sent.filter((s) => s !== null);
+    assert.equal(back.length, c.sent.length, name);
+    for (const [i, r] of c.sent.entries()) assert.match(back[i] ?? "", r);
+    const said = project.log
+      .load(CHAT)
+      .flatMap((m) => (m.type === "notify" && /answer/.test(m.text) ? [m.text] : []));
+    assert.equal(said.length, c.said.length, said.join("\n"));
+    for (const [i, r] of c.said.entries()) assert.match(said[i] ?? "", r);
+    if (c.looks > 0) {
+      assert.match(
+        brain.looks[0] ?? "",
+        /which city[\s\S]*python totals\.py[\s\S]*Hue {3}40[\s\S]*The answer:/,
+      );
+      const paid = c.looks * (c.found?.[0] === null ? 0 : 0.01);
+      const cost = project.log
+        .load(CHAT)
+        .flatMap((m) => (m.type === "trace" && m.kind === "result" ? [m.input?.cost_usd] : []));
+      assert.deepEqual(cost, [0.5 + paid]);
+    }
+    if (c.looks === 2)
+      assert.match(brain.looks[1] ?? "", /went back to the analyst because you found/);
   }
 });

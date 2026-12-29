@@ -209,6 +209,24 @@ export function costLine(c: Pick<RunCost, "cost_usd" | "tokens" | "duration_ms">
   return `$${cost}  ${tokens}k tok  ${Math.floor(c.duration_ms / 1000)}s`;
 }
 
+/**
+ * A run's result line with `extra` USD added to its cost and its cost line: what a reader beside the run cost. Any
+ * other line, or nothing to add: `ev` itself.
+ */
+export function billed(ev: TraceEvent, extra: number): TraceEvent {
+  if (ev.kind !== "result" || ev.parent !== null || ev.input === null || extra === 0) return ev;
+  const was = ev.input;
+  if (typeof was.cost_usd !== "number") return ev;
+  const input = { ...was, cost_usd: was.cost_usd + extra };
+  const line = (i: Record<string, unknown>) =>
+    costLine({
+      cost_usd: Number(i.cost_usd),
+      tokens: Number(i.tokens),
+      duration_ms: Number(i.duration_ms),
+    });
+  return { ...ev, input, text: ev.text === line(was) ? line(input) : ev.text };
+}
+
 /** The cost record of a run, for Claude and Codex alike, from the tokens it used. */
 export function runCost(
   usage: Usage,

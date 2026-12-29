@@ -290,10 +290,10 @@ class IdleClock {
     let out = request;
     const stop = request.before_stop;
     if (stop !== null) {
-      const checking = async (edited: boolean): Promise<string | null> => {
+      const checking = async (edited: boolean, said?: string): Promise<string | null> => {
         this.busy = true;
         try {
-          return await stop(edited);
+          return await stop(edited, said);
         } finally {
           this.busy = false;
           this.last = this.now();

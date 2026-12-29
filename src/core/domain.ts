@@ -344,9 +344,9 @@ export interface BrainRequest {
   readonly watch_shell: ShellWatch | null;
   /**
    * Called when the agent is about to end its turn (true: it wrote a file with a file
-   * tool in this run): a text sends it back to work with that text, null lets it stop.
+   * tool in this run; `said`: its last words, the answer): a text sends it back to work with that text, null lets it stop.
    */
-  readonly before_stop: ((wroteFile: boolean) => Promise<string | null>) | null;
+  readonly before_stop: ((wroteFile: boolean, said?: string) => Promise<string | null>) | null;
   /**
    * Which tool calls wait for a human (`approval`, see `needsApproval`) and how they are
    * asked: `can_use_tool` gets the tool and its input and answers null to let it run, or why
