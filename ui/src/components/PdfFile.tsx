@@ -6,7 +6,7 @@ import type { Spot } from "../files.ts";
 import { type Doc, openPdf, type PageLink, pictureOf, placeOf, readPage } from "../pdf.ts";
 import type { Box } from "../pdfparts.ts";
 import { findIn, labelOf, threadsOf } from "../pdftalk.ts";
-import type { Choice, Mark } from "../pdfwords.ts";
+import { type Choice, type Mark, marksOf, whereSaid } from "../pdfwords.ts";
 import { fileAt, tagOf } from "../useFileText.ts";
 import { useStoredText } from "../useStored.ts";
 import Icon from "./Icon.tsx";
@@ -91,6 +91,8 @@ export default function PdfFile(p: {
   const [open, setOpen] = useState(() => seen.get(key)?.open ?? null);
   // the picture the question picked last carries, and where on its page the hand let go
   const [fresh, setFresh] = useState<{ thread: string; picture: Box; x: number } | null>(null);
+  const [shown, setShown] = useState<Mark[]>([]); // what the page an answer named was opened for
+  const [back, setBack] = useState<number | null>(null); // where the human was before a link led away, as `Seen.at`
   const [over, setOver] = useStoredText("pdf-over", "word"); // what the mouse takes: a "word" or the "paragraph"
   const [, typed] = useState(0);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
@@ -203,6 +205,15 @@ export default function PdfFile(p: {
     (n: number, y = 0, room_ = 0) => host?.scrollTo({ top: tops[n - 1] + y * scale - GAP - room_ }),
     [host, tops, scale],
   );
+  /** Goes where a link leads; the way back is kept. */
+  const lead = useCallback(
+    (n: number, y: number, room_ = 0) => {
+      const from = stand.current;
+      setBack((was) => was ?? from);
+      go(n, y, room_);
+    },
+    [go],
+  );
   const size = (by: number) => setZoom(Math.min(6, Math.max(0.2, scale * by)));
   const sizing = useRef(size);
   sizing.current = size;
@@ -257,12 +268,27 @@ export default function PdfFile(p: {
     (to: NonNullable<PageLink["to"]>) => {
       if (doc)
         void placeOf(doc.doc, to).then(
-          (at) => at && go(at.page, at.y),
+          (at) => at && lead(at.page, at.y),
           () => {},
         );
     },
-    [doc, go],
+    [doc, lead],
   );
+  const show = async (n: number, near: string[]) => {
+    if (!doc) return;
+    const sheet = await readPage(doc.doc, n).catch(() => null);
+    const at = sheet && near.flatMap((said) => whereSaid(sheet, n, said) ?? [])[0];
+    const marks = sheet && at ? marksOf(new Map([[n, sheet]]), at) : [];
+    setShown(marks);
+    lead(n, marks[0]?.box.y ?? 0, marks.length > 0 ? 120 : 0);
+  };
+  const goBack = () => {
+    if (back === null) return;
+    const i = Math.floor(back);
+    host?.scrollTo({ top: tops[i] + (back - i) * (tops[i + 1] - tops[i]) - GAP });
+    setBack(null);
+    setShown([]);
+  };
   const ask = async (text: string) => {
     if (!open || !doc) return "";
     const first = !current;
@@ -560,7 +586,11 @@ export default function PdfFile(p: {
           asked={asked.map((t) => t.marks)}
           open={lit}
           onPick={pick}
-          onAway={() => setOpen(null)}
+          onAway={() => {
+            setOpen(null);
+            setShown([]);
+          }}
+          shown={shown}
         >
           {sizes.map((s, i) =>
             i < first || i > last ? null : (
@@ -592,6 +622,7 @@ export default function PdfFile(p: {
                 typed((n) => n + 1);
               }}
               onAsk={ask}
+              pdf={{ pages: sizes.length, show: (n, near) => void show(n, near) }}
               onNext={talk.next}
               onChat={talk.show}
               onClose={() => setOpen(null)}
@@ -601,7 +632,13 @@ export default function PdfFile(p: {
         </PdfPicker>
       </div>
       <div className="pdf-foot">
-        <p>Click to ask about it, or hold the button and drag over the words you mean.</p>
+        {back === null ? (
+          <p>Click to ask about it, or hold the button and drag over the words you mean.</p>
+        ) : (
+          <button type="button" onClick={goBack}>
+            <Icon name="chevron-left" /> Back to page {Math.floor(back) + 1}
+          </button>
+        )}
         <fieldset className="seg" aria-label="What the mouse takes">
           {(["word", "paragraph"] as const).map((o) => (
             <label key={o}>

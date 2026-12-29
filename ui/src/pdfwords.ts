@@ -233,6 +233,34 @@ export function marksOf(sheets: Sheets, pick: Pick): Mark[] {
   return out;
 }
 
+/** Words as they are looked for: spaces, line ends, hyphens and the shape of a quotation mark do not count. */
+export const bare = (s: string): string =>
+  s
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/[\s\u00ad\u2010-\u2015-]/g, "");
+
+/** Where words said to stand on a page do; of words with a gap ("…") the longest stretch counts. */
+export function whereSaid(sheet: Sheet, page: number, said: string): Pick | null {
+  const wanted = said
+    .split(/…|\.\.\.|\[…\]/)
+    .map((s) => bare(s).replace(/^[.,;:]+|[.,;:]+$/g, ""))
+    .reduce((a, b) => (b.length > a.length ? b : a), "");
+  if (wanted.length < 3) return null;
+  let all = "";
+  const starts = sheet.words.map((w) => {
+    const from = all.length;
+    all += bare(w.text);
+    return from;
+  });
+  const at = all.indexOf(wanted);
+  if (at < 0) return null;
+  const word = (n: number) => ({ page, i: starts.findLastIndex((s) => s <= n) });
+  return { from: word(at), to: word(at + wanted.length - 1) };
+}
+
 /** What a question about a pick carries. */
 export function choiceOf(sheets: Sheets, pick: Pick): Choice | null {
   if ("part" in pick) {

@@ -49,6 +49,8 @@ export default function PdfPicker(p: {
   style: CSSProperties;
   asked: readonly (readonly Mark[])[];
   open: readonly Mark[];
+  /** what an answer leads to */
+  shown: readonly Mark[];
   /** `x`: where on its page the hand let go */
   onPick: (choice: Choice, x: number) => void;
   /** a press on the pages: what is open there is done with */
@@ -233,6 +235,7 @@ export default function PdfPicker(p: {
       {p.children}
       {p.asked.map((marks, i) => layer("was", marks, `was ${i}`))}
       {layer("now", held ?? p.open)}
+      {layer("now", p.shown)}
       {over && !held && layer("over", over.marks, over.key)}
     </div>
   );

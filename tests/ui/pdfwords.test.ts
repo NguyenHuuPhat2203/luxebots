@@ -10,6 +10,7 @@ import {
   type Sheet,
   startAt,
   under,
+  whereSaid,
   wordAt,
   wordsOf,
 } from "../../ui/src/pdfwords.ts";
@@ -183,4 +184,13 @@ test("test_a_drag_takes_the_words_between_two_points_either_way_and_over_pages",
     ],
     [true, true, true, false, false, false],
   );
+});
+
+test("test_words_an_answer_quotes_are_found_on_their_page", () => {
+  const found = (said: string) => words(whereSaid(SHEET, 1, said));
+  assert.equal(found("Two attention"), "two attention"); // over the line the word was cut at
+  assert.equal(found("…two attention all."), "two attention all");
+  assert.equal(found("two … attention all"), "attention all"); // the longest stretch without a gap
+  assert.equal(found("two ideas"), null);
+  assert.equal(found("..."), null);
 });

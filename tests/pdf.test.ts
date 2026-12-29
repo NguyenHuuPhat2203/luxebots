@@ -114,7 +114,10 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
     await until(() => brain.runs.length === 1);
     const asked = brain.runs[0].instruction;
     assert.match(asked, /page 3 of the PDF "docs\/a\.pdf"/);
-    assert.match(asked, /> Figure 1: The model\.\n> Two stacks\.\n\nWhy two\?/);
+    assert.match(
+      asked,
+      /> Figure 1: The model\.\n> Two stacks\.\n\nTheir question, .*:\n\nWhy two\?$/,
+    );
 
     // asked while the agent works: it waits for a turn of its own, and the queue says where it belongs
     const more = { ...at, quote: "" };
@@ -131,7 +134,7 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
     await until(() => brain.runs.length === 2);
     assert.match(
       brain.runs[1].instruction,
-      /the same place as before: "Figure 1"[^>]*\n\nAnd the left\?/,
+      /the same place as before: "Figure 1"[^>]*\n\nAnd the left\?$/,
     );
     // words chosen over two pages, and what they stand in
     const chosen: PdfSpot = {
@@ -148,16 +151,26 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
     assert.match(third, /pages 3 to 4 of .* words they chose: "of the values"/);
     assert.match(
       third,
-      /> of the values\n\nThey stand in:\n> A weighted sum\n> \n> of the values\.\n\nWhich\?/,
+      /> of the values\n\nThey stand in:\n> A weighted sum\n> \n> of the values\.\n\nTheir question, .*:\n\nWhich\?$/,
     );
     const kept = project.log.load(CHAT).findLast((m) => m.type === "human") as { about?: PdfSpot };
     assert.deepEqual(kept.about, chosen);
+
+    // the button's words are English: the answer is in the language the human wrote in before
+    const explain = "Explain this in plain words.";
+    for (const [i, id] of ["q4", "q5"].entries()) {
+      assert.equal((await send({ text: explain, about: chosen, id })).status, 200);
+      await until(() => brain.runs.length === 4 + i);
+      assert.match(brain.runs[3 + i].instruction, /typed before, which was: "Which\?"$/);
+    }
 
     // the human's own words are what the chat shows
     assert.deepEqual(said(), [
       ["Why two?", "t1", at.quote],
       ["And the left?", "t1", ""],
       ["Which?", "t2", "of the values"],
+      [explain, "t2", "of the values"],
+      [explain, "t2", "of the values"],
     ]);
 
     for (const wrong of [

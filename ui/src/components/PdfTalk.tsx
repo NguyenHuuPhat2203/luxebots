@@ -18,6 +18,8 @@ export default function PdfTalk(p: {
   onTyped: (text: string) => void;
   /** sends a question -> why it was not taken, or "" */
   onAsk: (text: string) => Promise<string>;
+  /** the PDF's pages, and what shows one an answer names */
+  pdf: { pages: number; show: (page: number, near: string[]) => void };
   onNext: () => void;
   onChat: () => void;
   onClose: () => void;
@@ -53,6 +55,13 @@ export default function PdfTalk(p: {
       removeEventListener("pointerdown", off);
     };
   }, []);
+  const pdf = {
+    pages: p.pdf.pages,
+    show: (page: number, near: string[]) => {
+      follows.current = false; // the human looks elsewhere now
+      p.pdf.show(page, near);
+    },
+  };
   const last = asked.at(-1);
   // biome-ignore lint/correctness/useExhaustiveDependencies: new words are the trigger
   useEffect(() => {
@@ -94,7 +103,7 @@ export default function PdfTalk(p: {
           {asked.map((a) => (
             <div key={a.id}>
               <p className="pdf-ask">{a.ask}</p>
-              {a.answer !== "" && <Markdown text={a.answer} />}
+              {a.answer !== "" && <Markdown text={a.answer} pdf={pdf} />}
               {a.state === "queued" && (
                 <p className="pdf-note" role="status">
                   {state.paused

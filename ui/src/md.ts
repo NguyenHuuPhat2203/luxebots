@@ -7,7 +7,9 @@ export type Inline =
   | { t: "code"; v: string }
   | { t: "strong" | "em" | "del"; c: Inline[] }
   | { t: "link"; href: string; c: Inline[] }
-  | { t: "image"; src: string; alt: string };
+  | { t: "image"; src: string; alt: string }
+  /** a page of the PDF asked about, put in by `cites.ts`; `near`: the words quoted near it */
+  | { t: "page"; page: number; near: string[]; v: string };
 
 export type Align = "left" | "center" | "right" | null;
 export type Item = { check: boolean | null; c: Inline[]; blocks: Block[] };
@@ -321,10 +323,11 @@ export function inline(s: string): Inline[] {
 
 const count = (s: string, ch: string) => s.split(ch).length - 1;
 
-const plain = (nodes: Inline[]): string =>
+/** The words of inline nodes, without a link's label. */
+export const plain = (nodes: Inline[]): string =>
   nodes
     .map((n) =>
-      n.t === "text" || n.t === "code"
+      n.t === "text" || n.t === "code" || n.t === "page"
         ? n.v
         : n.t === "image"
           ? n.alt

@@ -408,14 +408,14 @@ export type Steered = { told: true } | { told: false; turn: Handle<void> };
  * typed (default now). `about`: the part of a PDF it asks about, for the log. A told steer carries the `editorContext` too, which a turn reads with its words.
  */
 export function steer(
-  p: Pick<Project, "lobby" | "steering" | "channels" | "queue">,
+  p: Pick<Project, "lobby" | "steering" | "channels" | "queue" | "log">,
   chat: string,
   text: string,
   opts: SayOptions & { shown?: string; at?: number; about?: PdfSpot } = {},
 ): Steered {
   const { id = randomUUID(), shown = text, at, about, ...say } = opts;
   const images = opts.images ?? [];
-  const asked = about ? askedIn(about, text) : text;
+  const asked = about ? askedIn(about, text, p.log.said(chat, 10)) : text;
   const read = opts.editorContext ? `${asked}\n\n${opts.editorContext}` : asked;
   const told = p.steering.tell(chat, read, { id, images });
   // the owner's own turn keeps a point to fork from; a steer is read inside a turn that began before it
@@ -792,7 +792,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
         fork: true,
         about: item.about,
       });
-      lobby.say(item.about ? askedIn(item.about, item.text) : item.text, {
+      lobby.say(item.about ? askedIn(item.about, item.text, log.said(chat, 10)) : item.text, {
         chat,
         id: item.id,
         model: item.model,
@@ -815,7 +815,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
     w.rewinds,
   );
   const subagents = new Subagents(fleet, steering, orch, (chat, text, { shown, kit }) =>
-    steer({ lobby, steering, channels, queue }, chat, text, { kit, shown }),
+    steer({ lobby, steering, channels, queue, log }, chat, text, { kit, shown }),
   );
   return { analyses, changes, copies, approvals, steering, lobby, queue, context, subagents };
 }

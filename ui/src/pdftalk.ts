@@ -2,6 +2,7 @@
 // pure, node checks it (tests/ui/pdftalk.test.ts).
 import type { ChannelMsg, PdfSpot, QueueView } from "../../src/core/wire.ts";
 import type { Box, Piece } from "./pdfparts.ts";
+import { bare } from "./pdfwords.ts";
 
 /** One question. `queued`: another turn of the chat runs first; `note`: what the chat said when no answer came. */
 export type Asked = {
@@ -70,8 +71,6 @@ export function threadsOf(
       put(c.about, { id: c.id, ask: c.text, answer: "", state: "queued", note: "" });
   return [...out.values()];
 }
-
-const bare = (s: string) => s.toLowerCase().replace(/[\s\u00ad-]/g, "");
 
 /** Where `words` stand among a page's runs, each place as the boxes that cover it. Spaces, line ends and hyphens do not count. */
 export function findIn(pieces: readonly Piece[], words: string): Box[][] {
