@@ -614,7 +614,15 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
       });
       await brain.run(ask);
       await brain.run(
-        { ...ask, claude_code: false, tools: [], functions: [], subagents: [] },
+        {
+          ...ask,
+          claude_code: false,
+          tools: [],
+          functions: [],
+          subagents: [],
+          max_calls: 1,
+          output_schema: { type: "object" },
+        },
         () => {},
       );
     });
@@ -642,6 +650,7 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
     assert.equal(o.permissionMode, "acceptEdits");
     assert.ok(o.abortController instanceof AbortController);
     assert.equal(plain.systemPrompt, "be brief");
+    assert.equal(plain.maxTurns, 3); // one look that answers in a shape has room to hand it over
     assert.deepEqual(plain.settingSources, []);
     assert.equal(plain.hooks, undefined);
     // the login's claude.ai connectors stay off, and a run that is not Claude Code's keeps no notes
