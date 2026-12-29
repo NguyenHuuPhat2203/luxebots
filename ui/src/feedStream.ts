@@ -63,7 +63,10 @@ export function makeHandlers(d: Moves): {
     },
     state: line,
     fork: line,
-    reset: line,
+    reset: () => {
+      d.refreshSoon(); // a chat deleted in another window
+      return "line";
+    },
     project: line,
     ask: line,
     decision: line,
@@ -77,14 +80,15 @@ export type Lines = {
   setRate: (rate: RateLimit) => void;
   applySlipBatch: (batch: readonly ChannelMsg[]) => void;
   refreshFeatures: () => void | Promise<void>;
+  /** the server shows another project now (the picker, or an editor's turn) */
+  onProject: () => void;
 };
 
 /** One update per frame from a batch of lines. */
 function flushOf(d: Lines) {
   return (batch: ChannelMsg[]) => {
-    // `project`: the server now shows another repo (picker or an editor turn): start over.
-    if (batch.some((m) => m.type === "project")) location.reload();
-    // `reset` (/clear, /delete): forget that channel's lines; history reloads on next select.
+    if (batch.some((m) => m.type === "project")) d.onProject();
+    // `reset` (/clear, /delete, a deleted chat): forget that channel's lines; history reloads on next select.
     for (const id of resets(batch)) d.loaded.current.delete(id);
     d.setMsgs((p) => applyBatch(p, batch));
     d.applySlipBatch(batch);
@@ -113,7 +117,7 @@ export function useFeedStream(
     Resync & { listeners: RefObject<Set<(m: ChannelMsg) => void>>; refreshChats: () => void },
 ) {
   const { listeners, refreshChats, loadConns, applyJob, applyQueue, applyTurn, markRead } = d;
-  const { loaded, setMsgs, setRate, applySlipBatch, refreshFeatures } = d;
+  const { loaded, setMsgs, setRate, applySlipBatch, refreshFeatures, onProject } = d;
   const { resyncJobs, refreshSlips, refreshQueues, resyncChats } = d;
   useEffect(() => {
     let chatTimer = 0;
@@ -130,7 +134,7 @@ export function useFeedStream(
       refreshSoon,
     });
     const gathering = coalesce(
-      flushOf({ loaded, setMsgs, setRate, applySlipBatch, refreshFeatures }),
+      flushOf({ loaded, setMsgs, setRate, applySlipBatch, refreshFeatures, onProject }),
     );
     const close = openStream({
       onMessage: (m) => {
@@ -164,6 +168,7 @@ export function useFeedStream(
     setRate,
     applySlipBatch,
     refreshFeatures,
+    onProject,
     resyncJobs,
     refreshSlips,
     refreshQueues,

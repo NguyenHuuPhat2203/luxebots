@@ -45,11 +45,31 @@ export function useNav(show: (id: PaneId) => void, repo: string) {
     },
     [setSelected],
   );
+  /** `chat` was deleted: Back and Forward pass it by, and a new task takes its place on screen. */
+  const forget = (chat: string) => {
+    if (chat === selected) newChat();
+    setTrail((t) => {
+      const left = (chats: string[]) => chats.filter((c) => c !== chat);
+      const before = left(t.chats.slice(0, t.at + 1));
+      return { chats: [...before, ...left(t.chats.slice(t.at + 1))], at: before.length - 1 };
+    });
+  };
   const clearJump = useCallback(() => setJump(null), []);
   /** null: nowhere to go that way */
   const back = trail.at > 0 ? walk(-1) : null;
   const forward = trail.at < trail.chats.length - 1 ? walk(1) : null;
-  return { selected, setSelected, newChat, back, forward, jump, jumpTo, openHit, clearJump };
+  return {
+    selected,
+    setSelected,
+    newChat,
+    back,
+    forward,
+    jump,
+    jumpTo,
+    openHit,
+    clearJump,
+    forget,
+  };
 }
 
 export type Nav = ReturnType<typeof useNav>;

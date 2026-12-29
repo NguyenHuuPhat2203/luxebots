@@ -159,6 +159,7 @@ export const LIVE = [
   "decision",
   "reset",
   "connections",
+  "project",
   "turn",
   "job",
   "delivered",

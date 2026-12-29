@@ -20,7 +20,7 @@ import {
   sse,
 } from "../http.ts";
 import { MAX_IMAGE_BYTES, MAX_IMAGES, MAX_PDF_BYTES } from "../images.ts";
-import { fork, type Project, steer } from "../project.ts";
+import { deleteChat, fork, type Project, steer } from "../project.ts";
 import { folderRefusal, type Server } from "../projects.ts";
 
 /** Composer value -> explicit pick, or null when the router should decide (auto, empty, or no model name). */
@@ -111,6 +111,12 @@ export function chatRoutes(
     const p = projects.for(user, ws);
     projects.use(p);
     sendJson(res, { ok: true, repo: projects.label(p) });
+  }
+
+  /** `POST /api/projects/remove` `{repo}`: off the list; its folder and its tasks stay. */
+  async function removeProject(req: Req, res: ServerResponse): Promise<void> {
+    const why = projects.remove(field(await req.json(), "repo"));
+    sendJson(res, why === null ? { ok: true } : { error: why }, why === null ? 200 : 409);
   }
 
   /** The one input: `/commands` go to the harness, everything else to the lobby. */
@@ -322,6 +328,16 @@ export function chatRoutes(
     }
   }
 
+  /** `POST /api/chats/delete` `{chat}`: for good. */
+  async function removeChat(req: Req, res: ServerResponse): Promise<void> {
+    const { chat } = await req.json();
+    if (typeof chat !== "string" || chatSource(chat, apps.keys()) === null) {
+      throw new BadRequest(`no task: ${chat}`); // "" is one: the web's first chat
+    }
+    const why = await deleteChat(cur(req), chat);
+    sendJson(res, why === null ? { ok: true } : { error: why }, why === null ? 200 : 409);
+  }
+
   /** The composer's `@` list: files of the project's repo. */
   async function files(req: Req, res: ServerResponse): Promise<void> {
     sendJson(res, await searchFiles(cur(req).repo, (req.query.get("q") ?? "").trim()));
@@ -332,6 +348,7 @@ export function chatRoutes(
     [["GET"], /^\/api\/status$/, status],
     [["POST"], /^\/api\/project$/, switchProject],
     [["GET"], /^\/api\/projects$/, projectList],
+    [["POST"], /^\/api\/projects\/remove$/, removeProject],
     [["POST"], /^\/api\/lobby$/, say],
     [["POST"], /^\/api\/lobby\/stop$/, stop],
     [["POST"], /^\/api\/lobby\/withdraw$/, withdraw],
@@ -340,6 +357,7 @@ export function chatRoutes(
     [["POST"], /^\/api\/queue\/take$/, queueTake],
     [["GET"], /^\/api\/chats$/, chatList],
     [["POST"], /^\/api\/chats\/fork$/, forkChat],
+    [["POST"], /^\/api\/chats\/delete$/, removeChat],
     [["GET"], /^\/api\/files$/, files],
     [["GET"], /^\/api\/jobs$/, jobs],
     [["POST"], /^\/api\/agents\/stop$/, agent("stop")],

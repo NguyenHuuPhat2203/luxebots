@@ -325,3 +325,60 @@ test("test_a_copy_that_cannot_be_made_stops_the_task_before_it_touches_the_folde
     await s.server.close();
   }
 });
+
+test("test_a_deleted_task_takes_its_own_copy_along_and_leaves_what_others_share_or_its_human_has_not_decided", async () => {
+  const e = await setUp();
+  let s = await e.open();
+  const remove = (chat: unknown = CHAT) => s.post("/api/chats/delete", { chat });
+  try {
+    assert.equal((await remove("")).status, 200); // the web's first chat, with nothing in it
+    for (const bad of [null, "0f3a9c", "nobody:1"]) assert.equal((await remove(bad)).status, 400);
+
+    await s.turn({ "a.txt": "changed\r\n" }, "first", { place: "copy" });
+    await s.answer(true);
+    await s.turn({ "b.txt": "b\r\n" }, "second");
+    const dir = (await s.row())?.copy?.dir ?? "";
+    const row = s.project.log.load(CHAT).find((m) => m.type === "human" && m.text === "second")?.id;
+    const fork = (await s.post("/api/chats/fork", { channel: CHAT, message: row })).body.channel;
+
+    // at work, or with a change in a copy that a fork shares: it stays, whole
+    e.brain.hang = true;
+    const running = s.project.lobby.say("go", { chat: fork });
+    await e.brain.hanging.promise;
+    assert.match((await remove(fork)).body.error, /still at work/);
+    s.project.lobby.stop(fork);
+    await running.promise.catch(() => {});
+    e.brain.hang = false;
+    const undecided = await remove();
+    assert.deepEqual([undecided.status, /not decided/.test(undecided.body.error)], [409, true]);
+    assert.ok((await s.row()) && s.slip());
+
+    // the fork goes, the copy stays; then nobody shares it, and the task goes with its copy and its waiting change
+    assert.equal((await remove(fork)).status, 200);
+    assert.ok(existsSync(dir));
+    assert.deepEqual(s.project.copies?.sharing(CHAT), [CHAT]);
+    assert.equal((await remove()).status, 200);
+    const left = async () => {
+      assert.deepEqual(await s.get("/api/chats"), []);
+      assert.deepEqual(await s.get(`/api/log?channel=${CHAT}`), []);
+      assert.deepEqual((await s.get<{ slips: unknown[] }>("/api/slips")).slips, []);
+      assert.equal(s.project.copies?.view(CHAT), null);
+      assert.deepEqual(s.project.copies?.branches(), []);
+    };
+    await left();
+    assert.ok(!existsSync(dir));
+    assert.equal(git(e.repo, "branch", "--list", "luxebots/*"), "");
+    assert.equal(e.read("a.txt"), "changed\r\n"); // what was brought into the folder is the folder's
+    await s.server.close();
+    s = await e.open();
+    await left();
+
+    // a task in the folder itself: its files are the folder's
+    await s.turn({ "a.txt": "again\r\n" }, "in the folder");
+    assert.equal((await remove()).status, 200);
+    await left();
+    assert.equal(e.read("a.txt"), "again\r\n");
+  } finally {
+    await s.server.close();
+  }
+});

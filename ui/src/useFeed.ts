@@ -26,8 +26,8 @@ import {
  *  `checkJobs` are the harness's own jobs (its checks), the latest `job` message of each (no line of any transcript;
  *  `GET /api/jobs` at the start, and again after the stream reconnects). `queues` are the server's follow-up queues, one
  *  per chat that has cards (the stream's `queue` messages, no line of any transcript; `GET /api/queues` at the start and
- *  again after the stream reconnects). */
-export function useFeed(status: StatusBody | null) {
+ *  again after the stream reconnects). `onProject` (stable): the server shows another project now, which this feed is not of. */
+export function useFeed(status: StatusBody | null, onProject: () => void) {
   const [msgs, setMsgs] = useState<ChannelMsg[]>([]);
   const [rate, setRate] = useState<RateLimit | null>(status?.rate_limit ?? null);
   const [me] = useState<Me | null>(
@@ -96,6 +96,7 @@ export function useFeed(status: StatusBody | null) {
     setRate,
     applySlipBatch,
     refreshFeatures,
+    onProject,
     resyncJobs,
     refreshSlips,
     refreshQueues,

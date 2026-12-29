@@ -21,6 +21,10 @@ export class Background {
     return handle;
   }
 
+  get idle(): boolean {
+    return this.tasks.size === 0;
+  }
+
   async waitIdle(): Promise<void> {
     while (this.tasks.size > 0) {
       await Promise.allSettled([...this.tasks].map((h) => h.promise));

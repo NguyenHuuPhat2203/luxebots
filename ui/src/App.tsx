@@ -36,7 +36,7 @@ import { SIDE, sideWidth } from "./float";
 import { chatOnly, type PaneId } from "./panes";
 import { startAddress, storeKey } from "./preview";
 import { slipSays } from "./slips";
-import { CHAT, fileTab, type Tab as MiddleTab } from "./tabs";
+import { CHAT, fileTab, type Tab as MiddleTab, tabsKey } from "./tabs";
 import { unsaved } from "./unsaved";
 import {
   hiddenTabs,
@@ -66,11 +66,12 @@ import "./styles/dock.css";
  *  the middle column (`Middle`: the chat, and what is open beside it, `useTabs`) and the panes; where those sit is `usePanes`, what the open chat shows is `useChatView`, what happens when a message is
  *  sent is `useSending`, how the chat scrolls is `Log`.
  *  In a browser beside the desktop app (`channel`) the page is one more chat channel: the tasks, the chat, its slips and
- *  the change they ask about; the other tools, the agents' memory and the settings are the app's. */
-export default function App(p: { status: StatusBody | null }) {
+ *  the change they ask about; the other tools, the agents' memory and the settings are the app's.
+ *  An App is one project's: when the server shows another, `onProject` (stable) puts a new one in its place. */
+export default function App(p: { status: StatusBody | null; onProject: () => void }) {
   const [status, setStatus] = useState(p.status);
   const channel = !desktop && (p.status?.app ?? false);
-  const feed = useFeed(p.status);
+  const feed = useFeed(p.status, p.onProject);
   const { features, chats, slips, turns } = feed;
   const conns = channel ? null : feed.conns;
   const panes = usePanes(channel);
@@ -130,6 +131,15 @@ export default function App(p: { status: StatusBody | null }) {
   const openChat = (chat: string) => {
     setSelected(chat);
     leave();
+  };
+  /** Deletes the task `chat` for good -> why the server kept it, or "". */
+  const deleteChat = async (chat: string) => {
+    const r = await post("/api/chats/delete", { chat });
+    if (!r.ok) return r.error;
+    tabs.forget(chat);
+    nav.forget(chat);
+    void feed.refreshChats();
+    return "";
   };
   const startTask = () => {
     if (!view.fresh) newChat();
@@ -382,6 +392,7 @@ export default function App(p: { status: StatusBody | null }) {
   const changes = (rest: Rest | null) => (
     <ChangesPane
       chat={selected}
+      noted={tabsKey(repo, selected)}
       subscribe={feed.subscribe}
       slips={slips}
       onOpenSlip={openSlip}
@@ -525,6 +536,7 @@ export default function App(p: { status: StatusBody | null }) {
                   standings={stands}
                   running={turns.running}
                   onSelect={openChat}
+                  onDelete={deleteChat}
                 />
               </ProjectRail>
               <Me

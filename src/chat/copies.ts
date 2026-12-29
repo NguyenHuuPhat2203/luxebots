@@ -306,6 +306,15 @@ export class Copies {
     });
   }
 
+  /** `chat` was deleted: it works in no copy any more. Its copy stays for the chats that share it; else `discard` it first. */
+  leave(chat: string): void {
+    const rec = this.of(chat);
+    if (rec === null) return;
+    rec.chats = rec.chats.filter((c) => c !== chat);
+    if (rec.chats.length === 0) this.recs.splice(this.recs.indexOf(rec), 1);
+    this.save();
+  }
+
   /** `fn` on the copy of `chat`, its work committed first; one at a time. */
   private async job<T>(
     chat: string,

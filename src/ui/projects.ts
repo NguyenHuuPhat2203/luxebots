@@ -1,5 +1,13 @@
 /** The projects of one process: which are built, which one each user's web UI shows. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import type { Brain } from "../brains/brain.ts";
 import { projectDir, projectsOf, userProjectDir } from "../core/home.ts";
@@ -18,6 +26,9 @@ export function folderRefusal(dir: string): string | null {
   if (!isFull(dir)) return `not a full path: ${dir}`;
   return isDir(dir) ? null : `not a directory: ${dir}`;
 }
+
+/** In the state folder of a project its human took off the list, until it is worked in again. */
+const REMOVED = "removed";
 
 /** What the routes read of the process: the registry and the objects every project shares. */
 export type Server = Omit<Shared, "editorKit" | "slots"> & {
@@ -67,13 +78,14 @@ export class Projects {
         p = buildProject(path.join(dir, "cwd"), this.brain, state, this.shared, resume);
       } else {
         p = buildProject(at, this.brain, null, this.shared, resume);
+        rmSync(path.join(projectDir(at), REMOVED), { force: true }); // worked in: back on the list
       }
       this.built.set(key, p);
     }
     return p;
   }
 
-  /** Every workspace of `user` with state under the home, plus the ones built this run. */
+  /** Every workspace of `user` with state under the home but those taken off the list, plus the ones built this run. */
   known(user: string): string[] {
     const seen = new Set<string>();
     for (const k of this.built.keys()) {
@@ -82,7 +94,8 @@ export class Projects {
     const dir = projectsOf(user);
     for (const name of existsSync(dir) ? readdirSync(dir) : []) {
       const marker = path.join(dir, name, "repo.txt");
-      if (isFile(marker)) seen.add(readFileSync(marker, "utf-8").trim());
+      if (isFile(marker) && !existsSync(path.join(dir, name, REMOVED)))
+        seen.add(readFileSync(marker, "utf-8").trim());
     }
     seen.delete("");
     return [...seen].sort();
@@ -128,7 +141,7 @@ export class Projects {
     return this.for(req.user.name, resolveReal(dir));
   }
 
-  /** Point its user's web UI (/api/*, /api/stream) at one project; the browser reloads. */
+  /** Point its user's web UI (/api/*, /api/stream) at one project; a page that is open shows it by itself. */
   use(p: Project): void {
     const old = this.current(p.user);
     if (p !== old) {
@@ -160,8 +173,26 @@ export class Projects {
       .filter((repo) => this.remote || isDir(repo))
       .map((repo) => {
         const p = this.built.get(`${user}\u0000${repo}`);
-        return { repo, waiting: p === undefined ? 0 : listSlips(p).length };
+        const waiting = p === undefined ? 0 : listSlips(p).length;
+        return { repo, waiting, removable: !this.remote && repo !== this.repo };
       });
+  }
+
+  /**
+   * Personal install: takes the project at `repo` off the list -> why it cannot be, or null. Its folder and its state
+   * stay; nothing of it runs (its routines too) until someone works in that folder again.
+   */
+  remove(repo: string): string | null {
+    const key = `\u0000${repo}`;
+    const p = this.built.get(key);
+    if (this.remote || repo === this.repo) return "this project cannot be taken off the list";
+    if (p === undefined) return `unknown project: ${repo}`;
+    if (!p.background.idle) return "an agent is still at work in this project: stop it first";
+    if (listSlips(p).length > 0) return "something waits for you in this project: answer it first";
+    if (this.current("") === p) this.use(this.for("", null));
+    writeFileSync(path.join(projectDir(repo), REMOVED), "");
+    this.built.delete(key);
+    return null;
   }
 
   /** Every project built so far. */
