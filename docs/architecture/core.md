@@ -70,6 +70,7 @@ Diagrams: [system-overview](../diagrams/system-overview.html) (the parts and who
 - `src/repo/cochange.ts` (layer 3): which files often change together, read from `git log` (`cochange(cwd)` returns a `Graph`, `coupled(pair)`), read again when HEAD changes; the conductor uses it to make a task wait.
 - `src/repo/files.ts` (layer 3): the files of a repo for the Files pane (`readSource`, `saveSource`, `makeFile`, `renameFile`, `deleteFile`, `locate`). See "The Files pane" in [web-ui.md](web-ui.md).
 - `src/repo/sqlite.ts` (layer 2): `readSqlite`: a page of rows of a table or view of a SQLite file, and `shapeOf`: its tables without a row; read only, in a process of its own.
+- `src/repo/pdf.ts` (layer 4): `pdfTool` (`read_pdf`): the words of a PDF of the repo by page, or where words stand in it, read by pdf.js in a process of its own; `askedIn`: what the model reads of a question asked in a PDF.
 - `src/repo/erd.ts` (layer 3): `erd`: the tables of a database as Mermaid's `erDiagram`, declared keys and guessed ones. Pure. See "The Canvas" in [web-ui.md](web-ui.md).
 - `src/repo/tables.ts` (layer 3): `readTable`: a page of rows of a CSV, TSV, Excel, Parquet or SQLite file. See "A table, a notebook, a page" in [web-ui.md](web-ui.md).
 - `src/repo/history.ts` (layer 4) and `src/repo/branches.ts` (layer 5): the Git pane's reads (branches, commits, diffs) and what the human does with the branches (`act`). See "The Git pane" in [web-ui.md](web-ui.md).

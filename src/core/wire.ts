@@ -510,7 +510,7 @@ export type ChannelMsg =
   /**
    * `told`: typed while the chat's developer worked, it reads it at its next step (`delivered` says when);
    * `images`: how many it carried; `pdfs`: the names of the PDFs it carried; `client`: the id the sender gave it; `at`: unix s;
-   * `seat`: who typed it when it was not the owner (a chat app's member or guest); `fork`: its turn keeps the
+   * `seat`: who typed it when it was not the owner (a chat app's member or guest); `about`: asked in a PDF, and where; `fork`: its turn keeps the
    * point a new chat can be forked from (`POST /api/chats/fork`): absent on a line of an older build and on a steer
    */
   | {
@@ -524,6 +524,7 @@ export type ChannelMsg =
       client?: string;
       seat?: "member" | "guest";
       fork?: true;
+      about?: PdfSpot;
       id?: number;
     }
   /**
@@ -834,6 +835,27 @@ export interface QueueCard {
   id: string;
   text: string;
   images: number;
+  about?: PdfSpot;
+}
+
+/** The part of a PDF a message was written on, where its answer is shown too. */
+export interface PdfSpot {
+  /** the questions and answers on one part have one; the page's own id */
+  thread: string;
+  /** the PDF's path in the repo */
+  file: string;
+  /** from 1 */
+  page: number;
+  /** left, top, width and height, as shares of the page's */
+  box: [number, number, number, number];
+  /** how the document calls it ("Figure 1"), or its first words */
+  label: string;
+  /** its words, for the model; "" when the thread has asked about them already */
+  quote: string;
+  /** when words were chosen, not a whole part: each line of them as its page and its box, which may go on over pages */
+  marks?: (readonly [page: number, left: number, top: number, width: number, height: number])[];
+  /** the paragraph those words stand in, for the model, when it says more than they do */
+  around?: string;
 }
 
 /** A chat's follow-up queue as the web shows it (`GET /api/queues` holds one per chat that has cards). */

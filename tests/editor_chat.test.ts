@@ -340,6 +340,7 @@ test("test_agent_mode_runs_tools_in_the_editor_and_a_message_typed_meanwhile_ste
           "remember",
           "forget",
           "search_chats",
+          "read_pdf",
           "show_figure",
         ], // the editor's tools, then the memory's
       );
@@ -634,6 +635,7 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
         "remember",
         "forget",
         "search_chats",
+        "read_pdf",
         "show_figure",
       ],
     ); // the editor's tools, then the memory's
@@ -671,7 +673,7 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
       assert.deepEqual(dev.tools, ["WebSearch", "WebFetch", "Agent", "SendMessage"]);
       assert.deepEqual(
         dev.functions.map((f) => f.name),
-        ["recall", "search_chats", "show_figure"], // none of them writes to the repo: Ask mode keeps them
+        ["recall", "search_chats", "read_pdf", "show_figure"], // none of them writes to the repo: Ask mode keeps them
       );
       assert.deepEqual(
         dev.subagents.map((s) => s.tools),

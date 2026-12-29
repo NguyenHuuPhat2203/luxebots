@@ -57,6 +57,9 @@ function stage(dir: string): void {
     cpSync(path.join(ROOT, name), path.join(dir, name), { recursive: true });
   // the optional packages are Claude Code's own program, 370 MB of it for this system
   npm(dir, "ci", "--omit=dev", "--omit=optional", "--ignore-scripts", "--no-audit", "--no-fund");
+  // the core reads a PDF's words with `legacy/` and `cmaps/`; the page has what it needs in its own build
+  for (const name of ["build", "web", "image_decoders", "types", "wasm", "iccs", "standard_fonts"])
+    rmSync(path.join(dir, "node_modules", "pdfjs-dist", name), { recursive: true });
 }
 
 const dir = path.join(OUT, "desktop-app");

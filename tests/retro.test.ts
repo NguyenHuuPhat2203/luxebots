@@ -222,7 +222,7 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
   await lobby.develop("hi", { kit: ASK }).promise;
   assert.deepEqual(
     asked.requests.map((r) => r.functions.map((f) => f.name)),
-    [["save_skill"], []],
+    [["save_skill", "read_pdf"], ["read_pdf"]],
   );
   // retro reads a chats reject reason and failed check
   {

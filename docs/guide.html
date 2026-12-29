@@ -515,8 +515,22 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>In an <strong>Excel workbook</strong> pick the sheet over the table. Cells show what is stored in them, so a number is not rounded and a date reads <code>2026-04-01</code>. An old <code>.xls</code> file, or one with a password, has to be saved as <code>.xlsx</code> without one first.</li>
   <li>A <strong>SQLite file</strong> (<code>.db</code>, <code>.sqlite</code>, <code>.sqlite3</code>) opens the same way: pick the table or view over it. The app only reads it: there is no button that changes it, and no box for SQL. For a question about the data, ask in the chat. The agent looks at the structure first and asks you before it reads what is in the tables. That is what it is told, not a lock; in an Analysis task the app also keeps a copy of the file (up to 256 MB) that you can put back.</li>
   <li><strong>Draw ERD</strong>, over a SQLite table, puts a diagram of all tables on the <a href="#canvas">Canvas</a>. The app reads it from the database's structure itself; no agent and no row is involved. A solid line is a relation the database declares. A dashed line marked <code>(guess)</code> is one the names of the columns suggest: check it. Past 250 columns only the keys are drawn.</li>
-  <li>A <strong>picture or a PDF</strong> opens as on the Canvas: zoom a picture and click a spot to ask about it, or press <strong>Explain</strong> to have the whole of it explained. In a PDF, write which page you mean.</li>
+  <li>A <strong>picture</strong> opens as on the Canvas: zoom it and click a spot to ask about it, or press <strong>Explain</strong> to have the whole of it explained.</li>
+  <li>A <strong>PDF</strong> opens to read and to <a href="#pdf">ask about, on the page</a>.</li>
   <li>A <strong>Jupyter notebook</strong> opens to read: text, code, charts and errors of its last run. <strong>Ask</strong> beside a cell marks it. Nothing runs here. An interactive HTML output is shown as its text.</li>
+</ul>
+<h3 id="pdf">Ask about a PDF, on the page</h3>
+<ul>
+  <li>Open the PDF from <strong>Files</strong>. Move over a page: a clear layer covers the word under the mouse, or the whole figure, table or formula. Click to ask about it. To ask about more, hold the left button, drag over the words, also on to the next page, and let go.</li>
+  <li>A box opens under what you chose. Write your question and press <kbd>Enter</kbd>, or press <strong>Explain</strong>. The answer comes right there, and you can ask more. <kbd>Esc</kbd> or a click elsewhere closes it; <kbd>Ctrl</kbd>+<kbd>C</kbd> copies the words you chose.</li>
+  <li>The answer names the pages it rests on. Click <strong>page 5</strong> in it: the page opens, with the words it quotes covered. <strong>Back to page 3</strong>, under the page, brings you back; so it does after a link inside the PDF.</li>
+  <li>To take whole paragraphs with one click, pick <strong>Paragraph</strong> under the page. <strong>Word</strong> goes back.</li>
+  <li>To ask about any other area, or in a scan, drag from an empty spot: that draws a box.</li>
+  <li>What you asked about stays a little darker, with a numbered pin in the margin: click it to see the answer again. It is an ordinary message of the open task: the chat has it too, and a click on the line under it there leads back to the part. Another task has pins of its own. The PDF file is never changed.</li>
+  <li>The agent gets the words you chose, the paragraph they stand in, a picture of it and the page, not the whole file. It looks up other pages by itself. From those it reads the words only, so to ask about another figure, click that one.</li>
+  <li>While the agent works, a question waits for its turn. If it needs your permission for something, the card says so and opens the chat.</li>
+  <li><kbd>Ctrl</kbd>+<kbd>F</kbd> finds words, <kbd>Ctrl</kbd> and the wheel zoom, and the links inside the PDF work.</li>
+  <li>The app finds the parts by where the words and drawings stand. On an unusual layout it can take too much or too little: drag over the words or draw a box then.</li>
 </ul>
 <h3>Share what you found</h3>
 <ul>

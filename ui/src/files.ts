@@ -75,8 +75,8 @@ export function rowsOf(text: string): Row[] {
   return lines.map((l, i) => ({ k: "ctx", t: ` ${l}`, side: "now", n: i + 1 }));
 }
 
-/** A file somebody opened, and the line they meant (none: its top). */
-export type Spot = { file: string; line?: number };
+/** A file somebody opened, and the line they meant (none: its top), or the questions on a part of a PDF (`thread`). */
+export type Spot = { file: string; line?: number; thread?: string };
 
 /** What an agent names in code marks, read as a file of the repo: `src/a.ts`, `src/a.ts:12`, `a.ts:12-20`. A bare name with no
  *  line may be anything (`Math.floor`), so it is none; whether the file is there is not known here. */

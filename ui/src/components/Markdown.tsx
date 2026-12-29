@@ -10,6 +10,7 @@ import {
 import { useOpenFile, useRel } from "../blocks/Frame.tsx";
 import { fileRef } from "../files.ts";
 import Icon from "./Icon";
+import { withPages } from "../cites.ts";
 import { type Block, type Inline, linkHost, parse, SAFE_HREF } from "../md";
 
 /* The tree has no ids and never reorders under the reader: a node's place is its key. */
@@ -18,6 +19,24 @@ import { type Block, type Inline, linkHost, parse, SAFE_HREF } from "../md";
  *  one from the web would tell its server that the text was read. */
 const PictureOf = createContext<((src: string, alt: string) => ReactNode) | null>(null);
 export const Pictures = PictureOf.Provider;
+
+/** Shows a page of the PDF the text is about, and the first of `near` that stands on it. */
+type ShowPage = (page: number, near: string[]) => void;
+const PageOf = createContext<ShowPage | null>(null);
+
+function PageLink({ page, near, v }: { page: number; near: string[]; v: string }) {
+  const show = useContext(PageOf);
+  return (
+    <button
+      type="button"
+      className="md-page"
+      title={`Show page ${page}`}
+      onClick={() => show?.(page, near)}
+    >
+      {v}
+    </button>
+  );
+}
 
 function Picture({ src, alt }: { src: string; alt: string }): ReactNode {
   const drawn = useContext(PictureOf)?.(src, alt);
@@ -51,6 +70,9 @@ function Inlines(p: { nodes: Inline[] }): ReactNode {
           </Fragment>
         );
       }
+      case "page":
+        // biome-ignore lint/suspicious/noArrayIndexKey: see above
+        return <PageLink key={i} page={n.page} near={n.near} v={n.v} />;
       case "image":
         // biome-ignore lint/suspicious/noArrayIndexKey: see above
         return <Picture key={i} src={n.src} alt={n.alt} />;
@@ -201,11 +223,15 @@ function Blocks(p: { blocks: Block[] }): ReactNode {
   });
 }
 
-/** An agent's prose as Markdown: React elements only, links open in a new tab, code blocks copy. */
-export default function Markdown(p: { text: string }) {
+/** An agent's prose as Markdown: React elements only, links open in a new tab, code blocks copy. `pdf`: it is about a PDF of
+ *  so many pages, and the ones it names can be shown. */
+export default function Markdown(p: { text: string; pdf?: { pages: number; show: ShowPage } }) {
+  const blocks = parse(p.text);
   return (
-    <div className="md">
-      <Blocks blocks={parse(p.text)} />
-    </div>
+    <PageOf value={p.pdf?.show ?? null}>
+      <div className="md">
+        <Blocks blocks={p.pdf ? withPages(blocks, p.pdf.pages) : blocks} />
+      </div>
+    </PageOf>
   );
 }
