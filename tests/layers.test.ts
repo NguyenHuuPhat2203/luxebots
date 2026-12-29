@@ -49,6 +49,7 @@ const LAYERS: Set<string>[] = [
     "repo/cochange",
     "repo/files",
     "repo/tables",
+    "repo/erd",
     "repo/worktree",
     "core/git_config",
   ]),

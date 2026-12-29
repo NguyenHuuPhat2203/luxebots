@@ -32,6 +32,9 @@
 .cv-stage:focus-visible { outline-offset: -2px; }
 .cv-stage img { position: absolute; max-width: none; background: #fff; user-select: none; }
 .cv-stage iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+.cv-stage > p { padding: 0 20px; color: var(--muted); }
+.cv-broken { display: grid; justify-items: start; gap: 12px; padding: 20px; }
+.cv-broken pre { max-width: 100%; margin: 0; overflow-x: auto; color: var(--muted); font-size: var(--t-mono); }
 .cv-pin { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font: 700 var(--t-label)/1 var(--sans); }
 .cv-stage .cv-pin { position: absolute; margin: -14px 0 0 -14px; box-shadow: 0 0 0 2px var(--accent-fg), 0 2px 8px rgba(0,0,0,.35); }
 @media (hover: hover) { .cv-stage .cv-pin:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); } }

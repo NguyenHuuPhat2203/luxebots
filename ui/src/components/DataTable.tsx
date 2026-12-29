@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { ChannelMsg, TableBody } from "../../../src/core/wire.ts";
+import type { ChannelMsg, ErdBody, TableBody } from "../../../src/core/wire.ts";
 import { call } from "../api.ts";
 import { askText } from "../ask.ts";
-import { Path } from "../blocks/Frame.tsx";
+import { Path, useOpenFigure } from "../blocks/Frame.tsx";
 import { Loader, touches } from "../changes.ts";
 import type { Draft } from "../compose.ts";
 import { numeric, PAGE, pageOf, WIDE } from "../table.ts";
@@ -92,6 +92,17 @@ export default function DataTable(p: {
     setFrom(to);
     if (box.current) box.current.scrollTop = 0;
   };
+  const figure = useOpenFigure();
+  const [drawing, setDrawing] = useState(false);
+  const draw = async () => {
+    setDrawing(true);
+    const r = await call<ErdBody>(`/api/code/erd?${new URLSearchParams({ chat, file })}`, {
+      method: "POST",
+    });
+    setDrawing(false);
+    setWhy(r.ok ? "" : r.error);
+    if (r.ok) figure?.(r.body.url);
+  };
   const total = table?.total ?? 0;
   const columns = table?.columns.slice(0, WIDE) ?? [];
   const right = numeric(columns, table?.rows ?? []);
@@ -129,6 +140,16 @@ export default function DataTable(p: {
               <option key={s}>{s}</option>
             ))}
           </select>
+        )}
+        {partOf(file) === "table" && names.length > 0 && figure && (
+          <button
+            type="button"
+            title="Draw the tables and how they belong together, on the Canvas"
+            disabled={drawing}
+            onClick={() => void draw()}
+          >
+            {drawing ? "Drawing…" : "Draw ERD"}
+          </button>
         )}
         {p.views}
       </div>

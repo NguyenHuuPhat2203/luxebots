@@ -126,6 +126,8 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
   writeFileSync(path.join(shots, "f1", "bell-open.png"), "shot");
   writeFileSync(path.join(dir, "secret.svg"), SVG);
   writeFileSync(path.join(repo, "notes.txt"), "x");
+  writeFileSync(path.join(repo, "bad.mmd"), "%%{init: {}}%%\ngraph TD");
+  writeFileSync(path.join(repo, "flow.mmd"), "%% how it goes\ngraph TD\n  a --> b");
   writeFileSync(path.join(repo, "report.pdf"), "pdf");
   writeFileSync(path.join(repo, "settings.json"), '{"data": 1}');
   writeFileSync(path.join(repo, "plot.py"), "x");
@@ -139,6 +141,10 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
     [{ title: "x" }, /exactly one of/],
     [{ title: "x", svg: SVG, html: "<p>" }, /exactly one of/],
     [{ title: "x", svg: "a circle" }, /not an SVG/],
+    [{ title: "x", diagram: "%%{init: {}}%%\nclassDiagram" }, /takes no settings/],
+    [{ title: "x", diagram: "---\ntitle: x\n---\nclassDiagram" }, /takes no settings/],
+    [{ title: "x", diagram: "%% only a remark\n{}" }, /is not Mermaid/],
+    [{ title: "x", file: "bad.mmd" }, /bad\.mmd takes no settings/],
     [{ title: "x", file: "../secret.svg" }, /outside the repo/],
     [{ title: "x", file: "notes.txt" }, /not one of \.png/],
     [{ title: "x", file: "gone.png" }, /no such file/],
@@ -170,12 +176,21 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
   // of a change's JSON only a file named as a chart is one, and only when it is
   writeFileSync(path.join(repo, "a.plotly.json"), '{"data": []}');
   writeFileSync(path.join(repo, "b.plotly.json"), "{}");
-  canvas.collect("f1", repo, ["a.plotly.json", "b.plotly.json", "settings.json"]);
+  const change = ["a.plotly.json", "b.plotly.json", "settings.json", "bad.mmd", "flow.mmd"];
+  canvas.collect("f1", repo, change);
   assert.deepEqual(
     canvas.list().flatMap((f) => (f.kind === "chart" ? [f.file] : [])),
     ["a.plotly.json"],
   );
-  for (const f of canvas.list()) if (f.kind === "chart") canvas.remove(f.id ?? 0);
+  const diagrams = () => canvas.list().filter((f) => f.kind === "diagram");
+  assert.deepEqual(
+    diagrams().map((f) => f.file),
+    ["flow.mmd"],
+  );
+  const classes = { title: "Classes", diagram: "classDiagram\n  A <|-- B" };
+  assert.match(await tool.handler(classes), /version 1 \([0-9a-f]+\.mmd\)$/);
+  for (const f of [...diagrams(), ...chart(), ...canvas.list().filter((f) => f.kind === "chart")])
+    canvas.remove(f.id ?? 0);
   assert.match(await tool.handler({ title: "Board", html: "<h1>1</h1>" }), /version 1/);
   assert.match(await tool.handler({ title: "Board", html: "<h1>2</h1>" }), /version 2/);
   assert.match(await tool.handler({ title: "Board", html: "<h1>2</h1>" }), /version 2/); // the same again

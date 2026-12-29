@@ -31,6 +31,7 @@ const KINDS: Readonly<Record<string, Figure["kind"]>> = {
   ".webp": "image",
   ".svg": "image",
   ".json": "chart",
+  ".mmd": "diagram",
   ".pdf": "pdf",
   ".html": "page",
 };
@@ -48,6 +49,16 @@ function isChart(bytes: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Why `source` is no diagram the Canvas draws; null: it is one. Settings in it would be another way to reach the page. */
+function noDiagram(source: string): string | null {
+  if (/^\s*---|%%\{/.test(source))
+    return "takes no settings: leave out %%{init}%% and the --- block";
+  const first = source.split("\n").find((l) => l.trim() !== "" && !l.trim().startsWith("%%"));
+  return /^\s*[a-z]/i.test(first ?? "")
+    ? null
+    : "is not Mermaid: it starts with its kind, such as classDiagram";
 }
 
 const NO_CHART =
@@ -183,19 +194,20 @@ export class Canvas {
   }
 
   /**
-   * The pictures and the charts (`*.plotly.json`) among `files` (relative to `cwd`), the files a chat's change holds:
+   * The pictures, the diagrams (`*.mmd`) and the charts (`*.plotly.json`) among `files` (relative to `cwd`), the files a chat's change holds:
    * each one whose bytes the Canvas has not got yet is a new version. A page is not taken: in a repo it is usually the
    * app's own source.
    */
   collect(channel: string, cwd: string, files: readonly string[]): void {
     const pictures = files
-      .filter((f) => CHART_FILE.test(f) || ["image", "pdf"].includes(kindOf(f) ?? ""))
+      .filter((f) => CHART_FILE.test(f) || ["image", "pdf", "diagram"].includes(kindOf(f) ?? ""))
       .slice(0, MAX_TAKEN);
     for (const rel of pictures) {
       const full = path.join(cwd, rel);
       if (!isFile(full) || statSync(full).size > MAX_BYTES) continue; // deleted by the change, or too large
       const bytes = readFileSync(full);
       if (kindOf(rel) === "chart" && !isChart(bytes.toString("utf-8"))) continue;
+      if (kindOf(rel) === "diagram" && noDiagram(bytes.toString("utf-8")) !== null) continue;
       this.add(channel, { file: rel, title: null, bytes, from: rel });
     }
   }
@@ -244,6 +256,19 @@ export class Canvas {
     return { rec, version: before.length + 1 };
   }
 
+  /** A diagram the app drew itself, made from the file `data`: its address. The same title again is a new version. */
+  draw(channel: string, title: string, source: string, data: string): string {
+    const bytes = Buffer.from(source, "utf-8");
+    const { rec } = this.add(channel, {
+      file: null,
+      title,
+      bytes,
+      from: "drawn.mmd",
+      data: [data],
+    });
+    return `/api/canvas/${rec.name}`;
+  }
+
   private save(): void {
     writeJson(this.file, this.recs);
   }
@@ -255,11 +280,15 @@ export class Canvas {
       description:
         "Put a figure on the Canvas, where the human zooms into it, compares its versions and writes notes on it:" +
         " a chart, a diagram, a mockup, a screenshot. Use it whenever they ask to see, draw, sketch or plot" +
-        " something. Give exactly one of: file (a png, jpg, gif, webp, svg, pdf, html or .plotly.json file of the" +
-        " repo, by its path), chart (a Plotly figure as JSON: {data, layout}), svg (a whole SVG document you draw," +
+        " something. Give exactly one of: file (a png, jpg, gif, webp, svg, pdf, html, .mmd or .plotly.json file of the" +
+        " repo, by its path), chart (a Plotly figure as JSON: {data, layout}), diagram (Mermaid: classDiagram," +
+        " erDiagram, flowchart, sequenceDiagram, stateDiagram-v2 and the like, with no settings in it), svg (a whole SVG document you draw," +
         " with a viewBox and a white background) or html (a whole page, its styles and scripts inline). Show" +
         " numbers as a chart (chart, or a .plotly.json file written with fig.write_json): the human clicks its" +
-        " points and asks about them; html cannot be clicked. chart, svg and html are kept for the Canvas only:" +
+        " points and asks about them; html cannot be clicked. Draw classes, tables of a database, flows and states as a diagram, not as svg: it is laid" +
+        " out for you. Read the code or the schema first and draw only what is there, under its own names; more than" +
+        " about 25 boxes cannot be read, so make several, one per part, and say what you left out. chart, diagram," +
+        " svg and html are kept for the Canvas only:" +
         " no file is written to the repo. The same file, or the same title, again is a new version. Of a figure" +
         " made from data, name the script and the data_files: the human sees them, and a question about the" +
         " figure is answered from them.",
@@ -272,6 +301,7 @@ export class Canvas {
             type: "object",
             description: "a Plotly figure: {data: [traces], layout: {...}}",
           },
+          diagram: { type: "string", description: "Mermaid's source, starting with its kind" },
           svg: { type: "string" },
           html: { type: "string" },
           script: { type: "string", description: "the path of the script that made it" },
@@ -285,14 +315,21 @@ export class Canvas {
         additionalProperties: false,
       },
       handler: async (a): Promise<string> => {
-        const [title, file, svg, html, script] = [a.title, a.file, a.svg, a.html, a.script].map(
-          text,
-        );
+        const [title, file, diagram, svg, html, script] = [
+          a.title,
+          a.file,
+          a.diagram,
+          a.svg,
+          a.html,
+          a.script,
+        ].map(text);
         const chart =
           typeof a.chart === "object" && a.chart ? JSON.stringify(a.chart) : text(a.chart);
         if (title === "") return "error: title is empty";
-        if ([file, chart, svg, html].filter((x) => x !== "").length !== 1)
-          return "error: give exactly one of file, chart, svg and html";
+        if ([file, chart, diagram, svg, html].filter((x) => x !== "").length !== 1)
+          return "error: give exactly one of file, chart, diagram, svg and html";
+        if (diagram !== "" && noDiagram(diagram) !== null)
+          return `error: diagram ${noDiagram(diagram)}`;
         if (chart !== "" && !isChart(chart)) return `error: chart ${NO_CHART}`;
         const made: { script?: string; data?: string[] } = {};
         for (const f of [script, ...(Array.isArray(a.data_files) ? a.data_files.map(text) : [])]) {
@@ -308,9 +345,11 @@ export class Canvas {
           const [drawn, from] =
             chart !== ""
               ? [chart, "drawn.json"]
-              : svg !== ""
-                ? [asPicture(svg), "drawn.svg"]
-                : [html, "drawn.html"];
+              : diagram !== ""
+                ? [diagram, "drawn.mmd"]
+                : svg !== ""
+                  ? [asPicture(svg), "drawn.svg"]
+                  : [html, "drawn.html"];
           shown = { file: null, bytes: Buffer.from(drawn, "utf-8"), from };
         } else {
           const full = resolveReal(path.resolve(cwd, file));
@@ -323,6 +362,8 @@ export class Canvas {
           shown = { file: rel, bytes: readFileSync(full), from: rel };
           if (kindOf(rel) === "chart" && !isChart(shown.bytes.toString("utf-8")))
             return `error: ${file} ${NO_CHART}`;
+          const why = kindOf(rel) === "diagram" ? noDiagram(shown.bytes.toString("utf-8")) : null;
+          if (why !== null) return `error: ${file} ${why}`;
         }
         const { rec, version } = this.add(channel, { ...shown, ...made, title });
         return `on the Canvas: "${title}", version ${version} (${rec.name})`;

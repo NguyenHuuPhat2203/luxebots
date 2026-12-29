@@ -26,6 +26,7 @@ import {
 } from "../canvas.ts";
 import { type Picked, type Pin, type Spec, selects } from "../chart.ts";
 import type { Draft, Pic } from "../compose.ts";
+import { useDrawn } from "../mermaid.ts";
 import { pictureOf } from "../plotly.ts";
 import AskNotes from "./AskNotes.tsx";
 import Chart, { useSpec } from "./Chart.tsx";
@@ -91,6 +92,8 @@ export default function FigureView(p: {
     else if (has.text.trim() === "") keep(notes.filter((n) => n !== has));
   };
   const chart = useSpec(f.kind === "chart" ? f.url : null, true);
+  const diagram = useDrawn(f.kind === "diagram" ? f.url : null);
+  const src = f.kind === "image" ? f.url : diagram.src;
   const [tool, setTool] = useState<"zoom" | "select">("zoom");
   const [fit, setFit] = useState(0);
   const pins = useMemo(() => notes.map((n) => n.pick?.pin ?? null), [notes]);
@@ -101,8 +104,8 @@ export default function FigureView(p: {
     setFailed("");
     try {
       const images =
-        f.kind === "image"
-          ? [await marked(f, sent)]
+        src !== null
+          ? [await marked(f, src, sent)]
           : chart.spec
             ? [await drawn(f, chart.spec, sent)]
             : [];
@@ -124,7 +127,7 @@ export default function FigureView(p: {
   const other = [p.stack, ...p.others].flatMap((s) => s.versions).find((v) => v.url === beside);
   const zoom = (by: number) => () =>
     root.current?.dispatchEvent(new CustomEvent("zoom", { detail: by }));
-  const picture = f.kind === "image";
+  const picture = f.kind === "image" || f.kind === "diagram";
   const savePicture = async () => {
     if (!chart.spec) return;
     const a = document.createElement("a");
@@ -213,8 +216,14 @@ export default function FigureView(p: {
         ) : (
           <a
             className="ib"
-            href={f.url}
-            download={p.onAll ? `${f.title}${f.url.slice(f.url.lastIndexOf("."))}` : f.title}
+            href={src ?? f.url}
+            download={
+              f.kind === "diagram"
+                ? `${f.title}.svg`
+                : p.onAll
+                  ? `${f.title}${f.url.slice(f.url.lastIndexOf("."))}`
+                  : f.title
+            }
             title="Save the file"
             aria-label="Save the file"
           >
@@ -311,7 +320,20 @@ export default function FigureView(p: {
         {f.kind === "chart" ? (
           <ChartStage f={f} tool={tool} pins={pins} fit={fit} onPick={onPick} />
         ) : (
-          <Stage f={f} look={look} setLook={setLook} notes={notes} onSpot={add} zoomOn={root} />
+          <Stage
+            f={f}
+            look={look}
+            setLook={setLook}
+            notes={notes}
+            onSpot={add}
+            zoomOn={root}
+            onFix={(why) =>
+              p.onSend({
+                text: `The diagram "${f.title}" could not be drawn. Correct it and show it again under the same title.\n\n${why}`,
+                images: [],
+              })
+            }
+          />
         )}
         {other?.kind === "chart" ? (
           <ChartStage f={other} tool="zoom" />
@@ -336,7 +358,9 @@ export default function FigureView(p: {
               : "Ask about it, or write what to change."
         }
         failed={failed}
-        busy={sending || (f.kind === "chart" && !chart.spec)}
+        busy={
+          sending || (f.kind === "chart" && !chart.spec) || (f.kind === "diagram" && !diagram.src)
+        }
         whole
         onText={(id, text) => keep(notes.map((n) => (n.id === id ? { ...n, text } : n)))}
         onDrop={(id) => keep(notes.filter((n) => n.id !== id))}
@@ -377,7 +401,7 @@ const ARROWS: Record<string, { x: number; y: number }> = {
 
 /** The figure in its box. A picture follows the mouse (drag, wheel) and the keys (arrows, + and -, 0 for all of it), and a
  *  click on it calls `onSpot`; a PDF or a page is a frame that scrolls by itself. `zoomOn`: the element whose `zoom`
- *  events (the buttons) this one answers, since only it knows its size. */
+ *  events (the buttons) this one answers, since only it knows its size. A diagram is drawn first, then it is a picture. */
 function Stage(p: {
   f: Figure;
   look: Look;
@@ -385,8 +409,11 @@ function Stage(p: {
   notes: readonly Note[];
   onSpot: ((s: Spot) => void) | null;
   zoomOn: React.RefObject<HTMLDivElement | null> | null;
+  /** asks the agent to correct a diagram that could not be drawn */
+  onFix?: (why: string) => void;
 }) {
   const { f, look, setLook, zoomOn } = p;
+  const { src, why } = useDrawn(f.kind === "diagram" ? f.url : null);
   const host = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<Size | null>(null);
   const [pic, setPic] = useState<Size | null>(null);
@@ -421,7 +448,25 @@ function Stage(p: {
       on?.removeEventListener("zoom", button);
     };
   }, [box, pic, setLook, zoomOn]);
-  if (f.kind !== "image")
+  if (f.kind === "diagram" && !src)
+    return (
+      <div className="cv-stage" ref={host}>
+        {why ? (
+          <div className="cv-broken" role="alert">
+            This diagram could not be drawn.
+            <pre>{why}</pre>
+            {p.onFix && (
+              <button type="button" onClick={() => p.onFix?.(why)}>
+                Ask the agent to correct it
+              </button>
+            )}
+          </div>
+        ) : (
+          <p role="status">Drawing…</p>
+        )}
+      </div>
+    );
+  if (f.kind !== "image" && f.kind !== "diagram")
     return (
       <div className="cv-stage" ref={host}>
         <iframe
@@ -486,7 +531,7 @@ function Stage(p: {
       onKeyDown={key}
     >
       <img
-        src={f.url}
+        src={src ?? f.url}
         alt={f.title}
         draggable={false}
         style={{ ...corner, width: far.left - corner.left, height: far.top - corner.top }}
@@ -519,14 +564,17 @@ function Stage(p: {
 
 const SIDE = 1600; // the longest side of the marked picture, in pixels
 
-/** The picture of `f` with a numbered dot where each note stands, as the message carries it. */
-async function marked(f: Figure, notes: readonly Note[]): Promise<Pic> {
+/** The picture of `f`, which is at `src`, with a numbered dot where each note stands, as the message carries it. */
+async function marked(f: Figure, src: string, notes: readonly Note[]): Promise<Pic> {
   const img = new Image();
-  img.src = f.url;
+  img.src = src;
   await img.decode();
   const w = img.naturalWidth || 300;
   const h = img.naturalHeight || 150;
-  const k = /\.svg(&|$)/i.test(f.url) ? SIDE / Math.max(w, h) : Math.min(1, SIDE / Math.max(w, h));
+  const k =
+    f.kind === "diagram" || /\.svg(&|$)/i.test(f.url)
+      ? SIDE / Math.max(w, h)
+      : Math.min(1, SIDE / Math.max(w, h));
   const c = document.createElement("canvas");
   c.width = Math.round(w * k);
   c.height = Math.round(h * k);
