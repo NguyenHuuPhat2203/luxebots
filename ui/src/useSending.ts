@@ -84,10 +84,11 @@ export function useSending(a: {
     askIn,
     /** a line typed in `to` (the open chat unless named) as if by the composer, no images */
     send: (text: string, to = chat) => deliver(ports, to, text, []),
-    /** a draft to `to` (the open chat unless named): refused, it comes back to the composer */
-    onSend: (d: Draft, to = chat) =>
-      sendDraft(ports, to, d, to === chat ? turnRuns : feed.turns.running.has(to)),
-    onFollowUp: (d: Draft) => followUp(ports, chat, d, turnRuns),
+    /** the composer's draft: refused, it comes back there */
+    onSend: (d: Draft) => sendDraft(ports, chat, d, turnRuns),
+    /** a draft that waits for the turn of `to` (the open chat unless named); with none it goes at once */
+    onFollowUp: (d: Draft, to = chat) =>
+      followUp(ports, to, d, to === chat ? turnRuns : feed.turns.running.has(to)),
     onDequeue: () => void dequeue(ports, chat),
     onNext: () => sendNext(ports, chat),
     onStop: () => stop(ports, chat),

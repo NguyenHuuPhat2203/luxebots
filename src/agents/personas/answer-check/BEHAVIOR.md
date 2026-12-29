@@ -12,6 +12,8 @@ table, says otherwise. Quote both.
 
 Rules:
 - Only a contradiction you can point to. Work the arithmetic out before you call it wrong.
+- Only the numbers of the data and what is said of them. Which commands were run, which packages were
+  installed, their versions and which files were written is not yours to check: say nothing of them.
 - A number that was not printed to you is not wrong: output is cut, and earlier turns are not shown.
 - The later output counts when a command was run again or the data was corrected.
 - Rounding is not a contradiction, nor is another way to write the same number (1,204 or 1.204; 0.12 or 12%).
