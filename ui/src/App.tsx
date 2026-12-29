@@ -36,7 +36,8 @@ import { SIDE, sideWidth } from "./float";
 import { chatOnly, type PaneId } from "./panes";
 import { startAddress, storeKey } from "./preview";
 import { slipSays } from "./slips";
-import { CHAT, type Tab as MiddleTab } from "./tabs";
+import { CHAT, fileTab, type Tab as MiddleTab } from "./tabs";
+import { unsaved } from "./unsaved";
 import {
   hiddenTabs,
   INBOX,
@@ -415,6 +416,9 @@ export default function App(p: { status: StatusBody | null }) {
         subscribe={feed.subscribe}
         open={tabs.tabs.reduce((at, t) => (t.id === active && t.kind === "file" ? t.file : at), "")}
         onOpen={(file, loose) => openFile({ file }, loose)}
+        typed={(file) => unsaved.get(tabs.buffer(file)) !== undefined}
+        onRenamed={tabs.renamed}
+        onDeleted={(file) => tabs.close(fileTab(file))}
         find={finding}
         onFound={found}
       />

@@ -56,6 +56,7 @@ export type IconName =
   | "maximize"
   | "download"
   | "file"
+  | "file-plus"
   | "crosshair"
   | "users-round"
   | "files"

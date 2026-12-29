@@ -136,13 +136,26 @@ export async function fingerprint(repo: string): Promise<string | null> {
   return h.digest("hex");
 }
 
+/** Git's files of `repo` that are there (tracked and untracked, not ignored), sorted; null outside git. */
+async function gitFiles(repo: string): Promise<string[] | null> {
+  const [listed, gone] = await Promise.all([
+    git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo),
+    git(["ls-files", "-z", "--deleted"], repo), // git lists one deleted by hand until that is committed
+  ]);
+  if (listed === null) return null;
+  const without = new Set(nulList(gone ?? Buffer.alloc(0)));
+  return nulList(listed)
+    .filter((f) => !without.has(f))
+    .sort(byCodePoint);
+}
+
 /**
  * Relative paths, forward slashes: git's (tracked and untracked, not ignored), else a
  * walk that skips `SKIP` and stops at `WALK_LIMIT` files.
  */
 export async function files(repo: string): Promise<string[]> {
-  const tracked = await git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo);
-  if (tracked !== null) return nulList(tracked).sort(byCodePoint);
+  const tracked = await gitFiles(repo);
+  if (tracked !== null) return tracked;
   const found: string[] = [];
   const walk = async (dir: string, rel: string): Promise<boolean> => {
     const dirs: string[] = [];
@@ -214,17 +227,15 @@ export async function dataFiles(repo: string): Promise<string[]> {
  * first. Outside git: none.
  */
 export async function searchFiles(repo: string, q: string): Promise<string[]> {
-  const out = await git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo);
-  if (out === null) return [];
+  const own = await gitFiles(repo);
+  if (own === null) return [];
   const want = [...q.toLowerCase()];
   const inOrder = (s: string): boolean => {
     let at = 0;
     for (const c of s) if (c === want[at] && ++at === want.length) return true;
     return want.length === 0;
   };
-  const hits = nulList(out)
-    .sort(byCodePoint)
-    .filter((p) => inOrder(p.toLowerCase()));
+  const hits = own.filter((p) => inOrder(p.toLowerCase()));
   const named = (p: string): boolean =>
     p
       .slice(p.lastIndexOf("/") + 1)

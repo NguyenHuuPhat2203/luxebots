@@ -9,10 +9,12 @@ import {
   openFile,
   openView,
   readTabs,
+  renamed,
   type Tab,
   tabsKey,
   type View,
 } from "./tabs.ts";
+import { unsaved } from "./unsaved.ts";
 import { useStored } from "./useStored.ts";
 
 const NONE: Tab[] = [];
@@ -59,6 +61,13 @@ export function useTabs(repo: string, chat: string, front: string, setFront: (id
       keep: (id: string) => change((now) => keep(now, id)),
       moved: (id: string, to: { url?: string; title?: string }) =>
         change((now) => moved(now, id, to)),
+      /** what was typed in it and not saved goes along */
+      renamed: (file: string, to: string) => {
+        const typed = unsaved.get(`${key}|${file}`);
+        if (typed) unsaved.put(`${key}|${to}`, typed);
+        change((now) => renamed(now, file, to));
+        if (front === fileTab(file)) setFront(fileTab(to));
+      },
       close: (id: string) => {
         if (front === id) setFront(after(tabs, id));
         change((now) => now.filter((t) => t.id !== id));

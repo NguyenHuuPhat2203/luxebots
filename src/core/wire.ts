@@ -694,6 +694,12 @@ export type CodeFileBody =
   | { text: string; hash: string; why?: undefined }
   | { text: null; why: string };
 
+/** POST /api/code/file?chat=: what the human does to a file there; `to` and a new `file` are paths from that folder. The answer is `{file}`, its path now. Refused: 409 with the reason. A deleted file goes to the Recycle Bin. */
+export type FileAct =
+  | { do: "create"; file: string }
+  | { do: "rename"; file: string; to: string }
+  | { do: "delete"; file: string };
+
 /** GET /api/code/table?chat=&file=&from=&count=&sheet=: some rows of a CSV, TSV, Excel or Parquet file (`sheet`: of a workbook, the first when it has none of that name). `why`: it could not be read as a table. */
 export type TableBody =
   | {

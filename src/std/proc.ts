@@ -9,6 +9,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import { abortable, timeout } from "./aio.ts";
+import { OSError } from "./compat.ts";
 
 /**
  * Start `prog`: resolves once the process exists, rejects (an OSError) when it cannot start.
@@ -105,6 +106,32 @@ export function openConsole(
   child.once("spawn", () => resolve(child));
   child.once("error", reject);
   return promise;
+}
+
+const RECYCLE = [
+  "$ErrorActionPreference='Stop'",
+  "$f=$env:LUXEBOTS_FILE",
+  "if($f.StartsWith('\\\\') -or [IO.DriveInfo]::new($f).DriveType -ne 'Fixed'){exit 3}",
+  "try{[IO.File]::Open($f,'Open','Read','None').Close()}catch{exit 4}",
+  "[void][Reflection.Assembly]::LoadWithPartialName('Microsoft.VisualBasic')",
+  "[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($f,'OnlyErrorDialogs','SendToRecycleBin')",
+].join(";");
+
+/**
+ * Put the file at `file` (a full path) into Windows' Recycle Bin; it rejects with the reason, in words for people, when it
+ * stays where it is. A drive with no bin (a network folder, a USB stick) is refused: Windows would delete it for good there.
+ * ponytail: Windows only, and a file larger than its drive's bin, or a bin switched off, is deleted for good.
+ */
+export async function recycle(file: string): Promise<void> {
+  if (process.platform !== "win32") throw new OSError("Files are deleted here on Windows only.");
+  const { code, output } = await exec(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", RECYCLE],
+    { env: { ...process.env, LUXEBOTS_FILE: file }, ms: 30_000 },
+  );
+  if (code === 3) throw new OSError("This drive has no Recycle Bin. Delete the file in Explorer.");
+  if (code === 4) throw new OSError("Another program has this file open. Close it there first.");
+  if (code !== 0) throw new OSError(output.trim() || "Windows did not delete it.");
 }
 
 /** Open `url` in the machine's browser; nothing happens where there is none. */

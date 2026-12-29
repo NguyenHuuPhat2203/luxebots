@@ -1,11 +1,19 @@
-/** What the Files pane and the file tabs read and save: the files of the folder the open chat works in, a table by its rows. */
+/** What the Files pane and the file tabs read, save, make, rename and delete: the files of the folder the open chat works in, a table by its rows. */
 import { statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import type { CodeBody, CodeFileBody, TableBody } from "../../core/wire.ts";
-import { locate, readSource, saveSource, shown } from "../../repo/files.ts";
+import {
+  deleteFile,
+  locate,
+  makeFile,
+  readSource,
+  renameFile,
+  saveSource,
+  shown,
+} from "../../repo/files.ts";
 import { readTable, TABLE } from "../../repo/tables.ts";
 import { isDir } from "../../std/compat.ts";
-import { type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
+import { field, type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Server } from "../projects.ts";
 import { APART } from "./canvas.ts";
 
@@ -79,10 +87,30 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
     sendJson(res, { ok: true, hash: done.hash });
   });
 
+  /** `FileAct`. 409: it was not done, and why. */
+  const act = inFolder(async (req, res, root) => {
+    const body = await req.json();
+    const file = field(body, "file");
+    const done =
+      body.do === "create"
+        ? await makeFile(root, file)
+        : body.do === "rename"
+          ? await renameFile(root, file, field(body, "to"))
+          : body.do === "delete"
+            ? await deleteFile(root, file)
+            : undefined;
+    if (done === undefined)
+      return sendJson(res, { error: 'do must be "create", "rename" or "delete"' }, 400);
+    if (done === null) return missing(res, file);
+    if ("why" in done) return sendJson(res, { error: done.why }, 409);
+    sendJson(res, done);
+  });
+
   return [
     [["GET"], /^\/api\/code$/, list],
     [["GET"], /^\/api\/code\/file$/, read],
     [["PUT"], /^\/api\/code\/file$/, save],
+    [["POST"], /^\/api\/code\/file$/, act],
     [["GET"], /^\/api\/code\/table$/, table],
     [["GET"], /^\/api\/code\/picture$/, picture],
   ];

@@ -40,6 +40,16 @@ export const moved = (
   to: { url?: string; title?: string },
 ): Tab[] => tabs.map((t) => (t.id === id && t.kind === "web" ? { ...t, ...to } : t));
 
+/** `file` is called `to` now: its tab goes along, in its place. */
+export const renamed = (tabs: readonly Tab[], file: string, to: string): Tab[] =>
+  tabs.some((t) => t.id === fileTab(file))
+    ? tabs
+        .filter((t) => t.id !== fileTab(to)) // one of a file that was gone
+        .map((t) =>
+          t.id === fileTab(file) ? { ...t, kind: "file", id: fileTab(to), file: to } : t,
+        )
+    : [...tabs];
+
 /** The tab shown once `id` is closed: the one after it, else the one before it, else the chat. */
 export function after(tabs: readonly Tab[], id: string): string {
   const at = tabs.findIndex((t) => t.id === id);
