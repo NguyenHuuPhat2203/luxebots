@@ -89,7 +89,7 @@ no layer infers state from wording.
 - The queue belongs to the server, part of the project (`<project>/queue.json`, saved after each change), so every tab sees the same cards (the SSE message `queue`, live, not logged; `GET /api/queues` at load).
 - Each time a chat's turn ends `done`, exactly one card is sent, even when no tab is open. The card's `human` line is written when the server sends it, not when it was queued.
 - When a turn ends `stopped` or `failed` the queue stops; after the server restarts, the cards still in `queue.json` wait for Send next (`restart`: the turn that was running before is gone).
-- A message with only images does not go through the router (see "Router" in [agents.md](agents.md)); the chat's title is the first line that has text, or `N image(s)` if none.
+- A message with only images does not go through the router (see "Router" in [agents.md](agents.md)); the chat's title is the first line that has text, else the name of the first PDF, else `N image(s)`. A feature's agents get no attached file, and the chat says so when one starts.
 
 ## A task's own copy of the code (2026-12-28)
 

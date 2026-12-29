@@ -1,5 +1,5 @@
 // How the page talks to the server: pure, no React, so the transcript's history load (feed.ts) and node's tests use it too.
-import type { Pic } from "./compose.ts";
+import { PDF, type Pic } from "./compose.ts";
 import type { Mode, Place } from "./types.ts";
 
 /** A request init that sends `body` as JSON with `method`. */
@@ -53,18 +53,22 @@ export const post = <T = Record<string, unknown>>(url: string, body: unknown) =>
  *  `follow_up` waits for the turn to end. `id` is the client's own: `delivered` and the transcript's line name it. */
 export type Sending = { kind?: "steer" | "follow_up"; id?: string };
 
-/** The body of POST /api/lobby: a line typed in `chat`, the model and effort picked, who a new task goes to and where it works, and its images (`name` stays in the browser). */
+/** The body of POST /api/lobby: a line typed in `chat`, the model and effort picked, who a new task goes to and where it works, and its images and PDFs (an image's `name` stays in the browser). */
 export const lobbyBody = (
   text: string,
   chat: string,
   pick: { model: string; effort: string; mode?: Mode; place?: Place },
-  images: readonly Pick<Pic, "media_type" | "data">[] = [],
+  images: readonly Pic[] = [],
   sending: Sending = {},
 ) => ({
   text,
   chat,
   ...pick,
-  ...(images.length && { images: images.map((i) => ({ media_type: i.media_type, data: i.data })) }),
+  ...(images.length && {
+    images: images.map(({ media_type, data, name }) =>
+      media_type === PDF ? { media_type, data, name } : { media_type, data },
+    ),
+  }),
   ...(sending.kind && { kind: sending.kind }),
   ...(sending.id && { id: sending.id }),
 });

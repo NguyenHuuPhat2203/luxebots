@@ -57,6 +57,7 @@ export type IconName =
   | "download"
   | "file"
   | "file-plus"
+  | "paperclip"
   | "crosshair"
   | "users-round"
   | "files"

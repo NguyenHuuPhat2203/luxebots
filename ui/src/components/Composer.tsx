@@ -29,7 +29,7 @@ import "../styles/composer.css";
 /** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose
  *  arguments are a choice opens a CommandBox instead; a bare command that has a UI (`OPENS`) opens it through
  *  `onOpen` (with the bare line, which App sends when that UI is not on offer), from Enter and from the palette alike.
- *  `@` opens the workspace's files; images come in by paste, drop or `+`. While the agent works Enter steers and
+ *  `@` opens the workspace's files; images and PDFs come in by paste, drop or the paper clip. While the agent works Enter steers and
  *  Ctrl+Enter or Ctrl+Q queues a follow-up; Alt+Up or Shift+Up takes the last queued message back. While a tool call
  *  waits (`slip`) an empty input approves with Ctrl+Enter and denies with Esc, and Enter sends the text as a deny;
  *  `composerKey` decides what each key does. */

@@ -1,28 +1,33 @@
 // The composer's pure parts: no React, no DOM, so node's tests use them too.
 
-export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
-const MAX_IMAGES = 4;
+export const PDF = "application/pdf";
+/** What can be attached to a message. */
+export const ATTACH_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", PDF] as const;
+const MAX_ATTACHED = 4;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-export const IMAGE_LIMITS = "Up to 4 images, 5 MB each: png, jpeg, gif or webp.";
+export const MAX_PDF_BYTES = 20 * 1024 * 1024;
+export const ATTACH_LIMITS =
+  "Up to 4 files: images (png, jpeg, gif, webp) of 5 MB, PDFs of 20 MB and about 100 pages.";
 
-/** An image the person attached: `data` is base64 without the `data:` prefix. */
+/** An image or a PDF the person attached: `data` is base64 without the `data:` prefix. */
 export type Pic = { media_type: string; data: string; name: string };
 /** What the composer hands over to be sent. */
 export type Draft = { text: string; images: Pic[] };
 
-/** The files of a drop, a paste or a picker that are images. */
-export const imageFiles = <F extends { type: string }>(list: ArrayLike<F> | null): F[] =>
-  Array.from(list ?? []).filter((f) => f.type.startsWith("image/"));
+/** The files of a drop, a paste or a picker that are images or PDFs. */
+export const attachable = <F extends { type: string }>(list: ArrayLike<F> | null): F[] =>
+  Array.from(list ?? []).filter((f) => f.type.startsWith("image/") || f.type === PDF);
 
-/** Why a file cannot join the `have` images already attached, or null when it can (the server checks again). */
-export function checkImage(
+/** Why a file cannot join the `have` files already attached, or null when it can (the server checks again). */
+export function checkFile(
   f: { name: string; type: string; size: number },
   have: number,
 ): string | null {
-  if (have >= MAX_IMAGES) return `Only ${MAX_IMAGES} images fit in one message.`;
-  if (!(IMAGE_TYPES as readonly string[]).includes(f.type))
-    return `${f.name} is not a png, jpeg, gif or webp image.`;
-  if (f.size > MAX_IMAGE_BYTES) return `${f.name} is larger than 5 MB.`;
+  if (have >= MAX_ATTACHED) return `Only ${MAX_ATTACHED} files fit in one message.`;
+  if (!(ATTACH_TYPES as readonly string[]).includes(f.type))
+    return `${f.name} is not a png, jpeg, gif or webp image, nor a PDF.`;
+  const [most, said] = f.type === PDF ? [MAX_PDF_BYTES, "20 MB"] : [MAX_IMAGE_BYTES, "5 MB"];
+  if (f.size > most) return `${f.name} is larger than ${said}.`;
   return null;
 }
 

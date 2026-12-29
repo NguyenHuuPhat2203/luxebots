@@ -8,7 +8,10 @@
 .composer .req:focus { box-shadow: none; }
 .composer .req::placeholder { color: var(--muted); }
 .thumbs { order: 0; display: flex; flex-wrap: wrap; gap: var(--s-2); margin: 0; padding: 2px 2px var(--s-1); list-style: none; }
-.thumbs li { position: relative; width: 48px; height: 48px; }
+.thumbs li { position: relative; min-width: 48px; height: 48px; }
+.thumbs span { display: flex; align-items: center; gap: 8px; max-width: 240px; height: 48px; padding: 0 14px 0 12px; border-radius: var(--r-sm); border: 1px solid var(--border2); background: var(--surface-2); }
+.thumbs b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--t-label)/1.5 var(--sans); }
+.thumbs span .icon { flex: none; color: var(--muted); font-size: 18px; }
 .thumbs img { width: 48px; height: 48px; object-fit: cover; border-radius: var(--r-sm); border: 1px solid var(--border2); }
 .thumbs button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border-radius: 999px; border: 1px solid var(--border2); background: var(--raised); color: var(--muted); font-size: 12px; }
 .thumbs button:hover:not(:disabled) { color: var(--fg); }

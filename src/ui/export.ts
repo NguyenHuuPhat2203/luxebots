@@ -76,7 +76,12 @@ function read(msgs: readonly ChannelMsg[], scrub: (s: string) => string, facts: 
   const calls = new Map<string, Extract<Block, { t: "tool" }>>();
   for (const m of msgs) {
     if (m.type === "human") {
-      const how = [m.told ? "steered" : "", m.seat ?? "", m.images ? `${m.images} image(s)` : ""];
+      const how = [
+        m.told ? "steered" : "",
+        m.seat ?? "",
+        m.images ? `${m.images} image(s)` : "",
+        ...(m.pdfs ?? []).map(scrub),
+      ];
       blocks.push({
         t: "human",
         text: scrub(m.text ?? ""),

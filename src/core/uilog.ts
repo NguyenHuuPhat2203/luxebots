@@ -211,7 +211,7 @@ export class UiLog {
         "SELECT feature_id, msg FROM log WHERE feature_id = '' OR feature_id LIKE '%:%' ORDER BY id",
       )
       .all() as { feature_id: string; msg: string }[];
-    const pics = new Map<string, number>(); // the images of a chat's first human line, for a chat with no words
+    const attached = new Map<string, string>(); // what a chat's first human line with a file carried, for a chat with no words
     for (const { feature_id: chat, msg } of rows) {
       const m = row(msg);
       let c = out.get(chat);
@@ -230,14 +230,16 @@ export class UiLog {
       if (m.type === "fork") c.title = m.title;
       else if (m.type === "human") {
         c.title = c.title || (m.text ?? "").slice(0, 120);
-        if (m.images && !pics.has(chat)) pics.set(chat, m.images);
+        const what =
+          m.pdfs?.[0] ?? (m.images ? `${m.images} image${m.images === 1 ? "" : "s"}` : "");
+        if (what !== "" && !attached.has(chat)) attached.set(chat, what);
       } else if (m.type === "trace" && m.kind === "result" && m.role !== "router") {
         c.cost_usd += m.input?.cost_usd ?? 0.0;
       }
     }
-    for (const [chat, n] of pics) {
+    for (const [chat, what] of attached) {
       const c = out.get(chat);
-      if (c && c.title === "") c.title = `${n} ${n === 1 ? "image" : "images"}`;
+      if (c && c.title === "") c.title = what;
     }
     return [...out.values()].sort((a, b) => b.updated - a.updated);
   }

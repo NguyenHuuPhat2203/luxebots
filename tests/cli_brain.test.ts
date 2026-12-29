@@ -328,6 +328,7 @@ test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_no
     [{ web: { allowed_domains: ["example.com"] } as never }, "web"],
     [{ images: [{ media_type: "image/png", data: "AA==" }] }, "images"],
   ];
+  const pdf: Partial<BrainRequest> = { images: [{ media_type: "application/pdf", data: "AA==" }] };
   for (const engine of ENGINES) {
     const r = rig(engine, null);
     r.prints(engine.answer("x"));
@@ -339,6 +340,8 @@ test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_no
       await r.go(kw);
       assert.equal(noteOf(r.log().prompt), want, `${engine.name} ${Object.keys(kw)}`);
     }
+    await r.go(pdf);
+    assert.match(noteOf(r.log().prompt) ?? "", /^(PDFs|images)$/, engine.name); // none of them reads one
     for (const [kw, want] of extra) {
       await r.go(kw);
       // an engine that has a web tool or takes images says so; the other says nothing of it

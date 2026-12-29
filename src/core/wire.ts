@@ -507,7 +507,7 @@ export type ChannelMsg =
   | { type: "connections"; channel: string; id?: number }
   /**
    * `told`: typed while the chat's developer worked, it reads it at its next step (`delivered` says when);
-   * `images`: how many it carried; `client`: the id the sender gave it; `at`: unix s;
+   * `images`: how many it carried; `pdfs`: the names of the PDFs it carried; `client`: the id the sender gave it; `at`: unix s;
    * `seat`: who typed it when it was not the owner (a chat app's member or guest); `fork`: its turn keeps the
    * point a new chat can be forked from (`POST /api/chats/fork`): absent on a line of an older build and on a steer
    */
@@ -518,6 +518,7 @@ export type ChannelMsg =
       at?: number;
       told?: boolean;
       images?: number;
+      pdfs?: string[];
       client?: string;
       seat?: "member" | "guest";
       fork?: true;
@@ -826,7 +827,7 @@ export interface StopBody {
 /** Why a chat's follow-up queue waits for the human: its turn stopped or failed, or the server restarted with cards in it. */
 export type QueuePause = "stopped" | "failed" | "restart";
 
-/** A card of a chat's follow-up queue, as the web shows it: its images only counted. */
+/** A card of a chat's follow-up queue, as the web shows it: its images and PDFs only counted. */
 export interface QueueCard {
   id: string;
   text: string;
@@ -843,7 +844,7 @@ export interface QueueView {
 export interface QueuedMsg {
   id: string;
   text: string;
-  images: { media_type: string; data: string }[];
+  images: { media_type: string; data: string; name?: string }[];
 }
 
 /** The answer of `POST /api/lobby/withdraw`: false when the developer's stream already has the steer. */

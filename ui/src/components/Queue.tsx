@@ -15,10 +15,10 @@ export default function Queue(p: {
   if (!follow.length && !steer.length) return null;
   const body = (text: string, images: number) => (
     <>
-      <span className="queue-text">{text || "(images only)"}</span>
+      <span className="queue-text">{text || "(no words, only files)"}</span>
       {images > 0 && (
         <span className="queue-images">
-          <Icon name="image" />
+          <Icon name="paperclip" />
           {images}
         </span>
       )}

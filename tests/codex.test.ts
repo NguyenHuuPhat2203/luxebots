@@ -294,6 +294,7 @@ test("test_the_command_line_of_a_new_run_a_resumed_one_and_one_with_images", asy
   const pics = await play(ok, {
     images: [
       { media_type: "image/jpeg", data: Buffer.from("one").toString("base64") },
+      { media_type: "application/pdf", data: "AA==", name: "a.pdf" }, // no image: codex would refuse the run
       { media_type: "image/png", data: Buffer.from("two").toString("base64") },
     ],
   });

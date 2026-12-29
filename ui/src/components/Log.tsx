@@ -235,12 +235,10 @@ function LogBody(p: Props) {
               );
             }
             if (m.type === "human") {
-              const pics = m.images ? (m.images === 1 ? "1 image" : `${m.images} images`) : "";
               return (
                 <HumanLine
                   key={m.id ?? i}
                   m={m}
-                  pics={pics}
                   note={m.told ? steerNote(m, p.marks, p.waiting) : null}
                   forking={p.forking}
                 />

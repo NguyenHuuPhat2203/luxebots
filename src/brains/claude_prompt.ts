@@ -1,7 +1,7 @@
 /** The prompt of a Claude run: the instruction, and the follow-ups the human types while it works. */
 import { randomUUID, type UUID } from "node:crypto";
 import type { SDKAssistantMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { type BrainRequest, type Image, INSTRUCTION, type Steer } from "../core/domain.ts";
+import { type BrainRequest, type Image, INSTRUCTION, PDF, type Steer } from "../core/domain.ts";
 import { Event } from "../std/aio.ts";
 
 type UserContent = SDKUserMessage["message"]["content"];
@@ -94,13 +94,21 @@ export class FollowUps {
   }
 }
 
-/** The images, then the text, as the blocks of one user message. */
+/**
+ * The images and PDFs, then the text, as the blocks of one user message. Claude Code itself takes a PDF the API refuses (too
+ * many pages, a password, broken) out of the conversation, and tells the model why.
+ */
 function blocks(text: string, images: readonly Image[]): UserContent {
   return [
-    ...images.map((i) => ({
-      type: "image" as const,
-      source: { type: "base64" as const, media_type: i.media_type, data: i.data },
-    })),
+    ...images.map(({ media_type, data, name }) =>
+      media_type === PDF
+        ? {
+            type: "document" as const,
+            title: name,
+            source: { type: "base64" as const, media_type, data },
+          }
+        : { type: "image" as const, source: { type: "base64" as const, media_type, data } },
+    ),
     ...(text.trim() === "" ? [] : [{ type: "text" as const, text }]), // the API refuses an empty text block, and one of only whitespace
   ];
 }

@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ARM_MS,
+  attachable,
   atWord,
   canSend,
-  checkImage,
+  checkFile,
   composerKey,
   deniesOnSend,
-  imageFiles,
   isStop,
   isTyping,
   joinDraft,
@@ -16,6 +16,8 @@ import {
   type KeyState,
   keepClosed,
   MAX_IMAGE_BYTES,
+  MAX_PDF_BYTES,
+  PDF,
   replaceAt,
   stepHistory,
 } from "../../ui/src/compose.ts";
@@ -112,12 +114,15 @@ test("test_what_can_be_sent_and_what_the_button_says_about_text_and_images", () 
   // image checks count type and size
   {
     const png = { name: "a.png", type: "image/png", size: 10 };
-    assert.equal(checkImage(png, 0), null);
-    assert.equal(checkImage(png, 3), null);
-    assert.match(checkImage(png, 4) ?? "", /Only 4 images/);
-    assert.match(checkImage({ ...png, type: "image/svg+xml" }, 0) ?? "", /not a png/);
-    assert.equal(checkImage({ ...png, size: MAX_IMAGE_BYTES }, 0), null);
-    assert.match(checkImage({ ...png, size: MAX_IMAGE_BYTES + 1 }, 0) ?? "", /larger than 5 MB/);
+    assert.equal(checkFile(png, 0), null);
+    assert.equal(checkFile(png, 3), null);
+    assert.match(checkFile(png, 4) ?? "", /Only 4 files/);
+    assert.match(checkFile({ ...png, type: "image/svg+xml" }, 0) ?? "", /not a png/);
+    assert.equal(checkFile({ ...png, size: MAX_IMAGE_BYTES }, 0), null);
+    assert.match(checkFile({ ...png, size: MAX_IMAGE_BYTES + 1 }, 0) ?? "", /larger than 5 MB/);
+    const pdf = { name: "a.pdf", type: PDF, size: MAX_PDF_BYTES };
+    assert.equal(checkFile(pdf, 3), null);
+    assert.match(checkFile({ ...pdf, size: MAX_PDF_BYTES + 1 }, 0) ?? "", /larger than 20 MB/);
   }
   assert.equal(deniesOnSend("read the docs first"), true);
   assert.equal(deniesOnSend("  /status "), false);
@@ -141,30 +146,31 @@ test("test_what_can_be_sent_and_what_the_button_says_about_text_and_images", () 
   assert.equal(isTyping("", 0), false);
   assert.equal(isTyping("", 1), true);
   assert.equal(isTyping("a", 0), true);
-  // only the files that are images are taken, from a list, from nothing at all
-  assert.deepEqual(imageFiles(null), []);
-  assert.deepEqual(imageFiles([]), []);
+  // only the files that are images or PDFs are taken, from a list, from nothing at all
+  assert.deepEqual(attachable(null), []);
+  assert.deepEqual(attachable([]), []);
   assert.deepEqual(
-    imageFiles([
+    attachable([
       { type: "image/png" },
       { type: "text/plain" },
+      { type: PDF },
       { type: "image/svg+xml" },
       { type: "" },
     ]),
-    [{ type: "image/png" }, { type: "image/svg+xml" }],
-  ); // svg is an image to take; checkImage then says it is not a png
+    [{ type: "image/png" }, { type: PDF }, { type: "image/svg+xml" }],
+  ); // svg is an image to take; checkFile then says it is not a png
   // every type that fits passes, one that does not names the file, and the count is checked first
   for (const type of ["image/png", "image/jpeg", "image/gif", "image/webp"])
-    assert.equal(checkImage({ name: "a", type, size: 1 }, 3), null, type);
+    assert.equal(checkFile({ name: "a", type, size: 1 }, 3), null, type);
   assert.match(
-    checkImage({ name: "bức ảnh.bmp", type: "image/bmp", size: 1 }, 0) ?? "",
+    checkFile({ name: "bức ảnh.bmp", type: "image/bmp", size: 1 }, 0) ?? "",
     /^bức ảnh\.bmp is not a png/,
   );
   assert.match(
-    checkImage({ name: "a", type: "image/bmp", size: MAX_IMAGE_BYTES + 1 }, 4) ?? "",
-    /Only 4 images/,
+    checkFile({ name: "a", type: "image/bmp", size: MAX_IMAGE_BYTES + 1 }, 4) ?? "",
+    /Only 4 files/,
   );
-  assert.equal(checkImage({ name: "a", type: "image/png", size: 0 }, 0), null);
+  assert.equal(checkFile({ name: "a", type: "image/png", size: 0 }, 0), null);
   // whitespace-only text is nothing to send, an odd space too, and a lone slash is a command
   assert.equal(canSend("\n\t ", 0), false);
   assert.equal(canSend("\u00a0", 0), false);

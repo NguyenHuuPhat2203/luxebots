@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import type { ChannelMsg } from "../../../src/core/wire.ts";
+import { count } from "../fmt.ts";
 import Icon from "./Icon.tsx";
 
 type Human = Extract<ChannelMsg, { type: "human" }>;
@@ -11,14 +12,21 @@ export type Forking = {
   resend: (row: number, text: string) => void;
 };
 
+/** What a message carried: how many images, and its PDFs by name. */
+function Attached({ m }: { m: Human }) {
+  const pics = m.images ? [["image", count(m.images, "image")] as const] : [];
+  const pdfs = (m.pdfs ?? []).map((name) => ["file", name] as const);
+  return [...pics, ...pdfs].map(([icon, says], i) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: two PDFs may have one name, and the list never changes
+    <span className="with" key={i}>
+      <Icon name={icon} /> {says}
+    </span>
+  ));
+}
+
 /** A message of the human, in a bubble. One whose turn kept a fork point (`fork`, never a steer) shows two buttons
  *  on hover or focus: "Fork from here" and "Edit & resend", which turns the bubble into a field for the new words. */
-export default function HumanLine(p: {
-  m: Human;
-  pics: string;
-  note: ReactNode;
-  forking: Forking | null;
-}) {
+export default function HumanLine(p: { m: Human; note: ReactNode; forking: Forking | null }) {
   const { m, forking } = p;
   const [edit, setEdit] = useState<string | null>(null);
   const row = m.id;
@@ -30,12 +38,8 @@ export default function HumanLine(p: {
     <div className="human" data-row={m.id}>
       {edit === null ? (
         <div className="bubble">
-          {/* a message of images only shows its count in the bubble, not an empty bubble */}
-          {m.text || (
-            <>
-              <Icon name="image" /> {p.pics}
-            </>
-          )}
+          {/* a message of files only shows them in the bubble, not an empty bubble */}
+          {m.text || <Attached m={m} />}
         </div>
       ) : (
         <div className="resend">
@@ -61,9 +65,9 @@ export default function HumanLine(p: {
           </div>
         </div>
       )}
-      {!!m.images && !!m.text && (
+      {!!(m.images || m.pdfs) && !!m.text && (
         <div className="told">
-          <Icon name="image" /> {p.pics}
+          <Attached m={m} />
         </div>
       )}
       {m.told && <div className="told">{p.note}</div>}

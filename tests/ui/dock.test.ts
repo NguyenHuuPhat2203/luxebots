@@ -505,6 +505,9 @@ test("test_esc_gives_everything_back_to_the_composer_whole", () => {
       [{ id: "y", text: "t", images: [] }],
     );
   }
+  // a PDF comes back with its name
+  const paper = { media_type: "application/pdf", data: "AA==", name: "paper.pdf" };
+  assert.deepEqual(queuedOf({ id: "p", text: "", images: [paper] }).images, [paper]);
   // a follow up taken from the server comes whole with its images
   {
     const wire = { media_type: "image/png", data: "AAAA" };
