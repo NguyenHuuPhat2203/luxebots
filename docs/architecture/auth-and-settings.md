@@ -45,7 +45,7 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 
 ## The desktop app
 
-(2026-12-27, `desktop/`, a package of its own like `ui/`; `cd desktop && npm install && npm run build`, on Windows):
+(2026-12-27, `desktop/`, a package of its own like `ui/`; `cd desktop && npm install && npm run build`, on Windows; for macOS see below):
 
 - luxebots is an app one installs; the web UI, the terminal, VS Code, Telegram, Discord and Slack are chat channels into it. `release/luxebots-<version>-setup.exe`, about 125 MB, asks where to install it, for one user without admin rights, with shortcuts and an entry in Windows' list of apps (electron-builder, NSIS). Not signed.
 - **Electron**, because it carries the same Node line the core is written for: `main.ts` and the core run as the `.ts` files they are, unbundled (`asar: false`, since Node strips the types of files on disk), and no second Node is shipped. The window shows the page the core serves, and has no title bar of its own: the page's bar is it (`titleBarStyle: "hidden"`), with Windows' own buttons drawn over its right end in the theme's colours.
@@ -69,6 +69,23 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 - No entry in Windows' list of apps. Electron writes a Start menu shortcut and a registry entry for its notifications, as for any app that shows them; **Start with Windows** is one more entry, when chosen.
 - It was a zip to unpack (2026-12-28, the same day): one file to open is less to explain.
 - It took the place of a single exe that carried a Node and opened the page in a browser (`scripts/package.ts`, 2026-12-27): that was a second launcher to keep, and once the app had its own window it was the lesser of the two. What went with it is the terminal chat without a Node; `luxebots chat` needs a checkout. Its data (`luxebots-data/`) is not read by the new one.
+
+## The app on macOS
+
+(2026-12-30, the same `npm run build`, run on a Mac):
+
+- `release/luxebots-<version>-portable-mac-arm64.zip` holds the folder `luxebots-portable/` with `luxebots.app`: the same `main.ts`, core and page. There is no installer. A Mac with an Intel chip would need a build of its own; none is made.
+- **Its data** is `luxebots-data/` beside `luxebots.app`, not inside it: a file written into the app breaks its signature, and a new app that takes the old one's place would take the data with it. The name says whose it is, as the app may be moved to Applications without its folder.
+- **It is signed by nobody** (`codesign --sign -`): Apple's chips start no program without a signature, and a real one needs a paid Apple account. macOS refuses such an app after a download, and once it is let through, runs it from a read-only copy elsewhere (App Translocation), where no data can be kept beside it. `main.ts` sees that by its own path, says what to do (`xattr -dr com.apple.quarantine` on the folder, once) and leaves.
+- What differs in `main.ts` is behind `MAC`: the window's buttons at the left of the page's bar (`titlebar-area-x` in `shell.css` leaves them room), an app menu, the Dock's icon opens the window, no **Start with Windows**, and Homebrew's folders on the core's PATH, since an app opened from Finder gets none of the shell's.
+- Not on macOS: deleting a file in the Files pane (`recycle` is Windows' bin), and Claude Code's own sign-in window (the line to type in Terminal is shown instead).
+
+## Built and tried on GitHub Actions
+
+(2026-12-30, `.github/workflows/package.yml`): **Actions > Package > Run workflow** builds the installer and the portable exe on Windows and the zip on macOS, and keeps them as the run's artifacts. A pull request that touches `desktop/` or the workflow runs it too. It has read access only and publishes nothing: a release stays a human's step.
+
+- Each package is tried where it was built (`desktop/try.ts`): started, its window shows the page, a picture is kept (artifact `tried-<system>`), it quits. The installer is run, and removed again: the program goes and the data stays. On macOS the signature is checked before and after a run.
+- Not covered: Claude Code is not on those machines, so no agent works there, and a program from a run carries no mark of a download.
 
 ## Login: a subscription or an API key, one at a time for each provider
 

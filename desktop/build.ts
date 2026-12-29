@@ -1,10 +1,13 @@
 /**
- * `npm run build` here: the desktop app for Windows in its two packages, with the same files in both.
+ * `npm run build` here: the desktop app for the system that builds it.
+ * Windows: two packages with the same files in both.
  * `release/luxebots-<version>-portable.exe` is opened where it is (`portable.nsi`). `release/luxebots-<version>-setup.exe`
  * asks where to install, for one user without admin rights, with shortcuts and an entry in Windows'
- * list of apps (`installer.nsh`). Everything the build downloads stays in `.cache/` beside it; it
+ * list of apps (`installer.nsh`).
+ * macOS: `release/luxebots-<version>-portable-mac-<arch>.zip`, a folder with `luxebots.app`, which keeps its data beside it.
+ * Everything the build downloads stays in `.cache/` beside it; it
  * installs nothing on this machine and publishes nothing.
- * ponytail: Windows only, for the architecture that builds it, and not signed.
+ * ponytail: for the architecture that builds it, and not signed (macOS: signed by nobody, which its chips ask for).
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -12,6 +15,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -19,6 +23,9 @@ import {
 import path from "node:path";
 import { readJson } from "../src/std/compat.ts";
 
+const MAC = process.platform === "darwin";
+if (!MAC && process.platform !== "win32")
+  throw new Error("the app is for Windows and macOS: build it there");
 const HERE = import.meta.dirname;
 const ROOT = path.resolve(HERE, "..");
 const OUT = path.join(ROOT, "release");
@@ -30,8 +37,6 @@ process.env.ELECTRON_BUILDER_CACHE = path.join(CACHE, "electron-builder");
 process.env.electron_config_cache = path.join(CACHE, "electron");
 await import("electron"); // downloads Electron the first time
 const { build } = await import("electron-builder"); // reads the variables above as it loads
-// its own way to the NSIS compiler it downloads; not public, so an update of electron-builder may move it
-const { getMakeNsisPath } = await import("app-builder-lib/out/toolsets/windows.js");
 
 /** `npm <args>` in `cwd`, by the npm that runs this script. */
 function npm(cwd: string, ...args: string[]): void {
@@ -42,7 +47,6 @@ function npm(cwd: string, ...args: string[]): void {
 
 /** Builds the web UI and fills `dir`, emptied first, with what the core needs to run. Claude Code is not in it: luxebots uses the one the machine has. */
 function stage(dir: string): void {
-  if (process.platform !== "win32") throw new Error("the app is for Windows: build it there");
   if (!existsSync(path.join(ROOT, "ui", "node_modules"))) npm(path.join(ROOT, "ui"), "ci");
   npm(path.join(ROOT, "ui"), "run", "build");
   rmSync(dir, { recursive: true, force: true });
@@ -64,7 +68,7 @@ function stage(dir: string): void {
 
 const dir = path.join(OUT, "desktop-app");
 stage(dir);
-for (const name of ["main.ts", "core.ts", "preload.cjs", "icon.ico"])
+for (const name of ["main.ts", "core.ts", "preload.cjs", "icon.ico", "icon.png"])
   cpSync(path.join(HERE, name), path.join(dir, "desktop", name));
 const { name, version, license, type, dependencies } = readJson<Record<string, unknown>>(
   path.join(dir, "package.json"),
@@ -106,9 +110,15 @@ const made = await build({
       target: ["nsis"],
       icon: path.join(HERE, "icon.ico"),
     },
+    mac: {
+      target: ["dir"],
+      icon: path.join(HERE, "icon.png"),
+      category: "public.app-category.developer-tools",
+      identity: null, // `zipMac` signs it
+    },
     afterPack: ({ appOutDir }) => {
       packed = appOutDir;
-      listInstalled(packed);
+      if (!MAC) listInstalled(packed);
     },
     nsis: {
       artifactName: "luxebots-$" + "{version}-setup.$" + "{ext}",
@@ -118,29 +128,49 @@ const made = await build({
     },
   },
 });
-const setup = made.find((f) => f.endsWith("-setup.exe"));
-if (setup === undefined) throw new Error("no installer was made");
-cpSync(setup, path.join(OUT, path.basename(setup)));
 
-const portable = path.join(OUT, `luxebots-${version}-portable.exe`);
-const nsis = await getMakeNsisPath(undefined);
-const values = {
-  APP: packed,
-  OUT: portable,
-  BUILD: Date.now(),
-  VERSION: version,
-  ICON: path.join(HERE, "icon.ico"),
-  INSTALLED,
-};
-execFileSync(
-  nsis.path,
-  [
-    "-V2",
-    "-WX",
-    ...Object.entries(values).map(([k, v]) => `-D${k}=${v}`),
-    path.join(HERE, "portable.nsi"),
-  ],
-  { env: { ...process.env, ...nsis.env }, stdio: "inherit" },
-);
-for (const file of [path.join(OUT, path.basename(setup)), portable])
-  console.log(`${file} (${Math.round(statSync(file).size / 1e6)} MB)`);
+/** The macOS app, signed by nobody, in a folder of its own and zipped with it. */
+function zipMac(zip: string): void {
+  const folder = path.join(OUT, "desktop", "luxebots-portable");
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder);
+  const bundle = path.join(folder, "luxebots.app");
+  renameSync(path.join(packed, "luxebots.app"), bundle);
+  execFileSync("codesign", ["--force", "--deep", "--sign", "-", bundle], { stdio: "inherit" });
+  rmSync(zip, { force: true });
+  execFileSync("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", folder, zip]);
+}
+
+/** The app as one Windows program that unpacks itself. */
+async function portableExe(exe: string): Promise<void> {
+  // electron-builder's own way to the NSIS compiler it downloads; not public, so an update of it may move it
+  const { getMakeNsisPath } = await import("app-builder-lib/out/toolsets/windows.js");
+  const nsis = await getMakeNsisPath(undefined);
+  const values = {
+    APP: packed,
+    OUT: exe,
+    BUILD: Date.now(),
+    VERSION: version,
+    ICON: path.join(HERE, "icon.ico"),
+    INSTALLED,
+  };
+  const defines = Object.entries(values).map(([k, v]) => `-D${k}=${v}`);
+  execFileSync(nsis.path, ["-V2", "-WX", ...defines, path.join(HERE, "portable.nsi")], {
+    env: { ...process.env, ...nsis.env },
+    stdio: "inherit",
+  });
+}
+
+const files: string[] = [];
+if (MAC) {
+  files.push(path.join(OUT, `luxebots-${version}-portable-mac-${process.arch}.zip`));
+  zipMac(files[0]);
+} else {
+  const setup = made.find((f) => f.endsWith("-setup.exe"));
+  if (setup === undefined) throw new Error("no installer was made");
+  files.push(path.join(OUT, path.basename(setup)));
+  cpSync(setup, files[0]);
+  files.push(path.join(OUT, `luxebots-${version}-portable.exe`));
+  await portableExe(files[1]);
+}
+for (const file of files) console.log(`${file} (${Math.round(statSync(file).size / 1e6)} MB)`);

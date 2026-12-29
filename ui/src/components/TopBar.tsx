@@ -7,8 +7,8 @@ import { setTheme, useDismiss, useMenuKeys } from "../shared";
 /** Something the bar shows and puts away. */
 type Toggle = { on: boolean; toggle: () => void };
 
-/** The bar over everything, which is also the desktop app's title bar (it drags the window; Windows draws its buttons at
- *  the right end): the task list's button, Back and Forward through the chats, the `search` box in the middle, then the
+/** The bar over everything, which is also the desktop app's title bar (it drags the window; the system draws its buttons at
+ *  one end): the task list's button, Back and Forward through the chats, the `search` box in the middle, then the
  *  `office` (null: this page has none), the `children` (what App puts there: the agents' memory, the bell), the View menu
  *  and, at the edge it folds to, the button of the `tools` at the right (null: there is nothing to show now). */
 export default function TopBar(p: {

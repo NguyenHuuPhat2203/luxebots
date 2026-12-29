@@ -9,8 +9,8 @@
 .app > .panes { grid-row: 2 / -1; grid-column: 2; }
 
 /* the bar is the desktop app's title bar (its height is `BAR` of desktop/main.ts too): it drags the window, and leaves
-   Windows' own buttons their room at the right */
-.topbar { grid-column: 1 / -1; position: relative; z-index: 5; display: grid; grid-template-columns: 1fr minmax(0, 440px) 1fr; align-items: center; gap: var(--s-2); padding-right: calc(100vw - env(titlebar-area-width, 100vw)); -webkit-app-region: drag; }
+   the system's own buttons their room: at the right on Windows, at the left on macOS */
+.topbar { grid-column: 1 / -1; position: relative; z-index: 5; display: grid; grid-template-columns: 1fr minmax(0, 440px) 1fr; align-items: center; gap: var(--s-2); padding-left: env(titlebar-area-x, 0px); padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); -webkit-app-region: drag; }
 .topbar button, .topbar .pop-panel { -webkit-app-region: no-drag; }
 .bar-left, .bar-right { display: flex; align-items: center; gap: 4px; padding: 0 12px; }
 .bar-right { justify-content: flex-end; padding-right: var(--s-2); }
