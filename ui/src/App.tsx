@@ -283,9 +283,10 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
     flowsMoved();
   };
 
-  // a new task has the card to itself: there is nothing of its own to show beside it yet, only the project's files and history
+  // a new task has the card to itself: there is nothing of its own to show beside it yet, only the project's files, history and figures
   const git = panes.visible.has("git");
-  const alone = view.fresh && !panes.narrow && !git && !panes.visible.has("files");
+  const drawn = panes.visible.has("canvas") && !!figures.figures?.length;
+  const alone = view.fresh && !panes.narrow && !git && !drawn && !panes.visible.has("files");
   const tools = {
     on: panes.tools && !alone,
     toggle: () => (alone ? show("files") : panes.toggleTools()),
