@@ -70,7 +70,8 @@ export type IconName =
   | "square-dashed-mouse-pointer"
   | "undo-2"
   | "redo-2"
-  | "code-xml";
+  | "code-xml"
+  | "cpu";
 
 export default function Icon({ name }: { name: IconName }) {
   return (

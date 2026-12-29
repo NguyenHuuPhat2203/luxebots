@@ -1,11 +1,18 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { ChannelMsg, ErdBody, TableBody } from "../../../src/core/wire.ts";
+import type {
+  ChannelMsg,
+  ColumnSummary,
+  ErdBody,
+  SummaryBody,
+  TableBody,
+} from "../../../src/core/wire.ts";
 import { call } from "../api.ts";
 import { askText } from "../ask.ts";
 import { Path, useOpenFigure } from "../blocks/Frame.tsx";
 import { Loader, touches } from "../changes.ts";
 import type { Draft } from "../compose.ts";
 import { numeric, PAGE, pageOf, WIDE } from "../table.ts";
+import { useStoredText } from "../useStored.ts";
 import AskNotes, { type NoteRow } from "./AskNotes.tsx";
 import Icon from "./Icon.tsx";
 import "../styles/data.css";
@@ -20,6 +27,64 @@ const pages = new Map<string, number>();
 const sheets = new Map<string, string>();
 
 const n = (v: number) => v.toLocaleString("en");
+
+/** What a column holds, over the whole table. What deserves a look is marked: empty cells, and what is no number among numbers. */
+function Holds({ c, rows }: { c: ColumnSummary; rows: number }) {
+  const { kind } = c;
+  const share = (c.empty / Math.max(rows, 1)) * 100;
+  return (
+    <dl>
+      <div>
+        <dt>{KINDS[kind]}</dt>
+      </div>
+      <div className={c.empty > 0 ? "look" : undefined}>
+        <dt>Empty</dt>
+        <dd>
+          {c.empty === 0 ? "0" : `${n(c.empty)} (${share < 0.1 ? "<0.1" : share.toFixed(1)}%)`}
+        </dd>
+      </div>
+      {c.odd > 0 && (
+        <div className="look">
+          <dt>{kind === "date" ? "Not a date" : "Not a number"}</dt>
+          <dd>{n(c.odd)}</dd>
+        </div>
+      )}
+      {kind !== "empty" && (
+        <div>
+          <dt>Different</dt>
+          <dd>
+            {c.more && "over "}
+            {n(c.distinct)}
+          </dd>
+        </div>
+      )}
+      {(kind === "number" || kind === "date") && (
+        <>
+          <div>
+            <dt>Lowest</dt>
+            <dd title={c.low}>{c.low}</dd>
+          </div>
+          <div>
+            <dt>Highest</dt>
+            <dd title={c.high}>{c.high}</dd>
+          </div>
+        </>
+      )}
+      {c.top && (
+        <div>
+          <dt>Most common</dt>
+          <dd title={c.top}>{c.top}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+const KINDS: Record<ColumnSummary["kind"], string> = {
+  number: "Number",
+  date: "Date",
+  text: "Text",
+  empty: "Nothing in it",
+};
 
 /** What a file that holds several tables calls one of them. */
 const partOf = (file: string) => (/\.xls[xm]$/i.test(file) ? "sheet" : "table");
@@ -92,6 +157,33 @@ export default function DataTable(p: {
     setFrom(to);
     if (box.current) box.current.scrollTop = 0;
   };
+  const [summed, setSummed] = useStoredText("column-summary", "on");
+  const [summary, setSummary] = useState<SummaryBody | { why: string } | null>(null);
+  useEffect(() => {
+    if (summed !== "on") return;
+    const left = new AbortController(); // the server stops counting for a table nobody looks at
+    setSummary(null);
+    const l = new Loader<SummaryBody | { why: string }>(
+      async () => {
+        const q = new URLSearchParams({ chat, file, sheet });
+        const r = await call<SummaryBody | { why: string }>(`/api/code/summary?${q}`, {
+          signal: left.signal,
+        });
+        return r.ok ? r.body : { why: r.error };
+      },
+      (now) => !left.signal.aborted && setSummary(now),
+      (why) => setSummary({ why }),
+    );
+    l.poke();
+    const off = subscribe((m) => {
+      if (touches(m, chat)) l.poke();
+    });
+    return () => {
+      off();
+      l.stop();
+      left.abort();
+    };
+  }, [chat, file, sheet, subscribe, summed]);
   const figure = useOpenFigure();
   const [drawing, setDrawing] = useState(false);
   const draw = async () => {
@@ -151,6 +243,14 @@ export default function DataTable(p: {
             {drawing ? "Drawing…" : "Draw ERD"}
           </button>
         )}
+        <button
+          type="button"
+          aria-pressed={summed === "on"}
+          title="What each column holds, counted over all rows by the app itself"
+          onClick={() => setSummed(summed === "on" ? "off" : "on")}
+        >
+          Column summary
+        </button>
         {p.views}
       </div>
       {why && table && (
@@ -179,6 +279,31 @@ export default function DataTable(p: {
                   ))}
                 </tr>
               </thead>
+              {summed === "on" && (
+                <tbody className="dt-sum">
+                  <tr>
+                    <th className="dt-n" scope="row">
+                      <span className="sr-only">Summary</span>
+                    </th>
+                    {summary && "columns" in summary ? (
+                      columns.map((_, i) => (
+                        // biome-ignore lint/suspicious/noArrayIndexKey: a column's place is what it is
+                        <td key={i}>
+                          {summary.columns[i] && (
+                            <Holds c={summary.columns[i]} rows={summary.rows} />
+                          )}
+                        </td>
+                      ))
+                    ) : (
+                      <td colSpan={Math.max(columns.length, 1)}>
+                        <p role="status">
+                          {summary ? `No summary: ${summary.why}` : "Counting every row…"}
+                        </p>
+                      </td>
+                    )}
+                  </tr>
+                </tbody>
+              )}
               <tbody>
                 {table.rows.map((r, j) => {
                   const row = table.from + j + 1;

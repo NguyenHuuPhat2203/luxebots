@@ -88,7 +88,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
   assert.ok(desk.system_prompt.startsWith("You are the inbox desk"));
   assert.deepEqual(desk.tools, []);
   assert.equal(desk.claude_code, false);
-  assert.deepEqual([desk.model, desk.effort], ["claude-haiku-5-5", "low"]);
+  assert.deepEqual([desk.model, desk.effort], ["haiku", "low"]);
   const fns = new Map(desk.functions.map((f) => [f.name, f.handler]));
   assert.deepEqual([...fns.keys()], ["inbox_list", "inbox_read", "inbox_calendar"]);
   const listed = await (fns.get("inbox_list") as (a: object) => Promise<string>)({

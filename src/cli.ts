@@ -25,9 +25,10 @@ import { AntigravityBrain, googleRoute } from "./brains/antigravity.ts";
 import { ClaudeAuth } from "./brains/auth.ts";
 import { type Brain, ByModel } from "./brains/brain.ts";
 import { ClaudeBrain } from "./brains/claude.ts";
+import { ClaudeModels } from "./brains/claude_models.ts";
 import { CodexBrain, openaiRoute } from "./brains/codex.ts";
 import { Meter, Metered } from "./brains/meter.ts";
-import { asEffort, EFFORTS } from "./core/domain.ts";
+import { AUTO, asEffort, EFFORTS } from "./core/domain.ts";
 import { GitConfig } from "./core/git_config.ts";
 import { home, sealHome } from "./core/home.ts";
 import { McpConfig } from "./core/mcp.ts";
@@ -41,6 +42,7 @@ import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
 import { Slots, timeout } from "./std/aio.ts";
 import { errorText, resolveReal, ValueError } from "./std/compat.ts";
 import { openBrowser } from "./std/proc.ts";
+import { Usage } from "./std/processes.ts";
 import type { ChatBridge } from "./ui/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "./ui/chat_apps/discord_chat.ts";
 import type { Hub } from "./ui/chat_apps/hub.ts";
@@ -104,6 +106,8 @@ interface Parts {
   readonly luxebots?: () => LuxebotsView;
   /** the desktop app runs it (`--app`); default: no */
   readonly app?: boolean;
+  /** which models Claude Code offers; default: asked of the machine's */
+  readonly models?: ClaudeModels;
 }
 
 /**
@@ -156,6 +160,8 @@ export function compose(
   const botFactory = parts.bots ?? personal?.bots ?? null;
   const apps = new Map((botFactory?.(hub) ?? []).map((b) => [b.name, b] as const));
   // a company server serves many people: no limit of its own until its admin sets one
+  const models = parts.models ?? new ClaudeModels(auth);
+  const usage = users ? null : new Usage();
   const most = users ? Number.POSITIVE_INFINITY : PARALLEL;
   const shared: Shared = {
     auth,
@@ -168,6 +174,8 @@ export function compose(
     editorKit: (chat) => editor.kit(chat),
     slots: new Slots(() => settings.parallel() ?? most),
     meter,
+    models,
+    usage,
     luxebots,
   };
   projects = new Projects(brain, shared, personal?.repo ?? null);
@@ -176,7 +184,7 @@ export function compose(
     { tools: editorTools ?? "mcp" },
   );
   if (personal) projects.for("", ""); // the default project exists from the start
-  const shell = { nothing, meter, luxebots, app: parts.app ?? false };
+  const shell = { nothing, meter, models, usage, luxebots, app: parts.app ?? false };
   const server = { projects, auth, inbox, git, mcp, secrets, apps, ...shell };
   const app = createApp(server, editor, {
     ...(users ? { users } : {}),
@@ -655,8 +663,8 @@ type Values = ReturnType<typeof parse>["values"];
 /** `luxebots chat`: the terminal chat, on this home's app or one it builds. */
 async function chatCommand(values: Values, port: number): Promise<number> {
   const effort = values.effort;
-  if (effort !== undefined && asEffort(effort) === null) {
-    const choices = EFFORTS.map((e) => `'${e}'`).join(", ");
+  if (effort !== undefined && effort !== AUTO && asEffort(effort) === null) {
+    const choices = [...EFFORTS, AUTO].map((e) => `'${e}'`).join(", ");
     throw new UsageError(`argument --effort: invalid choice: '${effort}' (choose from ${choices})`);
   }
   let owned = false;

@@ -151,7 +151,6 @@ test("test_each_approval_mode_asks_the_right_calls_and_the_request_and_settings_
     assert.equal(project.settings.approval(), "always-ask");
     assert.match(await typed(project, "/settings approval yolo"), /^approval: yolo: /);
     assert.equal(project.settings.approval(), "yolo");
-    assert.doesNotMatch(project.settings.describe(), /approval/);
   }
 });
 

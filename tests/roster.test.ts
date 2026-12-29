@@ -238,7 +238,7 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     });
 
     for (const [text, model] of [
-      ["design it", undefined],
+      ["design it", "auto"],
       ["x", "claude-haiku-5-5"],
       ["leave?", undefined],
       ["?", undefined],
@@ -250,14 +250,15 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     const r = brain.requests;
     assert.equal(r.length, 8);
     const router = r[0];
-    assert.deepEqual([router.model, router.effort, router.tools], ["claude-haiku-5-5", "low", []]);
+    assert.deepEqual([router.model, router.effort, router.tools], ["haiku", "low", []]);
     assert.ok(router.system_prompt.includes("hr: HR: leave"));
     assert.equal(router.session_id, null);
-    assert.deepEqual([r[1].model, r[1].effort], ["claude-opus-5-5", "high"]);
-    assert.deepEqual([r[3].model, r[3].effort], ["claude-haiku-5-5", "medium"]); // human pick, router effort
+    assert.deepEqual([r[1].model, r[1].effort], ["opus", "high"]); // left to the router
+    assert.deepEqual([r[3].model, r[3].effort], ["claude-haiku-5-5", "medium"]); // the human's pick, the default effort
     assert.ok(r[5].system_prompt.startsWith("You are HR."));
     assert.deepEqual(r[5].subagents, []);
     assert.ok(r[7].tools.includes("Edit")); // unknown department: IT
+    assert.deepEqual([r[7].model, r[7].effort], ["sonnet", "medium"]); // nobody picked: the default
     assert.equal(sessions.get("", Role.ROUTER), null);
     assert.equal(sessions.get("", "department:hr"), "s-hr");
     assert.deepEqual(human.notices, []); // the router says nothing

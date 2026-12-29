@@ -152,11 +152,12 @@ test("test_settings_keep_aliases_and_the_cache_ttl_background_waits_for_every_ta
   assert.ok(s.describe().endsWith("flows: feature flow off"));
   s.set("coder", "sonnet", "high");
   s.setCacheTtl("1h");
-  assert.deepEqual(s.role("coder"), { model: "claude-sonnet-5-5", effort: "high" });
+  assert.deepEqual(s.role("coder"), { model: "sonnet", effort: "high" });
   assert.equal(s.cacheTtl(), "1h");
   assert.equal(
     s.describe(),
-    "coder: claude-sonnet-5-5 / high\ncache: conversations stay cached for 1h\nflows: feature flow off",
+    "coder: sonnet / high\ncache: conversations stay cached for 1h\n" +
+      "approval: exec: the developer asks before it runs a command or starts a subagent\nflows: feature flow off",
   );
   s.set("coder", null);
   assert.deepEqual(s.role("coder"), { model: null, effort: null });

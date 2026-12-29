@@ -11,7 +11,7 @@ import path from "node:path";
 import { personaPrompt } from "../agents/agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { Changes, ChatChange } from "../chat/changes.ts";
-import { ALIASES, type Finding, newBrainRequest } from "../core/domain.ts";
+import { type Finding, newBrainRequest } from "../core/domain.ts";
 import { FILE } from "../core/flow.ts";
 import type { Proposal, ProposalRow } from "../core/wire.ts";
 import type { Orchestrator } from "../orchestrator/service.ts";
@@ -163,7 +163,7 @@ export class Retro {
           `Evidence (cite the line numbers each proposal comes from, in "evidence"):\n` +
           `${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}\n\nCLAUDE.md:\n${known}`,
         cwd: this.repo,
-        model: ALIASES.haiku,
+        model: "haiku",
         effort: "low",
         output_schema: SCHEMA,
         max_calls: 2,

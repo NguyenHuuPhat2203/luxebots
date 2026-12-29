@@ -26,6 +26,16 @@
 .dt td button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .dt .cv-pin { width: 20px; height: 20px; font-size: 12px; }
 @media (hover: hover) { .dt td button:hover:not(:disabled, [aria-pressed=true]) { background: var(--raised); } }
+/* a view that is on */
+.fl-bar > button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--border2); background: var(--raised-2); }
+.fl-bar > button[aria-pressed=false] { background: transparent; color: var(--muted); }
+/* what each column holds, under its name: it scrolls away with the rows */
+.dt-sum th, .dt-sum td { background: var(--surface-2); vertical-align: top; }
+.dt-sum p { margin: 0; padding: 10px 12px; color: var(--muted); }
+.dt-sum dl { display: grid; gap: 3px; min-width: 168px; max-width: 320px; margin: 0; padding: 9px 12px 10px; font-size: var(--t-meta); }
+.dt-sum dl > div { display: flex; justify-content: space-between; gap: 16px; color: var(--muted); }
+.dt-sum dd { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); font-weight: 500; }
+.dt-sum .look, .dt-sum .look dd { color: var(--warning); }
 .dt-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--t-label); }
 .dt-foot span { flex: 1; min-width: 0; }
 .dt-foot label { display: flex; align-items: center; gap: 8px; }

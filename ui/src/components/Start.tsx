@@ -1,6 +1,7 @@
 import Avatar from "./Avatar.tsx";
 import { DEVELOPER } from "../chats.ts";
-import { type Mode, type Place, TEAM } from "../types.ts";
+import type { Approval } from "../../../src/core/wire.ts";
+import { APPROVALS, type Mode, type Place, TEAM } from "../types.ts";
 
 /** Over the composer of a new task: the team, and the question. The ones who will not work on it are greyed. */
 export function Hello(p: { name: string; mode: Mode }) {
@@ -20,7 +21,7 @@ export function Hello(p: { name: string; mode: Mode }) {
 }
 
 const HOW =
-  "The team plans, codes and tests. You approve the requirements, the plan and the result.";
+  "The team plans, codes and tests. You approve the requirements, the plan and the result. Between them its commands run without asking.";
 
 const ANALYSIS =
   "One agent reads your data, computes and draws charts you can click. It works in your folder and leaves the raw data as it is.";
@@ -39,7 +40,8 @@ const WHERE: Record<Place, { how: string; other: string }> = {
 
 /** Under it: what the picked mode means, and for one agent where it works (`onPlace` null: the project is no git
  *  repository, so there is no copy to pick); before that, what has to be done first: signing in (`signedOut`;
- *  `onSignIn` null: not from this page), or turning the team on where it is off. */
+ *  `onSignIn` null: not from this page), or turning the team on where it is off. `approval`: what the agent asks before
+ *  (`onAskLevel` null: not changed from here). */
 export function How(p: {
   mode: Mode;
   place: Place;
@@ -48,6 +50,8 @@ export function How(p: {
   onTurnOn: (() => void) | null;
   signedOut: boolean;
   onSignIn: (() => void) | null;
+  approval: Approval | null;
+  onAskLevel: (() => void) | null;
 }) {
   if (p.signedOut)
     return (
@@ -73,7 +77,25 @@ export function How(p: {
         )}
       </p>
     );
-  if (p.mode !== "one") return <p className="how">{p.mode === "team" ? HOW : ANALYSIS}</p>;
+  if (p.mode === "team") return <p className="how">{HOW}</p>;
+  const asks = (
+    <>
+      {APPROVALS.find((a) => a.mode === p.approval)?.says}{" "}
+      {p.onAskLevel && (
+        <button type="button" onClick={p.onAskLevel}>
+          Change
+        </button>
+      )}
+    </>
+  );
+  if (p.mode === "analysis")
+    return (
+      <p className="how">
+        {ANALYSIS}
+        <br />
+        {asks}
+      </p>
+    );
   const { onPlace } = p;
   const { how, other } = WHERE[p.place];
   return (
@@ -84,6 +106,8 @@ export function How(p: {
           {other}
         </button>
       )}
+      <br />
+      {asks}
     </p>
   );
 }

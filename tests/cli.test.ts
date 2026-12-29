@@ -183,7 +183,7 @@ test("test_the_cli_manages_users_prints_the_usage_for_wrong_arguments_and_help_a
       ],
       [
         ["chat", "--effort", "turbo"],
-        /argument --effort: invalid choice: 'turbo' \(choose from 'low', 'medium', 'high'\)/,
+        /argument --effort: invalid choice: 'turbo' \(choose from 'low', 'medium', 'high', 'xhigh', 'max', 'auto'\)/,
       ],
     ];
     for (const [argv, message] of cases) {

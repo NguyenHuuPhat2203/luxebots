@@ -854,7 +854,7 @@ export class TechLeadAgent extends Agent<Plan> {
       items: schema({
         id: { type: "string" },
         role: { type: "string", enum: SORTED_CODERS },
-        model: { type: "string", enum: [DEFAULT_TASK_MODEL, ...Object.keys(ALIASES)] },
+        model: { type: "string", enum: [DEFAULT_TASK_MODEL, ...ALIASES] },
         instruction: { type: "string" },
         depends_on: STRINGS,
         files: STRINGS,

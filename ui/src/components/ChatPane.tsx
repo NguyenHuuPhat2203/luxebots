@@ -1,4 +1,4 @@
-import type { CopyTo } from "../../../src/core/wire.ts";
+import type { Approval, CopyTo } from "../../../src/core/wire.ts";
 import { post } from "../api";
 import { chatName, forkable, sourceLabel } from "../chats";
 import { contextOf, lastQueued, repoName } from "../dock";
@@ -19,6 +19,7 @@ import SlipCard from "./SlipCard";
 import { Hello, How } from "./Start";
 import StatusLine from "./StatusLine";
 import TodoPanel from "./TodoPanel";
+import { LowMemory, useUsage } from "./Usage.tsx";
 import Way from "./Way";
 
 /** The Chat pane: the chat's head with the way of its feature, the transcript, the slip in front, the dock (what runs, the
@@ -79,7 +80,11 @@ export default function ChatPane(p: {
     onTurnOn: (() => void) | null;
     signedOut: boolean;
     onSignIn: (() => void) | null; // null: not from this page
+    approval: Approval | null;
+    onAskLevel: (() => void) | null;
   };
+  /** the agents work on this computer, and this page may say what they use of it */
+  machine: boolean;
 }) {
   const { feed, nav, panes, view, dock, sending: s, start } = p;
   const { selected } = nav;
@@ -98,6 +103,7 @@ export default function ChatPane(p: {
     void feed.refreshChats();
   };
   const { fresh } = view;
+  const usage = useUsage(p.machine && (view.turnRuns || !!view.feature));
   const starts = fresh || (view.toStart && start.onMode !== null);
   const about = view.feature
     ? view.feature.branch
@@ -183,6 +189,7 @@ export default function ChatPane(p: {
           turnRuns={view.turnRuns}
         />
       </div>
+      <LowMemory key={selected} usage={usage} />
       <Composer
         features={feed.features.map((f) => f.id)}
         waiting={waiting}
@@ -213,6 +220,8 @@ export default function ChatPane(p: {
             onTurnOn={start.onTurnOn}
             signedOut={start.signedOut}
             onSignIn={start.onSignIn}
+            approval={start.approval}
+            onAskLevel={start.onAskLevel}
           />
         )
       ) : (
@@ -220,6 +229,7 @@ export default function ChatPane(p: {
           context={contextOf(feed.msgs, selected)}
           cost={chat?.cost_usd ?? 0}
           agents={view.agentCount}
+          usage={usage}
           onAgents={onAgents}
         />
       )}

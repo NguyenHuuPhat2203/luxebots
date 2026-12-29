@@ -22,7 +22,6 @@ import type { SessionStore } from "../brains/sessions.ts";
 import type { Canvas } from "../chat/canvas.ts";
 import {
   type AgentTask,
-  ALIASES,
   CODER_ROLES,
   newAgentTask,
   Plan,
@@ -440,7 +439,7 @@ export class AgentRunner {
       channel: feature_id,
       instruction,
       cwd,
-      model: o.model || (planned ? ALIASES[planned] : f.model),
+      model: o.model || planned || f.model,
       effort: o.effort || f.effort,
     });
   }

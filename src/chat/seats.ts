@@ -1,5 +1,5 @@
 /** Who speaks in a chat and what each seat may do: one policy per seat, so a turn asks the table instead of branching on the seat. */
-import { ALIASES, type Approval, type Effort, Toolkit } from "../core/domain.ts";
+import { type Approval, type Effort, Toolkit } from "../core/domain.ts";
 
 /**
  * Who speaks in a chat when it is not the owner: `member`, a person the owner allowed, in a
@@ -124,7 +124,7 @@ export const policyOf = (seat: Seat | null): SeatPolicy => SEATS[seat ?? "owner"
 
 /** The model and effort of a cheap seat's turn, and of the inbox's own chat. */
 export const CHEAP: { readonly model: string; readonly effort: Effort } = {
-  model: ALIASES.haiku,
+  model: "haiku",
   effort: "low",
 };
 

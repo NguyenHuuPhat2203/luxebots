@@ -50,6 +50,9 @@ export interface FeatureSummary {
   pr: FeaturePR | null;
 }
 
+/** Which tool calls of a chat's developer wait for a human (`/settings approval`): none, what runs a command, or every write too. */
+export type Approval = "yolo" | "exec" | "always-ask";
+
 /** GET /api/status: what the server says about the requester. `user: ""` is a personal install. */
 export interface StatusBody {
   logged_in: boolean;
@@ -75,6 +78,8 @@ export interface StatusBody {
   email: string;
   /** Whether a task can go to the whole team (`/settings flows`). */
   flows: boolean;
+  /** Which tool calls of a chat's developer wait for a human, as picked; null: nobody has picked yet, so the page asks (never on a company server). */
+  approval: Approval | null;
   /** Whether a new task can work in a copy of its own: the project's folder is a git repository, on this server's disk. */
   copies: boolean;
 }
@@ -230,6 +235,68 @@ export interface McpStatus {
   limit: number;
 }
 
+/** One of Claude's models as the picker shows it (`brains/claude_models.ts`). */
+export interface ModelChoice {
+  id: string;
+  /** the short name whose newest model this is (`sonnet`): sent instead of the id it follows a newer one; "": an older version */
+  alias: string;
+  name: string;
+  about: string;
+  /** the efforts it takes; none: it takes no such setting */
+  efforts: string[];
+}
+/** GET /api/models[?again=1]: what the machine's Claude Code offers. */
+export interface ModelsBody {
+  models: ModelChoice[];
+  /** Claude Code's version; null: it is not here, or did not say */
+  version: string | null;
+  /** when it was asked (unix s) */
+  at: number;
+  /** why the list is only luxebots' own names of the newest; "": it is Claude Code's */
+  why: string;
+}
+
+/** What one program (with what it was given) uses: a share of all processors in percent, and bytes of memory. */
+export interface UsageRow {
+  name: string;
+  cpu: number;
+  ram: number;
+}
+/** GET /api/usage: what the agents and their commands use of this machine; null: nothing runs. */
+export interface UsageBody {
+  /** the large ones, the most memory first */
+  rows: UsageRow[];
+  /** how many small ones are left out of `rows` */
+  more: number;
+  /** all together; `cpu` null: not known before the second look */
+  cpu: number | null;
+  ram: number;
+  /** the machine's memory, and what of it is free */
+  total: number;
+  free: number;
+}
+
+/** What a column of a table holds, over all its rows. */
+export interface ColumnSummary {
+  kind: "number" | "date" | "text" | "empty";
+  empty: number;
+  /** how many cells of a column of numbers (or dates) are none */
+  odd: number;
+  distinct: number;
+  /** there are more different values than were counted */
+  more: boolean;
+  /** of numbers and dates; else "" */
+  low: string;
+  high: string;
+  /** the most common text; "": none is, or not known */
+  top: string;
+}
+/** GET /api/code/summary?chat=&file=&sheet=: `why` it is not known, or each column in order. */
+export interface SummaryBody {
+  rows: number;
+  columns: ColumnSummary[];
+}
+
 /** One role or subagent of GET /api/settings; `model`, `effort` null = the default. */
 export interface RoleSetting {
   name: string;
@@ -242,7 +309,6 @@ export interface RoleSetting {
 /** GET /api/settings (admin only): one row per role and subagent, and the choices. */
 export interface SettingsStatus {
   roles: RoleSetting[];
-  models: string[];
   /** the models only a reading role may use (`openai`, `google`) */
   readers: string[];
   efforts: string[];
@@ -251,7 +317,7 @@ export interface SettingsStatus {
   /** Whether the gated feature flow is on (`/settings flows on|off`). */
   flows: boolean;
   /** Which tool calls of a chat's developer wait for a human (`/settings approval`). */
-  approval: "yolo" | "exec" | "always-ask";
+  approval: Approval;
   /** The model the watchdog reviews the developer's turns on, null = off (`/settings watchdog`). */
   watchdog: string | null;
   /** What a feature may cost in USD, null = the default (`/settings cost`). */

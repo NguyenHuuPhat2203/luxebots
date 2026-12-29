@@ -1,12 +1,14 @@
 /**
- * A SQLite file, read and never written: some rows of one of its tables or views, or what its tables are (`shapeOf`). Each read is a process of its own (this file,
+ * A SQLite file, read and never written: some rows of one of its tables or views, all of them (`eachRow`), or what its tables are (`shapeOf`). Each read is a process of its own (this file,
  * run by `exec`): `node:sqlite` cannot be interrupted, and a view can take any time to work out.
  */
-import { closeSync, existsSync, openSync, readSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, writeSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
+import type { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { errorText } from "../std/compat.ts";
-import { exec } from "../std/proc.ts";
+import { exec, exited, launch, stop } from "../std/proc.ts";
 
 /** What a SQLite file is called. A `.db` file may be another program's: its first bytes tell. */
 export const SQLITE = /\.(db|sqlite3?)$/i;
@@ -32,10 +34,13 @@ export interface TableShape {
 
 type Ask =
   | { readonly at: string; readonly table: string; readonly from: number; readonly count: number }
-  | { readonly at: string; readonly shape: true };
+  | { readonly at: string; readonly shape: true }
+  | { readonly at: string; readonly all: string };
 
 /** How long one read may take. */
 const LIMIT_MS = 30_000;
+/** How long all rows of a table may take. */
+const ALL_MS = 5 * 60_000;
 /** How long it waits for a program that writes the file just then. */
 const BUSY_MS = 3_000;
 /** The most of one value that is shown. */
@@ -54,12 +59,39 @@ export const readSqlite = (
 /** The tables of the database, without its views. A string says why there are none. */
 export const shapeOf = (at: string): Promise<TableShape[] | string> => asked({ at, shape: true });
 
+/** Each row of `table` (as `readSqlite` names it) as it is read, the columns' names first. A string says why there are none; a throw of `onRow` ends it. */
+export async function eachRow(
+  at: string,
+  table: string,
+  onRow: (row: string[]) => void,
+): Promise<string | null> {
+  const proc = await launch(process.execPath, argsOf({ at, all: table }), {
+    env: envOf(),
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const limit = setTimeout(() => void stop(proc), ALL_MS);
+  let why: string | null = null;
+  try {
+    for await (const line of createInterface({ input: proc.stdout as Readable })) {
+      const got = JSON.parse(line) as string[] | string;
+      if (typeof got === "string") why = got;
+      else onRow(got);
+    }
+    await exited(proc);
+    return why ?? (proc.exitCode === 0 ? null : "This table could not be read to its end.");
+  } finally {
+    clearTimeout(limit);
+    await stop(proc);
+  }
+}
+
+const argsOf = (ask: Ask) => [import.meta.filename, JSON.stringify(ask)];
+/** The desktop app's own program is Electron. */
+const envOf = () => ({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
+
 async function asked<T>(ask: Ask): Promise<T | string> {
   try {
-    const { output } = await exec(process.execPath, [import.meta.filename, JSON.stringify(ask)], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, // the desktop app's own program is Electron
-      ms: LIMIT_MS,
-    });
+    const { output } = await exec(process.execPath, argsOf(ask), { env: envOf(), ms: LIMIT_MS });
     // a warning of Node's may stand before it
     return JSON.parse(output.trimEnd().split("\n").at(-1) ?? "") as T | string;
   } catch (e) {
@@ -107,7 +139,7 @@ const NAMES =
   "SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'shadow'" +
   " AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type = 'view', name";
 
-function read(ask: Ask): Rows | TableShape[] | string {
+function read(ask: Ask): Rows | TableShape[] | string | null {
   const head = headOf(ask.at);
   if (head.toString("latin1", 0, 16) !== MAGIC)
     return "This is not a SQLite database, or it is encrypted.";
@@ -118,7 +150,25 @@ function read(ask: Ask): Rows | TableShape[] | string {
     return tables.length === 0 ? NONE : tables.map((r) => shape(db, String(r.name)));
   }
   const names = all.map((r) => String(r.name));
-  return names.length === 0 ? NONE : page(db, names, ask);
+  if (names.length === 0) return NONE;
+  if ("all" in ask) return printed(db, names, ask.all);
+  return page(db, names, ask);
+}
+
+/** All rows of a table go out, a line each. */
+function printed(db: DatabaseSync, names: string[], table: string): null {
+  const rows = db.prepare(`SELECT * FROM ${quoted(names.includes(table) ? table : names[0])}`);
+  rows.setReadBigInts(true);
+  rows.setReturnArrays(true);
+  let out = `${JSON.stringify(rows.columns().map((c) => c.name))}\n`;
+  for (const row of rows.iterate() as Iterable<unknown>) {
+    out += `${JSON.stringify((row as unknown[]).map(cellOf))}\n`;
+    if (out.length < 1 << 16) continue;
+    writeSync(1, out); // in step with who reads it: `process.stdout` would hold what waits
+    out = "";
+  }
+  writeSync(1, out);
+  return null;
 }
 
 function page(db: DatabaseSync, names: string[], ask: Extract<Ask, { table: string }>): Rows {
@@ -180,5 +230,5 @@ if (import.meta.main) {
   } catch (e) {
     said = `This database could not be read: ${errorText(e)}`;
   }
-  process.stdout.write(`${JSON.stringify(said)}\n`);
+  if (said !== null) process.stdout.write(`${JSON.stringify(said)}\n`);
 }

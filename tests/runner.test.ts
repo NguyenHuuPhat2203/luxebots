@@ -200,7 +200,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
   await start("a");
   assert.deepEqual(
     both.requests.map((r) => r.model),
-    ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"],
+    ["haiku", "claude-opus-5-5", "sonnet"],
   );
 
   // two tasks of one role at once: a conversation each, which a rework of either goes on in

@@ -39,7 +39,6 @@ import path from "node:path";
 import { personaPrompt, promptFor } from "../agents/agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import {
-  ALIASES,
   type BrainResult,
   fenced,
   type HarnessTool,
@@ -699,7 +698,7 @@ export class Inbox {
         system_prompt: personaPrompt(persona),
         instruction: `Mailbox owner: ${this.mailboxes.owners()}\n\n${mails}`,
         cwd: this.root,
-        model: ALIASES.haiku,
+        model: "haiku",
         effort: "low",
         output_schema: schema,
         max_calls: 2,

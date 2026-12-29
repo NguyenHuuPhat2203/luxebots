@@ -8,21 +8,20 @@
  */
 import { fixed, readJson, writeJson } from "../std/compat.ts";
 import {
-  ALIASES,
+  type Alias,
   type Approval,
   asApproval,
   asEffort,
   asTtl,
   type Effort,
-  modelOf,
   type Ttl,
 } from "./domain.ts";
 
 /** The model the watchdog runs on unless `/settings watchdog on <model>` names another. */
-export const WATCHDOG_MODEL = ALIASES.haiku;
+export const WATCHDOG_MODEL: Alias = "haiku";
 
 /** The model an analysis's answer is checked on before it is given. */
-export const ANSWER_CHECK_MODEL = ALIASES.haiku;
+export const ANSWER_CHECK_MODEL: Alias = "haiku";
 
 /** How many agents work at once on a personal install unless `/settings parallel` says otherwise. */
 export const PARALLEL = 4;
@@ -99,9 +98,12 @@ function read(held: Record<string, unknown>): Data {
 
 export class Settings {
   private path: string;
+  private readonly unpicked: Approval;
 
-  constructor(file: string) {
+  /** `unpicked`: the approval mode until a human picks one. */
+  constructor(file: string, unpicked: Approval = "exec") {
     this.path = file;
+    this.unpicked = unpicked;
   }
 
   role(name: string): RoleModel {
@@ -114,7 +116,7 @@ export class Settings {
     if (model === null && effort === null) {
       delete data.roles[name];
     } else {
-      data.roles[name] = { model: modelOf(model ?? "") ?? model, effort };
+      data.roles[name] = { model, effort };
     }
     this.save(data);
   }
@@ -146,16 +148,18 @@ export class Settings {
     this.save(data);
   }
 
-  /** Which tool calls of a chat's developer wait for a human: `yolo` (none) unless saved otherwise. */
+  /** Which tool calls of a chat's developer wait for a human: as picked, else `unpicked`. */
   approval(): Approval {
-    return asApproval(this.load().approval?.mode) ?? "yolo";
+    return this.pickedApproval() ?? this.unpicked;
+  }
+
+  /** The mode a human picked; null: none yet, so the page asks. */
+  pickedApproval(): Approval | null {
+    return asApproval(this.load().approval?.mode);
   }
 
   setApproval(mode: Approval): void {
-    const data = this.load();
-    if (mode === "yolo") delete data.approval;
-    else data.approval = { mode };
-    this.save(data);
+    this.save({ ...this.load(), approval: { mode } });
   }
 
   /** The model the watchdog reviews the chat developer's turns on; null: it is off (the default). */
@@ -167,7 +171,7 @@ export class Settings {
   setWatchdog(model: string | null): void {
     const data = this.load();
     if (model === null) delete data.watchdog;
-    else data.watchdog = { model: modelOf(model) ?? model };
+    else data.watchdog = { model };
     this.save(data);
   }
 
@@ -215,7 +219,7 @@ export class Settings {
     if (data.cache) lines.push(`cache: conversations stay cached for ${data.cache.ttl}`);
     const mode = this.approval();
     const tail = [
-      ...(mode === "yolo" ? [] : [`approval: ${mode}: ${APPROVAL_NOTE[mode]}`]),
+      `approval: ${mode}: ${APPROVAL_NOTE[mode]}`,
       `flows: feature flow ${this.flowsOn() ? "on" : "off"}`,
       ...(data.watchdog
         ? [`watchdog: reviews the developer's turns on ${data.watchdog.model}`]

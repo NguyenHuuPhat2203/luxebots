@@ -5,6 +5,7 @@ import path from "node:path";
 import { Roster } from "../agents/roster.ts";
 import type { ClaudeAuth } from "../brains/auth.ts";
 import { type Brain, Shaped, Unsupported } from "../brains/brain.ts";
+import type { ClaudeModels } from "../brains/claude_models.ts";
 import type { Meter } from "../brains/meter.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
 import { Analyses } from "../chat/analyses.ts";
@@ -61,6 +62,7 @@ import { ROUTINES_CHAT, Routines } from "../reports/routines.ts";
 import { abortable, type Handle, isAbort, Queue, type Slots } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
 import { errorText, type Json, resolveReal, unixNow } from "../std/compat.ts";
+import type { Usage } from "../std/processes.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appChatCommands, appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
@@ -392,6 +394,10 @@ export interface Shared {
   readonly slots: Slots;
   /** the provider's quota and what the day has cost, over every agent of the process */
   readonly meter: Meter;
+  /** which models the machine's Claude Code offers */
+  readonly models: ClaudeModels;
+  /** what the agents use of this machine; null on a company server */
+  readonly usage: Usage | null;
   /** which luxebots this is, and whether a newer one is out */
   readonly luxebots: () => LuxebotsView;
 }
@@ -682,7 +688,8 @@ function openBase(repo: string, provider: Brain, place: Place): Base {
     ),
     // outside the notes' folder, so an agent that writes a note cannot write its history
     journal: new NotesJournal(memoryDir(repo), path.join(place.dir, "notes-journal.ndjson")),
-    settings: new Settings(path.join(home(), "settings.json")),
+    // a company server lends no agent a command of its own to ask about
+    settings: new Settings(path.join(home(), "settings.json"), place.remote ? "yolo" : "exec"),
     roster: new Roster(),
   };
 }

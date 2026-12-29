@@ -19,6 +19,7 @@ const LAYERS: Set<string>[] = [
   ]),
   new Set(["core/secrets", "std/web_call", "std/proc"]),
   new Set([
+    "std/processes",
     "repo/repo",
     "repo/undo",
     "repo/git_guard",
@@ -60,6 +61,7 @@ const LAYERS: Set<string>[] = [
     "core/settings",
     "repo/browser",
     "repo/pdf",
+    "repo/summary",
     "memory",
     "mail/graph",
     "mail/google",
@@ -84,6 +86,7 @@ const LAYERS: Set<string>[] = [
     "brains/cli",
     "brains/claude_sdk",
     "brains/claude_values",
+    "brains/claude_models",
     "brains/meter",
     "chat/copies",
     "repo/branches",

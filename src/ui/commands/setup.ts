@@ -4,7 +4,6 @@ import type { Roster } from "../../agents/roster.ts";
 import { GOOGLE_MODELS, isGoogle } from "../../brains/antigravity.ts";
 import { isOpenAI } from "../../brains/codex.ts";
 import {
-  ALIASES,
   APPROVALS,
   asApproval,
   asEffort,
@@ -190,7 +189,6 @@ export function settingsStatus(s: Settings, spent_today: number): SettingsStatus
       ...Object.values(Role).map((r) => row(r, false)),
       ...CREW.map((c) => row(c.name, true)),
     ],
-    models: Object.values(ALIASES),
     readers: ["openai", "google", ...Object.keys(GOOGLE_MODELS).map((m) => `google/${m}`)],
     efforts: [...EFFORTS],
     cache: s.cacheTtl(),

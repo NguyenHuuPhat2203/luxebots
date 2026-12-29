@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { StatusBody } from "../../src/core/wire.ts";
+import type { Approval, StatusBody } from "../../src/core/wire.ts";
 import { call, post } from "./api";
 import { changeSlip } from "./changes";
 import { OpenChangedFile, OpenFigure, OpenFile, RepoRoot } from "./blocks/Frame";
@@ -8,6 +8,7 @@ import Bell from "./components/Bell.tsx";
 import BrowserPane from "./components/BrowserPane.tsx";
 import CanvasPane, { FigureTab } from "./components/CanvasPane.tsx";
 import ChangesPane from "./components/ChangesPane.tsx";
+import AskLevel from "./components/AskLevel.tsx";
 import ChatPane from "./components/ChatPane.tsx";
 import FilesPane from "./components/FilesPane.tsx";
 import FileView from "./components/FileView.tsx";
@@ -61,6 +62,12 @@ import "./styles/shell.css";
 import "./styles/canvas.css";
 import "./styles/dock.css";
 
+/** What the human had picked for `key` before a pick was kept apart from the default. */
+const older = (key: "model" | "effort") => {
+  const had = localStorage.getItem(key);
+  return had === null || had === "auto" ? "" : had;
+};
+
 /** `status`: the one GET /api/status of the page load (main.tsx asked it), null when the server did not answer it.
  *  App holds the navigation (`useNav`: the open chat), the gate in front (`useSlipDock`), the Settings window, what the
  *  composer picks (model, effort, who a new task goes to), and lays out the screen: the bar, the projects and their tasks,
@@ -99,8 +106,9 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
   const admin = p.status?.admin ?? true;
   const personal = p.status?.user === "";
   // What the composer picks: kept here, because every line App sends carries it.
-  const [model, setModel] = useStoredText("model", "auto");
-  const [effort, setEffort] = useStoredText("effort", "auto");
+  // "auto" under the older keys was the default then, not a pick
+  const [model, setModel] = useStoredText("model-pick", older("model"));
+  const [effort, setEffort] = useStoredText("effort-pick", older("effort"));
   const [picked, setMode] = useStoredText("mode", "one");
   const mode: Mode = picked === "team" || picked === "analysis" ? picked : "one";
   const [placed, setPlace] = useStoredText("place", "copy");
@@ -324,7 +332,18 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
     if (active !== CHAT) visible.delete("chat");
     return { ...panes, show, visible };
   }, [panes, show, active]);
-  const chat = () => (
+  /** How much the agents may do unasked is put to the human before the first task, and again when they ask for it. */
+  const [asking, setAsking] = useState(false);
+  const mayAsk = personal && admin && !channel;
+  const approval = status?.approval ?? null;
+  const pickApproval = async (mode: Approval) => {
+    const r = await post("/api/settings", { command: `/settings approval ${mode}` });
+    if (!r.ok) return r.error;
+    setStatus((now) => now && { ...now, approval: mode });
+    setAsking(false);
+    return "";
+  };
+  const talkPane = () => (
     <ChatPane
       feed={feed}
       nav={nav}
@@ -351,9 +370,22 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
         onTurnOn: admin ? () => void turnTeamOn() : null,
         signedOut: status?.logged_in === false && admin,
         onSignIn: channel ? null : () => setSheet("account"),
+        approval,
+        onAskLevel: mayAsk ? () => setAsking(true) : null,
       }}
+      machine={hasFiles}
     />
   );
+  const chat = () =>
+    mayAsk && status && (asking || approval === null) ? (
+      <AskLevel
+        picked={approval}
+        onPick={pickApproval}
+        onBack={approval === null ? null : () => setAsking(false)}
+      />
+    ) : (
+      talkPane()
+    );
   // what the questions asked in a PDF need: their answers come there, so the PDF stays in front
   const talk = {
     msgs: feed.msgs,

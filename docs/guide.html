@@ -459,11 +459,14 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <section id="working">
 <h2>Working with the developer</h2>
 <ul>
+  <li><strong>What it uses of your computer</strong> stands under the message box while it works: CPU and memory of all agents and the commands they run. Click it to see which command takes how much. When a command is about to fill the memory, a line over the message box says so; <strong>Stop</strong> ends it.</li>
   <li><strong>Each message is one turn</strong> of the developer. The developer reads, edits files, runs commands, searches the web and opens pages (then gives the link), and can call two subagents: <code>review</code> (read-only) and <code>test</code> (edits tests only). Text on a web page is only data: it does not make the developer run commands or edit files.</li>
   <li><strong>The model box</strong> next to the send button:
     <ul>
-      <li><code>auto</code>: the router picks the model and effort for the turn.</li>
-      <li>Picked by hand: the model <code>sonnet 5.5</code>, <code>opus 5.5</code>, <code>haiku 5.5</code>; the effort <code>low</code>, <code>medium</code>, <code>high</code>.</li>
+      <li>Unless you pick, it is the newest <strong>Sonnet</strong> at <code>medium</code> effort. When a newer Sonnet comes out, the default moves to it.</li>
+      <li>The list comes from the Claude Code on your machine, so a new model shows up without a new luxebots. <strong>Older versions</strong> are folded under it, and the button at the bottom asks again. A version you pick stays that version.</li>
+      <li>The efforts are the ones the model takes. <code>xhigh</code> and <code>max</code> think longest and cost most.</li>
+      <li><strong>Auto</strong>: luxebots picks Haiku, Sonnet or Opus, and the effort, for each message. It never picks Fable, the dearest.</li>
       <li>A model set for the role <code>software-engineer</code> in Settings › Models wins over the choice here.</li>
     </ul>
   </li>
@@ -520,6 +523,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <h3>See the data</h3>
 <ul>
   <li>A <strong>CSV, TSV, Excel, Parquet or SQLite file</strong> opens as a table, 100 rows at a time, however large it is. Click a cell to ask about it, with the same buttons. <strong>Text</strong> shows a CSV or TSV file itself.</li>
+  <li><strong>Column summary</strong>, under the columns' names, says what each column holds over the whole table: empty cells, different values, the lowest and the highest, the most common text. Yellow is worth a look: empty cells, or text among numbers. The app counts it itself; nothing goes to a model. The button over the table hides it.</li>
   <li>In an <strong>Excel workbook</strong> pick the sheet over the table. Cells show what is stored in them, so a number is not rounded and a date reads <code>2026-04-01</code>. An old <code>.xls</code> file, or one with a password, has to be saved as <code>.xlsx</code> without one first.</li>
   <li>A <strong>SQLite file</strong> (<code>.db</code>, <code>.sqlite</code>, <code>.sqlite3</code>) opens the same way: pick the table or view over it. The app only reads it: there is no button that changes it, and no box for SQL. For a question about the data, ask in the chat. The agent looks at the structure first and asks you before it reads what is in the tables. That is what it is told, not a lock; in an Analysis task the app also keeps a copy of the file (up to 256 MB) that you can put back.</li>
   <li><strong>Draw ERD</strong>, over a SQLite table, puts a diagram of all tables on the <a href="#canvas">Canvas</a>. The app reads it from the database's structure itself; no agent and no row is involved. A solid line is a relation the database declares. A dashed line marked <code>(guess)</code> is one the names of the columns suggest: check it. Past 250 columns only the keys are drawn.</li>
@@ -668,12 +672,13 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 
 <div class="slip">
   <h3>Tool slip</h3>
-  <p>It asks you before a tool command runs. Whether it does depends on the approval mode (Settings › Models › <strong>Tool approval</strong>, or <code>/settings approval …</code>):</p>
+  <p>The first time you open luxebots it asks how much the agents may do on their own, and no task starts before you answer. Change it with <strong>Change</strong> under a new task, in Settings › Models › <strong>Tool approval</strong>, or with <code>/settings approval …</code>:</p>
   <ul>
-    <li><code>yolo</code> (the default, as in omp): asks nothing.</li>
-    <li><code>exec</code>: asks before a shell command and before a subagent starts.</li>
-    <li><code>always-ask</code>: also asks when a file is written or edited.</li>
+    <li><strong>Ask before commands</strong> (<code>exec</code>, recommended): asks before a shell command and before a subagent starts.</li>
+    <li><strong>Ask before everything</strong> (<code>always-ask</code>): also asks when a file is written or edited.</li>
+    <li><strong>Do not ask</strong> (<code>yolo</code>): asks nothing.</li>
   </ul>
+  <p>This is about a task of one agent. A whole team runs its commands without asking, between the steps you approve. A command you approve runs with your rights on this computer: asking is not a sandbox.</p>
   <p>There are three times luxebots asks even if you set <code>yolo</code>:</p>
   <ul>
     <li><strong>The repo is not trusted</strong> (<code>/trust</code>) or <strong>the one asking is not you</strong> (a member in a chat app): as in <code>exec</code>.</li>
@@ -885,7 +890,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
   <thead><tr><th>Tab</th><th>Used for</th></tr></thead>
   <tbody>
     <tr><td><strong>Account</strong></td><td class="wrap">Signing in with a plan or an API key, and signing out; the versions of Claude Code and luxebots, and updating Claude Code.</td></tr>
-    <tr><td><strong>Models</strong></td><td class="wrap">A model and effort for each role; choose <code>default</code> and that role follows your model box. Also: the prompt cache time (<code>default</code>, <code>5m</code>, <code>1h</code>), the <strong>Feature flow</strong> on/off switch, <strong>Tool approval</strong> (<code>yolo</code>, <code>exec</code>, <code>always-ask</code>), the <strong>Watchdog</strong> (off, or the model it runs on; see <a href="#watchdog">The watchdog</a>), <strong>Feature cost</strong> (a feature that costs more stops until you retry it; $50 by default), <strong>Daily budget</strong> (what all agents together may cost in a day, chats included; no limit by default; over it features wait until tomorrow and a chat is told so; today's cost is beside it) and <strong>Agents at once</strong> (how many agents work at the same time, over every project; 4 by default; a feature's wait their turn, a chat takes a place but never waits).</td></tr>
+    <tr><td><strong>Models</strong></td><td class="wrap">A model and effort for each role; choose <code>default</code> and that role follows your model box. Also: the prompt cache time (<code>default</code>, <code>5m</code>, <code>1h</code>), the <strong>Feature flow</strong> on/off switch, <strong>Tool approval</strong> (what the agent asks you before), the <strong>Watchdog</strong> (off, or the model it runs on; see <a href="#watchdog">The watchdog</a>), <strong>Feature cost</strong> (a feature that costs more stops until you retry it; $50 by default), <strong>Daily budget</strong> (what all agents together may cost in a day, chats included; no limit by default; over it features wait until tomorrow and a chat is told so; today's cost is beside it) and <strong>Agents at once</strong> (how many agents work at the same time, over every project; 4 by default; a feature's wait their turn, a chat takes a place but never waits).</td></tr>
     <tr><td><strong>Connections</strong></td><td class="wrap">One line per card, folded; its state is beside the name (<code>not connected</code>, <code>@bot on</code>, <code>0 of 100</code>…), and a click opens it. A chat app's card opens by itself while someone waits for your Allow. The cards: Telegram, Discord, Slack, the <strong>Inbox</strong> card (add, sign in and remove Outlook and Gmail mailboxes; Fetch now; ignored senders; days to keep mail; the mailbox's Slack webhook), the <strong>Git Hosting</strong> card (connect GitLab, GitHub; turn on and off; the host polling interval; see <a href="#git">Git hosting</a>), the <strong>MCP servers</strong> card (add, switch and drop your own tool servers; see <a href="#mcp">Your own MCP servers</a>), the <strong>Keys &amp; tokens</strong> card (every key and token luxebots keeps; see <a href="#secrets">Keys and tokens</a>).</td></tr>
     <tr><td><strong>Routines</strong></td><td class="wrap">Add, run, pause and delete routines; a Slack webhook for each routine.</td></tr>
     <tr><td><strong>Scorecard</strong></td><td class="wrap">The numbers of <code>/stats</code> and the proposals of <code>/retro</code>. <strong>Refresh</strong> asks the model again and costs a little money.</td></tr>

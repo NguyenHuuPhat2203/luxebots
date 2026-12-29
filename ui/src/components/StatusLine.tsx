@@ -1,15 +1,18 @@
 import { type Context, contextPct, contextTip } from "../dock.ts";
 import { count, money, tokens } from "../fmt.ts";
+import type { UsageBody } from "../../../src/core/wire.ts";
 import Shortcuts from "./Shortcuts.tsx";
+import { UsageChip } from "./Usage.tsx";
 
 const RING = 2 * Math.PI * 5; // the circle's length, r = 5
 
 /** Under the composer, small and muted: how full the context is, what the chat cost, how many agents it has (it opens their
- *  list, where the page has one) and the button that lists the keys. Each part shows only when there is something to say. */
+ *  list, where the page has one), what they use of the computer while they work, and the button that lists the keys. Each part shows only when there is something to say. */
 export default function StatusLine(p: {
   context: Context | null;
   cost: number;
   agents: number;
+  usage: UsageBody | null;
   onAgents?: () => void;
 }) {
   const pct = p.context ? contextPct(p.context) : undefined;
@@ -51,6 +54,7 @@ export default function StatusLine(p: {
           )}
         </span>
       )}
+      {p.usage && <UsageChip usage={p.usage} />}
       <Shortcuts />
     </footer>
   );

@@ -445,7 +445,7 @@ test("test_a_turn_shows_whole_lines_and_enter_steers_alt_or_ctrl_enter_queues_a_
       const mine = t.project.log.chats([]).filter((c) => c.source === "tui");
       assert.equal(mine.length, 1);
       assert.match(mine[0].id, /^tui:[0-9a-f]{8}$/);
-      assert.match(t.screen(), /repo · auto · \/keys/); // idle again
+      assert.match(t.screen(), /repo · sonnet medium · \/keys/); // idle again
     } finally {
       await t.finish();
     }
@@ -840,16 +840,18 @@ test("test_a_paste_a_history_tab_completion_the_keys_and_model_commands_and_expo
         assert.ok(t.screen().includes(key), key);
       }
       await t.say("/model opus high");
-      await t.until("said", () => t.screen().includes("model opus, effort high"));
+      await t.until("said", () => t.screen().includes("model and effort: opus high"));
       await t.until("the status row", () => t.screen().includes("repo · opus high · /keys"));
       await t.say("/model fast low?");
-      await t.until("refused", () => t.screen().includes("effort is one of low, medium, high"));
+      await t.until("refused", () =>
+        t.screen().includes("effort is one of low, medium, high, xhigh, max, auto"),
+      );
       await t.say("hi");
       await t.until("a turn", () => brain.requests.length === 1);
       assert.equal(brain.requests[0].effort, "high");
       assert.match(String(brain.requests[0].model), /opus/);
       await t.say("/model auto");
-      await t.until("auto", () => t.screen().includes("model auto, effort high"));
+      await t.until("auto", () => t.screen().includes("model and effort: auto high"));
     } finally {
       await t.finish();
     }
@@ -953,7 +955,7 @@ test("test_the_chat_works_in_its_folder_and_chats_fork_continue_and_the_paused_q
     const folder = resolveReal(elsewhere);
     const t = await open(server, brain, { client: new Client(server.url, folder, 20) });
     try {
-      assert.match(t.screen(), /elsewhere · auto · \/keys/); // the status row names the folder
+      assert.match(t.screen(), /elsewhere · sonnet medium · \/keys/); // the status row names the folder
       await t.say("hello");
       await t.until("a turn", () => t.screen().includes("Hello world"));
       const there = server.projects.for("", folder);
