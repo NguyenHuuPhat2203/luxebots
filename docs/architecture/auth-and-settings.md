@@ -82,7 +82,7 @@ Diagram: [state-on-disk](../diagrams/state-on-disk.html).
 
 ## Built and tried on GitHub Actions
 
-(2026-12-30, `.github/workflows/package.yml`): **Actions > Package > Run workflow** builds the installer and the portable exe on Windows and the zip on macOS, and keeps them as the run's artifacts. A pull request that touches `desktop/` or the workflow runs it too. It has read access only and publishes nothing: a release stays a human's step.
+(2026-12-30, `.github/workflows/package.yml`): every change of `main` (docs and tests alone aside) builds the installer and the portable exe on Windows and the zip on macOS, and keeps them as the run's artifacts; **Actions > Package > Run workflow** does it by hand. A pull request that touches `desktop/` or the workflow runs it too. It has read access only and publishes nothing: a release stays a human's step.
 
 - Each package is tried where it was built (`desktop/try.ts`): started, its window shows the page, a picture is kept (artifact `tried-<system>`), it quits. The installer is run, and removed again: the program goes and the data stays. On macOS the signature is checked before and after a run.
 - Not covered: Claude Code is not on those machines, so no agent works there, and a program from a run carries no mark of a download. That mark was tried once by hand on such a machine (2026-12-30, macOS' checks switched on): the app is refused, let through it runs from the read-only copy, and after the `xattr` line it opens. The test suite is written on Windows: run on macOS that day, 704 tests passed and ten did not, for what they take for granted (`/var` is a link there, Windows paths, a sign-in window); none showed a fault of luxebots.

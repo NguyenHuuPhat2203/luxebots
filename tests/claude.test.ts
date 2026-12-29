@@ -891,6 +891,7 @@ test("test_the_options_of_a_run_follow_its_repo_its_asker_and_the_mcp_servers_it
     assert.deepEqual(own.skills, ["deploy"]);
     assert.deepEqual(own.settings, {
       disableClaudeAiConnectors: true,
+      showThinkingSummaries: true,
       includeGitInstructions: false,
       autoMemoryDirectory: memoryDir(repo),
     });
@@ -904,6 +905,7 @@ test("test_the_options_of_a_run_follow_its_repo_its_asker_and_the_mcp_servers_it
     const other = await optionsOf({ cwd: repo, read_root: repo });
     assert.deepEqual(other.settings, {
       disableClaudeAiConnectors: true,
+      showThinkingSummaries: true,
       includeGitInstructions: false,
       autoMemoryEnabled: false,
     });
