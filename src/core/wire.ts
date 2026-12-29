@@ -852,6 +852,10 @@ export interface PdfSpot {
   label: string;
   /** its words, for the model; "" when the thread has asked about them already */
   quote: string;
+  /** when words were chosen, not a whole part: each line of them as its page and its box, which may go on over pages */
+  marks?: (readonly [page: number, left: number, top: number, width: number, height: number])[];
+  /** the paragraph those words stand in, for the model, when it says more than they do */
+  around?: string;
 }
 
 /** A chat's follow-up queue as the web shows it (`GET /api/queues` holds one per chat that has cards). */

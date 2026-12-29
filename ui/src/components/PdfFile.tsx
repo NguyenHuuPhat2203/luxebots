@@ -4,11 +4,14 @@ import { Loader, touches } from "../changes.ts";
 import type { Pic } from "../compose.ts";
 import type { Spot } from "../files.ts";
 import { type Doc, openPdf, type PageLink, pictureOf, placeOf, readPage } from "../pdf.ts";
-import type { Box, Part } from "../pdfparts.ts";
-import { findIn, labelOf, type Thread, threadsOf } from "../pdftalk.ts";
+import type { Box } from "../pdfparts.ts";
+import { findIn, labelOf, threadsOf } from "../pdftalk.ts";
+import type { Choice, Mark } from "../pdfwords.ts";
 import { fileAt, tagOf } from "../useFileText.ts";
+import { useStoredText } from "../useStored.ts";
 import Icon from "./Icon.tsx";
 import PdfPage, { type PinAt } from "./PdfPage.tsx";
+import PdfPicker from "./PdfPicker.tsx";
 import PdfTalk, { type ChatState } from "./PdfTalk.tsx";
 import "../styles/pdf.css";
 
@@ -27,25 +30,46 @@ type Size = { w: number; h: number };
 /** Where the human was in a PDF: how far down (pages and a share of one), how large, which questions are open. */
 type Seen = { at: number; zoom: number | null; open: PdfSpot | null };
 const seen = new Map<string, Seen>();
-/** What was typed on a part and not sent, by its thread. */
+/** What was typed about a place and not sent, by the PDF and the place. */
 const typing = new Map<string, string>();
 
 const GAP = 14; // between two pages
-const TALK = 400; // the questions beside the page, with the room around them
-const WIDE = 900; // from this width on they stand beside the page, else under the part
+const CARD = 400; // the width of the questions
+const FIT = 1.5; // a page no larger than this fits: longer lines are hard to read
 const STEP = 1.25;
-const QUOTE = 3000;
+const QUOTE = 10_000; // the most characters of a choice, and of what stands around it, a question carries
+const LINES = 400; // the most lines it marks
 
-const boxOn = (s: PdfSpot, size: Size): Box => ({
+const boxOn = (s: Pick<PdfSpot, "box">, size: Size): Box => ({
   x: s.box[0] * size.w,
   y: s.box[1] * size.h,
   w: s.box[2] * size.w,
   h: s.box[3] * size.h,
 });
 const share = (n: number) => Math.min(1, Math.max(0, n));
+const sharesOf = (b: Box, s: Size): PdfSpot["box"] =>
+  [b.x / s.w, b.y / s.h, b.w / s.w, b.h / s.h].map((n) => Number(share(n).toFixed(4))) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+/** Where what is asked about lies: the lines of its words, or its box. */
+const marksIn = (s: PdfSpot, sizes: readonly Size[]): Mark[] =>
+  (s.marks ?? [[s.page, ...s.box] as const]).flatMap(([page, ...box]) =>
+    sizes[page - 1] ? [{ page, box: boxOn({ box }, sizes[page - 1]) }] : [],
+  );
+const placed = (s: PdfSpot) => [s.page, ...s.box, ...(s.marks ?? []).flat()];
+/** The same words again, or the same part. */
+const samePlace = (a: PdfSpot, b: PdfSpot) => {
+  const [x, y] = [placed(a), placed(b)];
+  return x.length === y.length && x.every((n, i) => Math.abs(n - y[i]) < 0.002);
+};
+const short = (text: string) => (text.length > QUOTE ? `${text.slice(0, QUOTE)}…` : text);
 
-/** A PDF of the project, to read and to ask about: a click on a paragraph, a figure, a table or a formula opens a field beside
- *  it, and the answer of the chat's agent comes there. What was asked stays on the page as a numbered pin. It is a message
+/** A PDF of the project, to read and to ask about: a click on a word, a paragraph, a figure, a table or a formula, or a drag
+ *  over words, opens a field under it, and the answer of the chat's agent comes there. What was asked stays on the page as a
+ *  numbered pin. It is a message
  *  of the chat like any other. The file is never written. */
 export default function PdfFile(p: {
   chat: string;
@@ -65,7 +89,9 @@ export default function PdfFile(p: {
   } | null>(null);
   const [zoom, setZoom] = useState(() => seen.get(key)?.zoom ?? null); // null: as wide as there is room
   const [open, setOpen] = useState(() => seen.get(key)?.open ?? null);
-  const [quote, setQuote] = useState<{ thread: string; part: Part } | null>(null); // the part picked last, whole
+  // the picture the question picked last carries, and where on its page the hand let go
+  const [fresh, setFresh] = useState<{ thread: string; picture: Box; x: number } | null>(null);
+  const [over, setOver] = useStoredText("pdf-over", "word"); // what the mouse takes: a "word" or the "paragraph"
   const [, typed] = useState(0);
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
@@ -129,9 +155,8 @@ export default function PdfFile(p: {
   }, [host]);
 
   const sizes = doc?.sizes ?? [];
-  const wide = room.w >= WIDE;
   const widest = Math.max(1, ...sizes.map((s) => s.w));
-  const fit = Math.min(2, Math.max(0.2, (room.w - (wide ? TALK : 0) - 32) / widest));
+  const fit = Math.min(FIT, Math.max(0.2, (room.w - 32) / widest));
   const scale = zoom ?? fit;
   // where each page starts, in pixels
   const tops = useMemo(() => {
@@ -199,26 +224,25 @@ export default function PdfFile(p: {
   );
   const current = open && threads.find((t) => t.spot.thread === open.thread);
   const pick = useCallback(
-    (n: number, part: Part) => {
-      const s = sizes[n - 1];
-      const box: PdfSpot["box"] = [part.x / s.w, part.y / s.h, part.w / s.w, part.h / s.h].map(
-        share,
-      ) as PdfSpot["box"];
-      // the same part again opens what was asked there
-      const same = threads.find(
-        (t) => t.spot.page === n && t.spot.box.every((v, i) => Math.abs(v - box[i]) < 0.004),
-      );
-      if (same) return setOpen(same.spot);
-      const thread = crypto.randomUUID();
-      setQuote({ thread, part });
-      setOpen({
-        thread,
+    (c: Choice, x: number) => {
+      const spot: PdfSpot = {
+        thread: crypto.randomUUID(),
         file,
-        page: n,
-        box,
-        label: labelOf(part.label, part.text, n),
-        quote: part.text.slice(0, QUOTE),
-      });
+        page: c.page,
+        box: sharesOf(c.box, sizes[c.page - 1]),
+        label: labelOf(c.label, c.text, c.page),
+        quote: short(c.text),
+        ...(c.marks && {
+          marks: c.marks
+            .slice(0, LINES)
+            .map((m) => [m.page, ...sharesOf(m.box, sizes[m.page - 1])] as const),
+        }),
+        ...(c.around && { around: short(c.around) }),
+      };
+      // the same place again opens what was asked there
+      const same = threads.find((t) => samePlace(t.spot, spot))?.spot;
+      setFresh({ thread: (same ?? spot).thread, picture: c.picture, x });
+      setOpen(same ?? spot);
     },
     [sizes, threads, file],
   );
@@ -244,14 +268,15 @@ export default function PdfFile(p: {
     const first = !current;
     let images: Pic[] = [];
     if (first) {
-      const box = quote?.thread === open.thread ? quote.part : boxOn(open, sizes[open.page - 1]);
+      const box = fresh?.thread === open.thread ? fresh.picture : boxOn(open, sizes[open.page - 1]);
       try {
         images = [await pictureOf(doc.doc, open.page, box, open.label)];
       } catch {
         return "The picture of this part could not be drawn, so nothing was sent.";
       }
     }
-    return talk.ask(text, images, first ? open : { ...open, quote: "" });
+    const { around: _, ...again } = open;
+    return talk.ask(text, images, first ? open : { ...again, quote: "" });
   };
 
   // a question picked in the chat: its part comes into view
@@ -325,41 +350,54 @@ export default function PdfFile(p: {
 
   const first = pageAt(top - room.h * 0.7);
   const last = pageAt(top + room.h * 1.7);
-  const across = Math.max(room.w - (wide ? TALK : 0), widest * scale + 32);
+  const across = Math.max(room.w, widest * scale + 32);
   const left = (s: Size) => (across - s.w * scale) / 2;
+  const lit = open ? marksIn(open, sizes) : [];
+  /** Under what is asked about, where the hand let go. */
   const talkAt = () => {
-    if (!open) return {};
-    const s = sizes[open.page - 1];
-    if (!s) return {};
-    const box = boxOn(open, s);
-    const y = tops[open.page - 1];
-    const most = Math.max(260, room.h - 60);
-    if (wide)
-      return { left: across + 4, top: y + box.y * scale, width: TALK - 24, maxHeight: most };
-    const width = Math.min(TALK, room.w - 24);
-    const x = Math.min(Math.max(12, left(s) + box.x * scale), Math.max(12, room.w - width - 12));
-    return { left: x, top: y + (box.y + box.h) * scale + 8, width, maxHeight: most * 0.75 };
+    const end = lit.at(-1);
+    if (!open || !end) return {};
+    const width = Math.min(CARD, room.w - 24);
+    const x = fresh?.thread === open.thread ? fresh.x : end.box.x + end.box.w / 2;
+    const middle = left(sizes[end.page - 1]) + x * scale;
+    return {
+      left: Math.max(12, Math.min(middle - width / 2, across - width - 12)),
+      top: tops[end.page - 1] + (end.box.y + end.box.h) * scale + 10,
+      width,
+      maxHeight: Math.max(260, room.h - 60) * 0.75,
+    };
   };
+  const asked = threads.map((t) => ({ ...t, marks: marksIn(t.spot, sizes) }));
   const pinsOf = (n: number): PinAt[] =>
-    threads.flatMap((t: Thread, i) =>
-      t.spot.page !== n
+    asked.flatMap((t, i) =>
+      t.marks[0]?.page !== n
         ? []
         : [
             {
               thread: t.spot.thread,
               n: i + 1,
-              box: boxOn(t.spot, sizes[n - 1]),
+              box: t.marks[0].box,
               label: t.spot.label,
               works: t.asked.some((a) => a.state !== "done"),
             },
           ],
     );
+  const draft = open ? `${key}|${placed(open).join()}` : "";
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Ctrl+F over the whole tab
     <div
       className="pdf"
       ref={root}
+      onCopy={(e) => {
+        // what is open is what a copy is of, unless some of the card's own text is chosen
+        const field = e.target instanceof HTMLTextAreaElement ? e.target : null;
+        const own = field && field.selectionStart !== field.selectionEnd;
+        if (!open?.quote || own || !(getSelection()?.isCollapsed ?? true)) return;
+        e.clipboardData.setData("text/plain", open.quote);
+        e.preventDefault();
+      }}
       onKeyDown={(e) => {
+        if (e.key === "Escape" && open) return setOpen(null);
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
           e.preventDefault();
           setFind(find ?? "");
@@ -508,9 +546,21 @@ export default function PdfFile(p: {
         role="document"
         aria-label={file}
       >
-        <div
-          className="pdf-all"
-          style={{ height: tops[sizes.length], width: across + (wide ? TALK : 0) }}
+        <PdfPicker
+          doc={doc.doc}
+          sizes={sizes}
+          tops={tops}
+          left={left}
+          scale={scale}
+          first={first}
+          last={last}
+          whole={over === "paragraph"}
+          host={host}
+          style={{ height: tops[sizes.length], width: across }}
+          asked={asked.map((t) => t.marks)}
+          open={lit}
+          onPick={pick}
+          onAway={() => setOpen(null)}
         >
           {sizes.map((s, i) =>
             i < first || i > last ? null : (
@@ -522,10 +572,8 @@ export default function PdfFile(p: {
                   size={s}
                   scale={scale}
                   pins={pinsOf(i + 1)}
-                  lit={open?.page === i + 1 ? boxOn(open, s) : null}
                   words={find ?? ""}
                   hit={hits[hit]?.page === i + 1 ? hits[hit].i : -1}
-                  onPick={pick}
                   onPin={openThread}
                   onLink={follow}
                 />
@@ -538,9 +586,9 @@ export default function PdfFile(p: {
               spot={open}
               asked={current?.asked ?? []}
               state={talk}
-              typed={typing.get(open.thread) ?? ""}
+              typed={typing.get(draft) ?? ""}
               onTyped={(text) => {
-                typing.set(open.thread, text);
+                typing.set(draft, text);
                 typed((n) => n + 1);
               }}
               onAsk={ask}
@@ -550,11 +598,19 @@ export default function PdfFile(p: {
               style={talkAt()}
             />
           )}
-        </div>
+        </PdfPicker>
       </div>
-      <p className="pdf-hint">
-        Click any part to ask about it. Or select words, or draw a box from an empty spot.
-      </p>
+      <div className="pdf-foot">
+        <p>Click to ask about it, or hold the button and drag over the words you mean.</p>
+        <fieldset className="seg" aria-label="What the mouse takes">
+          {(["word", "paragraph"] as const).map((o) => (
+            <label key={o}>
+              <input type="radio" checked={over === o} onChange={() => setOver(o)} />
+              {o === "word" ? "Word" : "Paragraph"}
+            </label>
+          ))}
+        </fieldset>
+      </div>
     </div>
   );
 }

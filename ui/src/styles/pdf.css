@@ -1,4 +1,4 @@
-/* A PDF to read and to ask about. The page is paper in both themes; what is picked on it, and the pins, are the human's: gold. */
+/* A PDF to read and to ask about. The page is paper in both themes. What the mouse takes gets a clear layer, without a colour. */
 .pdf { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 .pdf-at { display: flex; align-items: center; gap: 8px; margin-right: 8px; color: var(--muted); font-size: var(--t-label); white-space: nowrap; }
 .pdf-at input { width: 52px; height: 34px; padding: 0 8px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -10,32 +10,37 @@
 .pdf-all { position: relative; }
 .pdf-slot { position: absolute; }
 .pdf-page { position: relative; background: #fff; box-shadow: 0 1px 6px rgba(0,0,0,.35); touch-action: pan-x pan-y; }
-.pdf-page.over { cursor: pointer; }
+.pdf-all { user-select: none; }
+.pdf-all.on-words { cursor: text; }
+.pdf-all.on-part { cursor: pointer; }
 .pdf-picture, .pdf-picture canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .pdf-page > i { position: absolute; pointer-events: none; border-radius: 3px; }
-.pdf-over { margin: -4px; padding: 4px; box-sizing: content-box; background: color-mix(in srgb, #ffcb47 22%, transparent); box-shadow: 0 0 0 1px #d9a300; mix-blend-mode: multiply; }
-.pdf-lit { margin: -4px; padding: 4px; box-sizing: content-box; box-shadow: 0 0 0 3px #e0a800; }
+/* one layer, one opacity: where two lines touch it is not darker */
+.pdf-tint { position: absolute; inset: 0; pointer-events: none; }
+.pdf-tint i { position: absolute; border-radius: 3px; background: #000; }
+.pdf-tint.over { opacity: .13; }
+.pdf-tint.now { opacity: .2; }
+.pdf-tint.was { opacity: .06; }
 .pdf-hit { background: #ffe58f; mix-blend-mode: multiply; }
 .pdf-hit.now { background: #ffb020; }
-.pdf-page .cv-pin { position: absolute; z-index: 3; margin: -14px 0 0 -10px; box-shadow: 0 0 0 2px var(--accent-fg), 0 2px 8px rgba(0,0,0,.35); }
+.pdf-page .cv-pin { position: absolute; z-index: 3; margin: -14px 0 0 -14px; background: #4a4741; color: #fff; box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0,0,0,.35); }
+@media (hover: hover) { .pdf-page .cv-pin:hover:not(:disabled) { background: #2b2a26; } }
 .pdf-page .cv-pin.works { animation: pdf-works 1.4s ease-in-out infinite; }
 @keyframes pdf-works { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .pdf-page .cv-pin.works { animation: none; } }
 .pdf-link, button.pdf-link { position: absolute; z-index: 2; height: auto; min-width: 0; padding: 0; border-radius: 2px; background: none; }
 @media (hover: hover) { .pdf-link:hover, button.pdf-link:hover:not(:disabled) { background: rgba(30,90,200,.16); } }
-.pdf-pick { position: absolute; z-index: 4; display: flex; align-items: center; gap: 8px; background: var(--accent); color: var(--accent-fg); box-shadow: 0 4px 16px rgba(0,0,0,.35); white-space: nowrap; }
-@media (hover: hover) { .pdf-pick:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); } }
 
 /* pdf.js puts each run of words here, unseen, over its picture (as its own pdf_viewer.css does) */
 .pdf .textLayer { position: absolute; inset: 0; z-index: 1; overflow: clip; line-height: 1; letter-spacing: normal; word-spacing: normal; text-align: initial; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
-.pdf .textLayer :is(span, br) { position: absolute; color: transparent; white-space: pre; transform-origin: 0 0; user-select: text; }
+.pdf .textLayer :is(span, br) { position: absolute; color: transparent; white-space: pre; transform-origin: 0 0; pointer-events: none; }
 .pdf .textLayer > :not(.markedContent), .pdf .textLayer .markedContent span:not(.markedContent) { --font-height: 0; --scale-x: 1; --rotate: 0deg; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
 .pdf .textLayer .markedContent { display: contents; }
-.pdf .textLayer ::selection { background: rgba(60,120,220,.32); }
 
 .pdf-talk { position: absolute; z-index: 5; scroll-margin: 12px; display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--r-md); background: var(--surface-2); box-shadow: 0 0 0 1px var(--border2), 0 8px 28px rgba(0,0,0,.4); }
 .pdf-talk header { display: flex; align-items: center; gap: 8px; }
-.pdf-talk header b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--t-ui)/1.4 var(--sans); }
+.pdf-talk header :is(b, q) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--t-ui)/1.4 var(--sans); }
+.pdf-talk header q { color: var(--muted); font-weight: 400; }
 .pdf-talk header small { color: var(--muted); font-size: var(--t-meta); white-space: nowrap; }
 .pdf-lines { flex: 1; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
 .pdf-lines > div + div { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
@@ -44,6 +49,8 @@
 .pdf-talk > p[role=alert], .pdf-note[role=alert] { margin: 0; color: var(--danger); font-size: var(--t-label); }
 .pdf-talk textarea { flex: none; min-height: 44px; max-height: 140px; padding: 10px 12px; field-sizing: content; resize: none; font: 400 var(--t-ui)/1.5 var(--sans); }
 .pdf-talk footer { flex: none; display: flex; justify-content: space-between; gap: 8px; }
-.pdf-hint { flex: none; margin: 0; padding: 8px 16px 10px; color: var(--muted); font-size: var(--t-label); }
+.pdf-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px 8px 16px; }
+.pdf-foot p { margin: 0; color: var(--muted); font-size: var(--t-label); }
+.pdf-foot .seg { flex: none; background: var(--bg); }
 .pdf-locked { display: grid; justify-items: start; gap: 12px; }
 .pdf-locked label { display: grid; gap: 8px; }

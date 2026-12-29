@@ -8,9 +8,9 @@ import Markdown from "./Markdown.tsx";
  *  run by itself. */
 export type ChatState = { slip: boolean; paused: boolean };
 
-/** The questions and answers on one part of a page, beside it, and the field for the next. */
+/** The questions and answers on words or a part of a page, under them, and the field for the next. */
 export default function PdfTalk(p: {
-  spot: Pick<PdfSpot, "page" | "label">;
+  spot: Pick<PdfSpot, "page" | "label" | "marks" | "quote">;
   asked: readonly Asked[];
   state: ChatState;
   /** what was typed and not sent */
@@ -73,7 +73,11 @@ export default function PdfTalk(p: {
       }}
     >
       <header>
-        <b title={p.spot.label}>{p.spot.label}</b>
+        {p.spot.marks ? (
+          <q title={p.spot.quote || p.spot.label}>{p.spot.label}</q>
+        ) : (
+          <b title={p.spot.label}>{p.spot.label}</b>
+        )}
         <small>Page {p.spot.page}</small>
         <button
           type="button"
@@ -129,8 +133,9 @@ export default function PdfTalk(p: {
         // biome-ignore lint/a11y/noAutofocus: the human just picked this part, to ask about it
         autoFocus
         aria-label={`Ask about ${p.spot.label}`}
-        placeholder={asked.length > 0 ? "Ask more" : "Ask about this part"}
+        placeholder={asked.length > 0 ? "Ask more" : "Ask about this"}
         value={typed}
+        onFocus={(e) => e.target.setSelectionRange(typed.length, typed.length)} // on after what was typed before
         onChange={(e) => p.onTyped(e.target.value)}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;

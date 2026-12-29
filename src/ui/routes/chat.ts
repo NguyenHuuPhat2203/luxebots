@@ -51,15 +51,34 @@ function attached(raw: unknown): Image[] | string | null {
 /** `about` of a message: where in a PDF it was asked; undefined: nowhere, or not well said. */
 function spotOf(raw: unknown): PdfSpot | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
-  const { thread, file, page, box, label, quote } = raw as Record<string, unknown>;
+  const { thread, file, page, box, label, quote, marks, around } = raw as Record<string, unknown>;
   const share = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1;
   if (typeof thread !== "string" || typeof file !== "string") return undefined;
   if (typeof label !== "string" || typeof quote !== "string") return undefined;
-  if (thread === "" || thread.length > 64 || file.length > 1000 || quote.length > 4000)
+  if (thread === "" || thread.length > 64 || file.length > 1000 || quote.length > 12_000)
     return undefined;
   if (typeof page !== "number" || !Number.isInteger(page) || page < 1) return undefined;
   if (!Array.isArray(box) || box.length !== 4 || !box.every(share)) return undefined;
-  return { thread, file, page, box: box as PdfSpot["box"], label: label.slice(0, 200), quote };
+  if (around !== undefined && (typeof around !== "string" || around.length > 12_000))
+    return undefined;
+  const line = (m: unknown): boolean =>
+    Array.isArray(m) &&
+    m.length === 5 &&
+    Number.isInteger(m[0]) &&
+    m[0] > 0 &&
+    m.slice(1).every(share);
+  if (marks !== undefined && !(Array.isArray(marks) && marks.length <= 1000 && marks.every(line)))
+    return undefined;
+  return {
+    thread,
+    file,
+    page,
+    box: box as PdfSpot["box"],
+    label: label.slice(0, 200),
+    quote,
+    ...(marks !== undefined && { marks: marks as PdfSpot["marks"] }),
+    ...(around !== undefined && { around }),
+  };
 }
 
 export function chatRoutes(

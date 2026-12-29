@@ -60,7 +60,13 @@ test("test_words_are_parted_into_paragraphs_headings_and_formulas_column_by_colu
       [90, 130, "every line o"],
     ],
   );
-  assert.ok(parts.every((p) => !p.drawn && p.label === ""));
+  assert.ok(parts.every((p) => !p.drawn));
+  // the formula has its number for a name, and ends where it ends, not at the edge of the column
+  const formula = parts.filter((p) => p.formula);
+  assert.deepEqual(
+    formula.map((p) => [p.label, p.x, p.w]),
+    [["Formula 3", 100, 40]],
+  );
 });
 
 test("test_a_figure_and_a_table_are_found_by_their_captions_with_all_that_belongs_to_them", () => {
@@ -91,6 +97,7 @@ test("test_a_figure_and_a_table_are_found_by_their_captions_with_all_that_belong
     "Table 2": [330, 60, 200, 60],
   });
   assert.match(parts.find((p) => p.label === "Figure 1")?.text ?? "", /The model\. Encoder/);
+  assert.equal(parts.find((p) => p.label === "Figure 1")?.caption?.y, 210);
   const drawn = parts.filter((p) => p.drawn && !p.label);
   assert.deepEqual(drawn.map(box), [[400, 600, 80, 60]]);
   // a point in it is the figure, one just off it still is, one far from all is nothing

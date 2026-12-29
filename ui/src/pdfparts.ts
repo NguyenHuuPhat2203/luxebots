@@ -2,14 +2,26 @@
 // tables with their captions. Pure, node checks it (tests/ui/pdfparts.test.ts). Boxes are in points, from the top left.
 
 export type Box = { x: number; y: number; w: number; h: number };
-/** A run of words. `size`: its letters' height; `flat`: it is written from left to right. */
-export type Piece = Box & { text: string; size: number; flat: boolean };
+/** A run of words. `size`: its letters' height; `flat`: it is written from left to right; `font`: pdf.js's name for its font. */
+export type Piece = Box & { text: string; size: number; flat: boolean; font?: string };
 /** Something on a page that can be pointed at. `label`: how the document calls it ("Figure 1"), else ""; `drawn`: it is a
- *  figure, a table or a picture, whose words alone do not say what it shows. */
-export type Part = Box & { text: string; label: string; drawn: boolean };
+ *  figure, a table or a picture, whose words alone do not say what it shows; `caption`: where the words under or over it are;
+ *  `formula`: it is one, named by its number. */
+export type Part = Box & {
+  text: string;
+  label: string;
+  drawn: boolean;
+  caption?: Box;
+  formula?: boolean;
+};
 
 /** A text run as pdf.js gives it (`getTextContent`). */
-export type Run = { str: string; transform: readonly number[]; width: number };
+export type Run = {
+  str: string;
+  transform: readonly number[];
+  width: number;
+  fontName?: string;
+};
 /** What a page draws, step by step, as pdf.js gives it (`getOperatorList`): the step's name and its arguments. */
 export type Step = { name: string; args: unknown };
 
@@ -57,7 +69,8 @@ export function piecesOf(runs: readonly Run[], view: Matrix): Piece[] {
     const at = (up: number, end: 0 | 1) =>
       [m[4] + m[2] * up + dx * end, m[5] + m[3] * up + dy * end] as const;
     const box = around([at(-0.22, 0), at(-0.22, 1), at(0.78, 0), at(0.78, 1)]);
-    return [{ ...box, text: r.str, size, flat: m[0] > 0 && Math.abs(m[1]) < 0.02 * along }];
+    const flat = m[0] > 0 && Math.abs(m[1]) < 0.02 * along;
+    return [{ ...box, text: r.str, size, flat, font: r.fontName }];
   });
 }
 
@@ -123,7 +136,7 @@ export function drawingsOf(
 }
 
 type Line = Box & { text: string; size: number };
-type Block = { lines: Line[]; box: Box; size: number; text: string };
+type Block = { lines: Line[]; box: Box; size: number; text: string; number?: string };
 
 const median = (all: readonly number[], none: number): number =>
   all.length === 0 ? none : all.toSorted((a, b) => a - b)[Math.floor(all.length / 2)];
@@ -185,7 +198,8 @@ const NAME =
 const TITLE = /^\s*(?:[.:|(–—-]|\p{Lu}|$)/u; // what follows the name in a caption; "Figure 1 shows" is a sentence
 const TABLE = /^(tab|bảng|algorithm|listing)/i; // its caption may stand above it
 const SECTION = /^(\d+(\.\d+)*|[A-Z](\.\d+)+)\.?\s+\p{Lu}/u;
-const EQUATION = /^\(\s*[A-Z]?\d+(\.\d+)*[a-z]?\s*\)$/;
+const EQUATION = /^\(\s*([A-Z]?\d+(?:\.\d+)*[a-z]?)\s*\)$/;
+const MATHS = /[=<>≤≥≈∈∑∏∫√±∝]/;
 
 /** "Figure 1", when the words are its caption; else "". */
 const named = (text: string): string => {
@@ -331,7 +345,7 @@ export function partsOf(pieces: readonly Piece[], drawings: readonly Box[], page
     const box = beside(c, first, all) ?? beside(c, !first, all);
     if (box === null) continue; // the words say "Figure 2 shows", or it was drawn in a way that is not seen
     taken.add(c);
-    parts.push({ ...union([box, c.box]), text: c.text, label, drawn: true });
+    parts.push({ ...union([box, c.box]), text: c.text, label, drawn: true, caption: c.box });
   }
   for (const d of drawings) {
     if (d.w < 36 || d.h < 24 || parts.some((p) => within(d, p))) continue;
@@ -357,7 +371,7 @@ export function partsOf(pieces: readonly Piece[], drawings: readonly Box[], page
     again = false;
     for (const b of blocks) {
       if (!small(b)) continue;
-      const number = EQUATION.test(b.text.trim());
+      const number = EQUATION.exec(b.text.trim())?.[1];
       const tiny = !number && b.text.replace(/\s/g, "").length < 4;
       const to = blocks.find((o) => {
         if (o === b || (!tiny && !small(o))) return false;
@@ -369,13 +383,24 @@ export function partsOf(pieces: readonly Piece[], drawings: readonly Box[], page
       });
       if (!to) continue;
       const [first, second] = to.box.x <= b.box.x ? [to, b] : [b, to];
-      const both = { ...to, box: union([to.box, b.box]), text: `${first.text} ${second.text}` };
+      // its number stands at the edge of the column: it names the formula and is no part of its box
+      const box = number ? to.box : union([to.box, b.box]);
+      const both = {
+        ...to,
+        box,
+        text: `${first.text} ${second.text}`,
+        number: number ?? to.number ?? b.number,
+      };
       blocks = [...blocks.filter((o) => o !== b && o !== to), both];
       again = true;
       break;
     }
   }
-  for (const b of blocks) parts.push({ ...b.box, text: b.text, label: "", drawn: false });
+  for (const b of blocks) {
+    const formula = small(b) && (b.number !== undefined || MATHS.test(b.text));
+    const label = formula ? `Formula ${b.number ?? ""}`.trim() : "";
+    parts.push({ ...b.box, text: b.text, label, drawn: false, formula });
+  }
   for (const t of turned) {
     if (inside(t)) continue;
     const words = pieces.filter((p) => !p.flat && within(p, t)).map((p) => p.text);

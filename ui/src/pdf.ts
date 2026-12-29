@@ -10,6 +10,7 @@ import {
   piecesOf,
   type Run,
 } from "./pdfparts.ts";
+import { lettersOf, type Word, wordsOf } from "./pdfwords.ts";
 
 type Pdfjs = typeof import("pdfjs-dist");
 export type Doc = import("pdfjs-dist").PDFDocumentProxy;
@@ -51,7 +52,7 @@ export async function openPdf(
 /** A link of a page: to an address, or to a place in the PDF. */
 export type PageLink = Box & { url: string | null; to: string | unknown[] | null };
 /** What a page is made of. */
-export type Reading = { pieces: Piece[]; parts: Part[]; links: PageLink[] };
+export type Reading = { pieces: Piece[]; parts: Part[]; words: Word[]; links: PageLink[] };
 
 const readings = new WeakMap<Doc, Map<number, Promise<Reading>>>();
 
@@ -85,12 +86,11 @@ async function read(doc: Doc, n: number): Promise<Reading> {
     words.items.filter((i): i is typeof i & Run => "str" in i),
     view.transform,
   );
-  const drawings = drawingsOf(
-    steps.fnArray.map((op, i) => ({ name: names[op] ?? "", args: steps.argsArray[i] })),
-    view.transform,
-    all,
-    lib.OPS.endPath,
-  );
+  const drawn = steps.fnArray.map((op, i) => ({
+    name: names[op] ?? "",
+    args: steps.argsArray[i],
+  }));
+  const drawings = drawingsOf(drawn, view.transform, all, lib.OPS.endPath);
   const links = notes.flatMap((a): PageLink[] => {
     if (a.subtype !== "Link" || !(a.url || a.dest)) return [];
     const [x0, y0] = view.convertToViewportPoint(a.rect[0], a.rect[1]);
@@ -103,7 +103,8 @@ async function read(doc: Doc, n: number): Promise<Reading> {
     };
     return [{ ...box, url: a.url ?? null, to: a.dest ?? null }];
   });
-  return { pieces, parts: partsOf(pieces, drawings, all), links };
+  const parts = partsOf(pieces, drawings, all);
+  return { pieces, parts, words: wordsOf(pieces, parts, lettersOf(drawn)), links };
 }
 
 /** Where a link inside the PDF leads: its page (from 1) and how far down it, in points. */

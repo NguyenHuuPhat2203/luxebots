@@ -131,12 +131,33 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
     await until(() => brain.runs.length === 2);
     assert.match(
       brain.runs[1].instruction,
-      /the same part as before: "Figure 1"[^>]*\n\nAnd the left\?/,
+      /the same place as before: "Figure 1"[^>]*\n\nAnd the left\?/,
     );
+    // words chosen over two pages, and what they stand in
+    const chosen: PdfSpot = {
+      ...{ ...at, thread: "t2", label: "of the values", quote: "of the values" },
+      marks: [
+        [3, 0.1, 0.9, 0.5, 0.01],
+        [4, 0.1, 0.1, 0.2, 0.01],
+      ],
+      around: "A weighted sum\n\nof the values.",
+    };
+    assert.equal((await send({ text: "Which?", about: chosen, id: "q3" })).status, 200);
+    await until(() => brain.runs.length === 3);
+    const third = brain.runs[2].instruction;
+    assert.match(third, /pages 3 to 4 of .* words they chose: "of the values"/);
+    assert.match(
+      third,
+      /> of the values\n\nThey stand in:\n> A weighted sum\n> \n> of the values\.\n\nWhich\?/,
+    );
+    const kept = project.log.load(CHAT).findLast((m) => m.type === "human") as { about?: PdfSpot };
+    assert.deepEqual(kept.about, chosen);
+
     // the human's own words are what the chat shows
     assert.deepEqual(said(), [
       ["Why two?", "t1", at.quote],
       ["And the left?", "t1", ""],
+      ["Which?", "t2", "of the values"],
     ]);
 
     for (const wrong of [
@@ -146,6 +167,9 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
       { ...at, box: [0, 0, 1] },
       { ...at, thread: "" },
       { ...at, quote: undefined },
+      { ...at, marks: [[3, 0, 0, 1]] },
+      { ...at, marks: [[0, 0, 0, 1, 1]] },
+      { ...at, around: 5 },
     ])
       assert.equal((await send({ text: "x", about: wrong })).status, 400, JSON.stringify(wrong));
   } finally {
