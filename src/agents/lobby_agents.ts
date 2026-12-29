@@ -370,3 +370,25 @@ export class WatchdogAgent extends Agent<Verdict> {
     return { severity, note: typeof d?.note === "string" ? d.note.trim() : "" };
   }
 }
+
+/** Holds an analyst's answer against what its commands printed; what does not agree, "" when all does. No tools, no memory of the last look. */
+export class AnswerCheckAgent extends Agent<string> {
+  protected override readonly claudeCode = false;
+  protected override readonly stateless = true;
+  protected override readonly outputSchema = schema({ wrong: { type: "string" } });
+
+  constructor(brain: Brain, sessions: SessionStore) {
+    super(brain, sessions, null, {
+      name: "answer-check",
+      prompt: promptFor("answer-check"),
+      maxCalls: 1,
+      maxBudgetUsd: 0.1,
+      tools: [],
+    });
+  }
+
+  parse(result: BrainResult): string {
+    const wrong = (result.structured as { wrong?: unknown } | null)?.wrong;
+    return typeof wrong === "string" ? wrong.trim() : "";
+  }
+}

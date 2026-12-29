@@ -33,6 +33,7 @@ import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
 import { errorText, isFile, relativeTo, resolveReal } from "../std/compat.ts";
 import type { Analyses } from "./analyses.ts";
+import { AnswerCheck } from "./answer_check.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Canvas } from "./canvas.ts";
 import type { Changes } from "./changes.ts";
@@ -65,7 +66,7 @@ export interface Carried {
   readonly seat: Seat | null;
 }
 
-/** What a developer's turn asks before it may stop (the repo's checks), or null. */
+/** What a developer's turn asks before it may stop (the repo's checks, an analysis's self-check), or null. */
 type BeforeStop = BrainRequest["before_stop"];
 
 /** What this turn's agent is built from: the pieces `run` made before it. */
@@ -272,17 +273,25 @@ export class DeveloperTurn {
           steer: (text) => steering.note(chat, text),
         })
       : null;
+    const answers = this.d.analyses?.has(chat)
+      ? new AnswerCheck(this.d.brain, sessions, task, (text) => human.notify(chat, text))
+      : null;
+    const beside = [watch, answers].filter((x) => x !== null);
     const traced =
-      trace || watch
+      trace || beside.length > 0
         ? (ev: TraceEvent) => {
-            trace?.(watch ? watch.billed(ev) : ev);
-            watch?.see(ev);
+            trace?.(beside.reduce((e, x) => x.billed(e), ev));
+            for (const x of beside) x.see(ev);
           }
         : undefined;
     try {
       const mode = modeFor(this.d.settings.approval(), seat, this.trusted());
       const ask = this.d.approvals.gate(chat, mode);
-      const beforeStop = await this.checksAtStop(task, chat, signal, ask);
+      const checked = await this.checksAtStop(task, chat, signal, ask);
+      const beforeStop: BeforeStop = answers
+        ? async (edited, said) =>
+            (await checked?.(edited)) ?? (await answers.stop(said ?? "", signal))
+        : checked;
       if (policy.owns && !this.trusted() && !this.warned.has(chat)) {
         this.warned.add(chat);
         await human.notify(chat, NOT_TRUSTED);
@@ -302,7 +311,7 @@ export class DeveloperTurn {
       });
       try {
         const done = await this.d.slots.hold(() => dev.run(told, traced, signal));
-        changes?.cost(chat, done.cost + (watch?.cost ?? 0));
+        changes?.cost(chat, done.cost + beside.reduce((sum, x) => sum + x.cost, 0));
       } catch (e) {
         if (isAbort(e)) throw e;
         turns.fail(signal);

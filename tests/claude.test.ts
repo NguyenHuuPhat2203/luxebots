@@ -359,19 +359,23 @@ test("test_file_tools_stay_out_of_luxebots_state_write_only_in_the_repo_and_read
 test("test_before_stop_and_the_crew_decide_whether_the_agent_may_stop", async () => {
   {
     // before stop sends the agent back to work with its text
-    const asked: boolean[] = [];
+    const asked: [boolean, string?][] = [];
     const says = ["checks failed", null];
     const hooks = await hooksOf({
-      before_stop: async (wroteFile) => {
-        asked.push(wroteFile);
+      before_stop: async (wroteFile, said) => {
+        asked.push([wroteFile, said]);
         return says.shift() ?? null;
       },
     });
     const stop = hooks.Stop?.[0]?.hooks[0];
     assert.deepEqual(await run(stop, stopping), { decision: "block", reason: "checks failed" });
     await run(hooks.PostToolUse?.[0]?.hooks[1], postTool("Write", { file_path: "a.ts" }));
-    assert.deepEqual(await run(stop, stopping), {}); // it said nothing: the agent may stop
-    assert.deepEqual(asked, [false, true]);
+    const last = { ...stopping, last_assistant_message: "It is 4." };
+    assert.deepEqual(await run(stop, last), {}); // it said nothing: the agent may stop
+    assert.deepEqual(asked, [
+      [false, undefined],
+      [true, "It is 4."],
+    ]);
   }
 
   {

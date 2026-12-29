@@ -439,17 +439,15 @@ export function permit(
 
 /**
  * Stop: the crew first (spawn review and test once a file changed), then
- * `beforeStop` (a lobby developer's checks): its text sends the agent back to work.
+ * `beforeStop` (a lobby developer's checks, an analysis's self-check): its text sends the agent back to work.
  */
-function stop(
-  crew: Crew,
-  beforeStop: ((wroteFile: boolean) => Promise<string | null>) | null,
-): HookCallback {
-  return async () => {
+function stop(crew: Crew, beforeStop: BrainRequest["before_stop"]): HookCallback {
+  return async (input) => {
     const said = await crew.stop();
     if ("decision" in said) return said;
     if (beforeStop) {
-      const reason = await beforeStop(crew.edited);
+      const answer = input.hook_event_name === "Stop" ? input.last_assistant_message : undefined;
+      const reason = await beforeStop(crew.edited, answer);
       if (reason) return { decision: "block", reason };
     }
     return {};

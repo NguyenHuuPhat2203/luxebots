@@ -68,7 +68,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 
 `agents/`: the agents.
 - `agents.ts`: `Agent` = a behaviour over a Brain (Template Method: `tracked`/`done` are its hooks), roles = data (personas); the callbacks lent to a run are one `RunHooks`; the feature's kinds (business analyst, coder, reviewer, tech lead); `schema` and `WRITE_TOOLS` are shared with the lobby's agents.
-- `lobby_agents.ts`: the agents behind the lobby: `DeveloperAgent` (with `CREW` and `skillWriter`; `analysis`: the `analyst` persona, no crew), `AsideAgent`, `DeskAgent`, `DepartmentAgent`, `RouterAgent` (`Route`, `newRoute`) and `WatchdogAgent` (`Verdict`).
+- `lobby_agents.ts`: the agents behind the lobby: `DeveloperAgent` (with `CREW` and `skillWriter`; `analysis`: the `analyst` persona, no crew), `AsideAgent`, `DeskAgent`, `DepartmentAgent`, `RouterAgent` (`Route`, `newRoute`), `WatchdogAgent` (`Verdict`) and `AnswerCheckAgent`.
 - `roster.ts`: custom agents as files in `<home>/agents/<name>/`.
 - `personas/`: agent prompts as files (`<role>/SOUL.md` + `BEHAVIOR.md`, shared `COMMON.md`).
 
@@ -119,6 +119,7 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `turn_checks.ts`: the repo's checks at the end of a chat developer's turn (its `before_stop`): red sends it back a few times; the developer's turn gives it the chat's side.
 - `chat_search.ts`: `search_chats`, the owner's developer's read-only look into its other chats (`searchChatsTool`, `whenOf`), over `UiLog.find`.
 - `watchdog.ts`: a cheap reviewer that reads a chat developer's running turn (`WatchdogAgent`, no tools) and tells the human, the developer or both (`/settings watchdog`); a feature's coders are not watched.
+- `answer_check.ts`: the self-check of an analysis (`AnswerCheck`): before the analyst's turn ends, a reader without tools holds the answer against what the turn's commands printed; what does not agree sends it back once, then is said to the human.
 
 `reports/`: what a project is told about itself.
 - `routines.ts`: scheduled read-only runs of a project (look, clean-up, report, news, memory clean-up); each may post to Slack.
@@ -160,7 +161,7 @@ A folder is an area, not a layer: the layers run across the folders, inner to ou
 9. `brains/codex`, `brains/claude`, `brains/antigravity`, `mail/source`
 10. `agents/agents`, `mail/mailboxes`, `mail/store`
 11. `agents/lobby_agents`
-12. `agents/roster`, `mail/inbox`, `chat/watchdog`, `chat/chat_search`
+12. `agents/roster`, `mail/inbox`, `chat/watchdog`, `chat/answer_check`, `chat/chat_search`
 13. `orchestrator`
 14. `chat/developer`
 15. `chat/humans`

@@ -496,6 +496,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <ul>
   <li>Open the project (or just the folder) your data is in, press <strong>New task</strong> and pick <strong>Analysis</strong>. Ask in plain words: "why is April low in data/sales.csv?", "compare the two runs", "is this difference real?".</li>
   <li>The agent looks at the data first, computes with Python and shows charts on the <a href="#canvas">Canvas</a>. It works in your folder, not in a copy, because data is often kept out of git. Its scripts and what they make go into <code>analysis/&lt;topic&gt;/</code>, and wait for your approval like any change.</li>
+  <li>Before an answer ends, a second, cheaper model holds it against the numbers the agent printed. If they do not agree, the chat says so and the agent corrects its answer. If they still do not, the chat asks you to look again. This finds an opening line that says something else than the table under it; it cannot find a calculation that was wrong from the start. It costs a little, counted in the turn's cost.</li>
   <li>It needs Python 3 on your machine. It installs packages such as pandas into the project's own <code>.venv</code> only.</li>
 </ul>
 <h3>Ask on the chart</h3>

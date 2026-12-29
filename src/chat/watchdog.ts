@@ -6,7 +6,7 @@
  * `concern` or `blocker`. What each does is the lobby's to carry out (`WatchHost`).
  */
 import { type Verdict, WatchdogAgent } from "../agents/lobby_agents.ts";
-import { type Brain, clipText, costLine } from "../brains/brain.ts";
+import { type Brain, billed, clipText } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import { type AgentTask, newAgentTask, type TraceEvent } from "../core/domain.ts";
 import type { Settings } from "../core/settings.ts";
@@ -151,19 +151,9 @@ export class Watch {
    * and its cost line; any other line as it is.
    */
   billed(ev: TraceEvent): TraceEvent {
-    const extra = this.spent - this.paid;
-    if (ev.kind !== "result" || ev.parent !== null || ev.input === null || extra === 0) return ev;
-    const was = ev.input;
-    if (typeof was.cost_usd !== "number") return ev;
-    this.paid = this.spent;
-    const input = { ...was, cost_usd: was.cost_usd + extra };
-    const line = (i: Record<string, unknown>) =>
-      costLine({
-        cost_usd: Number(i.cost_usd),
-        tokens: Number(i.tokens),
-        duration_ms: Number(i.duration_ms),
-      });
-    return { ...ev, input, text: ev.text === line(was) ? line(input) : ev.text };
+    const out = billed(ev, this.spent - this.paid);
+    if (out !== ev) this.paid = this.spent;
+    return out;
   }
 
   /** The turn is over: a review still running is dropped, and so is its answer. */

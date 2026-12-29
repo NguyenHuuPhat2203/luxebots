@@ -21,6 +21,9 @@ import {
 /** The model the watchdog runs on unless `/settings watchdog on <model>` names another. */
 export const WATCHDOG_MODEL = ALIASES.haiku;
 
+/** The model an analysis's answer is checked on before it is given. */
+export const ANSWER_CHECK_MODEL = ALIASES.haiku;
+
 /** How many agents work at once on a personal install unless `/settings parallel` says otherwise. */
 export const PARALLEL = 4;
 
