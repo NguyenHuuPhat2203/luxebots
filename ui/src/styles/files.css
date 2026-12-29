@@ -11,11 +11,11 @@
 .fl-tree .fl-failed { color: var(--danger); }
 .fl-name { display: grid; gap: 10px; margin: 4px 0 8px; padding: 12px; border-radius: var(--r-md); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border2); }
 .fl-name label { display: grid; gap: 6px; color: var(--muted); font-size: var(--t-label); }
-.fl-name input { color: var(--fg); }
+.fl-name label input { color: var(--fg); }
 .fl-name p { margin: 0; }
 .fl-name > div { display: flex; gap: 8px; }
 .fl-row { position: relative; }
-.fl-row > .fl-do { position: absolute; top: 1px; right: 2px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 8px; background: var(--raised); opacity: 0; }
+.fl-row > .fl-do { position: absolute; top: 1px; right: 2px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 8px; background: none; opacity: 0; }
 .fl-row > .fl-do:nth-last-child(2) { right: 36px; }
 .fl-tree .fl-row > button:first-child { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; background: transparent; font: 400 14.5px/1 var(--sans); text-align: left; }
 .fl-row > button:first-child > span { flex: 1; min-width: 0; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -25,7 +25,7 @@
 .fl-row:is(:hover, :focus-within) > .fl-do { opacity: 1; }
 .fl-row:is(:hover, :focus-within) > button:first-child { background: var(--raised); padding-right: 72px; }
 @media (hover: hover) { .fl-row > .fl-do:hover:not(:disabled) .icon { color: var(--fg); } }
-@media (hover: none) { .fl-row > .fl-do { opacity: 1; background: none; } }
+@media (hover: none) { .fl-row > .fl-do { opacity: 1; } }
 /* A file in the middle column: where it is, the editor, and the notes on its lines under it (canvas.css). */
 .file-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .fl-bar { flex: none; display: flex; align-items: center; gap: var(--s-1); padding: 4px 12px 8px 20px; }

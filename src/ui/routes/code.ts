@@ -21,7 +21,8 @@ import { APART } from "./canvas.ts";
 const ROWS = 500;
 
 export function codeRoutes(s: Pick<Server, "projects">): Route[] {
-  /** `fn` with the folder `?chat=` works in: its copy of the code once that is made, else the project's own (`copy` false). */
+  /** `fn` with the folder `?chat=` works in: its copy of the code once that is made, else the project's own (`copy` false).
+   *  423: another program holds the file (Windows). */
   const inFolder =
     (fn: (req: Req, res: ServerResponse, root: string, copy: boolean) => Promise<void>) =>
     async (...[req, res]: Parameters<RouteHandler>): Promise<void> => {
@@ -30,7 +31,12 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
       if (copies === null) return sendJson(res, { error: "The code is not on this server." }, 404);
       const at = copies.where(req.query.get("chat") ?? "");
       const copy = at !== repo && isDir(at);
-      return fn(req, res, copy ? at : repo, copy);
+      try {
+        await fn(req, res, copy ? at : repo, copy);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EBUSY" || res.headersSent) throw e;
+        sendJson(res, { error: "Another program has this file open. Close it there first." }, 423);
+      }
     };
   const missing = (res: ServerResponse, file: string) =>
     sendJson(res, { error: `There is no file ${file} here.` }, 404);
