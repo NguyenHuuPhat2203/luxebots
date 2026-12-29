@@ -16,6 +16,7 @@ import {
   describe,
   newBrainRequest,
   newBrainResult,
+  PDF,
   type Trace,
   type Usage,
   writesOrRuns,
@@ -88,7 +89,11 @@ export const READ_ONLY_NOTES = {
   fork: null, // only Claude Code copies a session; a Claude session id sent here is dropped by `ByModel`
   tools: null,
   output_schema: null,
-  images: null,
+  images: (r) =>
+    named(
+      "PDFs",
+      r.images.some((i) => i.media_type === PDF),
+    ),
   claude_code: null,
   trusted: null, // refused in `refuse` when false: the engine reads the repo's rules and files
 } satisfies Notes;

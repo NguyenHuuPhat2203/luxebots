@@ -305,7 +305,7 @@ Base modules and shared services of `src/`:
 - The web interface (2026-11-23): details in [web-ui.md](web-ui.md), [agents.md](agents.md) and [office.md](office.md).
   - While the agent works, Enter steers the message into the running turn (like omp), and Ctrl/Cmd+Enter or Ctrl+Q queues a follow-up for after the turn.
   - Stop in the web: `POST /api/lobby/stop` calls `Lobby.stop(chat)`; Esc in the composer or the round button stops the turn.
-  - Images in the web: `POST /api/lobby` accepts `images` (at most 4, each at most 5 MB, png, jpeg, gif, webp; 400 and 413 when wrong; not together with a `/` command; never steered).
+  - Images in the web: `POST /api/lobby` accepts `images` (at most 4: png, jpeg, gif, webp of at most 5 MB, PDFs of at most 20 MB; 400 and 413 when wrong; not together with a `/` command; never steered).
   - `@` file: `GET /api/files?q=` (`searchFiles` in `repo/repo.ts`, at most 30 paths) for the composer's input box.
   - The `turn` channel message (`{type: "turn", channel, running, ended?}`): live, `Lines` skips it so it does not enter the log; `GET /api/chats` has an extra `running` for each chat. The `delivered` message, the `decision` message and the `ask` of a tool call are also live and do not enter the log.
   - Every `trace` carries `at` (the unix second when the channel pushed the message), so that the transcript can time a tool block; `result` has an extra `context_window` (Claude only) for the context ring in the status line.

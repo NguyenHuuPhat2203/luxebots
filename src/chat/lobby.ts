@@ -59,6 +59,10 @@ import { type Ended, Turns } from "./turns.ts";
 /** What the router runs on unless `/settings` names a model: a small one, thinking little. */
 const ROUTER_DEFAULT = { model: ALIASES.haiku, effort: "low" } as const;
 
+/** What a feature started with files attached says: its agents get its words only. */
+const UNSEEN =
+  "The team does not get attached files. To have it read one, cancel this feature, commit the file to the project and name it in your request.";
+
 /** What a side question runs with: a few reads, and little money. */
 const ASIDE_RUN = { maxCalls: 10, maxBudgetUsd: 0.25 } as const;
 
@@ -474,6 +478,7 @@ export class Lobby {
           editor: kit !== null,
         });
         await this.human.notify(chat, `feature ${fid} started: ${text.slice(0, 80)}`);
+        if (t.images.length > 0) await this.human.notify(chat, UNSEEN);
         break;
       }
       case "developer":

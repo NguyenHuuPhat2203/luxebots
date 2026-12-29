@@ -3,10 +3,10 @@ import {
   type DragEvent as ReactDragEvent,
   useState,
 } from "react";
-import { imageFiles } from "./compose";
+import { attachable } from "./compose";
 
-/** A drop target for images: `over` says a file is held above it; spread `drop` on the element, and `paste` on the field
- *  that takes a paste. Image files go to `add`; anything else is left to the browser. */
+/** A drop target for images and PDFs: `over` says a file is held above it; spread `drop` on the element, and `paste` on the field
+ *  that takes a paste. They go to `add`; anything else is left to the browser. */
 export function useDropTarget(add: (files: File[]) => void) {
   const [over, setOver] = useState(false);
   const drop = {
@@ -20,14 +20,14 @@ export function useDropTarget(add: (files: File[]) => void) {
     },
     onDrop: (e: ReactDragEvent) => {
       setOver(false);
-      const dropped = imageFiles(e.dataTransfer.files);
+      const dropped = attachable(e.dataTransfer.files);
       if (dropped.length === 0) return;
       e.preventDefault();
       add(dropped);
     },
   };
   const paste = (e: ReactClipboardEvent) => {
-    const pasted = imageFiles(e.clipboardData.files);
+    const pasted = attachable(e.clipboardData.files);
     if (pasted.length === 0) return;
     e.preventDefault();
     add(pasted);

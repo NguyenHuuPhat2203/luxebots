@@ -25,6 +25,12 @@ class Seen extends Writer {
   }
 }
 
+/** A command's write. The disk's clock ticks every 15 ms or so, and no real command starts and writes in less. */
+function command(file: string, text: string): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+  writeFileSync(file, text);
+}
+
 test("test_a_script_that_writes_over_a_data_file_is_seen_at_once_and_the_file_can_be_put_back", async () => {
   for (const inGit of [true, false]) {
     freshHome();
@@ -63,13 +69,13 @@ test("test_a_script_that_writes_over_a_data_file_is_seen_at_once_and_the_file_ca
     try {
       let during = "";
       brain.shells = [
-        { run: () => writeFileSync(at("data/out.csv"), "o\n1\n") }, // its own: not a word
-        { run: () => writeFileSync(at("data/sales.csv"), "a\n1\n") }, // the same again: neither
-        { run: () => writeFileSync(at("data/sales.csv"), "a\n9\n") },
+        { run: () => command(at("data/out.csv"), "o\n1\n") }, // its own: not a word
+        { run: () => command(at("data/sales.csv"), "a\n1\n") }, // the same again: neither
+        { run: () => command(at("data/sales.csv"), "a\n9\n") },
         {
           run: () => {
             during = said();
-            writeFileSync(at("data/out.csv"), "o\n2\n");
+            command(at("data/out.csv"), "o\n2\n");
             rmSync(at("data/shops.csv"));
           },
         },
@@ -91,8 +97,8 @@ test("test_a_script_that_writes_over_a_data_file_is_seen_at_once_and_the_file_ca
       // what the human corrects between two turns is the data from then on, and its own table stays its own
       writeFileSync(at("data/sales.csv"), "a\n5\n");
       brain.shells = [
-        { run: () => writeFileSync(at("data/out.csv"), "o\n3\n") },
-        { background: true, later: () => writeFileSync(at("data/sales.csv"), "a\n0\n") },
+        { run: () => command(at("data/out.csv"), "o\n3\n") },
+        { background: true, later: () => command(at("data/sales.csv"), "a\n0\n") },
       ];
       await turn("again");
       // put back while no turn ran: the next one is told, once

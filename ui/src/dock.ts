@@ -137,11 +137,11 @@ export function applyQueue(
   return m.cards.length ? { ...rest, [m.channel]: { cards: m.cards, paused: m.paused } } : rest;
 }
 
-/** A follow-up the server gave back whole, as a message for the composer (an image keeps no name on the wire). */
+/** A follow-up the server gave back whole, as a message for the composer (an image keeps no name on the wire, a PDF does). */
 export const queuedOf = (m: QueuedMsg): Queued => ({
   id: m.id,
   text: m.text,
-  images: m.images.map((i) => ({ ...i, name: "image" })),
+  images: m.images.map((i) => ({ ...i, name: i.name ?? "image" })),
 });
 
 /** A turn of the chat ended. `done`: a steer still waiting stays, the server runs it as the next turn and says

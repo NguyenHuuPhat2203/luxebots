@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { ForkRefused } from "../../chat/context.ts";
-import { asEffort, asImageType, type Image } from "../../core/domain.ts";
+import { asEffort, asImageType, type Image, PDF } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
 import type { Chat, JobsBody, QueuedMsg, StatusBody, StopBody } from "../../core/wire.ts";
 import { FLOWS_OFF } from "../../orchestrator/service.ts";
@@ -19,7 +19,7 @@ import {
   sendJson,
   sse,
 } from "../http.ts";
-import { MAX_IMAGE_BYTES, MAX_IMAGES } from "../images.ts";
+import { MAX_IMAGE_BYTES, MAX_IMAGES, MAX_PDF_BYTES } from "../images.ts";
 import { fork, type Project, steer } from "../project.ts";
 import { folderRefusal, type Server } from "../projects.ts";
 
@@ -28,18 +28,24 @@ function auto(pick: unknown): string | null {
   return typeof pick === "string" && pick !== "auto" && pick !== "" ? pick : null;
 }
 
-/** `images` of a message: the list, an error text (400), or null when one is over 5 MB (413). */
+/** `images` of a message: the list, an error text (400), or null when one is too large (413). */
 function attached(raw: unknown): Image[] | string | null {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > MAX_IMAGES) return `images: at most ${MAX_IMAGES}`;
   const out: Image[] = [];
-  for (const x of raw) {
-    const media_type = asImageType((x as { media_type?: unknown } | null)?.media_type);
-    const data = (x as { data?: unknown } | null)?.data;
-    if (media_type === null || typeof data !== "string") return "images: a png, jpeg, gif or webp";
-    out.push({ media_type, data });
+  for (const x of raw as ({ media_type?: unknown; data?: unknown; name?: unknown } | null)[]) {
+    const type = x?.media_type === PDF ? PDF : asImageType(x?.media_type);
+    if (type === null || typeof x?.data !== "string")
+      return "images: a png, jpeg, gif, webp or pdf";
+    const name = typeof x.name === "string" ? x.name.slice(-200) : "";
+    out.push({
+      media_type: type,
+      data: x.data,
+      ...(type === PDF ? { name: name || "document.pdf" } : {}),
+    });
   }
-  return out.some((i) => Buffer.byteLength(i.data, "base64") > MAX_IMAGE_BYTES) ? null : out;
+  const most = (i: Image) => (i.media_type === PDF ? MAX_PDF_BYTES : MAX_IMAGE_BYTES);
+  return out.some((i) => Buffer.byteLength(i.data, "base64") > most(i)) ? null : out;
 }
 
 export function chatRoutes(
@@ -122,7 +128,8 @@ export function chatRoutes(
     }
     const images = attached(body.images);
     if (typeof images === "string") return sendJson(res, { error: images }, 400);
-    if (images === null) return sendJson(res, { error: "an image is over 5 MB" }, 413);
+    if (images === null)
+      return sendJson(res, { error: "an image is over 5 MB, or a PDF over 20 MB" }, 413);
     const { mode } = body;
     if (mode !== undefined && mode !== "one" && mode !== "analysis" && mode !== "team") {
       return sendJson(res, { error: 'mode must be "one", "analysis" or "team"' }, 400);
@@ -132,10 +139,11 @@ export function chatRoutes(
       return sendJson(res, { error: 'place must be "copy" or "folder"' }, 400);
     }
     if (text === "" && images.length === 0) {
-      return sendJson(res, { error: "a message needs text or an image" }, 400);
+      return sendJson(res, { error: "a message needs text, an image or a PDF" }, 400);
     }
     if (text.startsWith("/")) {
-      if (images.length > 0) return sendJson(res, { error: "a command takes no image" }, 400);
+      if (images.length > 0)
+        return sendJson(res, { error: "a command takes no image and no PDF" }, 400);
       const host = req.header("host");
       await p.commands.run(text, {
         chat,

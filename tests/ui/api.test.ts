@@ -77,7 +77,7 @@ test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has",
     body: "[1]",
   });
 
-  // a line to the lobby: its images lose their names, and a plain line carries neither kind nor id
+  // a line to the lobby: its images lose their names, a PDF keeps it, and a plain line carries neither kind nor id
   const pick = { model: "auto", effort: "high" };
   assert.deepEqual(lobbyBody("hi", "web:1", pick), {
     text: "hi",
@@ -87,8 +87,10 @@ test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has",
   });
   assert.equal("images" in lobbyBody("hi", "c", pick, []), false);
   const img = { media_type: "image/png", data: "AAAA", name: "a.png" };
-  assert.deepEqual(lobbyBody("hi", "", pick, [img]).images, [
+  const pdf = { media_type: "application/pdf", data: "AAAA", name: "a.pdf" };
+  assert.deepEqual(lobbyBody("hi", "", pick, [img, pdf]).images, [
     { media_type: "image/png", data: "AAAA" },
+    pdf,
   ]);
   assert.deepEqual(lobbyBody("hi", "c", pick, [], { kind: "steer", id: "s1" }), {
     text: "hi",

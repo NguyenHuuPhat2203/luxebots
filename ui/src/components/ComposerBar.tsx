@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { IMAGE_LIMITS, IMAGE_TYPES, imageFiles } from "../compose.ts";
+import { ATTACH_LIMITS, ATTACH_TYPES, attachable } from "../compose.ts";
 import type { Mode, ModelPick } from "../types.ts";
 import Icon from "./Icon.tsx";
 import ModelPill from "./ModelPill.tsx";
@@ -10,7 +10,7 @@ const MODES: readonly [Mode, string][] = [
   ["team", "Whole team"],
 ];
 
-/** The bar under the composer's field: attach images (the picture button is the keyboard way in), the model and effort, for a
+/** The bar under the composer's field: attach images and PDFs (the paper clip is the keyboard way in), the model and effort, for a
  *  new task who it goes to (`start`), and
  *  the round button, which is Send, or Stop while the turn runs and the field is empty (`denying`: Enter denies the
  *  waiting tool call and sends the text). */
@@ -34,20 +34,20 @@ export default function ComposerBar(p: {
         type="file"
         hidden
         multiple
-        accept={IMAGE_TYPES.join(",")}
+        accept={ATTACH_TYPES.join(",")}
         onChange={(e) => {
-          p.attach(imageFiles(e.target.files));
+          p.attach(attachable(e.target.files));
           e.target.value = "";
         }}
       />
       <button
         type="button"
         className="ghost tool"
-        aria-label="Attach images"
-        title={IMAGE_LIMITS}
+        aria-label="Attach images or PDFs"
+        title={ATTACH_LIMITS}
         onClick={() => picker.current?.click()}
       >
-        <Icon name="image" />
+        <Icon name="paperclip" />
       </button>
       <ModelPill pick={p.pick} onPick={p.onPick} />
       {onMode && (

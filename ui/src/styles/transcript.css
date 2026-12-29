@@ -46,7 +46,8 @@
 /* the human: a bubble on the right; "steered" in small print under it */
 .human { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin: 20px 0 var(--s-2); }
 .human .bubble { max-width: 78%; padding: 10px 16px; color: var(--fg); background: var(--raised); border-radius: 18px 18px 5px 18px; font: var(--t-prose)/1.62 var(--sans); white-space: pre-wrap; overflow-wrap: anywhere; }
-.human .told { display: flex; align-items: center; gap: 4px; font: var(--t-meta) var(--sans); color: var(--muted); }
+.human .with { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-right: 10px; overflow-wrap: anywhere; }
+.human .told { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font: var(--t-meta) var(--sans); color: var(--muted); }
 .human .acts { position: relative; z-index: 1; display: flex; gap: var(--s-1); height: 32px; margin-bottom: -26px; opacity: 0; transition: opacity 0.12s; }
 .human:hover .acts, .human:focus-within .acts, .human .acts.shown { opacity: 1; }
 @media (hover: none) { .human .acts { opacity: 1; } }

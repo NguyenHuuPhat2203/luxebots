@@ -12,6 +12,7 @@ import {
   type BrainRequest,
   type BrainResult,
   newTraceEvent,
+  PDF,
   type Trace,
   type Usage,
 } from "../core/domain.ts";
@@ -102,7 +103,8 @@ export class CodexBrain extends CliBrain {
       writeFileSync(schema, JSON.stringify(request.output_schema), "utf8");
       argv.push("--output-schema", schema);
     }
-    request.images.forEach((img, i) => {
+    const pictures = request.images.filter((i) => i.media_type !== PDF); // `notes` says that a PDF is not read
+    pictures.forEach((img, i) => {
       const ext = img.media_type.slice(img.media_type.lastIndexOf("/") + 1) || "png";
       const file = path.join(tmp, `image${i}.${ext}`);
       writeFileSync(file, Buffer.from(img.data, "base64"));

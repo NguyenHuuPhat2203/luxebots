@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { checkImage, type Pic } from "./compose";
+import { checkFile, type Pic } from "./compose";
 
 // the web's tsconfig predates `Promise.withResolvers`, so the executor form
 const readPic = (f: File) =>
@@ -15,7 +15,7 @@ const readPic = (f: File) =>
     r.readAsDataURL(f);
   });
 
-/** The images attached to the message being typed, and why the last one was refused (`note`, empty when none was).
+/** The images and PDFs attached to the message being typed, and why the last one was refused (`note`, empty when none was).
  *  `add` checks the files against the limits and reads them; the limit counts the images attached plus those still being
  *  read, so a second `add` before the first is read cannot go over it. */
 export function useImages() {
@@ -26,7 +26,7 @@ export function useImages() {
     let err = "";
     const ok: File[] = [];
     for (const f of list) {
-      const why = checkImage(f, held.current + ok.length);
+      const why = checkFile(f, held.current + ok.length);
       if (why) err = why;
       else ok.push(f);
     }
@@ -37,7 +37,7 @@ export function useImages() {
       setImages((cur) => [...cur, ...pics]);
     } catch {
       held.current -= ok.length;
-      setNote("An image could not be read.");
+      setNote("A file could not be read.");
     }
   }, []);
   /** Images that were attached here once (an Edit, Esc or Alt+Up gives them back) join the ones attached. */

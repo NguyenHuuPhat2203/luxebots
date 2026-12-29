@@ -23,7 +23,7 @@ import { Rewinds } from "../chat/rewind.ts";
 import type { Seat } from "../chat/seats.ts";
 import { Steering } from "../chat/steering.ts";
 import { Watchdog } from "../chat/watchdog.ts";
-import { Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
+import { type Image, PDF, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { home, memoryDir, projectDir } from "../core/home.ts";
@@ -132,8 +132,8 @@ export class Channels extends Humans {
 
   /**
    * What a human typed in `chat`, as the log keeps it. `told`: the chat's developer was at work
-   * and reads it at its next step instead of a new turn. `at`: when (default now). `images`: how
-   * many it carried (kept only above 0). `client`: the id its sender gave it, if any. `seat`:
+   * and reads it at its next step instead of a new turn. `at`: when (default now). `images`: what
+   * it carried, kept as how many pictures and the PDFs' names. `client`: the id its sender gave it, if any. `seat`:
    * who typed it when it was not the owner. `fork`: its turn keeps the point a new chat can be
    * forked from (it needs `client`).
    */
@@ -143,20 +143,23 @@ export class Channels extends Humans {
     opts: {
       told?: boolean;
       at?: number;
-      images?: number;
+      images?: readonly Image[];
       client?: string;
       seat?: Seat;
       fork?: boolean;
     } = {},
   ): void {
-    const { told = false, at = unixNow(), images = 0, client = "", seat, fork = false } = opts;
+    const { told = false, at = unixNow(), images = [], client = "", seat, fork = false } = opts;
+    const pdfs = images.filter((i) => i.media_type === PDF).map((i) => i.name ?? "document.pdf");
+    const pictures = images.length - pdfs.length;
     this.push({
       type: "human",
       channel: chat,
       text,
       at,
       ...(told ? { told: true } : {}),
-      ...(images > 0 ? { images } : {}),
+      ...(pictures > 0 ? { images: pictures } : {}),
+      ...(pdfs.length > 0 ? { pdfs } : {}),
       ...(client !== "" ? { client } : {}),
       ...(seat ? { seat } : {}),
       ...(fork && client !== "" ? { fork: true as const } : {}),
@@ -407,7 +410,7 @@ export function steer(
   const fork = !told && opts.seat === undefined;
   p.channels.human(chat, shown, {
     told,
-    images: images.length,
+    images,
     client: id,
     seat: opts.seat,
     fork,
@@ -736,7 +739,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
     busy: (chat) => lobby.running(chat),
     send: (chat, item) => {
       channels.human(chat, item.text, {
-        images: item.images.length,
+        images: item.images,
         client: item.id,
         fork: true,
       });

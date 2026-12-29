@@ -334,7 +334,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>The head of the chat card: the chat's name (the first line you typed; a chat with only images is named <code>1 image</code> or <code>N images</code>), and under it <code>One agent, on its own copy: &lt;branch&gt;</code>, <code>One agent, in &lt;project&gt;</code>, <code>Data analysis, in &lt;project&gt;</code> or <code>The whole team, on its own copy: &lt;branch&gt;</code> (<code>from Slack</code> and so on when the chat did not start on this page). At the right: <strong>Stop</strong> while a turn runs, and the ⋯ menu (New session, Compact, Clear history, Save as skill, Export…). A chat that has a feature also shows a bar of five steps under the head: Requirements, Plan, Code, Test, Ship. A step is green while agents work on it and gold while it waits for you.</li>
   <li>The transcript. Each agent shows with its face, its name and the time. Its tool calls between two things it says are folded into one line, for example <code>Read 6 files, changed 2 files, ran 1 command</code>: click it to open them, or press <kbd>Ctrl</kbd>+<kbd>O</kbd> to open all. The step an agent is at shows under the line while it works. Your messages are the bubbles.</li>
   <li>The slip: what is waiting for you to decide, as a sheet of yellow paper with a folded corner, under the transcript and over the composer. It shows only in the chat it belongs to (a gate of a feature that no chat owns shows in every chat). See <a href="#review">Review: the slip</a>.</li>
-  <li>The composer, with a <code>+</code> button to attach images, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor images). Above it is the message queue. Under it, small and grey: the share of the context used, the chat's cost, <code>N agents</code> (opens the Team tab) and the keyboard button (the key table).</li>
+  <li>The composer, with a paper clip to attach images and PDFs, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor files). Above it is the message queue. Under it, small and grey: the share of the context used, the chat's cost, <code>N agents</code> (opens the Team tab) and the keyboard button (the key table).</li>
   <li>The card beside the chat, with four tools, each an icon whose name shows when you point at it: <strong>Team</strong>, <strong>Files</strong>, <strong>Canvas</strong> and <strong>Git</strong>: see the entries below. A gold dot on Git: a change waits for you.</li>
 </ol>
 <h3>A new task</h3>
@@ -466,9 +466,12 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     </ul>
   </li>
   <li><kbd>@</kbd> inserts the path of a file in the repo.</li>
-  <li>Paste (<kbd>Ctrl</kbd>+<kbd>V</kbd>), drag and drop, or click <code>+</code> to attach images:
+  <li>Paste (<kbd>Ctrl</kbd>+<kbd>V</kbd>), drag and drop, or click the paper clip to attach images and PDFs:
     <ul>
-      <li>Up to 4 images, each no larger than 5 MB, as png, jpeg, gif or webp.</li>
+      <li>Up to 4 files: images (png, jpeg, gif or webp) no larger than 5 MB each, PDFs no larger than 20 MB each.</li>
+      <li>The agent reads a PDF's text and sees its pages, pictures and tables too. One with a password, or with too many pages (about 100 in all), is refused by the model's provider: the agent then says so.</li>
+      <li>A PDF stays part of the conversation, so a long one makes every answer after it cost more. Ask about it in a task of its own.</li>
+      <li>An attached file is for reading, not in your project. For numbers to compute with, put the file in the project's folder. <strong>Whole team</strong> does not get attached files.</li>
       <li>A message needs text or an image. Sending only an image, with no text, is fine: the developer reads the image with no instruction, and that message does not go through the router (it goes to the developer with the default model and effort, or what you picked).</li>
     </ul>
   </li>

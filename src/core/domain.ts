@@ -87,10 +87,13 @@ export function asImageType(x: unknown): ImageType | null {
     : null;
 }
 
-/** An image the human attached (pasted in the editor chat): base64 bytes + media type. */
+export const PDF = "application/pdf";
+
+/** An image or a PDF the human attached to a message: base64 bytes and media type. `name`: what a PDF's file is called. */
 export interface Image {
-  readonly media_type: ImageType;
+  readonly media_type: ImageType | typeof PDF;
   readonly data: string;
+  readonly name?: string;
 }
 
 /**

@@ -88,6 +88,11 @@ function git(repo: string, ...args: string[]): void {
 }
 
 const PNG = { media_type: "image/png", data: Buffer.from("png bytes").toString("base64") };
+const REPORT = {
+  media_type: "application/pdf",
+  data: Buffer.from("%PDF-1.4").toString("base64"),
+  name: "Q3 report.pdf",
+};
 
 async function served(brain: Hanging) {
   const dir = tmpDir();
@@ -344,19 +349,25 @@ test("test_images_are_checked_at_the_server_and_a_message_needs_text_or_an_image
       assert.equal(await status({ text: "/help", chat, images: [PNG] }), 400); // a command takes none
       const big = { ...PNG, data: Buffer.alloc(5 * 1024 * 1024 + 1).toString("base64") };
       assert.equal(await status({ text: "x", chat, images: [big] }), 413);
+      const heavy = { ...REPORT, data: Buffer.alloc(20 * 1024 * 1024 + 1).toString("base64") };
+      assert.equal(await status({ text: "x", chat, images: [heavy] }), 413);
       assert.equal(brain.requests.length, 0); // none of them reached an agent
 
       // the developer is at work: an image steers like text; a follow-up waits in the queue
       assert.equal(await status({ text: "hang", chat }), 200);
       await brain.began.wait();
       assert.equal(await status({ text: "look", chat, images: [PNG, PNG, PNG, PNG] }), 200);
-      assert.equal(await status({ text: "later", chat, images: [PNG], kind: "follow_up" }), 200);
+      const both = [PNG, REPORT];
+      assert.equal(await status({ text: "later", chat, images: both, kind: "follow_up" }), 200);
+      assert.equal(await status({ text: "read", chat, images: [REPORT] }), 200);
       const human = ((await (await get(`/api/log?channel=${chat}`)).json()) as Json[]).filter(
         (m) => m.type === "human",
       );
       const said = (text: string) => human.find((m) => m.text === text);
       assert.equal(said("look")?.told, true);
       assert.equal(said("look")?.images, 4); // the bubble shows how many came with the text
+      assert.deepEqual(said("read")?.pdfs, ["Q3 report.pdf"]); // a PDF is said by its name, not counted as an image
+      assert.equal(said("read")?.images, undefined);
       assert.equal(said("later"), undefined); // the server writes its line when it sends it
       assert.equal(said("hang")?.images, undefined); // none: no field
       assert.equal(project.lobby.running(chat), true);
@@ -364,20 +375,31 @@ test("test_images_are_checked_at_the_server_and_a_message_needs_text_or_an_image
       assert.equal(stopped.stopped, true); // both turns of the chat; the steer comes back, so does the follow-up
       assert.deepEqual(
         (stopped.back as Json[]).map((b) => b.text),
-        ["look"],
+        ["look", "read"],
       );
+      assert.deepEqual((stopped.back as Json[])[1].images, [REPORT]); // whole, with its name
       assert.deepEqual(
-        (stopped.follow_ups as Json[]).map((f) => [f.text, (f.images as Json[]).length]),
-        [["later", 1]],
+        (stopped.follow_ups as Json[]).map((f) => [f.text, f.images]),
+        [["later", both]],
       );
       await project.orch.waitIdle();
-      assert.ok(!brain.requests.some((r) => ["look", "later"].includes(r.instruction)));
+      assert.ok(!brain.requests.some((r) => ["look", "later", "read"].includes(r.instruction)));
 
       // free chat: the images go to the developer
-      assert.equal(await status({ text: "see", chat: "web:2", images: [PNG] }), 200);
+      assert.equal(
+        await status({
+          text: "see",
+          chat: "web:2",
+          images: [
+            { ...PNG, name: "a.png" },
+            { ...REPORT, name: 5 },
+          ],
+        }),
+        200,
+      );
       await project.orch.waitIdle();
       const dev = brain.requests.find((r) => r.claude_code && r.instruction.startsWith("see"));
-      assert.deepEqual(dev?.images, [PNG]);
+      assert.deepEqual(dev?.images, [PNG, { ...REPORT, name: "document.pdf" }]);
     } finally {
       await server.close();
     }
@@ -390,7 +412,7 @@ test("test_images_are_checked_at_the_server_and_a_message_needs_text_or_an_image
     try {
       const empty = await post("/api/lobby", { text: "  ", chat: "web:1" });
       assert.equal(empty.status, 400);
-      assert.deepEqual(await empty.json(), { error: "a message needs text or an image" });
+      assert.deepEqual(await empty.json(), { error: "a message needs text, an image or a PDF" });
       assert.equal(brain.requests.length, 0);
       assert.equal(
         (await post("/api/lobby", { text: "", chat: "web:1", images: [PNG] })).status,

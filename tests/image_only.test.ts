@@ -40,14 +40,17 @@ test("test_a_message_of_images_only_reaches_the_developer_without_the_router_and
         for await (const m of prompt) sent.push(m);
       })();
     const req = newBrainRequest({ system_prompt: "", instruction: "", cwd: tmpDir() });
-    await new ClaudeBrain({ query }).run({ ...req, images: [PNG] }).catch(() => undefined); // no result: a BrainError
+    const pdf: Image = { media_type: "application/pdf", data: "JVBERg==", name: "paper.pdf" };
+    await new ClaudeBrain({ query }).run({ ...req, images: [PNG, pdf] }).catch(() => undefined); // no result: a BrainError
     assert.equal(sent.length, 1);
-    const content = sent[0].message.content;
-    assert.ok(Array.isArray(content));
-    assert.deepEqual(
-      content.map((b) => b.type),
-      ["image"],
-    );
+    assert.deepEqual(sent[0].message.content, [
+      { type: "image", source: { type: "base64", ...PNG } },
+      {
+        type: "document",
+        title: "paper.pdf",
+        source: { type: "base64", media_type: "application/pdf", data: "JVBERg==" },
+      },
+    ]);
   }
   {
     // a chat of images only is titled by its image count and words win
@@ -71,6 +74,8 @@ test("test_a_message_of_images_only_reaches_the_developer_without_the_router_and
     assert.equal(title("web:3"), "later words");
     log.append("web:4", human("", 2));
     assert.equal(title("web:4"), "2 images");
+    log.append("web:5", { ...human("", 1), pdfs: ["paper.pdf", "b.pdf"] });
+    assert.equal(title("web:5"), "paper.pdf");
   }
   {
     // carried image only steers are words of nothing for the router and the model
