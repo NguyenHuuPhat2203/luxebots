@@ -510,8 +510,9 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </ul>
 <h3>See the data</h3>
 <ul>
-  <li>A <strong>CSV, TSV, Excel or Parquet file</strong> opens as a table, 100 rows at a time, however large it is. Click a cell to ask about it, with the same buttons. <strong>Text</strong> shows a CSV or TSV file itself.</li>
+  <li>A <strong>CSV, TSV, Excel, Parquet or SQLite file</strong> opens as a table, 100 rows at a time, however large it is. Click a cell to ask about it, with the same buttons. <strong>Text</strong> shows a CSV or TSV file itself.</li>
   <li>In an <strong>Excel workbook</strong> pick the sheet over the table. Cells show what is stored in them, so a number is not rounded and a date reads <code>2026-04-01</code>. An old <code>.xls</code> file, or one with a password, has to be saved as <code>.xlsx</code> without one first.</li>
+  <li>A <strong>SQLite file</strong> (<code>.db</code>, <code>.sqlite</code>, <code>.sqlite3</code>) opens the same way: pick the table or view over it. The app only reads it: there is no button that changes it, and no box for SQL. For a question about the data, ask in the chat. The agent looks at the structure first and asks you before it reads what is in the tables. That is what it is told, not a lock; in an Analysis task the app also keeps a copy of the file (up to 256 MB) that you can put back.</li>
   <li>A <strong>picture or a PDF</strong> opens as on the Canvas: zoom a picture and click a spot to ask about it, or press <strong>Explain</strong> to have the whole of it explained. In a PDF, write which page you mean.</li>
   <li>A <strong>Jupyter notebook</strong> opens to read: text, code, charts and errors of its last run. <strong>Ask</strong> beside a cell marks it. Nothing runs here. An interactive HTML output is shown as its text.</li>
 </ul>

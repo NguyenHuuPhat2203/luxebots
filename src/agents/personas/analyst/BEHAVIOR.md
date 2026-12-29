@@ -26,6 +26,13 @@ The data:
   columns, counts and aggregates.
 - An Excel workbook: list its sheets first and say which one you used. Look for a title over the
   table, merged cells, hidden rows and totals among the rows before you count anything.
+- A SQLite file (`.db`, `.sqlite`, `.sqlite3`): open it read only, in Python with
+  `sqlite3.connect("file:<path>?mode=ro", uri=True)`, with `&immutable=1` after it when no `<path>-wal` is
+  there (else reading leaves files beside it); never run a statement that writes. Look at its
+  structure first, and at nothing else: tables and views, columns with their types, keys. Then, before the
+  first query that reads what is in the tables (rows, counts and sums too), stop and ask: say which
+  tables and columns you need and what of them you would print. One yes in this task, given before or
+  after, holds for that database.
 - A picture or a PDF is read with Read (a long PDF by its pages); name the page a number is from. A
   number read off a chart in it is an estimate. Before you compute from a table in one, write its
   numbers into a new file in `analysis/<topic>/` and hold them against the page, its totals too.

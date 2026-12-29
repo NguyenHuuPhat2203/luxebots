@@ -31,6 +31,7 @@ const LAYERS: Set<string>[] = [
     "core/flow",
     "core/release",
     "repo/widgets",
+    "repo/sqlite",
     "mail/oauth",
     "mail/mime",
     "core/secrets_migration",

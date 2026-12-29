@@ -22,12 +22,23 @@ const WALK_LIMIT = 20_000; // files listed outside git before the walk stops
 const MAP_LINES = 150;
 /** What is listed though git ignores it, the kind that counts most first. */
 const DATA_EXTS = [
-  ["csv", "tsv", "xlsx", "xlsm", "parquet", "ipynb"],
+  ["csv", "tsv", "xlsx", "xlsm", "parquet", "sqlite", "sqlite3", "db", "ipynb"],
   ["pdf", "png", "jpg", "jpeg", "gif", "webp", "svg"],
 ];
 const DATA_LIMIT = 500;
 /** What a data file is called: an analysis reads it and leaves it as it is. */
-const RAW_EXTS = ["csv", "tsv", "xls", "xlsx", "xlsm", "parquet", "feather", "sqlite", "db"];
+const RAW_EXTS = [
+  "csv",
+  "tsv",
+  "xls",
+  "xlsx",
+  "xlsm",
+  "parquet",
+  "feather",
+  "sqlite",
+  "sqlite3",
+  "db",
+];
 export const RAW_DATA = new RegExp(`\\.(${RAW_EXTS.join("|")})$`, "i");
 const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its map)
 

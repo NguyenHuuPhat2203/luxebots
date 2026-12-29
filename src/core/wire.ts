@@ -703,7 +703,7 @@ export type FileAct =
   | { do: "rename"; file: string; to: string }
   | { do: "delete"; file: string };
 
-/** GET /api/code/table?chat=&file=&from=&count=&sheet=: some rows of a CSV, TSV, Excel or Parquet file (`sheet`: of a workbook, the first when it has none of that name). `why`: it could not be read as a table. */
+/** GET /api/code/table?chat=&file=&from=&count=&sheet=: some rows of a CSV, TSV, Excel, Parquet or SQLite file (`sheet`: of a workbook, or the table of a database; the first when it has none of that name). `why`: it could not be read as a table. */
 export type TableBody =
   | {
       columns: string[];
@@ -711,7 +711,7 @@ export type TableBody =
       rows: string[][];
       from: number;
       total: number;
-      /** a workbook's sheets, and the one these rows are of */
+      /** a workbook's sheets or a database's tables and views, and the one these rows are of */
       sheets?: string[];
       sheet?: string;
       why?: undefined;

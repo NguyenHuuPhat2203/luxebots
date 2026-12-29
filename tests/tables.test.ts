@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import { readTable, type Table } from "../src/repo/tables.ts";
@@ -145,4 +146,46 @@ test("test_a_parquet_file_is_read_where_the_page_is", async () => {
   assert.deepEqual(await readTable(at, 5, 10), { ...all, rows: [] });
   writeFileSync(at, PARQUET.subarray(0, 300));
   assert.match(String(await readTable(at, 0, 1)), /could not be read/);
+});
+
+test("test_a_sqlite_file_is_read_by_its_tables_and_nothing_is_written_beside_it", async () => {
+  const dir = tmpDir();
+  const at = path.join(dir, "shop #1.db");
+  const db = new DatabaseSync(at);
+  db.exec(`PRAGMA journal_mode = WAL;
+    CREATE TABLE "odd ""name" (id INTEGER PRIMARY KEY, big INTEGER, note TEXT, raw BLOB);
+    INSERT INTO "odd ""name" VALUES (1, 9007199254740993, 'Hà Nội', x'01'), (2, NULL, '', NULL), (3, 1.5, 'c', NULL);
+    CREATE TABLE a (x);
+    CREATE VIRTUAL TABLE words USING fts5(body);
+    CREATE VIEW twice AS SELECT id, id FROM "odd ""name";
+    CREATE VIEW endless AS WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) SELECT n FROM c;`);
+  const read = async (from: number, count: number, sheet = "") =>
+    (await readTable(at, from, count, sheet)) as Table;
+  const all = await read(0, 100, 'odd "name');
+  assert.deepEqual(all, {
+    columns: ["id", "big", "note", "raw"],
+    rows: [
+      ["1", "9007199254740993", "Hà Nội", "(bytes)"],
+      ["2", "", "", ""],
+      ["3", "1.5", "c", ""],
+    ],
+    total: 3,
+    sheets: ["a", 'odd "name', "words", "endless", "twice"], // no table of SQLite's own, nor the search's
+    sheet: 'odd "name',
+  });
+  db.close();
+  assert.deepEqual(readdirSync(dir), ["shop #1.db"]);
+  const bytes = readFileSync(at);
+  assert.deepEqual((await read(1, 1, 'odd "name')).rows, all.rows.slice(1, 2));
+  assert.deepEqual((await read(0, 1, "twice")).rows, [["1", "1"]]);
+  assert.deepEqual([(await read(0, 1, "gone")).sheet, (await read(0, 1)).rows], ["a", []]);
+  assert.deepEqual(readdirSync(dir), ["shop #1.db"]); // a reader leaves two files beside a WAL database by itself
+  assert.ok(readFileSync(at).equals(bytes));
+
+  writeFileSync(at, bytes.subarray(0, 5000));
+  assert.match(String(await readTable(at, 0, 1)), /could not be read/);
+  writeFileSync(at, "Berkeley, or a password");
+  assert.match(String(await readTable(at, 0, 1)), /not a SQLite database, or it is encrypted/);
+  new DatabaseSync(path.join(dir, "new.db")).exec("PRAGMA user_version = 1");
+  assert.match(String(await readTable(path.join(dir, "new.db"), 0, 1)), /has no tables/);
 });
