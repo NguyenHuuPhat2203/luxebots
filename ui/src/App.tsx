@@ -305,15 +305,16 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
     [alone, panes],
   );
 
-  /** Notes written in a pane go to the open chat; a narrow screen turns to it, where the answer comes. */
+  /** Notes written in a pane go to the open chat; a narrow screen turns to it, where the answer comes. They wait for the
+   *  running turn: read in the middle of it, their answer would be mixed with the one it is writing. */
   const sendNotes = (draft: Draft) => {
-    sending.onSend(draft, selected);
+    sending.onFollowUp(draft, selected);
     setSelected(selected);
   };
 
-  /** Notes on a figure go to the chat whose agent made it. */
+  /** Notes on a figure go to the chat whose agent made it, and wait for its turn too. */
   const sendFigure = (draft: Draft, chat: string) => {
-    sending.onSend(draft, chat);
+    sending.onFollowUp(draft, chat);
     setSelected(chat);
   };
 
