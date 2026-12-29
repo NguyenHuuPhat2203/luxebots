@@ -81,7 +81,7 @@ export default function ChatPane(p: {
     signedOut: boolean;
     onSignIn: (() => void) | null; // null: not from this page
     approval: Approval | null;
-    onAskLevel: (() => void) | null;
+    onApproval: ((mode: Approval) => void) | null; // null: not changed from this page
   };
   /** the agents work on this computer, and this page may say what they use of it */
   machine: boolean;
@@ -221,7 +221,7 @@ export default function ChatPane(p: {
             signedOut={start.signedOut}
             onSignIn={start.onSignIn}
             approval={start.approval}
-            onAskLevel={start.onAskLevel}
+            onApproval={start.onApproval}
           />
         )
       ) : (

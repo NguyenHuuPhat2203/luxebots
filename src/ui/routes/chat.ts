@@ -111,7 +111,7 @@ export function chatRoutes(
       updates: req.user.admin && (claude.newer !== null || luxebots().newer !== null),
       email: req.user.admin ? auth.email() : "",
       flows: p.orch.flowsOn,
-      approval: projects.remote ? p.settings.approval() : p.settings.pickedApproval(),
+      approval: p.settings.approval(),
       copies: await copies,
     };
     sendJson(res, body);

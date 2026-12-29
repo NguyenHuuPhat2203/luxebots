@@ -153,7 +153,7 @@ export class Settings {
     return this.pickedApproval() ?? this.unpicked;
   }
 
-  /** The mode a human picked; null: none yet, so the page asks. */
+  /** The mode a human picked; null: none yet. */
   pickedApproval(): Approval | null {
     return asApproval(this.load().approval?.mode);
   }

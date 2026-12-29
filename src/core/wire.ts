@@ -78,8 +78,8 @@ export interface StatusBody {
   email: string;
   /** Whether a task can go to the whole team (`/settings flows`). */
   flows: boolean;
-  /** Which tool calls of a chat's developer wait for a human, as picked; null: nobody has picked yet, so the page asks (never on a company server). */
-  approval: Approval | null;
+  /** Which tool calls of a chat's developer wait for a human (`/settings approval`). */
+  approval: Approval;
   /** Whether a new task can work in a copy of its own: the project's folder is a git repository, on this server's disk. */
   copies: boolean;
 }

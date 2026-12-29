@@ -8,7 +8,6 @@ import Bell from "./components/Bell.tsx";
 import BrowserPane from "./components/BrowserPane.tsx";
 import CanvasPane, { FigureTab } from "./components/CanvasPane.tsx";
 import ChangesPane from "./components/ChangesPane.tsx";
-import AskLevel from "./components/AskLevel.tsx";
 import ChatPane from "./components/ChatPane.tsx";
 import FilesPane from "./components/FilesPane.tsx";
 import FileView from "./components/FileView.tsx";
@@ -332,18 +331,11 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
     if (active !== CHAT) visible.delete("chat");
     return { ...panes, show, visible };
   }, [panes, show, active]);
-  /** How much the agents may do unasked is put to the human before the first task, and again when they ask for it. */
-  const [asking, setAsking] = useState(false);
-  const mayAsk = personal && admin && !channel;
-  const approval = status?.approval ?? null;
   const pickApproval = async (mode: Approval) => {
     const r = await post("/api/settings", { command: `/settings approval ${mode}` });
-    if (!r.ok) return r.error;
-    setStatus((now) => now && { ...now, approval: mode });
-    setAsking(false);
-    return "";
+    if (r.ok) setStatus((now) => now && { ...now, approval: mode });
   };
-  const talkPane = () => (
+  const chat = () => (
     <ChatPane
       feed={feed}
       nav={nav}
@@ -370,22 +362,12 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
         onTurnOn: admin ? () => void turnTeamOn() : null,
         signedOut: status?.logged_in === false && admin,
         onSignIn: channel ? null : () => setSheet("account"),
-        approval,
-        onAskLevel: mayAsk ? () => setAsking(true) : null,
+        approval: status?.approval ?? null,
+        onApproval: personal && admin && !channel ? pickApproval : null,
       }}
       machine={hasFiles}
     />
   );
-  const chat = () =>
-    mayAsk && status && (asking || approval === null) ? (
-      <AskLevel
-        picked={approval}
-        onPick={pickApproval}
-        onBack={approval === null ? null : () => setAsking(false)}
-      />
-    ) : (
-      talkPane()
-    );
   // what the questions asked in a PDF need: their answers come there, so the PDF stays in front
   const talk = {
     msgs: feed.msgs,

@@ -110,7 +110,7 @@ test("test_each_mode_asks_for_the_right_tiers_and_the_mode_is_saved", () => {
       /^no overrides: .*\napproval: always-ask: .*\nflows: feature flow off$/,
     );
     s.setApproval("yolo");
-    assert.deepEqual([s.approval(), s.pickedApproval()], ["yolo", "yolo"]); // picked, so not asked again
+    assert.deepEqual([s.approval(), s.pickedApproval()], ["yolo", "yolo"]); // picked
     assert.match(s.describe(), /approval: yolo: /);
     writeFileSync(file, '{"approval": {"mode": "sometimes"}}');
     assert.equal(s.approval(), "exec"); // a hand-edited unknown mode is the default

@@ -317,6 +317,7 @@ function allowed(
 function settingsOf(claudeCode: boolean, notes: string | null): Options["settings"] {
   return {
     disableClaudeAiConnectors: true,
+    showThinkingSummaries: true, // unasked, the newer models send their thinking without its words
     ...(claudeCode ? { includeGitInstructions: false } : {}),
     ...(notes !== null ? { autoMemoryDirectory: notes } : { autoMemoryEnabled: false }),
   };

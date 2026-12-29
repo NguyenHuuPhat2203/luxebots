@@ -31,28 +31,22 @@ export const CACHES = ["default", "5m", "1h"];
 export const COSTS = ["default", "5", "10", "20", "50", "100", "200"];
 export const DAILIES = ["5", "10", "20", "50", "100", "200"];
 export const PARALLELS = ["default", "1", "2", "3", "4", "6", "8"];
-/** What `/settings approval` takes (= APPROVALS in src/core/domain.ts), the recommended one first: its name, what it means, and
- *  what the line under a new task says of it. */
+/** What `/settings approval` takes (= APPROVALS in src/core/domain.ts), the recommended one first: its name, and what
+ *  the line under a new task says of it. */
 export const APPROVALS = [
   {
     mode: "exec",
     name: "Ask before commands",
-    about:
-      "The agent writes files on its own and asks you before it runs a command. You look at the whole change at the end.",
     says: "It asks you before it runs a command.",
   },
   {
     mode: "always-ask",
     name: "Ask before everything",
-    about:
-      "It asks before each file it writes and each command it runs. The safest, and the slowest.",
     says: "It asks you before each file and each command.",
   },
   {
     mode: "yolo",
     name: "Do not ask",
-    about:
-      "It runs commands on this computer without asking. Only for projects and data you can afford to lose.",
     says: "It runs commands without asking.",
   },
 ] as const;
