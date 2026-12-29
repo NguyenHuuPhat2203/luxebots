@@ -458,17 +458,17 @@ test("test_no_body_holds_a_key_and_the_secrets_area_lists_sets_and_drops_without
   }
 });
 
-test("test_the_page_asks_how_much_the_agents_may_do_once_and_a_company_server_tells_nothing_of_its_machine", async () => {
+test("test_commands_are_asked_about_until_a_human_picks_otherwise_and_a_company_server_tells_nothing_of_its_machine", async () => {
   freshHome();
   const { project, app } = personalApp(tmpDir(), new FakeBrain());
   rmSync(path.join(home(), "settings.json")); // as at the first start: nobody has picked
   const server = await startServer(app);
   try {
-    assert.equal((await get(server.url, "/api/status")).approval, null);
-    assert.equal(project.settings.approval(), "exec"); // asked meanwhile, a chat app's too
+    assert.equal((await get(server.url, "/api/status")).approval, "exec");
+    assert.equal(project.settings.approval(), "exec"); // a chat app's too
     const picked = await post(server.url, "/api/settings", { command: "/settings approval yolo" });
     assert.equal(((await picked.json()) as Json).ok, true);
-    assert.equal((await get(server.url, "/api/status")).approval, "yolo"); // picked: not asked again
+    assert.equal((await get(server.url, "/api/status")).approval, "yolo");
     // a Claude Code that names no models leaves the short names, and says why
     const { models, why } = await get(server.url, "/api/models");
     assert.deepEqual(
@@ -484,7 +484,7 @@ test("test_the_page_asks_how_much_the_agents_may_do_once_and_a_company_server_te
   try {
     const as = (route: string) => fetch(own.server.url + route, { headers: own.admin });
     assert.equal((await as("/api/usage")).status, 404);
-    assert.equal(((await (await as("/api/status")).json()) as Json).approval, "yolo"); // it never asks
+    assert.equal(((await (await as("/api/status")).json()) as Json).approval, "yolo");
   } finally {
     await own.server.close();
   }

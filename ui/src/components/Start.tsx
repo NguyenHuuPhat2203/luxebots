@@ -41,7 +41,7 @@ const WHERE: Record<Place, { how: string; other: string }> = {
 /** Under it: what the picked mode means, and for one agent where it works (`onPlace` null: the project is no git
  *  repository, so there is no copy to pick); before that, what has to be done first: signing in (`signedOut`;
  *  `onSignIn` null: not from this page), or turning the team on where it is off. `approval`: what the agent asks before
- *  (`onAskLevel` null: not changed from here). */
+ *  (`onApproval` null: not changed from here). */
 export function How(p: {
   mode: Mode;
   place: Place;
@@ -51,7 +51,7 @@ export function How(p: {
   signedOut: boolean;
   onSignIn: (() => void) | null;
   approval: Approval | null;
-  onAskLevel: (() => void) | null;
+  onApproval: ((mode: Approval) => void) | null;
 }) {
   if (p.signedOut)
     return (
@@ -78,15 +78,21 @@ export function How(p: {
       </p>
     );
   if (p.mode === "team") return <p className="how">{HOW}</p>;
-  const asks = (
-    <>
-      {APPROVALS.find((a) => a.mode === p.approval)?.says}{" "}
-      {p.onAskLevel && (
-        <button type="button" onClick={p.onAskLevel}>
-          Change
-        </button>
-      )}
-    </>
+  const { onApproval } = p;
+  const asks = onApproval ? (
+    <select
+      aria-label="What the agent asks you before"
+      value={p.approval ?? undefined}
+      onChange={(e) => onApproval(e.target.value as Approval)}
+    >
+      {APPROVALS.map((a) => (
+        <option key={a.mode} value={a.mode}>
+          {a.name}
+        </option>
+      ))}
+    </select>
+  ) : (
+    APPROVALS.find((a) => a.mode === p.approval)?.says
   );
   if (p.mode === "analysis")
     return (

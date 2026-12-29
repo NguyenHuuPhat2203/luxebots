@@ -681,9 +681,9 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 
 <div class="slip">
   <h3>Tool slip</h3>
-  <p>The first time you open luxebots it asks how much the agents may do on their own, and no task starts before you answer. Change it with <strong>Change</strong> under a new task, in Settings › Models › <strong>Tool approval</strong>, or with <code>/settings approval …</code>:</p>
+  <p>How much the agent of a task may do on its own. luxebots starts with <strong>Ask before commands</strong>. Change it in the list under a new task, in Settings › Models › <strong>Tool approval</strong>, or by typing <code>/settings approval …</code>:</p>
   <ul>
-    <li><strong>Ask before commands</strong> (<code>exec</code>, recommended): asks before a shell command and before a subagent starts.</li>
+    <li><strong>Ask before commands</strong> (<code>exec</code>, the default): asks before a shell command and before a subagent starts.</li>
     <li><strong>Ask before everything</strong> (<code>always-ask</code>): also asks when a file is written or edited.</li>
     <li><strong>Do not ask</strong> (<code>yolo</code>): asks nothing.</li>
   </ul>
