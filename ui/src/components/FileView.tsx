@@ -13,7 +13,7 @@ type Shown = Pick<ComponentProps<typeof DataTable>, "chat" | "file" | "subscribe
 /** The files that have a form to read, and what it is called beside their text; "": they are no text. */
 const FORMS: readonly [RegExp, string, (p: Shown) => ReactNode][] = [
   [/\.(csv|tsv)$/i, "Table", (p) => <DataTable {...p} />],
-  [/\.(xlsx|xlsm|parquet)$/i, "", (p) => <DataTable {...p} />],
+  [/\.(xlsx|xlsm|parquet|db|sqlite3?)$/i, "", (p) => <DataTable {...p} />],
   [/\.svg$/i, "Picture", (p) => <PictureFile {...p} />],
   [/\.(png|jpe?g|gif|webp|pdf)$/i, "", (p) => <PictureFile {...p} />],
   [/\.ipynb$/i, "Notebook", (p) => <Notebook {...p} />],

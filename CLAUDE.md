@@ -47,7 +47,8 @@ TypeScript on Node 24 (run directly, no build step for the server), source in `s
 - `trust.ts`: whether its human trusts a repo (`/trust`), kept in the project's state and never in the repo: until then its CLAUDE.md, `.claude/` and checks are left out and what executes waits for a human; the checks file is pinned by its hash.
 - `cochange.ts`: which files of the repo change together, read from its git log (commits that touch many files dropped, renames followed), once per HEAD; the conductor's coupling.
 - `files.ts`: the files of a repo for the Files pane: `readSource`, `saveSource`, `makeFile`, `renameFile` and `deleteFile`, only of what `repo.ts` lists (git's, not ignored, and the tables, notebooks, PDFs and pictures git ignores: `shown`); a save names the hash of what it was made from, and keeps the line endings of the lines nobody touched.
-- `tables.ts`: `readTable`: some rows of a data file of any size as text: CSV, TSV, a sheet of an Excel workbook, Parquet (`hyparquet`).
+- `sqlite.ts`: `readSqlite`: some rows of a table or view of a SQLite file, never written, each read in a process of its own that can be ended.
+- `tables.ts`: `readTable`: some rows of a data file of any size as text: CSV, TSV, a sheet of an Excel workbook, Parquet (`hyparquet`), a table of a SQLite file.
 - `worktree.ts`: the git worktree a feature works in, from its creation inside a sandbox folder (and its `[git] setup`, run again when it never finished) to the commit and push that ships it (and the local worktrees: an optimise run's, never pushed, and a task's, whose work `bringBack` puts into the repo's folder uncommitted and `takeIn` brings up to that folder); the host's token travels in the environment only, and every git call turns off hooks, fsmonitor and the `ext::` transport.
 
 `brains/`: the model providers.
@@ -152,7 +153,7 @@ A folder is an area, not a layer: the layers run across the folders, inner to ou
 
 1. `std/aio`, `std/compat`, `std/csv`, `std/xlsx`, `std/difflib`, `std/redact`, `std/seal`, `core/wire`
 2. `core/secrets`, `std/web_call`, `std/proc`
-3. `repo/repo`, `repo/undo`, `repo/git_guard`, `repo/widgets`, `std/toml`, `core/flow`, `core/release`, `mail/oauth`, `mail/mime`, `core/secrets_migration`, `core/notes_journal`, `integrations/*`
+3. `repo/repo`, `repo/undo`, `repo/git_guard`, `repo/widgets`, `repo/sqlite`, `std/toml`, `core/flow`, `core/release`, `mail/oauth`, `mail/mime`, `core/secrets_migration`, `core/notes_journal`, `integrations/*`
 4. `core/domain`, `chat/change_slip`, `core/home`, `core/users`, `core/git_config`, `std/background`, `repo/checks`, `repo/shadow`, `repo/cochange`, `repo/files`, `repo/tables`, `repo/worktree`, `brains/claude_cli`
 5. `brains/auth`, `brains/brain`, `brains/sessions`, `core/settings`, `core/uilog`, `core/mcp`, `repo/browser`, `repo/trust`, `repo/history`, `memory`, `mail/graph`, `mail/google`, `chat/analyses`, `chat/canvas`, `chat/changes`, `chat/approvals`, `chat/steering`, `chat/fleet`, `chat/originals`, `chat/queue`, `chat/rewind`, `chat/seats`, `chat/turns`, `chat/turn_checks`
 6. `brains/cli`, `brains/claude_sdk`, `brains/claude_values`, `chat/copies`, `brains/meter`, `repo/branches`

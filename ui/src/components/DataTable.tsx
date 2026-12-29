@@ -16,12 +16,15 @@ type Note = { id: string; row: number; column: string; value: string; text: stri
 /** What was marked in each table and not sent, and the page it stood on: kept for the tab picked again. */
 const drafts = new Map<string, Note[]>();
 const pages = new Map<string, number>();
-/** The sheet each workbook stood on. */
+/** The sheet (a database: the table) each file stood on. */
 const sheets = new Map<string, string>();
 
 const n = (v: number) => v.toLocaleString("en");
 
-/** A CSV, TSV or Parquet file, or a sheet of an Excel workbook, as a table, a page of rows at a time. A click marks a cell to ask about. The page is read again when the
+/** What a file that holds several tables calls one of them. */
+const partOf = (file: string) => (/\.xls[xm]$/i.test(file) ? "sheet" : "table");
+
+/** A CSV, TSV or Parquet file, a sheet of an Excel workbook or a table of a SQLite file, as a table, a page of rows at a time. A click marks a cell to ask about. The page is read again when the
  *  chat's agent writes. */
 export default function DataTable(p: {
   chat: string;
@@ -117,7 +120,11 @@ export default function DataTable(p: {
           </bdi>
         </p>
         {names.length > 1 && (
-          <select aria-label="Sheet" value={shown} onChange={(e) => turn(e.target.value)}>
+          <select
+            aria-label={partOf(file) === "sheet" ? "Sheet" : "Table"}
+            value={shown}
+            onChange={(e) => turn(e.target.value)}
+          >
             {names.map((s) => (
               <option key={s}>{s}</option>
             ))}
@@ -240,7 +247,9 @@ export default function DataTable(p: {
               p.onSend({
                 text: askText(
                   intent,
-                  `the table ${file}${names.length > 1 ? `, sheet "${shown}"` : ""}`,
+                  names.length > 1
+                    ? `the table ${file}, ${partOf(file)} "${shown}"`
+                    : `the table ${file}`,
                   marks.map((x) => ({ where: spot(x), text: x.text })),
                   marks.length > 0 ? "Row 1 is the first one under the column names." : "",
                 ),

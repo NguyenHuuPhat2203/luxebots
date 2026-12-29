@@ -1,6 +1,6 @@
 /**
- * A page of rows of a data file, as text: CSV and TSV (`std/csv.ts`), an Excel workbook's sheet (`std/xlsx.ts`) and Parquet
- * (`hyparquet`). A file is read through and never held whole, so its size is no limit; a Parquet file is read only where
+ * A page of rows of a data file, as text: CSV and TSV (`std/csv.ts`), an Excel workbook's sheet (`std/xlsx.ts`), Parquet
+ * (`hyparquet`) and a SQLite file's table (`sqlite.ts`). A file is read through and never held whole, so its size is no limit; a Parquet file is read only where
  * the page is.
  */
 import { createReadStream } from "node:fs";
@@ -9,16 +9,17 @@ import type { Compressors, ParquetParsers } from "hyparquet";
 import { errorText } from "../std/compat.ts";
 import { CsvReader, separatorOf } from "../std/csv.ts";
 import { type Rows, Workbook, XlsxError } from "../std/xlsx.ts";
+import { readSqlite, SQLITE } from "./sqlite.ts";
 
 /** What can be read as a table. */
-export const TABLE = /\.(csv|tsv|xlsx|xlsm|parquet)$/i;
+export const TABLE = /\.(csv|tsv|xlsx|xlsm|parquet|db|sqlite3?)$/i;
 
 /** Some rows of a table, and how many it has. */
 export interface Table {
   columns: string[];
   rows: string[][];
   total: number;
-  /** a workbook's sheets, and the one these rows are of */
+  /** a workbook's sheets or a database's tables and views, and the one these rows are of */
   sheets?: string[];
   sheet?: string;
 }
@@ -70,7 +71,7 @@ class Page implements Rows {
 
 /**
  * `count` rows of the table in the file `at` from row `from` on (0 is the first under the columns' names); `sheet`: which
- * one of a workbook ("" or one it has not: the first). A string says why it is no table.
+ * one of a workbook, or which table of a database ("" or one it has not: the first). A string says why it is no table.
  * ponytail: a CSV and a sheet are read from their start for every page (a second or so for 100 MB); keep offsets if that is felt.
  */
 export async function readTable(
@@ -81,6 +82,7 @@ export async function readTable(
 ): Promise<Table | string> {
   const page = new Page(from, count);
   if (/\.parquet$/i.test(at)) return parquet(at, from, count);
+  if (SQLITE.test(at)) return readSqlite(at, sheet, from, count);
   if (!/\.xls[xm]$/i.test(at))
     return (await csv(at, page)) ?? page.table() ?? "This file is empty.";
   try {
