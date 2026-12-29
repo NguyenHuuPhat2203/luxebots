@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  ALIASES,
+  asAlias,
   asImageType,
   asTtl,
   describe,
   disjoint,
   isOwnerMcp,
-  modelOf,
   needsApproval,
   newPlanTask,
   Plan,
@@ -250,11 +251,9 @@ test("test_tools_have_a_tier_and_a_mode_asks_a_human_by_it", () => {
 });
 
 test("test_aliases_ttls_and_image_types_are_what_they_name_and_nothing_else", () => {
-  assert.equal(modelOf("haiku"), "claude-haiku-5-5");
-  assert.equal(modelOf("sonnet"), "claude-sonnet-5-5");
-  assert.equal(modelOf("opus"), "claude-opus-5-5");
+  for (const a of ALIASES) assert.equal(asAlias(a), a);
   for (const not of ["claude-haiku-5-5", "toString", "constructor", "__proto__", "Haiku", ""]) {
-    assert.equal(modelOf(not), undefined, not); // an Object.prototype name is no alias
+    assert.equal(asAlias(not), undefined, not); // an Object.prototype name is no alias
   }
   assert.equal(asTtl("5m"), "5m");
   assert.equal(asTtl("1h"), "1h");

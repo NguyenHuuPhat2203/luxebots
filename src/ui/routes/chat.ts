@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { ForkRefused } from "../../chat/context.ts";
-import { asEffort, asImageType, type Image, PDF } from "../../core/domain.ts";
+import { AUTO, asEffort, asImageType, type Image, PDF } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
 import type { Chat, JobsBody, PdfSpot, QueuedMsg, StatusBody, StopBody } from "../../core/wire.ts";
 import { FLOWS_OFF } from "../../orchestrator/service.ts";
@@ -23,10 +23,9 @@ import { MAX_IMAGE_BYTES, MAX_IMAGES, MAX_PDF_BYTES } from "../images.ts";
 import { deleteChat, fork, type Project, steer } from "../project.ts";
 import { folderRefusal, type Server } from "../projects.ts";
 
-/** Composer value -> explicit pick, or null when the router should decide (auto, empty, or no model name). */
-function auto(pick: unknown): string | null {
-  return typeof pick === "string" && pick !== "auto" && pick !== "" ? pick : null;
-}
+/** The model a message asks for (`AUTO`: the router's pick), or null: the default. */
+const modelIn = (pick: unknown): string | null =>
+  typeof pick === "string" && pick !== "" ? pick : null;
 
 /** `images` of a message: the list, an error text (400), or null when one is too large (413). */
 function attached(raw: unknown): Image[] | string | null {
@@ -112,6 +111,7 @@ export function chatRoutes(
       updates: req.user.admin && (claude.newer !== null || luxebots().newer !== null),
       email: req.user.admin ? auth.email() : "",
       flows: p.orch.flowsOn,
+      approval: projects.remote ? p.settings.approval() : p.settings.pickedApproval(),
       copies: await copies,
     };
     sendJson(res, body);
@@ -212,8 +212,8 @@ export function chatRoutes(
     }
     const base = {
       chat,
-      model: auto(body.model),
-      effort: asEffort(body.effort),
+      model: modelIn(body.model),
+      effort: body.effort === AUTO ? AUTO : asEffort(body.effort),
       kit: nothing,
       images,
     };

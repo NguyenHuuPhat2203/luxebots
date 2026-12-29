@@ -156,12 +156,12 @@ The harness's own tool: `save_skill`, only to save a skill into `.claude/skills/
 
 | `/settings approval` | runs on its own | asks the human |
 |---|---|---|
-| `yolo` (default) | every tool | does not ask |
+| `yolo` (**Do not ask**) | every tool | does not ask |
 | `exec` | read, write | `exec` |
 | `always-ask` | read | write, `exec` |
 
 - A tool's tier (`domain.tierOf`): `exec` = Bash, PowerShell, KillShell (old name KillBash), Agent/Task (spawn a subagent); write = Edit, Write, MultiEdit, NotebookEdit (`FILE_WRITERS`); everything else is a read by name, including the harness's tools (`mcp__luxebots__*`) and unknown tools. This differs from omp: an unknown tool is a read, not `exec`. The one exception: a lent tool that writes files (`HarnessTool.writes`, that is, the editor's file-editing tool) is tier write; its name cannot say that, so the brain says it through the `tier` parameter of `can_use_tool` (`needsApproval(mode, tool, tier)`).
-- The mode is kept under the `approval` key of `settings.json` (`{"mode": "exec"}`; `write`, the old name of `exec`, is still read), default `yolo` when the file says nothing or names an unknown mode. `describe()` has an `approval: ...` line only when the mode is not `yolo` (like the `cache` line); `GET /api/settings` has `approval`.
+- The mode is kept under the `approval` key of `settings.json` (`{"mode": "exec"}`; `write`, the old name of `exec`, is still read), default `exec` when the file says nothing or names an unknown mode (2026-12-29; before it was `yolo`; a company server keeps `yolo`, since its agents run nothing of their own). A picked `yolo` is saved too, so "picked" and "not asked yet" differ: `pickedApproval()` is null until a human picks, `StatusBody.approval` carries it, and the page puts the question before the first task (`AskLevel.tsx`). A chat app or the terminal used before that asks before commands. `describe()` always has an `approval: ...` line; `GET /api/settings` has `approval`.
 - `BrainRequest.approval` (default `yolo`) and `BrainRequest.can_use_tool` (a function, like `before_write`, to keep the layer): `DeveloperTurn.work` gives `DeveloperAgent` the turn's mode and `Approvals.gate(chat, mode)`. The function takes `(tool, input, signal, tier?)` and returns `null` to let it run or a refusal sentence that the model reads.
 - The turn's mode (`modeFor` (`chat/seats.ts`), 2026-12-03) is `/settings approval`, but never lower than `exec` when the asker is not the owner (a member) or the repo is not trusted (`/trust`): a command then waits for the owner.
 - The asking function hears more than the mode (2026-12-03), because it has its own reasons to ask (a chat that has read the web, see "Web"):

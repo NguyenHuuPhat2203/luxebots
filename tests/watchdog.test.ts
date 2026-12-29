@@ -14,7 +14,6 @@ import { FakeChatHumans } from "../src/chat/humans.ts";
 import { Steering } from "../src/chat/steering.ts";
 import { steerText } from "../src/chat/watchdog.ts";
 import {
-  ALIASES,
   type BrainRequest,
   type BrainResult,
   newBrainResult,
@@ -176,7 +175,7 @@ test("test_a_review_is_steered_to_the_developer_by_its_severity_and_never_handed
     assert.match(heard[0]?.text ?? "", /^\[watchdog, blocker\] /);
     // the review: its own session per chat, no tools, the model /settings names, what it was shown
     const [review] = brain.reviews;
-    assert.equal(review.model, ALIASES.haiku);
+    assert.equal(review.model, "haiku");
     assert.deepEqual(review.tools, []);
     assert.equal(review.claude_code, false);
     assert.match(review.instruction, /fix the bug/);
@@ -366,18 +365,18 @@ test("test_the_watchdog_is_off_by_default_and_the_setting_turns_it_on_with_a_mod
     assert.equal(project.settings.watchdog(), null);
     assert.match(
       await typed("/settings watchdog on"),
-      /watchdog: reviews the developer's turns on claude-haiku-5-5/,
+      /watchdog: reviews the developer's turns on haiku/,
     );
-    assert.equal(project.settings.watchdog(), ALIASES.haiku);
+    assert.equal(project.settings.watchdog(), "haiku");
     await typed("/settings watchdog on sonnet");
-    assert.equal(project.settings.watchdog(), ALIASES.sonnet);
+    assert.equal(project.settings.watchdog(), "sonnet");
     await typed("/settings watchdog on"); // no model named: the one it had
-    assert.equal(project.settings.watchdog(), ALIASES.sonnet);
+    assert.equal(project.settings.watchdog(), "sonnet");
     assert.match(
       await typed("/settings watchdog maybe"),
       /^usage: \/settings watchdog on \[model\] \| off/,
     );
-    assert.equal(project.settings.watchdog(), ALIASES.sonnet); // the refusal set nothing
+    assert.equal(project.settings.watchdog(), "sonnet"); // the refusal set nothing
     assert.doesNotMatch(await typed("/settings watchdog off"), /watchdog/);
     assert.equal(project.settings.watchdog(), null);
   }

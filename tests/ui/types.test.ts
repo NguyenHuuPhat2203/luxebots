@@ -24,10 +24,10 @@ import {
   hiddenTabs,
   INBOX,
   MAILBOX_NAMES,
-  MODELS,
   OPENS,
   ROLES,
   ROUTINES,
+  ALIASES as WEB_ALIASES,
   CREW as WEB_CREW,
 } from "../../ui/src/types.ts";
 
@@ -41,13 +41,10 @@ test("test_the_tabs_a_user_may_not_see_follow_from_admin_and_routines", () => {
 // What the page copies from the server by hand: nothing else would notice a drift.
 test("test_the_values_the_page_copies_from_the_server_match_the_servers", () => {
   assert.deepEqual([...ROLES].sort(), Object.values(Role).sort());
-  assert.deepEqual(MODELS.map((m) => [m.alias, m.id]).sort(), Object.entries(ALIASES).sort());
+  assert.deepEqual(WEB_ALIASES, [...ALIASES]);
   assert.deepEqual(EFFORTS, ["auto", ...SERVER_EFFORTS]);
   assert.deepEqual(CACHES, ["default", ...TTLS]);
-  assert.deepEqual(
-    APPROVALS.map((a) => a.mode),
-    [...SERVER_APPROVALS],
-  );
+  assert.deepEqual(APPROVALS.map((a) => a.mode).sort(), [...SERVER_APPROVALS].sort());
   assert.equal(INBOX, INBOX_CHAT);
   assert.equal(ROUTINES, ROUTINES_CHAT);
   assert.deepEqual(MAILBOX_NAMES, LABEL);

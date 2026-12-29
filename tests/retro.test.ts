@@ -157,7 +157,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     assert.equal(sessions.get("web:1", Role.SOFTWARE_ENGINEER), "s-dev");
     // /settings review opus: the reviewer is not on the model that wrote the change.
     assert.deepEqual(Object.fromEntries(applied.subagents.map((s) => [s.name, s.model])), {
-      review: "claude-opus-5-5",
+      review: "opus",
       test: null,
     });
   }

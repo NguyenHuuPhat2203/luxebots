@@ -1,6 +1,6 @@
 /** /inbox and /routine: what runs unasked. Null on a company server. */
 
-import { modelOf } from "../../core/domain.ts";
+import { asAlias } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
 import type { Inbox } from "../../mail/inbox.ts";
 import { NoMailbox } from "../../mail/inbox.ts";
@@ -153,7 +153,7 @@ export function inboxCommands(inbox: Inbox | null, apps: readonly string[]): Par
 function schedule(arg: string): { when: string; model: string; prompt: string } {
   const [when, rest] = splitWhen(arg);
   const [first, more] = partition(rest);
-  const aliased = modelOf(first);
+  const aliased = asAlias(first);
   const [model, prompt] = aliased === undefined ? ["", rest] : [aliased, more.trim()];
   return { when, model, prompt };
 }

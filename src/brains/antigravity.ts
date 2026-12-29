@@ -154,7 +154,7 @@ export class AntigravityBrain extends CliBrain {
       "--model",
       model,
       "--effort",
-      request.effort,
+      request.effort === "xhigh" || request.effort === "max" ? "high" : request.effort, // its most
     ];
     if (resume !== null) argv.push("--conversation", resume);
     if (request.output_schema !== null) {

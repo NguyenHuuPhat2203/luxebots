@@ -145,8 +145,8 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
     await orch.waitIdle();
 
     const [, dev, ba] = brain.requests;
-    assert.deepEqual([dev.model, dev.effort], ["claude-haiku-5-5", "low"]); // /settings beats the pick
-    assert.equal(ba.model, "claude-opus-5-5");
+    assert.deepEqual([dev.model, dev.effort], ["haiku", "low"]); // /settings beats the pick
+    assert.equal(ba.model, "opus");
     assert.equal(ba.effort, "high");
   }
   {

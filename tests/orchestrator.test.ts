@@ -282,7 +282,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
     [false, true],
   );
   assert.deepEqual(f.runs[0].usage, used);
-  assert.deepEqual(f.runs[1].changed, ["model (claude-sonnet-5-5 → claude-opus-5-5)"]);
+  assert.deepEqual(f.runs[1].changed, ["model (sonnet → opus)"]);
   assert.ok(human.notices.some(([, t]) => t.includes("read again without the prompt cache")));
   // The state is kept between events, and a log written by someone else is still seen.
   assert.equal(orch.feature("F30"), f);

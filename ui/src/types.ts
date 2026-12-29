@@ -21,27 +21,42 @@ export const ROLES: Role[] = [
 ];
 /** The ones with a face: every role but the router, which nobody sees. */
 export const TEAM = ROLES.filter((r) => r !== "router");
-/** The models a person picks from (= src/core/domain.ts ALIASES): `id` is what a request carries, `alias` what a `/routine` line takes. */
-export const MODELS = [
-  { id: "claude-sonnet-5-5", alias: "sonnet", label: "sonnet 5.5" },
-  { id: "claude-opus-5-5", alias: "opus", label: "opus 5.5" },
-  { id: "claude-haiku-5-5", alias: "haiku", label: "haiku 5.5" },
-];
+/** The short names a `/routine` line takes for the newest model of each (= ALIASES in src/core/domain.ts). */
+export const ALIASES = ["sonnet", "opus", "haiku"];
 /** `auto` (the router chooses), then the efforts of EFFORTS in src/core/domain.ts. */
-export const EFFORTS = ["auto", "low", "medium", "high"];
+export const EFFORTS = ["auto", "low", "medium", "high", "xhigh", "max"];
 /** The prompt cache lifetimes: `default`, then TTLS of src/core/domain.ts. */
 export const CACHES = ["default", "5m", "1h"];
 /** What the Models tab offers for `/settings cost` (USD) and `/settings parallel`; the command takes any. */
 export const COSTS = ["default", "5", "10", "20", "50", "100", "200"];
 export const DAILIES = ["5", "10", "20", "50", "100", "200"];
 export const PARALLELS = ["default", "1", "2", "3", "4", "6", "8"];
-/** What `/settings approval` takes (= APPROVALS in src/core/domain.ts), each with what the developer asks the human before. */
+/** What `/settings approval` takes (= APPROVALS in src/core/domain.ts), the recommended one first: its name, what it means, and
+ *  what the line under a new task says of it. */
 export const APPROVALS = [
-  { mode: "yolo", asks: "nothing, every tool runs" },
-  { mode: "exec", asks: "shell commands and subagents" },
-  { mode: "always-ask", asks: "edits, shell commands and subagents" },
+  {
+    mode: "exec",
+    name: "Ask before commands",
+    about:
+      "The agent writes files on its own and asks you before it runs a command. You look at the whole change at the end.",
+    says: "It asks you before it runs a command.",
+  },
+  {
+    mode: "always-ask",
+    name: "Ask before everything",
+    about:
+      "It asks before each file it writes and each command it runs. The safest, and the slowest.",
+    says: "It asks you before each file and each command.",
+  },
+  {
+    mode: "yolo",
+    name: "Do not ask",
+    about:
+      "It runs commands on this computer without asking. Only for projects and data you can afford to lose.",
+    says: "It runs commands without asking.",
+  },
 ] as const;
-/** The model and effort the composer's two selects hold, sent with every line typed: `auto` leaves the choice to the router. */
+/** The model and effort the composer holds, sent with every line typed: "" is the default (`models.ts`), `auto` leaves it to the router. */
 export type ModelPick = { model: string; effort: string };
 /** Who a new task goes to (`Mode` of src/chat/lobby.ts): the developer alone, the developer as a data analyst, or the whole team. */
 export type Mode = "one" | "analysis" | "team";

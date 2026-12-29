@@ -97,11 +97,12 @@ test("test_each_mode_asks_for_the_right_tiers_and_the_mode_is_saved", () => {
     assert.deepEqual([...APPROVALS], ["yolo", "exec", "always-ask"]);
   }
   {
-    // approval is saved and yolo is the default
+    // approval is saved, and what runs a command is asked about until a human picks
     freshHome();
     const file = path.join(tmpDir(), "settings.json");
     const s = new Settings(file);
-    assert.equal(s.approval(), "yolo");
+    assert.deepEqual([s.approval(), s.pickedApproval()], ["exec", null]);
+    assert.equal(new Settings(file, "yolo").approval(), "yolo"); // a company server's
     s.setApproval("always-ask");
     assert.equal(new Settings(file).approval(), "always-ask");
     assert.match(
@@ -109,10 +110,10 @@ test("test_each_mode_asks_for_the_right_tiers_and_the_mode_is_saved", () => {
       /^no overrides: .*\napproval: always-ask: .*\nflows: feature flow off$/,
     );
     s.setApproval("yolo");
-    assert.equal(s.approval(), "yolo");
-    assert.doesNotMatch(s.describe(), /approval/);
+    assert.deepEqual([s.approval(), s.pickedApproval()], ["yolo", "yolo"]); // picked, so not asked again
+    assert.match(s.describe(), /approval: yolo: /);
     writeFileSync(file, '{"approval": {"mode": "sometimes"}}');
-    assert.equal(s.approval(), "yolo"); // a hand-edited unknown mode is the default
+    assert.equal(s.approval(), "exec"); // a hand-edited unknown mode is the default
     s.set("coder", "sonnet");
     s.setApproval("exec");
     assert.match(s.describe(), /^coder: .*\napproval: exec: .*\nflows: feature flow off$/); // not read as a role

@@ -1,7 +1,7 @@
 /** The commands only the terminal has (`/quit`, `/keys`, `/chats`, `/model`, `/next`, `/fork`, `/export`) and Tab's completion; everything else typed with a `/` goes to the server. */
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { asEffort, EFFORTS } from "../../core/domain.ts";
+import { AUTO, asEffort, DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS } from "../../core/domain.ts";
 import type { Chat } from "../../core/wire.ts";
 import { COMMANDS } from "../commands/table.ts";
 import { asFormat, FORMATS } from "../export.ts";
@@ -77,7 +77,8 @@ export class OwnCommands {
 
   /** The picks as the status line words them. */
   get label(): string {
-    return [this.model ?? "auto", this.effort].filter(Boolean).join(" ");
+    const { model = DEFAULT_MODEL, effort } = this;
+    return `${model} ${effort ?? (model === AUTO ? AUTO : DEFAULT_EFFORT)}`;
   }
 
   /** `/quit`, `/chats`, `/model`, `/keys`, `/next`, `/fork`, `/export`: done here (true), or none of them (false). */
@@ -145,13 +146,13 @@ export class OwnCommands {
   }
 
   private pick(name: string | undefined, effort: string | undefined): void {
-    if (effort !== undefined && asEffort(effort) === null) {
-      this.host.screen.error(`error: effort is one of ${EFFORTS.join(", ")}`);
+    if (effort !== undefined && effort !== AUTO && asEffort(effort) === null) {
+      this.host.screen.error(`error: effort is one of ${[...EFFORTS, AUTO].join(", ")}`);
       return;
     }
-    if (name !== undefined) this.model = name === "auto" ? undefined : name;
+    if (name !== undefined) this.model = name;
     if (effort !== undefined) this.effort = effort;
-    this.host.note(`model ${this.model ?? "auto"}${this.effort ? `, effort ${this.effort}` : ""}`);
+    this.host.note(`model and effort: ${this.label}`);
   }
 
   /** This folder's terminal chats that have a message in them, the newest first. */

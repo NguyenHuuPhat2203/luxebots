@@ -21,7 +21,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { personaPrompt, READ_TOOLS, WEB_TOOLS } from "../agents/agents.ts";
 import type { Brain } from "../brains/brain.ts";
-import { ALIASES, newBrainRequest } from "../core/domain.ts";
+import { newBrainRequest } from "../core/domain.ts";
 import { text as checksText } from "../core/flow.ts";
 import { home } from "../core/home.ts";
 import { Secrets } from "../core/secrets.ts";
@@ -142,7 +142,7 @@ function newRoutine(init: Pick<Routine, "id" | "when" | "prompt"> & Partial<Rout
     id: init.id,
     when: init.when,
     prompt: init.prompt,
-    model: init.model ?? ALIASES.haiku,
+    model: init.model ?? "haiku",
     kind: init.kind ?? "custom",
     last_run: init.last_run ?? "",
     last_report: init.last_report ?? "",
@@ -580,7 +580,7 @@ export class Routines {
       id: randomBytes(2).toString("hex"),
       when,
       prompt: k.fixed ?? prompt,
-      model: model || ALIASES.haiku,
+      model: model || "haiku",
       last_run: isoSeconds(this.now()), // its first run: the next time
       kind,
     });

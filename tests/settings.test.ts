@@ -77,9 +77,9 @@ test("test_roles_the_watchdog_and_the_cache_are_kept_cleared_and_described", () 
   assert.equal(s.watchdog(), null);
   assert.match(s.describe(), /^no overrides: every role uses the model picked in the composer\n/);
 
-  s.set("coder", "sonnet", "high"); // an alias is stored as the model it stands for
+  s.set("coder", "sonnet", "high"); // an alias is kept, so it stays the newest of its name
   s.set("qa", "my-own-model"); // a name that is no alias is kept as typed
-  assert.deepEqual(s.role("coder"), { model: "claude-sonnet-5-5", effort: "high" });
+  assert.deepEqual(s.role("coder"), { model: "sonnet", effort: "high" });
   assert.deepEqual(s.role("qa"), { model: "my-own-model", effort: null });
   s.set("coder", null, "low"); // an effort alone is an override too
   assert.deepEqual(s.role("coder"), { model: null, effort: "low" });
@@ -87,12 +87,12 @@ test("test_roles_the_watchdog_and_the_cache_are_kept_cleared_and_described", () 
   assert.deepEqual(s.role("coder"), { model: null, effort: null });
 
   s.setWatchdog("haiku");
-  assert.equal(s.watchdog(), "claude-haiku-5-5");
+  assert.equal(s.watchdog(), "haiku");
   s.setCacheTtl("1h");
   const text = s.describe();
   assert.match(text, /^qa: my-own-model \/ -\n/);
   assert.match(text, /cache: conversations stay cached for 1h/);
-  assert.match(text, /watchdog: reviews the developer's turns on claude-haiku-5-5/);
+  assert.match(text, /watchdog: reviews the developer's turns on haiku/);
   s.setWatchdog("some-model");
   assert.equal(s.watchdog(), "some-model");
   s.setWatchdog(null);

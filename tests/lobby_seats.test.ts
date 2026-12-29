@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { IT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { ALIASES, type BrainRequest, newBrainResult } from "../src/core/domain.ts";
+import { type BrainRequest, newBrainResult } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
 import { memoryDir } from "../src/core/home.ts";
 import type { Project } from "../src/ui/project.ts";
@@ -67,7 +67,7 @@ test("test_a_guests_turn_is_a_strangers_cheap_small_read_only_and_gets_none_of_t
     const { repo, project, last } = env();
     await project.lobby.say("Ann: how does login work?", { chat: CHAT, seat: "guest" }).promise;
     const r = last();
-    assert.equal(r.model, ALIASES.haiku); // whatever the router picked
+    assert.equal(r.model, "haiku"); // whatever the router picked
     assert.equal(r.effort, "low");
     assert.deepEqual([r.max_calls, r.max_budget_usd], [20, 0.5]);
     assert.deepEqual(

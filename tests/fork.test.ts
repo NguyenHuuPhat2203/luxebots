@@ -12,7 +12,6 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { ForkRefused } from "../src/chat/context.ts";
 import type { Seat } from "../src/chat/seats.ts";
 import {
-  ALIASES,
   type BrainRequest,
   newBrainResult,
   newTraceEvent,
@@ -434,7 +433,7 @@ test("test_a_side_question_runs_on_a_copy_of_the_session_or_the_recent_lines_and
     await p.lobby.aside(CHAT, "q", { seat: "guest" }).promise;
     const [side] = brain.side;
     assert.ok(side);
-    assert.equal(side.model, ALIASES.haiku);
+    assert.equal(side.model, "haiku");
     assert.equal(side.read_root, repo);
     assert.equal(side.session_id, null); // the guest's own conversation has none: never the owner's
     assert.deepEqual(side.tools, ["Read", "Glob", "Grep"]);

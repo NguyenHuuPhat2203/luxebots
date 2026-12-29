@@ -25,7 +25,9 @@ import type { Brain } from "../brains/brain.ts";
 import { isClaudeSession, type SessionStore } from "../brains/sessions.ts";
 import {
   type AgentTask,
-  ALIASES,
+  type Alias,
+  AUTO,
+  asEffort,
   type Copy,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
@@ -57,7 +59,10 @@ import { CHEAP, modelFor, OWNER_ONLY, policyOf, type Seat } from "./seats.ts";
 import { type Ended, Turns } from "./turns.ts";
 
 /** What the router runs on unless `/settings` names a model: a small one, thinking little. */
-const ROUTER_DEFAULT = { model: ALIASES.haiku, effort: "low" } as const;
+const ROUTER_DEFAULT = { model: "haiku", effort: "low" } as const satisfies {
+  model: Alias;
+  effort: Effort;
+};
 
 /** What a feature started with files attached says: its agents get its words only. */
 const UNSEEN =
@@ -72,8 +77,8 @@ const ASIDE_USAGE =
 
 export interface SayOptions {
   chat?: string;
-  model?: string | null;
-  effort?: Effort | null;
+  model?: Wanted["model"];
+  effort?: Wanted["effort"];
   kit?: Toolkit | null;
   editorContext?: string;
   images?: readonly Image[];
@@ -101,12 +106,26 @@ export interface ChatSlipAnswer {
   kit?: Toolkit;
 }
 
+/** The model and effort a human picked for a message: null, none of their own (the default); `AUTO`, the router's. */
+interface Wanted {
+  model: string | null;
+  effort: Effort | typeof AUTO | null;
+}
+
+/** What a message runs on: what was picked, else the default. With the model left to the router, so is an effort nobody picked. */
+function runsOn(pick: Wanted, route: Route): { model: string; effort: Effort } {
+  const auto = pick.model === AUTO;
+  const effort = pick.effort ?? (auto ? AUTO : DEFAULT_EFFORT);
+  return {
+    model: auto ? route.model : (pick.model ?? DEFAULT_MODEL),
+    effort: effort === AUTO ? route.effort : effort,
+  };
+}
+
 /** One message of a chat with the picks it came with. */
-interface Said {
+interface Said extends Wanted {
   text: string;
   chat: string;
-  model: string | null;
-  effort: Effort | null;
   kit: Toolkit | null;
   /** what the editor sent with it (open file, selection, attachments): for the developer, not the router */
   editorContext: string;
@@ -307,7 +326,7 @@ export class Lobby {
   }
 
   /**
-   * `model`/`effort` = the human's explicit pick; null lets the router decide.
+   * `model`/`effort` = the human's pick (see `Wanted`).
    * Editor turns add `kit` (its tools), `editorContext` (open file, selection, attachments:
    * for the developer, not the router) and `images`. Returns the turn's handle: done when
    * every visible line of this turn is out; aborting it stops the agent (Stop).
@@ -414,31 +433,34 @@ export class Lobby {
   }
 
   private async turn(t: Said, signal: AbortSignal): Promise<void> {
-    const { text, chat, model, effort, seat } = t;
+    const { text, chat, seat } = t;
     const policy = policyOf(seat);
     const kit = policy.kit ?? t.kit;
     const desk = policy.owns && this.desk?.ready() ? this.desk : null; // the owner's mail
-    // the desk's task: the router's model and effort unless the human picked one
-    const deskTask = (base: { model: string; effort: Effort }): AgentTask => ({
-      ...newAgentTask({
+    const deskTask = (on: { model: string; effort: Effort }): AgentTask =>
+      newAgentTask({
         channel: chat,
         instruction: text,
         cwd: this.cwd,
         images: t.images,
-        ...base,
-      }),
-      ...picked(model, effort),
-    });
+        ...on,
+      });
     if (desk !== null && chat === INBOX_CHAT) {
-      // the inbox's own chat: no router in between
-      await this.mail(desk, deskTask(CHEAP), signal);
+      // the inbox's own chat: no router in between, and cheap unless the human picked otherwise
+      const own = (x: string | null) => (x === null || x === AUTO ? undefined : x);
+      const on = {
+        model: own(t.model) ?? CHEAP.model,
+        effort: asEffort(own(t.effort)) ?? CHEAP.effort,
+      };
+      await this.mail(desk, deskTask(on), signal);
       return;
     }
     const flows = this.settings.flowsOn();
     const [waiting, open] = this.gates(chat, flows);
     const mode = this.analyses?.has(chat) ? "analysis" : t.mode;
     const route = asked(await this.route(text, chat, waiting, open, desk !== null, signal), mode);
-    const o = this.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > router
+    const o = this.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > default
+    const on = runsOn(t, route);
     const task = newAgentTask({
       channel: chat,
       instruction: t.editorContext !== "" ? `${text}\n\n${t.editorContext}` : text,
@@ -446,8 +468,8 @@ export class Lobby {
       images: t.images,
       // a stranger's question runs on the cheapest model, whatever anyone picked
       ...modelFor(seat, {
-        model: o.model || model || route.model,
-        effort: o.effort || effort || route.effort,
+        model: o.model || on.model,
+        effort: o.effort || on.effort,
       }),
     });
     const dest = classify(route, desk, {
@@ -456,7 +478,7 @@ export class Lobby {
       flows,
     });
     if (typeof dest === "object") {
-      await this.mail(dest.desk, deskTask({ model: route.model, effort: route.effort }), signal);
+      await this.mail(dest.desk, deskTask(on), signal);
       return;
     }
     switch (dest) {
@@ -724,15 +746,4 @@ export class Lobby {
       await this.human.notify(chat, `${name} could not answer: ${errorText(e)}`);
     }
   }
-}
-
-/** The human's explicit model and effort, as the `Task` fields they override. */
-function picked(
-  model: string | null,
-  effort: Effort | null,
-): Partial<Pick<AgentTask, "model" | "effort">> {
-  const out: { model?: string; effort?: Effort } = {};
-  if (model) out.model = model;
-  if (effort) out.effort = effort;
-  return out;
 }

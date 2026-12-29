@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
+import { home } from "../src/core/home.ts";
 import { Users } from "../src/core/users.ts";
 import {
   chatsOf,
@@ -69,7 +71,6 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
       const s = await get(server.url, "/api/settings");
       assert.deepEqual(Object.keys(s), [
         "roles",
-        "models",
         "readers",
         "efforts",
         "cache",
@@ -93,7 +94,7 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
       assert.equal(may("review"), false);
       assert.deepEqual(Object.keys(s.roles[0]), ["name", "subagent", "reader", "model", "effort"]);
       assert.ok(s.readers.includes("openai") && s.readers.includes("google/gemini-4-hydrogen"));
-      assert.deepEqual(s.efforts, ["low", "medium", "high"]);
+      assert.deepEqual(s.efforts, ["low", "medium", "high", "xhigh", "max"]);
       assert.equal(s.cache, null);
 
       const inbox = await get(server.url, "/api/inbox");
@@ -127,9 +128,9 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
       });
       assert.equal(r.status, 200);
       let body = (await r.json()) as Json;
-      assert.ok(body.reply.includes("tech-lead: claude-sonnet-5-5 / high"));
+      assert.ok(body.reply.includes("tech-lead: sonnet / high"));
       const row = body.status.roles.find((x: Json) => x.name === "tech-lead");
-      assert.equal(row.model, "claude-sonnet-5-5");
+      assert.equal(row.model, "sonnet");
       assert.equal(row.effort, "high");
       body = (await (
         await post(server.url, "/api/settings", { command: "/settings cache 1h" })
@@ -221,7 +222,8 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
       assert.equal((await post(server.url, "/api/settings", {})).status, 400);
       assert.deepEqual(
         project.settings.describe(),
-        "no overrides: every role uses the model picked in the composer\nflows: feature flow on",
+        "no overrides: every role uses the model picked in the composer\n" +
+          "approval: yolo: every tool call runs without asking\nflows: feature flow on",
       );
       assert.deepEqual(project.routines?.status(), []);
     } finally {
@@ -453,5 +455,37 @@ test("test_no_body_holds_a_key_and_the_secrets_area_lists_sets_and_drops_without
     } finally {
       await server.close();
     }
+  }
+});
+
+test("test_the_page_asks_how_much_the_agents_may_do_once_and_a_company_server_tells_nothing_of_its_machine", async () => {
+  freshHome();
+  const { project, app } = personalApp(tmpDir(), new FakeBrain());
+  rmSync(path.join(home(), "settings.json")); // as at the first start: nobody has picked
+  const server = await startServer(app);
+  try {
+    assert.equal((await get(server.url, "/api/status")).approval, null);
+    assert.equal(project.settings.approval(), "exec"); // asked meanwhile, a chat app's too
+    const picked = await post(server.url, "/api/settings", { command: "/settings approval yolo" });
+    assert.equal(((await picked.json()) as Json).ok, true);
+    assert.equal((await get(server.url, "/api/status")).approval, "yolo"); // picked: not asked again
+    // a Claude Code that names no models leaves the short names, and says why
+    const { models, why } = await get(server.url, "/api/models");
+    assert.deepEqual(
+      models.map((m: Json) => m.alias),
+      ["sonnet", "opus", "haiku"],
+    );
+    assert.notEqual(why, "");
+  } finally {
+    await server.close();
+  }
+  freshHome();
+  const own = await company();
+  try {
+    const as = (route: string) => fetch(own.server.url + route, { headers: own.admin });
+    assert.equal((await as("/api/usage")).status, 404);
+    assert.equal(((await (await as("/api/status")).json()) as Json).approval, "yolo"); // it never asks
+  } finally {
+    await own.server.close();
   }
 });

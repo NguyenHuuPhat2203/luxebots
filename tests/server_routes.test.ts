@@ -4,7 +4,7 @@ import { request } from "node:http";
 import path from "node:path";
 import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { ALIASES, type BrainRequest, newBrainResult, Role } from "../src/core/domain.ts";
+import { type BrainRequest, newBrainResult, Role } from "../src/core/domain.ts";
 import { home } from "../src/core/home.ts";
 import { Users } from "../src/core/users.ts";
 import { Inbox } from "../src/mail/inbox.ts";
@@ -90,7 +90,7 @@ test("test_a_request_body_that_is_wrong_is_a_400_and_runs_nothing_and_a_hand_edi
   // a web request naming a model that is no string leaves it to the router
   for (const model of [5, ["opus"], { id: "opus" }, true]) {
     const dev = await developerRequest({ model });
-    assert.equal(dev?.model, ALIASES.sonnet, JSON.stringify(model)); // the router's pick
+    assert.equal(dev?.model, "sonnet", JSON.stringify(model)); // the router's pick
   }
   assert.equal((await developerRequest({ model: "opus" }))?.model, "opus");
   {

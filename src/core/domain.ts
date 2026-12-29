@@ -42,26 +42,26 @@ export function asRole(x: unknown): Role {
   return member("Role", Role, x);
 }
 
-export const DEFAULT_MODEL = "claude-sonnet-5-5";
+/**
+ * The names a request may carry instead of a model's id, and what the router and a plan pick from. Claude Code runs the
+ * newest model it knows of each, so no version stands in this code. `fable`, the dearest, is a human's pick only.
+ */
+export const ALIASES = ["sonnet", "opus", "haiku"] as const;
+export type Alias = (typeof ALIASES)[number];
+export const DEFAULT_MODEL: Alias = "sonnet";
 
-/** The model aliases a person types (`/settings`, `/routine`) and the model each stands for. */
-export const ALIASES = {
-  sonnet: "claude-sonnet-5-5",
-  opus: "claude-opus-5-5",
-  haiku: "claude-haiku-5-5",
-} as const satisfies Record<string, string>;
-
-export type Alias = keyof typeof ALIASES;
-
-/** The model an alias stands for; undefined for a name that is none (`toString` too). */
-export function modelOf(alias: string): string | undefined {
-  return Object.entries(ALIASES).find(([a]) => a === alias)?.[1];
+/** `x` as an Alias; undefined for a name that is none. */
+export function asAlias(x: unknown): Alias | undefined {
+  return ALIASES.find((a) => a === x);
 }
 
-/** The reasoning efforts both providers take. */
-export const EFFORTS = ["low", "medium", "high"] as const;
+/** The reasoning efforts, least first. Which of them a model takes: `ModelChoice.efforts`. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 export const DEFAULT_EFFORT: Effort = "medium";
+
+/** A pick that leaves the model or the effort of a message to the router. */
+export const AUTO = "auto" as const;
 
 /** `x` as an Effort; null for anything that is none. */
 export function asEffort(x: unknown): Effort | null {
@@ -778,10 +778,9 @@ export const DEFAULT_TASK_MODEL = "default";
 /** A task's model from a plan's `model`: undefined for the feature's own; a ValueError for a name that is no alias. */
 function taskModel(x: unknown): Alias | undefined {
   if (x === undefined || x === null || x === "" || x === DEFAULT_TASK_MODEL) return undefined;
-  const names = Object.keys(ALIASES) as Alias[];
-  const known = names.find((a) => a === x);
+  const known = asAlias(x);
   if (known === undefined) {
-    throw new ValueError(`model must be one of ${[DEFAULT_TASK_MODEL, ...names].join(", ")}`);
+    throw new ValueError(`model must be one of ${[DEFAULT_TASK_MODEL, ...ALIASES].join(", ")}`);
   }
   return known;
 }

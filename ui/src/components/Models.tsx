@@ -1,5 +1,7 @@
 import { roleName } from "../fmt.ts";
 import { money } from "../fmt";
+import { modelNamed, nameOfModel } from "../models.ts";
+import { useModels } from "../useModels.ts";
 import { settingsLine } from "../lines.ts";
 import { TabStatus, useResource, useRun } from "../shared.tsx";
 import type { RoleSetting, SettingsStatus } from "../../../src/core/wire.ts";
@@ -14,10 +16,14 @@ const withCurrent = (list: string[], cur: string) =>
 export default function Models({ onFlows }: { onFlows: () => void }) {
   const { data, error, loading, load } = useResource<SettingsStatus>("/api/settings");
   const { busy, reply, run } = useRun("/api/settings", load);
+  const { models: claude } = useModels();
+  /** What a select holds for the stored `model`: the row of its newest for a short name (`haiku`). */
+  const idOf = (model: string) => modelNamed(claude, model)?.id ?? model;
+  const ids = claude.map((m) => m.id);
   const row = (r: RoleSetting, d: SettingsStatus) => {
-    const model = pick(r.model);
+    const model = idOf(pick(r.model));
     const effort = pick(r.effort);
-    const models = withCurrent([...d.models, ...(r.reader ? d.readers : [])], model);
+    const models = withCurrent([...ids, ...(r.reader ? d.readers : [])], model);
     return (
       <tr key={r.name}>
         <td>
@@ -34,7 +40,7 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
             <option value="default">default</option>
             {models.map((m) => (
               <option key={m} value={m}>
-                {m}
+                {nameOfModel(claude, m)}
               </option>
             ))}
           </select>
@@ -48,7 +54,7 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
             onChange={(e) => run(settingsLine(r.name, model, e.target.value), r.name)}
           >
             <option value="default">default</option>
-            {withCurrent(d.efforts, effort).map((x) => (
+            {withCurrent(modelNamed(claude, model)?.efforts ?? d.efforts, effort).map((x) => (
               <option key={x} value={x}>
                 {x}
               </option>
@@ -63,7 +69,8 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
       {data && (
         <>
           <p className="note">
-            Default: the composer's model. OpenAI and Google: read-only roles only.
+            Default: the composer's model. The list is Claude Code's own. OpenAI and Google:
+            read-only roles only.
           </p>
           <table className="grid models">
             <thead>
@@ -166,17 +173,20 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
             >
               {APPROVALS.map((a) => (
                 <option key={a.mode} value={a.mode}>
-                  {a.mode}
+                  {a.name}
                 </option>
               ))}
             </select>
-            <small>asks you before: {APPROVALS.find((a) => a.mode === data.approval)?.asks}</small>
+            <small>
+              for a task of one agent; a whole team runs its commands without asking, between the
+              steps you approve
+            </small>
           </label>
           <label className="inline">
             Watchdog
             <select
               aria-label="Watchdog"
-              value={data.watchdog ?? "off"}
+              value={idOf(data.watchdog ?? "off")}
               disabled={!!busy}
               onChange={(e) =>
                 run(
@@ -188,9 +198,9 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
               }
             >
               <option value="off">off</option>
-              {withCurrent(data.models, data.watchdog ?? data.models[0]).map((m) => (
+              {(data.watchdog ? withCurrent(ids, idOf(data.watchdog)) : ids).map((m) => (
                 <option key={m} value={m}>
-                  {m}
+                  {nameOfModel(claude, m)}
                 </option>
               ))}
             </select>

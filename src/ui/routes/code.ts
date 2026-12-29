@@ -2,7 +2,7 @@
 import { statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
-import type { CodeBody, CodeFileBody, ErdBody, TableBody } from "../../core/wire.ts";
+import type { CodeBody, CodeFileBody, ErdBody, SummaryBody, TableBody } from "../../core/wire.ts";
 import { erd } from "../../repo/erd.ts";
 import {
   deleteFile,
@@ -14,8 +14,9 @@ import {
   shown,
 } from "../../repo/files.ts";
 import { SQLITE, shapeOf } from "../../repo/sqlite.ts";
+import { summaryOf } from "../../repo/summary.ts";
 import { readTable, TABLE } from "../../repo/tables.ts";
-import { isDir } from "../../std/compat.ts";
+import { errorText, isDir } from "../../std/compat.ts";
 import { field, type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Server } from "../projects.ts";
 import { APART } from "./canvas.ts";
@@ -66,6 +67,24 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
     if (at === null) return missing(res, file);
     const got = await readTable(at, from, Math.min(count, ROWS), req.query.get("sheet") ?? "");
     const body: TableBody = typeof got === "string" ? { why: got } : { ...got, from };
+    sendJson(res, body);
+  });
+
+  /** What the columns of a table hold; the reading ends when nobody waits for it. */
+  const summary = inFolder(async (req, res, root) => {
+    const file = req.query.get("file") ?? "";
+    const at = TABLE.test(file) ? await locate(root, file) : null;
+    if (at === null) return missing(res, file);
+    const left = new AbortController();
+    res.once("close", () => left.abort());
+    let body: SummaryBody | { why: string };
+    try {
+      const got = await summaryOf(at, req.query.get("sheet") ?? "", left.signal);
+      body = typeof got === "string" ? { why: got } : got;
+    } catch (e) {
+      if (left.signal.aborted) return;
+      body = { why: errorText(e) };
+    }
     sendJson(res, body);
   });
 
@@ -135,6 +154,7 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
     [["PUT"], /^\/api\/code\/file$/, save],
     [["POST"], /^\/api\/code\/file$/, act],
     [["GET"], /^\/api\/code\/table$/, table],
+    [["GET"], /^\/api\/code\/summary$/, summary],
     [["POST"], /^\/api\/code\/erd$/, draw],
     [["GET"], /^\/api\/code\/picture$/, picture],
   ];

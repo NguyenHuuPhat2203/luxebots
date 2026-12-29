@@ -4,9 +4,9 @@ import { DAYS, KINDS, type Kind, routineLine, type When } from "../lines.ts";
 import { money } from "../fmt.ts";
 import { TabStatus, useResource, useRun } from "../shared.tsx";
 import type { RoutineStatus } from "../../../src/core/wire.ts";
-import { MODELS } from "../types.ts";
+import { ALIASES } from "../types.ts";
 
-const ROUTINE_MODELS = ["default", ...MODELS.map((m) => m.alias)];
+const ROUTINE_MODELS = ["default", ...ALIASES];
 const WHAT: Record<Kind, string> = {
   custom: "What to look at",
   cleanup: "",

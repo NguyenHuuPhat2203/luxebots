@@ -3,10 +3,12 @@ import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Roster } from "../../src/agents/roster.ts";
 import { ClaudeAuth } from "../../src/brains/auth.ts";
 import { type Brain, FakeBrain } from "../../src/brains/brain.ts";
 import { ClaudeCli, MIN_CLAUDE } from "../../src/brains/claude_cli.ts";
+import { ClaudeModels } from "../../src/brains/claude_models.ts";
 import { InMemorySessionStore } from "../../src/brains/sessions.ts";
 import { Approvals } from "../../src/chat/approvals.ts";
 import { Changes } from "../../src/chat/changes.ts";
@@ -237,8 +239,11 @@ export function personalApp(
     editorTools?: EditorTools;
     /** the desktop app runs it (`--app`) */
     app?: boolean;
+    /** what its Claude Code says it offers */
+    models?: ModelInfo[];
   } = {},
 ): PersonalApp {
+  const auth = opts.auth ?? new FakeAuth();
   flowsOn();
   const repo = opts.repo ?? path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
@@ -251,18 +256,20 @@ export function personalApp(
   };
   const { app, projects } = compose(
     {
-      auth: opts.auth ?? new FakeAuth(),
+      auth,
       brain,
       users: null,
       personal,
       editorTools: opts.editorTools,
       secrets: opts.secrets,
       app: opts.app,
+      models: new ClaudeModels(auth, { ask: async () => opts.models ?? [] }),
     },
     { period: opts.period },
   );
   const project = projects.for("", "");
   project.trust.set(true);
+  unasked(project.settings);
   return { app, projects, project, repo };
 }
 
@@ -290,6 +297,12 @@ export function companyApp(
     bots: opts.bots,
     secrets: opts.secrets,
   });
+}
+
+/** Nobody is there to answer a slip, so nothing asks: a test of what is asked picks a mode of its own. */
+export function unasked(settings: Settings): Settings {
+  if (settings.pickedApproval() === null) settings.setApproval("yolo");
+  return settings;
 }
 
 /** What a `Lobby` is given beside its brain: this home's default `Settings` and `Roster`, no memory. */
@@ -346,6 +359,7 @@ export function newLobby(
     >,
 ): Lobby {
   const approvals = opts.approvals ?? new Approvals(human);
+  unasked(opts.settings);
   return new Lobby(orch, brain, sessions, human, orch.background, {
     conductor: orch.conductor,
     slots: new Slots(() => Number.POSITIVE_INFINITY),

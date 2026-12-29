@@ -11,11 +11,10 @@ import type { SessionStore } from "../brains/sessions.ts";
 import type { BrainResult, HarnessTool, Subagent } from "../core/domain.ts";
 import {
   ALIASES,
+  asAlias,
   asEffort,
   DEFAULT_EFFORT,
-  EFFORTS,
   type Effort,
-  modelOf,
   newHarnessTool,
   newSubagent,
   Role,
@@ -261,8 +260,8 @@ export class RouterAgent extends Agent<Route> {
   protected override readonly stateless = true;
   protected override readonly outputSchema = schema({
     department: { type: "string" },
-    model: { type: "string", enum: Object.keys(ALIASES).sort() },
-    effort: { type: "string", enum: [...EFFORTS] },
+    model: { type: "string", enum: [...ALIASES].sort() },
+    effort: { type: "string", enum: ["low", "medium", "high"] }, // more is a human's pick
     flow: { type: "string", enum: ["none", "start", "decide"] },
     feature_id: { type: "string" },
     approved: { type: "boolean" },
@@ -317,7 +316,7 @@ export class RouterAgent extends Agent<Route> {
     let flow = d.flow;
     const fid = d.feature_id;
     if (flow === "decide" && this.waiting.size === 0) flow = "none"; // nothing waits: an ordinary message
-    const model = modelOf(d.model);
+    const model = asAlias(d.model);
     if (model === undefined) throw new KeyError(`'${d.model}'`);
     // A misread id stays empty: the lobby asks which gate instead of guessing one.
     return newRoute({

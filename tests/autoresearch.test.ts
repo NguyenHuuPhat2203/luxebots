@@ -24,7 +24,7 @@ import { abortError, Slots } from "../src/std/aio.ts";
 import { Background } from "../src/std/background.ts";
 import { autoresearchCommands } from "../src/ui/commands/autoresearch.ts";
 import type { Asked } from "../src/ui/commands/part.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { tmpDir, unasked } from "./support/helpers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" }).trim();
@@ -134,7 +134,7 @@ function rig(brain: Brain, opts: { repo?: string; trusted?: boolean } = {}) {
     slots: new Slots(() => 1),
     brain,
     sessions,
-    settings: new Settings(path.join(tmpDir(), "settings.json")),
+    settings: unasked(new Settings(path.join(tmpDir(), "settings.json"))),
     approvals: new Approvals(new FakeChatHumans()),
     trust,
     background: new Background(),

@@ -97,7 +97,10 @@ export class CodexBrain extends CliBrain {
     argv.push(...(resume ? ["-c", 'sandbox_mode="read-only"'] : ["-s", "read-only"]));
     if (!resume) argv.push("-C", request.cwd);
     if (request.model.startsWith(MODEL)) argv.push("-m", request.model.slice(MODEL.length));
-    argv.push("-c", `model_reasoning_effort="${request.effort}"`);
+    argv.push(
+      "-c",
+      `model_reasoning_effort="${request.effort === "max" ? "xhigh" : request.effort}"`,
+    );
     if (request.output_schema !== null) {
       const schema = path.join(tmp, "schema.json");
       writeFileSync(schema, JSON.stringify(request.output_schema), "utf8");
