@@ -38,11 +38,22 @@
 .square { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--tint, var(--raised)); color: #14110a; font: 700 14px/1 var(--sans); }
 @media (hover: hover) { .project:hover:not(:disabled) { background: var(--raised); color: var(--fg); } }
 .project[aria-current] { color: var(--fg); }
+/* what can be done to a row, over its end while it is pointed at */
+.has-do { flex: none; position: relative; }
+.has-do > .row-do { position: absolute; top: 0; bottom: 0; right: 7px; display: grid; place-items: center; width: 36px; height: 36px; margin: auto 0; padding: 0; border-radius: var(--r-sm); background: none; color: var(--muted); opacity: 0; }
+.has-do > .row-do .icon { font-size: 18px; }
+.has-do:is(:hover, :focus-within) > .row-do { opacity: 1; }
+.has-do:is(:hover, :focus-within) > .project { padding-right: 48px; }
+.has-do:is(:hover, :focus-within) > .task time { visibility: hidden; }
+@media (hover: hover) { .has-do > .row-do:hover:not(:disabled) { background: var(--raised-2); color: var(--fg); } }
+@media (hover: none) { .has-do > .row-do { opacity: 1; } .has-do > .project { padding-right: 48px; } .has-do > .task time { visibility: hidden; } }
+.tasks-kept { margin: 8px 10px; color: var(--danger); font-size: var(--t-label); }
 /* the open one is a card that holds its tasks */
 .open-project { flex: none; padding: 4px; border-radius: 16px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
 .open-project .project { padding: 0 8px; font-size: 16.5px; }
 .open-head { display: flex; align-items: center; gap: 2px; padding-right: 4px; }
-.open-head .project { flex: 1; min-width: 0; width: auto; }
+.open-head > :first-child { flex: 1; min-width: 0; }
+.open-head > .project { width: auto; }
 .add { position: relative; }
 .add .pop-panel { left: auto; right: 0; width: 298px; padding: var(--s-2); }
 .add form { display: flex; gap: var(--s-2); }
@@ -140,3 +151,7 @@
   .gang .face:nth-child(n + 6) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .project::before, .gang .face { transition: none; } }
+
+/* another project: the page that is left fades into the one that is opened */
+::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--m-in); }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root) { animation: none; } }

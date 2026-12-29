@@ -99,6 +99,8 @@ export type CopyTo = "folder" | "pr" | "mix";
 export interface ProjectRow {
   repo: string;
   waiting: number;
+  /** it can be taken off the list (`POST /api/projects/remove`): not the install's own first project, nor on a company server */
+  removable: boolean;
 }
 
 /** The Claude Code installed on the server's machine (`brains/claude_cli.ts`). */
@@ -499,7 +501,7 @@ export type ChannelMsg =
    * the copy of `from`'s lines before the picked message follows
    */
   | { type: "fork"; channel: string; from: string; title: string; at?: number; id?: number }
-  /** /clear or /delete: drop that channel's transcript */
+  /** /clear, /delete or a deleted chat: drop that channel's transcript */
   | { type: "reset"; channel: string; id?: number }
   /** the web UI switched repo: reload */
   | { type: "project"; channel: string; repo: string; id?: number }

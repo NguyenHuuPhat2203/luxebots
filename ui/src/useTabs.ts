@@ -38,9 +38,20 @@ export function useTabs(repo: string, chat: string, front: string, setFront: (id
       }),
     [setAll, key],
   );
+  const forget = useCallback(
+    (gone: string) =>
+      setAll((every) => {
+        const { [tabsKey(repo, gone)]: its = NONE, ...rest } = every;
+        for (const t of its) if (t.kind === "file") closeBuffer(`${tabsKey(repo, gone)}|${t.file}`);
+        return rest;
+      }),
+    [setAll, repo],
+  );
   return useMemo(
     () => ({
       tabs,
+      /** the chat `gone` was deleted, and its tabs with it */
+      forget,
       active: tabs.some((t) => t.id === front) ? front : CHAT,
       show: setFront,
       /** the name its text goes by in `buffers.ts` and `unsaved.ts` */
@@ -73,7 +84,7 @@ export function useTabs(repo: string, chat: string, front: string, setFront: (id
         change((now) => now.filter((t) => t.id !== id));
       },
     }),
-    [tabs, front, setFront, change, key],
+    [tabs, front, setFront, change, key, forget],
   );
 }
 

@@ -263,6 +263,11 @@ export class AutoResearch {
     return { id, branch: run.branch, dir: run.dir, done };
   }
 
+  /** Whether a run that was started in `chat` goes on. */
+  runsIn(chat: string): boolean {
+    return this.run?.chat === chat && this.run.why === null;
+  }
+
   /** Stop the running run: false when none runs. Its summary follows in the chat. */
   stop(): boolean {
     const run = this.run;

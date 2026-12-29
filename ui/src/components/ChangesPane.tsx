@@ -40,6 +40,8 @@ const drafts = new Map<string, LineNote[]>();
  *  `rest`: what is not committed in the project's folder, folded under the change, or alone when there is none. */
 export default function ChangesPane(p: {
   chat: string;
+  /** what the notes on its lines are kept under: another project may have a chat of the same name */
+  noted: string;
   subscribe: (fn: (m: ChannelMsg) => void) => () => void;
   slips: readonly SlipMsg[];
   onOpenSlip: (id: string, chat: string) => void;
@@ -53,7 +55,7 @@ export default function ChangesPane(p: {
   const [change, setChange] = useState<Change | null | undefined>(undefined); // undefined: not answered yet
   const [shown, setShown] = useState<Shown | null>(null);
   const [why, setWhy] = useState(""); // why the last ask failed; the next change that comes clears it
-  const { keep, add, write, drop, ...line } = useLineNotes(drafts, chat);
+  const { keep, add, write, drop, ...line } = useLineNotes(drafts, p.noted);
   const openFile = useOpenFile();
   const reload = useRef(() => {});
 

@@ -13,6 +13,16 @@ export const jsonInit = (method: string, body: unknown): RequestInit => ({
  *  the server did not answer (`status` 0). `status` lets a caller act on 401, 403 or 404. */
 export type Called<T> = { ok: true; body: T } | { ok: false; error: string; status: number };
 
+let asking = 0;
+
+/** Resolves once the page has asked the server for nothing for a moment, and no later than after `most` ms. */
+export async function quiet(most: number): Promise<void> {
+  const end = performance.now() + most;
+  for (let calm = 0; calm < 2 && performance.now() < end; calm = asking > 0 ? 0 : calm + 1) {
+    await new Promise((go) => setTimeout(go, 20)); // what came is drawn meanwhile, and may ask for more
+  }
+}
+
 /** The one way the page talks to the server (the SSE stream and the SVG assets apart): it never throws, and a refusal,
  *  a plain-text 500 and a dead server all come back as `{ ok: false, error, status }` for the caller to show or act on.
  *  `T` is the body the route promises; `get` is the fetch to use (a test's). */
@@ -21,6 +31,7 @@ export async function call<T = Record<string, unknown>>(
   init?: RequestInit,
   get: typeof fetch = fetch,
 ): Promise<Called<T>> {
+  asking++;
   try {
     const r = await get(url, init);
     const body = await r.json().catch(() => undefined);
@@ -32,6 +43,8 @@ export async function call<T = Record<string, unknown>>(
     };
   } catch {
     return { ok: false, error: "The server did not answer.", status: 0 };
+  } finally {
+    asking--;
   }
 }
 

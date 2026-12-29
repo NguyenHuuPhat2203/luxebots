@@ -214,6 +214,59 @@ test("test_a_company_servers_project_is_one_per_user_and_workspace_and_a_user_re
   }
 });
 
+test("test_a_project_taken_off_the_list_rests_until_it_is_worked_in_again_and_loses_nothing", async () => {
+  freshHome();
+  const dir = realpathSync.native(tmpDir());
+  const other = path.join(dir, "other");
+  mkdirSync(other);
+  writeFileSync(path.join(other, "mine.txt"), "x");
+  const { app, projects, project } = personalApp(dir, new FakeBrain());
+  const kept = projects.for("", other);
+  kept.channels.human("web:1", "what was said");
+  projects.use(kept);
+  const page = kept.channels.subscribe();
+
+  assert.match(projects.remove(project.repo) ?? "", /cannot be taken off/);
+  assert.match(projects.remove(path.join(dir, "none")) ?? "", /unknown project/);
+  const work = Promise.withResolvers<void>();
+  const run = kept.background.spawn(() => work.promise);
+  assert.match(projects.remove(other) ?? "", /still at work/);
+  work.resolve();
+  await run.promise;
+  assert.equal(projects.current(""), kept);
+
+  // the page that showed it is told to show the first one
+  assert.equal(projects.remove(other), null);
+  assert.equal(projects.current(""), project);
+  const told = await page.get();
+  assert.ok(told.type === "project" && told.repo === project.repo);
+  assert.deepEqual(kept.log.load(""), []); // and that is no line of a chat
+  kept.log.append("", { type: "project", channel: "", repo: other }); // an older build's
+  assert.deepEqual(
+    kept.log.chats([]).map((c) => c.id),
+    ["web:1"],
+  );
+  const listed = () => projects.list("").map((r) => [r.repo, r.removable]);
+  assert.deepEqual(listed(), [[project.repo, false]]);
+
+  // a start does not wake it
+  await app.start();
+  await app.stop();
+  assert.deepEqual(projects.all(), [project]);
+  const again = personalApp(dir, new FakeBrain()).projects;
+  assert.deepEqual(again.known(""), [project.repo]);
+
+  // its folder is picked again: it is back, with what was said in it
+  const back = projects.for("", other);
+  assert.deepEqual(
+    back.log.load("web:1").map((m) => m.type === "human" && m.text),
+    ["what was said"],
+  );
+  assert.ok(existsSync(path.join(other, "mine.txt")));
+  assert.equal(listed().length, 2);
+  assert.equal(personalApp(dir, new FakeBrain()).projects.known("").length, 2); // and at the next start too
+});
+
 test("test_the_default_project_is_found_whatever_the_letter_case_of_its_folder", (t) => {
   const dir = realpathSync.native(tmpDir());
   const spelled = path.join(path.dirname(dir), path.basename(dir).toUpperCase(), "Repo Dir");

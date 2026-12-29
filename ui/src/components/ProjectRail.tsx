@@ -14,8 +14,8 @@ const POLL_MS = 5000;
 
 /** The left column: a new task, then each project (its square and its name) with how many slips wait in it, the open one
  *  over its tasks (`children`), and "Add a project" where the page `adds` them. `small`: the column folded to the squares.
- *  Picking a project points the page at it: the server says so on the stream, and the page loads again. `waiting` is the
- *  open project's own count, live. */
+ *  Picking a project points the page at it: the server says so on the stream, and the page shows that one. The cross on a
+ *  row takes the project off the list and leaves its folder and tasks alone. `waiting` is the open project's own count, live. */
 export default function ProjectRail(p: {
   me: Me | null;
   waiting: number;
@@ -43,8 +43,17 @@ export default function ProjectRail(p: {
     setRefused(r.ok ? "" : r.error);
     return r.ok;
   };
+  const remove = async (repo: string) => {
+    const sure = `Take ${repoName(repo)} off the list? Its folder and its tasks stay as they are: add the folder again and they are back. Until then its routines do not run.`;
+    if (!confirm(sure)) return;
+    const r = await post("/api/projects/remove", { repo });
+    setRefused(r.ok ? "" : r.error);
+    void load();
+  };
   const shown =
-    rows.some((r) => r.repo === here) || !here ? rows : [{ repo: here, waiting: 0 }, ...rows];
+    rows.some((r) => r.repo === here) || !here
+      ? rows
+      : [{ repo: here, waiting: 0, removable: false }, ...rows];
   const colours = tints(shown.map((r) => r.repo));
   const add = p.adds && <AddProject pick={pick} refused={refused} clear={() => setRefused("")} />;
   return (
@@ -74,7 +83,7 @@ export default function ProjectRail(p: {
           const open = r.repo === here;
           const n = open ? p.waiting : r.waiting;
           const name = repoName(r.repo);
-          const row = (
+          const button = (
             <button
               key={r.repo}
               type="button"
@@ -90,6 +99,23 @@ export default function ProjectRail(p: {
               {n > 0 && <b className="badge">{n > 9 ? "9+" : n}</b>}
             </button>
           );
+          const row =
+            p.small || !p.adds || !r.removable ? (
+              button
+            ) : (
+              <div className="has-do" key={r.repo}>
+                {button}
+                <button
+                  type="button"
+                  className="row-do"
+                  title="Take off the list"
+                  aria-label={`Take ${name} off the list`}
+                  onClick={() => void remove(r.repo)}
+                >
+                  <Icon name="x" />
+                </button>
+              </div>
+            );
           return open && !p.small ? (
             <div className="open-project" key={r.repo}>
               <div className="open-head">

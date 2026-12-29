@@ -214,6 +214,7 @@ export class UiLog {
     const attached = new Map<string, string>(); // what a chat's first human line with a file carried, for a chat with no words
     for (const { feature_id: chat, msg } of rows) {
       const m = row(msg);
+      if (m.type === "project") continue; // an older build kept these: nothing was said in the chat
       let c = out.get(chat);
       if (c === undefined) {
         c = {

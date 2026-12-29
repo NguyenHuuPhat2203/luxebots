@@ -42,6 +42,7 @@ import {
   EventKind,
   type Feature,
   type Gate,
+  isOpen,
   payloadOf,
 } from "../orchestrator/state.ts";
 import { EventStore, Links } from "../orchestrator/store.ts";
@@ -51,7 +52,7 @@ import { Retro } from "../reports/retro.ts";
 import { ROUTINES_CHAT, Routines } from "../reports/routines.ts";
 import { abortable, type Handle, isAbort, Queue, type Slots } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
-import { type Json, resolveReal, unixNow } from "../std/compat.ts";
+import { errorText, type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appChatCommands, appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
@@ -447,6 +448,41 @@ export async function fork(
   }
   if (p.changes.files(chat).length > 0) await p.channels.notify(forked.channel, HELD);
   return forked;
+}
+
+/**
+ * Deletes `chat` for good -> why it cannot be, or null: its log and sessions, the follow-ups queued in it, and the copy
+ * of the code it works in when no fork shares it. What waits or runs in it is ended by its human first. The project's
+ * folder, the figures its agent made and what the project remembers stay.
+ */
+export async function deleteChat(p: Project, chat: string): Promise<string | null> {
+  const { copies, changes, orch } = p;
+  if (p.lobby.running(chat) || p.autoresearch?.runsIn(chat)) {
+    return "the agent is still at work in this task: stop it first";
+  }
+  if (orch.flowsOn && p.links.features(chat).some((fid) => isOpen(orch.feature(fid)))) {
+    return "the team is still at work on this task: cancel its feature first";
+  }
+  const alone = copies?.sharing(chat).length === 1;
+  // in the folder, or a copy a fork shares, the files stay changed: whether they should is its human's to say
+  if (!alone && changes.asking(chat) !== null) {
+    return "this task has a change you have not decided: approve or reject it first";
+  }
+  if (alone) {
+    try {
+      await copies.discard(chat);
+    } catch (e) {
+      return errorText(e);
+    }
+    changes.discard(chat);
+  }
+  copies?.leave(chat);
+  p.queue.drain(chat);
+  p.steering.owed(chat);
+  p.context.clear(chat);
+  p.analyses.drop(chat);
+  p.channels.push({ type: "reset", channel: chat });
+  return null;
 }
 
 /** The slash commands of a built project: each area gets only what it touches (`place`: what its repo's disk lends). */
