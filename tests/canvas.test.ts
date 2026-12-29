@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { Canvas } from "../src/chat/canvas.ts";
 import { SEATS } from "../src/chat/seats.ts";
 import type { BrainRequest, BrainResult, HarnessTool } from "../src/core/domain.ts";
-import type { CanvasBody } from "../src/core/wire.ts";
+import type { CanvasBody, FigureEdit, FigureEdited } from "../src/core/wire.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT, Writer } from "./support/writer.ts";
@@ -212,4 +212,126 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
   assert.equal(after.list().length, 4);
   rmSync(shots, { recursive: true });
   assert.equal(after.list().length, 3);
+});
+
+test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_told_of_it", async () => {
+  freshHome();
+  const dir = tmpDir();
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo, { recursive: true });
+  const brain = new Artist(repo);
+  const { app, project } = personalApp(dir, brain, { repo });
+  const server = await startServer(app);
+  const list = async (of: string) =>
+    ((await (await fetch(`${server.url}/api/canvas`)).json()) as CanvasBody).figures.filter(
+      (f) => f.of === of,
+    );
+  const read = async (url: string) => (await fetch(`${server.url}${url}`)).text();
+  const change = async (id: number | null, body: FigureEdit) => {
+    const r = await fetch(`${server.url}/api/canvas/${id}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return { status: r.status, body: (await r.json()) as FigureEdited & { error?: string } };
+  };
+  const say = async () => {
+    await project.lobby.say("draw", { chat: CHAT }).promise;
+    await project.orch.waitIdle();
+  };
+  const png = (s: string) => ({
+    media_type: "image/png" as const,
+    data: Buffer.from(s).toString("base64"),
+  });
+  const chart = (title: string) => JSON.stringify({ data: [{ y: [1, 2] }], layout: { title } });
+  try {
+    brain.script = { "sales.plotly.json": chart("Sales"), "shot.png": "bytes" };
+    brain.shows = [{ title: "Flow", diagram: "flowchart TD\n A --> B" }];
+    await say();
+
+    // a chart: twice by hand; the file of the repo stays, and what an agent leaves again is no new version
+    const [sales] = await list("sales.plotly.json");
+    const second = await change(sales.id, { source: chart("Revenue"), said: '- title: "Revenue"' });
+    assert.deepEqual(
+      [second.status, second.body.version, second.body.figure.hand],
+      [200, 2, '- title: "Revenue"'],
+    );
+    const third = await change(second.body.figure.id, {
+      source: chart("Revenue, 2026"),
+      said: "- more",
+    });
+    assert.equal(third.body.figure.hand, '- title: "Revenue"\n- more');
+    assert.equal(readFileSync(path.join(repo, "sales.plotly.json"), "utf-8"), chart("Sales"));
+    brain.script = { "other.txt": "x" };
+    await say();
+    assert.equal((await list("sales.plotly.json")).length, 3);
+    assert.equal(await read((await list("sales.plotly.json"))[0].url), chart("Revenue, 2026"));
+
+    // the agent that draws it again without the changes hears of them; one more time it does not
+    brain.shows = [
+      { title: "Sales", file: "sales.plotly.json" },
+      { title: "Flow", diagram: "flowchart TD\n A --> B" },
+    ];
+    const [flow] = await list("Flow");
+    assert.equal((await change(flow.id, { source: "flowchart TD\n A --> C" })).body.version, 2);
+    brain.answers = [];
+    brain.script = { "sales.plotly.json": chart("Sales again") };
+    brain.shows.push({ title: "Flow", diagram: "flowchart TD\n A --> C --> D" });
+    brain.shows.push({ title: "Flow", diagram: "flowchart TD\n A --> C --> E" });
+    await say();
+    const [same, old, next, last] = brain.answers;
+    assert.match(
+      same,
+      /^The human had changed this figure by hand\..*\n- title: "Revenue"\n- more\n\non the Canvas: "Sales", version 1 \([0-9a-f]+\.json\)$/s,
+    );
+    assert.match(old, /A --> C\n\non the Canvas: "Flow", version 1 /);
+    assert.match(next, /^The human had changed .*version 3 /s);
+    assert.match(last, /^on the Canvas: "Flow", version 4 /);
+
+    // a picture: the marks stay marks, over the picture without them
+    const [shot] = await list("shot.png");
+    const mark = { k: "rect" as const, c: "#c23a2c", x: 0.1, y: 0.1, x2: 0.5, y2: 0.5 };
+    const drawn = (await change(shot.id, { marks: [mark], picture: png("marked") })).body.figure;
+    assert.deepEqual([drawn.drawn, drawn.hand], [{ marks: [mark], under: shot.url }, ""]);
+    assert.equal(await read(drawn.url), "marked");
+    const words = { k: "text" as const, c: "#2472e0", x: 0, y: 0, t: "here" };
+    const more = (await change(drawn.id, { marks: [mark, words], picture: png("more") })).body
+      .figure;
+    assert.equal(more.drawn?.under, shot.url);
+    await fetch(`${server.url}/api/canvas/${shot.id}`, { method: "DELETE" });
+    assert.equal(await read(shot.url), "bytes"); // the marked ones still need it
+    const clean = await change(more.id, { marks: [] });
+    assert.deepEqual(
+      [clean.body.figure.url, clean.body.figure.drawn, clean.body.version],
+      [shot.url, null, 3],
+    );
+
+    const refused: [number | null, FigureEdit | Record<string, unknown>, number, RegExp][] = [
+      [9999, { marks: [] }, 404, /no such figure/],
+      [sales.id, { source: "{}" }, 400, /not a Plotly figure/],
+      [flow.id, { source: "%%{init: {}}%%\nflowchart TD" }, 400, /takes no settings/],
+      [flow.id, {}, 400, /is not Mermaid/],
+      [more.id, { marks: [mark] }, 400, /picture is missing/],
+      [
+        more.id,
+        { marks: [mark], picture: { media_type: "text/html", data: "" } },
+        400,
+        /picture is missing/,
+      ],
+      [more.id, { marks: [{ ...mark, c: "url(x)" }], picture: png("x") }, 400, /cannot be read/],
+      [more.id, { marks: [{ ...mark, x: "0" }], picture: png("x") }, 400, /cannot be read/],
+      [
+        more.id,
+        { marks: [{ k: "pen", c: "#000000", p: [[0]] }], picture: png("x") },
+        400,
+        /cannot be read/,
+      ],
+    ];
+    for (const [id, body, status, why] of refused) {
+      const r = await change(id, body);
+      assert.equal(r.status, status, JSON.stringify(body));
+      assert.match(r.body.error ?? "", why);
+    }
+  } finally {
+    await server.close();
+  }
 });

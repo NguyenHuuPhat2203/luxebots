@@ -11,13 +11,15 @@ const iconOf = (t: Tab): IconName =>
     ? "file"
     : t.kind === "web"
       ? "globe"
-      : t.id === "graph"
-        ? "git-graph"
-        : "building-2";
+      : t.kind === "figure"
+        ? "chart-line"
+        : t.id === "graph"
+          ? "git-graph"
+          : "building-2";
 
 const domId = (id: string) => `mtab-${id}`;
 
-/** The middle column: a strip of tabs, the chat's own first, then what is opened beside it (files, web pages, the Git graph,
+/** The middle column: a strip of tabs, the chat's own first, then what is opened beside it (files, web pages, a figure, the Git graph,
  *  the Office), and under it the one that is shown. The chat and the pages stay built while another tab is shown, so neither loses its place; a file's
  *  text lives in `buffers.ts`. `dot`: what goes on in the chat while another tab hides it. */
 export default function Middle(p: {

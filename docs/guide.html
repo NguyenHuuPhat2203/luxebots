@@ -433,12 +433,20 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li>The repo's own git hooks do not run on these commits and pushes (with Git LFS, push with git itself). Not on the company server, and not in a browser beside the desktop app.</li>
     </ul>
   </li>
-  <li id="canvas"><strong>Canvas</strong>: the figures your agents made, to look at closely and to answer on the picture itself.
+  <li id="canvas"><strong>Canvas</strong>: the figures your agents made, to look at closely, to change by hand and to answer on the picture itself. The list is at the right; a figure opens large in a tab beside the chat.
     <ul>
       <li>Ask for one in the chat: "draw the login flow", "plot the loss of both runs", "sketch the new cart page". The agent puts it here, and it also shows in the chat; click it there to open it. A picture or a PDF the developer wrote into the project comes here by itself when its turn ends, and so do QA's screenshots. A picture written to a folder git ignores does not: ask the agent to show it.</li>
       <li><strong>Diagrams</strong>: "draw the class diagram of src/billing", "draw how an order is handled". The agent reads the code, then draws. It can miss a class or a line, so hold it against the code before you build on it. Ask for one folder at a time: a diagram of everything cannot be read. If one could not be drawn, a button asks the agent to correct it. <strong>Save</strong> gives an SVG.</li>
       <li>Click a tile to open it. Scroll to zoom, drag to move; <strong>Fit</strong> shows all of it, and the frame button fills the screen (<kbd>Esc</kbd> leaves it). With the keyboard: arrows, <kbd>+</kbd>, <kbd>-</kbd> and <kbd>0</kbd>.</li>
-      <li><strong>Notes</strong>: click a spot of the picture, or a point of a chart, write what should change there, and do the same for the next spot. <strong>Send to the agent</strong> sends them all as one message, with the numbered picture. <strong>Explain</strong> and <strong>Report a problem</strong> ask about them instead: see <a href="#data">Working with data</a>. The new picture is the next <strong>version</strong> (<code>v1</code>, <code>v2</code>); the older ones stay. On a PDF or a page use <strong>Add a note</strong>.</li>
+      <li id="change-figure"><strong>Change it yourself</strong>: click a part, and a box opens beside it. Type to replace its words, pick a colour, or write to the agent about just that part.
+        <ul>
+          <li>A <strong>chart</strong>: the title, an axis (its name, where it starts and ends, a log scale), a line (its name, its colour, line or bars, hide it). Drag the legend to move it. The numbers are not changed here: they come from your data.</li>
+          <li>A <strong>flowchart</strong>: a box or an arrow. The icons over the picture add a box and join two; the boxes arrange themselves. Any other diagram (classes, tables) is changed as text with the <code>&lt;/&gt;</code> icon, and you see the picture change as you type.</li>
+          <li>On a chart or a picture the icons <strong>write, draw an arrow, a box, an oval or a line by hand</strong>. Click what you drew to recolour or delete it, drag it to move it.</li>
+          <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes and <kbd>Ctrl</kbd>+<kbd>Y</kbd> redoes. <strong>Save as v2</strong> keeps your changes as the next version; the older ones stay, and so does the file in your project. An agent that draws the figure again is told what you changed.</li>
+        </ul>
+      </li>
+      <li><strong>Notes</strong>: click a spot of the picture, or a point of a chart and <strong>Add to my notes</strong>, write what should change there, and do the same for the next spot. <strong>Send to the agent</strong> sends them all as one message, with the numbered picture. <strong>Explain</strong> and <strong>Report a problem</strong> ask about them instead: see <a href="#data">Working with data</a>. The new picture is the next <strong>version</strong> (<code>v1</code>, <code>v2</code>); the older ones stay. On a PDF or a page use <strong>Add a note</strong>.</li>
       <li><strong>Compare with</strong> puts another version or another figure beside it; zooming or moving one moves the other.</li>
       <li><strong>This task</strong> and <strong>All tasks</strong> choose whose figures are listed. The bin takes one version off the Canvas; a file of your project is not touched.</li>
       <li>An interactive page an agent drew runs closed off: it cannot reach luxebots or your files.</li>
@@ -502,7 +510,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </ul>
 <h3>Ask on the chart</h3>
 <ul>
-  <li><strong>Click a point, a bar, a slice or a cell</strong>, or press <strong>Select an area</strong> and drag over a part. A gold number marks it. The agent gets its exact values, not only a picture.</li>
+  <li><strong>Click a point, a bar, a slice or a cell</strong>, and ask about it in the box that opens, or press the icon <strong>Pick the points of an area</strong> and drag over a part. The agent gets its exact values, not only a picture.</li>
   <li><strong>Explain</strong>: what it shows, and why, with the rows it rests on. You need not write anything. With nothing marked it explains the whole chart.</li>
   <li><strong>Report a problem</strong>: something looks wrong. The agent follows the value back, computes it again and tells you whether the <strong>data</strong>, the <strong>calculation</strong> or the <strong>drawing</strong> is wrong, or that it is right after all, with the evidence.</li>
   <li><strong>Send to the agent</strong>: what you wrote is a change to make. The new chart is the next version.</li>

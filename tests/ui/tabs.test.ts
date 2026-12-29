@@ -7,6 +7,7 @@ import {
   keep,
   moved,
   names,
+  openFigure,
   openFile,
   openView,
   readTabs,
@@ -19,7 +20,7 @@ const page = (id: string, url: string, title?: string): Tab => ({ kind: "web", i
 const show = (tabs: readonly Tab[]) =>
   tabs
     .map((t) =>
-      t.kind === "view" ? t.id : t.kind === "web" ? t.url : t.loose ? `(${t.file})` : t.file,
+      t.kind === "view" ? t.id : t.kind !== "file" ? t.url : t.loose ? `(${t.file})` : t.file,
     )
     .join(" ");
 
@@ -78,6 +79,13 @@ test("test_saved_tabs_come_back_and_what_is_not_one_is_left_out", () => {
   const tabs = openView(openView(files, "graph"), "graph"); // asked for twice, there once
   assert.equal(show(tabs), "(a.ts) http://localhost:1/ graph");
   assert.equal(names(tabs)[2].name, "Git graph");
+  const two = openFigure(openFigure(tabs, "/api/canvas/a.png", "Loss"), "/api/canvas/b.png"); // one tab for every figure
+  assert.equal(show(two), "(a.ts) http://localhost:1/ graph /api/canvas/b.png");
+  assert.deepEqual([names(two)[3].name, two.length], ["Figure", 4]);
+  assert.deepEqual(
+    readTabs(JSON.stringify({ "r|c": two }))["r|c"].map((t) => t.kind),
+    ["file", "web", "view", "figure"],
+  );
   assert.deepEqual(readTabs(JSON.stringify({ "r|c": tabs })), { "r|c": tabs });
   for (const raw of [null, "", "{", "[]", "3", '"x"', "null"])
     assert.deepEqual(readTabs(raw), {}, String(raw));

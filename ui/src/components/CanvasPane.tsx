@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import type { CanvasBody, ChannelMsg, Figure } from "../../../src/core/wire.ts";
-import { call } from "../api.ts";
-import { type Stack, stacks, touchesCanvas } from "../canvas.ts";
-import { Loader } from "../changes.ts";
+import { useEffect, useRef } from "react";
+import { type Stack, stacks } from "../canvas.ts";
 import type { Draft } from "../compose.ts";
 import { ago } from "../shared.tsx";
+import type { Figures } from "../useFigures.ts";
 import { useStoredText } from "../useStored.ts";
 import { ChartPicture } from "./Chart.tsx";
 import DiagramPicture from "./DiagramPicture.tsx";
@@ -15,50 +13,18 @@ import Icon from "./Icon.tsx";
 const REPORT =
   "Write a report of what we found in this task, with the figures on the Canvas that matter, as one Markdown file I can read and share. Write it, and your answer, in the language of my own messages above: a button typed this one.";
 
-/** The Canvas pane: the figures the agents made, as tiles with the newest version of each; one that is picked fills the pane
- *  (`FigureView`: zoom, versions, compare, notes). `open`: the address of the figure picked, "" for the tiles. The list is
- *  asked again when a message may have changed it (`touchesCanvas`). `onSend` takes the notes to the agent of a chat. */
+/** The Canvas pane: the figures the agents made, as tiles with the newest version of each. One that is picked opens in the
+ *  middle column (`FigureTab`), where there is room for it. `open`: the address of the one open there, "" for none. */
 export default function CanvasPane(p: {
   chat: string;
   titles: Readonly<Record<string, string>>;
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  list: Figures;
   open: string;
-  onOpen: (url: string) => void;
-  onSend: (draft: Draft, chat: string) => void;
+  onOpen: (url: string, title: string) => void;
+  onSend: (draft: Draft) => void;
 }) {
-  const [figures, setFigures] = useState<Figure[] | null>(null);
-  const [why, setWhy] = useState("");
+  const { figures, why } = p.list;
   const [span, setSpan] = useStoredText("canvas", "task");
-  const loader = useRef<Loader<Figure[]> | null>(null);
-  const { subscribe } = p;
-  useEffect(() => {
-    const l = new Loader<Figure[]>(
-      async () => {
-        const r = await call<CanvasBody>("/api/canvas");
-        if (!r.ok) throw new Error(r.error);
-        return r.body.figures;
-      },
-      (f) => {
-        setWhy("");
-        setFigures(f);
-      },
-      setWhy,
-    );
-    loader.current = l;
-    l.poke();
-    const off = subscribe((m) => {
-      if (touchesCanvas(m)) l.poke();
-    });
-    return () => {
-      off();
-      l.stop();
-    };
-  }, [subscribe]);
-  // a figure the app itself put there (an ERD) is opened before the list has it
-  useEffect(() => {
-    if (p.open !== "") loader.current?.poke();
-  }, [p.open]);
-
   if (figures === null)
     return (
       <div className="canvas">
@@ -67,26 +33,8 @@ export default function CanvasPane(p: {
         </p>
       </div>
     );
-  const everything = stacks(figures, null);
-  const stack = everything.find((s) => s.versions.some((v) => v.url === p.open));
-  if (stack) {
-    const chat = stack.last.chat ?? p.chat;
-    return (
-      <FigureView
-        key={stack.key}
-        stack={stack}
-        shown={p.open}
-        others={everything.filter((s) => s !== stack)}
-        titles={p.titles}
-        onOpen={p.onOpen}
-        onAll={() => p.onOpen("")}
-        onRemoved={() => loader.current?.poke()}
-        onSend={(d) => p.onSend(d, chat)}
-      />
-    );
-  }
   const all = span === "all";
-  const list = all ? everything : stacks(figures, p.chat);
+  const list = stacks(figures, all ? null : p.chat);
   return (
     <div className="canvas">
       <div className="cv-bar">
@@ -109,7 +57,7 @@ export default function CanvasPane(p: {
             type="button"
             className="cv-report"
             title="The agent writes what this task found, with its figures, as one file"
-            onClick={() => p.onSend({ text: REPORT, images: [] }, p.chat)}
+            onClick={() => p.onSend({ text: REPORT, images: [] })}
           >
             Write a report
           </button>
@@ -119,8 +67,8 @@ export default function CanvasPane(p: {
         <p className="cv-none">
           <Icon name="image" />
           <b>No figures yet</b>
-          Ask for a chart, a diagram or a mockup, and the agent puts it here for you to zoom into,
-          compare and write notes on.
+          Ask for a chart, a diagram or a mockup, and the agent puts it here for you to look at
+          closely, change and write notes on.
         </p>
       ) : (
         <ul className="cv-tiles">
@@ -129,6 +77,7 @@ export default function CanvasPane(p: {
               key={s.key}
               s={s}
               of={all ? (p.titles[s.last.chat ?? ""] ?? "") : ""}
+              open={s.versions.some((v) => v.url === p.open)}
               onOpen={p.onOpen}
             />
           ))}
@@ -139,11 +88,22 @@ export default function CanvasPane(p: {
 }
 
 /** One figure in the list: its newest version small, its title, how many versions and how old; `of`: the task it is of. */
-function Tile({ s, of, onOpen }: { s: Stack; of: string; onOpen: (url: string) => void }) {
+function Tile(p: {
+  s: Stack;
+  of: string;
+  open: boolean;
+  onOpen: (url: string, title: string) => void;
+}) {
+  const { s, of } = p;
   const { last, versions } = s;
   return (
     <li>
-      <button type="button" title={last.file ?? last.title} onClick={() => onOpen(last.url)}>
+      <button
+        type="button"
+        title={last.file ?? last.title}
+        aria-pressed={p.open}
+        onClick={() => p.onOpen(last.url, last.title)}
+      >
         {last.kind === "image" ? (
           <img src={last.url} alt="" loading="lazy" />
         ) : last.kind === "chart" ? (
@@ -163,5 +123,48 @@ function Tile({ s, of, onOpen }: { s: Stack; of: string; onOpen: (url: string) =
         </small>
       </button>
     </li>
+  );
+}
+
+/** A figure in the middle column: the stack that holds the address `open`. */
+export function FigureTab(p: {
+  chat: string;
+  titles: Readonly<Record<string, string>>;
+  list: Figures;
+  open: string;
+  onOpen: (url: string, title: string) => void;
+  onSend: (draft: Draft, chat: string) => void;
+}) {
+  const { figures, why, reload } = p.list;
+  const known = figures?.some((f) => f.url === p.open) ?? false;
+  // one that was just put there (an ERD, a version saved by hand) is opened before the list has it
+  useEffect(() => {
+    if (!known) reload();
+  }, [known, reload]);
+  const everything = stacks(figures ?? [], null);
+  const found = everything.find((s) => s.versions.some((v) => v.url === p.open));
+  const last = useRef<{ stack: Stack; shown: string } | null>(null);
+  if (found) last.current = { stack: found, shown: p.open };
+  const now = last.current;
+  if (now === null || figures === null)
+    return (
+      <div className="canvas">
+        <p className="work-none" role="status">
+          {why || (figures === null ? "Loading…" : "This figure is not on the Canvas any more.")}
+        </p>
+      </div>
+    );
+  return (
+    <FigureView
+      key={now.stack.key}
+      stack={now.stack}
+      shown={now.shown}
+      others={everything.filter((s) => s.key !== now.stack.key)}
+      titles={p.titles}
+      canvas
+      onOpen={(url) => p.onOpen(url, now.stack.last.title)}
+      onChanged={reload}
+      onSend={(d) => p.onSend(d, now.stack.last.chat ?? p.chat)}
+    />
   );
 }

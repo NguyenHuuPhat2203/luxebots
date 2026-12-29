@@ -963,8 +963,36 @@ export interface Figure {
   /** the data files it was made from: a path in the repo, or a full one outside it */
   data: string[];
   url: string;
+  /** what the human changed by hand in this version, in words for an agent ("": drew on it); null: an agent made it */
+  hand: string | null;
+  /** what the human drew on the picture at `under`, which `url` shows drawn into it; null: nothing */
+  drawn: { marks: FigureMark[]; under: string } | null;
   /** unix s */
   at: number;
+}
+
+/** What a human drew on a picture, in the colour `c` (`#rrggbb`); a place is a share of its width and height. */
+export type FigureMark = { c: string } & (
+  | { k: "text"; x: number; y: number; t: string }
+  | { k: "arrow" | "rect" | "oval"; x: number; y: number; x2: number; y2: number }
+  | { k: "pen"; p: (readonly [number, number])[] }
+);
+
+/**
+ * POST /api/canvas/<id>: the human's version of a figure, put after its newest one. A chart or a diagram: `source`, its new
+ * words, and `said`, what was changed. A picture: `marks`, and `picture` with them drawn into it (none: no mark is left).
+ * Refused: 404 when it is gone, 400 with the reason.
+ */
+export interface FigureEdit {
+  source?: string;
+  said?: string;
+  marks?: FigureMark[];
+  picture?: { media_type: "image/png" | "image/jpeg"; data: string };
+}
+export interface FigureEdited {
+  figure: Figure;
+  /** which version of its figure it is, from 1 */
+  version: number;
 }
 
 /** POST /api/code/erd?chat=&file=: the ERD of a SQLite file, drawn from its structure and put on the Canvas of that chat. Refused: 409 with the reason. */

@@ -5,10 +5,14 @@
 export const VIEWS = { graph: "Git graph", office: "Office" } as const;
 export type View = keyof typeof VIEWS;
 
-/** A file, a web page, or one of `VIEWS`. `loose`: the file is only being looked at, so the next one takes its tab. */
+/** The tab of the figure that is open: one, whichever it is. */
+export const FIGURE = "figure";
+
+/** A file, a web page, a figure of the Canvas by the address of its version, or one of `VIEWS`. `loose`: the file is only being looked at, so the next one takes its tab. */
 export type Tab =
   | { kind: "file"; id: string; file: string; loose?: boolean }
   | { kind: "web"; id: string; url: string; title?: string }
+  | { kind: "figure"; id: string; url: string; title?: string }
   | { kind: "view"; id: View };
 
 /** The id of the chat's own tab, which is always there, first. */
@@ -28,6 +32,13 @@ export function openFile(tabs: readonly Tab[], file: string, loose: boolean): Ta
 /** The view `id` open. */
 export const openView = (tabs: readonly Tab[], id: View): Tab[] =>
   tabs.some((t) => t.id === id) ? [...tabs] : [...tabs, { kind: "view", id }];
+
+/** The figure at `url` open, in the place of the one before it. */
+export function openFigure(tabs: readonly Tab[], url: string, title?: string): Tab[] {
+  const at = tabs.findIndex((t) => t.id === FIGURE);
+  const tab: Tab = { kind: "figure", id: FIGURE, url, title };
+  return at < 0 ? [...tabs, tab] : tabs.with(at, tab);
+}
 
 /** The tab `id` is there to stay: its file was changed, or asked for twice. */
 export const keep = (tabs: readonly Tab[], id: string): Tab[] =>
@@ -64,6 +75,7 @@ export function names(tabs: readonly Tab[]): { name: string; folder: string }[] 
   const files = tabs.flatMap((t) => (t.kind === "file" ? [base(t.file)] : []));
   return tabs.map((t) => {
     if (t.kind === "view") return { name: VIEWS[t.id], folder: "" };
+    if (t.kind === "figure") return { name: t.title || "Figure", folder: "" };
     if (t.kind === "web")
       return { name: t.title || URL.parse(t.url)?.host || "New page", folder: "" };
     const name = base(t.file);
@@ -90,7 +102,7 @@ function isTab(x: unknown): x is Tab {
   const t = x as Partial<Record<string, unknown>> | null;
   if (typeof t !== "object" || t === null || typeof t.id !== "string") return false;
   if (t.kind === "file") return typeof t.file === "string";
-  if (t.kind === "web") return typeof t.url === "string";
+  if (t.kind === "web" || t.kind === "figure") return typeof t.url === "string";
   return t.kind === "view" && Object.hasOwn(VIEWS, t.id);
 }
 

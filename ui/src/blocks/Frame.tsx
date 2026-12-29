@@ -135,8 +135,8 @@ const Expand = createContext<ExpandApi>({
 });
 export const useExpandApi = () => useContext(Expand);
 
-const Figures = createContext<((url: string) => void) | null>(null);
-/** Opens a figure, by its address, in the Canvas pane; null: this page has none. */
+const Figures = createContext<((url: string, title?: string) => void) | null>(null);
+/** Opens a figure of the Canvas, by its address, in the middle column; null: this page has none. */
 export const OpenFigure = Figures.Provider;
 export const useOpenFigure = () => useContext(Figures);
 

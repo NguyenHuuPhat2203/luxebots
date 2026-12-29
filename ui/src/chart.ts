@@ -21,7 +21,7 @@ export type RawPoint = {
   text?: unknown;
   customdata?: unknown;
   /** the trace as it is drawn; `xaxis`: which one it is drawn on (`x2`) */
-  fullData?: { name?: string; xaxis?: unknown; yaxis?: unknown };
+  fullData?: { name?: string; type?: string; xaxis?: unknown; yaxis?: unknown };
   xaxis?: Axis;
   yaxis?: Axis;
 };

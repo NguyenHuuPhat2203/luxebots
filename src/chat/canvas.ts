@@ -10,7 +10,7 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type HarnessTool, newHarnessTool } from "../core/domain.ts";
-import type { Figure } from "../core/wire.ts";
+import type { Figure, FigureEdit, FigureEdited, FigureMark } from "../core/wire.ts";
 import {
   isDir,
   isFile,
@@ -82,6 +82,10 @@ interface Rec {
   data?: string[];
   /** its bytes: `<hash>.<ext>` in the folder */
   name: string;
+  /** what the human changed by hand ("": drew on it); none: an agent made this version */
+  hand?: string;
+  /** what the human drew, and the picture without it, by its `name` */
+  drawn?: { marks: FigureMark[]; under: string };
   /** unix s */
   at: number;
 }
@@ -97,6 +101,28 @@ export interface CanvasDeps {
 
 /** What the versions of one figure share: its file, or the title it was drawn under. */
 const of = (r: Pick<Rec, "file" | "title">): string => r.file ?? r.title;
+
+/** How much of what a human changed is told to the agent; the last words count. */
+const MAX_HAND = 6000;
+
+/** `v` as marks a page can draw; null: it is something else. */
+function marksIn(v: unknown): FigureMark[] | null {
+  if (!Array.isArray(v) || v.length > 500) return null;
+  const share = (n: unknown) => typeof n === "number" && Math.abs(n) <= 10; // a mark may reach beside the picture
+  const good = v.every((m: Partial<Record<string, unknown>> | null) => {
+    if (typeof m?.c !== "string" || !/^#[0-9a-f]{6}$/i.test(m.c)) return false;
+    if (m.k === "pen")
+      return (
+        Array.isArray(m.p) &&
+        m.p.length <= 5000 &&
+        m.p.every((p) => Array.isArray(p) && p.length === 2 && p.every(share))
+      );
+    if (!share(m.x) || !share(m.y)) return false;
+    if (m.k === "text") return typeof m.t === "string" && m.t.length <= 1000;
+    return ["arrow", "rect", "oval"].includes(String(m.k)) && share(m.x2) && share(m.y2);
+  });
+  return good ? (v as FigureMark[]) : null;
+}
 
 const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
@@ -129,21 +155,25 @@ export class Canvas {
 
   /** Every figure of the project, each version by itself, newest first. */
   list(): Figure[] {
-    const kept = this.recs.map(
-      (r): Figure => ({
-        id: r.id,
-        chat: this.chatOf(r.channel),
-        title: r.title,
-        of: of(r),
-        file: r.file,
-        kind: kindOf(r.name) ?? "image",
-        script: r.script ?? null,
-        data: r.data ?? [],
-        url: `/api/canvas/${r.name}`,
-        at: r.at,
-      }),
-    );
+    const kept = this.recs.map((r) => this.figure(r));
     return [...kept, ...this.shots()].sort((a, b) => b.at - a.at || (b.id ?? 0) - (a.id ?? 0));
+  }
+
+  private figure(r: Rec): Figure {
+    return {
+      id: r.id,
+      chat: this.chatOf(r.channel),
+      title: r.title,
+      of: of(r),
+      file: r.file,
+      kind: kindOf(r.name) ?? "image",
+      script: r.script ?? null,
+      data: r.data ?? [],
+      url: `/api/canvas/${r.name}`,
+      hand: r.hand ?? null,
+      drawn: r.drawn ? { marks: r.drawn.marks, under: `/api/canvas/${r.drawn.under}` } : null,
+      at: r.at,
+    };
   }
 
   /** The chat of a channel: a chat is its own, a feature answers to one. */
@@ -170,6 +200,8 @@ export class Canvas {
           script: null,
           data: [],
           url: `/api/features/${feature}/shots/${name}`,
+          hand: null,
+          drawn: null,
           at: statSync(path.join(root, rel)).mtimeMs / 1000,
         },
       ];
@@ -179,7 +211,12 @@ export class Canvas {
   /** Where the bytes named `name` (the last part of a figure's `url`) are, or null. */
   path(name: string): string | null {
     const file = path.join(this.d.dir, name);
-    return this.recs.some((r) => r.name === name) && isFile(file) ? file : null;
+    return this.uses(name) && isFile(file) ? file : null;
+  }
+
+  /** Whether a version needs the bytes named `name`. */
+  private uses(name: string): boolean {
+    return this.recs.some((r) => r.name === name || r.drawn?.under === name);
   }
 
   /** A version leaves the Canvas; the file it was copied from is not touched. False: there is none with this id. */
@@ -188,9 +225,54 @@ export class Canvas {
     if (gone === undefined) return false;
     this.recs = this.recs.filter((r) => r !== gone);
     this.save();
-    const file = path.join(this.d.dir, gone.name);
-    if (!this.recs.some((r) => r.name === gone.name) && isFile(file)) unlinkSync(file);
+    for (const name of [gone.name, gone.drawn?.under ?? gone.name]) {
+      const file = path.join(this.d.dir, name);
+      if (!this.uses(name) && isFile(file)) unlinkSync(file);
+    }
     return true;
+  }
+
+  /**
+   * The human's version of the figure `id`, put after its newest one; the file of the repo it came from is not touched.
+   * A string: why not. null: there is no such figure.
+   */
+  change(id: number, to: FigureEdit): FigureEdited | string | null {
+    const rec = this.recs.find((r) => r.id === id);
+    if (rec === undefined) return null;
+    const { channel, title } = rec;
+    const kind = kindOf(rec.name);
+    const said = typeof to.said === "string" ? to.said : "";
+    let made: { bytes: Buffer; from: string; hand: string; drawn?: Rec["drawn"] };
+    if (kind === "chart" || kind === "diagram") {
+      const source = typeof to.source === "string" ? to.source : "";
+      const why = kind === "chart" ? (isChart(source) ? null : NO_CHART) : noDiagram(source);
+      if (why !== null) return `the ${kind} ${why}`;
+      // a chart's changes add up since an agent's version; a diagram's words say them all
+      const hand = kind === "chart" ? [rec.hand, said].filter(Boolean).join("\n") : source;
+      made = { bytes: Buffer.from(source, "utf-8"), from: rec.name, hand: hand.slice(-MAX_HAND) };
+    } else if (kind === "image") {
+      const marks = marksIn(to.marks);
+      if (marks === null) return "the marks cannot be read";
+      const under = rec.drawn?.under ?? rec.name;
+      if (marks.length === 0) {
+        const file = this.path(under);
+        if (file === null) return "the picture is gone";
+        made = { bytes: readFileSync(file), from: under, hand: "" };
+      } else {
+        const type = to.picture?.media_type;
+        if ((type !== "image/png" && type !== "image/jpeg") || typeof to.picture?.data !== "string")
+          return "the picture is missing";
+        made = {
+          bytes: Buffer.from(to.picture.data, "base64"),
+          from: type === "image/png" ? "drawn.png" : "drawn.jpg",
+          hand: "",
+          drawn: { marks, under },
+        };
+      }
+    } else return "only a picture, a chart or a diagram can be changed here";
+    if (made.bytes.length > MAX_BYTES) return "it is larger than 20 MB";
+    const done = this.add(channel, { ...made, file: rec.file, title });
+    return { figure: this.figure(done.rec), version: done.version };
   }
 
   /**
@@ -214,7 +296,8 @@ export class Canvas {
 
   /**
    * One version kept: its record, and which version of its figure it is. The same bytes as the version before
-   * are no new one (a new title renames it). `title` null: the figure keeps its own, else its file's name; so it
+   * are no new one (a new title renames it), and an agent's that are what its own last version held are not either: the
+   * human changed that one by hand since. `title` null: the figure keeps its own, else its file's name; so it
    * does what it was made from when nothing is said of it.
    */
   private add(
@@ -226,6 +309,8 @@ export class Canvas {
       from: string;
       script?: string;
       data?: string[];
+      hand?: string;
+      drawn?: Rec["drawn"];
     },
   ): { rec: Rec; version: number } {
     const name = `${sha256Hex(f.bytes).slice(0, 32)}${path.extname(f.from).toLowerCase()}`;
@@ -234,10 +319,11 @@ export class Canvas {
     const last = before.at(-1);
     const script = f.script ?? last?.script;
     const data = f.data ?? last?.data;
-    if (last?.name === name) {
-      Object.assign(last, { title: f.title ?? last.title, script, data });
+    const same = f.hand === undefined ? before.findLast((r) => r.hand === undefined) : last;
+    if (same?.name === name) {
+      Object.assign(same, { title: f.title ?? same.title, script, data });
       this.save();
-      return { rec: last, version: before.length };
+      return { rec: same, version: before.indexOf(same) + 1 };
     }
     mkdirSync(this.d.dir, { recursive: true });
     writeFileSync(path.join(this.d.dir, name), f.bytes);
@@ -249,6 +335,8 @@ export class Canvas {
       script,
       data,
       name,
+      hand: f.hand,
+      drawn: f.drawn,
       at: unixNow(),
     };
     this.recs.push(rec);
@@ -291,7 +379,7 @@ export class Canvas {
         " svg and html are kept for the Canvas only:" +
         " no file is written to the repo. The same file, or the same title, again is a new version. Of a figure" +
         " made from data, name the script and the data_files: the human sees them, and a question about the" +
-        " figure is answered from them.",
+        " figure is answered from them. The human may change a figure by hand: the answer then says what, for you to keep.",
       schema: {
         type: "object",
         properties: {
@@ -365,8 +453,13 @@ export class Canvas {
           const why = kindOf(rel) === "diagram" ? noDiagram(shown.bytes.toString("utf-8")) : null;
           if (why !== null) return `error: ${file} ${why}`;
         }
+        const key = shown.file ?? title;
+        const last = this.recs.findLast((r) => r.channel === channel && of(r) === key);
         const { rec, version } = this.add(channel, { ...shown, ...made, title });
-        return `on the Canvas: "${title}", version ${version} (${rec.name})`;
+        const lost = last?.hand
+          ? `The human had changed this figure by hand. If yours lacks it, put it in and show it again:\n${last.hand}\n\n`
+          : "";
+        return `${lost}on the Canvas: "${title}", version ${version} (${rec.name})`;
       },
     });
   }

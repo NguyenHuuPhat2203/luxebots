@@ -62,7 +62,15 @@ export type IconName =
   | "users-round"
   | "files"
   | "building-2"
-  | "git-graph";
+  | "git-graph"
+  | "type"
+  | "move-up-right"
+  | "square-plus"
+  | "spline"
+  | "square-dashed-mouse-pointer"
+  | "undo-2"
+  | "redo-2"
+  | "code-xml";
 
 export default function Icon({ name }: { name: IconName }) {
   return (

@@ -27,6 +27,8 @@ const fig = (id: number, chat: string | null, of: string): Figure => ({
   script: null,
   data: [],
   url: `/api/canvas/${id}.png`,
+  hand: null,
+  drawn: null,
   at: id,
 });
 
@@ -104,6 +106,17 @@ test("test_the_notes_say_where_they_stand_and_a_shown_figure_stands_alone_in_the
     ),
     "Explain this in the figure sales.json, version 1:\n\n" +
       '1. (the point "Revenue": y = 120)\n\nThe figure was made by plot.py from sales.csv, D:/fx.csv.',
+  );
+
+  // what the human changed by hand goes along: an agent would draw it away
+  const byHand = {
+    ...fig(1, "web:1", "Flow"),
+    kind: "diagram" as const,
+    hand: "flowchart TD\n A --> B",
+  };
+  assert.match(
+    notesText(byHand, 2, notes),
+    /legend\n\nI changed this version by hand: keep my changes\.$/,
   );
 
   const trace = (
