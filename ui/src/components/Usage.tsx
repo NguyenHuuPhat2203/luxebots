@@ -1,110 +1,121 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { UsageBody } from "../../../src/core/wire.ts";
 import { request } from "../api.ts";
+import { memory, memoryHog, percent } from "../machine_usage.ts";
 import { useDismiss } from "../shared.tsx";
-import { memory, percent, memoryHog } from "../machine_usage.ts";
 import Icon from "./Icon.tsx";
 
-const EVERY_MS = 3000;
+const REFRESH_DELAY_MS: number = 3000;
 
-/** What the agents use of this machine, asked while `on` and the page is looked at; null: nothing to say. */
-export function useUsage(on: boolean): UsageBody | null {
+export function useUsage(isAsked: boolean): UsageBody | null {
   const [usage, setUsage] = useState<UsageBody | null>(null);
   useEffect(() => {
-    if (!on) return;
-    let over = false;
+    if (!isAsked) return;
+    let isOver = false;
     let timer = 0;
-    const look = async () => {
+    const refreshThenSchedule = async (): Promise<void> => {
       if (!document.hidden) {
-        const r = await request<UsageBody | null>("/api/usage");
-        if (over) return;
-        setUsage(r.ok ? r.body : null);
+        const reply = await request<UsageBody | null>("/api/usage");
+        if (isOver) return;
+        setUsage(reply.ok ? reply.body : null);
       }
-      timer = window.setTimeout(look, EVERY_MS); // after the answer: a slow machine is not asked twice at once
+      timer = window.setTimeout(refreshThenSchedule, REFRESH_DELAY_MS);
     };
-    void look();
-    return () => {
-      over = true;
+    void refreshThenSchedule();
+    return (): void => {
+      isOver = true;
       clearTimeout(timer);
       setUsage(null);
     };
-  }, [on]);
+  }, [isAsked]);
   return usage;
 }
 
-/** The part of the status line: CPU and memory of the agents and their commands, a click tells which command takes how much. */
-export function UsageChip({ usage: u }: { usage: UsageBody }) {
-  const [open, setOpen] = useState(false);
+export function UsageChip({ usage }: { usage: UsageBody }): ReactNode {
+  const [isOpen, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
-  useDismiss(open, box, () => setOpen(false));
-  const used = u.total - u.free;
-  const share = (bytes: number) => `${Math.min(100, (bytes / u.total) * 100)}%`;
-  const mine = Math.min(u.ram, used);
+  useDismiss(isOpen, box, (): void => setOpen(false));
   return (
     <span className="usage" ref={box}>
       <button
         type="button"
-        className={memoryHog(u) ? "short" : undefined}
-        aria-expanded={open}
+        className={memoryHog(usage) ? "short" : undefined}
+        aria-expanded={isOpen}
         title="What the agents use of this computer"
-        onClick={() => setOpen(!open)}
+        onClick={(): void => setOpen(!isOpen)}
       >
         <Icon name="cpu" />
-        {u.cpu !== null && `CPU ${percent(u.cpu)}, `}RAM {memory(u.ram)}
+        {usage.cpu !== null && `CPU ${percent(usage.cpu)}, `}RAM {memory(usage.ram)}
       </button>
-      {open && (
-        <div className="pop-panel" role="dialog" aria-label="What the agents use">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">What the agents use</th>
-                <th scope="col">CPU</th>
-                <th scope="col">RAM</th>
-              </tr>
-            </thead>
-            <tbody>
-              {u.rows.map((r) => (
-                <tr key={r.name}>
-                  <td title={r.name}>{r.name}</td>
-                  <td>{u.cpu === null ? "" : percent(r.cpu)}</td>
-                  <td>{memory(r.ram)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td>Together{u.more > 0 && `, with ${u.more} small ones`}</td>
-                <td>{u.cpu === null ? "" : percent(u.cpu)}</td>
-                <td>{memory(u.ram)}</td>
-              </tr>
-            </tfoot>
-          </table>
-          <p>
-            This computer: {memory(used)} of {memory(u.total)} in use
-          </p>
-          <div className="usage-bar" aria-hidden>
-            <i style={{ width: share(mine) }} />
-            <i style={{ width: share(used - mine) }} />
-          </div>
-          <p>Green is the agents, grey is everything else.</p>
-        </div>
-      )}
+      {isOpen && <UsagePanel usage={usage} />}
     </span>
   );
 }
 
-/** Over the composer, when a command of the agents is about to fill the machine's memory. */
-export function LowMemoryWarning({ usage: u }: { usage: UsageBody | null }) {
-  const [shut, setShut] = useState(false);
-  const one = u && memoryHog(u);
-  if (!u || !one || shut) return null;
+function UsagePanel({ usage }: { usage: UsageBody }): ReactNode {
+  const usedBytes = usage.total - usage.free;
+  const agentsBytes = Math.min(usage.ram, usedBytes);
+  const widthOf = (bytes: number): string => `${Math.min(100, (bytes / usage.total) * 100)}%`;
+  return (
+    <div className="pop-panel" role="dialog" aria-label="What the agents use">
+      <UsageTable usage={usage} />
+      <p>
+        This computer: {memory(usedBytes)} of {memory(usage.total)} in use
+      </p>
+      <div className="usage-bar" aria-hidden>
+        <i style={{ width: widthOf(agentsBytes) }} />
+        <i style={{ width: widthOf(usedBytes - agentsBytes) }} />
+      </div>
+      <p>Green is the agents, grey is everything else.</p>
+    </div>
+  );
+}
+
+function UsageTable({ usage }: { usage: UsageBody }): ReactNode {
+  const cpuText = (cpu: number | null): string =>
+    usage.cpu === null || cpu === null ? "" : percent(cpu);
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">What the agents use</th>
+          <th scope="col">CPU</th>
+          <th scope="col">RAM</th>
+        </tr>
+      </thead>
+      <tbody>
+        {usage.rows.map(
+          (row): ReactNode => (
+            <tr key={row.name}>
+              <td title={row.name}>{row.name}</td>
+              <td>{cpuText(row.cpu)}</td>
+              <td>{memory(row.ram)}</td>
+            </tr>
+          ),
+        )}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td>Together{usage.more > 0 && `, with ${usage.more} small ones`}</td>
+          <td>{cpuText(usage.cpu)}</td>
+          <td>{memory(usage.ram)}</td>
+        </tr>
+      </tfoot>
+    </table>
+  );
+}
+
+export function LowMemoryWarning({ usage }: { usage: UsageBody | null }): ReactNode {
+  const [isDismissed, setDismissed] = useState(false);
+  const heaviest = usage && memoryHog(usage);
+  if (!usage || !heaviest || isDismissed) return null;
   return (
     <div className="low-memory" role="status">
       <span>
-        This computer has {memory(u.free)} of memory left. <b title={one.name}>{one.name}</b> uses{" "}
-        {memory(one.ram)}. Stop ends it.
+        This computer has {memory(usage.free)} of memory left.{" "}
+        <b title={heaviest.name}>{heaviest.name}</b> uses {memory(heaviest.ram)}. Stop ends it.
       </span>
-      <button type="button" onClick={() => setShut(true)}>
+      <button type="button" onClick={(): void => setDismissed(true)}>
         Dismiss
       </button>
     </div>
