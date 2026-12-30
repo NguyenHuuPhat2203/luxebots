@@ -2,20 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { jsonInit, Latest, lobbyBody, post, request } from "../../ui/src/api.ts";
 
-const answer = (body: string, status: number) => async () => new Response(body, { status });
-const dead = async () => {
+const answer =
+  (body: string, status: number): (() => Promise<Response>) =>
+  async (): Promise<Response> =>
+    new Response(body, { status });
+const dead = async (): Promise<never> => {
   throw new TypeError("fetch failed");
 };
 
 test("test_call_keeps_the_http_status_of_a_failure_and_the_servers_reason_and_never_throws", async () => {
   const CASES: [string, () => Promise<Response>, unknown][] = [
-    // the server's own reason, with its status (Login reads 401, a tab reads 403 and 404)
     [
       "reason",
       answer('{"error":"unknown key"}', 401),
       { ok: false, error: "unknown key", status: 401 },
     ],
-    // Vietnamese diacritics and a very long reason come back whole
     [
       "unicode",
       answer('{"error":"Khóa không đúng"}', 403),
@@ -26,19 +27,14 @@ test("test_call_keeps_the_http_status_of_a_failure_and_the_servers_reason_and_ne
       answer(JSON.stringify({ error: "x".repeat(10_000) }), 400),
       { ok: false, error: "x".repeat(10_000), status: 400 },
     ],
-    // a non-string reason is read as text
     ["numeric reason", answer('{"error":7}', 400), { ok: false, error: "7", status: 400 }],
-    // a failure with a JSON body that has no reason, an array, a plain-text 500, an empty body
     ["no reason", answer("{}", 404), { ok: false, error: "error 404", status: 404 }],
     ["array", answer("[]", 500), { ok: false, error: "error 500", status: 500 }],
     ["plain 500", answer("boom", 500), { ok: false, error: "error 500", status: 500 }],
     ["empty 502", answer("", 502), { ok: false, error: "error 502", status: 502 }],
-    // a 200 that is not JSON (or has no body) is no answer either
     ["html 200", answer("<html>", 200), { ok: false, error: "error 200", status: 200 }],
     ["empty 200", answer("", 200), { ok: false, error: "error 200", status: 200 }],
-    // a dead server: status 0
     ["dead", dead, { ok: false, error: "The server did not answer.", status: 0 }],
-    // a success: any JSON body, `null` and `false` included
     ["object", answer('{"a":1}', 200), { ok: true, body: { a: 1 } }],
     ["null body", answer("null", 200), { ok: true, body: null }],
     ["false body", answer("false", 200), { ok: true, body: false }],
@@ -49,16 +45,17 @@ test("test_call_keeps_the_http_status_of_a_failure_and_the_servers_reason_and_ne
 });
 
 test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has", async () => {
-  // call passes its url and init to the fetch it is given
   const seen: { url: string; init?: RequestInit }[] = [];
-  const get: typeof fetch = async (url, init) => {
+  const get: typeof fetch = async (
+    url: string | URL | Request,
+    init?: RequestInit,
+  ): Promise<Response> => {
     seen.push({ url: String(url), init });
     return new Response("{}");
   };
   await request("/api/session", { method: "POST", body: "{}" }, get);
   assert.equal(seen[0].url, "/api/session");
   assert.equal(seen[0].init?.body, "{}");
-  // post sends the body as JSON through the page's own fetch
   const real = globalThis.fetch;
   globalThis.fetch = get;
   try {
@@ -77,7 +74,6 @@ test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has",
     body: "[1]",
   });
 
-  // a line to the lobby: its images lose their names, a PDF keeps it, and a plain line carries neither kind nor id
   const pick = { model: "auto", effort: "high" };
   assert.deepEqual(lobbyBody("hi", "web:1", pick), {
     text: "hi",
@@ -113,5 +109,5 @@ test("test_only_the_newest_ask_of_a_latest_is_live", () => {
   const second = latest.start();
   const third = latest.start();
   assert.deepEqual([first(), second(), third()], [false, false, true]);
-  assert.equal(first(), false); // asking again changes nothing for a dropped one
+  assert.equal(first(), false);
 });

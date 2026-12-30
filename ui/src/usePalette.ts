@@ -1,50 +1,75 @@
 import { type KeyboardEvent, useId, useState } from "react";
 import type { CommandRow } from "../../src/core/wire.ts";
-import { COMMAND_BOXES, type Box, OPENS, type Opens } from "./types.ts";
+import { type Box, COMMAND_BOXES, OPENS, type Opens } from "./types.ts";
 
-/** Whether `c` is a command whose arguments open a step-by-step box. */
-export const isBox = (c: string): c is Box => (COMMAND_BOXES as readonly string[]).includes(c);
+export const isBox = (command: string): command is Box =>
+  (COMMAND_BOXES as readonly string[]).includes(command);
 
-/** What choosing a command does besides typing it: open its UI, open its step-by-step box, or put it in the input. */
-type Acts = {
-  onOpen: (ui: Opens, text: string) => void;
+type PaletteActions = {
+  onOpen: (panel: Opens, text: string) => void;
   openBox: (box: Box) => void;
   setText: (text: string) => void;
 };
 
-/** The command palette: open while `text` is a lone `/word` (no space yet), filtered by prefix. `choose` runs a command (a
- *  bare one with a UI opens it, a choice opens its box, any other is typed); `key` takes the arrows, Tab and Enter and says
- *  whether it handled the key. */
-export function usePalette(text: string, rows: readonly CommandRow[], acts: Acts) {
+export type Palette = {
+  id: string;
+  word: string | null;
+  hits: readonly CommandRow[];
+  cur: number;
+  reset: () => void;
+  choose: (command: string) => void;
+  key: (event: KeyboardEvent) => boolean;
+};
+
+function chooseCommand(command: string, actions: PaletteActions): void {
+  if (Object.hasOwn(OPENS, command)) {
+    actions.onOpen(OPENS[command], command);
+    actions.setText("");
+  } else if (isBox(command)) {
+    actions.openBox(command);
+    actions.setText("");
+  } else actions.setText(command);
+}
+
+type PaletteKey = {
+  event: KeyboardEvent;
+  name: string;
+  text: string;
+  step: (offset: number) => void;
+  choose: (command: string) => void;
+  setText: (text: string) => void;
+};
+
+function actionOf({ event, name, text, step, choose, setText }: PaletteKey): (() => void) | null {
+  if (event.key === "ArrowDown") return () => step(1);
+  if (event.key === "ArrowUp") return () => step(-1);
+  if (event.key === "Tab" && Object.hasOwn(OPENS, name)) return () => setText(`${name} `);
+  const enters = event.key === "Enter" && !event.shiftKey && name !== text;
+  return event.key === "Tab" || enters ? () => choose(name) : null;
+}
+
+export function usePalette(
+  text: string,
+  rows: readonly CommandRow[],
+  actions: PaletteActions,
+): Palette {
   const id = useId();
   const [cur, setCur] = useState(0);
   const word = text.startsWith("/") && !/\s/.test(text) ? text : null;
-  const hits = word === null ? [] : rows.filter(([c]) => c.startsWith(word));
-  const choose = (c: string) => {
+  const hits = word === null ? [] : rows.filter(([command]) => command.startsWith(word));
+  const choose = (command: string): void => {
     setCur(0);
-    if (Object.hasOwn(OPENS, c)) {
-      acts.onOpen(OPENS[c], c);
-      acts.setText("");
-    } else if (isBox(c)) {
-      acts.openBox(c);
-      acts.setText("");
-    } else acts.setText(c);
+    chooseCommand(command, actions);
   };
-  const key = (e: KeyboardEvent): boolean => {
+  const step = (offset: number): void => setCur((cur + offset + hits.length) % hits.length);
+  const key = (event: KeyboardEvent): boolean => {
     if (hits.length === 0) return false;
     const [name] = hits[cur];
-    const go = (done: () => void) => {
-      e.preventDefault();
-      done();
-      return true;
-    };
-    if (e.key === "ArrowDown") return go(() => setCur((cur + 1) % hits.length));
-    if (e.key === "ArrowUp") return go(() => setCur((cur + hits.length - 1) % hits.length));
-    // Tab: type arguments; Enter opens the UI
-    if (e.key === "Tab" && Object.hasOwn(OPENS, name)) return go(() => acts.setText(`${name} `));
-    if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && name !== text))
-      return go(() => choose(name));
-    return false;
+    const action = actionOf({ event, name, text, step, choose, setText: actions.setText });
+    if (!action) return false;
+    event.preventDefault();
+    action();
+    return true;
   };
   return { id, word, hits, cur, reset: () => setCur(0), choose, key };
 }

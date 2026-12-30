@@ -1,0 +1,96 @@
+import type { ComponentProps, ReactNode } from "react";
+import { CHAT, FIGURE, type Tab as MiddleTab } from "../middle_tabs";
+import { storeKey } from "../preview_address";
+import type { AppModel } from "../useAppModel";
+import BrowserPane from "./BrowserPane.tsx";
+import { FigureTab } from "./CanvasPane.tsx";
+import FileView from "./FileView.tsx";
+import GitGraph from "./GitGraph.tsx";
+import OfficePane from "./OfficePane.tsx";
+import PreviewPane from "./PreviewPane.tsx";
+import { desktop } from "../desktop";
+
+type PdfChat = ComponentProps<typeof FileView>["talk"];
+type OfTab<Kind extends MiddleTab["kind"]> = Extract<MiddleTab, { kind: Kind }>;
+
+function pdfChat({ workspace, conversation }: AppModel): PdfChat {
+  const { feed, nav, setFront } = workspace;
+  const { view, sending } = conversation;
+  return {
+    msgs: feed.msgs,
+    queue: feed.queues[nav.selected],
+    runs: view.turnRuns,
+    slip: feed.slips.some((slip) => slip.kind === "tool" && slip.channel === nav.selected),
+    paused: !!feed.queues[nav.selected]?.paused,
+    ask: sending.askIn,
+    next: () => void sending.onNext(),
+    show: () => setFront(CHAT),
+  };
+}
+
+function viewTab(tab: OfTab<"view">, app: AppModel): ReactNode {
+  const { workspace, conversation, git } = app;
+  if (tab.id === "office") return <OfficePane feed={workspace.feed} view={conversation.view} />;
+  return (
+    <GitGraph
+      subscribe={workspace.feed.subscribe}
+      commit={git.commit}
+      onCommit={git.setCommit}
+      onBranch={git.branchFrom}
+    />
+  );
+}
+
+function fileView(tab: OfTab<"file">, app: AppModel): ReactNode {
+  const { workspace, conversation, middle } = app;
+  const { tabs, nav, feed } = workspace;
+  return (
+    <FileView
+      key={tabs.buffer(tab.file)}
+      id={tabs.buffer(tab.file)}
+      chat={nav.selected}
+      file={tab.file}
+      at={middle.spot?.file === tab.file ? middle.spot : null}
+      subscribe={feed.subscribe}
+      onChange={() => tabs.keep(tab.id)}
+      onOpen={middle.openFile}
+      onSend={conversation.sendNotes}
+      talk={pdfChat(app)}
+    />
+  );
+}
+
+function figureTab(tab: OfTab<"figure">, app: AppModel): ReactNode {
+  const { workspace, conversation, middle } = app;
+  return (
+    <FigureTab
+      chat={workspace.nav.selected}
+      titles={app.titles}
+      list={app.figures}
+      open={tab.url}
+      onOpen={(url: string, title: string): void =>
+        url === "" ? workspace.tabs.close(FIGURE) : middle.openFigure(url, title)
+      }
+      onSend={conversation.sendFigure}
+    />
+  );
+}
+
+function webTab(tab: OfTab<"web">, { workspace, conversation }: AppModel): ReactNode {
+  const onMoved = (target: { url?: string; title?: string }): void => {
+    if (target.url) localStorage.setItem(storeKey(workspace.repo), target.url);
+    workspace.tabs.moved(tab.id, target);
+  };
+  return desktop ? (
+    <BrowserPane id={tab.id} url={tab.url} onMoved={onMoved} onSend={conversation.sendNotes} />
+  ) : (
+    <PreviewPane url={tab.url} onMoved={onMoved} />
+  );
+}
+
+export function middleTabBody(tab: MiddleTab, app: AppModel): ReactNode {
+  if (tab.kind === "view") return viewTab(tab, app);
+  if (tab.kind === "file") return fileView(tab, app);
+  if (tab.kind === "figure") return figureTab(tab, app);
+  return webTab(tab, app);
+}

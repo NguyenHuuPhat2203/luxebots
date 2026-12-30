@@ -1,19 +1,20 @@
 import { useCallback, useState } from "react";
 import { stepHistory } from "./composer";
 
-/** Up and Down through the lines this chat sent (`history`, oldest first), in the composer. `step` gives the line to show,
- *  or null when there is nowhere to go; `walking` says the input holds one the human is browsing. */
-export function useHistoryWalk(history: readonly string[]) {
-  const [at, setAt] = useState<number | null>(null); // where the walk stands, null when not browsing
-  const reset = useCallback(() => setAt(null), []);
-  return {
-    walking: at !== null,
-    reset,
-    step: (dir: -1 | 1): string | null => {
-      const s = stepHistory(history, at ?? history.length, dir);
-      if (!s) return null;
-      setAt(s.at === history.length ? null : s.at);
-      return s.text;
-    },
+export type HistoryWalk = {
+  walking: boolean;
+  reset: () => void;
+  step: (direction: -1 | 1) => string | null;
+};
+
+export function useHistoryWalk(history: readonly string[]): HistoryWalk {
+  const [position, setPosition] = useState<number | null>(null);
+  const reset = useCallback(() => setPosition(null), []);
+  const step = (direction: -1 | 1): string | null => {
+    const stepped = stepHistory(history, position ?? history.length, direction);
+    if (!stepped) return null;
+    setPosition(stepped.at === history.length ? null : stepped.at);
+    return stepped.text;
   };
+  return { walking: position !== null, reset, step };
 }

@@ -5,31 +5,39 @@ import {
 } from "react";
 import { attachable } from "./composer";
 
-/** A drop target for images and PDFs: `over` says a file is held above it; spread `drop` on the element, and `paste` on the field
- *  that takes a paste. They go to `add`; anything else is left to the browser. */
-export function useDropTarget(add: (files: File[]) => void) {
+export type DropTarget = {
+  over: boolean;
+  drop: {
+    onDragOver: (event: ReactDragEvent) => void;
+    onDragLeave: (event: ReactDragEvent) => void;
+    onDrop: (event: ReactDragEvent) => void;
+  };
+  paste: (event: ReactClipboardEvent) => void;
+};
+
+export function useDropTarget(add: (files: File[]) => void): DropTarget {
   const [over, setOver] = useState(false);
-  const drop = {
-    onDragOver: (e: ReactDragEvent) => {
-      if (!e.dataTransfer.types.includes("Files")) return;
-      e.preventDefault();
+  const drop: DropTarget["drop"] = {
+    onDragOver: (event: ReactDragEvent): void => {
+      if (!event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
       setOver(true);
     },
-    onDragLeave: (e: ReactDragEvent) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false);
+    onDragLeave: (event: ReactDragEvent): void => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node)) setOver(false);
     },
-    onDrop: (e: ReactDragEvent) => {
+    onDrop: (event: ReactDragEvent): void => {
       setOver(false);
-      const dropped = attachable(e.dataTransfer.files);
+      const dropped = attachable(event.dataTransfer.files);
       if (dropped.length === 0) return;
-      e.preventDefault();
+      event.preventDefault();
       add(dropped);
     },
   };
-  const paste = (e: ReactClipboardEvent) => {
-    const pasted = attachable(e.clipboardData.files);
+  const paste = (event: ReactClipboardEvent): void => {
+    const pasted = attachable(event.clipboardData.files);
     if (pasted.length === 0) return;
-    e.preventDefault();
+    event.preventDefault();
     add(pasted);
   };
   return { over, drop, paste };
