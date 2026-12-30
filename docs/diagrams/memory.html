@@ -67,7 +67,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 960 704" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="memory-title memory-desc">
         <title id="memory-title">The parts of memory and who uses which</title>
-        <desc id="memory-desc">Memory joins the four doors harness, agents, human and cleanup to one shared layer of Facts, Entities and Notes, then through one Store to the memory.db file; memoryTools enters through the agents door, exportVault through the human door, and Facts is the only place that writes a fact.</desc>
+        <desc id="memory-desc">Memory joins the four doors harness, agents, human and cleanup to one shared layer of Facts, Entities and Notes, then through one MemoryStore to the memory.db file; memoryTools enters through the agents door, exportVault through the human door, and Facts is the only place that writes a fact.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -164,7 +164,7 @@
         <!-- Node: Store -->
         <rect x="360" y="456" width="240" height="48" rx="6" fill="#f5f5f5"/>
         <rect x="360" y="456" width="240" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="480" y="478" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Store</text>
+        <text x="480" y="478" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">MemoryStore</text>
         <text x="480" y="492" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">memory/memory_store.ts</text>
 
         <!-- Node: the SQLite file -->

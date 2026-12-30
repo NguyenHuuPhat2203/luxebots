@@ -67,7 +67,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 892" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="agents-title agents-desc">
         <title id="agents-title">Agent kinds and the roles they run</title>
-        <desc id="agents-desc">The abstract Agent fixes the algorithm of a run; its six subclasses are six kinds of behaviour, each returning one kind of result (Spec, Plan, Changeset, Report, Route or text) and taking its persona roles; TextAgent alone also has DeveloperAgent, DeskAgent and DepartmentAgent.</desc>
+        <desc id="agents-desc">The abstract Agent fixes the algorithm of a run; its six subclasses are six kinds of behaviour, each returning one kind of result (FeatureSpec, Plan, Changeset, ReviewReport, RoutingDecision or text) and taking its persona roles; TextAgent alone also has DeveloperAgent, DeskAgent and DepartmentAgent.</desc>
         <defs>
           <!-- UML ending: hollow triangle (inheritance) -->
           <marker id="uml-tri-accent" markerWidth="12" markerHeight="10" refX="12" refY="5" orient="auto"><polygon points="0 0, 12 5, 0 10" fill="#f5f5f5" stroke="#bf4520" stroke-width="1"/></marker>
@@ -98,8 +98,8 @@
         <text x="72" y="426" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">- brain: Brain</text>
         <text x="72" y="442" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">…</text>
         <line x1="64" y1="452" x2="464" y2="452" stroke="rgba(191,69,32,0.30)" stroke-width="0.8"/>
-        <text x="72" y="466" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(task: AgentTask, …): Done&lt;T&gt;</text>
-        <text x="72" y="482" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"># runOnce(task: AgentTask, …): BrainResult</text>
+        <text x="72" y="466" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(task: AgentAssignment, …): AgentOutcome&lt;T&gt;</text>
+        <text x="72" y="482" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"># runOnce(task: AgentAssignment, …): BrainResult</text>
         <text x="72" y="498" fill="#4f5d75" font-size="9" font-style="italic" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): T</text>
 
         <!-- Class: BusinessAnalystAgent, src/agents/agents.ts -->
@@ -111,7 +111,7 @@
         <line x1="784" y1="68" x2="1184" y2="68" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
         <text x="792" y="82" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ role: business-analyst</text>
         <line x1="784" y1="92" x2="1184" y2="92" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
-        <text x="792" y="106" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): Spec</text>
+        <text x="792" y="106" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): FeatureSpec</text>
 
         <!-- Class: TechLeadAgent, src/agents/agents.ts -->
         <rect x="784" y="132" width="400" height="84" rx="6" fill="#f5f5f5"/>
@@ -135,7 +135,7 @@
         <text x="792" y="298" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ role: software-engineer</text>
         <text x="792" y="314" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ role: ui-engineer</text>
         <line x1="784" y1="324" x2="1184" y2="324" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
-        <text x="792" y="338" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(task, trace?, signal?): Done&lt;Changeset&gt;</text>
+        <text x="792" y="338" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ run(task, trace?, signal?): AgentOutcome&lt;Changeset&gt;</text>
         <text x="792" y="354" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): Changeset</text>
 
         <!-- Class: ReviewAgent, src/agents/agents.ts -->
@@ -148,7 +148,7 @@
         <text x="792" y="438" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ role: quality-assurance</text>
         <text x="792" y="454" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ role: devops-engineer (security)</text>
         <line x1="784" y1="464" x2="1184" y2="464" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
-        <text x="792" y="478" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): Report</text>
+        <text x="792" y="478" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): ReviewReport</text>
 
         <!-- Class: RouterAgent, src/agents/lobby_agents.ts -->
         <rect x="784" y="504" width="400" height="116" rx="6" fill="#f5f5f5"/>
@@ -161,7 +161,7 @@
         <text x="792" y="570" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"># claudeCode = false</text>
         <text x="792" y="586" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace"># stateless = true</text>
         <line x1="784" y1="596" x2="1184" y2="596" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
-        <text x="792" y="610" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): Route</text>
+        <text x="792" y="610" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">+ parse(result: BrainResult): RoutingDecision</text>
 
         <!-- Class: TextAgent (abstract), src/agents/lobby_agents.ts, with its three subclasses listed -->
         <rect x="784" y="636" width="400" height="132" rx="6" fill="#f5f5f5"/>
