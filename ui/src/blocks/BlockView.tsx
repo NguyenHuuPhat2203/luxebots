@@ -1,20 +1,18 @@
-import { type ComponentType, memo } from "react";
-import { type ToolBlock, blockLooksSame } from "../blocks.ts";
+import { type ComponentType, memo, type ReactNode } from "react";
+import { blockLooksSame, type ToolBlock } from "../blocks.ts";
 import { toolInfo, type View } from "../tool_table.ts";
-import Bash from "./BashBlock";
-import Edit from "./EditBlock";
-import Figure from "./FigureBlock";
-import Files from "./FilesBlock";
-import Generic from "./GenericBlock";
-import Memory from "./MemoryBlock";
-import { Kill, Proc } from "./ProcessBlock";
-import Read from "./ReadBlock";
-import Search from "./SearchBlock";
-import Todo from "./TodoBlock";
-import { WebFetch, WebSearch } from "./WebBlock";
+import Bash from "./BashBlock.tsx";
+import Edit from "./EditBlock.tsx";
+import Figure from "./FigureBlock.tsx";
+import Files from "./FilesBlock.tsx";
+import Generic from "./GenericBlock.tsx";
+import Memory from "./MemoryBlock.tsx";
+import { Kill, Proc } from "./ProcessBlock.tsx";
+import Read from "./ReadBlock.tsx";
+import Search from "./SearchBlock.tsx";
+import Todo from "./TodoBlock.tsx";
+import { WebFetch, WebSearch } from "./WebBlock.tsx";
 
-/** The renderer of each way a tool's block is drawn (`TOOLS` says which tool is drawn which way); a tool with none is drawn
- *  by `Generic`. The `Agent` calls of a turn are drawn together by the Task block (`task.tsx`), not here. */
 const VIEWS: Record<View, ComponentType<{ b: ToolBlock }>> = {
   bash: Bash,
   edit: Edit,
@@ -30,15 +28,15 @@ const VIEWS: Record<View, ComponentType<{ b: ToolBlock }>> = {
   "web-search": WebSearch,
 };
 
-/** One tool block, at `data-row` (the id of its first line) so a search hit can scroll to it. It draws again only when
- *  what it shows changed (`sameBlock`). */
-function BlockView({ b }: { b: ToolBlock }) {
-  const view = toolInfo(b.tool)?.view;
+function BlockView({ b: block }: { b: ToolBlock }): ReactNode {
+  const view = toolInfo(block.tool)?.view;
   const Renderer = view ? VIEWS[view] : Generic;
   return (
-    <div className="blk-wrap" data-row={b.row.id}>
-      <Renderer b={b} />
+    <div className="blk-wrap" data-row={block.row.id}>
+      <Renderer b={block} />
     </div>
   );
 }
-export default memo(BlockView, (a, b) => blockLooksSame(a.b, b.b));
+export default memo(BlockView, (previous: { b: ToolBlock }, next: { b: ToolBlock }): boolean =>
+  blockLooksSame(previous.b, next.b),
+);

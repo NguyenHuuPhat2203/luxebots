@@ -1,60 +1,58 @@
-import {
-  argsOfBlock,
-  type ToolBlock,
-  clipRows,
-  traceInput,
-  splitLines,
-  moreTail,
-} from "../blocks.ts";
-import { Err, Glyph, More, Plain, TreeLine, useExpand } from "./Frame";
+import { keyOfPlace } from "../place_key.ts";
+import type { ReactNode } from "react";
+import { argsOfBlock, moreTail, splitLines, type ToolBlock, traceInput } from "../blocks.ts";
+import { ErrorLines, ExpandButton, Plain, TreeLine } from "./Frame.tsx";
+import { useFold } from "./useFold.ts";
 
-const FOLD = 3; // output lines before the fold
-const OPEN = 12;
+const OUTPUT_FOLD_LINES = 3;
+const OPEN_OUTPUT_LINES = 12;
 
-/** The id of the shell or task a call is about. */
-const processIdOf = (b: ToolBlock) => {
-  const a = argsOfBlock(b);
-  return String(a.task_id ?? a.shell_id ?? a.bash_id ?? a.id ?? "");
+const processIdOf = (block: ToolBlock): string => {
+  const args = argsOfBlock(block);
+  return String(args.task_id ?? args.shell_id ?? args.bash_id ?? args.id ?? "");
 };
 
-/** BashOutput and TaskOutput: no frame, `[i] Proc <id>`, the end of the output behind a rail (`| `). */
-export function Proc({ b }: { b: ToolBlock }) {
-  const { open, expand } = useExpand(b.key);
-  const text = b.result?.text ?? "";
+export function Proc({ b: block }: { b: ToolBlock }): ReactNode {
+  const text = block.result?.text ?? "";
   const lines = splitLines(text);
-  const total = traceInput(b.result).totalLines ?? lines.length;
-  const { shown } = clipRows(lines, open ? OPEN : FOLD, "tail");
-  const failed = b.state === "failed";
+  const total = traceInput(block.result).totalLines ?? lines.length;
+  const { shown, expand } = useFold(block.key, lines, OUTPUT_FOLD_LINES, {
+    edge: "tail",
+    openMax: OPEN_OUTPUT_LINES,
+  });
+  const isDone = block.state === "done" || block.state === "warning";
   return (
-    <div className={`blk plain st-${b.state}`}>
-      <div className="plain-head">
-        <Glyph state={b.state === "done" || b.state === "warning" ? "info" : b.state} /> Proc{" "}
-        {processIdOf(b)}
-      </div>
-      {failed ? (
-        <Err id={b.key} text={text} indent />
+    <Plain
+      state={block.state}
+      glyph={isDone ? "info" : block.state}
+      head={<>Proc {processIdOf(block)}</>}
+    >
+      {block.state === "failed" ? (
+        <ErrorLines id={block.key} text={text} indent />
       ) : (
         <>
-          {shown.map((l, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: lines repeat; their place is their identity
-            <TreeLine key={i} lead="| ">
-              {l || " "}
+          {shown.map((line: string, index: number) => (
+            <TreeLine key={keyOfPlace(index)} lead="| ">
+              {line || " "}
             </TreeLine>
           ))}
           {total > shown.length && (
-            <More text={moreTail(total - shown.length, shown.length, total)} onOpen={expand} />
+            <ExpandButton
+              text={moreTail(total - shown.length, shown.length, total)}
+              onOpen={expand}
+            />
           )}
         </>
       )}
-    </div>
+    </Plain>
   );
 }
 
-/** KillShell and TaskStop: one line, `[#] Proc kill <id>`. */
-export function Kill({ b }: { b: ToolBlock }) {
+export function Kill({ b: block }: { b: ToolBlock }): ReactNode {
+  const isFailed = block.state === "failed";
   return (
-    <Plain state={b.state === "failed" ? "failed" : "stopped"} head={`Proc kill ${processIdOf(b)}`}>
-      {b.state === "failed" && <Err id={b.key} text={b.result?.text ?? ""} indent />}
+    <Plain state={isFailed ? "failed" : "stopped"} head={`Proc kill ${processIdOf(block)}`}>
+      {isFailed && <ErrorLines id={block.key} text={block.result?.text ?? ""} indent />}
     </Plain>
   );
 }

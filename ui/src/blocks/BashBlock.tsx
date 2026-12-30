@@ -1,97 +1,136 @@
+import { keyOfPlace } from "../place_key.ts";
 import type { ReactNode } from "react";
 import {
   argsOfBlock,
-  type ToolBlock,
-  clipRows,
   formatDuration,
-  traceInput,
   KEPT,
-  splitLines,
   moreHead,
   moreTail,
+  splitLines,
+  type ToolBlock,
+  traceInput,
 } from "../blocks.ts";
+import { Elapsed } from "../components/Elapsed.tsx";
 import JobView from "../components/JobView.tsx";
-import { Bar, Body, dash, Frame, Glyph, Lines, More, useClock, useExpand } from "./Frame";
+import {
+  BlockBody,
+  ExpandButton,
+  Frame,
+  Glyph,
+  joinWithDashes,
+  SectionLabel,
+  TextLines,
+} from "./Frame.tsx";
+import { type Fold, useFold } from "./useFold.ts";
 
-const CMD = 6; // command lines before the fold
-const OUT = 10; // output lines before the fold
-const ERR = 8; // a failed call shows fewer
+const COMMAND_FOLD_LINES = 6;
+const OUTPUT_FOLD_LINES = 10;
+const FAILED_OUTPUT_FOLD_LINES = 8;
 
-/** Bash: the command (`$ cmd`), then Output (its end), then what a known CLI's output says; the foot has the time, the
- *  state, and a note on how it ended. */
-export default function Bash({ b }: { b: ToolBlock }) {
-  const args = argsOfBlock(b);
-  const r = traceInput(b.result);
-  const { open, expand } = useExpand(b.key);
-  useClock(b.state === "running");
-  const failed = b.state === "failed";
-  const desc = typeof args.description === "string" ? args.description : "";
-  const cmd = splitLines(String(args.command ?? b.use?.text ?? ""));
-  const cmdShown = open ? cmd : clipRows(cmd, CMD).shown;
-  const out = splitLines(b.result?.text ?? "");
-  const total = r.totalLines ?? out.length;
-  const outShown = open ? out : clipRows(out, failed ? ERR : OUT, "tail").shown;
+type Args = Record<string, unknown>;
+
+function durationPart(block: ToolBlock, args: Args): ReactNode {
   const timeout = typeof args.timeout === "number" ? args.timeout : undefined;
-  const took =
-    r.durationMs ?? (b.state === "running" && b.at ? Date.now() - b.at * 1000 : undefined);
-  const foot: ReactNode[] = [];
-  if (took !== undefined)
-    foot.push(`t: ${formatDuration(took)}${timeout ? `/${formatDuration(timeout)}` : ""}`);
-  if (b.result) {
-    const note = r.exitNote ?? (r.exitCode !== undefined ? `exit ${r.exitCode}` : "");
-    foot.push(
-      <>
-        <Glyph state={b.state} />
-        {failed && note ? ` ${note}` : ""}
-      </>,
-    );
-    if (r.interrupted) foot.push("interrupted");
-    if (typeof r.timedOutMs === "number") foot.push("timed out");
-  }
-  if (r.backgroundId) foot.push(`background ${r.backgroundId}`);
-  else if (args.run_in_background) foot.push("background");
+  const limit = timeout ? `/${formatDuration(timeout)}` : "";
+  const durationMs = traceInput(block.result).durationMs;
+  if (durationMs !== undefined) return `t: ${formatDuration(durationMs)}${limit}`;
+  if (block.state !== "running" || !block.at) return null;
+  return (
+    <>
+      t: <Elapsed sinceMs={block.at * 1000} />
+      {limit}
+    </>
+  );
+}
+
+function resultParts(block: ToolBlock): ReactNode[] {
+  if (!block.result) return [];
+  const facts = traceInput(block.result);
+  const exit = facts.exitCode !== undefined ? `exit ${facts.exitCode}` : "";
+  const note = facts.exitNote ?? exit;
+  const parts: ReactNode[] = [
+    <>
+      <Glyph state={block.state} />
+      {block.state === "failed" && note ? ` ${note}` : ""}
+    </>,
+  ];
+  if (facts.interrupted) parts.push("interrupted");
+  if (typeof facts.timedOutMs === "number") parts.push("timed out");
+  return parts;
+}
+
+function footParts(block: ToolBlock, args: Args): ReactNode[] {
+  const facts = traceInput(block.result);
+  const duration = durationPart(block, args);
+  const parts = [...(duration === null ? [] : [duration]), ...resultParts(block)];
+  if (facts.backgroundId) parts.push(`background ${facts.backgroundId}`);
+  else if (args.run_in_background) parts.push("background");
+  return parts;
+}
+
+function Command({ lines, fold }: { lines: readonly string[]; fold: Fold<string> }): ReactNode {
+  return (
+    <BlockBody>
+      {fold.shown.map((line: string, index: number) => (
+        <div key={keyOfPlace(index)} className="ln cmd">
+          {index === 0 ? <span className="sym">$ </span> : "  "}
+          {line}
+        </div>
+      ))}
+      {fold.shown.length < lines.length && (
+        <ExpandButton text={moreHead(fold.hidden)} onOpen={fold.expand} />
+      )}
+    </BlockBody>
+  );
+}
+
+type OutputProps = { block: ToolBlock; lines: readonly string[]; fold: Fold<string> };
+
+function Output({ block, lines, fold }: OutputProps): ReactNode {
+  const facts = traceInput(block.result);
+  const total = facts.totalLines ?? lines.length;
+  const isTailCut = fold.isOpen && facts.clip === "tail" && total > lines.length;
+  return (
+    <>
+      <SectionLabel>Output</SectionLabel>
+      <BlockBody>
+        {isTailCut && <div className="ln blk-dim">{KEPT.tail(total - lines.length)}</div>}
+        {fold.hidden > 0 && (
+          <ExpandButton
+            text={moreTail(total - fold.shown.length, fold.shown.length, total)}
+            onOpen={fold.expand}
+          />
+        )}
+        <TextLines lines={fold.shown} lineClass={block.state === "failed" ? "ln err" : "ln"} />
+        {facts.view && <JobView view={facts.view} />}
+      </BlockBody>
+    </>
+  );
+}
+
+export default function Bash({ b: block }: { b: ToolBlock }): ReactNode {
+  const args = argsOfBlock(block);
+  const description = typeof args.description === "string" ? args.description : "";
+  const command = splitLines(String(args.command ?? block.use?.text ?? ""));
+  const output = splitLines(block.result?.text ?? "");
+  const commandFold = useFold(block.key, command, COMMAND_FOLD_LINES);
+  const outputMax = block.state === "failed" ? FAILED_OUTPUT_FOLD_LINES : OUTPUT_FOLD_LINES;
+  const outputFold = useFold(block.key, output, outputMax, { edge: "tail" });
+  const parts = footParts(block, args);
   return (
     <Frame
-      state={b.state}
-      head={<span className="muted">{desc || "Bash"}</span>}
-      foot={foot.length ? dash(foot) : undefined}
+      state={block.state}
+      head={<span className="muted">{description || "Bash"}</span>}
+      foot={parts.length ? joinWithDashes(parts) : undefined}
     >
-      {cmd.length > 0 && (
-        <Body>
-          {cmdShown.map((l, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: lines repeat; their place is their identity
-            <div key={i} className="ln cmd">
-              {i === 0 ? <span className="sym">$ </span> : "  "}
-              {l}
-            </div>
-          ))}
-          {cmdShown.length < cmd.length && (
-            <More text={moreHead(cmd.length - cmdShown.length)} onOpen={expand} />
-          )}
-        </Body>
+      {command.length > 0 && <Command lines={command} fold={commandFold} />}
+      {(output.length > 0 || traceInput(block.result).view) && (
+        <Output block={block} lines={output} fold={outputFold} />
       )}
-      {(out.length > 0 || r.view) && (
-        <>
-          <Bar>Output</Bar>
-          <Body>
-            {open && r.clip === "tail" && total > out.length && (
-              <div className="ln blk-dim">{KEPT.tail(total - out.length)}</div>
-            )}
-            {outShown.length < out.length && (
-              <More
-                text={moreTail(total - outShown.length, outShown.length, total)}
-                onOpen={expand}
-              />
-            )}
-            <Lines lines={outShown} cls={failed ? "ln err" : "ln"} />
-            {r.view && <JobView view={r.view} />}
-          </Body>
-        </>
-      )}
-      {b.task && out.length === 0 && (
-        <Body>
-          <div className="ln blk-dim">{b.task.text}</div>
-        </Body>
+      {block.task && output.length === 0 && (
+        <BlockBody>
+          <div className="ln blk-dim">{block.task.text}</div>
+        </BlockBody>
       )}
     </Frame>
   );

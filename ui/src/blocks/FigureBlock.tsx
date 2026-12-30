@@ -1,46 +1,51 @@
+import type { ReactNode } from "react";
 import { argsOfBlock, type ToolBlock } from "../blocks.ts";
 import { shownBy } from "../canvas_view.ts";
 import { ChartPicture } from "../components/Chart.tsx";
 import DiagramPicture from "../components/DiagramPicture.tsx";
 import Icon from "../components/Icon.tsx";
-import { Err, Plain, useOpenFigure } from "./Frame";
+import { ErrorLines, Plain } from "./Frame.tsx";
+import { useOpenFigure } from "./openers.ts";
 
-/** A figure the agent put on the Canvas: the picture itself with its title (a page or a PDF: the title alone); a click
- *  opens it there, or in a tab of its own where the page has no Canvas. */
-export default function Figure({ b }: { b: ToolBlock }) {
-  const open = useOpenFigure();
-  const title = String(argsOfBlock(b).title ?? "");
-  const text = b.result?.text ?? "";
+function Picture({ url }: { url: string }): ReactNode {
+  if (url.endsWith(".json")) return <ChartPicture url={url} />;
+  if (url.endsWith(".mmd")) return <DiagramPicture url={url} />;
+  return !/\.(pdf|html)$/.test(url) && <img src={url} alt="" />;
+}
+
+export default function Figure({ b: block }: { b: ToolBlock }): ReactNode {
+  const openFigure = useOpenFigure();
+  const title = String(argsOfBlock(block).title ?? "");
+  const text = block.result?.text ?? "";
   const url = shownBy(text);
   if (url === null)
     return (
-      <Plain state={b.result ? "failed" : b.state} head={`Figure: ${title}`}>
-        {text && <Err id={b.key} text={text} />}
+      <Plain state={block.result ? "failed" : block.state} head={`Figure: ${title}`}>
+        {text && <ErrorLines id={block.key} text={text} />}
       </Plain>
     );
   const face = (
     <>
-      {url.endsWith(".json") ? (
-        <ChartPicture url={url} />
-      ) : url.endsWith(".mmd") ? (
-        <DiagramPicture url={url} />
-      ) : (
-        !/\.(pdf|html)$/.test(url) && <img src={url} alt="" />
-      )}
+      <Picture url={url} />
       <span>
         <Icon name={url.endsWith(".json") ? "chart-line" : "image"} />
         {title}
       </span>
     </>
   );
-  if (!open)
+  if (!openFigure)
     return (
       <a className="fig" href={url} target="_blank" rel="noreferrer">
         {face}
       </a>
     );
   return (
-    <button type="button" className="fig" title="Open it" onClick={() => open(url, title)}>
+    <button
+      type="button"
+      className="fig"
+      title="Open it"
+      onClick={(): void => openFigure(url, title)}
+    >
       {face}
     </button>
   );
