@@ -18,3 +18,12 @@ What to do:
 2. **A router for the model and effort** that knows the kind of task (code, analysis, a question about a PDF), the turns before it and the efforts the model takes (`ModelChoice.efforts`). An analysis needs rules of its own.
 3. **Measure it.** Keep what each message was given and how it ended (accepted, sent back, corrected by the self-check, its cost and time), and compare Auto with Sonnet at medium on the same tasks.
 4. **Turn it on.** When Auto is no worse and costs less, make `AUTO` the default in both places above, and the tests that name the default say so.
+
+## Small defects the tests pin
+
+The tests assert today's answer; change both together.
+
+- `formatDuration(NaN)` reads `NaNmNaNs` and `minutesSeconds(NaN)` reads `NaN:NaN`.
+- A chat app's notice with no text is sent as an empty italic pair.
+- A memory note saved with CRLF keeps the `\r` on its first line.
+- `sentLines(messages, chat, 0)` returns every line (`slice(-0)`).
