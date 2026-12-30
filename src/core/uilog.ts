@@ -44,7 +44,8 @@ function parseMessage(json: string, id?: number): ChannelMessage {
     if (message.kind === "gate") message.key = gateKey(message.gate, message.taskId ?? null);
     else message.gate = null;
   }
-  return id === undefined ? message : { ...message, id };
+  if (id !== undefined) message.id = id;
+  return message;
 }
 
 function searchableText(message: ChannelMessage): string | null {
@@ -204,6 +205,7 @@ export class UiLog {
   private readonly database: DatabaseSync;
   private readonly insertLine: StatementSync;
   private readonly newestFirst: StatementSync;
+  private readonly oldestFirst: StatementSync;
   private summaries: Map<string, ChatSummary> | null = null;
 
   constructor(file: string = ":memory:") {
@@ -215,6 +217,9 @@ export class UiLog {
     );
     this.database.exec("CREATE INDEX IF NOT EXISTS log_feature ON log(feature_id, id)");
     this.insertLine = this.database.prepare("INSERT INTO log(feature_id, msg) VALUES (?, ?)");
+    this.oldestFirst = this.database.prepare(
+      "SELECT id, msg FROM log WHERE feature_id = ? ORDER BY id",
+    );
     this.newestFirst = this.database.prepare(
       "SELECT id, msg FROM log WHERE feature_id = ? ORDER BY id DESC",
     );
@@ -228,9 +233,7 @@ export class UiLog {
   }
 
   load(channel: string): ChannelMessage[] {
-    const rows = this.database
-      .prepare("SELECT id, msg FROM log WHERE feature_id = ? ORDER BY id")
-      .all(channel) as unknown as MessageRow[];
+    const rows = this.oldestFirst.all(channel) as unknown as MessageRow[];
     return rows.map((row) => parseMessage(row.msg, row.id));
   }
 
