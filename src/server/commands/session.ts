@@ -1,16 +1,10 @@
-/** /clear /new /compact /steer: the lobby chat's context window, and the turn that runs in it. */
 import type { Context } from "../../chat/context.ts";
 import type { Toolkit } from "../../core/domain.ts";
-import type { Part } from "./part.ts";
+import { type CommandCall, type Part, refuse, reply } from "./part.ts";
 
-const STEER_USAGE =
+const STEER_USAGE: string =
   "/steer <text>: tell the running turn what to do differently, or start a turn with it";
 
-/**
- * Puts words to the chat's developer: into its running turn, else a turn of their own (with the
- * editor's `kit`). With a `signal` it waits for that turn (the editor's response stays open for
- * it) and stops it with the signal.
- */
 export type SteerFn = (
   chat: string,
   text: string,
@@ -18,29 +12,34 @@ export type SteerFn = (
   signal?: AbortSignal,
 ) => Promise<void>;
 
-/** `reset(channel)` drops a channel's transcript from the screen. */
 export function contextCommands(
   context: Context,
   reset: (channel: string) => void,
   steer: SteerFn,
 ): Part {
   return {
-    "/clear": async (_arg, { chat, say }) => {
+    "/clear": async (_argument: string, { chat, say }: CommandCall): Promise<boolean> => {
       const roles = context.clear(chat);
       reset(chat);
-      await say(`chat cleared: history + context (${roles.join(", ") || "none"})`);
+      return reply(say, `chat cleared: history + context (${roles.join(", ") || "none"})`);
     },
-    "/new": async (_arg, { chat, say }) => {
+    "/new": async (_argument: string, { chat, say }: CommandCall): Promise<boolean> => {
       const roles = context.new(chat);
-      await say(`fresh session for ${roles.join(", ") || "nobody (none open)"}`);
+      return reply(say, `fresh session for ${roles.join(", ") || "nobody (none open)"}`);
     },
-    "/compact": async (_arg, { chat, say }) => {
+    "/compact": async (_argument: string, { chat, say }: CommandCall): Promise<boolean> => {
       const roles = context.compact(chat);
-      await say(roles.length > 0 ? `compacting ${roles.join(", ")}…` : "no open session");
+      return roles.length > 0
+        ? reply(say, `compacting ${roles.join(", ")}…`)
+        : refuse(say, "no open session");
     },
-    "/steer": async (arg, { chat, kit, signal, say }) => {
-      if (arg === "") return say(STEER_USAGE);
-      await steer(chat, arg, kit, signal);
+    "/steer": async (
+      argument: string,
+      { chat, kit, signal, say }: CommandCall,
+    ): Promise<boolean> => {
+      if (argument === "") return refuse(say, STEER_USAGE);
+      await steer(chat, argument, kit, signal);
+      return true;
     },
   };
 }

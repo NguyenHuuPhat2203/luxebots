@@ -1,4 +1,3 @@
-/** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { ForkRefused } from "../../chat/context.ts";
@@ -29,387 +28,571 @@ import {
 import { MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_PDF_BYTES } from "../images.ts";
 import { deleteChat, fork, type Project, steer } from "../project.ts";
 import { folderRefusal, type Server } from "../projects.ts";
+import type { Answer } from "../subagents.ts";
 
-/** The model a message asks for (`AUTO`: the router's pick), or null: the default. */
-const modelIn = (pick: unknown): string | null =>
-  typeof pick === "string" && pick !== "" ? pick : null;
+type ChatDependencies = Pick<
+  Server,
+  "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots" | "app"
+>;
 
-/** `images` of a message: the list, an error text (400), or null when one is too large (413). */
-function parseAttachments(raw: unknown): Attachment[] | string | null {
-  if (raw === undefined) return [];
-  if (!Array.isArray(raw) || raw.length > MAX_ATTACHMENTS)
-    return `images: at most ${MAX_ATTACHMENTS}`;
-  const out: Attachment[] = [];
-  for (const x of raw as ({ mediaType?: unknown; data?: unknown; name?: unknown } | null)[]) {
-    const type = x?.mediaType === PDF ? PDF : asImageType(x?.mediaType);
-    if (type === null || typeof x?.data !== "string")
-      return "images: a png, jpeg, gif, webp or pdf";
-    const name = typeof x.name === "string" ? x.name.slice(-200) : "";
-    out.push({
-      mediaType: type,
-      data: x.data,
-      ...(type === PDF ? { name: name || "document.pdf" } : {}),
-    });
-  }
-  const most = (i: Attachment) => (i.mediaType === PDF ? MAX_PDF_BYTES : MAX_IMAGE_BYTES);
-  return out.some((i) => Buffer.byteLength(i.data, "base64") > most(i)) ? null : out;
+type DependencyHandler = (
+  dependencies: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+) => Promise<void>;
+
+type ProjectHandler = (project: Project, request: Req, response: ServerResponse) => Promise<void>;
+
+type MessageKind = "steer" | "follow_up";
+type MessageMode = "one" | "analysis" | "team";
+type MessagePlace = "copy" | "folder";
+type AgentVerb = "stop" | "steer" | "revive";
+
+interface Refusal {
+  readonly error: string;
+  readonly status: 400 | 409 | 413;
 }
 
-/** `about` of a message: where in a PDF it was asked; undefined: nowhere, or not well said. */
+interface LobbyMessage {
+  readonly text: string;
+  readonly chat: string;
+  readonly clientId: string;
+  readonly kind: MessageKind;
+  readonly images: Attachment[];
+  readonly mode: MessageMode | undefined;
+  readonly place: MessagePlace | undefined;
+  readonly about: PdfSpot | undefined;
+  readonly model: string | null;
+  readonly effort: ReturnType<typeof asEffort> | typeof AUTO;
+}
+
+interface AgentTarget {
+  readonly project: Project;
+  readonly channel: string;
+  readonly id: string;
+  readonly text: string;
+  readonly kit: ChatDependencies["nothing"];
+}
+
+const MIN_SEARCH_LENGTH: number = 2;
+const MAX_ATTACHMENT_NAME_LENGTH: number = 200;
+const MAX_THREAD_LENGTH: number = 64;
+const MAX_FILE_LENGTH: number = 1000;
+const MAX_QUOTE_LENGTH: number = 12_000;
+const MAX_LABEL_LENGTH: number = 200;
+const MAX_MARKS: number = 1000;
+const BOX_LENGTH: number = 4;
+const MARK_LENGTH: number = 5;
+const BYTES_PER_MEGABYTE: number = 1024 * 1024;
+const TOO_LARGE: string = `an image is over ${MAX_IMAGE_BYTES / BYTES_PER_MEGABYTE} MB, or a PDF over ${MAX_PDF_BYTES / BYTES_PER_MEGABYTE} MB`;
+
+function modelIn(pick: unknown): string | null {
+  return typeof pick === "string" && pick !== "" ? pick : null;
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null;
+}
+
+function attachmentOf(raw: unknown): Attachment | null {
+  if (!isRecord(raw) || typeof raw.data !== "string") return null;
+  const mediaType = raw.mediaType === PDF ? PDF : asImageType(raw.mediaType);
+  if (mediaType === null) return null;
+  if (mediaType !== PDF) return { mediaType, data: raw.data };
+  const name = typeof raw.name === "string" ? raw.name.slice(-MAX_ATTACHMENT_NAME_LENGTH) : "";
+  return { mediaType, data: raw.data, name: name || "document.pdf" };
+}
+
+function isTooLarge(attachment: Attachment): boolean {
+  const maxBytes = attachment.mediaType === PDF ? MAX_PDF_BYTES : MAX_IMAGE_BYTES;
+  return Buffer.byteLength(attachment.data, "base64") > maxBytes;
+}
+
+function parseAttachments(raw: unknown): { images: Attachment[] } | Refusal {
+  if (raw === undefined) return { images: [] };
+  if (!Array.isArray(raw) || raw.length > MAX_ATTACHMENTS)
+    return { error: `images: at most ${MAX_ATTACHMENTS}`, status: 400 };
+  const images: Attachment[] = [];
+  for (const each of raw) {
+    const attachment = attachmentOf(each);
+    if (attachment === null) return { error: "images: a png, jpeg, gif, webp or pdf", status: 400 };
+    images.push(attachment);
+  }
+  return images.some(isTooLarge) ? { error: TOO_LARGE, status: 413 } : { images };
+}
+
+function isShare(value: unknown): value is number {
+  return typeof value === "number" && value >= 0 && value <= 1;
+}
+
+function isBox(value: unknown): value is PdfSpot["box"] {
+  return Array.isArray(value) && value.length === BOX_LENGTH && value.every(isShare);
+}
+
+function isMark(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length !== MARK_LENGTH) return false;
+  const [page, ...box] = value;
+  return Number.isInteger(page) && page > 0 && box.every(isShare);
+}
+
+function isMarks(value: unknown): value is PdfSpot["marks"] {
+  return Array.isArray(value) && value.length <= MAX_MARKS && value.every(isMark);
+}
+
+function isPageNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1;
+}
+
+function isAround(value: unknown): value is string | undefined {
+  return value === undefined || (typeof value === "string" && value.length <= MAX_QUOTE_LENGTH);
+}
+
+function isTextUpTo(value: unknown, maxLength: number): value is string {
+  return typeof value === "string" && value.length <= maxLength;
+}
+
 function parsePdfSpot(raw: unknown): PdfSpot | undefined {
-  if (typeof raw !== "object" || raw === null) return undefined;
-  const { thread, file, page, box, label, quote, marks, around } = raw as Record<string, unknown>;
-  const share = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1;
-  if (typeof thread !== "string" || typeof file !== "string") return undefined;
-  if (typeof label !== "string" || typeof quote !== "string") return undefined;
-  if (thread === "" || thread.length > 64 || file.length > 1000 || quote.length > 12_000)
-    return undefined;
-  if (typeof page !== "number" || !Number.isInteger(page) || page < 1) return undefined;
-  if (!Array.isArray(box) || box.length !== 4 || !box.every(share)) return undefined;
-  if (around !== undefined && (typeof around !== "string" || around.length > 12_000))
-    return undefined;
-  const line = (m: unknown): boolean =>
-    Array.isArray(m) &&
-    m.length === 5 &&
-    Number.isInteger(m[0]) &&
-    m[0] > 0 &&
-    m.slice(1).every(share);
-  if (marks !== undefined && !(Array.isArray(marks) && marks.length <= 1000 && marks.every(line)))
-    return undefined;
+  if (!isRecord(raw)) return undefined;
+  const { thread, file, page, box, label, quote, marks, around } = raw;
+  if (!isTextUpTo(thread, MAX_THREAD_LENGTH) || thread === "") return undefined;
+  if (!isTextUpTo(file, MAX_FILE_LENGTH) || typeof label !== "string") return undefined;
+  if (!isTextUpTo(quote, MAX_QUOTE_LENGTH) || !isAround(around)) return undefined;
+  if (!isPageNumber(page) || !isBox(box)) return undefined;
+  if (marks !== undefined && !isMarks(marks)) return undefined;
   return {
     thread,
     file,
     page,
-    box: box as PdfSpot["box"],
-    label: label.slice(0, 200),
+    box,
+    label: label.slice(0, MAX_LABEL_LENGTH),
     quote,
-    ...(marks !== undefined && { marks: marks as PdfSpot["marks"] }),
+    ...(marks !== undefined && { marks }),
     ...(around !== undefined && { around }),
   };
 }
 
-export function chatRoutes(
-  s: Pick<Server, "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots" | "app">,
-): HttpRoute[] {
-  const { projects, auth, apps, nothing, meter, luxebots } = s;
-  const cur = (req: Req): Project => projects.of(req);
+function chatOf(apps: ChatDependencies["apps"], body: Json): string {
+  const chat = field(body, "chat");
+  return chatSource(chat, apps.keys()) ? chat : "";
+}
 
-  /** The chat of a request body; never a feature's channel. */
-  const chatOf = (body: Json): string => {
-    const chat = field(body, "chat");
-    return chatSource(chat, apps.keys()) ? chat : "";
+function isMessageKind(value: unknown): value is MessageKind {
+  return value === "steer" || value === "follow_up";
+}
+
+function isOptionalMode(value: unknown): value is MessageMode | undefined {
+  return value === undefined || value === "one" || value === "analysis" || value === "team";
+}
+
+function isOptionalPlace(value: unknown): value is MessagePlace | undefined {
+  return value === undefined || value === "copy" || value === "folder";
+}
+
+function badMessage(error: string): Refusal {
+  return { error, status: 400 };
+}
+
+function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMessage | Refusal {
+  if (typeof body.text !== "string") return badMessage("text must be a string");
+  const text = body.text.trim();
+  const kind = body.kind ?? "steer";
+  if (!isMessageKind(kind)) return badMessage('kind must be "steer" or "follow_up"');
+  const attachments = parseAttachments(body.images);
+  if ("error" in attachments) return attachments;
+  const { mode, place } = body;
+  if (!isOptionalMode(mode)) return badMessage('mode must be "one", "analysis" or "team"');
+  if (!isOptionalPlace(place)) return badMessage('place must be "copy" or "folder"');
+  const about = parsePdfSpot(body.about);
+  if (body.about !== undefined && about === undefined)
+    return badMessage("about must be a part of a PDF");
+  const { images } = attachments;
+  if (text === "" && images.length === 0)
+    return badMessage("a message needs text, an image or a PDF");
+  return {
+    text,
+    chat: chatOf(apps, body),
+    clientId: field(body, "id"),
+    kind,
+    images,
+    mode,
+    place,
+    about,
+    model: modelIn(body.model),
+    effort: body.effort === AUTO ? AUTO : asEffort(body.effort),
   };
+}
 
-  async function status(req: Req, res: ServerResponse): Promise<void> {
-    const p = cur(req);
-    const copies = p.copies?.can() ?? false; // asked beside the rest: the page waits for this answer
-    const claude = await auth.cli.view();
-    const body: StatusBody = {
-      loggedIn: await auth.loggedIn(),
-      rateLimit: meter.quota(),
-      repo: projects.label(p),
-      repos: projects.known(p.user),
-      user: req.user.name, // "" = a personal install: nobody to sign out
-      app: s.app,
-      admin: req.user.admin,
-      routines: cur(req).routines !== null,
-      // a company server's repo is an empty folder on its disk, not the app the user runs
-      preview: projects.remote ? null : (loadOrNone(p.repo)?.staging?.url ?? null),
-      setup: claude.problem,
-      updates: req.user.admin && (claude.newer !== null || luxebots().newer !== null),
-      email: req.user.admin ? auth.email() : "",
-      flows: p.orch.flowsOn,
-      approval: p.settings.approval(),
-      copies: await copies,
-    };
-    sendJson(res, body);
+function sendRefusal(response: ServerResponse, refusal: Refusal): void {
+  sendJson(response, { error: refusal.error }, refusal.status);
+}
+
+async function runSlashCommand(
+  { nothing }: ChatDependencies,
+  project: Project,
+  message: LobbyMessage,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  if (message.images.length > 0)
+    return sendRefusal(response, badMessage("a command takes no image and no PDF"));
+  const host = request.header("host");
+  await project.commands.run(message.text, {
+    chat: message.chat,
+    kit: nothing,
+    admin: request.user.admin,
+    via: "web",
+    origin: host === "" ? undefined : `${request.scheme}://${host}`,
+  });
+  sendJson(response, { ok: true });
+}
+
+async function lobbyRefusal(
+  { auth }: ChatDependencies,
+  project: Project,
+  { mode }: LobbyMessage,
+): Promise<Refusal | null> {
+  if (!(await auth.loggedIn())) {
+    const problem = await auth.cli.problem();
+    return { error: problem?.text ?? "not logged in: type /login", status: 409 };
   }
+  if (mode === "team" && !project.orch.flowsOn) return { error: FLOWS_OFF, status: 409 };
+  return null;
+}
 
-  /** The projects the web UI lists beside the chats. */
-  async function projectList(req: Req, res: ServerResponse): Promise<void> {
-    sendJson(res, projects.list(req.user.name));
+async function chooseCopy(project: Project, message: LobbyMessage): Promise<Refusal | null> {
+  const { copies } = project;
+  if (copies === null || !(await copies.can())) {
+    const error = "this folder is no git repository with a commit in it: a task has no copy of it";
+    return { error, status: 409 };
   }
+  copies.choose(message.chat, message.text);
+  return null;
+}
 
-  /**
-   * The web UI's picker: on a company server one of the user's own workspaces; on a personal
-   * install any folder, typed as a full path (the quotes of Explorer's "Copy as path" are
-   * dropped). A relative path is refused: the server's folder is not where the user stands.
-   */
-  async function switchProject(req: Req, res: ServerResponse): Promise<void> {
-    const user = req.user.name;
-    let ws = field(await req.json(), "repo")
-      .trim()
-      .replace(/^"(.*)"$/, "$1");
-    if (projects.remote) {
-      if (!projects.known(user).includes(ws)) {
-        return sendJson(res, { error: `unknown workspace: ${ws}` }, 400);
-      }
-    } else {
-      const why = folderRefusal(ws);
-      if (why !== null) return sendJson(res, { error: why }, 400);
-      ws = resolveReal(ws);
-    }
-    const p = projects.for(user, ws);
-    projects.use(p);
-    sendJson(res, { ok: true, repo: projects.label(p) });
+function queueFollowUp(
+  _dependencies: ChatDependencies,
+  project: Project,
+  { chat, clientId, text, images, model, effort, about }: LobbyMessage,
+): void {
+  project.queue.add(chat, {
+    id: clientId === "" ? randomUUID() : clientId,
+    text,
+    images,
+    model,
+    effort,
+    ...(about ? { about } : {}),
+  });
+}
+
+function steerTurn(
+  { nothing }: ChatDependencies,
+  project: Project,
+  { chat, clientId, text, images, model, effort, mode, about }: LobbyMessage,
+): void {
+  const identity = clientId === "" ? {} : { id: clientId };
+  steer(project, chat, text, {
+    chat,
+    model,
+    effort,
+    kit: nothing,
+    images,
+    mode,
+    about,
+    ...identity,
+  });
+}
+
+const DELIVERIES: Record<
+  MessageKind,
+  (dependencies: ChatDependencies, project: Project, message: LobbyMessage) => void
+> = { steer: steerTurn, follow_up: queueFollowUp };
+
+async function postLobbyMessage(
+  dependencies: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const project = dependencies.projects.of(request);
+  const message = parseLobbyMessage(dependencies.apps, await request.json());
+  if ("error" in message) return sendRefusal(response, message);
+  if (message.text.startsWith("/"))
+    return runSlashCommand(dependencies, project, message, request, response);
+  const refusal =
+    (await lobbyRefusal(dependencies, project, message)) ??
+    (message.place === "copy" ? await chooseCopy(project, message) : null);
+  if (refusal !== null) return sendRefusal(response, refusal);
+  DELIVERIES[message.kind](dependencies, project, message);
+  sendJson(response, { ok: true });
+}
+
+async function status(
+  { projects, auth, meter, luxebots, app }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const project = projects.of(request);
+  const [claude, loggedIn, copies] = await Promise.all([
+    auth.cli.view(),
+    auth.loggedIn(),
+    project.copies?.can() ?? false,
+  ]);
+  const body: StatusBody = {
+    loggedIn,
+    rateLimit: meter.quota(),
+    repo: projects.label(project),
+    repos: projects.known(project.user),
+    user: request.user.name,
+    app,
+    admin: request.user.admin,
+    routines: project.routines !== null,
+    preview: projects.remote ? null : (loadOrNone(project.repo)?.staging?.url ?? null),
+    setup: claude.problem,
+    updates: request.user.admin && (claude.newer !== null || luxebots().newer !== null),
+    email: request.user.admin ? auth.email() : "",
+    flows: project.orch.flowsOn,
+    approval: project.settings.approval(),
+    copies,
+  };
+  sendJson(response, body);
+}
+
+async function projectList(
+  { projects }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  sendJson(response, projects.list(request.user.name));
+}
+
+function workspaceIn(
+  projects: ChatDependencies["projects"],
+  user: string,
+  asked: string,
+): { workspace: string } | { error: string } {
+  if (projects.remote) {
+    return projects.known(user).includes(asked)
+      ? { workspace: asked }
+      : { error: `unknown workspace: ${asked}` };
   }
+  const why = folderRefusal(asked);
+  return why === null ? { workspace: resolveReal(asked) } : { error: why };
+}
 
-  /** `POST /api/projects/remove` `{repo}`: off the list; its folder and its tasks stay. */
-  async function removeProject(req: Req, res: ServerResponse): Promise<void> {
-    const why = projects.remove(field(await req.json(), "repo"));
-    sendJson(res, why === null ? { ok: true } : { error: why }, why === null ? 200 : 409);
-  }
+async function switchProject(
+  { projects }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const user = request.user.name;
+  const asked = field(await request.json(), "repo")
+    .trim()
+    .replace(/^"(.*)"$/, "$1");
+  const picked = workspaceIn(projects, user, asked);
+  if ("error" in picked) return sendJson(response, { error: picked.error }, 400);
+  const project = projects.for(user, picked.workspace);
+  projects.use(project);
+  sendJson(response, { ok: true, repo: projects.label(project) });
+}
 
-  /** The one input: `/commands` go to the harness, everything else to the lobby. */
-  async function say(req: Req, res: ServerResponse): Promise<void> {
-    const p = cur(req);
-    const body = await req.json();
-    if (typeof body.text !== "string")
-      return sendJson(res, { error: "text must be a string" }, 400);
-    const text = body.text.trim();
-    const chat = chatOf(body);
-    const id = field(body, "id"); // the client's own: `delivered` names it
-    const kind = body.kind ?? "steer";
-    if (kind !== "steer" && kind !== "follow_up") {
-      return sendJson(res, { error: 'kind must be "steer" or "follow_up"' }, 400);
-    }
-    const images = parseAttachments(body.images);
-    if (typeof images === "string") return sendJson(res, { error: images }, 400);
-    if (images === null)
-      return sendJson(res, { error: "an image is over 5 MB, or a PDF over 20 MB" }, 413);
-    const { mode } = body;
-    if (mode !== undefined && mode !== "one" && mode !== "analysis" && mode !== "team") {
-      return sendJson(res, { error: 'mode must be "one", "analysis" or "team"' }, 400);
-    }
-    const { place } = body;
-    if (place !== undefined && place !== "copy" && place !== "folder") {
-      return sendJson(res, { error: 'place must be "copy" or "folder"' }, 400);
-    }
-    const about = parsePdfSpot(body.about);
-    if (body.about !== undefined && about === undefined) {
-      return sendJson(res, { error: "about must be a part of a PDF" }, 400);
-    }
-    if (text === "" && images.length === 0) {
-      return sendJson(res, { error: "a message needs text, an image or a PDF" }, 400);
-    }
-    if (text.startsWith("/")) {
-      if (images.length > 0)
-        return sendJson(res, { error: "a command takes no image and no PDF" }, 400);
-      const host = req.header("host");
-      await p.commands.run(text, {
-        chat,
-        kit: nothing,
-        admin: req.user.admin,
-        via: "web",
-        origin: host === "" ? undefined : `${req.scheme}://${host}`,
-      });
-      return sendJson(res, { ok: true });
-    }
-    if (!(await auth.loggedIn())) {
-      const problem = await auth.cli.problem();
-      return sendJson(res, { error: problem?.text ?? "not logged in: type /login" }, 409);
-    }
-    if (mode === "team" && !p.orch.flowsOn) return sendJson(res, { error: FLOWS_OFF }, 409);
-    if (place === "copy") {
-      if (p.copies === null || !(await p.copies.can())) {
-        const why =
-          "this folder is no git repository with a commit in it: a task has no copy of it";
-        return sendJson(res, { error: why }, 409);
-      }
-      p.copies.choose(chat, text);
-    }
-    const base = {
-      chat,
-      model: modelIn(body.model),
-      effort: body.effort === AUTO ? AUTO : asEffort(body.effort),
-      kit: nothing,
-      images,
-    };
-    if (kind === "follow_up") {
-      // after the running turn: the queue keeps it (and sends it at once when none runs)
-      p.queue.add(chat, {
-        id: id === "" ? randomUUID() : id,
-        text,
-        images,
-        model: base.model,
-        effort: base.effort,
-        ...(about ? { about } : {}),
-      });
-    } else {
-      // the running turn reads it, else it is a turn of its own, and a paused queue runs again
-      steer(p, chat, text, { ...base, mode, about, ...(id === "" ? {} : { id }) });
-    }
-    sendJson(res, { ok: true });
-  }
+function sendDone(response: ServerResponse, why: string | null): void {
+  sendJson(response, why === null ? { ok: true } : { error: why }, why === null ? 200 : 409);
+}
 
-  /** What humans saw in one channel: a lobby chat or a feature. */
-  async function channelLog(req: Req, res: ServerResponse): Promise<void> {
-    sendJson(res, cur(req).log.load(req.query.get("channel") ?? ""));
-  }
+async function removeProject(
+  { projects }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  sendDone(response, projects.remove(field(await request.json(), "repo")));
+}
 
-  async function chatList(req: Req, res: ServerResponse): Promise<void> {
-    const p = cur(req);
-    const rows: Chat[] = p.log.chats(apps.keys()).map((c) => ({
-      ...c,
-      running: p.lobby.running(c.id),
-      copy: p.copies?.view(c.id) ?? undefined,
-      analysis: p.analyses.has(c.id) || undefined,
-    }));
-    sendJson(res, rows);
-  }
+async function channelLog(project: Project, request: Req, response: ServerResponse): Promise<void> {
+  sendJson(response, project.log.load(request.query.get("channel") ?? ""));
+}
 
-  async function search(req: Req, res: ServerResponse): Promise<void> {
-    const q = (req.query.get("q") ?? "").trim();
-    sendJson(res, [...q].length >= 2 ? cur(req).log.search(q) : []);
-  }
+async function chatList(
+  { apps, projects }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const project = projects.of(request);
+  const rows: Chat[] = project.log.chats(apps.keys()).map((chat) => ({
+    ...chat,
+    running: project.lobby.running(chat.id),
+    copy: project.copies?.view(chat.id) ?? undefined,
+    analysis: project.analyses.has(chat.id) || undefined,
+  }));
+  sendJson(response, rows);
+}
 
-  /** The jobs the harness runs: those running and those that ended in the last minute. */
-  async function jobs(req: Req, res: ServerResponse): Promise<void> {
-    const body: JobsBody = { jobs: cur(req).channels.jobs() };
-    sendJson(res, body);
-  }
+async function search(project: Project, request: Req, response: ServerResponse): Promise<void> {
+  const words = (request.query.get("q") ?? "").trim();
+  sendJson(response, [...words].length >= MIN_SEARCH_LENGTH ? project.log.search(words) : []);
+}
 
-  async function stream(req: Req, res: ServerResponse): Promise<void> {
-    const channels = cur(req).channels;
-    const q = channels.subscribe();
-    await sse(res, async function* (signal) {
-      try {
-        for (;;) yield JSON.stringify(await q.get(signal));
-      } finally {
-        channels.unsubscribe(q);
-      }
-    });
-  }
+async function jobs(project: Project, _request: Req, response: ServerResponse): Promise<void> {
+  const body: JobsBody = { jobs: project.channels.jobs() };
+  sendJson(response, body);
+}
 
-  /**
-   * Stop: abort every turn of the chat, the running one and those waiting in line. `back`: the
-   * steers the developer was not reported to have read, for the human to have again; `follow_ups`:
-   * the follow-ups still queued (drained first: the `stopped` end must find the queue empty).
-   */
-  async function stop(req: Req, res: ServerResponse): Promise<void> {
-    const { lobby, queue, steering } = cur(req);
-    const chat = chatOf(await req.json());
-    const back = steering.unread(chat); // before the abort, which would lose them
-    const followUps: QueuedMessage[] = queue
-      .drain(chat)
-      .map(({ id, text, images }) => ({ id, text, images }));
-    const body: StopBody = { stopped: lobby.stop(chat), back, followUps };
-    sendJson(res, body);
-  }
-
-  /** Every chat's follow-up queue. */
-  async function queues(req: Req, res: ServerResponse): Promise<void> {
-    sendJson(res, cur(req).queue.all());
-  }
-
-  /** Send next: the chat's queue runs again, its first card goes now when no turn runs. */
-  async function queueNext(req: Req, res: ServerResponse): Promise<void> {
-    cur(req).queue.next(chatOf(await req.json()));
-    sendJson(res, { ok: true });
-  }
-
-  /**
-   * `POST /api/agents/stop|steer|revive` `{channel, id, text}`: one running agent, beside the chat's own
-   * Stop. `channel` is a chat (`id`: a subagent of its developer) or a feature (`id`: one of its tasks,
-   * stop only: its run is one message). The owner's: a company server's member is refused.
-   */
-  const agent = (verb: "stop" | "steer" | "revive"): RouteHandler =>
-    adminOnly(async (req, res) => {
-      const body = await req.json();
-      const [channel, id, text] = [
-        field(body, "channel"),
-        field(body, "id"),
-        field(body, "text").trim(),
-      ];
-      if (id === "") throw new BadRequest("id must be a non-empty string");
-      if (verb !== "stop" && text === "") throw new BadRequest("text must be a non-empty string");
-      const { subagents } = cur(req);
-      const chat = chatSource(channel, apps.keys()) !== null;
-      if (!chat && verb !== "stop") {
-        return sendJson(
-          res,
-          { error: "a feature's task takes no words: stop it, or reject at its gate" },
-          409,
-        );
-      }
-      const done = !chat
-        ? subagents.stopTask(channel, id)
-        : verb === "stop"
-          ? await subagents.stop(channel, id)
-          : verb === "steer"
-            ? subagents.steer(channel, id, text, nothing)
-            : subagents.revive(channel, id, text, nothing);
-      sendJson(
-        res,
-        done.ok ? { ok: true, note: done.note } : { error: done.note },
-        done.ok ? 200 : 409,
-      );
-    });
-
-  /** A card, whole, out of the queue (Edit, Delete, Alt+Up, Steer now): null when it was sent or taken already. */
-  async function queueTake(req: Req, res: ServerResponse): Promise<void> {
-    const body = await req.json();
-    const item = cur(req).queue.take(chatOf(body), field(body, "id"));
-    sendJson(res, { item: item && { id: item.id, text: item.text, images: item.images } });
-  }
-
-  /** Take a steer back before it reached the developer: `removed` is false when it already has. */
-  async function withdraw(req: Req, res: ServerResponse): Promise<void> {
-    const body = await req.json();
-    sendJson(res, { removed: cur(req).steering.withdraw(chatOf(body), field(body, "id")) });
-  }
-
-  /** A new chat forked from the message at log row `message` of `channel`: its channel and the message's words. */
-  async function forkChat(req: Req, res: ServerResponse): Promise<void> {
-    const body = await req.json();
-    const row = body.message;
-    if (typeof row !== "number" || !Number.isInteger(row)) {
-      return sendJson(res, { error: "message must be a log row id" }, 400);
-    }
+async function stream(project: Project, _request: Req, response: ServerResponse): Promise<void> {
+  const { channels } = project;
+  const subscription = channels.subscribe();
+  await sse(response, async function* (signal: AbortSignal) {
     try {
-      sendJson(res, await fork(cur(req), field(body, "channel"), row));
-    } catch (e) {
-      if (!(e instanceof ForkRefused)) throw e;
-      sendJson(res, { error: e.message }, 409);
+      for (;;) yield JSON.stringify(await subscription.get(signal));
+    } finally {
+      channels.unsubscribe(subscription);
     }
-  }
+  });
+}
 
-  /** `POST /api/chats/delete` `{chat}`: for good. */
-  async function removeChat(req: Req, res: ServerResponse): Promise<void> {
-    const { chat } = await req.json();
-    if (typeof chat !== "string" || chatSource(chat, apps.keys()) === null) {
-      throw new BadRequest(`no task: ${chat}`); // "" is one: the web's first chat
+async function stop(
+  { apps, projects }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const { lobby, queue, steering } = projects.of(request);
+  const chat = chatOf(apps, await request.json());
+  const unreadSteers = steering.unread(chat);
+  const followUps: QueuedMessage[] = queue
+    .drain(chat)
+    .map(({ id, text, images }) => ({ id, text, images }));
+  const body: StopBody = { stopped: lobby.stop(chat), back: unreadSteers, followUps };
+  sendJson(response, body);
+}
+
+async function queues(project: Project, _request: Req, response: ServerResponse): Promise<void> {
+  sendJson(response, project.queue.all());
+}
+
+async function queueNext(
+  { apps, projects }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  projects.of(request).queue.next(chatOf(apps, await request.json()));
+  sendJson(response, { ok: true });
+}
+
+async function queueTake(
+  { apps, projects }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const body = await request.json();
+  const item = projects.of(request).queue.take(chatOf(apps, body), field(body, "id"));
+  sendJson(response, { item: item && { id: item.id, text: item.text, images: item.images } });
+}
+
+async function withdraw(
+  { apps, projects }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const body = await request.json();
+  const { steering } = projects.of(request);
+  sendJson(response, { removed: steering.withdraw(chatOf(apps, body), field(body, "id")) });
+}
+
+const AGENT_ACTIONS: Record<AgentVerb, (target: AgentTarget) => Answer | Promise<Answer>> = {
+  stop: ({ project, channel, id }: AgentTarget): Answer | Promise<Answer> =>
+    project.subagents.stop(channel, id),
+  steer: ({ project, channel, id, text, kit }: AgentTarget): Answer | Promise<Answer> =>
+    project.subagents.steer(channel, id, text, kit),
+  revive: ({ project, channel, id, text, kit }: AgentTarget): Answer | Promise<Answer> =>
+    project.subagents.revive(channel, id, text, kit),
+};
+
+function agentHandler(verb: AgentVerb): DependencyHandler {
+  return async (
+    { apps, projects, nothing }: ChatDependencies,
+    request: Req,
+    response: ServerResponse,
+  ): Promise<void> => {
+    const body = await request.json();
+    const channel = field(body, "channel");
+    const id = field(body, "id");
+    const text = field(body, "text").trim();
+    if (id === "") throw new BadRequest("id must be a non-empty string");
+    if (verb !== "stop" && text === "") throw new BadRequest("text must be a non-empty string");
+    const project = projects.of(request);
+    const isChat = chatSource(channel, apps.keys()) !== null;
+    if (!isChat && verb !== "stop") {
+      const error = "a feature's task takes no words: stop it, or reject at its gate";
+      return sendJson(response, { error }, 409);
     }
-    const why = await deleteChat(cur(req), chat);
-    sendJson(res, why === null ? { ok: true } : { error: why }, why === null ? 200 : 409);
-  }
+    const answer = isChat
+      ? await AGENT_ACTIONS[verb]({ project, channel, id, text, kit: nothing })
+      : project.subagents.stopTask(channel, id);
+    const reply = answer.ok ? { ok: true, note: answer.note } : { error: answer.note };
+    sendJson(response, reply, answer.ok ? 200 : 409);
+  };
+}
 
-  /** The composer's `@` list: files of the project's repo. */
-  async function files(req: Req, res: ServerResponse): Promise<void> {
-    sendJson(res, await searchFiles(cur(req).repo, (req.query.get("q") ?? "").trim()));
+async function forkChat(project: Project, request: Req, response: ServerResponse): Promise<void> {
+  const body = await request.json();
+  const row = body.message;
+  if (typeof row !== "number" || !Number.isInteger(row)) {
+    return sendJson(response, { error: "message must be a log row id" }, 400);
   }
+  try {
+    sendJson(response, await fork(project, field(body, "channel"), row));
+  } catch (error) {
+    if (!(error instanceof ForkRefused)) throw error;
+    sendJson(response, { error: error.message }, 409);
+  }
+}
+
+async function removeChat(
+  { apps, projects }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const { chat } = await request.json();
+  if (typeof chat !== "string" || chatSource(chat, apps.keys()) === null) {
+    throw new BadRequest(`no task: ${chat}`);
+  }
+  sendDone(response, await deleteChat(projects.of(request), chat));
+}
+
+async function files(project: Project, request: Req, response: ServerResponse): Promise<void> {
+  const words = (request.query.get("q") ?? "").trim();
+  sendJson(response, await searchFiles(project.repo, words));
+}
+
+export function chatRoutes(dependencies: ChatDependencies): HttpRoute[] {
+  const using =
+    (handler: DependencyHandler): RouteHandler =>
+    (request: Req, response: ServerResponse): Promise<void> =>
+      handler(dependencies, request, response);
+  const inProject =
+    (handler: ProjectHandler): RouteHandler =>
+    (request: Req, response: ServerResponse): Promise<void> =>
+      handler(dependencies.projects.of(request), request, response);
+  const agent = (verb: AgentVerb): RouteHandler => adminOnly(using(agentHandler(verb)));
 
   return [
-    [["GET"], /^\/api\/log$/, channelLog],
-    [["GET"], /^\/api\/status$/, status],
-    [["POST"], /^\/api\/project$/, switchProject],
-    [["GET"], /^\/api\/projects$/, projectList],
-    [["POST"], /^\/api\/projects\/remove$/, removeProject],
-    [["POST"], /^\/api\/lobby$/, say],
-    [["POST"], /^\/api\/lobby\/stop$/, stop],
-    [["POST"], /^\/api\/lobby\/withdraw$/, withdraw],
-    [["GET"], /^\/api\/queues$/, queues],
-    [["POST"], /^\/api\/queue\/next$/, queueNext],
-    [["POST"], /^\/api\/queue\/take$/, queueTake],
-    [["GET"], /^\/api\/chats$/, chatList],
-    [["POST"], /^\/api\/chats\/fork$/, forkChat],
-    [["POST"], /^\/api\/chats\/delete$/, removeChat],
-    [["GET"], /^\/api\/files$/, files],
-    [["GET"], /^\/api\/jobs$/, jobs],
+    [["GET"], /^\/api\/log$/, inProject(channelLog)],
+    [["GET"], /^\/api\/status$/, using(status)],
+    [["POST"], /^\/api\/project$/, using(switchProject)],
+    [["GET"], /^\/api\/projects$/, using(projectList)],
+    [["POST"], /^\/api\/projects\/remove$/, using(removeProject)],
+    [["POST"], /^\/api\/lobby$/, using(postLobbyMessage)],
+    [["POST"], /^\/api\/lobby\/stop$/, using(stop)],
+    [["POST"], /^\/api\/lobby\/withdraw$/, using(withdraw)],
+    [["GET"], /^\/api\/queues$/, inProject(queues)],
+    [["POST"], /^\/api\/queue\/next$/, using(queueNext)],
+    [["POST"], /^\/api\/queue\/take$/, using(queueTake)],
+    [["GET"], /^\/api\/chats$/, using(chatList)],
+    [["POST"], /^\/api\/chats\/fork$/, inProject(forkChat)],
+    [["POST"], /^\/api\/chats\/delete$/, using(removeChat)],
+    [["GET"], /^\/api\/files$/, inProject(files)],
+    [["GET"], /^\/api\/jobs$/, inProject(jobs)],
     [["POST"], /^\/api\/agents\/stop$/, agent("stop")],
     [["POST"], /^\/api\/agents\/steer$/, agent("steer")],
     [["POST"], /^\/api\/agents\/revive$/, agent("revive")],
-    [["GET"], /^\/api\/search$/, search],
-    [["GET"], /^\/api\/stream$/, stream],
+    [["GET"], /^\/api\/search$/, inProject(search)],
+    [["GET"], /^\/api\/stream$/, inProject(stream)],
   ];
 }

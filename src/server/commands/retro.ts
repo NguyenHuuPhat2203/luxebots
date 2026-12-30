@@ -1,4 +1,3 @@
-/** /retro /stats /learn: what keeps going wrong, the scorecard, and what a chat taught. */
 import type { Changes } from "../../chat/changes.ts";
 import { ASK_ONLY } from "../../chat/seats.ts";
 import type { Toolkit } from "../../core/domain.ts";
@@ -7,13 +6,8 @@ import type { Memory } from "../../memory/index.ts";
 import type { Orchestrator } from "../../orchestrator/orchestrator.ts";
 import { USAGE as RETRO_USAGE, type Retro } from "../../reports/retro.ts";
 import * as stats from "../../reports/stats.ts";
-import { type CommandCall, type Part, words } from "./part.ts";
+import { type CommandCall, type Part, refuse, reply, words } from "./part.ts";
 
-/**
- * Has the chat's developer do `text` with `kit`'s tools. With a `signal` the call waits for
- * its turn (the editor's response stays open for it) and stops it with the signal; without,
- * the turn runs on after the command returns.
- */
 export type Develop = (
   chat: string,
   text: string,
@@ -21,8 +15,15 @@ export type Develop = (
   signal?: AbortSignal,
 ) => Promise<void>;
 
-/** What `/learn` asks of the chat's developer, which has the conversation in its session. */
-const LEARN =
+interface RetroDependencies {
+  readonly retro: Retro;
+  readonly memory: Memory | null;
+  readonly develop: Develop;
+}
+
+const MAX_ENFORCED_NOTE_LENGTH: number = 200;
+
+const LEARN_PROMPT: string =
   "Turn what this conversation taught you about working in this repo into a skill, so the" +
   " next agent does not have to be told again{topic}. A skill is the file" +
   " `.claude/skills/<short-kebab-name>/SKILL.md`: YAML frontmatter with `name` and" +
@@ -34,6 +35,35 @@ const LEARN =
   " refused under `.claude/`), else with your file tools. If a skill for this already" +
   " exists, show the change instead.";
 
+function noteProposal({ retro, memory }: RetroDependencies, number: string): void {
+  const proposal = retro.proposal(number);
+  if (!memory) return;
+  const file = proposal.kind === "rule" ? "CLAUDE.md" : CHECKS_FILE;
+  const author = memory.harness.steered(proposal.kind, proposal.problem, proposal.proposal, file);
+  const decisions = retro.decisions(number);
+  if (proposal.kind === "check" && decisions.length > 0) {
+    const note = `enforced by check: ${proposal.proposal}`.slice(0, MAX_ENFORCED_NOTE_LENGTH);
+    memory.harness.enforced(decisions, note, author);
+  }
+}
+
+async function runRetro(
+  dependencies: RetroDependencies,
+  argument: string,
+  { chat, kit, signal, say }: CommandCall,
+): Promise<boolean> {
+  const { retro, develop } = dependencies;
+  const [verb, ...numbers] = words(argument);
+  if (!argument) return reply(say, await retro.report());
+  if (verb !== "apply") return refuse(say, RETRO_USAGE);
+  if (kit?.readonly) return refuse(say, ASK_ONLY);
+  if (numbers.length !== 1) return refuse(say, RETRO_USAGE);
+  const [number] = numbers;
+  noteProposal(dependencies, number);
+  await develop(chat, retro.request(number), kit, signal);
+  return true;
+}
+
 export function retroCommands(
   orch: Orchestrator,
   retro: Retro,
@@ -41,42 +71,20 @@ export function retroCommands(
   memory: Memory | null,
   develop: Develop,
 ): Part {
-  /**
-   * `/retro`: the report; `/retro apply <n>` has the developer put one proposal into the
-   * repo (the memory notes it first).
-   */
-  const retrospect = async (
-    arg: string,
-    { chat, kit, signal, say }: CommandCall,
-  ): Promise<void> => {
-    const [sub, ...n] = words(arg);
-    if (!arg) return say(await retro.report());
-    if (sub !== "apply") return say(RETRO_USAGE);
-    if (kit?.readonly) return say(ASK_ONLY);
-    if (n.length !== 1) return say(RETRO_USAGE);
-    const p = retro.proposal(n[0]);
-    if (memory) {
-      const file = p.kind === "rule" ? "CLAUDE.md" : CHECKS_FILE;
-      const by = memory.harness.steered(p.kind, p.problem, p.proposal, file);
-      // a check stops the problem for good (a written rule did not, in the studies): the decisions it came from are retired
-      const keys = retro.decisions(n[0]);
-      if (p.kind === "check" && keys.length > 0) {
-        memory.harness.enforced(keys, `enforced by check: ${p.proposal}`.slice(0, 200), by);
-      }
-    }
-    await develop(chat, retro.request(n[0]), kit, signal);
-  };
   return {
-    "/retro": retrospect,
-    "/stats": async (_arg, { say }) => say(stats.report(orch, changes)),
-    "/learn": async (arg, { chat, kit, signal }) => {
-      const topic = arg !== "" ? `: ${arg}` : "";
+    "/retro": (argument: string, call: CommandCall): Promise<boolean> =>
+      runRetro({ retro, memory, develop }, argument, call),
+    "/stats": async (_argument: string, { say }: CommandCall): Promise<boolean> =>
+      reply(say, stats.report(orch, changes)),
+    "/learn": async (argument: string, { chat, kit, signal }: CommandCall): Promise<boolean> => {
+      const topic = argument !== "" ? `: ${argument}` : "";
       await develop(
         chat,
-        LEARN.replace("{topic}", () => topic),
+        LEARN_PROMPT.replace("{topic}", () => topic),
         kit,
         signal,
       );
+      return true;
     },
   };
 }

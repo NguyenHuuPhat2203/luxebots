@@ -1,4 +1,3 @@
-/** What the Files pane and the file tabs read, save, make, rename and delete: the files of the folder the open chat works in, a table by its rows. */
 import { statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
@@ -7,6 +6,7 @@ import { erd } from "../../repo/erd.ts";
 import {
   deleteFile,
   locate,
+  type Moved,
   makeFile,
   readSource,
   renameFile,
@@ -16,151 +16,196 @@ import {
 import { SQLITE, shapeOf } from "../../repo/sqlite.ts";
 import { summaryOf } from "../../repo/summary.ts";
 import { readTable, TABLE } from "../../repo/tables.ts";
-import { errorText, isDir } from "../../std/compat.ts";
+import { errorText, isDir, type Json } from "../../std/compat.ts";
 import { field, type HttpRoute, type Req, type RouteHandler, sendFile, sendJson } from "../http.ts";
+import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 import { SANDBOXED_CSP } from "./canvas.ts";
 
-/** The most rows of a table one request takes. */
-const MAX_TABLE_ROWS = 500;
+const MAX_TABLE_ROWS: number = 500;
+const DEFAULT_TABLE_ROWS: number = 100;
+const PICTURE_OR_PDF: RegExp = /\.(png|jpe?g|gif|webp|svg|pdf)$/i;
+const PDF_FILE: RegExp = /\.pdf$/i;
 
-export function codeRoutes(s: Pick<Server, "projects">): HttpRoute[] {
-  /** `fn` with the folder `?chat=` works in: its copy of the code once that is made, else the project's own (`copy` false).
-   *  423: another program holds the file (Windows). */
-  const inFolder =
-    (fn: (req: Req, res: ServerResponse, root: string, copy: boolean) => Promise<void>) =>
-    async (...[req, res]: Parameters<RouteHandler>): Promise<void> => {
-      const { copies, repo } = s.projects.of(req);
-      // a company server's repo is on its user's machine
-      if (copies === null) return sendJson(res, { error: "The code is not on this server." }, 404);
-      const at = copies.where(req.query.get("chat") ?? "");
-      const copy = at !== repo && isDir(at);
-      try {
-        await fn(req, res, copy ? at : repo, copy);
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EBUSY" || res.headersSent) throw e;
-        sendJson(res, { error: "Another program has this file open. Close it there first." }, 423);
-      }
-    };
-  const missing = (res: ServerResponse, file: string) =>
-    sendJson(res, { error: `There is no file ${file} here.` }, 404);
+interface ChatFolder {
+  readonly project: Project;
+  readonly root: string;
+  readonly isCopy: boolean;
+}
 
-  const list = inFolder(async (_req, res, root, copy) => {
-    const body: CodeBody = { files: await shown(root), copy };
-    sendJson(res, body);
-  });
+type FolderHandler = (request: Req, response: ServerResponse, folder: ChatFolder) => Promise<void>;
 
-  const read = inFolder(async (req, res, root) => {
-    const file = req.query.get("file") ?? "";
-    const body: CodeFileBody | null = await readSource(root, file);
-    if (body === null) return missing(res, file);
-    sendJson(res, body);
-  });
+function isFileBusy(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "EBUSY";
+}
 
-  const table = inFolder(async (req, res, root) => {
-    const file = req.query.get("file") ?? "";
-    const from = Number(req.query.get("from") ?? 0);
-    const count = Number(req.query.get("count") ?? 100);
-    if (!Number.isInteger(from) || from < 0 || !Number.isInteger(count) || count < 1)
-      return sendJson(res, { error: "from and count must be whole numbers" }, 400);
-    const at = TABLE.test(file) ? await locate(root, file) : null;
-    if (at === null) return missing(res, file);
-    const got = await readTable(
-      at,
-      from,
-      Math.min(count, MAX_TABLE_ROWS),
-      req.query.get("sheet") ?? "",
-    );
-    const body: TableBody = typeof got === "string" ? { why: got } : { ...got, from };
-    sendJson(res, body);
-  });
-
-  /** What the columns of a table hold; the reading ends when nobody waits for it. */
-  const summary = inFolder(async (req, res, root) => {
-    const file = req.query.get("file") ?? "";
-    const at = TABLE.test(file) ? await locate(root, file) : null;
-    if (at === null) return missing(res, file);
-    const left = new AbortController();
-    res.once("close", () => left.abort());
-    let body: SummaryBody | { why: string };
+function withChatFolder(projects: Server["projects"], handler: FolderHandler): RouteHandler {
+  return async (request: Req, response: ServerResponse): Promise<void> => {
+    const project = projects.of(request);
+    const { copies, repo } = project;
+    if (copies === null)
+      return sendJson(response, { error: "The code is not on this server." }, 404);
+    const copyPath = copies.where(request.query.get("chat") ?? "");
+    const isCopy = copyPath !== repo && isDir(copyPath);
     try {
-      const got = await summaryOf(at, req.query.get("sheet") ?? "", left.signal);
-      body = typeof got === "string" ? { why: got } : got;
-    } catch (e) {
-      if (left.signal.aborted) return;
-      body = { why: errorText(e) };
+      await handler(request, response, { project, root: isCopy ? copyPath : repo, isCopy });
+    } catch (error) {
+      if (!isFileBusy(error) || response.headersSent) throw error;
+      const busy = "Another program has this file open. Close it there first.";
+      sendJson(response, { error: busy }, 423);
     }
-    sendJson(res, body);
-  });
+  };
+}
 
-  /** The ERD of a database goes on the Canvas of `?chat=`. 409: it could not be drawn, and why. */
-  const draw = inFolder(async (req, res, root) => {
-    const file = req.query.get("file") ?? "";
-    const at = SQLITE.test(file) ? await locate(root, file) : null;
-    if (at === null) return missing(res, file);
-    const tables = await shapeOf(at);
-    if (typeof tables === "string") return sendJson(res, { error: tables }, 409);
-    const { source, keysOnly } = erd(tables);
-    const title = `ERD of ${path.basename(file)}${keysOnly ? ", keys only" : ""}`;
-    const { canvas } = s.projects.of(req);
-    const body: ErdBody = { url: canvas.draw(req.query.get("chat") ?? "", title, source, file) };
-    sendJson(res, body);
-  });
+function sendMissing(response: ServerResponse, file: string): void {
+  sendJson(response, { error: `There is no file ${file} here.` }, 404);
+}
 
-  /** A picture or a PDF of the repo. Its `etag` changes when the file does. */
-  const picture = inFolder(async (req, res, root) => {
-    const file = req.query.get("file") ?? "";
-    const at = /\.(png|jpe?g|gif|webp|svg|pdf)$/i.test(file) ? await locate(root, file) : null;
-    if (at === null) return missing(res, file);
-    const { size, mtimeMs } = statSync(at);
-    sendFile(res, at, {
-      "cache-control": "no-cache",
-      etag: `"${size}-${mtimeMs}"`,
-      "x-content-type-options": "nosniff",
-      // the browser's own reader of PDFs does not open in a sandbox; it runs no script of the page's origin
-      ...(/\.pdf$/i.test(file) ? {} : { "content-security-policy": SANDBOXED_CSP }),
-    });
-  });
+function queriedFile(request: Req): string {
+  return request.query.get("file") ?? "";
+}
 
-  /** 409: the file is not as the human opened it. */
-  const save = inFolder(async (req, res, root) => {
-    const file = req.query.get("file") ?? "";
-    const { text, base } = await req.json();
-    if (typeof text !== "string" || typeof base !== "string")
-      return sendJson(res, { error: "text and base must be strings" }, 400);
-    const done = await saveSource(root, file, text, base);
-    if (done === "none") return missing(res, file);
-    if (done === "stale") return sendJson(res, { error: "changed since you opened it" }, 409);
-    sendJson(res, { ok: true, hash: done.hash });
-  });
+async function list(
+  _request: Req,
+  response: ServerResponse,
+  { root, isCopy }: ChatFolder,
+): Promise<void> {
+  const body: CodeBody = { files: await shown(root), copy: isCopy };
+  sendJson(response, body);
+}
 
-  /** `FileAct`. 409: it was not done, and why. */
-  const act = inFolder(async (req, res, root) => {
-    const body = await req.json();
-    const file = field(body, "file");
-    const done =
-      body.do === "create"
-        ? await makeFile(root, file)
-        : body.do === "rename"
-          ? await renameFile(root, file, field(body, "to"))
-          : body.do === "delete"
-            ? await deleteFile(root, file)
-            : undefined;
-    if (done === undefined)
-      return sendJson(res, { error: 'do must be "create", "rename" or "delete"' }, 400);
-    if (done === null) return missing(res, file);
-    if ("why" in done) return sendJson(res, { error: done.why }, 409);
-    sendJson(res, done);
-  });
+async function read(request: Req, response: ServerResponse, { root }: ChatFolder): Promise<void> {
+  const file = queriedFile(request);
+  const body: CodeFileBody | null = await readSource(root, file);
+  if (body === null) return sendMissing(response, file);
+  sendJson(response, body);
+}
 
+async function table(request: Req, response: ServerResponse, { root }: ChatFolder): Promise<void> {
+  const file = queriedFile(request);
+  const from = Number(request.query.get("from") ?? 0);
+  const count = Number(request.query.get("count") ?? DEFAULT_TABLE_ROWS);
+  if (!Number.isInteger(from) || from < 0 || !Number.isInteger(count) || count < 1)
+    return sendJson(response, { error: "from and count must be whole numbers" }, 400);
+  const location = TABLE.test(file) ? await locate(root, file) : null;
+  if (location === null) return sendMissing(response, file);
+  const rows = await readTable(
+    location,
+    from,
+    Math.min(count, MAX_TABLE_ROWS),
+    request.query.get("sheet") ?? "",
+  );
+  const body: TableBody = typeof rows === "string" ? { why: rows } : { ...rows, from };
+  sendJson(response, body);
+}
+
+async function summary(
+  request: Req,
+  response: ServerResponse,
+  { root }: ChatFolder,
+): Promise<void> {
+  const file = queriedFile(request);
+  const location = TABLE.test(file) ? await locate(root, file) : null;
+  if (location === null) return sendMissing(response, file);
+  const left = new AbortController();
+  response.once("close", () => left.abort());
+  let body: SummaryBody | { why: string };
+  try {
+    const columns = await summaryOf(location, request.query.get("sheet") ?? "", left.signal);
+    body = typeof columns === "string" ? { why: columns } : columns;
+  } catch (error) {
+    if (left.signal.aborted) return;
+    body = { why: errorText(error) };
+  }
+  sendJson(response, body);
+}
+
+async function drawErd(
+  request: Req,
+  response: ServerResponse,
+  { project, root }: ChatFolder,
+): Promise<void> {
+  const file = queriedFile(request);
+  const location = SQLITE.test(file) ? await locate(root, file) : null;
+  if (location === null) return sendMissing(response, file);
+  const tables = await shapeOf(location);
+  if (typeof tables === "string") return sendJson(response, { error: tables }, 409);
+  const { source, keysOnly } = erd(tables);
+  const title = `ERD of ${path.basename(file)}${keysOnly ? ", keys only" : ""}`;
+  const chat = request.query.get("chat") ?? "";
+  const body: ErdBody = { url: project.canvas.draw(chat, title, source, file) };
+  sendJson(response, body);
+}
+
+async function picture(
+  request: Req,
+  response: ServerResponse,
+  { root }: ChatFolder,
+): Promise<void> {
+  const file = queriedFile(request);
+  const location = PICTURE_OR_PDF.test(file) ? await locate(root, file) : null;
+  if (location === null) return sendMissing(response, file);
+  const { size, mtimeMs } = statSync(location);
+  sendFile(response, location, {
+    "cache-control": "no-cache",
+    etag: `"${size}-${mtimeMs}"`,
+    "x-content-type-options": "nosniff",
+    ...(PDF_FILE.test(file) ? {} : { "content-security-policy": SANDBOXED_CSP }),
+  });
+}
+
+async function save(request: Req, response: ServerResponse, { root }: ChatFolder): Promise<void> {
+  const file = queriedFile(request);
+  const { text, base } = await request.json();
+  if (typeof text !== "string" || typeof base !== "string")
+    return sendJson(response, { error: "text and base must be strings" }, 400);
+  const saved = await saveSource(root, file, text, base);
+  if (saved === "none") return sendMissing(response, file);
+  if (saved === "stale") return sendJson(response, { error: "changed since you opened it" }, 409);
+  sendJson(response, { ok: true, hash: saved.hash });
+}
+
+interface FileRequest {
+  readonly root: string;
+  readonly file: string;
+  readonly body: Json;
+}
+
+type FileActOutcome = Moved | null;
+type FileAct = (request: FileRequest) => Promise<FileActOutcome>;
+
+const FILE_ACTS: ReadonlyMap<unknown, FileAct> = new Map<unknown, FileAct>([
+  ["create", ({ root, file }: FileRequest): Promise<FileActOutcome> => makeFile(root, file)],
+  [
+    "rename",
+    ({ root, file, body }: FileRequest): Promise<FileActOutcome> =>
+      renameFile(root, file, field(body, "to")),
+  ],
+  ["delete", ({ root, file }: FileRequest): Promise<FileActOutcome> => deleteFile(root, file)],
+]);
+
+async function act(request: Req, response: ServerResponse, { root }: ChatFolder): Promise<void> {
+  const body = await request.json();
+  const file = field(body, "file");
+  const run = FILE_ACTS.get(body.do);
+  if (run === undefined)
+    return sendJson(response, { error: 'do must be "create", "rename" or "delete"' }, 400);
+  const outcome = await run({ root, file, body });
+  if (outcome === null) return sendMissing(response, file);
+  if ("why" in outcome) return sendJson(response, { error: outcome.why }, 409);
+  sendJson(response, outcome);
+}
+
+export function codeRoutes({ projects }: Pick<Server, "projects">): HttpRoute[] {
+  const inFolder = (handler: FolderHandler): RouteHandler => withChatFolder(projects, handler);
   return [
-    [["GET"], /^\/api\/code$/, list],
-    [["GET"], /^\/api\/code\/file$/, read],
-    [["PUT"], /^\/api\/code\/file$/, save],
-    [["POST"], /^\/api\/code\/file$/, act],
-    [["GET"], /^\/api\/code\/table$/, table],
-    [["GET"], /^\/api\/code\/summary$/, summary],
-    [["POST"], /^\/api\/code\/erd$/, draw],
-    [["GET"], /^\/api\/code\/picture$/, picture],
+    [["GET"], /^\/api\/code$/, inFolder(list)],
+    [["GET"], /^\/api\/code\/file$/, inFolder(read)],
+    [["PUT"], /^\/api\/code\/file$/, inFolder(save)],
+    [["POST"], /^\/api\/code\/file$/, inFolder(act)],
+    [["GET"], /^\/api\/code\/table$/, inFolder(table)],
+    [["GET"], /^\/api\/code\/summary$/, inFolder(summary)],
+    [["POST"], /^\/api\/code\/erd$/, inFolder(drawErd)],
+    [["GET"], /^\/api\/code\/picture$/, inFolder(picture)],
   ];
 }

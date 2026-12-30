@@ -1,4 +1,3 @@
-/** /settings /agents /trust: which model each role runs on, the custom agents, and whether the repo's own files count. */
 import { CREW } from "../../agents/lobby_agents.ts";
 import type { Roster } from "../../agents/roster.ts";
 import { GOOGLE_MODELS, isGoogle } from "../../brains/antigravity.ts";
@@ -21,138 +20,190 @@ import {
 import type { SettingsStatus } from "../../core/wire.ts";
 import { DEFAULT_LIMITS } from "../../orchestrator/state.ts";
 import type { Trust } from "../../repo/trust.ts";
-import { type Part, partition, type Say, words } from "./part.ts";
+import { type CommandCall, type Part, partition, refuse, reply, type Say, words } from "./part.ts";
 
-/** /settings | /settings <role> <model> [effort] | /settings <role> default */
-async function runSettingsCommand(
-  s: Settings,
-  parts: string[],
-  say: Say,
-  flowsOn: () => Promise<void>,
-): Promise<void> {
-  const roles: string[] = Object.values(Role);
-  if (parts.length === 0) {
-    await say(s.describe());
-  } else if (parts[0] === "cache") {
-    const arg = parts.length > 1 ? parts[1] : "";
-    const ttl = asTtl(arg);
-    if (ttl === null && arg !== "default") {
-      await say("usage: /settings cache 1h | 5m | default (Claude Code's own choice)");
-    } else {
-      s.setCacheTtl(ttl);
-      await say(s.describe());
-    }
-  } else if (parts[0] === "flows") {
-    const arg = parts[1] ?? "";
-    if (arg !== "on" && arg !== "off") {
-      await say("usage: /settings flows on | off (the gated feature flow; off by default)");
-    } else {
-      const was = s.flowsOn();
-      s.setFlows(arg === "on");
-      if (!was && arg === "on") await flowsOn(); // cut-off features go on without a restart
-      await say(s.describe());
-    }
-  } else if (parts[0] === "approval") {
-    const mode = asApproval(parts[1]);
-    if (mode === null) {
-      await say(
-        `usage: /settings approval ${APPROVALS.join(" | ")} (which tool calls of the developer ` +
-          `wait for you; now ${s.approval()})`,
-      );
-    } else {
-      s.setApproval(mode);
-      await say(`approval: ${mode}: ${APPROVAL_NOTE[mode]}`);
-    }
-  } else if (parts[0] === "watchdog") {
-    const arg = parts[1] ?? "";
-    if (arg !== "on" && arg !== "off") {
-      await say(
-        "usage: /settings watchdog on [model] | off (a cheap reviewer reads the developer's " +
-          `turn as it runs and steers it; off by default, ${WATCHDOG_MODEL} unless a model is named)`,
-      );
-    } else {
-      const named = parts[2]?.replace(/^anthropic\//, "");
-      s.setWatchdog(arg === "off" ? null : (named ?? s.watchdog() ?? WATCHDOG_MODEL));
-      await say(s.describe());
-    }
-  } else if (parts[0] === "cost") {
-    const arg = parts[1] ?? "";
-    const usd = /^\$?(\d+(?:\.\d+)?)$/.exec(arg);
-    if (arg !== "default" && !(Number(usd?.[1]) > 0)) {
-      await say(
-        "usage: /settings cost <usd> | default (a feature that costs more halts, and /retry lets" +
-          ` it spend that much again; default ${DEFAULT_LIMITS.maxCostUsd} USD)`,
-      );
-    } else {
-      s.setCostLimit(usd ? Number(usd[1]) : null);
-      await say(`${s.describe()}\n(for features started or retried from now on)`);
-    }
-  } else if (parts[0] === "daily") {
-    const arg = parts[1] ?? "";
-    const usd = /^\$?(\d+(?:\.\d+)?)$/.exec(arg);
-    if (arg !== "off" && !(Number(usd?.[1]) > 0)) {
-      await say(
-        "usage: /settings daily <usd> | off (what all agents together may cost in a day: over it" +
-          " features wait until tomorrow and chats are told so; off by default)",
-      );
-    } else {
-      s.setDailyLimit(usd ? Number(usd[1]) : null);
-      await say(s.describe());
-    }
-  } else if (parts[0] === "parallel") {
-    const arg = parts[1] ?? "";
-    if (arg !== "default" && !/^[1-9]\d?$/.test(arg)) {
-      await say(
-        "usage: /settings parallel <1-99> | default (how many agents work at once, over every project:" +
-          " a feature's wait their turn, a chat takes a place but never waits for one;" +
-          ` default ${DEFAULT_PARALLEL}, no limit on a company server)`,
-      );
-    } else {
-      s.setParallel(arg === "default" ? null : Number(arg));
-      await say(s.describe());
-    }
-  } else if (!roles.includes(parts[0]) && !CREW.some((c) => c.name === parts[0])) {
-    const crew = CREW.map((c) => c.name).join(", ");
-    await say(`unknown role ${parts[0]}; roles: ${roles.join(", ")}; subagents: ${crew}`);
-  } else if (parts.length === 1 || parts[1] === "default") {
-    s.set(parts[0], null);
-    await say(`${parts[0]}: back to the composer's model`);
-  } else if (parts.length > 2 && asEffort(parts[2]) === null) {
-    await say(`effort must be one of ${EFFORTS.join(", ")}`);
-  } else if (
-    (isOpenAI(parts[1]) || isGoogle(parts[1])) &&
-    (CODER_ROLES.has(parts[0] as Role) || !roles.includes(parts[0]))
-  ) {
-    const readers = roles.filter((r) => !CODER_ROLES.has(r as Role)).join(", ");
-    const provider = parts[1].split("/")[0];
-    await say(`${provider} only reads here, it never writes: one of ${readers}`);
-  } else {
-    // `anthropic/<model>` is the main provider's model by its provider's name
-    const model = parts[1].startsWith("anthropic/")
-      ? parts[1].slice("anthropic/".length)
-      : parts[1];
-    s.set(parts[0], model, asEffort(parts[2]));
-    await say(s.describe());
-  }
+interface SettingsRequest {
+  readonly settings: Settings;
+  readonly words: readonly string[];
+  readonly say: Say;
+  readonly onFlowsTurnedOn: () => Promise<void>;
 }
 
-/** /trust | /trust on | /trust off */
-async function trustCmd(trust: Trust, arg: string, say: Say): Promise<void> {
-  if (arg === "on" || arg === "off") {
-    trust.set(arg === "on");
-    return say(
-      arg === "on"
-        ? "trusted: this folder's CLAUDE.md, .claude/ and checks count from the next turn, and what executes is asked about as /settings approval says"
-        : "not trusted: this folder's CLAUDE.md, .claude/ and checks are left out, and what executes waits for your OK",
+type SettingsHandler = (request: SettingsRequest) => Promise<boolean>;
+
+const ANTHROPIC_PREFIX: string = "anthropic/";
+const USD_AMOUNT: RegExp = /^\$?(\d+(?:\.\d+)?)$/;
+const PARALLEL_AGENTS: RegExp = /^[1-9]\d?$/;
+const ROLE_NAMES: readonly string[] = Object.values(Role);
+
+function isOnOrOff(value: string): value is "on" | "off" {
+  return value === "on" || value === "off";
+}
+
+function isCoderRole(name: string): boolean {
+  return [...CODER_ROLES].some((role) => role === name);
+}
+
+function usdIn(argument: string): number | null {
+  const amount = Number(USD_AMOUNT.exec(argument)?.[1]);
+  return amount > 0 ? amount : null;
+}
+
+function describeSettings({ settings, say }: SettingsRequest): Promise<boolean> {
+  return reply(say, settings.describe());
+}
+
+function setCache(request: SettingsRequest): Promise<boolean> {
+  const argument = request.words[1] ?? "";
+  const ttl = asTtl(argument);
+  if (ttl === null && argument !== "default") {
+    const usage = "usage: /settings cache 1h | 5m | default (Claude Code's own choice)";
+    return refuse(request.say, usage);
+  }
+  request.settings.setCacheTtl(ttl);
+  return describeSettings(request);
+}
+
+async function setFlows(request: SettingsRequest): Promise<boolean> {
+  const argument = request.words[1] ?? "";
+  if (!isOnOrOff(argument)) {
+    return refuse(
+      request.say,
+      "usage: /settings flows on | off (the gated feature flow; off by default)",
     );
   }
-  if (arg !== "") return say("usage: /trust [on | off]");
-  const holds = trust.holds().map((h) => `- ${h}`);
+  const wasOn = request.settings.flowsOn();
+  request.settings.setFlows(argument === "on");
+  if (!wasOn && argument === "on") await request.onFlowsTurnedOn();
+  return describeSettings(request);
+}
+
+function setApproval({ settings, words: [, argument], say }: SettingsRequest): Promise<boolean> {
+  const mode = asApproval(argument);
+  if (mode === null) {
+    return refuse(
+      say,
+      `usage: /settings approval ${APPROVALS.join(" | ")} (which tool calls of the developer ` +
+        `wait for you; now ${settings.approval()})`,
+    );
+  }
+  settings.setApproval(mode);
+  return reply(say, `approval: ${mode}: ${APPROVAL_NOTE[mode]}`);
+}
+
+function setWatchdog(request: SettingsRequest): Promise<boolean> {
+  const [, argument = "", model] = request.words;
+  if (!isOnOrOff(argument)) {
+    return refuse(
+      request.say,
+      "usage: /settings watchdog on [model] | off (a cheap reviewer reads the developer's " +
+        `turn as it runs and steers it; off by default, ${WATCHDOG_MODEL} unless a model is named)`,
+    );
+  }
+  const named = model?.replace(/^anthropic\//, "");
+  const { settings } = request;
+  settings.setWatchdog(
+    argument === "off" ? null : (named ?? settings.watchdog() ?? WATCHDOG_MODEL),
+  );
+  return describeSettings(request);
+}
+
+async function setCostLimit({
+  settings,
+  words: [, argument = ""],
+  say,
+}: SettingsRequest): Promise<boolean> {
+  const usd = usdIn(argument);
+  if (argument !== "default" && usd === null) {
+    return refuse(
+      say,
+      "usage: /settings cost <usd> | default (a feature that costs more halts, and /retry lets" +
+        ` it spend that much again; default ${DEFAULT_LIMITS.maxCostUsd} USD)`,
+    );
+  }
+  settings.setCostLimit(usd);
+  return reply(say, `${settings.describe()}\n(for features started or retried from now on)`);
+}
+
+function setDailyLimit(request: SettingsRequest): Promise<boolean> {
+  const argument = request.words[1] ?? "";
+  const usd = usdIn(argument);
+  if (argument !== "off" && usd === null) {
+    return refuse(
+      request.say,
+      "usage: /settings daily <usd> | off (what all agents together may cost in a day: over it" +
+        " features wait until tomorrow and chats are told so; off by default)",
+    );
+  }
+  request.settings.setDailyLimit(usd);
+  return describeSettings(request);
+}
+
+function setParallel(request: SettingsRequest): Promise<boolean> {
+  const argument = request.words[1] ?? "";
+  if (argument !== "default" && !PARALLEL_AGENTS.test(argument)) {
+    return refuse(
+      request.say,
+      "usage: /settings parallel <1-99> | default (how many agents work at once, over every project:" +
+        " a feature's wait their turn, a chat takes a place but never waits for one;" +
+        ` default ${DEFAULT_PARALLEL}, no limit on a company server)`,
+    );
+  }
+  request.settings.setParallel(argument === "default" ? null : Number(argument));
+  return describeSettings(request);
+}
+
+function isKnownWho(who: string): boolean {
+  return ROLE_NAMES.includes(who) || CREW.some((member) => member.name === who);
+}
+
+function setRole(request: SettingsRequest): Promise<boolean> {
+  const { settings, words: given, say } = request;
+  const [who, model, effort] = given;
+  if (!isKnownWho(who)) {
+    const crew = CREW.map((member) => member.name).join(", ");
+    return refuse(say, `unknown role ${who}; roles: ${ROLE_NAMES.join(", ")}; subagents: ${crew}`);
+  }
+  if (given.length === 1 || model === "default") {
+    settings.set(who, null);
+    return reply(say, `${who}: back to the composer's model`);
+  }
+  if (given.length > 2 && asEffort(effort) === null) {
+    return refuse(say, `effort must be one of ${EFFORTS.join(", ")}`);
+  }
+  if ((isOpenAI(model) || isGoogle(model)) && (isCoderRole(who) || !ROLE_NAMES.includes(who))) {
+    const readers = ROLE_NAMES.filter((role) => !isCoderRole(role)).join(", ");
+    const [provider] = model.split("/");
+    return refuse(say, `${provider} only reads here, it never writes: one of ${readers}`);
+  }
+  const bare = model.startsWith(ANTHROPIC_PREFIX) ? model.slice(ANTHROPIC_PREFIX.length) : model;
+  settings.set(who, bare, asEffort(effort));
+  return describeSettings(request);
+}
+
+const SETTINGS_HANDLERS: Readonly<Record<string, SettingsHandler>> = {
+  cache: setCache,
+  flows: setFlows,
+  approval: setApproval,
+  watchdog: setWatchdog,
+  cost: setCostLimit,
+  daily: setDailyLimit,
+  parallel: setParallel,
+};
+
+function settingsHandler(first: string | undefined): SettingsHandler {
+  if (first === undefined) return describeSettings;
+  return Object.hasOwn(SETTINGS_HANDLERS, first) ? SETTINGS_HANDLERS[first] : setRole;
+}
+
+async function trustListing(trust: Trust, say: Say): Promise<boolean> {
+  const holds = trust.holds().map((held) => `- ${held}`);
   const state = trust.on
     ? "this folder is trusted: what it holds counts (`/trust off` takes that back)."
     : "this folder is not trusted: what it holds is left out, and what executes waits for your OK. `/trust on` once you have read it.";
-  const why = trust.on ? trust.why() : null; // trusted, but its checks file changed since
-  await say(
+  const why = trust.on ? trust.why() : null;
+  return reply(
+    say,
     [
       state,
       ...(why !== null ? [`Its checks do not run: ${why}.`] : []),
@@ -163,46 +214,64 @@ async function trustCmd(trust: Trust, arg: string, say: Say): Promise<void> {
   );
 }
 
+function runTrustCommand(trust: Trust, argument: string, say: Say): Promise<boolean> {
+  if (isOnOrOff(argument)) {
+    trust.set(argument === "on");
+    return reply(
+      say,
+      argument === "on"
+        ? "trusted: this folder's CLAUDE.md, .claude/ and checks count from the next turn, and what executes is asked about as /settings approval says"
+        : "not trusted: this folder's CLAUDE.md, .claude/ and checks are left out, and what executes waits for your OK",
+    );
+  }
+  if (argument !== "") return refuse(say, "usage: /trust [on | off]");
+  return trustListing(trust, say);
+}
+
+function runAgentsCommand(roster: Roster, argument: string, say: Say): Promise<boolean> {
+  const [verb, role] = partition(argument);
+  if (verb !== "copy") return reply(say, roster.describe());
+  const folder = roster.copyTemplate(role.trim());
+  return reply(say, `copied to ${folder}: edit SOUL.md / BEHAVIOR.md there; it is live now`);
+}
+
 export function setupCommands(
   settings: Settings,
   roster: Roster,
-  flowsOn: () => Promise<void>,
+  onFlowsTurnedOn: () => Promise<void>,
   trust: Trust,
 ): Part {
   return {
-    "/settings": (arg, { say }) => runSettingsCommand(settings, words(arg), say, flowsOn),
-    "/trust": (arg, { say }) => trustCmd(trust, arg, say),
-    "/agents": async (arg, { say }) => {
-      const [sub, role] = partition(arg);
-      if (sub === "copy") {
-        const dst = roster.copyTemplate(role.trim());
-        return say(`copied to ${dst}: edit SOUL.md / BEHAVIOR.md there; it is live now`);
-      }
-      return say(roster.describe());
+    "/settings": (argument: string, { say }: CommandCall): Promise<boolean> => {
+      const given = words(argument);
+      return settingsHandler(given[0])({ settings, words: given, say, onFlowsTurnedOn });
     },
+    "/trust": (argument: string, { say }: CommandCall): Promise<boolean> =>
+      runTrustCommand(trust, argument, say),
+    "/agents": (argument: string, { say }: CommandCall): Promise<boolean> =>
+      runAgentsCommand(roster, argument, say),
   };
 }
 
-/** What the Models tab shows: every role and subagent with its override, the choices, and what the day has cost (`spent_today`). */
-export function settingsStatus(s: Settings, spentToday: number): SettingsStatus {
-  const row = (name: string, subagent: boolean) => {
-    const { model, effort } = s.role(name);
-    return { name, subagent, reader: !subagent && !CODER_ROLES.has(name as Role), model, effort };
+export function settingsStatus(settings: Settings, spentToday: number): SettingsStatus {
+  const row = (name: string, subagent: boolean): SettingsStatus["roles"][number] => {
+    const { model, effort } = settings.role(name);
+    return { name, subagent, reader: !subagent && !isCoderRole(name), model, effort };
   };
   return {
     roles: [
-      ...Object.values(Role).map((r) => row(r, false)),
-      ...CREW.map((c) => row(c.name, true)),
+      ...ROLE_NAMES.map((role) => row(role, false)),
+      ...CREW.map((member) => row(member.name, true)),
     ],
-    readers: ["openai", "google", ...Object.keys(GOOGLE_MODELS).map((m) => `google/${m}`)],
+    readers: ["openai", "google", ...Object.keys(GOOGLE_MODELS).map((model) => `google/${model}`)],
     efforts: [...EFFORTS],
-    cache: s.cacheTtl(),
-    flows: s.flowsOn(),
-    approval: s.approval(),
-    watchdog: s.watchdog(),
-    cost: s.costLimit(),
-    daily: s.dailyLimit(),
+    cache: settings.cacheTtl(),
+    flows: settings.flowsOn(),
+    approval: settings.approval(),
+    watchdog: settings.watchdog(),
+    cost: settings.costLimit(),
+    daily: settings.dailyLimit(),
     spentToday,
-    parallel: s.parallel(),
+    parallel: settings.parallel(),
   };
 }

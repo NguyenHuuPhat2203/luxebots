@@ -1,107 +1,131 @@
-/** `/git`: the owner's git hosts, whether features ship to them, and the requests to merge that wait. Not on a company server nor in a terminal chat's own app. */
-
 import type { GitConfig } from "../../core/git_config.ts";
+import type { GitStatus } from "../../core/wire.ts";
 import { isProvider } from "../../integrations/git_host.ts";
 import type { Orchestrator } from "../../orchestrator/orchestrator.ts";
-import { State } from "../../orchestrator/state.ts";
-import { type Part, unavailableCommands, words } from "./part.ts";
+import { type Feature, State } from "../../orchestrator/state.ts";
+import {
+  type CommandCall,
+  type Part,
+  refuse,
+  reply,
+  type Say,
+  unavailableCommands,
+  words,
+} from "./part.ts";
 
-const USAGE =
+interface GitRequest {
+  readonly git: GitConfig;
+  readonly orch: Orchestrator;
+  readonly rest: readonly string[];
+  readonly say: Say;
+}
+
+type GitHandler = (request: GitRequest) => Promise<boolean>;
+
+const USAGE: string =
   "usage: /git [gitlab|github <token> [url] | disconnect <gitlab|github> | on | off | interval <seconds> | poll | bot on|off]";
 
+const SHIPPING_STATES: readonly State[] = [State.SHIPPING, State.WAITING_MERGE, State.SHIP_FAILED];
+
+function hostLine(host: GitStatus["hosts"][number]): string {
+  const state = host.connected
+    ? `connected as @${host.user} (${host.url})`
+    : `not connected (${host.url})`;
+  return `- ${host.provider}: ${state}${host.error ? ` [error: ${host.error}]` : ""}`;
+}
+
+function featureLine(feature: Readonly<Feature>): string {
+  if (feature.pr) return `- ${feature.id} (${feature.state}): ${feature.pr.ref} ${feature.pr.url}`;
+  return `- ${feature.id} (${feature.state})${feature.halted ? `: ${feature.halted}` : ""}`;
+}
+
 async function statusLines(git: GitConfig, orch: Orchestrator): Promise<string> {
-  const st = git.status(await orch.shipping.remoteUrl(), orch.bot.on());
+  const status = git.status(await orch.shipping.remoteUrl(), orch.bot.on());
+  const remote = status.remote
+    ? `remote: ${status.remote.provider} ${status.remote.projectPath} (${status.remote.baseUrl})`
+    : "remote: none detected";
   const lines: string[] = [
-    `git hosting: ${st.on ? "on" : "off"}, poll every ${st.pollIntervalS}s, bot ${st.bot ? "on" : "off"}`,
+    `git hosting: ${status.on ? "on" : "off"}, poll every ${status.pollIntervalS}s, bot ${status.bot ? "on" : "off"}`,
+    ...status.hosts.map(hostLine),
+    remote,
   ];
-  for (const h of st.hosts) {
-    const state = h.connected ? `connected as @${h.user} (${h.url})` : `not connected (${h.url})`;
-    lines.push(`- ${h.provider}: ${state}${h.error ? ` [error: ${h.error}]` : ""}`);
-  }
-  lines.push(
-    st.remote
-      ? `remote: ${st.remote.provider} ${st.remote.projectPath} (${st.remote.baseUrl})`
-      : "remote: none detected",
-  );
-  const active = orch
-    .features()
-    .filter(
-      (f) =>
-        f.state === State.SHIPPING ||
-        f.state === State.WAITING_MERGE ||
-        f.state === State.SHIP_FAILED,
-    );
-  if (active.length > 0) {
-    lines.push("active MR/PR features:");
-    for (const f of active) {
-      if (f.pr) {
-        lines.push(`- ${f.id} (${f.state}): ${f.pr.ref} ${f.pr.url}`);
-      } else {
-        lines.push(`- ${f.id} (${f.state})${f.halted ? `: ${f.halted}` : ""}`);
-      }
-    }
-  }
+  const active = orch.features().filter((feature) => SHIPPING_STATES.includes(feature.state));
+  if (active.length > 0) lines.push("active MR/PR features:", ...active.map(featureLine));
   return lines.join("\n");
+}
+
+async function connectHost(provider: string, { git, rest, say }: GitRequest): Promise<boolean> {
+  if (!isProvider(provider) || rest.length < 1 || rest.length > 2)
+    return refuse(say, `usage: /git ${provider} <token> [url]`);
+  const [token, url] = rest;
+  const saved = await git.connect(provider, token, url);
+  return reply(say, `${provider}: connected as @${saved.user} (${saved.url})`);
+}
+
+async function disconnectHost({ git, rest: [name], say }: GitRequest): Promise<boolean> {
+  if (!isProvider(name)) return refuse(say, "usage: /git disconnect <gitlab|github>");
+  return (await git.disconnect(name))
+    ? reply(say, `${name}: disconnected`)
+    : refuse(say, `${name}: not connected`);
+}
+
+function switchHosting(isOn: boolean): GitHandler {
+  return async ({ git, say }: GitRequest): Promise<boolean> => {
+    await git.setHostingOn(isOn);
+    return reply(say, `git hosting: ${isOn ? "on" : "off"}`);
+  };
+}
+
+async function setPollInterval({ git, rest: [given], say }: GitRequest): Promise<boolean> {
+  const seconds = Number(given);
+  if (!given || !Number.isInteger(seconds)) return refuse(say, "usage: /git interval <seconds>");
+  await git.setPollIntervalS(seconds);
+  return reply(say, `git poll interval: ${seconds}s`);
+}
+
+async function pollNow({ orch, say }: GitRequest): Promise<boolean> {
+  const updated = await orch.pollPRs({ force: true });
+  return reply(say, `git poll: ${updated} update(s)`);
+}
+
+async function switchBot({ orch, rest: [state], say }: GitRequest): Promise<boolean> {
+  if (state !== "on" && state !== "off") return refuse(say, "usage: /git bot on|off");
+  await orch.bot.setOn(state === "on");
+  return reply(
+    say,
+    state === "on"
+      ? "git bot: on (it answers @luxebots in comments written from now on)"
+      : "git bot: off",
+  );
+}
+
+const GIT_HANDLERS: Readonly<Record<string, GitHandler>> = {
+  disconnect: disconnectHost,
+  on: switchHosting(true),
+  off: switchHosting(false),
+  interval: setPollInterval,
+  poll: pollNow,
+  bot: switchBot,
+};
+
+async function runGitCommand(
+  git: GitConfig,
+  orch: Orchestrator,
+  argument: string,
+  say: Say,
+): Promise<boolean> {
+  const [verb, ...rest] = words(argument);
+  if (!verb) return reply(say, await statusLines(git, orch));
+  const request: GitRequest = { git, orch, rest, say };
+  if (isProvider(verb)) return connectHost(verb, request);
+  if (!Object.hasOwn(GIT_HANDLERS, verb)) return refuse(say, USAGE);
+  return GIT_HANDLERS[verb](request);
 }
 
 export function gitCommands(git: GitConfig | null, orch: Orchestrator): Part {
   if (git === null) return unavailableCommands(["/git"]);
   return {
-    "/git": async (arg, { say }) => {
-      const [sub, ...rest] = words(arg);
-      if (!sub) {
-        return say(await statusLines(git, orch));
-      }
-      const provider = isProvider(sub) ? sub : null;
-      if (provider !== null) {
-        if (rest.length < 1 || rest.length > 2) {
-          await say(`usage: /git ${provider} <token> [url]`);
-          return false;
-        }
-        const [token, url] = rest;
-        const saved = await git.connect(provider, token, url);
-        return say(`${provider}: connected as @${saved.user} (${saved.url})`);
-      }
-      if (sub === "disconnect") {
-        const target = isProvider(rest[0]) ? rest[0] : null;
-        if (target === null) {
-          await say("usage: /git disconnect <gitlab|github>");
-          return false;
-        }
-        const removed = await git.disconnect(target);
-        return say(removed ? `${target}: disconnected` : `${target}: not connected`);
-      }
-      if (sub === "on" || sub === "off") {
-        await git.setHostingOn(sub === "on");
-        return say(`git hosting: ${sub}`);
-      }
-      if (sub === "interval") {
-        const secs = Number(rest[0]);
-        if (!rest[0] || !Number.isInteger(secs)) {
-          await say("usage: /git interval <seconds>");
-          return false;
-        }
-        await git.setPollIntervalS(secs);
-        return say(`git poll interval: ${secs}s`);
-      }
-      if (sub === "poll") {
-        const updated = await orch.pollPRs({ force: true });
-        return say(`git poll: ${updated} update(s)`);
-      }
-      if (sub === "bot") {
-        if (rest[0] !== "on" && rest[0] !== "off") {
-          await say("usage: /git bot on|off");
-          return false;
-        }
-        await orch.bot.setOn(rest[0] === "on");
-        return say(
-          rest[0] === "on"
-            ? "git bot: on (it answers @luxebots in comments written from now on)"
-            : "git bot: off",
-        );
-      }
-      await say(USAGE);
-      return false;
-    },
+    "/git": (argument: string, { say }: CommandCall): Promise<boolean> =>
+      runGitCommand(git, orch, argument, say),
   };
 }

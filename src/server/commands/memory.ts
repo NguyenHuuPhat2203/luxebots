@@ -1,4 +1,3 @@
-/** /search and /memory: what the project's log and the agents' memory hold. */
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,102 +6,149 @@ import { SEARCH, type UiLog } from "../../core/uilog.ts";
 import { exportVault } from "../../memory/export.ts";
 import type { Memory } from "../../memory/index.ts";
 import { pyRepr } from "../../std/compat.ts";
-import { type Part, partition, words } from "./part.ts";
+import { type CommandCall, type Part, partition, words } from "./part.ts";
 
-/** What `/memory` says where the project's files are on the server's disk, not here. */
-const ON_SERVER = "the agents' memory is on the server here: read and edit it in the web UI";
+interface Outcome {
+  readonly text: string;
+  readonly isRefused: boolean;
+}
 
-/** `Path.resolve().as_uri()`. */
-function asUri(p: string): string {
-  let real = path.resolve(p);
+interface FactRequest {
+  readonly graph: Memory;
+  readonly repo: string | null;
+  readonly rest: string;
+}
+
+type FactHandler = (request: FactRequest) => Outcome;
+
+const ON_SERVER: string =
+  "the agents' memory is on the server here: read and edit it in the web UI";
+const FACT_ID: RegExp = /^#?([0-9]+)$/;
+const FACT_AND_REASON: RegExp = /^#?([0-9]+)\s*(.*)$/s;
+const MIN_SEARCH_LENGTH: number = 2;
+const MAX_TITLE_LENGTH: number = 40;
+
+function done(text: string): Outcome {
+  return { text, isRefused: false };
+}
+
+function refused(text: string): Outcome {
+  return { text, isRefused: true };
+}
+
+function asUri(file: string): string {
+  return pathToFileURL(resolvedPath(path.resolve(file))).href;
+}
+
+function resolvedPath(absolute: string): string {
   try {
-    real = realpathSync.native(real);
-  } catch {
-    // a path that is not there keeps its resolved spelling
+    return realpathSync.native(absolute);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return absolute;
+    throw error;
   }
-  return pathToFileURL(real).href;
 }
 
-/** The log's lines holding `q`, newest first, each with the chat it is in. */
-function search(log: UiLog, apps: readonly string[], q: string): string {
-  if ([...q].length < 2) return "usage: /search <text> (2 characters or more)";
-  const hits = log.search(q);
-  if (hits.length === 0) return `${SEARCH}"${q}": nothing`;
-  const titles = new Map(log.chats(apps).map((c) => [c.id, c.title]));
-  const rows = hits.map((h) => {
-    const where = titles.get(h.channel) || `feature ${h.channel}`;
-    const who = h.role || (h.type === "human" ? "you" : "note");
-    return `- ${where.slice(0, 40)} · ${who}: ${words(h.text).join(" ")}`;
+function search(log: UiLog, apps: readonly string[], query: string): Outcome {
+  if ([...query].length < MIN_SEARCH_LENGTH)
+    return refused("usage: /search <text> (2 characters or more)");
+  const hits = log.search(query);
+  if (hits.length === 0) return done(`${SEARCH}"${query}": nothing`);
+  const titles = new Map(log.chats(apps).map((chat) => [chat.id, chat.title]));
+  const rows = hits.map((hit) => {
+    const where = titles.get(hit.channel) || `feature ${hit.channel}`;
+    const who = hit.role || (hit.type === "human" ? "you" : "note");
+    return `- ${where.slice(0, MAX_TITLE_LENGTH)} · ${who}: ${words(hit.text).join(" ")}`;
   });
-  return `${SEARCH}"${q}": ${hits.length}, newest first\n${rows.join("\n")}`;
+  return done(`${SEARCH}"${query}": ${hits.length}, newest first\n${rows.join("\n")}`);
 }
 
-/** The auto memory's files as the links an editor opens. */
 function fileLinks(files: readonly string[]): string {
-  return files.map((f) => `- [${path.basename(f)}](${asUri(f)})`).join("\n");
+  return files.map((file) => `- [${path.basename(file)}](${asUri(file)})`).join("\n");
 }
 
-/** `/memory rm file.md`: one of the auto memory's files. */
-function removeFile(repo: string | null, name: string): string {
-  if (repo === null) return ON_SERVER;
+function removeFile(repo: string | null, name: string): Outcome {
+  if (repo === null) return refused(ON_SERVER);
   return removeMemoryFile(repo, name) === "deleted"
-    ? `deleted ${name}`
-    : `no memory file ${pyRepr(name)} (/memory lists them)`;
+    ? done(`deleted ${name}`)
+    : refused(`no memory file ${pyRepr(name)} (/memory lists them)`);
 }
 
-/** `/memory` with no graph here: only the auto memory's files, when the repo is on this disk. */
-function filesOnly(repo: string | null): string {
-  if (repo === null) return ON_SERVER;
+function filesOnly(repo: string | null): Outcome {
+  if (repo === null) return refused(ON_SERVER);
   const files = memoryFiles(repo);
   if (files.length === 0) {
-    return "no memory yet: the agents write it as they learn about this project and you";
+    return done("no memory yet: the agents write it as they learn about this project and you");
   }
-  return `the agents' memory of this project:\n${fileLinks(files)}\nopen one to edit it, or /memory rm it`;
+  return done(
+    `the agents' memory of this project:\n${fileLinks(files)}\nopen one to edit it, or /memory rm it`,
+  );
 }
 
-/**
- * `/memory`: the team's facts in brief, and the auto memory's files as links the
- * editor opens (edit and save them there, every session reads them); `/memory <thing>`
- * shows its facts, `forget <id> [why]` retires one, `keep <id>` refuses a waiting
- * retirement, `rm <id|file.md>` deletes one,
- * `export` writes an Obsidian vault. `repo` names the memory it shows (null on a company
- * server: its files are on the server, the web UI shows them).
- */
-function memory(g: Memory | null, repo: string | null, arg: string): string {
-  const [sub, restRaw] = partition(arg.trim());
-  const rest = restRaw.trim();
-  // ponytail: ASCII digits only; Python's `\d` and int() also take other Unicode digits
-  const fact = /^#?([0-9]+)$/.exec(rest);
-  if (sub === "rm") {
-    if (!fact) return removeFile(repo, rest); // a file needs no graph
-    if (g !== null) return g.human.rm(Number(fact[1])).text;
-  }
-  if (g === null) return arg.trim() ? "memory is not available here" : filesOnly(repo);
-  switch (sub) {
-    case "forget": {
-      const m = /^#?([0-9]+)\s*(.*)$/s.exec(rest);
-      return m ? g.human.forget(Number(m[1]), m[2]).text : "usage: /memory forget <id> [why]";
-    }
-    case "keep":
-      return fact ? g.human.keep(Number(fact[1])) : "usage: /memory keep <id>";
-    case "apply":
-      return /^[0-9]+$/.test(rest) ? g.cleanup.apply(Number(rest)) : "usage: /memory apply <n>";
-    case "export": {
-      if (repo === null) return "the vault is not written on a company server";
-      const folder = path.join(projectDir(repo), "vault");
-      return (
-        `wrote ${exportVault(g.human, folder)} pages to ${folder}: open that folder as a vault in ` +
-        "Obsidian (Open folder as vault) to see the graph"
-      );
-    }
-  }
-  if (arg.trim()) return g.human.show(arg);
+function forgetFact({ graph, rest }: FactRequest): Outcome {
+  const match = FACT_AND_REASON.exec(rest);
+  if (!match) return refused("usage: /memory forget <id> [why]");
+  const outcome = graph.human.forget(Number(match[1]), match[2]);
+  return { text: outcome.text, isRefused: outcome.id === null };
+}
+
+function keepFact({ graph, rest }: FactRequest): Outcome {
+  const match = FACT_ID.exec(rest);
+  return match ? done(graph.human.keep(Number(match[1]))) : refused("usage: /memory keep <id>");
+}
+
+function applyProposal({ graph, rest }: FactRequest): Outcome {
+  return /^[0-9]+$/.test(rest)
+    ? done(graph.cleanup.apply(Number(rest)))
+    : refused("usage: /memory apply <n>");
+}
+
+function exportGraph({ graph, repo }: FactRequest): Outcome {
+  if (repo === null) return refused("the vault is not written on a company server");
+  const folder = path.join(projectDir(repo), "vault");
+  return done(
+    `wrote ${exportVault(graph.human, folder)} pages to ${folder}: open that folder as a vault in ` +
+      "Obsidian (Open folder as vault) to see the graph",
+  );
+}
+
+const FACT_HANDLERS: Readonly<Record<string, FactHandler>> = {
+  forget: forgetFact,
+  keep: keepFact,
+  apply: applyProposal,
+  export: exportGraph,
+};
+
+function overview(graph: Memory, repo: string | null): Outcome {
   const files = repo === null ? [] : memoryFiles(repo);
   const links = `\nthe auto memory's files (open one to edit it, or /memory rm it):\n${fileLinks(files)}`;
-  return g.human.overview() + (files.length > 0 ? links : "");
+  return done(graph.human.overview() + (files.length > 0 ? links : ""));
 }
 
-/** `apps`: the names of the chat apps, which tell a chat app's chat from the web's. */
+function removeMemory(graph: Memory | null, repo: string | null, rest: string): Outcome | null {
+  const fact = FACT_ID.exec(rest);
+  if (!fact) return removeFile(repo, rest);
+  if (graph === null) return null;
+  const outcome = graph.human.rm(Number(fact[1]));
+  return { text: outcome.text, isRefused: outcome.id === null };
+}
+
+function memory(graph: Memory | null, repo: string | null, argument: string): Outcome {
+  const [verb, tail] = partition(argument.trim());
+  const rest = tail.trim();
+  const removed = verb === "rm" ? removeMemory(graph, repo, rest) : null;
+  if (removed !== null) return removed;
+  if (graph === null)
+    return argument.trim() ? refused("memory is not available here") : filesOnly(repo);
+  if (Object.hasOwn(FACT_HANDLERS, verb)) return FACT_HANDLERS[verb]({ graph, repo, rest });
+  return argument.trim() ? done(graph.human.show(argument)) : overview(graph, repo);
+}
+
+async function sayOutcome(call: CommandCall, { text, isRefused }: Outcome): Promise<boolean> {
+  await call.say(text);
+  return !isRefused;
+}
+
 export function memoryCommands(
   log: UiLog,
   graph: Memory | null,
@@ -110,7 +156,9 @@ export function memoryCommands(
   apps: readonly string[],
 ): Part {
   return {
-    "/search": async (arg, { say }) => say(search(log, apps, arg)),
-    "/memory": async (arg, { say }) => say(memory(graph, repo, arg)),
+    "/search": (argument: string, call: CommandCall): Promise<boolean> =>
+      sayOutcome(call, search(log, apps, argument)),
+    "/memory": (argument: string, call: CommandCall): Promise<boolean> =>
+      sayOutcome(call, memory(graph, repo, argument)),
   };
 }
