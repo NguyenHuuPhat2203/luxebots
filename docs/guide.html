@@ -166,6 +166,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li>Do not delete <code>.luxebots/claude</code>: deleting it loses the sign-in.</li>
     </ul>
   </li>
+  <li>When a new version writes this data differently from an older one, it converts it once, at its first start. The files it changes are first copied to <code>.luxebots/pre-field-names/&lt;time&gt;/</code>. To go back, stop luxebots, copy those files back, delete <code>.luxebots/data-format</code> and run the previous version.</li>
   <li><strong>Only your account can open that folder</strong>: at start-up, luxebots closes <code>.luxebots/</code> to the other accounts on the machine (Windows: it drops inherited permissions and leaves only you, SYSTEM and Administrators). If it cannot, it prints one warning line and still runs. An agent cannot open this folder with the file-reading tool either.</li>
   <li><strong>The personal install listens only to this machine</strong>: open the web UI with <code>http://127.0.0.1:8765</code> or <code>http://localhost:8765</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
 </ul>
@@ -352,6 +353,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>On a personal install the composer has three choices. <strong>One agent</strong>: the software engineer starts right away, and you look at the change at the end. <strong>Analysis</strong>: the same agent works as a data analyst, for questions about your data (<a href="#data">Working with data</a>). <strong>Whole team</strong>: requirements, plan, code, test and ship, with your approval at the gates (the <a href="#feature">feature flow</a>).</li>
   <li>When the feature flow is off, picking <strong>Whole team</strong> says so and offers <strong>Turn it on</strong>, which is the same as <code>/settings flows on</code> (the server's admin only). The company server's web chat has no choice: it is the one agent.</li>
   <li>The choice is for the first message. In the later messages of a chat, the router decides as before; an analysis stays one.</li>
+  <li>The router is a quick first step that reads a message and decides where it goes. It is asked only when its answer could change that: the model box or the effort is on <strong>Auto</strong>, or the message is not a first <strong>Analysis</strong> or <strong>Whole team</strong> one and you have departments of your own or a mailbox, or the feature flow is on (in a later message, or while a gate waits). Otherwise the message goes straight to the developer, so the answer starts sooner.</li>
 </ul>
 <h3 id="copies">A task's own copy of the code</h3>
 <ul>
@@ -365,7 +367,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     </ul>
   </li>
   <li>If you and the task changed the same lines, nothing is written into your folder and the slip names the files. <strong>Let the agent combine them</strong> gives the agent both sides to put together in the copy; then bring it in.</li>
-  <li>The ⋯ menu of the chat has the same choices at any time, and <strong>Discard this copy</strong>, which throws the copy away with what you did not bring or push. The chat stays; its next message starts a new copy.</li>
+  <li>The ⋯ menu of the chat has the same choices at any time, and <strong>Discard this copy</strong>, which throws the copy away with what you did not bring or push. The chat stays; its next message starts a new copy. If git cannot delete the copy's branch, the chat says so.</li>
   <li>A project that is no git repository, or has no commit yet, has no copies: the task works in the folder. So do the chats of VS Code, the terminal and the chat apps.</li>
   <li>Libraries such as <code>node_modules</code> are not in a new copy. Have them installed by declaring <code>[git] setup</code> in <code>.luxebots/checks.toml</code>, for example <code>setup = ["npm", "ci"]</code>. Each copy takes that much room on the disk until you discard it (<code>projects/&lt;project&gt;/worktrees/</code> in luxebots' home).</li>
 </ul>
@@ -433,7 +435,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li id="git"><strong>Git</strong>: the chat's <a href="#changes">Changes</a>, and the history and the branches of the project in your folder. The branch button on the project's row in the left column opens the history too.
     <ul>
       <li><strong>History</strong> draws every commit with its branches, newest first, a line for each. Your folder is on the gold one. The list over it shows one branch only.</li>
-      <li id="graph"><strong>The Git graph</strong>: click a commit, or the graph button, and the history opens large beside the chat, with branches and tags, message, author and date. Click a commit there to read it, with what it changed in each file. Hide the tools at the right to give it more room.</li>
+      <li id="graph"><strong>The Git graph</strong>: click a commit, or the graph button, and the history opens large beside the chat, with branches and tags, message, author and date. Click a commit there to read it, with what it changed in each file, and copy its whole id (if the browser refuses, the button says <code>Copy failed</code>). Hide the tools at the right to give it more room.</li>
       <li><strong>Commit:</strong> files of your folder that are not committed are listed under <strong>Changes</strong>. Look at them, untick what you leave out, say what the commit is for, and press <strong>Commit</strong> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>).</li>
       <li><strong>Branches</strong>: click one to switch your folder to it, see its history, merge it into the one you are on, or delete it. <strong>New branch</strong> starts one from where you are, or from any commit (<strong>New branch here</strong>). The branch of a task's own copy leads to its task.</li>
       <li><strong>Fetch</strong> asks the remote what is new, <strong>Pull</strong> takes it, <strong>Push</strong> sends your commits, after asking you. They sign in with the GitHub or GitLab you connected, else as git does on your machine.</li>
@@ -630,7 +632,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li>Click an agent's name to see its steps.</li>
     </ul>
   </li>
-  <li>The <strong>Jobs</strong> list in the Team tab shows the background shells and the repo's checks that are running. When the Team tab is not shown, this list (and Progress, and the agents too) sits right above the composer.
+  <li>The <strong>Jobs</strong> list in the Team tab shows the background shells, the repo's checks and a feature's agents that are running, from the feature's start until it has shipped. When the Team tab is not shown, this list (and Progress, and the agents too) sits right above the composer.
     <ul>
       <li>A check shows live progress, for example <code>38 passed</code>.</li>
       <li>A finished row stays for 60 seconds.</li>
@@ -720,6 +722,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li><code>/approve</code> answers in this order: the chat's waiting tool command, then the change slip, then the one waiting gate.</li>
   <li><code>/reject &lt;reason&gt;</code> in the same order.</li>
   <li>Add an id to aim at exactly one slip, for example <code>/approve f1</code>.</li>
+  <li>A chat is offered only its own features, the ones started or last decided in it: a gate answered in your own words, <code>/approve</code> without an id and <code>/retry</code> without an id are about those. Reach another chat's feature by naming its id or through its card.</li>
 </ul>
 </section>
 
@@ -800,6 +803,7 @@ max_files = 10</code></pre>
   <li>The <strong>done</strong> gate's card sums the work up: each change with its files and checks, what each reviewer said, what is left open and the cost. It says what your approval does: finish the feature, or push it and open its MR/PR.</li>
   <li>Approving the <strong>done</strong> gate: a note says the feature is done and deploying is up to you (the harness deploys nothing). Asking for changes at it (or <code>/reject &lt;feature&gt; &lt;reason&gt;</code>) starts a fix round: the tech-lead plans the change you asked for, and the feature comes back to the done gate. Rejecting it with no reason (<code>/reject &lt;feature&gt;</code>) ends the feature in the state <strong>declined</strong>, which differs from <strong>halted</strong>, a stop because something broke; the bell does not list a declined feature as a stopped feature.</li>
   <li>A feature that runs in a worktree (when <a href="#git">Git hosting</a> is on): approving the <strong>done</strong> gate makes luxebots commit, push and open a Merge/Pull Request instead of ending at once.</li>
+  <li>An agent's run that fails for a passing reason, such as an error of the model's provider or an answer that is not in the form asked for, is tried again a few times before the feature stops; the chat says each time.</li>
   <li><strong>A feature that stopped</strong> (an agent failed, you stopped one of its tasks, or it went over its cost limit) is listed under <strong>Stopped</strong> in the Team tab with its reason. <strong>Retry</strong>, or <code>/retry &lt;feature&gt;</code>, starts again only what failed; everything already done is kept. Over the cost limit, a retry lets it spend that much again.</li>
   <li><strong>Cancel</strong>, or <code>/cancel &lt;feature&gt; [why]</code>, ends a feature you no longer want: its agents stop, files of changes you have not approved are put back, and it ends <strong>declined</strong>.</li>
   <li><strong>Make urgent</strong> in the Team tab, or <code>/urgent &lt;feature&gt;</code>, puts a feature ahead of the others when its agents have to wait for a place. <code>/urgent &lt;feature&gt; off</code> puts it back in turn.</li>
@@ -875,7 +879,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
   <li>The command runs in the run's own <strong>git worktree</strong>, on the new branch <code>autoresearch/&lt;id&gt;</code> cut from the committed HEAD of the repo (what is not committed in your checkout is not in it). It must print a line <code>METRIC &lt;name&gt;=&lt;number&gt;</code>; the last such line counts. A command that crashes, or prints no such line, is a failed try, never a guessed number.</li>
   <li>The number is measured once before the first try (the baseline). A try that improves on the best so far is committed by luxebots (<code>autoresearch(&lt;id&gt;): &lt;what it tried&gt; (&lt;name&gt;=&lt;value&gt;)</code>); a try that does not, crashes or prints no line is put back, new files included. The developer never commits and keeps its own conversation, so it remembers what it tried; each turn is shown the earlier tries.</li>
   <li>The run ends after N tries, when the budget is spent, after three failed tries in a row, or on <code>/autoresearch stop</code>. The chat gets one line per try (<code>#3 latency_ms=812 kept</code>) and, at the end, a summary: the baseline and the best value, the kept commits, the branch and how to look (<code>git log autoresearch/&lt;id&gt;</code>).</li>
-  <li><strong>luxebots never merges or pushes this branch.</strong> Merge it yourself, or <code>/autoresearch discard</code>. One run per repo at a time; a finished run stays (its branch and worktree) until you discard it. A restart of luxebots ends a run that is going; the commits it kept stay on the branch.</li>
+  <li><strong>luxebots never merges or pushes this branch.</strong> Merge it yourself, or <code>/autoresearch discard</code>. One run per repo at a time; a finished run stays (its branch and worktree) until you discard it (the answer says so if git cannot delete the branch). A restart of luxebots ends a run that is going; the commits it kept stay on the branch.</li>
   <li>The repo must be a git repository and trusted (<code>/trust on</code>), since the command runs its code. The developer works with the chat's approval mode, reads only inside the worktree, and has no web. On a company server the command is for the admin and is not available (the repo is not on the server).</li>
 </ul>
 </section>
@@ -905,6 +909,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><strong>Scorecard</strong></td><td class="wrap">The numbers of <code>/stats</code> and the proposals of <code>/retro</code>. <strong>Refresh</strong> asks the model again and costs a little money.</td></tr>
   </tbody>
 </table>
+<p>When a command sent by a form or button here is refused, the card shows the answer as a refusal and a form keeps what you typed, so you can correct it and send it again.</p>
 <p>You can also type a command, for example <code>/settings software-engineer opus high</code> (the chat's developer is the role <code>software-engineer</code>) or <code>/settings review haiku</code>. A read-only role can run on OpenAI, if the machine has the Codex CLI installed and signed in or an OpenAI key is kept: <code>/settings tech-lead openai</code>, or <code>openai/&lt;model&gt;</code>. It can also run on Google, through the Antigravity CLI (<code>agy</code>) signed in or with a Google API key from Google AI Studio kept in Settings › Connections › <strong>Keys &amp; tokens</strong> (never in VS Code or a chat app; the key is checked with Google before it is kept and never shown again): <code>/settings quality-assurance google</code>, or <code>google/&lt;model&gt;</code> (<code>gemini-4-hydrogen</code>, <code>gemini-4-neon</code>, <code>gemini-4-carbon</code>). A role on Google cannot write, run a command, open a URL or read luxebots' own files; with a key its cost is counted from Google's price list. <code>/settings</code> with nothing after it prints the current settings.</p>
 
 <h3 id="secrets">Keys and tokens</h3>
@@ -1119,7 +1124,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
     <ol>
       <li>Go to Your Apps › Create New App › From a manifest, paste <code>docs/slack-app-manifest.json</code>, then install it into the workspace.</li>
       <li>Get the App-Level Token with the scope <code>connections:write</code> (<code>xapp-…</code>) and the Bot User OAuth Token (<code>xoxb-…</code>).</li>
-      <li>Paste both into one box, separated by a space.</li>
+      <li>Paste both into one box, separated by a space, in either order (the same with <code>/slack token</code>); the bot connects once.</li>
       <li>In a channel, <code>@mention</code> the bot to open a read-only guest thread (follow-ups need no mention). Use <code>/slack channel add &lt;channel id&gt;</code> (<code>remove</code> to close) to open a working channel where allowed users have code written while approvals stay in the web UI. Not on a company server: there the bot answers only in direct messages.</li>
       <li>On a company server, the admin maps each Slack member to a server user with <code>/slack map &lt;member id&gt; &lt;user&gt;</code> (or the card's <strong>Map user</strong> form; <strong>Unmap</strong> removes it). Mapped users message the bot in its <strong>Messages</strong> tab to reach their own projects. Allowing someone who is not mapped yet only lets them in: they still cannot talk until an admin maps them.</li>
     </ol>
@@ -1138,6 +1143,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
   <li>Each message is one developer turn, like the web chat. Typing while a turn runs is a steer.</li>
   <li>Stop a turn: <code>/stop</code> or the <strong>Stop</strong> button. In a Slack thread the reply streams as it is written, and the bot posts a separate <strong>Stop</strong> message under it that goes away when the reply ends; a Slack direct message shows one message with the button instead of streaming.</li>
   <li>Change repo: <code>/repo</code> lists, <code>/repo &lt;n&gt;</code> switches. <code>/repo</code> and <code>/stop</code> are listed by <code>/help</code> and in the command palette; typed anywhere but a chat app's chat, they say they work there.</li>
+  <li>On a personal install a chat app stays on the project picked with <code>/repo</code>, whatever you open on the web afterwards, until luxebots restarts; then it is back on the folder luxebots started in. <code>/repo</code> also switches the web page to that project.</li>
   <li><strong>Slips</strong> have buttons: a tool slip has Approve, "Approve &lt;tool&gt; for this chat" and Deny; a change slip and a gate have Approve and Reject. Reject asks for a reason: on Telegram and Discord, the next message you type is the reason; on Slack, a dialog opens for you to type it.</li>
   <li>luxebots' <code>/</code> commands can be typed, except sign-in (<code>/login</code>, <code>/logout</code>) and the <code>/telegram</code>, <code>/discord</code>, <code>/slack</code> commands: type those on the web.</li>
   <li>Slack uses one command <code>/lux</code>, for example <code>/lux approve f1</code> or <code>/lux stop</code> (a bare <code>/lux</code> is <code>/help</code>), and only in direct messages with the bot.</li>
@@ -1273,6 +1279,7 @@ npm run serve                       <span class="c"># port 8765; refuses to run 
   <li>A tab that is not shown is not built (except Chat): switch away from Changes or Browser and come back and it reloads, losing the open diff and any address typed without pressing <kbd>Enter</kbd>.</li>
   <li>In a web browser, the Browser tab cannot show an app that sends <code>X-Frame-Options</code> or <code>frame-ancestors</code> (a white frame): use <strong>Open in a tab</strong>. It only accepts an app on the machine that runs the server.</li>
   <li>A narrow window (up to 900px) cannot drag and drop tabs.</li>
+  <li>The server accepts a request only up to a size limit (a message with its attached files has far more room than other requests). A larger one is refused with a message that names the limit.</li>
   <li>Terminal: no images, cannot join the company server, and a message missed while the connection was down is not replayed (the chat says <code>connection lost, retrying</code> when the connection drops, then reads the state again when it is back).</li>
   <li>Export: redaction lowers the risk and is no guarantee (see <a href="#tools">Search, memory, retro, skills</a>); a secret that luxebots does not keep and that is not shaped like a known credential, a person's name, a postal address and words that say something private are not found. A reply's markdown is kept in the Markdown file and shown as plain text (with its code blocks) in the HTML page.</li>
 </ul>
