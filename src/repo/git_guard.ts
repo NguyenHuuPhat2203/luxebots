@@ -1,28 +1,21 @@
-/**
- * What a shell command would do with git, read without running it: `gitGuard` gives the refusal an
- * agent reads when its command would write to the repo or the human's history, and null when it
- * is free to run. Pure; the Claude brain asks it before each Bash and PowerShell call.
- */
-
 export type Shell = "bash" | "powershell";
 
 const MENTIONS_GIT = /git/i;
 
-/** Words that start a command in a shell's grammar but are not the command. */
 const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "&"]);
 const ASSIGNMENT = /^\$?([A-Za-z_][\w:]*)\+?=/;
 
-// ---- reading the command: words, one list per simple command ----
-
-interface Parsed {
-  /** the simple commands, each as its words (quotes and escapes taken off) */
-  readonly cmds: string[][];
-  /** the text of every `$( )` and backtick found inside double quotes */
-  readonly subs: string[];
+interface ParsedCommand {
+  readonly commands: string[][];
+  readonly substitutions: string[];
 }
 
-/** Index of the `)` that closes the `(` at `open`, or -1. */
-function closing(text: string, open: number): number {
+interface Scanned {
+  readonly value: string;
+  readonly end: number;
+}
+
+function closingParenIndex(text: string, open: number): number {
   let depth = 0;
   for (let i = open; i < text.length; i++) {
     if (text[i] === "(") depth++;
@@ -31,124 +24,171 @@ function closing(text: string, open: number): number {
   return -1;
 }
 
-/** The text of the double-quoted string at `from` and the index of its closing quote, or null. */
-function dquote(
+function substitutionAt(text: string, position: number, shell: Shell): Scanned | null {
+  if (text[position] === "$") {
+    const end = closingParenIndex(text, position + 1);
+    return end < 0 ? null : { value: text.slice(position + 2, end), end };
+  }
+  if (shell === "powershell") return null;
+  const end = text.indexOf("`", position + 1);
+  return end < 0 ? null : { value: text.slice(position + 1, end), end };
+}
+
+function startsSubstitution(text: string, position: number, shell: Shell): boolean {
+  if (text[position] === "$") return text[position + 1] === "(";
+  return text[position] === "`" && shell === "bash";
+}
+
+function escapedInQuotes(text: string, position: number, shell: Shell): Scanned | null {
+  const next = text[position + 1];
+  if (next === undefined) return null;
+  if (shell === "bash" && !'$`"\\\n'.includes(next))
+    return { value: text[position], end: position };
+  return { value: next === "\n" ? "" : next, end: position + 1 };
+}
+
+function quotedSubstitution(
+  text: string,
+  start: number,
+  { shell, substitutions }: { shell: Shell; substitutions: string[] },
+): Scanned | null {
+  const script = substitutionAt(text, start, shell);
+  if (script === null) return null;
+  substitutions.push(script.value);
+  return { value: "$", end: script.end };
+}
+
+function readDoubleQuoted(
   text: string,
   from: number,
-  powershell: boolean,
-  subs: string[],
-): [string, number] | null {
+  { shell, substitutions }: { shell: Shell; substitutions: string[] },
+): Scanned | null {
+  const escapeMark = shell === "powershell" ? "`" : "\\";
   let value = "";
   for (let i = from + 1; i < text.length; i++) {
-    const c = text[i] as string;
-    if (c === '"') return [value, i];
-    if (c === (powershell ? "`" : "\\")) {
-      const next = text[i + 1];
-      if (next === undefined) return null;
-      if (powershell || '$`"\\\n'.includes(next)) {
-        value += next === "\n" ? "" : next;
-        i++;
-      } else value += c;
-    } else if (c === "$" && text[i + 1] === "(") {
-      const end = closing(text, i + 1);
-      if (end < 0) return null;
-      subs.push(text.slice(i + 2, end));
-      value += "$"; // a word made by a substitution stays recognisable as dynamic
-      i = end;
-    } else if (c === "`" && !powershell) {
-      const end = text.indexOf("`", i + 1);
-      if (end < 0) return null;
-      subs.push(text.slice(i + 1, end));
-      value += "$";
-      i = end;
-    } else value += c;
+    if (text[i] === '"') return { value, end: i };
+    let part: Scanned | null = { value: text[i], end: i };
+    if (text[i] === escapeMark) part = escapedInQuotes(text, i, shell);
+    else if (startsSubstitution(text, i, shell)) {
+      part = quotedSubstitution(text, i, { shell, substitutions });
+    }
+    if (part === null) return null;
+    value += part.value;
+    i = part.end;
   }
   return null;
 }
 
-/**
- * `text` split into simple commands at `; & | ( ) { }` (PowerShell), backticks (bash) and
- * newlines, redirections left out. Null when a quote or a `$(` is left open.
- * ponytail: the body of a here-document is read as commands, so a document with a git command on
- * a line is refused; skip the body up to its delimiter if that ever bites.
- */
-function parse(text: string, shell: Shell): Parsed | null {
-  const powershell = shell === "powershell";
-  const esc = powershell ? "`" : "\\";
-  const separators = powershell ? ";&|()\n{}" : ";&|()\n`";
-  const cmds: string[][] = [];
-  const subs: string[] = [];
-  let cmd: string[] = [];
-  let word = "";
-  let started = false; // a word is open, even an empty one (`''`)
-  let target = false; // the next word is a redirection's file
-  const endWord = () => {
-    if (started) {
-      if (!target) cmd.push(word);
-      target = false;
-    }
-    word = "";
-    started = false;
-  };
-  const endCmd = () => {
-    endWord();
-    if (cmd.length > 0) cmds.push(cmd);
-    cmd = [];
-    target = false;
-  };
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i] as string;
-    if (c === "'") {
-      const end = text.indexOf("'", i + 1);
-      if (end < 0) return null;
-      word += text.slice(i + 1, end);
-      started = true;
-      i = end;
-    } else if (c === '"') {
-      const quoted = dquote(text, i, powershell, subs);
-      if (quoted === null) return null;
-      word += quoted[0];
-      started = true;
-      i = quoted[1];
-    } else if (c === esc) {
-      const next = text[i + 1];
-      if (next === undefined) break;
-      if (next !== "\n") {
-        word += next;
-        started = true;
-      }
-      i++;
-    } else if (c === "#" && !started) {
-      const end = text.indexOf("\n", i);
-      if (end < 0) break;
-      i = end - 1;
-    } else if (c === "<" || c === ">") {
-      if (text[i + 1] === "(") {
-        endWord(); // `<( )`: the paren starts a command
-        continue;
-      }
-      if (/^\d*$/.test(word)) {
-        word = ""; // the `2` of `2>`
-        started = false;
-      } else endWord();
-      while (text[i + 1] === c) i++;
-      if (text[i + 1] === "&" || (c === ">" && text[i + 1] === "|")) i++;
-      target = true;
-    } else if (separators.includes(c)) endCmd();
-    else if (/\s/.test(c)) endWord();
-    else {
-      word += c;
-      started = true;
-    }
+class CommandLexer {
+  private readonly text: string;
+  private readonly shell: Shell;
+  private readonly escapeMark: string;
+  private readonly separators: string;
+  private readonly commands: string[][] = [];
+  private readonly substitutions: string[] = [];
+  private command: string[] = [];
+  private word = "";
+  private isWordOpen = false;
+  private isRedirectTarget = false;
+
+  constructor(text: string, shell: Shell) {
+    this.text = text;
+    this.shell = shell;
+    this.escapeMark = shell === "powershell" ? "`" : "\\";
+    this.separators = shell === "powershell" ? ";&|()\n{}" : ";&|()\n`";
   }
-  endCmd();
-  return { cmds, subs };
+
+  read(): ParsedCommand | null {
+    let position = 0;
+    while (position < this.text.length) {
+      const next = this.step(position);
+      if (next === null) return null;
+      position = next;
+    }
+    this.endCommand();
+    return { commands: this.commands, substitutions: this.substitutions };
+  }
+
+  private step(position: number): number | null {
+    const char = this.text[position];
+    if (char === "'") return this.singleQuoted(position);
+    if (char === '"') return this.doubleQuoted(position);
+    if (char === this.escapeMark) return this.escaped(position);
+    if (char === "#" && !this.isWordOpen) return this.comment(position);
+    if (char === "<" || char === ">") return this.redirect(position);
+    if (this.separators.includes(char)) this.endCommand();
+    else if (/\s/.test(char)) this.endWord();
+    else this.append(char);
+    return position + 1;
+  }
+
+  private append(part: string): void {
+    this.word += part;
+    this.isWordOpen = true;
+  }
+
+  private singleQuoted(position: number): number | null {
+    const end = this.text.indexOf("'", position + 1);
+    if (end < 0) return null;
+    this.append(this.text.slice(position + 1, end));
+    return end + 1;
+  }
+
+  private doubleQuoted(position: number): number | null {
+    const { shell, substitutions } = this;
+    const quoted = readDoubleQuoted(this.text, position, { shell, substitutions });
+    if (quoted === null) return null;
+    this.append(quoted.value);
+    return quoted.end + 1;
+  }
+
+  private escaped(position: number): number {
+    const next = this.text[position + 1];
+    if (next === undefined) return this.text.length;
+    if (next !== "\n") this.append(next);
+    return position + 2;
+  }
+
+  private comment(position: number): number {
+    const end = this.text.indexOf("\n", position);
+    return end < 0 ? this.text.length : end;
+  }
+
+  private redirect(position: number): number {
+    const mark = this.text[position];
+    if (this.text[position + 1] === "(") {
+      this.endWord();
+      return position + 1;
+    }
+    if (/^\d*$/.test(this.word)) {
+      this.word = "";
+      this.isWordOpen = false;
+    } else this.endWord();
+    let last = position;
+    while (this.text[last + 1] === mark) last++;
+    if (this.text[last + 1] === "&" || (mark === ">" && this.text[last + 1] === "|")) last++;
+    this.isRedirectTarget = true;
+    return last + 1;
+  }
+
+  private endWord(): void {
+    if (this.isWordOpen) {
+      if (!this.isRedirectTarget) this.command.push(this.word);
+      this.isRedirectTarget = false;
+    }
+    this.word = "";
+    this.isWordOpen = false;
+  }
+
+  private endCommand(): void {
+    this.endWord();
+    if (this.command.length > 0) this.commands.push(this.command);
+    this.command = [];
+    this.isRedirectTarget = false;
+  }
 }
 
-// ---- git itself ----
-
 const PUBLISHES = new Set(["push", "commit"]);
-/** What the spec of the refusals names and git has no read-only form of. */
 const WRITES = new Set([
   "reset",
   "checkout",
@@ -206,74 +246,101 @@ const READS = new Set([
   "version",
 ]);
 
-const operands = (args: string[]) => args.filter((a) => !a.startsWith("-"));
+function operandsOf(args: string[]): string[] {
+  return args.filter((arg) => !arg.startsWith("-"));
+}
 
-/** A listing form: every flag is one of `ok`, and an operand is a pattern only beside a `pattern` flag. */
-function lists(args: string[], ok: RegExp, pattern: RegExp): boolean {
-  const flags = args.filter((a) => a.startsWith("-"));
+interface Listing {
+  readonly allowed: RegExp;
+  readonly pattern: RegExp;
+}
+
+function onlyLists(args: string[], { allowed, pattern }: Listing): boolean {
+  const flags = args.filter((arg) => arg.startsWith("-"));
   return (
-    flags.every((f) => ok.test(f)) &&
-    (flags.length === args.length || flags.some((f) => pattern.test(f)))
+    flags.every((flag) => allowed.test(flag)) &&
+    (flags.length === args.length || flags.some((flag) => pattern.test(flag)))
   );
 }
 
-const BRANCH_OK =
-  /^(--(list|all|remotes|verbose|show-current|(no-)?contains|(no-)?merged|points-at|sort|format|(no-)?column|(no-)?color|(no-)?abbrev|ignore-case|quiet)(=.*)?|-[arvliq]+)$/;
-const BRANCH_PATTERN = /^(--(list|(no-)?contains|(no-)?merged|points-at)(=.*)?|-[a-z]*l[a-z]*)$/;
-const TAG_OK =
-  /^(--(list|(no-)?contains|(no-)?merged|points-at|sort|format|(no-)?column|(no-)?color|ignore-case|verify)(=.*)?|-[linv\d]+)$/;
-const TAG_PATTERN =
-  /^(--(list|(no-)?contains|(no-)?merged|points-at|verify)(=.*)?|-[a-z\d]*[lv][a-z\d]*)$/;
+const BRANCH_LISTING: Listing = {
+  allowed:
+    /^(--(list|all|remotes|verbose|show-current|(no-)?contains|(no-)?merged|points-at|sort|format|(no-)?column|(no-)?color|(no-)?abbrev|ignore-case|quiet)(=.*)?|-[arvliq]+)$/,
+  pattern: /^(--(list|(no-)?contains|(no-)?merged|points-at)(=.*)?|-[a-z]*l[a-z]*)$/,
+};
+const TAG_LISTING: Listing = {
+  allowed:
+    /^(--(list|(no-)?contains|(no-)?merged|points-at|sort|format|(no-)?column|(no-)?color|ignore-case|verify)(=.*)?|-[linv\d]+)$/,
+  pattern: /^(--(list|(no-)?contains|(no-)?merged|points-at|verify)(=.*)?|-[a-z\d]*[lv][a-z\d]*)$/,
+};
 const CONFIG_WRITE =
   /^(--(add|unset|unset-all|replace-all|rename-section|remove-section|edit)|-e)$/;
 const CONFIG_GET = /^(--get[\w-]*|--list|-l)$/;
 const RUNS_PROGRAM = /^(--(upload-pack|receive-pack|exec)(=.*)?|--update-head-ok|-u)$/;
 
-/** The subcommands that read or write by their options: whether these arguments only read. */
-const CHECKED = new Map<string, (args: string[]) => boolean>([
-  ["branch", (a) => lists(a, BRANCH_OK, BRANCH_PATTERN)],
-  ["tag", (a) => lists(a, TAG_OK, TAG_PATTERN)],
-  ["stash", (a) => a[0] === "list" || a[0] === "show"],
-  ["worktree", (a) => a[0] === "list"],
+function isOneOf(word: string | undefined, allowed: readonly (string | undefined)[]): boolean {
+  return allowed.includes(word);
+}
+
+function onlyReadsRemotes(args: string[]): boolean {
+  const hasOnlyVerbose = args.every(
+    (arg) => !arg.startsWith("-") || arg === "-v" || arg === "--verbose",
+  );
+  return hasOnlyVerbose && isOneOf(operandsOf(args)[0], [undefined, "show", "get-url"]);
+}
+
+function onlyReadsConfig(args: string[]): boolean {
+  if (args.some((arg) => CONFIG_WRITE.test(arg))) return false;
+  const shows = args.some((arg) => arg.startsWith("--show-"));
+  const operands = operandsOf(args);
+  return (
+    args.some((arg) => CONFIG_GET.test(arg)) ||
+    operands[0] === "get" ||
+    operands[0] === "list" ||
+    (shows && operands.length <= 1)
+  );
+}
+
+function onlyReadsNotes(args: string[]): boolean {
+  const hasOnlyRef = args.every((arg) => !arg.startsWith("-") || /^--ref(=|$)/.test(arg));
+  return hasOnlyRef && isOneOf(operandsOf(args)[0], [undefined, "list", "show", "get-ref"]);
+}
+
+function runsNoProgram(args: string[]): boolean {
+  return !args.some((arg) => RUNS_PROGRAM.test(arg));
+}
+
+type ReadCheck = (args: string[]) => boolean;
+
+const CHECKED_BY_ARGUMENTS: ReadonlyMap<string, ReadCheck> = new Map<string, ReadCheck>([
+  ["branch", (args: string[]): boolean => onlyLists(args, BRANCH_LISTING)],
+  ["tag", (args: string[]): boolean => onlyLists(args, TAG_LISTING)],
+  ["stash", (args: string[]): boolean => args[0] === "list" || args[0] === "show"],
+  ["worktree", (args: string[]): boolean => args[0] === "list"],
+  ["remote", onlyReadsRemotes],
+  ["config", onlyReadsConfig],
   [
-    "remote",
-    (a) =>
-      a.every((x) => !x.startsWith("-") || x === "-v" || x === "--verbose") &&
-      [undefined, "show", "get-url"].includes(operands(a)[0]),
+    "submodule",
+    (args: string[]): boolean => isOneOf(operandsOf(args)[0], [undefined, "status", "summary"]),
   ],
+  ["reflog", (args: string[]): boolean => args[0] !== "expire" && args[0] !== "delete"],
+  ["notes", onlyReadsNotes],
   [
-    "config",
-    (a) => {
-      const shows = a.some((x) => x.startsWith("--show-"));
-      const first = operands(a);
-      return (
-        !a.some((x) => CONFIG_WRITE.test(x)) &&
-        (a.some((x) => CONFIG_GET.test(x)) ||
-          first[0] === "get" ||
-          first[0] === "list" ||
-          (shows && first.length <= 1))
-      );
-    },
+    "apply",
+    (args: string[]): boolean => !args.some((arg) => /^(--(index|cached|3way)|-3)$/.test(arg)),
   ],
-  ["submodule", (a) => [undefined, "status", "summary"].includes(operands(a)[0])],
-  ["reflog", (a) => a[0] !== "expire" && a[0] !== "delete"],
+  ["fetch", runsNoProgram],
+  ["ls-remote", runsNoProgram],
   [
-    "notes",
-    (a) =>
-      a.every((x) => !x.startsWith("-") || /^--ref(=|$)/.test(x)) &&
-      [undefined, "list", "show", "get-ref"].includes(operands(a)[0]),
+    "grep",
+    (args: string[]): boolean =>
+      !args.some((arg) => /^(--open-files-in-pager.*|-[A-Za-z]*O.*)$/.test(arg)),
   ],
-  ["apply", (a) => !a.some((x) => /^(--(index|cached|3way)|-3)$/.test(x))],
-  ["fetch", (a) => !a.some((x) => RUNS_PROGRAM.test(x))],
-  ["ls-remote", (a) => !a.some((x) => RUNS_PROGRAM.test(x))],
-  ["grep", (a) => !a.some((x) => /^(--open-files-in-pager.*|-[A-Za-z]*O.*)$/.test(x))],
 ]);
 
-/** Config keys that make git run a program or load more config. */
 const RUNS_CONFIG =
   /^(alias\..+|core\.(hookspath|fsmonitor|sshcommand|pager|editor|askpass|gitproxy)|credential(\..+)?\.helper|diff\.external|diff\..+\.(textconv|command)|pager\..+|filter\..+\.(clean|smudge|process)|gpg(\..+)?\.program|sequence\.editor|merge\..+\.driver|include\.path|includeif\..+\.path|uploadpack\.packobjecthook|protocol\.ext\.allow)$/;
-/** Variables of the environment that do the same. */
-const RUNS_ENV =
+const RUNS_ENVIRONMENT =
   /^GIT_(SSH|SSH_COMMAND|PAGER|EXTERNAL_DIFF|ASKPASS|EDITOR|SEQUENCE_EDITOR|PROXY_COMMAND|EXEC_PATH|CONFIG\w*)$/i;
 
 const GLOBAL_WITH_VALUE = new Set([
@@ -287,254 +354,289 @@ const GLOBAL_WITH_VALUE = new Set([
 const GLOBAL_FLAG =
   /^(--no-pager|-p|--paginate|-P|--bare|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks|--no-lazy-fetch|--exec-path(=.*)?|--html-path|--man-path|--info-path|--list-cmds=.*|--version|-v|--help|-h)$/;
 
-const LEAVES = "luxebots leaves that to the human";
-const runsProgram = (what: string) => `${what} can make git run any program: ${LEAVES}`;
+const LEFT_TO_HUMAN = "luxebots leaves that to the human";
 
-function judgeSub(sub: string, args: string[]): string | null {
-  if (READS.has(sub) || CHECKED.get(sub)?.(args)) return null;
-  if (PUBLISHES.has(sub)) {
-    return `git ${sub} is the harness's: luxebots ships and commits the work itself, after the human approves`;
-  }
-  if (WRITES.has(sub)) {
-    return `git ${sub} changes the repo's history or files outside your edits: ${LEAVES}`;
-  }
-  if (CHECKED.has(sub)) {
-    return `git ${sub} in that form changes the repo or runs a program outside your edits: ${LEAVES}`;
-  }
-  return `git ${sub} is not a git command luxebots lets an agent run: ${LEAVES}`;
+function runsProgramRefusal(what: string): string {
+  return `${what} can make git run any program: ${LEFT_TO_HUMAN}`;
 }
 
-/** `args` of one `git` call (`env`: the variables set for it); `fed`: more of its args come from a pipe. */
-function judgeGit(args: string[], env: string[], fed: boolean): string | null {
-  const bad = env.find((e) => RUNS_ENV.test(e));
-  if (bad !== undefined) return runsProgram(`git with ${bad} set`);
-  let i = 0;
-  for (; i < args.length; i++) {
-    const a = args[i] as string;
-    if (!a.startsWith("-")) break;
-    const eq = a.indexOf("=");
-    const flag = eq < 0 ? a : a.slice(0, eq);
-    if (flag === "-c" || flag === "--config-env") {
-      const setting = eq < 0 || flag === "-c" ? args[++i] : a.slice(eq + 1);
-      const key = (setting ?? "").split("=")[0]?.toLowerCase() ?? "";
-      if (RUNS_CONFIG.test(key)) return runsProgram(`git ${flag} ${key}`);
-    } else if (GLOBAL_WITH_VALUE.has(flag)) {
-      if (eq < 0) i++;
-    } else if (!GLOBAL_FLAG.test(a)) {
-      return `git ${a} is not a git option luxebots lets an agent use: ${LEAVES}`;
-    }
+function refusalForSubcommand(subcommand: string, args: string[]): string | null {
+  if (READS.has(subcommand) || CHECKED_BY_ARGUMENTS.get(subcommand)?.(args)) return null;
+  if (PUBLISHES.has(subcommand)) {
+    return `git ${subcommand} is the harness's: luxebots ships and commits the work itself, after the human approves`;
   }
-  const sub = args[i];
-  if (sub === undefined) return fed ? `git with its subcommand from a pipe: ${LEAVES}` : null;
-  return judgeSub(sub, args.slice(i + 1));
+  if (WRITES.has(subcommand)) {
+    return `git ${subcommand} changes the repo's history or files outside your edits: ${LEFT_TO_HUMAN}`;
+  }
+  if (CHECKED_BY_ARGUMENTS.has(subcommand)) {
+    return `git ${subcommand} in that form changes the repo or runs a program outside your edits: ${LEFT_TO_HUMAN}`;
+  }
+  return `git ${subcommand} is not a git command luxebots lets an agent run: ${LEFT_TO_HUMAN}`;
 }
 
-// ---- what runs another command ----
+interface GlobalOption {
+  readonly refusal: string | null;
+  readonly wordsUsed: number;
+}
+
+function configOption(args: string[], position: number, flag: string): GlobalOption {
+  const arg = args[position];
+  const equals = arg.indexOf("=");
+  const takesNext = equals < 0 || flag === "-c";
+  const setting = takesNext ? args[position + 1] : arg.slice(equals + 1);
+  const key = (setting ?? "").split("=")[0]?.toLowerCase() ?? "";
+  const refusal = RUNS_CONFIG.test(key) ? runsProgramRefusal(`git ${flag} ${key}`) : null;
+  return { refusal, wordsUsed: takesNext ? 2 : 1 };
+}
+
+function readGlobalOption(args: string[], position: number): GlobalOption {
+  const arg = args[position];
+  const equals = arg.indexOf("=");
+  const flag = equals < 0 ? arg : arg.slice(0, equals);
+  if (flag === "-c" || flag === "--config-env") return configOption(args, position, flag);
+  if (GLOBAL_WITH_VALUE.has(flag)) return { refusal: null, wordsUsed: equals < 0 ? 2 : 1 };
+  const refusal = GLOBAL_FLAG.test(arg)
+    ? null
+    : `git ${arg} is not a git option luxebots lets an agent use: ${LEFT_TO_HUMAN}`;
+  return { refusal, wordsUsed: 1 };
+}
+
+interface GitInvocation {
+  readonly args: string[];
+  readonly environment: string[];
+  readonly isFedByPipe: boolean;
+}
+
+function refusalForGit({ args, environment, isFedByPipe }: GitInvocation): string | null {
+  const risky = environment.find((name) => RUNS_ENVIRONMENT.test(name));
+  if (risky !== undefined) return runsProgramRefusal(`git with ${risky} set`);
+  let position = 0;
+  while (position < args.length && args[position].startsWith("-")) {
+    const { refusal, wordsUsed } = readGlobalOption(args, position);
+    if (refusal !== null) return refusal;
+    position += wordsUsed;
+  }
+  const subcommand = args[position];
+  if (subcommand !== undefined) {
+    return refusalForSubcommand(subcommand, args.slice(position + 1));
+  }
+  return isFedByPipe ? `git with its subcommand from a pipe: ${LEFT_TO_HUMAN}` : null;
+}
 
 interface Scope {
   readonly shell: Shell;
-  /** the text being read: what a word that cannot be read is judged by */
   readonly text: string;
 }
-type Runner = (args: string[], at: Scope) => string | null;
+type Runner = (args: string[], scope: Scope) => string | null;
 
-/** `args` without the leading options; `withValue` are the ones that take the next word. */
 function skipOptions(args: string[], withValue: string[]): string[] {
-  let i = 0;
-  while (i < args.length && (args[i] as string).startsWith("-")) {
-    if (args[i] === "--") {
-      i++;
+  let position = 0;
+  while (position < args.length && args[position].startsWith("-")) {
+    if (args[position] === "--") {
+      position++;
       break;
     }
-    i += withValue.includes(args[i] as string) ? 2 : 1;
+    position += withValue.includes(args[position]) ? 2 : 1;
   }
-  return args.slice(i);
+  return args.slice(position);
 }
 
-/** A command that runs the rest of its line (`drop`: words before that command). */
-const wrapper =
-  (withValue: string[], drop = 0, fed = false): Runner =>
-  (args, at) =>
-    judge(skipOptions(args, withValue).slice(drop), at, fed);
+interface WrappedShape {
+  readonly droppedWords?: number;
+  readonly isFedByPipe?: boolean;
+}
 
-/** Words a shell runs: one word is a script, several are a command already split. */
-const run = (words: string[], at: Scope, shell: Shell) =>
-  words.length === 1 ? gitGuard(words[0] as string, shell) : judge(words, at);
+function wrapper(
+  withValue: string[],
+  { droppedWords = 0, isFedByPipe = false }: WrappedShape = {},
+): Runner {
+  return (args: string[], scope: Scope): string | null =>
+    refusalForCommand(skipOptions(args, withValue).slice(droppedWords), scope, isFedByPipe);
+}
 
-/** `bash -c <script>`; a shell that reads its script from a pipe is judged by what the text says. */
-const unixShell: Runner = (args, at) => {
+function refusalForWords(words: string[], scope: Scope, shell: Shell): string | null {
+  return words.length === 1 ? gitGuard(words[0], shell) : refusalForCommand(words, scope);
+}
+
+function unixShell(args: string[], scope: Scope): string | null {
   for (let i = 0; i < args.length; i++) {
-    const a = args[i] as string;
-    if (!/^[-+]/.test(a) || a === "--") return null; // a script file
-    if (/^-[a-zA-Z]*c/.test(a))
-      return args[i + 1] === undefined ? null : gitGuard(args[i + 1] as string, "bash");
-    if (/^[-+][oO]$/.test(a)) i++;
+    const arg = args[i];
+    if (!/^[-+]/.test(arg) || arg === "--") return null;
+    if (/^-[a-zA-Z]*c/.test(arg))
+      return args[i + 1] === undefined ? null : gitGuard(args[i + 1], "bash");
+    if (/^[-+][oO]$/.test(arg)) i++;
   }
-  return MENTIONS_GIT.test(at.text) ? `a shell that reads its script from a pipe: ${LEAVES}` : null;
-};
+  return MENTIONS_GIT.test(scope.text)
+    ? `a shell that reads its script from a pipe: ${LEFT_TO_HUMAN}`
+    : null;
+}
 
 const POWERSHELL_COMMAND = /^-c(o(m(m(a(n(d)?)?)?)?)?)?$/i;
 const POWERSHELL_VALUE =
   /^-(ex\w*|wd|workingdirectory|if|inputformat|of|outputformat|w|windowstyle|v|version|configurationname|settingsfile)$/i;
 
-/** `pwsh -Command <script>`, `-EncodedCommand <base64>`; `-File` runs a file. */
-const powershell: Runner = (args, at) => {
+function encodedRefusal(encoded: string | undefined): string | null {
+  if (encoded === undefined) return null;
+  return gitGuard(Buffer.from(encoded, "base64").toString("utf16le"), "powershell");
+}
+
+function powershell(args: string[], scope: Scope): string | null {
   for (let i = 0; i < args.length; i++) {
-    const a = args[i] as string;
-    if (POWERSHELL_COMMAND.test(a)) return run(args.slice(i + 1), at, "powershell");
-    if (/^-(e|ec|encodedcommand)$/i.test(a)) {
-      const encoded = args[i + 1];
-      return encoded === undefined
-        ? null
-        : gitGuard(Buffer.from(encoded, "base64").toString("utf16le"), "powershell");
-    }
-    if (/^-(f|file)$/i.test(a)) return null;
-    if (POWERSHELL_VALUE.test(a)) i++;
-    else if (!a.startsWith("-")) return null;
+    const arg = args[i];
+    if (POWERSHELL_COMMAND.test(arg))
+      return refusalForWords(args.slice(i + 1), scope, "powershell");
+    if (/^-(e|ec|encodedcommand)$/i.test(arg)) return encodedRefusal(args[i + 1]);
+    if (/^-(f|file)$/i.test(arg)) return null;
+    if (POWERSHELL_VALUE.test(arg)) i++;
+    else if (!arg.startsWith("-")) return null;
   }
   return null;
-};
+}
 
-/** `cmd /c <command>`. */
-const cmd: Runner = (args, at) => {
-  const at2 = args.findIndex((a) => /^\/[ck]$/i.test(a));
-  return at2 < 0 ? null : run(args.slice(at2 + 1), at, "powershell");
-};
+function cmdExe(args: string[], scope: Scope): string | null {
+  const commandIndex = args.findIndex((arg) => /^\/[ck]$/i.test(arg));
+  return commandIndex < 0
+    ? null
+    : refusalForWords(args.slice(commandIndex + 1), scope, "powershell");
+}
 
 const POWERSHELL_PARAM = /^-(filepath|argumentlist|wait|nonewwindow|passthru|usenewenvironment)$/i;
 
-/** `Start-Process git -ArgumentList status`: the program may follow other parameters. */
-const startProcess: Runner = (args, at) => {
-  const rest = args.filter((a) => !POWERSHELL_PARAM.test(a));
+function startProcess(args: string[], scope: Scope): string | null {
+  const rest = args.filter((arg) => !POWERSHELL_PARAM.test(arg));
   for (let i = 0; i < rest.length; i++) {
-    const why = judge(rest.slice(i), at);
-    if (why !== null) return why;
+    const refusal = refusalForCommand(rest.slice(i), scope);
+    if (refusal !== null) return refusal;
   }
   return null;
-};
+}
 
-/** `find ... -exec <command> ;` */
-const find: Runner = (args, at) => {
+function find(args: string[], scope: Scope): string | null {
   for (let i = 0; i < args.length; i++) {
-    if (!/^-(exec|execdir|ok|okdir)$/.test(args[i] as string)) continue;
-    const end = args.findIndex((a, j) => j > i && (a === ";" || a === "+"));
-    const why = judge(args.slice(i + 1, end < 0 ? undefined : end), at);
-    if (why !== null) return why;
+    if (!/^-(exec|execdir|ok|okdir)$/.test(args[i])) continue;
+    const end = args.findIndex((arg, j) => j > i && (arg === ";" || arg === "+"));
+    const refusal = refusalForCommand(args.slice(i + 1, end < 0 ? undefined : end), scope);
+    if (refusal !== null) return refusal;
   }
   return null;
-};
+}
 
-const eval_: Runner = (args, at) => gitGuard(args.join(" "), at.shell);
+function evalRunner(args: string[], scope: Scope): string | null {
+  return gitGuard(args.join(" "), scope.shell);
+}
 
-const RUNNERS = new Map<string, Runner>([
+function lookup(args: string[], scope: Scope): string | null {
+  if (args.some((arg) => arg === "-v" || arg === "-V")) return null;
+  return refusalForCommand(skipOptions(args, []), scope);
+}
+
+const XARGS_WITH_VALUE: string[] = [
+  "-n",
+  "-I",
+  "-L",
+  "-P",
+  "-d",
+  "-s",
+  "-E",
+  "-a",
+  "--max-args",
+  "--max-procs",
+  "--delimiter",
+  "--arg-file",
+  "--max-lines",
+  "--replace",
+  "--eof",
+];
+
+const UNIX_SHELLS: readonly string[] = ["bash", "sh", "zsh", "dash", "ksh", "ash", "fish"];
+
+const RUNNERS: ReadonlyMap<string, Runner> = new Map<string, Runner>([
   ["env", wrapper(["-u", "-C", "-S", "--unset", "--chdir", "--split-string"])],
-  [
-    "command",
-    (args, at) =>
-      args.some((a) => a === "-v" || a === "-V") ? null : judge(skipOptions(args, []), at),
-  ],
+  ["command", lookup],
   ["builtin", wrapper([])],
   ["exec", wrapper(["-a"])],
   ["nohup", wrapper([])],
   ["setsid", wrapper([])],
   ["time", wrapper(["-o", "-f", "--output", "--format"])],
-  ["timeout", wrapper(["-s", "-k", "--signal", "--kill-after"], 1)],
+  ["timeout", wrapper(["-s", "-k", "--signal", "--kill-after"], { droppedWords: 1 })],
   ["nice", wrapper(["-n", "--adjustment"])],
   ["ionice", wrapper(["-c", "-n", "-p", "-P", "-u", "--class", "--classdata"])],
   ["stdbuf", wrapper(["-i", "-o", "-e"])],
   ["watch", wrapper(["-n", "--interval"])],
   ["sudo", wrapper(["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U", "-R", "-c"])],
   ["doas", wrapper(["-u", "-C"])],
-  [
-    "xargs",
-    wrapper(
-      [
-        "-n",
-        "-I",
-        "-L",
-        "-P",
-        "-d",
-        "-s",
-        "-E",
-        "-a",
-        "--max-args",
-        "--max-procs",
-        "--delimiter",
-        "--arg-file",
-        "--max-lines",
-        "--replace",
-        "--eof",
-      ],
-      0,
-      true,
-    ),
-  ],
-  ["eval", eval_],
-  ["invoke-expression", eval_],
-  ["iex", eval_],
+  ["xargs", wrapper(XARGS_WITH_VALUE, { isFedByPipe: true })],
+  ["eval", evalRunner],
+  ["invoke-expression", evalRunner],
+  ["iex", evalRunner],
   ["pwsh", powershell],
   ["powershell", powershell],
-  ["cmd", cmd],
+  ["cmd", cmdExe],
   ["start-process", startProcess],
   ["start", startProcess],
   ["saps", startProcess],
   ["find", find],
-  ...["bash", "sh", "zsh", "dash", "ksh", "ash", "fish"].map((s): [string, Runner] => [
-    s,
-    unixShell,
-  ]),
+  ...UNIX_SHELLS.map((name): [string, Runner] => [name, unixShell]),
 ]);
 
-const baseName = (word: string) =>
-  (word.split(/[\\/]/).pop() ?? "").toLowerCase().replace(/\.(exe|cmd|bat|com)$/, "");
-
-/** One simple command, as its words: the first of them that is not a variable, a keyword or a wrapper is the program. */
-function judge(words: string[], at: Scope, fed = false): string | null {
-  const env: string[] = [];
-  let i = 0;
-  for (; i < words.length; i++) {
-    const word = words[i] as string;
-    const set = ASSIGNMENT.exec(word);
-    if (set !== null) env.push((set[1] as string).replace(/^env:/i, ""));
-    else if (at.shell === "powershell" && /^[-+*/%]?=$/.test(words[i + 1] ?? ""))
-      return null; // `$x = ...`
-    else if (!KEYWORDS.has(word) && !(at.shell === "powershell" && word === ".")) break;
-  }
-  const head = words[i];
-  if (head === undefined) return null;
-  if (head.includes("$")) {
-    return MENTIONS_GIT.test(at.text)
-      ? `a command whose name is not known until it runs: ${LEAVES}`
-      : null;
-  }
-  const name = baseName(head);
-  const args = words.slice(i + 1);
-  if (name === "git") return judgeGit(args, env, fed);
-  const dashed = /^git-([a-z][a-z-]*)$/.exec(name); // git-push as a program of its own
-  if (dashed !== null) return judgeGit([dashed[1] as string, ...args], env, fed);
-  return RUNNERS.get(name)?.(args, at) ?? null;
+function programName(word: string): string {
+  return (word.split(/[\\/]/).pop() ?? "").toLowerCase().replace(/\.(exe|cmd|bat|com)$/, "");
 }
 
-const UNREADABLE = `luxebots could not read this command well enough to tell whether it runs git: it does not run`;
+interface ProgramStart {
+  readonly programAt: number;
+  readonly environment: string[];
+}
 
-/**
- * The refusal a model reads when `text` (a command line for `shell`) runs git in a way that writes: a
- * push or a commit, history or files outside the agent's edits, a program git is told to run.
- * Null when it is free to run. Git is found under the wrappers, shells and substitutions that
- * hide it, by its program name, and only a short list of read-only subcommands passes.
- * ponytail: a program the agent writes and runs, or a variable set in one command and used in
- * the next, is out of reach; the sandbox and the prefix rules are the other layers.
- */
-export function gitGuard(text: string, shell: Shell): string | null {
-  const parsed = parse(text, shell);
-  if (parsed === null) return MENTIONS_GIT.test(text) ? UNREADABLE : null;
-  for (const sub of parsed.subs) {
-    const why = gitGuard(sub, shell);
-    if (why !== null) return why;
+function programStart(words: string[], shell: Shell): ProgramStart | null {
+  const environment: string[] = [];
+  let position = 0;
+  for (; position < words.length; position++) {
+    const word = words[position];
+    const assigned = ASSIGNMENT.exec(word);
+    if (assigned !== null) {
+      environment.push(assigned[1].replace(/^env:/i, ""));
+    } else if (shell === "powershell" && /^[-+*/%]?=$/.test(words[position + 1] ?? "")) {
+      return null;
+    } else if (!KEYWORDS.has(word) && !(shell === "powershell" && word === ".")) break;
   }
-  for (const words of parsed.cmds) {
-    const why = judge(words, { shell, text });
-    if (why !== null) return why;
+  return { programAt: position, environment };
+}
+
+function refusalForCommand(words: string[], scope: Scope, isFedByPipe = false): string | null {
+  const start = programStart(words, scope.shell);
+  if (start === null) return null;
+  const { programAt, environment } = start;
+  const head = words[programAt];
+  if (head === undefined) return null;
+  if (head.includes("$")) {
+    return MENTIONS_GIT.test(scope.text)
+      ? `a command whose name is not known until it runs: ${LEFT_TO_HUMAN}`
+      : null;
+  }
+  const name = programName(head);
+  const args = words.slice(programAt + 1);
+  if (name === "git") return refusalForGit({ args, environment, isFedByPipe });
+  const dashed = /^git-([a-z][a-z-]*)$/.exec(name);
+  if (dashed !== null) {
+    return refusalForGit({ args: [dashed[1], ...args], environment, isFedByPipe });
+  }
+  return RUNNERS.get(name)?.(args, scope) ?? null;
+}
+
+const UNREADABLE_REFUSAL =
+  "luxebots could not read this command well enough to tell whether it runs git: it does not run";
+
+export function gitGuard(text: string, shell: Shell): string | null {
+  const parsed = new CommandLexer(text, shell).read();
+  if (parsed === null) return MENTIONS_GIT.test(text) ? UNREADABLE_REFUSAL : null;
+  for (const substitution of parsed.substitutions) {
+    const refusal = gitGuard(substitution, shell);
+    if (refusal !== null) return refusal;
+  }
+  for (const words of parsed.commands) {
+    const refusal = refusalForCommand(words, { shell, text });
+    if (refusal !== null) return refusal;
   }
   return null;
 }

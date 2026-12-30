@@ -24,10 +24,13 @@ test("test_node_test_output_gives_a_meter_the_counts_and_the_summary_wins_over_t
   assert.equal(stat(done, "fail"), "0");
   assert.equal(stat(done, "skipped"), undefined);
 
-  // fail and skip are counted; suites and the failing list are not tests
   const text = fixture("node-fail.txt");
   const midway = viewOf("npm test", text.split("ℹ tests")[0]);
-  assert.deepEqual(midway?.meter, { label: "tests passed", done: 2, total: null });
+  assert.deepEqual(
+    midway?.meter,
+    { label: "tests passed", done: 2, total: null },
+    "fail and skip are counted; suites and the failing list are not tests",
+  );
   assert.equal(stat(midway, "fail"), "1");
   assert.equal(stat(midway, "skipped"), "1");
   assert.match(midway?.stage ?? "", /^✔ a Queue hands items out in order/);
@@ -44,8 +47,11 @@ test("test_node_test_output_gives_a_meter_the_counts_and_the_summary_wins_over_t
   assert.equal(stat(summary, "fail"), "1");
   assert.equal(stat(summary, "skipped"), "1");
 
-  // recognised by its output alone, a suite that opens and closes is no test, a line with no time is no test
-  assert.equal(viewOf("", fixture("node-done.txt"))?.meter?.total, 15);
+  assert.equal(
+    viewOf("", fixture("node-done.txt"))?.meter?.total,
+    15,
+    "recognised by its output alone, a suite that opens and closes is no test, a line with no time is no test",
+  );
   assert.equal(viewOf("", fixture("node-running.txt"))?.meter?.done, 7);
   const suites = viewOf(
     "node --test",
@@ -55,11 +61,13 @@ test("test_node_test_output_gives_a_meter_the_counts_and_the_summary_wins_over_t
   assert.equal(stat(suites, "fail"), "1");
   assert.equal(stat(suites, "skipped"), "1");
   assert.equal(suites?.stage, "✔ test_tiếng_Việt (0.2ms)");
-  // CRLF endings and colour codes read like plain lines
   const crlf = viewOf("npm test", "\u001b[32m✔ one (1ms)\u001b[0m\r\n✔ two (2ms)\r\n");
-  assert.equal(crlf?.meter?.done, 2);
-  // a command that names node with no output yet is still a node view
-  assert.equal(viewOf("npm run test", "x")?.meter, undefined);
+  assert.equal(crlf?.meter?.done, 2, "CRLF endings and colour codes read like plain lines");
+  assert.equal(
+    viewOf("npm run test", "x")?.meter,
+    undefined,
+    "a command that names node with no output yet is still a node view",
+  );
 });
 
 test("test_pytest_output_gives_a_meter_the_counts_and_the_summary_not_the_short_summary_lines", () => {
@@ -84,16 +92,22 @@ test("test_pytest_output_gives_a_meter_the_counts_and_the_summary_not_the_short_
   assert.equal(stat(midway, "skipped"), "1");
   assert.deepEqual(viewOf("", dots)?.meter, { label: "tests passed", done: 8, total: 10 });
 
-  // errors are their own count and the total adds every word of the summary
   const errors = viewOf(
     "pytest",
     "=== 2 passed, 1 failed, 3 errors, 1 skipped, 1 xfailed in 0.50s ===\n",
   );
-  assert.deepEqual(errors?.meter, { label: "tests passed", done: 2, total: 8 });
+  assert.deepEqual(
+    errors?.meter,
+    { label: "tests passed", done: 2, total: 8 },
+    "errors are their own count and the total adds every word of the summary",
+  );
   assert.equal(stat(errors, "errors"), "3");
   assert.equal(stat(viewOf("pytest", "= 1 error in 0.10s =\n"), "errors"), "1");
-  // a quiet summary with no `=` is only a summary when the output is already pytest's
-  assert.equal(viewOf("", "5 passed in 0.10s\n"), null);
+  assert.equal(
+    viewOf("", "5 passed in 0.10s\n"),
+    null,
+    "a quiet summary with no `=` is only a summary when the output is already pytest's",
+  );
   assert.deepEqual(viewOf("pytest -q", "5 passed in 0.10s\n")?.meter, {
     label: "tests passed",
     done: 5,
@@ -108,8 +122,11 @@ test("test_pytest_output_gives_a_meter_the_counts_and_the_summary_not_the_short_
 });
 
 test("test_type_checkers_linters_and_builds_read_their_own_counts_and_a_bare_found_line_is_not_a_view", () => {
-  // tsc: error lines counted, `Found N errors in` is the last word
-  assert.equal(stat(viewOf("npx tsc --noEmit", fixture("tsc-errors.txt")), "TS errors"), "2");
+  assert.equal(
+    stat(viewOf("npx tsc --noEmit", fixture("tsc-errors.txt")), "TS errors"),
+    "2",
+    "tsc: error lines counted, `Found N errors in` is the last word",
+  );
   const pretty = viewOf("tsc --pretty", fixture("tsc-pretty.txt"));
   assert.equal(stat(pretty, "TS errors"), "2");
   assert.match(pretty?.stage ?? "", /error TS7006/);
@@ -120,15 +137,18 @@ test("test_type_checkers_linters_and_builds_read_their_own_counts_and_a_bare_fou
     stat(viewOf("tsc", "a.ts(1,1): error TS2322: x\nFound 1 error in a.ts:1\n"), "TS errors"),
     "1",
   );
-  assert.equal(stat(viewOf("tsc", "a.ts(1,1): warning TS1: x\n"), "TS errors"), "0"); // not an error line
+  assert.equal(
+    stat(viewOf("tsc", "a.ts(1,1): warning TS1: x\n"), "TS errors"),
+    "0",
+    "not an error line",
+  );
   const clean = viewOf("npm run check", fixture("tsc-clean.txt"));
   assert.equal(stat(clean, "TS errors"), "0");
   assert.equal(clean?.glance, "TS errors 0");
   assert.equal(clean?.meter, undefined);
 
-  // biome
   const biomeClean = viewOf("npx --no-install biome check", fixture("biome-clean.txt"));
-  assert.equal(stat(biomeClean, "files"), "2");
+  assert.equal(stat(biomeClean, "files"), "2", "biome");
   assert.equal(stat(biomeClean, "errors"), undefined);
   assert.match(biomeClean?.stage ?? "", /^Checked 2 files/);
   const biomeBad = viewOf("npx --no-install biome check", fixture("biome-errors.txt"));
@@ -141,8 +161,7 @@ test("test_type_checkers_linters_and_builds_read_their_own_counts_and_a_bare_fou
     "1",
   );
 
-  // ruff
-  assert.equal(stat(viewOf("ruff check .", fixture("ruff-clean.txt")), "ruff errors"), "0");
+  assert.equal(stat(viewOf("ruff check .", fixture("ruff-clean.txt")), "ruff errors"), "0", "ruff");
   assert.equal(stat(viewOf("", fixture("ruff-clean.txt")), "ruff errors"), "0");
   assert.equal(stat(viewOf("ruff check .", fixture("ruff-errors.txt")), "ruff errors"), "2");
   const noCommand = viewOf("", fixture("ruff-errors.txt"));
@@ -157,19 +176,20 @@ test("test_type_checkers_linters_and_builds_read_their_own_counts_and_a_bare_fou
     "1",
   );
 
-  // a bare `Found N errors.` with no known CLI says nothing
-  assert.equal(viewOf("", "Found 2 errors.\n"), null);
+  assert.equal(
+    viewOf("", "Found 2 errors.\n"),
+    null,
+    "a bare `Found N errors.` with no known CLI says nothing",
+  );
 
-  // eslint
   const lint = viewOf("npx eslint .", fixture("eslint.txt"));
-  assert.equal(stat(lint, "errors"), "2");
+  assert.equal(stat(lint, "errors"), "2", "eslint");
   assert.equal(stat(lint, "warnings"), "1");
   assert.equal(viewOf("", fixture("eslint.txt"))?.stats?.length, 2);
   assert.equal(stat(viewOf("eslint .", "✖ 1 problem (1 error, 0 warnings)\n"), "errors"), "1");
 
-  // vite
   const built = viewOf("npm run build", fixture("vite-done.txt"));
-  assert.equal(stat(built, "modules"), "342");
+  assert.equal(stat(built, "modules"), "342", "vite");
   assert.equal(built?.glance, "built in 3.41s");
   assert.equal(built?.stage, "✓ built in 3.41s");
   const building = viewOf("vite build", fixture("vite-running.txt"));
@@ -188,18 +208,24 @@ test("test_a_combined_command_merges_into_one_view_labels_shared_by_two_tools_ca
   );
   assert.deepEqual(view?.meter, { label: "tests passed", done: 15, total: 15 });
   assert.equal(view?.glance, "tests passed 15/15");
-  // the same without the command: the output alone names every tool but tsc, which printed nothing
   const bare = viewOf("", fixture("biome-errors.txt") + fixture("node-done.txt"));
-  assert.equal(stat(bare, "errors"), "1");
+  assert.equal(
+    stat(bare, "errors"),
+    "1",
+    "the same without the command: the output alone names every tool but tsc, which printed nothing",
+  );
   assert.equal(stat(bare, "TS errors"), undefined);
 
-  // a run in progress shows the stage of the latest tool that marked one
-  const r = reader("npm run check && npx --no-install biome check && npm test");
-  r.feed(fixture("tsc-clean.txt") + fixture("biome-clean.txt"));
-  assert.match(r.view()?.stage ?? "", /^Checked 2 files/);
-  assert.equal(r.view()?.meter, undefined);
-  r.feed(fixture("node-running.txt"));
-  const running = r.view();
+  const combined = reader("npm run check && npx --no-install biome check && npm test");
+  combined.feed(fixture("tsc-clean.txt") + fixture("biome-clean.txt"));
+  assert.match(
+    combined.view()?.stage ?? "",
+    /^Checked 2 files/,
+    "a run in progress shows the stage of the latest tool that marked one",
+  );
+  assert.equal(combined.view()?.meter, undefined);
+  combined.feed(fixture("node-running.txt"));
+  const running = combined.view();
   assert.equal(running?.meter?.done, 7);
   assert.equal(running?.meter?.total, null);
   assert.match(running?.stage ?? "", /^✔ /);
@@ -239,18 +265,21 @@ test("test_a_reader_gives_the_same_view_whatever_the_chunking_cleans_the_termina
     assert.deepEqual(bits.view(), whole.view(), `chunks of ${size}`);
   }
 
-  const r = reader("npm test");
-  r.feed("\u001b[32m✔ first (1ms)\u001b[0m\r\n✔ sec");
-  r.feed("ond (2ms)\r\n");
-  assert.equal(r.view()?.meter?.done, 2);
-  assert.equal(r.view()?.stage, "✔ second (2ms)");
+  const chunked = reader("npm test");
+  chunked.feed("\u001b[32m✔ first (1ms)\u001b[0m\r\n✔ sec");
+  chunked.feed("ond (2ms)\r\n");
+  assert.equal(chunked.view()?.meter?.done, 2);
+  assert.equal(chunked.view()?.stage, "✔ second (2ms)");
   const progress = reader("vite build");
   progress.feed("transforming (3) a.ts\rtransforming (9) b.ts\r\n");
   assert.equal(progress.view()?.stage, "transforming (9) b.ts");
 
-  // an unknown command: how many lines, and the last one (an unfinished line included)
   const unknown = reader("sleep 5 && echo hi");
-  assert.deepEqual(unknown.view(), { stats: [{ label: "lines", value: "0" }], glance: "lines 0" });
+  assert.deepEqual(
+    unknown.view(),
+    { stats: [{ label: "lines", value: "0" }], glance: "lines 0" },
+    "an unknown command: how many lines, and the last one (an unfinished line included)",
+  );
   unknown.feed("one\ntwo\npart");
   assert.deepEqual(unknown.view(), {
     stats: [{ label: "lines", value: "3" }],
@@ -260,20 +289,22 @@ test("test_a_reader_gives_the_same_view_whatever_the_chunking_cleans_the_termina
   unknown.feed("ial\n");
   assert.equal(unknown.view()?.stage, "partial");
   unknown.feed("\n   \n");
-  assert.equal(unknown.view()?.stage, "partial"); // blank lines do not replace the last line
-  assert.equal(unknown.view()?.stats?.[0]?.value, "5"); // but each blank line is counted
+  assert.equal(unknown.view()?.stage, "partial", "blank lines do not replace the last line");
+  assert.equal(unknown.view()?.stats?.[0]?.value, "5", "but each blank line is counted");
   assert.equal(viewOf("sleep 5", "one\ntwo\n"), null);
   assert.equal(viewOf("", ""), null);
   assert.equal(viewOf("", "  \n\n"), null);
   assert.equal(viewOf("npm test", "")?.meter, undefined);
 
-  // a stage is cut at 200 characters, in code points of the text as written
-  assert.equal(reader("x").view()?.stage, undefined);
+  assert.equal(
+    reader("x").view()?.stage,
+    undefined,
+    "a stage is cut at 200 characters, in code points of the text as written",
+  );
   const long = reader("x");
   long.feed(`${"é".repeat(300)}\n`);
   assert.equal(long.view()?.stage?.length, 200);
-  // a long run is read to its end
   const big = reader("npm test");
   big.feed(Array.from({ length: 5000 }, (_, i) => `✔ t${i} (1ms)\n`).join(""));
-  assert.equal(big.view()?.meter?.done, 5000);
+  assert.equal(big.view()?.meter?.done, 5000, "a long run is read to its end");
 });
