@@ -178,7 +178,7 @@ export interface AutoResearchDependencies {
   sessions: SessionStore;
   settings: Pick<Settings, "role" | "approval" | "cacheTtl">;
   approvals: Pick<Approvals, "gate" | "denyAll">;
-  trust: Pick<Trust, "isTrusted">;
+  trust: Pick<Trust, "isTrusted" | "refusal">;
   background: Background;
   notify: (chat: string, text: string) => Promise<void>;
   trace: (chat: string, role: string, event: TraceEvent) => void;
@@ -283,12 +283,12 @@ export class AutoResearch {
     const run = this.currentRun;
     if (run === null) throw new AutoResearchError("no run here to discard");
     if (run.why === null) throw new AutoResearchError("a run is going: /autoresearch stop first");
-    const { leftBranch } = await removeWorktree(
-      this.dependencies.repo,
-      this.worktreesRoot(),
-      run.dir,
-      run.branch,
-    );
+    const { leftBranch } = await removeWorktree({
+      repo: this.dependencies.repo,
+      worktreesRoot: this.worktreesRoot(),
+      dir: run.dir,
+      branch: run.branch,
+    });
     this.dependencies.sessions.clearAll(channelOf(run));
     this.currentRun = null;
     return leftBranch
@@ -365,7 +365,7 @@ export class AutoResearch {
     }
     if (run.hasWorktree) {
       try {
-        await restoreWorktree(this.worktreesRoot(), run.dir);
+        await restoreWorktree({ worktreesRoot: this.worktreesRoot(), dir: run.dir });
       } catch (error) {
         run.why += ` (its worktree could not be cleaned: ${errorText(error)})`;
       }
@@ -374,7 +374,8 @@ export class AutoResearch {
   }
 
   private async createWorktree(run: Run, signal: AbortSignal): Promise<void> {
-    const declared = checks.loadOrNone(this.dependencies.repo)?.git ?? null;
+    const { repo, trust } = this.dependencies;
+    const declared = checks.loadOrNone(repo, { refusal: trust.refusal })?.git ?? null;
     run.hasWorktree = true;
     await createLocalWorktree({
       repo: this.dependencies.repo,
@@ -420,13 +421,13 @@ export class AutoResearch {
       summary = oneLine(redactTokens(done.output), MAX_SUMMARY_CHARS) || "no description";
     } catch (error) {
       if (isAbort(error)) throw error;
-      await restoreWorktree(this.worktreesRoot(), run.dir);
+      await restoreWorktree({ worktreesRoot: this.worktreesRoot(), dir: run.dir });
       const result = `failed: developer: ${errorText(error)}`;
       return { number, summary: "-", value: null, kind: "failed", result, sha: null };
     }
     const measured: Measured = await this.measure(run, signal);
     if (!measured.ok) {
-      await restoreWorktree(this.worktreesRoot(), run.dir);
+      await restoreWorktree({ worktreesRoot: this.worktreesRoot(), dir: run.dir });
       const result = `failed: ${measured.why}`;
       return { number, summary, value: null, kind: "failed", result, sha: null };
     }
@@ -441,7 +442,7 @@ export class AutoResearch {
     const { number, summary, measured } = tried;
     const unkept = { number, summary, value: measured.value, kind: "reverted", sha: null } as const;
     if (run.best === null || !improves(run.spec.direction, measured.value, run.best)) {
-      await restoreWorktree(this.worktreesRoot(), run.dir);
+      await restoreWorktree({ worktreesRoot: this.worktreesRoot(), dir: run.dir });
       return { ...unkept, result: "reverted" };
     }
     const message: string = redactTokens(

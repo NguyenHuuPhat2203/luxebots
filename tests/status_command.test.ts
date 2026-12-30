@@ -16,6 +16,7 @@ import {
   type Gate,
   State,
 } from "../src/orchestrator/state.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { Retro } from "../src/reports/retro.ts";
 import { computeScorecard, renderScorecard, scorecard } from "../src/reports/stats.ts";
 import { fakeCli } from "./support/fake_cli.ts";
@@ -101,6 +102,7 @@ test("test_status_lines_of_retro_inbox_and_api_key_name_no_secret", async () => 
         stateDir: tmp,
         repoDir: tmp,
         host: new FakeChatHumans(),
+        refusal: NEVER_REFUSED,
       }),
     );
     assert.deepEqual(retro.status(), []);

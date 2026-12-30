@@ -68,7 +68,7 @@ test("test_a_workbook_is_read_by_its_sheets_as_what_its_cells_hold", async () =>
   const unpackedFromAnotherWriter = ["xl/worksheets/two.xml"];
   writeFileSync(file, zip(BOOK, unpackedFromAnotherWriter));
   const read = async (from: number, count: number, sheet: string = ""): Promise<Table> =>
-    (await readTable(file, from, count, sheet)) as Table;
+    (await readTable(file, { from, count, sheet })) as Table;
   const all = await read(0, 100);
   assert.deepEqual(
     [all.sheets, all.sheet],
@@ -119,7 +119,7 @@ test("test_a_workbook_is_read_by_its_sheets_as_what_its_cells_hold", async () =>
     ],
   ] as const) {
     writeFileSync(file, bytes);
-    assert.match(String(await readTable(file, 0, 1)), why);
+    assert.match(String(await readTable(file, { from: 0, count: 1 })), why);
   }
 });
 
@@ -140,7 +140,7 @@ const PYARROW_ZSTD_PARQUET: Buffer = Buffer.from(
 test("test_a_parquet_file_is_read_where_the_page_is", async () => {
   const file = path.join(temporaryFolder(), "t.parquet");
   writeFileSync(file, PYARROW_ZSTD_PARQUET);
-  const all = (await readTable(file, 0, 10)) as Table;
+  const all = (await readTable(file, { from: 0, count: 10 })) as Table;
   assert.deepEqual(all, {
     columns: ["day", "at", "n", "tags", "raw"],
     rows: [
@@ -150,10 +150,13 @@ test("test_a_parquet_file_is_read_where_the_page_is", async () => {
     ],
     total: 3,
   });
-  assert.deepEqual(await readTable(file, 2, 10), { ...all, rows: all.rows.slice(2) });
-  assert.deepEqual(await readTable(file, 5, 10), { ...all, rows: [] });
+  assert.deepEqual(await readTable(file, { from: 2, count: 10 }), {
+    ...all,
+    rows: all.rows.slice(2),
+  });
+  assert.deepEqual(await readTable(file, { from: 5, count: 10 }), { ...all, rows: [] });
   writeFileSync(file, PYARROW_ZSTD_PARQUET.subarray(0, 300));
-  assert.match(String(await readTable(file, 0, 1)), /could not be read/);
+  assert.match(String(await readTable(file, { from: 0, count: 1 })), /could not be read/);
 });
 
 test("test_a_sqlite_file_is_read_by_its_tables_and_nothing_is_written_beside_it", async () => {
@@ -168,7 +171,7 @@ test("test_a_sqlite_file_is_read_by_its_tables_and_nothing_is_written_beside_it"
     CREATE VIEW twice AS SELECT id, id FROM "odd ""name";
     CREATE VIEW endless AS WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) SELECT n FROM c;`);
   const read = async (from: number, count: number, sheet: string = ""): Promise<Table> =>
-    (await readTable(file, from, count, sheet)) as Table;
+    (await readTable(file, { from, count, sheet })) as Table;
   const all = await read(0, 100, 'odd "name');
   assert.deepEqual(
     all,
@@ -199,9 +202,15 @@ test("test_a_sqlite_file_is_read_by_its_tables_and_nothing_is_written_beside_it"
   assert.ok(readFileSync(file).equals(bytes));
 
   writeFileSync(file, bytes.subarray(0, 5000));
-  assert.match(String(await readTable(file, 0, 1)), /could not be read/);
+  assert.match(String(await readTable(file, { from: 0, count: 1 })), /could not be read/);
   writeFileSync(file, "Berkeley, or a password");
-  assert.match(String(await readTable(file, 0, 1)), /not a SQLite database, or it is encrypted/);
+  assert.match(
+    String(await readTable(file, { from: 0, count: 1 })),
+    /not a SQLite database, or it is encrypted/,
+  );
   new DatabaseSync(path.join(dir, "new.db")).exec("PRAGMA user_version = 1");
-  assert.match(String(await readTable(path.join(dir, "new.db"), 0, 1)), /has no tables/);
+  assert.match(
+    String(await readTable(path.join(dir, "new.db"), { from: 0, count: 1 })),
+    /has no tables/,
+  );
 });

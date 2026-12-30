@@ -18,6 +18,7 @@ import { sdkServer } from "../src/brains/claude_sdk.ts";
 import { Changes, changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { newHarnessTool } from "../src/core/domain.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { ShellChangeWatcher } from "../src/repo/shadow.ts";
 import { TaskUndo } from "../src/repo/undo.ts";
 import { EditorCallRelay, toolkitFor } from "../src/server/editor/tools.ts";
@@ -101,6 +102,7 @@ async function terminal(background: boolean): Promise<{ repo: string; changes: C
     stateDir: path.join(dir, "state"),
     repoDir: repo,
     host: new FakeChatHumans(),
+    refusal: NEVER_REFUSED,
   });
   const bridge = new EditorCallRelay();
   const kit = toolkitFor(
@@ -154,6 +156,7 @@ function changesIn(state = "state"): ChangesSetup {
       stateDir: path.join(dir, state),
       repoDir: repo,
       host: human,
+      refusal: NEVER_REFUSED,
     }),
   };
 }
@@ -287,12 +290,12 @@ test("test_a_shadow_window_lists_what_a_command_changed_and_leaves_the_repos_git
     mkdirSync(repo);
     put(repo, "sub/was.txt", "now\n");
     const undo = new TaskUndo(path.join(dir, "undo"), repo);
-    undo.keep("sub/was.txt", Buffer.from("before\r\n"));
-    undo.keep("made.txt", null);
+    undo.keepContent("sub/was.txt", Buffer.from("before\r\n"));
+    undo.keepContent("made.txt", null);
     put(repo, "made.txt", "made by the command\n");
-    undo.seal();
+    undo.recordAfterRun();
     rmSync(path.join(repo, "sub"), { recursive: true });
-    undo.seal();
+    undo.recordAfterRun();
     const { put: back } = undo.restore();
     assert.deepEqual(
       back.sort(),
@@ -529,6 +532,7 @@ test("test_a_command_of_the_editors_terminal_is_in_the_change_like_bash", async 
       stateDir: path.join(dir, "state"),
       repoDir: repo,
       host: new FakeChatHumans(),
+      refusal: NEVER_REFUSED,
     });
     const term = newHarnessTool({
       name: "run_in_terminal",

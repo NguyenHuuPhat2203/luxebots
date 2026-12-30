@@ -151,7 +151,7 @@ test("test_a_members_turn_waits_for_the_owner_to_execute_and_each_seat_has_a_con
     const { repo, brain, project } = env();
     mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
     writeFileSync(path.join(repo, CHECKS_FILE), PASSING_CHECKS_TOML);
-    project.trust.set(true);
+    project.trust.grant();
     brain.act = async (request: BrainRequest): Promise<void> => {
       const file = path.join(repo, "a.txt");
       request.beforeWrite?.(file);

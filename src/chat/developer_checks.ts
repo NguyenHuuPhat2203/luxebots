@@ -5,11 +5,13 @@ import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import type { JobUpdate } from "../repo/checks.ts";
 import * as checks from "../repo/checks.ts";
 import { fingerprint } from "../repo/repo.ts";
+import type { Trust } from "../repo/trust.ts";
 import type { Changes } from "./changes.ts";
 import { type Host, turnChecks } from "./turn_checks.ts";
 
 export interface DeveloperCheckDependencies {
   readonly orchestrator: Pick<Orchestrator, "runChecks">;
+  readonly trust: Pick<Trust, "refusal"> | null;
   readonly changes: Pick<Changes, "files" | "checked"> | null;
   readonly human: {
     notify(chat: string, text: string): Promise<void>;
@@ -72,19 +74,25 @@ export class DeveloperChecks {
   }
 
   private hostFor({ task, ask, signal, beforeCommands }: CheckRequest): Host {
-    const { orchestrator, changes, human } = this.dependencies;
+    const { orchestrator, changes, human, trust } = this.dependencies;
     const chat = task.channel;
     return {
+      refusal: trust?.refusal ?? checks.NEVER_REFUSED,
       notify: (text: string): Promise<void> => human.notify(chat, text),
       allowed: (declared: checks.Checks, commandSignal?: AbortSignal): Promise<string | null> => {
         const lines = [...declared.commands].map(
-          ([name, [command]]) => `${name}: ${command.join(" ")}`,
+          ([name, { argv }]) => `${name}: ${argv.join(" ")}`,
         );
         return ask("checks", { command: lines.join("\n") }, commandSignal ?? signal, "exec");
       },
-      run: async (declared: checks.Checks, commandSignal?: AbortSignal): Promise<CheckResult[]> => {
+      run: async (
+        declared: checks.Checks,
+        before: checks.TakenFingerprint,
+        commandSignal?: AbortSignal,
+      ): Promise<CheckResult[]> => {
         await beforeCommands();
         return orchestrator.runChecks(task.cwd, declared, {
+          before,
           signal: commandSignal,
           report: (job: JobUpdate): void => human.job(chat, job),
           holder: chatHolder(chat),

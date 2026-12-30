@@ -13,6 +13,7 @@ import { Caller, Memory } from "../src/memory/index.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { Retro } from "../src/reports/retro.ts";
 import { Routines } from "../src/reports/routines.ts";
 import { routineCommand } from "../src/server/commands/inbox.ts";
@@ -110,6 +111,7 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
     stateDir: tmp,
     repoDir: tmp,
     host: new FakeChatHumans(),
+    refusal: NEVER_REFUSED,
   });
   const retro = new Retro(
     orch,
@@ -151,6 +153,7 @@ function memoryRoutine(tmp: string, brain: FakeBrain, memory: Memory): RoutineRi
       memory,
       links: new FeatureChats(),
       secrets: Secrets.inHome(temporaryFolder()),
+      refusal: NEVER_REFUSED,
       notify: (text: string): number => notes.push(text),
     },
   );

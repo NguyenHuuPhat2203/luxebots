@@ -6,8 +6,9 @@ import type { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { errorText } from "../std/compat.ts";
 import { launch, runToEnd, stopProcessTree, whenExited } from "../std/proc.ts";
+import { endingIn, SQLITE_EXTENSIONS } from "./file_kinds.ts";
 
-export const SQLITE_FILE: RegExp = /\.(db|sqlite3?)$/i;
+export const SQLITE_FILE: RegExp = endingIn(SQLITE_EXTENSIONS);
 
 const READ_TIMEOUT_MS: number = 30_000;
 const READ_ALL_TIMEOUT_MS: number = 5 * 60_000;
@@ -74,12 +75,17 @@ async function fileVersion(file: string): Promise<string> {
   );
 }
 
+export interface SqliteSpan {
+  readonly from: number;
+  readonly count: number;
+  readonly sheet: string;
+}
+
 export async function readSqlite(
   file: string,
-  table: string,
-  from: number,
-  count: number,
+  { from, count, sheet }: SqliteSpan,
 ): Promise<Rows | string> {
+  const table: string = sheet;
   const versions: string[] = await Promise.all([fileVersion(file), fileVersion(`${file}-wal`)]);
   const key: string = [file, table, ...versions].join("\0");
   const answer: Rows | string = await readInChild<Rows>({

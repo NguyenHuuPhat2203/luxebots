@@ -404,16 +404,17 @@ async function workSince(
   ].join("\n\n");
 }
 
-async function checksPart(repo: string): Promise<string[]> {
-  const declared = checks.loadOrNone(repo);
+async function checksPart(repo: string, refusal: checks.ChecksRefusal): Promise<string[]> {
+  const declared = checks.loadOrNone(repo, { refusal });
   if (declared === null || declared.commands.size === 0) return [];
-  const results = await checks.runChecks(repo, declared);
+  const results = await checks.runChecks(repo, { declared });
   return [`The repo's declared checks, run by the harness just now:\n${checksText(results)}`];
 }
 
 export interface RoutinesDependencies {
   memory: Memory | null;
   links: FeatureChats;
+  refusal: checks.ChecksRefusal;
   notify: (text: string) => void;
   now?: () => Date;
   post?: slack.Post;
@@ -428,6 +429,7 @@ export class Routines {
   private readonly brain: Brain;
   private readonly orchestrator: RoutineOrchestrator;
   private readonly memory: Memory | null;
+  private readonly refusal: checks.ChecksRefusal;
   private readonly links: FeatureChats;
   private readonly notify: (text: string) => void;
   private readonly now: () => Date;
@@ -448,6 +450,7 @@ export class Routines {
     this.brain = brain;
     this.orchestrator = orchestrator;
     this.memory = options.memory;
+    this.refusal = options.refusal;
     this.links = options.links;
     this.notify = options.notify;
     this.now = options.now ?? ((): Date => new Date());
@@ -533,7 +536,7 @@ export class Routines {
   }
 
   private async instruction(routine: Routine, lastRun: string, parts: string[]): Promise<string> {
-    const checked = KINDS[routine.kind].runsChecks ? await checksPart(this.repo) : [];
+    const checked = KINDS[routine.kind].runsChecks ? await checksPart(this.repo, this.refusal) : [];
     const earlier =
       routine.lastReport !== ""
         ? `Your last report, from ${lastRun}:\n${routine.lastReport.slice(0, LAST_REPORT_CHARS)}`

@@ -111,8 +111,8 @@ function heldBlockage(
 }
 
 function sharedHistory(ours: string, theirs: string, graph: CochangeGraph): string | null {
-  for (const first of graph.files(ours)) {
-    for (const second of graph.files(theirs)) {
+  for (const first of graph.knownFiles(ours)) {
+    for (const second of graph.knownFiles(theirs)) {
       const pair = graph.pair(first, second);
       if (first !== second && isCoupled(pair)) {
         return `changed together in ${pair.shared} of ${pair.union} commits`;

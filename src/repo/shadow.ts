@@ -4,7 +4,7 @@ import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { Lock } from "../std/aio.ts";
 import { relativeTo, resolveReal } from "../std/compat.ts";
-import { gitExecutable } from "./repo.ts";
+import { gitExecutable, SAFE_GIT_FLAGS } from "./repo.ts";
 
 export interface ShellChange {
   file: string;
@@ -76,7 +76,7 @@ function shadowGit(git: GitProgram, { args, cwd, input }: GitCall): Promise<Buff
   const { promise, resolve, reject } = Promise.withResolvers<Buffer>();
   const child = execFile(
     git.executable,
-    args,
+    [...SAFE_GIT_FLAGS, ...args],
     {
       cwd,
       env: git.env,

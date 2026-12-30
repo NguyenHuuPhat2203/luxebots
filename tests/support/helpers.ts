@@ -32,6 +32,7 @@ import { type Mail, type MailChanges, MailSource } from "../../src/mail/source.t
 import type { Orchestrator } from "../../src/orchestrator/orchestrator.ts";
 import type { Humans } from "../../src/orchestrator/ports.ts";
 import { FeatureChats } from "../../src/orchestrator/store.ts";
+import { NEVER_REFUSED } from "../../src/repo/checks.ts";
 import { ChatBridge } from "../../src/server/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "../../src/server/chat_apps/discord_chat.ts";
 import type { Hub } from "../../src/server/chat_apps/hub.ts";
@@ -267,7 +268,7 @@ export function personalApp(
     { period: options.period },
   );
   const project = projects.projectOf("", "");
-  project.trust.set(true);
+  project.trust.grant();
   approveWithoutAsking(project.settings);
   return { app, projects, project, repo };
 }
@@ -342,6 +343,7 @@ export function answeringOf(
       stateDir: temporaryFolder(),
       repoDir: temporaryFolder(),
       host: human,
+      refusal: NEVER_REFUSED,
     }),
     approvals: new Approvals(human),
     copies: null,

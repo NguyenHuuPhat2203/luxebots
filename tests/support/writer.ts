@@ -10,6 +10,7 @@ import { type BrainRequest, type BrainResult, newBrainResult } from "../../src/c
 import { CHECKS_FILE } from "../../src/core/flow.ts";
 import { Orchestrator } from "../../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../../src/orchestrator/store.ts";
+import { NEVER_REFUSED } from "../../src/repo/checks.ts";
 import { untilAborted } from "../../src/std/aio.ts";
 import { lobbyDependencies, newLobby, temporaryFolder } from "./helpers.ts";
 import { ROUTE } from "./scripts.ts";
@@ -129,6 +130,7 @@ export function writerLobby(toml: string = "", memory: ChangeMemory | null = nul
     stateDir: state,
     repoDir: repo,
     host: human,
+    refusal: NEVER_REFUSED,
     memory,
   });
   const approvals = new Approvals(human);

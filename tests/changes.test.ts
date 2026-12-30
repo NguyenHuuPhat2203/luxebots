@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { Changes, changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { CHECKS_FILE, type CheckResult, selfPass } from "../src/core/flow.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { eventually } from "./support/hand.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import {
@@ -304,6 +305,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
       stateDir: kit.state,
       repoDir: kit.repo,
       host: new FakeChatHumans(),
+      refusal: NEVER_REFUSED,
     });
     assert.equal(again.slips().length, 1);
     assert.equal(again.slips()[0].key, changeKey(change.id));
@@ -318,6 +320,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
         stateDir: kit.state,
         repoDir: kit.repo,
         host: new FakeChatHumans(),
+        refusal: NEVER_REFUSED,
       }).slips().length,
       0,
     );
@@ -375,6 +378,7 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
       stateDir: kit.state,
       repoDir: kit.repo,
       host: human,
+      refusal: NEVER_REFUSED,
     });
     const [ask] = again.slips();
     assert.match(ask.text, /^Change #1: 2 files \(\+2 -1\)/);
@@ -404,6 +408,7 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
       stateDir: kit.state,
       repoDir: kit.repo,
       host: new FakeChatHumans(),
+      refusal: NEVER_REFUSED,
     });
     const done = again.answer(CHAT, changeKey(1), false, "no");
     assert.match(done?.note ?? "", /changed since, left as they are: a\.txt$/);
@@ -420,6 +425,7 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
       stateDir: kit.state,
       repoDir: kit.repo,
       host: new FakeChatHumans(),
+      refusal: NEVER_REFUSED,
     });
     again.turnBegan(CHAT);
     await again.turnEnded(CHAT, "done");

@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { CHECKS_FILE } from "../core/flow.ts";
-import { isFile, type Json, sha256Hex } from "../std/compat.ts";
-import { CachedJsonFile } from "./cache.ts";
-import * as checks from "./checks.ts";
+import { isFile, sha256Hex } from "../std/compat.ts";
+import { isJsonObject, type JsonObject } from "../std/stored_files.ts";
+import { CachedJsonFile, readOnceSettled, type Stamped } from "./cache.ts";
 
 interface Saved {
   readonly on: boolean;
@@ -12,6 +12,7 @@ interface Saved {
 }
 
 const MAX_OTHER_CHECKOUT_HASHES = 20;
+const MAX_HASHED_CHECKOUTS = 64;
 const INSTRUCTION_FILES: readonly string[] = ["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"];
 const PROJECT_FOLDERS: readonly string[] = ["skills", "agents", "rules"];
 
@@ -19,17 +20,15 @@ export const NOT_TRUSTED: string =
   "this folder is not trusted yet: its CLAUDE.md, .claude/ and checks are left out, and what" +
   " executes waits for your OK. /trust shows what it holds; /trust on uses it.";
 
-function asRecord(value: unknown): Json {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Json)
-    : {};
+function asRecord(value: unknown): JsonObject {
+  return isJsonObject(value) ? value : {};
 }
 
 function asList(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function recordInFile(file: string): Json {
+function recordInFile(file: string): JsonObject {
   try {
     return asRecord(JSON.parse(readFileSync(file, "utf-8")));
   } catch {
@@ -60,15 +59,11 @@ function serverLines(mcpFile: string): string[] {
 export class Trust {
   private readonly recordFile: CachedJsonFile<Partial<Saved>> | null;
   private readonly repo: string;
+  private readonly hashes: Map<string, Stamped<string>> = new Map();
 
   constructor(file: string | null, repo: string) {
     this.recordFile = file === null ? null : new CachedJsonFile(file);
     this.repo = repo;
-    this.guardCheckout(repo);
-  }
-
-  guardCheckout(dir: string): void {
-    if (this.recordFile !== null) checks.guard(dir, () => this.refusal(dir));
   }
 
   private saved(): Saved {
@@ -81,14 +76,19 @@ export class Trust {
 
   private checksHash(dir: string): string {
     const file = path.join(dir, CHECKS_FILE);
-    return isFile(file) ? sha256Hex(readFileSync(file, "utf-8").replaceAll("\r\n", "\n")) : "";
+    if (!isFile(file)) return "";
+    return readOnceSettled(this.hashes, {
+      file,
+      read: () => sha256Hex(readFileSync(file, "utf-8").replaceAll("\r\n", "\n")),
+      maxEntries: MAX_HASHED_CHECKOUTS,
+    });
   }
 
   get isTrusted(): boolean {
     return this.recordFile === null || this.saved().on;
   }
 
-  refusal(dir: string = this.repo): string | null {
+  readonly refusal = (dir: string = this.repo): string | null => {
     if (this.recordFile === null) return null;
     const record = this.saved();
     if (!record.on) return "this folder is not trusted (/trust)";
@@ -96,14 +96,14 @@ export class Trust {
     return current === record.checks || record.also.includes(current)
       ? null
       : "it changed since its human read it: approve the change that edits it, or /trust on again";
+  };
+
+  grant(): void {
+    this.save({ on: true, checks: this.checksHash(this.repo), also: this.saved().also });
   }
 
-  set(isTrusted: boolean): void {
-    this.save({
-      on: isTrusted,
-      checks: isTrusted ? this.checksHash(this.repo) : "",
-      also: isTrusted ? this.saved().also : [],
-    });
+  revoke(): void {
+    this.save({ on: false, checks: "", also: [] });
   }
 
   pin(dir: string = this.repo): void {

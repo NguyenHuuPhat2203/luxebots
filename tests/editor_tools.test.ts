@@ -9,6 +9,7 @@ import { sdkServer } from "../src/brains/claude_sdk.ts";
 import { Changes, changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, type HarnessTool, newBrainResult } from "../src/core/domain.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { EditorCallRelay, type EditorTools, toolkitFor } from "../src/server/editor/tools.ts";
 import { sleep } from "../src/std/aio.ts";
 import { personalApp, startServer, temporaryFolder, withEnv } from "./support/helpers.ts";
@@ -219,6 +220,7 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
       stateDir: path.join(dir, "state"),
       repoDir: repo,
       host: new FakeChatHumans(),
+      refusal: NEVER_REFUSED,
     });
     const bridge = new EditorCallRelay();
     const kit = toolkitFor(bridge, OFFERED.map(functionTool), "wrap");

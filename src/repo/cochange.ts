@@ -39,7 +39,7 @@ export class CochangeGraph {
     return { shared, union: ofFirst.length + ofSecond.length - shared };
   }
 
-  files(fileOrFolder: string): string[] {
+  knownFiles(fileOrFolder: string): string[] {
     if (this.commits.has(fileOrFolder)) return [fileOrFolder];
     return [...this.commits.keys()].filter((file) => file.startsWith(`${fileOrFolder}/`));
   }

@@ -50,7 +50,7 @@ test("test_a_long_table_written_again_is_compared_without_matching_every_line", 
   const rows = Array.from({ length: 60_000 }, (_, i) => row(i));
   const undo = new TaskUndo(path.join(dir, "undo"), dir);
   write(path.join(dir, "sales.csv"), rows.join("\n"));
-  undo.keep("sales.csv");
+  undo.keepContent("sales.csv");
   write(path.join(dir, "sales.csv"), rows.map((r, i) => (i % 3 === 1 ? `${r}0` : r)).join("\n"));
   const startedAt = performance.now();
   const [change] = undo.diffs();
@@ -112,12 +112,12 @@ test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_lef
     write(path.join(repo, "a.py"), "old a\n");
     write(path.join(repo, "b.py"), "old b\n");
     const kept = new TaskUndo(path.join(tmp, "undo"), repo);
-    for (const name of ["a.py", "new.py", "b.py"]) kept.keep(path.join(repo, name));
+    for (const name of ["a.py", "new.py", "b.py"]) kept.keepContent(path.join(repo, name));
     write(path.join(repo, "a.py"), "task a 1\n");
-    kept.keep("a.py");
-    kept.keep(path.join(tmp, "outside.py"));
+    kept.keepContent("a.py");
+    kept.keepContent(path.join(tmp, "outside.py"));
     for (const name of ["a.py", "new.py", "b.py"]) write(path.join(repo, name), `task ${name}\n`);
-    kept.seal();
+    kept.recordAfterRun();
     write(path.join(repo, "b.py"), "human b\n");
 
     const { put, left } = kept.restore();
@@ -141,11 +141,11 @@ test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_lef
     mkdirSync(path.join(repo, "src"));
     write(path.join(repo, "src", "old.ts"), "old\n");
     const kept = new TaskUndo(path.join(tmp, "undo"), repo);
-    kept.keep(path.join(repo, "gen", "deep", "new.txt"), null);
-    kept.keep(path.join(repo, "src", "made.ts"), null);
+    kept.keepContent(path.join(repo, "gen", "deep", "new.txt"), null);
+    kept.keepContent(path.join(repo, "src", "made.ts"), null);
     write(path.join(repo, "gen", "deep", "new.txt"), "new\n");
     write(path.join(repo, "src", "made.ts"), "made\n");
-    kept.seal();
+    kept.recordAfterRun();
 
     assert.deepEqual(
       [...kept.restore().put].sort(),
@@ -169,8 +169,8 @@ test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_lef
     const link = path.join(tmp, "link");
     symlinkSync(repo, link, "junction");
     const kept = new TaskUndo(path.join(tmp, "undo"), repo);
-    kept.keep(path.join(link, "new.py"));
-    kept.keep(path.join(repo, "..env.bak"));
+    kept.keepContent(path.join(link, "new.py"));
+    kept.keepContent(path.join(repo, "..env.bak"));
     write(path.join(repo, "new.py"), "x\n");
     write(path.join(repo, "..env.bak"), "new\n");
     assert.deepEqual(
@@ -216,7 +216,7 @@ test("test_signals_and_manifest_errors_name_what_they_point_at", () => {
     }
     const kept = new TaskUndo(path.join(tmp, "undo"), repo);
     for (const [name, text] of Object.entries(after)) {
-      kept.keep(path.join(repo, name));
+      kept.keepContent(path.join(repo, name));
       write(path.join(repo, name), text);
     }
 

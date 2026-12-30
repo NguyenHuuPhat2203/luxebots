@@ -224,7 +224,8 @@ async function trustListing(trust: Trust, say: Say): Promise<boolean> {
 
 function runTrustCommand(trust: Trust, argument: string, say: Say): Promise<boolean> {
   if (isOnOrOff(argument)) {
-    trust.set(argument === "on");
+    if (argument === "on") trust.grant();
+    else trust.revoke();
     return reply(
       say,
       argument === "on"

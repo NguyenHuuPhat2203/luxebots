@@ -99,9 +99,12 @@ export function undoneText(
   return said.join("; ");
 }
 
-function declaredIn(repo: string): checks.Checks | InvalidValueError {
+function declaredIn(
+  repo: string,
+  refusal: checks.ChecksRefusal,
+): checks.Checks | InvalidValueError {
   try {
-    return checks.load(repo);
+    return checks.load(repo, { refusal });
   } catch (error) {
     if (!(error instanceof InvalidValueError)) throw error;
     return error;
@@ -216,9 +219,11 @@ export interface ChecksRun {
   report?: (job: checks.JobUpdate) => void;
   holder?: Holder | null;
   say?: (text: string) => Promise<void>;
+  before?: checks.TakenFingerprint;
 }
 
 export interface AgentRunnerDependencies {
+  refusal: checks.ChecksRefusal;
   brain: Brain;
   sessions: SessionStore;
   roster: Roster;
@@ -283,14 +288,17 @@ export class AgentRunner {
     declared: checks.Checks,
     run: ChecksRun = {},
   ): Promise<CheckResult[]> {
-    const { signal, report, holder = null, say } = run;
+    const { signal, report, holder = null, say, before } = run;
     const { conductor, now } = this.dependencies;
-    const once = (): Promise<CheckResult[]> =>
-      this.checking.run(() => checks.runChecks(repo, declared, signal, report), signal);
-    if (holder === null) return once();
+    const once = (taken?: checks.TakenFingerprint): Promise<CheckResult[]> =>
+      this.checking.run(
+        () => checks.runChecks(repo, { declared, signal, report, before: taken }),
+        signal,
+      );
+    if (holder === null) return once(before);
     return conductor.checking(holder, async () => {
       const sinceMs = now();
-      const results = await once();
+      const results = await once(before);
       if (!results.some((check) => check.ok === false)) return results;
       const others = conductor.busy(holder, sinceMs, repo);
       if (others.length === 0) return results;
@@ -534,7 +542,7 @@ export class AgentRunner {
 
   private declaredApp(repo: string): checks.Staging | null {
     if (this.dependencies.isCompanyServer || this.dependencies.shots === null) return null;
-    const declared = declaredIn(repo);
+    const declared = declaredIn(repo, this.dependencies.refusal);
     return declared instanceof InvalidValueError ? null : declared.staging;
   }
 
@@ -571,7 +579,7 @@ export class AgentRunner {
       const outside = root === null ? null : outsideWorktreeRefusal(root, file);
       if (outside !== null || held === null) return outside;
       const refused = this.dependencies.conductor.claimWrite(held.holder, file, task.cwd);
-      if (refused === null) held.kept.keep(file);
+      if (refused === null) held.kept.keepContent(file);
       return refused;
     };
   }
@@ -605,7 +613,7 @@ export class AgentRunner {
     };
     return this.staging.run(async () => {
       try {
-        return await checks.serve(task.cwd, stage, browsing, signal);
+        return await checks.serve(task.cwd, stage, browsing, { signal });
       } catch (error) {
         if (!(error instanceof checks.StagingError || error instanceof BrowserError)) throw error;
         await notify(featureId, `QA reads only, the app was not started: ${error.message}`);
@@ -695,7 +703,7 @@ export class AgentRunner {
     const { role, taskId } = action;
     const run = await this.runRecord(featureId, ran, brief);
     const shaped = await this.shapedOutput(job, brief, ran);
-    brief.kept?.seal();
+    brief.kept?.recordAfterRun();
     return newEvent(featureId, EventKind.AGENT_FINISHED, {
       role,
       taskId,
@@ -719,7 +727,7 @@ export class AgentRunner {
   private async checkedChange(job: AgentJob, brief: Brief, change: TaskChange): Promise<Shaped> {
     const { featureId, action } = job;
     const { task, kept } = brief;
-    const declared = declaredIn(task.cwd);
+    const declared = declaredIn(task.cwd, this.dependencies.refusal);
     const gate = await this.gateChecks(job, declared, task.cwd, change.files);
     const feature = this.dependencies.feature(featureId);
     const files = taskFiles(feature, action.taskId, change.files);

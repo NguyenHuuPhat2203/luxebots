@@ -13,19 +13,11 @@ import {
 } from "../core/flow.ts";
 import type { JobMsg, JobView } from "../core/wire.ts";
 import { isAbort, sleep } from "../std/aio.ts";
-import {
-  errorText,
-  InvalidValueError,
-  isFile,
-  type Json,
-  pyRepr,
-  resolveReal,
-  unixNow,
-  which,
-} from "../std/compat.ts";
-import { launch, outputFile, runToEnd, stopProcessTree } from "../std/proc.ts";
+import { errorText, InvalidValueError, isFile, pyRepr, unixNow, which } from "../std/compat.ts";
+import { launch, type OutputFile, outputFile, runToEnd, stopProcessTree } from "../std/proc.ts";
+import { isJsonObject, type JsonObject } from "../std/stored_files.ts";
 import { parseToml } from "../std/toml.ts";
-import { setBounded } from "./cache.ts";
+import { readOnceSettled, type Stamped, setBounded } from "./cache.ts";
 import { fingerprint, isSafeRef, isSafeRemote } from "./repo.ts";
 import { type OutputReader, reader } from "./widgets.ts";
 
@@ -65,8 +57,13 @@ export interface GitDecl {
   readonly setupTimeoutS: number;
 }
 
+export interface CheckCommand {
+  readonly argv: string[];
+  readonly timeoutS: number;
+}
+
 export interface Checks {
-  readonly commands: Map<string, [string[], number]>;
+  readonly commands: Map<string, CheckCommand>;
   readonly autoApproveChange: boolean;
   readonly staging: Staging | null;
   readonly flows: Map<string, Flow>;
@@ -151,11 +148,9 @@ function argvOf(runValue: unknown): string[] {
   return argv;
 }
 
-function tomlTable(value: unknown, what: string): Json {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new InvalidValueError(`${what} is not a table`);
-  }
-  return value as Json;
+function tomlTable(value: unknown, what: string): JsonObject {
+  if (!isJsonObject(value)) throw new InvalidValueError(`${what} is not a table`);
+  return value;
 }
 
 function tomlList(value: unknown, what: string): unknown[] {
@@ -170,7 +165,7 @@ function assertAllKnown(picked: readonly unknown[], known: readonly unknown[], w
   throw new InvalidValueError(`${what} ${shown} (one of ${known.join(", ")})`);
 }
 
-function declaredFlow(name: string, table: Json): Flow {
+function declaredFlow(name: string, table: JsonObject): Flow {
   const steps = tomlList(table.steps ?? [...STEPS], `flow ${name}: steps`);
   const gates = tomlList(table.gates ?? [...GATES], `flow ${name}: gates`);
   assertAllKnown(steps, STEPS, `flow ${name}: unknown step`);
@@ -196,7 +191,7 @@ interface SecondsKey {
   readonly fallback: number;
 }
 
-function secondsOf(table: Json, { key, what, fallback }: SecondsKey): number {
+function secondsOf(table: JsonObject, { key, what, fallback }: SecondsKey): number {
   const value = table[key] ?? fallback;
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new InvalidValueError(
@@ -220,7 +215,7 @@ function assertPatternCompiles(pattern: string): void {
   }
 }
 
-function holdRulesOf(table: Json): HoldRules {
+function holdRulesOf(table: JsonObject): HoldRules {
   const paths = table.paths ?? [];
   const maxFiles = table.max_files ?? null;
   if (!isNonEmptyTextList(paths)) {
@@ -241,20 +236,20 @@ interface NameKey {
   readonly problem: string;
 }
 
-function gitName(table: Json, { key, isSafe, problem }: NameKey): string | null {
+function gitName(table: JsonObject, { key, isSafe, problem }: NameKey): string | null {
   if (!Object.hasOwn(table, key)) return null;
   const value = table[key];
   if (typeof value !== "string" || !isSafe(value.trim())) throw new InvalidValueError(problem);
   return value.trim();
 }
 
-function draftOf(table: Json): boolean {
+function draftOf(table: JsonObject): boolean {
   if (!Object.hasOwn(table, "draft")) return false;
   if (typeof table.draft !== "boolean") throw new InvalidValueError("git.draft: true or false");
   return table.draft;
 }
 
-function labelsOf(table: Json): string[] {
+function labelsOf(table: JsonObject): string[] {
   if (!Object.hasOwn(table, "labels")) return [];
   if (!isNonEmptyTextList(table.labels)) {
     throw new InvalidValueError("git.labels: a list of strings");
@@ -262,7 +257,7 @@ function labelsOf(table: Json): string[] {
   return table.labels;
 }
 
-function setupOf(table: Json): string[] | null {
+function setupOf(table: JsonObject): string[] | null {
   if (!Object.hasOwn(table, "setup")) return null;
   try {
     return argvOf(table.setup);
@@ -274,7 +269,7 @@ function setupOf(table: Json): string[] | null {
   }
 }
 
-function gitDeclOf(table: Json): GitDecl {
+function gitDeclOf(table: JsonObject): GitDecl {
   const base = gitName(table, {
     key: "base",
     isSafe: isSafeRef,
@@ -306,8 +301,8 @@ function gitDeclOf(table: Json): GitDecl {
   };
 }
 
-function commandsOf(table: Json): Map<string, [string[], number]> {
-  const commands = new Map<string, [string[], number]>();
+function commandsOf(table: JsonObject): Map<string, CheckCommand> {
+  const commands = new Map<string, CheckCommand>();
   for (const [name, value] of Object.entries(table)) {
     const what = `checks.${name}`;
     const check = tomlTable(value, what);
@@ -317,12 +312,12 @@ function commandsOf(table: Json): Map<string, [string[], number]> {
       what,
       fallback: DEFAULT_CHECK_TIMEOUT_S,
     });
-    commands.set(name, [argvOf(check.run), timeout]);
+    commands.set(name, { argv: argvOf(check.run), timeoutS: timeout });
   }
   return commands;
 }
 
-function stagingOf(table: Json): Staging | null {
+function stagingOf(table: JsonObject): Staging | null {
   if (Object.keys(table).length === 0) return null;
   if (!Object.hasOwn(table, "run")) throw new InvalidValueError("staging: no run");
   if (!Object.hasOwn(table, "url")) throw new InvalidValueError("staging: no url");
@@ -344,7 +339,7 @@ function stagingOf(table: Json): Staging | null {
   };
 }
 
-function flowsOf(table: Json): Map<string, Flow> {
+function flowsOf(table: JsonObject): Map<string, Flow> {
   return new Map(
     Object.entries(table).map(([name, value]) => [
       name,
@@ -368,28 +363,29 @@ export function fileOf(repo: string): string | null {
   return isFile(path.join(repo, CHECKS_FILE)) ? CHECKS_FILE : null;
 }
 
-const guards = new Map<string, () => string | null>();
+export type ChecksRefusal = (dir: string) => string | null;
 
-export function guard(repo: string, why: () => string | null): void {
-  guards.set(resolveReal(repo), why);
+export const NEVER_REFUSED: ChecksRefusal = () => null;
+
+export interface LoadOptions {
+  readonly refusal: ChecksRefusal;
 }
 
 const MAX_PARSED_FILES = 64;
-const parsedFiles = new Map<string, { text: string; checks: Checks }>();
+const parsedFiles = new Map<string, Stamped<Checks>>();
 
-export function load(repo: string): Checks {
+export function load(repo: string, { refusal }: LoadOptions): Checks {
   const label = fileOf(repo);
   if (label === null) return newChecks();
-  const refused = guards.get(resolveReal(repo))?.() ?? null;
+  const refused = refusal(repo);
   if (refused !== null) throw new InvalidValueError(`${label}: ${refused}`);
   const file = path.join(repo, label);
   try {
-    const text = readFileSync(file, "utf-8");
-    const parsed = parsedFiles.get(file);
-    if (parsed?.text === text) return parsed.checks;
-    const checks = parseChecks(text);
-    setBounded(parsedFiles, { key: file, value: { text, checks } }, MAX_PARSED_FILES);
-    return checks;
+    return readOnceSettled(parsedFiles, {
+      file,
+      read: () => parseChecks(readFileSync(file, "utf-8")),
+      maxEntries: MAX_PARSED_FILES,
+    });
   } catch (error) {
     if (error instanceof InvalidValueError) {
       throw new InvalidValueError(`${label}: ${error.message}`);
@@ -398,9 +394,9 @@ export function load(repo: string): Checks {
   }
 }
 
-export function loadOrNone(repo: string): Checks | null {
+export function loadOrNone(repo: string, options: LoadOptions): Checks | null {
   try {
-    return load(repo);
+    return load(repo, options);
   } catch (error) {
     if (error instanceof InvalidValueError) return null;
     throw error;
@@ -488,10 +484,8 @@ interface CheckRound {
   readonly passes: { key: string; output: string }[];
 }
 
-interface DeclaredCheck {
+interface DeclaredCheck extends CheckCommand {
   readonly name: string;
-  readonly argv: string[];
-  readonly timeoutS: number;
 }
 
 interface Attempt {
@@ -558,8 +552,27 @@ async function runCheck(check: DeclaredCheck, round: CheckRound): Promise<CheckR
   return { name, ok, output: kept };
 }
 
+const FINGERPRINT_FRESH_FOR_MS = 1000;
+
+export interface TakenFingerprint {
+  readonly value: string | null;
+  readonly takenAtMs: number;
+}
+
 export interface RunOptions {
-  readonly before?: string | null;
+  readonly declared: Checks;
+  readonly signal?: AbortSignal;
+  readonly report?: (job: JobUpdate) => void;
+  readonly before?: TakenFingerprint;
+}
+
+async function fingerprintBefore(
+  repo: string,
+  taken: TakenFingerprint | undefined,
+): Promise<string | null> {
+  const isFresh =
+    taken !== undefined && performance.now() - taken.takenAtMs < FINGERPRINT_FRESH_FOR_MS;
+  return isFresh ? taken.value : fingerprint(repo);
 }
 
 async function rememberPasses({ repo, before, passes }: CheckRound): Promise<void> {
@@ -572,26 +585,31 @@ async function rememberPasses({ repo, before, passes }: CheckRound): Promise<voi
 
 export async function runChecks(
   repo: string,
-  declared?: Checks,
-  signal?: AbortSignal,
-  report?: (job: JobUpdate) => void,
-  options: RunOptions = {},
+  { declared, signal, report, before: taken }: RunOptions,
 ): Promise<CheckResult[]> {
-  const before = options.before === undefined ? await fingerprint(repo) : options.before;
+  const before = await fingerprintBefore(repo, taken);
   const round: CheckRound = { repo, before, signal, report, passes: [] };
   const results: CheckResult[] = [];
-  for (const [name, [argv, timeoutS]] of (declared ?? load(repo)).commands) {
+  for (const [name, command] of declared.commands) {
     signal?.throwIfAborted();
-    results.push(await runCheck({ name, argv, timeoutS }, round));
+    results.push(await runCheck({ name, ...command }, round));
   }
   await rememberPasses(round);
   return results;
 }
 
-async function isAnswering(url: string, signal?: AbortSignal): Promise<boolean> {
+export interface ServeOptions {
+  readonly signal?: AbortSignal;
+  readonly fetchFn?: typeof fetch;
+}
+
+async function isAnswering(
+  url: string,
+  { signal, fetchFn = fetch }: ServeOptions,
+): Promise<boolean> {
   try {
     const limit = AbortSignal.timeout(ANSWER_TIMEOUT_MS);
-    const response = await fetch(url, {
+    const response = await fetchFn(url, {
       signal: signal ? AbortSignal.any([limit, signal]) : limit,
     });
     await response.body?.cancel();
@@ -601,9 +619,11 @@ async function isAnswering(url: string, signal?: AbortSignal): Promise<boolean> 
   return true;
 }
 
-type AppOutput = ReturnType<typeof outputFile>;
-
-async function launchApp(repo: string, staging: Staging, output: AppOutput): Promise<ChildProcess> {
+async function launchApp(
+  repo: string,
+  staging: Staging,
+  output: OutputFile,
+): Promise<ChildProcess> {
   const executable = executableOf(repo, staging.argv[0]);
   if (executable === null) throw new StagingError(`not found: ${staging.argv[0]}`);
   try {
@@ -620,13 +640,14 @@ async function launchApp(repo: string, staging: Staging, output: AppOutput): Pro
 interface StartingApp {
   readonly app: ChildProcess;
   readonly staging: Staging;
-  readonly output: AppOutput;
-  readonly signal: AbortSignal | undefined;
+  readonly output: OutputFile;
+  readonly options: ServeOptions;
 }
 
-async function untilAnswering({ app, staging, output, signal }: StartingApp): Promise<void> {
+async function untilAnswering({ app, staging, output, options }: StartingApp): Promise<void> {
+  const { signal } = options;
   const deadlineS = monotonicS() + staging.timeoutS;
-  while (!(await isAnswering(staging.url, signal))) {
+  while (!(await isAnswering(staging.url, options))) {
     signal?.throwIfAborted();
     const hasExited = app.exitCode !== null || app.signalCode !== null;
     if (hasExited || monotonicS() > deadlineS) {
@@ -644,16 +665,16 @@ export async function serve<Result>(
   repo: string,
   staging: Staging,
   body: () => Promise<Result>,
-  signal?: AbortSignal,
+  options: ServeOptions = {},
 ): Promise<Result> {
-  signal?.throwIfAborted();
-  if (await isAnswering(staging.url, signal))
+  options.signal?.throwIfAborted();
+  if (await isAnswering(staging.url, options))
     throw new StagingError(`something already answers at ${staging.url}: stop it first`);
   const output = outputFile();
   try {
     const app = await launchApp(repo, staging, output);
     try {
-      await untilAnswering({ app, staging, output, signal });
+      await untilAnswering({ app, staging, output, options });
       return await body();
     } finally {
       await stopProcessTree(app);

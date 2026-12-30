@@ -28,6 +28,7 @@ import {
   RunAgent,
 } from "../src/orchestrator/state.ts";
 import { FeatureChats } from "../src/orchestrator/store.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { Slots } from "../src/std/aio.ts";
 import { noWait, temporaryFolder } from "./support/helpers.ts";
 
@@ -59,6 +60,7 @@ function runnerOn(
   const notes: string[] = [];
   const slept: number[] = [];
   const runner = new AgentRunner({
+    refusal: NEVER_REFUSED,
     brain,
     sessions: new InMemorySessionStore(),
     roster: new Roster(path.join(tmp, "agents")),

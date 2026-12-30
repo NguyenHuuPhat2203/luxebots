@@ -21,6 +21,7 @@ import type { Memory } from "../src/memory/index.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Feature, Gate, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { evidence, Retro } from "../src/reports/retro.ts";
 import { computeScorecard, renderScorecard } from "../src/reports/stats.ts";
 import { Commands } from "../src/server/commands/index.ts";
@@ -77,6 +78,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     stateDir: tmp,
     repoDir: tmp,
     host: new FakeChatHumans(),
+    refusal: NEVER_REFUSED,
   });
   const said = await new Retro(orch, brain, tmp, changes).report();
   assert.equal(
@@ -142,6 +144,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       stateDir: tmp,
       repoDir: tmp,
       host: new FakeChatHumans(),
+      refusal: NEVER_REFUSED,
     });
     const retro = new Retro(orch, brain, tmp, changes);
     const cmds = new Commands([retroCommands(orch, retro, changes, null, develop)], say);
@@ -325,6 +328,7 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
     stateDir: tmp,
     repoDir: tmp,
     host: new FakeChatHumans(),
+    refusal: NEVER_REFUSED,
   });
   const retro = new Retro(orch, brain, tmp, changes);
   const cmds = new Commands([retroCommands(orch, retro, changes, memory, develop)], async () => {});

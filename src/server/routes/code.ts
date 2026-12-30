@@ -89,12 +89,11 @@ async function table(request: Req, response: ServerResponse, { root }: ChatFolde
     return sendJson(response, { error: "from and count must be whole numbers" }, 400);
   const location = TABLE_FILE.test(file) ? await locate(root, file) : null;
   if (location === null) return sendMissing(response, file);
-  const rows = await readTable(
-    location,
+  const rows = await readTable(location, {
     from,
-    Math.min(count, MAX_TABLE_ROWS),
-    request.query.get("sheet") ?? "",
-  );
+    count: Math.min(count, MAX_TABLE_ROWS),
+    sheet: request.query.get("sheet") ?? "",
+  });
   const body: TableBody = typeof rows === "string" ? { why: rows } : { ...rows, from };
   sendJson(response, body);
 }
@@ -159,7 +158,7 @@ async function save(request: Req, response: ServerResponse, { root }: ChatFolder
   const { text, base } = await request.json();
   if (typeof text !== "string" || typeof base !== "string")
     return sendJson(response, { error: "text and base must be strings" }, 400);
-  const saved = await saveSource(root, file, text, base);
+  const saved = await saveSource({ root, file, text, base });
   if (saved === "none") return sendMissing(response, file);
   if (saved === "stale") return sendJson(response, { error: "changed since you opened it" }, 409);
   sendJson(response, { ok: true, hash: saved.hash });

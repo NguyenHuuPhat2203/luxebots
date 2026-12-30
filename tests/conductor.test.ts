@@ -392,6 +392,7 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_
     const conductor = new Conductor();
     const tmp = temporaryFolder();
     const runner = new AgentRunner({
+      refusal: checks.NEVER_REFUSED,
       brain: new FakeBrain(),
       sessions: new InMemorySessionStore(),
       roster: new Roster(path.join(tmp, "agents")),
@@ -408,7 +409,7 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_
       onTrace: null,
       sleep: noWait,
     });
-    const declared = checks.load(repo);
+    const declared = checks.load(repo, { refusal: checks.NEVER_REFUSED });
     const t1 = taskHolder("F", "t1");
 
     const said: string[] = [];

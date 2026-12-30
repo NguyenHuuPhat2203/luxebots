@@ -34,6 +34,7 @@ import {
 } from "../src/orchestrator/state.ts";
 import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { Retro } from "../src/reports/retro.ts";
 import { featureCommands } from "../src/server/commands/features.ts";
 import { Commands } from "../src/server/commands/index.ts";
@@ -184,7 +185,7 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
     const dir = temporaryFolder();
     mkdirSync(path.join(dir, ".luxebots"));
     writeFileSync(path.join(dir, CHECKS_FILE), '[change_gate]\npaths = "auth/"\n', "utf-8");
-    assert.throws(() => checks.load(dir), /change_gate\.paths/);
+    assert.throws(() => checks.load(dir, { refusal: checks.NEVER_REFUSED }), /change_gate\.paths/);
 
     let feature = executing();
     const marks = {
@@ -383,6 +384,7 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
               stateDir: tmp,
               repoDir: tmp,
               host: new FakeChatHumans(),
+              refusal: NEVER_REFUSED,
             }),
           ),
           new Changes({
@@ -390,6 +392,7 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
             stateDir: tmp,
             repoDir: tmp,
             host: new FakeChatHumans(),
+            refusal: NEVER_REFUSED,
           }),
           null,
           develop,

@@ -36,7 +36,9 @@ export class OpenChange {
 
   currentCheckResults(): CheckResult[] | null {
     const last = this.record.rounds.at(-1);
-    return last !== undefined && this.checkedStamp === this.undo.stamp() ? last.results : null;
+    return last !== undefined && this.checkedStamp === this.undo.changedContentKey()
+      ? last.results
+      : null;
   }
 
   summarize(sources: SummarySources): ChangeSummary {

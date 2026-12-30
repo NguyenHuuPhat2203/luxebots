@@ -662,6 +662,7 @@ function chatStoresOf(base: Base): ChatStores {
       among: (chat: string, files: string[]) => (analyses.has(chat) ? originals.among(files) : []),
       back: (files: string[]) => void base.background.spawn(() => originals.accept(files)),
     },
+    refusal: base.trust.refusal,
   });
   return { copies, analyses, originals, changes };
 }
@@ -819,6 +820,7 @@ function buildOwnerParts(
       {
         memory: base.memory,
         links: base.links,
+        refusal: base.trust.refusal,
         notify: (text: string) => channels.alert(ROUTINES_CHAT, text),
         secrets: shared.secrets,
         scope: path.basename(base.place.dir),

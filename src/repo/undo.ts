@@ -3,7 +3,6 @@ import {
   readFileSync,
   rmdirSync,
   rmSync,
-  type Stats,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -11,7 +10,7 @@ import {
 import path from "node:path";
 import { isFile, relativeTo, resolveReal, sha256Hex } from "../std/compat.ts";
 import { type FileDiff, SequenceMatcher } from "../std/difflib.ts";
-import { CachedJsonFile, stampOf } from "./cache.ts";
+import { CachedJsonFile, isSettled, stampOf } from "./cache.ts";
 
 interface KeptFile {
   readonly before: string | null;
@@ -39,7 +38,6 @@ interface Comparison {
   readonly opcodes: Opcodes;
 }
 
-const MTIME_SETTLE_MS = 2000;
 const MAX_LINE_PAIRS = 25_000_000;
 const CONTEXT_LINES = 3;
 
@@ -81,12 +79,16 @@ export class TaskUndo {
     return hash;
   }
 
-  keep(file: string, before?: Buffer | null, replace = false): string | null {
+  keepContent(
+    file: string,
+    before?: Buffer | null,
+    { replaceKept = false }: { replaceKept?: boolean } = {},
+  ): string | null {
     const posix = relativeTo(resolveReal(this.cwd), resolveReal(path.resolve(this.cwd, file)));
     if (posix === null || posix === ".") return null;
     const kept = this.load();
     const isKept = posix in kept;
-    if (isKept && !replace) return null;
+    if (isKept && !replaceKept) return null;
     const content = before === undefined ? this.contentOf(posix) : before;
     let hash: string | null = null;
     if (content !== null) {
@@ -103,7 +105,7 @@ export class TaskUndo {
     return isFile(full) ? readFileSync(full) : null;
   }
 
-  seal(): void {
+  recordAfterRun(): void {
     const kept = this.load();
     if (Object.keys(kept).length === 0) return;
     this.manifest.write(
@@ -174,7 +176,7 @@ export class TaskUndo {
     return this.changedFiles().map(({ file }) => file);
   }
 
-  stamp(): string {
+  changedContentKey(): string {
     return this.changedFiles()
       .map(({ file, hash }) => `${file}:${hash ?? "-"}`)
       .join("\n");
@@ -237,10 +239,6 @@ export class TaskUndo {
       endings: change.endings,
     };
   }
-}
-
-function isSettled(stats: Stats): boolean {
-  return Date.now() - stats.mtimeMs > MTIME_SETTLE_MS;
 }
 
 function commonEdges(before: string[], after: string[]): { head: number; tail: number } {

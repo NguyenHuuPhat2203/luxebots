@@ -4,6 +4,12 @@ import type { Compressors, ParquetParsers } from "hyparquet";
 import { errorText } from "../std/compat.ts";
 import { CsvReader, separatorOf } from "../std/csv.ts";
 import { type RowSink, Workbook, XlsxError } from "../std/xlsx.ts";
+import {
+  DELIMITED_EXTENSIONS,
+  endingIn,
+  PARQUET_EXTENSIONS,
+  WORKBOOK_EXTENSIONS,
+} from "./file_kinds.ts";
 import { eachRow, readSqlite, SQLITE_FILE } from "./sqlite.ts";
 
 export interface Table {
@@ -18,6 +24,12 @@ interface PageSpan {
   readonly from: number;
   readonly count: number;
   readonly sheet: string;
+}
+
+export interface TableRequest {
+  readonly from: number;
+  readonly count: number;
+  readonly sheet?: string;
 }
 
 interface TableKind {
@@ -216,19 +228,18 @@ async function readWholeParquet(file: string, rows: RowSink): Promise<string | n
 }
 
 const DELIMITED: TableKind = {
-  extensions: /\.(csv|tsv)$/i,
+  extensions: endingIn(DELIMITED_EXTENSIONS),
   readPage: delimitedPage,
   readAll: readDelimited,
 };
 
 const TABLE_KINDS: readonly TableKind[] = [
   DELIMITED,
-  { extensions: /\.(xlsx|xlsm)$/i, readPage: workbookPage, readAll: readWholeSheet },
-  { extensions: /\.parquet$/i, readPage: parquetPage, readAll: readWholeParquet },
+  { extensions: endingIn(WORKBOOK_EXTENSIONS), readPage: workbookPage, readAll: readWholeSheet },
+  { extensions: endingIn(PARQUET_EXTENSIONS), readPage: parquetPage, readAll: readWholeParquet },
   {
     extensions: SQLITE_FILE,
-    readPage: (file: string, { sheet, from, count }: PageSpan) =>
-      readSqlite(file, sheet, from, count),
+    readPage: readSqlite,
     readAll: (file: string, rows: RowSink, sheet: string) =>
       eachRow(file, sheet, (row) => rows.add(row)),
   },
@@ -245,9 +256,7 @@ function kindOf(file: string): TableKind {
 
 export function readTable(
   file: string,
-  from: number,
-  count: number,
-  sheet: string = "",
+  { from, count, sheet = "" }: TableRequest,
 ): Promise<Table | string> {
   return kindOf(file).readPage(file, { from, count, sheet });
 }

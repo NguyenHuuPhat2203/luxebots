@@ -14,6 +14,7 @@ import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { Routines } from "../src/reports/routines.ts";
 import { routineCommand } from "../src/server/commands/inbox.ts";
 import type { Project } from "../src/server/project.ts";
@@ -241,6 +242,7 @@ test("test_a_cleanup_routine_is_refused_and_the_features_route_hides_old_feature
       memory: null,
       links: new FeatureChats(),
       secrets: Secrets.inHome(temporaryFolder()),
+      refusal: NEVER_REFUSED,
       notify: (note: string): number => notes.push(note),
     });
     settings.setFlows(false);

@@ -716,9 +716,14 @@ test("test_a_feature_with_a_git_side_works_in_its_worktree_and_ends_deployed_onc
   await orch.pollPRs({ force: true });
   assert.equal(pollNotices(env).length, 3);
 
+  gitSync(env.repo, ["worktree", "add", "--force", path.join(env.root, "held"), branch]);
   env.fakeHost.markMerged(1, "owner", "cafe1234");
   assert.equal(await orch.pollPRs({ force: true }), 1);
   await orch.waitIdle();
+  assert.ok(
+    env.humans.notices.some(([, said]) => said.includes(`would not delete the branch ${branch}`)),
+    "a branch git keeps is said to the human",
+  );
 
   const done = orch.feature(fid);
   assert.equal(done.state, State.DEPLOYED);
@@ -902,7 +907,7 @@ test("test_a_feature_worktree_runs_only_the_checks_its_human_read", async () => 
     env.humans.texts.filter((t) => t.includes("it changed since its human read it")).length;
 
   writeFileSync(file, mine, "utf-8");
-  trust.set(true);
+  trust.grant();
   const unread = await orch.startFeature("Build app feature");
   await orch.waitIdle();
   assert.ok(existsSync(path.join(orch.shipping.dir(unread), "app.txt")), "the coder's task ran");
@@ -910,7 +915,7 @@ test("test_a_feature_worktree_runs_only_the_checks_its_human_read", async () => 
   assert.equal(changedSince(), 1);
 
   writeFileSync(file, mine + pushed, "utf-8");
-  trust.set(true);
+  trust.grant();
   queueFeature(env);
   const read = await orch.startFeature("Build app feature");
   await orch.waitIdle();
