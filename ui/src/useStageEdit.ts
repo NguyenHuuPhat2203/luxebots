@@ -1,7 +1,7 @@
 import { type RefObject, useCallback } from "react";
 import type { FigureMark, FigureVersion } from "../../src/core/wire.ts";
 import type { ChartPart, Sides } from "./chart_hit_test.ts";
-import type { ChartEdit } from "./components/Chart.tsx";
+import type { ChartEdit } from "./chart_drawing.ts";
 import type { MarkEdit } from "./components/MarkedPicture.tsx";
 import {
   boxName,

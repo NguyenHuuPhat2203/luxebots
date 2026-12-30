@@ -4,7 +4,9 @@ import { useExpand } from "./expansion.tsx";
 
 const SHORTEST_SHOWN_MS = 1000;
 
-function ThoughtView({ t: thought }: { t: Thought }): ReactNode {
+type ThoughtViewProps = { thought: Thought };
+
+function ThoughtView({ thought }: ThoughtViewProps): ReactNode {
   const expandedByAll = useExpand(thought.key).open;
   const [openedHere, setOpenedHere] = useState(false);
   const row = thought.row.id;
@@ -44,6 +46,6 @@ function ThoughtView({ t: thought }: { t: Thought }): ReactNode {
     </div>
   );
 }
-export default memo(ThoughtView, (previous: { t: Thought }, next: { t: Thought }): boolean =>
-  sameThought(previous.t, next.t),
+export default memo(ThoughtView, (previous: ThoughtViewProps, next: ThoughtViewProps): boolean =>
+  sameThought(previous.thought, next.thought),
 );

@@ -125,9 +125,8 @@ export default function PdfFile(props: PdfFileProps): ReactNode {
     document.getElementById("pdf-find")?.focus();
   };
   const handlers = rootHandlers({ open: place.open, setOpen: place.setOpen, openSearch });
-  const hostProps = { tabIndex: 0, role: "document", "aria-label": file };
   return (
-    <div className="pdf" ref={root} {...handlers}>
+    <div className="pdf" ref={root} onCopy={handlers.onCopy} onKeyDown={handlers.onKeyDown}>
       <PdfToolbar
         chat={chat}
         file={file}
@@ -140,7 +139,14 @@ export default function PdfFile(props: PdfFileProps): ReactNode {
         root={root}
       />
       {query !== null && <PdfFindBar search={search} query={query} />}
-      <div className="pdf-host" ref={setHost} onScroll={viewport.scrolled} {...hostProps}>
+      <div
+        className="pdf-host"
+        ref={setHost}
+        onScroll={viewport.scrolled}
+        tabIndex={0}
+        role="document"
+        aria-label={file}
+      >
         <PdfPages
           draftPrefix={`${chat}|${file}`}
           opened={loaded.opened}

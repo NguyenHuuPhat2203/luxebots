@@ -2,7 +2,8 @@ import { type ReactNode, useCallback } from "react";
 import type { ChannelMessage, SlipMessage } from "../../../src/core/wire.ts";
 import { post } from "../api.ts";
 import { BoundedMap } from "../bounded_map.ts";
-import { Path, useOpenFile } from "../blocks/Frame.tsx";
+import { Path } from "./Path.tsx";
+import { useOpenFile } from "../blocks/openers.ts";
 import {
   type Change,
   changeSlip,

@@ -173,7 +173,7 @@ export default function Composer(props: ComposerProps): ReactNode {
             id={palette.id}
             hits={palette.hits}
             activeIndex={palette.selectedIndex}
-            pick={palette.choose}
+            onPick={palette.choose}
           />
         )}
         {files.hits.length > 0 && (

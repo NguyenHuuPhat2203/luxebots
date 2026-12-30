@@ -17,6 +17,7 @@ import type { PdfChatPort } from "./PdfFile.tsx";
 import PdfPage from "./PdfPage.tsx";
 import PdfPicker from "./PdfPicker.tsx";
 import PdfQuestionCard from "./PdfQuestionCard.tsx";
+import type { PdfShower } from "./PdfTalk.tsx";
 
 const NO_PINS: readonly PagePin[] = [];
 
@@ -52,6 +53,14 @@ export default function PdfPages(props: PdfPagesProps): ReactNode {
     jumps.clearShownMarks();
   };
   const fresh = questions.fresh;
+  const { showAnswerPage } = jumps;
+  const answerPdf = useMemo(
+    (): PdfShower => ({
+      pages: sizes.length,
+      show: (page: number, near: string[]): void => void showAnswerPage(page, near),
+    }),
+    [sizes.length, showAnswerPage],
+  );
   return (
     <PdfPicker
       pdf={pdf}
@@ -64,7 +73,7 @@ export default function PdfPages(props: PdfPagesProps): ReactNode {
       takesParagraphs={props.takesParagraphs}
       host={host}
       style={{ height: tops[sizes.length], width: contentWidth }}
-      asked={asked.map((thread) => thread.marks)}
+      asked={asked}
       open={lit}
       onPick={questions.pick}
       onAway={away}
@@ -75,7 +84,7 @@ export default function PdfPages(props: PdfPagesProps): ReactNode {
         if (index < shown.first || index > shown.last) return null;
         return (
           <div
-            key={`page ${pageNumber}`}
+            key={pageNumber}
             className="pdf-slot"
             style={{ top: tops[index], left: pageLeft(size) }}
           >
@@ -100,10 +109,7 @@ export default function PdfPages(props: PdfPagesProps): ReactNode {
           spot={open}
           asked={questions.current?.asked ?? []}
           talk={talk}
-          pdf={{
-            pages: sizes.length,
-            show: (page: number, near: string[]): void => void jumps.showAnswerPage(page, near),
-          }}
+          pdf={answerPdf}
           onAsk={questions.ask}
           onClose={close}
           style={talkStyle({

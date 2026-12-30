@@ -73,8 +73,8 @@ export function Nested({ rows, live: isLive }: NestedProps): ReactNode {
 
 function NestedEntry({ entry, live: isLive }: { entry: Entry; live: boolean }): ReactNode {
   if (!("type" in entry)) return null;
-  if (entry.type === "block") return <BlockView b={entry} />;
-  if (entry.type === "thought") return <ThoughtView t={entry} />;
+  if (entry.type === "block") return <BlockView block={entry} />;
+  if (entry.type === "thought") return <ThoughtView thought={entry} />;
   if (entry.type === "reads") {
     return (
       <div className="block-wrap">

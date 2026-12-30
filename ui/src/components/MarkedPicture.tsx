@@ -6,7 +6,6 @@ import {
   type SyntheticEvent,
   useRef,
   useState,
-  type HTMLAttributes,
 } from "react";
 import type { FigureMark, FigureVersion } from "../../../src/core/wire.ts";
 import {
@@ -30,7 +29,6 @@ import {
   type TextMark,
 } from "../picture_marks.ts";
 import { naturalSizeOf } from "../mark_painting.ts";
-import { placed } from "../rendering.ts";
 import {
   placeOf,
   type Preview,
@@ -118,16 +116,13 @@ export default function FigureStage(props: FigureStageProps): ReactNode {
   const far = placeOf({ x: 1, y: 1 }, view);
   const size = { ...corner, width: far.left - corner.left, height: far.top - corner.top };
   const { preview, ...pointerHandlers } = gesture;
-  const keyboardGroup: HTMLAttributes<HTMLDivElement> = {
-    ...pointerHandlers,
-    role: "group",
-    tabIndex: 0,
-    "aria-label": `${figure.title}: arrows move it, plus and minus zoom, 0 shows all of it`,
-    onKeyDown: zoomKeys(view, setLook),
-  };
   return (
     <div
-      {...keyboardGroup}
+      {...pointerHandlers}
+      role="group"
+      tabIndex={0}
+      aria-label={`${figure.title}: arrows move it, plus and minus zoom, 0 shows all of it`}
+      onKeyDown={zoomKeys(view, setLook)}
       className={onSpot ? "canvas-stage noting" : "canvas-stage"}
       ref={host}
       data-pen={edit?.pen ?? undefined}
@@ -235,10 +230,10 @@ function MarkLayer({ edit, preview, picture, style }: MarkLayerProps): ReactNode
           </Part>
         ),
       )}
-      {placed(marksShown(edit.marks, preview)).map(
-        ({ place, item }): ReactNode => (
-          <Part key={place} name={`mark:${place}`} selected={edit.on}>
-            <DrawnMark mark={item} picture={picture} />
+      {marksShown(edit.marks, preview).map(
+        (mark: FigureMark, index: number): ReactNode => (
+          <Part key={index} name={`mark:${index}`} selected={edit.on}>
+            <DrawnMark mark={mark} picture={picture} />
           </Part>
         ),
       )}
@@ -279,14 +274,14 @@ function DrawnText({ mark, picture }: { mark: TextMark; picture: Size }): ReactN
       fontSize={font}
       strokeWidth={font / TEXT_HALO_RATIO}
     >
-      {placed(mark.t.split("\n")).map(
-        ({ place, item }, index: number): ReactNode => (
+      {mark.t.split("\n").map(
+        (line: string, index: number): ReactNode => (
           <tspan
-            key={place}
+            key={index}
             x={mark.x * picture.width}
             dy={index === 0 ? 0 : font * TEXT_LINE_HEIGHT}
           >
-            {item || " "}
+            {line || " "}
           </tspan>
         ),
       )}

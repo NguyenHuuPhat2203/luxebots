@@ -4,6 +4,7 @@ import type { PageLayout } from "../pdf_pointer.ts";
 import type { Mark, PdfQuestionTarget } from "../pdf_words.ts";
 import { type Hover, usePdfPointer } from "../usePdfPointer.ts";
 import { useSheets } from "../useSheets.ts";
+import type { AskedThread } from "../pdf_spots.ts";
 
 type PdfPickerProps = PageLayout & {
   pdf: LoadedPdf;
@@ -12,7 +13,7 @@ type PdfPickerProps = PageLayout & {
   takesParagraphs: boolean;
   host: HTMLElement | null;
   style: CSSProperties;
-  asked: readonly (readonly Mark[])[];
+  asked: readonly AskedThread[];
   open: readonly Mark[];
   shown: readonly Mark[];
   onPick: (choice: PdfQuestionTarget, x: number) => void;
@@ -66,10 +67,9 @@ export default function PdfPicker(props: PdfPickerProps): ReactNode {
   return (
     <div ref={root} className={rootClass(hover)} style={props.style} {...handlers}>
       {children}
-      {props.asked.map((marks, index) => {
-        const layerKey = `was ${index}`;
-        return <TintLayer key={layerKey} kind="was" marks={marks} layout={layout} />;
-      })}
+      {props.asked.map((thread) => (
+        <TintLayer key={thread.spot.thread} kind="was" marks={thread.marks} layout={layout} />
+      ))}
       <TintLayer kind="now" marks={held ?? props.open} layout={layout} />
       <TintLayer kind="now" marks={props.shown} layout={layout} />
       {hover && !held && (

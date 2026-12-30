@@ -1,4 +1,3 @@
-import { keyOfPlace } from "../place_key.ts";
 import type { ReactNode } from "react";
 import {
   argsOfBlock,
@@ -15,7 +14,15 @@ import {
 } from "../blocks.ts";
 import { Path } from "../components/Path.tsx";
 import { useExpand } from "./expansion.tsx";
-import { ErrorLines, ExpandButton, joinWithDashes, KeptHead, Plain, TreeLine } from "./Frame.tsx";
+import {
+  ErrorLines,
+  ExpandButton,
+  joinWithDashes,
+  KeptHead,
+  Plain,
+  TreeLine,
+  type BlockProps,
+} from "./Frame.tsx";
 import { useRel } from "./openers.ts";
 
 const GREP_ROWS = { fold: 6, open: 24 };
@@ -77,7 +84,7 @@ function HiddenRows({ hidden, isOpen, onOpen }: HiddenProps): ReactNode {
   );
 }
 
-export default function Search({ b: block }: { b: ToolBlock }): ReactNode {
+export default function Search({ block }: BlockProps): ReactNode {
   const { open, expand } = useExpand(block.key);
   const args = argsOfBlock(block);
   const rel = useRel();
@@ -92,7 +99,7 @@ export default function Search({ b: block }: { b: ToolBlock }): ReactNode {
     <Plain state={block.state} head={joinWithDashes(headParts(block, where, result))}>
       {block.state === "failed" && <ErrorLines id={block.key} text={text} indent />}
       {rows.map((row: TreeRow, index: number) => (
-        <TreeLine key={keyOfPlace(index)} lead={row.lead}>
+        <TreeLine key={index} lead={row.lead}>
           {row.file ? <Path path={row.text} /> : `${row.line}: ${row.text}`}
         </TreeLine>
       ))}

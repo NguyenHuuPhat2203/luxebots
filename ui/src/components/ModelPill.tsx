@@ -7,7 +7,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type ButtonHTMLAttributes,
 } from "react";
 import type { ModelChoice, ModelsBody } from "../../../src/core/wire.ts";
 import {
@@ -35,12 +34,6 @@ type RadioGroupProps = {
   children?: ReactNode;
 };
 
-const radioState = (isChecked: boolean): ButtonHTMLAttributes<HTMLButtonElement> => ({
-  role: "radio",
-  "aria-checked": isChecked,
-  tabIndex: isChecked ? 0 : -1,
-});
-
 function moveChoice(event: ReactKeyboardEvent<HTMLDivElement>): void {
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   event.preventDefault();
@@ -63,7 +56,9 @@ function RadioGroup({ title, options, value, onSet, children }: RadioGroupProps)
           <button
             key={option.id}
             type="button"
-            {...radioState(option.id === value)}
+            role="radio"
+            aria-checked={option.id === value}
+            tabIndex={option.id === value ? 0 : -1}
             onClick={(): void => onSet(option.id)}
           >
             <span>

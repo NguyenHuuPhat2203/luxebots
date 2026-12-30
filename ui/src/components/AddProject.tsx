@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { desktop } from "../desktop.ts";
 import { useDismiss } from "../shared.tsx";
 import Icon from "./Icon.tsx";
+import { focusOnMount } from "../rendering.ts";
 
 type AddProjectProps = {
   pick: (repo: string) => Promise<boolean>;
@@ -30,7 +31,6 @@ export default function AddProject({ pick, refused, clear }: AddProjectProps): R
     const typed = String(new FormData(event.currentTarget).get("folder") ?? "").trim();
     if (typed && (await pick(typed))) shut();
   };
-  const fieldProps = { autoFocus: true };
   return (
     <div className="popover add" ref={box}>
       <button
@@ -49,7 +49,7 @@ export default function AddProject({ pick, refused, clear }: AddProjectProps): R
             <form onSubmit={submit}>
               <input
                 name="folder"
-                {...fieldProps}
+                ref={focusOnMount}
                 aria-label="Folder path"
                 placeholder="Full path of a folder"
                 spellCheck={false}

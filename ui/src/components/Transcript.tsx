@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useCallback, useMemo, useRef } from "react";
 import { entriesOf as toEntries, entryIndexByRowId, foldSteps } from "../blocks.ts";
-import { ExpandProvider, useExpandApi } from "../blocks/Frame.tsx";
+import { ExpandProvider, useExpandApi } from "../blocks/expansion.tsx";
 import { type TranscriptView, turnRunning } from "../feed.ts";
 import { roleName } from "../format.ts";
 import type { Subscribe } from "../shared.tsx";

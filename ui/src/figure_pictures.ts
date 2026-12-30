@@ -2,6 +2,7 @@ import type { FigureVersion } from "../../src/core/wire.ts";
 import type { FigureNote } from "./canvas_view.ts";
 import type { ChartSpec } from "./chart.ts";
 import type { Pic } from "./composer.ts";
+import { paintedCanvas } from "./page_picture.ts";
 import { pictureOf } from "./plotly.ts";
 
 const MAX_PICTURE_SIDE_PX = 1600;
@@ -65,14 +66,10 @@ export async function markedPicture({ figure, src, notes }: MarkedPictureRequest
   const width = image.naturalWidth || FALLBACK_SIZE.width;
   const height = image.naturalHeight || FALLBACK_SIZE.height;
   const scale = scaleFor(figure, width, height);
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("no canvas");
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const { canvas, context } = paintedCanvas(image, {
+    width: width * scale,
+    height: height * scale,
+  });
   drawPins(context, canvas, notes);
   const url = canvas.toDataURL("image/jpeg", JPEG_QUALITY);
   return { mediaType: "image/jpeg", data: base64Of(url), name: figure.title };

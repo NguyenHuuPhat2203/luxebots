@@ -1,4 +1,3 @@
-import { keyOfPlace } from "../place_key.ts";
 import { memo, type ReactNode } from "react";
 import {
   argsOfBlock,
@@ -14,7 +13,16 @@ import {
 } from "../blocks.ts";
 import { Path } from "../components/Path.tsx";
 import { useExpand } from "./expansion.tsx";
-import { BlockBody, ErrorLines, ExpandButton, Frame, Glyph, KeptHead, lead } from "./Frame.tsx";
+import {
+  BlockBody,
+  ErrorLines,
+  ExpandButton,
+  Frame,
+  Glyph,
+  KeptHead,
+  lead,
+  type BlockProps,
+} from "./Frame.tsx";
 import { useFold } from "./useFold.ts";
 
 const FILE_FOLD_LINES = 12;
@@ -28,7 +36,7 @@ export function Code({ id, lines, from, max, total }: CodeProps): ReactNode {
   return (
     <>
       {shown.map((line: string, index: number) => (
-        <div key={keyOfPlace(index)} className="code-row">
+        <div key={index} className="code-row">
           {from !== undefined && (
             <span className="code-gutter" style={{ minWidth: `${String(last).length}ch` }}>
               {from + index}
@@ -80,7 +88,7 @@ function FileBody({ block }: { block: ToolBlock }): ReactNode {
   );
 }
 
-export default function Read({ b: block }: { b: ToolBlock }): ReactNode {
+export default function Read({ block }: BlockProps): ReactNode {
   const facts = resultFacts(block.result);
   return (
     <Frame

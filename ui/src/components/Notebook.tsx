@@ -1,7 +1,7 @@
 import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import type { ChannelMessage } from "../../../src/core/wire.ts";
 import { askText, type Intent } from "../ask_text.ts";
-import { Path } from "../blocks/Frame.tsx";
+import { Path } from "./Path.tsx";
 import type { Draft } from "../composer.ts";
 import { type Cell, type Output, readNotebook } from "../notebook.ts";
 import { RecentMap } from "../recent_map.ts";
@@ -128,7 +128,7 @@ export default function Notebook(props: NotebookProps): ReactNode {
               const cellNumber = index + 1;
               return (
                 <CellView
-                  key={`cell ${cellNumber}`}
+                  key={cellNumber}
                   cell={cell}
                   cellNumber={cellNumber}
                   noteIndex={noteIndexByCell.get(cellNumber) ?? -1}
@@ -172,10 +172,9 @@ function CellCard(props: CellViewProps): ReactNode {
       </div>
       <div className="notebook-body">
         {cell.kind === "markdown" ? <Markdown text={cell.source} /> : <pre>{cell.source}</pre>}
-        {cell.outputs.map((output, index) => {
-          const outputKey = `output ${index}`;
-          return <OutputView key={outputKey} output={output} cellNumber={cellNumber} />;
-        })}
+        {cell.outputs.map((output, index) => (
+          <OutputView key={index} output={output} cellNumber={cellNumber} />
+        ))}
       </div>
     </article>
   );

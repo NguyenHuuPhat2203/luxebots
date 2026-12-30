@@ -1,6 +1,7 @@
 import type { ChangeEvent, ReactNode } from "react";
 import type { Intent } from "../ask_text.ts";
 import Icon from "./Icon.tsx";
+import { focusIfEmpty } from "../rendering.ts";
 
 export type NoteRow = { id: string; label: string; placed: boolean; text: string };
 
@@ -56,10 +57,6 @@ type NoteItemProps = {
   onText: (id: string, text: string) => void;
   onDrop: (id: string) => void;
 };
-
-function focusIfEmpty(element: HTMLTextAreaElement | null): void {
-  if (element?.value === "") element.focus();
-}
 
 function NoteItem({ note, pin, onText, onDrop }: NoteItemProps): ReactNode {
   return (

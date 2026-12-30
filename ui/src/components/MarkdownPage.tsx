@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useCallback, useRef, useState } from "react";
 import type { ChannelMessage } from "../../../src/core/wire.ts";
-import { Path } from "../blocks/Frame.tsx";
+import { Path } from "./Path.tsx";
 import { pageHtml } from "../page_export.ts";
 import { resolveRelative } from "../table_page.ts";
 import { fileAt, useFileText } from "../useFileText.ts";

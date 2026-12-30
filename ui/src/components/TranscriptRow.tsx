@@ -108,7 +108,7 @@ export default function TranscriptRow({ line, isLast, context }: TranscriptRowPr
         </div>
       );
     case "block":
-      return <BlockView b={line} />;
+      return <BlockView block={line} />;
     case "trace":
       return <TraceRow message={line} />;
     case "ask":

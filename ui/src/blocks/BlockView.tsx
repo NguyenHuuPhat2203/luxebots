@@ -1,5 +1,5 @@
 import { type ComponentType, memo, type ReactNode } from "react";
-import { blockLooksSame, type ToolBlock } from "../blocks.ts";
+import { blockLooksSame } from "../blocks.ts";
 import { toolInfo, type View } from "../tool_table.ts";
 import Bash from "./BashBlock.tsx";
 import Edit from "./EditBlock.tsx";
@@ -12,8 +12,9 @@ import Read from "./ReadBlock.tsx";
 import Search from "./SearchBlock.tsx";
 import Todo from "./TodoBlock.tsx";
 import { WebFetch, WebSearch } from "./WebBlock.tsx";
+import type { BlockProps } from "./Frame.tsx";
 
-const VIEWS: Record<View, ComponentType<{ b: ToolBlock }>> = {
+const VIEWS: Record<View, ComponentType<BlockProps>> = {
   bash: Bash,
   edit: Edit,
   figure: Figure,
@@ -28,15 +29,15 @@ const VIEWS: Record<View, ComponentType<{ b: ToolBlock }>> = {
   "web-search": WebSearch,
 };
 
-function BlockView({ b: block }: { b: ToolBlock }): ReactNode {
+function BlockView({ block }: BlockProps): ReactNode {
   const view = toolInfo(block.tool)?.view;
   const Renderer = view ? VIEWS[view] : Generic;
   return (
     <div className="block-wrap" data-row={block.row.id}>
-      <Renderer b={block} />
+      <Renderer block={block} />
     </div>
   );
 }
-export default memo(BlockView, (previous: { b: ToolBlock }, next: { b: ToolBlock }): boolean =>
-  blockLooksSame(previous.b, next.b),
+export default memo(BlockView, (previous: BlockProps, next: BlockProps): boolean =>
+  blockLooksSame(previous.block, next.block),
 );

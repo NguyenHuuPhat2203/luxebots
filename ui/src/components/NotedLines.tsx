@@ -7,6 +7,7 @@ import {
 } from "react";
 import { type LineNote, type Row, spotOf } from "../change_view.ts";
 import Icon from "./Icon.tsx";
+import { focusIfEmpty } from "../rendering.ts";
 
 type NotedLinesProps = {
   file: string;
@@ -33,9 +34,8 @@ export default function NotedLines(props: NotedLinesProps): ReactNode {
   const firstLine = rows.findIndex((row) => row.n > 0);
   return rows.map((row, index) => {
     const found = row.n > 0 ? noted.get(spotOf(row)) : undefined;
-    const rowKey = `row ${index}`;
     return (
-      <Fragment key={rowKey}>
+      <Fragment key={index}>
         <Line
           row={row}
           rowIndex={index}
@@ -64,13 +64,12 @@ type NoteEditorProps = Pick<NotedLinesProps, "onText" | "onDrop" | "onSend"> & {
 
 function NoteEditor({ numbered, line, onText, onDrop, onSend }: NoteEditorProps): ReactNode {
   const { note, noteNumber } = numbered;
-  const fieldProps = { autoFocus: note.text === "" };
   return (
     <div className="line-note">
       <textarea
         id={`note-${note.id}`}
         rows={1}
-        {...fieldProps}
+        ref={focusIfEmpty}
         aria-label={`Note ${noteNumber}, on line ${line}`}
         placeholder="What should change here?"
         value={note.text}
@@ -119,13 +118,13 @@ function walkLines(event: ReactKeyboardEvent<HTMLButtonElement>): void {
 
 function NumberedLine({ row, rowIndex, first, noteNumber, onNote }: LineProps): ReactNode {
   if (row.n === 0) return <div className="code-line diff-hunk">{row.text}</div>;
-  const rowHandlers = {
-    onClick: (): void => {
-      if (getSelection()?.isCollapsed !== false) onNote(row, rowIndex);
-    },
-  };
   return (
-    <div className={`code-line diff-${row.kind}`} {...rowHandlers}>
+    <div
+      className={`code-line diff-${row.kind}`}
+      onClick={(): void => {
+        if (getSelection()?.isCollapsed !== false) onNote(row, rowIndex);
+      }}
+    >
       <button
         type="button"
         className={noteNumber ? "line-number pin" : "line-number"}

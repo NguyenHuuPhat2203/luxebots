@@ -24,16 +24,14 @@ export default function TodoPanel({ todos, startOpen }: TodoPanelProps): ReactNo
       </button>
       {isOpen && (
         <ul>
-          {todos
-            .map((todo, index) => ({ todo, place: index }))
-            .map(
-              ({ todo, place }): ReactNode => (
-                <li key={place} className={todo.status}>
-                  <Icon name={STATUS_ICON[todo.status]} />
-                  <span>{todo.status === "in_progress" ? todo.activeForm : todo.content}</span>
-                </li>
-              ),
-            )}
+          {todos.map(
+            (todo: Todo, index: number): ReactNode => (
+              <li key={index} className={todo.status}>
+                <Icon name={STATUS_ICON[todo.status]} />
+                <span>{todo.status === "in_progress" ? todo.activeForm : todo.content}</span>
+              </li>
+            ),
+          )}
         </ul>
       )}
     </section>

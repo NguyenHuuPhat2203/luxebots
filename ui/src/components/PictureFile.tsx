@@ -13,8 +13,6 @@ type PictureFileProps = {
   onSend: (draft: Draft) => void;
 };
 
-const nothing = (): void => undefined;
-
 export default function PictureFile(props: PictureFileProps): ReactNode {
   const { chat, file, views, subscribe, onSend } = props;
   const { tag, why } = useFileTag({ chat, file, subscribe });
@@ -42,12 +40,7 @@ export default function PictureFile(props: PictureFileProps): ReactNode {
     <FigureView
       stack={{ key: `${chat}|${file}`, versions: [figure], last: figure }}
       shown={figure.url}
-      others={[]}
-      titles={{}}
-      onOpen={nothing}
-      isCanvas={false}
       views={views}
-      onChanged={nothing}
       onSend={onSend}
     />
   );

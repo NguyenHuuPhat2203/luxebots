@@ -2,6 +2,7 @@ import {
   type ChangeEvent,
   type FocusEvent,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useEffect,
   useRef,
@@ -69,20 +70,13 @@ export default function BrowserPane({ id, url, onMoved, onSend }: BrowserPanePro
   });
   const pointing = usePagePointing(id, webview.element, onSend);
   const { isPointing, notes, stop } = pointing;
-  const pane = useRef<HTMLDivElement>(null);
-  const onEscapeRef = useRef(stop);
-  onEscapeRef.current = stop;
-  useEffect(() => {
-    const element = pane.current;
-    if (!element || !isPointing) return;
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") onEscapeRef.current();
-    };
-    element.addEventListener("keydown", onKey);
-    return (): void => element.removeEventListener("keydown", onKey);
-  }, [isPointing]);
   return (
-    <div className="preview" ref={pane}>
+    <div
+      className="preview"
+      onKeyDown={(event: ReactKeyboardEvent): void => {
+        if (isPointing && event.key === "Escape") stop();
+      }}
+    >
       <NavigationBar url={url} addressBar={addressBar} webview={webview} pointing={pointing} />
       {addressBar.refusal !== "" && (
         <p id="pv-why" className="preview-why" role="alert">

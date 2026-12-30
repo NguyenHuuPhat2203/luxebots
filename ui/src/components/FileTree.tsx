@@ -18,10 +18,12 @@ import { Path } from "./Path.tsx";
 
 const openFolders = new Set<string>();
 
+export type FileOpenOptions = { keepTab: boolean };
+
 export type FilesProps = {
   chat: string;
   openFile: string;
-  onOpen: (file: string, loose: boolean) => void;
+  onOpen: (file: string, options: FileOpenOptions) => void;
   hasUnsaved: (file: string) => boolean;
   onRenamed: (file: string, newPath: string) => void;
   onDeleted: (file: string) => void;
@@ -59,7 +61,7 @@ function useFileActions({
   const createFile = async (file: string): Promise<string> => {
     const reply = await fileAction({ do: "create", file });
     if (!reply.ok) return reply.error;
-    onOpen(reply.body.file, false);
+    onOpen(reply.body.file, { keepTab: true });
     return "";
   };
   const rename = async (file: string, newPath: string): Promise<string> => {
@@ -122,7 +124,7 @@ function Finder({ field, query, setQuery, firstHit, onOpen }: FinderProps): Reac
       value={query}
       onChange={(event: ChangeEvent<HTMLInputElement>): void => setQuery(event.target.value)}
       onKeyDown={(event: KeyboardEvent): void => {
-        if (event.key === "Enter" && firstHit) onOpen(firstHit, true);
+        if (event.key === "Enter" && firstHit) onOpen(firstHit, { keepTab: false });
         if (event.key === "Escape") setQuery("");
       }}
     />

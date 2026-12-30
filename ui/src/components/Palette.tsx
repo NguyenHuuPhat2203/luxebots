@@ -5,45 +5,45 @@ type PaletteProps = {
   id: string;
   hits: readonly CommandRow[];
   activeIndex: number;
-  pick: (command: string) => void;
+  onPick: (command: string) => void;
 };
 
 type PaletteOptionProps = {
   elementId: string;
   row: CommandRow;
   isActive: boolean;
-  pick: (command: string) => void;
+  onPick: (command: string) => void;
 };
 
-function PaletteOption({ elementId, row, isActive, pick }: PaletteOptionProps): ReactNode {
+function PaletteOption({ elementId, row, isActive, onPick }: PaletteOptionProps): ReactNode {
   const [command, args, about] = row;
-  const optionProps = {
-    role: "option",
-    "aria-selected": isActive,
-    onMouseDown: (event: ReactMouseEvent): void => {
-      event.preventDefault();
-      pick(command);
-    },
-  };
   return (
-    <li id={elementId} {...optionProps} className={isActive ? "active" : ""}>
+    <li
+      id={elementId}
+      role="option"
+      aria-selected={isActive}
+      className={isActive ? "active" : ""}
+      onMouseDown={(event: ReactMouseEvent): void => {
+        event.preventDefault();
+        onPick(command);
+      }}
+    >
       <b>{command}</b>
       <span>{args ? `${args} · ${about}` : about}</span>
     </li>
   );
 }
 
-export default function Palette({ id, hits, activeIndex, pick }: PaletteProps): ReactNode {
-  const listProps = { role: "listbox", id };
+export default function Palette({ id, hits, activeIndex, onPick }: PaletteProps): ReactNode {
   return (
-    <ul className="palette" {...listProps}>
+    <ul className="palette" role="listbox" id={id}>
       {hits.map((row, i) => (
         <PaletteOption
           key={row[0]}
           elementId={`${id}-${i}`}
           row={row}
           isActive={i === activeIndex}
-          pick={pick}
+          onPick={onPick}
         />
       ))}
     </ul>

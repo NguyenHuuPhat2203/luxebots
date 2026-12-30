@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { Glyph, lead, useClock, useRepoRoot } from "../blocks/Frame.tsx";
+import { Glyph, lead } from "../blocks/Frame.tsx";
+import { useClock } from "../blocks/clock.ts";
+import { useRepoRoot } from "../blocks/openers.ts";
 import {
   capRows,
   type JobRow,

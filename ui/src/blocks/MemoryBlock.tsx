@@ -1,4 +1,3 @@
-import { keyOfPlace } from "../place_key.ts";
 import type { ReactNode } from "react";
 import {
   argsOfBlock,
@@ -8,7 +7,7 @@ import {
   type ToolBlock,
   unbullet,
 } from "../blocks.ts";
-import { ErrorLines, ExpandButton, Plain, TextLines, TreeLine } from "./Frame.tsx";
+import { ErrorLines, ExpandButton, Plain, TextLines, TreeLine, type BlockProps } from "./Frame.tsx";
 import { type Fold, useFold } from "./useFold.ts";
 
 const RECALL_FOLD_FACTS = 8;
@@ -43,7 +42,7 @@ function Facts({ total, fold }: { total: number; fold: Fold<string> }): ReactNod
     <>
       {fold.shown.map((fact: string, index: number) => (
         <TreeLine
-          key={keyOfPlace(index)}
+          key={index}
           lead={index === fold.shown.length - 1 && fold.shown.length === total ? "'- " : "|- "}
         >
           {fact}
@@ -72,7 +71,7 @@ function Answer({ block, text, isBad }: AnswerProps): ReactNode {
   );
 }
 
-export default function Memory({ b: block }: { b: ToolBlock }): ReactNode {
+export default function Memory({ block }: BlockProps): ReactNode {
   const text = block.result?.text ?? "";
   const isBad = block.state === "failed" || /^error:/i.test(text.trim());
   return (

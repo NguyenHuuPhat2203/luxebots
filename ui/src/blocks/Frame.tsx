@@ -1,23 +1,7 @@
-import { keyOfPlace } from "../place_key.ts";
 import type { ReactNode } from "react";
-import { type BlockState, KEPT, moreHead, splitLines } from "../blocks.ts";
+import { type BlockState, KEPT, moreHead, splitLines, type ToolBlock } from "../blocks.ts";
 import { useFold } from "./useFold.ts";
 import "../styles/blocks.css";
-
-export { Path } from "../components/Path.tsx";
-export { useClock } from "./clock.ts";
-export { ExpandProvider, useExpandApi } from "./expansion.tsx";
-export {
-  OpenChangedFileProvider,
-  OpenFigureProvider,
-  OpenFileProvider,
-  RepoRootProvider,
-  useOpenChangedFile,
-  useOpenFigure,
-  useOpenFile,
-  useRel,
-  useRepoRoot,
-} from "./openers.ts";
 
 const ERROR_FOLD_LINES = 8;
 const TREE_GLYPHS: Record<string, string> = {
@@ -26,6 +10,8 @@ const TREE_GLYPHS: Record<string, string> = {
   "|  ": "│  ",
   "| ": "│ ",
 };
+
+export type BlockProps = { block: ToolBlock };
 
 export const Glyph = ({ state }: { state: BlockState | "info" }): ReactNode => (
   <span className={`block-glyph ${state}`} role="img" aria-label={state} title={state} />
@@ -105,7 +91,7 @@ export function TextLines({ lines, lineClass = "code-line" }: TextLinesProps): R
   return (
     <>
       {lines.map((line: string, index: number) => (
-        <div key={keyOfPlace(index)} className={lineClass}>
+        <div key={index} className={lineClass}>
           {line || " "}
         </div>
       ))}
@@ -132,7 +118,7 @@ export function ErrorLines({
 
 export const joinWithDashes = (parts: readonly ReactNode[]): ReactNode =>
   parts.map((part: ReactNode, index: number) => (
-    <span key={keyOfPlace(index)}>
+    <span key={index}>
       {index > 0 && " - "}
       {part}
     </span>

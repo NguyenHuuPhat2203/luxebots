@@ -7,9 +7,10 @@ import type { FigureContent } from "../useFigureContent.ts";
 import type { FigureNotes } from "../useFigureNotes.ts";
 import type { FigureTools } from "../useFigureTools.ts";
 import type { StageEdits } from "../useStageEdit.ts";
-import Chart, { type ChartEdit, useChartSpec } from "./Chart.tsx";
+import Chart, { useChartSpec } from "./Chart.tsx";
 import { FigurePartBox } from "./FigurePartBox.tsx";
 import Stage from "./MarkedPicture.tsx";
+import type { ChartEdit } from "../chart_drawing.ts";
 
 export type FigureStagesProps = {
   figure: FigureVersion;
@@ -23,7 +24,8 @@ export type FigureStagesProps = {
   root: RefObject<HTMLDivElement | null>;
   compared: FigureVersion | undefined;
   onFix: (refusal: string) => void;
-  onAsk: (note: FigureNote, isNow: boolean) => void;
+  onSend: (note: FigureNote) => void;
+  onKeep: (note: FigureNote) => void;
 };
 
 type ChartStageProps = {
@@ -137,7 +139,7 @@ function MainStage({
 }
 
 export function FigureStages(props: FigureStagesProps): ReactNode {
-  const { content, tools, edits, compared, look, setLook, root, onAsk } = props;
+  const { content, tools, edits, compared, look, setLook, root, onSend, onKeep } = props;
   return (
     <div className="canvas-stages">
       {tools.isAsText && <DiagramText content={content} />}
@@ -150,7 +152,8 @@ export function FigureStages(props: FigureStagesProps): ReactNode {
           setOpenPart={tools.setOpenPart}
           putFlow={edits.putFlow}
           root={root}
-          onAsk={onAsk}
+          onSend={onSend}
+          onKeep={onKeep}
         />
       )}
     </div>

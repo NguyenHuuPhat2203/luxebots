@@ -45,15 +45,18 @@ export function usePdfJumps(options: PdfJumpsOptions): PdfJumps {
     },
     [pdf, jump],
   );
-  const showAnswerPage = async (page: number, near: string[]): Promise<void> => {
-    if (!pdf) return;
-    const sheet = await readPage(pdf, page).catch(() => null);
-    const place = sheet && near.flatMap((said) => whereSaid(sheet, page, said) ?? [])[0];
-    const marks = sheet && place ? marksOf(new Map([[page, sheet]]), place) : [];
-    setShownMarks(marks);
-    const marginPx = marks.length > 0 ? ANSWER_MARGIN_PX : 0;
-    jump({ page, y: marks[0]?.box.y ?? 0, marginPx });
-  };
+  const showAnswerPage = useCallback(
+    async (page: number, near: string[]): Promise<void> => {
+      if (!pdf) return;
+      const sheet = await readPage(pdf, page).catch(() => null);
+      const place = sheet && near.flatMap((said) => whereSaid(sheet, page, said) ?? [])[0];
+      const marks = sheet && place ? marksOf(new Map([[page, sheet]]), place) : [];
+      setShownMarks(marks);
+      const marginPx = marks.length > 0 ? ANSWER_MARGIN_PX : 0;
+      jump({ page, y: marks[0]?.box.y ?? 0, marginPx });
+    },
+    [pdf, jump],
+  );
   const goBack = (): void => {
     if (returnPosition === null) return;
     host?.scrollTo({ top: scrollTopOf(tops, returnPosition) });

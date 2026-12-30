@@ -1,4 +1,3 @@
-import { keyOfPlace } from "../place_key.ts";
 import type { ReactNode } from "react";
 import {
   argsOfBlock,
@@ -20,6 +19,7 @@ import {
   joinWithDashes,
   SectionLabel,
   TextLines,
+  type BlockProps,
 } from "./Frame.tsx";
 import { type Fold, useFold } from "./useFold.ts";
 
@@ -72,7 +72,7 @@ function Command({ lines, fold }: { lines: readonly string[]; fold: Fold<string>
   return (
     <BlockBody>
       {fold.shown.map((line: string, index: number) => (
-        <div key={keyOfPlace(index)} className="code-line command">
+        <div key={index} className="code-line command">
           {index === 0 ? <span className="command-symbol">$ </span> : "  "}
           {line}
         </div>
@@ -111,7 +111,7 @@ function Output({ block, lines, fold }: OutputProps): ReactNode {
   );
 }
 
-export default function Bash({ b: block }: { b: ToolBlock }): ReactNode {
+export default function Bash({ block }: BlockProps): ReactNode {
   const args = argsOfBlock(block);
   const description = typeof args.description === "string" ? args.description : "";
   const command = splitLines(String(args.command ?? block.use?.text ?? ""));

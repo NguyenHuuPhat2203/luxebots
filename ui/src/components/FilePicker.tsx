@@ -1,11 +1,6 @@
-import type { AriaAttributes, MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import Icon from "./Icon.tsx";
 
-const LISTBOX = { role: "listbox" } as const;
-const optionProps = (isChosen: boolean): AriaAttributes & { role: "option" } => ({
-  role: "option",
-  "aria-selected": isChosen,
-});
 type FilePickerProps = {
   id: string;
   files: string[];
@@ -20,13 +15,13 @@ export default function FilePicker({
   onPick,
 }: FilePickerProps): ReactNode {
   return (
-    <ul className="palette files" {...LISTBOX} id={id} aria-label="Files">
+    <ul className="palette files" role="listbox" id={id} aria-label="Files">
       {files.map((file: string, index: number) => (
         <li
           key={file}
           id={`${id}-${index}`}
-          {...optionProps(index === chosen)}
-          tabIndex={-1}
+          role="option"
+          aria-selected={index === chosen}
           className={index === chosen ? "active" : ""}
           onMouseDown={(event: MouseEvent): void => {
             event.preventDefault();

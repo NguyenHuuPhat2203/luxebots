@@ -6,6 +6,7 @@ import {
   type ReactNode,
   useState,
 } from "react";
+import { focusOnMount } from "../rendering.ts";
 
 type NameFormProps = {
   label: string;
@@ -50,7 +51,7 @@ export function NameForm({ label, start, submitLabel, submit, onClose }: NameFor
         {label}
         <input
           type="text"
-          {...{ autoFocus: true }}
+          ref={focusOnMount}
           spellCheck={false}
           placeholder="for example notes/plan.md"
           value={name}

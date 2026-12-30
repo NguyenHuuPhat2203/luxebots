@@ -6,7 +6,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { GitAct } from "../../../src/core/wire.ts";
-import { Path } from "../blocks/Frame.tsx";
+import { Path } from "./Path.tsx";
 import { count } from "../format.ts";
 import type { Git } from "../useGit.ts";
 import { FileDiff } from "./CommitView.tsx";
