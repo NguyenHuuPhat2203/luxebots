@@ -87,27 +87,27 @@
         <rect x="596" y="248" width="8" height="232" fill="rgba(191,69,32,0.10)" stroke="#bf4520" stroke-width="0.8"/>
 
         <!-- Messages (before the boxes) -->
-        <!-- 1. request 1 carries the tools: ui/editor/chat.ts completions -->
+        <!-- 1. request 1 carries the tools: server/editor/endpoint.ts completions -->
         <line x1="120" y1="128" x2="360" y2="128" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
-        <!-- 2. the toolkit is lent to the agent: ui/editor/chat.ts startJobs, ui/editor/tools.ts toolkit -->
+        <!-- 2. the toolkit is lent to the agent: server/editor/endpoint.ts startJobs, server/editor/tools.ts toolkitFor -->
         <line x1="360" y1="160" x2="836" y2="160" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
         <!-- 3. the file is kept as it was: brains/claude_sdk.ts sdkServer beforeWrite -->
         <path d="M844,192 H864 Q872,192 872,200 V208 Q872,216 864,216 H848" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <!-- 4. the handler hands the call to the relay: ui/editor/tools.ts passthrough, relay.call -->
+        <!-- 4. the handler hands the call to the relay: server/editor/tools.ts passthrough, EditorCallRelay.call -->
         <line x1="836" y1="248" x2="604" y2="248" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-        <!-- 5. the endpoint takes the calls once none came for 0.5 s: ui/editor/chat.ts watch, relay.take -->
+        <!-- 5. the endpoint takes the calls once none came for 0.5 s: server/editor/turn.ts EditorTurn, EditorCallRelay.takeSettled -->
         <line x1="360" y1="280" x2="596" y2="280" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <!-- 6. response 1 ends with tool_calls: ui/editor/chat.ts stream -->
+        <!-- 6. response 1 ends with tool_calls: server/editor/endpoint.ts stream -->
         <line x1="360" y1="312" x2="120" y2="312" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
         <!-- 7. the editor runs the tool -->
         <path d="M120,344 H140 Q148,344 148,352 V360 Q148,368 140,368 H124" fill="none" stroke="#5a6580" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <!-- 8. request 2 brings the role: tool message: ui/editor/chat.ts completions -->
+        <!-- 8. request 2 brings the role: tool message: server/editor/endpoint.ts completions -->
         <line x1="120" y1="416" x2="360" y2="416" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
-        <!-- 9. the endpoint hands the result to the waiting call: ui/editor/chat.ts resumeTurn, relay.resolve -->
+        <!-- 9. the endpoint hands the result to the waiting call: server/editor/endpoint.ts resumeTurn, EditorCallRelay.resolve -->
         <line x1="360" y1="448" x2="596" y2="448" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
-        <!-- 10. the awaited call returns the result text: ui/editor/tools.ts relay.call -->
+        <!-- 10. the awaited call returns the result text: server/editor/tools.ts EditorCallRelay.call -->
         <line x1="604" y1="480" x2="836" y2="480" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
-        <!-- 11. response 2 streams the turn on: ui/editor/chat.ts respond -->
+        <!-- 11. response 2 streams the turn on: server/editor/endpoint.ts respond -->
         <line x1="360" y1="520" x2="120" y2="520" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
 
         <!-- Message labels -->
