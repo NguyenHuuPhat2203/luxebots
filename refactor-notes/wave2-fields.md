@@ -37,7 +37,6 @@
 | `tests/claude_cli.test.ts` | 27 | `to` | `updatesTo` |
 | `tests/difflib.test.ts` | 46 | `nj` | `withoutJunk` |
 | `tests/support/fake_cli.ts` | 37 | `js` | `script` |
-| `tests/support/mailbox_server.ts` | 15 | `to` | `recipient` |
 | `ui/src/blocks/expansion.tsx` | 32 | `on` | `isListening` |
 | `ui/src/blocks.ts` | 20 | `at` | `startedAt` |
 | `ui/src/blocks.ts` | 40 | `ms` | `durationMs` |
