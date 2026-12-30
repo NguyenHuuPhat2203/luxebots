@@ -1,6 +1,3 @@
-# The packages of the desktop app, built and tried on GitHub's machines: the installer and the portable exe for Windows,
-# the portable zip for macOS. It runs on every change of `main`, by hand (Actions > Package > Run workflow), and on a
-# pull request that touches the packaging. It publishes nothing: the packages are the run's artifacts.
 name: Package
 
 on:
@@ -14,7 +11,6 @@ on:
 permissions:
   contents: read
 
-# a newer change of the same branch takes the place of the run before it
 concurrency:
   group: package-${{ github.ref }}
   cancel-in-progress: true

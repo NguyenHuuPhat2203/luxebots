@@ -1,215 +1,210 @@
-// The layout of the panes: kept in `localStorage["layout"]`, and what follows from it.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  chatOnly,
-  close as closePane,
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
   CHANNEL,
-  even,
+  chatOnly,
+  closePane,
+  evenSplit,
   flatten,
   initial,
   isOpen,
   type Layout,
-  move,
+  movePane,
   moveToEdge,
   onScreen,
-  open as openPane,
+  openPane,
   type PaneId,
-  parse,
+  parseLayout,
   resize,
   type Side,
   WHOLE,
   type Zone,
-} from "./panes";
+} from "./pane_layout";
 import { useStored, useStoredText } from "./useStored";
 
-/** Under this width the panes are one group of tabs. */
-const NARROW = "(max-width: 900px)";
-const watchNarrow = (fn: () => void) => {
-  const m = matchMedia(NARROW);
-  m.addEventListener("change", fn);
-  return () => m.removeEventListener("change", fn);
+const NARROW_QUERY = "(max-width: 900px)";
+let narrowMedia: MediaQueryList | null = null;
+const narrowQuery = (): MediaQueryList => {
+  narrowMedia ??= matchMedia(NARROW_QUERY);
+  return narrowMedia;
 };
-const isNarrow = () => matchMedia(NARROW).matches;
+const watchNarrow = (onChange: () => void): (() => void) => {
+  const query = narrowQuery();
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+};
+const isNarrow = (): boolean => narrowQuery().matches;
 
-/** The tab that takes the focus once the layout has changed (a keyboard move leaves it behind). With `lost` it does only
- *  if the change left the focus nowhere (on the page, or in a pane that is now hidden). */
 export type FocusAfter = { id: PaneId; lost?: boolean };
 
-/** What differs between the whole interface and a chat channel: the panes, where their layout is kept, whether the tools
- *  start on screen. */
-const AS_WHOLE = {
+type PaneKind = {
+  offered: readonly PaneId[];
+  key: string;
+  tools: string;
+  first: string;
+  read: (raw: string | null) => Layout;
+};
+
+const AS_WHOLE: PaneKind = {
   offered: WHOLE,
   key: "layout",
   tools: "tools",
   first: "on",
-  read: (raw: string | null) => parse(raw),
+  read: (raw: string | null): Layout => parseLayout(raw),
 };
-const AS_CHANNEL = {
+const AS_CHANNEL: PaneKind = {
   offered: CHANNEL,
   key: "channel-layout",
   tools: "channel-tools",
   first: "off",
-  read: (raw: string | null) => parse(raw, CHANNEL),
+  read: (raw: string | null): Layout => parseLayout(raw, CHANNEL),
 };
 
-/** What App holds of the layout: what is drawn, which panes are on screen, and the ways to change it. */
 export type PanesApi = {
-  /** the panes this page has */
   offered: readonly PaneId[];
-  /** what is drawn: the saved layout, or on a narrow screen one group of every open pane */
   view: Layout;
   narrow: boolean;
-  /** the panes the human sees now: the shown tab of each group */
   visible: ReadonlySet<PaneId>;
-  /** a pane open (shown or behind another tab) */
   isOpen: (id: PaneId) => boolean;
-  /** open it if closed, bring its tab forward either way */
   show: (id: PaneId) => void;
-  /** whether the tools beside the chat are on screen */
   tools: boolean;
-  /** the tools beside the chat put away or brought back (the bar's button, Ctrl+\); the saved layout stays as it is. On a narrow
-   *  screen it changes the tab shown: the chat, or the first tool. A focus the change leaves nowhere goes to the chat. */
   toggleTools: () => void;
-  /** the menu's toggle: an open pane closes, a closed one opens */
-  setOpen: (id: PaneId, on: boolean) => void;
+  setOpen: (id: PaneId, shouldOpen: boolean) => void;
   reset: () => void;
-  /** the splitter between kids `at` and `at + 1` of the split at `path` puts `first` (a share) in the first */
-  resize: (path: number[], at: number, first: number) => void;
-  /** the split at `path` takes equal shares */
+  resize: (path: number[], position: number, first: number) => void;
   even: (path: number[]) => void;
-  /** `id` goes next to `onto` (`zone`: beside it, or `center` into its group); its tab takes the focus */
   moveTab: (id: PaneId, onto: PaneId, zone: Zone) => void;
-  /** `id` goes to an edge of the area; its tab takes the focus */
   moveToEdge: (id: PaneId, side: Side) => void;
-  /** a pane closes; the Chat tab takes the focus */
   closeTab: (id: PaneId) => void;
-  /** the tab that is to take the focus now, once; null when none is */
   takeFocus: () => FocusAfter | null;
 };
 
-/** The layout, kept in `localStorage["layout"]`, and what follows from it. The narrow screen's shown tab is not saved. A
- *  page that `isChannel` has the panes of one and a layout of its own, and starts with the chat alone. */
-export function usePanes(isChannel: boolean): PanesApi {
-  const { offered, key, tools: toolsKey, first, read } = isChannel ? AS_CHANNEL : AS_WHOLE;
+type Kept = {
+  layout: Layout;
+  setLayout: Dispatch<SetStateAction<Layout>>;
+  side: string;
+  setSide: Dispatch<SetStateAction<string>>;
+  pick: PaneId;
+  setPick: (id: PaneId) => void;
+  narrow: boolean;
+  offered: readonly PaneId[];
+  first: string;
+};
+
+function useKeptLayout(isChannel: boolean): Kept {
+  const { offered, key, tools, first, read } = isChannel ? AS_CHANNEL : AS_WHOLE;
   const [layout, setLayout] = useStored(key, read, JSON.stringify);
-  const [side, setSide] = useStoredText(toolsKey, first); // "off": the tools are put away
+  const [side, setSide] = useStoredText(tools, first);
   const [pick, setPick] = useState<PaneId>("chat");
   const narrow = useSyncExternalStore(watchNarrow, isNarrow);
-  const focusAfter = useRef<FocusAfter | null>(null);
-  const edit = useCallback(
-    (fn: (l: Layout) => Layout, focus: PaneId | null = null) => {
-      if (focus !== null) focusAfter.current = { id: focus };
-      setLayout(fn);
-    },
-    [setLayout],
-  );
-  const view = useMemo(
-    () => (narrow ? flatten(layout, pick) : side === "off" ? chatOnly(layout) : layout),
-    [narrow, layout, pick, side],
-  );
+  return { layout, setLayout, side, setSide, pick, setPick, narrow, offered, first };
+}
+
+type Shown = Pick<PanesApi, "view" | "visible" | "tools">;
+
+function useShown({ narrow, layout, pick, side }: Kept): Shown {
+  const view = useMemo(() => {
+    if (narrow) return flatten(layout, pick);
+    return side === "off" ? chatOnly(layout) : layout;
+  }, [narrow, layout, pick, side]);
   const visible = useMemo(() => onScreen(view), [view]);
-  const tools = [...visible].some((id) => id !== "chat");
+  return { view, visible, tools: [...visible].some((id) => id !== "chat") };
+}
+
+type Toggles = Pick<PanesApi, "show" | "toggleTools" | "setOpen" | "reset">;
+
+function useToggles(
+  kept: Kept,
+  tools: boolean,
+  focusAfter: { current: FocusAfter | null },
+): Toggles {
+  const { layout, setLayout, setSide, setPick, narrow, offered, first } = kept;
   const show = useCallback(
-    (id: PaneId) => {
-      setLayout((l) => openPane(l, id));
+    (id: PaneId): void => {
+      setLayout((current) => openPane(current, id));
       setPick(id);
       if (id !== "chat") setSide("on");
     },
-    [setLayout, setSide],
+    [setLayout, setPick, setSide],
   );
-  const toggleTools = useCallback(() => {
-    // anything of the pane area can hold the focus that the change takes away: a pane's body, its tab, its menu button
+  const toggleTools = useCallback((): void => {
     if (tools && document.activeElement?.closest(".panes"))
       focusAfter.current = { id: "chat", lost: true };
-    if (tools) narrow ? setPick("chat") : setSide("off");
+    if (tools && narrow) setPick("chat");
+    else if (tools) setSide("off");
     else if (narrow || onScreen(layout).size === 1) show(offered[1]);
     else setSide("on");
-  }, [tools, narrow, layout, offered, show, setSide]);
+  }, [tools, narrow, layout, offered, show, setPick, setSide, focusAfter]);
   const setOpen = useCallback(
-    (id: PaneId, on: boolean) => (on ? show(id) : setLayout((l) => closePane(l, id))),
+    (id: PaneId, shouldOpen: boolean): void =>
+      shouldOpen ? show(id) : setLayout((current) => closePane(current, id)),
     [show, setLayout],
   );
-  const reset = useCallback(() => {
+  const reset = useCallback((): void => {
     setLayout(initial(offered));
     setPick("chat");
     setSide(first);
-  }, [offered, first, setLayout, setSide]);
+  }, [offered, first, setLayout, setPick, setSide]);
   return useMemo(
-    () =>
-      apiOf({
-        ...{
-          offered,
-          view,
-          narrow,
-          visible,
-          layout,
-          tools,
-          show,
-          toggleTools,
-          setOpen,
-          reset,
-          edit,
-        },
-        focusAfter,
-      }),
-    [offered, view, narrow, visible, layout, tools, show, toggleTools, setOpen, reset, edit],
+    () => ({ show, toggleTools, setOpen, reset }),
+    [show, toggleTools, setOpen, reset],
   );
 }
 
-/** `fn` on Ctrl and `key`, from anywhere, the composer too: taken in the capture phase, like Ctrl+O. */
-export function useCtrlKey(key: string, fn: () => void) {
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
-      if (e.key.toLowerCase() !== key) return;
-      e.preventDefault();
-      fn();
-    };
-    window.addEventListener("keydown", on, true);
-    return () => window.removeEventListener("keydown", on, true);
-  }, [key, fn]);
-}
+type Edits = Pick<
+  PanesApi,
+  "resize" | "even" | "moveTab" | "moveToEdge" | "closeTab" | "takeFocus"
+>;
 
-/** What `usePanes` hands out: the named edits over `edit`, which sets the layout and may leave a tab to take the focus. */
-function apiOf(
-  s: Pick<
-    PanesApi,
-    | "offered"
-    | "view"
-    | "narrow"
-    | "visible"
-    | "tools"
-    | "show"
-    | "toggleTools"
-    | "setOpen"
-    | "reset"
-  > & {
-    layout: Layout;
-    edit: (fn: (l: Layout) => Layout, focus?: PaneId) => void;
-    focusAfter: { current: FocusAfter | null };
-  },
-): PanesApi {
-  const { edit, focusAfter } = s;
+function layoutEdits(
+  setLayout: Kept["setLayout"],
+  focusAfter: { current: FocusAfter | null },
+): Edits {
+  const edit = (change: (layout: Layout) => Layout, focus?: PaneId): void => {
+    if (focus !== undefined) focusAfter.current = { id: focus };
+    setLayout(change);
+  };
   return {
-    offered: s.offered,
-    view: s.view,
-    narrow: s.narrow,
-    visible: s.visible,
-    isOpen: (id) => isOpen(s.layout, id),
-    show: s.show,
-    tools: s.tools,
-    toggleTools: s.toggleTools,
-    setOpen: s.setOpen,
-    reset: s.reset,
-    resize: (path, at, first) => edit((l) => resize(l, path, at, first)),
-    even: (path) => edit((l) => even(l, path)),
-    moveTab: (id, onto, zone) => edit((l) => move(l, id, onto, zone), id),
-    moveToEdge: (id, side) => edit((l) => moveToEdge(l, id, side), id),
-    closeTab: (id) => edit((l) => closePane(l, id), "chat"),
+    resize: (path: number[], position: number, first: number) =>
+      edit((layout) => resize(layout, path, position, first)),
+    even: (path: number[]) => edit((layout) => evenSplit(layout, path)),
+    moveTab: (id: PaneId, onto: PaneId, zone: Zone) =>
+      edit((layout) => movePane(layout, id, onto, zone), id),
+    moveToEdge: (id: PaneId, side: Side) => edit((layout) => moveToEdge(layout, id, side), id),
+    closeTab: (id: PaneId) => edit((layout) => closePane(layout, id), "chat"),
     takeFocus: () => {
-      const f = focusAfter.current;
+      const taken = focusAfter.current;
       focusAfter.current = null;
-      return f;
+      return taken;
     },
   };
+}
+
+export function usePanes(isChannel: boolean): PanesApi {
+  const kept = useKeptLayout(isChannel);
+  const { layout, setLayout, narrow, offered } = kept;
+  const { view, visible, tools } = useShown(kept);
+  const focusAfter = useRef<FocusAfter | null>(null);
+  const toggles = useToggles(kept, tools, focusAfter);
+  const edits = useMemo(() => layoutEdits(setLayout, focusAfter), [setLayout]);
+  return useMemo(
+    () => ({
+      offered,
+      view,
+      narrow,
+      visible,
+      tools,
+      isOpen: (id: PaneId): boolean => isOpen(layout, id),
+      ...toggles,
+      ...edits,
+    }),
+    [offered, view, narrow, visible, tools, layout, toggles, edits],
+  );
 }

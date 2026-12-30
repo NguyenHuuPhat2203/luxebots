@@ -1,63 +1,90 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { FakeBrain } from "../../src/brains/brain.ts";
-import { newBrainResult } from "../../src/core/domain.ts";
+import type { BridgeTiming } from "../../src/server/chat_apps/chat_bridge.ts";
+import type { BotApi } from "../../src/server/chat_apps/telegram_chat.ts";
+import type { Project } from "../../src/server/project.ts";
 import { sleep } from "../../src/std/aio.ts";
-import { OSError } from "../../src/std/compat.ts";
-import type { Hub } from "../../src/ui/chat_apps/hub.ts";
-import type { BotApi } from "../../src/ui/chat_apps/telegram_chat.ts";
-import type { Project } from "../../src/ui/project.ts";
-import { personalApp, writeBotFile } from "./helpers.ts";
+import { SystemFailureError } from "../../src/std/errors.ts";
+import type { Json } from "../../src/std/values.ts";
+import {
+  checked,
+  fakeHub,
+  type Guard,
+  isAnything,
+  isNumber,
+  isText,
+  listOf,
+  optional,
+  personalApp,
+  shapeOf,
+  writeBotFile,
+} from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
 
-// biome-ignore lint/suspicious/noExplicitAny: Bot API params and updates are JSON, read by key
-export type Json = Record<string, any>;
+export interface TelegramButton {
+  readonly text: string;
+  readonly callback_data: string;
+}
 
-export const ME = 42;
-export const CHAT = "telegram:42";
-export const ROUTE = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "medium",
-  flow: "none",
-  feature_id: "",
-  approved: false,
-  reason: "",
-};
-export const SPEC = {
-  title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
-export const PLAN = {
-  tasks: [{ id: "api", role: "software-engineer", instruction: "i", depends_on: [] }],
-};
+export interface TelegramMarkup {
+  readonly inline_keyboard?: TelegramButton[][];
+  readonly force_reply?: boolean;
+}
 
-export const result = (session_id: string, text: string, structured?: Json) =>
-  newBrainResult({ session_id, text, structured: structured ?? null });
+export interface TelegramParams {
+  readonly chat_id?: unknown;
+  readonly text?: string;
+  readonly reply_markup?: TelegramMarkup;
+  readonly can_stop?: boolean;
+  readonly timeout?: number;
+  readonly offset?: number;
+}
 
-/**
- * The Bot API in memory: every call recorded, `getMe` refuses the token "bad",
- * `getUpdates` hands out `updates` one batch per poll (then none).
- */
+export interface TelegramMessage extends TelegramParams {
+  readonly text: string;
+}
+
+const isButton = shapeOf<TelegramButton>({ text: isText, callback_data: isText });
+const isMarkup = shapeOf<TelegramMarkup>({
+  inline_keyboard: optional(listOf(listOf(isButton))),
+  force_reply: optional((value: unknown): value is boolean => typeof value === "boolean"),
+});
+const parameterFields: { [K in keyof TelegramParams]-?: Guard<TelegramParams[K]> } = {
+  chat_id: isAnything,
+  text: optional(isText),
+  reply_markup: optional(isMarkup),
+  can_stop: optional((value: unknown): value is boolean => typeof value === "boolean"),
+  timeout: optional(isNumber),
+  offset: optional(isNumber),
+};
+const isParams = shapeOf<TelegramParams>(parameterFields);
+const isMessage = shapeOf<TelegramMessage>({ ...parameterFields, text: isText });
+
+export const OWNER_ID: number = 42;
+
+export const CHAT: string = "telegram:42";
+export const MEMBER: number = 43;
+
+const EMPTY_LONG_POLL_MS: number = 10;
+
 export class FakeBot implements BotApi {
   calls: [string, Json][] = [];
   updates: Json[][] = [];
-  token = "";
+  token: string = "";
 
   make = (token: string): FakeBot => {
     this.token = token;
     return this;
   };
 
-  async call(method: string, _wait = 30, params: Json = {}): Promise<Json> {
+  async call(method: string, params: Json = {}): Promise<unknown> {
     if (method === "getMe" && this.token === "bad") {
-      throw new OSError("Telegram answered 401 Unauthorized");
+      throw new SystemFailureError("Telegram answered 401 Unauthorized");
     }
     this.calls.push([method, params]);
     if (method === "getUpdates") {
-      await sleep(10); // a long poll that comes back empty
+      await sleep(EMPTY_LONG_POLL_MS);
       return this.updates.shift() ?? [];
     }
     return method === "getMe" ? { username: "crewbot" } : { message_id: this.calls.length };
@@ -67,72 +94,91 @@ export class FakeBot implements BotApi {
     return new Uint8Array();
   }
 
-  sent(method = "sendMessage"): Json[] {
-    return this.calls.filter(([m]) => m === method).map(([, p]) => p);
+  sent(method: string = "sendMessage"): TelegramMessage[] {
+    return this.paramsOf(method).map((params) => checked(params, isMessage));
+  }
+
+  callsTo(method: string): TelegramParams[] {
+    return this.paramsOf(method).map((params) => checked(params, isParams));
+  }
+
+  private paramsOf(method: string): Json[] {
+    return this.calls.filter(([name]) => name === method).map(([, params]) => params);
   }
 }
 
-export function bridge(
-  dir: string,
-  p: Project,
-  allow: number[],
-  owner: number | null = allow.includes(ME) ? ME : null,
-): [TelegramProbe, FakeBot] {
+export interface TelegramBridgeOptions extends BridgeTiming {
+  readonly dir: string;
+  readonly project: Project;
+  readonly allow: number[];
+  readonly owner?: number | null;
+}
+
+export interface TelegramRig {
+  readonly bridge: TelegramProbe;
+  readonly bot: FakeBot;
+}
+
+export function telegramBridge({
+  dir,
+  project,
+  allow,
+  owner = allow.includes(OWNER_ID) ? OWNER_ID : null,
+  ...timing
+}: TelegramBridgeOptions): TelegramRig {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
   writeBotFile(home, "telegram", { token: "t0k3n", allow, owner });
   const bot = new FakeBot();
-  return [new TelegramProbe(home, hubOf(p), { bot: bot.make }), bot];
+  const dependencies = { bot: bot.make, ...timing };
+  return { bridge: new TelegramProbe(home, fakeHub(project), dependencies), bot };
 }
 
-export const hubOf = (p: Project): Hub => ({
-  current: () => p,
-  projects: () => [p],
-  command: async (p_, text, chat) => p_.channels.notify(chat, `ran ${text}`),
-  known: () => [p.repo],
-  switch: () => {},
-  loggedIn: async () => true,
-  changed: () => {},
-});
-
-/** The same bot after a restart: a new bridge over the files the old one left in `dir`. */
-export function restarted(dir: string, p: Project): [TelegramProbe, FakeBot] {
+export function restarted(dir: string, project: Project): TelegramRig {
   const bot = new FakeBot();
-  return [new TelegramProbe(path.join(dir, "home"), hubOf(p), { bot: bot.make }), bot];
+  const home = path.join(dir, "home");
+  return { bridge: new TelegramProbe(home, fakeHub(project), { bot: bot.make }), bot };
 }
 
-export function msg(user: number, text: string): Json {
+export function privateMessage(user: number, text: string): Json {
   return { message: { chat: { id: user, type: "private" }, from: { id: user }, text } };
 }
 
-/** Let the followers take what was pushed, then send it. */
-export async function settle(tg: TelegramProbe): Promise<void> {
-  await sleep(50);
-  await tg.flushAll();
+export async function settle(bridge: TelegramProbe): Promise<void> {
+  await bridge.drained();
+  await bridge.flushAll();
 }
 
 export function repoProject(dir: string, brain: FakeBrain): Project {
   return personalApp(dir, brain).project;
 }
 
-/** The slips sent so far: a message with a keyboard, its text and its buttons as `[label, callback data]`. */
-export const slips = (bot: FakeBot): { text: string; buttons: [string, string][] }[] =>
-  bot
-    .sent()
-    .filter((m) => m.reply_markup?.inline_keyboard)
-    .map((m) => ({
-      text: m.text as string,
-      buttons: m.reply_markup.inline_keyboard.flat().map((b: Json) => [b.text, b.callback_data]),
-    }));
+export interface SentSlip {
+  text: string;
+  buttons: [label: string, data: string][];
+}
 
-export const pressing = (data: string): Json => ({
-  callback_query: { id: "q", from: { id: ME }, data, message: { chat: { id: ME }, message_id: 7 } },
+export const sentSlips = (bot: FakeBot): SentSlip[] =>
+  bot.sent().flatMap((message) => {
+    const keyboard = message.reply_markup?.inline_keyboard;
+    if (!keyboard) return [];
+    const buttons = keyboard
+      .flat()
+      .map((button): SentSlip["buttons"][number] => [button.text, button.callback_data]);
+    return [{ text: message.text, buttons }];
+  });
+
+export const buttonClick = (data: string): Json => ({
+  callback_query: {
+    id: "q",
+    from: { id: OWNER_ID },
+    data,
+    message: { chat: { id: OWNER_ID }, message_id: 7 },
+  },
 });
 
-export const told = (bot: FakeBot): string =>
+export const sentText = (bot: FakeBot): string =>
   bot
     .sent()
-    .map((m) => m.text as string)
+    .map((message) => message.text)
     .join("\n");
-
-export const MEMBER = 43;

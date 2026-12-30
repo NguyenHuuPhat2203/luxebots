@@ -1,6 +1,6 @@
 {
   "name": "luxebots",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -15,6 +15,7 @@
     "test": "node --test --test-timeout=300000 --import ./tests/support/setup.ts \"tests/**/*.test.ts\"",
     "check": "tsc --noEmit -p .",
     "lint": "biome check",
+    "standards": "node tests/support/standards.ts",
     "fmt": "biome format --write"
   },
   "dependencies": {
@@ -27,6 +28,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@ast-grep/napi": "0.51.4",
     "@biomejs/biome": "2.6.8",
     "@types/node": "24.19.2",
     "typescript": "7.0.2"

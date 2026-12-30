@@ -5,13 +5,14 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import { readTable, type Table } from "../src/repo/tables.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
-/** A zip of `files`; `stored`: those that are not packed. */
+const LOCAL_EXTRA_FIELD_BYTES: number = 4;
+
 function zip(files: Record<string, string>, stored: readonly string[] = []): Buffer {
   const parts: Buffer[] = [];
   const list: Buffer[] = [];
-  let at = 0;
+  let offset = 0;
   for (const [name, text] of Object.entries(files)) {
     const method = stored.includes(name) ? 0 : 8;
     const data = method === 0 ? Buffer.from(text) : deflateRawSync(text);
@@ -19,22 +20,23 @@ function zip(files: Record<string, string>, stored: readonly string[] = []): Buf
     own.writeUInt32LE(0x04034b50, 0);
     own.writeUInt16LE(method, 8);
     own.writeUInt16LE(name.length, 26);
-    own.writeUInt16LE(4, 28); // an extra field the list below does not have
+    own.writeUInt16LE(LOCAL_EXTRA_FIELD_BYTES, 28);
     const item = Buffer.alloc(46);
     item.writeUInt32LE(0x02014b50, 0);
     item.writeUInt16LE(method, 10);
     item.writeUInt32LE(data.length, 20);
     item.writeUInt16LE(name.length, 28);
-    item.writeUInt32LE(at, 42);
-    const whole = Buffer.concat([own, Buffer.from(name), Buffer.alloc(4), data]);
+    item.writeUInt32LE(offset, 42);
+    const extraOnlyInLocalHeader = Buffer.alloc(LOCAL_EXTRA_FIELD_BYTES);
+    const whole = Buffer.concat([own, Buffer.from(name), extraOnlyInLocalHeader, data]);
     parts.push(whole);
     list.push(item, Buffer.from(name));
-    at += whole.length;
+    offset += whole.length;
   }
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
   end.writeUInt32LE(Buffer.concat(list).length, 12);
-  end.writeUInt32LE(at, 16);
+  end.writeUInt32LE(offset, 16);
   return Buffer.concat([...parts, ...list, end]);
 }
 
@@ -56,48 +58,55 @@ const BOOK = {
 <row r="9"><c r="A9"><f>SUM(A1:A2)</f></c></row>
 <row r="90"><c r="A90" s="1"/></row>
 </sheetData></worksheet>`,
-  // another writer: a prefix on every name, no references, and stored as it is
   "xl/worksheets/two.xml":
     "<x:worksheet><x:sheetData><x:row><x:c><x:v>1</x:v></x:c><x:c><x:v>2</x:v></x:c></x:row><x:row/><x:row><x:c/><x:c><x:v>3</x:v></x:c></x:row></x:sheetData></x:worksheet>",
 };
 
 test("test_a_workbook_is_read_by_its_sheets_as_what_its_cells_hold", async () => {
-  const dir = tmpDir();
-  const at = path.join(dir, "book.xlsx");
-  writeFileSync(at, zip(BOOK, ["xl/worksheets/two.xml"]));
-  const read = async (from: number, count: number, sheet = "") =>
-    (await readTable(at, from, count, sheet)) as Table;
+  const dir = temporaryFolder();
+  const file = path.join(dir, "book.xlsx");
+  const unpackedFromAnotherWriter = ["xl/worksheets/two.xml"];
+  writeFileSync(file, zip(BOOK, unpackedFromAnotherWriter));
+  const read = async (from: number, count: number, sheet: string = ""): Promise<Table> =>
+    (await readTable(file, { from, count, sheet })) as Table;
   const all = await read(0, 100);
-  assert.deepEqual([all.sheets, all.sheet], [["S & T", "Two"], "S & T"]); // a chart's sheet has no cells
-  assert.equal(all.columns.length, 28); // as far as the widest row reaches
+  assert.deepEqual(
+    [all.sheets, all.sheet],
+    [["S & T", "Two"], "S & T"],
+    "a chart's sheet has no cells",
+  );
+  assert.equal(all.columns.length, 28, "as far as the widest row reaches");
   assert.deepEqual(all.columns.slice(0, 4), ["when", "", "where", ""]);
   assert.deepEqual(all.rows.slice(0, 2), [
     ["2026-04-01", "2026-04-01 09:30:00", "Hà Nội"],
     ["1900-01-15", "12:00:00", "a < b\r é"],
   ]);
-  assert.deepEqual(all.rows.slice(2, 4), [[], []]); // empty rows between two others count
+  assert.deepEqual(all.rows.slice(2, 4), [[], []], "empty rows between two others count");
   assert.deepEqual(all.rows[4].slice(0, 4), ["30:00:00", "0.30000000000000004", "TRUE", "#N/A"]);
   assert.equal(all.rows[4][27], "x");
-  assert.deepEqual(all.rows[5], ["=SUM(A1:A2)"]); // never calculated
+  assert.deepEqual(all.rows[5], ["=SUM(A1:A2)"], "a formula is never calculated");
   assert.equal(all.total, 6);
-  // the rows that are only counted count the same
   for (let i = 0; i <= 6; i++)
-    assert.deepEqual(await read(i, 1), { ...all, rows: all.rows.slice(i, i + 1) }, `${i}`);
+    assert.deepEqual(
+      await read(i, 1),
+      { ...all, rows: all.rows.slice(i, i + 1) },
+      `the rows that are only counted count the same: from ${i}`,
+    );
 
   const two = await read(0, 10, "Two");
   assert.deepEqual([two.columns, two.rows, two.sheet], [["1", "2"], [[], ["", "3"]], "Two"]);
   assert.equal((await read(0, 10, "gone")).sheet, "S & T");
 
-  // Excel on an old Mac counted from 1904; a cut file and a file of another kind say what they are
-  const mac = {
+  const dates1904Book = {
     ...BOOK,
     "xl/workbook.xml": BOOK["xl/workbook.xml"].replace(
       "<sheets>",
       '<workbookPr date1904="1"/><sheets>',
     ),
   };
-  writeFileSync(at, zip(mac));
-  assert.equal((await read(0, 1)).rows[0][0], "2030-04-02");
+  writeFileSync(file, zip(dates1904Book));
+  const oldMacDate = (await read(0, 1)).rows[0][0];
+  assert.equal(oldMacDate, "2030-04-02", "Excel on an old Mac counted from 1904");
   const whole = zip(BOOK);
   for (const [bytes, why] of [
     [whole.subarray(0, 900), /not an Excel workbook/],
@@ -109,13 +118,12 @@ test("test_a_workbook_is_read_by_its_sheets_as_what_its_cells_hold", async () =>
       /could not be read/,
     ],
   ] as const) {
-    writeFileSync(at, bytes);
-    assert.match(String(await readTable(at, 0, 1)), why);
+    writeFileSync(file, bytes);
+    assert.match(String(await readTable(file, { from: 0, count: 1 })), why);
   }
 });
 
-/** Written by pyarrow, packed with zstd: a date, a time in microseconds, a large whole number, a list, bytes. */
-const PARQUET = Buffer.from(
+const PYARROW_ZSTD_PARQUET: Buffer = Buffer.from(
   "UEFSMRUGFRQVFFwVBhUCFQYVABUEFQASHAAAAAMFQFAAAP////8VBhUkFSRcFQYVAhUGFQAVBBUAEhwAAAADA/qWUrpi" +
     "TgYAwL3w//////8VBhU0FTRcFQYVABUGFQAVBBUAEhwAAAAGAQAAil14RWMBAgAAAAAAAAADAAAAAAAAABUGFRQVFFwV" +
     "BhUEFQYVABUGFQQSHAAAAAYAAwcAAQAAAGEVBhUYFRhcFQYVAhUGFQAVBBUAEhwAAAADBQIAAAAAAQAAAAAVBBmMNQAY" +
@@ -130,9 +138,9 @@ const PARQUET = Buffer.from(
 );
 
 test("test_a_parquet_file_is_read_where_the_page_is", async () => {
-  const at = path.join(tmpDir(), "t.parquet");
-  writeFileSync(at, PARQUET);
-  const all = (await readTable(at, 0, 10)) as Table;
+  const file = path.join(temporaryFolder(), "t.parquet");
+  writeFileSync(file, PYARROW_ZSTD_PARQUET);
+  const all = (await readTable(file, { from: 0, count: 10 })) as Table;
   assert.deepEqual(all, {
     columns: ["day", "at", "n", "tags", "raw"],
     rows: [
@@ -142,50 +150,67 @@ test("test_a_parquet_file_is_read_where_the_page_is", async () => {
     ],
     total: 3,
   });
-  assert.deepEqual(await readTable(at, 2, 10), { ...all, rows: all.rows.slice(2) });
-  assert.deepEqual(await readTable(at, 5, 10), { ...all, rows: [] });
-  writeFileSync(at, PARQUET.subarray(0, 300));
-  assert.match(String(await readTable(at, 0, 1)), /could not be read/);
+  assert.deepEqual(await readTable(file, { from: 2, count: 10 }), {
+    ...all,
+    rows: all.rows.slice(2),
+  });
+  assert.deepEqual(await readTable(file, { from: 5, count: 10 }), { ...all, rows: [] });
+  writeFileSync(file, PYARROW_ZSTD_PARQUET.subarray(0, 300));
+  assert.match(String(await readTable(file, { from: 0, count: 1 })), /could not be read/);
 });
 
 test("test_a_sqlite_file_is_read_by_its_tables_and_nothing_is_written_beside_it", async () => {
-  const dir = tmpDir();
-  const at = path.join(dir, "shop #1.db");
-  const db = new DatabaseSync(at);
-  db.exec(`PRAGMA journal_mode = WAL;
+  const dir = temporaryFolder();
+  const file = path.join(dir, "shop #1.db");
+  const database = new DatabaseSync(file);
+  database.exec(`PRAGMA journal_mode = WAL;
     CREATE TABLE "odd ""name" (id INTEGER PRIMARY KEY, big INTEGER, note TEXT, raw BLOB);
     INSERT INTO "odd ""name" VALUES (1, 9007199254740993, 'Hà Nội', x'01'), (2, NULL, '', NULL), (3, 1.5, 'c', NULL);
     CREATE TABLE a (x);
     CREATE VIRTUAL TABLE words USING fts5(body);
     CREATE VIEW twice AS SELECT id, id FROM "odd ""name";
     CREATE VIEW endless AS WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) SELECT n FROM c;`);
-  const read = async (from: number, count: number, sheet = "") =>
-    (await readTable(at, from, count, sheet)) as Table;
+  const read = async (from: number, count: number, sheet: string = ""): Promise<Table> =>
+    (await readTable(file, { from, count, sheet })) as Table;
   const all = await read(0, 100, 'odd "name');
-  assert.deepEqual(all, {
-    columns: ["id", "big", "note", "raw"],
-    rows: [
-      ["1", "9007199254740993", "Hà Nội", "(bytes)"],
-      ["2", "", "", ""],
-      ["3", "1.5", "c", ""],
-    ],
-    total: 3,
-    sheets: ["a", 'odd "name', "words", "endless", "twice"], // no table of SQLite's own, nor the search's
-    sheet: 'odd "name',
-  });
-  db.close();
+  assert.deepEqual(
+    all,
+    {
+      columns: ["id", "big", "note", "raw"],
+      rows: [
+        ["1", "9007199254740993", "Hà Nội", "(bytes)"],
+        ["2", "", "", ""],
+        ["3", "1.5", "c", ""],
+      ],
+      total: 3,
+      sheets: ["a", 'odd "name', "words", "endless", "twice"],
+      sheet: 'odd "name',
+    },
+    "no table of SQLite's own, nor the search's",
+  );
+  database.close();
   assert.deepEqual(readdirSync(dir), ["shop #1.db"]);
-  const bytes = readFileSync(at);
+  const bytes = readFileSync(file);
   assert.deepEqual((await read(1, 1, 'odd "name')).rows, all.rows.slice(1, 2));
   assert.deepEqual((await read(0, 1, "twice")).rows, [["1", "1"]]);
   assert.deepEqual([(await read(0, 1, "gone")).sheet, (await read(0, 1)).rows], ["a", []]);
-  assert.deepEqual(readdirSync(dir), ["shop #1.db"]); // a reader leaves two files beside a WAL database by itself
-  assert.ok(readFileSync(at).equals(bytes));
+  assert.deepEqual(
+    readdirSync(dir),
+    ["shop #1.db"],
+    "a plain reader of a WAL database would leave two files beside it",
+  );
+  assert.ok(readFileSync(file).equals(bytes));
 
-  writeFileSync(at, bytes.subarray(0, 5000));
-  assert.match(String(await readTable(at, 0, 1)), /could not be read/);
-  writeFileSync(at, "Berkeley, or a password");
-  assert.match(String(await readTable(at, 0, 1)), /not a SQLite database, or it is encrypted/);
+  writeFileSync(file, bytes.subarray(0, 5000));
+  assert.match(String(await readTable(file, { from: 0, count: 1 })), /could not be read/);
+  writeFileSync(file, "Berkeley, or a password");
+  assert.match(
+    String(await readTable(file, { from: 0, count: 1 })),
+    /not a SQLite database, or it is encrypted/,
+  );
   new DatabaseSync(path.join(dir, "new.db")).exec("PRAGMA user_version = 1");
-  assert.match(String(await readTable(path.join(dir, "new.db"), 0, 1)), /has no tables/);
+  assert.match(
+    String(await readTable(path.join(dir, "new.db"), { from: 0, count: 1 })),
+    /has no tables/,
+  );
 });

@@ -1,218 +1,277 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeDiffBody, GitAct, GitCommitBody } from "../../../src/core/wire.ts";
-import { call } from "../api.ts";
+import { Latest, request } from "../api.ts";
 import { diffLines, moreHead } from "../blocks.ts";
-import { Path } from "../blocks/Frame.tsx";
-import { numbered, type Row, totals } from "../changes.ts";
-import { chipsAt, shortId } from "../graph.ts";
+import { Path } from "./Path.tsx";
+import { numbered, type Row, spotOf, totals } from "../change_view.ts";
+import { chipsAt, shortId } from "../commit_graph.ts";
 import { linkify } from "../shared.tsx";
 import type { Git } from "../useGit.ts";
 import { RefChip } from "./History.tsx";
 import Icon from "./Icon.tsx";
 
-/** Lines of a diff before the fold. */
-const FOLD = 200;
-const WORD = { added: "new", deleted: "deleted", renamed: "renamed", changed: "" } as const;
+const DIFF_FOLD_LINES = 200;
+const MS_PER_SECOND = 1000;
+const STATUS_WORD = { added: "new", deleted: "deleted", renamed: "renamed", changed: "" } as const;
 
-/** One commit: what its message says, its files with their diffs, and what the human can do from it. */
-export default function CommitView(p: {
+type CommitViewProps = {
   id: string;
   git: Git;
   locked: boolean;
-  act: (a: GitAct) => Promise<boolean>;
-  /** another commit, "": none */
+  act: (action: GitAct) => Promise<boolean>;
   onOpen: (id: string) => void;
-  /** opens the form for a new branch at this commit */
   onBranch: (from: string, label: string) => void;
-}) {
-  const { id, git } = p;
+};
+
+type CommitLoad = {
+  commit: GitCommitBody | null;
+  error: string;
+  file: string | null;
+  setFile: (file: string | null) => void;
+};
+
+function useCommit(id: string): CommitLoad {
   const [commit, setCommit] = useState<GitCommitBody | null>(null);
-  const [why, setWhy] = useState("");
-  const [file, setFile] = useState<string | null>(null); // the file whose diff is open
-  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
+  const [file, setFile] = useState<string | null>(null);
+  const latest = useRef(new Latest());
   useEffect(() => {
-    let stale = false;
-    call<GitCommitBody>(`/api/repo/commit?id=${id}`).then((r) => {
-      if (stale) return;
-      if (r.ok) {
-        setCommit(r.body);
-        setFile(r.body.files.length === 1 ? r.body.files[0].file : null);
-      } else setWhy(r.error);
+    const isLive = latest.current.start();
+    void request<GitCommitBody>(`/api/repo/commit?id=${id}`).then((reply) => {
+      if (!isLive()) return;
+      if (reply.ok) {
+        setCommit(reply.body);
+        setFile(reply.body.files.length === 1 ? reply.body.files[0].file : null);
+      } else setError(reply.error);
     });
-    return () => {
-      stale = true;
-    };
+    return () => void latest.current.start();
   }, [id]);
+  return { commit, error, file, setFile };
+}
+
+export default function CommitView(props: CommitViewProps): ReactNode {
+  const { id, git, onOpen } = props;
+  const { commit, error, file, setFile } = useCommit(id);
   const chips = useMemo(() => chipsAt(git.refs, git.branch).get(id) ?? [], [git, id]);
-  const close = (
+  const closeButton = (
     <button
       type="button"
-      className="ib"
+      className="icon-button"
       title="Close the commit"
       aria-label="Close the commit"
-      onClick={() => p.onOpen("")}
+      onClick={(): void => onOpen("")}
     >
       <Icon name="x" />
     </button>
   );
   if (!commit)
     return (
-      <section className="gt-commit">
+      <section className="git-commit">
         <header>
-          <p className="work-none fl-none" role="status">
-            {why || "Loading…"}
+          <p className="work-none file-none" role="status">
+            {error || "Loading…"}
           </p>
-          {close}
+          {closeButton}
         </header>
       </section>
     );
-  const name = shortId(id);
-  const onto = git.branch;
-  const still = p.locked || git.busy || onto === null;
-  const sum = totals(commit.files.map((f) => ({ ...f, endings: 0, edited: false })));
-  const ask = (what: "pick" | "revert", said: string) => {
-    if (window.confirm(said)) void p.act({ do: what, id });
-  };
   return (
-    <section className="gt-commit" aria-label={commit.subject}>
+    <section className="git-commit" aria-label={commit.subject}>
       <header>
         <h3>{commit.subject || "(no message)"}</h3>
-        {close}
+        {closeButton}
       </header>
       {chips.length > 0 && (
-        <p className="gt-chips">
-          {chips.map((c) => (
-            <RefChip key={c.ref.ref} chip={c} />
+        <p className="git-chips">
+          {chips.map((chip) => (
+            <RefChip key={chip.ref.ref} chip={chip} />
           ))}
         </p>
       )}
-      {commit.body && <p className="gt-body">{linkify(commit.body)}</p>}
-      <dl>
-        <dt>By</dt>
-        <dd title={commit.email}>
-          {commit.author}, {new Date(commit.at * 1000).toLocaleString()}
-        </dd>
-        <dt>Commit</dt>
-        <dd>
-          <code>{name}</code>
-          <button
-            type="button"
-            className="gt-link"
-            onClick={() =>
-              void navigator.clipboard.writeText(id).then(
-                () => setCopied(true),
-                () => {},
-              )
-            }
-          >
-            {copied ? "Copied" : "Copy the whole id"}
-          </button>
-        </dd>
-        {commit.parents.length > 0 && (
-          <>
-            <dt>{commit.parents.length > 1 ? "Merges" : "After"}</dt>
-            <dd>
-              {commit.parents.map((x) => (
-                <button key={x} type="button" className="gt-link" onClick={() => p.onOpen(x)}>
-                  <code>{shortId(x)}</code>
-                </button>
-              ))}
-            </dd>
-          </>
-        )}
-      </dl>
-      <div className="gt-acts">
-        <button type="button" disabled={p.locked} onClick={() => p.onBranch(id, name)}>
-          New branch here
-        </button>
-        <button
-          type="button"
-          disabled={still}
-          title={`Cherry-pick: what this commit changed, as a new commit on ${onto}`}
-          onClick={() => ask("pick", `Copy what ${name} changed onto ${onto}, as a new commit?`)}
-        >
-          Cherry-pick
-        </button>
-        <button
-          type="button"
-          disabled={still}
-          title={`Revert: a new commit on ${onto} that takes this one back`}
-          onClick={() =>
-            ask("revert", `Take ${name} back with a new commit on ${onto}? The history keeps both.`)
-          }
-        >
-          Revert
-        </button>
-      </div>
-      <h4>
-        Files<small>{commit.total}</small>
-        <small className="ch-sum">
-          <span className="add">+{sum.added}</span> <span className="del">−{sum.removed}</span>
-        </small>
-      </h4>
-      <ul className="cfiles">
-        {commit.files.map((f) => (
-          <li key={f.file}>
-            <button
-              type="button"
-              aria-expanded={file === f.file}
-              aria-pressed={file === f.file}
-              title={f.was ? `${f.was}\n→ ${f.file}` : f.file}
-              onClick={() => setFile(file === f.file ? null : f.file)}
-            >
-              <span className="cf-name">
-                <Path path={f.file} />
-                {WORD[f.status] && <small className="cf-note">{WORD[f.status]}</small>}
-              </span>
-              {!f.binary && (
-                <span className="cf-n">
-                  <span className="add">+{f.added}</span> <span className="del">−{f.removed}</span>
-                </span>
-              )}
-            </button>
-            {file === f.file && <FileDiff id={id} file={f.file} />}
-          </li>
-        ))}
-      </ul>
-      {commit.total > commit.files.length && (
-        <p className="work-none">
-          {commit.total - commit.files.length} more files are not listed here.
-        </p>
-      )}
+      {commit.body && <p className="git-commit-body">{linkify(commit.body)}</p>}
+      <CommitFacts id={id} commit={commit} onOpen={onOpen} />
+      <CommitActions {...props} />
+      <CommitFiles id={id} commit={commit} openFile={file} onToggle={setFile} />
     </section>
   );
 }
 
-/** What a commit did to one file; an empty `id`: what is not committed in it. */
-export function FileDiff({ id, file }: { id: string; file: string }) {
-  const [shown, setShown] = useState<{ body: ChangeDiffBody; rows: Row[] } | string>("Loading…");
-  const [all, setAll] = useState(false);
+type CopyState = "idle" | "copied" | "failed";
+
+const COPY_LABEL: Record<CopyState, string> = {
+  idle: "Copy the whole id",
+  copied: "Copied",
+  failed: "Copy failed",
+};
+
+type CommitFactsProps = { id: string; commit: GitCommitBody; onOpen: (id: string) => void };
+
+function CommitFacts({ id, commit, onOpen }: CommitFactsProps): ReactNode {
+  const [copyState, setCopyState] = useState<CopyState>("idle");
+  const copyId = (): void =>
+    void navigator.clipboard.writeText(id).then(
+      () => setCopyState("copied"),
+      () => setCopyState("failed"),
+    );
+  return (
+    <dl>
+      <dt>By</dt>
+      <dd title={commit.email}>
+        {commit.author}, {new Date(commit.committedAt * MS_PER_SECOND).toLocaleString()}
+      </dd>
+      <dt>Commit</dt>
+      <dd>
+        <code>{shortId(id)}</code>
+        <button type="button" className="git-link" onClick={copyId}>
+          {COPY_LABEL[copyState]}
+        </button>
+      </dd>
+      {commit.parents.length > 0 && (
+        <>
+          <dt>{commit.parents.length > 1 ? "Merges" : "After"}</dt>
+          <dd>
+            {commit.parents.map((parent) => (
+              <button
+                key={parent}
+                type="button"
+                className="git-link"
+                onClick={() => onOpen(parent)}
+              >
+                <code>{shortId(parent)}</code>
+              </button>
+            ))}
+          </dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
+function CommitActions({ id, git, locked, act, onBranch }: CommitViewProps): ReactNode {
+  const name = shortId(id);
+  const currentBranch = git.branch;
+  const actsBlocked = locked || git.busy || currentBranch === null;
+  const confirmAndAct = (action: "pick" | "revert", question: string): void => {
+    if (window.confirm(question)) void act({ do: action, id });
+  };
+  return (
+    <div className="git-actions">
+      <button type="button" disabled={locked} onClick={() => onBranch(id, name)}>
+        New branch here
+      </button>
+      <button
+        type="button"
+        disabled={actsBlocked}
+        title={`Cherry-pick: what this commit changed, as a new commit on ${currentBranch}`}
+        onClick={() =>
+          confirmAndAct("pick", `Copy what ${name} changed onto ${currentBranch}, as a new commit?`)
+        }
+      >
+        Cherry-pick
+      </button>
+      <button
+        type="button"
+        disabled={actsBlocked}
+        title={`Revert: a new commit on ${currentBranch} that takes this one back`}
+        onClick={() =>
+          confirmAndAct(
+            "revert",
+            `Take ${name} back with a new commit on ${currentBranch}? The history keeps both.`,
+          )
+        }
+      >
+        Revert
+      </button>
+    </div>
+  );
+}
+
+type CommitFilesProps = {
+  id: string;
+  commit: GitCommitBody;
+  openFile: string | null;
+  onToggle: (file: string | null) => void;
+};
+
+function CommitFiles({ id, commit, openFile, onToggle }: CommitFilesProps): ReactNode {
+  const lineTotals = totals(commit.files.map((entry) => ({ ...entry, endings: 0, edited: false })));
+  const unlisted = commit.total - commit.files.length;
+  return (
+    <>
+      <h4>
+        Files<small>{commit.total}</small>
+        <small className="changes-summary">
+          <span className="add">+{lineTotals.added}</span>{" "}
+          <span className="removed">−{lineTotals.removed}</span>
+        </small>
+      </h4>
+      <ul className="changed-files">
+        {commit.files.map((entry) => (
+          <li key={entry.file}>
+            <button
+              type="button"
+              aria-expanded={openFile === entry.file}
+              aria-pressed={openFile === entry.file}
+              title={entry.was ? `${entry.was}\n→ ${entry.file}` : entry.file}
+              onClick={() => onToggle(openFile === entry.file ? null : entry.file)}
+            >
+              <span className="changed-file-name">
+                <Path path={entry.file} />
+                {STATUS_WORD[entry.status] && (
+                  <small className="changed-file-note">{STATUS_WORD[entry.status]}</small>
+                )}
+              </span>
+              {!entry.binary && (
+                <span className="changed-file-counts">
+                  <span className="add">+{entry.added}</span>{" "}
+                  <span className="removed">−{entry.removed}</span>
+                </span>
+              )}
+            </button>
+            {openFile === entry.file && <FileDiff id={id} file={entry.file} />}
+          </li>
+        ))}
+      </ul>
+      {unlisted > 0 && <p className="work-none">{unlisted} more files are not listed here.</p>}
+    </>
+  );
+}
+
+type LoadedDiff = { body: ChangeDiffBody; rows: Row[] };
+
+export function FileDiff({ id, file }: { id: string; file: string }): ReactNode {
+  const [diff, setDiff] = useState<LoadedDiff | string>("Loading…");
+  const [showsAll, setShowsAll] = useState(false);
+  const latest = useRef(new Latest());
   useEffect(() => {
-    let stale = false;
-    call<ChangeDiffBody>(`/api/repo/diff?id=${id}&file=${encodeURIComponent(file)}`).then((r) => {
-      if (stale) return;
-      setShown(r.ok ? { body: r.body, rows: numbered(diffLines(r.body.diff)) } : r.error);
+    const isLive = latest.current.start();
+    const url = `/api/repo/diff?id=${id}&file=${encodeURIComponent(file)}`;
+    void request<ChangeDiffBody>(url).then((reply) => {
+      if (!isLive()) return;
+      setDiff(
+        reply.ok ? { body: reply.body, rows: numbered(diffLines(reply.body.diff)) } : reply.error,
+      );
     });
-    return () => {
-      stale = true;
-    };
+    return () => void latest.current.start();
   }, [id, file]);
-  if (typeof shown === "string") return <p className="work-none">{shown}</p>;
-  const { body, rows } = shown;
+  if (typeof diff === "string") return <p className="work-none">{diff}</p>;
+  const { body, rows } = diff;
   if (body.binary) return <p className="work-none">A binary file: there is no text to show.</p>;
   if (rows.length === 0) return <p className="work-none">No line of text changed.</p>;
-  const lines = all ? rows : rows.slice(0, FOLD);
+  const lines = showsAll ? rows : rows.slice(0, DIFF_FOLD_LINES);
   return (
-    <div className="cdiff still">
-      {lines.map((r, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: lines repeat; their place is their identity
-        <div key={i} className={r.n === 0 ? "ln d-hunk" : `ln d-${r.k}`}>
-          {r.n > 0 && <span className="lno">{r.n}</span>}
-          {r.t}
+    <div className="diff still">
+      {lines.map((row) => (
+        <div
+          key={row.lineNumber === 0 ? row.text : spotOf(row)}
+          className={row.lineNumber === 0 ? "code-line diff-hunk" : `code-line diff-${row.kind}`}
+        >
+          {row.lineNumber > 0 && <span className="line-number">{row.lineNumber}</span>}
+          {row.text}
         </div>
       ))}
       {lines.length < rows.length && (
-        <button type="button" className="cmore" onClick={() => setAll(true)}>
+        <button type="button" className="diff-more" onClick={() => setShowsAll(true)}>
           {moreHead(rows.length - lines.length)}
         </button>
       )}

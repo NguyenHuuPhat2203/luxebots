@@ -1,101 +1,146 @@
-import type { Intent } from "../ask.ts";
+import type { ChangeEvent, ReactNode } from "react";
+import type { Intent } from "../ask_text.ts";
 import Icon from "./Icon.tsx";
+import { focusIfEmpty } from "../rendering.ts";
 
-/** A mark the human made and what they wrote about it. `label`: what it is on ("" when its number says it); `placed`: it is
- *  on something, so it can be asked about without a word. */
 export type NoteRow = { id: string; label: string; placed: boolean; text: string };
 
-/** The notes under a figure, a table or a notebook, and what to do with them: have them explained, have what is wrong
- *  found, or send them as changes to make. `whole`: with no notes the thing itself can be explained. */
-export default function AskNotes(p: {
+type AskNotesProps = {
   notes: readonly NoteRow[];
   hint: string;
   failed?: string;
   busy?: boolean;
-  whole: boolean;
+  explainsWithoutNotes: boolean;
   onText: (id: string, text: string) => void;
   onDrop: (id: string) => void;
   onAdd: (() => void) | null;
   onAsk: (intent: Intent, ids: readonly string[]) => void;
-}) {
-  const { notes, busy = false } = p;
-  const written = notes.filter((n) => n.text.trim() !== "");
-  const said = notes.filter((n) => n.placed || n.text.trim() !== "");
-  const ask = (intent: Intent, of: readonly NoteRow[]) => () =>
-    p.onAsk(
-      intent,
-      of.map((n) => n.id),
-    );
+};
+
+export default function AskNotes({
+  notes,
+  hint,
+  failed,
+  busy = false,
+  explainsWithoutNotes,
+  onText,
+  onDrop,
+  onAdd,
+  onAsk,
+}: AskNotesProps): ReactNode {
   return (
-    <div className="cv-notes">
+    <div className="canvas-notes">
       {notes.length === 0 ? (
-        <p>{p.hint}</p>
+        <p>{hint}</p>
       ) : (
         <ol>
-          {notes.map((n, i) => (
-            <li key={n.id}>
-              <b className="cv-pin">{i + 1}</b>
-              <div>
-                {n.label && <small title={n.label}>{n.label}</small>}
-                <textarea
-                  id={`note-${n.id}`}
-                  rows={1}
-                  // biome-ignore lint/a11y/noAutofocus: the human just made this note, to write in it
-                  autoFocus={n.text === ""}
-                  aria-label={`Note ${i + 1}${n.label && `, on ${n.label}`}`}
-                  placeholder="Your question or change"
-                  value={n.text}
-                  onChange={(e) => p.onText(n.id, e.target.value)}
-                />
-              </div>
-              <button
-                type="button"
-                className="ib"
-                title={`Delete note ${i + 1}`}
-                aria-label={`Delete note ${i + 1}`}
-                onClick={() => p.onDrop(n.id)}
-              >
-                <Icon name="x" />
-              </button>
-            </li>
+          {notes.map((note, i) => (
+            <NoteItem key={note.id} note={note} pin={i + 1} onText={onText} onDrop={onDrop} />
           ))}
         </ol>
       )}
-      {p.failed && <p role="alert">{p.failed}</p>}
-      <div className="cv-send">
-        {p.onAdd && (
-          <button type="button" onClick={p.onAdd}>
-            Add a note
-          </button>
-        )}
-        <button
-          type="button"
-          title="Ask the agent what this shows, and why"
-          disabled={busy || (!p.whole && said.length === 0)}
-          onClick={ask("explain", said)}
-        >
-          Explain
-        </button>
-        <button
-          type="button"
-          title="Something looks wrong: the agent finds out whether the data, the calculation or the drawing is"
-          disabled={busy || (p.onAdd === null && said.length === 0)}
-          onClick={said.length === 0 ? (p.onAdd ?? undefined) : ask("problem", said)}
-        >
-          Report a problem
-        </button>
-        {notes.length > 0 && (
-          <button
-            type="button"
-            className="primary"
-            title="Send the notes as what to change"
-            disabled={busy || written.length === 0}
-            onClick={ask("change", written)}
-          >
-            Send to the agent
-          </button>
-        )}
+      {failed && <p role="alert">{failed}</p>}
+      <SendRow
+        notes={notes}
+        isBusy={busy}
+        explainsWithoutNotes={explainsWithoutNotes}
+        onAdd={onAdd}
+        onAsk={onAsk}
+      />
+    </div>
+  );
+}
+
+type NoteItemProps = {
+  note: NoteRow;
+  pin: number;
+  onText: (id: string, text: string) => void;
+  onDrop: (id: string) => void;
+};
+
+function NoteItem({ note, pin, onText, onDrop }: NoteItemProps): ReactNode {
+  return (
+    <li>
+      <b className="canvas-pin">{pin}</b>
+      <div>
+        {note.label && <small title={note.label}>{note.label}</small>}
+        <textarea
+          id={`note-${note.id}`}
+          rows={1}
+          ref={focusIfEmpty}
+          aria-label={`Note ${pin}${note.label && `, on ${note.label}`}`}
+          placeholder="Your question or change"
+          value={note.text}
+          onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
+            onText(note.id, event.target.value)
+          }
+        />
       </div>
+      <button
+        type="button"
+        className="icon-button"
+        title={`Delete note ${pin}`}
+        aria-label={`Delete note ${pin}`}
+        onClick={() => onDrop(note.id)}
+      >
+        <Icon name="x" />
+      </button>
+    </li>
+  );
+}
+
+type SendRowProps = {
+  notes: readonly NoteRow[];
+  isBusy: boolean;
+  explainsWithoutNotes: boolean;
+  onAdd: (() => void) | null;
+  onAsk: (intent: Intent, ids: readonly string[]) => void;
+};
+
+function SendRow({ notes, isBusy, explainsWithoutNotes, onAdd, onAsk }: SendRowProps): ReactNode {
+  const written = notes.filter((note) => note.text.trim() !== "");
+  const placedOrWritten = notes.filter((note) => note.placed || note.text.trim() !== "");
+  const askWith = (intent: Intent, chosen: readonly NoteRow[]) => (): void =>
+    onAsk(
+      intent,
+      chosen.map((note) => note.id),
+    );
+  return (
+    <div className="canvas-send">
+      {onAdd && (
+        <button type="button" onClick={onAdd}>
+          Add a note
+        </button>
+      )}
+      <button
+        type="button"
+        title="Ask the agent what this shows, and why"
+        disabled={isBusy || (!explainsWithoutNotes && placedOrWritten.length === 0)}
+        onClick={askWith("explain", placedOrWritten)}
+      >
+        Explain
+      </button>
+      <button
+        type="button"
+        title="Something looks wrong: the agent finds out whether the data, the calculation or the drawing is"
+        disabled={isBusy || (onAdd === null && placedOrWritten.length === 0)}
+        onClick={
+          placedOrWritten.length === 0 ? (onAdd ?? undefined) : askWith("problem", placedOrWritten)
+        }
+      >
+        Report a problem
+      </button>
+      {notes.length > 0 && (
+        <button
+          type="button"
+          className="primary"
+          title="Send the notes as what to change"
+          disabled={isBusy || written.length === 0}
+          onClick={askWith("change", written)}
+        >
+          Send to the agent
+        </button>
+      )}
     </div>
   );
 }

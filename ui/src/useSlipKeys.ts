@@ -1,25 +1,34 @@
-import { useRef } from "react";
-import type { SlipMsg } from "../../src/core/wire.ts";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { SlipMessage } from "../../src/core/wire.ts";
+import { canAnswer, claimAnswer, NO_KEY_GUARD, releaseAnswer, seeSlip } from "./slip_key_guard";
 import { type Answer, slipId, toolOf } from "./slips";
-import { canAnswer, claimAnswer, NO_SLIP, releaseAnswer, seeSlip } from "./slipkeys";
 
-/** The composer's side of a tool call that waits in the open chat (`slip`: the tool slip in front, if any): what the
- *  composer shows of it (`waiting`: the tool and since when, for its half second guard) and `approve`, which answers it
- *  from a key (Ctrl+Enter approves, Esc denies) once per slip until the server answers. `answer` sends it (App's, which
- *  also tells the chat when the server refuses). */
-export function useSlipKeys(
-  slip: SlipMsg | undefined,
-  answer: (m: SlipMsg) => (a: Answer) => Promise<string | null>,
-) {
-  const state = useRef(NO_SLIP);
-  state.current = seeSlip(state.current, slip ? slipId(slip) : "", Date.now());
-  const approve = async (approved: boolean) => {
-    if (!slip || !canAnswer(state.current)) return;
-    const id = state.current.id;
-    state.current = claimAnswer(state.current);
-    if ((await answer(slip)({ approved, reason: "" })) !== null)
-      state.current = releaseAnswer(state.current, id);
-  };
-  const waiting = slip ? { tool: toolOf(slip)?.tool ?? "tool", since: state.current.at } : null;
-  return { slip: waiting, approve };
+export type AnswerSlip = (slip: SlipMessage) => (answer: Answer) => Promise<string | null>;
+
+export type SlipKeyAnswer = {
+  slip: { tool: string; since: number } | null;
+  approve: (approved: boolean) => Promise<void>;
+};
+
+export function useSlipKeys(slip: SlipMessage | undefined, answer: AnswerSlip): SlipKeyAnswer {
+  const guard = useRef(NO_KEY_GUARD);
+  const [since, setSince] = useState(NO_KEY_GUARD.since);
+  const id = slip ? slipId(slip) : "";
+  useLayoutEffect(() => {
+    guard.current = seeSlip(guard.current, id, Date.now());
+    setSince(guard.current.since);
+  }, [id]);
+  const approve = useCallback(
+    async (approved: boolean): Promise<void> => {
+      if (!slip || !canAnswer(guard.current)) return;
+      const claimed = guard.current.id;
+      guard.current = claimAnswer(guard.current);
+      if ((await answer(slip)({ approved, reason: "" })) !== null)
+        guard.current = releaseAnswer(guard.current, claimed);
+    },
+    [slip, answer],
+  );
+  const tool = slip ? (toolOf(slip)?.tool ?? "tool") : null;
+  const waiting = useMemo(() => (tool === null ? null : { tool, since }), [tool, since]);
+  return useMemo(() => ({ slip: waiting, approve }), [waiting, approve]);
 }

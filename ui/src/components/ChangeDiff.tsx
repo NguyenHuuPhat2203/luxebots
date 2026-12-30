@@ -1,33 +1,30 @@
-import { type ComponentProps, useState } from "react";
-import type { ChangeDiffBody } from "../../../src/core/wire.ts";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { clipDiff, moreHead } from "../blocks.ts";
-import type { Row } from "../changes.ts";
-import NotedLines, { notedPast } from "./NotedLines.tsx";
+import { hasNoteBeyondFold } from "../change_view.ts";
+import type { OpenDiff } from "../useChangeDiff.ts";
+import NotedLines from "./NotedLines.tsx";
 
-const DIFF = 40; // diff lines before the fold, in at most 8 hunks, as in the transcript
+type ChangeDiffProps = { diff: OpenDiff } & Omit<
+  ComponentProps<typeof NotedLines>,
+  "file" | "rows"
+>;
 
-/** What the diff of the open file is: its body and its lines, or why there is none. */
-export type Shown = { file: string; body: ChangeDiffBody | null; rows: Row[]; why: string };
-
-/** One file's diff, whose lines take notes (`NotedLines`). */
-export default function ChangeDiff(
-  p: { shown: Shown } & Omit<ComponentProps<typeof NotedLines>, "file" | "rows">,
-) {
-  const [more, setMore] = useState(false);
-  const { shown, ...on } = p;
-  const { body, rows, file, why } = shown;
-  if (body === null) return <p className="work-none">{why}</p>;
+export default function ChangeDiff({ diff, ...notedLines }: ChangeDiffProps): ReactNode {
+  const [isUnfolded, setUnfolded] = useState(false);
+  const { body, rows, file, error } = diff;
+  if (body === null) return <p className="work-none">{error}</p>;
   if (body.binary) return <p className="work-none">A binary file: there is no text to show.</p>;
   const endings = body.endings && <p className="work-none">{body.endings}</p>;
   if (rows.length === 0) return endings || <p className="work-none">No line of text changed.</p>;
-  const fold = clipDiff(rows, DIFF).shown.length;
-  const lines = more || notedPast(fold, rows, p.notes, file) ? rows : rows.slice(0, fold);
+  const fold = clipDiff(rows).shown.length;
+  const showsAll = isUnfolded || hasNoteBeyondFold(fold, rows, notedLines.notes, file);
+  const lines = showsAll ? rows : rows.slice(0, fold);
   return (
-    <div className="cdiff">
+    <div className="diff">
       {endings}
-      <NotedLines {...on} file={file} rows={lines} />
+      <NotedLines {...notedLines} file={file} rows={lines} />
       {lines.length < rows.length && (
-        <button type="button" className="cmore" onClick={() => setMore(true)}>
+        <button type="button" className="diff-more" onClick={(): void => setUnfolded(true)}>
           {moreHead(rows.length - lines.length)}
         </button>
       )}

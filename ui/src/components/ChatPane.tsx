@@ -1,33 +1,32 @@
-import type { Approval, CopyTo } from "../../../src/core/wire.ts";
+import { type ReactNode, useMemo } from "react";
+import type { Approval, ChatListing, CopyTo, CopyView, Mode } from "../../../src/core/wire.ts";
 import { post } from "../api";
-import { chatName, forkable, sourceLabel } from "../chats";
+import { chatName, forkable, sourceLabel } from "../chat_list";
+import { linesOf } from "../feed";
 import { contextOf, lastQueued, repoName } from "../dock";
 import { headFeature, slipId } from "../slips";
-import type { Mode, ModelPick, Opens, Place } from "../types";
-import type { ChatView } from "../useChatView";
+import type { Draft } from "../composer";
+import type { ModelPick, Opens, TaskLocation } from "../types";
+import type { ChatPaneView } from "../useChatView";
 import type { Feed } from "../useFeed";
 import type { Nav } from "../useNav";
-import type { SlipDock } from "../useSlipDock";
-import type { Sending } from "../useSending";
 import type { PanesApi } from "../usePanes";
+import type { MessageActions } from "../useSending";
+import type { SlipDock } from "../useSlipDock";
 import ChatHead from "./ChatHead";
 import Composer from "./Composer";
+import Way from "./FeatureSteps";
 import Jobs from "./Jobs";
-import Log from "./Log";
+import { TeamGreeting, ModeExplanation } from "./NewTaskIntro";
 import Queue from "./Queue";
 import SlipCard from "./SlipCard";
-import { Hello, How } from "./Start";
 import StatusLine from "./StatusLine";
 import TodoPanel from "./TodoPanel";
-import { LowMemory, useUsage } from "./Usage.tsx";
-import Way from "./Way";
+import Log from "./Transcript";
+import { useUsage } from "../useUsage.ts";
+import { LowMemoryWarning } from "./Usage.tsx";
 
-/** The Chat pane: the chat's head with the way of its feature, the transcript, the slip in front, the dock (what runs, the
- *  checklist, the queued messages), the composer and the status line. A new task (`view.fresh`) is the composer in the
- *  middle, under the team's faces and the question. The composer is one and the same in both, so what is typed stays.
- *  `composer` is what App holds for it: the model and effort (every line carries them), whether it has text (a gate that
- *  opens leaves the focus there), and how a bare command opens its UI; `start` is who a new task goes to and where it works. */
-export default function ChatPane(p: {
+type ChatPaneProps = {
   feed: Pick<
     Feed,
     | "chats"
@@ -35,16 +34,16 @@ export default function ChatPane(p: {
     | "slips"
     | "subscribe"
     | "marks"
-    | "me"
-    | "msgs"
+    | "access"
+    | "channels"
     | "notify"
     | "refreshChats"
   >;
   nav: Pick<Nav, "selected" | "jump" | "clearJump" | "jumpTo">;
   panes: Pick<PanesApi, "offered" | "visible" | "show">;
   view: Pick<
-    ChatView,
-    | "fids"
+    ChatPaneView,
+    | "ownedFeatureIds"
     | "items"
     | "steps"
     | "tasks"
@@ -60,179 +59,225 @@ export default function ChatPane(p: {
     | "toStart"
   >;
   dock: Pick<SlipDock, "slip" | "reportAnswering" | "answer" | "composerSlip" | "approve">;
-  sending: Sending;
+  sending: MessageActions;
   admin: boolean;
   composer: {
     pick: ModelPick;
     onPick: (pick: ModelPick) => void;
     hasText: boolean;
     onTyping: (typing: boolean) => void;
-    onOpen: (ui: Opens, text: string) => void;
+    onOpen: (surface: Opens, text: string) => void;
     setup: string | null;
   };
   start: {
     name: string;
     mode: Mode;
-    place: Place;
-    onPlace: ((place: Place) => void) | null; // null: a task has no copy of this project to work in
-    onMode: ((mode: Mode) => void) | null; // null: this server has no choice (a company server's web chat only reads)
+    place: TaskLocation;
+    onPlace: ((place: TaskLocation) => void) | null;
+    onMode: ((mode: Mode) => void) | null;
     teamOn: boolean;
     onTurnOn: (() => void) | null;
     signedOut: boolean;
-    onSignIn: (() => void) | null; // null: not from this page
+    onSignIn: (() => void) | null;
     approval: Approval | null;
-    onApproval: ((mode: Approval) => void) | null; // null: not changed from this page
+    onApproval: ((mode: Approval) => void) | null;
   };
-  /** the agents work on this computer, and this page may say what they use of it */
   machine: boolean;
-}) {
-  const { feed, nav, panes, view, dock, sending: s, start } = p;
+};
+
+type WorkSummaryFacts = {
+  feature: { branch: string | null } | null;
+  copy: CopyView | null;
+  isStarting: boolean;
+  chat: ChatListing | undefined;
+  repo: string;
+};
+
+function workSummary({ feature, copy, isStarting, chat, repo }: WorkSummaryFacts): string {
+  if (feature)
+    return feature.branch ? `The whole team, on its own copy: ${feature.branch}` : "The whole team";
+  if (copy) return `One agent, on its own copy: ${copy.branch}`;
+  if (isStarting) return "Nothing asked yet";
+  const source = sourceLabel(chat?.source ?? null);
+  return [
+    chat?.analysis ? "Data analysis" : "One agent",
+    repo && `in ${repo}`,
+    source && `from ${source}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+export default function ChatPane(props: ChatPaneProps): ReactNode {
+  const { feed, nav, panes, view, dock, sending, start, composer } = props;
   const { selected } = nav;
   const { slip } = dock;
-  const { visible, show } = panes;
-  const onAgents = panes.offered.includes("work") ? () => show("work") : undefined;
-  const waiting = feed.features.flatMap((f) => (f.waiting ? [{ id: f.id, ...f.waiting }] : []));
-  const chat = feed.chats.find((c) => c.id === selected);
-  const repo = feed.me ? repoName(feed.me.repo) : "";
-  const source = sourceLabel(chat?.source ?? null);
-  const copy = chat?.copy ?? null;
-  /** What the human picked for the task's copy; what came of it is a line of the chat. */
-  const onCopy = async (to: CopyTo | "discard") => {
-    const r = await post<{ note: string }>("/api/copy", { chat: selected, to });
-    feed.notify(selected, r.ok ? r.body.note : r.error);
-    void feed.refreshChats();
-  };
-  const { fresh } = view;
-  const usage = useUsage(p.machine && (view.turnRuns || !!view.feature));
-  const starts = fresh || (view.toStart && start.onMode !== null);
-  const about = view.feature
-    ? view.feature.branch
-      ? `The whole team, on its own copy: ${view.feature.branch}`
-      : "The whole team"
-    : copy
-      ? `One agent, on its own copy: ${copy.branch}`
-      : starts
-        ? "Nothing asked yet"
-        : [
-            chat?.analysis ? "Data analysis" : "One agent",
-            repo && `in ${repo}`,
-            source && `from ${source}`,
-          ]
-            .filter(Boolean)
-            .join(", ");
+  const onAgents = panes.offered.includes("work") ? (): void => panes.show("work") : undefined;
+  const { features } = feed;
+  const waiting = useMemo(
+    () =>
+      features.flatMap((feature) =>
+        feature.waiting ? [{ id: feature.id, ...feature.waiting }] : [],
+      ),
+    [features],
+  );
+  const featureIds = useMemo(() => features.map((feature) => feature.id), [features]);
+  const chat = feed.chats.find((entry) => entry.id === selected);
+  const usage = useUsage(props.machine && (view.turnRuns || !!view.feature));
+  const isStarting = view.fresh || (view.toStart && start.onMode !== null);
+  const queue = sending.queue.stateOf(selected);
   return (
-    <div className={fresh ? "chat fresh" : "chat"}>
-      {fresh ? (
-        <Hello name={start.name} mode={start.onMode ? start.mode : "one"} />
+    <div className={view.fresh ? "chat fresh" : "chat"}>
+      {view.fresh ? (
+        <TeamGreeting name={start.name} mode={start.onMode ? start.mode : "one"} />
       ) : (
-        <>
-          <ChatHead
-            title={chatName(chat ?? { id: selected, title: "New task" })}
-            about={about}
-            selected={selected}
-            onStop={view.turnRuns ? s.onStop : null}
-            admin={p.admin}
-            onSend={s.send}
-            copy={copy}
-            onCopy={(to) => void onCopy(to)}
-          />
-          {view.feature && <Way feature={view.feature} />}
-          <Log
-            key={selected}
-            chat={selected}
-            subscribe={feed.subscribe}
-            items={view.items}
-            steps={view.steps}
-            tasks={view.tasks}
-            results={view.results}
-            gateTexts={view.gateTexts}
-            jump={nav.jump}
-            onJumped={nav.clearJump}
-            running={view.turnRuns}
-            marks={feed.marks}
-            waiting={new Set(s.queue.of(selected).steer.map((x) => x.id))}
-            up={new Set(feed.slips.map(slipId))}
-            shown={visible.has("chat")}
-            forking={
-              forkable(selected)
-                ? {
-                    fork: (row) => void s.forkFrom(row, null),
-                    resend: (row, text) => void s.forkFrom(row, text),
-                  }
-                : null
-            }
-          />
-        </>
+        <ChatStream {...props} chat={chat} isStarting={isStarting} />
       )}
       {slip && (
         <div className="slip-dock">
           <SlipCard
             key={`${slipId(slip)}|${slip.kind === "gate" ? slip.id : ""}`}
-            fid={headFeature(slip, view.fids)}
+            featureId={headFeature(slip, view.ownedFeatureIds)}
             slip={slip}
-            composerHasText={p.composer.hasText}
+            composerHasText={composer.hasText}
             onAnswering={dock.reportAnswering}
             onAnswer={dock.answer(slip)}
           />
         </div>
       )}
-      <div className="dock">
-        {!visible.has("work") && <Jobs rows={view.rows} onJump={nav.jumpTo} onAgents={onAgents} />}
-        {!visible.has("work") && view.progress && <TodoPanel todos={view.progress} />}
-        <Queue
-          queue={s.queue.of(selected)}
-          onPromote={s.onPromote}
-          onEdit={s.onEdit}
-          onTakeBack={s.onTakeBack}
-          onDelete={s.onDelete}
-          onNext={s.onNext}
-          turnRuns={view.turnRuns}
-        />
-      </div>
-      <LowMemory key={selected} usage={usage} />
+      <WorkDock {...props} onAgents={onAgents} />
+      <LowMemoryWarning key={selected} usage={usage} />
       <Composer
-        features={feed.features.map((f) => f.id)}
+        features={featureIds}
         waiting={waiting}
-        pick={p.composer.pick}
-        onPick={p.composer.onPick}
+        pick={composer.pick}
+        onPick={composer.onPick}
         turnRuns={view.turnRuns}
         history={view.history}
-        refill={s.refill}
-        queued={lastQueued(s.queue.of(selected)) !== null}
+        refill={sending.refill}
+        queued={lastQueued(queue) !== null}
         slip={dock.composerSlip}
-        start={starts ? { mode: start.mode, onMode: start.onMode } : null}
-        onSend={(d) => s.onSend(d)}
-        onFollowUp={s.onFollowUp}
-        onDequeue={s.onDequeue}
-        onApprove={(ok) => void dock.approve(ok)}
-        onStop={s.onStop}
-        onOpen={p.composer.onOpen}
-        onTyping={p.composer.onTyping}
-        setup={p.composer.setup}
+        start={isStarting ? { mode: start.mode, onMode: start.onMode } : null}
+        onSend={(draft: Draft): void => void sending.onSend(draft)}
+        onFollowUp={sending.onFollowUp}
+        onDequeue={sending.onDequeue}
+        onApprove={(isApproved: boolean): void => void dock.approve(isApproved)}
+        onStop={sending.onStop}
+        onOpen={composer.onOpen}
+        onTyping={composer.onTyping}
+        setup={composer.setup}
       />
-      {starts ? (
-        start.onMode && (
-          <How
-            mode={start.mode}
-            place={start.place}
-            onPlace={start.onPlace}
-            teamOn={start.teamOn}
-            onTurnOn={start.onTurnOn}
-            signedOut={start.signedOut}
-            onSignIn={start.onSignIn}
-            approval={start.approval}
-            onApproval={start.onApproval}
-          />
-        )
+      {isStarting ? (
+        start.onMode && <StartOptions start={start} />
       ) : (
         <StatusLine
-          context={contextOf(feed.msgs, selected)}
-          cost={chat?.cost_usd ?? 0}
+          context={contextOf(linesOf(feed.channels, selected))}
+          cost={chat?.costUsd ?? 0}
           agents={view.agentCount}
           usage={usage}
           onAgents={onAgents}
         />
       )}
     </div>
+  );
+}
+
+type ChatStreamProps = ChatPaneProps & { chat: ChatListing | undefined; isStarting: boolean };
+
+type CopyAction = (destination: CopyTo | "discard") => Promise<void>;
+
+function useCopyAction(feed: ChatPaneProps["feed"], selected: string): CopyAction {
+  return async (destination: CopyTo | "discard"): Promise<void> => {
+    const reply = await post<{ note: string }>("/api/copy", { chat: selected, to: destination });
+    feed.notify(selected, reply.ok ? reply.body.note : reply.error);
+    void feed.refreshChats();
+  };
+}
+
+function ChatStream(props: ChatStreamProps): ReactNode {
+  const { feed, nav, panes, view, sending, admin, chat, isStarting } = props;
+  const { selected } = nav;
+  const onCopy = useCopyAction(feed, selected);
+  const copy = chat?.copy ?? null;
+  const repo = feed.access ? repoName(feed.access.project) : "";
+  const steering = sending.queue.stateOf(selected).steer;
+  const waitingSteers = useMemo(() => new Set(steering.map((steer) => steer.id)), [steering]);
+  const slipIds = useMemo(() => new Set(feed.slips.map(slipId)), [feed.slips]);
+  return (
+    <>
+      <ChatHead
+        title={chatName(chat ?? { id: selected, title: "New task" })}
+        about={workSummary({ feature: view.feature, copy, isStarting, chat, repo })}
+        selected={selected}
+        onStop={view.turnRuns ? sending.onStop : null}
+        admin={admin}
+        onSend={sending.send}
+        copy={copy}
+        onCopy={(destination: CopyTo | "discard"): void => void onCopy(destination)}
+      />
+      {view.feature && <Way feature={view.feature} />}
+      <Log
+        key={selected}
+        chat={selected}
+        subscribe={feed.subscribe}
+        items={view.items}
+        steps={view.steps}
+        tasks={view.tasks}
+        results={view.results}
+        gateTexts={view.gateTexts}
+        jump={nav.jump}
+        onJumped={nav.clearJump}
+        running={view.turnRuns}
+        marks={feed.marks}
+        pendingSteerIds={waitingSteers}
+        openSlipIds={slipIds}
+        isPaneVisible={panes.visible.has("chat")}
+        forking={
+          forkable(selected)
+            ? {
+                fork: (row: number): void => void sending.forkFrom(row, null),
+                resend: (row: number, text: string): void => void sending.forkFrom(row, text),
+              }
+            : null
+        }
+      />
+    </>
+  );
+}
+
+type WorkDockProps = ChatPaneProps & { onAgents: (() => void) | undefined };
+
+function WorkDock({ panes, view, nav, sending, onAgents }: WorkDockProps): ReactNode {
+  const isWorkShown = panes.visible.has("work");
+  return (
+    <div className="dock">
+      {!isWorkShown && <Jobs rows={view.rows} onJump={nav.jumpTo} onAgents={onAgents} />}
+      {!isWorkShown && view.progress && <TodoPanel todos={view.progress} />}
+      <Queue
+        queue={sending.queue.stateOf(nav.selected)}
+        onPromote={sending.onPromote}
+        onEditFollowUp={sending.onEdit}
+        onTakeBackSteer={sending.onTakeBack}
+        onDelete={sending.onDelete}
+        onNext={sending.onNext}
+        isTurnRunning={view.turnRuns}
+      />
+    </div>
+  );
+}
+
+function StartOptions({ start }: { start: ChatPaneProps["start"] }): ReactNode {
+  return (
+    <ModeExplanation
+      mode={start.mode}
+      place={start.place}
+      onPlace={start.onPlace}
+      teamOn={start.teamOn}
+      onTurnOn={start.onTurnOn}
+      signedOut={start.signedOut}
+      onSignIn={start.onSignIn}
+      approval={start.approval}
+      onApproval={start.onApproval}
+    />
   );
 }

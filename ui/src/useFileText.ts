@@ -1,50 +1,46 @@
-import { useEffect, useState } from "react";
-import type { ChannelMsg, CodeFileBody } from "../../src/core/wire.ts";
-import { call } from "./api.ts";
-import { Loader, touches } from "./changes.ts";
+import { useEffect, useMemo, useState } from "react";
+import type { CodeFileBody } from "../../src/core/wire.ts";
+import { projectUrl, request } from "./api.ts";
+import { Loader, touches } from "./change_view.ts";
+import type { Subscribe } from "./shared.tsx";
 
-/** Where the server gives a file of the folder `chat` works in: its text (`what` "file"), or the bytes of a picture or a PDF ("picture"). */
 export const fileAt = (what: "file" | "picture", chat: string, file: string): string =>
-  `/api/code/${what}?chat=${encodeURIComponent(chat)}&file=${encodeURIComponent(file)}`;
+  projectUrl(`/api/code/${what}?chat=${encodeURIComponent(chat)}&file=${encodeURIComponent(file)}`);
 
-/** What the server says the file is now: its etag, asked without reading the file. */
 export async function tagOf(url: string): Promise<string> {
   const stop = new AbortController();
-  const r = await fetch(url, { cache: "no-store", signal: stop.signal });
-  const why = r.ok ? "" : ((await r.json()) as { error: string }).error;
+  const response = await fetch(url, { cache: "no-store", signal: stop.signal });
+  const why = response.ok ? "" : ((await response.json()) as { error: string }).error;
   stop.abort();
   if (why) throw new Error(why);
-  return r.headers.get("etag") ?? "";
+  return response.headers.get("etag") ?? "";
 }
 
-/** The text of a file that is only shown, read again when the chat's agent writes; `why`: it could not be read. */
-export function useFileText(
-  chat: string,
-  file: string,
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void,
-): { text: string | null; why: string } {
+export type FileText = { text: string | null; why: string };
+
+export function useFileText(chat: string, file: string, subscribe: Subscribe): FileText {
   const [text, setText] = useState<string | null>(null);
   const [why, setWhy] = useState("");
   useEffect(() => {
-    const l = new Loader<CodeFileBody>(
+    const loader = new Loader<CodeFileBody>(
       async () => {
-        const r = await call<CodeFileBody>(fileAt("file", chat, file));
-        return r.ok ? r.body : { text: null, why: r.error };
+        const reply = await request<CodeFileBody>(fileAt("file", chat, file));
+        return reply.ok ? reply.body : { text: null, why: reply.error };
       },
-      (now) => {
-        setWhy(now.why ?? "");
-        if (now.text !== null) setText(now.text);
+      (loaded) => {
+        setWhy(loaded.why ?? "");
+        if (loaded.text !== null) setText(loaded.text);
       },
       setWhy,
     );
-    l.poke();
-    const off = subscribe((m) => {
-      if (touches(m, chat)) l.poke();
+    loader.poke();
+    const unsubscribe = subscribe((message) => {
+      if (touches(message, chat)) loader.poke();
     });
     return () => {
-      off();
-      l.stop();
+      unsubscribe();
+      loader.stop();
     };
   }, [chat, file, subscribe]);
-  return { text, why };
+  return useMemo(() => ({ text, why }), [text, why]);
 }

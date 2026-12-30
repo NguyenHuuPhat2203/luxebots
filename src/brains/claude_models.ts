@@ -1,8 +1,3 @@
-/**
- * Which of Claude's models a human can pick, asked of the Claude Code on this machine: it knows what the account may use,
- * so a new model shows up here without a new luxebots. Asking starts one `claude` that is given no message: it costs
- * nothing, and is done again when Claude Code changes, someone signs in or out, or an hour has passed.
- */
 import { tmpdir } from "node:os";
 import {
   type ModelInfo,
@@ -11,116 +6,146 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { ALIASES, EFFORTS } from "../core/domain.ts";
 import type { ModelChoice, ModelsBody } from "../core/wire.ts";
-import { timeout } from "../std/aio.ts";
-import { errorText, unixNow } from "../std/compat.ts";
+import { withTimeout } from "../std/aio.ts";
+import { unixNow } from "../std/dates.ts";
+import { errorText } from "../std/errors.ts";
 import type { ClaudeAuth } from "./auth.ts";
+import { hostEnv } from "./claude_cli.ts";
 
-const ASK_MS = 20_000;
-const FRESH_S = 60 * 60;
+const ASK_TIMEOUT_MS = 20_000;
+const MODELS_TTL_S = 60 * 60;
 
-/** What the page offers until Claude Code answered: its own names of the newest models. */
-const UNKNOWN: readonly ModelChoice[] = ALIASES.map((a) => ({
-  id: a,
-  alias: a,
-  name: a[0].toUpperCase() + a.slice(1),
+const FALLBACK_CHOICES: readonly ModelChoice[] = ALIASES.map((alias) => ({
+  id: alias,
+  alias,
+  name: alias[0].toUpperCase() + alias.slice(1),
   about: "",
   efforts: [...EFFORTS],
 }));
 
-/** Asks the `claude` at `bin` which models it offers. */
 async function askClaude(bin: string, env: Record<string, string>): Promise<ModelInfo[]> {
-  const over = new AbortController();
-  // a prompt that never comes: Claude Code starts, says what it has, and is stopped
-  async function* silent(): AsyncGenerator<SDKUserMessage> {
+  const over: AbortController = new AbortController();
+  async function* silentPrompt(): AsyncGenerator<SDKUserMessage> {
     await new Promise<void>((done) =>
-      over.signal.addEventListener("abort", () => done(), { once: true }),
+      over.signal.addEventListener("abort", (): void => done(), { once: true }),
     );
   }
-  const { CLAUDECODE: _nested, ...host } = process.env;
-  const asked = sdkQuery({
-    prompt: silent(),
+  const asked: ReturnType<typeof sdkQuery> = sdkQuery({
+    prompt: silentPrompt(),
     options: {
       pathToClaudeCodeExecutable: bin,
-      env: { ...host, ...env },
-      cwd: tmpdir(), // no project: nothing of one is read
+      env: { ...hostEnv(), ...env },
+      cwd: tmpdir(),
       settingSources: [],
       persistSession: false,
       abortController: over,
     },
   });
   try {
-    return await timeout(asked.supportedModels(), ASK_MS);
+    return await withTimeout(asked.supportedModels(), ASK_TIMEOUT_MS);
   } finally {
     over.abort();
     asked.close();
   }
 }
 
-/**
- * Claude Code's list as the page shows it: the newest of each name first, then the older versions (`alias` ""). Its own
- * "default" row is left out, since luxebots has a default of its own. Signed out it calls a model by its bare name and
- * puts the version before the description ("Opus 5.6 · For complex work · $4/$20 per Mtok").
- */
+function choiceOf(model: ModelInfo): ModelChoice {
+  const id: string = model.resolvedModel ?? model.value;
+  const [first, ...rest] = model.description.split(" · ");
+  const isVersionInDescription: boolean =
+    !/\d/.test(model.displayName) && first.startsWith(`${model.displayName} `);
+  return {
+    id,
+    alias: model.value === id ? "" : model.value,
+    name: isVersionInDescription ? first : model.displayName,
+    about: (isVersionInDescription ? rest : [first, ...rest]).join(", "),
+    efforts: model.supportsEffort
+      ? EFFORTS.filter((effort) => model.supportedEffortLevels?.includes(effort) ?? true)
+      : [],
+  };
+}
+
 export function choicesOf(models: readonly ModelInfo[]): ModelChoice[] {
-  const rows = models
-    .filter((m) => m.value !== "default")
-    .map((m): ModelChoice => {
-      const id = m.resolvedModel ?? m.value;
-      const [first, ...rest] = m.description.split(" · ");
-      const versioned = !/\d/.test(m.displayName) && first.startsWith(`${m.displayName} `);
-      return {
-        id,
-        alias: m.value === id ? "" : m.value,
-        name: versioned ? first : m.displayName,
-        about: (versioned ? rest : [first, ...rest]).join(", "),
-        efforts: m.supportsEffort
-          ? EFFORTS.filter((e) => m.supportedEffortLevels?.includes(e) ?? true)
-          : [],
-      };
-    });
-  return [...rows.filter((r) => r.alias !== ""), ...rows.filter((r) => r.alias === "")];
+  const choices: ModelChoice[] = models.filter((model) => model.value !== "default").map(choiceOf);
+  return [
+    ...choices.filter((choice) => choice.alias !== ""),
+    ...choices.filter((choice) => choice.alias === ""),
+  ];
+}
+
+type ModelsAuth = Pick<ClaudeAuth, "cli" | "runEnv" | "loggedIn">;
+
+interface ClaudeModelsOptions {
+  ask?: typeof askClaude;
+  now?: () => number;
+}
+
+interface Asker {
+  readonly version: string | null;
+  readonly key: string;
+}
+
+interface KnownModels {
+  readonly key: string;
+  readonly askedAt: number;
+  readonly body: Promise<ModelsBody>;
 }
 
 export class ClaudeModels {
-  private readonly auth: Pick<ClaudeAuth, "cli" | "runEnv" | "loggedIn">;
+  private readonly auth: ModelsAuth;
   private readonly ask: typeof askClaude;
   private readonly now: () => number;
-  private last: { of: string; at: number; body: Promise<ModelsBody> } | null = null;
+  private last: KnownModels | null = null;
 
-  /** `ask` and `now` are a test's. */
-  constructor(
-    auth: Pick<ClaudeAuth, "cli" | "runEnv" | "loggedIn">,
-    opts: { ask?: typeof askClaude; now?: () => number } = {},
-  ) {
+  constructor(auth: ModelsAuth, options: ClaudeModelsOptions = {}) {
     this.auth = auth;
-    this.ask = opts.ask ?? askClaude;
-    this.now = opts.now ?? unixNow;
+    this.ask = options.ask ?? askClaude;
+    this.now = options.now ?? unixNow;
   }
 
-  /** The models to pick from; `again`: asked now, whatever is known. It never fails: `why` says what kept Claude Code from answering. */
-  async view(again = false): Promise<ModelsBody> {
-    const version = await this.auth.cli.version();
-    const of = `${version}|${await this.auth.loggedIn()}`;
-    const known = this.last;
-    if (!again && known?.of === of && this.now() - known.at < FRESH_S) return known.body;
-    const at = this.now();
-    const body = this.read(version, at);
-    this.last = { of, at, body };
-    const got = await body;
-    if (got.why !== "" && this.last?.body === body) this.last = null; // it may answer the next time
-    return got;
+  async view(): Promise<ModelsBody> {
+    const asker: Asker = await this.asker();
+    const known: KnownModels | null = this.last;
+    if (known?.key === asker.key && this.now() - known.askedAt < MODELS_TTL_S) return known.body;
+    return await this.askFor(asker);
   }
 
-  private async read(version: string | null, at: number): Promise<ModelsBody> {
-    const without = (why: string): ModelsBody => ({ models: [...UNKNOWN], version, at, why });
+  async refresh(): Promise<ModelsBody> {
+    return await this.askFor(await this.asker());
+  }
+
+  private async asker(): Promise<Asker> {
+    const version: string | null = await this.auth.cli.version();
+    return { version, key: `${version}|${await this.auth.loggedIn()}` };
+  }
+
+  private async askFor({ version, key }: Asker): Promise<ModelsBody> {
+    const askedAt: number = this.now();
+    const body: Promise<ModelsBody> = this.read(version, askedAt);
+    this.last = { key, askedAt, body };
+    const answer: ModelsBody = await body;
+    if (answer.why !== "" && this.last?.body === body) this.last = null;
+    return answer;
+  }
+
+  private async read(version: string | null, askedAt: number): Promise<ModelsBody> {
+    const fallback = (why: string): ModelsBody => ({
+      models: [...FALLBACK_CHOICES],
+      version,
+      askedAt,
+      why,
+    });
     try {
-      const problem = await this.auth.cli.problem();
-      if (problem !== null) return without(problem.text);
-      const models = choicesOf(await this.ask(this.auth.cli.bin(), this.auth.runEnv()));
-      if (models.length === 0) return without("Claude Code named no models");
-      return { models, version, at, why: "" };
-    } catch (e) {
-      return without(`Claude Code did not say which models it has: ${errorText(e)}`);
+      const problem: Awaited<ReturnType<ModelsAuth["cli"]["problem"]>> =
+        await this.auth.cli.problem();
+      if (problem !== null) return fallback(problem.text);
+      const models: ModelChoice[] = choicesOf(
+        await this.ask(this.auth.cli.programPath(), this.auth.runEnv()),
+      );
+      if (models.length === 0) return fallback("Claude Code named no models");
+      return { models, version, askedAt, why: "" };
+    } catch (error) {
+      return fallback(`Claude Code did not say which models it has: ${errorText(error)}`);
     }
   }
 }

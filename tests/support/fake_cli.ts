@@ -3,73 +3,60 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ClaudeAuth } from "../../src/brains/auth.ts";
 import { ClaudeCli } from "../../src/brains/claude_cli.ts";
-import type { Secrets } from "../../src/core/secrets.ts";
+import { Secrets } from "../../src/core/secrets.ts";
 import type { openConsole } from "../../src/std/proc.ts";
-import { tmpDir } from "./helpers.ts";
+import { temporaryFolder } from "./helpers.ts";
 
-/** A `fetch` that answers HTTP `status` to the key check, whatever it is asked. */
 export function keyAnswering(status: number): typeof fetch {
   return (async () => new Response("{}", { status })) as typeof fetch;
 }
 
-/** A stand-in for the `claude` binary, run by node. */
+export interface FakeAuthOptions {
+  cliTimeoutMs?: number;
+  fetchFn?: typeof fetch;
+  secrets?: Secrets;
+  openWindow?: typeof openConsole;
+}
+
 export interface FakeCli {
-  /** A `ClaudeAuth` that runs this fake instead of the real binary. */
-  auth: (
-    configDir: string,
-    opts?: {
-      cliTimeoutMs?: number;
-      fetchFn?: typeof fetch;
-      secrets?: Secrets;
-      openWindow?: typeof openConsole;
-    },
-  ) => ClaudeAuth;
-  /** The args of every run so far, oldest first. */
+  auth: (configDir: string, options?: FakeAuthOptions) => ClaudeAuth;
   calls: () => string[][];
 }
 
-/**
- * A fake `claude`. It logs its args, prints `out` and exits with `exit`; `js` replaces all of that
- * when given. Its sign-in window is a process that ends at once, unless `openWindow` is given.
- *
- * The binary is node itself (a .cmd cannot be spawned directly on Windows). Its `NODE_OPTIONS`
- * make it `--require` the script, which stops node from loading the first arg (`auth`) as a
- * program, so `process.argv` is [node, the path of "auth", ...the rest]. The option goes in
- * the `env` of the one `ClaudeAuth` made by `auth()`, never in this process's own.
- */
-export function fakeCli(opts: { out?: string; exit?: number; js?: string } = {}): FakeCli {
-  const dir = tmpDir();
-  const log = path.join(dir, "calls.log");
-  const q = (s: string) => JSON.stringify(s);
-  const body =
-    opts.js ??
-    `const fs = require('fs');
+const SKIP_LOADING_FIRST_ARGUMENT: string = `const M = require('module'); const load = M._load;
+M._load = function (request, parent, isMain) { return isMain ? undefined : load.apply(this, arguments); };`;
+
+function loggingBody(log: string, out: string, exitCode: number): string {
+  return `const fs = require('fs');
 const a = ['auth', ...process.argv.slice(2)];
-fs.appendFileSync(${q(log)}, JSON.stringify(a) + "\\n");
-console.log(${q(opts.out ?? JSON.stringify({ loggedIn: true }))});
-process.exit(${opts.exit ?? 0});`;
-  const js = `const M = require('module'); const load = M._load;
-M._load = function (request, parent, isMain) { return isMain ? undefined : load.apply(this, arguments); };
-${body}`;
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + "\\n");
+console.log(${JSON.stringify(out)});
+process.exit(${exitCode});`;
+}
+
+export function fakeCli(options: { out?: string; exit?: number; script?: string } = {}): FakeCli {
+  const dir = temporaryFolder();
+  const log = path.join(dir, "calls.log");
+  const out = options.out ?? JSON.stringify({ loggedIn: true });
+  const body = options.script ?? loggingBody(log, out, options.exit ?? 0);
   const script = path.join(dir, "fake.js");
-  writeFileSync(script, js);
+  writeFileSync(script, `${SKIP_LOADING_FIRST_ARGUMENT}\n${body}`);
   const nodeOptions = `--require "${script.replaceAll("\\", "/")}"`;
   appendFileSync(log, "");
   return {
-    auth: (configDir, opts = {}) => {
-      return new ClaudeAuth(configDir, {
+    auth: (configDir: string, authOptions: FakeAuthOptions = {}) =>
+      new ClaudeAuth(configDir, {
         cli: new ClaudeCli({ find: () => process.execPath }),
-        cliTimeoutMs: opts.cliTimeoutMs,
-        fetchFn: opts.fetchFn ?? keyAnswering(200),
-        secrets: opts.secrets,
-        openWindow: opts.openWindow ?? (async () => spawn(process.execPath, ["-e", "0"])),
+        cliTimeoutMs: authOptions.cliTimeoutMs,
+        fetchFn: authOptions.fetchFn ?? keyAnswering(200),
+        secrets: authOptions.secrets ?? Secrets.inHome(path.dirname(configDir)),
+        openWindow: authOptions.openWindow ?? (async () => spawn(process.execPath, ["-e", "0"])),
         env: { NODE_OPTIONS: nodeOptions },
-      });
-    },
+      }),
     calls: () =>
       readFileSync(log, "utf-8")
         .split("\n")
         .filter(Boolean)
-        .map((l) => JSON.parse(l) as string[]),
+        .map((line) => JSON.parse(line) as string[]),
   };
 }

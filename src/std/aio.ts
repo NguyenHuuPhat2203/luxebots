@@ -1,198 +1,194 @@
-/**
- * What asyncio gave Python and Promises do not: cancellation, Lock, Queue, Event, wait_for.
- * Cancellation is an `AbortSignal` passed down to every wait; `isAbort` tells it apart.
- */
 import { setTimeout as delay } from "node:timers/promises";
 
-/** True for an AbortError: ours, or what Node throws when an AbortSignal aborts. */
-export function isAbort(e: unknown): boolean {
+export function isAbort(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
   return (
-    typeof e === "object" &&
-    e !== null &&
-    ((e as { name?: unknown }).name === "AbortError" ||
-      (e as { code?: unknown }).code === "ABORT_ERR")
+    ("name" in error && error.name === "AbortError") ||
+    ("code" in error && error.code === "ABORT_ERR")
   );
 }
 
-/** The error a wait throws when `signal` aborts: its reason if that is an AbortError, else a new one. */
 export function abortError(signal: AbortSignal): unknown {
   return isAbort(signal.reason)
     ? signal.reason
     : new DOMException("This operation was aborted", { name: "AbortError", cause: signal.reason });
 }
 
-/** asyncio.sleep: resolves after `ms`, rejects with an abort error when `signal` aborts. */
-export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+export async function sleep(durationMs: number, signal?: AbortSignal): Promise<void> {
   try {
-    await delay(ms, undefined, { signal });
-  } catch (e) {
-    throw signal?.aborted ? abortError(signal) : e;
+    await delay(durationMs, undefined, { signal });
+  } catch (error) {
+    throw signal?.aborted ? abortError(signal) : error;
   }
 }
 
-/** Wait for `p`, but reject with an abort error as soon as `signal` aborts (`p` keeps running). */
-export function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return p;
-  return new Promise<T>((resolve, reject) => {
-    if (signal.aborted) return reject(abortError(signal));
-    const onAbort = () => reject(abortError(signal));
+export function untilAborted<Value>(promise: Promise<Value>, signal?: AbortSignal): Promise<Value> {
+  if (!signal) return promise;
+  return new Promise<Value>((resolve, reject): void => {
+    if (signal.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    const onAbort = (): void => reject(abortError(signal));
     signal.addEventListener("abort", onAbort, { once: true });
-    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
   });
 }
 
-/** asyncio.wait_for: `p`'s value, or a TimeoutError after `ms` (`p` keeps running). */
-export function timeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(Object.assign(new Error(`timed out after ${ms} ms`), { name: "TimeoutError" })),
-      ms,
-    );
-  });
-  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+class TimeoutError extends Error {
+  override name = "TimeoutError";
 }
 
-/** One who waits in a line: called to let it go on. `first`: whether it goes ahead of the others (`Slots`). */
-type Waiter<T> = ((x: T) => void) & { first?: () => boolean };
+export function withTimeout<Value>(promise: Promise<Value>, timeoutMs: number): Promise<Value> {
+  let timer: NodeJS.Timeout | undefined;
+  const expiry = Promise.withResolvers<never>();
+  timer = setTimeout(
+    (): void => expiry.reject(new TimeoutError(`timed out after ${timeoutMs} ms`)),
+    timeoutMs,
+  );
+  return Promise.race([promise, expiry.promise]).finally(() => clearTimeout(timer));
+}
 
-/** Park a caller in `list` until something calls the function it left there. */
-function park<T>(list: Waiter<T>[], signal?: AbortSignal, first?: () => boolean): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    if (signal?.aborted) return reject(abortError(signal));
-    const wake: Waiter<T> = (x) => {
+type Waiter<Value> = ((value: Value) => void) & { isUrgent?: () => boolean };
+
+interface WaitOptions {
+  readonly signal?: AbortSignal;
+  readonly isUrgent?: () => boolean;
+}
+
+function waitInLine<Value>(line: Waiter<Value>[], options: WaitOptions = {}): Promise<Value> {
+  const { signal, isUrgent } = options;
+  return new Promise<Value>((resolve, reject): void => {
+    if (signal?.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    const wake: Waiter<Value> = (value: Value): void => {
       signal?.removeEventListener("abort", onAbort);
-      resolve(x);
+      resolve(value);
     };
-    wake.first = first;
-    const onAbort = () => {
-      list.splice(list.indexOf(wake), 1);
-      reject(abortError(signal as AbortSignal));
+    const onAbort = (): void => {
+      line.splice(line.indexOf(wake), 1);
+      if (signal) reject(abortError(signal));
     };
-    list.push(wake);
+    wake.isUrgent = isUrgent;
+    line.push(wake);
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
-/** asyncio.Lock: one holder at a time, FIFO. */
 export class Lock {
-  private held = false;
-  private waiters: Array<() => void> = [];
+  private isHeld: boolean = false;
+  private readonly waiters: Waiter<void>[] = [];
 
-  /** `signal` only ends the wait for the lock, not `fn` (which gets the signal itself). */
-  async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (this.held) await park(this.waiters, signal);
-    this.held = true;
+  async run<Value>(task: () => Promise<Value>, signal?: AbortSignal): Promise<Value> {
+    if (this.isHeld) await waitInLine(this.waiters, { signal });
+    this.isHeld = true;
     try {
-      return await fn();
+      return await task();
     } finally {
       const next = this.waiters.shift();
       if (next) next();
-      else this.held = false;
+      else this.isHeld = false;
     }
   }
 }
 
-/**
- * At most `limit()` holders at a time, in order of arrival, those whose `first` says so ahead
- * of the others. The limit is read each time one comes, so it may change meanwhile; a raised one
- * lets the waiters in at the next move. `hold` takes a place without waiting for one.
- */
+export interface SlotOptions {
+  readonly signal?: AbortSignal;
+  readonly beforeWait?: (limit: number) => Promise<void>;
+  readonly isUrgent?: () => boolean;
+}
+
 export class Slots {
   private readonly limit: () => number;
-  private max = 0;
-  private taken = 0;
+  private currentLimit: number = 0;
+  private taken: number = 0;
   private readonly waiters: Waiter<void>[] = [];
 
   constructor(limit: () => number) {
     this.limit = limit;
   }
 
-  /**
-   * `signal` only ends the wait for a slot, not `fn`. `waits` is told the limit before a wait.
-   * `first`, asked each time a place frees, puts it ahead in the line.
-   */
-  async run<T>(
-    fn: () => Promise<T>,
-    signal?: AbortSignal,
-    waits?: (limit: number) => Promise<void>,
-    first?: () => boolean,
-  ): Promise<T> {
-    this.max = this.limit();
-    this.next();
-    if (this.full()) await waits?.(this.max);
-    if (this.full())
-      await park(this.waiters, signal, first); // who wakes it has taken the slot for it
+  async run<Value>(task: () => Promise<Value>, options: SlotOptions = {}): Promise<Value> {
+    const { signal, beforeWait, isUrgent } = options;
+    this.currentLimit = this.limit();
+    this.admitWaiters();
+    if (this.isFull()) await beforeWait?.(this.currentLimit);
+    if (this.isFull()) await waitInLine(this.waiters, { signal, isUrgent });
     else this.taken += 1;
     try {
-      return await fn();
+      return await task();
     } finally {
-      this.taken -= 1;
-      this.next();
+      this.release();
     }
   }
 
-  /** `fn` with a place taken at once, over the limit if need be: someone waits for it. */
-  async hold<T>(fn: () => Promise<T>): Promise<T> {
+  async hold<Value>(task: () => Promise<Value>): Promise<Value> {
     this.taken += 1;
     try {
-      return await fn();
+      return await task();
     } finally {
-      this.taken -= 1;
-      this.next();
+      this.release();
     }
   }
 
-  /** `fn` with the place its caller holds lent out meanwhile (it only waits), taken back at once after. */
-  async away<T>(fn: () => Promise<T>): Promise<T> {
-    this.taken -= 1;
-    this.next();
+  async lendPlaceWhile<Value>(task: () => Promise<Value>): Promise<Value> {
+    this.release();
     try {
-      return await fn();
+      return await task();
     } finally {
       this.taken += 1;
     }
   }
 
-  private full(): boolean {
-    return this.waiters.length > 0 || this.taken >= this.max;
+  private release(): void {
+    this.taken -= 1;
+    this.admitWaiters();
   }
 
-  private next(): void {
-    while (this.waiters.length > 0 && this.taken < this.max) {
-      this.taken += 1;
-      const ahead = this.waiters.findIndex((w) => w.first?.());
-      const [wake] = this.waiters.splice(Math.max(ahead, 0), 1);
-      wake?.();
+  private isFull(): boolean {
+    return this.waiters.length > 0 || this.taken >= this.currentLimit;
+  }
+
+  private admitWaiters(): void {
+    while (this.waiters.length > 0 && this.taken < this.currentLimit) {
+      const urgent = this.waiters.findIndex((waiter) => waiter.isUrgent?.());
+      const [wake] = this.waiters.splice(Math.max(urgent, 0), 1);
+      this.handPlaceTo(wake);
     }
+  }
+
+  private handPlaceTo(wake: Waiter<void> | undefined): void {
+    this.taken += 1;
+    wake?.();
   }
 }
 
-/** asyncio.Queue (unbounded): `get` waits for an item. */
-export class Queue<T> {
-  private items: T[] = [];
-  private getters: Array<(x: T) => void> = [];
+export class Queue<Item> {
+  private readonly items: Item[] = [];
+  private readonly receivers: Waiter<Item>[] = [];
 
-  put(x: T): void {
-    const getter = this.getters.shift();
-    if (getter) getter(x);
-    else this.items.push(x);
+  put(item: Item): void {
+    const receive = this.receivers.shift();
+    if (receive) receive(item);
+    else this.items.push(item);
   }
 
-  get(signal?: AbortSignal): Promise<T> {
+  get(signal?: AbortSignal): Promise<Item> {
     if (signal?.aborted) return Promise.reject(abortError(signal));
-    if (this.items.length > 0) return Promise.resolve(this.items.shift() as T);
-    return park(this.getters, signal);
+    if (this.items.length === 0) return waitInLine(this.receivers, { signal });
+    const [first] = this.items.splice(0, 1);
+    return Promise.resolve(first);
   }
 
   get size(): number {
     return this.items.length;
   }
 
-  /** Take out the first waiting item `match` accepts; undefined: none waits. */
-  remove(match: (x: T) => boolean): T | undefined {
-    const i = this.items.findIndex(match);
-    return i < 0 ? undefined : this.items.splice(i, 1)[0];
+  remove(matches: (item: Item) => boolean): Item | undefined {
+    const index = this.items.findIndex(matches);
+    return index < 0 ? undefined : this.items.splice(index, 1)[0];
   }
 
   empty(): boolean {
@@ -200,51 +196,43 @@ export class Queue<T> {
   }
 }
 
-/** asyncio.Event: `set` wakes every waiter; it stays set. */
-export class Event {
-  private flag = false;
-  private waiters: Array<() => void> = [];
+export class Latch {
+  private isSet: boolean = false;
+  private readonly waiters: Waiter<void>[] = [];
 
   set(): void {
-    this.flag = true;
+    this.isSet = true;
     for (const wake of this.waiters.splice(0)) wake();
   }
 
   wait(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return Promise.reject(abortError(signal));
-    if (this.flag) return Promise.resolve();
-    return park(this.waiters, signal);
+    if (this.isSet) return Promise.resolve();
+    return waitInLine(this.waiters, { signal });
   }
 }
 
-/** asyncio.Task: a running `fn` with the signal that cancels it. */
-export interface Handle<T> {
-  readonly promise: Promise<T>;
+export interface TaskHandle<Value> {
+  readonly promise: Promise<Value>;
   readonly signal: AbortSignal;
   readonly done: boolean;
   abort(): void;
 }
 
-/** asyncio.create_task: start `fn` now; `abort()` aborts the signal `fn` was given. */
-export function spawn<T>(fn: (signal: AbortSignal) => Promise<T>): Handle<T> {
+export function startTask<Value>(task: (signal: AbortSignal) => Promise<Value>): TaskHandle<Value> {
   const controller = new AbortController();
-  const promise = (async () => fn(controller.signal))();
-  let done = false;
-  // Also marks `promise` handled: a task nobody awaits must not crash the process.
-  promise.then(
-    () => {
-      done = true;
-    },
-    () => {
-      done = true;
-    },
-  );
+  const promise = (async (): Promise<Value> => task(controller.signal))();
+  let isDone = false;
+  const markDone = (): void => {
+    isDone = true;
+  };
+  promise.then(markDone, markDone);
   return {
     promise,
     signal: controller.signal,
-    get done() {
-      return done;
+    get done(): boolean {
+      return isDone;
     },
-    abort: () => controller.abort(),
+    abort: (): void => controller.abort(),
   };
 }

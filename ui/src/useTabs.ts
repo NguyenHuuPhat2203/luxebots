@@ -1,97 +1,168 @@
-import { useCallback, useMemo } from "react";
-import { closeBuffer } from "./buffers.ts";
+import { type Dispatch, type SetStateAction, useCallback, useMemo } from "react";
+import { closeBuffer } from "./editor_buffers.ts";
 import {
-  after,
+  tabAfterClosing,
   CHAT,
   FIGURE,
   fileTab,
-  keep,
+  keepTab,
+  type MiddleView,
   moved,
   openFigure,
   openFile,
+  names,
   openView,
   readTabs,
   renamed,
-  type Tab,
+  type ColumnTab,
   tabsKey,
-  type View,
-} from "./tabs.ts";
-import { unsaved } from "./unsaved.ts";
+} from "./middle_tabs.ts";
+import { unsaved } from "./unsaved_text.ts";
 import { useStored } from "./useStored.ts";
 
-const NONE: Tab[] = [];
+const NO_TABS: ColumnTab[] = [];
 
-/** The tabs open beside the chat `chat` of `repo`, kept in `localStorage["tabs"]` for each chat; `front` is the one App shows
- *  (a chat that is opened shows itself, so it is not kept). */
-export function useTabs(repo: string, chat: string, front: string, setFront: (id: string) => void) {
+export type Tabs = {
+  tabs: ColumnTab[];
+  forget: (chat: string) => void;
+  active: string;
+  show: (id: string) => void;
+  buffer: (file: string) => string;
+  openFile: (file: string, loose: boolean) => void;
+  openWeb: (url: string) => void;
+  openFigure: (url: string, title?: string) => void;
+  openView: (id: MiddleView) => void;
+  keep: (id: string) => void;
+  moved: (id: string, target: { url?: string; title?: string }) => void;
+  renamed: (file: string, newName: string) => void;
+  close: (id: string) => void;
+  requestClose: (id: string) => void;
+};
+
+type TabStore = {
+  tabs: ColumnTab[];
+  change: (update: (tabs: ColumnTab[]) => ColumnTab[]) => void;
+  forget: (chat: string) => void;
+};
+
+const bufferKey = (chatKey: string, file: string): string => `${chatKey}|${file}`;
+
+function closeBuffers(
+  chatKey: string,
+  closed: readonly ColumnTab[],
+  kept: readonly ColumnTab[],
+): void {
+  for (const tab of closed)
+    if (tab.kind === "file" && !kept.some((other) => other.id === tab.id))
+      closeBuffer(bufferKey(chatKey, tab.file));
+}
+
+function useTabStore(repo: string, chat: string): TabStore {
   const [all, setAll] = useStored("tabs", readTabs, JSON.stringify);
   const key = tabsKey(repo, chat);
-  const tabs = all[key] ?? NONE;
   const change = useCallback(
-    (fn: (now: Tab[]) => Tab[]) =>
+    (update: (tabs: ColumnTab[]) => ColumnTab[]): void =>
       setAll((every) => {
-        const now = every[key] ?? NONE;
-        const next = fn(now);
-        for (const t of now)
-          if (t.kind === "file" && !next.some((x) => x.id === t.id))
-            closeBuffer(`${key}|${t.file}`);
+        const current = every[key] ?? NO_TABS;
+        const next = update(current);
+        closeBuffers(key, current, next);
         const { [key]: _, ...rest } = every;
         return next.length > 0 ? { ...rest, [key]: next } : rest;
       }),
     [setAll, key],
   );
   const forget = useCallback(
-    (gone: string) =>
+    (gone: string): void =>
       setAll((every) => {
-        const { [tabsKey(repo, gone)]: its = NONE, ...rest } = every;
-        for (const t of its) if (t.kind === "file") closeBuffer(`${tabsKey(repo, gone)}|${t.file}`);
+        const goneKey = tabsKey(repo, gone);
+        const { [goneKey]: its = NO_TABS, ...rest } = every;
+        closeBuffers(goneKey, its, NO_TABS);
         return rest;
       }),
     [setAll, repo],
   );
-  return useMemo(
-    () => ({
-      tabs,
-      /** the chat `gone` was deleted, and its tabs with it */
-      forget,
-      active: tabs.some((t) => t.id === front) ? front : CHAT,
-      show: setFront,
-      /** the name its text goes by in `buffers.ts` and `unsaved.ts` */
-      buffer: (file: string) => `${key}|${file}`,
-      openFile: (file: string, loose: boolean) => {
-        change((now) => openFile(now, file, loose));
-        setFront(fileTab(file));
-      },
-      openWeb: (url: string) => {
-        const id = `web:${crypto.randomUUID()}`;
-        change((now) => [...now, { kind: "web", id, url }]);
-        setFront(id);
-      },
-      openFigure: (url: string, title?: string) => {
-        change((now) => openFigure(now, url, title));
-        setFront(FIGURE);
-      },
-      openView: (id: View) => {
-        change((now) => openView(now, id));
-        setFront(id);
-      },
-      keep: (id: string) => change((now) => keep(now, id)),
-      moved: (id: string, to: { url?: string; title?: string }) =>
-        change((now) => moved(now, id, to)),
-      /** what was typed in it and not saved goes along */
-      renamed: (file: string, to: string) => {
-        const typed = unsaved.get(`${key}|${file}`);
-        if (typed) unsaved.put(`${key}|${to}`, typed);
-        change((now) => renamed(now, file, to));
-        if (front === fileTab(file)) setFront(fileTab(to));
-      },
-      close: (id: string) => {
-        if (front === id) setFront(after(tabs, id));
-        change((now) => now.filter((t) => t.id !== id));
-      },
-    }),
-    [tabs, front, setFront, change, key, forget],
-  );
+  return { tabs: all[key] ?? NO_TABS, change, forget };
 }
 
-export type Tabs = ReturnType<typeof useTabs>;
+type Wiring = TabStore & {
+  chatKey: string;
+  front: string;
+  setFront: Dispatch<SetStateAction<string>> | ((id: string) => void);
+};
+
+type Openers = Pick<Tabs, "openFile" | "openWeb" | "openFigure" | "openView">;
+
+function openers({ change, setFront }: Wiring): Openers {
+  return {
+    openFile: (file: string, loose: boolean) => {
+      change((tabs) => openFile(tabs, file, loose));
+      setFront(fileTab(file));
+    },
+    openWeb: (url: string) => {
+      const id = `web:${crypto.randomUUID()}`;
+      change((tabs) => [...tabs, { kind: "web", id, url }]);
+      setFront(id);
+    },
+    openFigure: (url: string, title?: string) => {
+      change((tabs) => openFigure(tabs, url, title));
+      setFront(FIGURE);
+    },
+    openView: (id: MiddleView) => {
+      change((tabs) => openView(tabs, id));
+      setFront(id);
+    },
+  };
+}
+
+type Changers = Pick<Tabs, "keep" | "moved" | "renamed" | "close" | "requestClose">;
+
+function changers({ tabs, change, front, setFront, chatKey }: Wiring): Changers {
+  const close = (id: string): void => {
+    if (front === id) setFront(tabAfterClosing(tabs, id));
+    change((current) => current.filter((tab) => tab.id !== id));
+  };
+  const requestClose = (id: string): void => {
+    const position = tabs.findIndex((candidate) => candidate.id === id);
+    const tab = tabs[position];
+    if (!tab) return;
+    const isUnsaved = tab.kind === "file" && unsaved.has(bufferKey(chatKey, tab.file));
+    const warning = `Close ${names(tabs)[position].name} and lose what you typed? It is not saved.`;
+    if (isUnsaved && !window.confirm(warning)) return;
+    close(id);
+  };
+  return {
+    close,
+    requestClose,
+    keep: (id: string) => change((current) => keepTab(current, id)),
+    moved: (id: string, target: { url?: string; title?: string }) =>
+      change((current) => moved(current, id, target)),
+    renamed: (file: string, newName: string) => {
+      const typed = unsaved.get(bufferKey(chatKey, file));
+      if (typed) unsaved.put(bufferKey(chatKey, newName), () => typed);
+      change((current) => renamed(current, file, newName));
+      if (front === fileTab(file)) setFront(fileTab(newName));
+    },
+  };
+}
+
+export function useTabs(
+  repo: string,
+  chat: string,
+  front: string,
+  setFront: (id: string) => void,
+): Tabs {
+  const { tabs, change, forget } = useTabStore(repo, chat);
+  const chatKey = tabsKey(repo, chat);
+  return useMemo(() => {
+    const wiring: Wiring = { tabs, change, forget, chatKey, front, setFront };
+    return {
+      tabs,
+      forget,
+      active: tabs.some((tab) => tab.id === front) ? front : CHAT,
+      show: setFront,
+      buffer: (file: string): string => bufferKey(chatKey, file),
+      ...openers(wiring),
+      ...changers(wiring),
+    };
+  }, [tabs, front, setFront, change, chatKey, forget]);
+}

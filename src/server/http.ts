@@ -1,0 +1,360 @@
+import { once } from "node:events";
+import { createReadStream, statSync } from "node:fs";
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { pipeline } from "node:stream";
+import { LOCAL_USER, type User, type Users } from "../core/users.ts";
+import { isAbort } from "../std/aio.ts";
+import type { Json } from "../std/values.ts";
+import { MAX_ATTACHMENTS, MAX_PDF_BYTES } from "./images.ts";
+
+type Handler = (request: IncomingMessage, response: ServerResponse) => void | Promise<void>;
+
+export class BadRequest extends Error {}
+
+class BodyTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`the body is larger than ${maxBytes} bytes`);
+  }
+}
+
+const MEBIBYTE_BYTES: number = 1024 * 1024;
+const BASE64_GROWTH: number = 4 / 3;
+const DEFAULT_BODY_MAX_BYTES: number = MEBIBYTE_BYTES;
+const MESSAGE_BODY_MAX_BYTES: number =
+  Math.ceil(MAX_ATTACHMENTS * MAX_PDF_BYTES * BASE64_GROWTH) + DEFAULT_BODY_MAX_BYTES;
+
+interface BodyLimit {
+  readonly path: RegExp;
+  readonly maxBytes: number;
+}
+
+const BODY_LIMITS: readonly BodyLimit[] = [
+  { path: /^\/api\/lobby$/, maxBytes: MESSAGE_BODY_MAX_BYTES },
+  { path: /^\/v1\/chat\/completions$/, maxBytes: 256 * MEBIBYTE_BYTES },
+  { path: /^\/api\/canvas\/[0-9]+$/, maxBytes: 32 * MEBIBYTE_BYTES },
+  { path: /^\/api\/code\/file$/, maxBytes: 8 * MEBIBYTE_BYTES },
+];
+
+function bodyMaxBytesOf(requestPath: string): number {
+  return (
+    BODY_LIMITS.find((limit) => limit.path.test(requestPath))?.maxBytes ?? DEFAULT_BODY_MAX_BYTES
+  );
+}
+
+export function decodedOrAsSent(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+function netloc(url: string): string {
+  return /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?\/\/([^/?#]*)/.exec(url)?.[1] ?? "";
+}
+
+export function sendJson(
+  response: ServerResponse,
+  body: unknown,
+  status: number = 200,
+  headers: Json = {},
+): void {
+  const data: Buffer = Buffer.from(JSON.stringify(body));
+  response.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": data.length,
+    ...headers,
+  });
+  response.end(data);
+}
+
+export function sendPlain(
+  response: ServerResponse,
+  status: number,
+  body: string,
+  headers: Json = {},
+): void {
+  response.writeHead(status, { "content-type": "text/plain; charset=utf-8", ...headers });
+  response.end(body);
+}
+
+const READ_METHODS: readonly string[] = ["GET", "HEAD", "OPTIONS"];
+
+export function isReadMethod(method: string): boolean {
+  return READ_METHODS.includes(method);
+}
+
+function isCrossOrigin(request: IncomingMessage): boolean {
+  if (isReadMethod(request.method ?? "GET")) return false;
+  const origin: string | undefined = request.headers.origin;
+  return origin !== undefined && netloc(origin) !== request.headers.host;
+}
+
+export function SameOrigin(next: Handler): Handler {
+  return (request: IncomingMessage, response: ServerResponse): void | Promise<void> => {
+    if (isCrossOrigin(request)) {
+      return sendJson(response, { error: "cross-origin request refused" }, 403);
+    }
+    return next(request, response);
+  };
+}
+
+const OWN_HOST: RegExp = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
+
+export function OwnHostOnly(next: Handler): Handler {
+  return (request: IncomingMessage, response: ServerResponse): void | Promise<void> => {
+    const host: string | undefined = request.headers.host;
+    if (host === undefined || !OWN_HOST.test(host)) {
+      return sendJson(response, { error: "this server answers only its own address" }, 403);
+    }
+    return next(request, response);
+  };
+}
+
+export function field(body: Json, name: string): string {
+  const value: unknown = body[name];
+  return typeof value === "string" ? value : "";
+}
+
+export const COOKIE: string = "luxebots_key";
+
+export type RouteHandler = (request: Req, response: ServerResponse) => Promise<void>;
+
+export type HttpRoute = readonly [methods: string[], pattern: RegExp, handler: RouteHandler];
+
+const BEARER: string = "Bearer ";
+
+function sentKey(request: Req): string {
+  const header: string = request.header("authorization");
+  const bearer: string = header.startsWith(BEARER) ? header.slice(BEARER.length) : header;
+  return bearer.trim() || request.cookie(COOKIE);
+}
+
+export function authed(users: Users | null, routes: readonly HttpRoute[]): HttpRoute[] {
+  const guard =
+    (handler: RouteHandler): RouteHandler =>
+    async (request: Req, response: ServerResponse): Promise<void> => {
+      const user: User | null = users ? users.userOfKey(sentKey(request)) : LOCAL_USER;
+      if (user === null) return sendJson(response, { error: "luxebots: unknown key" }, 401);
+      request.user = user;
+      return handler(request, response);
+    };
+  return routes.map(
+    ([methods, pattern, handler]: HttpRoute): HttpRoute => [methods, pattern, guard(handler)],
+  );
+}
+
+export function adminOnly(handler: RouteHandler): RouteHandler {
+  return async (request: Req, response: ServerResponse): Promise<void> => {
+    if (request.user.admin) return handler(request, response);
+    sendJson(response, { error: "this is for the server's admin" }, 403);
+  };
+}
+
+export const PROJECT_HEADER: string = "x-luxebots-repo";
+export const PROJECT_QUERY: string = "repo";
+
+export function projectNamedBy(request: Req): string {
+  const sent: string = request.header(PROJECT_HEADER);
+  return sent === "" ? (request.query.get(PROJECT_QUERY) ?? "") : decodedOrAsSent(sent);
+}
+
+function sendFailure(response: ServerResponse, error: unknown): void {
+  if (error instanceof BadRequest) sendJson(response, { error: error.message }, 400);
+  else if (error instanceof BodyTooLargeError) sendJson(response, { error: error.message }, 413);
+  else {
+    console.error(error);
+    if (response.headersSent) response.end();
+    else sendPlain(response, 500, "Internal Server Error");
+  }
+}
+
+export function router(routes: readonly HttpRoute[]): Handler {
+  return async (raw: IncomingMessage, response: ServerResponse): Promise<void> => {
+    try {
+      await dispatch(routes, new Req(raw), response);
+    } catch (error) {
+      sendFailure(response, error);
+    }
+  };
+}
+
+function allows(methods: readonly string[], method: string): boolean {
+  return methods.includes(method) || (method === "HEAD" && methods.includes("GET"));
+}
+
+async function dispatch(
+  routes: readonly HttpRoute[],
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  let allowedElsewhere: string[] | null = null;
+  for (const [methods, pattern, handler] of routes) {
+    const match: RegExpExecArray | null = pattern.exec(request.path);
+    if (match === null) continue;
+    if (allows(methods, request.method)) {
+      request.params = { ...match.groups };
+      return handler(request, response);
+    }
+    allowedElsewhere ??= methods;
+  }
+  if (allowedElsewhere === null) return sendPlain(response, 404, "Not Found");
+  const allow: string[] = allowedElsewhere.includes("GET")
+    ? [...allowedElsewhere, "HEAD"]
+    : allowedElsewhere;
+  sendPlain(response, 405, "Method Not Allowed", { allow: allow.join(", ") });
+}
+
+const LOOPBACK_ADDRESSES: readonly string[] = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+
+export class Req {
+  readonly raw: IncomingMessage;
+  readonly method: string;
+  readonly path: string;
+  readonly query: URLSearchParams;
+  params: Record<string, string> = {};
+  user: User = LOCAL_USER;
+
+  constructor(raw: IncomingMessage) {
+    this.raw = raw;
+    this.method = raw.method ?? "GET";
+    const url: string = raw.url ?? "/";
+    const queryStart: number = url.indexOf("?");
+    this.path = decodedOrAsSent(queryStart < 0 ? url : url.slice(0, queryStart));
+    this.query = new URLSearchParams(queryStart < 0 ? "" : url.slice(queryStart + 1));
+  }
+
+  get headers(): IncomingHttpHeaders {
+    return this.raw.headers;
+  }
+
+  header(name: string): string {
+    const value: string | string[] | undefined = this.raw.headers[name];
+    return (Array.isArray(value) ? value[0] : value) ?? "";
+  }
+
+  cookie(name: string): string {
+    for (const part of this.header("cookie").split(";")) {
+      const equals: number = part.indexOf("=");
+      if (equals >= 0 && part.slice(0, equals).trim() === name) {
+        const value: string = part.slice(equals + 1).trim();
+        return value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+      }
+    }
+    return "";
+  }
+
+  get scheme(): string {
+    if ("encrypted" in this.raw.socket && this.raw.socket.encrypted) return "https";
+    const peer: string = this.raw.socket.remoteAddress ?? "";
+    const forwarded: string = this.header("x-forwarded-proto").split(",")[0].trim();
+    return LOOPBACK_ADDRESSES.includes(peer) && forwarded ? forwarded : "http";
+  }
+
+  private async body(maxBytes: number): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    let size: number = 0;
+    for await (const chunk of this.raw as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size <= maxBytes) chunks.push(chunk);
+      else chunks.length = 0;
+    }
+    if (size > maxBytes) throw new BodyTooLargeError(maxBytes);
+    return Buffer.concat(chunks);
+  }
+
+  async json(): Promise<Json> {
+    const bytes: Buffer = await this.body(bodyMaxBytesOf(this.path));
+    let body: unknown;
+    try {
+      body = JSON.parse(bytes.toString("utf-8"));
+    } catch {
+      throw new BadRequest("the body is not valid JSON");
+    }
+    if (body === null || typeof body !== "object" || Array.isArray(body)) {
+      throw new BadRequest("the body must be a JSON object");
+    }
+    return body as Json;
+  }
+}
+
+export const CONTENT_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".map": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".ico": "image/x-icon",
+  ".webp": "image/webp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".txt": "text/plain; charset=utf-8",
+  ".pdf": "application/pdf",
+};
+
+function reportBrokenSend(error: NodeJS.ErrnoException | null): void {
+  if (error && error.code !== "ERR_STREAM_PREMATURE_CLOSE") console.error(error);
+}
+
+export function sendFile(
+  response: ServerResponse,
+  file: string,
+  headers: Record<string, string> = {},
+): void {
+  const size: number = statSync(file).size;
+  response.writeHead(200, {
+    ...headers,
+    "content-type": CONTENT_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream",
+    "content-length": size,
+  });
+  pipeline(createReadStream(file), response, reportBrokenSend);
+}
+
+export const SANDBOXED_CSP: string =
+  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:;" +
+  " style-src 'unsafe-inline' https:; img-src https: data: blob:; font-src https: data:; media-src data: blob:;" +
+  " worker-src blob:";
+
+const SSE_PING_MS: number = 15_000;
+
+export async function sse(
+  response: ServerResponse,
+  generate: (signal: AbortSignal) => AsyncGenerator<string, void, undefined>,
+  separator: string = "\r\n",
+): Promise<void> {
+  const gone: AbortController = new AbortController();
+  response.on("close", () => gone.abort());
+  response.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-store",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  });
+  response.flushHeaders();
+  const ping: NodeJS.Timeout = setInterval(
+    () => response.write(`: ping${separator}${separator}`),
+    SSE_PING_MS,
+  );
+  ping.unref();
+  try {
+    for await (const data of generate(gone.signal)) {
+      if (gone.signal.aborted) break;
+      if (!response.write(`data: ${data}${separator}${separator}`)) {
+        await once(response, "drain", { signal: gone.signal });
+      }
+    }
+  } catch (error) {
+    if (!isAbort(error)) throw error;
+  } finally {
+    clearInterval(ping);
+    response.end();
+  }
+}

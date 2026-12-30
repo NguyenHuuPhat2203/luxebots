@@ -1,51 +1,37 @@
-/** What the tests of slips in the chat apps and the editor share: a developer that writes files and makes tool calls as a script. */
-
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { IT } from "../../src/agents/roster.ts";
 import { FakeBrain } from "../../src/brains/brain.ts";
-import { type Approval, type BrainRequest, newBrainResult } from "../../src/core/domain.ts";
+import {
+  type Approval,
+  type BrainRequest,
+  type BrainResult,
+  newBrainResult,
+} from "../../src/core/domain.ts";
 import type { ToolData } from "../../src/core/wire.ts";
-import { sleep } from "../../src/std/aio.ts";
-import type { Project } from "../../src/ui/project.ts";
-import { lobbySlips } from "../../src/ui/slips.ts";
-import { personalApp, tmpDir } from "./helpers.ts";
+import type { Project } from "../../src/server/project.ts";
+import type { App } from "../../src/server/server.ts";
+import { lobbySlips } from "../../src/server/slips.ts";
+import type { TaskHandle } from "../../src/std/aio.ts";
+import { personalApp, temporaryFolder } from "./helpers.ts";
+import { LOW_EFFORT_ROUTE, result } from "./scripts.ts";
 
-const ROUTE = {
-  department: IT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  feature_id: "",
-  approved: false,
-  reason: "",
-};
-
-/** A tool call the developer makes: the tool and its input. */
 export type Call = [tool: string, input: Record<string, unknown>];
 export const BASH: Call = ["Bash", { command: "npm test" }];
 export const EDIT: Call = ["Edit", { file_path: "a.txt" }];
 
-/** What a follow-up said: a text, or an object that carries one (the shape of a follow-up is the lobby's to change). */
 function textOf(said: unknown): string {
   if (typeof said === "string") return said;
   return said && typeof said === "object" && "text" in said ? String(said.text) : "";
 }
 
-/**
- * The chat's developer: each turn writes `writes` (as Claude Code's file tools do), makes
- * `plan`'s calls at once and waits for every answer, then, with `hear`, reads the next message
- * the human types, and runs its Stop hook.
- */
-export class Hand extends FakeBrain {
+export class ScriptedToolCaller extends FakeBrain {
   plan: Call[] = [];
   writes: Record<string, string> = {};
-  hear = false;
-  /** what each call was told: null ran, a text was denied with it */
+  hear: boolean = false;
   told: (string | null)[] = [];
   heard: string[] = [];
   readonly asked: string[] = [];
-  reached = Promise.withResolvers<void>();
+  reached: PromiseWithResolvers<void> = Promise.withResolvers<void>();
   private readonly repo: string;
 
   constructor(repo: string) {
@@ -53,71 +39,82 @@ export class Hand extends FakeBrain {
     this.repo = repo;
   }
 
-  override async run(request: BrainRequest, _trace?: unknown, signal?: AbortSignal) {
-    if (!request.claude_code) {
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+  override async run(
+    request: BrainRequest,
+    _trace?: unknown,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
+    if (!request.claudeCode) {
+      return result("s-r", "", LOW_EFFORT_ROUTE);
     }
     this.asked.push(request.instruction);
-    for (const [rel, text] of Object.entries(this.writes)) {
-      const file = path.join(this.repo, rel);
-      request.before_write?.(file);
+    this.writeFiles(request);
+    const own = signal ?? new AbortController().signal;
+    const calls = this.plan
+      .splice(0)
+      .map(
+        ([tool, input]) => request.access.canUseTool?.(tool, input, own) ?? Promise.resolve(null),
+      );
+    this.reached.resolve();
+    this.told.push(...(await Promise.all(calls)));
+    if (this.hear) this.heard.push(textOf(await request.live.steers?.(own)));
+    await request.hooks.beforeStop?.({ wroteFile: true });
+    return newBrainResult({ sessionId: "s-dev", text: "done" });
+  }
+
+  private writeFiles(request: BrainRequest): void {
+    for (const [relativePath, text] of Object.entries(this.writes)) {
+      const file = path.join(this.repo, relativePath);
+      request.hooks.beforeWrite?.(file);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, text);
     }
     this.writes = {};
-    const own = signal ?? new AbortController().signal;
-    const calls = this.plan
-      .splice(0)
-      .map(([tool, input]) => request.can_use_tool?.(tool, input, own) ?? Promise.resolve(null));
-    this.reached.resolve();
-    this.told.push(...(await Promise.all(calls)));
-    if (this.hear) this.heard.push(textOf(await request.steers?.(own)));
-    await request.before_stop?.(true);
-    return newBrainResult({ session_id: "s-dev", text: "done" });
   }
 }
 
-/** A personal app over a `Hand` in a repo of its own, the approval mode set to `mode`. */
-export function handApp(mode: Approval = "yolo") {
-  const dir = realpathSync.native(tmpDir()); // the on-disk spelling, as the editor names a workspace
-  const repo = path.join(dir, "repo");
+export interface ToolCallerApp {
+  dir: string;
+  repo: string;
+  app: App;
+  project: Project;
+  brain: ScriptedToolCaller;
+  turn: (chat: string, text?: string) => Promise<TaskHandle<void>>;
+}
+
+export function toolCallerApp(mode: Approval = "yolo"): ToolCallerApp {
+  const onDiskSpelling = realpathSync.native(temporaryFolder());
+  const repo = path.join(onDiskSpelling, "repo");
   mkdirSync(repo, { recursive: true });
-  const brain = new Hand(repo);
-  const { app, project } = personalApp(dir, brain, { repo });
+  const brain = new ScriptedToolCaller(repo);
+  const { app, project } = personalApp(onDiskSpelling, brain, { repo });
   if (mode !== "yolo") project.settings.setApproval(mode);
-  /** The developer's next turn of `chat`: returns once its calls are made (and its files written). */
-  const turn = async (chat: string, text = "go") => {
+  const turn = async (chat: string, text: string = "go"): Promise<TaskHandle<void>> => {
     brain.reached = Promise.withResolvers<void>();
     brain.told = [];
     const handle = project.lobby.say(text, { chat });
     await brain.reached.promise;
     return handle;
   };
-  return { dir, repo, app, project, brain, turn };
+  return { dir: onDiskSpelling, repo, app, project, brain, turn };
 }
 
-/** The slips of `kind` the project waits on, as `[key, text]`. */
-export const waiting = (p: Project, kind: "tool" | "change"): [string, string][] =>
-  lobbySlips(p)
-    .filter((a) => a.kind === kind)
-    .map((a) => [a.key, a.text]);
+export const waitingSlips = (project: Project, kind: "tool" | "change"): [string, string][] =>
+  lobbySlips(project)
+    .filter((slip) => slip.kind === kind)
+    .map((slip) => [slip.key, slip.text]);
 
-/** Wait (two seconds at most) until `done` holds: a turn the lobby started on its own has no handle to wait on. */
-export async function until(done: () => boolean): Promise<void> {
-  for (let i = 0; i < 100 && !done(); i++) await sleep(20);
-}
-
-/**
- * From now on the slip that asks before a repo's checks run is approved, for the rest of its
- * chat: for a test that asks before commands (`exec`, `always-ask`) and is not about the checks.
- */
-export function checksAllowed(p: Project): void {
-  const q = p.channels.subscribe();
+export function checksAllowed(project: Project): void {
+  const queue = project.channels.subscribe();
   void (async () => {
     for (;;) {
-      const m = await q.get();
-      if (m.type === "ask" && m.kind === "tool" && (m.data as ToolData).tool === "checks") {
-        p.lobby.answerSlip(m.channel, m.key, {
+      const message = await queue.get();
+      if (
+        message.type === "ask" &&
+        message.kind === "tool" &&
+        (message.data as ToolData).tool === "checks"
+      ) {
+        project.lobby.answerSlip(message.channel, message.key, {
           approved: true,
           reason: "",
           scope: "chat",

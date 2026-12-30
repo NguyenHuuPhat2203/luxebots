@@ -6,17 +6,15 @@ import { test } from "node:test";
 import type { CanvasBody, ErdBody } from "../src/core/wire.ts";
 import { erd } from "../src/repo/erd.ts";
 import { shapeOf } from "../src/repo/sqlite.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, Writer } from "./support/writer.ts";
+import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
+import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
-/** The database `sql` makes, as an ERD. */
 async function drawn(sql: string): Promise<{ lines: string[]; keysOnly: boolean }> {
-  const at = path.join(tmpDir(), "t.db");
-  const db = new DatabaseSync(at);
-  db.exec(sql);
-  db.close();
-  const tables = await shapeOf(at);
+  const file = path.join(temporaryFolder(), "t.db");
+  const database = new DatabaseSync(file);
+  database.exec(sql);
+  database.close();
+  const tables = await shapeOf(file);
   assert.ok(typeof tables !== "string", String(tables));
   const { source, keysOnly } = erd(tables);
   return { lines: source.split("\n").map((l) => l.trim()), keysOnly };
@@ -39,14 +37,17 @@ test("test_an_erd_has_the_keys_a_database_declares_and_marks_what_only_the_names
   ]);
   assert.ok(lines.includes("TEXT `code` UK"));
   assert.ok(!lines.some((l) => l.startsWith('"v"')));
-  assert.deepEqual(lines.filter((l) => l.includes(" : ")).sort(), [
-    '"Orders" ||--o{ "lines" : "order_id"',
-    '"Orders" ||--o| "bills" : "order_id"', // its key is the other's: at most one
-    '"lines" |o--o{ "notes" : "order_id, n"',
-    '"products" ||..o{ "lines" : "sku (guess)"',
-    '"tbl_categories" |o..o{ "products" : "categoryId (guess)"',
-    // not notes.product_id: a number names no text key; nor a table that is not there
-  ]);
+  assert.deepEqual(
+    lines.filter((l) => l.includes(" : ")).sort(),
+    [
+      '"Orders" ||--o{ "lines" : "order_id"',
+      '"Orders" ||--o| "bills" : "order_id"',
+      '"lines" |o--o{ "notes" : "order_id, n"',
+      '"products" ||..o{ "lines" : "sku (guess)"',
+      '"tbl_categories" |o..o{ "products" : "categoryId (guess)"',
+    ],
+    "a key that is the other table's key is at most one; a number column never guesses a text key or a table that is not there",
+  );
 });
 
 test("test_an_erd_of_too_many_columns_has_only_those_that_lead_somewhere", async () => {
@@ -64,38 +65,40 @@ test("test_an_erd_of_too_many_columns_has_only_those_that_lead_somewhere", async
 
 test("test_the_erd_of_a_file_goes_on_the_canvas_of_its_chat_and_again_only_when_it_changed", async () => {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo);
-  const db = new DatabaseSync(path.join(repo, "shop.db"));
-  const { app } = personalApp(dir, new Writer(repo), { repo });
+  const database = new DatabaseSync(path.join(repo, "shop.db"));
+  const { app } = personalApp(dir, new ScriptedWriter(repo), { repo });
   const server = await startServer(app);
-  const draw = async (file: string) => {
-    const q = new URLSearchParams({ chat: CHAT, file });
-    const r = await fetch(`${server.url}/api/code/erd?${q}`, { method: "POST" });
-    return { status: r.status, body: (await r.json()) as ErdBody & { error?: string } };
+  const draw = async (
+    file: string,
+  ): Promise<{ status: number; body: ErdBody & { error?: string } }> => {
+    const query = new URLSearchParams({ chat: CHAT, file });
+    const reply = await fetch(`${server.url}/api/code/erd?${query}`, { method: "POST" });
+    return { status: reply.status, body: (await reply.json()) as ErdBody & { error?: string } };
   };
-  const figures = async () =>
+  const figures = async (): Promise<CanvasBody["figures"]> =>
     ((await (await fetch(`${server.url}/api/canvas`)).json()) as CanvasBody).figures;
   try {
     assert.equal((await draw("gone.db")).status, 404);
-    db.exec("PRAGMA user_version = 1");
+    database.exec("PRAGMA user_version = 1");
     const none = await draw("shop.db");
     assert.deepEqual([none.status, none.body.error], [409, "This database has no tables."]);
-    db.exec("CREATE TABLE a (id INTEGER PRIMARY KEY)");
+    database.exec("CREATE TABLE a (id INTEGER PRIMARY KEY)");
     const { url } = (await draw("shop.db")).body;
     assert.equal((await draw("shop.db")).body.url, url);
-    const [f, ...more] = await figures();
+    const [figure, ...more] = await figures();
     assert.deepEqual(
-      [f.title, f.kind, f.chat, f.data, f.url, more.length],
+      [figure.title, figure.kind, figure.chat, figure.data, figure.url, more.length],
       ["ERD of shop.db", "diagram", CHAT, ["shop.db"], url, 0],
     );
     assert.match(await (await fetch(server.url + url)).text(), /^erDiagram\n {2}"a" \{/);
-    db.exec("CREATE TABLE b (id INTEGER PRIMARY KEY)");
+    database.exec("CREATE TABLE b (id INTEGER PRIMARY KEY)");
     await draw("shop.db");
     assert.equal((await figures()).length, 2);
   } finally {
-    db.close();
+    database.close();
     await server.close();
   }
 });

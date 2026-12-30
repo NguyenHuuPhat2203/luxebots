@@ -1,156 +1,179 @@
-/**
- * The Claude Code installed on this machine: where it is, which version it is, and whether it
- * can serve luxebots. luxebots brings no copy of its own and installs none; it runs the owner's,
- * with a sign-in of its own (`ClaudeAuth`). The one thing it may change is that install's
- * version, through Claude Code's own `claude update`, and only when a human asks (`update`).
- */
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { hourly, older, versionIn } from "../core/release.ts";
+import { hourlyLookup, isOlderVersion, versionIn } from "../core/release.ts";
 import type { ClaudeCodeView } from "../core/wire.ts";
-import { isFile, which } from "../std/compat.ts";
-import { exec } from "../std/proc.ts";
+import { isFile, which } from "../std/files.ts";
+import { runToEnd } from "../std/proc.ts";
 
-/** The oldest Claude Code luxebots runs: the one its Agent SDK was released with. Raise it with the SDK. */
-export const MIN_CLAUDE = "2.1.330";
-/** Names the `claude` to run when it is not where `findClaude` looks. */
-const OWN = "LUXEBOTS_CLAUDE";
-const SETUP = "https://code.claude.com/docs/en/setup";
-/**
- * What the suggestion compares with. The `stable` channel is about a week behind `latest`: an
- * install that updates itself is ahead of it, so only one that fell behind is told.
- */
-const STABLE = "https://downloads.claude.ai/claude-code-releases/stable";
-const VERSION_MS = 30_000;
-/** An update downloads some hundred megabytes. */
-const UPDATE_MS = 15 * 60_000;
+export const MIN_CLAUDE: string = "2.1.330";
+const CLAUDE_PATH_ENV = "LUXEBOTS_CLAUDE";
+const SETUP_URL = "https://code.claude.com/docs/en/setup";
+const STABLE_RELEASE_URL = "https://downloads.claude.ai/claude-code-releases/stable";
+const VERSION_TIMEOUT_MS = 30_000;
+const UPDATE_TIMEOUT_MS = 15 * 60_000;
+const UPDATE_OUTPUT_TAIL_CHARS = 500;
 
-/** Why Claude Code cannot serve a run, and what the human does about it. */
 export interface ClaudeProblem {
   reason: "not_installed" | "too_old";
   text: string;
 }
 
-/**
- * The machine's `claude`: what `LUXEBOTS_CLAUDE` names, else the one on PATH, else the one the
- * native installer puts in `~/.local/bin` (a PATH may be older than the install). Null: none.
- */
+export function hostEnv(): NodeJS.ProcessEnv {
+  const { CLAUDECODE: _nestedSession, ...env } = process.env;
+  return env;
+}
+
 export function findClaude(userHome: string = homedir()): string | null {
-  const own = process.env[OWN];
-  if (own) return isFile(own) ? own : null;
-  const found = which("claude") ?? which(path.join(userHome, ".local", "bin", "claude"));
+  const configured: string | undefined = process.env[CLAUDE_PATH_ENV];
+  if (configured) return isFile(configured) ? configured : null;
+  const found: string | null =
+    which("claude") ?? which(path.join(userHome, ".local", "bin", "claude"));
   if (found === null || !/\.(cmd|bat)$/i.test(found)) return found;
-  // npm's shim on Windows, which the SDK cannot start: the program it runs is beside it
-  const pkg = path.join("node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe");
-  const exe = path.join(path.dirname(found), pkg);
-  return isFile(exe) ? exe : null;
+  return programBehindNpmShim(found);
+}
+
+function programBehindNpmShim(shim: string): string | null {
+  const packaged: string = path.join(
+    "node_modules",
+    "@anthropic-ai",
+    "claude-code",
+    "bin",
+    "claude.exe",
+  );
+  const program: string = path.join(path.dirname(shim), packaged);
+  return isFile(program) ? program : null;
+}
+
+interface ClaudeCliOptions {
+  env?: () => Record<string, string>;
+  find?: () => string | null;
+  run?: typeof runToEnd;
+  fetchFn?: typeof fetch;
+}
+
+interface FoundProgram {
+  readonly program: string;
+  readonly searchedWith: string;
+}
+
+interface AskedVersion {
+  readonly fileKey: string;
+  readonly version: Promise<string | null>;
 }
 
 export class ClaudeCli {
   private readonly find: () => string | null;
   private readonly env: () => Record<string, string>;
-  private readonly run: typeof exec;
+  private readonly run: typeof runToEnd;
   private readonly stable: () => string | null;
-  /** the version read last, and of which file (an update changes the file) */
-  private read: { of: string; version: Promise<string | null> } | null = null;
-  private updating = false;
+  private found: FoundProgram | null = null;
+  private lastVersion: AskedVersion | null = null;
+  private isUpdating: boolean = false;
 
-  /**
-   * `env`: what a `claude` that is only asked its version gets on top of ours (`ClaudeAuth`'s own
-   * config folder, so the owner's is left alone). `find`, `run` and `fetchFn` are a test's.
-   */
-  constructor(
-    opts: {
-      env?: () => Record<string, string>;
-      find?: () => string | null;
-      run?: typeof exec;
-      fetchFn?: typeof fetch;
-    } = {},
-  ) {
-    this.env = opts.env ?? (() => ({}));
-    this.find = opts.find ?? findClaude;
-    this.run = opts.run ?? exec;
-    this.stable = hourly(STABLE, opts.fetchFn);
+  constructor(options: ClaudeCliOptions = {}) {
+    this.env = options.env ?? ((): Record<string, string> => ({}));
+    this.find = options.find ?? findClaude;
+    this.run = options.run ?? runToEnd;
+    this.stable = hourlyLookup(STABLE_RELEASE_URL, options.fetchFn);
   }
 
-  /** The program to run, looked for at each use: one installed meanwhile is found without a restart. */
-  bin(): string {
-    const found = this.find();
-    if (found === null) throw new Error(missing());
-    return found;
+  programPath(): string {
+    const program: string | null = this.locate();
+    if (program === null) throw new Error(missingMessage());
+    return program;
   }
 
-  /** Its version; null when it is not here or does not say one. */
   async version(): Promise<string | null> {
-    const bin = this.find();
-    if (bin === null) return null;
-    const { mtimeMs, size } = statSync(bin);
-    const of = `${bin}|${mtimeMs}|${size}`;
-    if (this.read?.of !== of) this.read = { of, version: this.ask(bin) };
-    const version = await this.read.version;
-    if (version === null) this.read = null; // it may answer the next time
-    return version;
+    const program: string | null = this.locate();
+    return program === null ? null : await this.versionOf(program);
   }
 
-  private async ask(bin: string): Promise<string | null> {
+  async problem(): Promise<ClaudeProblem | null> {
+    const program: string | null = this.locate();
+    if (program === null) return { reason: "not_installed", text: missingMessage() };
+    return tooOld(await this.versionOf(program));
+  }
+
+  async view(): Promise<ClaudeCodeView> {
+    const program: string | null = this.locate();
+    const version: string | null = program === null ? null : await this.versionOf(program);
+    const problem: ClaudeProblem | null =
+      program === null ? { reason: "not_installed", text: missingMessage() } : tooOld(version);
+    const stable: string | null = this.stable();
+    return {
+      path: program ?? "",
+      version,
+      problem: problem?.text ?? null,
+      newer: version !== null && stable !== null && isOlderVersion(version, stable) ? stable : null,
+    };
+  }
+
+  async update(): Promise<string> {
+    const program: string = this.programPath();
+    if (this.isUpdating) throw new Error("Claude Code is being updated already");
+    this.isUpdating = true;
     try {
-      const env = { ...process.env, ...this.env() };
-      const { code, output } = await this.run(bin, ["--version"], { env, ms: VERSION_MS });
-      return code === 0 ? versionIn(output) : null;
-    } catch {
-      return null; // it does not start: the run that needs it says why
+      const before: string | null = await this.version();
+      const { exitCode, output } = await this.run(program, ["update"], {
+        env: hostEnv(),
+        timeoutMs: UPDATE_TIMEOUT_MS,
+      });
+      const said: string = output.trim().slice(-UPDATE_OUTPUT_TAIL_CHARS);
+      if (exitCode !== 0) throw new Error(`claude update exited with code ${exitCode}: ${said}`);
+      const after: string | null = await this.version();
+      return before === after ? said : `Claude Code updated: ${before ?? "?"} → ${after ?? "?"}`;
+    } finally {
+      this.isUpdating = false;
     }
   }
 
-  /** Why no run can be served now; null: one can. A version it does not say is not held against it. */
-  async problem(): Promise<ClaudeProblem | null> {
-    if (this.find() === null) return { reason: "not_installed", text: missing() };
-    const version = await this.version();
-    if (version === null || !older(version, MIN_CLAUDE)) return null;
-    return {
-      reason: "too_old",
-      text: `Claude Code ${version} is too old for this luxebots, which needs ${MIN_CLAUDE} or later: type /update`,
-    };
+  private locate(): string | null {
+    const searchedWith: string = `${process.env[CLAUDE_PATH_ENV] ?? ""}\n${process.env.PATH ?? ""}`;
+    if (this.found?.searchedWith === searchedWith && isFile(this.found.program)) {
+      return this.found.program;
+    }
+    const program: string | null = this.find();
+    this.found = program === null ? null : { program, searchedWith };
+    return program;
   }
 
-  /** What the page shows of it; it never waits for the network. */
-  async view(): Promise<ClaudeCodeView> {
-    const version = await this.version();
-    const stable = this.stable();
-    return {
-      path: this.find() ?? "",
-      version,
-      problem: (await this.problem())?.text ?? null,
-      newer: version !== null && stable !== null && older(version, stable) ? stable : null,
-    };
+  private async versionOf(program: string): Promise<string | null> {
+    const { mtimeMs, size } = statSync(program);
+    const fileKey: string = `${program}|${mtimeMs}|${size}`;
+    if (this.lastVersion?.fileKey !== fileKey) {
+      this.lastVersion = { fileKey, version: this.askVersion(program) };
+    }
+    const version: string | null = await this.lastVersion.version;
+    if (version === null) this.lastVersion = null;
+    return version;
   }
 
-  /**
-   * Run Claude Code's own `claude update` on the owner's install, and say what it did. It gets
-   * the owner's environment, not luxebots': which channel it follows is the owner's setting.
-   */
-  async update(): Promise<string> {
-    const bin = this.bin();
-    if (this.updating) throw new Error("Claude Code is being updated already");
-    this.updating = true;
+  private async askVersion(program: string): Promise<string | null> {
     try {
-      const before = await this.version();
-      const { CLAUDECODE: _nested, ...env } = process.env;
-      const { code, output } = await this.run(bin, ["update"], { env, ms: UPDATE_MS });
-      const said = output.trim().slice(-500);
-      if (code !== 0) throw new Error(`claude update exited with code ${code}: ${said}`);
-      const after = await this.version();
-      return before === after ? said : `Claude Code updated: ${before ?? "?"} → ${after ?? "?"}`;
-    } finally {
-      this.updating = false;
+      const env: NodeJS.ProcessEnv = { ...process.env, ...this.env() };
+      const { exitCode, output } = await this.run(program, ["--version"], {
+        env,
+        timeoutMs: VERSION_TIMEOUT_MS,
+      });
+      return exitCode === 0 ? versionIn(output) : null;
+    } catch {
+      return null;
     }
   }
 }
 
-function missing(): string {
-  const own = process.env[OWN];
-  return own
-    ? `Claude Code was not found: ${OWN} names ${own}, which is no file`
-    : `Claude Code is not installed on this machine: install it (${SETUP}) and try again, or name it with ${OWN}`;
+function tooOld(version: string | null): ClaudeProblem | null {
+  if (version === null || !isOlderVersion(version, MIN_CLAUDE)) return null;
+  return {
+    reason: "too_old",
+    text: `Claude Code ${version} is too old for this luxebots, which needs ${MIN_CLAUDE} or later: type /update`,
+  };
+}
+
+function missingMessage(): string {
+  const configured: string | undefined = process.env[CLAUDE_PATH_ENV];
+  return configured
+    ? `Claude Code was not found: ${CLAUDE_PATH_ENV} names ${configured}, which is no file`
+    : `Claude Code is not installed on this machine: install it (${SETUP_URL}) and try again, or name it with ${CLAUDE_PATH_ENV}`;
 }

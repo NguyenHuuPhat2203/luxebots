@@ -1,41 +1,42 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { CanvasBody, Figure } from "../../src/core/wire.ts";
-import { call } from "./api.ts";
-import { touchesCanvas } from "./canvas.ts";
-import { Loader } from "./changes.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { CanvasBody, FigureVersion } from "../../src/core/wire.ts";
+import { request } from "./api.ts";
+import { touchesCanvas } from "./canvas_view.ts";
+import { Loader } from "./change_view.ts";
 import type { Subscribe } from "./shared.tsx";
 
-/** Every figure of the project (null: not read yet), asked again when a message may have changed the list and when `reload`
- *  says so. `on` false: the page has no Canvas. */
-export function useFigures(subscribe: Subscribe, on: boolean) {
-  const [figures, setFigures] = useState<Figure[] | null>(null);
+export type Figures = { figures: FigureVersion[] | null; why: string; reload: () => void };
+
+async function askFigures(): Promise<FigureVersion[]> {
+  const reply = await request<CanvasBody>("/api/canvas");
+  if (!reply.ok) throw new Error(reply.error);
+  return reply.body.figures;
+}
+
+export function useFigures(subscribe: Subscribe, isEnabled: boolean): Figures {
+  const [figures, setFigures] = useState<FigureVersion[] | null>(null);
   const [why, setWhy] = useState("");
-  const loader = useRef<Loader<Figure[]> | null>(null);
+  const loader = useRef<Loader<FigureVersion[]> | null>(null);
   useEffect(() => {
-    if (!on) return;
-    const l = new Loader<Figure[]>(
-      async () => {
-        const r = await call<CanvasBody>("/api/canvas");
-        if (!r.ok) throw new Error(r.error);
-        return r.body.figures;
-      },
-      (f) => {
+    if (!isEnabled) return;
+    const figureLoader = new Loader<FigureVersion[]>(
+      askFigures,
+      (loaded) => {
         setWhy("");
-        setFigures(f);
+        setFigures(loaded);
       },
       setWhy,
     );
-    loader.current = l;
-    l.poke();
-    const off = subscribe((m) => {
-      if (touchesCanvas(m)) l.poke();
+    loader.current = figureLoader;
+    figureLoader.poke();
+    const unsubscribe = subscribe((message) => {
+      if (touchesCanvas(message)) figureLoader.poke();
     });
     return () => {
-      off();
-      l.stop();
+      unsubscribe();
+      figureLoader.stop();
     };
-  }, [subscribe, on]);
+  }, [subscribe, isEnabled]);
   const reload = useCallback(() => loader.current?.poke(), []);
-  return { figures, why, reload };
+  return useMemo(() => ({ figures, why, reload }), [figures, why, reload]);
 }
-export type Figures = ReturnType<typeof useFigures>;

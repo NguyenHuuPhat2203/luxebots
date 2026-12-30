@@ -1,97 +1,184 @@
-/** The SDK's messages of a Claude run as trace lines. */
-
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { FileEditOutput, FileWriteOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
-import type { Trace } from "../core/domain.ts";
-import { describe, newTraceEvent } from "../core/domain.ts";
+import type { TraceListener } from "../core/domain.ts";
+import { describeForHumans, newTraceEvent } from "../core/domain.ts";
 import { viewOf } from "../repo/widgets.ts";
-import { type Json, pyStr, splitLines } from "../std/compat.ts";
-import { clipText, resultEvent, runCost, SNIPPET } from "./brain.ts";
-import { inputOf, promptTokens, since, truthy, unprefixed, usage } from "./claude_values.ts";
+import { splitLines, textOf } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
+import { clipText, resultEvent, runCost, TRACE_SNIPPET_CHARS, toolResultInput } from "./brain.ts";
+import {
+  holdsAnything,
+  objectOf,
+  promptTokens,
+  runCostSince,
+  SHELL_TOOL,
+  STRUCTURED_OUTPUT_TOOL,
+  unprefixed,
+  usageOf,
+} from "./claude_values.ts";
 
-// --- The SDK's messages as trace lines ----------------------------------------------------
+type SdkMessageOf<Type extends SDKMessage["type"]> = Extract<SDKMessage, { type: Type }>;
+type StreamEvent = SdkMessageOf<"stream_event">["event"];
+type BlockStart = Extract<StreamEvent, { type: "content_block_start" }>;
+type BlockDelta = Extract<StreamEvent, { type: "content_block_delta" }>;
+type ContentBlock = SdkMessageOf<"assistant">["message"]["content"][number];
+type ToolUseBlock = Extract<ContentBlock, { type: "tool_use" }>;
+type ThinkingBlock = Extract<ContentBlock, { type: "thinking" | "redacted_thinking" }>;
+type UserBlock = Exclude<SdkMessageOf<"user">["message"]["content"], string>[number];
+type ToolResultBlock = Extract<UserBlock, { type: "tool_result" }>;
+type TaskReport = Extract<
+  SdkMessageOf<"system">,
+  { subtype: "task_started" | "task_progress" | "task_notification" }
+>;
 
-type Of<T extends SDKMessage["type"]> = Extract<SDKMessage, { type: T }>;
-type StreamEvent = Of<"stream_event">["event"];
-
-/**
- * What one run's trace remembers between its messages, so `traceMessage` stays a function of
- * its arguments: a test passes `newRunTrace()` (or nothing).
- */
-export interface RunTrace {
-  /** tool call -> its tool, when the server saw it start, and a Bash call's command */
-  calls: Map<string, { tool: string; t0: number; command?: string }>;
-  /** a task's id -> the call it belongs to and what `task_started` said of it (`task_updated` names only the task) */
-  tasks: Map<string, { call: string; kind?: Json }>;
-  /** an Agent call -> the distinct model requests its subagent made, and its latest prompt's tokens */
-  agents: Map<string, { requests: Set<string>; context_tokens: number }>;
-  /** where a thinking block began, by the agent that thinks (`""`: the main one) */
-  thinking: Map<string, number>;
-  /** ids of the SDK's own StructuredOutput calls: their result is not shown */
-  hidden: Set<string>;
-  now: () => number;
+interface OpenCall {
+  readonly tool: string;
+  readonly startedAtMs: number;
+  readonly command: string | undefined;
 }
 
-export function newRunTrace(now: () => number = () => performance.now()): RunTrace {
-  return {
-    calls: new Map(),
-    tasks: new Map(),
-    agents: new Map(),
-    thinking: new Map(),
-    hidden: new Set(),
-    now,
-  };
+interface FinishedCall {
+  readonly tool?: string;
+  readonly command?: string;
+  readonly durationMs?: number;
 }
 
-const TAILED = new Set(["Bash", "BashOutput", "TaskOutput"]); // what these print last matters most
-const STRING_CAP = 8 * 1024; // a string of a tool call's input
-const DIFF_LINES = 200;
-const DIFF_BYTES = 16 * 1024;
+interface SubagentStats {
+  readonly requestIds: Set<string>;
+  contextTokens: number;
+}
 
-/** `x` with every string in it cut to `STRING_CAP`; a cut one ends in `…`. */
-function capStrings(x: unknown): unknown {
-  if (typeof x === "string") return x.length > STRING_CAP ? `${x.slice(0, STRING_CAP - 1)}…` : x;
-  if (Array.isArray(x)) return x.map(capStrings);
-  if (typeof x === "object" && x !== null) {
-    return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, capStrings(v)]));
+interface KnownTask {
+  readonly callId: string;
+  readonly kind: Json | undefined;
+}
+
+export class RunTrace {
+  private readonly openCalls: Map<string, OpenCall> = new Map();
+  private readonly tasks: Map<string, KnownTask> = new Map();
+  private readonly subagents: Map<string, SubagentStats> = new Map();
+  private readonly thinkingStartedAtMs: Map<string, number> = new Map();
+  private readonly hiddenCallIds: Set<string> = new Set();
+  private readonly now: () => number;
+
+  constructor(now: () => number = () => performance.now()) {
+    this.now = now;
   }
-  return x;
+
+  startThinking(parent: string | null): void {
+    this.thinkingStartedAtMs.set(parent ?? "", this.now());
+  }
+
+  takeThinkingMs(parent: string | null): number | undefined {
+    const startedAtMs = this.thinkingStartedAtMs.get(parent ?? "");
+    this.thinkingStartedAtMs.delete(parent ?? "");
+    return startedAtMs === undefined ? undefined : Math.round(this.now() - startedAtMs);
+  }
+
+  hideCall(callId: string): void {
+    this.hiddenCallIds.add(callId);
+  }
+
+  isHidden(callId: string): boolean {
+    return this.hiddenCallIds.has(callId);
+  }
+
+  startCall(callId: string, tool: string, command: string | undefined): void {
+    this.openCalls.set(callId, { tool, startedAtMs: this.now(), command });
+  }
+
+  takeFinishedCall(callId: string | null): FinishedCall {
+    const call = callId === null ? undefined : this.openCalls.get(callId);
+    if (callId === null || call === undefined) return {};
+    this.openCalls.delete(callId);
+    const durationMs = Math.round(this.now() - call.startedAtMs);
+    return { tool: call.tool, command: call.command, durationMs };
+  }
+
+  countSubagentRequest(callId: string, message: SdkMessageOf<"assistant">["message"]): void {
+    const subagent = this.subagents.get(callId) ?? { requestIds: new Set(), contextTokens: 0 };
+    subagent.requestIds.add(message.id);
+    if (message.usage) subagent.contextTokens = promptTokens(message.usage);
+    this.subagents.set(callId, subagent);
+  }
+
+  subagentStats(callId: string | null): Json {
+    const subagent = callId === null ? undefined : this.subagents.get(callId);
+    return subagent
+      ? { requests: subagent.requestIds.size, contextTokens: subagent.contextTokens }
+      : {};
+  }
+
+  rememberTask(taskId: string, { callId, kind }: KnownTask): void {
+    this.tasks.set(taskId, { callId, kind: kind ?? this.tasks.get(taskId)?.kind });
+  }
+
+  taskOf(taskId: string): KnownTask | undefined {
+    return this.tasks.get(taskId);
+  }
 }
 
-/** `o` without its undefined values. */
-function defined(o: Json): Json {
-  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+const TAIL_CLIPPED_TOOLS: ReadonlySet<string> = new Set([SHELL_TOOL, "BashOutput", "TaskOutput"]);
+const INPUT_STRING_CAP_CHARS: number = 8 * 1024;
+const DIFF_LINES: number = 200;
+const DIFF_BYTES: number = 16 * 1024;
+const MAX_SOURCES: number = 8;
+
+function capStrings(value: unknown): unknown {
+  if (typeof value === "string") {
+    return value.length > INPUT_STRING_CAP_CHARS
+      ? `${value.slice(0, INPUT_STRING_CAP_CHARS - 1)}…`
+      : value;
+  }
+  if (typeof value !== "object" || value === null) return value;
+  let copy: object | null = null;
+  for (const [key, item] of Object.entries(value)) {
+    const capped = capStrings(item);
+    if (capped === item) continue;
+    copy ??= Array.isArray(value) ? [...value] : { ...value };
+    (copy as Json)[key] = capped;
+  }
+  return copy ?? value;
 }
 
-/**
- * One SDK message as the trace lines it shows. `run` (kept across one run's messages) holds
- * what a later line needs of an earlier one: which tool calls' results are not shown, when a call
- * began, which task is whose, how a subagent is doing.
- */
+function withoutUndefined(source: Json): Json {
+  return Object.fromEntries(Object.entries(source).filter(([, value]) => value !== undefined));
+}
+
+export interface RunTotals {
+  readonly contextTokens: number;
+  readonly spentBeforeUsd: number;
+}
+
+export interface TraceRunContext {
+  readonly totals?: RunTotals;
+  readonly run?: RunTrace;
+}
+
+const NO_TOTALS: RunTotals = { contextTokens: 0, spentBeforeUsd: 0 };
+
 export function traceMessage(
   message: SDKMessage,
-  trace: Trace,
-  context = 0,
-  spent = 0,
-  run: RunTrace = newRunTrace(),
+  trace: TraceListener,
+  { totals = NO_TOTALS, run = new RunTrace() }: TraceRunContext = {},
 ): void {
-  // set inside a subagent run
   const parent = "parent_tool_use_id" in message ? (message.parent_tool_use_id ?? null) : null;
+  const sink: Sink = { trace, parent, run };
   switch (message.type) {
     case "stream_event":
-      traceStream(message.event, trace, parent, run);
+      traceStream(message.event, sink);
       break;
     case "assistant":
-      traceAssistant(message, trace, parent, run);
+      traceAssistant(message, sink);
       break;
     case "user":
-      traceUser(message, trace, parent, run);
+      traceUser(message, sink);
       break;
     case "system":
-      traceTask(message, trace, run);
+      traceTask(message, sink);
       break;
     case "result":
-      traceResult(message, trace, context, spent);
+      traceResult(message, trace, totals);
       break;
     case "rate_limit_event":
       traceRateLimit(message, trace);
@@ -99,389 +186,488 @@ export function traceMessage(
   }
 }
 
-function traceStream(ev: StreamEvent, trace: Trace, parent: string | null, run: RunTrace): void {
-  if (ev.type === "content_block_start") {
-    // New live line: `input={"start": True}`; a tool call streams its JSON into it.
-    const cb = ev.content_block;
-    const tool = cb.type === "tool_use" ? unprefixed(cb.name) : null;
-    const thinking = cb.type === "thinking";
-    if (thinking) run.thinking.set(parent ?? "", run.now());
-    trace(
-      newTraceEvent({
-        kind: "delta",
-        text: "",
-        tool,
-        input: thinking ? { start: true, thinking: true } : { start: true },
-        call: "id" in cb ? cb.id : null,
-        parent,
-      }),
-    );
-  } else if (ev.type === "content_block_delta") {
-    // A tool call's arguments stream as JSON pieces: `input={"json": True}`.
-    const d = ev.delta;
-    if (d.type === "text_delta" && d.text) {
-      trace(newTraceEvent({ kind: "delta", text: d.text, parent }));
-    } else if (d.type === "input_json_delta" && d.partial_json) {
-      trace(newTraceEvent({ kind: "delta", text: d.partial_json, input: { json: true }, parent }));
-    } else if (d.type === "thinking_delta" && d.thinking) {
-      trace(newTraceEvent({ kind: "delta", text: d.thinking, input: { thinking: true }, parent }));
-    }
-  }
+interface Sink {
+  readonly trace: TraceListener;
+  readonly parent: string | null;
+  readonly run: RunTrace;
 }
 
-function traceAssistant(
-  message: Of<"assistant">,
-  trace: Trace,
-  parent: string | null,
-  run: RunTrace,
-): void {
-  if (parent !== null) {
-    // a subagent's model call (its blocks arrive as messages of one id): the Agent row counts them
-    const seen = run.agents.get(parent) ?? { requests: new Set<string>(), context_tokens: 0 };
-    seen.requests.add(message.message.id);
-    const u = message.message.usage;
-    if (u) seen.context_tokens = promptTokens(u);
-    run.agents.set(parent, seen);
-  }
-  for (const block of message.message.content) {
-    if (block.type === "text" && block.text.trim()) {
-      trace(newTraceEvent({ kind: "text", text: block.text, parent }));
-    } else if (block.type === "thinking" || block.type === "redacted_thinking") {
-      const t0 = run.thinking.get(parent ?? "");
-      run.thinking.delete(parent ?? "");
-      const redacted = block.type === "redacted_thinking";
-      const input = redacted
-        ? { thinking: true, redacted: true }
-        : defined({
-            thinking: true,
-            duration_ms: t0 === undefined ? undefined : Math.round(run.now() - t0),
-          });
-      const text = block.type === "thinking" ? String(capStrings(block.thinking)) : "";
-      trace(newTraceEvent({ kind: "text", text, input, parent }));
-    } else if (block.type === "tool_use" && block.name === "StructuredOutput") {
-      run.hidden.add(block.id); // the SDK's own final-answer call; "result" covers it
-    } else if (block.type === "tool_use") {
-      const raw = inputOf(block.input);
-      const input = inputOf(capStrings(raw));
-      const tool = unprefixed(block.name);
-      const command = typeof raw.command === "string" ? { command: raw.command } : {};
-      run.calls.set(block.id, { tool, t0: run.now(), ...command });
-      trace(
-        newTraceEvent({
-          kind: "tool_use",
-          text: summarize(input),
-          tool,
-          input,
-          call: block.id,
-          parent,
-        }),
-      );
-    }
-  }
+function traceStream(event: StreamEvent, sink: Sink): void {
+  if (event.type === "content_block_start") traceBlockStart(event, sink);
+  else if (event.type === "content_block_delta") traceBlockDelta(event, sink);
 }
 
-/** The call's tool, its Bash command and how long it took (server clock); forgets it. */
-function finished(
-  run: RunTrace,
-  call: string | null,
-): { tool?: string; command?: string; duration_ms?: number } {
-  const c = call === null ? undefined : run.calls.get(call);
-  if (call === null || c === undefined) return {};
-  run.calls.delete(call);
-  return { tool: c.tool, command: c.command, duration_ms: Math.round(run.now() - c.t0) };
-}
-
-/** A subagent's request count and context, for the lines of its Agent call. */
-function agentStats(run: RunTrace, call: string | null): Json {
-  const a = call === null ? undefined : run.agents.get(call);
-  return a ? { requests: a.requests.size, context_tokens: a.context_tokens } : {};
-}
-
-/** What a tool's own result (`tool_use_result`) says, by its shape: a body to show instead of the model's text, and fields. */
-function fieldsOf(meta: Json): { text?: string; fields: Json } {
-  const file = inputOf(meta.file);
-  if (meta.type === "text" && typeof file.content === "string") {
-    return {
-      text: file.content, // no line numbers, unlike what the model reads
-      fields: {
-        from_line: file.startLine,
-        lines: file.numLines,
-        total: file.totalLines,
-        ...(file.truncatedByTokenCap ? { truncated: true } : {}),
-      },
-    };
-  }
-  if (meta.type === "image" && "file" in meta) return { text: "", fields: { image: true } };
-  if ("filenames" in meta && "numFiles" in meta) {
-    if ("truncated" in meta) {
-      return { fields: { files: meta.numFiles, ...(meta.truncated ? { truncated: true } : {}) } };
-    }
-    return {
-      fields: {
-        files: meta.numFiles,
-        matches: meta.numMatches ?? meta.numLines ?? meta.numFiles,
-        ...(meta.appliedLimit != null ? { truncated: true } : {}),
-      },
-    };
-  }
-  if (typeof meta.code === "number" && "bytes" in meta && "url" in meta) {
-    return { fields: { http_status: meta.code, bytes: meta.bytes, url: meta.url } };
-  }
-  if (Array.isArray(meta.results) && "durationSeconds" in meta) {
-    const sources = meta.results
-      .flatMap((r) => inputOf(r).content)
-      .filter((h): h is Json => typeof h === "object" && h !== null)
-      .map((h) => ({ title: pyStr(h.title ?? ""), url: pyStr(h.url ?? "") }))
-      .slice(0, 8);
-    return { fields: { sources } };
-  }
-  if ("stdout" in meta && "interrupted" in meta) {
-    return {
-      fields: {
-        ...(meta.interrupted ? { interrupted: true } : {}),
-        timed_out_ms: meta.timedOutAfterMs,
-        background_id: meta.backgroundTaskId,
-        exit_note: meta.returnCodeInterpretation,
-      },
-    };
-  }
-  if ("totalToolUseCount" in meta || "resolvedModel" in meta) {
-    return {
-      fields: {
-        tool_uses: meta.totalToolUseCount,
-        total_tokens: meta.totalTokens,
-        ...(meta.totalDurationMs === undefined ? {} : { duration_ms: meta.totalDurationMs }), // a background launch has none: keep the call's time
-        model: meta.resolvedModel,
-      },
-    };
-  }
-  return { fields: {} };
-}
-
-function traceUser(message: Of<"user">, trace: Trace, parent: string | null, run: RunTrace): void {
-  const blocks = message.message.content;
-  if (!Array.isArray(blocks)) return;
-  const meta = inputOf(message.tool_use_result);
-  const patch = diff(meta);
-  if (patch !== null) {
-    let call: string | null = null;
-    for (const block of blocks) if (block.type === "tool_result") call ??= block.tool_use_id;
-    const { tool, duration_ms } = finished(run, call);
-    const { text, ...cut } = clipText(patch.text, "head", DIFF_LINES, DIFF_BYTES);
-    const { file, add, del, create } = patch;
-    const input = defined({
-      file,
-      add,
-      del,
-      create: create ? true : undefined,
-      ...cut,
-      duration_ms,
-    });
-    trace(newTraceEvent({ kind: "diff", text, input, call, parent, tool: tool ?? null }));
-    return;
-  }
-  // An Agent call launched in the background returns at once; its real end is a `task`.
-  const launched = truthy(meta.isAsync) ? { async: true } : {};
-  for (const block of blocks) {
-    if (block.type === "tool_result" && !run.hidden.has(block.tool_use_id)) {
-      const call = block.tool_use_id;
-      const c = block.content;
-      const said =
-        typeof c === "string"
-          ? c
-          : (c ?? [])
-              .map((p) => ("text" in p ? p.text : ""))
-              .filter(Boolean)
-              .join("\n");
-      const { tool, command, duration_ms } = finished(run, call);
-      const own = fieldsOf(meta);
-      const whole = own.text ?? said;
-      const cut = clipText(whole, tool !== undefined && TAILED.has(tool) ? "tail" : "head");
-      const failed = block.is_error ? { is_error: true } : {};
-      const { text, ...clip } = cut;
-      // what a known CLI's output says, read from all of it, not the part the log keeps
-      const view = tool === "Bash" && command !== undefined ? viewOf(command, whole) : null;
-      const input = defined({
-        ...launched,
-        ...failed,
-        duration_ms,
-        ...own.fields,
-        ...agentStats(run, call),
-        ...clip,
-        view: view ?? undefined,
-      });
-      trace(
-        newTraceEvent({
-          kind: "tool_result",
-          text,
-          tool: tool ?? null,
-          input: Object.keys(input).length > 0 ? input : null,
-          call,
-          parent,
-        }),
-      );
-    }
-  }
-}
-
-/** Subagent lifecycle: id = the Agent tool call it belongs to. */
-function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
-  if (message.subtype === "task_updated") {
-    // names the task only; a killed or paused one has no other word
-    const known = run.tasks.get(message.task_id);
-    const call = known?.call ?? null;
-    const { status, description } = message.patch;
-    if (call === null || !status) return;
-    trace(
-      newTraceEvent({
-        kind: "task",
-        text: description ?? "",
-        input: { status, task_id: message.task_id, ...known?.kind, ...agentStats(run, call) },
-        call,
-      }),
-    );
-    return;
-  }
-  if (
-    message.subtype !== "task_started" &&
-    message.subtype !== "task_progress" &&
-    message.subtype !== "task_notification"
-  ) {
-    return;
-  }
-  const call = message.tool_use_id ?? null;
-  if (call !== null) {
-    const said =
-      message.subtype === "task_started" ? defined({ task_type: message.task_type }) : undefined;
-    run.tasks.set(message.task_id, { call, kind: said ?? run.tasks.get(message.task_id)?.kind });
-  }
-  const kind = run.tasks.get(message.task_id)?.kind;
-  const notification = message.subtype === "task_notification";
-  const status = notification ? message.status : "running";
-  // The notification's and a progress line's own summary, else what the task is for.
-  const text =
-    message.subtype === "task_notification"
-      ? message.summary
-      : message.subtype === "task_progress"
-        ? (message.summary ?? message.description)
-        : message.description;
-  const last_tool = message.subtype === "task_progress" ? (message.last_tool_name ?? null) : null;
-  let info: Json = { status, task_id: message.task_id, last_tool, ...kind };
-  if ("usage" in message && message.usage) info = { ...info, ...message.usage }; // tokens/tool_uses/duration_ms per subagent
-  trace(newTraceEvent({ kind: "task", text, input: { ...info, ...agentStats(run, call) }, call }));
-}
-
-/**
- * Free-text replies were already streamed as `text`; structured output, an error, or
- * (chat/lobby) the turn's cost is what remains.
- */
-function traceResult(m: SDKResultMessage, trace: Trace, context: number, spent: number): void {
-  const cost = runCost(
-    usage(m.usage, context),
-    since(m.total_cost_usd, spent),
-    m.duration_ms,
-    m.is_error,
-    Math.max(0, ...Object.values(m.modelUsage ?? {}).map((u) => u.contextWindow)),
-  );
-  const structured = m.subtype === "success" ? m.structured_output : undefined;
-  let shown: string | null = null;
-  if (truthy(structured)) shown = describe(structured);
-  else if (m.is_error) shown = (m.subtype === "success" ? m.result : "") || m.subtype;
-  trace(resultEvent(cost, shown));
-}
-
-/** camelCase in the TS SDK; the trace keeps its own snake_case field names. */
-function traceRateLimit(message: Of<"rate_limit_event">, trace: Trace): void {
-  const i = message.rate_limit_info;
-  const info = {
-    status: i.status,
-    type: i.rateLimitType ?? null,
-    utilization: i.utilization ?? null,
-    resets_at: i.resetsAt ?? null,
-  };
+function traceBlockStart(event: BlockStart, { trace, parent, run }: Sink): void {
+  const contentBlock = event.content_block;
+  const tool = contentBlock.type === "tool_use" ? unprefixed(contentBlock.name) : null;
+  const isThinking = contentBlock.type === "thinking";
+  if (isThinking) run.startThinking(parent);
   trace(
     newTraceEvent({
-      kind: "rate_limit",
-      text: `${i.status} (${i.rateLimitType ?? "None"})`,
-      input: info,
+      kind: "delta",
+      text: "",
+      tool,
+      input: isThinking ? { start: true, thinking: true } : { start: true },
+      call: "id" in contentBlock ? contentBlock.id : null,
+      parent,
     }),
   );
 }
 
-/**
- * One line per tool call: the path or pattern a human cares about; for a subagent,
- * which one and what for.
- */
-function summarize(toolInput: Json): string {
-  if ("subagent_type" in toolInput) {
-    return `${pyStr(toolInput.subagent_type)}: ${"description" in toolInput ? pyStr(toolInput.description) : ""}`;
+function traceBlockDelta(event: BlockDelta, { trace, parent }: Sink): void {
+  const delta = event.delta;
+  if (delta.type === "text_delta" && delta.text) {
+    trace(newTraceEvent({ kind: "delta", text: delta.text, parent }));
+  } else if (delta.type === "input_json_delta" && delta.partial_json) {
+    trace(
+      newTraceEvent({ kind: "delta", text: delta.partial_json, input: { json: true }, parent }),
+    );
+  } else if (delta.type === "thinking_delta" && delta.thinking) {
+    trace(
+      newTraceEvent({ kind: "delta", text: delta.thinking, input: { thinking: true }, parent }),
+    );
   }
-  if (Array.isArray(toolInput.todos)) return `${toolInput.todos.length} todos`;
-  for (const key of [
-    "file_path",
-    "filePath",
-    "pattern", // Grep and Glob: what they look for, before where
-    "path",
-    "url",
-    "query",
-    "command",
-    "notebook_path",
-  ]) {
-    if (key in toolInput) return pyStr(toolInput[key]);
-  }
-  return pyStr(toolInput).slice(0, SNIPPET);
 }
 
-/**
- * The change of a file tool's result as a unified diff, and what it counts: Claude Code's
- * Edit/Write (`structuredPatch` hunks; a fresh Write has none, so its whole content shows as
- * added lines) or NotebookEdit (a cell's old and new source).
- */
-function diff(
-  meta: Json,
-): { file: string; text: string; add: number; del: number; create: boolean } | null {
-  if ("structuredPatch" in meta) {
-    const result = meta as unknown as FileEditOutput | FileWriteOutput; // boundary: `tool_use_result` is unknown
-    const file = result.filePath;
-    let hunks = result.structuredPatch;
-    const create = result.originalFile === null;
-    if (hunks.length === 0 && create && "content" in result) {
-      const body = splitLines(result.content);
-      hunks = [
-        {
-          oldStart: 0,
-          oldLines: 0,
-          newStart: 1,
-          newLines: body.length,
-          lines: body.map((line) => `+${line}`),
-        },
-      ];
+function traceAssistant(message: SdkMessageOf<"assistant">, sink: Sink): void {
+  if (sink.parent !== null) sink.run.countSubagentRequest(sink.parent, message.message);
+  for (const block of message.message.content) {
+    if (block.type === "text" && block.text.trim()) {
+      sink.trace(newTraceEvent({ kind: "text", text: block.text, parent: sink.parent }));
+    } else if (block.type === "thinking" || block.type === "redacted_thinking") {
+      traceThinking(block, sink);
+    } else if (block.type === "tool_use") {
+      traceToolUse(block, sink);
     }
-    const out = [`--- ${file}`, `+++ ${file}`];
-    let add = 0;
-    let del = 0;
-    for (const h of hunks) {
-      out.push(`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`);
-      out.push(...h.lines);
-      for (const line of h.lines) {
-        if (line.startsWith("+")) add++;
-        else if (line.startsWith("-")) del++;
-      }
-    }
-    return { file, text: out.join("\n"), add, del, create };
   }
+}
+
+function traceThinking(block: ThinkingBlock, { trace, parent, run }: Sink): void {
+  const durationMs = run.takeThinkingMs(parent);
+  const isRedacted = block.type === "redacted_thinking";
+  const input = isRedacted
+    ? { thinking: true, redacted: true }
+    : withoutUndefined({ thinking: true, durationMs });
+  const text = block.type === "thinking" ? String(capStrings(block.thinking)) : "";
+  trace(newTraceEvent({ kind: "text", text, input, parent }));
+}
+
+function traceToolUse(block: ToolUseBlock, { trace, parent, run }: Sink): void {
+  if (block.name === STRUCTURED_OUTPUT_TOOL) {
+    run.hideCall(block.id);
+    return;
+  }
+  const rawInput = objectOf(block.input);
+  const input = objectOf(capStrings(rawInput));
+  const tool = unprefixed(block.name);
+  run.startCall(
+    block.id,
+    tool,
+    typeof rawInput.command === "string" ? rawInput.command : undefined,
+  );
+  trace(
+    newTraceEvent({
+      kind: "tool_use",
+      text: toolUseSummary(input),
+      tool,
+      input,
+      call: block.id,
+      parent,
+    }),
+  );
+}
+
+interface ToolResultView {
+  readonly text?: string;
+  readonly fields: Json;
+}
+
+interface ResultShape {
+  readonly matches: (meta: Json, file: Json) => boolean;
+  readonly read: (meta: Json, file: Json) => ToolResultView;
+}
+
+function fileTextView(_meta: Json, file: Json): ToolResultView {
+  return {
+    text: String(file.content),
+    fields: {
+      fromLine: file.startLine,
+      lines: file.numLines,
+      total: file.totalLines,
+      ...(file.truncatedByTokenCap ? { truncated: true } : {}),
+    },
+  };
+}
+
+function fileSearchView(meta: Json): ToolResultView {
+  if ("truncated" in meta) {
+    return { fields: { files: meta.numFiles, ...(meta.truncated ? { truncated: true } : {}) } };
+  }
+  return {
+    fields: {
+      files: meta.numFiles,
+      matches: meta.numMatches ?? meta.numLines ?? meta.numFiles,
+      ...(meta.appliedLimit != null ? { truncated: true } : {}),
+    },
+  };
+}
+
+function webSearchView(meta: Json): ToolResultView {
+  const results = Array.isArray(meta.results) ? meta.results : [];
+  const sources = results
+    .flatMap((result) => objectOf(result).content)
+    .filter((hit): hit is Json => typeof hit === "object" && hit !== null)
+    .map((hit) => ({ title: textOf(hit.title ?? ""), url: textOf(hit.url ?? "") }))
+    .slice(0, MAX_SOURCES);
+  return { fields: { sources } };
+}
+
+function shellView(meta: Json): ToolResultView {
+  return {
+    fields: {
+      ...(meta.interrupted ? { interrupted: true } : {}),
+      timedOutMs: meta.timedOutAfterMs,
+      backgroundId: meta.backgroundTaskId,
+      exitNote: meta.returnCodeInterpretation,
+    },
+  };
+}
+
+function subagentView(meta: Json): ToolResultView {
+  const isBackgroundLaunch = meta.totalDurationMs === undefined;
+  return {
+    fields: {
+      toolUses: meta.totalToolUseCount,
+      totalTokens: meta.totalTokens,
+      ...(isBackgroundLaunch ? {} : { durationMs: meta.totalDurationMs }),
+      model: meta.resolvedModel,
+    },
+  };
+}
+
+const RESULT_SHAPES: readonly ResultShape[] = [
+  {
+    matches: (meta: Json, file: Json): boolean =>
+      meta.type === "text" && typeof file.content === "string",
+    read: fileTextView,
+  },
+  {
+    matches: (meta: Json): boolean => meta.type === "image" && "file" in meta,
+    read: (): ToolResultView => ({ text: "", fields: { image: true } }),
+  },
+  {
+    matches: (meta: Json): boolean => "filenames" in meta && "numFiles" in meta,
+    read: fileSearchView,
+  },
+  {
+    matches: (meta: Json): boolean =>
+      typeof meta.code === "number" && "bytes" in meta && "url" in meta,
+    read: (meta: Json): ToolResultView => ({
+      fields: { httpStatus: meta.code, bytes: meta.bytes, url: meta.url },
+    }),
+  },
+  {
+    matches: (meta: Json): boolean => Array.isArray(meta.results) && "durationSeconds" in meta,
+    read: webSearchView,
+  },
+  { matches: (meta: Json): boolean => "stdout" in meta && "interrupted" in meta, read: shellView },
+  {
+    matches: (meta: Json): boolean => "totalToolUseCount" in meta || "resolvedModel" in meta,
+    read: subagentView,
+  },
+];
+
+function toolResultView(meta: Json): ToolResultView {
+  const file = objectOf(meta.file);
+  return (
+    RESULT_SHAPES.find((shape) => shape.matches(meta, file))?.read(meta, file) ?? { fields: {} }
+  );
+}
+
+function saidBy(content: ToolResultBlock["content"]): string {
+  if (typeof content === "string") return content;
+  return (content ?? [])
+    .map((part) => ("text" in part ? part.text : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+interface ResultContext {
+  readonly view: ToolResultView;
+  readonly isLaunchedAsync: boolean;
+}
+
+function traceUser(message: SdkMessageOf<"user">, sink: Sink): void {
+  const blocks = message.message.content;
+  if (!Array.isArray(blocks)) return;
+  const meta = objectOf(message.tool_use_result);
+  const change = fileChangeOf(meta);
+  if (change !== null) {
+    traceDiff(change, answeredCallId(blocks), sink);
+    return;
+  }
+  const context: ResultContext = {
+    view: toolResultView(meta),
+    isLaunchedAsync: holdsAnything(meta.isAsync),
+  };
+  for (const block of blocks) {
+    if (block.type === "tool_result" && !sink.run.isHidden(block.tool_use_id)) {
+      traceToolResult(block, context, sink);
+    }
+  }
+}
+
+function answeredCallId(blocks: readonly UserBlock[]): string | null {
+  for (const block of blocks) {
+    if (block.type === "tool_result") return block.tool_use_id;
+  }
+  return null;
+}
+
+function traceDiff(change: FileChange, callId: string | null, { trace, parent, run }: Sink): void {
+  const { tool, durationMs } = run.takeFinishedCall(callId);
+  const { text, ...cut } = change.body.clipped();
+  const { file, added, removed, isNewFile } = change;
+  const input = withoutUndefined({
+    file,
+    add: added,
+    del: removed,
+    create: isNewFile ? true : undefined,
+    ...cut,
+    durationMs,
+  });
+  trace(newTraceEvent({ kind: "diff", text, input, call: callId, parent, tool: tool ?? null }));
+}
+
+function traceToolResult(
+  block: ToolResultBlock,
+  { view, isLaunchedAsync }: ResultContext,
+  { trace, parent, run }: Sink,
+): void {
+  const callId = block.tool_use_id;
+  const { tool, command, durationMs } = run.takeFinishedCall(callId);
+  const whole = view.text ?? saidBy(block.content);
+  const isTailClipped = tool !== undefined && TAIL_CLIPPED_TOOLS.has(tool);
+  const { text, ...clip } = clipText(whole, isTailClipped ? "tail" : "head");
+  const cliView = tool === SHELL_TOOL && command !== undefined ? viewOf(command, whole) : null;
+  const input = withoutUndefined({
+    ...(isLaunchedAsync ? { async: true } : {}),
+    ...toolResultInput({ isFailed: block.is_error === true, durationMs, clipped: clip }),
+    ...view.fields,
+    ...run.subagentStats(callId),
+    view: cliView ?? undefined,
+  });
+  trace(
+    newTraceEvent({
+      kind: "tool_result",
+      text,
+      tool: tool ?? null,
+      input: Object.keys(input).length > 0 ? input : null,
+      call: callId,
+      parent,
+    }),
+  );
+}
+
+function traceTask(message: SdkMessageOf<"system">, sink: Sink): void {
+  if (message.subtype === "task_updated") traceTaskUpdate(message, sink);
+  else if (
+    message.subtype === "task_started" ||
+    message.subtype === "task_progress" ||
+    message.subtype === "task_notification"
+  ) {
+    traceTaskReport(message, sink);
+  }
+}
+
+function traceTaskUpdate(
+  message: Extract<SdkMessageOf<"system">, { subtype: "task_updated" }>,
+  { trace, run }: Sink,
+): void {
+  const known = run.taskOf(message.task_id);
+  const { status, description } = message.patch;
+  if (known === undefined || !status) return;
+  const stats = run.subagentStats(known.callId);
+  const input = { status, taskId: message.task_id, ...known.kind, ...stats };
+  trace(newTraceEvent({ kind: "task", text: description ?? "", input, call: known.callId }));
+}
+
+function taskText(message: TaskReport): string {
+  if (message.subtype === "task_notification") return message.summary;
+  if (message.subtype === "task_progress") return message.summary ?? message.description;
+  return message.description;
+}
+
+function taskUsage(message: TaskReport): Json {
+  if (!("usage" in message) || !message.usage) return {};
+  const { tool_uses: toolUses, total_tokens: totalTokens, duration_ms: durationMs } = message.usage;
+  return { toolUses, totalTokens, durationMs };
+}
+
+function traceTaskReport(message: TaskReport, { trace, run }: Sink): void {
+  const callId = message.tool_use_id ?? null;
+  if (callId !== null) {
+    const kind =
+      message.subtype === "task_started"
+        ? withoutUndefined({ taskType: message.task_type })
+        : undefined;
+    run.rememberTask(message.task_id, { callId, kind });
+  }
+  const input = {
+    status: message.subtype === "task_notification" ? message.status : "running",
+    taskId: message.task_id,
+    lastTool: message.subtype === "task_progress" ? (message.last_tool_name ?? null) : null,
+    ...run.taskOf(message.task_id)?.kind,
+    ...taskUsage(message),
+    ...run.subagentStats(callId),
+  };
+  trace(newTraceEvent({ kind: "task", text: taskText(message), input, call: callId }));
+}
+
+function shownResultOf(message: SDKResultMessage): string | null {
+  const structured = message.subtype === "success" ? message.structured_output : undefined;
+  if (holdsAnything(structured)) return describeForHumans(structured);
+  if (!message.is_error) return null;
+  return (message.subtype === "success" ? message.result : "") || message.subtype;
+}
+
+function traceResult(message: SDKResultMessage, trace: TraceListener, totals: RunTotals): void {
+  const contextWindows = Object.values(message.modelUsage ?? {}).map((use) => use.contextWindow);
+  const cost = runCost(
+    usageOf(message.usage, totals.contextTokens),
+    runCostSince(message.total_cost_usd, totals.spentBeforeUsd),
+    message.duration_ms,
+    message.is_error,
+    Math.max(0, ...contextWindows),
+  );
+  trace(resultEvent(cost, shownResultOf(message)));
+}
+
+function traceRateLimit(message: SdkMessageOf<"rate_limit_event">, trace: TraceListener): void {
+  const limit = message.rate_limit_info;
+  const input = {
+    status: limit.status,
+    type: limit.rateLimitType ?? null,
+    utilization: limit.utilization ?? null,
+    resetsAt: limit.resetsAt ?? null,
+  };
+  const text = `${limit.status} (${limit.rateLimitType ?? "None"})`;
+  trace(newTraceEvent({ kind: "rate_limit", text, input }));
+}
+
+const SUMMARY_KEYS: readonly string[] = [
+  "file_path",
+  "filePath",
+  "pattern",
+  "path",
+  "url",
+  "query",
+  "command",
+  "notebook_path",
+];
+
+function toolUseSummary(toolInput: Json): string {
+  if ("subagent_type" in toolInput) {
+    const description = "description" in toolInput ? textOf(toolInput.description) : "";
+    return `${textOf(toolInput.subagent_type)}: ${description}`;
+  }
+  if (Array.isArray(toolInput.todos)) return `${toolInput.todos.length} todos`;
+  const key = SUMMARY_KEYS.find((candidate) => candidate in toolInput);
+  if (key !== undefined) return textOf(toolInput[key]);
+  return textOf(toolInput).slice(0, TRACE_SNIPPET_CHARS);
+}
+
+interface ClippedText {
+  readonly text: string;
+  readonly totalLines?: number;
+  readonly clip?: "head" | "tail";
+}
+
+class DiffBody {
+  private readonly kept: string[] = [];
+  private keptChars: number = 0;
+  private totalLines: number = 0;
+
+  add(line: string): void {
+    this.totalLines++;
+    if (this.kept.length > DIFF_LINES || this.keptChars > DIFF_BYTES + 1) return;
+    this.kept.push(line);
+    this.keptChars += line.length + 1;
+  }
+
+  clipped(): ClippedText {
+    const cut = clipText(this.kept.join("\n"), "head", DIFF_LINES, DIFF_BYTES);
+    return cut.clip === undefined ? cut : { ...cut, totalLines: this.totalLines };
+  }
+}
+
+interface FileChange {
+  readonly file: string;
+  readonly body: DiffBody;
+  readonly added: number;
+  readonly removed: number;
+  readonly isNewFile: boolean;
+}
+
+type PatchResult = FileEditOutput | FileWriteOutput;
+
+function isPatchResult(meta: Json): meta is Json & PatchResult {
+  return typeof meta.filePath === "string" && Array.isArray(meta.structuredPatch);
+}
+
+function diffBodyFor(file: string): DiffBody {
+  const body = new DiffBody();
+  body.add(`--- ${file}`);
+  body.add(`+++ ${file}`);
+  return body;
+}
+
+function addedFileChange(file: string, content: string): FileChange {
+  const lines = splitLines(content);
+  const body = diffBodyFor(file);
+  body.add(`@@ -0,0 +1,${lines.length} @@`);
+  for (const line of lines) body.add(`+${line}`);
+  return { file, body, added: lines.length, removed: 0, isNewFile: true };
+}
+
+function patchChange(result: PatchResult): FileChange {
+  const { filePath: file, structuredPatch: hunks } = result;
+  const isNewFile = result.originalFile === null;
+  if (hunks.length === 0 && isNewFile && "content" in result) {
+    return addedFileChange(file, result.content);
+  }
+  const body = diffBodyFor(file);
+  let added = 0;
+  let removed = 0;
+  for (const hunk of hunks) {
+    body.add(`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`);
+    for (const line of hunk.lines) {
+      body.add(line);
+      if (line.startsWith("+")) added++;
+      else if (line.startsWith("-")) removed++;
+    }
+  }
+  return { file, body, added, removed, isNewFile };
+}
+
+function hunkRange(lineCount: number): string {
+  return `${lineCount > 0 ? 1 : 0},${lineCount}`;
+}
+
+function notebookChange(file: string, meta: Json): FileChange {
+  const before = typeof meta.old_source === "string" ? splitLines(meta.old_source) : [];
+  const after = splitLines(textOf(meta.new_source));
+  const body = diffBodyFor(file);
+  body.add(`@@ -${hunkRange(before.length)} +${hunkRange(after.length)} @@`);
+  for (const line of before) body.add(`-${line}`);
+  for (const line of after) body.add(`+${line}`);
+  return { file, body, added: after.length, removed: before.length, isNewFile: false };
+}
+
+function fileChangeOf(meta: Json): FileChange | null {
+  if (isPatchResult(meta)) return patchChange(meta);
   if (typeof meta.notebook_path === "string" && "new_source" in meta && !meta.error) {
-    const file = meta.notebook_path;
-    const old = typeof meta.old_source === "string" ? splitLines(meta.old_source) : [];
-    const now = splitLines(pyStr(meta.new_source));
-    const text = [
-      `--- ${file}`,
-      `+++ ${file}`,
-      `@@ -${old.length > 0 ? 1 : 0},${old.length} +${now.length > 0 ? 1 : 0},${now.length} @@`,
-      ...old.map((line) => `-${line}`),
-      ...now.map((line) => `+${line}`),
-    ].join("\n");
-    return { file, text, add: now.length, del: old.length, create: false };
+    return notebookChange(meta.notebook_path, meta);
   }
   return null;
 }

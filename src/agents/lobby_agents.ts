@@ -1,9 +1,3 @@
-/**
- * The agents behind the lobby: the developer (the one writer of a chat) with its crew and its
- * `save_skill` tool, the aside (`/btw`), a department and the inbox's desk (free text out), the
- * router (front desk: picks the department) and the watchdog (reads a stretch of the developer's
- * turn and says whether to speak). Kinds of `Agent` (Template Method) that no feature uses.
- */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Brain } from "../brains/brain.ts";
@@ -14,27 +8,27 @@ import {
   asAlias,
   asEffort,
   DEFAULT_EFFORT,
+  EFFORTS,
   type Effort,
+  KEBAB_CASE_NAME,
   newHarnessTool,
   newSubagent,
   Role,
 } from "../core/domain.ts";
 import type { WatchSeverity } from "../core/wire.ts";
-import { KeyError, pyStr } from "../std/compat.ts";
+import { textOf } from "../std/text.ts";
 import {
   Agent,
   type AgentOptions,
   promptFor,
   READ_TOOLS,
+  SPEND_LIMITS,
   schema,
   WEB_TOOLS,
   WRITE_TOOLS,
 } from "./agents.ts";
+import { mismatch, recordOf, textAt, textOrEmptyAt } from "./model_output.ts";
 
-/**
- * The developer's crew: they contribute judgment, the developer alone writes source (Devin's
- * coder/reviewer loop). The SDK starts each subagent on a clean context.
- */
 export const CREW: readonly Subagent[] = [
   newSubagent({
     name: "review",
@@ -54,34 +48,25 @@ export const CREW: readonly Subagent[] = [
   }),
 ];
 
-const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+function stringArg(args: Record<string, unknown>, key: string): string {
+  return args[key] === undefined ? "" : textOf(args[key]);
+}
 
-/** `str(args.get(key, ""))` for what a model sends. */
-const argStr = (args: Record<string, unknown>, key: string): string =>
-  args[key] === undefined ? "" : pyStr(args[key]);
-
-/**
- * `save_skill`: writes `<repo>/.claude/skills/<name>/SKILL.md`. Claude Code asks before
- * any write under `.claude/` and a run has nobody to ask, so its own file tools are
- * refused there; this is the one write into that folder an agent can make. It is a write like
- * a file tool's (`writes`: the chat's change holds the file, and a Reject takes it back) of
- * something every later session reads (`keeps`). `saved(name, description)` is told after each
- * save, so the memory can keep a fact about it.
- */
 export function skillWriter(
   repo: string,
   saved?: ((name: string, about: string) => void) | null,
 ): HarnessTool {
-  /** The file a call would write; null when its name is not one. */
   const fileOf = (args: Record<string, unknown>): string | null => {
-    const name = argStr(args, "name");
-    return SKILL_NAME.test(name) ? path.join(repo, ".claude", "skills", name, "SKILL.md") : null;
+    const name = stringArg(args, "name");
+    return KEBAB_CASE_NAME.test(name)
+      ? path.join(repo, ".claude", "skills", name, "SKILL.md")
+      : null;
   };
 
   async function save(args: Record<string, unknown>): Promise<string> {
-    const name = argStr(args, "name");
-    const about = argStr(args, "description").split(/\s+/).filter(Boolean).join(" ");
-    const body = argStr(args, "body").trim();
+    const name = stringArg(args, "name");
+    const about = stringArg(args, "description").split(/\s+/).filter(Boolean).join(" ");
+    const body = stringArg(args, "body").trim();
     const file = fileOf(args);
     if (file === null || !about || !body) {
       return "error: name is lowercase-kebab-case; description and body are not empty";
@@ -109,60 +94,45 @@ export function skillWriter(
   });
 }
 
-/** An agent whose answer is its text: the developer, a department, the inbox's desk. */
+type NamedAgentOptions = AgentOptions & { name: string; prompt: string };
+
 abstract class TextAgent extends Agent<string> {
   parse(result: BrainResult): string {
     return result.text;
   }
 }
 
-/** The developer's options beyond `AgentOptions`. */
 interface DeveloperOptions extends AgentOptions {
-  /** the repo it may save skills to (`skillWriter`) */
   skillsIn?: string | null;
-  /** told after each skill is saved */
   saved?: ((name: string, about: string) => void) | null;
-  /** it works as a data analyst: another persona, and alone */
   analysis?: boolean;
 }
 
-/**
- * The one writer behind the lobby (Cursor / Claude Code / Devin shape): answers or edits
- * the repo itself, review and test as its subagents. Free text out, no feature. It is the
- * team's software engineer in a chat: that role's `/settings` entry, trace label and session
- * are its own, with the `developer` persona, or in an analysis task the `analyst` one: no crew then,
- * since what it leaves is numbers and figures, not code to review.
- */
 export class DeveloperAgent extends TextAgent {
-  constructor(brain: Brain, sessions: SessionStore, opts: DeveloperOptions = {}) {
-    const { skillsIn, saved, analysis = false, ...wiring } = opts;
-    const crew = analysis ? [] : (opts.subagents ?? CREW);
+  constructor(brain: Brain, sessions: SessionStore, options: DeveloperOptions = {}) {
+    const { skillsIn, saved, analysis = false, ...wiring } = options;
+    const crew = analysis ? [] : (options.subagents ?? CREW);
+    const delegation = analysis ? [] : ["Agent", "SendMessage"];
+    const skills = skillsIn ? [skillWriter(skillsIn, saved)] : [];
     super(brain, sessions, Role.SOFTWARE_ENGINEER, {
       ...wiring,
       name: "developer",
       prompt: promptFor(analysis ? "analyst" : "developer"),
-      maxCalls: opts.maxCalls ?? 60,
-      // the web through Claude Code's own tools, never the shell; the flow's coders have neither
-      tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, ...(analysis ? [] : ["Agent", "SendMessage"])],
+      maxCalls: options.maxCalls ?? SPEND_LIMITS.developer.maxCalls,
+      tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, ...delegation],
       subagents: crew,
-      // each of its subagents, once it changed a file (Stop hook)
-      afterEdits: crew.map((s) => s.name),
-      functions: [...(skillsIn ? [skillWriter(skillsIn, saved)] : []), ...(opts.functions ?? [])],
+      afterEdits: crew.map((subagent) => subagent.name),
+      functions: [...skills, ...(options.functions ?? [])],
     });
   }
 }
 
-/**
- * Answers a side question about a chat (`/btw`): it reads the repo and writes, runs and keeps
- * nothing. It is stateless: given a `copy` of the developer's session it asks a copy of it, and the
- * conversation it leaves is thrown away, so the developer never sees the question or the answer.
- */
 export class AsideAgent extends TextAgent {
   protected override readonly stateless = true;
 
-  constructor(brain: Brain, sessions: SessionStore, opts: AgentOptions = {}) {
+  constructor(brain: Brain, sessions: SessionStore, options: AgentOptions = {}) {
     super(brain, sessions, null, {
-      ...opts,
+      ...options,
       name: "aside",
       prompt: promptFor("aside"),
       tools: READ_TOOLS,
@@ -172,206 +142,161 @@ export class AsideAgent extends TextAgent {
   }
 }
 
-/**
- * Answers in a chat with only the tools it is handed: no file, no shell, no repo
- * settings, so what it reads can do no harm through it. The inbox's agent: its reading is
- * mail, text from outside the team.
- */
 export class DeskAgent extends TextAgent {
   protected override readonly claudeCode = false;
 
-  constructor(
-    brain: Brain,
-    sessions: SessionStore,
-    opts: AgentOptions & { name: string; prompt: string },
-  ) {
+  constructor(brain: Brain, sessions: SessionStore, options: NamedAgentOptions) {
     super(brain, sessions, null, {
-      ...opts,
-      session: `department:${opts.name}`,
-      maxCalls: 20,
-      maxBudgetUsd: 1.0,
+      ...options,
+      session: `department:${options.name}`,
+      ...SPEND_LIMITS.desk,
       tools: [],
     });
   }
 }
 
-/**
- * A custom department (a roster folder: persona and nothing else): free text out, the read
- * tools and the Agent tool, in its own session per chat. It has no team of its own.
- */
 export class DepartmentAgent extends TextAgent {
-  constructor(
-    brain: Brain,
-    sessions: SessionStore,
-    opts: AgentOptions & { name: string; prompt: string },
-  ) {
+  constructor(brain: Brain, sessions: SessionStore, options: NamedAgentOptions) {
     super(brain, sessions, null, {
-      ...opts,
-      session: `department:${opts.name}`,
+      ...options,
+      session: `department:${options.name}`,
       tools: [...READ_TOOLS, "Agent"],
-      maxCalls: opts.maxCalls ?? 40,
-      maxBudgetUsd: opts.maxBudgetUsd ?? 2.0,
+      maxCalls: options.maxCalls ?? SPEND_LIMITS.department.maxCalls,
+      maxBudgetUsd: options.maxBudgetUsd ?? SPEND_LIMITS.department.maxBudgetUsd,
       subagents: [],
     });
   }
 }
 
-/**
- * The router's verdict on one message: which department, how much model/effort, and
- * whether it starts the gated flow (`flow="start"`) or answers a waiting gate
- * (`flow="decide"`: `feature_id`, `approved`, `reason` = what the human wants changed).
- */
-export interface Route {
+const ROUTER_FLOWS = ["none", "start", "decide"] as const;
+export type RouterFlow = (typeof ROUTER_FLOWS)[number];
+const ROUTER_EFFORTS = EFFORTS.slice(0, 3);
+
+export interface RoutingDecision {
   readonly department: string;
   readonly model: string;
   readonly effort: Effort;
-  readonly flow: string;
-  readonly feature_id: string;
+  readonly flow: RouterFlow;
+  readonly featureId: string;
   readonly approved: boolean;
   readonly reason: string;
 }
 
-export function newRoute(
-  init: Pick<Route, "department" | "model" | "effort"> & Partial<Route>,
-): Route {
-  return { flow: "none", feature_id: "", approved: false, reason: "", ...init };
+export function newRouterVerdict(
+  init: Pick<RoutingDecision, "department" | "model" | "effort"> & Partial<RoutingDecision>,
+): RoutingDecision {
+  return { flow: "none", featureId: "", approved: false, reason: "", ...init };
 }
 
-/** What the router's schema below makes the model send. */
-interface RouteOut {
-  department: string;
-  model: string;
-  effort: string;
-  flow: string;
-  feature_id: string;
-  approved: boolean;
-  reason: string;
+type RouterOptions = Pick<AgentOptions, "name" | "prompt"> & {
+  departments: ReadonlyMap<string, string>;
+  waiting?: ReadonlyMap<string, string>;
+  open?: ReadonlyMap<string, string>;
+};
+
+function describeMap(entries: ReadonlyMap<string, string>): string {
+  return [...entries].map(([key, about]) => `${key} (${about})`).join("; ") || "none";
 }
 
-/**
- * Input router, not a team member: a cheap stateless classification call that picks
- * the department and how much model/effort the message deserves, and spots a big
- * feature or an answer to a gate. Says nothing itself.
- */
-export class RouterAgent extends Agent<Route> {
-  // a classifier: no Claude Code prompt, no repo settings
-  protected override readonly rules: string; // set from the live lists in the constructor
+export class RouterAgent extends Agent<RoutingDecision> {
+  protected override readonly liveText = false;
+  protected override readonly rules: string;
   protected override readonly claudeCode = false;
   protected override readonly stateless = true;
   protected override readonly outputSchema = schema({
     department: { type: "string" },
     model: { type: "string", enum: [...ALIASES].sort() },
-    effort: { type: "string", enum: ["low", "medium", "high"] }, // more is a human's pick
-    flow: { type: "string", enum: ["none", "start", "decide"] },
-    feature_id: { type: "string" },
+    effort: { type: "string", enum: ROUTER_EFFORTS },
+    flow: { type: "string", enum: ROUTER_FLOWS },
+    featureId: { type: "string" },
     approved: { type: "boolean" },
     reason: { type: "string" },
   });
   private readonly departments: ReadonlyMap<string, string>;
   private readonly waiting: ReadonlyMap<string, string>;
 
-  /**
-   * `waiting` = this chat's features waiting on a human, latest gate first:
-   * id -> 'gate <g>: <request>'; `open` = its unfinished ones: id -> '<state>: ...'.
-   * Maps, not objects: a feature id can be all digits, and an object would reorder it.
-   * `name` and `prompt`: its persona in the roster (a copied `router`), else the built-in one.
-   */
-  constructor(
-    brain: Brain,
-    sessions: SessionStore,
-    opts: Pick<AgentOptions, "name" | "prompt"> & {
-      departments: ReadonlyMap<string, string>;
-      waiting?: ReadonlyMap<string, string>;
-      open?: ReadonlyMap<string, string>;
-    },
-  ) {
-    const { name, prompt } = opts;
-    super(brain, sessions, Role.ROUTER, {
-      name,
-      prompt,
-      maxCalls: 1,
-      maxBudgetUsd: 0.1,
-      tools: [],
-    });
-    this.departments = opts.departments;
-    this.waiting = opts.waiting ?? new Map();
-    const list = (m: ReadonlyMap<string, string>) =>
-      [...m].map(([k, v]) => `${k} (${v})`).join("; ") || "none";
-    const depts = [...opts.departments].map(([k, v]) => `${k}: ${v}`).join("; ");
+  constructor(brain: Brain, sessions: SessionStore, options: RouterOptions) {
+    const { name, prompt } = options;
+    super(brain, sessions, Role.ROUTER, { name, prompt, ...SPEND_LIMITS.router, tools: [] });
+    this.departments = options.departments;
+    this.waiting = options.waiting ?? new Map();
+    const departmentList = [...options.departments]
+      .map(([key, about]) => `${key}: ${about}`)
+      .join("; ");
     this.rules =
-      ` Departments: ${depts}.` +
-      ` Features waiting at a gate, latest first: ${list(this.waiting)}.` +
-      ` Features still open in this chat: ${list(opts.open ?? new Map())}.`;
+      ` Departments: ${departmentList}.` +
+      ` Features waiting at a gate, latest first: ${describeMap(this.waiting)}.` +
+      ` Features still open in this chat: ${describeMap(options.open ?? new Map())}.`;
   }
 
-  parse(result: BrainResult): Route {
-    const d = result.structured as RouteOut;
-    let department: string = d.department;
-    if (!this.departments.has(department)) {
-      // unknown name: the first (IT)
-      const first = this.departments.keys().next();
-      if (first.done) throw new Error("no departments");
-      department = first.value;
-    }
-    let flow = d.flow;
-    const fid = d.feature_id;
-    if (flow === "decide" && this.waiting.size === 0) flow = "none"; // nothing waits: an ordinary message
-    const model = asAlias(d.model);
-    if (model === undefined) throw new KeyError(`'${d.model}'`);
-    // A misread id stays empty: the lobby asks which gate instead of guessing one.
-    return newRoute({
-      department,
+  private fallbackDepartment(): string {
+    const first = this.departments.keys().next();
+    if (first.done) throw new Error("no departments");
+    return first.value;
+  }
+
+  private departmentOf(named: string): string {
+    return this.departments.has(named) ? named : this.fallbackDepartment();
+  }
+
+  private flowOf(named: string): RouterFlow {
+    const flow = ROUTER_FLOWS.find((known) => known === named) ?? "none";
+    return flow === "decide" && this.waiting.size === 0 ? "none" : flow;
+  }
+
+  parse(result: BrainResult): RoutingDecision {
+    const verdict = recordOf(result.structured, "the verdict");
+    const model = asAlias(verdict.model);
+    if (model === undefined) throw mismatch(`model ${String(verdict.model)} is not an alias`);
+    const flow = this.flowOf(textAt(verdict, "flow"));
+    const featureId = textOrEmptyAt(verdict, "featureId");
+    return newRouterVerdict({
+      department: this.departmentOf(textAt(verdict, "department")),
       model,
-      effort: asEffort(d.effort) ?? DEFAULT_EFFORT,
+      effort: asEffort(verdict.effort) ?? DEFAULT_EFFORT,
       flow,
-      feature_id: flow === "decide" && this.waiting.has(fid) ? fid : "",
-      approved: d.approved,
-      reason: d.reason,
+      featureId: flow === "decide" && this.waiting.has(featureId) ? featureId : "",
+      approved: verdict.approved === true,
+      reason: textOrEmptyAt(verdict, "reason"),
     });
   }
 }
 
-/** What the watchdog says of a stretch of the developer's turn: `none` (the usual answer) or a `note` of some severity. */
-export interface Verdict {
+export interface WatchdogVerdict {
   readonly severity: "none" | WatchSeverity;
   readonly note: string;
 }
 
 const SEVERITIES = ["none", "nit", "concern", "blocker"] as const;
 
-/**
- * Reads what the chat's developer did since its last look and judges it: no tools, no repo
- * settings (it works on an untrusted repo's turn too), one call, in a session of its own per
- * chat. Its words are the watchdog's; the lobby decides who hears them.
- */
-export class WatchdogAgent extends Agent<Verdict> {
+export class WatchdogAgent extends Agent<WatchdogVerdict> {
+  protected override readonly liveText = false;
   protected override readonly claudeCode = false;
   protected override readonly outputSchema = schema({
     severity: { type: "string", enum: [...SEVERITIES] },
     note: { type: "string" },
   });
 
-  /** `seat`: whose turn it watches when not the owner's (its conversation is that seat's own). */
-  constructor(brain: Brain, sessions: SessionStore, opts: Pick<AgentOptions, "seat"> = {}) {
+  constructor(brain: Brain, sessions: SessionStore, options: Pick<AgentOptions, "seat"> = {}) {
     super(brain, sessions, null, {
-      ...opts,
+      ...options,
       name: "watchdog",
       prompt: promptFor("watchdog"),
-      maxCalls: 1,
-      maxBudgetUsd: 0.05,
+      ...SPEND_LIMITS.watchdog,
       tools: [],
     });
   }
 
-  parse(result: BrainResult): Verdict {
-    const d = result.structured as Partial<Record<keyof Verdict, unknown>> | null;
-    const severity = SEVERITIES.find((s) => s === d?.severity) ?? "none";
-    return { severity, note: typeof d?.note === "string" ? d.note.trim() : "" };
+  parse(result: BrainResult): WatchdogVerdict {
+    const answer = result.structured as Partial<Record<keyof WatchdogVerdict, unknown>> | null;
+    const severity = SEVERITIES.find((known) => known === answer?.severity) ?? "none";
+    const note = typeof answer?.note === "string" ? answer.note.trim() : "";
+    return { severity, note };
   }
 }
 
-/** Holds an analyst's answer against what its commands printed; what does not agree, "" when all does. No tools, no memory of the last look. */
 export class AnswerCheckAgent extends Agent<string> {
+  protected override readonly liveText = false;
   protected override readonly claudeCode = false;
   protected override readonly stateless = true;
   protected override readonly outputSchema = schema({ wrong: { type: "string" } });
@@ -380,8 +305,7 @@ export class AnswerCheckAgent extends Agent<string> {
     super(brain, sessions, null, {
       name: "answer-check",
       prompt: promptFor("answer-check"),
-      maxCalls: 1,
-      maxBudgetUsd: 0.1,
+      ...SPEND_LIMITS.answerCheck,
       tools: [],
     });
   }

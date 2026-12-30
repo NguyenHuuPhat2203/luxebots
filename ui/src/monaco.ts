@@ -1,5 +1,3 @@
-/// <reference types="vite/client" />
-// The editor of the file tabs: Monaco, VS Code's own. This module is large, so `buffers.ts` loads it with the first file.
 import * as monaco from "monaco-editor";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import CssWorker from "monaco-editor/language/css/css.worker.js?worker";
@@ -19,25 +17,29 @@ const WORKERS: Record<string, new () => Worker> = {
   javascript: TsWorker,
 };
 globalThis.MonacoEnvironment = {
-  getWorker: (_id, label) => new (WORKERS[label] ?? EditorWorker)(),
+  getWorker: (_moduleId: string, label: string): Worker => new (WORKERS[label] ?? EditorWorker)(),
 };
 
-// it knows one file, not the project: an import it cannot follow is no mistake of the human's
-for (const of of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]) {
-  of.setDiagnosticsOptions({ noSemanticValidation: true, noSuggestionDiagnostics: true });
-  of.setCompilerOptions({
+const SINGLE_FILE_DIAGNOSTICS = { noSemanticValidation: true, noSuggestionDiagnostics: true };
+for (const defaults of [
+  monaco.typescript.typescriptDefaults,
+  monaco.typescript.javascriptDefaults,
+]) {
+  defaults.setDiagnosticsOptions(SINGLE_FILE_DIAGNOSTICS);
+  defaults.setCompilerOptions({
     target: monaco.typescript.ScriptTarget.ESNext,
     jsx: monaco.typescript.JsxEmit.Preserve,
     allowNonTsExtensions: true,
     allowJs: true,
   });
 }
-monaco.json.jsonDefaults.setDiagnosticsOptions({
+const OFFLINE_JSON_DIAGNOSTICS = {
   validate: true,
   allowComments: true,
   trailingCommas: "ignore",
-  enableSchemaRequest: false, // nothing here reaches the network
-});
+  enableSchemaRequest: false,
+} as const;
+monaco.json.jsonDefaults.setDiagnosticsOptions(OFFLINE_JSON_DIAGNOSTICS);
 
 monaco.languages.register({ id: "ini", extensions: [".toml"] });
 monaco.languages.register({ id: "html", extensions: [".vue", ".svelte"] });
@@ -69,45 +71,54 @@ monaco.languages.setMonarchTokensProvider("latex", {
   },
 });
 
-/** Its two themes in the page's colours. No violet: VS Code's own have it for `if` and `return`, and for a pair of brackets. */
-function paint() {
+const PAGE_COLOUR_OF_EDITOR_COLOUR: Readonly<Record<string, string>> = {
+  "editor.background": "--surface",
+  "editor.foreground": "--fg",
+  "editor.lineHighlightBackground": "--surface-2",
+  "editorLineNumber.foreground": "--dim",
+  "editorLineNumber.activeForeground": "--fg",
+  "editorWidget.background": "--surface-2",
+  "editorStickyScroll.background": "--surface",
+  "editorBracketHighlight.foreground1": "--warning",
+  "editorBracketHighlight.foreground2": "--success",
+  "editorBracketHighlight.foreground3": "--blue",
+  "minimap.background": "--surface",
+  "quickInput.background": "--surface-2",
+  "quickInputList.focusBackground": "--raised-2",
+  "quickInputList.focusForeground": "--fg",
+  "menu.background": "--surface-2",
+  "menu.foreground": "--fg",
+  "menu.selectionBackground": "--raised-2",
+  "menu.selectionForeground": "--fg",
+  focusBorder: "--accent-ink",
+};
+const INVISIBLE = "#00000000";
+
+function paintThemes(): void {
   const page = getComputedStyle(document.documentElement);
-  const of = (name: string) => page.getPropertyValue(name).trim();
-  const light = document.documentElement.dataset.theme === "light";
+  const isLight = document.documentElement.dataset.theme === "light";
+  const colors = Object.fromEntries(
+    Object.entries(PAGE_COLOUR_OF_EDITOR_COLOUR).map(([editorColour, variable]) => [
+      editorColour,
+      page.getPropertyValue(variable).trim(),
+    ]),
+  );
   monaco.editor.defineTheme("luxebots", {
-    base: light ? "vs" : "vs-dark",
+    base: isLight ? "vs" : "vs-dark",
     inherit: true,
-    rules: [{ token: "keyword.flow", foreground: light ? "0000ff" : "569cd6" }],
+    rules: [{ token: "keyword.flow", foreground: isLight ? "0000ff" : "569cd6" }],
     colors: {
-      "editor.background": of("--surface"),
-      "editor.foreground": of("--fg"),
-      "editor.lineHighlightBackground": of("--surface-2"),
-      "editor.lineHighlightBorder": "#00000000",
-      "editorLineNumber.foreground": of("--dim"),
-      "editorLineNumber.activeForeground": of("--fg"),
-      "editorWidget.background": of("--surface-2"),
-      "editorStickyScroll.background": of("--surface"),
-      "editorOverviewRuler.border": "#00000000",
-      "editorBracketHighlight.foreground1": of("--warning"),
-      "editorBracketHighlight.foreground2": of("--success"),
-      "editorBracketHighlight.foreground3": of("--blue"),
-      "minimap.background": of("--surface"),
-      "quickInput.background": of("--surface-2"),
-      "quickInputList.focusBackground": of("--raised-2"),
-      "quickInputList.focusForeground": of("--fg"),
-      "menu.background": of("--surface-2"),
-      "menu.foreground": of("--fg"),
-      "menu.selectionBackground": of("--raised-2"),
-      "menu.selectionForeground": of("--fg"),
-      focusBorder: of("--accent-ink"),
+      ...colors,
+      "editor.lineHighlightBorder": INVISIBLE,
+      "editorOverviewRuler.border": INVISIBLE,
     },
   });
   monaco.editor.setTheme("luxebots");
 }
-paint();
-new MutationObserver(paint).observe(document.documentElement, {
+paintThemes();
+new MutationObserver(paintThemes).observe(document.documentElement, {
   attributeFilter: ["data-theme"],
 });
-void document.fonts.ready.then(() => monaco.editor.remeasureFonts());
+void document.fonts.ready.then((): void => monaco.editor.remeasureFonts());
 
 export { monaco };

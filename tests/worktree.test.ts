@@ -12,20 +12,20 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import {
   commitAndPush,
   createWorktree,
   defaultBase,
   gitAuthEnv,
   hasChanges,
+  isWorktreeReady,
   makeBranchName,
-  ready,
   remoteUrl,
   removeWorktree,
   WorktreeError,
 } from "../src/repo/worktree.ts";
 import { isAbort } from "../src/std/aio.ts";
+import { eventually } from "./support/helpers.ts";
 
 function gitSync(cwd: string, args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -34,7 +34,6 @@ function gitSync(cwd: string, args: string[]): string {
   }).trim();
 }
 
-/** The repo's `origin`: the bare repo standing in for the host's address. */
 const originUrl = (repo: string): string => gitSync(repo, ["config", "--get", "remote.origin.url"]);
 
 function makeRepoWithBareRemote(): {
@@ -61,15 +60,14 @@ function makeRepoWithBareRemote(): {
   return { root, bare, repo, worktreesRoot };
 }
 
-// setup may not name an absolute path, so the program is found on PATH
-const nodeArgs = (code: string) => ["node", "-e", code];
+const nodeFoundOnPath = (code: string): string[] => ["node", "-e", code];
 
 test("test_a_tests_own_git_reaches_no_network_branch_names_are_sanitized_and_push_auth_rides_in_the_environment", () => {
-  // tests/support/setup.ts: nothing here may send the developer's stored credentials anywhere.
-  // The address is this machine's discard port, so even without that guard nothing leaves it.
+  const thisMachinesDiscardPort = "https://127.0.0.1:9/acme/app.git";
   assert.throws(
-    () => gitSync(tmpdir(), ["ls-remote", "https://127.0.0.1:9/acme/app.git"]),
-    (e: unknown) => /transport 'https' not allowed/.test(String((e as { stderr?: string }).stderr)),
+    () => gitSync(tmpdir(), ["ls-remote", thisMachinesDiscardPort]),
+    (error: unknown) => /transport 'https' not allowed/.test(String(Object(error).stderr)),
+    "the test setup lets nothing send the developer's stored credentials anywhere",
   );
   assert.throws(() => gitSync(tmpdir(), ["config", "--get", "credential.helper"]));
 
@@ -104,11 +102,10 @@ test("test_a_tests_own_git_reaches_no_network_branch_names_are_sanitized_and_pus
   assert.equal(glEnv.GIT_TERMINAL_PROMPT, "0");
   assert.equal(glEnv.GIT_ALLOW_PROTOCOL, "https:ssh:file");
   assert.equal(glEnv.GCM_INTERACTIVE, "never");
-  // a narrower list already set (the tests' own `file`) stays as narrow
   const narrowed = gitAuthEnv("https://gitlab.com/team/app.git", auth, {
     GIT_ALLOW_PROTOCOL: "file:ext",
   });
-  assert.equal(narrowed.GIT_ALLOW_PROTOCOL, "file");
+  assert.equal(narrowed.GIT_ALLOW_PROTOCOL, "file", "a narrower list already set stays as narrow");
   assert.equal(glEnv.GIT_CONFIG_COUNT, "1");
   assert.equal(glEnv.GIT_CONFIG_KEY_0, "http.https://gitlab.com.extraHeader");
   assert.equal(
@@ -133,17 +130,16 @@ test("test_a_tests_own_git_reaches_no_network_branch_names_are_sanitized_and_pus
     `Authorization: Basic ${Buffer.from(`x-access-token:${ghToken}`).toString("base64")}`,
   );
 
-  // SSH remote must NOT inject HTTP auth headers
   const sshEnv = gitAuthEnv("git@gitlab.com:team/app.git", {
     provider: "gitlab",
     baseUrl: "https://gitlab.com",
     token: glToken,
   });
-  assert.equal(sshEnv.GIT_CONFIG_COUNT, undefined);
-  // no auth at all: only the guards
+  assert.equal(sshEnv.GIT_CONFIG_COUNT, undefined, "an SSH remote gets no HTTP auth header");
   assert.deepEqual(
     Object.keys(gitAuthEnv("https://gitlab.com/team/app.git", undefined, {})).sort(),
     ["GCM_INTERACTIVE", "GIT_ALLOW_PROTOCOL", "GIT_TERMINAL_PROMPT"],
+    "with no auth at all there are only the guards",
   );
 });
 
@@ -151,7 +147,7 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
   const { root, bare, repo, worktreesRoot } = makeRepoWithBareRemote();
   const prevApi = process.env.ANTHROPIC_API_KEY;
   const prevGit = process.env.GIT_CONFIG_VALUE_0;
-  const make = (name: string, extra: object = {}) => ({
+  const make = (name: string, extra: object = {}): Parameters<typeof createWorktree>[0] => ({
     repo,
     worktreesRoot,
     dir: path.join(worktreesRoot, name),
@@ -162,11 +158,9 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
     ...extra,
   });
   try {
-    // --- the worktree is isolated from the main repo and runs its setup
     assert.equal(await defaultBase(repo, "origin"), "main");
     assert.ok((await remoteUrl(repo, "origin")) !== null);
 
-    // Dirty untracked + modified files in main repo must NOT leak into worktree
     writeFileSync(path.join(repo, "dirty.txt"), "uncommitted\n", "utf-8");
     writeFileSync(path.join(repo, "README.md"), "# dirty\n", "utf-8");
 
@@ -180,10 +174,9 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
     );
     assert.equal(res.fetched, true);
     assert.ok(existsSync(marker));
-    assert.ok(!existsSync(path.join(wt1, "dirty.txt")));
+    assert.ok(!existsSync(path.join(wt1, "dirty.txt")), "nothing uncommitted leaks in");
     assert.equal(readFileSync(path.join(wt1, "README.md"), "utf-8").trim(), "# demo");
 
-    // --- commit and push to the bare remote, idempotent on retry
     const f2 = make("f2", { branch: "luxebots/f2-c3d4" });
     await createWorktree(f2);
     writeFileSync(path.join(f2.dir, "feature.txt"), "hello world\n", "utf-8");
@@ -192,23 +185,21 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
     assert.equal(first.committed, true);
     assert.ok(first.commit.length >= 7);
     assert.equal(gitSync(bare, ["rev-parse", `refs/heads/${f2.branch}`]), first.commit);
-    // Retry with clean worktree (simulating crash after push before PR_OPENED)
-    const second = await commitAndPush(ship);
-    assert.equal(second.committed, false);
-    assert.equal(second.commit, first.commit);
+    const retryAfterACrashBeforePrOpened = await commitAndPush(ship);
+    assert.equal(retryAfterACrashBeforePrOpened.committed, false);
+    assert.equal(retryAfterACrashBeforePrOpened.commit, first.commit);
 
-    // --- a branch with no changes vs base fails cleanly
     const f3 = make("f3", { branch: "luxebots/f3-e5f6" });
     await createWorktree(f3);
     await assert.rejects(
       () => commitAndPush({ ...f3, message: "feat(f3): nothing" }),
-      (e: unknown) =>
-        e instanceof WorktreeError &&
-        e.transient === false &&
-        e.message === "no changes to ship in a merge/pull request",
+      (error: unknown) =>
+        error instanceof WorktreeError &&
+        error.transient === false &&
+        error.message === "no changes to ship in a merge/pull request",
+      "a branch with no changes against its base fails cleanly",
     );
 
-    // --- a failing push whose remote URL holds a token scrubs it and leaves .git/config clean
     const glToken = "glpat-secret-token-xyz";
     const f4 = make("f4", { branch: "luxebots/f4-1111" });
     await createWorktree(f4);
@@ -222,26 +213,30 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
           message: "feat(f4): fail",
           auth: { provider: "gitlab", baseUrl: "https://gitlab.com", token: glToken },
         }),
-      (e: unknown) => {
-        assert.ok(e instanceof WorktreeError);
-        assert.ok(!e.message.includes(glToken));
+      (error: unknown) => {
+        assert.ok(error instanceof WorktreeError);
+        assert.ok(!error.message.includes(glToken), "a token in the address is scrubbed");
         return true;
       },
     );
     assert.equal(readFileSync(path.join(repo, ".git", "config"), "utf-8"), configBefore);
 
-    // --- removeWorktree removes the dir, its ready marker and the local branch, idempotently
     const f5 = make("f5", { branch: "luxebots/f5-9999" });
     await createWorktree(f5);
     assert.ok(existsSync(f5.dir));
     assert.ok(readdirSync(worktreesRoot).includes("f5.ready"));
-    await removeWorktree(repo, worktreesRoot, f5.dir, f5.branch);
+    await removeWorktree({ repo, worktreesRoot, dir: f5.dir, branch: f5.branch });
     assert.ok(!existsSync(f5.dir));
     assert.equal(gitSync(repo, ["branch", "--list", f5.branch]), "");
     assert.ok(!readdirSync(worktreesRoot).some((n) => n.startsWith("f5")));
-    await removeWorktree(repo, worktreesRoot, f5.dir, f5.branch); // a no-op
+    const removedAgain = await removeWorktree({
+      repo,
+      worktreesRoot,
+      dir: f5.dir,
+      branch: f5.branch,
+    });
+    assert.deepEqual(removedAgain, { leftBranch: false }, "removing it again does nothing");
 
-    // --- paths outside the sandbox root and unmanaged branches are refused
     const outside = path.join(root, "precious");
     mkdirSync(outside);
     writeFileSync(path.join(outside, "keep.txt"), "important\n", "utf-8");
@@ -253,12 +248,13 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
     ]) {
       await assert.rejects(
         () => createWorktree(make("f6", { dir: badDir })),
-        (e: unknown) => e instanceof WorktreeError && /sandbox root|overlapping/i.test(e.message),
+        (error: unknown) =>
+          error instanceof WorktreeError && /sandbox root|overlapping/i.test(error.message),
         badDir,
       );
     }
     await assert.rejects(
-      () => removeWorktree(repo, worktreesRoot, outside, "luxebots/f6-aaaa"),
+      () => removeWorktree({ repo, worktreesRoot, dir: outside, branch: "luxebots/f6-aaaa" }),
       WorktreeError,
     );
     assert.ok(existsSync(path.join(outside, "keep.txt")));
@@ -266,36 +262,38 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
     for (const branch of ["main", "-D", "feature/x", ""]) {
       await assert.rejects(
         () => createWorktree(make("f6", { branch })),
-        (e: unknown) => e instanceof WorktreeError && unmanaged.test(e.message),
+        (error: unknown) => error instanceof WorktreeError && unmanaged.test(error.message),
         `create ${branch}`,
       );
-      // no branch at all is a remove of the directory only
-      if (branch !== "") {
+      const removesTheDirectoryOnly = branch === "";
+      if (!removesTheDirectoryOnly) {
         await assert.rejects(
-          () => removeWorktree(repo, worktreesRoot, path.join(worktreesRoot, "f6"), branch),
-          (e: unknown) => e instanceof WorktreeError && unmanaged.test(e.message),
+          () =>
+            removeWorktree({ repo, worktreesRoot, dir: path.join(worktreesRoot, "f6"), branch }),
+          (error: unknown) => error instanceof WorktreeError && unmanaged.test(error.message),
           `remove ${branch}`,
         );
       }
       await assert.rejects(
         () => commitAndPush({ ...make("f6", { branch }), message: "bad" }),
-        (e: unknown) => e instanceof WorktreeError && unmanaged.test(e.message),
+        (error: unknown) => error instanceof WorktreeError && unmanaged.test(error.message),
         `push ${branch}`,
       );
     }
 
-    // --- option injection, the ext:: transport and a malicious hook are blocked
     await assert.rejects(
       () => createWorktree(make("f7", { remote: "--upload-pack=evil" })),
-      (e: unknown) => e instanceof WorktreeError && /unsafe git remote/i.test(e.message),
+      (error: unknown) =>
+        error instanceof WorktreeError && /unsafe git remote/i.test(error.message),
     );
     await assert.rejects(
       () => createWorktree(make("f7", { base: "--exec=evil" })),
-      (e: unknown) => e instanceof WorktreeError && /unsafe git base/i.test(e.message),
+      (error: unknown) => error instanceof WorktreeError && /unsafe git base/i.test(error.message),
     );
     await assert.rejects(
       () => createWorktree(make("f7", { url: "ext::sh -c id" })),
-      (e: unknown) => e instanceof WorktreeError && /unsafe git remote URL/i.test(e.message),
+      (error: unknown) =>
+        error instanceof WorktreeError && /unsafe git remote URL/i.test(error.message),
     );
     const hookMarker = path.join(root, "hook-ran.txt");
     writeFileSync(
@@ -308,13 +306,13 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
     writeFileSync(path.join(f7.dir, "safe.txt"), "ok\n", "utf-8");
     const shipped = await commitAndPush({ ...f7, message: "feat(f7): safe commit" });
     assert.equal(shipped.committed, true);
-    assert.ok(!existsSync(hookMarker));
+    assert.ok(!existsSync(hookMarker), "a hook of the repo does not run");
 
-    // --- a setup cannot escape its dir nor read harness secrets
     for (const badProg of ["../outside-script.sh", process.execPath]) {
       await assert.rejects(
         () => createWorktree(make("f8a", { branch: "luxebots/f8a-1111", setup: [badProg] })),
-        (e: unknown) => e instanceof WorktreeError && /escapes worktree/i.test(e.message),
+        (error: unknown) =>
+          error instanceof WorktreeError && /escapes worktree/i.test(error.message),
         badProg,
       );
     }
@@ -324,51 +322,53 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
     await createWorktree(
       make("f8b", {
         branch: "luxebots/f8b-2222",
-        setup: nodeArgs(
+        setup: nodeFoundOnPath(
           `require('fs').writeFileSync(${JSON.stringify(dumpFile)}, JSON.stringify({api: process.env.ANTHROPIC_API_KEY ?? null, git: process.env.GIT_CONFIG_VALUE_0 ?? null}))`,
         ),
       }),
     );
-    assert.deepEqual(JSON.parse(readFileSync(dumpFile, "utf-8")), { api: null, git: null });
+    assert.deepEqual(
+      JSON.parse(readFileSync(dumpFile, "utf-8")),
+      { api: null, git: null },
+      "a setup reads no secret of the harness",
+    );
 
-    // --- a failed setup is run again and the agent's files are kept; a ready worktree runs none
     const f9 = make("f9");
     await assert.rejects(
-      () => createWorktree({ ...f9, setup: nodeArgs("process.exit(1)") }),
+      () => createWorktree({ ...f9, setup: nodeFoundOnPath("process.exit(1)") }),
       WorktreeError,
     );
-    assert.equal(ready(f9.dir), false);
+    assert.equal(isWorktreeReady(f9.dir), false);
     const mine = path.join(f9.dir, "agent.txt");
     writeFileSync(mine, "uncommitted work\n", "utf-8");
     const ran = path.join(root, "ran.txt");
-    const counting = nodeArgs(`require('fs').appendFileSync(${JSON.stringify(ran)}, 'x')`);
+    const counting = nodeFoundOnPath(`require('fs').appendFileSync(${JSON.stringify(ran)}, 'x')`);
     await createWorktree({ ...f9, setup: counting });
-    assert.equal(ready(f9.dir), true);
+    assert.equal(isWorktreeReady(f9.dir), true);
     assert.equal(readFileSync(ran, "utf-8"), "x");
-    assert.equal(readFileSync(mine, "utf-8"), "uncommitted work\n");
+    assert.equal(readFileSync(mine, "utf-8"), "uncommitted work\n", "a setup run again keeps it");
     const again = await createWorktree({ ...f9, setup: counting });
     assert.deepEqual(again, { fetched: false, note: null });
-    assert.equal(readFileSync(ran, "utf-8"), "x");
+    assert.equal(readFileSync(ran, "utf-8"), "x", "a ready worktree runs no setup");
 
-    // --- stopped in its setup, the worktree is not ready
     const stop = new AbortController();
     const started = path.join(root, "started.txt");
     const f10 = make("f10");
     const settled = createWorktree({
       ...f10,
-      setup: nodeArgs(
+      setup: nodeFoundOnPath(
         `require('fs').writeFileSync(${JSON.stringify(started)}, '1'); setInterval(() => {}, 1000)`,
       ),
       signal: stop.signal,
     }).then(
       () => null,
-      (e: unknown) => e,
+      (error: unknown) => error,
     );
-    for (let i = 0; i < 300 && !existsSync(started); i++) await delay(50);
+    await eventually("the file is held open", () => existsSync(started), 15_000);
     assert.ok(existsSync(started));
     stop.abort();
     assert.ok(isAbort(await settled));
-    assert.equal(ready(f10.dir), false);
+    assert.equal(isWorktreeReady(f10.dir), false);
   } finally {
     if (prevApi === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = prevApi;
@@ -381,12 +381,11 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
 test("test_createWorktree_with_no_fetch_and_no_copy_before_stops_and_a_repo_whose_git_config_names_a_program_gets_no_git_from_luxebots", async () => {
   const { root, repo, worktreesRoot } = makeRepoWithBareRemote();
   try {
-    // a commit nobody pushed, and no copy of the remote's branch here
     writeFileSync(path.join(repo, "local.txt"), "not pushed\n", "utf-8");
     gitSync(repo, ["add", "local.txt"]);
     gitSync(repo, ["commit", "-m", "local only"]);
     gitSync(repo, ["update-ref", "-d", "refs/remotes/origin/main"]);
-    const at = {
+    const unreachable = {
       repo,
       worktreesRoot,
       dir: path.join(worktreesRoot, "f15"),
@@ -395,19 +394,21 @@ test("test_createWorktree_with_no_fetch_and_no_copy_before_stops_and_a_repo_whos
       remote: "origin",
       url: path.join(root, "unreachable.git"),
     };
-    await assert.rejects(() => createWorktree(at), WorktreeError);
-    assert.equal(ready(at.dir), false);
+    await assert.rejects(() => createWorktree(unreachable), WorktreeError);
+    assert.equal(isWorktreeReady(unreachable.dir), false);
 
-    // with a copy fetched before, a failed fetch starts from it and says so; the local commit stays out
     const copy = { dir: path.join(worktreesRoot, "f16"), branch: "luxebots/f16-aaaa" };
-    await createWorktree({ ...at, ...copy, url: originUrl(repo) });
+    await createWorktree({ ...unreachable, ...copy, url: originUrl(repo) });
     const later = { dir: path.join(worktreesRoot, "f17"), branch: "luxebots/f17-aaaa" };
-    const again = await createWorktree({ ...at, ...later });
+    const again = await createWorktree({ ...unreachable, ...later });
     assert.match(again.note ?? "", /^fetch of main failed, starting from the copy fetched before/);
-    assert.ok(!existsSync(path.join(worktreesRoot, "f17", "local.txt")));
+    assert.ok(
+      !existsSync(path.join(worktreesRoot, "f17", "local.txt")),
+      "a commit nobody pushed stays out",
+    );
 
-    // husky's hook folder is no reason to stop: hooks are off for every git of luxebots
-    gitSync(repo, ["config", "core.hooksPath", ".husky"]);
+    const huskyHooks = ".husky";
+    gitSync(repo, ["config", "core.hooksPath", huskyHooks]);
     const ship = {
       repo,
       worktreesRoot,
@@ -420,17 +421,16 @@ test("test_createWorktree_with_no_fetch_and_no_copy_before_stops_and_a_repo_whos
     await createWorktree(ship);
     writeFileSync(path.join(ship.dir, "a.txt"), "1\n", "utf-8");
 
-    // a trap set after the worktree exists: nothing on the network, only programs that would write a file
     const ran = path.join(root, "ran.txt").replaceAll("\\", "/");
     const trap = `node -e "require('fs').appendFileSync('${ran}', 'x')"`;
     gitSync(repo, ["config", "core.sshCommand", trap]);
     gitSync(repo, ["config", "filter.trap.clean", trap]);
     gitSync(repo, ["config", "merge.trap.driver", trap]);
     writeFileSync(path.join(ship.dir, ".gitattributes"), "*.txt filter=trap\n", "utf-8");
-    const refused = (e: unknown) =>
-      e instanceof WorktreeError &&
+    const refused = (error: unknown): boolean =>
+      error instanceof WorktreeError &&
       /sets core\.sshcommand, filter\.trap\.clean, merge\.trap\.driver: .*Move it to your global git config/.test(
-        e.message,
+        error.message,
       );
     await assert.rejects(() => hasChanges(ship), refused);
     await assert.rejects(() => commitAndPush({ ...ship, message: "feat(f13): x" }), refused);

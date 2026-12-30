@@ -1,101 +1,132 @@
-/**
- * What the harness reads of a repo without a model: a fingerprint of its files, to tell a
- * tree that changed from one that did not, and a short map of them for an agent's first
- * turn. The fingerprint needs git; outside a repository there is none, and the map comes
- * from a walk that skips the usual dependency and build folders.
- */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import type { Dirent } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { createReadStream, type Dirent } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { byCodePoint, which } from "../std/compat.ts";
+import { isFile, which } from "../std/files.ts";
+import { compareCodePoints } from "../std/text.ts";
+import { setBounded } from "./cache.ts";
+import {
+  endingIn,
+  NOTEBOOK_EXTENSIONS,
+  TABLE_EXTENSIONS,
+  UNREADABLE_DATA_EXTENSIONS,
+} from "./file_kinds.ts";
 
-const execFileAsync = promisify(execFile);
+const execFileAsync: typeof execFile.__promisify__ = promisify(execFile);
 
-const SKIP = new Set([
-  ".git", ".luxebots", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
-  ".pytest_cache", ".ruff_cache", "dist", "build", ".next", "target", ".idea", ".vs",
-]); // biome-ignore format: one line per few names
-const WALK_LIMIT = 20_000; // files listed outside git before the walk stops
-const MAP_LINES = 150;
-/** What is listed though git ignores it, the kind that counts most first. */
-const DATA_EXTS = [
-  ["csv", "tsv", "xlsx", "xlsm", "parquet", "sqlite", "sqlite3", "db", "ipynb"],
-  ["pdf", "png", "jpg", "jpeg", "gif", "webp", "svg"],
+const SKIPPED_DIRS: ReadonlySet<string> = new Set([
+  ".git",
+  ".luxebots",
+  ".venv",
+  "venv",
+  "node_modules",
+  "__pycache__",
+  ".mypy_cache",
+  ".pytest_cache",
+  ".ruff_cache",
+  "dist",
+  "build",
+  ".next",
+  "target",
+  ".idea",
+  ".vs",
+]);
+const INSTALLED_PACKAGES_DIR = "site-packages";
+const MAX_WALKED_FILES = 20_000;
+const MAX_MAP_LINES = 150;
+const TABLE_AND_NOTEBOOK_EXTENSIONS: readonly string[] = [
+  ...TABLE_EXTENSIONS,
+  ...NOTEBOOK_EXTENSIONS,
 ];
-const DATA_LIMIT = 500;
-/** What a data file is called: an analysis reads it and leaves it as it is. */
-const RAW_EXTS = [
-  "csv",
-  "tsv",
-  "xls",
-  "xlsx",
-  "xlsm",
-  "parquet",
-  "feather",
-  "sqlite",
-  "sqlite3",
-  "db",
+const DOCUMENT_AND_PICTURE_EXTENSIONS: readonly string[] = [
+  "pdf",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "svg",
 ];
-export const RAW_DATA = new RegExp(`\\.(${RAW_EXTS.join("|")})$`, "i");
-const maps = new Map<string, [string, string]>(); // repo -> (fingerprint, its map)
+const MAX_IGNORED_DATA_FILES = 500;
+const RAW_DATA_EXTENSIONS: readonly string[] = [...TABLE_EXTENSIONS, ...UNREADABLE_DATA_EXTENSIONS];
+export const DATA_FILE_NAME: RegExp = endingIn(RAW_DATA_EXTENSIONS);
+const EXCEL_LOCK_PREFIX = "~$";
+const MAX_SEARCH_HITS = 30;
+const SEARCH_LISTING_KEPT_MS = 2000;
+const MAX_SEARCH_LISTINGS = 16;
+const FILES_HASHED_AT_ONCE = 16;
+const GIT_READ_TIMEOUT_MS = 30_000;
+const MAX_GIT_OUTPUT_BYTES: number = 1 << 30;
+const MAX_GIT_ERROR_CHARS = 200;
+const NUL = "\0";
 
-let gitExe: string | null | undefined; // `which("git")`, looked up once; a missing git stays null for the process on purpose (installing one means a restart)
+const NO_HOOKS_PATH: string = process.platform === "win32" ? "NUL" : "/dev/null";
+const UNQUOTED_PATHS = "core.quotepath=false";
+export const SAFE_GIT_FLAGS: readonly string[] = [
+  "-c",
+  "protocol.ext.allow=never",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  `core.hooksPath=${NO_HOOKS_PATH}`,
+  "-c",
+  UNQUOTED_PATHS,
+];
 
-/** What a git command gave: its output, or the reason it gave none (as a note a person can read). */
+let foundGit: string | null = null;
+
+export function gitExecutable(): string | null {
+  if (foundGit === null || !isFile(foundGit)) foundGit = which("git");
+  return foundGit;
+}
+
 type GitResult = { out: Buffer } | { why: string };
 
-/**
- * Run a read-only git query in `cwd`; `git` and the routines' reports share it. What reaches the
- * network or changes the repo runs in `worktree.ts`, which can stop git's whole process tree.
- */
-export async function gitRun(args: string[], cwd: string): Promise<GitResult> {
-  gitExe ??= which("git");
-  if (gitExe === null) return { why: "(git is not installed)" };
+function gitFailure(error: unknown): string {
+  const failure = error as {
+    code?: unknown;
+    killed?: boolean;
+    stderr?: Buffer | string;
+    message: string;
+  };
+  if (typeof failure.code !== "number" || failure.killed) {
+    return `(git did not run: ${failure.message})`;
+  }
+  return `(git: ${String(failure.stderr ?? "")
+    .trim()
+    .slice(0, MAX_GIT_ERROR_CHARS)})`;
+}
+
+export async function gitRead(args: readonly string[], cwd: string): Promise<GitResult> {
+  const executable = gitExecutable();
+  if (executable === null) return { why: "(git is not installed)" };
   try {
-    const { stdout } = await execFileAsync(gitExe, ["-C", cwd, ...args], {
+    const { stdout } = await execFileAsync(executable, [...SAFE_GIT_FLAGS, "-C", cwd, ...args], {
       encoding: "buffer",
-      timeout: 30_000,
+      timeout: GIT_READ_TIMEOUT_MS,
       windowsHide: true,
-      maxBuffer: 1 << 30,
+      maxBuffer: MAX_GIT_OUTPUT_BYTES,
     });
     return { out: stdout };
-  } catch (e) {
-    const err = e as {
-      code?: unknown;
-      killed?: boolean;
-      stderr?: Buffer | string;
-      message: string;
-    };
-    if (typeof err.code === "number" && !err.killed) {
-      return {
-        why: `(git: ${String(err.stderr ?? "")
-          .trim()
-          .slice(0, 200)})`,
-      };
-    }
-    return { why: `(git did not run: ${err.message})` };
+  } catch (error) {
+    return { why: gitFailure(error) };
   }
 }
 
-/** A git command's output, null when git is missing, fails, or `cwd` is no repository. */
-export async function git(args: string[], cwd: string): Promise<Buffer | null> {
-  const r = await gitRun(args, cwd);
-  return "out" in r ? r.out : null;
+export async function gitOutput(args: readonly string[], cwd: string): Promise<Buffer | null> {
+  const result = await gitRead(args, cwd);
+  return "out" in result ? result.out : null;
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control chars in git refs is intentional
-const BAD_REF_CHARS = /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\//;
+const BAD_REF_CHARS = /(?![\u0080-\u009f])\p{Cc}|[ ~^:?*[\\]|\.\.|@\{|\/\//u;
 
-/** A git remote name that cannot be read as an option or a path. */
-export function safeRemote(name: string): boolean {
+export function isSafeRemote(name: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) && !name.includes("..");
 }
 
-/** A branch name git accepts and that cannot be read as an option. */
-export function safeRef(name: string): boolean {
+export function isSafeRef(name: string): boolean {
   return !(
     name === "" ||
     /^[-./]/.test(name) ||
@@ -104,226 +135,286 @@ export function safeRef(name: string): boolean {
   );
 }
 
-function nulList(out: Buffer): string[] {
-  return out
+function splitNul(output: Buffer): string[] {
+  return output
     .toString("utf-8")
-    .split("\0")
-    .filter((p) => p !== "");
+    .split(NUL)
+    .filter((part) => part !== "");
 }
 
-/**
- * sha256 of what is in the folder as git sees it: HEAD, the index, the worktree's
- * changes to tracked files and every untracked file that is not ignored, name and bytes.
- * Equal fingerprints mean equal files (ignored ones aside: dependencies, build output).
- * null when `repo` is not in a git repository.
- */
+async function fileDigest(file: string): Promise<Buffer | string> {
+  const hash = createHash("sha256");
+  try {
+    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  } catch {
+    return "unreadable";
+  }
+  return hash.digest();
+}
+
 export async function fingerprint(repo: string): Promise<string | null> {
-  const [head, index, changes, others] = await Promise.all([
-    git(["rev-parse", "--verify", "-q", "HEAD"], repo),
-    git(["ls-files", "-s", "-z"], repo),
-    git(["diff", "--binary", "--no-color", "--no-ext-diff"], repo),
-    git(["ls-files", "-z", "--others", "--exclude-standard"], repo),
+  const [head, index, changes, untracked] = await Promise.all([
+    gitOutput(["rev-parse", "--verify", "-q", "HEAD"], repo),
+    gitOutput(["ls-files", "-s", "-z"], repo),
+    gitOutput(["diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv"], repo),
+    gitOutput(["ls-files", "-z", "--others", "--exclude-standard"], repo),
   ]);
-  if (index === null || changes === null || others === null) return null;
-  const parts = [
-    head !== null && head.length > 0 ? head : Buffer.from("no commit"),
-    index,
-    changes,
-  ];
-  const h = createHash("sha256");
-  for (const p of parts) h.update(Buffer.concat([p, Buffer.from("\0")]));
-  for (const name of nulList(others).sort(byCodePoint)) {
-    h.update(Buffer.concat([Buffer.from(name), Buffer.from("\0")]));
-    try {
-      h.update(
-        createHash("sha256")
-          .update(await readFile(path.join(repo, name)))
-          .digest(),
-      );
-    } catch {
-      h.update("unreadable");
+  if (index === null || changes === null || untracked === null) return null;
+  const hash = createHash("sha256");
+  const commit = head !== null && head.length > 0 ? head : "no commit";
+  for (const part of [commit, index, changes]) hash.update(part).update(NUL);
+  const names = splitNul(untracked).sort(compareCodePoints);
+  for (let start = 0; start < names.length; start += FILES_HASHED_AT_ONCE) {
+    const batch = names.slice(start, start + FILES_HASHED_AT_ONCE);
+    const digests = await Promise.all(batch.map((name) => fileDigest(path.join(repo, name))));
+    for (const [position, name] of batch.entries()) {
+      hash.update(name).update(NUL).update(digests[position]);
     }
   }
-  return h.digest("hex");
+  return hash.digest("hex");
 }
 
-/** Git's files of `repo` that are there (tracked and untracked, not ignored), sorted; null outside git. */
 async function gitFiles(repo: string): Promise<string[] | null> {
-  const [listed, gone] = await Promise.all([
-    git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo),
-    git(["ls-files", "-z", "--deleted"], repo), // git lists one deleted by hand until that is committed
+  const [listed, deletedButIndexed] = await Promise.all([
+    gitOutput(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo),
+    gitOutput(["ls-files", "-z", "--deleted"], repo),
   ]);
   if (listed === null) return null;
-  const without = new Set(nulList(gone ?? Buffer.alloc(0)));
-  return nulList(listed)
-    .filter((f) => !without.has(f))
-    .sort(byCodePoint);
+  const deleted = new Set(splitNul(deletedButIndexed ?? Buffer.alloc(0)));
+  return splitNul(listed)
+    .filter((file) => !deleted.has(file))
+    .sort(compareCodePoints);
 }
 
-/**
- * Relative paths, forward slashes: git's (tracked and untracked, not ignored), else a
- * walk that skips `SKIP` and stops at `WALK_LIMIT` files.
- */
-export async function files(repo: string): Promise<string[]> {
-  const tracked = await gitFiles(repo);
-  if (tracked !== null) return tracked;
-  const found: string[] = [];
-  const walk = async (dir: string, rel: string): Promise<boolean> => {
-    const dirs: string[] = [];
-    const names: string[] = [];
-    let entries: Dirent[];
-    try {
-      entries = await readdir(dir, { withFileTypes: true });
-    } catch {
-      return true; // os.walk has no onerror: an unreadable folder is skipped
+async function isLinkToFolder(link: string): Promise<boolean> {
+  try {
+    return (await stat(link)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+interface FolderEntries {
+  folders: string[];
+  files: string[];
+}
+
+async function folderEntries(folder: string): Promise<FolderEntries | null> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(folder, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const found: FolderEntries = { folders: [], files: [] };
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) {
+      if (!(await isLinkToFolder(path.join(folder, entry.name)))) found.files.push(entry.name);
+    } else {
+      (entry.isDirectory() ? found.folders : found.files).push(entry.name);
     }
-    for (const e of entries) {
-      let isDir = e.isDirectory();
-      if (e.isSymbolicLink()) {
-        try {
-          isDir = (await stat(path.join(dir, e.name))).isDirectory();
-        } catch {
-          isDir = false;
-        }
-        if (isDir) continue; // os.walk lists a link to a folder with the folders, never follows it
-      }
-      (isDir ? dirs : names).push(e.name);
-    }
-    for (const n of names.sort(byCodePoint)) found.push(rel === "" ? n : `${rel}/${n}`);
-    if (found.length >= WALK_LIMIT) return false;
-    for (const d of dirs.filter((x) => !SKIP.has(x)).sort(byCodePoint)) {
-      if (!(await walk(path.join(dir, d), rel === "" ? d : `${rel}/${d}`))) return false;
-    }
-    return true;
-  };
-  await walk(repo, "");
+  }
   return found;
 }
 
-/**
- * The tables, notebooks, PDFs and pictures git ignores, relative and with forward slashes: data is often kept out of git, and its
- * human looks at it all the same. A dependency's own (`SKIP`) are none of the project's. At most `DATA_LIMIT`, tables and notebooks before the rest.
- */
+async function walkedFiles(root: string): Promise<string[]> {
+  const found: string[] = [];
+  const walk = async (folder: string, relative: string): Promise<boolean> => {
+    const entries = await folderEntries(folder);
+    if (entries === null) return true;
+    const under = (name: string): string => (relative === "" ? name : `${relative}/${name}`);
+    for (const name of entries.files.sort(compareCodePoints)) found.push(under(name));
+    if (found.length >= MAX_WALKED_FILES) return false;
+    const walked = entries.folders.filter((name) => !SKIPPED_DIRS.has(name));
+    for (const name of walked.sort(compareCodePoints)) {
+      if (!(await walk(path.join(folder, name), under(name)))) return false;
+    }
+    return true;
+  };
+  await walk(root, "");
+  return found;
+}
+
+export async function listRepoFiles(repo: string): Promise<string[]> {
+  return (await gitFiles(repo)) ?? (await walkedFiles(repo));
+}
+
+function isDependencyFile(file: string): boolean {
+  return file.split("/").some((part) => SKIPPED_DIRS.has(part) || part === INSTALLED_PACKAGES_DIR);
+}
+
+function isTableOrNotebook(file: string): boolean {
+  const extension = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
+  return TABLE_AND_NOTEBOOK_EXTENSIONS.includes(extension);
+}
+
+function anyCaseSpecs(extensions: readonly string[]): string[] {
+  return extensions.map((extension) => `:(icase)*.${extension}`);
+}
+
 export async function ignoredData(repo: string): Promise<string[]> {
-  const specs = DATA_EXTS.flat().map((ext) => `:(icase)*.${ext}`);
-  const found = await git(
+  const specs = anyCaseSpecs([
+    ...TABLE_AND_NOTEBOOK_EXTENSIONS,
+    ...DOCUMENT_AND_PICTURE_EXTENSIONS,
+  ]);
+  const found = await gitOutput(
     ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...specs],
     repo,
   );
-  const own = nulList(found ?? Buffer.alloc(0)).filter(
-    (f) => !f.split("/").some((part) => SKIP.has(part) || part === "site-packages"),
+  const own = splitNul(found ?? Buffer.alloc(0)).filter((file) => !isDependencyFile(file));
+  return [
+    ...own.filter(isTableOrNotebook),
+    ...own.filter((file) => !isTableOrNotebook(file)),
+  ].slice(0, MAX_IGNORED_DATA_FILES);
+}
+
+function isDataFile(file: string): boolean {
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  return (
+    DATA_FILE_NAME.test(file) && !name.startsWith(EXCEL_LOCK_PREFIX) && !isDependencyFile(file)
   );
-  const first = (f: string) => DATA_EXTS[0].includes(f.slice(f.lastIndexOf(".") + 1).toLowerCase());
-  return [...own.filter(first), ...own.filter((f) => !first(f))].slice(0, DATA_LIMIT);
 }
 
-/** The data files of the folder `repo` (`RAW_DATA`), git's, ignored ones and any outside git; none of a dependency's. */
 export async function dataFiles(repo: string): Promise<string[]> {
-  const specs = RAW_EXTS.map((ext) => `:(icase)*.${ext}`);
-  const listed = await git(["ls-files", "-z", "--cached", "--others", "--", ...specs], repo);
-  return (listed === null ? await files(repo) : nulList(listed)).filter((f) => {
-    const parts = f.split("/");
-    // `~$sales.xlsx` is what Excel leaves beside a book it has open
-    return (
-      RAW_DATA.test(f) &&
-      !(parts.at(-1) ?? "").startsWith("~$") &&
-      !parts.some((p) => SKIP.has(p) || p === "site-packages")
-    );
-  });
+  const specs = anyCaseSpecs(RAW_DATA_EXTENSIONS);
+  const listed = await gitOutput(["ls-files", "-z", "--cached", "--others", "--", ...specs], repo);
+  return (listed === null ? await listRepoFiles(repo) : splitNul(listed)).filter(isDataFile);
 }
 
-/**
- * The `@` list of the composer: up to 30 of git's files (tracked and untracked, not ignored)
- * whose path holds `q`'s letters in order, any case; those whose file name holds `q` come
- * first. Outside git: none.
- */
-export async function searchFiles(repo: string, q: string): Promise<string[]> {
-  const own = await gitFiles(repo);
-  if (own === null) return [];
-  const want = [...q.toLowerCase()];
-  const inOrder = (s: string): boolean => {
-    let at = 0;
-    for (const c of s) if (c === want[at] && ++at === want.length) return true;
-    return want.length === 0;
-  };
-  const hits = own.filter((p) => inOrder(p.toLowerCase()));
-  const named = (p: string): boolean =>
-    p
-      .slice(p.lastIndexOf("/") + 1)
-      .toLowerCase()
-      .includes(q.toLowerCase());
-  return [...hits.filter(named), ...hits.filter((p) => !named(p))].slice(0, 30);
+interface SearchListing {
+  query: string;
+  readonly listedAtMs: number;
+  readonly files: Promise<string[] | null>;
 }
 
-/**
- * `files` as an indented tree of at most `lines` lines: as many levels as fit, and a
- * folder below the last one shown as one line with how many files it holds.
- */
-export function tree(fileList: string[], lines: number = MAP_LINES): string {
-  if (fileList.length === 0) return "(no files)";
-  const count = new Map<string, number>(); // folder -> files anywhere below it
-  const children = new Map<string, Set<string>>();
-  for (const f of fileList) {
-    const parts = f.split("/");
-    // the path itself, then each parent up to "."
-    const chain = parts.map((_, i) => parts.slice(0, parts.length - i).join("/"));
-    chain.push(".");
-    for (const parent of chain.slice(1)) count.set(parent, (count.get(parent) ?? 0) + 1);
-    for (let i = 0; i < chain.length - 1; i++) {
-      const kids = children.get(chain[i + 1]) ?? new Set<string>();
-      kids.add(chain[i]);
-      children.set(chain[i + 1], kids);
+const searchListings = new Map<string, SearchListing>();
+
+export function forgetFileList(repo: string): void {
+  searchListings.delete(path.resolve(repo));
+}
+
+function filesForSearch(repo: string, query: string): Promise<string[] | null> {
+  const key = path.resolve(repo);
+  const kept = searchListings.get(key);
+  const nowMs = performance.now();
+  const isNarrowing = kept !== undefined && kept.query !== "" && query.startsWith(kept.query);
+  if (kept !== undefined && isNarrowing && nowMs - kept.listedAtMs < SEARCH_LISTING_KEPT_MS) {
+    kept.query = query;
+    return kept.files;
+  }
+  const listing: SearchListing = { query, listedAtMs: nowMs, files: gitFiles(repo) };
+  setBounded(searchListings, { key, value: listing }, MAX_SEARCH_LISTINGS);
+  return listing.files;
+}
+
+function hasLettersInOrder(text: string, letters: readonly string[]): boolean {
+  let matched = 0;
+  for (const letter of text) {
+    if (letter === letters[matched]) matched += 1;
+    if (matched === letters.length) return true;
+  }
+  return letters.length === 0;
+}
+
+export async function searchFiles(repo: string, query: string): Promise<string[]> {
+  const wanted = query.toLowerCase();
+  const listed = await filesForSearch(repo, wanted);
+  if (listed === null) return [];
+  const letters = [...wanted];
+  const nameHits: string[] = [];
+  const pathHits: string[] = [];
+  for (const file of listed) {
+    const lowered = file.toLowerCase();
+    if (!hasLettersInOrder(lowered, letters)) continue;
+    const isNameHit = lowered.slice(lowered.lastIndexOf("/") + 1).includes(wanted);
+    (isNameHit ? nameHits : pathHits).push(file);
+  }
+  return [...nameHits, ...pathHits].slice(0, MAX_SEARCH_HITS);
+}
+
+interface FolderIndex {
+  readonly fileCounts: Map<string, number>;
+  readonly children: Map<string, Set<string>>;
+}
+
+const ROOT = ".";
+
+function indexFolders(fileList: readonly string[]): FolderIndex {
+  const index: FolderIndex = { fileCounts: new Map(), children: new Map() };
+  for (const file of fileList) {
+    const parts = file.split("/");
+    const pathAndParents = parts.map((_, up) => parts.slice(0, parts.length - up).join("/"));
+    pathAndParents.push(ROOT);
+    for (let level = 1; level < pathAndParents.length; level++) {
+      const parent = pathAndParents[level];
+      index.fileCounts.set(parent, (index.fileCounts.get(parent) ?? 0) + 1);
+      const siblings = index.children.get(parent) ?? new Set<string>();
+      siblings.add(pathAndParents[level - 1]);
+      index.children.set(parent, siblings);
     }
   }
-  const atDepth = new Map<number, number>();
-  for (const kids of children.values()) {
-    for (const x of kids) {
-      const d = x.split("/").length;
-      atDepth.set(d, (atDepth.get(d) ?? 0) + 1);
+  return index;
+}
+
+function shownDepth(index: FolderIndex, maxLines: number): number {
+  const entriesAtDepth = new Map<number, number>();
+  for (const siblings of index.children.values()) {
+    for (const entry of siblings) {
+      const depth = entry.split("/").length;
+      entriesAtDepth.set(depth, (entriesAtDepth.get(depth) ?? 0) + 1);
     }
   }
-  const at = (d: number) => atDepth.get(d) ?? 0;
-  const maxDepth = Math.max(...atDepth.keys());
+  const maxDepth = Math.max(...entriesAtDepth.keys());
   let depth = 1;
+  let shown = entriesAtDepth.get(depth) ?? 0;
   while (depth < maxDepth) {
-    let sum = 0;
-    for (let d = 1; d <= depth + 1; d++) sum += at(d);
-    if (sum > lines) break;
-    depth++;
+    shown += entriesAtDepth.get(depth + 1) ?? 0;
+    if (shown > maxLines) break;
+    depth += 1;
   }
-  let out: string[] = [];
-  const name = (x: string) => x.slice(x.lastIndexOf("/") + 1);
-  const walk = (folder: string, level: number): void => {
-    const kids = [...(children.get(folder) ?? [])].sort(
-      (a, b) =>
-        Number(!children.has(a)) - Number(!children.has(b)) || byCodePoint(name(a), name(b)),
-    );
-    for (const x of kids) {
-      const pad = "  ".repeat(level - 1);
-      if (children.has(x)) {
-        const n = count.get(x) ?? 0;
-        const said = level >= depth ? ` (${n} file${n !== 1 ? "s" : ""})` : "";
-        out.push(`${pad}${name(x)}/${said}`);
-        if (level < depth) walk(x, level + 1);
-      } else {
-        out.push(`${pad}${name(x)}`);
-      }
-    }
-  };
-  walk(".", 1);
-  if (out.length > lines) out = [...out.slice(0, lines), `… ${out.length - lines} more lines`];
-  return out.join("\n");
+  return depth;
 }
 
-/**
- * The repo's map (`tree`), kept per repo while its fingerprint holds (outside git:
- * walked again every time).
- */
-export async function mapOf(repo: string): Promise<string> {
-  const fp = await fingerprint(repo);
-  const hit = maps.get(repo);
-  if (fp !== null && hit !== undefined && hit[0] === fp) return hit[1];
-  const text = tree(await files(repo));
-  if (fp !== null) maps.set(repo, [fp, text]);
-  return text;
+function baseName(entry: string): string {
+  return entry.slice(entry.lastIndexOf("/") + 1);
+}
+
+function fileCountLabel(count: number): string {
+  return ` (${count} file${count !== 1 ? "s" : ""})`;
+}
+
+function treeLines(index: FolderIndex, maxDepth: number): string[] {
+  const lines: string[] = [];
+  const isFolder = (entry: string): boolean => index.children.has(entry);
+  const walk = (folder: string, level: number): void => {
+    const entries = [...(index.children.get(folder) ?? [])].sort(
+      (first, second) =>
+        Number(!isFolder(first)) - Number(!isFolder(second)) ||
+        compareCodePoints(baseName(first), baseName(second)),
+    );
+    const indent = "  ".repeat(level - 1);
+    for (const entry of entries) {
+      if (!isFolder(entry)) {
+        lines.push(`${indent}${baseName(entry)}`);
+        continue;
+      }
+      const summary = level >= maxDepth ? fileCountLabel(index.fileCounts.get(entry) ?? 0) : "";
+      lines.push(`${indent}${baseName(entry)}/${summary}`);
+      if (level < maxDepth) walk(entry, level + 1);
+    }
+  };
+  walk(ROOT, 1);
+  return lines;
+}
+
+export function fileTreeText(fileList: string[], maxLines: number = MAX_MAP_LINES): string {
+  if (fileList.length === 0) return "(no files)";
+  const index = indexFolders(fileList);
+  const lines = treeLines(index, shownDepth(index, maxLines));
+  if (lines.length <= maxLines) return lines.join("\n");
+  return [...lines.slice(0, maxLines), `… ${lines.length - maxLines} more lines`].join("\n");
+}
+
+export async function repoMap(repo: string): Promise<string> {
+  return fileTreeText(await listRepoFiles(repo));
 }

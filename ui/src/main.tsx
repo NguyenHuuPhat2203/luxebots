@@ -1,54 +1,73 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { StatusBody } from "../../src/core/wire.ts";
 import App from "./App";
-import { call, Latest, quiet } from "./api";
+import { askingFor, Latest, request, showProject, untilRequestsSettle } from "./api";
 import Login from "./components/Login.tsx";
 import { initialTheme, showTheme } from "./shared";
+import { restoreFigureEdits } from "./useEdits";
 import "./styles/app.css";
 
-showTheme(initialTheme()); // before the sign-in screen too
+showTheme(initialTheme());
+restoreFigureEdits();
 
-/** How long the project left stays on screen while the one opened loads, in ms. */
-const HOLD_MS = 800;
+const PREVIOUS_PROJECT_HOLD_MS = 800;
+const HTTP_UNAUTHORIZED = 401;
 
-/** A company server answers 401 until the browser holds a personal key; a personal
- *  install never does, so the app opens straight away. This is the page's one GET
- *  /api/status: its body goes down to the app (null when the server did not answer it).
- *  It is asked again when the server shows another project: the page is not loaded again, a new App takes the place of the
- *  old one, and the browser keeps the old picture on screen until the new one has what it shows (a view transition). */
-function Root() {
-  const [start, setStart] = useState<{
-    signedIn: boolean;
-    status: StatusBody | null;
-    n: number;
-  } | null>(null);
+type Start = { signedIn: boolean; status: StatusBody | null; generation: number };
+
+const askStatus = (init?: RequestInit): ReturnType<typeof request<StatusBody>> =>
+  request<StatusBody>("/api/status", init);
+
+function ignoreHiddenWindowTransition(): void {}
+
+function replaceShownProject(status: StatusBody, setStart: (next: StartUpdate) => void): void {
+  const swap = (): Promise<void> => {
+    showProject(status.project);
+    flushSync(() =>
+      setStart((previous) => ({
+        signedIn: true,
+        status,
+        generation: (previous?.generation ?? 0) + 1,
+      })),
+    );
+    return untilRequestsSettle(PREVIOUS_PROJECT_HOLD_MS);
+  };
+  if (!document.startViewTransition) return void swap();
+  document.startViewTransition(swap).ready.catch(ignoreHiddenWindowTransition);
+}
+
+type StartUpdate = (previous: Start | null) => Start;
+
+function Root(): ReactNode {
+  const [start, setStart] = useState<Start | null>(null);
   const latest = useRef(new Latest());
   useEffect(() => {
-    call<StatusBody>("/api/status").then((r) =>
-      setStart({ signedIn: r.ok || r.status !== 401, status: r.ok ? r.body : null, n: 0 }),
-    );
+    void askStatus().then((reply) => {
+      if (reply.ok) showProject(reply.body.project);
+      setStart({
+        signedIn: reply.ok || reply.status !== HTTP_UNAUTHORIZED,
+        status: reply.ok ? reply.body : null,
+        generation: 0,
+      });
+    });
   }, []);
-  const onProject = useCallback(async () => {
-    const live = latest.current.start();
-    const r = await call<StatusBody>("/api/status");
-    if (!live()) return;
-    if (!r.ok) return location.reload(); // whatever is wrong, the page's own start says it
-    const swap = () => {
-      flushSync(() => setStart((s) => ({ signedIn: true, status: r.body, n: (s?.n ?? 0) + 1 })));
-      return quiet(HOLD_MS);
-    };
-    if (!document.startViewTransition) return void swap();
-    document.startViewTransition(swap).ready.catch(() => {}); // a hidden window has nothing to animate
+  const onProject = useCallback(async (project: string): Promise<void> => {
+    const isLatest = latest.current.start();
+    const reply = await askStatus(askingFor(project));
+    if (!isLatest()) return;
+    if (!reply.ok) return location.reload();
+    replaceShownProject(reply.body, setStart);
   }, []);
   if (start === null) return null;
   return start.signedIn ? (
-    <App key={start.n} status={start.status} onProject={onProject} />
+    <App key={start.generation} status={start.status} onProject={onProject} />
   ) : (
     <Login />
   );
 }
 
-// biome-ignore lint/style/noNonNullAssertion: index.html always has #root
-createRoot(document.getElementById("root")!).render(<Root />);
+const container = document.getElementById("root");
+if (!container) throw new Error("index.html has no #root element");
+createRoot(container).render(<Root />);

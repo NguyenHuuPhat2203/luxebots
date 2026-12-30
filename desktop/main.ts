@@ -1,9 +1,3 @@
-/**
- * luxebots as a desktop app: its window, its icon beside the clock, and the core (`core.ts`,
- * the same server `npm start` runs) in a process of its own, so a busy core never freezes the
- * window. Closing the window hides it: the agents and the chat channels go on until Quit.
- * What it keeps is in `DATA`, beside the program: neither an update nor an uninstall touches it.
- */
 import { createWriteStream, mkdirSync } from "node:fs";
 import path from "node:path";
 import {
@@ -12,10 +6,12 @@ import {
   dialog,
   ipcMain,
   Menu,
+  type MenuItem,
   type MenuItemConstructorOptions,
   Notification,
   nativeImage,
   nativeTheme,
+  type Session,
   session,
   shell,
   Tray,
@@ -23,58 +19,72 @@ import {
   utilityProcess,
   type WebContents,
 } from "electron";
+import { CORE_STOP_MS, DEFAULT_PORT } from "../src/core/defaults.ts";
+import { APP_ID, CHECKOUT_APP_ID, CORE_LISTENING, ORIGIN } from "./identity.ts";
 
-/** What the installer registers the app as; Windows shows no notification of a program under another name. A checkout has
- *  one of its own: the shortcut Electron writes for it goes stale with it, and would blank the installed app's icon. */
-const APP_ID = app.isPackaged ? "dev.luxebots.app" : "dev.luxebots.dev";
-const PORT = 8765; // VS Code and the terminal chat look for luxebots here
-const ORIGIN = `http://127.0.0.1:${PORT}`;
-const MAC = process.platform === "darwin";
-const ICON = path.join(import.meta.dirname, MAC ? "icon.png" : "icon.ico");
-const EXE = app.getPath("exe");
-/** In the program's own folder; on macOS beside `luxebots.app`, whose signature a file inside would break. */
-const PACKAGED = MAC
-  ? path.resolve(EXE, "../../../../luxebots-data")
-  : path.join(path.dirname(EXE), "data");
-const DATA = app.isPackaged ? PACKAGED : path.join(import.meta.dirname, ".cache", "data");
-const LOG = path.join(DATA, "luxebots.log");
-/** How long the core gets to stop its agents on Quit; it gives up by itself after 5 s. */
-const STOP_MS = 8000;
-/** Started with Windows: no window, only the icon beside the clock. */
-const HIDDEN = "--hidden";
-/** The page's bar is the window's title bar: its height, and the colours of Windows' own buttons on it (`--bg` and
- *  `--muted` of the page's two themes). */
-const BAR = 52;
-const THEMES = {
+const APP_USER_MODEL_ID: string = app.isPackaged ? APP_ID : CHECKOUT_APP_ID;
+const IS_MAC: boolean = process.platform === "darwin";
+const ICON_FILE: string = path.join(import.meta.dirname, IS_MAC ? "icon.png" : "icon.ico");
+const EXECUTABLE: string = app.getPath("exe");
+const DATA_DIR: string = app.isPackaged
+  ? packagedDataDir()
+  : path.join(import.meta.dirname, ".cache", "data");
+const LOG_FILE: string = path.join(DATA_DIR, "luxebots.log");
+const CORE_KILL_MARGIN_MS: number = 3_000;
+const ERROR_TAIL_CHARACTERS: number = 1_500;
+const HIDDEN_FLAG: string = "--hidden";
+const TITLE_BAR_HEIGHT: number = 52;
+const WINDOW_BUTTONS_HEIGHT: number = 14;
+const TRAY_ICON_HEIGHT_MAC: number = 20;
+const THEMES: Record<"dark" | "light", { color: string; symbolColor: string }> = {
   dark: { color: "#161513", symbolColor: "#dfdacf" },
   light: { color: "#e2ddd1", symbolColor: "#383329" },
 };
-/** What the page may use of what a browser asks its user for. */
-const PERMISSIONS = ["notifications", "clipboard-sanitized-write", "fullscreen"];
-/** The web pages opened beside the chat: their own cookies and storage, none of luxebots' (`ui/src/components/BrowserPane.tsx`). */
-const BROWSER = "persist:browser";
-const isWeb = (url: string) => /^https?:\/\//i.test(url);
+const PERMISSIONS: readonly string[] = ["notifications", "clipboard-sanitized-write", "fullscreen"];
+const BROWSER_PARTITION: string = "persist:browser";
 
-let win: BrowserWindow | null = null;
-let tray: Tray | null = null; // kept here: a tray icon nobody holds is taken away
+let mainWindow: BrowserWindow | null = null;
+const traysHeldAgainstCollection: Tray[] = [];
 let core: UtilityProcess | null = null;
-let leaving = false;
-let told = false; // the note that a closed window is not the end, once a run
+let isQuitting: boolean = false;
+let isCloseNoticeShown: boolean = false;
 
-/** A page of the web opens in the user's browser; nothing else a page names is started. */
+function packagedDataDir(): string {
+  if (IS_MAC) return path.resolve(EXECUTABLE, "../../../../luxebots-data");
+  return path.join(path.dirname(EXECUTABLE), "data");
+}
+
+function isWebUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}
+
 function openOutside(url: string): void {
-  if (isWeb(url)) void shell.openExternal(url);
+  if (isWebUrl(url)) void shell.openExternal(url);
 }
 
 function show(): void {
-  if (!win) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function hideOnClose(window: BrowserWindow): void {
+  window.on("close", (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    window.hide();
+    if (isCloseNoticeShown) return;
+    isCloseNoticeShown = true;
+    new Notification({
+      title: "luxebots is still running",
+      body: "The agents and your chat channels go on. Open or quit it from the icon beside the clock.",
+    }).show();
+  });
 }
 
 function createWindow(): BrowserWindow {
-  const w = new BrowserWindow({
+  const window = new BrowserWindow({
     name: "main",
     windowStatePersistence: true,
     width: 1440,
@@ -83,176 +93,200 @@ function createWindow(): BrowserWindow {
     minHeight: 480,
     show: false,
     title: "luxebots",
-    icon: ICON,
+    icon: ICON_FILE,
     backgroundColor: THEMES.dark.color,
     titleBarStyle: "hidden",
-    titleBarOverlay: { ...THEMES.dark, height: BAR },
-    trafficLightPosition: { x: 18, y: (BAR - 14) / 2 }, // macOS' own buttons, in the middle of the bar
+    titleBarOverlay: { ...THEMES.dark, height: TITLE_BAR_HEIGHT },
+    trafficLightPosition: { x: 18, y: (TITLE_BAR_HEIGHT - WINDOW_BUTTONS_HEIGHT) / 2 },
     webPreferences: {
       preload: path.join(import.meta.dirname, "preload.cjs"),
-      plugins: true, // Chromium's own PDF viewer, for the Canvas
-      webviewTag: true, // the web pages beside the chat; `guard` says what one may be
+      plugins: true,
+      webviewTag: true,
     },
   });
-  w.setMenuBarVisibility(false);
-  w.on("close", (e) => {
-    if (leaving) return;
-    e.preventDefault();
-    w.hide();
-    if (told) return;
-    told = true;
-    new Notification({
-      title: "luxebots is still running",
-      body: "The agents and your chat channels go on. Open or quit it from the icon beside the clock.",
-    }).show();
-  });
-  void w.loadURL(ORIGIN);
-  return w;
+  window.setMenuBarVisibility(false);
+  hideOnClose(window);
+  void window.loadURL(ORIGIN);
+  return window;
 }
 
-/** The core stopped by itself: why, as it said it, and what to do now. */
-async function fell(said: string, code: number): Promise<void> {
+async function showCoreStopped(errorTail: string, exitCode: number): Promise<void> {
+  const reason = errorTail.trim() || `It ended with code ${exitCode} and did not say why.`;
   const { response } = await dialog.showMessageBox({
     type: "error",
     title: "luxebots",
     message: "luxebots stopped",
-    detail: `${said.trim() || `It ended with code ${code} and did not say why.`}\n\nThe whole log: ${LOG}`,
+    detail: `${reason}\n\nThe whole log: ${LOG_FILE}`,
     buttons: ["Start again", "Quit"],
     cancelId: 1,
   });
-  if (response === 0) startCore();
+  if (response === 0) startCore({ keepLog: true });
   else app.quit();
 }
 
-/** What the core starts with. A Mac app gets no PATH of the human's shell: Homebrew's folders are where their tools are. */
-function coreEnv(): NodeJS.ProcessEnv {
-  const env = {
+function coreEnvironment(): NodeJS.ProcessEnv {
+  const environment = {
     ...process.env,
-    LUXEBOTS_HOME: process.env.LUXEBOTS_HOME || path.join(DATA, "home"),
+    LUXEBOTS_HOME: process.env.LUXEBOTS_HOME || path.join(DATA_DIR, "home"),
   };
-  return MAC ? { ...env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` } : env;
+  if (!IS_MAC) return environment;
+  return { ...environment, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` };
 }
 
-function startCore(): void {
-  const log = createWriteStream(LOG);
-  let said = ""; // the end of its errors, for `fell`
+function showPage(): void {
+  if (mainWindow) {
+    void mainWindow.loadURL(ORIGIN);
+    return;
+  }
+  mainWindow = createWindow();
+  if (!process.argv.includes(HIDDEN_FLAG)) mainWindow.once("ready-to-show", show);
+}
+
+function startCore({ keepLog }: { keepLog: boolean }): void {
+  const log = createWriteStream(LOG_FILE, { flags: keepLog ? "a" : "w" });
+  let errorTail = "";
   const child = utilityProcess.fork(
     path.join(import.meta.dirname, "core.ts"),
-    ["--port", String(PORT), "--app"],
-    {
-      cwd: DATA,
-      env: coreEnv(),
-      stdio: "pipe",
-      serviceName: "luxebots core",
-    },
+    ["--port", String(DEFAULT_PORT), "--app"],
+    { cwd: DATA_DIR, env: coreEnvironment(), stdio: "pipe", serviceName: "luxebots core" },
   );
   core = child;
   child.stdout?.on("data", (text: Buffer) => log.write(text));
   child.stderr?.on("data", (text: Buffer) => {
     log.write(text);
-    said = (said + text).slice(-1500);
+    errorTail = (errorTail + text).slice(-ERROR_TAIL_CHARACTERS);
   });
-  // the one thing it sends: it listens
-  child.on("message", () => {
-    if (win) return void win.loadURL(ORIGIN);
-    win = createWindow();
-    if (!process.argv.includes(HIDDEN)) win.once("ready-to-show", show);
+  child.on("message", (message: unknown) => {
+    if (message === CORE_LISTENING) showPage();
   });
-  child.on("exit", (code) => {
+  child.on("exit", (exitCode) => {
     core = null;
     log.end();
-    if (leaving) app.quit();
-    else void fell(said, code);
+    if (isQuitting) app.quit();
+    else void showCoreStopped(errorTail, exitCode);
   });
 }
 
 function trayMenu(): Menu {
-  const start = { args: [HIDDEN] };
+  const startHidden = { args: [HIDDEN_FLAG] };
   return Menu.buildFromTemplate([
     { label: "Open luxebots", click: show },
     { type: "separator" },
     {
       label: "Start with Windows",
       type: "checkbox",
-      visible: app.isPackaged && !MAC,
-      checked: app.getLoginItemSettings(start).openAtLogin,
-      click: (item) => app.setLoginItemSettings({ ...start, openAtLogin: item.checked }),
+      visible: app.isPackaged && !IS_MAC,
+      checked: app.getLoginItemSettings(startHidden).openAtLogin,
+      click: (item: MenuItem): void =>
+        app.setLoginItemSettings({ ...startHidden, openAtLogin: item.checked }),
     },
-    { label: "Quit and stop all agents", click: () => app.quit() },
+    { label: "Quit and stop all agents", click: (): void => app.quit() },
   ]);
 }
 
-/** What a page of the web may do beside the chat: nothing it would ask a browser's user for, and never reach luxebots. */
-function fenceBrowser(): void {
-  const web = session.fromPartition(BROWSER);
-  web.setPermissionRequestHandler((_page, _permission, answer) => answer(false));
-  web.setPermissionCheckHandler(() => false);
-  const urls = ["127.0.0.1", "localhost", "[::1]"].map((host) => `http://${host}:${PORT}/*`);
-  web.webRequest.onBeforeRequest({ urls }, (_request, answer) => answer({ cancel: true }));
-}
-
-/** Where a page may go: luxebots' own window stays on luxebots, a page opened beside the chat anywhere on the web. */
-function guard(page: WebContents): void {
-  const web = page.getType() === "webview";
-  page.setWindowOpenHandler(({ url }) => {
-    if (!web) openOutside(url);
-    else if (isWeb(url)) page.loadURL(url).catch(() => {}); // the pane says why it did not load
-    return { action: "deny" };
-  });
-  page.on("will-navigate", (e) => {
-    if (web ? isWeb(e.url) : URL.parse(e.url)?.origin === ORIGIN) return;
-    e.preventDefault();
-    if (!web) openOutside(e.url);
-  });
-  page.on("will-attach-webview", (e, prefs, params) => {
-    delete prefs.preload;
-    Object.assign(prefs, { nodeIntegration: false, contextIsolation: true, sandbox: true });
-    if (params.partition !== BROWSER || !isWeb(params.src)) e.preventDefault();
-  });
-}
-
-function start(): void {
-  nativeTheme.themeSource = "dark"; // the dialogs and menus, like the page's default theme
-  // never shown on Windows; it is what makes the zoom, reload and full-screen keys work
-  const menus: MenuItemConstructorOptions[] = [{ role: "editMenu" }, { role: "viewMenu" }];
-  if (MAC) menus.unshift({ role: "appMenu" }); // shown there, and the first one is the app's own
-  Menu.setApplicationMenu(Menu.buildFromTemplate(menus));
-  const mayUse = (permission: string, from: string) =>
-    PERMISSIONS.includes(permission) && URL.parse(from)?.origin === ORIGIN;
-  session.defaultSession.setPermissionRequestHandler((_page, permission, answer, details) =>
-    answer(mayUse(permission, details.requestingUrl)),
-  );
-  session.defaultSession.setPermissionCheckHandler((_page, permission, from) =>
-    mayUse(permission, from),
-  );
-  fenceBrowser();
-  ipcMain.on("show", show);
-  ipcMain.on("theme", (_event, name: unknown) => {
-    const theme = name === "light" ? "light" : "dark";
-    nativeTheme.themeSource = theme;
-    win?.setBackgroundColor(THEMES[theme].color);
-    if (!MAC) win?.setTitleBarOverlay({ ...THEMES[theme], height: BAR });
-  });
-  ipcMain.handle("pickFolder", async () => {
-    if (!win) return null;
-    const picked = await dialog.showOpenDialog(win, {
-      title: "Add a project",
-      properties: ["openDirectory", "createDirectory"],
-    });
-    return picked.filePaths[0] ?? null;
-  });
-  // asked for what it does: Electron points its Start menu shortcut at this program, wherever it was moved. The taskbar takes
-  // its icon from that shortcut, and a blank page from one whose program is gone.
-  Notification.isSupported();
-  tray = new Tray(MAC ? nativeImage.createFromPath(ICON).resize({ height: 20 }) : ICON);
+function createTray(): Tray {
+  const icon = IS_MAC
+    ? nativeImage.createFromPath(ICON_FILE).resize({ height: TRAY_ICON_HEIGHT_MAC })
+    : ICON_FILE;
+  const tray = new Tray(icon);
   tray.setToolTip("luxebots");
   tray.setContextMenu(trayMenu());
   tray.on("click", show);
-  startCore();
+  return tray;
 }
 
-// macOS runs a downloaded app from a read-only copy elsewhere until its human lets it go
-if (EXE.includes("/AppTranslocation/")) {
+function fenceBrowser(): void {
+  const web = session.fromPartition(BROWSER_PARTITION);
+  web.setPermissionRequestHandler((_page, _permission, answer) => answer(false));
+  web.setPermissionCheckHandler(() => false);
+  const urls = ["127.0.0.1", "localhost", "[::1]"].map(
+    (host) => `http://${host}:${DEFAULT_PORT}/*`,
+  );
+  web.webRequest.onBeforeRequest({ urls }, (_request, answer) => answer({ cancel: true }));
+}
+
+function mayUse(permission: string, from: string): boolean {
+  return PERMISSIONS.includes(permission) && URL.parse(from)?.origin === ORIGIN;
+}
+
+function grantPagePermissions(own: Session): void {
+  own.setPermissionRequestHandler((_page, permission, answer, details) =>
+    answer(mayUse(permission, details.requestingUrl)),
+  );
+  own.setPermissionCheckHandler((_page, permission, from) => mayUse(permission, from));
+}
+
+function fenceNavigation(page: WebContents): void {
+  const isBesideChat = page.getType() === "webview";
+  page.setWindowOpenHandler(({ url }) => {
+    if (!isBesideChat) openOutside(url);
+    else if (isWebUrl(url)) page.loadURL(url).catch(reportLoadShownByPane);
+    return { action: "deny" };
+  });
+  page.on("will-navigate", (event) => {
+    const isAllowed = isBesideChat ? isWebUrl(event.url) : URL.parse(event.url)?.origin === ORIGIN;
+    if (isAllowed) return;
+    event.preventDefault();
+    if (!isBesideChat) openOutside(event.url);
+  });
+}
+
+function reportLoadShownByPane(error: unknown): void {
+  console.warn(`a page beside the chat did not load: ${String(error)}`);
+}
+
+function fencePage(page: WebContents): void {
+  fenceNavigation(page);
+  page.on("will-attach-webview", (event, preferences, parameters) => {
+    delete preferences.preload;
+    Object.assign(preferences, { nodeIntegration: false, contextIsolation: true, sandbox: true });
+    if (parameters.partition !== BROWSER_PARTITION || !isWebUrl(parameters.src)) {
+      event.preventDefault();
+    }
+  });
+}
+
+function installKeyboardMenus(): void {
+  const menus: MenuItemConstructorOptions[] = [{ role: "editMenu" }, { role: "viewMenu" }];
+  if (IS_MAC) menus.unshift({ role: "appMenu" });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menus));
+}
+
+function applyTheme(name: unknown): void {
+  const theme = name === "light" ? "light" : "dark";
+  nativeTheme.themeSource = theme;
+  mainWindow?.setBackgroundColor(THEMES[theme].color);
+  if (!IS_MAC) mainWindow?.setTitleBarOverlay({ ...THEMES[theme], height: TITLE_BAR_HEIGHT });
+}
+
+async function pickFolder(): Promise<string | null> {
+  if (!mainWindow) return null;
+  const picked = await dialog.showOpenDialog(mainWindow, {
+    title: "Add a project",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  return picked.filePaths[0] ?? null;
+}
+
+function registerStartMenuShortcut(): void {
+  Notification.isSupported();
+}
+
+function startApp(): void {
+  nativeTheme.themeSource = "dark";
+  installKeyboardMenus();
+  grantPagePermissions(session.defaultSession);
+  fenceBrowser();
+  ipcMain.on("show", show);
+  ipcMain.on("theme", (_event, name: unknown) => applyTheme(name));
+  ipcMain.handle("pickFolder", pickFolder);
+  registerStartMenuShortcut();
+  traysHeldAgainstCollection.push(createTray());
+  startCore({ keepLog: false });
+}
+
+function refuseTranslocatedCopy(): void {
+  if (!EXECUTABLE.includes("/AppTranslocation/")) return;
   dialog.showErrorBox(
     "luxebots cannot keep its data here",
     "macOS opened a read-only copy of luxebots, as it does with an app that was just downloaded.\n\n" +
@@ -261,29 +295,36 @@ if (EXE.includes("/AppTranslocation/")) {
   );
   app.exit(1);
 }
-mkdirSync(DATA, { recursive: true });
-app.setPath("userData", path.join(DATA, "window"));
-if (!MAC) app.setAppUserModelId(APP_ID);
+
+function stopCoreBeforeQuit(event: { preventDefault(): void }): void {
+  isQuitting = true;
+  if (!core) return;
+  event.preventDefault();
+  mainWindow?.hide();
+  core.postMessage("stop");
+  setTimeout(() => core?.kill(), CORE_STOP_MS + CORE_KILL_MARGIN_MS);
+}
+
+function saveDownloadsUnderTheirName(created: Session): void {
+  created.on("will-download", (_event, item) =>
+    item.setSaveDialogOptions({ title: "Save as", defaultPath: item.getFilename() }),
+  );
+}
+
+function keepRunningWithoutWindows(): void {}
+
+refuseTranslocatedCopy();
+mkdirSync(DATA_DIR, { recursive: true });
+app.setPath("userData", path.join(DATA_DIR, "window"));
+if (!IS_MAC) app.setAppUserModelId(APP_USER_MODEL_ID);
 if (app.requestSingleInstanceLock()) {
   app.on("second-instance", show);
-  app.on("activate", show); // its icon in macOS' Dock
-  app.on("window-all-closed", () => {}); // the icon beside the clock keeps it alive
-  app.on("web-contents-created", (_event, page) => guard(page));
-  app.on("session-created", (made) =>
-    made.on("will-download", (_event, item) =>
-      // its title is else the file's address: `blob:http://127.0.0.1…` for what the page made itself
-      item.setSaveDialogOptions({ title: "Save as", defaultPath: item.getFilename() }),
-    ),
-  );
-  app.on("before-quit", (e) => {
-    leaving = true;
-    if (!core) return;
-    e.preventDefault(); // again once the core has stopped its agents
-    win?.hide();
-    core.postMessage("stop");
-    setTimeout(() => core?.kill(), STOP_MS);
-  });
-  void app.whenReady().then(start);
+  app.on("activate", show);
+  app.on("window-all-closed", keepRunningWithoutWindows);
+  app.on("web-contents-created", (_event, page) => fencePage(page));
+  app.on("session-created", saveDownloadsUnderTheirName);
+  app.on("before-quit", stopCoreBeforeQuit);
+  void app.whenReady().then(startApp);
 } else {
-  app.quit(); // the one that runs shows its window
+  app.quit();
 }

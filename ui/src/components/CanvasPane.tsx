@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
-import { type Stack, stacks } from "../canvas.ts";
-import type { Draft } from "../compose.ts";
-import { ago } from "../shared.tsx";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import type { FigureVersion } from "../../../src/core/wire.ts";
+import { type Stack, stacks } from "../canvas_view.ts";
+import type { Draft } from "../composer.ts";
+import { timeAgo } from "../shared.tsx";
 import type { Figures } from "../useFigures.ts";
 import { useStoredText } from "../useStored.ts";
 import { ChartPicture } from "./Chart.tsx";
@@ -9,22 +10,35 @@ import DiagramPicture from "./DiagramPicture.tsx";
 import FigureView from "./FigureView.tsx";
 import Icon from "./Icon.tsx";
 
-/** What "Write a report" asks the task's agent. */
-const REPORT =
+const REPORT_REQUEST =
   "Write a report of what we found in this task, with the figures on the Canvas that matter, as one Markdown file I can read and share. Write it, and your answer, in the language of my own messages above: a button typed this one.";
 
-/** The Canvas pane: the figures the agents made, as tiles with the newest version of each. One that is picked opens in the
- *  middle column (`FigureTab`), where there is room for it. `open`: the address of the one open there, "" for none. */
-export default function CanvasPane(p: {
+const FIGURE_SCOPES = ["task", "all"] as const;
+
+type CanvasPaneProps = {
   chat: string;
   titles: Readonly<Record<string, string>>;
   list: Figures;
   open: string;
   onOpen: (url: string, title: string) => void;
   onSend: (draft: Draft) => void;
-}) {
-  const { figures, why } = p.list;
-  const [span, setSpan] = useStoredText("canvas", "task");
+};
+
+export default function CanvasPane({
+  chat,
+  titles,
+  list,
+  open,
+  onOpen,
+  onSend,
+}: CanvasPaneProps): ReactNode {
+  const { figures, why } = list;
+  const [figureScope, setFigureScope] = useStoredText("canvas", "task");
+  const showsAllTasks = figureScope === "all";
+  const figureStacks = useMemo(
+    () => stacks(figures ?? [], showsAllTasks ? null : chat),
+    [figures, showsAllTasks, chat],
+  );
   if (figures === null)
     return (
       <div className="canvas">
@@ -33,52 +47,50 @@ export default function CanvasPane(p: {
         </p>
       </div>
     );
-  const all = span === "all";
-  const list = stacks(figures, all ? null : p.chat);
   return (
     <div className="canvas">
-      <div className="cv-bar">
-        <fieldset className="seg" aria-label="Whose figures">
-          {(["task", "all"] as const).map((s) => (
-            <label key={s}>
+      <div className="canvas-bar">
+        <fieldset className="segmented" aria-label="Whose figures">
+          {FIGURE_SCOPES.map((scope) => (
+            <label key={scope}>
               <input
                 type="radio"
                 name="canvas-span"
-                checked={all === (s === "all")}
-                onChange={() => setSpan(s)}
+                checked={showsAllTasks === (scope === "all")}
+                onChange={(): void => setFigureScope(scope)}
               />
-              {s === "all" ? "All tasks" : "This task"}
+              {scope === "all" ? "All tasks" : "This task"}
             </label>
           ))}
         </fieldset>
         {why && <small role="alert">{why}</small>}
-        {!all && list.length > 0 && (
+        {!showsAllTasks && figureStacks.length > 0 && (
           <button
             type="button"
-            className="cv-report"
+            className="canvas-report"
             title="The agent writes what this task found, with its figures, as one file"
-            onClick={() => p.onSend({ text: REPORT, images: [] })}
+            onClick={(): void => onSend({ text: REPORT_REQUEST, images: [] })}
           >
             Write a report
           </button>
         )}
       </div>
-      {list.length === 0 ? (
-        <p className="cv-none">
+      {figureStacks.length === 0 ? (
+        <p className="canvas-none">
           <Icon name="image" />
           <b>No figures yet</b>
           Ask for a chart, a diagram or a mockup, and the agent puts it here for you to look at
           closely, change and write notes on.
         </p>
       ) : (
-        <ul className="cv-tiles">
-          {list.map((s) => (
+        <ul className="canvas-tiles">
+          {figureStacks.map((stack) => (
             <Tile
-              key={s.key}
-              s={s}
-              of={all ? (p.titles[s.last.chat ?? ""] ?? "") : ""}
-              open={s.versions.some((v) => v.url === p.open)}
-              onOpen={p.onOpen}
+              key={stack.key}
+              stack={stack}
+              taskTitle={showsAllTasks ? (titles[stack.last.chat ?? ""] ?? "") : ""}
+              isOpen={stack.versions.some((version) => version.url === open)}
+              onOpen={onOpen}
             />
           ))}
         </ul>
@@ -87,37 +99,44 @@ export default function CanvasPane(p: {
   );
 }
 
-/** One figure in the list: its newest version small, its title, how many versions and how old; `of`: the task it is of. */
-function Tile(p: {
-  s: Stack;
-  of: string;
-  open: boolean;
+function TilePreview({ figure }: { figure: FigureVersion }): ReactNode {
+  switch (figure.kind) {
+    case "image":
+      return <img src={figure.url} alt="" loading="lazy" />;
+    case "chart":
+      return <ChartPicture url={figure.url} />;
+    case "diagram":
+      return <DiagramPicture url={figure.url} />;
+    default:
+      return (
+        <i className="canvas-kind">
+          <Icon name={figure.kind === "pdf" ? "file" : "globe"} />
+        </i>
+      );
+  }
+}
+
+type TileProps = {
+  stack: Stack;
+  taskTitle: string;
+  isOpen: boolean;
   onOpen: (url: string, title: string) => void;
-}) {
-  const { s, of } = p;
-  const { last, versions } = s;
+};
+
+function Tile({ stack, taskTitle, isOpen, onOpen }: TileProps): ReactNode {
+  const { last, versions } = stack;
   return (
     <li>
       <button
         type="button"
         title={last.file ?? last.title}
-        aria-pressed={p.open}
-        onClick={() => p.onOpen(last.url, last.title)}
+        aria-pressed={isOpen}
+        onClick={(): void => onOpen(last.url, last.title)}
       >
-        {last.kind === "image" ? (
-          <img src={last.url} alt="" loading="lazy" />
-        ) : last.kind === "chart" ? (
-          <ChartPicture url={last.url} />
-        ) : last.kind === "diagram" ? (
-          <DiagramPicture url={last.url} />
-        ) : (
-          <i className="cv-kind">
-            <Icon name={last.kind === "pdf" ? "file" : "globe"} />
-          </i>
-        )}
+        <TilePreview figure={last} />
         <b>{last.title}</b>
         <small>
-          {[versions.length > 1 && `${versions.length} versions`, ago(last.at), of]
+          {[versions.length > 1 && `${versions.length} versions`, timeAgo(last.at), taskTitle]
             .filter(Boolean)
             .join(" · ")}
         </small>
@@ -126,27 +145,30 @@ function Tile(p: {
   );
 }
 
-/** A figure in the middle column: the stack that holds the address `open`. */
-export function FigureTab(p: {
+type FigureTabProps = {
   chat: string;
   titles: Readonly<Record<string, string>>;
   list: Figures;
   open: string;
   onOpen: (url: string, title: string) => void;
   onSend: (draft: Draft, chat: string) => void;
-}) {
-  const { figures, why, reload } = p.list;
-  const known = figures?.some((f) => f.url === p.open) ?? false;
-  // one that was just put there (an ERD, a version saved by hand) is opened before the list has it
+};
+
+export function FigureTab({ chat, titles, list, open, onOpen, onSend }: FigureTabProps): ReactNode {
+  const { figures, why, reload } = list;
+  const isKnown = figures?.some((figure) => figure.url === open) ?? false;
   useEffect(() => {
-    if (!known) reload();
-  }, [known, reload]);
-  const everything = stacks(figures ?? [], null);
-  const found = everything.find((s) => s.versions.some((v) => v.url === p.open));
-  const last = useRef<{ stack: Stack; shown: string } | null>(null);
-  if (found) last.current = { stack: found, shown: p.open };
-  const now = last.current;
-  if (now === null || figures === null)
+    if (!isKnown) reload();
+  }, [isKnown, reload]);
+  const everything = useMemo(() => stacks(figures ?? [], null), [figures]);
+  const found = everything.find((candidate) =>
+    candidate.versions.some((version) => version.url === open),
+  );
+  const [lastShown, setLastShown] = useState<{ stack: Stack; url: string } | null>(null);
+  if (found && (lastShown?.stack !== found || lastShown.url !== open))
+    setLastShown({ stack: found, url: open });
+  const shownStack = found ? { stack: found, url: open } : lastShown;
+  if (shownStack === null || figures === null)
     return (
       <div className="canvas">
         <p className="work-none" role="status">
@@ -154,17 +176,19 @@ export function FigureTab(p: {
         </p>
       </div>
     );
+  const { stack, url: shownUrl } = shownStack;
   return (
     <FigureView
-      key={now.stack.key}
-      stack={now.stack}
-      shown={now.shown}
-      others={everything.filter((s) => s.key !== now.stack.key)}
-      titles={p.titles}
-      canvas
-      onOpen={(url) => p.onOpen(url, now.stack.last.title)}
-      onChanged={reload}
-      onSend={(d) => p.onSend(d, now.stack.last.chat ?? p.chat)}
+      key={stack.key}
+      stack={stack}
+      shown={shownUrl}
+      canvas={{
+        others: everything.filter((other) => other.key !== stack.key),
+        titles,
+        onOpen: (next: string): void => onOpen(next, stack.last.title),
+        onChanged: reload,
+      }}
+      onSend={(draft: Draft): void => onSend(draft, stack.last.chat ?? chat)}
     />
   );
 }

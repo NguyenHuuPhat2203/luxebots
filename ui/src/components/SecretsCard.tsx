@@ -1,78 +1,99 @@
-// The Keys & tokens card of the Connections tab: every secret luxebots keeps, by name and state.
+import type { ReactNode } from "react";
 import type { SecretRow, SecretsStatus } from "../../../src/core/wire.ts";
-import { TabStatus, useCard, useRun } from "../shared.tsx";
+import { type CardAction, TabStatus, useCard, useRun } from "../shared.tsx";
 import FieldForm from "./FieldForm.tsx";
+import { commandLine } from "../command_lines.ts";
 
-/** What a row of the card says of when a secret was kept and when its provider last took it. */
-function when(r: SecretRow): string {
-  if (r.needs_reset) return "needs to be set again";
-  if (!r.set) return "not set";
-  const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : "never");
-  return `set ${day(r.updated_at)} · checked ${day(r.verified_at)}`;
+function dayText(iso: string | null): string {
+  return iso ? new Date(iso).toLocaleDateString() : "never";
 }
 
-/** Every key and token luxebots keeps (Settings › Connections): names and state only, a value goes in once through POST /api/secrets and is never shown again. The ones with a flow of their own say where to set them. Asked every 2 s only while the card is open. */
-export default function SecretsCard() {
+function secretStateText(row: SecretRow): string {
+  if (row.needsReset) return "needs to be set again";
+  if (!row.set) return "not set";
+  return `set ${dayText(row.updatedAt)} · checked ${dayText(row.verifiedAt)}`;
+}
+
+export default function SecretsCard(): ReactNode {
   const { props, data, error, gone, loading, load } = useCard<SecretsStatus>("/api/secrets");
-  const { busy, reply, run, label } = useRun("/api/secrets", load);
+  const action = useRun("/api/secrets", load);
   if (gone) return null;
   return (
     <details className="card" {...props}>
       <summary>
         <h3>Keys &amp; tokens</h3>
       </summary>
-      {data && (
-        <>
-          <p className="note">
-            In <code>secrets.json</code> in luxebots' home (plain text, closed to other accounts),
-            or from the shell: <code>luxebots secret list|set|drop</code>.
-          </p>
-          <ul className="card-list">
-            <li>
-              <span>Claude subscription</span>
-              <small>
-                {data.subscription ? "signed in" : "not signed in"} · kept by Claude Code itself
-                (/login)
-              </small>
-            </li>
-            {data.secrets.map((r) => (
-              <li key={r.name}>
-                <span>{r.label}</span>
-                <small>
-                  <code>{r.name}</code> · {when(r)}
-                </small>
-                {r.where !== null && <small>set with {r.where}</small>}
-                {r.set && (
-                  <div>
-                    <button
-                      type="button"
-                      disabled={!!busy}
-                      onClick={() =>
-                        confirm(`Drop ${r.label}?`) &&
-                        run(`/secret drop ${r.name}`, `drop ${r.name}`)
-                      }
-                    >
-                      {label(`drop ${r.name}`, "Drop")}
-                    </button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-          {data.secrets
-            .filter((r) => r.where === null)
-            .map((r) => (
-              <FieldForm
-                key={r.name}
-                fields={[{ label: r.label, placeholder: "Value", type: "password" }]}
-                submit={label(`set ${r.name}`, r.set ? "Replace" : "Keep")}
-                busy={!!busy}
-                send={([value]) => run(`/secret set ${r.name} ${value}`, `set ${r.name}`)}
-              />
-            ))}
-        </>
-      )}
-      <TabStatus error={error} loading={loading} reply={reply} />
+      {data && <SecretList status={data} action={action} />}
+      <TabStatus error={error} loading={loading} reply={action.reply} />
     </details>
+  );
+}
+
+type SecretListProps = { status: SecretsStatus; action: CardAction };
+
+function SecretList({ status, action }: SecretListProps): ReactNode {
+  const { busy, run, label } = action;
+  return (
+    <>
+      <p className="note">
+        In <code>secrets.json</code> in luxebots' home (plain text, closed to other accounts), or
+        from the shell: <code>luxebots secret list|set|drop</code>.
+      </p>
+      <ul className="card-list">
+        <li>
+          <span>Claude subscription</span>
+          <small>
+            {status.subscription ? "signed in" : "not signed in"} · kept by Claude Code itself
+            (/login)
+          </small>
+        </li>
+        {status.secrets.map(
+          (row): ReactNode => (
+            <SecretItem key={row.name} row={row} action={action} />
+          ),
+        )}
+      </ul>
+      {status.secrets
+        .filter((row) => row.where === null)
+        .map(
+          (row): ReactNode => (
+            <FieldForm
+              key={row.name}
+              fields={[{ label: row.label, placeholder: "Value", type: "password" }]}
+              submit={label(`set ${row.name}`, row.set ? "Replace" : "Keep")}
+              busy={!!busy}
+              send={([value]: string[]): Promise<boolean> =>
+                run(commandLine("/secret", "set", row.name, value), `set ${row.name}`)
+              }
+            />
+          ),
+        )}
+    </>
+  );
+}
+
+type SecretItemProps = { row: SecretRow; action: CardAction };
+
+function SecretItem({ row, action }: SecretItemProps): ReactNode {
+  const { busy, run, label } = action;
+  const drop = (): void => {
+    if (confirm(`Drop ${row.label}?`))
+      void run(commandLine("/secret", "drop", row.name), `drop ${row.name}`);
+  };
+  return (
+    <li>
+      <span>{row.label}</span>
+      <small>
+        <code>{row.name}</code> · {secretStateText(row)}
+      </small>
+      {row.where !== null && <small>set with {row.where}</small>}
+      {row.set && (
+        <div>
+          <button type="button" disabled={!!busy} onClick={drop}>
+            {label(`drop ${row.name}`, "Drop")}
+          </button>
+        </div>
+      )}
+    </li>
   );
 }

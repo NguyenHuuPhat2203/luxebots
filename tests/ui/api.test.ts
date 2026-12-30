@@ -1,21 +1,32 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { call, jsonInit, Latest, lobbyBody, post } from "../../ui/src/api.ts";
+import { PROJECT_HEADER } from "../../src/server/http.ts";
+import {
+  askingFor,
+  jsonInit,
+  Latest,
+  lobbyBody,
+  post,
+  projectUrl,
+  request,
+  showProject,
+} from "../../ui/src/api.ts";
 
-const answer = (body: string, status: number) => async () => new Response(body, { status });
-const dead = async () => {
+const answer =
+  (body: string, status: number): (() => Promise<Response>) =>
+  async (): Promise<Response> =>
+    new Response(body, { status });
+const dead = async (): Promise<never> => {
   throw new TypeError("fetch failed");
 };
 
 test("test_call_keeps_the_http_status_of_a_failure_and_the_servers_reason_and_never_throws", async () => {
   const CASES: [string, () => Promise<Response>, unknown][] = [
-    // the server's own reason, with its status (Login reads 401, a tab reads 403 and 404)
     [
       "reason",
       answer('{"error":"unknown key"}', 401),
       { ok: false, error: "unknown key", status: 401 },
     ],
-    // Vietnamese diacritics and a very long reason come back whole
     [
       "unicode",
       answer('{"error":"Khóa không đúng"}', 403),
@@ -26,39 +37,35 @@ test("test_call_keeps_the_http_status_of_a_failure_and_the_servers_reason_and_ne
       answer(JSON.stringify({ error: "x".repeat(10_000) }), 400),
       { ok: false, error: "x".repeat(10_000), status: 400 },
     ],
-    // a non-string reason is read as text
     ["numeric reason", answer('{"error":7}', 400), { ok: false, error: "7", status: 400 }],
-    // a failure with a JSON body that has no reason, an array, a plain-text 500, an empty body
     ["no reason", answer("{}", 404), { ok: false, error: "error 404", status: 404 }],
     ["array", answer("[]", 500), { ok: false, error: "error 500", status: 500 }],
     ["plain 500", answer("boom", 500), { ok: false, error: "error 500", status: 500 }],
     ["empty 502", answer("", 502), { ok: false, error: "error 502", status: 502 }],
-    // a 200 that is not JSON (or has no body) is no answer either
     ["html 200", answer("<html>", 200), { ok: false, error: "error 200", status: 200 }],
     ["empty 200", answer("", 200), { ok: false, error: "error 200", status: 200 }],
-    // a dead server: status 0
     ["dead", dead, { ok: false, error: "The server did not answer.", status: 0 }],
-    // a success: any JSON body, `null` and `false` included
     ["object", answer('{"a":1}', 200), { ok: true, body: { a: 1 } }],
     ["null body", answer("null", 200), { ok: true, body: null }],
     ["false body", answer("false", 200), { ok: true, body: false }],
     ["list body", answer("[1,2]", 200), { ok: true, body: [1, 2] }],
   ];
   for (const [name, get, want] of CASES)
-    assert.deepEqual(await call("/x", undefined, get), want, name);
+    assert.deepEqual(await request("/x", undefined, get), want, name);
 });
 
 test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has", async () => {
-  // call passes its url and init to the fetch it is given
   const seen: { url: string; init?: RequestInit }[] = [];
-  const get: typeof fetch = async (url, init) => {
+  const get: typeof fetch = async (
+    url: string | URL | Request,
+    init?: RequestInit,
+  ): Promise<Response> => {
     seen.push({ url: String(url), init });
     return new Response("{}");
   };
-  await call("/api/session", { method: "POST", body: "{}" }, get);
+  await request("/api/session", { method: "POST", body: "{}" }, get);
   assert.equal(seen[0].url, "/api/session");
   assert.equal(seen[0].init?.body, "{}");
-  // post sends the body as JSON through the page's own fetch
   const real = globalThis.fetch;
   globalThis.fetch = get;
   try {
@@ -77,7 +84,6 @@ test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has",
     body: "[1]",
   });
 
-  // a line to the lobby: its images lose their names, a PDF keeps it, and a plain line carries neither kind nor id
   const pick = { model: "auto", effort: "high" };
   assert.deepEqual(lobbyBody("hi", "web:1", pick), {
     text: "hi",
@@ -86,13 +92,13 @@ test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has",
     effort: "high",
   });
   assert.equal("images" in lobbyBody("hi", "c", pick, []), false);
-  const img = { media_type: "image/png", data: "AAAA", name: "a.png" };
-  const pdf = { media_type: "application/pdf", data: "AAAA", name: "a.pdf" };
+  const img = { mediaType: "image/png", data: "AAAA", name: "a.png" };
+  const pdf = { mediaType: "application/pdf", data: "AAAA", name: "a.pdf" };
   assert.deepEqual(lobbyBody("hi", "", pick, [img, pdf]).images, [
-    { media_type: "image/png", data: "AAAA" },
+    { mediaType: "image/png", data: "AAAA" },
     pdf,
   ]);
-  assert.deepEqual(lobbyBody("hi", "c", pick, [], { kind: "steer", id: "s1" }), {
+  assert.deepEqual(lobbyBody("hi", "c", pick, [], { mode: "steer", id: "s1" }), {
     text: "hi",
     chat: "c",
     model: "auto",
@@ -100,9 +106,9 @@ test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has",
     kind: "steer",
     id: "s1",
   });
-  assert.equal(lobbyBody("hi", "c", pick, [], { kind: "follow_up", id: "f" }).kind, "follow_up");
+  assert.equal(lobbyBody("hi", "c", pick, [], { mode: "follow_up", id: "f" }).kind, "follow_up");
   assert.equal("kind" in lobbyBody("hi", "c", pick), false);
-  assert.equal("id" in lobbyBody("hi", "c", pick, [], { kind: "steer" }), false);
+  assert.equal("id" in lobbyBody("hi", "c", pick, [], { mode: "steer" }), false);
   assert.equal("kind" in lobbyBody("hi", "c", pick, [], { id: "x" }), false);
 });
 
@@ -113,5 +119,19 @@ test("test_only_the_newest_ask_of_a_latest_is_live", () => {
   const second = latest.start();
   const third = latest.start();
   assert.deepEqual([first(), second(), third()], [false, false, true]);
-  assert.equal(first(), false); // asking again changes nothing for a dropped one
+  assert.equal(first(), false);
+});
+
+test("test_the_page_names_the_project_it_shows_in_its_requests_and_addresses", async (context) => {
+  context.after(() => showProject(""));
+  const sent: (string | null)[] = [];
+  const recording = async (_url: unknown, init?: RequestInit): Promise<Response> => {
+    sent.push(new Headers(init?.headers).get(PROJECT_HEADER));
+    return new Response("{}", { status: 200 });
+  };
+  showProject("C:\\a b");
+  await request("/api/slips", undefined, recording);
+  await request("/api/status", askingFor("C:\\other"), recording);
+  assert.deepEqual(sent, [encodeURIComponent("C:\\a b"), encodeURIComponent("C:\\other")]);
+  assert.equal(projectUrl("/api/canvas/a.svg"), "/api/canvas/a.svg?repo=C%3A%5Ca%20b");
 });

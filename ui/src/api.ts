@@ -1,89 +1,129 @@
-// How the page talks to the server: pure, no React, so the transcript's history load (feed.ts) and node's tests use it too.
-import type { PdfSpot } from "../../src/core/wire.ts";
-import { PDF, type Pic } from "./compose.ts";
-import type { Mode, Place } from "./types.ts";
+import type { ChannelMessage, PdfSpot, Mode } from "../../src/core/wire.ts";
+import { PDF, type Pic } from "./composer.ts";
+import type { TaskLocation } from "./types.ts";
 
-/** A request init that sends `body` as JSON with `method`. */
+const SETTLE_POLL_MS = 20;
+const CALM_POLLS_WHEN_SETTLED = 2;
+const PROJECT_HEADER = "x-luxebots-repo";
+const PROJECT_QUERY = "repo";
+
+let projectOnScreen = "";
+
+export const shownProject = (): string => projectOnScreen;
+
+export function showProject(project: string): void {
+  projectOnScreen = project;
+}
+
+export type StreamStep = "drop" | "deliver" | "deliver_last";
+
+export function streamStep(message: ChannelMessage): StreamStep {
+  if (message.type !== "project") return "deliver";
+  return message.repo === projectOnScreen ? "drop" : "deliver_last";
+}
+
+export function projectUrl(url: string): string {
+  if (projectOnScreen === "") return url;
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}${PROJECT_QUERY}=${encodeURIComponent(projectOnScreen)}`;
+}
+
+export const askingFor = (project: string): RequestInit => ({
+  headers: { [PROJECT_HEADER]: encodeURIComponent(project) },
+});
+
+function namingProject(init: RequestInit | undefined): RequestInit | undefined {
+  if (projectOnScreen === "") return init;
+  const headers = new Headers(init?.headers);
+  if (!headers.has(PROJECT_HEADER))
+    headers.set(PROJECT_HEADER, encodeURIComponent(projectOnScreen));
+  return { ...init, headers };
+}
+
 export const jsonInit = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
 
-/** What a request came to: its JSON body, or why it has none: the server's `error`, else `error <status>`, else that
- *  the server did not answer (`status` 0). `status` lets a caller act on 401, 403 or 404. */
-export type Called<T> = { ok: true; body: T } | { ok: false; error: string; status: number };
+export type CallResult<T> = { ok: true; body: T } | { ok: false; error: string; status: number };
 
-let asking = 0;
+let requestsInFlight = 0;
 
-/** Resolves once the page has asked the server for nothing for a moment, and no later than after `most` ms. */
-export async function quiet(most: number): Promise<void> {
-  const end = performance.now() + most;
-  for (let calm = 0; calm < 2 && performance.now() < end; calm = asking > 0 ? 0 : calm + 1) {
-    await new Promise((go) => setTimeout(go, 20)); // what came is drawn meanwhile, and may ask for more
+export async function untilRequestsSettle(holdMs: number): Promise<void> {
+  const deadlineAt = performance.now() + holdMs;
+  let calmPolls = 0;
+  while (calmPolls < CALM_POLLS_WHEN_SETTLED && performance.now() < deadlineAt) {
+    await new Promise<void>((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
+    calmPolls = requestsInFlight > 0 ? 0 : calmPolls + 1;
   }
 }
 
-/** The one way the page talks to the server (the SSE stream and the SVG assets apart): it never throws, and a refusal,
- *  a plain-text 500 and a dead server all come back as `{ ok: false, error, status }` for the caller to show or act on.
- *  `T` is the body the route promises; `get` is the fetch to use (a test's). */
-export async function call<T = Record<string, unknown>>(
+function refusalReason(body: unknown, status: number): string {
+  const reason = typeof body === "object" && body !== null && "error" in body ? body.error : null;
+  return String(reason ?? `error ${status}`);
+}
+
+export async function request<T = Record<string, unknown>>(
   url: string,
   init?: RequestInit,
-  get: typeof fetch = fetch,
-): Promise<Called<T>> {
-  asking++;
+  fetchFn: typeof fetch = fetch,
+): Promise<CallResult<T>> {
+  requestsInFlight++;
   try {
-    const r = await get(url, init);
-    const body = await r.json().catch(() => undefined);
-    if (r.ok && body !== undefined) return { ok: true, body: body as T };
-    return {
-      ok: false,
-      error: String((body as { error?: unknown } | undefined)?.error ?? `error ${r.status}`),
-      status: r.status,
-    };
+    const response = await fetchFn(url, namingProject(init));
+    const body: unknown = await response.json().catch(() => undefined);
+    if (response.ok && body !== undefined) return { ok: true, body: body as T };
+    return { ok: false, error: refusalReason(body, response.status), status: response.status };
   } catch {
     return { ok: false, error: "The server did not answer.", status: 0 };
   } finally {
-    asking--;
+    requestsInFlight--;
   }
 }
 
-/** Latest wins: `start()` numbers an ask and gives back its `live()`, true until a newer ask starts, so a reply that comes
- *  after a newer ask was sent is dropped by whoever checks it. */
 export class Latest {
-  private n = 0;
+  private newest = 0;
   start(): () => boolean {
-    const mine = ++this.n;
-    return () => mine === this.n;
+    const mine = ++this.newest;
+    return (): boolean => mine === this.newest;
   }
 }
 
-/** POST `body` as JSON. */
-export const post = <T = Record<string, unknown>>(url: string, body: unknown) =>
-  call<T>(url, jsonInit("POST", body));
+export const post = <T = Record<string, unknown>>(
+  url: string,
+  body: unknown,
+): Promise<CallResult<T>> => request<T>(url, jsonInit("POST", body));
 
-/** How a line reaches a chat whose developer works: `steer` goes into the running turn (it starts one when none runs),
- *  `follow_up` waits for the turn to end. `id` is the client's own: `delivered` and the transcript's line name it. `about`: the part of a PDF it asks about. */
-export type Sending = { kind?: "steer" | "follow_up"; id?: string; about?: PdfSpot };
+export type DeliveryMode = { mode?: "steer" | "follow_up"; id?: string; about?: PdfSpot };
 
-/** The body of POST /api/lobby: a line typed in `chat`, the model and effort picked, who a new task goes to and where it works, and its images and PDFs (an image's `name` stays in the browser). */
+type LobbyPick = { model: string; effort: string; mode?: Mode; place?: TaskLocation };
+
+type LobbyImage = { mediaType: string; data: string; name?: string };
+
+type LobbyRequest = LobbyPick &
+  Omit<DeliveryMode, "mode"> & {
+    kind?: DeliveryMode["mode"];
+    text: string;
+    chat: string;
+    images?: LobbyImage[];
+  };
+
+const lobbyImage = ({ mediaType, data, name }: Pic): LobbyImage =>
+  mediaType === PDF ? { mediaType, data, name } : { mediaType, data };
+
 export const lobbyBody = (
   text: string,
   chat: string,
-  pick: { model: string; effort: string; mode?: Mode; place?: Place },
+  pick: LobbyPick,
   images: readonly Pic[] = [],
-  sending: Sending = {},
-) => ({
+  delivery: DeliveryMode = {},
+): LobbyRequest => ({
   text,
   chat,
   ...pick,
-  ...(images.length && {
-    images: images.map(({ media_type, data, name }) =>
-      media_type === PDF ? { media_type, data, name } : { media_type, data },
-    ),
-  }),
-  ...(sending.kind && { kind: sending.kind }),
-  ...(sending.id && { id: sending.id }),
-  ...(sending.about && { about: sending.about }),
+  ...(images.length > 0 && { images: images.map(lobbyImage) }),
+  ...(delivery.mode && { kind: delivery.mode }),
+  ...(delivery.id && { id: delivery.id }),
+  ...(delivery.about && { about: delivery.about }),
 });

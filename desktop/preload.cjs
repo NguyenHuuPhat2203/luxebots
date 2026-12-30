@@ -1,4 +1,3 @@
-/** What the page may ask of the app around it (`ui/src/desktop.ts` says what each is for). */
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("luxebotsApp", {

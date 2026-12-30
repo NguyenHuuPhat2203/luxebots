@@ -1,52 +1,32 @@
-import { type ReactNode, useEffect, useState } from "react";
-import type { ChannelMsg, Figure } from "../../../src/core/wire.ts";
-import { Loader, touches } from "../changes.ts";
-import type { Draft } from "../compose.ts";
-import { fileAt, tagOf } from "../useFileText.ts";
+import type { ReactNode } from "react";
+import type { ChannelMessage, FigureVersion } from "../../../src/core/wire.ts";
+import type { Draft } from "../composer.ts";
+import { useFileTag } from "../useFileTag.ts";
+import { fileAt } from "../useFileText.ts";
 import FigureView from "./FigureView.tsx";
 
-/** A picture of the project, as the Canvas shows a figure: zoom, and notes on it that go to the chat's agent. It is
- *  drawn again when the agent writes it again. */
-export default function PictureFile(p: {
+type PictureFileProps = {
   chat: string;
   file: string;
-  /** the switch to the file's text; null: it has none */
   views: ReactNode;
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  subscribe: (listener: (message: ChannelMessage) => void) => () => void;
   onSend: (draft: Draft) => void;
-}) {
-  const { chat, file, subscribe } = p;
-  const [tag, setTag] = useState<string | null>(null);
-  const [why, setWhy] = useState("");
-  useEffect(() => {
-    const l = new Loader<string>(
-      () => tagOf(fileAt("picture", chat, file)),
-      (now) => {
-        setWhy("");
-        setTag(now);
-      },
-      setWhy,
-    );
-    l.poke();
-    const off = subscribe((m) => {
-      if (touches(m, chat)) l.poke();
-    });
-    return () => {
-      off();
-      l.stop();
-    };
-  }, [chat, file, subscribe]);
+};
+
+export default function PictureFile(props: PictureFileProps): ReactNode {
+  const { chat, file, views, subscribe, onSend } = props;
+  const { tag, why } = useFileTag({ chat, file, subscribe });
   if (tag === null || why)
     return (
-      <p className="work-none fl-none" role="status">
+      <p className="work-none file-none" role="status">
         {why || "Loading…"}
       </p>
     );
-  const figure: Figure = {
+  const figure: FigureVersion = {
     id: null,
     chat,
     title: file.slice(file.lastIndexOf("/") + 1),
-    of: file,
+    figureKey: file,
     file,
     kind: "image",
     script: null,
@@ -60,13 +40,8 @@ export default function PictureFile(p: {
     <FigureView
       stack={{ key: `${chat}|${file}`, versions: [figure], last: figure }}
       shown={figure.url}
-      others={[]}
-      titles={{}}
-      onOpen={() => {}}
-      canvas={false}
-      views={p.views}
-      onChanged={() => {}}
-      onSend={p.onSend}
+      views={views}
+      onSend={onSend}
     />
   );
 }

@@ -1,18 +1,12 @@
-/**
- * Tracked fire-and-forget tasks, shared by everything that runs agents, so tests and
- * shutdown can wait for all of them.
- */
-import { type Handle, spawn } from "./aio.ts";
+import { startTask, type TaskHandle } from "./aio.ts";
 
 export class Background {
-  private tasks = new Set<Handle<unknown>>();
+  private readonly tasks: Set<TaskHandle<unknown>> = new Set<TaskHandle<unknown>>();
 
-  spawn<T>(fn: (signal: AbortSignal) => Promise<T>): Handle<T> {
-    // Dropped inside the task, not in a settle callback: callbacks run one tick later and
-    // leave a finished task visible to `waitIdle`.
-    const handle: Handle<T> = spawn(async (signal) => {
+  spawn<Value>(task: (signal: AbortSignal) => Promise<Value>): TaskHandle<Value> {
+    const handle: TaskHandle<Value> = startTask(async (signal: AbortSignal): Promise<Value> => {
       try {
-        return await fn(signal);
+        return await task(signal);
       } finally {
         this.tasks.delete(handle);
       }
@@ -26,21 +20,18 @@ export class Background {
   }
 
   async waitIdle(): Promise<void> {
+    while (this.tasks.size > 0) await this.settle([...this.tasks]);
+  }
+
+  async stop(): Promise<void> {
     while (this.tasks.size > 0) {
-      await Promise.allSettled([...this.tasks].map((h) => h.promise));
+      const running = [...this.tasks];
+      for (const handle of running) handle.abort();
+      await this.settle(running);
     }
   }
 
-  /**
-   * Abort every task and wait until none is left, those they start while ending included: what
-   * the owner's shutdown calls, so that no agent run goes on after it. A task that does not
-   * watch its signal is only waited for.
-   */
-  async stop(): Promise<void> {
-    while (this.tasks.size > 0) {
-      const all = [...this.tasks];
-      for (const h of all) h.abort();
-      await Promise.allSettled(all.map((h) => h.promise));
-    }
+  private async settle(handles: readonly TaskHandle<unknown>[]): Promise<void> {
+    await Promise.allSettled(handles.map((handle) => handle.promise));
   }
 }

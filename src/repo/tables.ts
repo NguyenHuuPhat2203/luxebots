@@ -1,138 +1,100 @@
-/**
- * A page of rows of a data file, as text: CSV and TSV (`std/csv.ts`), an Excel workbook's sheet (`std/xlsx.ts`), Parquet
- * (`hyparquet`) and a SQLite file's table (`sqlite.ts`). A file is read through and never held whole, so its size is no limit; a Parquet file is read only where
- * the page is.
- */
 import { createReadStream } from "node:fs";
 import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from "node:zlib";
 import type { Compressors, ParquetParsers } from "hyparquet";
-import { errorText } from "../std/compat.ts";
 import { CsvReader, separatorOf } from "../std/csv.ts";
-import { type Rows, Workbook, XlsxError } from "../std/xlsx.ts";
-import { eachRow, readSqlite, SQLITE } from "./sqlite.ts";
+import { errorText } from "../std/errors.ts";
+import { type RowSink, Workbook, XlsxError } from "../std/xlsx.ts";
+import {
+  DELIMITED_EXTENSIONS,
+  endingIn,
+  PARQUET_EXTENSIONS,
+  WORKBOOK_EXTENSIONS,
+} from "./file_kinds.ts";
+import { eachRow, readSqlite, SQLITE_FILE } from "./sqlite.ts";
 
-/** What can be read as a table. */
-export const TABLE = /\.(csv|tsv|xlsx|xlsm|parquet|db|sqlite3?)$/i;
-
-/** Some rows of a table, and how many it has. */
 export interface Table {
   columns: string[];
   rows: string[][];
   total: number;
-  /** a workbook's sheets or a database's tables and views, and the one these rows are of */
   sheets?: string[];
   sheet?: string;
 }
 
-/** The most columns of a Parquet file whose values are read: what is drawn. */
-const WIDE = 100;
-/** The rows of a Parquet file held at once while all of them are read. */
-const STEP = 50_000;
+interface PageSpan {
+  readonly from: number;
+  readonly count: number;
+  readonly sheet: string;
+}
 
-/** The rows from `from` on, `count` of them, of those handed to `add` one by one; the first is the columns' names. */
-class Page implements Rows {
+export interface TableRequest {
+  readonly from: number;
+  readonly count: number;
+  readonly sheet?: string;
+}
+
+interface TableKind {
+  readonly extensions: RegExp;
+  readonly readPage: (file: string, span: PageSpan) => Promise<Table | string>;
+  readonly readAll: (file: string, rows: RowSink, sheet: string) => Promise<string | null>;
+}
+
+const MAX_PARQUET_COLUMNS: number = 100;
+const PARQUET_BATCH_ROWS: number = 50_000;
+const CSV_CHUNK_BYTES: number = 1 << 20;
+const MS_PER_DAY: bigint = 86_400_000n;
+const US_PER_MS: bigint = 1000n;
+const NS_PER_MS: bigint = 1_000_000n;
+const TIME_TEXT_CHARS: number = 9;
+
+class PageCollector implements RowSink {
   readonly rows: string[][] = [];
   private names: string[] | null = null;
-  private total = 0;
-  private wide = 0;
-  private readonly from: number;
-  private readonly count: number;
+  private total: number = 0;
+  private widest: number = 0;
+  private readonly span: PageSpan;
 
-  constructor(from: number, count: number) {
-    this.from = from;
-    this.count = count;
+  constructor(span: PageSpan) {
+    this.span = span;
   }
 
-  /** Whether the next row is one of the page, or the names. */
-  wants(): boolean {
-    return this.names === null || (this.total >= this.from && this.total < this.from + this.count);
+  isWanted(): boolean {
+    const { from, count } = this.span;
+    return this.names === null || (this.total >= from && this.total < from + count);
   }
 
   add(row: string[]): void {
     const { names } = this;
     if (names === null) this.names = row;
-    else if (this.wants()) this.rows.push(row);
-    this.wide = Math.max(this.wide, row.length);
+    else if (this.isWanted()) this.rows.push(row);
+    this.widest = Math.max(this.widest, row.length);
     if (names !== null) this.total++;
   }
 
-  /** A row of `wide` columns that is not wanted. */
-  pass(wide: number): void {
-    this.wide = Math.max(this.wide, wide);
+  skip(width: number): void {
+    this.widest = Math.max(this.widest, width);
     this.total++;
   }
 
-  /** Null: there was no row. A column past the last name (a title stands over the table) has an empty one. */
   table(): Table | null {
-    const names = this.names;
+    const names: string[] | null = this.names;
     if (names === null) return null;
-    const columns = Array.from({ length: this.wide }, (_, i) => names[i] ?? "");
+    const columns: string[] = Array.from({ length: this.widest }, (_, i) => names[i] ?? "");
     return { columns, rows: this.rows, total: this.total };
   }
 }
 
-/**
- * `count` rows of the table in the file `at` from row `from` on (0 is the first under the columns' names); `sheet`: which
- * one of a workbook, or which table of a database ("" or one it has not: the first). A string says why it is no table.
- * ponytail: a CSV and a sheet are read from their start for every page (a second or so for 100 MB); keep offsets if that is felt.
- */
-export async function readTable(
-  at: string,
-  from: number,
-  count: number,
-  sheet = "",
-): Promise<Table | string> {
-  const page = new Page(from, count);
-  if (/\.parquet$/i.test(at)) return parquet(at, from, count);
-  if (SQLITE.test(at)) return readSqlite(at, sheet, from, count);
-  if (!/\.xls[xm]$/i.test(at))
-    return (await csv(at, page)) ?? page.table() ?? "This file is empty.";
-  try {
-    return await Workbook.with(at, async (book) => {
-      const { sheets } = book;
-      const shown = sheets.includes(sheet) ? sheet : sheets[0];
-      await book.rows(shown, page);
-      return { ...(page.table() ?? { columns: [], rows: [], total: 0 }), sheets, sheet: shown };
-    });
-  } catch (e) {
-    return e instanceof XlsxError ? e.message : `This workbook could not be read: ${errorText(e)}`;
-  }
-}
-
-/** Every row of a table goes to `rows`, the columns' names first (`sheet` as `readTable` takes it); a string says why they could not. */
-export async function readAll(at: string, rows: Rows, sheet = ""): Promise<string | null> {
-  if (SQLITE.test(at)) return eachRow(at, sheet, (row) => rows.add(row));
-  if (/\.parquet$/i.test(at)) {
-    for (let from = 0, total = 1; from < total; from += STEP) {
-      const got = await parquet(at, from, STEP);
-      if (typeof got === "string") return got;
-      if (from === 0) rows.add(got.columns.slice(0, WIDE));
-      for (const row of got.rows) rows.add(row);
-      total = got.total;
-    }
-    return null;
-  }
-  if (!/\.xls[xm]$/i.test(at)) return csv(at, rows);
-  try {
-    await Workbook.with(at, (book) =>
-      book.rows(book.sheets.includes(sheet) ? sheet : book.sheets[0], rows),
-    );
-    return null;
-  } catch (e) {
-    if (!(e instanceof XlsxError)) throw e;
-    return e.message;
-  }
-}
-
-/** The rows of a CSV or TSV file go to `page`; a string says why they could not. */
-async function csv(at: string, page: Pick<Rows, "add">): Promise<string | null> {
+async function readDelimited(file: string, rows: Pick<RowSink, "add">): Promise<string | null> {
   let reader: CsvReader | null = null;
-  for await (const chunk of createReadStream(at, { encoding: "utf-8", highWaterMark: 1 << 20 })) {
-    let text = chunk as string;
+  const chunks: AsyncIterable<string> = createReadStream(file, {
+    encoding: "utf-8",
+    highWaterMark: CSV_CHUNK_BYTES,
+  });
+  for await (const chunk of chunks) {
+    let text: string = chunk;
     if (reader === null) {
       if (text.includes("\0")) return "This file is not UTF-8 text.";
       if (text.startsWith("\uFEFF")) text = text.slice(1);
-      reader = new CsvReader(separatorOf(text), (row) => page.add(row));
+      reader = new CsvReader(separatorOf(text), (row) => rows.add(row));
     }
     reader.push(text);
   }
@@ -140,75 +102,165 @@ async function csv(at: string, page: Pick<Rows, "add">): Promise<string | null> 
   return null;
 }
 
-/** How the pages of a Parquet file may be packed, beside Snappy, which `hyparquet` unpacks itself. */
-const PACKED: Compressors = {
-  GZIP: (b) => gunzipSync(b),
-  BROTLI: (b) => brotliDecompressSync(b),
-  ZSTD: (b) => zstdDecompressSync(b),
-};
-
-/** A moment (UTC) as text; `rest`: the digits after its milliseconds. */
-function moment(ms: bigint, rest: string): string {
-  const d = new Date(Number(ms));
-  if (Number.isNaN(d.getTime())) return `${ms} ms`;
-  const [day, time] = d.toISOString().slice(0, -1).split("T");
-  return `${day} ${(time + rest).replace(/\.0+$/, "")}`;
-}
-/** `n` split into whole `by`s, rounded down, and what is left. */
-const split = (n: bigint, by: bigint): [bigint, bigint] => {
-  const left = ((n % by) + by) % by;
-  return [(n - left) / by, left];
-};
-const AS_TEXT: Partial<ParquetParsers> = {
-  dateFromDays: (days) => moment(BigInt(days) * 86_400_000n, "").slice(0, -9),
-  timestampFromMilliseconds: (ms) => moment(ms, ""),
-  timestampFromMicroseconds: (us) => {
-    const [ms, left] = split(us, 1000n);
-    return moment(ms, String(left).padStart(3, "0"));
-  },
-  timestampFromNanoseconds: (ns) => {
-    const [ms, left] = split(ns, 1_000_000n);
-    return moment(ms, String(left).padStart(6, "0"));
-  },
-};
-
-/** A value of a Parquet file as a cell's text. */
-function cellOf(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  if (v instanceof Date) return v.toISOString();
-  if (v instanceof Uint8Array || (typeof v === "string" && v.includes("\0"))) return "(bytes)";
-  if (typeof v !== "object") return String(v);
-  return JSON.stringify(v, (_, x) => (typeof x === "bigint" ? String(x) : x));
+async function delimitedPage(file: string, span: PageSpan): Promise<Table | string> {
+  const page: PageCollector = new PageCollector(span);
+  return (await readDelimited(file, page)) ?? page.table() ?? "This file is empty.";
 }
 
-async function parquet(at: string, from: number, count: number): Promise<Table | string> {
-  const { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects, parquetSchema } =
-    await import("hyparquet"); // only a Parquet file needs it
+const shownSheet = (sheets: readonly string[], sheet: string): string =>
+  sheets.includes(sheet) ? sheet : sheets[0];
+
+async function workbookPage(file: string, span: PageSpan): Promise<Table | string> {
+  const page: PageCollector = new PageCollector(span);
   try {
-    const file = await asyncBufferFromFile(at);
-    const metadata = await parquetMetadataAsync(file);
-    const columns = parquetSchema(metadata).children.map((c) => c.element.name);
-    const total = Number(metadata.num_rows);
-    const read = columns.slice(0, WIDE);
-    const rows =
+    return await Workbook.use(file, async (book) => {
+      const { sheets } = book;
+      const sheet: string = shownSheet(sheets, span.sheet);
+      await book.rows(sheet, page);
+      return { ...(page.table() ?? { columns: [], rows: [], total: 0 }), sheets, sheet };
+    });
+  } catch (error) {
+    return error instanceof XlsxError
+      ? error.message
+      : `This workbook could not be read: ${errorText(error)}`;
+  }
+}
+
+async function readWholeSheet(file: string, rows: RowSink, sheet: string): Promise<string | null> {
+  try {
+    await Workbook.use(file, (book) => book.rows(shownSheet(book.sheets, sheet), rows));
+    return null;
+  } catch (error) {
+    if (!(error instanceof XlsxError)) throw error;
+    return error.message;
+  }
+}
+
+const PARQUET_COMPRESSORS: Compressors = {
+  GZIP: (bytes: Uint8Array) => gunzipSync(bytes),
+  BROTLI: (bytes: Uint8Array) => brotliDecompressSync(bytes),
+  ZSTD: (bytes: Uint8Array) => zstdDecompressSync(bytes),
+};
+
+function utcText(milliseconds: bigint, finerDigits: string): string {
+  const moment: Date = new Date(Number(milliseconds));
+  if (Number.isNaN(moment.getTime())) return `${milliseconds} ms`;
+  const [day, time] = moment.toISOString().slice(0, -1).split("T");
+  return `${day} ${(time + finerDigits).replace(/\.0+$/, "")}`;
+}
+
+function finerThanMilliseconds(value: bigint, perMillisecond: bigint, digits: number): string {
+  const rest: bigint = ((value % perMillisecond) + perMillisecond) % perMillisecond;
+  return utcText((value - rest) / perMillisecond, String(rest).padStart(digits, "0"));
+}
+
+const PARQUET_PARSERS: Partial<ParquetParsers> = {
+  dateFromDays: (days: number) => utcText(BigInt(days) * MS_PER_DAY, "").slice(0, -TIME_TEXT_CHARS),
+  timestampFromMilliseconds: (milliseconds: bigint) => utcText(milliseconds, ""),
+  timestampFromMicroseconds: (microseconds: bigint) =>
+    finerThanMilliseconds(microseconds, US_PER_MS, 3),
+  timestampFromNanoseconds: (nanoseconds: bigint) =>
+    finerThanMilliseconds(nanoseconds, NS_PER_MS, 6),
+};
+
+function cellText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (value instanceof Date) return value.toISOString();
+  if (value instanceof Uint8Array || (typeof value === "string" && value.includes("\0"))) {
+    return "(bytes)";
+  }
+  if (typeof value !== "object") return String(value);
+  return JSON.stringify(value, (_, nested) =>
+    typeof nested === "bigint" ? String(nested) : nested,
+  );
+}
+
+function parquetRefusal(error: unknown): string {
+  const why: string = errorText(error);
+  const codec: string | undefined = /unsupported compression codec: (\w+)/.exec(why)?.[1];
+  return codec
+    ? `This Parquet file is compressed with ${codec}, which cannot be read here. The agent can save a copy with snappy.`
+    : `This Parquet file could not be read: ${why}`;
+}
+
+async function parquetPage(file: string, { from, count }: PageSpan): Promise<Table | string> {
+  const { asyncBufferFromFile, parquetMetadataAsync, parquetReadObjects, parquetSchema } =
+    await import("hyparquet");
+  try {
+    const buffer = await asyncBufferFromFile(file);
+    const metadata = await parquetMetadataAsync(buffer);
+    const columns: string[] = parquetSchema(metadata).children.map((child) => child.element.name);
+    const total: number = Number(metadata.num_rows);
+    const read: string[] = columns.slice(0, MAX_PARQUET_COLUMNS);
+    const rows: Record<string, unknown>[] =
       from >= total || columns.length === 0
         ? []
         : await parquetReadObjects({
-            file,
+            file: buffer,
             metadata,
             columns: read,
             rowStart: from,
             rowEnd: Math.min(from + count, total),
-            compressors: PACKED,
-            parsers: AS_TEXT,
+            compressors: PARQUET_COMPRESSORS,
+            parsers: PARQUET_PARSERS,
             useOffsetIndex: true,
           });
-    return { columns, rows: rows.map((r) => read.map((c) => cellOf(r[c]))), total };
-  } catch (e) {
-    const why = errorText(e);
-    const packed = /unsupported compression codec: (\w+)/.exec(why)?.[1];
-    return packed
-      ? `This Parquet file is compressed with ${packed}, which cannot be read here. The agent can save a copy with snappy.`
-      : `This Parquet file could not be read: ${why}`;
+    return { columns, rows: rows.map((row) => read.map((name) => cellText(row[name]))), total };
+  } catch (error) {
+    return parquetRefusal(error);
   }
+}
+
+async function readWholeParquet(file: string, rows: RowSink): Promise<string | null> {
+  let total: number = 1;
+  for (let from = 0; from < total; from += PARQUET_BATCH_ROWS) {
+    const page: Table | string = await parquetPage(file, {
+      from,
+      count: PARQUET_BATCH_ROWS,
+      sheet: "",
+    });
+    if (typeof page === "string") return page;
+    if (from === 0) rows.add(page.columns.slice(0, MAX_PARQUET_COLUMNS));
+    for (const row of page.rows) rows.add(row);
+    total = page.total;
+  }
+  return null;
+}
+
+const DELIMITED: TableKind = {
+  extensions: endingIn(DELIMITED_EXTENSIONS),
+  readPage: delimitedPage,
+  readAll: readDelimited,
+};
+
+const TABLE_KINDS: readonly TableKind[] = [
+  DELIMITED,
+  { extensions: endingIn(WORKBOOK_EXTENSIONS), readPage: workbookPage, readAll: readWholeSheet },
+  { extensions: endingIn(PARQUET_EXTENSIONS), readPage: parquetPage, readAll: readWholeParquet },
+  {
+    extensions: SQLITE_FILE,
+    readPage: readSqlite,
+    readAll: (file: string, rows: RowSink, sheet: string) =>
+      eachRow(file, sheet, (row) => rows.add(row)),
+  },
+];
+
+export const TABLE_FILE: RegExp = new RegExp(
+  TABLE_KINDS.map((kind) => kind.extensions.source).join("|"),
+  "i",
+);
+
+function kindOf(file: string): TableKind {
+  return TABLE_KINDS.find((kind) => kind.extensions.test(file)) ?? DELIMITED;
+}
+
+export function readTable(
+  file: string,
+  { from, count, sheet = "" }: TableRequest,
+): Promise<Table | string> {
+  return kindOf(file).readPage(file, { from, count, sheet });
+}
+
+export function readAll(file: string, rows: RowSink, sheet: string = ""): Promise<string | null> {
+  return kindOf(file).readAll(file, rows, sheet);
 }

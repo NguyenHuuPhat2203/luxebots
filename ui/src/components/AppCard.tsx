@@ -1,78 +1,85 @@
-// One chat app's card of the Connections tab: its steps to connect a bot, then, once connected, who waits for the owner's
-// Allow and who can talk. A personal install and a company server differ in who may talk (an owner, or members mapped to
-// server users), so each has its own card body over the shared shell.
-import type { ReactNode } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import type { BotStatus } from "../../../src/core/wire.ts";
 import {
-  ago,
   CARD_POLL_MS,
+  type CardAction,
   type CardProps,
-  type Run,
   TabStatus,
+  timeAgo,
   useOpen,
   usePoll,
   useRun,
 } from "../shared.tsx";
 import FieldForm from "./FieldForm.tsx";
 
-/** What the card says of an app it knows: how to get a bot token, how to reach the bot once it is on (`serverReach`: on a company server), and what its token field asks for when that is not "<label> bot token". Any other app gets the generic steps. */
-const APPS: Record<
-  string,
-  {
-    steps: ReactNode[];
-    reach?: string;
-    serverReach?: string;
-    token?: { label: string; placeholder: string };
-  }
-> = {
+type AppGuide = {
+  steps: Readonly<Record<string, ReactNode>>;
+  reach?: string;
+  serverReach?: string;
+  token?: { label: string; placeholder: string };
+};
+
+const APP_GUIDES: Readonly<Record<string, AppGuide>> = {
   telegram: {
-    steps: [
-      <>
-        Open{" "}
-        <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">
-          @BotFather
-        </a>{" "}
-        in Telegram and send <code>/newbot</code>.
-      </>,
-      <>Copy the token it gives you and paste it below.</>,
-    ],
+    steps: {
+      newBot: (
+        <>
+          Open{" "}
+          <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">
+            @BotFather
+          </a>{" "}
+          in Telegram and send <code>/newbot</code>.
+        </>
+      ),
+      pasteToken: <>Copy the token it gives you and paste it below.</>,
+    },
   },
   discord: {
-    steps: [
-      <>
-        Open the{" "}
-        <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">
-          Developer Portal
-        </a>{" "}
-        and make a New Application.
-      </>,
-      <>
-        Bot, then Reset Token: copy it and paste it below. Turn on Message Content Intent there too,
-        so a thread goes on without a mention. No Interactions Endpoint URL is needed.
-      </>,
-    ],
+    steps: {
+      newApplication: (
+        <>
+          Open the{" "}
+          <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer">
+            Developer Portal
+          </a>{" "}
+          and make a New Application.
+        </>
+      ),
+      resetToken: (
+        <>
+          Bot, then Reset Token: copy it and paste it below. Turn on Message Content Intent there
+          too, so a thread goes on without a mention. No Interactions Endpoint URL is needed.
+        </>
+      ),
+    },
     reach:
       ": invite it, then message it. Mentioned in a server channel it answers in a thread, reading only; in a channel added with /discord channel add <id> it writes code for the people you allowed.",
   },
   slack: {
-    steps: [
-      <>
-        Open{" "}
-        <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">
-          Your Apps
-        </a>
-        , Create New App, From a manifest, and paste <code>docs/slack-app-manifest.json</code> of
-        luxebots. Install the app to your workspace.
-      </>,
-      <>
-        Basic Information, App-Level Tokens: generate one with the <code>connections:write</code>{" "}
-        scope and copy it (<code>xapp-…</code>).
-      </>,
-      <>
-        Install App: copy the Bot User OAuth Token (<code>xoxb-…</code>). Paste both below, with a
-        space between.
-      </>,
-    ],
+    steps: {
+      createApp: (
+        <>
+          Open{" "}
+          <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer">
+            Your Apps
+          </a>
+          , Create New App, From a manifest, and paste <code>docs/slack-app-manifest.json</code> of
+          luxebots. Install the app to your workspace.
+        </>
+      ),
+      appToken: (
+        <>
+          Basic Information, App-Level Tokens: generate one with the <code>connections:write</code>{" "}
+          scope and copy it (<code>xapp-…</code>).
+        </>
+      ),
+      botToken: (
+        <>
+          Install App: copy the Bot User OAuth Token (<code>xoxb-…</code>). Paste both below, with a
+          space between.
+        </>
+      ),
+    },
     reach:
       ". Find the bot under Apps in Slack and message it (commands go through /lux). In a channel, anyone may @mention it (read-only thread); in a channel opened with /slack channel add <channel id>, allowed users have code written.",
     serverReach:
@@ -80,149 +87,131 @@ const APPS: Record<
     token: { label: "Slack app-level and bot tokens", placeholder: "xapp-… xoxb-…" },
   },
 };
-type App = (typeof APPS)[string];
-const GENERIC: App = {
-  steps: [<>Make a bot in the app, copy its token and paste it below.</>],
+const GENERIC_GUIDE: AppGuide = {
+  steps: { makeBot: <>Make a bot in the app, copy its token and paste it below.</> },
 };
 
-type Kit = { s: BotStatus; ctl: Run };
+type ConnectedBot = { bot: BotStatus; command: CardAction };
 
-/** One chat app: connects a bot (the token goes only to POST /api/connections/<app>; the field clears once the server answered). Every
- *  button runs the same `/<app> <command>` the chat command does, one at a time (`busy` locks them until the answer),
- *  and the server's answer or its reason for refusing shows under the card. A card is polled (`reload`) only while it is open. */
-export default function AppCard({ s, reload }: { s: BotStatus; reload: () => void }) {
-  const a = APPS[s.app] ?? GENERIC;
-  const ctl = useRun(`/api/connections/${s.app}`, reload);
+type AppCardProps = { bot: BotStatus; reload: () => void };
+
+export default function AppCard({ bot, reload }: AppCardProps): ReactNode {
+  const guide = APP_GUIDES[bot.app] ?? GENERIC_GUIDE;
+  const command = useRun(`/api/connections/${bot.app}`, reload);
   const card = useOpen();
-  usePoll(reload, card.open && s.connected ? CARD_POLL_MS : 0);
-  if (!s.connected) return <ConnectApp s={s} app={a} ctl={ctl} card={card.props} />;
-  const kit: Kit = { s, ctl };
-  return s.users !== undefined ? (
+  usePoll(reload, card.open && bot.connected ? CARD_POLL_MS : 0);
+  if (!bot.connected)
+    return <ConnectApp bot={bot} guide={guide} command={command} card={card.props} />;
+  const connected: ConnectedBot = { bot, command };
+  return bot.users !== undefined ? (
     <ServerApp
-      kit={kit}
-      users={s.users}
-      reach={a.serverReach ?? a.reach}
-      reply={ctl.reply}
+      connected={connected}
+      users={bot.users}
+      reach={guide.serverReach ?? guide.reach}
       card={card.props}
     />
   ) : (
-    <PersonalApp kit={kit} reach={a.reach} reply={ctl.reply} card={card.props} />
+    <PersonalApp connected={connected} reach={guide.reach} card={card.props} />
   );
 }
 
-/** An app with no bot yet: how to make one, and the token field. */
-function ConnectApp(p: { s: BotStatus; app: App; ctl: Run; card: CardProps }) {
-  const { s, ctl } = p;
+type ConnectAppProps = {
+  bot: BotStatus;
+  guide: AppGuide;
+  command: CardAction;
+  card: CardProps;
+};
+
+function ConnectApp({ bot, guide, command, card }: ConnectAppProps): ReactNode {
   return (
-    <details className="card" {...p.card}>
+    <details className="card" {...card}>
       <summary>
         <h3>
-          {s.label} <small>not connected</small>
+          {bot.label} <small>not connected</small>
         </h3>
       </summary>
       <ol>
-        {p.app.steps.map((step, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of steps, never reordered
-          <li key={i}>{step}</li>
+        {Object.entries(guide.steps).map(([name, step]) => (
+          <li key={name}>{step}</li>
         ))}
       </ol>
       <FieldForm
         fields={[
           {
-            ...(p.app.token ?? { label: `${s.label} bot token`, placeholder: "Bot token" }),
+            ...(guide.token ?? { label: `${bot.label} bot token`, placeholder: "Bot token" }),
             type: "password",
           },
         ]}
-        submit={ctl.label("token", "Connect")}
+        submit={command.label("token", "Connect")}
         primary
-        busy={!!ctl.busy}
-        send={([token]) => ctl.run(`token ${token}`, "token")}
+        busy={!!command.busy}
+        send={([token]: string[]): Promise<boolean> => command.run(`token ${token}`, "token")}
       />
-      <TabStatus error="" loading={false} reply={ctl.reply} />
+      <TabStatus error="" loading={false} reply={command.reply} />
     </details>
   );
 }
 
-/** What every connected card has: its head, the bot's link, the Bot switch, who waits for an Allow, who can talk (`rows`,
- *  each kind's own), then each kind's extras and the Disconnect. */
-function Shell(p: {
-  kit: Kit;
+type ShellProps = {
+  connected: ConnectedBot;
   reach: string | undefined;
-  reply: string;
   card: CardProps;
   switches?: ReactNode;
   rows: ReactNode;
   extra?: ReactNode;
-}) {
-  const { s, ctl } = p.kit;
-  const { run } = ctl;
-  const busy = !!ctl.busy;
+};
+
+function ConnectedCard({ connected, reach, card, switches, rows, extra }: ShellProps): ReactNode {
+  const { bot, command } = connected;
+  const { run, reply } = command;
+  const isBusy = !!command.busy;
   return (
-    <details className="card" open={s.requests.length > 0 || !!s.error} {...p.card}>
+    <details className="card" open={bot.requests.length > 0 || !!bot.error} {...card}>
       <summary>
         <h3>
-          {s.label} {s.name && <small>@{s.name}</small>}
-          <small>{s.error ? `error: ${s.error}` : s.on ? "on" : "off"}</small>
+          {bot.label} {bot.name && <small>@{bot.name}</small>}
+          <small>{stateOf(bot)}</small>
         </h3>
       </summary>
       <p className="note">
-        {s.link ? (
-          <a href={s.link} target="_blank" rel="noreferrer">
+        {bot.link ? (
+          <a href={bot.link} target="_blank" rel="noreferrer">
             Bot link
           </a>
         ) : (
           "Bot link not known yet"
         )}
-        {p.reach}
+        {reach}
       </p>
       <div className="row">
         <label>
           <input
             type="checkbox"
-            checked={s.on}
-            disabled={busy}
-            onChange={(e) => run(e.target.checked ? "on" : "off")}
+            checked={bot.on}
+            disabled={isBusy}
+            onChange={(event: ChangeEvent<HTMLInputElement>): Promise<boolean> =>
+              run(event.target.checked ? "on" : "off")
+            }
           />{" "}
           Bot
         </label>
-        {p.switches}
+        {switches}
       </div>
-      {s.requests.length > 0 && <h4>Waiting for you</h4>}
-      <ul className="card-list" hidden={s.requests.length === 0}>
-        {s.requests.map((r) => (
-          <li key={r.id}>
-            <span>{r.name}</span>
-            <small>{r.text}</small>
-            <time>{ago(r.at)}</time>
-            <div>
-              <button type="button" disabled={busy} onClick={() => run(`ignore ${r.id}`)}>
-                Ignore
-              </button>
-              <button
-                type="button"
-                className="primary"
-                disabled={busy}
-                onClick={() => run(`allow ${r.id}`)}
-              >
-                Allow
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
+      <AccessRequests connected={connected} />
       <h4>
-        Can talk <small>{s.allow.length || "nobody yet"}</small>
+        Can talk <small>{bot.allow.length || "nobody yet"}</small>
       </h4>
-      <ul className="card-list" hidden={s.allow.length === 0}>
-        {p.rows}
+      <ul className="card-list" hidden={bot.allow.length === 0}>
+        {rows}
       </ul>
-      {p.extra}
-      <TabStatus error="" loading={false} reply={p.reply} />
+      {extra}
+      <TabStatus error="" loading={false} reply={reply} />
       <button
         type="button"
-        disabled={busy}
+        disabled={isBusy}
         onClick={() =>
-          confirm(`Disconnect ${s.label}? Its users stay for the next token.`) && run("disconnect")
+          confirm(`Disconnect ${bot.label}? Its users stay for the next token.`) &&
+          run("disconnect")
         }
       >
         Disconnect
@@ -231,30 +220,77 @@ function Shell(p: {
   );
 }
 
-/** A personal install: one of the people who may talk is its owner, whose chat has the commands, the slips and the reports. */
-function PersonalApp(p: { kit: Kit; reach: string | undefined; reply: string; card: CardProps }) {
-  const { s, ctl } = p.kit;
-  const { run } = ctl;
-  const busy = !!ctl.busy;
+function stateOf(bot: BotStatus): string {
+  if (bot.error) return `error: ${bot.error}`;
+  return bot.on ? "on" : "off";
+}
+
+function AccessRequests({ connected }: { connected: ConnectedBot }): ReactNode {
+  const { bot, command } = connected;
+  const { run } = command;
+  const isBusy = !!command.busy;
   return (
-    <Shell
-      {...p}
+    <>
+      {bot.requests.length > 0 && <h4>Waiting for you</h4>}
+      <ul className="card-list" hidden={bot.requests.length === 0}>
+        {bot.requests.map((request) => (
+          <li key={request.id}>
+            <span>{request.name}</span>
+            <small>{request.text}</small>
+            <time>{timeAgo(request.at)}</time>
+            <div>
+              <button type="button" disabled={isBusy} onClick={() => run(`ignore ${request.id}`)}>
+                Ignore
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={isBusy}
+                onClick={() => run(`allow ${request.id}`)}
+              >
+                Allow
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+type PersonalAppProps = {
+  connected: ConnectedBot;
+  reach: string | undefined;
+  card: CardProps;
+};
+
+function PersonalApp({ connected, reach, card }: PersonalAppProps): ReactNode {
+  const { bot, command } = connected;
+  const { run } = command;
+  const isBusy = !!command.busy;
+  return (
+    <ConnectedCard
+      connected={connected}
+      reach={reach}
+      card={card}
       switches={
         <label>
           <input
             type="checkbox"
-            checked={s.reports}
-            disabled={busy}
-            onChange={(e) => run(`reports ${e.target.checked ? "on" : "off"}`)}
+            checked={bot.reports}
+            disabled={isBusy}
+            onChange={(event: ChangeEvent<HTMLInputElement>): Promise<boolean> =>
+              run(`reports ${event.target.checked ? "on" : "off"}`)
+            }
           />{" "}
           Reports
         </label>
       }
-      rows={s.allow.map((u) => (
-        <li key={u.id}>
-          <span>{u.name || u.id}</span>
-          <small>{u.id}</small>
-          {u.id === s.owner && (
+      rows={bot.allow.map((user) => (
+        <li key={user.id}>
+          <span>{user.name || user.id}</span>
+          <small>{user.id}</small>
+          {user.id === bot.owner && (
             <small className="owner" title="Its chat has the commands, the slips and the reports">
               Owner
             </small>
@@ -262,12 +298,12 @@ function PersonalApp(p: { kit: Kit; reach: string | undefined; reply: string; ca
           <div>
             <button
               type="button"
-              disabled={busy}
-              onClick={() => run(u.id === s.owner ? "owner none" : `owner ${u.id}`)}
+              disabled={isBusy}
+              onClick={() => run(user.id === bot.owner ? "owner none" : `owner ${user.id}`)}
             >
-              {u.id === s.owner ? "Clear owner" : "Make owner"}
+              {user.id === bot.owner ? "Clear owner" : "Make owner"}
             </button>
-            <button type="button" disabled={busy} onClick={() => run(`deny ${u.id}`)}>
+            <button type="button" disabled={isBusy} onClick={() => run(`deny ${user.id}`)}>
               Remove
             </button>
           </div>
@@ -277,37 +313,36 @@ function PersonalApp(p: { kit: Kit; reach: string | undefined; reply: string; ca
   );
 }
 
-/** A company server: the people who may talk are mapped to server users (`users`: member id to username). */
-function ServerApp(p: {
-  kit: Kit;
+type ServerAppProps = {
+  connected: ConnectedBot;
   users: Readonly<Record<string, string>>;
   reach: string | undefined;
-  reply: string;
   card: CardProps;
-}) {
-  const { s, ctl } = p.kit;
-  const { run } = ctl;
-  const busy = !!ctl.busy;
+};
+
+function ServerApp({ connected, users, reach, card }: ServerAppProps): ReactNode {
+  const { bot, command } = connected;
+  const { run, label } = command;
+  const isBusy = !!command.busy;
   return (
-    <Shell
-      kit={p.kit}
-      reach={p.reach}
-      reply={p.reply}
-      card={p.card}
-      rows={s.allow.map((u) => {
-        const mapped = p.users[u.id];
+    <ConnectedCard
+      connected={connected}
+      reach={reach}
+      card={card}
+      rows={bot.allow.map((user) => {
+        const mapped = users[user.id];
         return (
-          <li key={u.id}>
-            <span>{u.name || u.id}</span>
-            <small>{u.id}</small>
+          <li key={user.id}>
+            <span>{user.name || user.id}</span>
+            <small>{user.id}</small>
             <small>{mapped ? `server user: ${mapped}` : "not mapped to a server user"}</small>
             <div>
               {mapped && (
-                <button type="button" disabled={busy} onClick={() => run(`map ${u.id} none`)}>
+                <button type="button" disabled={isBusy} onClick={() => run(`map ${user.id} none`)}>
                   Unmap
                 </button>
               )}
-              <button type="button" disabled={busy} onClick={() => run(`deny ${u.id}`)}>
+              <button type="button" disabled={isBusy} onClick={() => run(`deny ${user.id}`)}>
                 Remove
               </button>
             </div>
@@ -320,9 +355,11 @@ function ServerApp(p: {
             { label: "Slack member id", placeholder: "Member id (U…)" },
             { label: "Server user", placeholder: "Server username" },
           ]}
-          submit={ctl.label("map", "Map user")}
-          busy={busy}
-          send={([id, user]) => run(`map ${id.trim()} ${user.trim()}`, "map")}
+          submit={label("map", "Map user")}
+          busy={isBusy}
+          send={([memberId, user]: string[]): Promise<boolean> =>
+            run(`map ${memberId.trim()} ${user.trim()}`, "map")
+          }
         />
       }
     />

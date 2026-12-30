@@ -1,102 +1,147 @@
-/** The tables of a database as an ERD in Mermaid's words: what is declared, and what the names of the columns suggest. Pure. */
 import type { TableShape } from "./sqlite.ts";
 
-/** Past this many columns in all, only those that lead to another table are drawn: more cannot be read. */
-const MOST = 250;
+const MAX_DRAWN_COLUMNS: number = 250;
+const UNREADABLE_IN_QUOTES: RegExp = /["%\\\p{Cc}]/gu;
 
-/** A line between two tables: `columns` of `from` name a row of `to`. `guess`: nobody declared it. */
+type Column = TableShape["columns"][number];
+
 interface Link {
   readonly from: TableShape;
-  readonly to: TableShape;
+  readonly target: TableShape;
   readonly columns: readonly string[];
-  readonly guess: boolean;
+  readonly isGuess: boolean;
 }
 
-const low = (s: string) => s.toLowerCase();
-const same = (a: string, b: string) => low(a) === low(b);
-/** One of the things a table is named after: `tbl_categories` holds a `category`. */
-const single = (s: string) =>
-  low(s)
+interface KeyedTable {
+  readonly table: TableShape;
+  readonly key: Column;
+}
+
+const isSameName = (first: string, second: string): boolean =>
+  first.toLowerCase() === second.toLowerCase();
+
+const singularOf = (name: string): string =>
+  name
+    .toLowerCase()
     .replace(/^(tbl|dim|fact|fct|stg)_/, "")
     .replace(/ies$/, "y")
     .replace(/(ss|x|ch|sh)es$/, "$1")
     .replace(/([^s])s$/, "$1");
-/** What a column is named after when it names a row: `customer_id`, `customerId` and `id_customer` a `customer`; null: it does not look like one. */
-const named = (column: string): string | null =>
-  /^(.+?)_?(?:id|key|code)$/i.exec(column)?.[1] ?? /^id_(.+)$/i.exec(column)?.[1] ?? null;
-const whole = (type: string) => /int/i.test(type);
 
-/** The table a column seems to name a row of, by its name and by whether both are whole numbers. */
-function guessed(
-  column: { name: string; type: string },
+const referencedName = (column: string): string | null =>
+  /^(.+?)_?(?:id|key|code)$/i.exec(column)?.[1] ?? /^id_(.+)$/i.exec(column)?.[1] ?? null;
+
+const isIntegerType = (type: string): boolean => /int/i.test(type);
+
+function guessedTarget(
+  column: Column,
   own: TableShape,
-  tables: readonly TableShape[],
+  keyed: readonly KeyedTable[],
 ): TableShape | null {
-  const after = named(column.name);
-  const others = tables.flatMap((t) => {
-    const key = t.columns.filter((c) => c.pk);
-    return t !== own && key.length === 1 && whole(key[0].type) === whole(column.type)
-      ? [{ t, key: key[0].name }]
-      : [];
+  const after: string | null = referencedName(column.name);
+  const others: KeyedTable[] = keyed.filter(
+    ({ table, key }) => table !== own && isIntegerType(key.type) === isIntegerType(column.type),
+  );
+  const byTable: KeyedTable[] = others.filter(
+    ({ table }) => after !== null && singularOf(table.name) === singularOf(after),
+  );
+  const byKey: KeyedTable[] = others.filter(
+    ({ key }) => !isSameName(key.name, "id") && isSameName(key.name, column.name),
+  );
+  const found: KeyedTable[] = byTable.length > 0 ? byTable : byKey;
+  return found.length === 1 ? found[0].table : null;
+}
+
+function declaredLinks(from: TableShape, tables: readonly TableShape[]): Link[] {
+  return from.foreignKeys.flatMap((foreignKey): Link[] => {
+    const target: TableShape | undefined = tables.find((table) =>
+      isSameName(table.name, foreignKey.table),
+    );
+    return target ? [{ from, target, columns: foreignKey.columns, isGuess: false }] : [];
   });
-  const byTable = others.filter(({ t }) => after !== null && single(t.name) === single(after));
-  const byKey = others.filter(({ key }) => !same(key, "id") && same(key, column.name));
-  const found = byTable.length > 0 ? byTable : byKey;
-  return found.length === 1 ? found[0].t : null; // two that fit: neither
+}
+
+function guessedLinks(from: TableShape, keyed: readonly KeyedTable[]): Link[] {
+  const declared: Set<string> = declaredColumns(from);
+  return from.columns.flatMap((column): Link[] => {
+    const target: TableShape | null = declared.has(column.name.toLowerCase())
+      ? null
+      : guessedTarget(column, from, keyed);
+    return target ? [{ from, target, columns: [column.name], isGuess: true }] : [];
+  });
+}
+
+function declaredColumns(table: TableShape): Set<string> {
+  return new Set(
+    table.foreignKeys.flatMap((key) => key.columns.map((column) => column.toLowerCase())),
+  );
 }
 
 function linksOf(tables: readonly TableShape[]): Link[] {
-  return tables.flatMap((from) => {
-    const declared = from.refs.flatMap((r): Link[] => {
-      const to = tables.find((t) => same(t.name, r.table));
-      return to ? [{ from, to, columns: r.columns, guess: false }] : [];
-    });
-    const taken = new Set(from.refs.flatMap((r) => r.columns.map(low)));
-    const rest = from.columns.flatMap((c): Link[] => {
-      const to = taken.has(low(c.name)) ? null : guessed(c, from, tables);
-      return to ? [{ from, to, columns: [c.name], guess: true }] : [];
-    });
-    return [...declared, ...rest];
+  const keyed: KeyedTable[] = tables.flatMap((table) => {
+    const primary: Column[] = table.columns.filter((column) => column.isPrimaryKey);
+    return primary.length === 1 ? [{ table, key: primary[0] }] : [];
   });
+  return tables.flatMap((from) => [...declaredLinks(from, tables), ...guessedLinks(from, keyed)]);
 }
 
-/** A name in quotes; what Mermaid cannot read in one is a `_`. */
-const entity = (name: string) => `"${name.replace(/["%\\\p{Cc}]/gu, "_")}"`;
-const word = (name: string) => `\`${name.replace(/[`\p{Cc}]/gu, "'")}\``;
-const typed = (type: string) =>
+const entityName = (name: string): string => `"${name.replace(UNREADABLE_IN_QUOTES, "_")}"`;
+const attributeName = (name: string): string => `\`${name.replace(/[`\p{Cc}]/gu, "'")}\``;
+const attributeType = (type: string): string =>
   type
     .trim()
     .replace(/[^A-Za-z0-9_(),]+/g, "_")
     .replace(/^(?=[^A-Za-z])/, "_") || "any";
 
-/** The ERD as Mermaid's source. `keysOnly`: there are too many columns, so only the ones that lead to a table are in it. */
+function attributeLine(table: TableShape, column: Column): string {
+  const name: string = column.name.toLowerCase();
+  const isUniqueAlone: boolean =
+    !column.isPrimaryKey &&
+    table.uniqueColumnSets.some((set) => set.length === 1 && isSameName(set[0], column.name));
+  const keys: string = [
+    column.isPrimaryKey && "PK",
+    declaredColumns(table).has(name) && "FK",
+    isUniqueAlone && "UK",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return `    ${attributeType(column.type)} ${attributeName(column.name)} ${keys}`.trimEnd();
+}
+
+function entityBlock(table: TableShape, links: readonly Link[], keysOnly: boolean): string {
+  const leading: Set<string> = new Set(
+    links
+      .filter((link) => link.from === table)
+      .flatMap((link) => link.columns.map((column) => column.toLowerCase())),
+  );
+  const lines: string[] = table.columns
+    .filter((column) => !keysOnly || column.isPrimaryKey || leading.has(column.name.toLowerCase()))
+    .map((column) => attributeLine(table, column));
+  return lines.length > 0
+    ? `  ${entityName(table.name)} {\n${lines.join("\n")}\n  }`
+    : `  ${entityName(table.name)}`;
+}
+
+function relationLine(link: Link): string {
+  const names: Set<string> = new Set(link.columns.map((column) => column.toLowerCase()));
+  const own: Column[] = link.from.columns.filter((column) => names.has(column.name.toLowerCase()));
+  const isOneToOne: boolean = link.from.uniqueColumnSets.some((set) =>
+    set.every((column) => names.has(column.toLowerCase())),
+  );
+  const target: string = own.every((column) => column.isRequired) ? "||" : "|o";
+  const line: string = `${target}${link.isGuess ? ".." : "--"}${isOneToOne ? "o|" : "o{"}`;
+  const label: string = `${link.columns.join(", ")}${link.isGuess ? " (guess)" : ""}`.replace(
+    UNREADABLE_IN_QUOTES,
+    "_",
+  );
+  return `  ${entityName(link.target.name)} ${line} ${entityName(link.from.name)} : "${label}"`;
+}
+
 export function erd(tables: readonly TableShape[]): { source: string; keysOnly: boolean } {
-  const links = linksOf(tables);
-  const keysOnly = tables.reduce((n, t) => n + t.columns.length, 0) > MOST;
-  const boxes = tables.map((t) => {
-    const leads = new Set(links.filter((l) => l.from === t).flatMap((l) => l.columns.map(low)));
-    const declared = new Set(t.refs.flatMap((r) => r.columns.map(low)));
-    const lines = t.columns
-      .filter((c) => !keysOnly || c.pk || leads.has(low(c.name)))
-      .map((c) => {
-        const alone = !c.pk && t.unique.some((u) => u.length === 1 && same(u[0], c.name));
-        const keys = [c.pk && "PK", declared.has(low(c.name)) && "FK", alone && "UK"];
-        return `    ${typed(c.type)} ${word(c.name)} ${keys.filter(Boolean).join(", ")}`.trimEnd();
-      });
-    return lines.length > 0
-      ? `  ${entity(t.name)} {\n${lines.join("\n")}\n  }`
-      : `  ${entity(t.name)}`;
-  });
-  const lines = links.map((l) => {
-    const cols = l.columns.map(low);
-    const own = l.from.columns.filter((c) => cols.includes(low(c.name)));
-    const one = l.from.unique.some((u) => u.every((c) => cols.includes(low(c))));
-    const line = `${own.every((c) => c.required) ? "||" : "|o"}${l.guess ? ".." : "--"}${one ? "o|" : "o{"}`;
-    const label = `${l.columns.join(", ")}${l.guess ? " (guess)" : ""}`.replace(
-      /["%\\\p{Cc}]/gu,
-      "_",
-    );
-    return `  ${entity(l.to.name)} ${line} ${entity(l.from.name)} : "${label}"`;
-  });
+  const links: Link[] = linksOf(tables);
+  const keysOnly: boolean =
+    tables.reduce((total, table) => total + table.columns.length, 0) > MAX_DRAWN_COLUMNS;
+  const boxes: string[] = tables.map((table) => entityBlock(table, links, keysOnly));
+  const lines: string[] = links.map(relationLine);
   return { source: `${["erDiagram", ...boxes, ...lines].join("\n")}\n`, keysOnly };
 }

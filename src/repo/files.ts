@@ -1,10 +1,3 @@
-/**
- * The files of a repo as the Files pane shows and saves them: the ones `repo.ts` lists (git's, not
- * ignored, and the tables, notebooks, PDFs and pictures git ignores) and no other, so neither a path that leaves the
- * repo nor another file git ignores (`.env`, a dependency) is read or written. A save names the content it was made from: a file somebody
- * changed since is not written over. A file is made, renamed and deleted under the same limits: it is never made or moved where
- * it would not be listed.
- */
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -17,174 +10,236 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { errorText, isFile, isOSError, relativeTo, resolveReal } from "../std/compat.ts";
+import type { CodeFileBody } from "../core/wire.ts";
+import { errorText, isSystemFailure } from "../std/errors.ts";
+import { isFile, relativeTo, resolveReal } from "../std/files.ts";
 import { recycle } from "../std/proc.ts";
-import { files, ignoredData } from "./repo.ts";
+import { compareCodePoints } from "../std/text.ts";
+import { forgetFileList, ignoredData, listRepoFiles } from "./repo.ts";
 
-/** The largest file that is shown as text, in bytes; a notebook and a chart carry their pictures and values. */
-const LARGEST = 1_000_000;
-const LARGEST_RICH = 20_000_000;
-const RICH = /\.(ipynb|plotly\.json)$/i;
+const MAX_TEXT_FILE_BYTES: number = 1_000_000;
+const MAX_RICH_FILE_BYTES: number = 20_000_000;
+const RICH_FILE: RegExp = /\.(ipynb|plotly\.json)$/i;
+const LISTING_TTL_MS: number = 2_000;
+const MAX_CACHED_LISTINGS: number = 20;
+const NAME_WINDOWS_REFUSES: RegExp = /[<>:"|?*]|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
+const FIRST_PRINTABLE_CODE: number = 32;
 
-/** The paths of the repo at `root` that can be shown, sorted. */
-export async function shown(root: string): Promise<string[]> {
-  const [own, data] = await Promise.all([files(root), ignoredData(root)]);
-  return data.length === 0 ? own : [...new Set([...own, ...data])].sort();
+interface Listing {
+  readonly files: ReadonlySet<string>;
+  readonly listedAt: number;
 }
 
-/** A file's text and the hash a save of it names; `text` null: it is not shown, `why` says it. */
-export type Source = { text: string; hash: string; why?: undefined } | { text: null; why: string };
+export type FileOutcome = { file: string } | { why: string };
+
+const listings: Map<string, Listing> = new Map();
+
+function remember(root: string, listed: readonly string[]): void {
+  listings.delete(root);
+  listings.set(root, { files: new Set(listed), listedAt: performance.now() });
+  const oldest: string | undefined = listings.keys().next().value;
+  if (listings.size > MAX_CACHED_LISTINGS && oldest !== undefined) listings.delete(oldest);
+}
+
+export async function shownFiles(root: string): Promise<string[]> {
+  const [own, data] = await Promise.all([listRepoFiles(root), ignoredData(root)]);
+  const listed: string[] =
+    data.length === 0 ? own : [...new Set([...own, ...data])].sort(compareCodePoints);
+  remember(root, listed);
+  return listed;
+}
+
+async function isListed(root: string, file: string): Promise<boolean> {
+  const recent: Listing | undefined = listings.get(root);
+  const isFresh: boolean =
+    recent !== undefined && performance.now() - recent.listedAt < LISTING_TTL_MS;
+  if (isFresh && recent?.files.has(file)) return true;
+  return (await shownFiles(root)).includes(file);
+}
 
 const hashOf = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
-/** Where `file` of the repo at `root` is on the disk; null: it is no file of it. A link that leads out of the repo is none. */
 export async function locate(root: string, file: string): Promise<string | null> {
-  if (!(await shown(root)).includes(file)) return null;
-  const at = resolveReal(path.join(root, file));
-  return relativeTo(resolveReal(root), at) !== null && isFile(at) ? at : null;
+  if (!(await isListed(root, file))) return null;
+  const real: string = resolveReal(path.join(root, file));
+  return relativeTo(resolveReal(root), real) !== null && isFile(real) ? real : null;
 }
 
-/** `file` of the repo at `root`; null: it is no file of it. */
-export async function readSource(root: string, file: string): Promise<Source | null> {
-  const at = await locate(root, file);
-  if (at === null) return null;
-  if (statSync(at).size > (RICH.test(file) ? LARGEST_RICH : LARGEST))
+function sourceAt(real: string, file: string): CodeFileBody {
+  const limit: number = RICH_FILE.test(file) ? MAX_RICH_FILE_BYTES : MAX_TEXT_FILE_BYTES;
+  if (statSync(real).size > limit) {
     return { text: null, why: "This file is too large to show here." };
-  const bytes = readFileSync(at);
-  const text = bytes.toString("utf-8");
-  // bytes that are not UTF-8 would come back changed from a save
-  return text.includes("\0") || !Buffer.from(text).equals(bytes)
-    ? { text: null, why: "This file is not text." }
-    : { text, hash: hashOf(bytes) };
+  }
+  const bytes: Buffer = readFileSync(real);
+  const text: string = bytes.toString("utf-8");
+  const isLosslessText: boolean = !text.includes("\0") && Buffer.from(text).equals(bytes);
+  return isLosslessText
+    ? { text, hash: hashOf(bytes) }
+    : { text: null, why: "This file is not text." };
 }
 
-/**
- * `text` written to `file`, when it still holds what `base` is the hash of -> its new hash;
- * "stale": it holds something else by now, and stays as it is; "none": it is no text file of the repo.
- */
-export async function saveSource(
-  root: string,
-  file: string,
-  text: string,
-  base: string,
-): Promise<{ hash: string } | "stale" | "none"> {
-  const was = await readSource(root, file);
-  const at = await locate(root, file);
-  if (at === null || was === null || was.text === null) return "none";
-  if (was.hash !== base) return "stale";
-  const bytes = Buffer.from(endedAs(was.text, text));
-  writeFileSync(at, bytes);
+export async function readSource(root: string, file: string): Promise<CodeFileBody | null> {
+  const real: string | null = await locate(root, file);
+  return real === null ? null : sourceAt(real, file);
+}
+
+export interface SourceEdit {
+  readonly root: string;
+  readonly file: string;
+  readonly text: string;
+  readonly base: string;
+}
+
+export async function saveSource({
+  root,
+  file,
+  text,
+  base,
+}: SourceEdit): Promise<{ hash: string } | "stale" | "none"> {
+  const real: string | null = await locate(root, file);
+  if (real === null) return "none";
+  const source: CodeFileBody = sourceAt(real, file);
+  if (source.text === null) return "none";
+  if (source.hash !== base) return "stale";
+  const bytes: Buffer = Buffer.from(endedAs(source.text, text));
+  writeFileSync(real, bytes);
+  forgetFileList(root);
   return { hash: hashOf(bytes) };
 }
 
-/** What became of a file: its path now, or why it stays as it was. */
-export type Moved = { file: string } | { why: string };
-
-/** What no file is called on Windows: these characters, a dot or a space at the end, the name of a device. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: Windows refuses them in a name
-const BAD_NAME = /[\x00-\x1f<>:"|?*]|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
-
-/** The path `typed` of the repo at `root` for a file that is not there yet, its folders written as they are on the disk. */
-function vacant(root: string, typed: string): Moved {
-  const name = typed.trim().replaceAll("\\", "/");
-  const parts = name.split("/");
-  if (name === "" || name.endsWith("/")) return { why: "Type a name for the file." };
-  if (name.startsWith("/") || parts.some((p) => p === "" || p === "." || p === ".."))
-    return { why: "Type where the file is from the project's folder, like src/notes.md." };
-  if (parts.some((p) => BAD_NAME.test(p)))
-    return { why: "Windows does not allow this name for a file." };
-  const at = path.join(root, name);
-  const file = relativeTo(resolveReal(root), resolveReal(at));
-  if (file === null) return { why: "This folder leads out of the project." };
-  if (/^\.git(\/|$)/i.test(file)) return { why: "This folder is git's own." };
-  return existsSync(at) ? { why: `There is already a ${file} here.` } : { file };
+function hasControlCharacter(name: string): boolean {
+  return [...name].some((character) => character.charCodeAt(0) < FIRST_PRINTABLE_CODE);
 }
 
-/** Does `put` with the folder of `file` there; undone by `back` when the file would then not be listed. */
-async function placed(
-  root: string,
-  file: string,
-  put: (at: string) => void,
-  back: (at: string) => void,
-): Promise<Moved> {
-  const at = path.join(root, file);
-  const made = mkdirSync(path.dirname(at), { recursive: true }); // the first folder that was not there
-  const clear = () => {
-    for (let dir = path.dirname(at); made !== undefined; dir = path.dirname(dir)) {
-      rmdirSync(dir); // only an empty one goes
-      if (path.toNamespacedPath(dir) === path.toNamespacedPath(made)) return;
-    }
+function refusalOfName(name: string): string | null {
+  const parts: string[] = name.split("/");
+  if (name === "" || name.endsWith("/")) return "Type a name for the file.";
+  if (name.startsWith("/") || parts.some((part) => part === "" || part === "." || part === "..")) {
+    return "Type where the file is from the project's folder, like src/notes.md.";
+  }
+  if (parts.some((part) => hasControlCharacter(part) || NAME_WINDOWS_REFUSES.test(part))) {
+    return "Windows does not allow this name for a file.";
+  }
+  return null;
+}
+
+function vacantPath(root: string, typed: string): FileOutcome {
+  const name: string = typed.trim().replaceAll("\\", "/");
+  const refusal: string | null = refusalOfName(name);
+  if (refusal !== null) return { why: refusal };
+  const target: string = path.join(root, name);
+  const file: string | null = relativeTo(resolveReal(root), resolveReal(target));
+  if (file === null) return { why: "This folder leads out of the project." };
+  if (/^\.git(\/|$)/i.test(file)) return { why: "This folder is git's own." };
+  return existsSync(target) ? { why: `There is already a ${file} here.` } : { file };
+}
+
+function removeEmptyFolders(deepest: string, outermost: string): void {
+  let folder: string = deepest;
+  rmdirSync(folder);
+  while (path.toNamespacedPath(folder) !== path.toNamespacedPath(outermost)) {
+    folder = path.dirname(folder);
+    rmdirSync(folder);
+  }
+}
+
+interface Placement {
+  readonly root: string;
+  readonly file: string;
+  readonly put: (target: string) => void;
+  readonly undo: (target: string) => void;
+}
+
+async function placeListed({ root, file, put, undo }: Placement): Promise<FileOutcome> {
+  const target: string = path.join(root, file);
+  const firstMade: string | undefined = mkdirSync(path.dirname(target), { recursive: true });
+  const removeMade = (): void => {
+    if (firstMade !== undefined) removeEmptyFolders(path.dirname(target), firstMade);
   };
   try {
-    put(at);
-  } catch (e) {
-    clear();
-    throw e;
+    put(target);
+  } catch (error) {
+    removeMade();
+    throw error;
   }
-  if ((await shown(root)).includes(file)) return { file };
-  back(at);
-  clear();
+  forgetFileList(root);
+  if ((await shownFiles(root)).includes(file)) return { file };
+  undo(target);
+  removeMade();
   return { why: "Git ignores a file of this name, so it would not show here." };
 }
 
-/** An error of the disk as the reason a file stays as it was. */
-const said = (e: unknown): Moved => {
-  if (!isOSError(e)) throw e;
-  const { code } = e as NodeJS.ErrnoException;
+function diskRefusal(error: unknown): FileOutcome {
+  if (!isSystemFailure(error)) throw error;
+  const code: string = error instanceof Error && "code" in error ? String(error.code) : "";
   return {
-    why:
-      code === "EBUSY" || code === "EPERM" || code === "EACCES"
-        ? "Windows did not allow it. The file may be open in another program."
-        : errorText(e),
+    why: ["EBUSY", "EPERM", "EACCES"].includes(code)
+      ? "Windows did not allow it. The file may be open in another program."
+      : errorText(error),
   };
-};
-
-/** An empty file `typed` in the repo at `root`, with the folders it names. */
-export async function makeFile(root: string, typed: string): Promise<Moved> {
-  const to = vacant(root, typed);
-  if ("why" in to) return to;
-  return placed(root, to.file, (at) => writeFileSync(at, "", { flag: "wx" }), rmSync).catch(said);
 }
 
-/** `file` of the repo at `root` as `typed`, a name with its folder; null: it is no file of the repo. */
-export async function renameFile(root: string, file: string, typed: string): Promise<Moved | null> {
-  if ((await locate(root, file)) === null) return null;
-  const to = vacant(root, typed);
-  if ("why" in to) return to;
-  const from = path.join(root, file); // a link itself, not what it leads to
-  return placed(
+export async function makeFile(root: string, typed: string): Promise<FileOutcome> {
+  const target: FileOutcome = vacantPath(root, typed);
+  if ("why" in target) return target;
+  return placeListed({
     root,
-    to.file,
-    (at) => renameSync(from, at),
-    (at) => renameSync(at, from),
-  ).catch(said);
+    file: target.file,
+    put: (made: string) => writeFileSync(made, "", { flag: "wx" }),
+    undo: rmSync,
+  }).catch(diskRefusal);
 }
 
-/** `file` of the repo at `root` put into the Recycle Bin (`bin`, a test's own); null: it is no file of the repo. */
-export async function deleteFile(root: string, file: string, bin = recycle): Promise<Moved | null> {
+export async function renameFile(
+  root: string,
+  file: string,
+  typed: string,
+): Promise<FileOutcome | null> {
   if ((await locate(root, file)) === null) return null;
-  return bin(path.join(root, file)).then(() => ({ file }), said);
+  const target: FileOutcome = vacantPath(root, typed);
+  if ("why" in target) return target;
+  const linkOrFile: string = path.join(root, file);
+  return placeListed({
+    root,
+    file: target.file,
+    put: (moved: string) => renameSync(linkOrFile, moved),
+    undo: (moved: string) => renameSync(moved, linkOrFile),
+  }).catch(diskRefusal);
 }
 
-/**
- * `text` (a browser's field: every line ends in LF) with the line endings of `was`: the lines
- * above and below the edit keep their own, those between take the file's usual one.
- */
-export function endedAs(was: string, text: string): string {
-  const split = (s: string) => s.split(/(?<=\n)/);
-  const old = split(was);
-  const bare = old.map((l) => l.replace(/\r\n$/, "\n"));
-  const now = split(text.replaceAll("\r\n", "\n"));
-  const most = Math.min(old.length, now.length);
-  let top = 0;
-  while (top < most && bare[top] === now[top]) top++;
-  let end = 0;
-  while (end < most - top && bare[old.length - 1 - end] === now[now.length - 1 - end]) end++;
-  const crlf = (was.split("\r\n").length - 1) * 2 > was.split("\n").length - 1; // most lines end so
-  const mid = now.slice(top, now.length - end).join("");
+export async function deleteFile(
+  root: string,
+  file: string,
+  bin: (target: string) => Promise<void> = recycle,
+): Promise<FileOutcome | null> {
+  if ((await locate(root, file)) === null) return null;
+  return bin(path.join(root, file)).then(() => {
+    forgetFileList(root);
+    return { file };
+  }, diskRefusal);
+}
+
+const linesWithEndings = (text: string): string[] => text.split(/(?<=\n)/);
+
+function commonPrefixLength(old: readonly string[], now: readonly string[], most: number): number {
+  let length: number = 0;
+  while (length < most && old[length] === now[length]) length++;
+  return length;
+}
+
+export function endedAs(before: string, typed: string): string {
+  const old: string[] = linesWithEndings(before);
+  const bare: string[] = old.map((line) => line.replace(/\r\n$/, "\n"));
+  const now: string[] = linesWithEndings(typed.replaceAll("\r\n", "\n"));
+  const most: number = Math.min(old.length, now.length);
+  const top: number = commonPrefixLength(bare, now, most);
+  const bottom: number = commonPrefixLength(bare.toReversed(), now.toReversed(), most - top);
+  const isMostlyCrlf: boolean =
+    (before.split("\r\n").length - 1) * 2 > before.split("\n").length - 1;
+  const edited: string = now.slice(top, now.length - bottom).join("");
   return [
     ...old.slice(0, top),
-    crlf ? mid.replaceAll("\n", "\r\n") : mid,
-    ...old.slice(old.length - end),
+    isMostlyCrlf ? edited.replaceAll("\n", "\r\n") : edited,
+    ...old.slice(old.length - bottom),
   ].join("");
 }

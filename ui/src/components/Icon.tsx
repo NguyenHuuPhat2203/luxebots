@@ -1,6 +1,5 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
-/** SVG asset from public/assets/icons (Lucide, ISC), painted in the text colour via CSS mask. */
 export type IconName =
   | "sun"
   | "moon"
@@ -73,7 +72,7 @@ export type IconName =
   | "code-xml"
   | "cpu";
 
-export default function Icon({ name }: { name: IconName }) {
+export default function Icon({ name }: { name: IconName }): ReactNode {
   return (
     <i
       className="icon"

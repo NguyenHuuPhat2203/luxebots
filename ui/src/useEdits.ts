@@ -1,81 +1,107 @@
 import { useCallback, useReducer } from "react";
-import type { FigureMark } from "../../src/core/wire.ts";
-import type { Spec } from "./chart.ts";
+import {
+  afterStep,
+  type Edited,
+  type FigureHistory,
+  type HistorySide,
+  withChange,
+} from "./figure_history.ts";
 
-/** What of a figure is changed by hand: a chart's values and looks, a diagram's words, what is drawn on a picture. */
-export type Edited = Spec | string | FigureMark[];
-type Kept = { now: Edited; undo: Edited[]; redo: Edited[]; group: string };
+export type { Edited };
 
-/** What was changed in each figure and not saved, by its address: for the tab picked again, and (up to `MOST` letters) for the
- *  app opened again. */
-const kept = new Map<string, Kept>();
-const PREFIX = "edits:";
-const MOST = 1_000_000;
-for (const key of Object.keys(localStorage)) {
-  if (!key.startsWith(PREFIX)) continue;
+const unsavedFigureEdits = new Map<string, FigureHistory>();
+const STORAGE_PREFIX = "edits:";
+const MAX_SAVED_EDIT_CHARS = 1_000_000;
+
+function restoredEdit(key: string): Edited | null {
   try {
-    const now = JSON.parse(localStorage.getItem(key) ?? "") as Edited;
-    kept.set(key.slice(PREFIX.length), { now, undo: [], redo: [], group: "" });
-  } catch {}
-  localStorage.removeItem(key);
-}
-addEventListener("pagehide", () => {
-  for (const [id, k] of kept) {
-    const text = JSON.stringify(k.now);
-    try {
-      if (text.length <= MOST) localStorage.setItem(PREFIX + id, text);
-    } catch {} // no room left there
+    return JSON.parse(localStorage.getItem(key) ?? "") as Edited;
+  } catch (error) {
+    console.warn(`an unsaved figure edit under ${key} could not be read`, error);
+    return null;
   }
-});
+}
 
-/** The figure at `id` as it is changed on the page: `base` is what is saved (null: not read yet). `put` with the `group` of the
- *  change before it goes on with that one (letters typed, a mark that moves), so one Undo takes both back. */
-export function useEdits<T extends Edited>(id: string, base: T | null) {
-  const [, drawn] = useReducer((n: number) => n + 1, 0);
-  const k = base === null ? undefined : kept.get(id);
-  const put = useCallback(
-    (now: T, group = "") => {
-      if (base === null) return;
-      const was = kept.get(id);
-      const on = group !== "" && was?.group === group;
-      kept.set(id, {
+function keepIfRoom(key: string, text: string): void {
+  try {
+    localStorage.setItem(key, text);
+  } catch (error) {
+    console.warn(`no room to keep the unsaved figure edit under ${key}`, error);
+  }
+}
+
+function keepUnsavedEdits(): void {
+  for (const [id, history] of unsavedFigureEdits) {
+    const text = JSON.stringify(history.now);
+    if (text.length <= MAX_SAVED_EDIT_CHARS) keepIfRoom(STORAGE_PREFIX + id, text);
+  }
+}
+
+export function restoreFigureEdits(): void {
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith(STORAGE_PREFIX)) continue;
+    const now = restoredEdit(key);
+    if (now !== null)
+      unsavedFigureEdits.set(key.slice(STORAGE_PREFIX.length), {
         now,
-        undo: on ? was.undo : [...(was?.undo ?? []), was?.now ?? base],
+        undo: [],
         redo: [],
-        group,
-      });
-      drawn();
-    },
-    [id, base],
-  );
-  const dirty = k !== undefined && k.now !== base;
-  const step = (from: "undo" | "redo", to: "undo" | "redo") => {
-    // what was kept from the last time knows no steps: it goes back to what is saved
-    const steps = k && k[from].length === 0 && from === "undo" && dirty ? [base as T] : k?.[from];
-    if (!k || !steps?.length) return null;
-    return () => {
-      const now = steps[steps.length - 1];
-      kept.set(id, {
-        ...k,
-        now,
-        [from]: steps.slice(0, -1),
-        [to]: [...k[to], k.now],
         group: "",
       });
-      drawn();
-    };
+    localStorage.removeItem(key);
+  }
+  addEventListener("pagehide", keepUnsavedEdits);
+}
+
+export type Edits<T extends Edited = Edited> = {
+  now: T | null;
+  dirty: boolean;
+  put: (now: T, group?: string) => void;
+  undo: (() => void) | null;
+  redo: (() => void) | null;
+  drop: () => void;
+};
+
+type Stepper = { id: string; saved: Edited | null; redraw: () => void };
+
+function stepOf(
+  { id, saved, redraw }: Stepper,
+  from: HistorySide,
+  onto: HistorySide,
+): (() => void) | null {
+  const history = saved === null ? undefined : unsavedFigureEdits.get(id);
+  if (!history) return null;
+  const restoredOnly = history[from].length === 0 && from === "undo" && history.now !== saved;
+  const steps = restoredOnly ? [saved as Edited] : history[from];
+  if (steps.length === 0) return null;
+  return (): void => {
+    unsavedFigureEdits.set(id, afterStep({ history, steps, from, onto }));
+    redraw();
   };
+}
+
+export function useEdits<T extends Edited>(id: string, saved: T | null): Edits<T> {
+  const [, redraw] = useReducer((count: number) => count + 1, 0);
+  const history = saved === null ? undefined : unsavedFigureEdits.get(id);
+  const put = useCallback(
+    (next: T, group = ""): void => {
+      if (saved === null) return;
+      const previous = unsavedFigureEdits.get(id);
+      unsavedFigureEdits.set(id, withChange({ previous, saved, next, group }));
+      redraw();
+    },
+    [id, saved],
+  );
+  const stepper: Stepper = { id, saved, redraw };
   return {
-    now: (k?.now ?? base) as T | null,
-    dirty,
+    now: (history?.now ?? saved) as T | null,
+    dirty: history !== undefined && history.now !== saved,
     put,
-    undo: step("undo", "redo"),
-    redo: step("redo", "undo"),
-    /** it is saved, or not wanted */
-    drop: () => {
-      kept.delete(id);
-      drawn();
+    undo: stepOf(stepper, "undo", "redo"),
+    redo: stepOf(stepper, "redo", "undo"),
+    drop: (): void => {
+      unsavedFigureEdits.delete(id);
+      redraw();
     },
   };
 }
-export type Edits = ReturnType<typeof useEdits<Edited>>;

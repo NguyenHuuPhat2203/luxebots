@@ -1,23 +1,24 @@
-import { type FormEvent, useState } from "react";
-import { post } from "../api";
+import { type FormEvent, type ReactNode, useState } from "react";
+import { post } from "../api.ts";
+import { focusOnMount } from "../rendering.ts";
 
-/** Company server only: sign in with the personal key the admin issued (`luxebots user add`).
- *  The server keeps it in an HttpOnly cookie; this page never stores it. */
-export default function Login() {
+const UNAUTHORIZED = 401;
+
+export default function Login(): ReactNode {
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const submit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setBusy(true);
-    const key = new FormData(e.currentTarget).get("key");
-    const r = await post("/api/session", { key });
-    if (r.ok) return location.reload();
-    setBusy(false);
-    setError(r.status === 401 ? "This server does not know that key." : r.error);
+  const [isBusy, setIsBusy] = useState(false);
+  const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    setIsBusy(true);
+    const key = new FormData(event.currentTarget).get("key");
+    const reply = await post("/api/session", { key });
+    if (reply.ok) return location.reload();
+    setIsBusy(false);
+    setError(reply.status === UNAUTHORIZED ? "This server does not know that key." : reply.error);
   };
   return (
     <main className="login">
-      <form onSubmit={submit}>
+      <form onSubmit={(event: FormEvent<HTMLFormElement>): void => void submit(event)}>
         <h1>luxebots</h1>
         <label htmlFor="key">Personal key</label>
         <input
@@ -26,15 +27,14 @@ export default function Login() {
           type="password"
           autoComplete="current-password"
           required
-          // biome-ignore lint/a11y/noAutofocus: the sign-in page has this one field
-          autoFocus
+          ref={focusOnMount}
           aria-invalid={!!error}
           aria-describedby="key-help"
         />
         <p id="key-help" className={error ? "bad" : undefined} role={error ? "alert" : undefined}>
           {error || "The key your admin gave you, the same one VS Code uses."}
         </p>
-        <button type="submit" className="primary" disabled={busy}>
+        <button type="submit" className="primary" disabled={isBusy}>
           Sign in
         </button>
       </form>

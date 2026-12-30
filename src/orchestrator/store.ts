@@ -1,145 +1,193 @@
-/**
- * Persistence: the append-only event log state is replayed from, and which chat each
- * feature answers to (JSON).
- */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { pyDumps } from "../std/compat.ts";
-import { asEventKind, type Event } from "./state.ts";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { readJson, writeJson } from "../std/files.ts";
+import { asEventKind, type FeatureEvent } from "./state.ts";
 
 interface Link {
   chat: string;
   editor: boolean;
 }
 
-/** What `links.json` holds. */
 interface LinksFile {
   order: string[];
   of: Record<string, Link>;
 }
 
-/**
- * Which chat a feature answers to, on disk so a restart forgets neither: the chat
- * that last started or decided it (whose "ok" means its gate, whose stream follows it),
- * and whether that request came from an editor (its tools for the feature's agents).
- */
-export class Links {
-  private path: string | null;
-  private order: string[] = []; // features, latest touched first
-  private of = new Map<string, Link>(); // feature -> {"chat": str, "editor": bool}
+const NO_LINKS: LinksFile = { order: [], of: {} };
 
-  /** No path: in memory. */
+function isLinksFile(value: unknown): value is LinksFile {
+  if (typeof value !== "object" || value === null) return false;
+  if (!("order" in value && "of" in value)) return false;
+  return Array.isArray(value.order) && typeof value.of === "object" && value.of !== null;
+}
+
+function readLinks(file: string): LinksFile {
+  const value = readJson<unknown>(file, NO_LINKS);
+  if (!isLinksFile(value)) throw new Error(`${file}: not a list of feature links`);
+  return value;
+}
+
+export class FeatureChats {
+  private readonly path: string | null;
+  private readonly byFeature: Map<string, Link> = new Map();
+
   constructor(file: string | null = null) {
     this.path = file;
-    if (file && existsSync(file)) {
-      const d = JSON.parse(readFileSync(file, "utf-8")) as LinksFile; // the file's one reader
-      this.order = d.order;
-      this.of = new Map(Object.entries(d.of));
+    if (file === null) return;
+    const saved = readLinks(file);
+    for (const featureId of saved.order.toReversed()) {
+      const link = saved.of[featureId];
+      if (link) this.byFeature.set(featureId, link);
     }
   }
 
-  /** `chat` started or decided `fid`; `editor`: from an editor that lends its tools. */
-  touch(chat: string, fid: string, editor: boolean): void {
-    const i = this.order.indexOf(fid);
-    if (i >= 0) this.order.splice(i, 1);
-    this.order.unshift(fid);
-    this.of.set(fid, { chat, editor });
+  touch(chat: string, featureId: string, { editor }: { editor: boolean }): void {
+    this.byFeature.delete(featureId);
+    this.byFeature.set(featureId, { chat, editor });
     this.save();
   }
 
-  /** Decided on the web card: its next agents use built-ins; its chat keeps it. */
-  web(fid: string): void {
-    const o = this.of.get(fid);
-    if (o) {
-      o.editor = false;
+  forget(featureId: string): void {
+    if (this.byFeature.delete(featureId)) this.save();
+  }
+
+  decidedOnWeb(featureId: string): void {
+    const link = this.byFeature.get(featureId);
+    if (link) {
+      link.editor = false;
       this.save();
     }
   }
 
-  /** The chat's features, latest touched first. */
-  features(chat: string): string[] {
-    return this.order.filter((f) => this.of.get(f)?.chat === chat);
+  featuresOf(chat: string): string[] {
+    return this.latestFirst().filter((featureId) => this.byFeature.get(featureId)?.chat === chat);
   }
 
-  chat(fid: string): string | null {
-    return this.of.get(fid)?.chat ?? null;
+  chatOf(featureId: string): string | null {
+    return this.byFeature.get(featureId)?.chat ?? null;
   }
 
-  /** The editor chat whose tools the feature's agents use; null = built-ins. */
-  editor(fid: string): string | null {
-    const o = this.of.get(fid);
-    return o?.editor ? o.chat : null;
+  editorOf(featureId: string): string | null {
+    const link = this.byFeature.get(featureId);
+    return link?.editor ? link.chat : null;
+  }
+
+  private latestFirst(): string[] {
+    return [...this.byFeature.keys()].reverse();
   }
 
   private save(): void {
-    if (this.path) {
-      mkdirSync(path.dirname(this.path), { recursive: true });
-      writeFileSync(this.path, pyDumps({ order: this.order, of: this.of }), "utf-8");
-    }
+    if (this.path === null) return;
+    writeJson(this.path, { order: this.latestFirst(), of: Object.fromEntries(this.byFeature) });
   }
 }
 
+const SCHEMA =
+  "CREATE TABLE IF NOT EXISTS events (" +
+  " id INTEGER PRIMARY KEY, feature_id TEXT NOT NULL, kind TEXT NOT NULL," +
+  " payload TEXT NOT NULL," +
+  " at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));" +
+  "CREATE INDEX IF NOT EXISTS events_feature ON events(feature_id, id)";
+
+export interface Version {
+  readonly count: number;
+  readonly lastId: number;
+}
+
+export interface FeatureSpan {
+  readonly firstAt: number;
+  readonly lastAt: number;
+}
+
+const NO_VERSION: Version = { count: 0, lastId: 0 };
+
+interface Statements {
+  readonly append: StatementSync;
+  readonly load: StatementSync;
+  readonly versions: StatementSync;
+  readonly spans: StatementSync;
+  readonly delete: StatementSync;
+}
+
+function prepare(database: DatabaseSync): Statements {
+  return {
+    append: database.prepare("INSERT INTO events(feature_id, kind, payload) VALUES (?, ?, ?)"),
+    load: database.prepare("SELECT kind, payload FROM events WHERE feature_id = ? ORDER BY id"),
+    versions: database.prepare(
+      "SELECT feature_id AS featureId, COUNT(*) AS count, MAX(id) AS lastId" +
+        " FROM events GROUP BY 1 ORDER BY MIN(id)",
+    ),
+    spans: database.prepare(
+      "SELECT feature_id AS featureId, MIN(strftime('%s', at)) AS firstAt," +
+        " MAX(strftime('%s', at)) AS lastAt FROM events GROUP BY 1",
+    ),
+    delete: database.prepare("DELETE FROM events WHERE feature_id = ?"),
+  };
+}
+
+function textColumn(row: Record<string, unknown>, column: string): string {
+  const value = row[column];
+  if (typeof value !== "string") throw new Error(`events: ${column} is not text`);
+  return value;
+}
+
 export class EventStore {
-  private db: DatabaseSync;
+  private readonly statements: Statements;
+  private readonly versions: Map<string, Version>;
 
-  constructor(file = ":memory:") {
-    this.db = new DatabaseSync(file);
-    this.db.exec(
-      "CREATE TABLE IF NOT EXISTS events (" +
-        " id INTEGER PRIMARY KEY, feature_id TEXT NOT NULL, kind TEXT NOT NULL," +
-        " payload TEXT NOT NULL," +
-        " at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))",
+  constructor(file: string = ":memory:") {
+    const database = new DatabaseSync(file);
+    database.exec(SCHEMA);
+    this.statements = prepare(database);
+    this.versions = new Map(
+      this.statements.versions
+        .all()
+        .map((row) => [
+          textColumn(row, "featureId"),
+          { count: Number(row.count), lastId: Number(row.lastId) },
+        ]),
     );
-    this.db.exec("CREATE INDEX IF NOT EXISTS events_feature ON events(feature_id, id)");
   }
 
-  append(event: Event): void {
-    this.db
-      .prepare("INSERT INTO events(feature_id, kind, payload) VALUES (?, ?, ?)")
-      .run(event.feature_id, event.kind, pyDumps(event.payload));
+  append(event: FeatureEvent): void {
+    const { featureId, kind, payload } = event;
+    const { lastInsertRowid } = this.statements.append.run(
+      featureId,
+      kind,
+      JSON.stringify(payload),
+    );
+    const count = (this.versions.get(featureId)?.count ?? 0) + 1;
+    this.versions.set(featureId, { count, lastId: Number(lastInsertRowid) });
   }
 
-  load(feature_id: string): Event[] {
-    const rows = this.db
-      .prepare("SELECT kind, payload FROM events WHERE feature_id = ? ORDER BY id")
-      .all(feature_id) as { kind: string; payload: string }[];
-    return rows.map((r) => ({
-      feature_id,
-      kind: asEventKind(r.kind),
-      payload: JSON.parse(r.payload),
+  load(featureId: string): FeatureEvent[] {
+    return this.statements.load.all(featureId).map((row) => ({
+      featureId,
+      kind: asEventKind(row.kind),
+      payload: JSON.parse(textColumn(row, "payload")),
     }));
   }
 
   featureIds(): string[] {
-    const rows = this.db
-      .prepare("SELECT feature_id FROM events GROUP BY 1 ORDER BY MIN(id)")
-      .all() as { feature_id: string }[];
-    return rows.map((r) => r.feature_id);
+    return [...this.versions.keys()];
   }
 
-  /** (how many events, the last one's id): changes with every append or delete. */
-  mark(feature_id: string): [number, number] {
-    const row = this.db
-      .prepare(
-        "SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS last FROM events WHERE feature_id = ?",
-      )
-      .get(feature_id) as { n: number; last: number };
-    return [Number(row.n), Number(row.last)];
+  version(featureId: string): Version {
+    return this.versions.get(featureId) ?? NO_VERSION;
   }
 
-  /** Feature -> when its first and its last event were logged (epoch seconds). */
-  spans(): Map<string, [number, number]> {
-    const rows = this.db
-      .prepare(
-        "SELECT feature_id, MIN(strftime('%s', at)) AS a, MAX(strftime('%s', at)) AS b" +
-          " FROM events GROUP BY 1",
-      )
-      .all() as { feature_id: string; a: string; b: string }[];
-    return new Map(rows.map((r) => [r.feature_id, [Number(r.a), Number(r.b)]]));
+  spans(): Map<string, FeatureSpan> {
+    return new Map(
+      this.statements.spans
+        .all()
+        .map((row) => [
+          textColumn(row, "featureId"),
+          { firstAt: Number(row.firstAt), lastAt: Number(row.lastAt) },
+        ]),
+    );
   }
 
-  delete(feature_id: string): void {
-    this.db.prepare("DELETE FROM events WHERE feature_id = ?").run(feature_id);
+  delete(featureId: string): void {
+    this.statements.delete.run(featureId);
+    this.versions.delete(featureId);
   }
 }

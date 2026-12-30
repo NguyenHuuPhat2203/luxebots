@@ -1,65 +1,57 @@
-/**
- * Routines: work a project does on a schedule, unasked. Each run is a fresh agent that is
- * told what it reported last time and says only what changed; nothing new means no
- * notification. Kinds:
- * - a routine (`add`) reads the repo: it cannot change it or run a command. When the repo
- *   declares checks (`checks`), the harness runs them first and hands it the results.
- * - `cleanup` also proposes work: each proposal starts a gated feature, so a human still
- *   approves every change.
- * - `report` writes the report of the work since its last one, from what the harness hands it:
- *   the commits, the uncommitted changes, the features of the AI team that moved.
- * - `news` searches the web on a topic instead: no file, no command.
- * - `memory` lints the project's memory (`memory`) and, when that finds something,
- *   has a model propose a clean-up that a human applies one by one (`/memory apply <n>`).
- * Each report may also go to a Slack channel: the webhook is `routines.slack_webhook:<project>:<id>`
- * in the home's `Secrets`, read when a report is sent.
- *
- * <project>/routines.json   the routines, with each one's last run and last report
- */
 import { randomBytes } from "node:crypto";
-import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { personaPrompt, READ_TOOLS, WEB_TOOLS } from "../agents/agents.ts";
+import { type ModelRecord, recordOf, textAt, textListAt } from "../agents/model_output.ts";
 import type { Brain } from "../brains/brain.ts";
 import { newBrainRequest } from "../core/domain.ts";
-import { text as checksText } from "../core/flow.ts";
-import { home } from "../core/home.ts";
-import { Secrets } from "../core/secrets.ts";
+import { checksText } from "../core/flow.ts";
+import type { Secrets } from "../core/secrets.ts";
 import type { RoutineKind, RoutineStatus } from "../core/wire.ts";
 import * as slack from "../integrations/slack.ts";
 import type { Memory } from "../memory/index.ts";
-import type { Orchestrator } from "../orchestrator/service.ts";
-import { type Feature, isOpen, State, title, waitingGate } from "../orchestrator/state.ts";
-import type { Links } from "../orchestrator/store.ts";
+import type { Orchestrator } from "../orchestrator/orchestrator.ts";
+import { featureTitle } from "../orchestrator/slips.ts";
+import { type Feature, isOpen, State, waitingGate } from "../orchestrator/state.ts";
+import type { FeatureChats } from "../orchestrator/store.ts";
 import * as checks from "../repo/checks.ts";
-import { gitRun } from "../repo/repo.ts";
+import { gitRead } from "../repo/repo.ts";
 import { Lock } from "../std/aio.ts";
-import {
-  dayMonthTime,
-  errorText,
-  fixed,
-  hourMinute,
-  isoDate,
-  isoSeconds,
-  type Json,
-  readJson,
-  ValueError,
-} from "../std/compat.ts";
+import { dayMonthTime, hourMinute, isoDate, isoSeconds } from "../std/dates.ts";
+import { errorText, InvalidValueError } from "../std/errors.ts";
+import { readJson, writeJson } from "../std/files.ts";
+import { decimals, splitLines } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
 
-export const ROUTINES_CHAT = "web:routines"; // the lobby chat their reports go to
+export const ROUTINES_CHAT: string = "web:routines";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const WHEN = new RegExp(
   `^(?:(?:daily|weekly (?:${DAYS.join("|")})) (?:[01]\\d|2[0-3]):[0-5]\\d|every [1-9]\\d*[mh])`,
 );
-const SHORTEST = 5; // minutes between two runs of an `every` routine: each run is a model call
-const REMEMBER = 2000; // characters of the last report a run is shown
-const OPEN = 3; // features of clean-up routines open at a time
+const MS_PER_MINUTE = 60_000;
+const MINUTES_PER_HOUR = 60;
+const MS_PER_SECOND = 1000;
+const MS_PER_DAY: number = 24 * MINUTES_PER_HOUR * MS_PER_MINUTE;
+const DAYS_PER_WEEK: number = DAYS.length;
+const DAYS_AFTER_MONDAY_OF_SUNDAY = 6;
+const MIN_EVERY_MINUTES = 5;
+const WHEN_SHOWN_CHARS = 20;
+const TITLE_PROMPT_CHARS = 60;
+const REQUEST_SHOWN_CHARS = 120;
+const LAST_REPORT_CHARS = 2000;
+const MAX_OPEN_CLEANUP_FEATURES = 3;
+const MAX_REQUESTS = 3;
+const MAX_PROPOSALS = 10;
+const STATUS_LINES_SHOWN = 40;
+const LOG_LINES_SHOWN = 50;
+const ID_BYTES = 2;
+const ROUTINE_MODEL = "haiku";
+const ROUTINE_EFFORT = "low";
 const CLEANUP_OFF =
   "a clean-up opens gated features and the feature flow is off: /settings flows on turns it on";
 const CLEANUP =
   "Look for leftovers in this repo: code nothing uses any more (functions, files, exports," +
   " dependencies) and documentation that describes behaviour the code no longer has. Put" +
-  " each one in `requests`, the most certain first, at most 3.";
+  ` each one in \`requests\`, the most certain first, at most ${MAX_REQUESTS}.`;
 const REQUEST =
   "A clean-up proposed by a scheduled routine that read the repo (nobody asked for it;" +
   " check that it is true before doing it):\n\n";
@@ -71,20 +63,19 @@ const REPORT =
   " names and numbers exact, nothing that is not in the facts; read the repo when a change" +
   " needs it. `new` is false when the facts show no work.";
 const PROPOSE =
-  "Propose at most 10 changes to this memory: retire facts that are wrong or replaced (read" +
-  " the code they cite when one is marked changed since), merge topics that name the same" +
-  " thing, rewrite duplicates into one fact. Every proposal says why. `ids` of a retire or" +
-  " a rewrite are fact ids like #12; of a merge, the two topic names exactly as a `close" +
-  " topics` line gives them, the first folded into the second. `text` is the new fact of a" +
-  " rewrite, else empty. Your proposals replace the" +
+  `Propose at most ${MAX_PROPOSALS} changes to this memory: retire facts that are wrong or ` +
+  "replaced (read the code they cite when one is marked changed since), merge topics that name" +
+  " the same thing, rewrite duplicates into one fact. Every proposal says why. `ids` of a" +
+  " retire or a rewrite are fact ids like #12; of a merge, the two topic names exactly as a" +
+  " `close topics` line gives them, the first folded into the second. `text` is the new fact" +
+  " of a rewrite, else empty. Your proposals replace the" +
   " earlier ones: list again every proposal from your last report that still holds.";
-const LISTED = 40; // lines of `git status` a report routine is handed
-const SCHEMA = {
+const SCHEMA: Json = {
   type: "object",
   properties: {
     new: { type: "boolean" },
     report: { type: "string" },
-    requests: { type: "array", maxItems: 3, items: { type: "string" } },
+    requests: { type: "array", maxItems: MAX_REQUESTS, items: { type: "string" } },
   },
   required: ["new", "report", "requests"],
   additionalProperties: false,
@@ -100,544 +91,576 @@ const PROPOSAL = {
   required: ["op", "ids", "text", "why"],
   additionalProperties: false,
 };
-const MEMORY_SCHEMA = {
+const MEMORY_SCHEMA: Json = {
   type: "object",
   properties: {
     new: { type: "boolean" },
     report: { type: "string" },
-    proposals: { type: "array", maxItems: 10, items: PROPOSAL },
+    proposals: { type: "array", maxItems: MAX_PROPOSALS, items: PROPOSAL },
   },
   required: ["new", "report", "proposals"],
   additionalProperties: false,
 };
 
-/** What a routine's agent answers (its output schema); the kinds fill the fields they ask for. */
-interface Output {
-  new?: boolean;
-  report: string;
-  proposals?: unknown[];
-  requests: string[];
+interface RoutineAnswer {
+  readonly report: string;
+  readonly requests: readonly string[];
+  readonly proposals: unknown[];
+}
+
+function answerOf(structured: unknown): RoutineAnswer | null {
+  if (structured === null || structured === undefined) return null;
+  const answer: ModelRecord = recordOf(structured, "the routine's answer");
+  if (!answer.new) return null;
+  return {
+    report: textAt(answer, "report"),
+    requests: answer.requests === undefined ? [] : textListAt(answer, "requests"),
+    proposals: Array.isArray(answer.proposals) ? answer.proposals : [],
+  };
 }
 
 interface Routine {
   id: string;
-  /** "daily 08:00" | "weekly fri 17:00" | "every 30m" */
   when: string;
   prompt: string;
   model: string;
-  /** what it does: `cleanup`'s `requests` start gated features, `report` covers the work since its last run when it has reported before, else the last day (`Routines.work`), `news` looks `prompt` up on the web, `memory` lints the memory and proposes a clean-up (`/memory apply`) */
   kind: RoutineKind;
-  /** local time, ISO: when it last ran, or was added */
-  last_run: string;
-  /** what it last had to say */
-  last_report: string;
-  cost_usd: number;
-  /** the clock skips it; `/routine run` still runs it */
+  lastRun: string;
+  lastReport: string;
+  costUsd: number;
   paused: boolean;
 }
 
-/** A routine with its defaults, in the order routines.json keeps its keys. */
 function newRoutine(init: Pick<Routine, "id" | "when" | "prompt"> & Partial<Routine>): Routine {
   return {
     id: init.id,
     when: init.when,
     prompt: init.prompt,
-    model: init.model ?? "haiku",
+    model: init.model ?? ROUTINE_MODEL,
     kind: init.kind ?? "custom",
-    last_run: init.last_run ?? "",
-    last_report: init.last_report ?? "",
-    cost_usd: init.cost_usd ?? 0.0,
+    lastRun: init.lastRun ?? "",
+    lastReport: init.lastReport ?? "",
+    costUsd: init.costUsd ?? 0.0,
     paused: init.paused ?? false,
   };
 }
 
-/** A routine as routines.json kept it before `kind`: four booleans, of which memory wins over cleanup, report, news. */
+const LEGACY_KINDS = ["memory", "cleanup", "report", "news"] as const;
+
 type StoredRoutine = Partial<Routine> &
   Pick<Routine, "id" | "when" | "prompt"> &
-  Partial<Record<"cleanup" | "report" | "news" | "memory", boolean>>;
+  Partial<Record<(typeof LEGACY_KINDS)[number], boolean>>;
 
-function loadRoutine(r: StoredRoutine): Routine {
-  const { cleanup, report, news, memory, ...rest } = r;
-  const old: RoutineKind = memory
-    ? "memory"
-    : cleanup
-      ? "cleanup"
-      : report
-        ? "report"
-        : news
-          ? "news"
-          : "custom";
-  return newRoutine({ ...rest, kind: r.kind ?? old });
+function storedRoutineOf(value: unknown): StoredRoutine {
+  const record = recordOf(value, "a stored routine");
+  for (const key of ["id", "when", "prompt"]) textAt(record, key);
+  return record as unknown as StoredRoutine;
 }
 
-/** A routine asked for in a way that fits no kind: the command answers with its usage text. */
-export class Misfit extends ValueError {}
+function loadRoutine(stored: StoredRoutine, now: string): Routine {
+  const { cleanup, report, news, memory, ...rest } = stored;
+  const flags = { memory, cleanup, report, news };
+  const legacyKind = LEGACY_KINDS.find((kind) => flags[kind]) ?? "custom";
+  return newRoutine({ ...rest, kind: stored.kind ?? legacyKind, lastRun: stored.lastRun || now });
+}
 
-/** `<when> <rest>` -> [when, rest]. A `Misfit` when `arg` does not start with a time; a ValueError names a time that is too often. */
-export function splitWhen(arg: string): [string, string] {
-  const m = WHEN.exec(arg);
-  if (m === null || arg.slice(m[0].length, m[0].length + 1).trim() !== "") {
-    throw new Misfit(`not a time: ${arg.slice(0, 20)}`);
+export class RoutineMisfit extends InvalidValueError {}
+
+export interface SplitWhen {
+  readonly when: string;
+  readonly rest: string;
+}
+
+export function splitWhen(arg: string): SplitWhen {
+  const found = WHEN.exec(arg);
+  if (found === null || arg.slice(found[0].length, found[0].length + 1).trim() !== "") {
+    throw new RoutineMisfit(`not a time: ${arg.slice(0, WHEN_SHOWN_CHARS)}`);
   }
-  const when = m[0];
-  if (when.startsWith("every") && everyMs(when) < SHORTEST * 60_000) {
-    throw new ValueError(`every: ${SHORTEST}m at least (each run is a model call)`);
+  const when = found[0];
+  if (when.startsWith("every") && everyMs(when) < MIN_EVERY_MINUTES * MS_PER_MINUTE) {
+    throw new InvalidValueError(`every: ${MIN_EVERY_MINUTES}m at least (each run is a model call)`);
   }
-  return [when, arg.slice(m[0].length).trim()];
+  return { when, rest: arg.slice(found[0].length).trim() };
 }
 
 function everyMs(when: string): number {
-  const n = when.split(" ")[1];
-  return Number(n.slice(0, -1)) * (n.endsWith("h") ? 60 : 1) * 60_000;
+  const interval = when.split(" ")[1];
+  const minutesPerUnit = interval.endsWith("h") ? MINUTES_PER_HOUR : 1;
+  return Number(interval.slice(0, -1)) * minutesPerUnit * MS_PER_MINUTE;
 }
 
-/** `datetime.fromisoformat` of the local, zone-less text routines.json keeps. */
 function fromIso(text: string): Date {
-  const d = new Date(text);
-  if (text === "" || Number.isNaN(d.getTime())) {
-    throw new ValueError(`Invalid isoformat string: '${text}'`);
+  const date = new Date(text);
+  if (text === "" || Number.isNaN(date.getTime())) {
+    throw new InvalidValueError(`Invalid isoformat string: '${text}'`);
   }
-  return d;
+  return date;
 }
 
-/**
- * A scheduled time has passed since `last` (when it last ran, or was added). Times
- * missed while the server was off count once.
- */
 export function due(when: string, last: Date, now: Date): boolean {
   return nextRun(when, last) <= now;
 }
 
-/** The first scheduled time after `last`. */
+function mondayFirstWeekday(date: Date): number {
+  return (date.getDay() + DAYS_AFTER_MONDAY_OF_SUNDAY) % DAYS_PER_WEEK;
+}
+
 export function nextRun(when: string, last: Date): Date {
   if (when.startsWith("every")) return new Date(last.getTime() + everyMs(when));
   const parts = when.split(" ");
-  const kind = parts[0];
-  const at = parts[parts.length - 1];
+  const isWeekly = parts[0] === "weekly";
+  const [hour, minute] = parts[parts.length - 1].split(":").map(Number);
   const slot = new Date(last);
-  slot.setHours(Number(at.slice(0, 2)), Number(at.slice(3)), 0, 0);
-  if (kind === "weekly") {
-    const weekday = (slot.getDay() + 6) % 7; // Monday is 0
-    slot.setDate(slot.getDate() + ((DAYS.indexOf(parts[1]) - weekday + 7) % 7));
+  slot.setHours(hour, minute, 0, 0);
+  if (isWeekly) {
+    const daysAhead = DAYS.indexOf(parts[1]) - mondayFirstWeekday(slot) + DAYS_PER_WEEK;
+    slot.setDate(slot.getDate() + (daysAhead % DAYS_PER_WEEK));
   }
-  if (slot <= last) slot.setDate(slot.getDate() + (kind === "weekly" ? 7 : 1));
+  if (slot <= last) slot.setDate(slot.getDate() + (isWeekly ? DAYS_PER_WEEK : 1));
   return slot;
 }
 
-/** What one run of a routine may spend: few calls and little money, whatever its kind. */
-const ROUTINE_RUN = { max_calls: 25, max_budget_usd: 0.5 } as const;
+const ROUTINE_RUN = { maxCalls: 25, maxBudgetUsd: 0.5 } as const;
 
-/** What each kind runs with; `title` is what its notes and the list call it. */
-const KINDS: Record<
-  RoutineKind,
-  {
-    persona: string;
-    tools: readonly string[];
-    schema: Json;
-    runsChecks: boolean;
-    /** it is Claude Code with the repo's CLAUDE.md (news looks at the web, not the repo) */
-    claudeCode: boolean;
-    /** `add`: the prompt the kind brings itself (null: the human gives it) */
-    fixed: string | null;
-    /** `add`: the human must give one (report: how to write it, if anything) */
-    asks: boolean;
-    /** it opens gated features: refused and skipped while the feature flow is off */
-    needsFlow: boolean;
-    title: (r: Pick<Routine, "kind" | "prompt">, repo: string) => string;
+type RunPlan = { parts: string[]; graph?: Memory } | { done: boolean };
+
+type RoutineOrchestrator = Pick<
+  Orchestrator,
+  "flowsOn" | "features" | "spans" | "feature" | "startFeature"
+>;
+
+interface BriefContext {
+  readonly routine: Routine;
+  readonly lastRun: string;
+  readonly now: Date;
+  readonly repo: string;
+  readonly orchestrator: RoutineOrchestrator;
+  readonly memory: Memory | null;
+  readonly sayNoMemory: () => void;
+}
+
+interface KindSpec {
+  readonly persona: string;
+  readonly tools: readonly string[];
+  readonly schema: Json;
+  readonly runsChecks: boolean;
+  readonly claudeCode: boolean;
+  readonly fixedPrompt: string | null;
+  readonly asksForPrompt: boolean;
+  readonly needsFlow: boolean;
+  readonly title: (routine: Pick<Routine, "kind" | "prompt">, repo: string) => string;
+  readonly brief: (context: BriefContext) => Promise<RunPlan>;
+}
+
+async function promptBrief({ routine }: BriefContext): Promise<RunPlan> {
+  return { parts: [routine.prompt] };
+}
+
+async function newsBrief({ routine, now }: BriefContext): Promise<RunPlan> {
+  const time = `${isoDate(now)} ${hourMinute(now)}`;
+  return { parts: [`It is now ${time}. Look for news on: ${routine.prompt}`] };
+}
+
+async function reportBrief(context: BriefContext): Promise<RunPlan> {
+  const { routine, lastRun, now } = context;
+  const since = routine.lastReport !== "" ? fromIso(lastRun) : new Date(now.getTime() - MS_PER_DAY);
+  const work = await workSince(context.repo, context.orchestrator, since);
+  return { parts: [REPORT.replace("{since}", dayMonthTime(since)), routine.prompt, work] };
+}
+
+async function memoryBrief({ routine, memory, sayNoMemory }: BriefContext): Promise<RunPlan> {
+  if (memory === null) {
+    sayNoMemory();
+    return { done: true };
   }
-> = {
+  const found = memory.cleanup.lint();
+  if (found.length === 0) return { done: false };
+  return {
+    parts: [
+      routine.prompt,
+      `What the harness's lint found:\n${found.map((finding) => finding.line).join("\n")}`,
+      `The kept facts those lines concern:\n${memory.cleanup.context(found)}`,
+    ],
+    graph: memory,
+  };
+}
+
+const REPO_READER = {
+  persona: "routine",
+  tools: READ_TOOLS,
+  schema: SCHEMA,
+  runsChecks: true,
+  claudeCode: true,
+  needsFlow: false,
+} as const;
+
+const KINDS: Record<RoutineKind, KindSpec> = {
   custom: {
-    persona: "routine",
-    tools: READ_TOOLS,
-    schema: SCHEMA,
-    runsChecks: true,
-    claudeCode: true,
-    fixed: null,
-    asks: true,
-    needsFlow: false,
-    title: (r) => r.prompt.slice(0, 60),
+    ...REPO_READER,
+    fixedPrompt: null,
+    asksForPrompt: true,
+    title: (routine: Pick<Routine, "prompt">): string =>
+      routine.prompt.slice(0, TITLE_PROMPT_CHARS),
+    brief: promptBrief,
   },
   cleanup: {
-    persona: "routine",
-    tools: READ_TOOLS,
-    schema: SCHEMA,
-    runsChecks: true,
-    claudeCode: true,
-    fixed: CLEANUP,
-    asks: false,
+    ...REPO_READER,
+    fixedPrompt: CLEANUP,
+    asksForPrompt: false,
     needsFlow: true,
-    title: () => "cleanup",
+    title: (): string => "cleanup",
+    brief: promptBrief,
   },
   report: {
-    persona: "routine",
-    tools: READ_TOOLS,
-    schema: SCHEMA,
-    runsChecks: true,
-    claudeCode: true,
-    fixed: null,
-    asks: false,
-    needsFlow: false,
-    title: (_, repo) => `report on ${path.basename(repo)}`,
+    ...REPO_READER,
+    fixedPrompt: null,
+    asksForPrompt: false,
+    title: (_: unknown, repo: string): string => `report on ${path.basename(repo)}`,
+    brief: reportBrief,
   },
   news: {
     persona: "news",
-    tools: WEB_TOOLS, // a news routine's only tools: no file, no command
+    tools: WEB_TOOLS,
     schema: SCHEMA,
     runsChecks: false,
     claudeCode: false,
-    fixed: null,
-    asks: true,
+    fixedPrompt: null,
+    asksForPrompt: true,
     needsFlow: false,
-    title: (r) => `news: ${r.prompt.slice(0, 60)}`,
+    title: (routine: Pick<Routine, "prompt">): string =>
+      `news: ${routine.prompt.slice(0, TITLE_PROMPT_CHARS)}`,
+    brief: newsBrief,
   },
   memory: {
-    persona: "routine",
-    tools: READ_TOOLS,
+    ...REPO_READER,
     schema: MEMORY_SCHEMA,
     runsChecks: false,
-    claudeCode: true,
-    fixed: PROPOSE,
-    asks: false,
-    needsFlow: false,
-    title: () => "memory clean-up",
+    fixedPrompt: PROPOSE,
+    asksForPrompt: false,
+    title: (): string => "memory clean-up",
+    brief: memoryBrief,
   },
 };
 
-/** What `Routines` takes besides what it works on: its collaborators, its clock and its Slack post (tests replace the last two). */
-export interface RoutinesOptions {
-  /** the project's memory; none: a memory clean-up has nothing to read */
+async function gitOutput(repo: string, args: string[]): Promise<string> {
+  const run = await gitRead(args, repo);
+  return "out" in run ? run.out.toString("utf-8").trim() : run.why;
+}
+
+function whereOf(feature: Feature): string {
+  const waiting = waitingGate(feature);
+  if (waiting !== null) {
+    const { gate, taskId } = waiting;
+    return `waiting for a human at the ${gate} gate${taskId ? ` (task ${taskId})` : ""}`;
+  }
+  if (feature.state === State.HALTED) return `halted: ${feature.stopReason}`;
+  if (feature.state === State.DECLINED) return `declined: ${feature.stopReason}`;
+  return String(feature.state);
+}
+
+function featureLine(feature: Feature): string {
+  const cost = decimals(feature.costUsd, 2);
+  return `- ${feature.id} · ${featureTitle(feature)} · ${whereOf(feature)} · $${cost}`;
+}
+
+function cappedStatus(status: string): string[] {
+  const lines = splitLines(status);
+  if (lines.length <= STATUS_LINES_SHOWN) return lines;
+  const rest = `... and ${lines.length - STATUS_LINES_SHOWN} more`;
+  return [...lines.slice(0, STATUS_LINES_SHOWN), rest];
+}
+
+async function workSince(
+  repo: string,
+  orchestrator: RoutineOrchestrator,
+  since: Date,
+): Promise<string> {
+  const log = await gitOutput(repo, [
+    "log",
+    `--since=${isoSeconds(since)}`,
+    "-n",
+    String(LOG_LINES_SHOWN),
+    "--date=format:%d/%m %H:%M",
+    "--format=%h %ad %an: %s",
+  ]);
+  const status = cappedStatus(await gitOutput(repo, ["status", "--short"]));
+  const spans = orchestrator.spans();
+  const sinceSeconds = since.getTime() / MS_PER_SECOND;
+  const moved = orchestrator
+    .features()
+    .filter((feature) => (spans.get(feature.id)?.lastAt ?? 0) >= sinceSeconds);
+  return [
+    `Commits since then (git log):\n${log || "(none)"}`,
+    `Uncommitted changes (git status):\n${status.join("\n") || "(none)"}`,
+    "Features of the AI team that moved since then (id · title · where · cost so" +
+      ` far):\n${moved.map(featureLine).join("\n") || "(none)"}`,
+  ].join("\n\n");
+}
+
+async function checksPart(repo: string, refusal: checks.ChecksRefusal): Promise<string[]> {
+  const declared = checks.loadOrNone(repo, { refusal });
+  if (declared === null || declared.commands.size === 0) return [];
+  const results = await checks.runChecks(repo, { declared });
+  return [`The repo's declared checks, run by the harness just now:\n${checksText(results)}`];
+}
+
+export interface RoutinesDependencies {
   memory: Memory | null;
-  links: Links;
-  /** posts to the routines chat */
+  links: FeatureChats;
+  refusal: checks.ChecksRefusal;
   notify: (text: string) => void;
-  /** local time */
   now?: () => Date;
   post?: slack.Post;
-  /** where the Slack webhooks are kept (default: the home's store) */
-  secrets?: Secrets;
-  /** which project's webhooks these are, in their names (default: the name of the project's folder) */
+  secrets: Secrets;
   scope?: string;
 }
 
-/** What a run asks the model: `parts`, with the memory when it is a memory run's to propose on; or `done`, the run's own end when there is nothing to ask (`true`: a note was already posted; `false`: nothing new). */
-type RunPlan = { parts: string[]; graph?: Memory } | { done: boolean };
-
 export class Routines {
-  private items: Routine[];
+  private readonly items: Routine[];
   private readonly file: string;
   private readonly repo: string;
   private readonly brain: Brain;
-  private readonly orch: Orchestrator;
+  private readonly orchestrator: RoutineOrchestrator;
   private readonly memory: Memory | null;
-  private readonly links: Links;
+  private readonly refusal: checks.ChecksRefusal;
+  private readonly links: FeatureChats;
   private readonly notify: (text: string) => void;
   private readonly now: () => Date;
   private readonly post: slack.Post;
   private readonly secrets: Secrets;
   private readonly scope: string;
-  private readonly busy = new Lock(); // the clock and /routine run never overlap
+  private readonly busy = new Lock();
 
-  constructor(file: string, repo: string, brain: Brain, orch: Orchestrator, opts: RoutinesOptions) {
+  constructor(
+    file: string,
+    repo: string,
+    brain: Brain,
+    orchestrator: RoutineOrchestrator,
+    options: RoutinesDependencies,
+  ) {
     this.file = file;
     this.repo = repo;
     this.brain = brain;
-    this.orch = orch;
-    this.memory = opts.memory;
-    this.links = opts.links;
-    this.notify = opts.notify;
-    this.now = opts.now ?? (() => new Date());
-    this.post = opts.post ?? slack.post;
-    this.secrets = opts.secrets ?? Secrets.in(home());
-    this.scope = opts.scope ?? path.basename(path.dirname(file));
-    this.items = readJson<StoredRoutine[]>(file, []).map(loadRoutine);
-  }
-
-  private save(): void {
-    writeFileSync(this.file, JSON.stringify(this.items, null, 1), "utf-8");
-  }
-
-  /** The store's name of a routine's Slack webhook. */
-  private hook(r: Routine): string {
-    return `routines.slack_webhook:${this.scope}:${r.id}`;
-  }
-
-  /** What a screen shows of each routine: no Slack URL (a secret), only whether there is one. */
-  status(): RoutineStatus[] {
-    return this.items.map((r) => ({
-      id: r.id,
-      kind: r.kind,
-      when: r.when,
-      model: r.model,
-      prompt: r.prompt,
-      slack: this.secrets.has(this.hook(r)),
-      paused: r.paused,
-      last_run: r.last_run,
-      next_run: r.paused ? null : isoSeconds(nextRun(r.when, fromIso(r.last_run))),
-      cost_usd: r.cost_usd,
-    }));
-  }
-
-  /**
-   * Called by the server's clock: run what is due. A failure is a note, and the
-   * routine waits for its next time.
-   */
-  async tick(): Promise<void> {
-    for (const r of [...this.items]) {
-      if (!r.paused && due(r.when, fromIso(r.last_run), this.now())) {
-        try {
-          await this.run(r);
-        } catch (e) {
-          // the clock outlives one bad run
-          this.notify(`routine ${r.id} failed: ${errorText(e)}`);
-        }
-      }
-    }
-  }
-
-  /** One run -> whether it had something new to say (then it is a note). */
-  private async run(r: Routine): Promise<boolean> {
-    return this.busy.run(async () => {
-      const last = r.last_run;
-      const now = this.now();
-      r.last_run = isoSeconds(now);
-      this.save();
-      const kind = r.kind;
-      if (KINDS[kind].needsFlow && !this.orch.flowsOn) {
-        this.notify(`routine ${r.id} skipped: ${CLEANUP_OFF}`);
-        return false;
-      }
-      const k = KINDS[kind];
-      const brief = await this.brief(r, kind, last, now);
-      if ("done" in brief) return brief.done;
-      const { parts, graph } = brief;
-      if (k.runsChecks) {
-        const declared = checks.loadOrNone(this.repo); // a broken file: no checks, as for the lobby
-        if (declared !== null && declared.commands.size > 0) {
-          const results = await checks.run(this.repo, declared);
-          parts.push(
-            `The repo's declared checks, run by the harness just now:\n${checksText(results)}`,
-          );
-        }
-      }
-      parts.push(
-        r.last_report !== ""
-          ? `Your last report, from ${last}:\n${r.last_report.slice(0, REMEMBER)}`
-          : "This is your first run: there is no earlier report.",
-      );
-      const result = await this.brain.run(
-        newBrainRequest({
-          system_prompt: personaPrompt(k.persona),
-          instruction: parts.filter((p) => p !== "").join("\n\n"),
-          cwd: this.repo,
-          model: r.model,
-          effort: "low",
-          tools: k.tools,
-          output_schema: k.schema,
-          ...ROUTINE_RUN,
-          claude_code: k.claudeCode,
-        }),
-      );
-      r.cost_usd += result.cost_usd;
-      this.save();
-      if (result.is_error) throw new Error(result.error || result.text);
-      const out = (result.structured ?? {}) as Output; // the model's JSON, read once here
-      if (!out.new) return false;
-      r.last_report = out.report;
-      const lines = [`routine ${r.id} · ${this.title(r)}`, out.report];
-      if (graph !== undefined) {
-        const shown = graph.cleanup.propose(out.proposals ?? []);
-        if (shown.length > 0) lines.push(...shown, "/memory apply <n> applies one.");
-      }
-      if (k.needsFlow) lines.push(...(await this.openFeatures(out.requests)));
-      this.save();
-      await this.deliver(r, lines.join("\n"));
-      return true;
-    });
-  }
-
-  /**
-   * What a run asks the model, by kind; `done` when there is nothing to ask: whether the
-   * run posted a note (the memory has no lint to read, or nothing was found).
-   */
-  private async brief(r: Routine, kind: RoutineKind, last: string, now: Date): Promise<RunPlan> {
-    switch (kind) {
-      case "news":
-        // without the repo's settings and Claude Code's prompt: the time is said
-        return {
-          parts: [`It is now ${isoDate(now)} ${hourMinute(now)}. Look for news on: ${r.prompt}`],
-        };
-      case "report": {
-        // The first report covers a day; each next one what came after the last.
-        const since =
-          r.last_report !== "" ? fromIso(last) : new Date(now.getTime() - 24 * 3_600_000);
-        return {
-          parts: [REPORT.replace("{since}", dayMonthTime(since)), r.prompt, await this.work(since)],
-        };
-      }
-      case "memory": {
-        const g = this.memory;
-        if (g === null) {
-          this.notify(`routine ${r.id} · ${this.title(r)}\nthere is no memory here`);
-          return { done: true };
-        }
-        const found = g.cleanup.lint();
-        if (found.length === 0) return { done: false };
-        return {
-          parts: [
-            r.prompt,
-            `What the harness's lint found:\n${found.map((f) => f.line).join("\n")}`,
-            `The kept facts those lines concern:\n${g.cleanup.context(found)}`,
-          ],
-          graph: g,
-        };
-      }
-      default:
-        return { parts: [r.prompt] };
-    }
-  }
-
-  /** A report is a note in the Routines chat, and in Slack when the routine has a channel. */
-  private async deliver(r: Routine, text: string): Promise<void> {
-    this.notify(text);
-    const url = this.secrets.get(this.hook(r));
-    if (url === null) return;
-    await slack.deliver(this.post, url, text, (why) =>
-      this.notify(`routine ${r.id}: the report did not reach Slack: ${why}`),
+    this.orchestrator = orchestrator;
+    this.memory = options.memory;
+    this.refusal = options.refusal;
+    this.links = options.links;
+    this.notify = options.notify;
+    this.now = options.now ?? ((): Date => new Date());
+    this.post = options.post ?? slack.postNote;
+    this.secrets = options.secrets;
+    this.scope = options.scope ?? path.basename(path.dirname(file));
+    const addedAt = isoSeconds(this.now());
+    this.items = readJson<unknown[]>(file, []).map((stored) =>
+      loadRoutine(storedRoutineOf(stored), addedAt),
     );
   }
 
-  /**
-   * What a report routine writes from: the commits since `since`, the uncommitted
-   * changes, and this project's features whose last event came after it.
-   */
-  private async work(since: Date): Promise<string> {
-    const log = await show(this.repo, [
-      "log",
-      `--since=${isoSeconds(since)}`,
-      "-n",
-      "50",
-      "--date=format:%d/%m %H:%M",
-      "--format=%h %ad %an: %s",
-    ]);
-    let status = (await show(this.repo, ["status", "--short"])).split(/\r\n|[\n\r]/);
-    if (status.length === 1 && status[0] === "") status = [];
-    if (status.length > LISTED) {
-      status = [...status.slice(0, LISTED), `... and ${status.length - LISTED} more`];
+  private save(): void {
+    writeJson(this.file, this.items);
+  }
+
+  private webhookName(routine: Routine): string {
+    return `routines.slack_webhook:${this.scope}:${routine.id}`;
+  }
+
+  status(): RoutineStatus[] {
+    return this.items.map((routine) => ({
+      id: routine.id,
+      kind: routine.kind,
+      when: routine.when,
+      model: routine.model,
+      prompt: routine.prompt,
+      slack: this.secrets.has(this.webhookName(routine)),
+      paused: routine.paused,
+      lastRun: routine.lastRun,
+      nextRun: routine.paused ? null : isoSeconds(nextRun(routine.when, fromIso(routine.lastRun))),
+      costUsd: routine.costUsd,
+    }));
+  }
+
+  async tick(): Promise<void> {
+    for (const routine of [...this.items]) await this.runWhenDue(routine);
+  }
+
+  private async runWhenDue(routine: Routine): Promise<void> {
+    if (routine.paused) return;
+    try {
+      if (due(routine.when, fromIso(routine.lastRun), this.now())) await this.run(routine);
+    } catch (error) {
+      this.notify(`routine ${routine.id} failed: ${errorText(error)}`);
     }
-    const spans = this.orch.spans();
-    const moved = this.orch
-      .features()
-      .filter((f) => (spans.get(f.id) ?? [0, 0])[1] >= since.getTime() / 1000);
-    return [
-      `Commits since then (git log):\n${log || "(none)"}`,
-      `Uncommitted changes (git status):\n${status.join("\n") || "(none)"}`,
-      "Features of the AI team that moved since then (id · title · where · cost so" +
-        ` far):\n${moved.map(featureLine).join("\n") || "(none)"}`,
-    ].join("\n\n");
   }
 
-  /** What a routine is about, as its notes and the list name it. */
-  title(r: Pick<Routine, "kind" | "prompt">): string {
-    return KINDS[r.kind].title(r, this.repo);
+  private run(routine: Routine): Promise<boolean> {
+    return this.busy.run(() => this.runLocked(routine));
   }
 
-  /**
-   * Each proposal starts a gated feature, `OPEN` of them open at most: the rest
-   * wait for a later run instead of piling up at the gates.
-   */
-  private async openFeatures(requests: string[]): Promise<string[]> {
-    const mine = this.links.features(ROUTINES_CHAT).map((fid) => this.orch.feature(fid));
-    const room = OPEN - mine.filter(isOpen).length;
-    const out: string[] = [];
+  private async runLocked(routine: Routine): Promise<boolean> {
+    const lastRun = routine.lastRun;
+    const now = this.now();
+    routine.lastRun = isoSeconds(now);
+    this.save();
+    const spec = KINDS[routine.kind];
+    if (spec.needsFlow && !this.orchestrator.flowsOn) {
+      this.notify(`routine ${routine.id} skipped: ${CLEANUP_OFF}`);
+      return false;
+    }
+    const plan = await spec.brief(this.briefContext(routine, lastRun, now));
+    if ("done" in plan) return plan.done;
+    const instruction = await this.instruction(routine, lastRun, plan.parts);
+    const answer = await this.ask(routine, instruction);
+    if (answer === null) return false;
+    await this.publish(routine, answer, plan.graph);
+    return true;
+  }
+
+  private briefContext(routine: Routine, lastRun: string, now: Date): BriefContext {
+    return {
+      routine,
+      lastRun,
+      now,
+      repo: this.repo,
+      orchestrator: this.orchestrator,
+      memory: this.memory,
+      sayNoMemory: (): void =>
+        this.notify(`routine ${routine.id} · ${this.title(routine)}\nthere is no memory here`),
+    };
+  }
+
+  private async instruction(routine: Routine, lastRun: string, parts: string[]): Promise<string> {
+    const checked = KINDS[routine.kind].runsChecks ? await checksPart(this.repo, this.refusal) : [];
+    const earlier =
+      routine.lastReport !== ""
+        ? `Your last report, from ${lastRun}:\n${routine.lastReport.slice(0, LAST_REPORT_CHARS)}`
+        : "This is your first run: there is no earlier report.";
+    return [...parts, ...checked, earlier].filter((part) => part !== "").join("\n\n");
+  }
+
+  private async ask(routine: Routine, instruction: string): Promise<RoutineAnswer | null> {
+    const spec = KINDS[routine.kind];
+    const result = await this.brain.run(
+      newBrainRequest({
+        systemPrompt: personaPrompt(spec.persona),
+        instruction,
+        cwd: this.repo,
+        model: routine.model,
+        effort: ROUTINE_EFFORT,
+        tools: spec.tools,
+        outputSchema: spec.schema,
+        ...ROUTINE_RUN,
+        claudeCode: spec.claudeCode,
+        stateless: true,
+      }),
+    );
+    routine.costUsd += result.costUsd;
+    this.save();
+    if (result.isError) throw new Error(result.error || result.text);
+    return answerOf(result.structured);
+  }
+
+  private async publish(routine: Routine, answer: RoutineAnswer, graph?: Memory): Promise<void> {
+    routine.lastReport = answer.report;
+    const lines = [`routine ${routine.id} · ${this.title(routine)}`, answer.report];
+    if (graph !== undefined) {
+      const shown = graph.cleanup.propose(answer.proposals);
+      if (shown.length > 0) lines.push(...shown, "/memory apply <n> applies one.");
+    }
+    if (KINDS[routine.kind].needsFlow) lines.push(...(await this.openFeatures(answer.requests)));
+    this.save();
+    await this.deliver(routine, lines.join("\n"));
+  }
+
+  private async deliver(routine: Routine, text: string): Promise<void> {
+    this.notify(text);
+    const url = this.secrets.get(this.webhookName(routine));
+    if (url === null) return;
+    await slack.deliver({
+      send: this.post,
+      url,
+      text,
+      onFailure: (why: string): void =>
+        this.notify(`routine ${routine.id}: the report did not reach Slack: ${why}`),
+    });
+  }
+
+  title(routine: Pick<Routine, "kind" | "prompt">): string {
+    return KINDS[routine.kind].title(routine, this.repo);
+  }
+
+  private async openFeatures(requests: readonly string[]): Promise<string[]> {
+    const mine = this.links
+      .featuresOf(ROUTINES_CHAT)
+      .map((featureId) => this.orchestrator.feature(featureId));
+    const room = MAX_OPEN_CLEANUP_FEATURES - mine.filter(isOpen).length;
+    const lines: string[] = [];
     for (const request of requests.slice(0, Math.max(room, 0))) {
-      const fid = await this.orch.startFeature(REQUEST + request, { chat: ROUTINES_CHAT });
-      out.push(`→ feature ${fid} opened: ${request.slice(0, 120)}`);
+      const featureId = await this.orchestrator.startFeature(REQUEST + request, {
+        chat: ROUTINES_CHAT,
+      });
+      lines.push(`→ feature ${featureId} opened: ${request.slice(0, REQUEST_SHOWN_CHARS)}`);
     }
-    const left = requests.length - out.length;
-    if (left > 0) out.push(`(${left} more left for a later run: ${OPEN} of its features are open)`);
-    return out;
+    const left = requests.length - lines.length;
+    if (left > 0) {
+      lines.push(
+        `(${left} more left for a later run: ${MAX_OPEN_CLEANUP_FEATURES} of its features are open)`,
+      );
+    }
+    return lines;
   }
 
-  private find(rid: string): Routine {
-    const r = this.items.find((x) => x.id === rid);
-    if (r === undefined) throw new ValueError(`no routine ${rid}: /routine lists them`);
-    return r;
+  private find(routineId: string): Routine {
+    const routine = this.items.find((item) => item.id === routineId);
+    if (routine === undefined) {
+      throw new InvalidValueError(`no routine ${routineId}: /routine lists them`);
+    }
+    return routine;
   }
 
-  /**
-   * A routine of `kind` (add: `prompt` names what to look at; cleanup; report: how to write
-   * it, if anything; news: the topic) -> it. A `Misfit` when the prompt does not fit the kind
-   * (a kind with a prompt of its own takes none, one that asks for it needs it).
-   */
   add(kind: RoutineKind, spec: { when: string; model: string; prompt: string }): Routine {
-    const k = KINDS[kind];
-    if (k.needsFlow && !this.orch.flowsOn) throw new ValueError(CLEANUP_OFF);
+    const { needsFlow, fixedPrompt, asksForPrompt } = KINDS[kind];
+    if (needsFlow && !this.orchestrator.flowsOn) throw new InvalidValueError(CLEANUP_OFF);
     const { when, model, prompt } = spec;
-    if ((k.fixed !== null && prompt !== "") || (k.asks && prompt === "")) {
-      throw new Misfit(`${kind}: ${prompt === "" ? "needs" : "takes no"} text`);
+    if ((fixedPrompt !== null && prompt !== "") || (asksForPrompt && prompt === "")) {
+      throw new RoutineMisfit(`${kind}: ${prompt === "" ? "needs" : "takes no"} text`);
     }
-    const r = newRoutine({
-      id: randomBytes(2).toString("hex"),
+    const routine = newRoutine({
+      id: randomBytes(ID_BYTES).toString("hex"),
       when,
-      prompt: k.fixed ?? prompt,
-      model: model || "haiku",
-      last_run: isoSeconds(this.now()), // its first run: the next time
+      prompt: fixedPrompt ?? prompt,
+      model: model || ROUTINE_MODEL,
+      lastRun: isoSeconds(this.now()),
       kind,
     });
-    this.items.push(r);
+    this.items.push(routine);
     this.save();
-    return r;
+    return routine;
   }
 
-  /**
-   * Where routine `rid`'s reports also go: the Slack channel at `url`, or (null) the Routines
-   * chat only. A test message first: a wrong URL is said now, not at the next report.
-   */
-  async slackTo(rid: string, url: string | null): Promise<void> {
-    const r = this.find(rid);
+  async slackTo(routineId: string, url: string | null): Promise<void> {
+    const routine = this.find(routineId);
     if (url === null) {
-      this.secrets.drop(this.hook(r));
+      this.secrets.drop(this.webhookName(routine));
       return;
     }
-    const hello = `luxebots: routine ${r.id} (${this.title(r)}) posts its reports here.`;
-    this.secrets.set(this.hook(r), await slack.connect(this.post, url, hello), { verified: true });
+    const hello = `luxebots: routine ${routine.id} (${this.title(routine)}) posts its reports here.`;
+    const webhook = await slack.connect({ send: this.post, url, hello });
+    this.secrets.set(this.webhookName(routine), webhook, { verified: true });
   }
 
-  /** A paused routine runs only when asked (`runNow`). */
-  setPaused(rid: string, paused: boolean): void {
-    this.find(rid).paused = paused;
+  setPaused(routineId: string, paused: boolean): void {
+    this.find(routineId).paused = paused;
     this.save();
   }
 
-  /** Run routine `rid` now -> whether it had something new to say (then it was reported). */
-  runNow(rid: string): Promise<boolean> {
-    return this.run(this.find(rid));
+  runNow(routineId: string): Promise<boolean> {
+    return this.run(this.find(routineId));
   }
 
-  remove(rid: string): void {
-    const r = this.find(rid);
-    this.secrets.drop(this.hook(r));
-    this.items.splice(this.items.indexOf(r), 1);
+  remove(routineId: string): void {
+    const routine = this.find(routineId);
+    this.secrets.drop(this.webhookName(routine));
+    this.items.splice(this.items.indexOf(routine), 1);
     this.save();
   }
-}
-
-/** A read-only git command's output in `repo`, or why there is none. */
-async function show(repo: string, args: string[]): Promise<string> {
-  const r = await gitRun(args, repo);
-  return "out" in r ? r.out.toString("utf-8").trim() : r.why;
-}
-
-/** One feature in a report routine's facts: id · title · where it is · cost so far. */
-function featureLine(f: Feature): string {
-  const w = waitingGate(f);
-  const where =
-    w !== null
-      ? `waiting for a human at the ${w[0]} gate${w[1] ? ` (task ${w[1]})` : ""}`
-      : f.state === State.HALTED
-        ? `halted: ${f.halted}`
-        : f.state === State.DECLINED
-          ? `declined: ${f.halted}`
-          : String(f.state);
-  return `- ${f.id} · ${title(f)} · ${where} · $${fixed(f.cost_usd, 2)}`;
 }

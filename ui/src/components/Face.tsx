@@ -1,16 +1,22 @@
+import type { ReactNode } from "react";
 import Avatar from "./Avatar.tsx";
 
-/** How the one a face is of stands: at work, waiting for the human, or at rest. */
 export type FaceState = "run" | "need" | "off";
-const SAYS: Record<FaceState, string> = { run: "Working", need: "Waiting for you", off: "At rest" };
+const STATE_LABELS: Record<FaceState, string> = {
+  run: "Working",
+  need: "Waiting for you",
+  off: "At rest",
+};
+const AVATAR_SHARE_OF_FACE = 0.86;
+const DEFAULT_FACE_PX = 32;
 
-/** An agent's face in a circle, with a dot that says how it stands (none without `state`). */
-export default function Face(p: { name: string; size?: number; state?: FaceState }) {
-  const size = p.size ?? 32;
+type FaceProps = { name: string; size?: number; state?: FaceState };
+
+export default function Face({ name, size = DEFAULT_FACE_PX, state }: FaceProps): ReactNode {
   return (
     <span className="face" style={{ width: size, height: size }}>
-      <Avatar name={p.name} size={Math.round(size * 0.86)} />
-      {p.state && <i className={p.state} role="img" aria-label={SAYS[p.state]} />}
+      <Avatar name={name} size={Math.round(size * AVATAR_SHARE_OF_FACE)} />
+      {state && <i className={state} role="img" aria-label={STATE_LABELS[state]} />}
     </span>
   );
 }

@@ -1,32 +1,50 @@
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { CommandRow } from "../../../src/core/wire.ts";
 
-/** The command palette's list: the listbox the composer's textarea points `aria-activedescendant` at (it owns the keys). */
-export default function Palette(p: {
+type PaletteProps = {
   id: string;
   hits: readonly CommandRow[];
-  cur: number;
-  pick: (command: string) => void;
-}) {
+  activeIndex: number;
+  onPick: (command: string) => void;
+};
+
+type PaletteOptionProps = {
+  elementId: string;
+  row: CommandRow;
+  isActive: boolean;
+  onPick: (command: string) => void;
+};
+
+function PaletteOption({ elementId, row, isActive, onPick }: PaletteOptionProps): ReactNode {
+  const [command, args, about] = row;
   return (
-    // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: the textarea's onKeyDown moves the choice
-    <ul className="palette" role="listbox" id={p.id}>
-      {p.hits.map(([c, args, about], i) => (
-        // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the textarea's keys choose
-        <li
-          key={c}
-          id={`${p.id}-${i}`}
-          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
-          role="option"
-          aria-selected={i === p.cur}
-          className={i === p.cur ? "cur" : ""}
-          onMouseDown={(e) => {
-            e.preventDefault();
-            p.pick(c);
-          }}
-        >
-          <b>{c}</b>
-          <span>{args ? `${args} · ${about}` : about}</span>
-        </li>
+    <li
+      id={elementId}
+      role="option"
+      aria-selected={isActive}
+      className={isActive ? "active" : ""}
+      onMouseDown={(event: ReactMouseEvent): void => {
+        event.preventDefault();
+        onPick(command);
+      }}
+    >
+      <b>{command}</b>
+      <span>{args ? `${args} · ${about}` : about}</span>
+    </li>
+  );
+}
+
+export default function Palette({ id, hits, activeIndex, onPick }: PaletteProps): ReactNode {
+  return (
+    <ul className="palette" role="listbox" id={id}>
+      {hits.map((row, i) => (
+        <PaletteOption
+          key={row[0]}
+          elementId={`${id}-${i}`}
+          row={row}
+          isActive={i === activeIndex}
+          onPick={onPick}
+        />
       ))}
     </ul>
   );

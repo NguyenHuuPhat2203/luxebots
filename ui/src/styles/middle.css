@@ -1,25 +1,23 @@
-/* The middle column: the strip of tabs (their pills are the panes', panes.css) over the one that is shown. */
 .middle { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.mstrip { flex: none; display: flex; align-items: center; gap: var(--s-1); padding: 10px 10px 6px; }
-.mstrip .ptab { position: relative; min-width: 0; }
-.mstrip .ptab:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); } /* the chat stays in sight, however many tabs */
-.mstrip .ptab > [role=tab] { gap: 7px; max-width: 240px; }
-.mstrip .ptab:has(.mclose) > [role=tab] { padding-right: 34px; }
-.mstrip .ptab .icon { flex: none; font-size: 16px; }
-.mname { overflow: hidden; text-overflow: ellipsis; }
-.mstrip [data-loose] .mname { font-style: italic; } /* only looked at: the next one takes its tab */
-.mstrip small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: var(--t-meta); }
-.mclose { position: absolute; right: 5px; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border-radius: 7px; background: transparent; color: inherit; opacity: 0; }
-.ptab[data-active] .mclose, .ptab:hover .mclose, .mclose:focus-visible { opacity: 1; }
-@media (hover: none) { .mclose { opacity: 1; } }
-.mdot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-.mdot.waits { background: var(--accent); }
-.mdot.works { background: var(--success); }
-.madd { flex: none; }
-/* under the plus; to its left when the strip is full and there is no room */
-.madd > .ib { width: 38px; height: 38px; anchor-name: --plus; }
-.madd .pop-panel { position-anchor: --plus; inset: calc(anchor(bottom) + var(--s-1)) auto auto anchor(left); position-try-fallbacks: flip-inline; width: 200px; padding: 6px; }
-.mbody { position: relative; flex: 1; min-height: 0; }
-.mpanel { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
-.mpanel[data-away] { visibility: hidden; } /* it keeps its size: nothing in it moves while it is away */
+.middle-strip { flex: none; display: flex; align-items: center; gap: var(--s-1); padding: 10px 10px 6px; }
+.middle-strip .pane-tab { position: relative; min-width: 0; }
+.middle-strip .pane-tab:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+.middle-strip .pane-tab > [role=tab] { gap: 7px; max-width: 240px; }
+.middle-strip .pane-tab:has(.middle-close) > [role=tab] { padding-right: 34px; }
+.middle-strip .pane-tab .icon { flex: none; font-size: 16px; }
+.middle-tab-name { overflow: hidden; text-overflow: ellipsis; }
+.middle-strip [data-loose] .middle-tab-name { font-style: italic; }
+.middle-strip small { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); font-size: var(--t-meta); }
+.middle-close { position: absolute; right: 5px; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border-radius: 7px; background: transparent; color: inherit; opacity: 0; }
+.pane-tab[data-active] .middle-close, .pane-tab:hover .middle-close, .middle-close:focus-visible { opacity: 1; }
+@media (hover: none) { .middle-close { opacity: 1; } }
+.tab-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.tab-dot.waits { background: var(--accent); }
+.tab-dot.works { background: var(--success); }
+.middle-add { flex: none; }
+.middle-add > .icon-button { width: 38px; height: 38px; anchor-name: --plus; }
+.middle-add .popover-panel { position-anchor: --plus; inset: calc(anchor(bottom) + var(--s-1)) auto auto anchor(left); position-try-fallbacks: flip-inline; width: 200px; padding: 6px; }
+.middle-body { position: relative; flex: 1; min-height: 0; }
+.middle-panel { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: hidden; }
+.middle-panel[data-away] { visibility: hidden; }
 .middle .chat-head { padding-top: 6px; }

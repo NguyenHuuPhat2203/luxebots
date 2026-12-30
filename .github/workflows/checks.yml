@@ -1,0 +1,29 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm ci
+        working-directory: ui
+      - run: npm run check
+      - run: npm run lint
+      - run: npm run standards
+      - run: npm run build
+        working-directory: ui
+      - run: node --test --test-concurrency=3 --test-timeout=300000 --import ./tests/support/setup.ts "tests/**/*.test.ts"

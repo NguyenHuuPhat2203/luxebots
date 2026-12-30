@@ -1,60 +1,79 @@
-import { type Context, contextPct, contextTip } from "../dock.ts";
-import { count, money, tokens } from "../fmt.ts";
+import type { ReactNode } from "react";
 import type { UsageBody } from "../../../src/core/wire.ts";
+import { type Context, contextPct, contextTip } from "../dock.ts";
+import { count, money, tokens } from "../format.ts";
 import Shortcuts from "./Shortcuts.tsx";
 import { UsageChip } from "./Usage.tsx";
 
-const RING = 2 * Math.PI * 5; // the circle's length, r = 5
+const RING_RADIUS: number = 5;
+const CONTEXT_RING_LENGTH: number = 2 * Math.PI * RING_RADIUS;
+const CONTEXT_HIGH_PERCENT: number = 80;
+const CONTEXT_FULL_PERCENT: number = 95;
 
-/** Under the composer, small and muted: how full the context is, what the chat cost, how many agents it has (it opens their
- *  list, where the page has one), what they use of the computer while they work, and the button that lists the keys. Each part shows only when there is something to say. */
-export default function StatusLine(p: {
+function ringClass(percentUsed: number): string {
+  if (percentUsed >= CONTEXT_FULL_PERCENT) return "full";
+  return percentUsed >= CONTEXT_HIGH_PERCENT ? "high" : "";
+}
+
+function ContextMeter({ context }: { context: Context }): ReactNode {
+  const percentUsed = contextPct(context);
+  return (
+    <span className="status-context" title={contextTip(context)}>
+      {percentUsed !== undefined && (
+        <svg
+          viewBox="0 0 14 14"
+          width="14"
+          height="14"
+          aria-hidden
+          className={ringClass(percentUsed)}
+        >
+          <circle cx="7" cy="7" r={RING_RADIUS} className="track" />
+          <circle
+            cx="7"
+            cy="7"
+            r={RING_RADIUS}
+            className="used"
+            strokeDasharray={CONTEXT_RING_LENGTH}
+            strokeDashoffset={CONTEXT_RING_LENGTH * (1 - Math.min(percentUsed, 100) / 100)}
+          />
+        </svg>
+      )}
+      {percentUsed !== undefined ? `${percentUsed}%` : tokens(context.used)}
+    </span>
+  );
+}
+
+type StatusLineProps = {
   context: Context | null;
   cost: number;
   agents: number;
   usage: UsageBody | null;
   onAgents?: () => void;
-}) {
-  const pct = p.context ? contextPct(p.context) : undefined;
+};
+
+export default function StatusLine({
+  context,
+  cost,
+  agents,
+  usage,
+  onAgents,
+}: StatusLineProps): ReactNode {
   return (
     <footer className="status">
-      {p.context && (
-        <span className="status-context" title={contextTip(p.context)}>
-          {pct !== undefined && (
-            <svg
-              viewBox="0 0 14 14"
-              width="14"
-              height="14"
-              aria-hidden
-              className={pct >= 95 ? "full" : pct >= 80 ? "high" : ""}
-            >
-              <circle cx="7" cy="7" r="5" className="track" />
-              <circle
-                cx="7"
-                cy="7"
-                r="5"
-                className="used"
-                strokeDasharray={RING}
-                strokeDashoffset={RING * (1 - Math.min(pct, 100) / 100)}
-              />
-            </svg>
-          )}
-          {pct !== undefined ? `${pct}%` : tokens(p.context.used)}
-        </span>
-      )}
-      {p.cost > 0 && <span title="What this chat cost">{money(p.cost)}</span>}
-      {p.agents > 0 && (
+      {context && <ContextMeter context={context} />}
+      {cost > 0 && <span title="What this chat cost">{money(cost)}</span>}
+      {agents > 0 && (
         <span className="status-agents">
-          {p.onAgents ? (
-            <button type="button" title="Agents of this chat" onClick={p.onAgents}>
-              {count(p.agents, "agent")}
+          {onAgents ? (
+            <button type="button" title="Agents of this chat" onClick={onAgents}>
+              {count(agents, "agent")}
             </button>
           ) : (
-            count(p.agents, "agent")
+            count(agents, "agent")
           )}
         </span>
       )}
-      {p.usage && <UsageChip usage={p.usage} />}
+      {usage && <UsageChip usage={usage} />}
       <Shortcuts />
     </footer>
   );

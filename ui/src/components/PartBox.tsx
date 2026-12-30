@@ -1,80 +1,76 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import type { Sides } from "../chartparts.ts";
-import { COLOURS } from "../marks.ts";
+import {
+  type ChangeEvent,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import type { Sides } from "../chart_hit_test.ts";
+import { COLOURS } from "../picture_marks.ts";
 import { useDismiss } from "../shared.tsx";
 import Icon from "./Icon.tsx";
+import { focusOnMount } from "../rendering.ts";
 
-const GAP = 10;
+const PART_BOX_GAP_PX: number = 10;
+const FALLBACK_COLOUR: string = "#808080";
+const COLOUR_UNDO_GROUP: string = "colour";
 
-/** The box beside a part of a figure that was clicked: what can be changed of it (`children`), and the field that asks the
- *  agent about it. `at`: the part, in the window's pixels; the box stands under it, or over it, inside its parent. */
-export default function PartBox(p: {
+type Placement = { left: number; top: number };
+
+function placeBeside(part: Sides, box: HTMLElement, host: DOMRect): Placement {
+  const { offsetWidth: width, offsetHeight: height } = box;
+  const under = part.bottom - host.top + PART_BOX_GAP_PX;
+  const over = part.top - host.top - height - PART_BOX_GAP_PX;
+  const fitsUnder = under + height <= host.height - PART_BOX_GAP_PX;
+  let top = host.height - height - PART_BOX_GAP_PX;
+  if (fitsUnder) top = under;
+  else if (over >= PART_BOX_GAP_PX) top = over;
+  const left = (part.left + part.right) / 2 - host.left - width / 2;
+  const rightmost = host.width - width - PART_BOX_GAP_PX;
+  return {
+    left: Math.max(PART_BOX_GAP_PX, Math.min(left, rightmost)),
+    top: Math.max(PART_BOX_GAP_PX, top),
+  };
+}
+
+type PartBoxProps = {
   label: string;
-  at: Sides;
+  partSides: Sides;
   onClose: () => void;
-  /** `send`: to the agent now; else it is written down with the other notes */
-  onAsk: (text: string, send: boolean) => void;
+  onSend: (text: string) => void;
+  onKeep: (text: string) => void;
   children?: ReactNode;
-}) {
-  const box = useRef<HTMLElement>(null);
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+};
+
+type PartQuestionProps = Pick<PartBoxProps, "label" | "onSend" | "onKeep">;
+
+function PartQuestion({ label, onSend, onKeep }: PartQuestionProps): ReactNode {
   const [text, setText] = useState("");
-  const { at } = p;
-  useDismiss(true, box, p.onClose);
-  useLayoutEffect(() => {
-    const el = box.current;
-    const host = el?.offsetParent?.getBoundingClientRect();
-    if (!el || !host) return;
-    const [w, h] = [el.offsetWidth, el.offsetHeight];
-    const under = at.bottom - host.top + GAP;
-    const over = at.top - host.top - h - GAP;
-    const top = under + h <= host.height - GAP ? under : over >= GAP ? over : host.height - h - GAP;
-    const left = (at.left + at.right) / 2 - host.left - w / 2;
-    setPlace({
-      left: Math.max(GAP, Math.min(left, host.width - w - GAP)),
-      top: Math.max(GAP, top),
-    });
-  }, [at]);
+  const send = (): void => onSend(text.trim());
   return (
-    <section
-      className="part-box"
-      ref={box}
-      aria-label={p.label}
-      style={place ?? { opacity: 0 }} // not hidden: its field takes the focus at once
-    >
-      <header>
-        <b title={p.label}>{p.label}</b>
-        <button
-          type="button"
-          className="ib"
-          title="Close (Esc)"
-          aria-label="Close"
-          onClick={p.onClose}
-        >
-          <Icon name="x" />
-        </button>
-      </header>
-      {p.children}
+    <>
       <div className="part-ask">
         <textarea
           rows={1}
-          aria-label={`Ask the agent about ${p.label}`}
+          aria-label={`Ask the agent about ${label}`}
           placeholder="Ask the agent about it"
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-            e.preventDefault();
-            if (text.trim() !== "") p.onAsk(text.trim(), true);
+          onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => setText(event.target.value)}
+          onKeyDown={(event: ReactKeyboardEvent): void => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            if (text.trim() !== "") send();
           }}
         />
         <button
           type="button"
-          className="ib"
+          className="icon-button"
           title="Send it to the agent"
           aria-label="Send it to the agent"
           disabled={text.trim() === ""}
-          onClick={() => p.onAsk(text.trim(), true)}
+          onClick={send}
         >
           <Icon name="arrow-up" />
         </button>
@@ -83,90 +79,125 @@ export default function PartBox(p: {
         type="button"
         className="ghost"
         title="Keep it as a numbered note under the figure, to send several at once"
-        onClick={() => p.onAsk(text.trim(), false)}
+        onClick={(): void => onKeep(text.trim())}
       >
         Add to my notes
       </button>
+    </>
+  );
+}
+
+export default function PartBox(props: PartBoxProps): ReactNode {
+  const { label, partSides, onClose, onSend, onKeep, children } = props;
+  const box = useRef<HTMLElement>(null);
+  const [place, setPlace] = useState<Placement | null>(null);
+  useDismiss(true, box, onClose);
+  useLayoutEffect(() => {
+    const element = box.current;
+    const host = element?.offsetParent?.getBoundingClientRect();
+    if (!element || !host) return;
+    setPlace(placeBeside(partSides, element, host));
+  }, [partSides]);
+  return (
+    <section className="part-box" ref={box} aria-label={label} style={place ?? { opacity: 0 }}>
+      <header>
+        <b title={label}>{label}</b>
+        <button
+          type="button"
+          className="icon-button"
+          title="Close (Esc)"
+          aria-label="Close"
+          onClick={onClose}
+        >
+          <Icon name="x" />
+        </button>
+      </header>
+      {children}
+      <PartQuestion label={label} onSend={onSend} onKeep={onKeep} />
     </section>
   );
 }
 
-/** The words of a part, picked whole so that typing replaces them. Enter is the end of it, Shift+Enter a new line. */
-export function Words(p: {
+type PartTextFieldProps = {
   label: string;
   value: string;
   onChange: (text: string) => void;
   onDone: () => void;
-  auto?: boolean;
-}) {
+  takesFocus?: boolean;
+};
+
+export function PartTextField(props: PartTextFieldProps): ReactNode {
+  const { label, value, onChange, onDone, takesFocus = true } = props;
   return (
     <textarea
       rows={1}
-      // biome-ignore lint/a11y/noAutofocus: the human just clicked these words, to change them
-      autoFocus={p.auto ?? true}
-      aria-label={p.label}
-      placeholder={p.label}
-      value={p.value}
-      onFocus={(e) => e.target.select()}
-      onChange={(e) => p.onChange(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-        e.preventDefault();
-        p.onDone();
+      ref={takesFocus ? focusOnMount : undefined}
+      aria-label={label}
+      placeholder={label}
+      value={value}
+      onFocus={(event: ReactFocusEvent<HTMLTextAreaElement>): void => event.target.select()}
+      onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => onChange(event.target.value)}
+      onKeyDown={(event: ReactKeyboardEvent): void => {
+        if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        onDone();
       }}
     />
   );
 }
 
-/** Colours to choose from, and any other. */
-export function Colours(p: {
-  now: string | null;
-  of?: Readonly<Record<string, string>>;
-  /** `going`: the human still slides over the colours, one thing to undo */
-  onPick: (colour: string, going?: string) => void;
-}) {
-  const of = Object.entries(p.of ?? COLOURS);
-  const now = p.now?.toLowerCase() ?? "";
+type ColourPickerProps = {
+  colour: string | null;
+  palette?: Readonly<Record<string, string>>;
+  onPick: (colour: string, undoGroup?: string) => void;
+};
+
+export function ColourPicker({ colour, palette, onPick }: ColourPickerProps): ReactNode {
+  const chosen = colour?.toLowerCase() ?? "";
   return (
     <fieldset className="part-colours" aria-label="Colour">
-      {of.map(([name, c]) => (
+      {Object.entries(palette ?? COLOURS).map(([name, value]) => (
         <button
-          key={c}
+          key={value}
           type="button"
           title={name}
           aria-label={name}
-          aria-pressed={c === now}
-          style={{ background: c }}
-          onClick={() => p.onPick(c)}
+          aria-pressed={value === chosen}
+          style={{ background: value }}
+          onClick={(): void => onPick(value)}
         />
       ))}
       <input
         type="color"
         title="Another colour"
         aria-label="Another colour"
-        value={/^#[0-9a-f]{6}$/.test(now) ? now : "#808080"}
-        onChange={(e) => p.onPick(e.target.value, "colour")}
+        value={/^#[0-9a-f]{6}$/.test(chosen) ? chosen : FALLBACK_COLOUR}
+        onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+          onPick(event.target.value, COLOUR_UNDO_GROUP)
+        }
       />
     </fieldset>
   );
 }
 
-/** One of a few, as a row. */
-export function Choice<T extends string>(p: {
+type SegmentedChoiceProps<T extends string> = {
   label: string;
-  of: Readonly<Record<T, string>>;
-  now: T;
-  onPick: (v: T) => void;
-}) {
+  options: Readonly<Record<T, string>>;
+  chosen: T;
+  onPick: (value: T) => void;
+};
+
+export function SegmentedChoice<T extends string>(props: SegmentedChoiceProps<T>): ReactNode {
+  const { label, options, chosen, onPick } = props;
   return (
-    <fieldset className="seg" aria-label={p.label}>
-      {(Object.entries(p.of) as [T, string][]).map(([v, name]) => (
-        <label key={v}>
+    <fieldset className="segmented" aria-label={label}>
+      {(Object.entries(options) as [T, string][]).map(([value, name]) => (
+        <label key={value}>
           <input
             type="radio"
-            name={`part-${p.label}`}
-            checked={p.now === v}
-            onChange={() => p.onPick(v)}
+            name={`part-${label}`}
+            checked={chosen === value}
+            onChange={(): void => onPick(value)}
           />
           {name}
         </label>

@@ -1,262 +1,292 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   type RefObject,
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
-import type { AreaReply, ChannelMsg, RateLimit } from "../../src/core/wire.ts";
-import { call, post } from "./api.ts";
+import type { AreaReply, ChannelMessage, RateLimit } from "../../src/core/wire.ts";
+import { post, request } from "./api.ts";
 import { desktop } from "./desktop.ts";
+import { startPollLoop } from "./poll_loop.ts";
 
-/** The raw event feed of the stream: every message as it came; returns the stop. */
-export type Subscribe = (fn: (m: ChannelMsg) => void) => () => void;
+const SECONDS_PER_MINUTE = 60;
+const SECONDS_PER_HOUR: number = 60 * SECONDS_PER_MINUTE;
+const SECONDS_PER_DAY: number = 24 * SECONDS_PER_HOUR;
+const MS_PER_SECOND = 1000;
+const THEME_KEY = "theme-pick";
+const DEFAULT_LOCK_MS = 4000;
+const MENU_ITEMS = '[role^="menuitem"]';
+const URL_PARTS = /(https?:\/\/\S+)/;
+const URL_START = /^https?:\/\//;
+const HTTP_FORBIDDEN = 403;
+const HTTP_NOT_FOUND = 404;
 
-/** Plain text with http(s) URLs turned into links (login URL, PR links). */
-export function linkify(text: string) {
-  return text.split(/(https?:\/\/\S+)/).map((part, i) =>
-    /^https?:\/\//.test(part) ? (
-      // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string have no id but their place
-      <a key={i} href={part} target="_blank" rel="noreferrer">
+export type Subscribe = (listener: (message: ChannelMessage) => void) => () => void;
+
+export function linkify(text: string): ReactNode[] {
+  let offset = 0;
+  return text.split(URL_PARTS).map((part) => {
+    const startsAt = offset;
+    offset += part.length;
+    if (!URL_START.test(part)) return part;
+    return (
+      <a key={startsAt} href={part} target="_blank" rel="noreferrer">
         {part}
       </a>
-    ) : (
-      part
-    ),
-  );
+    );
+  });
 }
 
-/** The quota's share: `42%`, else its status when the server gave no number. */
-export const quotaText = (rl: RateLimit) =>
-  rl.utilization != null ? `${Math.round(rl.utilization * 100)}%` : rl.status;
+export const quotaText = (limit: RateLimit): string =>
+  limit.utilization != null ? `${Math.round(limit.utilization * 100)}%` : limit.status;
 
-/** How long ago a unix-seconds time was: `now`, `5m`, `3h`, `2d`. */
-export const ago = (t: number) => {
-  const s = Math.max(0, Date.now() / 1000 - t);
-  return s < 60
-    ? "now"
-    : s < 3600
-      ? `${Math.floor(s / 60)}m`
-      : s < 86400
-        ? `${Math.floor(s / 3600)}h`
-        : `${Math.floor(s / 86400)}d`;
+export const timeAgo = (atSeconds: number): string => {
+  const seconds = Math.max(0, Date.now() / MS_PER_SECOND - atSeconds);
+  if (seconds < SECONDS_PER_MINUTE) return "now";
+  if (seconds < SECONDS_PER_HOUR) return `${Math.floor(seconds / SECONDS_PER_MINUTE)}m`;
+  if (seconds < SECONDS_PER_DAY) return `${Math.floor(seconds / SECONDS_PER_HOUR)}h`;
+  return `${Math.floor(seconds / SECONDS_PER_DAY)}d`;
 };
 
 export type Theme = "dark" | "light";
-/** Dark unless the human picked light with the toggle (the older "theme" key was written on every
- *  load, so it never recorded a choice). Always "dark" or "light": anything else stored falls back. */
-export const initialTheme = (): Theme =>
-  localStorage.getItem("theme-pick") === "light" ? "light" : "dark";
 
-/** The page (and the desktop app's window) in `theme`; `setTheme` also keeps it as the human's pick. */
-export function showTheme(theme: Theme) {
+export const initialTheme = (): Theme =>
+  localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
+
+export function showTheme(theme: Theme): void {
   document.documentElement.dataset.theme = theme;
   desktop?.theme(theme);
 }
-export function setTheme(theme: Theme) {
-  localStorage.setItem("theme-pick", theme);
+
+export function setTheme(theme: Theme): void {
+  localStorage.setItem(THEME_KEY, theme);
   showTheme(theme);
 }
 
-/** A popover's dismissal: while `open`, a click outside `box` or Escape calls `close` (the latest one, so it may
- *  read fresh state). Escape is the innermost layer's: the listener runs first (capture) and marks the key handled
- *  (`preventDefault`), which the Settings sheet and the chat's input read as "not mine". */
-export function useDismiss(open: boolean, box: RefObject<HTMLElement | null>, close: () => void) {
+export function useDismiss(
+  open: boolean,
+  box: RefObject<HTMLElement | null>,
+  close: () => void,
+): void {
   const latest = useRef(close);
   latest.current = close;
   useEffect(() => {
     if (!open) return;
-    const away = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) latest.current();
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!box.current?.contains(event.target as Node)) latest.current();
     };
-    const onEscape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
+    const onEscape = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
       latest.current();
     };
-    document.addEventListener("pointerdown", away);
+    document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onEscape, true);
     return () => {
-      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onEscape, true);
     };
   }, [open, box]);
 }
 
-/** Calls `fn` every `ms` while `ms` is above 0; 0 is not polling. */
-export function usePoll(fn: () => void, ms: number) {
+export function usePoll(task: () => unknown, periodMs: number): void {
+  const latest = useRef(task);
+  latest.current = task;
   useEffect(() => {
-    if (!ms) return;
-    const t = setInterval(fn, ms);
-    return () => clearInterval(t);
-  }, [fn, ms]);
+    if (!periodMs) return;
+    return startPollLoop({
+      task: () => latest.current(),
+      periodMs,
+      isHidden: () => document.hidden,
+    });
+  }, [periodMs]);
 }
 
-/** How often an open card asks its route again, in ms. */
 export const CARD_POLL_MS = 2000;
 
-/** A `details` card's open state, so what a card polls is asked only while it is open. Spread `props` on the `details`. */
-export function useOpen() {
-  const [open, setOpen] = useState(false);
-  return {
-    open,
-    props: { onToggle: (e: SyntheticEvent<HTMLDetailsElement>) => setOpen(e.currentTarget.open) },
-  };
-}
-export type CardProps = ReturnType<typeof useOpen>["props"];
+export type CardProps = { onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => void };
 
-/** A Connections card over its GET `url`: what the route said (`useResource`), asked again every `CARD_POLL_MS` only while
- *  the card is open; spread `props` on its `details`. */
-export function useCard<T>(url: string) {
+export function useOpen(): { open: boolean; props: CardProps } {
+  const [open, setOpen] = useState(false);
+  const props = useMemo<CardProps>(
+    () => ({
+      onToggle: (event: SyntheticEvent<HTMLDetailsElement>): void =>
+        setOpen(event.currentTarget.open),
+    }),
+    [],
+  );
+  return useMemo(() => ({ open, props }), [open, props]);
+}
+
+export type Resource<T> = {
+  data: T | null;
+  error: string;
+  gone: boolean;
+  loading: boolean;
+  load: () => Promise<void>;
+};
+
+export function useCard<T>(url: string): Resource<T> & { props: CardProps } {
   const card = useOpen();
   return { props: card.props, ...useResource<T>(url, card.open ? CARD_POLL_MS : 0) };
 }
 
-/** What a tab's GET said: its body, or why it has none (`gone`: 403 or 404, the server does not offer this tab);
- *  `loading` until it said either. A `url` of null asks nothing yet (the last body stays when it goes back to null). */
-export function useResource<T>(url: string | null, every = 0) {
+export function useResource<T>(url: string | null, periodMs = 0): Resource<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
   const [gone, setGone] = useState(false);
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<void> => {
     if (url === null) return;
-    const r = await call<T>(url);
-    if (r.ok) {
-      setData(r.body);
+    const reply = await request<T>(url);
+    if (reply.ok) {
+      setData(reply.body);
       setError("");
       setGone(false);
     } else {
-      const unavailable = r.status === 403 || r.status === 404;
+      const unavailable = reply.status === HTTP_FORBIDDEN || reply.status === HTTP_NOT_FOUND;
       setGone(unavailable);
-      setError(unavailable ? "This server does not offer this." : r.error);
+      setError(unavailable ? "This server does not offer this." : reply.error);
     }
   }, [url]);
   useEffect(() => void load(), [load]);
-  usePoll(load, every);
-  return { data, error, gone, loading: data === null && !error, load };
+  usePoll(load, periodMs);
+  return useMemo(
+    () => ({ data, error, gone, loading: data === null && !error, load }),
+    [data, error, gone, load],
+  );
 }
 
-/** What a tab says under its content: why it has no data (`error`), that it is still asking (`loading`), the `reply` to
- *  the last command. Each is a live region, so a screen reader hears it arrive. */
-export function TabStatus(p: { error: string; loading: boolean; reply: string }) {
+type TabStatusProps = { error: string; loading: boolean; reply: string };
+
+export function TabStatus({ error, loading, reply }: TabStatusProps): ReactNode {
   return (
     <>
-      {p.error && (
+      {error && (
         <p className="tab-reply" role="alert">
-          {p.error}
+          {error}
         </p>
       )}
-      {p.loading && (
+      {loading && (
         <p className="tab-reply" role="status">
           Loading…
         </p>
       )}
-      {p.reply && (
+      {reply && (
         <p className="tab-reply" role="status">
-          {linkify(p.reply)}
+          {linkify(reply)}
         </p>
       )}
     </>
   );
 }
 
-/** A button that locks for `ms` after a click, so a double click sends once. */
-export function useLock(ms = 4000) {
+export function useLock(lockMs = DEFAULT_LOCK_MS): readonly [boolean, () => void] {
   const [locked, setLocked] = useState(false);
   const timer = useRef(0);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const lock = () => {
+  useEffect(() => (): void => clearTimeout(timer.current), []);
+  const lock = useCallback((): void => {
     setLocked(true);
     clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setLocked(false), ms);
-  };
+    timer.current = window.setTimeout(() => setLocked(false), lockMs);
+  }, [lockMs]);
   return [locked, lock] as const;
 }
 
-/** Runs command lines through a tab's route: `POST {command}` -> `{reply, ok}`. One at a time (`busy` = the key of the
- *  running one, buttons lock until its answer), its `reply` shown under the tab; a refusal or a dead server is a reply,
- *  not a throw. `run` says whether the line worked: the server answered and the command ran to its end (`ok` of the
- *  answer; a route that sends none counts as done). `reload` runs after each. */
-export function useRun(url: string, reload: () => void) {
+export type CardAction = {
+  busy: string;
+  reply: string;
+  run: (command: string, key?: string) => Promise<boolean>;
+  label: (key: string, text: string) => string;
+};
+
+export function useRun(url: string, reload: () => void): CardAction {
   const [busy, setBusy] = useState("");
   const [reply, setReply] = useState("");
-  const run = async (command: string, key = command) => {
+  const run = async (command: string, key = command): Promise<boolean> => {
     if (busy) return false;
     setBusy(key);
-    const r = await post<Partial<AreaReply>>(url, { command });
-    setReply(r.ok ? String(r.body.reply ?? "") : r.error);
+    const answer = await post<Partial<AreaReply>>(url, { command });
+    setReply(answer.ok ? String(answer.body.reply ?? "") : answer.error);
     setBusy("");
     reload();
-    return r.ok && r.body.ok !== false;
+    return answer.ok && answer.body.ok !== false;
   };
-  /** Button text: `working…` while this key runs. */
-  const label = (key: string, text: string) => (busy === key ? "working…" : text);
+  const label = (key: string, text: string): string => (busy === key ? "working…" : text);
   return { busy, reply, run, label };
 }
 
-/** The tablist keyboard pattern, shared by the Bell, the Settings sheet and the groups of tabs of the panes: ArrowLeft and
- *  ArrowRight, Home and End move to another tab, wrapping round; the tab chosen is selected and takes focus. Spread the
- *  result on the `role="tablist"` element; `domId(id)` is the DOM id of each tab. */
+type ListKeys = { previous: string; next: string };
+
+type ListStep = { key: string; keys: ListKeys; position: number; count: number };
+
+function indexAfterKey({ key, keys, position, count }: ListStep): number | null {
+  const targets: Record<string, number> = {
+    [keys.next]: position + 1,
+    [keys.previous]: position - 1,
+    Home: 0,
+    End: count - 1,
+  };
+  return Object.hasOwn(targets, key) ? (targets[key] + count) % count : null;
+}
+
+export type TablistProps = {
+  ref: RefObject<HTMLDivElement | null>;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+};
+
 export function useTablist<T extends string>(
   ids: readonly T[],
   current: T,
   select: (id: T) => void,
   domId: (id: T) => string,
-) {
+): TablistProps {
   const ref = useRef<HTMLDivElement>(null);
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const at = ids.indexOf(current);
-    const to =
-      e.key === "ArrowRight"
-        ? at + 1
-        : e.key === "ArrowLeft"
-          ? at - 1
-          : e.key === "Home"
-            ? 0
-            : e.key === "End"
-              ? ids.length - 1
-              : null;
-    if (to === null) return;
-    e.preventDefault();
-    const next = ids[(to + ids.length) % ids.length];
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const target = indexAfterKey({
+      key: event.key,
+      keys: { previous: "ArrowLeft", next: "ArrowRight" },
+      position: ids.indexOf(current),
+      count: ids.length,
+    });
+    if (target === null) return;
+    event.preventDefault();
+    const next = ids[target];
     select(next);
     ref.current?.querySelector<HTMLElement>(`[id="${domId(next)}"]`)?.focus();
   };
   return { ref, onKeyDown };
 }
 
-/** The keyboard pattern of a `role="menu"`: while `open` the first item takes the focus; ArrowDown and ArrowUp move to
- *  the next and the previous item, wrapping round, Home and End to the first and the last; Tab calls `leave` (the focus
- *  then goes on past the menu). Spread `onKeyDown` and `ref` on the menu element; its items are `role="menuitem*"`. */
-export function useMenuKeys(open: boolean, leave: () => void) {
+export type MenuKeys = {
+  ref: RefObject<HTMLDivElement | null>;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
+};
+
+export function useMenuKeys(open: boolean, leave: () => void): MenuKeys {
   const ref = useRef<HTMLDivElement>(null);
-  const items = () =>
-    Array.from(ref.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
   useEffect(() => {
-    if (open) ref.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus();
+    if (open) ref.current?.querySelector<HTMLElement>(MENU_ITEMS)?.focus();
   }, [open]);
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
-    if (e.key === "Tab") return leave();
-    const all = items();
-    const at = all.indexOf(document.activeElement as HTMLElement);
-    const to =
-      e.key === "ArrowDown"
-        ? at + 1
-        : e.key === "ArrowUp"
-          ? at - 1
-          : e.key === "Home"
-            ? 0
-            : e.key === "End"
-              ? all.length - 1
-              : null;
-    if (to === null) return;
-    e.preventDefault();
-    all[(to + all.length) % all.length]?.focus();
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>): void => {
+    if (event.key === "Tab") {
+      leave();
+      return;
+    }
+    const items = Array.from(ref.current?.querySelectorAll<HTMLElement>(MENU_ITEMS) ?? []);
+    const target = indexAfterKey({
+      key: event.key,
+      keys: { previous: "ArrowUp", next: "ArrowDown" },
+      position: items.indexOf(document.activeElement as HTMLElement),
+      count: items.length,
+    });
+    if (target === null) return;
+    event.preventDefault();
+    items[target]?.focus();
   };
   return { ref, onKeyDown };
 }
-
-/** What `useRun` gives a card: `busy`, `reply`, `run`, `label`. */
-export type Run = ReturnType<typeof useRun>;

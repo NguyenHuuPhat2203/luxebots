@@ -1,62 +1,89 @@
-import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useRef } from "react";
-import { type Box, centred, fitBox, readBox, type Room } from "./float.ts";
+import {
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+} from "react";
+import { type Box, centred, fitBox, type Room, readBox, savedBox } from "./floating_window.ts";
 
-const page = (): Room => ({ w: window.innerWidth, h: window.innerHeight });
+const pageRoom = (): Room => ({ width: window.innerWidth, height: window.innerHeight });
 
-/** A window inside the page (`ref`, `position: fixed`): `grip` goes on the part it is dragged by, its own corner resizes it
- *  (CSS `resize`). It opens where it was left (`localStorage[key]`), at first in the middle with `size`, and stays whole
- *  on screen when the page gets smaller. On a `narrow` screen the style sheet places it. */
-export function useFloat(key: string, size: Room, narrow: boolean) {
+const place = (element: HTMLElement, box: Box): void => {
+  Object.assign(element.style, {
+    left: `${box.x}px`,
+    top: `${box.y}px`,
+    width: `${box.width}px`,
+    height: `${box.height}px`,
+  });
+};
+
+const boxOf = (element: HTMLElement): Box => ({
+  x: element.offsetLeft,
+  y: element.offsetTop,
+  width: element.offsetWidth,
+  height: element.offsetHeight,
+});
+
+type Handler = (event: ReactPointerEvent<HTMLElement>) => void;
+
+export type Float = {
+  ref: RefObject<HTMLElement | null>;
+  grip: {
+    onPointerDown: Handler;
+    onPointerMove: Handler;
+    onPointerUp: () => void;
+    onPointerCancel: () => void;
+  };
+};
+
+function useGrip(ref: Float["ref"], narrow: boolean): Float["grip"] {
+  const held = useRef<{ x: number; y: number } | null>(null);
+  const release = (): void => {
+    held.current = null;
+  };
+  return {
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>): void => {
+      const element = ref.current;
+      const onButton = (event.target as Element).closest("button");
+      if (!element || narrow || event.button !== 0 || onButton) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      held.current = {
+        x: element.offsetLeft - event.clientX,
+        y: element.offsetTop - event.clientY,
+      };
+    },
+    onPointerMove: (event: ReactPointerEvent<HTMLElement>): void => {
+      const element = ref.current;
+      if (!element || !held.current) return;
+      const corner = { x: held.current.x + event.clientX, y: held.current.y + event.clientY };
+      const size = { width: element.offsetWidth, height: element.offsetHeight };
+      const fitted = fitBox({ ...corner, ...size }, pageRoom());
+      Object.assign(element.style, { left: `${fitted.x}px`, top: `${fitted.y}px` });
+    },
+    onPointerUp: release,
+    onPointerCancel: release,
+  };
+}
+
+export function useFloat(key: string, size: Room, narrow: boolean): Float {
   const ref = useRef<HTMLElement>(null);
-  const { w, h } = size;
+  const { width, height } = size;
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || narrow) return;
-    const put = (b: Box) =>
-      Object.assign(el.style, {
-        left: `${b.x}px`,
-        top: `${b.y}px`,
-        width: `${b.w}px`,
-        height: `${b.h}px`,
-      });
-    const now = (): Box => ({
-      x: el.offsetLeft,
-      y: el.offsetTop,
-      w: el.offsetWidth,
-      h: el.offsetHeight,
-    });
+    const element = ref.current;
+    if (!element || narrow) return;
     const saved = readBox(localStorage.getItem(key));
-    put(saved ? fitBox(saved, page()) : centred({ w, h }, page()));
-    const fit = () => put(fitBox(now(), page()));
+    place(
+      element,
+      saved ? fitBox(saved, pageRoom()) : centred({ width: width, height: height }, pageRoom()),
+    );
+    const fit = (): void => place(element, fitBox(boxOf(element), pageRoom()));
     window.addEventListener("resize", fit);
     return () => {
       window.removeEventListener("resize", fit);
-      localStorage.setItem(key, JSON.stringify(now()));
-      el.removeAttribute("style");
+      localStorage.setItem(key, savedBox(boxOf(element)));
+      element.removeAttribute("style");
     };
-  }, [key, w, h, narrow]);
-  const held = useRef<{ x: number; y: number } | null>(null); // from the pointer to the window's corner
-  const grip = {
-    onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
-      const el = ref.current;
-      if (!el || narrow || e.button !== 0 || (e.target as Element).closest("button")) return;
-      e.preventDefault(); // no text selection while dragging
-      e.currentTarget.setPointerCapture(e.pointerId);
-      held.current = { x: el.offsetLeft - e.clientX, y: el.offsetTop - e.clientY };
-    },
-    onPointerMove: (e: ReactPointerEvent<HTMLElement>) => {
-      const el = ref.current;
-      if (!el || !held.current) return;
-      const at = { x: held.current.x + e.clientX, y: held.current.y + e.clientY };
-      const b = fitBox({ ...at, w: el.offsetWidth, h: el.offsetHeight }, page());
-      Object.assign(el.style, { left: `${b.x}px`, top: `${b.y}px` });
-    },
-    onPointerUp: () => {
-      held.current = null;
-    },
-    onPointerCancel: () => {
-      held.current = null;
-    },
-  };
-  return { ref, grip };
+  }, [key, width, height, narrow]);
+  return { ref, grip: useGrip(ref, narrow) };
 }

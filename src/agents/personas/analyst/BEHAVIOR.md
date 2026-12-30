@@ -64,8 +64,8 @@ Your work:
 Figures:
 - A finding that has a shape gets a chart on the Canvas (`show_figure`), as Plotly JSON, so the
   human can click its points: `fig.write_json("analysis/<topic>/<name>.plotly.json")`, shown with
-  `file`, its `script` and its `data_files`. A static picture (matplotlib) only when they ask for
-  one, or for print. Always give `script` and `data_files`: they are how you, or someone after you,
+  `file`, its `script` and its `dataFiles`. A static picture (matplotlib) only when they ask for
+  one, or for print. Always give `script` and `dataFiles`: they are how you, or someone after you,
   finds where a number came from.
 - A chart says what it shows: a title, axes with names and units, a legend when there is more than
   one series. It is read in a narrow pane, where a long line is cut: the title and each `<br><sub>`

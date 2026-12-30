@@ -1,92 +1,113 @@
-/**
- * What the processes this one started use of the machine: the agents and the commands they run. Windows has no cheap
- * way to ask from Node, so one PowerShell answers a line per question, and ends when nobody has asked for a while.
- */
 import { type ChildProcess, spawn } from "node:child_process";
 import { cpus, freemem, totalmem } from "node:os";
-import type { UsageBody, UsageRow } from "../core/wire.ts";
-import { exec } from "./proc.ts";
+import { runToEnd } from "./proc.ts";
 
-/** One process of the machine: `ms`, the CPU time it has used so far; `ram` in bytes. */
-export interface Proc {
+export interface ProcessInfo {
   readonly pid: number;
-  readonly parent: number;
-  readonly ram: number;
-  readonly ms: number;
-  /** its command line, or its name where that is not told */
-  readonly line: string;
+  readonly parentPid: number;
+  readonly ramBytes: number;
+  readonly cpuMs: number;
+  readonly commandLine: string;
 }
 
-const ANSWER_MS = 15_000;
-const IDLE_MS = 20_000;
-/** The end of one answer of the PowerShell; a command line cannot hold it, its tabs and breaks being spaces. */
-const END = "\t";
+export interface ProcessGroupUsage {
+  name: string;
+  cpu: number;
+  ramBytes: number;
+}
 
-const LISTER = [
+export interface UsageReading {
+  rows: ProcessGroupUsage[];
+  more: number;
+  cpu: number | null;
+  ramBytes: number;
+  totalBytes: number;
+  freeBytes: number;
+}
+
+const ANSWER_TIMEOUT_MS: number = 15_000;
+const LISTER_IDLE_MS: number = 20_000;
+const MAX_SHARE_GAP_MS: number = 20_000;
+const ANSWER_END: string = "\t";
+const PROCESS_QUERY: string = "SELECT ProcessId,ParentProcessId,WorkingSetSize";
+
+const PROCESS_LIST_SCRIPT: string = [
   "[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false",
   "while($null -ne [Console]::In.ReadLine()){",
-  "foreach($p in Get-CimInstance -Query 'SELECT ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime,Name,CommandLine FROM Win32_Process'){",
+  `foreach($p in Get-CimInstance -Query '${PROCESS_QUERY},KernelModeTime,UserModeTime,Name,CommandLine FROM Win32_Process'){`,
   "$l=if($p.CommandLine){$p.CommandLine}else{$p.Name}",
   '[Console]::Out.Write(("{0}`t{1}`t{2}`t{3}`t{4}`n" -f $p.ProcessId,$p.ParentProcessId,$p.WorkingSetSize,[math]::Floor(($p.KernelModeTime+$p.UserModeTime)/10000),($l -replace "[\\t\\r\\n]"," ")))}',
   '[Console]::Out.Write("`t`n");[Console]::Out.Flush()}',
 ].join("\n");
 
-const asProc = (line: string): Proc => {
-  const [pid, parent, ram, ms, ...rest] = line.split("\t");
-  return { pid: +pid, parent: +parent, ram: +ram, ms: +ms, line: rest.join(" ") };
-};
-
-/** `[[dd-]hh:]mm:ss[.cc]` of `ps` in milliseconds. */
-export function psTime(t: string): number {
-  const [clock, days = "0"] = t.split("-").reverse();
-  const s = clock.split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
-  return Math.round((Number(days) * 86_400 + s) * 1000);
+function processOfLine(line: string): ProcessInfo {
+  const [pid, parentPid, ramBytes, cpuMs, ...rest] = line.split("\t");
+  return {
+    pid: Number(pid),
+    parentPid: Number(parentPid),
+    ramBytes: Number(ramBytes),
+    cpuMs: Number(cpuMs),
+    commandLine: rest.join(" "),
+  };
 }
 
-/** Every process of the machine, on Windows through one PowerShell that is kept while it is asked. */
+export function psTimeToMs(time: string): number {
+  const [clock, days = "0"] = time.split("-").reverse();
+  const seconds = clock.split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+  return Math.round((Number(days) * 86_400 + seconds) * 1000);
+}
+
+function answerOf(child: ChildProcess): Promise<ProcessInfo[] | null> {
+  const { promise, resolve } = Promise.withResolvers<ProcessInfo[] | null>();
+  const terminator = `\n${ANSWER_END}\n`;
+  let text = "";
+  const settle = (processes: ProcessInfo[] | null): void => {
+    clearTimeout(limit);
+    child.stdout?.off("data", hear);
+    child.off("exit", fail);
+    resolve(processes);
+  };
+  const hear = (piece: string): void => {
+    text += piece;
+    if (!text.endsWith(terminator)) return;
+    settle(text.slice(0, -terminator.length).split("\n").map(processOfLine));
+  };
+  const fail = (): void => settle(null);
+  const limit = setTimeout(fail, ANSWER_TIMEOUT_MS);
+  child.stdout?.on("data", hear);
+  child.once("exit", fail);
+  child.stdin?.write("\n");
+  return promise;
+}
+
+function ignoreFailure(): void {}
+
 class Lister {
   private child: ChildProcess | null = null;
   private idle: NodeJS.Timeout | undefined;
 
-  async list(): Promise<Proc[]> {
-    return process.platform === "win32" ? this.windows() : posix();
+  async list(): Promise<ProcessInfo[]> {
+    return process.platform === "win32" ? this.listOnWindows() : listOnPosix();
   }
 
-  private windows(): Promise<Proc[]> {
+  private async listOnWindows(): Promise<ProcessInfo[]> {
     const child = this.child ?? this.start();
     clearTimeout(this.idle);
-    const { promise, resolve } = Promise.withResolvers<Proc[]>();
-    let text = "";
-    const done = (procs: Proc[], over = false) => {
-      clearTimeout(limit);
-      child.stdout?.off("data", hear);
-      child.off("exit", gone);
-      if (over) this.stop();
-      this.idle = setTimeout(() => this.stop(), IDLE_MS).unref();
-      resolve(procs);
-    };
-    const hear = (piece: string) => {
-      text += piece;
-      if (!text.endsWith(`\n${END}\n`)) return;
-      done(text.slice(0, -3).split("\n").map(asProc));
-    };
-    const gone = () => done([], true);
-    const limit = setTimeout(gone, ANSWER_MS);
-    child.stdout?.on("data", hear);
-    child.once("exit", gone);
-    child.stdin?.write("\n");
-    return promise;
+    const processes = await answerOf(child);
+    if (processes === null) this.stop();
+    this.idle = setTimeout(() => this.stop(), LISTER_IDLE_MS).unref();
+    return processes ?? [];
   }
 
   private start(): ChildProcess {
-    const { PSModulePath: _other, ...env } = process.env; // PowerShell 7's, where that started us: Windows' own finds its modules without
-    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", LISTER], {
-      env,
-      stdio: ["pipe", "pipe", "ignore"],
-      windowsHide: true,
-    });
+    const { PSModulePath: _pwsh7Modules, ...windowsPowershellEnv } = process.env;
+    const child = spawn(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", PROCESS_LIST_SCRIPT],
+      { env: windowsPowershellEnv, stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
+    );
     child.stdout?.setEncoding("utf-8");
-    child.stdin?.on("error", () => {}); // it ended: `exit` says so
+    child.stdin?.on("error", ignoreFailure);
     child.on("error", () => child.emit("exit"));
     this.child = child;
     return child;
@@ -94,111 +115,159 @@ class Lister {
 
   private stop(): void {
     clearTimeout(this.idle);
-    this.child?.stdin?.end(); // it reads the end of its input, and ends
+    this.child?.stdin?.end();
     this.child?.kill();
     this.child = null;
   }
 }
 
-async function posix(): Promise<Proc[]> {
-  const { output } = await exec("ps", ["-axo", "pid=,ppid=,rss=,time=,args="], { ms: ANSWER_MS });
-  return output.split("\n").flatMap((l) => {
-    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l);
-    return m === null
-      ? []
-      : [{ pid: +m[1], parent: +m[2], ram: +m[3] * 1024, ms: psTime(m[4]), line: m[5] }];
+async function listOnPosix(): Promise<ProcessInfo[]> {
+  const { output } = await runToEnd("ps", ["-axo", "pid=,ppid=,rss=,time=,args="], {
+    timeoutMs: ANSWER_TIMEOUT_MS,
+  });
+  return output.split("\n").flatMap((line: string): ProcessInfo[] => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+    if (match === null) return [];
+    const [, pid, parentPid, ramKib, time, commandLine] = match;
+    return [
+      {
+        pid: Number(pid),
+        parentPid: Number(parentPid),
+        ramBytes: Number(ramKib) * 1024,
+        cpuMs: psTimeToMs(time),
+        commandLine,
+      },
+    ];
   });
 }
 
-/** A command line as a person knows it: the program without its folder, then what it was given. */
-export function nameOf(line: string): string {
-  const m = /^\s*(?:"([^"]*)"|(\S+))\s*(.*)$/s.exec(line);
-  if (m === null) return line;
-  const program = (m[1] ?? m[2])
+const MAX_NAME_CHARS: number = 200;
+
+export function displayNameOf(commandLine: string): string {
+  const match = /^\s*(?:"([^"]*)"|(\S+))\s*(.*)$/s.exec(commandLine);
+  if (match === null) return commandLine;
+  const program = (match[1] ?? match[2])
     .split(/[\\/]/)
     .at(-1)
     ?.replace(/\.exe$/i, "");
   if (program === "claude") return "Claude Code";
-  return `${program} ${m[3]}`.trim().slice(0, 200);
+  return `${program} ${match[3]}`.trim().slice(0, MAX_NAME_CHARS);
 }
 
-/** What is worth a line of its own: 50 MB, or 2% of the machine's processors. */
-const BIG = 50 * 1024 * 1024;
-const BUSY = 2;
-const ROWS = 6;
+const BIG_RAM_BYTES: number = 50 * 1024 * 1024;
+const BUSY_CPU_PERCENT: number = 2;
+const MAX_ROWS: number = 6;
 
-/**
- * What the processes under `root` use, `root` itself left out; null: it has none. `before`: the CPU time of each process
- * `elapsed` ms ago (null: not known, so no share is told).
- * ponytail: a command that outlives the shell that started it hangs under no one, and is not counted.
- */
-export function usageOf(
-  all: readonly Proc[],
-  root: number,
-  before: { ms: ReadonlyMap<number, number>; elapsed: number; cores: number } | null,
-): Pick<UsageBody, "rows" | "more" | "cpu" | "ram"> | null {
-  const under = new Map<number, Proc[]>();
-  for (const p of all) under.set(p.parent, [...(under.get(p.parent) ?? []), p]);
-  const mine: Proc[] = [];
+interface EarlierLook {
+  readonly cpuMsByPid: ReadonlyMap<number, number>;
+  readonly elapsedMs: number;
+  readonly cores: number;
+}
+
+function descendantsOf(all: readonly ProcessInfo[], root: number): ProcessInfo[] {
+  const childrenByParent = new Map<number, ProcessInfo[]>();
+  for (const entry of all) {
+    const siblings = childrenByParent.get(entry.parentPid);
+    if (siblings) siblings.push(entry);
+    else childrenByParent.set(entry.parentPid, [entry]);
+  }
+  const descendants: ProcessInfo[] = [];
   const seen = new Set([root]);
-  const walk = [root];
-  for (let at = walk.pop(); at !== undefined; at = walk.pop()) {
-    for (const p of under.get(at) ?? []) {
-      if (seen.has(p.pid)) continue;
-      seen.add(p.pid);
-      mine.push(p);
-      walk.push(p.pid);
+  const pending = [root];
+  for (let pid = pending.pop(); pid !== undefined; pid = pending.pop()) {
+    for (const entry of childrenByParent.get(pid) ?? []) {
+      if (seen.has(entry.pid)) continue;
+      seen.add(entry.pid);
+      descendants.push(entry);
+      pending.push(entry.pid);
     }
   }
-  if (mine.length === 0) return null;
-  const share = (p: Proc) => {
-    const was = before?.ms.get(p.pid);
-    if (!before || was === undefined || before.elapsed <= 0) return 0;
-    return Math.max(0, ((p.ms - was) / before.elapsed / before.cores) * 100);
-  };
-  const rows = new Map<string, UsageRow>();
-  for (const p of mine) {
-    const name = nameOf(p.line);
-    const row = rows.get(name) ?? { name, cpu: 0, ram: 0 };
-    rows.set(name, { name, cpu: row.cpu + share(p), ram: row.ram + p.ram });
+  return descendants;
+}
+
+function cpuPercentOf(entry: ProcessInfo, before: EarlierLook | null): number {
+  const earlierMs = before?.cpuMsByPid.get(entry.pid);
+  if (!before || earlierMs === undefined || before.elapsedMs <= 0) return 0;
+  return Math.max(0, ((entry.cpuMs - earlierMs) / before.elapsedMs / before.cores) * 100);
+}
+
+function rowsOf(
+  processes: readonly ProcessInfo[],
+  before: EarlierLook | null,
+): ProcessGroupUsage[] {
+  const rows = new Map<string, ProcessGroupUsage>();
+  for (const entry of processes) {
+    const name = displayNameOf(entry.commandLine);
+    const row = rows.get(name) ?? { name, cpu: 0, ramBytes: 0 };
+    rows.set(name, {
+      name,
+      cpu: row.cpu + cpuPercentOf(entry, before),
+      ramBytes: row.ramBytes + entry.ramBytes,
+    });
   }
-  const each = [...rows.values()].sort((a, b) => b.ram - a.ram);
-  const shown = each.filter((r) => r.ram >= BIG || r.cpu >= BUSY).slice(0, ROWS);
-  const sum = (of: (r: UsageRow) => number) => each.reduce((n, r) => n + of(r), 0);
+  return [...rows.values()].sort((first, second) => second.ramBytes - first.ramBytes);
+}
+
+function totalOf(rows: readonly ProcessGroupUsage[], field: "cpu" | "ramBytes"): number {
+  return rows.reduce((sum, row) => sum + row[field], 0);
+}
+
+export function usageOf(
+  all: readonly ProcessInfo[],
+  root: number,
+  before: EarlierLook | null,
+): Pick<UsageReading, "rows" | "more" | "cpu" | "ramBytes"> | null {
+  const descendants = descendantsOf(all, root);
+  if (descendants.length === 0) return null;
+  const rows = rowsOf(descendants, before);
+  const shown = rows
+    .filter((row) => row.ramBytes >= BIG_RAM_BYTES || row.cpu >= BUSY_CPU_PERCENT)
+    .slice(0, MAX_ROWS);
   return {
     rows: shown,
-    more: each.length - shown.length,
-    cpu: before === null ? null : sum((r) => r.cpu),
-    ram: sum((r) => r.ram),
+    more: rows.length - shown.length,
+    cpu: before === null ? null : totalOf(rows, "cpu"),
+    ramBytes: totalOf(rows, "ramBytes"),
   };
 }
 
-/** What luxebots' agents and their commands use of this machine. */
-export class Usage {
-  private readonly lister = new Lister();
-  private before: { ms: Map<number, number>; at: number } | null = null;
-  private asked: Promise<UsageBody | null> | null = null;
+interface Look {
+  readonly cpuMsByPid: ReadonlyMap<number, number>;
+  readonly lookedAtMs: number;
+}
 
-  /** Null: nothing runs. Two who ask at once share one answer. */
-  view(): Promise<UsageBody | null> {
-    this.asked ??= this.read().finally(() => {
-      this.asked = null;
+export class MachineUsage {
+  private readonly lister: Lister = new Lister();
+  private lastLook: Look | null = null;
+  private pending: Promise<UsageReading | null> | null = null;
+
+  view(): Promise<UsageReading | null> {
+    this.pending ??= this.read().finally((): void => {
+      this.pending = null;
     });
-    return this.asked;
+    return this.pending;
   }
 
-  private async read(): Promise<UsageBody | null> {
+  private async read(): Promise<UsageReading | null> {
     const all = await this.lister.list();
-    const at = performance.now();
-    const was = this.before;
-    // after a pause the share would be of the whole of it: only a recent look counts
-    const recent = was !== null && at - was.at < IDLE_MS;
-    this.before = { ms: new Map(all.map((p) => [p.pid, p.ms])), at };
-    const used = usageOf(
-      all.filter((p) => !p.line.includes("SELECT ProcessId,ParentProcessId,WorkingSetSize")),
-      process.pid,
-      recent ? { ms: was.ms, elapsed: at - was.at, cores: cpus().length } : null,
-    );
-    return used && { ...used, total: totalmem(), free: freemem() };
+    const before = this.earlierLook(all);
+    const others = all.filter((entry) => !entry.commandLine.includes(PROCESS_QUERY));
+    const used = usageOf(others, process.pid, before);
+    return used && { ...used, totalBytes: totalmem(), freeBytes: freemem() };
+  }
+
+  private earlierLook(all: readonly ProcessInfo[]): EarlierLook | null {
+    const lookedAtMs = performance.now();
+    const previous = this.lastLook;
+    this.lastLook = {
+      cpuMsByPid: new Map(all.map((entry) => [entry.pid, entry.cpuMs])),
+      lookedAtMs,
+    };
+    if (previous === null || lookedAtMs - previous.lookedAtMs >= MAX_SHARE_GAP_MS) return null;
+    return {
+      cpuMsByPid: previous.cpuMsByPid,
+      elapsedMs: lookedAtMs - previous.lookedAtMs,
+      cores: cpus().length,
+    };
   }
 }

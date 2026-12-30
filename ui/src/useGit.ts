@@ -1,95 +1,135 @@
-// The branches and the newest commits of the project's folder, as the Git pane and the Git graph read them.
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChannelMsg, GitAct, GitBody } from "../../src/core/wire.ts";
-import { call, jsonInit } from "./api.ts";
-import { Loader } from "./changes.ts";
-import { count } from "./fmt.ts";
+import {
+  type Dispatch,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import type { GitAct, GitBody } from "../../src/core/wire.ts";
+import { jsonInit, request } from "./api.ts";
+import { Loader } from "./change_view.ts";
+import { count } from "./format.ts";
+import type { Subscribe } from "./shared.tsx";
 
 export type Git = NonNullable<GitBody["git"]>;
-/** Commits read at first, and with each "Show older". */
-const PAGE = 300;
-/** Every branch, where one would be named. */
+const COMMITS_PER_PAGE = 300;
 export const ALL = "";
 
-/** Reads again, for each one that is on screen: what one of them did shows in the others too. */
-const pokes = new Set<() => void>();
+const gitReloaders = new Set<() => void>();
 
-/** `git` is undefined until it was answered, null when the folder is no git repository of its own; `only` is the branch whose
- *  history it is. It is read again after each `act`, when a turn or a slip ends, and when the window gets the focus: git is
- *  used elsewhere too. Nothing reaches the network unasked. */
-export function useGit(subscribe: (fn: (m: ChannelMsg) => void) => () => void) {
+type Said = { text: string; bad: boolean };
+
+export type GitRead = {
+  git: Git | null | undefined;
+  why: string;
+  only: string;
+  show: (ref: string) => void;
+  more: () => void;
+  doing: GitAct["do"] | null;
+  said: Said | null;
+  act: (action: GitAct) => Promise<boolean>;
+  dismiss: () => void;
+};
+
+type History = {
+  git: Git | null | undefined;
+  why: string;
+  setWhy: Dispatch<SetStateAction<string>>;
+};
+
+async function askGit(only: string, limit: number): Promise<Git | null> {
+  const reply = await request<GitBody>(`/api/repo?limit=${limit}&ref=${encodeURIComponent(only)}`);
+  if (!reply.ok) throw new Error(reply.error);
+  return reply.body.git;
+}
+
+const unlessSame =
+  (next: Git | null) =>
+  (previous: Git | null | undefined): Git | null =>
+    previous !== undefined && JSON.stringify(previous) === JSON.stringify(next) ? previous : next;
+
+function useGitHistory(subscribe: Subscribe, only: string, limit: number): History {
   const [git, setGit] = useState<Git | null | undefined>(undefined);
   const [why, setWhy] = useState("");
-  const [only, setOnly] = useState(ALL);
-  const [limit, setLimit] = useState(PAGE);
-  const [doing, setDoing] = useState<GitAct["do"] | null>(null);
-  /** what the last act said, or why it was not done */
-  const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
-  const loader = useRef<Loader<Git | null> | null>(null);
-
   useEffect(() => {
-    const l = new Loader<Git | null>(
-      async () => {
-        const query = `limit=${limit}&ref=${encodeURIComponent(only)}`;
-        const r = await call<GitBody>(`/api/repo?${query}`);
-        if (!r.ok) throw new Error(r.error);
-        return r.body.git;
-      },
-      (g) => {
+    const loader = new Loader<Git | null>(
+      () => askGit(only, limit),
+      (loaded) => {
         setWhy("");
-        setGit(g);
+        setGit(unlessSame(loaded));
       },
       setWhy,
     );
-    loader.current = l;
-    const poke = () => l.poke();
+    const poke = (): void => loader.poke();
     poke();
-    pokes.add(poke);
-    const off = subscribe((m) => {
-      if (m.type === "turn" || m.type === "decision" || m.type === "ask") poke();
+    gitReloaders.add(poke);
+    const unsubscribe = subscribe((message) => {
+      if (message.type === "turn" || message.type === "decision" || message.type === "ask") poke();
     });
     window.addEventListener("focus", poke);
     return () => {
-      off();
-      pokes.delete(poke);
+      unsubscribe();
+      gitReloaders.delete(poke);
       window.removeEventListener("focus", poke);
-      loader.current = null;
-      l.stop();
+      loader.stop();
     };
   }, [subscribe, only, limit]);
-
-  // a branch that is gone has no history to show
-  useEffect(() => {
-    if (git && only !== ALL && !git.refs.some((r) => r.ref === only)) setOnly(ALL);
-  }, [git, only]);
-
-  /** Does `a`; false: it was not done (`said` has the reason). */
-  const act = useCallback(async (a: GitAct): Promise<boolean> => {
-    setDoing(a.do);
-    setSaid(null);
-    const r = await call<{ note: string; only?: number }>("/api/repo", jsonInit("POST", a));
-    setDoing(null);
-    if (r.ok && r.body.only && a.do === "delete") {
-      const name = a.ref.replace("refs/heads/", "");
-      const lost = `${count(r.body.only, "commit")} of ${name} ${r.body.only === 1 ? "is" : "are"}`;
-      if (!window.confirm(`${lost} on no other branch. Delete it all the same?`)) return false;
-      return act({ ...a, sure: true });
-    }
-    setSaid(r.ok ? { text: r.body.note, bad: false } : { text: r.error, bad: true });
-    for (const poke of pokes) poke();
-    return r.ok;
-  }, []);
-  /** Shows the history of `ref`, of every branch for `ALL`. */
-  const show = useCallback((ref: string) => {
-    setOnly(ref);
-    setLimit(PAGE);
-  }, []);
-  const more = useCallback(() => setLimit((n) => n + PAGE), []);
-  const dismiss = useCallback(() => {
-    setSaid(null);
-    setWhy("");
-  }, []);
-  return { git, why, only, show, more, doing, said, act, dismiss };
+  return { git, why, setWhy };
 }
 
-export type GitRead = ReturnType<typeof useGit>;
+type Acting = Pick<GitRead, "doing" | "said" | "act"> & { forget: () => void };
+
+function lostCommitsQuestion(ref: string, lost: number): string {
+  const name = ref.replace("refs/heads/", "");
+  const verb = lost === 1 ? "is" : "are";
+  return `${count(lost, "commit")} of ${name} ${verb} on no other branch. Delete it all the same?`;
+}
+
+function useGitActions(): Acting {
+  const [doing, setDoing] = useState<GitAct["do"] | null>(null);
+  const [said, setSaid] = useState<Said | null>(null);
+  const act = useCallback(async (action: GitAct): Promise<boolean> => {
+    setDoing(action.do);
+    setSaid(null);
+    const reply = await request<{ note: string; only?: number }>(
+      "/api/repo",
+      jsonInit("POST", action),
+    );
+    setDoing(null);
+    if (reply.ok && reply.body.only && action.do === "delete") {
+      if (!window.confirm(lostCommitsQuestion(action.ref, reply.body.only))) return false;
+      return act({ ...action, sure: true });
+    }
+    setSaid(reply.ok ? { text: reply.body.note, bad: false } : { text: reply.error, bad: true });
+    for (const poke of gitReloaders) poke();
+    return reply.ok;
+  }, []);
+  const forget = useCallback(() => setSaid(null), []);
+  return useMemo(() => ({ doing, said, act, forget }), [doing, said, act, forget]);
+}
+
+export function useGit(subscribe: Subscribe): GitRead {
+  const [only, setOnly] = useState(ALL);
+  const [limit, setLimit] = useState(COMMITS_PER_PAGE);
+  const { git, why, setWhy } = useGitHistory(subscribe, only, limit);
+  const { doing, said, act, forget } = useGitActions();
+
+  useEffect(() => {
+    if (git && only !== ALL && !git.refs.some((candidate) => candidate.ref === only)) setOnly(ALL);
+  }, [git, only]);
+
+  const show = useCallback((ref: string) => {
+    setOnly(ref);
+    setLimit(COMMITS_PER_PAGE);
+  }, []);
+  const more = useCallback(() => setLimit((previous) => previous + COMMITS_PER_PAGE), []);
+  const dismiss = useCallback(() => {
+    forget();
+    setWhy("");
+  }, [forget, setWhy]);
+  return useMemo(
+    () => ({ git, why, only, show, more, doing, said, act, dismiss }),
+    [git, why, only, show, more, doing, said, act, dismiss],
+  );
+}
