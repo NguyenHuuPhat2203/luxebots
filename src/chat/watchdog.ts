@@ -8,7 +8,7 @@ import { isAbort, type TaskHandle } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 import { errorText } from "../std/compat.ts";
 import type { Seat } from "./seats.ts";
-import { type ClipLimits, clip, ReaderBill, TraceTail } from "./turn_reader.ts";
+import { type ClipLimits, clip, ReaderBill, TraceTail, type TurnReader } from "./turn_reader.ts";
 
 const RESULTS_PER_LOOK = 6;
 const MAX_LOOKS = 6;
@@ -79,7 +79,7 @@ export interface WatchDependencies {
   host: WatchHost;
 }
 
-export class Watch {
+export class Watch implements TurnReader {
   private readonly dependencies: WatchDependencies;
   private readonly sinceLastLook = new TraceTail(SHOWN_BYTES);
   private readonly bill = new ReaderBill();

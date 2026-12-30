@@ -96,12 +96,12 @@ async function terminal(background: boolean): Promise<{ repo: string; changes: C
   const dir = realpathSync.native(temporaryFolder());
   const repo = path.join(dir, "repo");
   initRepo(repo, FILES);
-  const changes = new Changes(
-    path.join(dir, "events.db"),
-    path.join(dir, "state"),
-    repo,
-    new FakeChatHumans(),
-  );
+  const changes = new Changes({
+    databaseFile: path.join(dir, "events.db"),
+    stateDir: path.join(dir, "state"),
+    repoDir: repo,
+    host: new FakeChatHumans(),
+  });
   const bridge = new EditorCallRelay();
   const kit = toolkitFor(
     bridge,
@@ -149,7 +149,12 @@ function changesIn(state = "state"): ChangesSetup {
     dir,
     repo,
     human,
-    changes: new Changes(path.join(dir, "events.db"), path.join(dir, state), repo, human),
+    changes: new Changes({
+      databaseFile: path.join(dir, "events.db"),
+      stateDir: path.join(dir, state),
+      repoDir: repo,
+      host: human,
+    }),
   };
 }
 
@@ -519,12 +524,12 @@ test("test_a_command_of_the_editors_terminal_is_in_the_change_like_bash", async 
     const dir = realpathSync.native(temporaryFolder());
     const repo = path.join(dir, "repo");
     initRepo(repo, FILES);
-    const changes = new Changes(
-      path.join(dir, "events.db"),
-      path.join(dir, "state"),
-      repo,
-      new FakeChatHumans(),
-    );
+    const changes = new Changes({
+      databaseFile: path.join(dir, "events.db"),
+      stateDir: path.join(dir, "state"),
+      repoDir: repo,
+      host: new FakeChatHumans(),
+    });
     const term = newHarnessTool({
       name: "run_in_terminal",
       description: "d",

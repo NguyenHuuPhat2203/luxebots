@@ -104,7 +104,12 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
     { ...lobbyDependencies(), memory },
   );
   const pattern = { kind: "check", problem: "lint drift", seen: 1, proposal: "run ruff" };
-  const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
+  const changes = new Changes({
+    databaseFile: ":memory:",
+    stateDir: tmp,
+    repoDir: tmp,
+    host: new FakeChatHumans(),
+  });
   const retro = new Retro(
     orch,
     new FakeBrain(

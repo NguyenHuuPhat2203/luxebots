@@ -24,6 +24,17 @@ interface ForkableMessage {
   rewinds: Rewinds;
 }
 
+export interface ContextOptions {
+  readonly sessions: SessionStore;
+  readonly log: UiLog;
+  readonly brain: Brain;
+  readonly human: Humans;
+  readonly background: Background;
+  readonly where: (channel: string) => string;
+  readonly approvals?: Approvals | null;
+  readonly rewinds?: Rewinds | null;
+}
+
 export class Context {
   private readonly sessions: SessionStore;
   private readonly log: UiLog;
@@ -34,24 +45,15 @@ export class Context {
   private readonly approvals: Approvals | null;
   private readonly rewinds: Rewinds | null;
 
-  constructor(
-    sessions: SessionStore,
-    log: UiLog,
-    brain: Brain,
-    human: Humans,
-    background: Background,
-    where: (channel: string) => string = () => process.cwd(),
-    approvals: Approvals | null = null,
-    rewinds: Rewinds | null = null,
-  ) {
-    this.sessions = sessions;
-    this.log = log;
-    this.brain = brain;
-    this.human = human;
-    this.background = background;
-    this.where = where;
-    this.approvals = approvals;
-    this.rewinds = rewinds;
+  constructor(options: ContextOptions) {
+    this.sessions = options.sessions;
+    this.log = options.log;
+    this.brain = options.brain;
+    this.human = options.human;
+    this.background = options.background;
+    this.where = options.where;
+    this.approvals = options.approvals ?? null;
+    this.rewinds = options.rewinds ?? null;
   }
 
   new(channel: string): string[] {

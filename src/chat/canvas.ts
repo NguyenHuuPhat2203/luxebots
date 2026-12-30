@@ -1,12 +1,5 @@
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  type Stats,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readdirSync, type Stats, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { HarnessTool } from "../core/domain.ts";
 import type { FigureEdit, FigureEdited, FigureVersion } from "../core/wire.ts";
@@ -128,9 +121,9 @@ export class Canvas {
     return { figure: this.figure(added.record), version: added.version };
   }
 
-  collect(channel: string, cwd: string, files: readonly string[]): void {
+  async collect(channel: string, cwd: string, files: readonly string[]): Promise<void> {
     for (const file of files.filter(isPicture).slice(0, MAX_FILES_TAKEN)) {
-      this.collectFile(channel, cwd, file);
+      await this.collectFile(channel, cwd, file);
     }
   }
 
@@ -161,7 +154,7 @@ export class Canvas {
     return { version, name: record.name, lostHand: last?.hand };
   }
 
-  private collectFile(channel: string, cwd: string, file: string): void {
+  private async collectFile(channel: string, cwd: string, file: string): Promise<void> {
     const full: string = path.join(cwd, file);
     const stats: Stats | undefined = statSync(full, { throwIfNoEntry: false });
     if (!stats?.isFile() || stats.size > MAX_FIGURE_BYTES) return;
@@ -171,7 +164,7 @@ export class Canvas {
     if (last?.signature === signature && this.records.some((kept) => kept.id === last.id)) {
       return;
     }
-    const bytes: Buffer = readFileSync(full);
+    const bytes: Buffer = await readFile(full);
     if (contentProblem(file, bytes) !== null) return;
     const { record } = this.add(channel, { file, title: null, bytes, from: file });
     this.collected.set(key, { signature, id: record.id });

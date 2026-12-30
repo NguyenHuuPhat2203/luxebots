@@ -44,7 +44,7 @@ import {
 import type { Rewinds } from "./rewinds.ts";
 import { CHEAP_RUN, modelFor, OWNER_ONLY, policyOf, type Seat } from "./seats.ts";
 import { SideQuestions } from "./side_questions.ts";
-import { type TurnEnding, Turns } from "./turns.ts";
+import { type TurnEvent, Turns } from "./turns.ts";
 
 const FILES_NOT_PASSED_ON: string =
   "The team does not get attached files. To have it read one, cancel this feature, commit the file to the project and name it in your request.";
@@ -118,7 +118,7 @@ export interface LobbyOptions {
   trust?: (NonNullable<DeveloperTurnDependencies["trust"]> & Pick<Trust, "pin">) | null;
   rewinds: DeveloperTurnDependencies["rewinds"] & Pick<Rewinds, "copyOf">;
   recent?: ((chat: string) => string) | null;
-  onTurn?: (chat: string, running: boolean, ended?: TurnEnding) => void;
+  onTurn?: (event: TurnEvent) => void;
 }
 
 type OrchestratorNeeds = "startFeature" | "decide" | "chatFeatures" | "remote" | "runChecks";

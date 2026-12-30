@@ -374,8 +374,23 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
         featureCommands(answeringOf(orch, lobby, human), contextFor(brain, human, orch), reset),
         retroCommands(
           orch,
-          new Retro(orch, brain, tmp, new Changes(":memory:", tmp, tmp, new FakeChatHumans())),
-          new Changes(":memory:", tmp, tmp, new FakeChatHumans()),
+          new Retro(
+            orch,
+            brain,
+            tmp,
+            new Changes({
+              databaseFile: ":memory:",
+              stateDir: tmp,
+              repoDir: tmp,
+              host: new FakeChatHumans(),
+            }),
+          ),
+          new Changes({
+            databaseFile: ":memory:",
+            stateDir: tmp,
+            repoDir: tmp,
+            host: new FakeChatHumans(),
+          }),
           null,
           develop,
         ),

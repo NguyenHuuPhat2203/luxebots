@@ -283,10 +283,17 @@ export class AutoResearch {
     const run = this.currentRun;
     if (run === null) throw new AutoResearchError("no run here to discard");
     if (run.why === null) throw new AutoResearchError("a run is going: /autoresearch stop first");
-    await removeWorktree(this.dependencies.repo, this.worktreesRoot(), run.dir, run.branch);
+    const { leftBranch } = await removeWorktree(
+      this.dependencies.repo,
+      this.worktreesRoot(),
+      run.dir,
+      run.branch,
+    );
     this.dependencies.sessions.clearAll(channelOf(run));
     this.currentRun = null;
-    return `removed ${run.branch} and its worktree`;
+    return leftBranch
+      ? `removed the worktree of ${run.branch}; git could not delete the branch, it is still in your repository`
+      : `removed ${run.branch} and its worktree`;
   }
 
   status(): string {

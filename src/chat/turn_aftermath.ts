@@ -33,18 +33,18 @@ export class TurnAftermath {
   async settle({ chat, cwd, seat, ended, data }: FinishedTurn): Promise<void> {
     const { changes, canvas, conductor, memory } = this.dependencies;
     await data?.end();
-    if (changes) canvas?.collect(chat, cwd, changes.files(chat));
-    await changes?.turnEnded(chat, ended);
+    if (changes) await canvas?.collect(chat, cwd, changes.files(chat));
+    const stillOpen: readonly string[] = (await changes?.turnEnded(chat, ended)) ?? [];
     await memory.journalNotes(chat, seat);
     conductor.wake();
-    await this.reportOverlaps(chat, cwd);
+    await this.reportOverlaps(chat, cwd, stillOpen);
   }
 
-  private async reportOverlaps(chat: string, cwd: string): Promise<void> {
-    const { changes, conductor, notify } = this.dependencies;
+  private async reportOverlaps(chat: string, cwd: string, files: readonly string[]): Promise<void> {
+    const { conductor, notify } = this.dependencies;
     const holder = chatHolder(chat);
     const shared = conductor.shared(holder);
-    const apart = conductor.elsewhere(holder, changes?.files(chat) ?? [], cwd);
+    const apart = conductor.elsewhere(holder, files, cwd);
     const notes: string[] = [];
     if (shared.length > 0) {
       notes.push(

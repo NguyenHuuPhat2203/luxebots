@@ -276,7 +276,14 @@ export const WEB_OWNER_CALL: Call = { chat: "", kit: null, admin: true, via: "we
 
 export function contextFor(brain: Brain, human: Humans, orchestrator: Orchestrator): Context {
   const sessions = new InMemorySessionStore();
-  return new Context(sessions, new UiLog(), brain, human, orchestrator.background);
+  return new Context({
+    sessions,
+    log: new UiLog(),
+    brain,
+    human,
+    background: orchestrator.background,
+    where: () => process.cwd(),
+  });
 }
 
 export function companyApp(
@@ -330,7 +337,12 @@ export function answeringOf(
   return {
     orch: orchestrator,
     lobby,
-    changes: new Changes(":memory:", temporaryFolder(), temporaryFolder(), human),
+    changes: new Changes({
+      databaseFile: ":memory:",
+      stateDir: temporaryFolder(),
+      repoDir: temporaryFolder(),
+      host: human,
+    }),
     approvals: new Approvals(human),
     copies: null,
   };

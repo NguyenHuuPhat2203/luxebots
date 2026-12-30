@@ -22,7 +22,7 @@ import { Originals } from "../chat/originals.ts";
 import { Rewinds } from "../chat/rewinds.ts";
 import type { Seat } from "../chat/seats.ts";
 import { Steering } from "../chat/steering.ts";
-import type { TurnEnding } from "../chat/turns.ts";
+import type { TurnEnding, TurnEvent } from "../chat/turns.ts";
 import { Watchdog } from "../chat/watchdog.ts";
 import { type Attachment, PDF, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
@@ -651,18 +651,18 @@ function chatStoresOf(base: Base): ChatStores {
   const originals: Originals | null = base.place.remote
     ? null
     : new Originals(path.join(base.place.dir, "originals"), base.repo);
-  const changes: Changes = new Changes(
-    base.stateFile,
-    base.place.dir,
-    base.repo,
-    base.channels,
-    base.memory.harness,
-    copies,
-    originals && {
+  const changes: Changes = new Changes({
+    databaseFile: base.stateFile,
+    stateDir: base.place.dir,
+    repoDir: base.repo,
+    host: base.channels,
+    memory: base.memory.harness,
+    places: copies,
+    data: originals && {
       among: (chat: string, files: string[]) => (analyses.has(chat) ? originals.among(files) : []),
       back: (files: string[]) => void base.background.spawn(() => originals.accept(files)),
     },
-  );
+  });
   return { copies, analyses, originals, changes };
 }
 
@@ -716,8 +716,8 @@ function lobbyOf(base: Base, orch: Orchestrator, shared: Shared, parts: LobbyPar
     onTrace: (featureId: string, role: string, event: TraceEvent) =>
       channels.trace(featureId, role, event),
     fleet,
-    onTurn: (chat: string, running: boolean, ended?: TurnEnding) => {
-      channels.turn(chat, running, ended);
+    onTurn: ({ chat, isRunning, ended }: TurnEvent) => {
+      channels.turn(chat, isRunning, ended);
       if (ended !== undefined) onEnded(chat, ended);
     },
     said: (chat: string) => log.said(chat),
@@ -776,16 +776,16 @@ function buildChatParts(base: Base, orch: Orchestrator, shared: Shared): ChatPar
     onEnded: (chat: string, ended: TurnEnding) => queue.ended(chat, ended),
   });
   const queue: FollowUpQueue = followUpQueueOf(base, shared, lobby);
-  const context: Context = new Context(
-    base.sessions,
+  const context: Context = new Context({
+    sessions: base.sessions,
     log,
-    base.brain,
-    channels,
-    base.background,
-    (chat: string) => copies?.where(chat) ?? repo,
+    brain: base.brain,
+    human: channels,
+    background: base.background,
+    where: (chat: string) => copies?.where(chat) ?? repo,
     approvals,
-    base.rewinds,
-  );
+    rewinds: base.rewinds,
+  });
   const subagents: Subagents = new Subagents({
     fleet,
     steering,

@@ -5,10 +5,16 @@ export type TurnEnding = "done" | "stopped" | "failed";
 
 const ENDED_SEVERITY: Readonly<Record<TurnEnding, number>> = { done: 0, stopped: 1, failed: 2 };
 
+export interface TurnEvent {
+  readonly chat: string;
+  readonly isRunning: boolean;
+  readonly ended?: TurnEnding;
+}
+
 export interface TurnsOptions {
   readonly background: Background;
   readonly say: (chat: string, text: string) => Promise<void>;
-  readonly onTurn?: (chat: string, running: boolean, ended?: TurnEnding) => void;
+  readonly onTurn?: (event: TurnEvent) => void;
 }
 
 const ignoreLateRejection = (promise: Promise<unknown>): void => {
@@ -37,7 +43,7 @@ export class Turns {
     const chatHandles = this.handles.get(chat) ?? new Set<TaskHandle<void>>();
     this.handles.set(chat, chatHandles);
     chatHandles.add(handle);
-    if (chatHandles.size === 1) this.onTurn?.(chat, true);
+    if (chatHandles.size === 1) this.onTurn?.({ chat, isRunning: true });
     const settle = (ended: TurnEnding): void => this.settled(chat, handle, ended);
     handle.promise.then(
       () => settle(this.failed(handle.signal) ? "failed" : "done"),
@@ -58,7 +64,7 @@ export class Turns {
     this.worst.delete(chat);
     this.handles.delete(chat);
     this.locks.delete(chat);
-    this.onTurn?.(chat, false, worst);
+    this.onTurn?.({ chat, isRunning: false, ended: worst });
   }
 
   failWith(signal: AbortSignal, chat: string, text: string): Promise<void> {

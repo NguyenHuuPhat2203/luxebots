@@ -214,12 +214,12 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
     const file = path.join(repo, "a.txt");
     writeFileSync(file, "old\n");
     const chat = "vscode:1";
-    const changes = new Changes(
-      path.join(dir, "events.db"),
-      path.join(dir, "state"),
-      repo,
-      new FakeChatHumans(),
-    );
+    const changes = new Changes({
+      databaseFile: path.join(dir, "events.db"),
+      stateDir: path.join(dir, "state"),
+      repoDir: repo,
+      host: new FakeChatHumans(),
+    });
     const bridge = new EditorCallRelay();
     const kit = toolkitFor(bridge, OFFERED.map(functionTool), "wrap");
     const server = sdkServer(kit?.functions ?? [], (file: string): null => {

@@ -336,6 +336,29 @@ test("test_a_copy_becomes_one_request_to_merge_outlives_a_restart_is_shared_by_a
   }
 });
 
+test("test_a_discarded_copy_says_that_git_could_not_delete_its_branch", async () => {
+  const world = await setUp();
+  const session = await world.open();
+  try {
+    await session.turn({ "a.txt": "changed\r\n" }, "change it", { place: "copy" });
+    const branch = (await session.row())?.copy?.branch ?? "";
+    writeFileSync(path.join(world.repo, ".git", "refs", "heads", `${branch}.lock`), "");
+    assert.equal((await session.post("/api/copy", { chat: CHAT, to: "discard" })).status, 200);
+    assert.ok(
+      session.project.log
+        .load(CHAT)
+        .some(
+          (message) =>
+            message.type === "notify" &&
+            message.text ===
+              `git could not delete the branch ${branch}: it is still in your repository`,
+        ),
+    );
+  } finally {
+    await session.server.close();
+  }
+});
+
 test("test_a_copy_that_cannot_be_made_stops_the_task_before_it_touches_the_folder", async () => {
   const world = await setUp();
   const session = await world.open();
