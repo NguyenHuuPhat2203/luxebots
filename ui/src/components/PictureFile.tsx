@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { ChannelMsg, Figure } from "../../../src/core/wire.ts";
-import { Loader, touches } from "../changes.ts";
-import type { Draft } from "../compose.ts";
+import { Loader, touches } from "../change_view.ts";
+import type { Draft } from "../composer.ts";
 import { fileAt, tagOf } from "../useFileText.ts";
 import FigureView from "./FigureView.tsx";
 

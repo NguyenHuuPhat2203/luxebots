@@ -4,7 +4,7 @@
 Back to [core.md](core.md).
 Diagrams: [runtime](../diagrams/runtime.html), [channels](../diagrams/channels.html).
 
-(2026-11-24; `src/ui/tui/` holds `client.ts`, `screen.ts`, `chat.ts`, `style.ts`; `src/ui/server_record.ts`; the `chat` command in `src/cli.ts`; tests `tests/tui.test.ts`, `tests/tui_style.test.ts`, `tests/cli.test.ts`.)
+(2026-11-24; `src/server/tui/` holds `client.ts`, `screen.ts`, `chat.ts`, `style.ts`; `src/server/server_record.ts`; the `chat` command in `src/cli.ts`; tests `tests/tui.test.ts`, `tests/tui_style.test.ts`, `tests/cli.test.ts`.)
 
 ## What it is and is not
 
@@ -74,7 +74,7 @@ The terminal's own commands (the rest of a `/…` line goes to the server as on 
 
 ## One app per home
 
-(`src/ui/server_record.ts`; test `tests/cli.test.ts`.)
+(`src/server/server_record.ts`; test `tests/cli.test.ts`.)
 
 - The process that holds a home writes itself into `<home>/server.json` (`ServerRecord` = `{pid, port, kind}`, `kind` is `server` or `chat`) once it is listening, and removes its own record when it stops (`dropRecord(pid)` removes only the record of that pid). `bind` goes in the order **listen, write the record (`claimHome`), and only then `app.start()`**: the loser does not pick up any cut-off job. A request that arrives before `start` is still answered (its project is built when needed; `openKnown` skips a project already built). The record is created with an exclusive write (`wx`), so two processes that start at the same moment cannot both write: the loser closes its server. A record that names exactly the port this process has just bound is stale whatever its pid. A starter never overwrites or removes a record it does not judge stale: another starter's record that was just written is left as it is, and after three times losing the file to other starters `claimHome` throws an error that names `server.json` (`cannot claim this home: …`) instead of overwriting.
 - **Live** = the pid exists (`process.kill(pid, 0)`; EPERM also counts as alive) **and** luxebots answers on that port (`/api/status`, a 401 also counts). A dead record (hard kill, the port taken by another server) is treated as absent.

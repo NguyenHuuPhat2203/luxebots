@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { ATTACH_LIMITS, ATTACH_TYPES, attachable } from "../compose.ts";
+import { ATTACH_LIMITS, ATTACH_TYPES, attachable } from "../composer.ts";
 import type { Mode, ModelPick } from "../types.ts";
 import Icon from "./Icon.tsx";
 import ModelPill from "./ModelPill.tsx";

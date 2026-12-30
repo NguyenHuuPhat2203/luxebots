@@ -3,8 +3,8 @@
 import { type RefObject, useEffect } from "react";
 import type { ChannelMsg, RateLimit } from "../../src/core/wire.ts";
 import { applyBatch, resets } from "./feed";
-import { unsteered } from "./steer";
-import { coalesce, openStream } from "./stream";
+import { unsteered } from "./steer_marks";
+import { coalesce, openStream } from "./event_stream";
 import { FEEDS } from "./types";
 
 /** What a stream message does besides what its type's list does with it: `line` goes on to the raw listeners and into the

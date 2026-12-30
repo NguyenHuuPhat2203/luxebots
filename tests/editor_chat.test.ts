@@ -12,11 +12,11 @@ import {
 } from "../src/core/domain.ts";
 import { home } from "../src/core/home.ts";
 import { Users } from "../src/core/users.ts";
-import { FLOWS_OFF } from "../src/orchestrator/service.ts";
+import { FLOWS_OFF } from "../src/orchestrator/orchestrator.ts";
 import { State } from "../src/orchestrator/state.ts";
+import { images } from "../src/server/editor/messages.ts";
+import { ASK_TOOL } from "../src/server/editor/picker.ts";
 import { KeyError } from "../src/std/compat.ts";
-import { images } from "../src/ui/editor/messages.ts";
-import { ASK_TOOL } from "../src/ui/editor/picker.ts";
 import { companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 

@@ -1,8 +1,8 @@
 import { type ReactNode, useMemo, useState } from "react";
 import type { ChannelMsg } from "../../../src/core/wire.ts";
-import { askText } from "../ask.ts";
+import { askText } from "../ask_text.ts";
 import { Path } from "../blocks/Frame.tsx";
-import type { Draft } from "../compose.ts";
+import type { Draft } from "../composer.ts";
 import { type Cell, type Output, readNotebook } from "../notebook.ts";
 import { useFileText } from "../useFileText.ts";
 import AskNotes from "./AskNotes.tsx";

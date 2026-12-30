@@ -1,8 +1,8 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { Draft, Pic } from "../compose.ts";
-import { overlay } from "../overlay.ts";
-import { type Part, type PartNote, partNotesText } from "../pointing.ts";
-import { address } from "../preview.ts";
+import type { Draft, Pic } from "../composer.ts";
+import { overlay } from "../page_overlay.ts";
+import { type Part, type PartNote, partNotesText } from "../page_part_notes.ts";
+import { address } from "../preview_address.ts";
 import Icon from "./Icon.tsx";
 import "../styles/preview.css";
 

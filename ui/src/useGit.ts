@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChannelMsg, GitAct, GitBody } from "../../src/core/wire.ts";
 import { call, jsonInit } from "./api.ts";
-import { Loader } from "./changes.ts";
-import { count } from "./fmt.ts";
+import { Loader } from "./change_view.ts";
+import { count } from "./format.ts";
 
 export type Git = NonNullable<GitBody["git"]>;
 /** Commits read at first, and with each "Show older". */

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { GitAct } from "../../../src/core/wire.ts";
 import { Path } from "../blocks/Frame.tsx";
-import { count } from "../fmt.ts";
+import { count } from "../format.ts";
 import type { Git } from "../useGit.ts";
 import { FileDiff } from "./CommitView.tsx";
 

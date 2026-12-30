@@ -18,8 +18,8 @@ import {
 import { FILE } from "../src/core/flow.ts";
 import { Settings } from "../src/core/settings.ts";
 import { type ChatHold, Conductor, chatHolder, taskHolder } from "../src/orchestrator/conductor.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { AgentRunner } from "../src/orchestrator/runner.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Feature, Gate, newEvent, newLimits } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";

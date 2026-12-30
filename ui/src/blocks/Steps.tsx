@@ -3,7 +3,7 @@ import { sameBlock, sameReads, sameThought, stepsText, type Steps } from "../blo
 import Icon from "../components/Icon.tsx";
 import BlockView from "./BlockView";
 import { useExpandApi } from "./Frame";
-import { ReadGroupView } from "./read";
+import { ReadGroupView } from "./ReadBlock";
 import ThoughtView from "./Thought";
 
 const keysOf = (s: Steps) =>

@@ -22,7 +22,7 @@ import {
   type Trace,
   type TraceEvent,
 } from "../src/core/domain.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { lobbyDeps, newLobby, personalApp, tmpDir } from "./support/helpers.ts";
 

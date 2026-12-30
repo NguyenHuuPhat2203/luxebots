@@ -1,7 +1,7 @@
 // The panel of the Git hosting card that connects a host, or gives it a new token.
 import { useState } from "react";
 import { post } from "../api.ts";
-import { HOSTS, tokenPage } from "../git.ts";
+import { HOSTS, tokenPage } from "../git_hosts.ts";
 import type { AreaReply, GitHostStatus, GitRemoteView, GitStatus } from "../../../src/core/wire.ts";
 
 /** Connect a host, or give it a new token: the page that makes one with what luxebots needs filled in, then the token

@@ -6,7 +6,7 @@ Diagrams: [channels](../diagrams/channels.html), [runtime](../diagrams/runtime.h
 
 ## Bot owner and members
 
-(2026-12-03, `BotFile`, `ChatBridge.receive`, `src/ui/chat_apps/*`):
+(2026-12-03, `BotFile`, `ChatBridge.receive`, `src/server/chat_apps/*`):
 
 Each app has exactly one account that is the owner: `owner` in `<home>/<app>.json` (an id or `null`; an old file without it has no owner) and `status().owner` (`""` when there is none). Before this, the DM of *every* allowed user was the owner's chat: it ran commands with admin rights, pressed slip buttons, got the inbox digest and the reports, so a colleague who was allowed on a working channel could DM the bot, approve anything and read the owner's mail. Now only the DM of the `owner` account is the owner's.
 - `/<app> owner <id>` sets the owner: the id goes into `allow` if it is not there, and its pending request is answered as `allow` (the greeting "luxebots: you're the owner of this bot. …"). `owner none` clears the owner (the user stays allowed); `deny <owner>` also clears the owner. Replies: "`<App>`: `<id>` is the owner: its DM has the commands, the gate slips and the reports" and "`<App>` has no owner now: no chat runs commands, answers slips or gets reports". `/<app>` without an argument names `owner <id>`, or, when there is no owner, `no owner (/<app> owner <user id> gives that account the commands, the gate slips and the reports)`. The Connections card marks the owner's row ("Owner: …", in gold) and every other row has a "Make owner" button (the owner's row: "Clear owner"), which runs `owner <id>` or `owner none` like the other buttons.
@@ -19,7 +19,7 @@ Each app has exactly one account that is the owner: `owner` in `<home>/<app>.jso
 
 ## Telegram
 
-(2026-11-22, `src/integrations/telegram.ts`, `src/ui/chat_apps/telegram_chat.ts`):
+(2026-11-22, `src/integrations/telegram.ts`, `src/server/chat_apps/telegram_chat.ts`):
 
 A private chat with the bot is a lobby chat like a VS Code chat. Personal install only; the company server runs only the shared Slack bot and does not turn Telegram on (`Commands` says "<command> is not available in this app": `unavailableCommands` of `commands/part.ts` answers `/inbox` and `/routine` when the app was built without that part, and `/telegram`, `/discord`, `/slack` when the `apps` map has no such app).
 
@@ -57,7 +57,7 @@ A private chat with the bot is a lobby chat like a VS Code chat. Personal instal
 
 ## Discord
 
-(2026-11-22, `src/integrations/discord.ts`, `src/ui/chat_apps/chat_bridge.ts`, `src/ui/chat_apps/discord_chat.ts`):
+(2026-11-22, `src/integrations/discord.ts`, `src/server/chat_apps/chat_bridge.ts`, `src/server/chat_apps/discord_chat.ts`):
 
 A private chat (DM) with the bot is a lobby chat `discord:<channel_id>`. Personal install only (the company server runs only the Slack bot); messages of other bots are ignored; no slash commands are registered with Discord (a `/` command is typed as text). `chatSource` returns `"discord"`. In a server the bot answers in a thread: in a working channel only the people who are Allowed and the bot edit code, in other channels anyone can ask and the bot only reads (see "Server channels" below).
 
@@ -126,7 +126,7 @@ A user id is a string (a snowflake exceeds JS's safe integer), never turned into
 
 ## Slack
 
-(2026-11-23, updated 2026-12-04; `src/integrations/slack_bot.ts`, `src/ui/chat_apps/slack_chat.ts`, `docs/slack-app-manifest.json`):
+(2026-11-23, updated 2026-12-04; `src/integrations/slack_bot.ts`, `src/server/chat_apps/slack_chat.ts`, `docs/slack-app-manifest.json`):
 
 A private chat (DM) with the bot is a lobby chat `slack:<channel_id>` (a DM's id starts with `D`). In public and private channels (`C…`, `G…`), `@mention`ing the bot answers in a thread (`slack:<channel_id>:<thread_ts>`), and follow-up messages in that thread continue without another mention (deduplicated by `channel:ts` when Slack sends both `app_mention` and `message`; after a restart, thread ownership is checked once via `conversations.replies`, which reads up to 200 replies; a lookup that fails counts as "not ours" for 5 minutes and is not written to the card's error, so the card stays healthy). `chatSource` returns `"slack"`. The one-way webhook (`src/integrations/slack.ts`, `/inbox slack`, a routine's `slack`) stays as it is and is independent of this bot.
 

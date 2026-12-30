@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { address } from "../preview";
+import { address } from "../preview_address";
 import "../styles/preview.css";
 
 /** A web page in the middle column where luxebots itself runs in a browser (the desktop app has a browser of its own there, `BrowserPane`): the app

@@ -1,8 +1,8 @@
 import { memo, useState } from "react";
 import { fmtDur, target } from "../blocks.ts";
 import { Glyph, useClock, useRel } from "../blocks/Frame.tsx";
-import { Nested } from "../blocks/task.tsx";
-import { count, money } from "../fmt.ts";
+import { Nested } from "../blocks/TaskBlock.tsx";
+import { count, money } from "../format.ts";
 import { latestTool, type Run, resultInput } from "../feed.ts";
 import type { RunState } from "../types.ts";
 import Icon from "./Icon.tsx";

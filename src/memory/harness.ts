@@ -7,6 +7,7 @@
  */
 import type { Entities } from "./entities.ts";
 import type { Facts } from "./facts.ts";
+import type { Store } from "./memory_store.ts";
 import {
   type EntityKind,
   eid,
@@ -17,7 +18,6 @@ import {
   parts,
   type Verdict,
 } from "./model.ts";
-import type { Store } from "./store.ts";
 
 /** A human's call at a gate. */
 export interface Decision {

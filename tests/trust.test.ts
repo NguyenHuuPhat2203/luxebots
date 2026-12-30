@@ -13,9 +13,9 @@ import {
 import { FILE } from "../src/core/flow.ts";
 import * as checks from "../src/repo/checks.ts";
 import { NOT_TRUSTED, Trust } from "../src/repo/trust.ts";
+import { type Project, shapedBy } from "../src/server/project.ts";
+import { answer } from "../src/server/slips.ts";
 import { ValueError } from "../src/std/compat.ts";
-import { type Project, shapedBy } from "../src/ui/project.ts";
-import { answer } from "../src/ui/slips.ts";
 import { BASH, handApp, until, waiting } from "./support/hand.ts";
 import { tmpDir, WEB } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";

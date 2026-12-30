@@ -1,6 +1,6 @@
 import { memo, useEffect } from "react";
 import type { ChannelMsg, GitCommit } from "../../../src/core/wire.ts";
-import type { Chip, GraphRow, Scale } from "../graph.ts";
+import type { Chip, GraphRow, Scale } from "../commit_graph.ts";
 import { useGit } from "../useGit.ts";
 import CommitView from "./CommitView.tsx";
 import { GitSay, WhoseHistory } from "./GitPane.tsx";

@@ -1,5 +1,5 @@
 import { type ComponentProps, type ReactNode, useState } from "react";
-import { unsaved } from "../unsaved.ts";
+import { unsaved } from "../unsaved_text.ts";
 import DataTable from "./DataTable.tsx";
 import FileTab from "./FileTab.tsx";
 import MarkdownPage from "./MarkdownPage.tsx";

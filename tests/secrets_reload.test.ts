@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { home } from "../src/core/home.ts";
 import { Secrets } from "../src/core/secrets.ts";
-import { type BotApi, TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
+import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
 import { personalApp, tmpDir } from "./support/helpers.ts";
 
 test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_reaches_the_bot", async () => {

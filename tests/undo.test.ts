@@ -13,8 +13,8 @@ import {
   type Trace,
 } from "../src/core/domain.ts";
 import { signals } from "../src/core/flow.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Undo } from "../src/repo/undo.ts";

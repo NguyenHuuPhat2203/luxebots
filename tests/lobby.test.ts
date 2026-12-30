@@ -18,7 +18,7 @@ import {
 } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
 import { DESK } from "../src/mail/inbox.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Event } from "../src/std/aio.ts";
 import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";

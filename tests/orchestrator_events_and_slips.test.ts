@@ -13,10 +13,10 @@ import {
   Role,
   type Spec,
 } from "../src/core/domain.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
 import { inAppInstruction } from "../src/orchestrator/runner.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
 import { criterionLine, doneText, dump, leftOpen, specText } from "../src/orchestrator/slips.ts";
 import {
   type Action,

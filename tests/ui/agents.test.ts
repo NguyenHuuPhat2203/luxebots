@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChannelMsg, FeatureSummary, JobMsg } from "../../src/core/wire.ts";
 import { chatView } from "../../ui/src/feed.ts";
-import { actsOn, type JobRow, type JobSource, jobRows } from "../../ui/src/jobrows.ts";
+import { actsOn, type JobRow, type JobSource, jobRows } from "../../ui/src/job_rows.ts";
 import type { Trace } from "../../ui/src/types.ts";
 
 const CHAT = "web:c1";

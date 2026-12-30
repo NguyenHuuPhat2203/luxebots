@@ -7,11 +7,11 @@ import { Secrets } from "../src/core/secrets.ts";
 import { GUILD_MESSAGES, MESSAGE_CONTENT } from "../src/integrations/discord.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
+import { DiscordChat } from "../src/server/chat_apps/discord_chat.ts";
+import type { Hub } from "../src/server/chat_apps/hub.ts";
+import type { Out } from "../src/server/chat_apps/outbox.ts";
 import { sleep, spawn } from "../src/std/aio.ts";
 import { OSError } from "../src/std/compat.ts";
-import { DiscordChat } from "../src/ui/chat_apps/discord_chat.ts";
-import type { Hub } from "../src/ui/chat_apps/hub.ts";
-import type { Out } from "../src/ui/chat_apps/outbox.ts";
 import {
   BOT,
   bridge,

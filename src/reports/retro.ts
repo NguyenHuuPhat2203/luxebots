@@ -14,7 +14,7 @@ import type { Changes, ChatChange } from "../chat/changes.ts";
 import { type Finding, newBrainRequest } from "../core/domain.ts";
 import { FILE } from "../core/flow.ts";
 import type { Proposal, ProposalRow } from "../core/wire.ts";
-import type { Orchestrator } from "../orchestrator/service.ts";
+import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import { type Feature, State } from "../orchestrator/state.ts";
 import { fixed, ValueError } from "../std/compat.ts";
 

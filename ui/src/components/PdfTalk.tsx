@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import type { PdfSpot } from "../../../src/core/wire.ts";
-import type { Asked } from "../pdftalk.ts";
+import type { Asked } from "../pdf_questions.ts";
 import Icon from "./Icon.tsx";
 import Markdown from "./Markdown.tsx";
 

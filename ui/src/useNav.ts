@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { PaneId } from "./panes";
+import type { PaneId } from "./pane_layout";
 import { useStoredText } from "./useStored";
 
 /** Where the human is: the open chat (`""` the default web chat, `web:<8hex>`, `vscode:<8hex>`, kept for each project across reloads) and the

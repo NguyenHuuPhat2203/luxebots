@@ -9,7 +9,7 @@ import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { ValueError } from "../src/std/compat.ts";
 import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";

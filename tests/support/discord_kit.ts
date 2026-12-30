@@ -4,10 +4,10 @@ import { mock } from "node:test";
 import type { FakeBrain } from "../../src/brains/brain.ts";
 import { newBrainResult } from "../../src/core/domain.ts";
 import type { GatewayApi, RestApi } from "../../src/integrations/discord.ts";
+import type { Hub } from "../../src/server/chat_apps/hub.ts";
+import type { Project } from "../../src/server/project.ts";
 import { type Handle, sleep, spawn } from "../../src/std/aio.ts";
 import { OSError } from "../../src/std/compat.ts";
-import type { Hub } from "../../src/ui/chat_apps/hub.ts";
-import type { Project } from "../../src/ui/project.ts";
 import { personalApp, writeBotFile } from "./helpers.ts";
 import { DiscordProbe } from "./probes.ts";
 

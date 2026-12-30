@@ -8,7 +8,7 @@ import type {
   WatchSeverity,
 } from "../../src/core/wire.ts";
 import { call } from "./api.ts";
-import { money } from "./fmt.ts";
+import { money } from "./format.ts";
 import { oneLine, slipId, slipTitle, toolOf } from "./slips.ts";
 import {
   type AgentInput,

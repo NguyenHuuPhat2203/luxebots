@@ -39,20 +39,16 @@ import { PARALLEL, Settings } from "./core/settings.ts";
 import { Users } from "./core/users.ts";
 import type { LuxebotsView } from "./core/wire.ts";
 import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
-import { Slots, timeout } from "./std/aio.ts";
-import { errorText, resolveReal, ValueError } from "./std/compat.ts";
-import { openBrowser } from "./std/proc.ts";
-import { Usage } from "./std/processes.ts";
-import type { ChatBridge } from "./ui/chat_apps/chat_bridge.ts";
-import { DiscordChat } from "./ui/chat_apps/discord_chat.ts";
-import type { Hub } from "./ui/chat_apps/hub.ts";
-import { SlackChat } from "./ui/chat_apps/slack_chat.ts";
-import { TelegramChat } from "./ui/chat_apps/telegram_chat.ts";
-import { EditorEndpoint } from "./ui/editor/chat.ts";
-import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor/tools.ts";
-import type { Shared } from "./ui/project.ts";
-import { Projects } from "./ui/projects.ts";
-import { type App, type AppOptions, createApp } from "./ui/server.ts";
+import type { ChatBridge } from "./server/chat_apps/chat_bridge.ts";
+import { DiscordChat } from "./server/chat_apps/discord_chat.ts";
+import type { Hub } from "./server/chat_apps/hub.ts";
+import { SlackChat } from "./server/chat_apps/slack_chat.ts";
+import { TelegramChat } from "./server/chat_apps/telegram_chat.ts";
+import { EditorEndpoint } from "./server/editor/endpoint.ts";
+import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./server/editor/tools.ts";
+import type { Shared } from "./server/project.ts";
+import { Projects } from "./server/projects.ts";
+import { type App, type AppOptions, createApp } from "./server/server.ts";
 import {
   ClaimError,
   claimHome,
@@ -60,10 +56,14 @@ import {
   holder,
   liveRecord,
   type ServerRecord,
-} from "./ui/server_record.ts";
-import { runChat } from "./ui/tui/chat.ts";
-import { ApiError, Client } from "./ui/tui/client.ts";
-import type { Terminal, TerminalInput } from "./ui/tui/screen.ts";
+} from "./server/server_record.ts";
+import { ApiError, Client } from "./server/tui/client.ts";
+import type { Terminal, TerminalInput } from "./server/tui/screen.ts";
+import { runChat } from "./server/tui/terminal_chat.ts";
+import { Slots, timeout } from "./std/aio.ts";
+import { errorText, resolveReal, ValueError } from "./std/compat.ts";
+import { openBrowser } from "./std/proc.ts";
+import { Usage } from "./std/processes.ts";
 
 const USAGE =
   "usage: luxebots [-h] [--version] [--port PORT] [--open] {serve,user,secret,chat} ...\n" +

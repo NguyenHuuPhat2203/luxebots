@@ -1,6 +1,6 @@
 import { fmtDur } from "../blocks.ts";
-import { money } from "../fmt.ts";
-import { toolInfo } from "../tools.ts";
+import { money } from "../format.ts";
+import { toolInfo } from "../tool_table.ts";
 import { slipId } from "../slips.ts";
 import { agentName, resultInput, subagentState } from "../feed.ts";
 import type { ChannelMsg } from "../../../src/core/wire.ts";

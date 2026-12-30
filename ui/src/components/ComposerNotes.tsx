@@ -1,4 +1,4 @@
-import { ATTACH_LIMITS } from "../compose.ts";
+import { ATTACH_LIMITS } from "../composer.ts";
 
 /** The notes under the composer: why no agent can run (`setup`), why a file was refused (an alert), else the limits once one is attached, and
  *  what a waiting tool call asks (`slip`; `denying`: Enter denies it and sends the text). */

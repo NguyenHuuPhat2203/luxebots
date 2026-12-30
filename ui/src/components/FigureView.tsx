@@ -1,15 +1,23 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Figure, FigureEdit, FigureEdited, FigureMark } from "../../../src/core/wire.ts";
 import { call, post } from "../api.ts";
-import type { Intent } from "../ask.ts";
+import type { Intent } from "../ask_text.ts";
 import { useOpenFile } from "../blocks/Frame.tsx";
-import { type Look, type Note, notesText, type Spot, type Stack, WHOLE } from "../canvas.ts";
+import { type Look, type Note, notesText, type Spot, type Stack, WHOLE } from "../canvas_view.ts";
 import { type Picked, type Pin, type Spec, selects } from "../chart.ts";
-import { axisTitle, changesOf, markText, nameOf } from "../chartedit.ts";
-import type { ChartPart, Sides } from "../chartparts.ts";
-import type { Draft, Pic } from "../compose.ts";
-import { added, edgeAt, edgesOf, type Flow, joined, readFlow, writeFlow } from "../flow.ts";
-import { PENS, type Pen } from "../marks.ts";
+import { axisTitle, changesOf, markText, nameOf } from "../chart_edits.ts";
+import type { ChartPart, Sides } from "../chart_hit_test.ts";
+import type { Draft, Pic } from "../composer.ts";
+import {
+  added,
+  edgeAt,
+  edgesOf,
+  type Flow,
+  joined,
+  readFlow,
+  writeFlow,
+} from "../mermaid_flowchart.ts";
+import { PENS, type Pen } from "../picture_marks.ts";
 import { useDrawing, useDrawn, useSource } from "../mermaid.ts";
 import { pictureOf } from "../plotly.ts";
 import { type Edited, useEdits } from "../useEdits.ts";
@@ -17,8 +25,13 @@ import AskNotes from "./AskNotes.tsx";
 import Chart, { type ChartEdit, useSpec } from "./Chart.tsx";
 import Icon, { type IconName } from "./Icon.tsx";
 import PartBox from "./PartBox.tsx";
-import { ChartPartControls, type FlowPart, FlowPartControls, MarkControls } from "./Parts.tsx";
-import Stage, { flatten, STEP, type StageEdit } from "./Stage.tsx";
+import {
+  ChartPartControls,
+  type FlowPart,
+  FlowPartControls,
+  MarkControls,
+} from "./PartControls.tsx";
+import Stage, { flatten, STEP, type StageEdit } from "./MarkedPicture.tsx";
 
 /** The notes written on each figure and not sent, by its address: kept while the page lives, for the tab picked again. */
 const drafts = new Map<string, Note[]>();

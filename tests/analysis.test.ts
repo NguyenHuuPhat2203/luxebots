@@ -13,7 +13,7 @@ import {
   type Trace,
 } from "../src/core/domain.ts";
 import type { ChangeBody, Chat } from "../src/core/wire.ts";
-import { fork } from "../src/ui/project.ts";
+import { fork } from "../src/server/project.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT, Writer } from "./support/writer.ts";

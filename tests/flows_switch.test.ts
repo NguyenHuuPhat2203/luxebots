@@ -9,15 +9,15 @@ import { FILE } from "../src/core/flow.ts";
 import { projectDir } from "../src/core/home.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Memory } from "../src/memory/index.ts";
+import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
-import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import { Routines } from "../src/reports/routines.ts";
+import { routineCommand } from "../src/server/commands/inbox.ts";
+import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
 import { ValueError } from "../src/std/compat.ts";
-import { routineCommand } from "../src/ui/commands/inbox.ts";
-import type { Project } from "../src/ui/project.ts";
 import { lobbyDeps, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 
 const SPEC = {

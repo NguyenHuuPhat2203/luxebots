@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { MemoryBody, NoteVersion } from "../../../src/core/wire.ts";
 import Icon from "./Icon.tsx";
 import { type Called, call, jsonInit, post } from "../api.ts";
-import { about, lineDiff } from "../memory.ts";
+import { about, lineDiff } from "../memory_note.ts";
 import { ago, useDismiss, useResource } from "../shared.tsx";
 
 /** What the agents remember about this project (Claude Code writes the files, every session

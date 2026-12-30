@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { agentInput, agentName, resultInput, subagentState, taskInput } from "../feed.ts";
 import type { TaskSummary } from "../../../src/core/wire.ts";
-import { money, tokens } from "../fmt.ts";
+import { money, tokens } from "../format.ts";
 import type { RunState, Trace } from "../types.ts";
 
 const W = 190,

@@ -21,7 +21,7 @@ import {
 } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
 import { UiLog } from "../src/core/uilog.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import {
   type By,
   type Decision,

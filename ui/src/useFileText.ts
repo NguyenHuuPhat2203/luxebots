@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ChannelMsg, CodeFileBody } from "../../src/core/wire.ts";
 import { call } from "./api.ts";
-import { Loader, touches } from "./changes.ts";
+import { Loader, touches } from "./change_view.ts";
 
 /** Where the server gives a file of the folder `chat` works in: its text (`what` "file"), or the bytes of a picture or a PDF ("picture"). */
 export const fileAt = (what: "file" | "picture", chat: string, file: string): string =>

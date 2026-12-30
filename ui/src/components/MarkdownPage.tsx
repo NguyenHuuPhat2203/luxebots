@@ -1,8 +1,8 @@
 import { type ReactNode, useCallback, useRef, useState } from "react";
 import type { ChannelMsg } from "../../../src/core/wire.ts";
 import { Path } from "../blocks/Frame.tsx";
-import { pageHtml } from "../page.ts";
-import { beside } from "../table.ts";
+import { pageHtml } from "../page_export.ts";
+import { beside } from "../table_page.ts";
 import { fileAt, useFileText } from "../useFileText.ts";
 import Chart, { useSpec } from "./Chart.tsx";
 import Icon from "./Icon.tsx";

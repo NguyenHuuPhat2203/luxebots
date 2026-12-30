@@ -1,9 +1,9 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Approval, StatusBody } from "../../src/core/wire.ts";
 import { call, post } from "./api";
-import { changeSlip } from "./changes";
+import { changeSlip } from "./change_view";
 import { OpenChangedFile, OpenFigure, OpenFile, RepoRoot } from "./blocks/Frame";
-import { standings } from "./chats";
+import { standings } from "./chat_list";
 import Bell from "./components/Bell.tsx";
 import BrowserPane from "./components/BrowserPane.tsx";
 import CanvasPane, { FigureTab } from "./components/CanvasPane.tsx";
@@ -14,7 +14,7 @@ import FileView from "./components/FileView.tsx";
 import type { Asked } from "./components/Branches.tsx";
 import GitGraph from "./components/GitGraph.tsx";
 import GitPane, { type GitTab, type Rest } from "./components/GitPane.tsx";
-import Me from "./components/Me.tsx";
+import Me from "./components/UserCorner.tsx";
 import Memory from "./components/Memory.tsx";
 import Middle from "./components/Middle.tsx";
 import OfficePane from "./components/OfficePane.tsx";
@@ -27,17 +27,17 @@ import SettingsPanel from "./components/SettingsPanel.tsx";
 import SideGrip from "./components/SideGrip.tsx";
 import Sidebar from "./components/Sidebar.tsx";
 import TopBar from "./components/TopBar.tsx";
-import WorkPane from "./components/WorkPane.tsx";
-import type { Draft } from "./compose";
+import WorkPane from "./components/TeamPane.tsx";
+import type { Draft } from "./composer";
 import { desktop } from "./desktop";
-import { humanName } from "./fmt";
-import type { Spot } from "./files";
-import { SIDE, sideWidth } from "./float";
-import { chatOnly, type PaneId } from "./panes";
-import { startAddress, storeKey } from "./preview";
+import { humanName } from "./format";
+import type { Spot } from "./file_tree";
+import { SIDE, sideWidth } from "./floating_window";
+import { chatOnly, type PaneId } from "./pane_layout";
+import { startAddress, storeKey } from "./preview_address";
 import { slipSays } from "./slips";
-import { CHAT, FIGURE, fileTab, type Tab as MiddleTab, tabsKey } from "./tabs";
-import { unsaved } from "./unsaved";
+import { CHAT, FIGURE, fileTab, type Tab as MiddleTab, tabsKey } from "./middle_tabs";
+import { unsaved } from "./unsaved_text";
 import {
   hiddenTabs,
   INBOX,

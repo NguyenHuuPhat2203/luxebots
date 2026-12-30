@@ -1,6 +1,6 @@
 import type { Approval, CopyTo } from "../../../src/core/wire.ts";
 import { post } from "../api";
-import { chatName, forkable, sourceLabel } from "../chats";
+import { chatName, forkable, sourceLabel } from "../chat_list";
 import { contextOf, lastQueued, repoName } from "../dock";
 import { headFeature, slipId } from "../slips";
 import type { Mode, ModelPick, Opens, Place } from "../types";
@@ -13,14 +13,14 @@ import type { PanesApi } from "../usePanes";
 import ChatHead from "./ChatHead";
 import Composer from "./Composer";
 import Jobs from "./Jobs";
-import Log from "./Log";
+import Log from "./Transcript";
 import Queue from "./Queue";
 import SlipCard from "./SlipCard";
-import { Hello, How } from "./Start";
+import { Hello, How } from "./NewTaskIntro";
 import StatusLine from "./StatusLine";
 import TodoPanel from "./TodoPanel";
 import { LowMemory, useUsage } from "./Usage.tsx";
-import Way from "./Way";
+import Way from "./FeatureSteps";
 
 /** The Chat pane: the chat's head with the way of its feature, the transcript, the slip in front, the dock (what runs, the
  *  checklist, the queued messages), the composer and the status line. A new task (`view.fresh`) is the composer in the

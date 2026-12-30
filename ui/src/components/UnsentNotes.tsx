@@ -1,4 +1,4 @@
-import type { LineNote } from "../changes.ts";
+import type { LineNote } from "../change_view.ts";
 import Icon from "./Icon.tsx";
 
 /** Under a pane while notes on lines wait: those whose line is no more (`where` it was), and what to do with all of them. */

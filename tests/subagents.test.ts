@@ -17,8 +17,8 @@ import {
 } from "../src/core/domain.ts";
 import { Users } from "../src/core/users.ts";
 import type { ChannelMsg } from "../src/core/wire.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { abortable, Event, sleep } from "../src/std/aio.ts";

@@ -17,12 +17,12 @@ import {
   type TraceEvent,
 } from "../src/core/domain.ts";
 import { UiLog } from "../src/core/uilog.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { searchFiles } from "../src/repo/repo.ts";
+import { LIVE } from "../src/server/lines.ts";
+import { Channels } from "../src/server/project.ts";
 import { Event } from "../src/std/aio.ts";
-import { LIVE } from "../src/ui/lines.ts";
-import { Channels } from "../src/ui/project.ts";
 import {
   FakeAuth,
   lobbyDeps,

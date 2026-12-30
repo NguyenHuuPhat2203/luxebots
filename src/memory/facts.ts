@@ -8,6 +8,7 @@
  */
 import { ValueError } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
+import type { Store } from "./memory_store.ts";
 import {
   day,
   type FactRec,
@@ -22,7 +23,6 @@ import {
   type Verdict,
   type Who,
 } from "./model.ts";
-import type { Store } from "./store.ts";
 
 /** `RetireRequest.feature` once no feature owns the request any more: it is the human's now. */
 const HUMAN_OWNED = "";

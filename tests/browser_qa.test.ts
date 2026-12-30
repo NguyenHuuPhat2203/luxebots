@@ -8,9 +8,9 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { newBrainResult, Role, type Spec } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
 import {
   type AskHuman,
   EventKind,

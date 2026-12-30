@@ -4,10 +4,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { home } from "../src/core/home.ts";
-import type { ChatBridge } from "../src/ui/chat_apps/chat_bridge.ts";
-import type { Hub } from "../src/ui/chat_apps/hub.ts";
-import { type BotApi, TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
-import { secretRefusal } from "../src/ui/commands/table.ts";
+import type { ChatBridge } from "../src/server/chat_apps/chat_bridge.ts";
+import type { Hub } from "../src/server/chat_apps/hub.ts";
+import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
+import { secretRefusal } from "../src/server/commands/table.ts";
 import {
   chatsOf,
   FakeAuth,

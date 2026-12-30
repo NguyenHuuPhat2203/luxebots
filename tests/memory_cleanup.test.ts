@@ -14,8 +14,8 @@ import {
 import { Entities } from "../src/memory/entities.ts";
 import { Facts } from "../src/memory/facts.ts";
 import { Memory, norm, Who } from "../src/memory/index.ts";
+import { Store } from "../src/memory/memory_store.ts";
 import { Notes } from "../src/memory/notes.ts";
-import { Store } from "../src/memory/store.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 const files = new WeakMap<Memory, string>(); // the file each graph of these tests keeps

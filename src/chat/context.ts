@@ -15,7 +15,7 @@ import { isAbort } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 import { errorText, fixed } from "../std/compat.ts";
 import type { Approvals } from "./approvals.ts";
-import type { Rewinds } from "./rewind.ts";
+import type { Rewinds } from "./rewinds.ts";
 
 /** A fork that cannot be made: the message says why, as the human reads it. */
 export class ForkRefused extends Error {

@@ -1,17 +1,17 @@
 import { type ComponentType, memo } from "react";
 import { type Block, sameBlock } from "../blocks.ts";
-import { toolInfo, type View } from "../tools.ts";
-import Bash from "./bash";
-import Edit from "./edit";
-import Figure from "./figure";
-import Files from "./files";
-import Generic from "./generic";
-import Memory from "./memory";
-import { Kill, Proc } from "./proc";
-import Read from "./read";
-import Search from "./search";
-import Todo from "./todo";
-import { WebFetch, WebSearch } from "./web";
+import { toolInfo, type View } from "../tool_table.ts";
+import Bash from "./BashBlock";
+import Edit from "./EditBlock";
+import Figure from "./FigureBlock";
+import Files from "./FilesBlock";
+import Generic from "./GenericBlock";
+import Memory from "./MemoryBlock";
+import { Kill, Proc } from "./ProcessBlock";
+import Read from "./ReadBlock";
+import Search from "./SearchBlock";
+import Todo from "./TodoBlock";
+import { WebFetch, WebSearch } from "./WebBlock";
 
 /** The renderer of each way a tool's block is drawn (`TOOLS` says which tool is drawn which way); a tool with none is drawn
  *  by `Generic`. The `Agent` calls of a turn are drawn together by the Task block (`task.tsx`), not here. */

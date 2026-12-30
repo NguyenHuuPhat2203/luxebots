@@ -8,10 +8,10 @@ import {
   useState,
 } from "react";
 import { useOpenFile, useRel } from "../blocks/Frame.tsx";
-import { fileRef } from "../files.ts";
+import { fileRef } from "../file_tree.ts";
 import Icon from "./Icon";
-import { withPages } from "../cites.ts";
-import { type Block, type Inline, linkHost, parse, SAFE_HREF } from "../md";
+import { withPages } from "../pdf_citations.ts";
+import { type Block, type Inline, linkHost, parse, SAFE_HREF } from "../markdown";
 
 /* The tree has no ids and never reorders under the reader: a node's place is its key. */
 

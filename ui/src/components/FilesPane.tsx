@@ -2,8 +2,8 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ChannelMsg, CodeBody, FileAct } from "../../../src/core/wire.ts";
 import { call, post } from "../api.ts";
 import { Path } from "../blocks/Frame.tsx";
-import { Loader, touches } from "../changes.ts";
-import { above, found, type Node, treeOf } from "../files.ts";
+import { Loader, touches } from "../change_view.ts";
+import { above, found, type Node, treeOf } from "../file_tree.ts";
 import Icon from "./Icon.tsx";
 import "../styles/files.css";
 

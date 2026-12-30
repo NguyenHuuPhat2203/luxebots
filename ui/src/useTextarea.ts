@@ -1,4 +1,4 @@
-import { joinDraft, type Pic } from "./compose";
+import { joinDraft, type Pic } from "./composer";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** The composer's textarea: it grows with `text` up to the CSS max-height, then scrolls; it is fitted again when the box

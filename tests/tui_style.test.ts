@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { clip, frame, human, MARK, Md, paint, width } from "../src/ui/tui/style.ts";
+import { clip, frame, human, MARK, Md, paint, width } from "../src/server/tui/style.ts";
 
 const COLOR = { color: true };
 const PLAIN = { color: false };

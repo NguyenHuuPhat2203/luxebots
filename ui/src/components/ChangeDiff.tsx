@@ -1,7 +1,7 @@
 import { type ComponentProps, useState } from "react";
 import type { ChangeDiffBody } from "../../../src/core/wire.ts";
 import { clipDiff, moreHead } from "../blocks.ts";
-import type { Row } from "../changes.ts";
+import type { Row } from "../change_view.ts";
 import NotedLines, { notedPast } from "./NotedLines.tsx";
 
 const DIFF = 40; // diff lines before the fold, in at most 8 hunks, as in the transcript

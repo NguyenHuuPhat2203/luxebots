@@ -1,4 +1,4 @@
-import type { Intent } from "../ask.ts";
+import type { Intent } from "../ask_text.ts";
 import Icon from "./Icon.tsx";
 
 /** A mark the human made and what they wrote about it. `label`: what it is on ("" when its number says it); `placed`: it is

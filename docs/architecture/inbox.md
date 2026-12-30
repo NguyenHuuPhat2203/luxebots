@@ -44,7 +44,7 @@ Only the Inbox folder is fetched, so there is no need to skip by folder.
 - `OutlookSource` (Outlook):
   - Microsoft Graph delta query on the Inbox, `$filter=receivedDateTime ge` 3 days on the first fetch, cursor = `@odata.deltaLink`;
   - the calendar = the day's `calendarView`; a sender without a display name is the bare address (`a@b`, not `<a@b>`);
-  - the `GraphAuth` sign-in (`src/mail/graph.ts`) = auth code + PKCE (S256) back to `http://localhost:<port>`, delegated `Mail.Read` permission, with `Calendars.Read` requested at sign-in; token cache as `outlook.oauth` in the home's `Secrets` (`secrets.json`).
+  - the `GraphAuth` sign-in (`src/mail/microsoft_graph.ts`) = auth code + PKCE (S256) back to `http://localhost:<port>`, delegated `Mail.Read` permission, with `Calendars.Read` requested at sign-in; token cache as `outlook.oauth` in the home's `Secrets` (`secrets.json`).
 - `GmailSource` (Gmail and Google Calendar, `src/mail/source.ts`; read only through the `get(url)` function, URLs on `GMAIL`/`CALENDAR`):
   - first time: take the profile's `historyId` first, then the INBOX list `after:<epoch seconds of (now − 3 days)>`, `maxResults=100`, every page, each mail `format=full`; cursor = the profile's `historyId`;
   - with a cursor: `history` (`historyTypes=messageAdded`, `labelId=INBOX`), ids de-duplicated, mail that is 404 or no longer in INBOX skipped, cursor = the `historyId` of the last page; if `history` returns 404 (cursor too old) it starts over as the first time;
@@ -127,7 +127,7 @@ There is no longer a "mail becomes a feature" path: not every mail is a bug repo
 
 ### Commands
 
-`/inbox [mock | outlook <client-id> <tenant-id> | gmail <client-id> <client-secret> | login [outlook|gmail] | remove <outlook|gmail|mock> | on | off | skip [<text>] | unskip <text> | keep <days> | slack <url>|off]` (`inboxCommand` of `src/ui/commands/inbox.ts` parses it and writes the reply, over the typed methods of `Inbox`: `fetchNow`, `useMock`, `connectOutlook`, `connectGmail`, `login`, `remove`, `setScheduled`, `skip`, `unskip`, `keepDays`, `slackTo`; `setup` is gone, the usage text gives the new way):
+`/inbox [mock | outlook <client-id> <tenant-id> | gmail <client-id> <client-secret> | login [outlook|gmail] | remove <outlook|gmail|mock> | on | off | skip [<text>] | unskip <text> | keep <days> | slack <url>|off]` (`inboxCommand` of `src/server/commands/inbox.ts` parses it and writes the reply, over the typed methods of `Inbox`: `fetchNow`, `useMock`, `connectOutlook`, `connectGmail`, `login`, `remove`, `setScheduled`, `skip`, `unskip`, `keepDays`, `slackTo`; `setup` is gone, the usage text gives the new way):
 
 - `mock`: the mock mailbox stands alone, so it replaces every real mailbox (their mail and cursors are forgotten);
 - `outlook <client-id> <tenant-id>`, `gmail <client-id> <client-secret>`: add or replace the mailbox of that kind (the mock mailbox, if any, is dropped); returns `inbox: Microsoft app saved. Now /inbox login outlook (opens your browser).` or `inbox: Google client saved. Now /inbox login gmail (opens your browser).`;

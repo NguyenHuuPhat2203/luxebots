@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { call, Latest } from "./api";
-import { type AtWord, keepClosed } from "./compose";
+import { type AtWord, keepClosed } from "./composer";
 
 /** The `@` list of the composer: the workspace paths that match `at` (asked once typing pauses; null when the caret is in
  *  no `@word`), the one chosen (`cur`) and whether Esc closed the list for this `@`. */

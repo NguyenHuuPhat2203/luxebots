@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import type { ForkBody, PdfSpot } from "../../src/core/wire.ts";
 import { lobbyBody, post } from "./api";
-import type { Draft, Pic } from "./compose";
+import type { Draft, Pic } from "./composer";
 import { gather, type Queued } from "./dock";
 import {
   deliver,
@@ -14,7 +14,7 @@ import {
   stop,
   takeBack,
   takeCard,
-} from "./sending";
+} from "./send_protocol";
 import type { Mode, ModelPick, Place } from "./types";
 import type { useFeed } from "./useFeed";
 import { useQueues } from "./useQueues";

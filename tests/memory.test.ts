@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { Entities } from "../src/memory/entities.ts";
 import { exportVault } from "../src/memory/export.ts";
 import { Memory, NOTHING, PENDING_HEAD, Who } from "../src/memory/index.ts";
-import { Store } from "../src/memory/store.ts";
+import { Store } from "../src/memory/memory_store.ts";
 import { memoryTools } from "../src/memory/tools.ts";
 import { tmpDir } from "./support/helpers.ts";
 

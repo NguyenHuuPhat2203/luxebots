@@ -1,5 +1,5 @@
 import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useRef } from "react";
-import { type Box, centred, fitBox, readBox, type Room } from "./float.ts";
+import { type Box, centred, fitBox, readBox, type Room } from "./floating_window.ts";
 
 const page = (): Room => ({ w: window.innerWidth, h: window.innerHeight });
 

@@ -19,7 +19,7 @@ import {
   type Side,
   WHOLE,
   type Zone,
-} from "./panes";
+} from "./pane_layout";
 import { useStored, useStoredText } from "./useStored";
 
 /** Under this width the panes are one group of tabs. */

@@ -6,7 +6,7 @@ import {
   newAlerts,
   noAlerts,
   type Seen,
-} from "../alerts.ts";
+} from "../desktop_alerts.ts";
 import { ack, type BellOpen, type BellTab, bellRows, type Note, readAcked } from "../feed.ts";
 import Icon from "./Icon.tsx";
 import { ago, useDismiss, useTablist } from "../shared.tsx";

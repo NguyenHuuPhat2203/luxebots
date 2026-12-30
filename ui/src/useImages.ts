@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { checkFile, type Pic } from "./compose";
+import { checkFile, type Pic } from "./composer";
 
 // the web's tsconfig predates `Promise.withResolvers`, so the executor form
 const readPic = (f: File) =>

@@ -5,11 +5,11 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import type { RestApi } from "../src/integrations/discord.ts";
+import type { ChatBridge } from "../src/server/chat_apps/chat_bridge.ts";
+import { DiscordChat } from "../src/server/chat_apps/discord_chat.ts";
+import type { Hub } from "../src/server/chat_apps/hub.ts";
+import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
 import { OSError } from "../src/std/compat.ts";
-import type { ChatBridge } from "../src/ui/chat_apps/chat_bridge.ts";
-import { DiscordChat } from "../src/ui/chat_apps/discord_chat.ts";
-import type { Hub } from "../src/ui/chat_apps/hub.ts";
-import { type BotApi, TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
 import { personalApp, tmpDir, writeBotFile } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Bot API and Discord payloads are JSON, read by key

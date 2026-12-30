@@ -1,7 +1,7 @@
 import { type ReactNode, useRef, useState } from "react";
 import Icon from "./Icon";
 import type { PanesApi } from "../usePanes";
-import { PANES } from "../panes";
+import { PANES } from "../pane_layout";
 import { setTheme, useDismiss, useMenuKeys } from "../shared";
 
 /** Something the bar shows and puts away. */

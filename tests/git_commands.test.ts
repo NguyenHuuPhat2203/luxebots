@@ -10,7 +10,7 @@ import { GitConfig } from "../src/core/git_config.ts";
 import { Users } from "../src/core/users.ts";
 import type { AreaReply, FeatureSummary, GitStatus } from "../src/core/wire.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
-import { secretRefusal } from "../src/ui/commands/table.ts";
+import { secretRefusal } from "../src/server/commands/table.ts";
 import { companyApp, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 
 function gitSync(cwd: string, args: string[]): string {

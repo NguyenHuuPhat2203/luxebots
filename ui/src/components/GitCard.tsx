@@ -1,7 +1,7 @@
 // The Git hosting card of the Connections tab: the repo's remote, the hosts, shipping and the repo bot.
 import { useState } from "react";
 import type { GitProvider, GitStatus } from "../../../src/core/wire.ts";
-import { HOSTS, shipsThrough } from "../git.ts";
+import { HOSTS, shipsThrough } from "../git_hosts.ts";
 import { type Run, TabStatus, useCard, useRun } from "../shared.tsx";
 import FieldForm from "./FieldForm.tsx";
 import GitConnect from "./GitConnect.tsx";

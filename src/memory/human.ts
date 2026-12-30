@@ -8,6 +8,7 @@
 import type { FactRow } from "../core/wire.ts";
 import type { Entities } from "./entities.ts";
 import { Facts } from "./facts.ts";
+import type { Store } from "./memory_store.ts";
 import {
   type AboutRec,
   type EntityRec,
@@ -18,7 +19,6 @@ import {
   STALE,
 } from "./model.ts";
 import type { Notes } from "./notes.ts";
-import type { Store } from "./store.ts";
 
 /** A fact as a page of the vault shows it. */
 interface VaultFact {

@@ -5,8 +5,8 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { Users } from "../src/core/users.ts";
 import type { ChannelMsg } from "../src/core/wire.ts";
+import { exportLog } from "../src/server/export.ts";
 import { Redactor } from "../src/std/redact.ts";
-import { exportLog } from "../src/ui/export.ts";
 import { companyApp, FakeAuth, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 
 const CHAT = "web:ab12cd34";

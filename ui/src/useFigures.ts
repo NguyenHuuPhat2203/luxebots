@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CanvasBody, Figure } from "../../src/core/wire.ts";
 import { call } from "./api.ts";
-import { touchesCanvas } from "./canvas.ts";
-import { Loader } from "./changes.ts";
+import { touchesCanvas } from "./canvas_view.ts";
+import { Loader } from "./change_view.ts";
 import type { Subscribe } from "./shared.tsx";
 
 /** Every figure of the project (null: not read yet), asked again when a message may have changed the list and when `reload`

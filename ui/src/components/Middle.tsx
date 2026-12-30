@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useDismiss, useMenuKeys, useTablist } from "../shared.tsx";
-import { CHAT, names, type Tab } from "../tabs.ts";
-import { unsaved } from "../unsaved.ts";
+import { CHAT, names, type Tab } from "../middle_tabs.ts";
+import { unsaved } from "../unsaved_text.ts";
 import type { Tabs } from "../useTabs.ts";
 import Icon, { type IconName } from "./Icon.tsx";
 import "../styles/middle.css";

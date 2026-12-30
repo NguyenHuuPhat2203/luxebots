@@ -6,6 +6,7 @@
 import { ValueError } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
 import type { Facts } from "./facts.ts";
+import type { Store } from "./memory_store.ts";
 import {
   ABOUT_ERROR,
   BRIEF_HEAD,
@@ -29,7 +30,6 @@ import {
 } from "./model.ts";
 import type { Notes } from "./notes.ts";
 import { scrubError } from "./scrub.ts";
-import type { Store } from "./store.ts";
 
 const RECALL_LINES = 20;
 const BRIEF_LINES = 30;

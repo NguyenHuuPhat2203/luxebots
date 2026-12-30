@@ -7,9 +7,9 @@ import { BrainError, FakeBrain } from "../src/brains/brain.ts";
 import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import type { MailboxKind } from "../src/core/wire.ts";
-import { GraphAuth } from "../src/mail/graph.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import type { MailboxConfig } from "../src/mail/mailboxes.ts";
+import { GraphAuth } from "../src/mail/microsoft_graph.ts";
 import {
   InboxError,
   type Mail,
@@ -19,8 +19,8 @@ import {
   MockSource,
   OutlookSource,
 } from "../src/mail/source.ts";
+import { inboxCommand } from "../src/server/commands/inbox.ts";
 import { OSError, ValueError } from "../src/std/compat.ts";
-import { inboxCommand } from "../src/ui/commands/inbox.ts";
 import { Box, homeWith, tmpDir, tmpSecrets } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {

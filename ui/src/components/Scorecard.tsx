@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { TabStatus, useLock, useResource, useRun } from "../shared.tsx";
 import type { CacheNumbers, ScorecardBody } from "../../../src/core/wire.ts";
-import { money } from "../fmt.ts";
+import { money } from "../format.ts";
 
 const pct = (signed: number, asked: number) =>
   asked ? `${Math.round((signed / asked) * 100)}% (${signed} of ${asked})` : "none asked";

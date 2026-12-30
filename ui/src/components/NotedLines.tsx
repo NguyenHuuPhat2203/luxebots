@@ -1,5 +1,5 @@
 import { Fragment, memo } from "react";
-import { type LineNote, type Row, spotOf } from "../changes.ts";
+import { type LineNote, type Row, spotOf } from "../change_view.ts";
 import Icon from "./Icon.tsx";
 
 /** Whether a line past the first `fold` has a note: then none may be folded away. */

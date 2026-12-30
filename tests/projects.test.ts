@@ -10,8 +10,8 @@ import { chatSource } from "../src/core/uilog.ts";
 import { LOCAL, type User, Users } from "../src/core/users.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
+import { BadRequest, REPO_HEADER, Req } from "../src/server/http.ts";
 import { resolveReal } from "../src/std/compat.ts";
-import { BadRequest, REPO_HEADER, Req } from "../src/ui/http.ts";
 import { companyApp, personalApp, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 

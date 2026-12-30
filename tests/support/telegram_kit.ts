@@ -2,11 +2,11 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { FakeBrain } from "../../src/brains/brain.ts";
 import { newBrainResult } from "../../src/core/domain.ts";
+import type { Hub } from "../../src/server/chat_apps/hub.ts";
+import type { BotApi } from "../../src/server/chat_apps/telegram_chat.ts";
+import type { Project } from "../../src/server/project.ts";
 import { sleep } from "../../src/std/aio.ts";
 import { OSError } from "../../src/std/compat.ts";
-import type { Hub } from "../../src/ui/chat_apps/hub.ts";
-import type { BotApi } from "../../src/ui/chat_apps/telegram_chat.ts";
-import type { Project } from "../../src/ui/project.ts";
 import { personalApp, writeBotFile } from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
 

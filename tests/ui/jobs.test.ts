@@ -19,7 +19,7 @@ import {
   seedJobs,
   stepText,
   summary,
-} from "../../ui/src/jobrows.ts";
+} from "../../ui/src/job_rows.ts";
 import type { Trace } from "../../ui/src/types.ts";
 
 const CHAT = "web:c1";

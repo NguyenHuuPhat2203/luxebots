@@ -1,5 +1,5 @@
 import { type Context, contextPct, contextTip } from "../dock.ts";
-import { count, money, tokens } from "../fmt.ts";
+import { count, money, tokens } from "../format.ts";
 import type { UsageBody } from "../../../src/core/wire.ts";
 import Shortcuts from "./Shortcuts.tsx";
 import { UsageChip } from "./Usage.tsx";

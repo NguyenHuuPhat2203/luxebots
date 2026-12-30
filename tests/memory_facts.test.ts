@@ -7,7 +7,7 @@ import { skillWriter } from "../src/agents/lobby_agents.ts";
 import { Entities } from "../src/memory/entities.ts";
 import { Facts } from "../src/memory/facts.ts";
 import { Memory, Who } from "../src/memory/index.ts";
-import { Store } from "../src/memory/store.ts";
+import { Store } from "../src/memory/memory_store.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 /** Rows of a query on the graph's file, read through a second connection. */

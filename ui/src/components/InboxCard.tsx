@@ -1,6 +1,6 @@
 // The Inbox card of the Connections tab: the owner's mailboxes, how the digest runs, the senders to skip.
 import type { InboxStatus, MailboxKind } from "../../../src/core/wire.ts";
-import { money } from "../fmt.ts";
+import { money } from "../format.ts";
 import { type Run, TabStatus, useCard, useLock, useRun } from "../shared.tsx";
 import { MAILBOX_NAMES as NAMES } from "../types.ts";
 import FieldForm from "./FieldForm.tsx";

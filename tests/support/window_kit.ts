@@ -4,7 +4,7 @@
  * differently is read from `Outcome`, not asserted by the shared test.
  */
 
-import type { Project } from "../../src/ui/project.ts";
+import type { Project } from "../../src/server/project.ts";
 import * as discord from "./discord_kit.ts";
 import * as slack from "./slack_kit.ts";
 import * as telegram from "./telegram_kit.ts";

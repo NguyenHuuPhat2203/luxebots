@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { GitAct, GitRef } from "../../../src/core/wire.ts";
-import { count } from "../fmt.ts";
-import { branchLists, branchName } from "../graph.ts";
+import { count } from "../format.ts";
+import { branchLists, branchName } from "../commit_graph.ts";
 import { ago } from "../shared.tsx";
 import type { Git } from "../useGit.ts";
 import Icon from "./Icon.tsx";

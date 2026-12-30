@@ -12,8 +12,8 @@ import {
   Role,
   type Trace,
 } from "../src/core/domain.ts";
+import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
-import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/service.ts";
 import {
   type Action,
   type Event,

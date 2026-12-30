@@ -22,9 +22,9 @@ import {
   seed,
   type Turns,
 } from "./dock";
-import { applyJob, type Checks, replaceJobs, seedJobs } from "./jobrows";
+import { applyJob, type Checks, replaceJobs, seedJobs } from "./job_rows";
 import { applySlips, fetchSlips, touchesSlips } from "./slips";
-import { markBack, markRead, type Marks, NO_MARKS } from "./steer";
+import { markBack, markRead, type Marks, NO_MARKS } from "./steer_marks";
 
 /** GET /api/features. */
 export function useFeatures() {

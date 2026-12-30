@@ -11,13 +11,13 @@ import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../sr
 import { FILE } from "../src/core/flow.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import type { JobMsg, JobsBody } from "../src/core/wire.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";
+import { LIVE, Lines } from "../src/server/lines.ts";
+import { Channels } from "../src/server/project.ts";
 import { unixNow } from "../src/std/compat.ts";
-import { LIVE, Lines } from "../src/ui/lines.ts";
-import { Channels } from "../src/ui/project.ts";
 import {
   FakeAuth,
   lobbyDeps,

@@ -21,14 +21,14 @@ import {
 } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
 import { Settings } from "../src/core/settings.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";
+import { featureCommands } from "../src/server/commands/features.ts";
+import { Commands } from "../src/server/commands/index.ts";
+import { ASK, NO_TOOLS } from "../src/server/editor/tools.ts";
 import { Event, sleep } from "../src/std/aio.ts";
-import { featureCommands } from "../src/ui/commands/features.ts";
-import { Commands } from "../src/ui/commands/index.ts";
-import { ASK, NO_TOOLS } from "../src/ui/editor/tools.ts";
 import {
   answeringOf,
   contextFor,

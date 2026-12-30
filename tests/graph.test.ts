@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GraphAuth, GraphError, graphGet } from "../src/mail/graph.ts";
+import { GraphAuth, GraphError, graphGet } from "../src/mail/microsoft_graph.ts";
 import { OSError } from "../src/std/compat.ts";
 import { tmpSecrets } from "./support/helpers.ts";
 

@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import type { ChannelMsg } from "../../../src/core/wire.ts";
 import { useOpenFile } from "../blocks/Frame.tsx";
-import { count } from "../fmt.ts";
+import { count } from "../format.ts";
 import Icon from "./Icon.tsx";
 
 type Human = Extract<ChannelMsg, { type: "human" }>;

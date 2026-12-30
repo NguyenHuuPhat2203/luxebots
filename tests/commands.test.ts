@@ -11,17 +11,17 @@ import { Users } from "../src/core/users.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import type { OAuth } from "../src/mail/oauth.ts";
 import { Memory } from "../src/memory/index.ts";
+import type { Hub } from "../src/server/chat_apps/hub.ts";
+import type { BotApi } from "../src/server/chat_apps/telegram_chat.ts";
+import { appCommands } from "../src/server/commands/apps.ts";
+import { authCommands } from "../src/server/commands/auth.ts";
+import { inboxCommand, inboxCommands, routineCommands } from "../src/server/commands/inbox.ts";
+import { Commands } from "../src/server/commands/index.ts";
+import { memoryCommands } from "../src/server/commands/memory.ts";
+import type { AppCommand, Part } from "../src/server/commands/part.ts";
+import { ADMIN, appBarred, COMMANDS, HELP, secretRefusal } from "../src/server/commands/table.ts";
+import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
-import type { Hub } from "../src/ui/chat_apps/hub.ts";
-import type { BotApi } from "../src/ui/chat_apps/telegram_chat.ts";
-import { appCommands } from "../src/ui/commands/apps.ts";
-import { authCommands } from "../src/ui/commands/auth.ts";
-import { inboxCommand, inboxCommands, routineCommands } from "../src/ui/commands/inbox.ts";
-import { Commands } from "../src/ui/commands/index.ts";
-import { memoryCommands } from "../src/ui/commands/memory.ts";
-import type { AppCommand, Part } from "../src/ui/commands/part.ts";
-import { ADMIN, appBarred, COMMANDS, HELP, secretRefusal } from "../src/ui/commands/table.ts";
-import type { Project } from "../src/ui/project.ts";
 import {
   chatsOf,
   companyApp,

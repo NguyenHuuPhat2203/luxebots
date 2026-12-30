@@ -9,7 +9,7 @@ import type { Lobby } from "../src/chat/lobby.ts";
 import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import type { Mail } from "../src/mail/source.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Box, lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
 

@@ -6,8 +6,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { type Doc, readPage } from "../pdf.ts";
-import type { Box } from "../pdfparts.ts";
+import { type Doc, readPage } from "../pdf_reader.ts";
+import type { Box } from "../pdf_layout.ts";
 import {
   type At,
   type Choice,
@@ -20,7 +20,7 @@ import {
   startAt,
   under,
   wordAt,
-} from "../pdfwords.ts";
+} from "../pdf_words.ts";
 
 type Size = { w: number; h: number };
 type Hand = { clientX: number; clientY: number };

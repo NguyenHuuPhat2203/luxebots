@@ -17,8 +17,8 @@ import {
 } from "../src/core/home.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Users } from "../src/core/users.ts";
+import { Channels } from "../src/server/project.ts";
 import { Background } from "../src/std/background.ts";
-import { Channels } from "../src/ui/project.ts";
 import { tmpDir, withEnv } from "./support/helpers.ts";
 
 test("test_the_home_and_the_state_folders_under_it_are_named_after_the_path_they_belong_to", async () => {

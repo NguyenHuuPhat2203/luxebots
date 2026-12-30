@@ -3,8 +3,8 @@ import type { ChangeDiffBody, GitAct, GitCommitBody } from "../../../src/core/wi
 import { call } from "../api.ts";
 import { diffLines, moreHead } from "../blocks.ts";
 import { Path } from "../blocks/Frame.tsx";
-import { numbered, type Row, totals } from "../changes.ts";
-import { chipsAt, shortId } from "../graph.ts";
+import { numbered, type Row, totals } from "../change_view.ts";
+import { chipsAt, shortId } from "../commit_graph.ts";
 import { linkify } from "../shared.tsx";
 import type { Git } from "../useGit.ts";
 import { RefChip } from "./History.tsx";

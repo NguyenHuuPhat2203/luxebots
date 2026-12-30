@@ -20,10 +20,10 @@ import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Trust } from "../src/repo/trust.ts";
+import { autoresearchCommands } from "../src/server/commands/autoresearch.ts";
+import type { Asked } from "../src/server/commands/part.ts";
 import { abortError, Slots } from "../src/std/aio.ts";
 import { Background } from "../src/std/background.ts";
-import { autoresearchCommands } from "../src/ui/commands/autoresearch.ts";
-import type { Asked } from "../src/ui/commands/part.ts";
 import { tmpDir, unasked } from "./support/helpers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>

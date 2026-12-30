@@ -17,8 +17,8 @@ import {
   newTraceEvent,
   type Trace,
 } from "../src/core/domain.ts";
+import { fork, type Project, steer } from "../src/server/project.ts";
 import { abortable } from "../src/std/aio.ts";
-import { fork, type Project, steer } from "../src/ui/project.ts";
 import { until } from "./support/hand.ts";
 import { personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
 

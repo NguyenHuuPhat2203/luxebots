@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Secrets } from "../src/core/secrets.ts";
-import { authCommands } from "../src/ui/commands/auth.ts";
-import { Commands } from "../src/ui/commands/index.ts";
-import { secretCommands } from "../src/ui/commands/secrets.ts";
-import { secretRefusal } from "../src/ui/commands/table.ts";
+import { authCommands } from "../src/server/commands/auth.ts";
+import { Commands } from "../src/server/commands/index.ts";
+import { secretCommands } from "../src/server/commands/secrets.ts";
+import { secretRefusal } from "../src/server/commands/table.ts";
 import { FakeAuth, tmpSecrets, WEB } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 

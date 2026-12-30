@@ -1,5 +1,5 @@
 import { type PointerEvent as ReactPointerEvent, useRef } from "react";
-import { SIDE, sideWidth } from "../float.ts";
+import { SIDE, sideWidth } from "../floating_window.ts";
 
 const STEP = 16;
 

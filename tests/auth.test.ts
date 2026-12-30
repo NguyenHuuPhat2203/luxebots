@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { ClaudeAuth, KEY_ENV } from "../src/brains/auth.ts";
 import { Secrets } from "../src/core/secrets.ts";
-import { authCommands } from "../src/ui/commands/auth.ts";
-import { Commands } from "../src/ui/commands/index.ts";
+import { authCommands } from "../src/server/commands/auth.ts";
+import { Commands } from "../src/server/commands/index.ts";
 import { fakeCli } from "./support/fake_cli.ts";
 import { FakeAuth, tmpDir, WEB } from "./support/helpers.ts";
 

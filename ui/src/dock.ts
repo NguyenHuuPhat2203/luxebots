@@ -11,9 +11,9 @@ import type {
   QueueView,
 } from "../../src/core/wire.ts";
 import { type Todo, todosOf } from "./blocks.ts";
-import type { Pic } from "./compose.ts";
+import type { Pic } from "./composer.ts";
 import { resultInput } from "./feed.ts";
-import { tokens } from "./fmt.ts";
+import { tokens } from "./format.ts";
 import type { Trace } from "./types.ts";
 
 // ---- which chats run -------------------------------------------------------------------------------------------

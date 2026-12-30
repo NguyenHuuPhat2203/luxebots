@@ -74,7 +74,7 @@ no layer infers state from wording.
 
 ## Messages typed in the web chat: send, follow-up, Stop
 
-(2026-11-24; `src/ui/routes/chat.ts`, `src/chat/queue.ts`, `core/wire.ts` `QueueView`/`QueuedMsg`/`StopBody`; test `tests/chat_ui.test.ts`, `tests/queue.test.ts`.)
+(2026-11-24; `src/server/routes/chat.ts`, `src/chat/follow_up_queue.ts`, `core/wire.ts` `QueueView`/`QueuedMsg`/`StopBody`; test `tests/chat_ui.test.ts`, `tests/follow_up_queue.test.ts`.)
 
 | Route | What it does |
 |---|---|
@@ -216,7 +216,7 @@ The server pushes `{"type":"reset","channel"}` so the UI drops its transcript ca
 
 ## Fork a chat, and the side question
 
-(2026-12-05; `src/chat/rewind.ts` `Rewinds`, `src/chat/context.ts` `Context.fork`, `src/chat/lobby.ts` `Lobby.aside`, `src/agents/lobby_agents.ts` `AsideAgent`, `src/brains/claude.ts` `copies`/`tail`, `src/core/uilog.ts` `UiLog.fork`, `src/ui/project.ts` `fork`, `src/ui/commands/fork.ts`, `src/ui/routes/chat.ts`; tests `tests/fork.test.ts`, `tests/claude.test.ts`, `tests/tui.test.ts`.)
+(2026-12-05; `src/chat/rewinds.ts` `Rewinds`, `src/chat/context.ts` `Context.fork`, `src/chat/lobby.ts` `Lobby.aside`, `src/agents/lobby_agents.ts` `AsideAgent`, `src/brains/claude.ts` `copies`/`tail`, `src/core/uilog.ts` `UiLog.fork`, `src/server/project.ts` `fork`, `src/server/commands/fork.ts`, `src/server/routes/chat.ts`; tests `tests/fork.test.ts`, `tests/claude.test.ts`, `tests/tui.test.ts`.)
 
 **Fork.** The human picks one of their earlier messages in a web or terminal chat; the fork is a new chat of the same source (`web:<hex>`, `tui:<hex>`) whose log is a copy of the original's lines before that message (without its slips: a card waits in the chat it was put to) under a first line `{type: "fork", from, title}`, and whose developer continues a copy of the original session as it stood just before the message. The original chat, its log and its session id are not touched.
 

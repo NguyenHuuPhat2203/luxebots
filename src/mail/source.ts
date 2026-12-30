@@ -16,7 +16,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { timeout } from "../std/aio.ts";
 import { comparePaths, type Json, KeyError } from "../std/compat.ts";
 import { CALENDAR_URL, GMAIL, GoogleError } from "./google.ts";
-import { GRAPH, type GraphPage } from "./graph.ts";
+import { GRAPH, type GraphPage } from "./microsoft_graph.ts";
 import { addresses, bytesText, decodeWords, htmlText } from "./mime.ts";
 
 const FIRST_DAYS = 3; // how far back the first fetch of a real mailbox goes

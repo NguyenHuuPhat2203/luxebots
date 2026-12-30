@@ -16,7 +16,7 @@ import {
   type Trace,
 } from "../src/core/domain.ts";
 import { FILE, HoldRules } from "../src/core/flow.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import {
   type AskHuman,
   BringUpStaging,
@@ -34,9 +34,9 @@ import {
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";
 import { Retro } from "../src/reports/retro.ts";
-import { featureCommands } from "../src/ui/commands/features.ts";
-import { Commands } from "../src/ui/commands/index.ts";
-import { retroCommands } from "../src/ui/commands/retro.ts";
+import { featureCommands } from "../src/server/commands/features.ts";
+import { Commands } from "../src/server/commands/index.ts";
+import { retroCommands } from "../src/server/commands/retro.ts";
 import { answeringOf, contextFor, lobbyDeps, newLobby, tmpDir, WEB } from "./support/helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");

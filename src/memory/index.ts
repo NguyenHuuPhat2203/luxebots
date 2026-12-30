@@ -16,8 +16,8 @@ import { Entities } from "./entities.ts";
 import { Facts } from "./facts.ts";
 import { HarnessMemory } from "./harness.ts";
 import { HumanMemory } from "./human.ts";
+import { Store } from "./memory_store.ts";
 import { Notes } from "./notes.ts";
-import { Store } from "./store.ts";
 
 export type { AgentMemory } from "./agent.ts";
 export type { MemoryCleanUp } from "./cleanup.ts";

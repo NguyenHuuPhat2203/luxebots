@@ -28,7 +28,7 @@ import { Secrets } from "../core/secrets.ts";
 import type { RoutineKind, RoutineStatus } from "../core/wire.ts";
 import * as slack from "../integrations/slack.ts";
 import type { Memory } from "../memory/index.ts";
-import type { Orchestrator } from "../orchestrator/service.ts";
+import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import { type Feature, isOpen, State, title, waitingGate } from "../orchestrator/state.ts";
 import type { Links } from "../orchestrator/store.ts";
 import * as checks from "../repo/checks.ts";

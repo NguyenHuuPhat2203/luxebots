@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChannelMsg, SlipMsg } from "../src/core/wire.ts";
-import { pickedVerb } from "../src/ui/editor/picker.ts";
-import { answerOf, Lines, labelOf, slipText } from "../src/ui/lines.ts";
+import { pickedVerb } from "../src/server/editor/picker.ts";
+import { answerOf, Lines, labelOf, slipText } from "../src/server/lines.ts";
 
 const ask = (fid: string, gate = "spec"): SlipMsg => ({
   type: "ask",

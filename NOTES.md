@@ -4,7 +4,7 @@ What is left for later, and why. A note goes when its work is done.
 
 ## Routers, and back to Auto
 
-Since 0.6.0 a message with no pick runs on the newest **Sonnet at medium effort** (`DEFAULT_MODEL`, `DEFAULT_EFFORT` in `src/core/domain.ts`; `DEFAULTS` in `ui/src/models.ts`). **Auto** can still be picked: the router then chooses the model and the effort for each message. The goal is a set of routers good enough to make Auto, for both, the default again.
+Since 0.6.0 a message with no pick runs on the newest **Sonnet at medium effort** (`DEFAULT_MODEL`, `DEFAULT_EFFORT` in `src/core/domain.ts`; `DEFAULTS` in `ui/src/model_pick.ts`). **Auto** can still be picked: the router then chooses the model and the effort for each message. The goal is a set of routers good enough to make Auto, for both, the default again.
 
 What there is now:
 

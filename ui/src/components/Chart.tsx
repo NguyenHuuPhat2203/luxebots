@@ -9,7 +9,7 @@ import {
   type RawPoint,
   type Spec,
 } from "../chart.ts";
-import { type Frame, legendAt, markMoved, marked, type Px } from "../chartedit.ts";
+import { type Frame, legendAt, markMoved, marked, type Px } from "../chart_edits.ts";
 import {
   type ChartPart,
   colourOf,
@@ -20,8 +20,8 @@ import {
   partAt,
   type Sides,
   sliceOf,
-} from "../chartparts.ts";
-import type { Pen } from "../marks.ts";
+} from "../chart_hit_test.ts";
+import type { Pen } from "../picture_marks.ts";
 import { pictureOf, plotly, specAt } from "../plotly.ts";
 import "../styles/data.css";
 

@@ -6,9 +6,9 @@ import { IT } from "../../src/agents/roster.ts";
 import { FakeBrain } from "../../src/brains/brain.ts";
 import { type Approval, type BrainRequest, newBrainResult } from "../../src/core/domain.ts";
 import type { ToolData } from "../../src/core/wire.ts";
+import type { Project } from "../../src/server/project.ts";
+import { lobbySlips } from "../../src/server/slips.ts";
 import { sleep } from "../../src/std/aio.ts";
-import type { Project } from "../../src/ui/project.ts";
-import { lobbySlips } from "../../src/ui/slips.ts";
 import { personalApp, tmpDir } from "./helpers.ts";
 
 const ROUTE = {

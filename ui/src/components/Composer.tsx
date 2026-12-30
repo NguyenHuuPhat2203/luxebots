@@ -8,7 +8,7 @@ import {
   isTyping,
   type Pic,
   replaceAt,
-} from "../compose.ts";
+} from "../composer.ts";
 import type { Box, Mode, Opens, ModelPick } from "../types.ts";
 import { useDropTarget } from "../useDropTarget.ts";
 import { useComposerKeys } from "../useComposerKeys.ts";
@@ -23,7 +23,7 @@ import ComposerBar from "./ComposerBar.tsx";
 import ComposerNotes from "./ComposerNotes.tsx";
 import FilePicker from "./FilePicker.tsx";
 import Palette from "./Palette.tsx";
-import Thumbs from "./Thumbs.tsx";
+import Thumbs from "./AttachmentList.tsx";
 import "../styles/composer.css";
 
 /** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose

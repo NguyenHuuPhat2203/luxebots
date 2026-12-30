@@ -16,7 +16,7 @@ import {
   shownQueue,
   taking,
 } from "./dock.ts";
-import type { Marks } from "./steer.ts";
+import type { Marks } from "./steer_marks.ts";
 
 /** The queues of messages typed while an agent worked. The follow-ups are the server's (`views`: one per chat, the same in
  *  every tab; it sends each when a turn ends and pauses on a stop, a failure or a restart). The steers are this tab's: each

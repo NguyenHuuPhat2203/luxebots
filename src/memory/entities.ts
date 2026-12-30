@@ -13,6 +13,7 @@ import {
   sha256Hex,
   ValueError,
 } from "../std/compat.ts";
+import type { Store } from "./memory_store.ts";
 import {
   ABOUT_ERROR,
   type AboutRec,
@@ -28,7 +29,6 @@ import {
   unique,
   wordsOf,
 } from "./model.ts";
-import type { Store } from "./store.ts";
 
 /** One thing a fact is about: the entity, the line (for a file) and its own name. */
 type AboutName = Pick<AboutRec, "entity" | "line"> & { name: string | null };

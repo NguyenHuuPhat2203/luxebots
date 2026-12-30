@@ -9,7 +9,7 @@ import {
   linePath,
   room,
   type Scale,
-} from "../graph.ts";
+} from "../commit_graph.ts";
 import { ago } from "../shared.tsx";
 import type { Git } from "../useGit.ts";
 import Icon from "./Icon.tsx";

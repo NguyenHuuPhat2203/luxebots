@@ -7,11 +7,11 @@ import type {
   TableBody,
 } from "../../../src/core/wire.ts";
 import { call } from "../api.ts";
-import { askText } from "../ask.ts";
+import { askText } from "../ask_text.ts";
 import { Path, useOpenFigure } from "../blocks/Frame.tsx";
-import { Loader, touches } from "../changes.ts";
-import type { Draft } from "../compose.ts";
-import { numeric, PAGE, pageOf, WIDE } from "../table.ts";
+import { Loader, touches } from "../change_view.ts";
+import type { Draft } from "../composer.ts";
+import { numeric, PAGE, pageOf, WIDE } from "../table_page.ts";
 import { useStoredText } from "../useStored.ts";
 import AskNotes, { type NoteRow } from "./AskNotes.tsx";
 import Icon from "./Icon.tsx";

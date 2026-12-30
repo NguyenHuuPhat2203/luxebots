@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type ChatRow, groupChats, type Standing } from "../chats.ts";
+import { type ChatRow, groupChats, type Standing } from "../chat_list.ts";
 import { ago } from "../shared.tsx";
 import type { Chat } from "../../../src/core/wire.ts";
 import Face from "./Face.tsx";

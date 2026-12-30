@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { UsageBody } from "../../../src/core/wire.ts";
 import { call } from "../api.ts";
 import { useDismiss } from "../shared.tsx";
-import { memory, percent, shortOf } from "../usage.ts";
+import { memory, percent, shortOf } from "../machine_usage.ts";
 import Icon from "./Icon.tsx";
 
 const EVERY_MS = 3000;

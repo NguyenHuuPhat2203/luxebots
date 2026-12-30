@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { CopyTo, CopyView } from "../../../src/core/wire.ts";
-import { exportHref } from "../chats.ts";
+import { exportHref } from "../chat_list.ts";
 import { waysOf } from "../slips.ts";
 import Icon from "./Icon.tsx";
 import { useDismiss, useMenuKeys } from "../shared.tsx";

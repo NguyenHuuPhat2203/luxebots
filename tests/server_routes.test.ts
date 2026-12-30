@@ -8,8 +8,8 @@ import { type BrainRequest, newBrainResult, Role } from "../src/core/domain.ts";
 import { home } from "../src/core/home.ts";
 import { Users } from "../src/core/users.ts";
 import { Inbox } from "../src/mail/inbox.ts";
+import type { ChatBridge } from "../src/server/chat_apps/chat_bridge.ts";
 import { sleep } from "../src/std/aio.ts";
-import type { ChatBridge } from "../src/ui/chat_apps/chat_bridge.ts";
 import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 

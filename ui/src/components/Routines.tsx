@@ -1,7 +1,7 @@
 import { useState } from "react";
 import FieldForm from "./FieldForm.tsx";
-import { DAYS, KINDS, type Kind, routineLine, type When } from "../lines.ts";
-import { money } from "../fmt.ts";
+import { DAYS, KINDS, type Kind, routineLine, type When } from "../command_lines.ts";
+import { money } from "../format.ts";
 import { TabStatus, useResource, useRun } from "../shared.tsx";
 import type { RoutineStatus } from "../../../src/core/wire.ts";
 import { ALIASES } from "../types.ts";

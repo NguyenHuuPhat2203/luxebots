@@ -1,6 +1,6 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import type { Sides } from "../chartparts.ts";
-import { COLOURS } from "../marks.ts";
+import type { Sides } from "../chart_hit_test.ts";
+import { COLOURS } from "../picture_marks.ts";
 import { useDismiss } from "../shared.tsx";
 import Icon from "./Icon.tsx";
 

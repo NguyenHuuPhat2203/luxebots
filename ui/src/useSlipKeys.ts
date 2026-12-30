@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import type { SlipMsg } from "../../src/core/wire.ts";
 import { type Answer, slipId, toolOf } from "./slips";
-import { canAnswer, claimAnswer, NO_SLIP, releaseAnswer, seeSlip } from "./slipkeys";
+import { canAnswer, claimAnswer, NO_SLIP, releaseAnswer, seeSlip } from "./slip_key_guard";
 
 /** The composer's side of a tool call that waits in the open chat (`slip`: the tool slip in front, if any): what the
  *  composer shows of it (`waiting`: the tool and since when, for its half second guard) and `approve`, which answers it

@@ -8,7 +8,7 @@ import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { newBrainResult, Role } from "../src/core/domain.ts";
 import { BRIEF_HEAD, Memory, NOTHING, PENDING_HEAD, Who } from "../src/memory/index.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { lobbyDeps, newLobby, noWait, tmpDir } from "./support/helpers.ts";

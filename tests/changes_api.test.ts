@@ -8,7 +8,7 @@ import type { BrainRequest, BrainResult } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
 import { Users } from "../src/core/users.ts";
 import type { ChangeBody, ChangeDiffBody, StatusBody } from "../src/core/wire.ts";
-import { asking } from "../src/ui/slips.ts";
+import { asking } from "../src/server/slips.ts";
 import { diffLines } from "../ui/src/blocks.ts";
 import { companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";

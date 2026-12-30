@@ -2,10 +2,10 @@
 // `entries` turns the chat's items into what Log draws: a tool call, its result, its diff and its progress become one
 // `Block`; the rest of this file is the small readings the renderers share (state, clipping, trees, formatters).
 import type { ChannelMsg, JobView, TraceInput } from "../../src/core/wire.ts";
-import { shownBy } from "./canvas.ts";
+import { shownBy } from "./canvas_view.ts";
 import { diffStat, type Item, latestTool, subagentState } from "./feed.ts";
-import { count } from "./fmt.ts";
-import { TARGETS, toolInfo } from "./tools.ts";
+import { count } from "./format.ts";
+import { TARGETS, toolInfo } from "./tool_table.ts";
 import type { RunState, Trace } from "./types.ts";
 
 /** A tool call's state: the `RunState`s, and `pending` (its arguments still stream in) and `warning` (done, with a caveat). `stopped`: its turn ended before it did, or the call says it was interrupted. */

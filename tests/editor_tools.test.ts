@@ -9,8 +9,8 @@ import { sdkServer } from "../src/brains/claude_sdk.ts";
 import { Changes, changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, newBrainResult } from "../src/core/domain.ts";
+import { Bridge, type EditorTools, toolkit } from "../src/server/editor/tools.ts";
 import { sleep } from "../src/std/aio.ts";
-import { Bridge, type EditorTools, toolkit } from "../src/ui/editor/tools.ts";
 import { personalApp, startServer, tmpDir, withEnv } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 

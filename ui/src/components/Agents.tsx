@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { useClock, useRepoRoot } from "../blocks/Frame";
-import { roleName } from "../fmt";
-import { type Act, actsOn, agentCells, type JobRow } from "../jobrows";
+import { roleName } from "../format";
+import { type Act, actsOn, agentCells, type JobRow } from "../job_rows";
 import Face from "./Face";
 
 /** What the human did to a row: null when the server took it, else its reason. `text` is empty for a stop. */

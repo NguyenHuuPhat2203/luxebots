@@ -35,7 +35,7 @@ import {
   showProgress,
   taking,
 } from "../../ui/src/dock.ts";
-import { money, tokens } from "../../ui/src/fmt.ts";
+import { money, tokens } from "../../ui/src/format.ts";
 import type { Trace } from "../../ui/src/types.ts";
 
 const card = (id: string, text = id, images: Queued["images"] = []): Queued => ({

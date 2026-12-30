@@ -6,8 +6,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { isDir, isFile, isOSError, splitLines } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
+import type { Store } from "./memory_store.ts";
 import { type EntityRec, eid, unique } from "./model.ts";
-import type { Store } from "./store.ts";
 
 /** A note's `description:` from its front matter, else its first line of text. */
 function noteTitle(body: string): string {

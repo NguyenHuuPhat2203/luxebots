@@ -1,6 +1,6 @@
 // How the page talks to the server: pure, no React, so the transcript's history load (feed.ts) and node's tests use it too.
 import type { PdfSpot } from "../../src/core/wire.ts";
-import { PDF, type Pic } from "./compose.ts";
+import { PDF, type Pic } from "./composer.ts";
 import type { Mode, Place } from "./types.ts";
 
 /** A request init that sends `body` as JSON with `method`. */

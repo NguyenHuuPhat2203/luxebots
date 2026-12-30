@@ -28,7 +28,7 @@ import {
   type Tree,
   type Zone,
   zoneAt,
-} from "../panes";
+} from "../pane_layout";
 import { useDismiss, useMenuKeys, useTablist } from "../shared";
 import type { PanesApi } from "../usePanes";
 import "../styles/panes.css";

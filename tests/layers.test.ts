@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 // Inner -> outer. A module imports only from layers before its own. A module is one file
 // (`<folder>/<file>`), or one whole package: files of a package may import each other.
-const PACKAGES = new Set(["memory", "orchestrator", "ui"]);
+const PACKAGES = new Set(["memory", "orchestrator", "server"]);
 const LAYERS: Set<string>[] = [
   new Set([
     "std/aio",
@@ -63,7 +63,7 @@ const LAYERS: Set<string>[] = [
     "repo/pdf",
     "repo/summary",
     "memory",
-    "mail/graph",
+    "mail/microsoft_graph",
     "mail/google",
     "core/uilog",
     "chat/analyses",
@@ -73,8 +73,8 @@ const LAYERS: Set<string>[] = [
     "chat/steering",
     "chat/fleet",
     "chat/originals",
-    "chat/queue",
-    "chat/rewind",
+    "chat/follow_up_queue",
+    "chat/rewinds",
     "chat/seats",
     "chat/turns",
     "chat/turn_checks",
@@ -94,7 +94,7 @@ const LAYERS: Set<string>[] = [
   new Set(["brains/claude_trace", "brains/claude_prompt"]),
   new Set(["brains/claude_hooks"]),
   new Set(["brains/codex", "brains/claude", "brains/antigravity", "mail/source"]),
-  new Set(["agents/agents", "mail/mailboxes", "mail/store"]),
+  new Set(["agents/agents", "mail/mailboxes", "mail/mail_store"]),
   new Set(["agents/lobby_agents"]),
   new Set([
     "agents/roster",
@@ -114,7 +114,7 @@ const LAYERS: Set<string>[] = [
     "reports/retro",
     "reports/stats",
   ]),
-  new Set(["ui"]),
+  new Set(["server"]),
 ];
 const RANK = new Map(LAYERS.flatMap((names, i) => [...names].map((n) => [n, i] as const)));
 const SRC = path.resolve(import.meta.dirname, "..", "src");
@@ -122,7 +122,7 @@ const SRC = path.resolve(import.meta.dirname, "..", "src");
 /** The module the file at `src/<rel>` belongs to: its package, or itself; cli.ts is the ui layer. */
 function moduleOf(rel: string): string {
   const [top, file] = rel.replace(/\.ts$/, "").split("/");
-  if (top === "cli") return "ui";
+  if (top === "cli") return "server";
   return PACKAGES.has(top) ? top : `${top}/${file}`;
 }
 
@@ -175,10 +175,13 @@ test("test_an_inner_layer_never_imports_an_outer_one", () => {
 });
 
 test("test_cli_ts_is_in_the_ui_layer_it_may_import_ui_and_every_inner_layer_and_inner_modules_may_not_import_it", () => {
-  assert.deepEqual(brokenImports("cli.ts", `import { s } from "./ui/server.ts";`), []);
-  assert.deepEqual(brokenImports("ui/server.ts", `import { d } from "../core/domain.ts";`), []);
+  assert.deepEqual(brokenImports("cli.ts", `import { s } from "./server/server.ts";`), []);
+  assert.deepEqual(brokenImports("server/server.ts", `import { d } from "../core/domain.ts";`), []);
   assert.deepEqual(brokenImports("cli.ts", `import { d } from "./core/domain.ts";`), []);
-  assert.equal(brokenImports("core/domain.ts", `import { s } from "../ui/server.ts";`).length, 1);
+  assert.equal(
+    brokenImports("core/domain.ts", `import { s } from "../server/server.ts";`).length,
+    1,
+  );
   assert.equal(brokenImports("chat/lobby.ts", `import { c } from "../cli.ts";`).length, 1);
   // one folder is not one layer: a file may not import a later file of its own folder
   assert.equal(brokenImports("std/aio.ts", `import { b } from "./background.ts";`).length, 1);
@@ -193,7 +196,7 @@ test("test_the_import_scan_sees_static_type_re_export_side_effect_and_dynamic_im
     export { C } from "../orchestrator/state.ts";
     export * as D from "../chat/lobby.ts";
     import "../core/settings.ts";
-    const m = await import("../ui/server.ts");
+    const m = await import("../server/server.ts");
     import {
       X,
       Y as Z,
@@ -209,6 +212,6 @@ test("test_the_import_scan_sees_static_type_re_export_side_effect_and_dynamic_im
     "core/settings",
     "memory",
     "orchestrator",
-    "ui",
+    "server",
   ]);
 });

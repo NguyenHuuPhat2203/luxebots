@@ -20,7 +20,7 @@ import {
   PDF,
   replaceAt,
   stepHistory,
-} from "../../ui/src/compose.ts";
+} from "../../ui/src/composer.ts";
 
 test("test_history_the_at_list_and_a_draft_are_read_around_the_caret", () => {
   // history walks back to older and forward to the empty input

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Glyph, lead, useClock, useRepoRoot } from "../blocks/Frame";
 import JobView from "./JobView";
-import { cap, type JobRow, jobs, rowText, SHOW_DONE, stepText, summary } from "../jobrows";
+import { cap, type JobRow, jobs, rowText, SHOW_DONE, stepText, summary } from "../job_rows";
 
 /** The jobs of the open chat, as the lines of a terminal (see `jobrows.ts` for what each says): above the composer, or in
  *  the Team pane:

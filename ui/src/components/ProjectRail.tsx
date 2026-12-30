@@ -3,11 +3,11 @@ import type { ProjectRow } from "../../../src/core/wire.ts";
 import { call, post } from "../api.ts";
 import { desktop } from "../desktop.ts";
 import { repoName } from "../dock.ts";
-import { initials, tints } from "../projects.ts";
+import { initials, tints } from "../project_tile.ts";
 import { useDismiss, usePoll } from "../shared.tsx";
 import type { Me } from "../types.ts";
 import Icon from "./Icon.tsx";
-import Mark from "./Mark.tsx";
+import Mark from "./LogoMark.tsx";
 
 /** How often the rail asks how many slips wait in the other projects, in ms: the stream only speaks of the open one. */
 const POLL_MS = 5000;

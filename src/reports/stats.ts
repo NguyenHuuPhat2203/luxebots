@@ -10,7 +10,7 @@ import type { Changes, ChatChange } from "../chat/changes.ts";
 import type { Usage } from "../core/domain.ts";
 import { GATES } from "../core/flow.ts";
 import type { CacheNumbers, ChangeNumbers, Scorecard } from "../core/wire.ts";
-import type { Orchestrator } from "../orchestrator/service.ts";
+import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import { By, type Feature, isOpen, type Run, State } from "../orchestrator/state.ts";
 import { byCodePoint, fixed, isoDate } from "../std/compat.ts";
 

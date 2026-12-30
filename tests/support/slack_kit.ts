@@ -5,10 +5,10 @@ import { FakeBrain } from "../../src/brains/brain.ts";
 import { newBrainResult } from "../../src/core/domain.ts";
 import type { SocketApi, WebApi } from "../../src/integrations/slack_bot.ts";
 import { SlackError } from "../../src/integrations/slack_bot.ts";
+import type { Hub } from "../../src/server/chat_apps/hub.ts";
+import type { Project } from "../../src/server/project.ts";
 import { type Handle, sleep, spawn } from "../../src/std/aio.ts";
 import { OSError } from "../../src/std/compat.ts";
-import type { Hub } from "../../src/ui/chat_apps/hub.ts";
-import type { Project } from "../../src/ui/project.ts";
 import { personalApp, tmpDir, writeBotFile } from "./helpers.ts";
 import { SlackProbe } from "./probes.ts";
 

@@ -1,9 +1,9 @@
 import { useEffect, useMemo } from "react";
-import { unasked } from "./chats";
+import { unasked } from "./chat_list";
 import { latestTodos, sentLines, showProgress } from "./dock";
 import { chatView, ownedFeatures } from "./feed";
 import type { Feed } from "./useFeed";
-import { agentsOf, jobRows } from "./jobrows";
+import { agentsOf, jobRows } from "./job_rows";
 import { FEEDS } from "./types";
 
 /** What the open chat shows, made from the feed: its transcript as `chatView` reads it, what runs now (`rows`), the

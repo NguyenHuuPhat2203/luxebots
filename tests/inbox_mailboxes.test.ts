@@ -11,8 +11,8 @@ import { Inbox } from "../src/mail/inbox.ts";
 import type { MailboxConfig } from "../src/mail/mailboxes.ts";
 import type { OAuth } from "../src/mail/oauth.ts";
 import { InboxError, type Mail, type Meeting, utc } from "../src/mail/source.ts";
+import { inboxCommand } from "../src/server/commands/inbox.ts";
 import { type Json, readJson } from "../src/std/compat.ts";
-import { inboxCommand } from "../src/ui/commands/inbox.ts";
 import { Box, homeWith, tmpDir } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean][]): BrainResult {

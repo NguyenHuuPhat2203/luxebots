@@ -13,7 +13,7 @@ import {
   router,
   SameOrigin,
   sendJson,
-} from "../src/ui/http.ts";
+} from "../src/server/http.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 

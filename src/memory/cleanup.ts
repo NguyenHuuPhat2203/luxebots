@@ -5,6 +5,7 @@
 import { pyStr } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
 import type { Facts } from "./facts.ts";
+import type { Store } from "./memory_store.ts";
 import {
   type AboutRec,
   aliasesOf,
@@ -19,7 +20,6 @@ import {
   wordsOf,
 } from "./model.ts";
 import type { Notes } from "./notes.ts";
-import type { Store } from "./store.ts";
 
 const MAX_PROPOSALS = 10;
 const UNUSED_DAYS = 30; // an unconfirmed fact nobody read in this long is lint's `unused`

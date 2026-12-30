@@ -9,8 +9,8 @@ import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { FILE } from "../src/core/flow.ts";
 import { home } from "../src/core/home.ts";
 import { Secrets } from "../src/core/secrets.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import {
@@ -21,8 +21,8 @@ import {
   type RoutinesOptions,
   splitWhen,
 } from "../src/reports/routines.ts";
+import { routineCommand } from "../src/server/commands/inbox.ts";
 import { OSError, ValueError, which } from "../src/std/compat.ts";
-import { routineCommand } from "../src/ui/commands/inbox.ts";
 import { lobbyDeps, tmpDir } from "./support/helpers.ts";
 
 const SPEC = {

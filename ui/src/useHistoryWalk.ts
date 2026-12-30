@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { stepHistory } from "./compose";
+import { stepHistory } from "./composer";
 
 /** Up and Down through the lines this chat sent (`history`, oldest first), in the composer. `step` gives the line to show,
  *  or null when there is nowhere to go; `walking` says the input holds one the human is browsing. */

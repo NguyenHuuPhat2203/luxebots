@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { type Doc, drawPage, type PageLink, type Reading, readPage } from "../pdf.ts";
-import { type Box, partAt } from "../pdfparts.ts";
-import { findIn } from "../pdftalk.ts";
+import { type Doc, drawPage, type PageLink, type Reading, readPage } from "../pdf_reader.ts";
+import { type Box, partAt } from "../pdf_layout.ts";
+import { findIn } from "../pdf_questions.ts";
 
 /** A pin where something was asked on the page. `box`: the first line of it. */
 export type PinAt = { thread: string; n: number; box: Box; label: string; works: boolean };

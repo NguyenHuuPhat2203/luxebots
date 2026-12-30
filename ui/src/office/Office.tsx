@@ -3,7 +3,7 @@ import type { RateLimit } from "../../../src/core/wire.ts";
 import type { Subscribe } from "../shared";
 import { ROLE_COLOR } from "./colors";
 import { Director } from "./director";
-import { Stage } from "./stage";
+import { Stage } from "./office_scene";
 
 /** The 3D office, filling its container. Raw SSE messages (not the merged transcript: `tool_use`
  *  replaces a live line in place there) flow through the Director; the Stage animates the cues. */

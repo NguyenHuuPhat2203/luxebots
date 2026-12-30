@@ -17,14 +17,14 @@ import {
 } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
 import type { Memory } from "../src/memory/index.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Feature, Gate, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { evidence, Retro } from "../src/reports/retro.ts";
 import { compute, render } from "../src/reports/stats.ts";
-import { Commands } from "../src/ui/commands/index.ts";
-import { retroCommands } from "../src/ui/commands/retro.ts";
-import { ASK } from "../src/ui/editor/tools.ts";
+import { Commands } from "../src/server/commands/index.ts";
+import { retroCommands } from "../src/server/commands/retro.ts";
+import { ASK } from "../src/server/editor/tools.ts";
 import { lobbyDeps, newLobby, tmpDir, WEB } from "./support/helpers.ts";
 import { CHAT, chatEnv, node } from "./support/writer.ts";
 

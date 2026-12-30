@@ -20,8 +20,8 @@ import { projectDir } from "../src/core/home.ts";
 import { Settings } from "../src/core/settings.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { BOT_MARKER, BOT_SIGN } from "../src/orchestrator/bot.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { record } from "../src/orchestrator/record.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
 import { commitText, marked, redescribed } from "../src/orchestrator/ship.ts";
 import { prBody } from "../src/orchestrator/slips.ts";
 import {

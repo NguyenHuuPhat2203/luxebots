@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import { type Stack, stacks } from "../canvas.ts";
-import type { Draft } from "../compose.ts";
+import { type Stack, stacks } from "../canvas_view.ts";
+import type { Draft } from "../composer.ts";
 import { ago } from "../shared.tsx";
 import type { Figures } from "../useFigures.ts";
 import { useStoredText } from "../useStored.ts";

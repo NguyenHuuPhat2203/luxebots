@@ -7,7 +7,7 @@ import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type Image, newBrainRequest, newBrainResult } from "../src/core/domain.ts";
 import { UiLog } from "../src/core/uilog.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";

@@ -3,7 +3,7 @@ import {
   type DragEvent as ReactDragEvent,
   useState,
 } from "react";
-import { attachable } from "./compose";
+import { attachable } from "./composer";
 
 /** A drop target for images and PDFs: `over` says a file is held above it; spread `drop` on the element, and `paste` on the field
  *  that takes a paste. They go to `add`; anything else is left to the browser. */

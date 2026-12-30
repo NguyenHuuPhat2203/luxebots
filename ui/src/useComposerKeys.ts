@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from "react";
-import { canSend, composerKey, type Draft } from "./compose";
+import { canSend, composerKey, type Draft } from "./composer";
 import { OPENS } from "./types";
 import type { useFilePicker } from "./useFilePicker";
 import type { useHistoryWalk } from "./useHistoryWalk";

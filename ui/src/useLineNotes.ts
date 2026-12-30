@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { type LineNote, type Row, spotOf } from "./changes.ts";
+import { type LineNote, type Row, spotOf } from "./change_view.ts";
 
 const NONE: LineNote[] = [];
 

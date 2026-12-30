@@ -9,7 +9,7 @@ import { type ChangeMemory, Changes } from "../../src/chat/changes.ts";
 import { FakeChatHumans } from "../../src/chat/humans.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../../src/core/domain.ts";
 import { FILE } from "../../src/core/flow.ts";
-import { Orchestrator } from "../../src/orchestrator/service.ts";
+import { Orchestrator } from "../../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../../src/orchestrator/store.ts";
 import { abortable } from "../../src/std/aio.ts";
 import { lobbyDeps, newLobby, tmpDir } from "./helpers.ts";

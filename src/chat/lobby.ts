@@ -42,7 +42,7 @@ import { checksFileIn } from "../core/flow.ts";
 import type { Settings } from "../core/settings.ts";
 import { DESK, DESK_FOR, type Desk, INBOX_CHAT } from "../mail/inbox.ts";
 import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor.ts";
-import type { Orchestrator } from "../orchestrator/service.ts";
+import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import { isOpen, waitingGate } from "../orchestrator/state.ts";
 import type { Trust } from "../repo/trust.ts";
 import { type Handle, isAbort } from "../std/aio.ts";
@@ -54,7 +54,7 @@ import type { Changes } from "./changes.ts";
 import type { Copies } from "./copies.ts";
 import { type Carried, type DeveloperDeps, DeveloperTurn, type Hear } from "./developer.ts";
 import type { ChatHumans } from "./humans.ts";
-import type { Rewinds } from "./rewind.ts";
+import type { Rewinds } from "./rewinds.ts";
 import { CHEAP, modelFor, OWNER_ONLY, policyOf, type Seat } from "./seats.ts";
 import { type Ended, Turns } from "./turns.ts";
 

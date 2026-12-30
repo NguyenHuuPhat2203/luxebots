@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { MAX_SERVERS, McpConfig } from "../src/core/mcp.ts";
 import { Users } from "../src/core/users.ts";
-import type { Project } from "../src/ui/project.ts";
+import type { Project } from "../src/server/project.ts";
 import {
   companyApp,
   personalApp,

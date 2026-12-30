@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SlipMsg } from "../src/core/wire.ts";
-import { answered, asPicked, slipQuestion } from "../src/ui/editor/picker.ts";
+import { answered, asPicked, slipQuestion } from "../src/server/editor/picker.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const SPEC_SLIP: SlipMsg = {

@@ -1,8 +1,8 @@
-import type { ChatBridge } from "../../src/ui/chat_apps/chat_bridge.ts";
-import { DiscordChat } from "../../src/ui/chat_apps/discord_chat.ts";
-import type { Out } from "../../src/ui/chat_apps/outbox.ts";
-import { SlackChat } from "../../src/ui/chat_apps/slack_chat.ts";
-import { TelegramChat } from "../../src/ui/chat_apps/telegram_chat.ts";
+import type { ChatBridge } from "../../src/server/chat_apps/chat_bridge.ts";
+import { DiscordChat } from "../../src/server/chat_apps/discord_chat.ts";
+import type { Out } from "../../src/server/chat_apps/outbox.ts";
+import { SlackChat } from "../../src/server/chat_apps/slack_chat.ts";
+import { TelegramChat } from "../../src/server/chat_apps/telegram_chat.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: a TypeScript mixin's constructor takes any[]
 type Bridge = abstract new (...args: any[]) => ChatBridge<string | number>;

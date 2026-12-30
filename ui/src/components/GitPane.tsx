@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ChannelMsg } from "../../../src/core/wire.ts";
-import { count } from "../fmt.ts";
+import { count } from "../format.ts";
 import { ALL, type Git, type GitRead, useGit } from "../useGit.ts";
 import Branches, { type Asked } from "./Branches.tsx";
 import History from "./History.tsx";

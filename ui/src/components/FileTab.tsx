@@ -12,11 +12,11 @@ import {
   openBuffer,
   plain,
   takeDisk,
-} from "../buffers.ts";
-import { follow, inOrder, type LineNote, lineNotesText, Loader, touches } from "../changes.ts";
-import type { Draft } from "../compose.ts";
-import { rowsOf, type Spot } from "../files.ts";
-import { unsaved } from "../unsaved.ts";
+} from "../editor_buffers.ts";
+import { follow, inOrder, type LineNote, lineNotesText, Loader, touches } from "../change_view.ts";
+import type { Draft } from "../composer.ts";
+import { rowsOf, type Spot } from "../file_tree.ts";
+import { unsaved } from "../unsaved_text.ts";
 import { fileAt } from "../useFileText.ts";
 import { useLineNotes } from "../useLineNotes.ts";
 import Icon from "./Icon.tsx";

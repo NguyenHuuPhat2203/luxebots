@@ -11,7 +11,7 @@ import path from "node:path";
 import type { Secrets } from "../core/secrets.ts";
 import type { MailboxKind } from "../core/wire.ts";
 import { GoogleAuth, googleGet } from "./google.ts";
-import { GraphAuth, graphGet } from "./graph.ts";
+import { GraphAuth, graphGet } from "./microsoft_graph.ts";
 import type { OAuth } from "./oauth.ts";
 import { GmailSource, InboxError, type MailSource, MockSource, OutlookSource } from "./source.ts";
 

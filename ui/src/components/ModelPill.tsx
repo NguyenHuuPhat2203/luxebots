@@ -9,7 +9,7 @@ import {
   settled,
   withEffort,
   withModel,
-} from "../models.ts";
+} from "../model_pick.ts";
 import { ago, useDismiss } from "../shared.tsx";
 import type { ModelPick } from "../types.ts";
 import { useModels } from "../useModels.ts";

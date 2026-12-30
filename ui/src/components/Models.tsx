@@ -1,8 +1,8 @@
-import { roleName } from "../fmt.ts";
-import { money } from "../fmt";
-import { modelNamed, nameOfModel } from "../models.ts";
+import { roleName } from "../format.ts";
+import { money } from "../format";
+import { modelNamed, nameOfModel } from "../model_pick.ts";
 import { useModels } from "../useModels.ts";
-import { settingsLine } from "../lines.ts";
+import { settingsLine } from "../command_lines.ts";
 import { TabStatus, useResource, useRun } from "../shared.tsx";
 import type { RoleSetting, SettingsStatus } from "../../../src/core/wire.ts";
 import { APPROVALS, CACHES, COSTS, DAILIES, PARALLELS } from "../types.ts";

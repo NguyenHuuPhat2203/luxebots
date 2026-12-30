@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { closeBuffer } from "./buffers.ts";
+import { closeBuffer } from "./editor_buffers.ts";
 import {
   after,
   CHAT,
@@ -15,8 +15,8 @@ import {
   type Tab,
   tabsKey,
   type View,
-} from "./tabs.ts";
-import { unsaved } from "./unsaved.ts";
+} from "./middle_tabs.ts";
+import { unsaved } from "./unsaved_text.ts";
 import { useStored } from "./useStored.ts";
 
 const NONE: Tab[] = [];

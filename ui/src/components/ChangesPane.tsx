@@ -16,10 +16,10 @@ import {
   type Row,
   totals,
   touches,
-} from "../changes.ts";
-import type { Draft } from "../compose.ts";
+} from "../change_view.ts";
+import type { Draft } from "../composer.ts";
 import { slipId } from "../slips.ts";
-import { checkText } from "../fmt.ts";
+import { checkText } from "../format.ts";
 import ChangeDiff, { type Shown } from "./ChangeDiff.tsx";
 import type { Rest } from "./GitPane.tsx";
 import { useLineNotes } from "../useLineNotes.ts";

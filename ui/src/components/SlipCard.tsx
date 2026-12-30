@@ -17,8 +17,8 @@ import {
   toolOf,
 } from "../slips.ts";
 import { useOpenChangedFile } from "../blocks/Frame.tsx";
-import { fileNotes } from "../changes.ts";
-import { checkText } from "../fmt.ts";
+import { fileNotes } from "../change_view.ts";
+import { checkText } from "../format.ts";
 import Face from "./Face.tsx";
 import { GateShots, shotsOf } from "./GateRecord.tsx";
 

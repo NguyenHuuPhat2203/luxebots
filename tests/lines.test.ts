@@ -9,8 +9,8 @@ import {
   editorCwd,
   images,
   lastUserText,
-} from "../src/ui/editor/messages.ts";
-import { Calls, fmtBytes, fmtDur, fmtTok, Lines } from "../src/ui/lines.ts";
+} from "../src/server/editor/messages.ts";
+import { Calls, fmtBytes, fmtDur, fmtTok, Lines } from "../src/server/lines.ts";
 import { fmtBytes as webBytes, fmtDur as webDur } from "../ui/src/blocks.ts";
 import { tmpDir } from "./support/helpers.ts";
 

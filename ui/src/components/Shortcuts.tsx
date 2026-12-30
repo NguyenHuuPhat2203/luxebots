@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { KEYS } from "../compose";
+import { KEYS } from "../composer";
 import Icon from "./Icon";
 import { useDismiss } from "../shared";
 

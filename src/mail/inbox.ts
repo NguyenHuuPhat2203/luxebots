@@ -58,6 +58,7 @@ import {
   type Json,
   readJson,
 } from "../std/compat.ts";
+import { type MailRow, Store } from "./mail_store.ts";
 import {
   KINDS,
   LABEL,
@@ -80,7 +81,6 @@ import {
   OutlookSource,
   utc,
 } from "./source.ts";
-import { type MailRow, Store } from "./store.ts";
 
 /** the store's names of the Slack webhook of the digest and of the Gmail client secret */
 const SLACK = "inbox.slack_webhook";

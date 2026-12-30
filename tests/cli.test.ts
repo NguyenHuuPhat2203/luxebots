@@ -27,16 +27,16 @@ import {
 import { home, projectDir } from "../src/core/home.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { Users } from "../src/core/users.ts";
-import { abortable } from "../src/std/aio.ts";
-import { resolveReal } from "../src/std/compat.ts";
-import type { App } from "../src/ui/server.ts";
+import type { App } from "../src/server/server.ts";
 import {
   ClaimError,
   claimHome,
   dropRecord,
   readRecord,
   writeRecord,
-} from "../src/ui/server_record.ts";
+} from "../src/server/server_record.ts";
+import { abortable } from "../src/std/aio.ts";
+import { resolveReal } from "../src/std/compat.ts";
 import { companyApp, personalApp, startServer, tmpDir, withEnv } from "./support/helpers.ts";
 import { Keyboard, Term } from "./support/tui_term.ts";
 
