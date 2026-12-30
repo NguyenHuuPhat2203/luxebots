@@ -46,7 +46,9 @@ function recallTool(agents: AgentMemory, who: Caller): HarnessTool {
       additionalProperties: false,
     },
     handler: async (input: Json): Promise<string> =>
-      agents.recall(who, textOf(input.query ?? ""), pythonIterable(input.about ?? []).map(textOf), {
+      agents.recall(who, {
+        query: textOf(input.query ?? ""),
+        about: pythonIterable(input.about ?? []).map(textOf),
         retired: Boolean(input.retired ?? false),
       }),
     readOnly: true,
@@ -141,8 +143,7 @@ function forgetTool(agents: AgentMemory, who: Caller, told: TellChat): HarnessTo
 export function memoryTools(
   agents: AgentMemory,
   who: Caller,
-  canWrite: boolean,
-  told: TellChat,
+  { canWrite, told }: { canWrite: boolean; told: TellChat },
 ): readonly HarnessTool[] {
   const recall: HarnessTool = recallTool(agents, who);
   return canWrite

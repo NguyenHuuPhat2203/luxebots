@@ -4,7 +4,7 @@ import type { TraceListener } from "../core/domain.ts";
 import { describeForHumans, newTraceEvent } from "../core/domain.ts";
 import { viewOf } from "../repo/widgets.ts";
 import { type Json, splitLines, textOf } from "../std/compat.ts";
-import { clipText, resultEvent, runCost, TRACE_SNIPPET_CHARS } from "./brain.ts";
+import { clipText, resultEvent, runCost, TRACE_SNIPPET_CHARS, toolResultInput } from "./brain.ts";
 import {
   holdsAnything,
   objectOf,
@@ -451,11 +451,9 @@ function traceToolResult(
   const cliView = tool === SHELL_TOOL && command !== undefined ? viewOf(command, whole) : null;
   const input = withoutUndefined({
     ...(isLaunchedAsync ? { async: true } : {}),
-    ...(block.is_error ? { isError: true } : {}),
-    durationMs,
+    ...toolResultInput({ isFailed: block.is_error === true, durationMs, clipped: clip }),
     ...view.fields,
     ...run.subagentStats(callId),
-    ...clip,
     view: cliView ?? undefined,
   });
   trace(

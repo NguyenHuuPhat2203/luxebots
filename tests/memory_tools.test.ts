@@ -124,7 +124,9 @@ test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", asy
     const told: string[] = [];
     const who = new Caller("developer", { chat: "web:1" });
     const say = async (line: string): Promise<void> => void told.push(line);
-    const tools = new Map(memoryTools(memory.agents, who, true, say).map((t) => [t.name, t]));
+    const tools = new Map(
+      memoryTools(memory.agents, who, { canWrite: true, told: say }).map((t) => [t.name, t]),
+    );
     const remember = tools.get("remember");
     const forget = tools.get("forget");
     const bad = await remember?.handler({ text: "x", kind: "user", about: ["a"], source: "read" });
@@ -147,7 +149,9 @@ test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", asy
 });
 
 function toolsOf(memory: Memory, who: Caller): Map<string, HarnessTool> {
-  return new Map(memoryTools(memory.agents, who, true, null).map((t) => [t.name, t]));
+  return new Map(
+    memoryTools(memory.agents, who, { canWrite: true, told: null }).map((t) => [t.name, t]),
+  );
 }
 
 const BAD_ARGUMENTS: [string, string, Record<string, unknown>, string][] = [
@@ -418,16 +422,16 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
     assert.equal(await recall.handler({}), "error: give about or query");
     assert.equal(
       await recall.handler({ query: "limit" }),
-      memory.agents.recall(DEVELOPER, "limit"),
+      memory.agents.recall(DEVELOPER, { query: "limit" }),
     );
     assert.equal(
       await recall.handler({ about: ["src/api.py"], retired: true }),
-      memory.agents.recall(DEVELOPER, "", ["src/api.py"], { retired: true }),
+      memory.agents.recall(DEVELOPER, { about: ["src/api.py"], retired: true }),
     );
     assert.equal(await recall.handler({ about: "xy" }), NOTHING_RECALLED);
     assert.equal(
       await recall.handler({ about: "xy", retired: true }),
-      memory.agents.recall(DEVELOPER, "", ["x"], { retired: true }),
+      memory.agents.recall(DEVELOPER, { about: ["x"], retired: true }),
     );
     await assert.rejects(
       recall.handler({ about: 5 }),
@@ -471,7 +475,7 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
 
 test("test_the_tools_say_what_they_always_said", () => {
   const memory = graph(temporaryFolder());
-  const spec = memoryTools(memory.agents, DEVELOPER, true, null).map(
+  const spec = memoryTools(memory.agents, DEVELOPER, { canWrite: true, told: null }).map(
     ({ handler: _, writes, shell, keeps, ...rest }) => {
       assert.equal(writes, null);
       assert.equal(shell, null);
@@ -482,7 +486,7 @@ test("test_the_tools_say_what_they_always_said", () => {
   const file = path.join(import.meta.dirname, "support", "fixtures", "memory_tools.json");
   assert.deepEqual(spec, JSON.parse(readFileSync(file, "utf-8")));
   assert.deepEqual(
-    memoryTools(memory.agents, DEVELOPER, false, null).map((t) => t.name),
+    memoryTools(memory.agents, DEVELOPER, { canWrite: false, told: null }).map((t) => t.name),
     ["recall"],
   );
 });

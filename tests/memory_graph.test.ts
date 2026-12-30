@@ -28,7 +28,9 @@ test("test_the_vault_is_written_from_the_graphs_reading_api_and_copies_the_notes
   const tmp = temporaryFolder();
   const memory = graph(tmp);
   memory.harness.recordFeature(FEATURE_A, "Export PDF", "export the report");
-  memory.harness.recordPlan(FEATURE_A, [["api", "software-engineer", ["src/api.py"]]]);
+  memory.harness.recordPlan(FEATURE_A, [
+    { id: "api", role: "software-engineer", files: ["src/api.py"] },
+  ]);
   memory.agents.remember(DEVELOPER, {
     text: "LIMIT is 10",
     kind: "project",
@@ -138,14 +140,14 @@ test("test_briefs_keep_to_their_cap_count_their_reads_and_a_human_forgetting_del
     assert.deepEqual(rows(database, "SELECT COUNT(*) FROM about"), [[0]]);
     assert.deepEqual(rows(database, "SELECT COUNT(*) FROM search WHERE ref = 'fact:1'"), [[0]]);
     database.close();
-    assert.equal(memory.agents.recall(writer, "retries"), NOTHING_RECALLED);
+    assert.equal(memory.agents.recall(writer, { query: "retries" }), NOTHING_RECALLED);
   };
   aHumanForgettingAPendingFactDeletesItForGood();
 });
 
 function rejected(memory: Memory, fid = FEATURE_A): void {
   memory.harness.recordFeature(fid, "Export PDF", "export the report as PDF");
-  memory.harness.recordPlan(fid, [["api", "software-engineer", ["src/api.py"]]]);
+  memory.harness.recordPlan(fid, [{ id: "api", role: "software-engineer", files: ["src/api.py"] }]);
   memory.harness.recordDecision(
     fid,
     0,
@@ -281,13 +283,13 @@ async function transcript(tmp: string): Promise<string> {
   memory.harness.skillSaved("release-notes", "when releasing", "web:1");
   memory.harness.skillSaved("release-notes", "when releasing, newer", "web:1");
   memory.harness.recordRetroChoice("rule", "tests skipped", "never skip tests", "CLAUDE.md");
-  say("recall file", memory.agents.recall(DEVELOPER, "", ["src/api.py"]));
+  say("recall file", memory.agents.recall(DEVELOPER, { about: ["src/api.py"] }));
   say(
     "recall history",
-    memory.agents.recall(DEVELOPER, "vendor", ["vendor API"], { retired: true }),
+    memory.agents.recall(DEVELOPER, { query: "vendor", about: ["vendor API"], retired: true }),
   );
-  say("recall writer", memory.agents.recall(writer, "retries"));
-  say("recall none", memory.agents.recall(DEVELOPER, "unheard of words"));
+  say("recall writer", memory.agents.recall(writer, { query: "retries" }));
+  say("recall none", memory.agents.recall(DEVELOPER, { query: "unheard of words" }));
   say("brief files", memory.agents.briefFiles(other, ["src/api.py", "CLAUDE.md", "src/other.py"]));
   say(
     "brief request",
@@ -319,7 +321,7 @@ async function transcript(tmp: string): Promise<string> {
     "utf-8",
   );
   say("overview stale", memory.human.overview());
-  say("recall stale", memory.agents.recall(DEVELOPER, "", ["src/api.py"]));
+  say("recall stale", memory.agents.recall(DEVELOPER, { about: ["src/api.py"] }));
   memory.harness.settle(FEATURE_A, "api", { approved: true, human: false });
   say("waiting", memory.human.unownedRequests().join("\n"));
   const about = (text: string, topic: string): WriteOutcome =>

@@ -121,10 +121,16 @@ const FACT_HANDLERS: Readonly<Record<string, FactHandler>> = {
   export: exportGraph,
 };
 
+export const MEMORY_HELP: string =
+  "/memory <file|feature id|topic|#id> shows one · /memory forget <id> [why] · " +
+  "/memory keep <id> · /memory apply <n> (a clean-up the memory routine proposed) · " +
+  "/memory export (an Obsidian vault)";
+
 function overview(graph: Memory, repo: string | null): Outcome {
   const files = repo === null ? [] : memoryFiles(repo);
   const links = `\nthe auto memory's files (open one to edit it, or /memory rm it):\n${fileLinks(files)}`;
-  return done(graph.human.overview() + (files.length > 0 ? links : ""));
+  const summary = `${graph.human.overview()}\n${MEMORY_HELP}`;
+  return done(summary + (files.length > 0 ? links : ""));
 }
 
 function removeMemory(graph: Memory | null, repo: string | null, rest: string): Outcome | null {

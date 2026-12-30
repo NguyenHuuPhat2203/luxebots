@@ -74,10 +74,10 @@ test("test_the_list_is_asked_again_after_an_hour_a_sign_in_or_on_demand_and_a_fa
   auth.ok = false;
   await models.view();
   assert.equal(asked, 3);
-  await models.view(true);
+  await models.refresh();
   assert.equal(asked, 4);
   fails = true;
-  const without = await models.view(true);
+  const without = await models.refresh();
   assert.match(without.why, /it hung/);
   assert.deepEqual(
     without.models.map((m) => [m.id, m.name]),

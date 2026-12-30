@@ -11,6 +11,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { skillWriter } from "../src/agents/lobby_agents.ts";
 import { BrainError } from "../src/brains/brain.ts";
 import { ClaudeBrain, MAX_LEDGER_SESSIONS, type QueryFunction } from "../src/brains/claude.ts";
 import { localHostOf } from "../src/brains/claude_hooks.ts";
@@ -596,15 +597,17 @@ test("test_a_tool_that_keeps_something_is_put_to_the_handler_first", async () =>
     });
   const asked: string[] = [];
   let verdict: string | null = "this chat has read the web";
-  const server = sdkServer(
-    [tool("remember", true), tool("recall", false)],
-    null,
-    null,
-    async (name, _input, _signal, tier) => {
+  const server = sdkServer([tool("remember", true), tool("recall", false)], {
+    ask: async (
+      name: string,
+      _input: Record<string, unknown>,
+      _signal: AbortSignal,
+      tier?: string,
+    ) => {
       asked.push(`${name} ${tier}`);
       return verdict;
     },
-  );
+  });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "1" });
   await Promise.all([server.instance.connect(serverSide), client.connect(clientSide)]);
@@ -896,8 +899,7 @@ test("test_the_options_of_a_run_follow_its_repo_its_asker_and_the_mcp_servers_it
     "a repo nobody trusted and a turn someone else asked for shape the run",
     async () => {
       const repo = temporaryFolder();
-      mkdirSync(path.join(repo, ".claude", "skills", "deploy"), { recursive: true });
-      writeFileSync(path.join(repo, ".claude", "skills", "deploy", "SKILL.md"), "x");
+      await skillWriter(repo).handler({ name: "deploy", description: "ship it", body: "x" });
       const own = await optionsOf({ cwd: repo });
       assert.deepEqual(own.settingSources, ["project"]);
       assert.deepEqual(own.skills, ["deploy"]);

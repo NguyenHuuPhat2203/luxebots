@@ -7,6 +7,7 @@ import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Changes } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import { Caller, Memory } from "../src/memory/index.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
@@ -127,7 +128,7 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
   const commands = new Commands([retroCommands(orch, retro, changes, memory, develop)], say);
   await commands.run("/retro apply 1", { ...WEB_OWNER_CALL, chat: "web:1" });
   assert.ok(asked.length > 0);
-  const out = memory.agents.recall(DEV, "run ruff");
+  const out = memory.agents.recall(DEV, { query: "run ruff" });
   assert.ok(out.includes("the human chose to add this check: run ruff (problem: lint drift)"));
 });
 
@@ -149,6 +150,7 @@ function memoryRoutine(tmp: string, brain: FakeBrain, memory: Memory): RoutineRi
     {
       memory,
       links: new FeatureChats(),
+      secrets: Secrets.inHome(temporaryFolder()),
       notify: (text: string): number => notes.push(text),
     },
   );

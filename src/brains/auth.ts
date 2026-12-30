@@ -1,7 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import path from "node:path";
-import { Secrets } from "../core/secrets.ts";
+import type { Secrets } from "../core/secrets.ts";
 import { errorText } from "../std/compat.ts";
 import { openConsole, runToEnd, stopProcessTree, whenExited } from "../std/proc.ts";
 import { ClaudeCli } from "./claude_cli.ts";
@@ -32,7 +31,7 @@ interface ClaudeAuthOptions {
   cli?: ClaudeCli;
   fetchFn?: typeof fetch;
   openWindow?: typeof openConsole;
-  secrets?: Secrets;
+  secrets: Secrets;
   env?: Record<string, string>;
   now?: () => number;
 }
@@ -73,13 +72,13 @@ export class ClaudeAuth {
   private pendingLogin: Promise<boolean> | null = null;
   private credentialGeneration: number = 0;
 
-  constructor(configDir: string, options: ClaudeAuthOptions = {}) {
+  constructor(configDir: string, options: ClaudeAuthOptions) {
     this.configDir = configDir;
     this.cliTimeoutMs = options.cliTimeoutMs ?? CLI_TIMEOUT_MS;
     this.fetchFn = options.fetchFn ?? fetch;
     this.openWindow = options.openWindow ?? openConsole;
     this.now = options.now ?? ((): number => performance.now());
-    this.secrets = options.secrets ?? Secrets.inHome(path.dirname(configDir));
+    this.secrets = options.secrets;
     this.env = { ...options.env, CLAUDE_CONFIG_DIR: configDir, DISABLE_AUTOUPDATER: "1" };
     for (const name of CREDENTIAL_ENV) this.env[name] = "";
     this.cli = options.cli ?? new ClaudeCli({ env: (): Record<string, string> => this.env });

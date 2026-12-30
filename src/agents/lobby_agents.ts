@@ -10,6 +10,7 @@ import {
   DEFAULT_EFFORT,
   EFFORTS,
   type Effort,
+  KEBAB_CASE_NAME,
   newHarnessTool,
   newSubagent,
   Role,
@@ -47,8 +48,6 @@ export const CREW: readonly Subagent[] = [
   }),
 ];
 
-const SAVED_SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
 function stringArg(args: Record<string, unknown>, key: string): string {
   return args[key] === undefined ? "" : textOf(args[key]);
 }
@@ -59,7 +58,7 @@ export function skillWriter(
 ): HarnessTool {
   const fileOf = (args: Record<string, unknown>): string | null => {
     const name = stringArg(args, "name");
-    return SAVED_SKILL_NAME.test(name)
+    return KEBAB_CASE_NAME.test(name)
       ? path.join(repo, ".claude", "skills", name, "SKILL.md")
       : null;
   };
@@ -170,14 +169,14 @@ export class DepartmentAgent extends TextAgent {
 }
 
 const ROUTER_FLOWS = ["none", "start", "decide"] as const;
-type RouterFlow = (typeof ROUTER_FLOWS)[number];
+export type RouterFlow = (typeof ROUTER_FLOWS)[number];
 const ROUTER_EFFORTS = EFFORTS.slice(0, 3);
 
 export interface RoutingDecision {
   readonly department: string;
   readonly model: string;
   readonly effort: Effort;
-  readonly flow: string;
+  readonly flow: RouterFlow;
   readonly featureId: string;
   readonly approved: boolean;
   readonly reason: string;

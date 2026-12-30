@@ -79,6 +79,11 @@ interface ClaudeModelsOptions {
   now?: () => number;
 }
 
+interface Asker {
+  readonly version: string | null;
+  readonly key: string;
+}
+
 interface KnownModels {
   readonly key: string;
   readonly askedAt: number;
@@ -97,13 +102,23 @@ export class ClaudeModels {
     this.now = options.now ?? unixNow;
   }
 
-  async view(askAnew: boolean = false): Promise<ModelsBody> {
-    const version: string | null = await this.auth.cli.version();
-    const key: string = `${version}|${await this.auth.loggedIn()}`;
+  async view(): Promise<ModelsBody> {
+    const asker: Asker = await this.asker();
     const known: KnownModels | null = this.last;
-    if (!askAnew && known?.key === key && this.now() - known.askedAt < MODELS_TTL_S) {
-      return known.body;
-    }
+    if (known?.key === asker.key && this.now() - known.askedAt < MODELS_TTL_S) return known.body;
+    return await this.askFor(asker);
+  }
+
+  async refresh(): Promise<ModelsBody> {
+    return await this.askFor(await this.asker());
+  }
+
+  private async asker(): Promise<Asker> {
+    const version: string | null = await this.auth.cli.version();
+    return { version, key: `${version}|${await this.auth.loggedIn()}` };
+  }
+
+  private async askFor({ version, key }: Asker): Promise<ModelsBody> {
     const askedAt: number = this.now();
     const body: Promise<ModelsBody> = this.read(version, askedAt);
     this.last = { key, askedAt, body };

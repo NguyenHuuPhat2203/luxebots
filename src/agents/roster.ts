@@ -5,9 +5,7 @@ import { homeDir } from "../core/home.ts";
 import { compareCodePoints, comparePaths, InvalidValueError, writeJson } from "../std/compat.ts";
 import { CONSULTANTS, loadPersona, PERSONAS, promptFor, READ_TOOLS } from "./agents.ts";
 
-const IT_DEPARTMENT = "it-department";
-
-export { IT_DEPARTMENT as IT };
+export const IT_DEPARTMENT = "it-department";
 
 const IT_DESCRIPTION =
   "software: this repo and product, features, bugs, code, deploy, technical questions";
@@ -29,6 +27,11 @@ interface CustomAgent {
   readonly description: string;
   readonly tools: readonly string[];
   readonly department: string | null;
+}
+
+export interface Persona {
+  readonly name: string;
+  readonly prompt: string;
 }
 
 interface Broken {
@@ -162,9 +165,11 @@ export class Roster {
     return { agents, skipped };
   }
 
-  persona(role: Role): [string, string] {
+  persona(role: Role): Persona {
     const custom = this.load().find((agent) => agent.role === role);
-    return custom ? [custom.name, custom.prompt] : [role, promptFor(role)];
+    return custom
+      ? { name: custom.name, prompt: custom.prompt }
+      : { name: role, prompt: promptFor(role) };
   }
 
   consultants(): Subagent[] {

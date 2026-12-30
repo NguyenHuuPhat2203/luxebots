@@ -1,5 +1,5 @@
 import { newRouterVerdict, RouterAgent, type RoutingDecision } from "../agents/lobby_agents.ts";
-import { IT, type Roster } from "../agents/roster.ts";
+import { IT_DEPARTMENT, type Roster } from "../agents/roster.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import {
@@ -70,17 +70,18 @@ export function destinationOf<Desk>(
   desk: Desk | null,
   { readonly, remote, flows }: RoutingContext,
 ): Destination<Desk> {
-  const flow = flows && (route.department === IT || route.flow === "decide") ? route.flow : "none";
+  const flow =
+    flows && (route.department === IT_DEPARTMENT || route.flow === "decide") ? route.flow : "none";
   if (flow !== "none" && readonly && (flow === "start" || !remote)) return "ask_only";
   if (flow === "decide") return "decide";
   if (route.department === DESK && desk !== null) return { desk };
-  if (route.department !== IT) return "department";
+  if (route.department !== IT_DEPARTMENT) return "department";
   return flow === "start" ? "start" : "developer";
 }
 
 export function routeForMode(route: RoutingDecision, mode: Mode | null): RoutingDecision {
-  if (mode === "team") return { ...route, department: IT, flow: "start" };
-  if (mode === "analysis") return { ...route, department: IT, flow: "none" };
+  if (mode === "team") return { ...route, department: IT_DEPARTMENT, flow: "start" };
+  if (mode === "analysis") return { ...route, department: IT_DEPARTMENT, flow: "none" };
   return mode === "one" && route.flow === "start" ? { ...route, flow: "none" } : route;
 }
 
@@ -102,7 +103,7 @@ export function canRouterChangeOutcome(stakes: RouterStakes): boolean {
 }
 
 const developerRoute = (): RoutingDecision =>
-  newRouterVerdict({ department: IT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT });
+  newRouterVerdict({ department: IT_DEPARTMENT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT });
 
 export interface RoutingRequest {
   readonly text: string;
@@ -143,7 +144,7 @@ export class MessageRouter {
       mode: request.mode,
       flows: request.flows,
       hasWaitingGate: request.waiting.size > 0,
-      hasDepartments: [...departments.keys()].some((name) => name !== IT),
+      hasDepartments: [...departments.keys()].some((name) => name !== IT_DEPARTMENT),
       hasDesk: request.hasDesk,
     });
     if (!isNeeded) return developerRoute();
@@ -163,7 +164,7 @@ export class MessageRouter {
       cwd,
       ...runOfRole(settings, String(Role.ROUTER), CHEAP_RUN),
     });
-    const [name, prompt] = roster.persona(Role.ROUTER);
+    const { name, prompt } = roster.persona(Role.ROUTER);
     const router = new RouterAgent(brain, sessions, {
       departments,
       waiting: new Map(waiting),

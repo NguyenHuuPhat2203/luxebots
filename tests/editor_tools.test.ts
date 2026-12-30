@@ -222,9 +222,11 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
     });
     const bridge = new EditorCallRelay();
     const kit = toolkitFor(bridge, OFFERED.map(functionTool), "wrap");
-    const server = sdkServer(kit?.functions ?? [], (file: string): null => {
-      changes.beforeWrite(chat, file);
-      return null;
+    const server = sdkServer(kit?.functions ?? [], {
+      beforeWrite: (file: string): null => {
+        changes.beforeWrite(chat, file);
+        return null;
+      },
     });
     const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "t", version: "1" });

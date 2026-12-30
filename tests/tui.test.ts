@@ -7,7 +7,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { IT } from "../src/agents/roster.ts";
+import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { type Brain, BrainError, FakeBrain } from "../src/brains/brain.ts";
 import {
   type BrainRequest,
@@ -42,7 +42,7 @@ import { ScriptedWriter } from "./support/writer.ts";
 process.env.TERM = "xterm";
 
 const ROUTE: Record<string, string | boolean> = {
-  department: IT,
+  department: IT_DEPARTMENT,
   model: "sonnet",
   effort: "low",
   flow: "none",

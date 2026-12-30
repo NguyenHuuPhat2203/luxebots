@@ -4,7 +4,7 @@ import type { Toolkit } from "../../core/domain.ts";
 import { CHECKS_FILE } from "../../core/flow.ts";
 import type { Memory } from "../../memory/index.ts";
 import type { Orchestrator } from "../../orchestrator/orchestrator.ts";
-import { USAGE as RETRO_USAGE, type Retro } from "../../reports/retro.ts";
+import { noSuchProposal, USAGE as RETRO_USAGE, type Retro } from "../../reports/retro.ts";
 import * as stats from "../../reports/stats.ts";
 import { type CommandCall, type Part, refuse, reply, splitWords } from "./part.ts";
 
@@ -35,7 +35,7 @@ const LEARN_PROMPT: string =
   " refused under `.claude/`), else with your file tools. If a skill for this already" +
   " exists, show the change instead.";
 
-function noteProposal({ retro, memory }: RetroDependencies, number: string): void {
+function noteProposal({ retro, memory }: RetroDependencies, number: number): void {
   const proposal = retro.proposal(number);
   if (!memory) return;
   const file = proposal.kind === "rule" ? "CLAUDE.md" : CHECKS_FILE;
@@ -63,7 +63,9 @@ async function runRetro(
   if (verb !== "apply") return refuse(say, RETRO_USAGE);
   if (kit?.lendsNoWriters) return refuse(say, ASK_ONLY);
   if (numbers.length !== 1) return refuse(say, RETRO_USAGE);
-  const [number] = numbers;
+  const [typed] = numbers;
+  if (!/^[0-9]+$/.test(typed)) throw noSuchProposal(typed);
+  const number = Number(typed);
   noteProposal(dependencies, number);
   await develop(chat, retro.request(number), kit, signal);
   return true;

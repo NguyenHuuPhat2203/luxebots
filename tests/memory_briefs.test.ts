@@ -35,8 +35,20 @@ function counts(memory: Memory, id: number): [number, number, number] {
 test("test_a_chats_answers_are_briefed_to_the_next_agent_only_with_a_reason", () => {
   const memory = graph(temporaryFolder());
   const reason = "no retry loop in the route, use callJson";
-  memory.harness.chatAnswered("web:1", 12, false, reason, ["src/api.py", "../outside.py"]);
-  memory.harness.chatAnswered("web:1", 12, false, reason, ["src/api.py"]);
+  memory.harness.chatAnswered({
+    chat: "web:1",
+    change: 12,
+    verdict: "rejected",
+    reason: reason,
+    files: ["src/api.py", "../outside.py"],
+  });
+  memory.harness.chatAnswered({
+    chat: "web:1",
+    change: 12,
+    verdict: "rejected",
+    reason: reason,
+    files: ["src/api.py"],
+  });
   const brief = memory.agents.briefFiles(new Caller("developer", { chat: "web:2" }), [
     "src/api.py",
   ]);
@@ -45,8 +57,20 @@ test("test_a_chats_answers_are_briefed_to_the_next_agent_only_with_a_reason", ()
   assert.ok(brief.includes("human") && brief.includes("decided"), brief);
   const aChatAnswerWithoutAReasonIsNoFact = (): void => {
     const memory = graph(temporaryFolder());
-    memory.harness.chatAnswered("web:1", 1, false, "  ", ["src/api.py"]);
-    memory.harness.chatAnswered("web:1", 2, true, "", ["src/api.py"]);
+    memory.harness.chatAnswered({
+      chat: "web:1",
+      change: 1,
+      verdict: "rejected",
+      reason: "  ",
+      files: ["src/api.py"],
+    });
+    memory.harness.chatAnswered({
+      chat: "web:1",
+      change: 2,
+      verdict: "approved",
+      reason: "",
+      files: ["src/api.py"],
+    });
     assert.deepEqual(memory.human.list(), []);
   };
   aChatAnswerWithoutAReasonIsNoFact();
@@ -58,17 +82,41 @@ test("test_briefed_facts_count_one_verdict_per_answer_and_a_rejected_one_is_lint
   const dev = new Caller("developer", { chat: "web:2" });
   memory.agents.briefFiles(dev, ["src/api.py"]);
   memory.agents.briefFiles(dev, ["src/api.py"]);
-  memory.harness.chatAnswered("web:2", 1, false, "", []);
+  memory.harness.chatAnswered({
+    chat: "web:2",
+    change: 1,
+    verdict: "rejected",
+    reason: "",
+    files: [],
+  });
   assert.deepEqual(counts(memory, 1), [2, 0, 1]);
-  memory.harness.chatAnswered("web:2", 2, true, "", []);
+  memory.harness.chatAnswered({
+    chat: "web:2",
+    change: 2,
+    verdict: "approved",
+    reason: "",
+    files: [],
+  });
   assert.deepEqual(counts(memory, 1), [2, 0, 1]);
   memory.agents.briefFiles(dev, ["src/api.py"]);
-  memory.harness.chatAnswered("web:2", 3, true, "", []);
+  memory.harness.chatAnswered({
+    chat: "web:2",
+    change: 3,
+    verdict: "approved",
+    reason: "",
+    files: [],
+  });
   assert.deepEqual(counts(memory, 1), [3, 1, 1]);
   assert.match(memory.human.show("#1"), /briefed 3 · passed 1 · rejected 1/);
   const other = new Caller("developer", { chat: "web:9" });
   memory.agents.briefFiles(other, ["src/api.py"]);
-  memory.harness.chatAnswered("web:2", 4, false, "", []);
+  memory.harness.chatAnswered({
+    chat: "web:2",
+    change: 4,
+    verdict: "rejected",
+    reason: "",
+    files: [],
+  });
   assert.deepEqual(counts(memory, 1), [4, 1, 1]);
   const aGateAnswerCountsForTheFactsItsTaskWasBriefedWith = (): void => {
     const memory = graph(temporaryFolder());
@@ -120,9 +168,13 @@ test("test_a_request_brief_ranks_decisions_and_a_check_retires_the_decisions_it_
     about: ["src/api.py"],
     source: "inferred",
   });
-  memory.harness.chatAnswered("web:1", 7, false, "login session must not outlive 30 min", [
-    "src/api.py",
-  ]);
+  memory.harness.chatAnswered({
+    chat: "web:1",
+    change: 7,
+    verdict: "rejected",
+    reason: "login session must not outlive 30 min",
+    files: ["src/api.py"],
+  });
   const database = new DatabaseSync(path.join(tmp, "memory.db"));
   const order = database
     .prepare("SELECT ref FROM search WHERE search MATCH ? ORDER BY bm25(search)")
@@ -145,8 +197,20 @@ test("test_a_request_brief_ranks_decisions_and_a_check_retires_the_decisions_it_
       { gate: "change", task: "api", approved: false, by: "human", reason: "console.log left" },
       ["src/api.py"],
     );
-    memory.harness.chatAnswered("web:1", 12, false, "no console output", ["src/api.py"]);
-    memory.harness.chatAnswered("web:1", 13, false, "unrelated", ["src/api.py"]);
+    memory.harness.chatAnswered({
+      chat: "web:1",
+      change: 12,
+      verdict: "rejected",
+      reason: "no console output",
+      files: ["src/api.py"],
+    });
+    memory.harness.chatAnswered({
+      chat: "web:1",
+      change: 13,
+      verdict: "rejected",
+      reason: "unrelated",
+      files: ["src/api.py"],
+    });
     const replacedBy = memory.harness.recordRetroChoice(
       "check",
       "console.log left",
@@ -170,7 +234,7 @@ test("test_a_request_brief_ranks_decisions_and_a_check_retires_the_decisions_it_
     ]);
     assert.ok(!brief.includes("#1 ") && !brief.includes("#2 "), brief);
     assert.ok(brief.includes("unrelated") && brief.includes("no-console"), brief);
-    const old = memory.agents.recall(DEVELOPER, "", ["src/api.py"], { retired: true });
+    const old = memory.agents.recall(DEVELOPER, { about: ["src/api.py"], retired: true });
     assert.ok(
       old.includes(`retired`) &&
         old.includes(`enforced by check no-console, replaced by #${replacedBy}`),

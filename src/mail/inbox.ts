@@ -549,7 +549,7 @@ export class Inbox {
   private async fetch(kind: MailboxKind, seen: string): Promise<void> {
     const source: MailSource = await reach(() => this.mailboxes.source(kind));
     const since: string | null = this.store.getState(`cursor:${kind}`);
-    const [mails, cursor] = await reach(() => source.changes(since));
+    const { mails, cursor } = await reach(() => source.changes(since));
     const wanted: Mail[] = mails.filter((mail) => this.isWanted(mail));
     const history: ThreadHistory = await this.historyOfNewThreads(source, kind, wanted);
     const arrival: Omit<MailArrival, "isPending"> = { seen, kind };

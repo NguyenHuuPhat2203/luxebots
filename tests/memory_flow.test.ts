@@ -77,7 +77,9 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
   const brain = new FakeBrain(...results(SPEC, ONE_TASK, CHANGE, PASS, PASS));
   const { orch, memory: graph } = flow(temporaryFolder(), brain);
   graph.harness.recordFeature(FEATURE_A, "Old");
-  graph.harness.recordPlan(FEATURE_A, [["api", "software-engineer", ["api.py"]]]);
+  graph.harness.recordPlan(FEATURE_A, [
+    { id: "api", role: "software-engineer", files: ["api.py"] },
+  ]);
   graph.harness.recordDecision(
     FEATURE_A,
     0,
@@ -115,7 +117,9 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
     await orch.decide("F7", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
     await orch.waitIdle();
 
-    assert.ok(memory.agents.recall(DEV, "", ["api.py"]).includes("rejected: wrong endpoint"));
+    assert.ok(
+      memory.agents.recall(DEV, { about: ["api.py"] }).includes("rejected: wrong endpoint"),
+    );
   }
   {
     const tmp = temporaryFolder();
@@ -155,17 +159,21 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
   await orch.waitIdle();
   await orch.decide("F6", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
   await orch.waitIdle();
-  assert.ok(memory.agents.recall(DEV, "wrong endpoint").includes("rejected: wrong endpoint"));
+  assert.ok(
+    memory.agents.recall(DEV, { query: "wrong endpoint" }).includes("rejected: wrong endpoint"),
+  );
 
   const brain2 = new FakeBrain(...results(SPEC, ONE_TASK, changed));
   const second = flow(tmp, brain2, "memory2.db", store);
   await second.orch.resume();
   assert.ok(
-    second.memory.agents.recall(DEV, "wrong endpoint").includes("rejected: wrong endpoint"),
+    second.memory.agents
+      .recall(DEV, { query: "wrong endpoint" })
+      .includes("rejected: wrong endpoint"),
   );
 
   await second.orch.startAnew("F6");
-  assert.equal(second.memory.agents.recall(DEV, "wrong endpoint"), NOTHING_RECALLED);
+  assert.equal(second.memory.agents.recall(DEV, { query: "wrong endpoint" }), NOTHING_RECALLED);
   await second.orch.waitIdle();
   {
     const tmp = temporaryFolder();
@@ -226,7 +234,7 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
     const again = flow(tmp, new FakeBrain(), "memory.db", store);
     assert.ok(!again.memory.fresh);
     again.orch.rememberAll();
-    assert.equal(again.memory.agents.recall(DEV, "wrong endpoint"), NOTHING_RECALLED);
+    assert.equal(again.memory.agents.recall(DEV, { query: "wrong endpoint" }), NOTHING_RECALLED);
   }
 });
 

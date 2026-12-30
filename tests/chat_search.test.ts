@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { IT } from "../src/agents/roster.ts";
+import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { searchChatsTool, whenOf } from "../src/chat/chat_search.ts";
@@ -155,7 +155,7 @@ test("test_only_the_owners_developer_turn_is_offered_search_chats_and_it_quotes_
       sessionId: "r",
       text: "",
       structured: {
-        department: IT,
+        department: IT_DEPARTMENT,
         model: "sonnet",
         effort: "low",
         flow: "none",

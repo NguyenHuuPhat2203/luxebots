@@ -5,8 +5,7 @@ import { type ModelRecord, recordOf, textAt, textListAt } from "../agents/model_
 import type { Brain } from "../brains/brain.ts";
 import { newBrainRequest } from "../core/domain.ts";
 import { checksText } from "../core/flow.ts";
-import { homeDir } from "../core/home.ts";
-import { Secrets } from "../core/secrets.ts";
+import type { Secrets } from "../core/secrets.ts";
 import type { RoutineKind, RoutineStatus } from "../core/wire.ts";
 import * as slack from "../integrations/slack.ts";
 import type { Memory } from "../memory/index.ts";
@@ -174,7 +173,12 @@ function loadRoutine(stored: StoredRoutine, now: string): Routine {
 
 export class RoutineMisfit extends InvalidValueError {}
 
-export function splitWhen(arg: string): [string, string] {
+export interface SplitWhen {
+  readonly when: string;
+  readonly rest: string;
+}
+
+export function splitWhen(arg: string): SplitWhen {
   const found = WHEN.exec(arg);
   if (found === null || arg.slice(found[0].length, found[0].length + 1).trim() !== "") {
     throw new RoutineMisfit(`not a time: ${arg.slice(0, WHEN_SHOWN_CHARS)}`);
@@ -183,7 +187,7 @@ export function splitWhen(arg: string): [string, string] {
   if (when.startsWith("every") && everyMs(when) < MIN_EVERY_MINUTES * MS_PER_MINUTE) {
     throw new InvalidValueError(`every: ${MIN_EVERY_MINUTES}m at least (each run is a model call)`);
   }
-  return [when, arg.slice(found[0].length).trim()];
+  return { when, rest: arg.slice(found[0].length).trim() };
 }
 
 function everyMs(when: string): number {
@@ -413,7 +417,7 @@ export interface RoutinesDependencies {
   notify: (text: string) => void;
   now?: () => Date;
   post?: slack.Post;
-  secrets?: Secrets;
+  secrets: Secrets;
   scope?: string;
 }
 
@@ -448,7 +452,7 @@ export class Routines {
     this.notify = options.notify;
     this.now = options.now ?? ((): Date => new Date());
     this.post = options.post ?? slack.postNote;
-    this.secrets = options.secrets ?? Secrets.inHome(homeDir());
+    this.secrets = options.secrets;
     this.scope = options.scope ?? path.basename(path.dirname(file));
     const addedAt = isoSeconds(this.now());
     this.items = readJson<unknown[]>(file, []).map((stored) =>

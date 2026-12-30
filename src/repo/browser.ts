@@ -1,7 +1,12 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { Locator, Page, Browser as PwBrowser } from "playwright-core";
-import { fenceUntrusted, type HarnessTool, newHarnessTool } from "../core/domain.ts";
+import {
+  fenceUntrusted,
+  type HarnessTool,
+  KEBAB_CASE_NAME,
+  newHarnessTool,
+} from "../core/domain.ts";
 import { errorText, splitLines } from "../std/compat.ts";
 import { SequenceMatcher } from "../std/difflib.ts";
 
@@ -17,7 +22,6 @@ const SETTLE_LOOKS = 10;
 const FIRST_PAGE_LOOKS = 40;
 const ORIGIN_GATE_ERROR = "ERR_BLOCKED_BY_CLIENT";
 const REF = /\[ref=([\p{L}\p{N}_]+)\]/gu;
-const SHOT_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const NOTE: string = [
   "\n\nFor this run the harness started the app and lends you a browser on it (`browser_*`",
@@ -262,7 +266,7 @@ export class Browser {
 
   private async saveShot(input: Record<string, unknown>): Promise<string> {
     const name = String(input.name ?? "");
-    if (!SHOT_NAME.test(name)) return "error: name is lowercase-kebab-case, like bell-open";
+    if (!KEBAB_CASE_NAME.test(name)) return "error: name is lowercase-kebab-case, like bell-open";
     mkdirSync(this.shotsFolder, { recursive: true });
     await this.page.screenshot({ path: path.join(this.shotsFolder, `${name}.png`) });
     this.savedShots = [...new Set([...this.savedShots, `${name}.png`])];

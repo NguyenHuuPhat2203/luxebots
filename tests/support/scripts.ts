@@ -1,5 +1,5 @@
 import { newRouterVerdict, type RoutingDecision } from "../../src/agents/lobby_agents.ts";
-import { IT } from "../../src/agents/roster.ts";
+import { IT_DEPARTMENT } from "../../src/agents/roster.ts";
 import {
   type BrainResult,
   type FeatureSpec,
@@ -12,7 +12,7 @@ export interface ScriptedPlan {
 }
 
 export const ROUTE: RoutingDecision = newRouterVerdict({
-  department: IT,
+  department: IT_DEPARTMENT,
   model: "sonnet",
   effort: "medium",
 });

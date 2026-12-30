@@ -247,7 +247,7 @@ test("test_facts_are_hashed_keyed_and_a_skill_saved_again_replaces_its_old_fact"
 test("test_context_and_lint_hold_the_ids_of_what_each_line_is_about", () => {
   const memory = graph(temporaryFolder());
   memory.harness.recordFeature(FEATURE_A, "Export PDF");
-  memory.harness.recordPlan(FEATURE_A, [["api", "software-engineer", []]]);
+  memory.harness.recordPlan(FEATURE_A, [{ id: "api", role: "software-engineer", files: [] }]);
   for (let i = 0; i < 16; i++) {
     memory.agents.remember(DEVELOPER, {
       text: `item${i} ${"xyz".repeat(i)}`,

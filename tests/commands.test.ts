@@ -17,7 +17,7 @@ import { appCommands } from "../src/server/commands/apps.ts";
 import { authCommands } from "../src/server/commands/auth.ts";
 import { inboxCommand, inboxCommands, routineCommands } from "../src/server/commands/inbox.ts";
 import { Commands } from "../src/server/commands/index.ts";
-import { memoryCommands } from "../src/server/commands/memory.ts";
+import { MEMORY_HELP, memoryCommands } from "../src/server/commands/memory.ts";
 import type { AppCommand, Part } from "../src/server/commands/part.ts";
 import {
   ADMIN_COMMANDS,
@@ -534,11 +534,12 @@ async function memoryAnswersByWhatItHoldsAGraphARepoBothOrNeither(): Promise<voi
   assert.equal(await ask(graph, repo, "apply x"), "usage: /memory apply <n>");
   assert.match(await ask(graph, repo, "export"), /^wrote \d+ pages to /);
   assert.equal(await ask(graph, repo, "anything"), graph.human.show("anything"));
-  assert.equal(await ask(graph, repo, ""), graph.human.overview(), "no files yet");
+  const summary = (): string => `${graph.human.overview()}\n${MEMORY_HELP}`;
+  assert.equal(await ask(graph, repo, ""), summary(), "no files yet");
   mkdirSync(memoryDir(repo), { recursive: true });
   writeFileSync(path.join(memoryDir(repo), "MEMORY.md"), "# index\n");
   const withFiles = await ask(graph, repo, "");
-  assert.ok(withFiles.startsWith(graph.human.overview()), withFiles);
+  assert.ok(withFiles.startsWith(summary()), withFiles);
   assert.match(
     withFiles,
     /\nthe auto memory's files \(open one to edit it, or \/memory rm it\):\n- \[MEMORY\.md\]\(file:/,
@@ -546,7 +547,7 @@ async function memoryAnswersByWhatItHoldsAGraphARepoBothOrNeither(): Promise<voi
 
   assert.equal(await ask(graph, null, "rm file.md"), ON_SERVER);
   assert.equal(await ask(graph, null, "export"), "the vault is not written on a company server");
-  assert.equal(await ask(graph, null, ""), graph.human.overview());
+  assert.equal(await ask(graph, null, ""), summary());
   assert.equal(await ask(graph, null, "anything"), graph.human.show("anything"));
 
   assert.equal(await ask(null, repo, "anything"), NOT_HERE);

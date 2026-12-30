@@ -43,16 +43,18 @@ function taskSummaries(feature: Feature): TaskSummary[] {
   );
 }
 
-function sessionsOf(project: Project, featureId: string): Record<string, string> {
+type SessionOf = ReturnType<Project["orch"]["sessionSnapshot"]>;
+
+function sessionsOf(sessionOf: SessionOf, featureId: string): Record<string, string> {
   const sessions: Record<string, string> = {};
   for (const role of Object.values(Role)) {
-    const session = project.orch.session(featureId, role);
+    const session = sessionOf(featureId, role);
     if (session) sessions[String(role)] = session;
   }
   return sessions;
 }
 
-function summary(project: Project, featureId: string): FeatureSummary {
+function summary(project: Project, featureId: string, sessionOf: SessionOf): FeatureSummary {
   const feature = project.orch.feature(featureId);
   const waiting = waitingGate(feature);
   return {
@@ -68,7 +70,7 @@ function summary(project: Project, featureId: string): FeatureSummary {
     effort: feature.effort,
     urgent: feature.urgent,
     tasks: taskSummaries(feature),
-    sessions: sessionsOf(project, featureId),
+    sessions: sessionsOf(sessionOf, featureId),
     branch: feature.git?.branch ?? null,
     mergeRequest: feature.mergeRequest,
   };
@@ -82,8 +84,9 @@ export function featureRoutes({ projects }: Pick<AppContext, "projects">): HttpR
   async function features(request: Req, response: ServerResponse): Promise<void> {
     const project = projects.forRequest(request);
     const { orch } = project;
+    const sessionOf = orch.sessionSnapshot();
     const summaries = orch.flowsOn
-      ? orch.featureIds().map((featureId) => summary(project, featureId))
+      ? orch.featureIds().map((featureId) => summary(project, featureId, sessionOf))
       : [];
     sendJson(response, summaries);
   }

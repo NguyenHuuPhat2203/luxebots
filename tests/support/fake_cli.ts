@@ -3,7 +3,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ClaudeAuth } from "../../src/brains/auth.ts";
 import { ClaudeCli } from "../../src/brains/claude_cli.ts";
-import type { Secrets } from "../../src/core/secrets.ts";
+import { Secrets } from "../../src/core/secrets.ts";
 import type { openConsole } from "../../src/std/proc.ts";
 import { temporaryFolder } from "./helpers.ts";
 
@@ -49,7 +49,7 @@ export function fakeCli(options: { out?: string; exit?: number; js?: string } = 
         cli: new ClaudeCli({ find: () => process.execPath }),
         cliTimeoutMs: authOptions.cliTimeoutMs,
         fetchFn: authOptions.fetchFn ?? keyAnswering(200),
-        secrets: authOptions.secrets,
+        secrets: authOptions.secrets ?? Secrets.inHome(path.dirname(configDir)),
         openWindow: authOptions.openWindow ?? (async () => spawn(process.execPath, ["-e", "0"])),
         env: { NODE_OPTIONS: nodeOptions },
       }),

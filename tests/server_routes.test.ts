@@ -501,7 +501,7 @@ test("test_ui_flow", async () => {
 
     await post(server.url, "/api/lobby", { text: "/clear" });
     assert.equal(
-      orch.session("", Role.SOFTWARE_ENGINEER),
+      orch.sessionSnapshot()("", Role.SOFTWARE_ENGINEER),
       null,
       "Slash commands never reach an agent: /clear wipes the lobby's log and session.",
     );

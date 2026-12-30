@@ -12,7 +12,9 @@ export function machineRoutes({
       ["GET"],
       /^\/api\/models$/,
       async (request: Req, response: ServerResponse): Promise<void> => {
-        const body: ModelsBody = await models.view(request.query.has("again"));
+        const body: ModelsBody = request.query.has("again")
+          ? await models.refresh()
+          : await models.view();
         sendJson(response, body);
       },
     ],

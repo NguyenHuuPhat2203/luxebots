@@ -85,8 +85,13 @@ function encodePath(text: string): string {
 
 const quotePlus = (text: string): string => encodeComponent(text).replaceAll("%20", "+");
 
+export interface MailChanges {
+  readonly mails: Mail[];
+  readonly cursor: string;
+}
+
 export abstract class MailSource {
-  abstract changes(cursor: string | null): Promise<[Mail[], string]>;
+  abstract changes(cursor: string | null): Promise<MailChanges>;
 
   abstract thread(thread: string): Promise<Mail[]>;
 
@@ -201,7 +206,7 @@ export class MockSource extends MailSource {
       .sort(comparePaths);
   }
 
-  async changes(_cursor: string | null): Promise<[Mail[], string]> {
+  async changes(_cursor: string | null): Promise<MailChanges> {
     const mails: Mail[] = this.files().map((name) => {
       const record: Record<string, unknown> = recordIn(path.join(this.folder, name));
       return {
@@ -214,7 +219,7 @@ export class MockSource extends MailSource {
         recipients: textField(record, "to"),
       };
     });
-    return [mails, ""];
+    return { mails, cursor: "" };
   }
 
   async thread(_thread: string): Promise<Mail[]> {
@@ -278,7 +283,7 @@ const GRAPH_MAIL_FIELDS: string =
   "$select=subject,from,toRecipients,ccRecipients,receivedDateTime,conversationId,body";
 
 export class OutlookSource extends ApiMailSource {
-  async changes(cursor: string | null): Promise<[Mail[], string]> {
+  async changes(cursor: string | null): Promise<MailChanges> {
     const since: string = utcIso(this.firstFetchStart());
     const first: string = `${GRAPH_API}/me/mailFolders/inbox/messages/delta?${GRAPH_MAIL_FIELDS}`;
     let url: string = cursor || `${first}&$filter=receivedDateTime+ge+${since}`;
@@ -289,7 +294,7 @@ export class OutlookSource extends ApiMailSource {
         if (!("@removed" in message)) mails.push(graphMail(message));
       }
       const delta: string | undefined = page["@odata.deltaLink"];
-      if (delta) return [mails, delta];
+      if (delta) return { mails, cursor: delta };
       const next: string | undefined = page["@odata.nextLink"];
       if (next === undefined) throw new MissingKeyError("'@odata.nextLink'");
       url = next;
@@ -507,7 +512,7 @@ export class GmailSource extends ApiMailSource {
     return pages;
   }
 
-  async changes(cursor: string | null): Promise<[Mail[], string]> {
+  async changes(cursor: string | null): Promise<MailChanges> {
     if (cursor) {
       try {
         return await this.changesSince(cursor);
@@ -518,7 +523,7 @@ export class GmailSource extends ApiMailSource {
     return this.firstFetch();
   }
 
-  private async changesSince(cursor: string): Promise<[Mail[], string]> {
+  private async changesSince(cursor: string): Promise<MailChanges> {
     const url: string = `${GMAIL_API}/history?startHistoryId=${encodeComponent(cursor)}&historyTypes=messageAdded&labelId=INBOX&maxResults=${GMAIL_PAGE_LIMIT}`;
     const pages: GmailListPage[] = await this.pages(url);
     const ids: Set<string> = new Set(
@@ -526,10 +531,13 @@ export class GmailSource extends ApiMailSource {
         .flatMap((page) => (page.history ?? []).flatMap((entry) => entry.messagesAdded ?? []))
         .map((added) => added.message.id),
     );
-    return [await this.mails(ids, { inboxOnly: true }), pages.at(-1)?.historyId ?? cursor];
+    return {
+      mails: await this.mails(ids, { inboxOnly: true }),
+      cursor: pages.at(-1)?.historyId ?? cursor,
+    };
   }
 
-  private async firstFetch(): Promise<[Mail[], string]> {
+  private async firstFetch(): Promise<MailChanges> {
     const profile: { historyId: string } = await this.answerOf<{ historyId: string }>(
       `${GMAIL_API}/profile`,
     );
@@ -538,7 +546,10 @@ export class GmailSource extends ApiMailSource {
     const ids: string[] = (await this.pages(list)).flatMap((page) =>
       (page.messages ?? []).map((message) => message.id),
     );
-    return [await this.mails(new Set(ids), { inboxOnly: false }), profile.historyId];
+    return {
+      mails: await this.mails(new Set(ids), { inboxOnly: false }),
+      cursor: profile.historyId,
+    };
   }
 
   async thread(thread: string): Promise<Mail[]> {

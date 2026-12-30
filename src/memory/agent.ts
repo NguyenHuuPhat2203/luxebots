@@ -122,6 +122,12 @@ function assertQuoted(who: Caller, quote: string): void {
   }
 }
 
+export interface Recollection {
+  readonly query?: string;
+  readonly about?: readonly string[];
+  readonly retired?: boolean;
+}
+
 export class AgentMemory {
   private readonly store: MemoryStore;
   private readonly entities: Entities;
@@ -143,12 +149,7 @@ export class AgentMemory {
     this.secrets = secrets;
   }
 
-  recall(
-    who: Caller,
-    query: string = "",
-    about: readonly string[] = [],
-    { retired = false }: { retired?: boolean } = {},
-  ): string {
+  recall(who: Caller, { query = "", about = [], retired = false }: Recollection = {}): string {
     if (about.length === 0 && query.trim() === "") return "error: give about or query";
     this.notes.sync();
     const linked: number[] = this.factsLinkedTo(about);

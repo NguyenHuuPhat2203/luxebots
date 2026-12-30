@@ -41,7 +41,11 @@ export class MemoryFeed {
     if (newPlan !== null) {
       harness.recordPlan(
         feature.id,
-        newPlan.tasks.map((task) => [task.id, String(task.role), task.files]),
+        newPlan.tasks.map((task) => ({
+          id: task.id,
+          role: String(task.role),
+          files: task.files,
+        })),
       );
     }
     for (const [offset, decision] of feature.decisions.slice(decisionCount).entries()) {

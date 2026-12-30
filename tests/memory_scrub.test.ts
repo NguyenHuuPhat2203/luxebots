@@ -48,7 +48,7 @@ test("test_remember_refuses_secrets_invisible_characters_and_orders_to_agents", 
     /^error: quote holds/,
   );
   assert.equal(
-    memory.agents.recall(DEVELOPER, "deploy"),
+    memory.agents.recall(DEVELOPER, { query: "deploy" }),
     NOTHING_RECALLED,
     "not even the topic it was about",
   );
