@@ -11,7 +11,6 @@ test("test_pieces_never_split_an_emoji_and_html_tags_only_whole_pairs", () => {
   assert.equal(parts.join(""), emoji);
   assert.ok(parts.every((x) => x.length <= LIMIT && !/[\ud800-\udbff]$/.test(x)));
 
-  // the edges of the cut: empty, exactly the limit, one over, no line end to cut at, CRLF, diacritics
   assert.deepEqual(splitForMessages("", LIMIT), []);
   assert.equal(splitForMessages("a".repeat(LIMIT), LIMIT).length, 1);
   assert.deepEqual(
@@ -38,7 +37,7 @@ test("test_pieces_never_split_an_emoji_and_html_tags_only_whole_pairs", () => {
     markdownToTelegramHtml("```py\nif a < b: **x**\n```"),
     "<pre>if a &lt; b: **x**\n</pre>",
   );
-  assert.equal(markdownToTelegramHtml("half **open and `code"), "half **open and `code"); // a draft cut mid-way
+  assert.equal(markdownToTelegramHtml("half **open and `code"), "half **open and `code");
   assert.equal(
     markdownToTelegramHtml("**Chào** _bạn_ `mã`"),
     "<b>Chào</b> <i>bạn</i> <code>mã</code>",
@@ -66,9 +65,9 @@ test("test_bot_calls_return_result_errors_name_telegrams_words_without_the_token
   assert.deepEqual(await bot.call("getMe", 5, { a: 1 }), { id: 1 });
   assert.equal(calls[0].url, `https://api.telegram.org/bot${TOKEN}/getMe`);
   assert.deepEqual(calls[0].body, { a: 1 });
-  await assert.rejects(bot.call("getMe"), (e: Error) => {
-    assert.ok(e instanceof OperatingSystemError);
-    assert.equal(e.message, "Telegram answered 401 Unauthorized");
+  await assert.rejects(bot.call("getMe"), (error: Error) => {
+    assert.ok(error instanceof OperatingSystemError);
+    assert.equal(error.message, "Telegram answered 401 Unauthorized");
     return true;
   });
   await assert.rejects(bot.call("getMe"), /Telegram answered 502$/);
@@ -76,13 +75,14 @@ test("test_bot_calls_return_result_errors_name_telegrams_words_without_the_token
   const down = new TelegramBot(TOKEN, (async () => {
     throw new Error("connect failed");
   }) as unknown as typeof fetch);
-  await assert.rejects(down.call("getMe"), (e: Error) => {
-    assert.ok(e instanceof OperatingSystemError && e.message.startsWith("Telegram unreachable"));
-    assert.ok(!e.message.includes(TOKEN));
+  await assert.rejects(down.call("getMe"), (error: Error) => {
+    assert.ok(
+      error instanceof OperatingSystemError && error.message.startsWith("Telegram unreachable"),
+    );
+    assert.ok(!error.message.includes(TOKEN));
     return true;
   });
 
-  // download: the path first, then the file
   const urls: string[] = [];
   const files = (async (url: string) => {
     urls.push(url);
@@ -98,11 +98,12 @@ test("test_bot_calls_return_result_errors_name_telegrams_words_without_the_token
     url.includes("/getFile")
       ? new Response(JSON.stringify({ result: { file_path: "x" } }))
       : new Response("", { status: 404, statusText: "Not Found" })) as unknown as typeof fetch);
-  await assert.rejects(gone.download("F1"), (e: Error) => {
+  await assert.rejects(gone.download("F1"), (error: Error) => {
     assert.ok(
-      e instanceof OperatingSystemError && e.message.startsWith("Telegram file not downloaded"),
+      error instanceof OperatingSystemError &&
+        error.message.startsWith("Telegram file not downloaded"),
     );
-    assert.ok(!e.message.includes(TOKEN));
+    assert.ok(!error.message.includes(TOKEN));
     return true;
   });
 });
