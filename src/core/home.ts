@@ -2,14 +2,9 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { userInfo } from "node:os";
 import path from "node:path";
-import {
-  compareCodePoints,
-  errorText,
-  isFile,
-  relativeTo,
-  resolveReal,
-  sha256Hex,
-} from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import { isFile, relativeTo, resolveReal, sha256Hex } from "../std/files.ts";
+import { compareCodePoints } from "../std/text.ts";
 import { isNoteName } from "./notes_journal.ts";
 
 const SYSTEM_SID = "*S-1-5-18";

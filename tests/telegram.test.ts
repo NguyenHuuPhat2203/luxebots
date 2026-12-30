@@ -5,7 +5,8 @@ import {
   markdownToTelegramHtml,
   TelegramBot,
 } from "../src/integrations/telegram.ts";
-import { SystemFailureError, splitForMessages } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/errors.ts";
+import { splitForMessages } from "../src/std/text.ts";
 
 const TOKEN = "123:SECRET-TOKEN";
 

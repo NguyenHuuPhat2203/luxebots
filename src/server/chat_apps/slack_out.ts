@@ -1,5 +1,6 @@
 import { SlackError, type WebApi } from "../../integrations/slack_bot.ts";
-import { errorText, isSystemFailure, type Json } from "../../std/compat.ts";
+import { errorText, isSystemFailure } from "../../std/errors.ts";
+import type { Json } from "../../std/values.ts";
 import { dropOldest } from "./bounded.ts";
 import { LiveMessage, type LiveMessagePort, LiveMessages, STOP_BUTTON_ID } from "./live_message.ts";
 

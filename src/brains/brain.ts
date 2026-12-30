@@ -8,7 +8,7 @@ import {
   type Usage,
 } from "../core/domain.ts";
 import { abortError } from "../std/aio.ts";
-import { decimals, textOf } from "../std/compat.ts";
+import { decimals, textOf } from "../std/text.ts";
 
 export class BrainError extends Error {
   override name: string = "BrainError";

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { type Attachment, asImageType } from "../../core/domain.ts";
-import { isDir, resolveReal } from "../../std/compat.ts";
+import { isDir, resolveReal } from "../../std/files.ts";
 
 export interface EditorMessage {
   role?: unknown;
@@ -26,10 +26,6 @@ const IMAGE_DATA_URL = /^data:(image\/[\p{L}\p{N}_.+-]+);base64,(.+)/su;
 const CHAT_HASH_LENGTH = 8;
 
 const textsByMessage: WeakMap<EditorMessage, string> = new WeakMap();
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 function joinedText(message: EditorMessage): string {
   const content: unknown = message.content;

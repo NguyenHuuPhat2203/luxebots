@@ -1,5 +1,5 @@
 import type { GitProvider, MergeRequest, MergeRequestState } from "../core/wire.ts";
-import type { Json } from "../std/compat.ts";
+import type { Json } from "../std/values.ts";
 import {
   arrayOf,
   type FailedJob,

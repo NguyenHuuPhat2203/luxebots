@@ -8,8 +8,9 @@ import {
   scrubToken,
 } from "../integrations/git_contract.ts";
 import { PROVIDERS, parseRemote, realHosts } from "../integrations/git_host.ts";
-import { InvalidValueError, isFile, readJson, writeJson } from "../std/compat.ts";
-import { isJsonObject } from "../std/stored_files.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { isFile, readJson, writeJson } from "../std/files.ts";
+import { isRecord } from "../std/values.ts";
 import { Secrets } from "./secrets.ts";
 import type { GitHostStatus, GitProvider, GitRemoteView, GitStatus } from "./wire.ts";
 
@@ -95,7 +96,7 @@ function parsePollInterval(value: unknown): number {
 }
 
 function parseHost(entry: unknown): SavedHost | null {
-  if (!isJsonObject(entry) || typeof entry.url !== "string") return null;
+  if (!isRecord(entry) || typeof entry.url !== "string") return null;
   return {
     url: entry.url.replace(/\/+$/, ""),
     user: typeof entry.user === "string" ? entry.user : "",
@@ -105,7 +106,7 @@ function parseHost(entry: unknown): SavedHost | null {
 
 function parseHosts(value: unknown): SavedHosts {
   const hosts: SavedHosts = {};
-  if (!isJsonObject(value)) return hosts;
+  if (!isRecord(value)) return hosts;
   for (const provider of PROVIDER_NAMES) {
     const host = parseHost(value[provider]);
     if (host !== null) hosts[provider] = host;
@@ -116,7 +117,7 @@ function parseHosts(value: unknown): SavedHosts {
 function loadStored(file: string): StoredFile {
   if (!isFile(file)) return { on: true, pollIntervalS: DEFAULT_POLL_S, hosts: {} };
   const contents = readJson<unknown>(file, null);
-  if (!isJsonObject(contents)) {
+  if (!isRecord(contents)) {
     throw new InvalidValueError(`${file}: expected a JSON object`);
   }
   return {

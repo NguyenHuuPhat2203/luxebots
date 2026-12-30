@@ -1,7 +1,7 @@
 import type { TurnEnding } from "../core/wire.ts";
 import { isAbort, Lock, type TaskHandle, untilAborted } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { getOrCreate } from "../std/compat.ts";
+import { getOrCreate } from "../std/values.ts";
 
 const ENDED_SEVERITY: Readonly<Record<TurnEnding, number>> = { done: 0, stopped: 1, failed: 2 };
 

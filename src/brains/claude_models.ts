@@ -7,7 +7,8 @@ import {
 import { ALIASES, EFFORTS } from "../core/domain.ts";
 import type { ModelChoice, ModelsBody } from "../core/wire.ts";
 import { withTimeout } from "../std/aio.ts";
-import { errorText, unixNow } from "../std/compat.ts";
+import { unixNow } from "../std/dates.ts";
+import { errorText } from "../std/errors.ts";
 import type { ClaudeAuth } from "./auth.ts";
 import { hostEnv } from "./claude_cli.ts";
 

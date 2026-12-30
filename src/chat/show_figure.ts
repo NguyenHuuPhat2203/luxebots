@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { type HarnessTool, newHarnessTool } from "../core/domain.ts";
-import { isFile, relativeTo, resolveReal } from "../std/compat.ts";
+import { isFile, relativeTo, resolveReal } from "../std/files.ts";
 import {
   asPicture,
   diagramProblem,

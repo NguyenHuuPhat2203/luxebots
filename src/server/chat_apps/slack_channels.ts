@@ -1,6 +1,6 @@
 import type { Seat } from "../../chat/seats.ts";
 import type { WebApi } from "../../integrations/slack_bot.ts";
-import { errorText, isSystemFailure } from "../../std/compat.ts";
+import { errorText, isSystemFailure } from "../../std/errors.ts";
 import { dropOldest, rememberBounded } from "./bounded.ts";
 import { WORK_ONLY, withoutMention } from "./chat_bridge.ts";
 import { GuestLimiter } from "./guest_limiter.ts";

@@ -1,6 +1,6 @@
 import type { NonNullableUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { Usage } from "../core/domain.ts";
-import type { Json } from "../std/compat.ts";
+import type { Json } from "../std/values.ts";
 
 export const MCP_PREFIX: string = "mcp__luxebots__";
 export const SHELL_TOOL: string = "Bash";

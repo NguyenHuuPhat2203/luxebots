@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { hourlyLookup, isOlderVersion, versionIn } from "../core/release.ts";
 import type { ClaudeCodeView } from "../core/wire.ts";
-import { isFile, which } from "../std/compat.ts";
+import { isFile, which } from "../std/files.ts";
 import { runToEnd } from "../std/proc.ts";
 
 export const MIN_CLAUDE: string = "2.1.330";

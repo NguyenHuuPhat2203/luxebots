@@ -1,4 +1,4 @@
-import { InvalidValueError } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
 import type { Entities } from "./entities.ts";
 import type { MemoryStore } from "./memory_store.ts";
 import {

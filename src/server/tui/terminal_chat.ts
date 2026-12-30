@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
-import { errorText } from "../../std/compat.ts";
+import { errorText } from "../../std/errors.ts";
 import { ChatTranscriber, verbs } from "../lines.ts";
 import { ApiError, type Client, type LiveStream } from "./client.ts";
 import { SlipDock } from "./dock.ts";

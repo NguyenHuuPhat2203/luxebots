@@ -2,7 +2,7 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import type { ShellWatch } from "../core/domain.ts";
 import { type ShadowWindow, type ShellChange, ShellChangeWatcher } from "../repo/shadow.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 
 export type ShellFile = ShellChange & { replace: boolean };
 

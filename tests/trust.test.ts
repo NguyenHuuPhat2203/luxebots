@@ -14,7 +14,7 @@ import * as checks from "../src/repo/checks.ts";
 import { NOT_TRUSTED, Trust } from "../src/repo/trust.ts";
 import { type Project, shapedBy } from "../src/server/project.ts";
 import { answer } from "../src/server/slips.ts";
-import { InvalidValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 import { BASH, eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
 import { temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";

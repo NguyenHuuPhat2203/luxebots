@@ -19,7 +19,8 @@ import {
   utcIso,
 } from "../src/mail/source.ts";
 import { inboxCommand } from "../src/server/commands/inbox.ts";
-import { type Json, readJson } from "../src/std/compat.ts";
+import { readJson } from "../src/std/files.ts";
+import type { Json } from "../src/std/values.ts";
 import { homeWith, ScriptedMailSource, temporaryFolder } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean][]): BrainResult {

@@ -1,5 +1,5 @@
 import type { Secrets } from "../core/secrets.ts";
-import type { Json } from "../std/compat.ts";
+import type { Json } from "../std/values.ts";
 import { bearerGet, idClaims, OAuth, type OAuthOptions, type TokenReply } from "./oauth.ts";
 
 export const GRAPH_API: string = "https://graph.microsoft.com/v1.0";

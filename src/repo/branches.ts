@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
 import type { GitAct } from "../core/wire.ts";
-import { errorText, listFiles } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import { listFiles } from "../std/text.ts";
 import { isId, isRef, uncommittedFiles } from "./history.ts";
 import { gitOutput, isSafeRef, isSafeRemote } from "./repo.ts";
 import {

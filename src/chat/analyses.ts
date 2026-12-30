@@ -1,4 +1,4 @@
-import { readJson, writeJson } from "../std/compat.ts";
+import { readJson, writeJson } from "../std/files.ts";
 
 export class Analyses {
   private readonly file: string;

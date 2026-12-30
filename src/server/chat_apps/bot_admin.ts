@@ -1,6 +1,6 @@
 import type { Secrets } from "../../core/secrets.ts";
 import type { BotStatus } from "../../core/wire.ts";
-import { errorText, isSystemFailure } from "../../std/compat.ts";
+import { errorText, isSystemFailure } from "../../std/errors.ts";
 import { splitWords } from "../commands/part.ts";
 import { APP_ARGS } from "../commands/table.ts";
 import type { AccessRequest, Account, BotFile } from "./bot_file.ts";

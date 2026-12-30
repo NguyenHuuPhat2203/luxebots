@@ -2,7 +2,7 @@ import type { StopContext } from "../core/domain.ts";
 import { type CheckResult, checksFileIn, checksText } from "../core/flow.ts";
 import * as checks from "../repo/checks.ts";
 import { fingerprint } from "../repo/repo.ts";
-import { InvalidValueError } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
 
 const CHECK_ROUNDS = 3;
 

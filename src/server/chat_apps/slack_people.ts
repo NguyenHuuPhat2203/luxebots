@@ -1,6 +1,6 @@
 import type { Attachment } from "../../core/domain.ts";
 import type { WebApi } from "../../integrations/slack_bot.ts";
-import { isSystemFailure } from "../../std/compat.ts";
+import { isSystemFailure } from "../../std/errors.ts";
 import { MAX_IMAGE_BYTES } from "../images.ts";
 import { DirectMessageCache, dropOldest } from "./bounded.ts";
 import { type AttachedFile, downloadImages } from "./image_download.ts";

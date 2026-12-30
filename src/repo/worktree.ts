@@ -13,7 +13,8 @@ import path from "node:path";
 import { type PushAuth, scrubToken } from "../integrations/git_contract.ts";
 import { PROVIDERS } from "../integrations/git_host.ts";
 import { isAbort } from "../std/aio.ts";
-import { errorText, isDir, isFile, relativeTo, resolveReal, which } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import { isDir, isFile, relativeTo, resolveReal, which } from "../std/files.ts";
 import { runToEnd } from "../std/proc.ts";
 import { gitExecutable, gitOutput, isSafeRef, isSafeRemote, SAFE_GIT_FLAGS } from "./repo.ts";
 

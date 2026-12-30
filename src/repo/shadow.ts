@@ -3,7 +3,7 @@ import { copyFileSync, type Dirent, existsSync, mkdirSync, rmSync, writeFileSync
 import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { Lock } from "../std/aio.ts";
-import { relativeTo, resolveReal } from "../std/compat.ts";
+import { relativeTo, resolveReal } from "../std/files.ts";
 import { gitExecutable, SAFE_GIT_FLAGS } from "./repo.ts";
 
 export interface ShellChange {

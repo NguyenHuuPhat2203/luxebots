@@ -1,4 +1,4 @@
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 
 export interface WebSocketLike {
   send(data: string): void;

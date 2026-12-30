@@ -27,7 +27,8 @@ import {
 import type { ApiError } from "./server/tui/client.ts";
 import type { Terminal, TerminalInput } from "./server/tui/screen.ts";
 import { withTimeout } from "./std/aio.ts";
-import { errorText, InvalidValueError, resolveReal } from "./std/compat.ts";
+import { errorText, InvalidValueError } from "./std/errors.ts";
+import { resolveReal } from "./std/files.ts";
 import { openBrowser } from "./std/proc.ts";
 
 export type { Personal } from "./server/compose.ts";

@@ -11,15 +11,10 @@ import {
 } from "node:fs";
 import path from "node:path";
 import type { CodeFileBody } from "../core/wire.ts";
-import {
-  compareCodePoints,
-  errorText,
-  isFile,
-  isSystemFailure,
-  relativeTo,
-  resolveReal,
-} from "../std/compat.ts";
+import { errorText, isSystemFailure } from "../std/errors.ts";
+import { isFile, relativeTo, resolveReal } from "../std/files.ts";
 import { recycle } from "../std/proc.ts";
+import { compareCodePoints } from "../std/text.ts";
 import { forgetFileList, ignoredData, listRepoFiles } from "./repo.ts";
 
 const MAX_TEXT_FILE_BYTES: number = 1_000_000;

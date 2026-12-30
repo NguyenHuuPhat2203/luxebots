@@ -8,7 +8,7 @@ import {
   Web,
   type WebSocketLike,
 } from "../src/integrations/slack_bot.ts";
-import { SystemFailureError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/errors.ts";
 
 const BOT = "xoxb-SECRET-BOT-TOKEN";
 const APP = "xapp-SECRET-APP-TOKEN";

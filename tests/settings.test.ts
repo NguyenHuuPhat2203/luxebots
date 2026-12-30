@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Settings } from "../src/core/settings.ts";
-import { InvalidValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 
 const fileWith = (content: string): string => {

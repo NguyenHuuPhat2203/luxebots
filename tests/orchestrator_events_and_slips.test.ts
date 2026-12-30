@@ -42,7 +42,7 @@ import {
 } from "../src/orchestrator/state.ts";
 import { EventStore, FeatureChats, type FeatureSpan } from "../src/orchestrator/store.ts";
 import { scorecard } from "../src/reports/stats.ts";
-import { InvalidValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
 
 const SPEC: FeatureSpec = {

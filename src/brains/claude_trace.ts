@@ -3,7 +3,8 @@ import type { FileEditOutput, FileWriteOutput } from "@anthropic-ai/claude-agent
 import type { TraceListener } from "../core/domain.ts";
 import { describeForHumans, newTraceEvent } from "../core/domain.ts";
 import { viewOf } from "../repo/widgets.ts";
-import { type Json, splitLines, textOf } from "../std/compat.ts";
+import { splitLines, textOf } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
 import { clipText, resultEvent, runCost, TRACE_SNIPPET_CHARS, toolResultInput } from "./brain.ts";
 import {
   holdsAnything,

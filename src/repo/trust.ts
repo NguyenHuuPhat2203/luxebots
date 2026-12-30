@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { CHECKS_FILE } from "../core/flow.ts";
-import { isFile, sha256Hex } from "../std/compat.ts";
-import { isJsonObject, type JsonObject } from "../std/stored_files.ts";
+import { isFile, sha256Hex } from "../std/files.ts";
+import { isRecord, type Json } from "../std/values.ts";
 import { CachedJsonFile, readOnceSettled, type Stamped } from "./cache.ts";
 
 interface Saved {
@@ -20,15 +20,15 @@ export const NOT_TRUSTED: string =
   "this folder is not trusted yet: its CLAUDE.md, .claude/ and checks are left out, and what" +
   " executes waits for your OK. /trust shows what it holds; /trust on uses it.";
 
-function asRecord(value: unknown): JsonObject {
-  return isJsonObject(value) ? value : {};
+function asRecord(value: unknown): Json {
+  return isRecord(value) ? value : {};
 }
 
 function asList(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-function recordInFile(file: string): JsonObject {
+function recordInFile(file: string): Json {
   try {
     return asRecord(JSON.parse(readFileSync(file, "utf-8")));
   } catch {

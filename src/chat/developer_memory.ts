@@ -3,7 +3,7 @@ import type { NotesJournal } from "../core/notes_journal.ts";
 import type { UiLog } from "../core/uilog.ts";
 import { Caller, type Memory } from "../memory/index.ts";
 import { memoryTools } from "../memory/tools.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import type { Approvals } from "./approvals.ts";
 import { searchChatsTool } from "./chat_search.ts";
 import { policyOf, type Seat } from "./seats.ts";

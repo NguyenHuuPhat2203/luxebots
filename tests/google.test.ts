@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { GoogleAuth, GoogleError, googleGet } from "../src/mail/google.ts";
-import { SystemFailureError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/errors.ts";
 import { tmpSecrets } from "./support/helpers.ts";
 
 const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";

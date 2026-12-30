@@ -37,15 +37,10 @@ import * as checks from "../repo/checks.ts";
 import { repoMap } from "../repo/repo.ts";
 import { TaskUndo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep, Slots } from "../std/aio.ts";
-import {
-  compactNumber,
-  decimals,
-  errorText,
-  InvalidValueError,
-  type Json,
-  relativeTo,
-  resolveReal,
-} from "../std/compat.ts";
+import { errorText, InvalidValueError } from "../std/errors.ts";
+import { relativeTo, resolveReal } from "../std/files.ts";
+import { compactNumber, decimals } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
 import { apartNote, type Conductor, type Holder, taskHolder } from "./conductor.ts";
 import { criterionLine, undoneText } from "./slips.ts";
 import {

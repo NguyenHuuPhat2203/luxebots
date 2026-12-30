@@ -1,5 +1,6 @@
-import { decimals, readJson, writeJson } from "../std/compat.ts";
-import { fileStamp, isJsonObject, type JsonObject } from "../std/stored_files.ts";
+import { fileStamp, readJson, writeJson } from "../std/files.ts";
+import { decimals } from "../std/text.ts";
+import { isRecord, type Json } from "../std/values.ts";
 import {
   type Alias,
   type Approval,
@@ -56,54 +57,54 @@ function textOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function roleEntries(contents: JsonObject): [string, unknown][] {
+function roleEntries(contents: Json): [string, unknown][] {
   const rolesEntry: unknown = contents.roles;
-  if (isJsonObject(rolesEntry) && Object.values(rolesEntry).every(isJsonObject)) {
+  if (isRecord(rolesEntry) && Object.values(rolesEntry).every(isRecord)) {
     return Object.entries(rolesEntry);
   }
   return Object.entries(contents).filter(([name]) => !LEGACY_SWITCH_NAMES.has(name));
 }
 
-function parseRoles(contents: JsonObject): Record<string, SavedRole> {
+function parseRoles(contents: Json): Record<string, SavedRole> {
   const roles: Record<string, SavedRole> = {};
   for (const [name, saved] of roleEntries(contents)) {
-    if (!isJsonObject(saved)) continue;
+    if (!isRecord(saved)) continue;
     roles[name] = { model: textOrNull(saved.model), effort: textOrNull(saved.effort) };
   }
   return roles;
 }
 
-function fieldOf(contents: JsonObject, section: string, field: string): unknown {
+function fieldOf(contents: Json, section: string, field: string): unknown {
   const value: unknown = contents[section];
-  return isJsonObject(value) ? value[field] : undefined;
+  return isRecord(value) ? value[field] : undefined;
 }
 
-function textField(contents: JsonObject, section: string, field: string): string | null {
+function textField(contents: Json, section: string, field: string): string | null {
   return textOrNull(fieldOf(contents, section, field));
 }
 
-function positiveField(contents: JsonObject, section: string, field: string): number | null {
+function positiveField(contents: Json, section: string, field: string): number | null {
   const value: unknown = fieldOf(contents, section, field);
   return typeof value === "number" && value > 0 ? value : null;
 }
 
-function flowsSection(contents: JsonObject): SettingsData["flows"] {
+function flowsSection(contents: Json): SettingsData["flows"] {
   const saved: unknown = fieldOf(contents, "flows", "on");
   return saved === true || saved === "true" ? { on: true } : undefined;
 }
 
-function approvalSection(contents: JsonObject): SettingsData["approval"] {
+function approvalSection(contents: Json): SettingsData["approval"] {
   const mode = textField(contents, "approval", "mode");
   if (mode === null) return undefined;
   return { mode: mode === LEGACY_EXEC_MODE ? "exec" : mode };
 }
 
-function parallelSection(contents: JsonObject): SettingsData["parallel"] {
+function parallelSection(contents: Json): SettingsData["parallel"] {
   const agents = positiveField(contents, "parallel", "agents");
   return agents !== null && Number.isInteger(agents) ? { agents } : undefined;
 }
 
-function parseSwitches(contents: JsonObject): Omit<SettingsData, "roles"> {
+function parseSwitches(contents: Json): Omit<SettingsData, "roles"> {
   const ttl = textField(contents, "cache", "ttl");
   const model = textField(contents, "watchdog", "model");
   return {
@@ -115,7 +116,7 @@ function parseSwitches(contents: JsonObject): Omit<SettingsData, "roles"> {
   };
 }
 
-function parseSettings(contents: JsonObject): SettingsData {
+function parseSettings(contents: Json): SettingsData {
   const cost = positiveField(contents, "cost", "usd");
   const daily = positiveField(contents, "daily", "usd");
   return {
@@ -260,7 +261,7 @@ export class Settings {
     const stamp: string | null = fileStamp(this.file);
     if (this.cached !== null && this.cached.stamp === stamp) return this.cached.data;
     const contents: unknown = readJson<unknown>(this.file, {});
-    const data: SettingsData = parseSettings(isJsonObject(contents) ? contents : {});
+    const data: SettingsData = parseSettings(isRecord(contents) ? contents : {});
     this.cached = { stamp, data };
     return data;
   }

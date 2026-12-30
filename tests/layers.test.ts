@@ -3,21 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-const PACKAGES = new Set(["memory", "orchestrator", "server"]);
+const PACKAGES = new Set(["std", "memory", "orchestrator", "server"]);
 const LAYERS: Set<string>[] = [
-  new Set([
-    "core/wire",
-    "std/aio",
-    "std/compat",
-    "std/csv",
-    "std/difflib",
-    "std/redact",
-    "std/seal",
-    "std/stored_files",
-    "std/xlsx",
-    "core/defaults",
-    "repo/file_kinds",
-  ]),
+  new Set(["core/defaults", "core/wire", "repo/file_kinds", "std"]),
   new Set([
     "agents/model_output",
     "chat/figure_formats",
@@ -25,8 +13,6 @@ const LAYERS: Set<string>[] = [
     "integrations/chat_transport",
     "integrations/git_contract",
     "repo/cache",
-    "std/proc",
-    "std/web_call",
   ]),
   new Set([
     "chat/figure_edits",
@@ -48,8 +34,6 @@ const LAYERS: Set<string>[] = [
     "repo/sqlite",
     "repo/undo",
     "repo/widgets",
-    "std/processes",
-    "std/toml",
   ]),
   new Set([
     "brains/claude_cli",
@@ -66,7 +50,6 @@ const LAYERS: Set<string>[] = [
     "repo/files",
     "repo/shadow",
     "repo/tables",
-    "std/background",
   ]),
   new Set([
     "brains/auth",
@@ -214,7 +197,7 @@ test("test_cli_ts_is_in_the_ui_layer_it_may_import_ui_and_every_inner_layer_and_
   );
   assert.equal(brokenImports("chat/lobby.ts", `import { c } from "../cli.ts";`).length, 1);
   assert.equal(
-    brokenImports("std/aio.ts", `import { b } from "./background.ts";`).length,
+    brokenImports("core/flow.ts", `import { d } from "./domain.ts";`).length,
     1,
     "one folder is not one layer: a file may not import a later file of its own folder",
   );

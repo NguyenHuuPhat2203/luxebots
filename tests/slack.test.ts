@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connect, deliver, type Post, postNote } from "../src/integrations/slack.ts";
-import { InvalidValueError, SystemFailureError } from "../src/std/compat.ts";
+import { InvalidValueError, SystemFailureError } from "../src/std/errors.ts";
 
 const URL = "https://hooks.slack.com/services/T0/B0/SECRET";
 

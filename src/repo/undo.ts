@@ -8,8 +8,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { isFile, relativeTo, resolveReal, sha256Hex } from "../std/compat.ts";
 import { type Edit, type FileDiff, SequenceMatcher } from "../std/difflib.ts";
+import { isFile, relativeTo, resolveReal, sha256Hex } from "../std/files.ts";
 import { CachedJsonFile, isSettled, stampOf } from "./cache.ts";
 
 interface KeptFile {

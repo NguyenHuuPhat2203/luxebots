@@ -22,7 +22,7 @@ import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import type { Trust } from "../repo/trust.ts";
 import { isAbort, type TaskHandle } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import type { Analyses } from "./analyses.ts";
 import { type Approvals, isToolKey } from "./approvals.ts";
 import type { Changes } from "./changes.ts";

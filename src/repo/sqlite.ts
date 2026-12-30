@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite";
 import type { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import { launch, runToEnd, stopProcessTree, whenExited } from "../std/proc.ts";
 import { endingIn, SQLITE_EXTENSIONS } from "./file_kinds.ts";
 

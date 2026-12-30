@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { User } from "../../core/users.ts";
-import { unixNow } from "../../std/compat.ts";
-import { type EditorMessage, isRecord, messageText } from "./messages.ts";
+import { unixNow } from "../../std/dates.ts";
+import { isRecord } from "../../std/values.ts";
+import { type EditorMessage, messageText } from "./messages.ts";
 import type { OutCall, ToolDef } from "./tools.ts";
 
 const MODEL_NAME = "luxebots";

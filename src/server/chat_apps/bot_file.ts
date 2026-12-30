@@ -1,5 +1,6 @@
 import type { BotStatus, SlipMessage } from "../../core/wire.ts";
-import { readJson, unixNow, writeJson } from "../../std/compat.ts";
+import { unixNow } from "../../std/dates.ts";
+import { readJson, writeJson } from "../../std/files.ts";
 
 export interface Account {
   name: string;

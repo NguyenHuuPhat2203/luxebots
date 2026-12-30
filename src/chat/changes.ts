@@ -13,7 +13,8 @@ import type {
 } from "../core/wire.ts";
 import * as checks from "../repo/checks.ts";
 import { endingsText, TaskUndo } from "../repo/undo.ts";
-import { isDir, unixNow } from "../std/compat.ts";
+import { unixNow } from "../std/dates.ts";
+import { isDir } from "../std/files.ts";
 import { changeSlip } from "./change_slip.ts";
 import {
   type ChangeCloser,

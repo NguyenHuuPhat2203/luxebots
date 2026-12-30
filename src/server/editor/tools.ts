@@ -4,7 +4,7 @@ import path from "node:path";
 import { MCP_PREFIX } from "../../brains/claude_values.ts";
 import { type HarnessTool, newHarnessTool, Toolkit } from "../../core/domain.ts";
 import { withTimeout } from "../../std/aio.ts";
-import type { Json } from "../../std/compat.ts";
+import type { Json } from "../../std/values.ts";
 
 export const EDITOR_CALL_WAIT_MS = 600_000;
 const CALL_SETTLE_MS = 500;

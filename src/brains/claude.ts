@@ -20,7 +20,8 @@ import {
 import { memoryDir } from "../core/home.ts";
 import { type McpConfig, RESERVED } from "../core/mcp.ts";
 import { abortError } from "../std/aio.ts";
-import { errorText, readJson, writeJson } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import { readJson, writeJson } from "../std/files.ts";
 import { Brain, BrainError, UnsupportedRequestError } from "./brain.ts";
 import { type ClaudeCli, hostEnv } from "./claude_cli.ts";
 import {

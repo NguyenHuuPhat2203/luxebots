@@ -4,11 +4,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Slots, withTimeout } from "../std/aio.ts";
-import { comparePaths, type Json } from "../std/compat.ts";
+import { comparePaths } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
+import { isRecord } from "../std/values.ts";
 import { CALENDAR_API, GMAIL_API, GoogleError } from "./google.ts";
 import { GRAPH_API, type GraphPage } from "./microsoft_graph.ts";
 import { addresses, bytesText, decodeWords, htmlText } from "./mime.ts";
-import { isRecord } from "./oauth.ts";
 
 const FIRST_FETCH_DAYS: number = 3;
 const MCP_ANSWER_TIMEOUT_MS: number = 20_000;

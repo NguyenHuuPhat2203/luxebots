@@ -1,6 +1,7 @@
 import type { Attachment, AUTO, Effort } from "../core/domain.ts";
 import type { PdfSpot, QueuePause, QueueView, TurnEnding } from "../core/wire.ts";
-import { getOrCreate, readJson, writeJson } from "../std/compat.ts";
+import { readJson, writeJson } from "../std/files.ts";
+import { getOrCreate } from "../std/values.ts";
 
 export interface QueueItem {
   id: string;

@@ -19,7 +19,7 @@ import { State } from "../src/orchestrator/state.ts";
 import { images } from "../src/server/editor/messages.ts";
 import { ASK_TOOL } from "../src/server/editor/picker.ts";
 import type { Project } from "../src/server/project.ts";
-import type { Json } from "../src/std/compat.ts";
+import type { Json } from "../src/std/values.ts";
 import { companyApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 

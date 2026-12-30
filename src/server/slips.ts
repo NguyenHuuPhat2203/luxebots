@@ -4,7 +4,8 @@ import { type GateOfTask, gateKey, gateOfKey } from "../core/flow.ts";
 import type { CopyTo, SlipMessage } from "../core/wire.ts";
 import { FLOWS_OFF } from "../orchestrator/orchestrator.ts";
 import { asGate, Gate, specFromDict, waitingGates } from "../orchestrator/state.ts";
-import { errorText, InvalidValueError, type Json } from "../std/compat.ts";
+import { errorText, InvalidValueError } from "../std/errors.ts";
+import type { Json } from "../std/values.ts";
 import { answerOf, SLIP, type Verb } from "./lines.ts";
 import type { Project } from "./project.ts";
 

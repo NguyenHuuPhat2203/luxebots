@@ -11,7 +11,8 @@ import {
   State,
 } from "../orchestrator/state.ts";
 import type { FeatureSpan } from "../orchestrator/store.ts";
-import { compareCodePoints, decimals, isoDate } from "../std/compat.ts";
+import { isoDate } from "../std/dates.ts";
+import { compareCodePoints, decimals } from "../std/text.ts";
 
 const AUTHOR_OF_GATE: Record<string, string> = { spec: "business-analyst", plan: "tech-lead" };
 const WEEKS_LISTED = 6;

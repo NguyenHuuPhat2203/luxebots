@@ -1,5 +1,5 @@
 import { type Attachment, asImageType } from "../../core/domain.ts";
-import { SystemFailureError } from "../../std/compat.ts";
+import { SystemFailureError } from "../../std/errors.ts";
 import { MAX_ATTACHMENTS, MAX_IMAGE_BYTES } from "../images.ts";
 
 const BYTES_PER_MEGABYTE = 1024 * 1024;

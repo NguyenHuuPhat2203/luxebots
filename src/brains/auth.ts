@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import type { Secrets } from "../core/secrets.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import { openConsole, runToEnd, stopProcessTree, whenExited } from "../std/proc.ts";
 import { ClaudeCli } from "./claude_cli.ts";
 

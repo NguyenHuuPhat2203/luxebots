@@ -8,7 +8,8 @@ import {
   Web,
   type WebApi,
 } from "../../integrations/slack_bot.ts";
-import { errorText, type Json, SystemFailureError } from "../../std/compat.ts";
+import { errorText, SystemFailureError } from "../../std/errors.ts";
+import type { Json } from "../../std/values.ts";
 import { rejectTarget, type Verb } from "../lines.ts";
 import type { SavedSlip } from "./bot_file.ts";
 import {
@@ -199,7 +200,9 @@ export class SlackChat extends ChatBridge<string> {
     this.makeSocket =
       dependencies.socket ??
       ((token: string, onEvent: (type: string, payload: Json) => Json | undefined): SocketApi =>
-        new Socket(token, onEvent));
+        new Socket(token, onEvent, {
+          onError: (error: unknown): void => this.fail("event", errorText(error)),
+        }));
     this.clock = dependencies.clock ?? ((): number => performance.now());
     this.token = this.adoptStoredTokens();
     const tokens: SlackTokens | null = completeTokens(this.token);

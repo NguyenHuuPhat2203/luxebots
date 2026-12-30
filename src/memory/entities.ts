@@ -1,6 +1,7 @@
 import path from "node:path";
 import { FEATURE_ID_PATTERN, KEBAB_CASE_NAME } from "../core/domain.ts";
-import { InvalidValueError, isFile, relativeTo, resolveReal } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { isFile, relativeTo, resolveReal } from "../std/files.ts";
 import { FileHashes } from "./file_hashes.ts";
 import type { MemoryStore } from "./memory_store.ts";
 import {

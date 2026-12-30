@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { isSystemFailure, sha256Hex } from "../std/compat.ts";
+import { isSystemFailure } from "../std/errors.ts";
+import { sha256Hex } from "../std/files.ts";
 import { splitId } from "./model.ts";
 import type { AboutName } from "./rows.ts";
 

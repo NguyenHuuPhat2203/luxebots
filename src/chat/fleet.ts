@@ -1,6 +1,6 @@
 import type { RequestLive, TraceEvent, TraceListener } from "../core/domain.ts";
 import type { RunState } from "../core/wire.ts";
-import { getOrCreate } from "../std/compat.ts";
+import { getOrCreate } from "../std/values.ts";
 
 export interface SubagentView {
   readonly id: string;

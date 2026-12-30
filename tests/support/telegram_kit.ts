@@ -4,7 +4,7 @@ import type { FakeBrain } from "../../src/brains/brain.ts";
 import type { BotApi } from "../../src/server/chat_apps/telegram_chat.ts";
 import type { Project } from "../../src/server/project.ts";
 import { sleep } from "../../src/std/aio.ts";
-import { SystemFailureError } from "../../src/std/compat.ts";
+import { SystemFailureError } from "../../src/std/errors.ts";
 import { fakeHub, type Json, personalApp, writeBotFile } from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
 

@@ -13,7 +13,7 @@ import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { ChatTranscriber } from "../src/server/lines.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
-import type { Json } from "../src/std/compat.ts";
+import type { Json } from "../src/std/values.ts";
 import { eventually } from "./support/hand.ts";
 import {
   companyApp,

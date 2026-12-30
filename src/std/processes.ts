@@ -1,6 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { cpus, freemem, totalmem } from "node:os";
-import type { UsageBody, UsageRow } from "../core/wire.ts";
 import { runToEnd } from "./proc.ts";
 
 export interface ProcessInfo {
@@ -9,6 +8,21 @@ export interface ProcessInfo {
   readonly ramBytes: number;
   readonly cpuMs: number;
   readonly commandLine: string;
+}
+
+export interface ProcessGroupUsage {
+  name: string;
+  cpu: number;
+  ramBytes: number;
+}
+
+export interface UsageReading {
+  rows: ProcessGroupUsage[];
+  more: number;
+  cpu: number | null;
+  ramBytes: number;
+  totalBytes: number;
+  freeBytes: number;
 }
 
 const ANSWER_TIMEOUT_MS: number = 15_000;
@@ -177,8 +191,11 @@ function cpuPercentOf(entry: ProcessInfo, before: EarlierLook | null): number {
   return Math.max(0, ((entry.cpuMs - earlierMs) / before.elapsedMs / before.cores) * 100);
 }
 
-function rowsOf(processes: readonly ProcessInfo[], before: EarlierLook | null): UsageRow[] {
-  const rows = new Map<string, UsageRow>();
+function rowsOf(
+  processes: readonly ProcessInfo[],
+  before: EarlierLook | null,
+): ProcessGroupUsage[] {
+  const rows = new Map<string, ProcessGroupUsage>();
   for (const entry of processes) {
     const name = displayNameOf(entry.commandLine);
     const row = rows.get(name) ?? { name, cpu: 0, ramBytes: 0 };
@@ -191,7 +208,7 @@ function rowsOf(processes: readonly ProcessInfo[], before: EarlierLook | null): 
   return [...rows.values()].sort((first, second) => second.ramBytes - first.ramBytes);
 }
 
-function totalOf(rows: readonly UsageRow[], field: "cpu" | "ramBytes"): number {
+function totalOf(rows: readonly ProcessGroupUsage[], field: "cpu" | "ramBytes"): number {
   return rows.reduce((sum, row) => sum + row[field], 0);
 }
 
@@ -199,7 +216,7 @@ export function usageOf(
   all: readonly ProcessInfo[],
   root: number,
   before: EarlierLook | null,
-): Pick<UsageBody, "rows" | "more" | "cpu" | "ramBytes"> | null {
+): Pick<UsageReading, "rows" | "more" | "cpu" | "ramBytes"> | null {
   const descendants = descendantsOf(all, root);
   if (descendants.length === 0) return null;
   const rows = rowsOf(descendants, before);
@@ -222,16 +239,16 @@ interface Look {
 export class MachineUsage {
   private readonly lister: Lister = new Lister();
   private lastLook: Look | null = null;
-  private pending: Promise<UsageBody | null> | null = null;
+  private pending: Promise<UsageReading | null> | null = null;
 
-  view(): Promise<UsageBody | null> {
+  view(): Promise<UsageReading | null> {
     this.pending ??= this.read().finally((): void => {
       this.pending = null;
     });
     return this.pending;
   }
 
-  private async read(): Promise<UsageBody | null> {
+  private async read(): Promise<UsageReading | null> {
     const all = await this.lister.list();
     const before = this.earlierLook(all);
     const others = all.filter((entry) => !entry.commandLine.includes(PROCESS_QUERY));

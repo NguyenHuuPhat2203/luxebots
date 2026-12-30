@@ -19,7 +19,7 @@ import {
   WorktreeError,
 } from "../repo/worktree.ts";
 import { isAbort, Lock } from "../std/aio.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import { redactTokens } from "../std/redact.ts";
 import type { Sleep } from "./runner.ts";
 import { featureTitle, oneLine, prBody } from "./slips.ts";

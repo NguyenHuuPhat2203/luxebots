@@ -1,5 +1,5 @@
 import type { RestApi } from "../../integrations/discord.ts";
-import type { Json } from "../../std/compat.ts";
+import type { Json } from "../../std/values.ts";
 import { LiveMessage, type LiveMessagePort, LiveMessages, STOP_BUTTON_ID } from "./live_message.ts";
 
 export const COMPONENT = { actionRow: 1, button: 2, textInput: 4 } as const;

@@ -1,5 +1,5 @@
 import { type Stats, statSync } from "node:fs";
-import { readJson, writeJson } from "../std/compat.ts";
+import { readJson, writeJson } from "../std/files.ts";
 
 export function stampOf(stats: Stats): string {
   return `${stats.ino}:${stats.size}:${stats.mtimeMs}:${stats.ctimeMs}`;

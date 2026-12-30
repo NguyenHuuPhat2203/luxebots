@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { InvalidValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 import { parseToml } from "../src/std/toml.ts";
 
 test("test_toml_reads_everything_the_checks_file_uses", () => {

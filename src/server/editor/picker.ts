@@ -1,6 +1,6 @@
 import type { SlipKind, SlipMessage, SpecData } from "../../core/wire.ts";
+import { isRecord } from "../../std/values.ts";
 import { labelOf, type Verb, verbs } from "../lines.ts";
-import { isRecord } from "./messages.ts";
 
 export const ASK_TOOL = "vscode_askQuestions";
 

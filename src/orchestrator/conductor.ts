@@ -1,7 +1,7 @@
 import path from "node:path";
 import { type CochangeGraph, cochange, isCoupled } from "../repo/cochange.ts";
 import { Latch, withTimeout } from "../std/aio.ts";
-import { relativeTo, resolveReal } from "../std/compat.ts";
+import { relativeTo, resolveReal } from "../std/files.ts";
 
 export interface Holder {
   readonly key: string;

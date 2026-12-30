@@ -13,10 +13,12 @@ import {
 } from "../core/flow.ts";
 import type { JobMsg, JobView } from "../core/wire.ts";
 import { isAbort, sleep } from "../std/aio.ts";
-import { errorText, InvalidValueError, isFile, unixNow, which } from "../std/compat.ts";
+import { unixNow } from "../std/dates.ts";
+import { errorText, InvalidValueError } from "../std/errors.ts";
+import { isFile, which } from "../std/files.ts";
 import { launch, type OutputFile, outputFile, runToEnd, stopProcessTree } from "../std/proc.ts";
-import { isJsonObject, type JsonObject } from "../std/stored_files.ts";
 import { parseToml } from "../std/toml.ts";
+import { isRecord, type Json } from "../std/values.ts";
 import { readOnceSettled, type Stamped, setBounded } from "./cache.ts";
 import { fingerprint, isSafeRef, isSafeRemote } from "./repo.ts";
 import { type OutputReader, reader } from "./widgets.ts";
@@ -148,8 +150,8 @@ function argvOf(runValue: unknown): string[] {
   return argv;
 }
 
-function tomlTable(value: unknown, what: string): JsonObject {
-  if (!isJsonObject(value)) throw new InvalidValueError(`${what} is not a table`);
+function tomlTable(value: unknown, what: string): Json {
+  if (!isRecord(value)) throw new InvalidValueError(`${what} is not a table`);
   return value;
 }
 
@@ -166,7 +168,7 @@ function assertAllKnown(picked: readonly unknown[], known: readonly unknown[], w
   throw new InvalidValueError(`${what} ${shown} (one of ${known.join(", ")})`);
 }
 
-function declaredFlow(name: string, table: JsonObject): Flow {
+function declaredFlow(name: string, table: Json): Flow {
   const steps = tomlList(table.steps ?? [...STEPS], `flow ${name}: steps`);
   const gates = tomlList(table.gates ?? [...GATES], `flow ${name}: gates`);
   assertAllKnown(steps, STEPS, `flow ${name}: unknown step`);
@@ -192,7 +194,7 @@ interface SecondsKey {
   readonly fallback: number;
 }
 
-function secondsOf(table: JsonObject, { key, what, fallback }: SecondsKey): number {
+function secondsOf(table: Json, { key, what, fallback }: SecondsKey): number {
   const value = table[key] ?? fallback;
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new InvalidValueError(
@@ -216,7 +218,7 @@ function assertPatternCompiles(pattern: string): void {
   }
 }
 
-function holdRulesOf(table: JsonObject): HoldRules {
+function holdRulesOf(table: Json): HoldRules {
   const paths = table.paths ?? [];
   const maxFiles = table.max_files ?? null;
   if (!isNonEmptyTextList(paths)) {
@@ -237,20 +239,20 @@ interface NameKey {
   readonly problem: string;
 }
 
-function gitName(table: JsonObject, { key, isSafe, problem }: NameKey): string | null {
+function gitName(table: Json, { key, isSafe, problem }: NameKey): string | null {
   if (!Object.hasOwn(table, key)) return null;
   const value = table[key];
   if (typeof value !== "string" || !isSafe(value.trim())) throw new InvalidValueError(problem);
   return value.trim();
 }
 
-function draftOf(table: JsonObject): boolean {
+function draftOf(table: Json): boolean {
   if (!Object.hasOwn(table, "draft")) return false;
   if (typeof table.draft !== "boolean") throw new InvalidValueError("git.draft: true or false");
   return table.draft;
 }
 
-function labelsOf(table: JsonObject): string[] {
+function labelsOf(table: Json): string[] {
   if (!Object.hasOwn(table, "labels")) return [];
   if (!isNonEmptyTextList(table.labels)) {
     throw new InvalidValueError("git.labels: a list of strings");
@@ -258,7 +260,7 @@ function labelsOf(table: JsonObject): string[] {
   return table.labels;
 }
 
-function setupOf(table: JsonObject): string[] | null {
+function setupOf(table: Json): string[] | null {
   if (!Object.hasOwn(table, "setup")) return null;
   try {
     return argvOf(table.setup);
@@ -270,7 +272,7 @@ function setupOf(table: JsonObject): string[] | null {
   }
 }
 
-function gitDeclOf(table: JsonObject): GitDecl {
+function gitDeclOf(table: Json): GitDecl {
   const base = gitName(table, {
     key: "base",
     isSafe: isSafeRef,
@@ -302,7 +304,7 @@ function gitDeclOf(table: JsonObject): GitDecl {
   };
 }
 
-function commandsOf(table: JsonObject): Map<string, CheckCommand> {
+function commandsOf(table: Json): Map<string, CheckCommand> {
   const commands = new Map<string, CheckCommand>();
   for (const [name, value] of Object.entries(table)) {
     const what = `checks.${name}`;
@@ -318,7 +320,7 @@ function commandsOf(table: JsonObject): Map<string, CheckCommand> {
   return commands;
 }
 
-function stagingOf(table: JsonObject): Staging | null {
+function stagingOf(table: Json): Staging | null {
   if (Object.keys(table).length === 0) return null;
   if (!Object.hasOwn(table, "run")) throw new InvalidValueError("staging: no run");
   if (!Object.hasOwn(table, "url")) throw new InvalidValueError("staging: no url");
@@ -340,7 +342,7 @@ function stagingOf(table: JsonObject): Staging | null {
   };
 }
 
-function flowsOf(table: JsonObject): Map<string, Flow> {
+function flowsOf(table: Json): Map<string, Flow> {
   return new Map(
     Object.entries(table).map(([name, value]) => [
       name,

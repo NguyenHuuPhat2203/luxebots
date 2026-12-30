@@ -1,6 +1,7 @@
-import { InvalidValueError, readJson, writeJson } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { readJson, writeJson } from "../std/files.ts";
+import { isRecord } from "../std/values.ts";
 import { MAILBOX_ORDER, type MailboxConfig, type MailboxConfigs } from "./mailboxes.ts";
-import { isRecord } from "./oauth.ts";
 import type { McpServer } from "./source.ts";
 
 export interface InboxConfig {

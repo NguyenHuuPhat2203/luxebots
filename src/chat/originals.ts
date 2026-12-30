@@ -4,7 +4,7 @@ import { copyFile, mkdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { dataFiles } from "../repo/repo.ts";
 import { Lock } from "../std/aio.ts";
-import { readJson, writeJson } from "../std/compat.ts";
+import { readJson, writeJson } from "../std/files.ts";
 
 interface FileState {
   size: number;

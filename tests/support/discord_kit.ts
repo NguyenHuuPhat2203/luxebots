@@ -5,7 +5,7 @@ import type { FakeBrain } from "../../src/brains/brain.ts";
 import type { GatewayApi, RestApi } from "../../src/integrations/discord.ts";
 import type { Project } from "../../src/server/project.ts";
 import { sleep, startTask, type TaskHandle } from "../../src/std/aio.ts";
-import { SystemFailureError } from "../../src/std/compat.ts";
+import { SystemFailureError } from "../../src/std/errors.ts";
 import { fakeHub, type Json, personalApp, whenAborted, writeBotFile } from "./helpers.ts";
 import { DiscordProbe } from "./probes.ts";
 

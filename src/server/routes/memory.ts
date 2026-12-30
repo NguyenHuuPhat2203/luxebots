@@ -5,7 +5,7 @@ import { memoryFiles } from "../../core/home.ts";
 import { CHANGED_OUTSIDE, noteHash } from "../../core/notes_journal.ts";
 import type { MemoryBody, NoteVersion } from "../../core/wire.ts";
 import type { WriteOutcome } from "../../memory/index.ts";
-import { readText } from "../../std/compat.ts";
+import { readText } from "../../std/files.ts";
 import {
   BadRequest,
   field,

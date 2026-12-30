@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { InvalidValueError, isRecord } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { isRecord } from "../std/values.ts";
 import type { Approval, Question, RateLimit, TraceKind } from "./wire.ts";
 
 export type { Approval };

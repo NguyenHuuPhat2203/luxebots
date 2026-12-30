@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GraphAuth, GraphError, graphGet } from "../src/mail/microsoft_graph.ts";
-import { SystemFailureError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/errors.ts";
 import { tmpSecrets } from "./support/helpers.ts";
 
 async function withFetch(stub: typeof fetch, run: () => Promise<void>): Promise<void> {

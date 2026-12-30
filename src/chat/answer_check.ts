@@ -4,7 +4,7 @@ import type { SessionStore } from "../brains/sessions.ts";
 import { type AgentAssignment, newAgentTask, type TraceEvent } from "../core/domain.ts";
 import { ANSWER_CHECK_MODEL } from "../core/settings.ts";
 import { isAbort } from "../std/aio.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import { type ClipLimits, clip, ReaderBill, TraceTail, type TurnReader } from "./turn_reader.ts";
 
 const SHOWN_LINES = 1000;

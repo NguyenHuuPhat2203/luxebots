@@ -1,4 +1,5 @@
-import { type Json, networkFailureText, SystemFailureError } from "../std/compat.ts";
+import { networkFailureText, SystemFailureError } from "../std/errors.ts";
+import type { Json } from "../std/values.ts";
 import { CALL_TIMEOUT_MS, readCapped } from "../std/web_call.ts";
 import { escapeHtmlText } from "./chat_transport.ts";
 

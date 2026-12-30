@@ -1,5 +1,5 @@
-import { readJson, writeJson } from "../std/compat.ts";
-import { fileStamp, isJsonObject } from "../std/stored_files.ts";
+import { fileStamp, readJson, writeJson } from "../std/files.ts";
+import { isRecord } from "../std/values.ts";
 
 export abstract class SessionStore {
   abstract get(channel: string, role: string): string | null;
@@ -70,7 +70,7 @@ export function isClaudeSession(id: string): boolean {
 function readSessions(file: string): Map<string, string> {
   const held: unknown = readJson<unknown>(file, {});
   const sessions: Map<string, string> = new Map();
-  if (!isJsonObject(held)) return sessions;
+  if (!isRecord(held)) return sessions;
   for (const [key, sessionId] of Object.entries(held)) {
     if (typeof sessionId === "string") sessions.set(migratedSessionKey(key), sessionId);
   }

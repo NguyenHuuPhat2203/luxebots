@@ -4,7 +4,7 @@ import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
 import { INBOX_CHAT } from "../../mail/inbox.ts";
 import { ROUTINES_CHAT } from "../../reports/routines.ts";
 import { isAbort, type Queue, sleep, type TaskHandle } from "../../std/aio.ts";
-import { errorText } from "../../std/compat.ts";
+import { errorText } from "../../std/errors.ts";
 import { ChatTranscriber, SLIP, slipText } from "../lines.ts";
 import type { Project } from "../project.ts";
 import { chatOf, listSlips } from "../slips.ts";

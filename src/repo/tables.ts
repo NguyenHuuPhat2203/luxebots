@@ -1,8 +1,8 @@
 import { createReadStream } from "node:fs";
 import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from "node:zlib";
 import type { Compressors, ParquetParsers } from "hyparquet";
-import { errorText } from "../std/compat.ts";
 import { CsvReader, separatorOf } from "../std/csv.ts";
+import { errorText } from "../std/errors.ts";
 import { type RowSink, Workbook, XlsxError } from "../std/xlsx.ts";
 import {
   DELIMITED_EXTENSIONS,

@@ -16,19 +16,11 @@ import type { FeatureChats } from "../orchestrator/store.ts";
 import * as checks from "../repo/checks.ts";
 import { gitRead } from "../repo/repo.ts";
 import { Lock } from "../std/aio.ts";
-import {
-  dayMonthTime,
-  decimals,
-  errorText,
-  hourMinute,
-  InvalidValueError,
-  isoDate,
-  isoSeconds,
-  type Json,
-  readJson,
-  splitLines,
-  writeJson,
-} from "../std/compat.ts";
+import { dayMonthTime, hourMinute, isoDate, isoSeconds } from "../std/dates.ts";
+import { errorText, InvalidValueError } from "../std/errors.ts";
+import { readJson, writeJson } from "../std/files.ts";
+import { decimals, splitLines } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
 
 export const ROUTINES_CHAT: string = "web:routines";
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];

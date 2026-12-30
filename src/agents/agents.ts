@@ -43,14 +43,9 @@ import {
   writtenPaths,
 } from "../core/domain.ts";
 import { sleep, untilAborted } from "../std/aio.ts";
-import {
-  compactNumber,
-  compareCodePoints,
-  InvalidValueError,
-  readText,
-  relativeTo,
-  resolveReal,
-} from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { readText, relativeTo, resolveReal } from "../std/files.ts";
+import { compactNumber, compareCodePoints } from "../std/text.ts";
 import {
   integerAt,
   type ModelRecord,

@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { homeDir } from "../core/home.ts";
-import { readJson, writeJson } from "../std/compat.ts";
+import { readJson, writeJson } from "../std/files.ts";
 
 export interface ServerRecord {
   readonly pid: number;

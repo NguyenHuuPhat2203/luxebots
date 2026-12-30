@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
-import { errorText, type Json } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import type { Json } from "../std/values.ts";
 import { GitHostError, HostDownError, scrubToken } from "./git_contract.ts";
 
 const HTTP_TIMEOUT_MS = 20_000;

@@ -11,7 +11,7 @@ import { CHECKS_FILE, checksText, Flow, HoldRules } from "../src/core/flow.ts";
 import * as checks from "../src/repo/checks.ts";
 import { fingerprint } from "../src/repo/repo.ts";
 import { isAbort } from "../src/std/aio.ts";
-import { InvalidValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");

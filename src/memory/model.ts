@@ -1,4 +1,4 @@
-import { isoDate } from "../std/compat.ts";
+import { isoDate } from "../std/dates.ts";
 
 export const FACT_KINDS = ["project", "reference", "decision"] as const;
 export const FACT_SOURCES = ["said", "read", "decided", "inferred"] as const;

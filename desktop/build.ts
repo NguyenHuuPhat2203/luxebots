@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
-import { readJson } from "../src/std/compat.ts";
+import { readJson } from "../src/std/files.ts";
 import { APP_ID } from "./identity.ts";
 
 const IS_MAC: boolean = process.platform === "darwin";

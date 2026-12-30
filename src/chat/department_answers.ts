@@ -5,7 +5,7 @@ import type { SessionStore } from "../brains/sessions.ts";
 import type { AgentAssignment, TraceEvent, TraceListener } from "../core/domain.ts";
 import { DESK, type InboxDesk } from "../mail/inbox.ts";
 import { isAbort } from "../std/aio.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import type { ChatTraceListener } from "./message_routing.ts";
 import { policyOf, type Seat } from "./seats.ts";
 import type { Turns } from "./turns.ts";

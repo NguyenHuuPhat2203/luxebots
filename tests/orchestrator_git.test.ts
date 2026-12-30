@@ -47,7 +47,7 @@ import {
 } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Trust } from "../src/repo/trust.ts";
-import { InvalidValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 import { flowsOn, noWait, temporaryFolder } from "./support/helpers.ts";
 import { nodeCommandJson } from "./support/writer.ts";
 

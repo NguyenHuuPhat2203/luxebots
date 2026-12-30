@@ -1,9 +1,9 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import { isFile, readJson, writeJson } from "../std/compat.ts";
+import { isFile, readJson, writeJson } from "../std/files.ts";
 import { type Unseal, unseal } from "../std/seal.ts";
-import { isJsonObject, type JsonObject } from "../std/stored_files.ts";
+import { isRecord, type Json } from "../std/values.ts";
 import { KNOWN, type Secrets } from "./secrets.ts";
 
 type Report = (line: string) => void;
@@ -54,16 +54,16 @@ function parsedFile(file: string): unknown {
   }
 }
 
-function readObject(file: string, report: Report): JsonObject | null {
+function readObject(file: string, report: Report): Json | null {
   const contents = parsedFile(file);
-  if (isJsonObject(contents)) return contents;
+  if (isRecord(contents)) return contents;
   reportUnreadableFile(file, report);
   return null;
 }
 
-function rewriteObject(file: string, edit: (contents: JsonObject) => void): void {
+function rewriteObject(file: string, edit: (contents: Json) => void): void {
   const contents = readJson<unknown>(file, null);
-  if (!isJsonObject(contents)) return;
+  if (!isRecord(contents)) return;
   edit(contents);
   writeJson(file, contents, { mode: SECRET_FILE_MODE });
 }
@@ -73,7 +73,7 @@ function trimmedText(value: unknown): string | null {
 }
 
 function fieldOf(value: unknown, field: string): unknown {
-  return isJsonObject(value) ? value[field] : undefined;
+  return isRecord(value) ? value[field] : undefined;
 }
 
 async function sealedText(base64: string, unsealBlob: Unseal): Promise<string | null> {
@@ -119,7 +119,7 @@ interface HostToken {
   readonly unreadable: boolean;
 }
 
-async function hostToken(entry: JsonObject, unsealBlob: Unseal): Promise<HostToken> {
+async function hostToken(entry: Json, unsealBlob: Unseal): Promise<HostToken> {
   const sealed = trimmedText(entry.sealed);
   if (sealed === null) return { value: trimmedText(entry.token), unreadable: false };
   try {
@@ -134,7 +134,7 @@ function stripHostTokens(file: string, names: readonly string[]): void {
   rewriteObject(file, (contents) => {
     for (const name of names) {
       const entry = fieldOf(contents.hosts, name.split(".")[0]);
-      if (!isJsonObject(entry)) continue;
+      if (!isRecord(entry)) continue;
       delete entry.sealed;
       delete entry.token;
     }
@@ -144,12 +144,12 @@ function stripHostTokens(file: string, names: readonly string[]): void {
 async function gitHosts(file: string, { unsealBlob, report }: Readers): Promise<OldPlace | null> {
   if (!isFile(file)) return null;
   const hosts = readObject(file, report)?.hosts;
-  if (!isJsonObject(hosts)) return null;
+  if (!isRecord(hosts)) return null;
   const values: Record<string, string> = {};
   const unreadable: string[] = [];
   for (const [provider, entry] of Object.entries(hosts)) {
     const name = `${provider}.token`;
-    if (!(name in KNOWN) || !isJsonObject(entry)) continue;
+    if (!(name in KNOWN) || !isRecord(entry)) continue;
     const token = await hostToken(entry, unsealBlob);
     if (token.value !== null) values[name] = token.value;
     if (token.unreadable) unreadable.push(name);
@@ -195,7 +195,7 @@ interface InboxField {
 }
 
 function jsonOfFilledObject(value: unknown): string | null {
-  return isJsonObject(value) && Object.keys(value).length > 0 ? JSON.stringify(value) : null;
+  return isRecord(value) && Object.keys(value).length > 0 ? JSON.stringify(value) : null;
 }
 
 const INBOX_FIELDS: readonly InboxField[] = [
@@ -213,7 +213,7 @@ function stripInbox(file: string, names: readonly string[]): void {
   rewriteObject(file, (contents) => {
     for (const field of INBOX_FIELDS.filter((candidate) => names.includes(candidate.name))) {
       const owner = field.path.slice(0, -1).reduce<unknown>(fieldOf, contents);
-      if (isJsonObject(owner)) delete owner[field.path[field.path.length - 1]];
+      if (isRecord(owner)) delete owner[field.path[field.path.length - 1]];
     }
   });
 }
@@ -261,7 +261,7 @@ function stripRoutines(file: string, slug: string, names: readonly string[]): vo
   const routines = readJson<unknown>(file, null);
   if (!Array.isArray(routines)) return;
   for (const routine of routines) {
-    if (!isJsonObject(routine)) continue;
+    if (!isRecord(routine)) continue;
     if (routine.slack === "" || names.includes(routineSecretName(slug, routine))) {
       delete routine.slack;
     }

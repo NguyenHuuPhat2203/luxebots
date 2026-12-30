@@ -8,7 +8,7 @@ import { OWNER_ANSWERS } from "../../src/server/chat_apps/chat_bridge.ts";
 import type { Hub } from "../../src/server/chat_apps/hub.ts";
 import type { Project } from "../../src/server/project.ts";
 import { sleep, startTask, type TaskHandle } from "../../src/std/aio.ts";
-import { SystemFailureError } from "../../src/std/compat.ts";
+import { SystemFailureError } from "../../src/std/errors.ts";
 import {
   fakeHub,
   type Json,

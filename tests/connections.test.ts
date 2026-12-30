@@ -12,7 +12,7 @@ import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { SlackChat } from "../src/server/chat_apps/slack_chat.ts";
 import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
 import type { Project } from "../src/server/project.ts";
-import { SystemFailureError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/errors.ts";
 import { personalApp, temporaryFolder, writeBotFile } from "./support/helpers.ts";
 
 type Json = ReturnType<typeof JSON.parse>;

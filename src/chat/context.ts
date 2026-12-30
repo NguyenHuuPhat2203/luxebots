@@ -7,7 +7,8 @@ import type { ForkBody } from "../core/wire.ts";
 import type { Humans } from "../orchestrator/ports.ts";
 import { isAbort } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { decimals, errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import { decimals } from "../std/text.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Point, Rewinds } from "./rewinds.ts";
 

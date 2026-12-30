@@ -11,7 +11,8 @@ import {
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv-provider.js";
 import type { HarnessTool, RequestAccess, ShellWatch } from "../core/domain.ts";
 import { RESERVED } from "../core/mcp.ts";
-import { errorText, type Json } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import type { Json } from "../std/values.ts";
 
 const SERVER_VERSION: string = "1.0.0";
 

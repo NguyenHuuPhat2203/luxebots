@@ -12,7 +12,7 @@ import { State } from "../src/orchestrator/state.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
 import { asking } from "../src/server/slips.ts";
-import { SystemFailureError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/errors.ts";
 import { BASH, eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 import { TelegramProbe } from "./support/probes.ts";

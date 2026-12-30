@@ -1,4 +1,4 @@
-import { dayMonthTime } from "../std/compat.ts";
+import { dayMonthTime } from "../std/dates.ts";
 import type { MailRow, MailStore } from "./mail_store.ts";
 import { MAILBOX_LABEL } from "./mailboxes.ts";
 

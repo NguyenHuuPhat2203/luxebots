@@ -2,7 +2,9 @@ import { cpSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs
 import path from "node:path";
 import { asRole, newSubagent, Role, type Subagent } from "../core/domain.ts";
 import { homeDir } from "../core/home.ts";
-import { compareCodePoints, comparePaths, InvalidValueError, writeJson } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { writeJson } from "../std/files.ts";
+import { compareCodePoints, comparePaths } from "../std/text.ts";
 import { CONSULTANTS, loadPersona, PERSONAS, promptFor, READ_TOOLS } from "./agents.ts";
 
 export const IT_DEPARTMENT = "it-department";

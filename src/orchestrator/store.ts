@@ -1,5 +1,5 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { readJson, writeJson } from "../std/compat.ts";
+import { readJson, writeJson } from "../std/files.ts";
 import { asEventKind, type FeatureEvent } from "./state.ts";
 
 interface Link {

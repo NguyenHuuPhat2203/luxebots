@@ -1,5 +1,7 @@
 import { type HarnessTool, newHarnessTool } from "../core/domain.ts";
-import { InvalidValueError, type Json, textOf, toInteger } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { textOf } from "../std/text.ts";
+import { type Json, toInteger } from "../std/values.ts";
 import {
   type AgentMemory,
   type Caller,

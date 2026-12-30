@@ -1,5 +1,5 @@
 import path from "node:path";
-import { readJson } from "../std/compat.ts";
+import { readJson } from "../std/files.ts";
 import type { LuxebotsView } from "./wire.ts";
 
 const PACKAGE_FILE = path.resolve(import.meta.dirname, "..", "..", "package.json");

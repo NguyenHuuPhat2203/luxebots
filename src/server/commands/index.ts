@@ -1,6 +1,6 @@
 import { chatSource } from "../../core/uilog.ts";
 import { isAbort } from "../../std/aio.ts";
-import { errorText } from "../../std/compat.ts";
+import { errorText } from "../../std/errors.ts";
 import {
   type AppCommand,
   type Call,

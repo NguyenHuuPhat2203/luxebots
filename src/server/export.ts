@@ -1,7 +1,8 @@
 import { clipText } from "../brains/brain.ts";
 import type { ChannelMessage } from "../core/wire.ts";
-import { decimals, isoDate, isoSeconds } from "../std/compat.ts";
+import { isoDate, isoSeconds } from "../std/dates.ts";
 import type { RedactionCounts, Redactor } from "../std/redact.ts";
+import { decimals } from "../std/text.ts";
 
 export const FORMATS = ["md", "html"] as const;
 export type Format = (typeof FORMATS)[number];

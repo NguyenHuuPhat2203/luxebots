@@ -8,7 +8,8 @@ import {
   Rest,
   type WebSocketLike,
 } from "../src/integrations/discord.ts";
-import { SystemFailureError, splitForMessages } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/errors.ts";
+import { splitForMessages } from "../src/std/text.ts";
 
 const TOKEN = "SECRET-TOKEN-123";
 

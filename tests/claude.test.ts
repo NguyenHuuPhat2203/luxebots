@@ -34,7 +34,8 @@ import {
 import { homeDir, memoryDir } from "../src/core/home.ts";
 import { McpConfig } from "../src/core/mcp.ts";
 import { sleep } from "../src/std/aio.ts";
-import { InvalidValueError, readJson, writeJson } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
+import { readJson, writeJson } from "../src/std/files.ts";
 import { temporaryFolder, tmpSecrets, withEnv } from "./support/helpers.ts";
 
 function failingStream(error: Error): AsyncIterable<SDKMessage> {

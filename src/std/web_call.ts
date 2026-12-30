@@ -1,5 +1,6 @@
 import { sleep } from "./aio.ts";
-import { type Json, networkFailureText, SystemFailureError } from "./compat.ts";
+import { networkFailureText, SystemFailureError } from "./errors.ts";
+import type { Json } from "./values.ts";
 
 export const CALL_TIMEOUT_MS: number = 30_000;
 const BACKOFF_MAX_MS: number = 30_000;

@@ -1,13 +1,8 @@
 import { randomBytes } from "node:crypto";
-import {
-  compareCodePoints,
-  InvalidValueError,
-  isRecord,
-  readJson,
-  sha256Hex,
-  writeJson,
-} from "../std/compat.ts";
-import { fileStamp } from "../std/stored_files.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { fileStamp, readJson, sha256Hex, writeJson } from "../std/files.ts";
+import { compareCodePoints } from "../std/text.ts";
+import { isRecord } from "../std/values.ts";
 
 const USER_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const KEY_PREFIX = "hc_";

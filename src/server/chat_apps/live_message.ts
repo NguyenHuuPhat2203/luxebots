@@ -1,4 +1,4 @@
-import { errorText, isSystemFailure } from "../../std/compat.ts";
+import { errorText, isSystemFailure } from "../../std/errors.ts";
 
 export const EDIT_INTERVAL_MS = 1500;
 export const STOP_BUTTON_ID = "stop";

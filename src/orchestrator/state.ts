@@ -23,7 +23,9 @@ import {
 import { type CheckResult, checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
 import type { GitProvider, MergeRequest, Question, TaskSummary } from "../core/wire.ts";
 import { prLabel, prRef } from "../integrations/git_contract.ts";
-import { decimals, errorText, InvalidValueError, type Json } from "../std/compat.ts";
+import { errorText, InvalidValueError } from "../std/errors.ts";
+import { decimals } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
 import {
   changeText,
   doneText,

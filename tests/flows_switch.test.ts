@@ -19,7 +19,7 @@ import { Routines } from "../src/reports/routines.ts";
 import { routineCommand } from "../src/server/commands/inbox.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
-import { InvalidValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 import {
   lobbyDependencies,
   personalApp,

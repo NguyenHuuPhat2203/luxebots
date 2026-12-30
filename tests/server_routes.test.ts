@@ -12,7 +12,7 @@ import { Inbox } from "../src/mail/inbox.ts";
 import type { ChatBridge } from "../src/server/chat_apps/chat_bridge.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
-import type { Json } from "../src/std/compat.ts";
+import type { Json } from "../src/std/values.ts";
 import {
   companyApp,
   FakeAuth,

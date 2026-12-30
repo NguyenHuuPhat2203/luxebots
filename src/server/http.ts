@@ -5,7 +5,7 @@ import path from "node:path";
 import { pipeline } from "node:stream";
 import { LOCAL_USER, type User, type Users } from "../core/users.ts";
 import { isAbort } from "../std/aio.ts";
-import type { Json } from "../std/compat.ts";
+import type { Json } from "../std/values.ts";
 import { MAX_ATTACHMENTS, MAX_PDF_BYTES } from "./images.ts";
 
 type Handler = (request: IncomingMessage, response: ServerResponse) => void | Promise<void>;

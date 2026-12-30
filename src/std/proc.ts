@@ -5,7 +5,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import { untilAborted, withTimeout } from "./aio.ts";
-import { SystemFailureError } from "./compat.ts";
+import { SystemFailureError } from "./errors.ts";
 
 interface LaunchOptions {
   cwd?: string;

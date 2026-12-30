@@ -25,16 +25,12 @@ import {
   WorktreeError,
 } from "../repo/worktree.ts";
 import { Lock } from "../std/aio.ts";
-import {
-  errorText,
-  getOrCreate,
-  isDir,
-  listFiles,
-  readJson,
-  unixNow,
-  writeJson,
-} from "../std/compat.ts";
+import { unixNow } from "../std/dates.ts";
+import { errorText } from "../std/errors.ts";
+import { isDir, readJson, writeJson } from "../std/files.ts";
 import { redactTokens } from "../std/redact.ts";
+import { listFiles } from "../std/text.ts";
+import { getOrCreate } from "../std/values.ts";
 
 interface CopyRecord {
   readonly id: string;

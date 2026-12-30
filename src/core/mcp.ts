@@ -1,6 +1,7 @@
-import { InvalidValueError, readJson, writeJson } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { readJson, writeJson } from "../std/files.ts";
 import { redactTokens } from "../std/redact.ts";
-import { isJsonObject, isStringMap, type JsonObject } from "../std/stored_files.ts";
+import { isRecord, isStringMap, type Json } from "../std/values.ts";
 import type { McpAccess } from "./domain.ts";
 import type { Secrets } from "./secrets.ts";
 import type { McpServerView, McpStatus } from "./wire.ts";
@@ -65,7 +66,7 @@ function checkUrl(url: string, secret: string): void {
   refuseToken(url, "the url", secret);
 }
 
-function parseStdio(entry: JsonObject): McpWhere {
+function parseStdio(entry: Json): McpWhere {
   const { command } = entry;
   if (typeof command !== "string" || command.trim() === "") {
     throw new InvalidValueError("command is empty");
@@ -77,7 +78,7 @@ function parseStdio(entry: JsonObject): McpWhere {
   return { type: "stdio", command, args };
 }
 
-function parseWhere(entry: JsonObject): McpWhere {
+function parseWhere(entry: Json): McpWhere {
   const { type, url } = entry;
   if (type === "stdio") return parseStdio(entry);
   if (type !== "http" && type !== "sse") {
@@ -96,7 +97,7 @@ function parseRoles(roles: unknown): Server["roles"] {
 }
 
 function parseServer(entry: unknown): Server {
-  if (!isJsonObject(entry)) throw new InvalidValueError("expected an object");
+  if (!isRecord(entry)) throw new InvalidValueError("expected an object");
   return {
     where: parseWhere(entry),
     on: entry.on !== false,
@@ -219,8 +220,8 @@ export class McpConfig {
     const loaded = new Map<string, Server>();
     const contents = readJson<unknown>(this.file, null);
     if (contents === null) return loaded;
-    const servers: unknown = isJsonObject(contents) ? contents.servers : undefined;
-    if (!isJsonObject(servers)) {
+    const servers: unknown = isRecord(contents) ? contents.servers : undefined;
+    if (!isRecord(servers)) {
       throw new InvalidValueError(`${this.file}: expected {"servers": {…}}`);
     }
     for (const [name, entry] of Object.entries(servers)) {

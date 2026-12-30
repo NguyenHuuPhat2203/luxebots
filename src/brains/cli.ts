@@ -17,7 +17,7 @@ import {
   writesOrRuns,
 } from "../core/domain.ts";
 import { abortError, untilAborted } from "../std/aio.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import { launch, stopProcessTree } from "../std/proc.ts";
 import {
   Brain,

@@ -1,5 +1,5 @@
 import type { JobUpdate } from "../repo/checks.ts";
-import type { Json } from "../std/compat.ts";
+import type { Json } from "../std/values.ts";
 import type { Gate } from "./state.ts";
 
 export abstract class Humans {

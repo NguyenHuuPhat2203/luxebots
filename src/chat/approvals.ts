@@ -9,7 +9,7 @@ import {
   type WebWatch,
 } from "../core/domain.ts";
 import type { SlipMessage, SlipOutcome, ToolData } from "../core/wire.ts";
-import { readJson, writeJson } from "../std/compat.ts";
+import { readJson, writeJson } from "../std/files.ts";
 
 export interface ToolSlipSink {
   slip(chat: string, kind: "tool", key: string, text: string, data: ToolData): void;

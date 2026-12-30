@@ -7,8 +7,9 @@ import {
   KEBAB_CASE_NAME,
   newHarnessTool,
 } from "../core/domain.ts";
-import { errorText, splitLines } from "../std/compat.ts";
 import { SequenceMatcher } from "../std/difflib.ts";
+import { errorText } from "../std/errors.ts";
+import { splitLines } from "../std/text.ts";
 
 const DEFAULT_CHANNEL = "msedge";
 const MAX_ACTIONS = 40;

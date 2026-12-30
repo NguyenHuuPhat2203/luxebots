@@ -20,7 +20,9 @@ import type {
 import { BUILTIN_WRITERS, EXEC_TOOLS, FILE_WRITERS, writtenPaths } from "../core/domain.ts";
 import { homeDir } from "../core/home.ts";
 import { gitGuard } from "../repo/git_guard.ts";
-import { errorText, type Json, relativeTo, resolveReal } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import { relativeTo, resolveReal } from "../std/files.ts";
+import type { Json } from "../std/values.ts";
 import {
   MCP_PREFIX,
   objectOf,

@@ -26,9 +26,10 @@ import {
 } from "../repo/worktree.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { decimals, errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import { runToEnd } from "../std/proc.ts";
 import { redactTokens } from "../std/redact.ts";
+import { decimals } from "../std/text.ts";
 import type { Approvals } from "./approvals.ts";
 
 export const DEFAULT_MAX = 10;

@@ -17,7 +17,7 @@ import { EventStore } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";
 import { ChatTranscriber, LIVE } from "../src/server/lines.ts";
 import { Channels } from "../src/server/project.ts";
-import { unixNow } from "../src/std/compat.ts";
+import { unixNow } from "../src/std/dates.ts";
 import {
   FakeAuth,
   lobbyDependencies,

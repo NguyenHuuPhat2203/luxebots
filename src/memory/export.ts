@@ -1,6 +1,6 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { relativeTo, resolveReal } from "../std/compat.ts";
+import { relativeTo, resolveReal } from "../std/files.ts";
 import { type HumanMemory, isoDay, normalizeName, splitId, type VaultEntity } from "./index.ts";
 
 const WINDOWS_UNSAFE_FILENAME_CHARS: RegExp = new RegExp(

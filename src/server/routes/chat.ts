@@ -15,7 +15,9 @@ import type {
 import { FLOWS_OFF } from "../../orchestrator/orchestrator.ts";
 import { loadOrNone } from "../../repo/checks.ts";
 import { searchFiles } from "../../repo/repo.ts";
-import { type Json, resolveReal } from "../../std/compat.ts";
+import { resolveReal } from "../../std/files.ts";
+import type { Json } from "../../std/values.ts";
+import { isRecord } from "../../std/values.ts";
 import {
   adminOnly,
   BadRequest,
@@ -89,10 +91,6 @@ const TOO_LARGE: string = `an image is over ${MAX_IMAGE_BYTES / BYTES_PER_MEGABY
 
 function modelIn(pick: unknown): string | null {
   return typeof pick === "string" && pick !== "" ? pick : null;
-}
-
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null;
 }
 
 function attachmentOf(raw: unknown): Attachment | null {

@@ -1,4 +1,5 @@
-import { errorText, listFiles } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import { listFiles } from "../std/text.ts";
 import type { Analyses } from "./analyses.ts";
 import type { Changes } from "./changes.ts";
 import type { Changed, DataTurn, Originals } from "./originals.ts";

@@ -3,7 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { HarnessTool } from "../core/domain.ts";
 import type { FigureEdit, FigureEdited, FigureVersion } from "../core/wire.ts";
-import { isDir, isFile, readJson, sha256Hex, unixNow, writeJson } from "../std/compat.ts";
+import { unixNow } from "../std/dates.ts";
+import { isDir, isFile, readJson, sha256Hex, writeJson } from "../std/files.ts";
 import { type DrawnOver, EDITORS, type EditedFigure } from "./figure_edits.ts";
 import { kindOf, MAX_FIGURE_BYTES } from "./figure_formats.ts";
 import {

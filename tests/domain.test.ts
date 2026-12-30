@@ -16,7 +16,7 @@ import {
   planToJson,
   tierOf,
 } from "../src/core/domain.ts";
-import { InvalidValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 
 const TASK = { id: "a", role: "software-engineer", instruction: "do it" };
 

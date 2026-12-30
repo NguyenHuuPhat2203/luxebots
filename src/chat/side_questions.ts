@@ -12,7 +12,9 @@ import {
 } from "../core/domain.ts";
 import type { Settings } from "../core/settings.ts";
 import { isAbort } from "../std/aio.ts";
-import { decimals, errorText, isDir } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import { isDir } from "../std/files.ts";
+import { decimals } from "../std/text.ts";
 import { runOfRole } from "./message_routing.ts";
 import type { Rewinds } from "./rewinds.ts";
 import { modelFor, policyOf, type Seat } from "./seats.ts";

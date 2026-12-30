@@ -5,7 +5,8 @@ import { NoMailboxError } from "../../mail/inbox.ts";
 import { MAILBOX_LABEL, MAILBOX_ORDER } from "../../mail/mailboxes.ts";
 import { InboxError } from "../../mail/source.ts";
 import { RoutineMisfit, type Routines, splitWhen } from "../../reports/routines.ts";
-import { decimals, InvalidValueError } from "../../std/compat.ts";
+import { InvalidValueError } from "../../std/errors.ts";
+import { decimals } from "../../std/text.ts";
 import {
   type Call,
   type CommandCall,

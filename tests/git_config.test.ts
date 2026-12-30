@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { GitConfig } from "../src/core/git_config.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { FakeGitHost } from "../src/integrations/fake_git_host.ts";
-import { InvalidValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 
 const TOKEN = "glpat-abc-super-secret";

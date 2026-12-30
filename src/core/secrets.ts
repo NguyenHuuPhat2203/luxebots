@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { errorText, writeJson } from "../std/compat.ts";
-import { fileStamp, isJsonObject, isStringMap } from "../std/stored_files.ts";
+import { errorText } from "../std/errors.ts";
+import { fileStamp, writeJson } from "../std/files.ts";
+import { isRecord, isStringMap } from "../std/values.ts";
 import type { SecretRow } from "./wire.ts";
 
 export const SECRETS_FILE: string = "secrets.json";
@@ -110,7 +111,7 @@ const checkStringMap: SecretCheck = async (value: string): Promise<void> => {
 
 const checkTokenCache: SecretCheck = async (value: string): Promise<void> => {
   const parsed = parsedJson(value, "a token cache (JSON) is expected");
-  if (!isJsonObject(parsed) || typeof parsed.refresh_token !== "string") {
+  if (!isRecord(parsed) || typeof parsed.refresh_token !== "string") {
     throw new SecretError("a token cache with a refresh_token is expected");
   }
 };
@@ -253,7 +254,7 @@ interface SetOptions {
 type Listener = (name: string, value: string | null) => void;
 
 function parseEntry(saved: unknown): Entry | null {
-  if (!isJsonObject(saved) || typeof saved.value !== "string") return null;
+  if (!isRecord(saved) || typeof saved.value !== "string") return null;
   return {
     value: saved.value,
     updatedAt: typeof saved.updatedAt === "string" ? saved.updatedAt : "",
@@ -262,7 +263,7 @@ function parseEntry(saved: unknown): Entry | null {
 }
 
 function entriesOf(section: unknown): [string, unknown][] {
-  return isJsonObject(section) ? Object.entries(section) : [];
+  return isRecord(section) ? Object.entries(section) : [];
 }
 
 function parseData(file: string): SecretsData {
@@ -272,7 +273,7 @@ function parseData(file: string): SecretsData {
   } catch (error) {
     throw new SecretError(`${file} is not readable JSON (${errorText(error)}): fix or remove it`);
   }
-  if (!isJsonObject(contents) || contents.version !== SECRETS_FORMAT) {
+  if (!isRecord(contents) || contents.version !== SECRETS_FORMAT) {
     throw new SecretError(`${file}: expected {"version": 1, "secrets": {…}}`);
   }
   const data: SecretsData = { secrets: new Map(), unreadable: new Map() };

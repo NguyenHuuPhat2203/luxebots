@@ -1,5 +1,6 @@
 import type { ChannelMessage, SlipKind, SlipMessage, TraceInput } from "../core/wire.ts";
-import { decimals, relativeTo } from "../std/compat.ts";
+import { relativeTo } from "../std/files.ts";
+import { decimals } from "../std/text.ts";
 
 type Trace = Extract<ChannelMessage, { type: "trace" }>;
 type StepTrace = Exclude<Trace, { kind: "rate_limit" }>;

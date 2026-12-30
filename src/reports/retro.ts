@@ -16,7 +16,10 @@ import { CHECKS_FILE } from "../core/flow.ts";
 import type { Proposal, ProposalRow } from "../core/wire.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import { type Feature, State } from "../orchestrator/state.ts";
-import { decimals, InvalidValueError, isFile, type Json, readText } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { isFile, readText } from "../std/files.ts";
+import { decimals } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
 
 export const USAGE: string =
   "usage: /retro (what keeps repeating, with a fix for each) | /retro apply <n>";

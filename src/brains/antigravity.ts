@@ -8,7 +8,7 @@ import {
   type Usage,
 } from "../core/domain.ts";
 import type { Secrets } from "../core/secrets.ts";
-import { which } from "../std/compat.ts";
+import { which } from "../std/files.ts";
 import {
   type Brain,
   BrainError,

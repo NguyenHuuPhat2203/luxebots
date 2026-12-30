@@ -13,34 +13,35 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { dayMonthTime, hourMinute, isoDate, isoSeconds } from "../src/std/dates.ts";
 import {
-  compactNumber,
-  compareCodePoints,
-  comparePaths,
-  dayMonthTime,
-  decimals,
   errorText,
-  hourMinute,
   InvalidValueError,
-  isDir,
-  isFile,
-  isoDate,
-  isoSeconds,
   isSystemFailure,
   networkFailureText,
+  SystemFailureError,
+} from "../src/std/errors.ts";
+import {
+  isDir,
+  isFile,
   readJson,
   readText,
   relativeTo,
   resolveReal,
-  SystemFailureError,
   sha256Hex,
+  which,
+  writeJson,
+} from "../src/std/files.ts";
+import {
+  compactNumber,
+  compareCodePoints,
+  comparePaths,
+  decimals,
   splitForMessages,
   splitLines,
   textOf,
-  toInteger,
-  which,
-  writeJson,
-} from "../src/std/compat.ts";
+} from "../src/std/text.ts";
+import { toInteger } from "../src/std/values.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 
 function thrown(action: () => unknown): unknown {

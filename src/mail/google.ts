@@ -1,13 +1,7 @@
 import type { Secrets } from "../core/secrets.ts";
-import type { Json } from "../std/compat.ts";
-import {
-  bearerGet,
-  idClaims,
-  isRecord,
-  OAuth,
-  type OAuthOptions,
-  type TokenReply,
-} from "./oauth.ts";
+import type { Json } from "../std/values.ts";
+import { isRecord } from "../std/values.ts";
+import { bearerGet, idClaims, OAuth, type OAuthOptions, type TokenReply } from "./oauth.ts";
 
 export const GMAIL_API: string = "https://gmail.googleapis.com/gmail/v1/users/me";
 export const CALENDAR_API: string = "https://www.googleapis.com/calendar/v3";

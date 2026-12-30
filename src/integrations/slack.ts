@@ -4,7 +4,7 @@ import {
   isSystemFailure,
   networkFailureText,
   SystemFailureError,
-} from "../std/compat.ts";
+} from "../std/errors.ts";
 import { CALL_TIMEOUT_MS } from "../std/web_call.ts";
 import { escapeHtmlText } from "./chat_transport.ts";
 

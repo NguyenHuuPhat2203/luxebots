@@ -7,8 +7,8 @@ import {
 } from "../core/domain.ts";
 import { checksText, checkVerdict } from "../core/flow.ts";
 import type { Shots } from "../core/wire.ts";
-import { decimals, splitLines } from "../std/compat.ts";
 import { redactTokens } from "../std/redact.ts";
+import { decimals, splitLines } from "../std/text.ts";
 import type { Feature, Limits, Review, TaskChange } from "./state.ts";
 
 const mapsAsObjects = (_key: string, value: unknown): unknown =>

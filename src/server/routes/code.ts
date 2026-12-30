@@ -16,7 +16,9 @@ import {
 import { SQLITE_FILE, shapeOf } from "../../repo/sqlite.ts";
 import { summaryOf } from "../../repo/summary.ts";
 import { readTable, TABLE_FILE } from "../../repo/tables.ts";
-import { errorText, isDir, type Json } from "../../std/compat.ts";
+import { errorText } from "../../std/errors.ts";
+import { isDir } from "../../std/files.ts";
+import type { Json } from "../../std/values.ts";
 import {
   field,
   type HttpRoute,

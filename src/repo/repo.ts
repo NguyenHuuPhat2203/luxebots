@@ -4,7 +4,8 @@ import { createReadStream, type Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { compareCodePoints, isFile, which } from "../std/compat.ts";
+import { isFile, which } from "../std/files.ts";
+import { compareCodePoints } from "../std/text.ts";
 import { setBounded } from "./cache.ts";
 import {
   endingIn,

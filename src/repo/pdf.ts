@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type HarnessTool, newHarnessTool } from "../core/domain.ts";
 import type { PdfSpot } from "../core/wire.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import { runToEnd } from "../std/proc.ts";
 import { locate } from "./files.ts";
 

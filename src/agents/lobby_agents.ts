@@ -16,7 +16,7 @@ import {
   Role,
 } from "../core/domain.ts";
 import type { WatchSeverity } from "../core/wire.ts";
-import { textOf } from "../std/compat.ts";
+import { textOf } from "../std/text.ts";
 import {
   Agent,
   type AgentOptions,

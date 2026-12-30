@@ -2,8 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Secrets } from "../core/secrets.ts";
-import { errorText, SystemFailureError } from "../std/compat.ts";
+import { errorText, SystemFailureError } from "../std/errors.ts";
 import { openBrowser } from "../std/proc.ts";
+import { isRecord } from "../std/values.ts";
 import { CALL_TIMEOUT_MS } from "../std/web_call.ts";
 
 const SIGN_IN_WAIT_MS: number = 300_000;
@@ -16,10 +17,6 @@ const STATE_BYTES: number = 16;
 const DONE_PAGE: string =
   "<!doctype html><meta charset=utf-8><title>luxebots</title>" +
   "<p>Sign-in is done. You can close this window.</p>";
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function stringOr(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;

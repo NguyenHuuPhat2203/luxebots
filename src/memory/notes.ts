@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { FEATURE_ID_PATTERN } from "../core/domain.ts";
-import { isDir, isFile, isSystemFailure, splitLines } from "../std/compat.ts";
+import { isSystemFailure } from "../std/errors.ts";
+import { isDir, isFile } from "../std/files.ts";
+import { splitLines } from "../std/text.ts";
 import type { Entities } from "./entities.ts";
 import type { MemoryStore } from "./memory_store.ts";
 import { entityId, unique } from "./model.ts";

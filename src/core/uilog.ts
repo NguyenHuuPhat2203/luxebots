@@ -1,5 +1,6 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { type Json, unixNow } from "../std/compat.ts";
+import { unixNow } from "../std/dates.ts";
+import type { Json } from "../std/values.ts";
 import { Role } from "./domain.ts";
 import { gateKey } from "./flow.ts";
 import type { ChannelMessage, ChatListing, SearchHit, SlipMessage } from "./wire.ts";

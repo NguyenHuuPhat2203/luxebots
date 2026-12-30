@@ -11,7 +11,7 @@ import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../sr
 import { Settings } from "../src/core/settings.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { InvalidValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 import { lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
 
 function agentDir(root: string, name: string, meta: string | null): void {

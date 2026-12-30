@@ -6,7 +6,7 @@ import type { Settings } from "../core/settings.ts";
 import type { WatchSeverity } from "../core/wire.ts";
 import { isAbort, type TaskHandle } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import type { Seat } from "./seats.ts";
 import { type ClipLimits, clip, ReaderBill, TraceTail, type TurnReader } from "./turn_reader.ts";
 

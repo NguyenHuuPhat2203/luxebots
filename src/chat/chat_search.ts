@@ -1,6 +1,7 @@
 import { type HarnessTool, newHarnessTool, Role } from "../core/domain.ts";
 import type { UiLog } from "../core/uilog.ts";
-import { hourMinute, isoDate, textOf, unixNow } from "../std/compat.ts";
+import { hourMinute, isoDate, unixNow } from "../std/dates.ts";
+import { textOf } from "../std/text.ts";
 
 const MAX_SHOWN_HITS = 10;
 const SECONDS_PER_UNIT: Record<string, number> = { h: 3600, d: 86400, w: 604800 };

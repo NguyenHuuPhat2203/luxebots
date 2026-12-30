@@ -1,4 +1,5 @@
-import { textOf } from "../std/compat.ts";
+import { textOf } from "../std/text.ts";
+import { isRecord } from "../std/values.ts";
 import type { Entities, ResolvedEntity } from "./entities.ts";
 import type { Facts } from "./facts.ts";
 import type { MemoryStore } from "./memory_store.ts";
@@ -112,10 +113,6 @@ function proposalTargetsText(proposal: Proposal): string {
   return proposal.op === "merge"
     ? proposal.ids.join(" | ")
     : proposal.ids.map((id) => `#${id}`).join(" ");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function pythonTruthyText(value: unknown): string {

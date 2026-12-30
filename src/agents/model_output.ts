@@ -1,4 +1,5 @@
-import { InvalidValueError, toInteger } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { toInteger } from "../std/values.ts";
 
 export type ModelRecord = Readonly<Record<string, unknown>>;
 

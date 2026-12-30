@@ -12,7 +12,8 @@ import {
   Rest,
   type RestApi,
 } from "../../integrations/discord.ts";
-import { errorText, isSystemFailure, type Json } from "../../std/compat.ts";
+import { errorText, isSystemFailure } from "../../std/errors.ts";
+import type { Json } from "../../std/values.ts";
 import { MAX_IMAGE_BYTES } from "../images.ts";
 import { rejectTarget, type Verb } from "../lines.ts";
 import type { PressRight } from "./bot_access.ts";
@@ -173,7 +174,10 @@ export class DiscordChat extends ChatBridge<string> {
         token: string,
         onEvent: (type: string, data: Json) => Promise<void>,
         intents: number,
-      ): GatewayApi => new Gateway(token, intents, onEvent));
+      ): GatewayApi =>
+        new Gateway(token, intents, onEvent, {
+          onError: (error: unknown): void => this.fail("event", errorText(error)),
+        }));
     this.clock = dependencies.clock ?? ((): number => performance.now());
     this.discordOut = new DiscordOut({
       prefix: this.prefix,

@@ -21,7 +21,7 @@ import {
   OutlookSource,
 } from "../src/mail/source.ts";
 import { inboxCommand } from "../src/server/commands/inbox.ts";
-import { InvalidValueError, SystemFailureError } from "../src/std/compat.ts";
+import { InvalidValueError, SystemFailureError } from "../src/std/errors.ts";
 import { homeWith, ScriptedMailSource, temporaryFolder, tmpSecrets } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {

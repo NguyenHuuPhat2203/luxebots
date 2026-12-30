@@ -11,7 +11,9 @@ import {
   uncommittedFiles,
 } from "../../repo/history.ts";
 import { branchOf, headOf, isRepoRoot, remoteUrl } from "../../repo/worktree.ts";
-import { errorText, type Json, resolveReal } from "../../std/compat.ts";
+import { errorText } from "../../std/errors.ts";
+import { resolveReal } from "../../std/files.ts";
+import type { Json } from "../../std/values.ts";
 import { type HttpRoute, type Req, type RouteHandler, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { AppContext } from "../projects.ts";

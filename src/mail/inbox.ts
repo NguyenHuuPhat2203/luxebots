@@ -14,7 +14,11 @@ import { Secrets } from "../core/secrets.ts";
 import type { InboxStatus, MailboxKind } from "../core/wire.ts";
 import * as slack from "../integrations/slack.ts";
 import { Lock } from "../std/aio.ts";
-import { decimals, errorText, hourMinute, isoDate, type Json } from "../std/compat.ts";
+import { hourMinute, isoDate } from "../std/dates.ts";
+import { errorText } from "../std/errors.ts";
+import { decimals } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
+import { isRecord } from "../std/values.ts";
 import { type InboxConfig, readInboxConfig, writeInboxConfig } from "./inbox_config.ts";
 import { mailForModel, mailListing, mailSinceDigest } from "./mail_listing.ts";
 import { type MailArrival, type MailRow, MailStore, type MailSummary } from "./mail_store.ts";
@@ -26,7 +30,6 @@ import {
   readsThroughMcp,
   type SignInFactory,
 } from "./mailboxes.ts";
-import { isRecord } from "./oauth.ts";
 import {
   DAY_MS,
   graphThroughMcp,

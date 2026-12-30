@@ -12,7 +12,7 @@ import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
 import { SlackChat } from "../src/server/chat_apps/slack_chat.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep, startTask, type TaskHandle } from "../src/std/aio.ts";
-import { SystemFailureError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/errors.ts";
 import { eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 import { SlackProbe } from "./support/probes.ts";

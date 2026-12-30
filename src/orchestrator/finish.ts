@@ -1,7 +1,8 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { projectDir } from "../core/home.ts";
-import { errorText, isSystemFailure, relativeTo, resolveReal } from "../std/compat.ts";
+import { errorText, isSystemFailure } from "../std/errors.ts";
+import { relativeTo, resolveReal } from "../std/files.ts";
 import { record, recordPath } from "./record.ts";
 import { FEATURE_ID } from "./ship.ts";
 import type { Feature, Limits } from "./state.ts";

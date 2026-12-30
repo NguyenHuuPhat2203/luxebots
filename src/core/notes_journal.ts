@@ -1,7 +1,8 @@
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { readText, sha256Hex, unixNow, writeTextAtomic } from "../std/compat.ts";
-import { isJsonObject, isMissingFile } from "../std/stored_files.ts";
+import { unixNow } from "../std/dates.ts";
+import { isMissingFile, readText, sha256Hex, writeTextAtomic } from "../std/files.ts";
+import { isRecord } from "../std/values.ts";
 import type { NoteVersion } from "./wire.ts";
 
 const VERSIONS_KEPT_PER_NOTE: number = 50;
@@ -24,7 +25,7 @@ interface SeenFile {
 }
 
 function isEntry(value: unknown): value is Entry {
-  return isJsonObject(value) && typeof value.name === "string" && typeof value.n === "number";
+  return isRecord(value) && typeof value.name === "string" && typeof value.n === "number";
 }
 
 function parseEntry(line: string): Entry | null {

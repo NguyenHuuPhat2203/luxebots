@@ -1,5 +1,5 @@
 import type { SlipMessage } from "../../core/wire.ts";
-import { resolveReal } from "../../std/compat.ts";
+import { resolveReal } from "../../std/files.ts";
 import type { Project } from "../project.ts";
 import { chatOf, listSlips } from "../slips.ts";
 import type { Account, BotFile, SavedSlip } from "./bot_file.ts";

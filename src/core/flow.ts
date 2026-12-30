@@ -1,5 +1,5 @@
-import { splitLines } from "../std/compat.ts";
 import type { FileDiff } from "../std/difflib.ts";
+import { splitLines } from "../std/text.ts";
 
 export const CHECKS_FILE = ".luxebots/checks.toml";
 

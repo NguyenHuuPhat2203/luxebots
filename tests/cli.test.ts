@@ -28,7 +28,7 @@ import {
   writeRecord,
 } from "../src/server/server_record.ts";
 import { untilAborted } from "../src/std/aio.ts";
-import { resolveReal } from "../src/std/compat.ts";
+import { resolveReal } from "../src/std/files.ts";
 import {
   companyApp,
   personalApp,

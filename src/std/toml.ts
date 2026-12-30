@@ -1,4 +1,4 @@
-import { InvalidValueError } from "./compat.ts";
+import { InvalidValueError } from "./errors.ts";
 
 type Table = Record<string, unknown>;
 

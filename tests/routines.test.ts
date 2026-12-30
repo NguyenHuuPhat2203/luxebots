@@ -23,7 +23,8 @@ import {
   splitWhen,
 } from "../src/reports/routines.ts";
 import { routineCommand } from "../src/server/commands/inbox.ts";
-import { InvalidValueError, SystemFailureError, which } from "../src/std/compat.ts";
+import { InvalidValueError, SystemFailureError } from "../src/std/errors.ts";
+import { which } from "../src/std/files.ts";
 import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
 
 const SPEC = {

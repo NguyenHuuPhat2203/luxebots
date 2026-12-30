@@ -13,7 +13,7 @@ import { EventStore } from "../src/orchestrator/store.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { BadRequest, PROJECT_HEADER, Req } from "../src/server/http.ts";
 import type { Project } from "../src/server/project.ts";
-import { resolveReal } from "../src/std/compat.ts";
+import { resolveReal } from "../src/std/files.ts";
 import { companyApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 

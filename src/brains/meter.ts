@@ -1,6 +1,8 @@
 import type { BrainRequest, BrainResult, TraceEvent, TraceListener } from "../core/domain.ts";
 import type { RateLimit } from "../core/wire.ts";
-import { decimals, isoDate, readJson, writeJson } from "../std/compat.ts";
+import { isoDate } from "../std/dates.ts";
+import { readJson, writeJson } from "../std/files.ts";
+import { decimals } from "../std/text.ts";
 import { Brain, UnsupportedRequestError } from "./brain.ts";
 
 interface MeterOptions {

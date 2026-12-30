@@ -12,7 +12,7 @@ import type { Hub } from "../src/server/chat_apps/hub.ts";
 import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep, startTask, type TaskHandle } from "../src/std/aio.ts";
-import { SystemFailureError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/errors.ts";
 import {
   BOT,
   bridge,

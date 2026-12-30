@@ -1,7 +1,7 @@
 import type { RequestListener, ServerResponse } from "node:http";
 import type { Users } from "../core/users.ts";
 import { isAbort, sleep } from "../std/aio.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
 import type { EditorEndpoint } from "./editor/endpoint.ts";
 import { authed, type HttpRoute, OwnHostOnly, type Req, router, SameOrigin } from "./http.ts";
 import type { AppContext } from "./projects.ts";

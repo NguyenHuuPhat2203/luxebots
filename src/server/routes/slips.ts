@@ -1,6 +1,7 @@
 import type { ServerResponse } from "node:http";
 import type { CopyTo, SlipsBody } from "../../core/wire.ts";
-import type { Json } from "../../std/compat.ts";
+import type { Json } from "../../std/values.ts";
+import { isRecord } from "../../std/values.ts";
 import { adminOnly, BadRequest, field, type HttpRoute, type Req, sendJson } from "../http.ts";
 import type { AppContext } from "../projects.ts";
 import { answer, dropCopy, listSlips, type SlipAnswer, takeCopy } from "../slips.ts";
@@ -15,13 +16,9 @@ function isCopyTarget(value: unknown): value is CopyTo {
   return value === "folder" || value === "pr" || value === "mix";
 }
 
-function isJsonObject(value: unknown): value is Json {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function editedOutput(output: unknown): Json | undefined {
   if (output === undefined || output === null) return undefined;
-  if (!isJsonObject(output)) throw new BadRequest("output must be an object");
+  if (!isRecord(output)) throw new BadRequest("output must be an object");
   return output;
 }
 

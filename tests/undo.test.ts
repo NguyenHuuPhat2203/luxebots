@@ -17,8 +17,8 @@ import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { TaskUndo } from "../src/repo/undo.ts";
-import { InvalidValueError } from "../src/std/compat.ts";
 import type { FileDiff } from "../src/std/difflib.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
 import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 

@@ -27,7 +27,7 @@ import { Screen } from "../src/server/tui/screen.ts";
 import { textWidth } from "../src/server/tui/style.ts";
 import { runChat } from "../src/server/tui/terminal_chat.ts";
 import { Latch, untilAborted } from "../src/std/aio.ts";
-import { resolveReal } from "../src/std/compat.ts";
+import { resolveReal } from "../src/std/files.ts";
 import {
   companyApp,
   FakeAuth,
