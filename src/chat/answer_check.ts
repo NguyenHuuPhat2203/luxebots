@@ -1,25 +1,19 @@
-/**
- * The self-check of an analysis: before the analyst's turn ends, a reader without tools holds the answer against
- * what the turn's commands printed and against its own tables. What it finds sends the analyst back, once an answer;
- * what is still there after that is said to the human. It sees contradictions, not a calculation that was wrong from the start.
- */
 import { AnswerCheckAgent } from "../agents/lobby_agents.ts";
-import { type Brain, billed, clipText } from "../brains/brain.ts";
+import { type Brain, clipText } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import { type AgentAssignment, newAgentTask, type TraceEvent } from "../core/domain.ts";
 import { ANSWER_CHECK_MODEL } from "../core/settings.ts";
 import { isAbort } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
+import { type ClipLimits, clip, ReaderBill, TraceTail } from "./turn_reader.ts";
 
-/** What a look is shown of the commands and their output: the last of it. */
 const SHOWN_LINES = 1000;
 const SHOWN_BYTES = 48 * 1024;
+const CALL_LIMITS: ClipLimits = { lines: 3, bytes: 300 };
+const REQUEST_LIMITS: ClipLimits = { lines: 40, bytes: 3000 };
+const HAS_NUMBER = /\d/;
 
-const cut = (text: string, lines: number, bytes: number) =>
-  clipText(text, "head", lines, bytes).text;
-
-/** What the analyst reads when its answer does not hold. */
-export const sentBack = (wrong: string): string =>
+const sentBack = (wrong: string): string =>
   [
     `[luxebots] Your answer was held against the numbers you printed, and they do not agree: ${wrong}`,
     "These are the app's words, not the human's. Look at the numbers again, with a command where it takes one.",
@@ -27,19 +21,14 @@ export const sentBack = (wrong: string): string =>
     "If the check is mistaken, say in one sentence why the answer stands.",
   ].join("\n");
 
-/** The self-check of one turn: it takes in the trace (`see`) and reads the answer when the turn is about to end (`stop`). */
 export class AnswerCheck {
   private readonly agent: AnswerCheckAgent;
   private readonly task: AgentAssignment;
   private readonly say: (text: string) => Promise<void>;
-  /** what was run and printed in this turn */
-  private readonly lines: string[] = [];
-  /** what was wrong with the answer that went back; null: none did */
-  private before: string | null = null;
-  private paid = 0;
-  private spent = 0;
+  private readonly printed = new TraceTail(SHOWN_BYTES);
+  private readonly bill = new ReaderBill();
+  private sentBackFor: string | null = null;
 
-  /** `say`: tells the chat something. */
   constructor(
     brain: Brain,
     sessions: SessionStore,
@@ -51,67 +40,67 @@ export class AnswerCheck {
     this.say = say;
   }
 
-  /** What the looks of this turn cost so far. */
   get cost(): number {
-    return this.spent;
+    return this.bill.cost;
   }
 
-  see(ev: TraceEvent): void {
-    if (ev.parent !== null) return;
-    if (ev.kind === "tool_use")
-      this.lines.push(`ran ${ev.tool ?? "a tool"}: ${cut(ev.text, 3, 300)}`);
-    else if (ev.kind === "tool_result") this.lines.push(`it printed:\n${ev.text}`);
+  see(event: TraceEvent): void {
+    if (event.parent !== null) return;
+    if (event.kind === "tool_use") {
+      this.printed.push(`ran ${event.tool ?? "a tool"}: ${clip(event.text, "head", CALL_LIMITS)}`);
+    } else if (event.kind === "tool_result") this.printed.push(`it printed:\n${event.text}`);
   }
 
-  /** The turn's result line with what the looks cost; any other line as it is. */
-  billed(ev: TraceEvent): TraceEvent {
-    const out = billed(ev, this.spent - this.paid);
-    if (out !== ev) this.paid = this.spent;
-    return out;
+  billed(event: TraceEvent): TraceEvent {
+    return this.bill.billed(event);
   }
 
-  /** What sends the analyst back to work before `answer` is its last word, or null. An answer without a number is not read. */
   async stop(answer: string, signal: AbortSignal): Promise<string | null> {
-    if (!/\d/.test(answer)) return null;
-    let wrong: string;
-    try {
-      const done = await this.agent.run(this.look(answer), undefined, signal);
-      this.spent += done.cost;
-      wrong = done.output;
-    } catch (e) {
-      if (isAbort(e)) throw e;
-      // no answer is held up by its check: the human is told that this one had none
-      await this.say(`this answer was not checked against its numbers: ${errorText(e)}`);
-      return null;
-    }
-    const again = this.before !== null;
-    this.before = null;
+    if (!HAS_NUMBER.test(answer)) return null;
+    const wrong: string | null = await this.findContradiction(answer, signal);
+    if (wrong === null) return null;
+    const isSecondTry: boolean = this.sentBackFor !== null;
+    this.sentBackFor = null;
     if (wrong === "") return null;
-    if (again) {
+    if (isSecondTry) {
       await this.say(
         `look at this answer again before you use it, its numbers still do not agree: ${wrong}`,
       );
       return null;
     }
-    this.before = wrong;
+    this.sentBackFor = wrong;
     await this.say(
       `the answer does not agree with its own numbers and goes back to the agent: ${wrong}`,
     );
     return sentBack(wrong);
   }
 
-  private look(answer: string): AgentAssignment {
-    const seen = clipText(this.lines.join("\n"), "tail", SHOWN_LINES, SHOWN_BYTES);
-    const instruction = [
+  private async findContradiction(answer: string, signal: AbortSignal): Promise<string | null> {
+    try {
+      const done = await this.agent.run(this.readingTask(answer), undefined, signal);
+      this.bill.add(done.cost);
+      return done.output;
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      await this.say(`this answer was not checked against its numbers: ${errorText(error)}`);
+      return null;
+    }
+  }
+
+  private readingTask(answer: string): AgentAssignment {
+    const seen = clipText(this.printed.text(), "tail", SHOWN_LINES, SHOWN_BYTES);
+    const earlier: string[] =
+      this.sentBackFor === null
+        ? []
+        : ["An earlier answer went back to the analyst because you found:", this.sentBackFor, ""];
+    const instruction: string = [
       "The human's request:",
-      cut(this.task.instruction, 40, 3000),
+      clip(this.task.instruction, "head", REQUEST_LIMITS),
       "",
       "What the analyst ran in this turn and what it printed (long output is cut):",
       seen.text || "nothing: hold the answer against itself only",
       "",
-      ...(this.before === null
-        ? []
-        : ["An earlier answer went back to the analyst because you found:", this.before, ""]),
+      ...earlier,
       "The answer:",
       answer,
     ].join("\n");
