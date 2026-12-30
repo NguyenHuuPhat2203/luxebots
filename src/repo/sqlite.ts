@@ -1,19 +1,29 @@
-/**
- * A SQLite file, read and never written: some rows of one of its tables or views, all of them (`eachRow`), or what its tables are (`shapeOf`). Each read is a process of its own (this file,
- * run by `exec`): `node:sqlite` cannot be interrupted, and a view can take any time to work out.
- */
 import { closeSync, existsSync, openSync, readSync, writeSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite";
 import type { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { errorText } from "../std/compat.ts";
 import { launch, runToEnd, stopProcessTree, whenExited } from "../std/proc.ts";
 
-/** What a SQLite file is called. A `.db` file may be another program's: its first bytes tell. */
-export const SQLITE = /\.(db|sqlite3?)$/i;
+export const SQLITE: RegExp = /\.(db|sqlite3?)$/i;
 
-/** Some rows of a table, and how many it has; `sheets`: the names of all tables and views, `sheet`: the one read. */
+const READ_TIMEOUT_MS: number = 30_000;
+const READ_ALL_TIMEOUT_MS: number = 5 * 60_000;
+const BUSY_TIMEOUT_MS: number = 3_000;
+const MAX_CELL_CHARS: number = 10_000;
+const MAX_CACHED_COUNTS: number = 100;
+const OUTPUT_CHUNK_CHARS: number = 1 << 16;
+const SQLITE_HEADER: string = "SQLite format 3\0";
+const HEADER_BYTES: number = 100;
+const READ_VERSION_OFFSET: number = 18;
+const WAL_READ_VERSION: number = 2;
+const NO_TABLES: string = "This database has no tables.";
+const OWN_TABLES_THEN_VIEWS: string =
+  "SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'shadow'" +
+  " AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type = 'view', name";
+
 interface Rows {
   columns: string[];
   rows: string[][];
@@ -22,217 +32,291 @@ interface Rows {
   sheet: string;
 }
 
-/** What a table is, without its rows. */
-export interface TableShape {
+interface ColumnShape {
   readonly name: string;
-  readonly columns: readonly { name: string; type: string; pk: boolean; required: boolean }[];
-  /** the sets of columns that name one row, the primary key among them */
-  readonly unique: readonly string[][];
-  /** the foreign keys it declares: its columns, and the table and columns they name */
-  readonly refs: readonly { columns: string[]; table: string; to: string[] }[];
+  readonly type: string;
+  readonly isPrimaryKey: boolean;
+  readonly isRequired: boolean;
 }
 
-type Ask =
-  | { readonly at: string; readonly table: string; readonly from: number; readonly count: number }
-  | { readonly at: string; readonly shape: true }
-  | { readonly at: string; readonly all: string };
+interface ForeignKey {
+  readonly columns: string[];
+  readonly table: string;
+  readonly targetColumns: string[];
+}
 
-/** How long one read may take. */
-const LIMIT_MS = 30_000;
-/** How long all rows of a table may take. */
-const ALL_MS = 5 * 60_000;
-/** How long it waits for a program that writes the file just then. */
-const BUSY_MS = 3_000;
-/** The most of one value that is shown. */
-const LONGEST = 10_000;
-const MAGIC = "SQLite format 3\0";
-const NONE = "This database has no tables.";
+export interface TableShape {
+  readonly name: string;
+  readonly columns: readonly ColumnShape[];
+  readonly uniqueColumnSets: readonly string[][];
+  readonly foreignKeys: readonly ForeignKey[];
+}
 
-/** `count` rows of `table` ("" or one it has not: the first) from row `from` on. A string says why there are none. */
-export const readSqlite = (
-  at: string,
+interface PageRequest {
+  readonly path: string;
+  readonly table: string;
+  readonly from: number;
+  readonly count: number;
+  readonly knownTotal?: number;
+}
+
+type ReadRequest =
+  | PageRequest
+  | { readonly path: string; readonly shapeOnly: true }
+  | { readonly path: string; readonly allRowsOf: string };
+
+const rowCounts: Map<string, number> = new Map();
+
+async function fileVersion(file: string): Promise<string> {
+  return stat(file).then(
+    ({ size, mtimeMs }) => `${size}-${mtimeMs}`,
+    () => "absent",
+  );
+}
+
+export async function readSqlite(
+  file: string,
   table: string,
   from: number,
   count: number,
-): Promise<Rows | string> => readInChild({ at, table, from, count });
+): Promise<Rows | string> {
+  const versions: string[] = await Promise.all([fileVersion(file), fileVersion(`${file}-wal`)]);
+  const key: string = [file, table, ...versions].join("\0");
+  const answer: Rows | string = await readInChild<Rows>({
+    path: file,
+    table,
+    from,
+    count,
+    knownTotal: rowCounts.get(key),
+  });
+  if (typeof answer === "string") return answer;
+  rowCounts.delete(key);
+  rowCounts.set(key, answer.total);
+  const oldest: string | undefined = rowCounts.keys().next().value;
+  if (rowCounts.size > MAX_CACHED_COUNTS && oldest !== undefined) rowCounts.delete(oldest);
+  return answer;
+}
 
-/** The tables of the database, without its views. A string says why there are none. */
-export const shapeOf = (at: string): Promise<TableShape[] | string> =>
-  readInChild({ at, shape: true });
+export function shapeOf(file: string): Promise<TableShape[] | string> {
+  return readInChild<TableShape[]>({ path: file, shapeOnly: true });
+}
 
-/** Each row of `table` (as `readSqlite` names it) as it is read, the columns' names first. A string says why there are none; a throw of `onRow` ends it. */
+function printedRow(line: string): string[] | string {
+  return JSON.parse(line) as string[] | string;
+}
+
 export async function eachRow(
-  at: string,
+  file: string,
   table: string,
   onRow: (row: string[]) => void,
 ): Promise<string | null> {
-  const proc = await launch(process.execPath, argsOf({ at, all: table }), {
-    env: envOf(),
+  const child = await launch(process.execPath, childArguments({ path: file, allRowsOf: table }), {
+    env: childEnv(),
     stdio: ["ignore", "pipe", "ignore"],
   });
-  const limit = setTimeout(() => void stopProcessTree(proc), ALL_MS);
-  let why: string | null = null;
+  const limit: NodeJS.Timeout = setTimeout(() => void stopProcessTree(child), READ_ALL_TIMEOUT_MS);
+  let refusal: string | null = null;
   try {
-    for await (const line of createInterface({ input: proc.stdout as Readable })) {
-      const got = JSON.parse(line) as string[] | string;
-      if (typeof got === "string") why = got;
-      else onRow(got);
+    for await (const line of createInterface({ input: child.stdout as Readable })) {
+      const printed: string[] | string = printedRow(line);
+      if (typeof printed === "string") refusal = printed;
+      else onRow(printed);
     }
-    await whenExited(proc);
-    return why ?? (proc.exitCode === 0 ? null : "This table could not be read to its end.");
+    await whenExited(child);
+    return refusal ?? (child.exitCode === 0 ? null : "This table could not be read to its end.");
   } finally {
     clearTimeout(limit);
-    await stopProcessTree(proc);
+    await stopProcessTree(child);
   }
 }
 
-const argsOf = (ask: Ask) => [import.meta.filename, JSON.stringify(ask)];
-/** The desktop app's own program is Electron. */
-const envOf = () => ({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
+function childArguments(request: ReadRequest): string[] {
+  return [import.meta.filename, JSON.stringify(request)];
+}
 
-async function readInChild<T>(ask: Ask): Promise<T | string> {
+function childEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+}
+
+function lastPrintedValue<T>(output: string): T | string {
+  return JSON.parse(output.trimEnd().split("\n").at(-1) ?? "") as T | string;
+}
+
+async function readInChild<T>(request: ReadRequest): Promise<T | string> {
   try {
-    const { output } = await runToEnd(process.execPath, argsOf(ask), {
-      env: envOf(),
-      ms: LIMIT_MS,
+    const { output } = await runToEnd(process.execPath, childArguments(request), {
+      env: childEnv(),
+      ms: READ_TIMEOUT_MS,
     });
-    // a warning of Node's may stand before it
-    return JSON.parse(output.trimEnd().split("\n").at(-1) ?? "") as T | string;
-  } catch (e) {
-    return e instanceof Error && e.name === "TimeoutError"
-      ? `This took longer than ${LIMIT_MS / 1000} seconds to read. Ask the agent for the part you need.`
-      : `This database could not be read: ${errorText(e)}`;
+    return lastPrintedValue<T>(output);
+  } catch (error) {
+    return error instanceof Error && error.name === "TimeoutError"
+      ? `This took longer than ${READ_TIMEOUT_MS / 1000} seconds to read. Ask the agent for the part you need.`
+      : `This database could not be read: ${errorText(error)}`;
   }
 }
 
-/** Bytes 0 to 99 of the file: what SQLite says of it. */
-function headOf(at: string): Buffer {
-  const head = Buffer.alloc(100);
-  const fd = openSync(at, "r");
+function headerOf(file: string): Buffer {
+  const header: Buffer = Buffer.alloc(HEADER_BYTES);
+  const descriptor: number = openSync(file, "r");
   try {
-    readSync(fd, head, 0, head.length, 0);
+    readSync(descriptor, header, 0, header.length, 0);
   } finally {
-    closeSync(fd);
+    closeSync(descriptor);
   }
-  return head;
+  return header;
 }
 
-/**
- * The database, read only. One in WAL mode (byte 18) gets two files beside it from any program that opens it, a reader
- * too: while no log of its own is there, nobody has it open, and `immutable` reads it with no file made.
- */
-function open(at: string, head: Buffer): DatabaseSync {
-  const url = pathToFileURL(at);
-  const still = head[18] === 2 && !existsSync(`${at}-wal`) && url.host === "";
-  if (still) url.searchParams.set("immutable", "1");
-  return new DatabaseSync(still ? url : at, { readOnly: true, timeout: BUSY_MS });
+function openReadOnly(file: string, header: Buffer): DatabaseSync {
+  const url: URL = pathToFileURL(file);
+  const isClosedWalDatabase: boolean =
+    header[READ_VERSION_OFFSET] === WAL_READ_VERSION &&
+    !existsSync(`${file}-wal`) &&
+    url.host === "";
+  if (isClosedWalDatabase) url.searchParams.set("immutable", "1");
+  return new DatabaseSync(isClosedWalDatabase ? url : file, {
+    readOnly: true,
+    timeout: BUSY_TIMEOUT_MS,
+  });
 }
 
-function cellOf(v: unknown): string {
-  if (v === null) return "";
-  if (v instanceof Uint8Array) return "(bytes)";
-  const text = String(v);
-  return text.length > LONGEST ? `${text.slice(0, LONGEST)}…` : text;
+function cellText(value: unknown): string {
+  if (value === null) return "";
+  if (value instanceof Uint8Array) return "(bytes)";
+  const text: string = String(value);
+  return text.length > MAX_CELL_CHARS ? `${text.slice(0, MAX_CELL_CHARS)}…` : text;
 }
 
-/** A name as SQL writes it, whatever is in it. */
-const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+const quotedName = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 
-/** The database's own tables, and its views last: not SQLite's, nor those behind a text search. */
-const NAMES =
-  "SELECT name, type FROM pragma_table_list WHERE schema = 'main' AND type <> 'shadow'" +
-  " AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type = 'view', name";
-
-function read(ask: Ask): Rows | TableShape[] | string | null {
-  const head = headOf(ask.at);
-  if (head.toString("latin1", 0, 16) !== MAGIC)
+function read(request: ReadRequest): Rows | TableShape[] | string | null {
+  const header: Buffer = headerOf(request.path);
+  if (header.toString("latin1", 0, SQLITE_HEADER.length) !== SQLITE_HEADER) {
     return "This is not a SQLite database, or it is encrypted.";
-  const db = open(ask.at, head);
-  const all = db.prepare(NAMES).all();
-  if ("shape" in ask) {
-    const tables = all.filter((r) => r.type === "table");
-    return tables.length === 0 ? NONE : tables.map((r) => shape(db, String(r.name)));
   }
-  const names = all.map((r) => String(r.name));
-  if (names.length === 0) return NONE;
-  if ("all" in ask) return printed(db, names, ask.all);
-  return page(db, names, ask);
+  const database: DatabaseSync = openReadOnly(request.path, header);
+  const listed: Record<string, SQLOutputValue>[] = database.prepare(OWN_TABLES_THEN_VIEWS).all();
+  if ("shapeOnly" in request) {
+    const tables: string[] = listed
+      .filter((entry) => entry.type === "table")
+      .map((entry) => String(entry.name));
+    return tables.length === 0 ? NO_TABLES : tables.map((name) => shapeOfTable(database, name));
+  }
+  const names: string[] = listed.map((entry) => String(entry.name));
+  if (names.length === 0) return NO_TABLES;
+  if ("allRowsOf" in request) return printAllRows(database, chosen(names, request.allRowsOf));
+  return readPage(database, names, request);
 }
 
-/** All rows of a table go out, a line each. */
-function printed(db: DatabaseSync, names: string[], table: string): null {
-  const rows = db.prepare(`SELECT * FROM ${quoted(names.includes(table) ? table : names[0])}`);
-  rows.setReadBigInts(true);
-  rows.setReturnArrays(true);
-  let out = `${JSON.stringify(rows.columns().map((c) => c.name))}\n`;
-  for (const row of rows.iterate() as Iterable<unknown>) {
-    out += `${JSON.stringify((row as unknown[]).map(cellOf))}\n`;
-    if (out.length < 1 << 16) continue;
-    writeSync(1, out); // in step with who reads it: `process.stdout` would hold what waits
-    out = "";
+function chosen(names: readonly string[], table: string): string {
+  return names.includes(table) ? table : names[0];
+}
+
+function selectAsText(database: DatabaseSync, sql: string): StatementSync {
+  const statement: StatementSync = database.prepare(sql);
+  statement.setReadBigInts(true);
+  statement.setReturnArrays(true);
+  return statement;
+}
+
+function printAllRows(database: DatabaseSync, table: string): null {
+  const statement: StatementSync = selectAsText(database, `SELECT * FROM ${quotedName(table)}`);
+  let pending: string = `${JSON.stringify(statement.columns().map((column) => column.name))}\n`;
+  for (const row of statement.iterate() as Iterable<unknown>) {
+    pending += `${JSON.stringify((row as unknown[]).map(cellText))}\n`;
+    if (pending.length < OUTPUT_CHUNK_CHARS) continue;
+    writeSync(1, pending);
+    pending = "";
   }
-  writeSync(1, out);
+  writeSync(1, pending);
   return null;
 }
 
-function page(db: DatabaseSync, names: string[], ask: Extract<Ask, { table: string }>): Rows {
-  const { table, from, count } = ask;
-  const sheet = names.includes(table) ? table : names[0];
-  const rows = db.prepare(`SELECT * FROM ${quoted(sheet)} LIMIT ? OFFSET ?`);
-  rows.setReadBigInts(true); // a whole number past 2^53 is an error otherwise
-  rows.setReturnArrays(true); // two columns of a view may have one name
-  // ponytail: a page far down, and the count, walk the table each time; keep the count if that is felt
-  const got = rows.all(count, from) as unknown as unknown[][];
-  const total = db.prepare(`SELECT count(*) AS n FROM ${quoted(sheet)}`).get()?.n;
+function countRows(database: DatabaseSync, table: string): number {
+  const counted = database.prepare(`SELECT count(*) AS total FROM ${quotedName(table)}`).get();
+  return Number(counted?.total);
+}
+
+function readPage(database: DatabaseSync, names: string[], request: PageRequest): Rows {
+  const sheet: string = chosen(names, request.table);
+  const statement: StatementSync = selectAsText(
+    database,
+    `SELECT * FROM ${quotedName(sheet)} LIMIT ? OFFSET ?`,
+  );
+  const rows = statement.all(request.count, request.from) as unknown as unknown[][];
   return {
-    columns: rows.columns().map((c) => c.name),
-    rows: got.map((r) => r.map(cellOf)),
-    total: Number(total),
+    columns: statement.columns().map((column) => column.name),
+    rows: rows.map((row) => row.map(cellText)),
+    total: request.knownTotal ?? countRows(database, sheet),
     sheets: names,
     sheet,
   };
 }
 
-function shape(db: DatabaseSync, name: string): TableShape {
-  const all = (sql: string, of = name) => db.prepare(sql).all(of);
-  const columns = all(
-    'SELECT name, type, "notnull", pk FROM pragma_table_xinfo(?) WHERE hidden <> 1',
-  );
-  const key = columns.filter((c) => Number(c.pk) > 0).map((c) => String(c.name));
-  const indexes = all('SELECT name FROM pragma_index_list(?) WHERE "unique" AND NOT partial');
-  const refs = new Map<unknown, { columns: string[]; table: string; to: string[] }>();
-  for (const r of all(
-    'SELECT id, "table", "from", "to" FROM pragma_foreign_key_list(?) ORDER BY id, seq',
-  )) {
-    const ref = refs.get(r.id) ?? { columns: [], table: String(r.table), to: [] };
-    ref.columns.push(String(r.from));
-    if (r.to !== null) ref.to.push(String(r.to)); // none named: the primary key
-    refs.set(r.id, ref);
+function foreignKeysOf(database: DatabaseSync, table: string): ForeignKey[] {
+  const keys: Map<unknown, ForeignKey> = new Map();
+  const sql: string =
+    'SELECT id, "table", "from", "to" FROM pragma_foreign_key_list(?) ORDER BY id, seq';
+  for (const part of database.prepare(sql).all(table)) {
+    const key: ForeignKey = keys.get(part.id) ?? {
+      columns: [],
+      table: String(part.table),
+      targetColumns: [],
+    };
+    key.columns.push(String(part.from));
+    if (part.to !== null) key.targetColumns.push(String(part.to));
+    keys.set(part.id, key);
   }
+  return [...keys.values()];
+}
+
+function namesFrom(database: DatabaseSync, sql: string, argument: string): string[] {
+  return database
+    .prepare(sql)
+    .all(argument)
+    .map((entry) => String(entry.name));
+}
+
+function shapeOfTable(database: DatabaseSync, name: string): TableShape {
+  const columns = database
+    .prepare('SELECT name, type, "notnull", pk FROM pragma_table_xinfo(?) WHERE hidden <> 1')
+    .all(name);
+  const primaryKey: string[] = columns
+    .filter((column) => Number(column.pk) > 0)
+    .map((column) => String(column.name));
+  const uniqueIndexes: string[] = namesFrom(
+    database,
+    'SELECT name FROM pragma_index_list(?) WHERE "unique" AND NOT partial',
+    name,
+  );
   return {
     name,
-    columns: columns.map((c) => ({
-      name: String(c.name),
-      type: String(c.type),
-      pk: Number(c.pk) > 0,
-      required: Number(c.notnull) > 0 || Number(c.pk) > 0,
+    columns: columns.map((column) => ({
+      name: String(column.name),
+      type: String(column.type),
+      isPrimaryKey: Number(column.pk) > 0,
+      isRequired: Number(column.notnull) > 0 || Number(column.pk) > 0,
     })),
-    unique: [
-      ...(key.length > 0 ? [key] : []),
-      ...indexes.map((x) =>
-        all("SELECT name FROM pragma_index_info(?)", String(x.name)).map((c) => String(c.name)),
+    uniqueColumnSets: [
+      ...(primaryKey.length > 0 ? [primaryKey] : []),
+      ...uniqueIndexes.map((index) =>
+        namesFrom(database, "SELECT name FROM pragma_index_info(?)", index),
       ),
     ],
-    refs: [...refs.values()],
+    foreignKeys: foreignKeysOf(database, name),
   };
 }
 
+function requestFromArgument(argument: string): ReadRequest {
+  return JSON.parse(argument) as ReadRequest;
+}
+
 if (import.meta.main) {
-  let said: ReturnType<typeof read>;
+  let answer: ReturnType<typeof read>;
   try {
-    said = read(JSON.parse(process.argv[2]) as Ask);
-  } catch (e) {
-    said = `This database could not be read: ${errorText(e)}`;
+    answer = read(requestFromArgument(process.argv[2]));
+  } catch (error) {
+    answer = `This database could not be read: ${errorText(error)}`;
   }
-  if (said !== null) process.stdout.write(`${JSON.stringify(said)}\n`);
+  if (answer !== null) process.stdout.write(`${JSON.stringify(answer)}\n`);
 }

@@ -1,18 +1,11 @@
-/**
- * What the Git pane shows of a repo: its branches and tags, its newest commits, one commit with
- * its files, and one of those as a diff. Everything is read, with the hardened flags of
- * `worktree.ts` (no hook, no fsmonitor, no diff program of the repo's own), and nothing is written.
- */
 import type { ChangeDiffBody, GitBody, GitCommit, GitCommitBody, GitRef } from "../core/wire.ts";
 import { safeRef } from "./repo.ts";
-import { gitWrite, headOf, query } from "./worktree.ts";
+import { gitWrite, porcelainStatus, readGit } from "./worktree.ts";
 
-/** Files of one commit that are listed, and lines of one file's diff. */
-const MAX_FILES = 500;
-const MAX_LINES = 2000;
-
-/** How a commit's own change is asked for: against its first parent, whole for a first commit. */
-const FIRST_PARENT_DIFF_ARGS = [
+const MAX_LISTED_FILES: number = 500;
+const MAX_DIFF_LINES: number = 2000;
+const DIFF_DIFFERS_EXIT: number = 1;
+const FIRST_PARENT_DIFF_ARGS: readonly string[] = [
   "-1",
   "-m",
   "--first-parent",
@@ -21,214 +14,263 @@ const FIRST_PARENT_DIFF_ARGS = [
   "--no-ext-diff",
   "--no-textconv",
 ];
+const PLAIN_DIFF_ARGS: readonly string[] = ["--no-color", "--no-ext-diff", "--no-textconv"];
+const COMMIT_FORMAT: string = "%x01%H%x00%P%x00%an%x00%at%x00%s";
+const AHEAD: RegExp = /ahead (\d+)/;
+const BEHIND: RegExp = /behind (\d+)/;
+const UPSTREAM_GONE: string = "gone";
+const REF_FIELDS: readonly string[] = [
+  "%(refname)",
+  "%(objecttype)",
+  "%(objectname)",
+  "%(*objecttype)",
+  "%(*objectname)",
+  "%(creatordate:unix)",
+  "%(upstream:short)",
+  "%(upstream:track,nobracket)",
+  "%(worktreepath)",
+  "%(symref)",
+];
+const REF_KINDS: Readonly<Record<string, GitRef["kind"]>> = {
+  heads: "branch",
+  remotes: "remote",
+  tags: "tag",
+};
+const FILE_STATUSES: Readonly<Record<string, CommitFile["status"]>> = {
+  A: "added",
+  D: "deleted",
+  R: "renamed",
+};
 
-/** A commit id as this API takes one: whole, so it is neither an option nor an expression. */
+type CommitFile = GitCommitBody["files"][number];
+type UncommittedFile = NonNullable<GitBody["git"]>["left"][number];
+type FolderRef = GitRef & { folder: string };
+
 export const isId = (id: string): boolean => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(id);
 
-/** The full name of a branch or a tag. */
 export const isRef = (ref: string): boolean =>
   /^refs\/(heads|remotes|tags)\/./.test(ref) && safeRef(ref);
 
-const KINDS = { heads: "branch", remotes: "remote", tags: "tag" } as const;
+function countIn(track: string, pattern: RegExp): number {
+  return Number(pattern.exec(track)?.[1] ?? 0);
+}
 
-/** The repo's branches and tags, those with the newest commit first; a tag of something else than a commit is left out. */
-export async function listRefs(repo: string): Promise<(GitRef & { folder: string })[]> {
-  const fields = [
-    "%(refname)",
-    "%(objecttype)",
-    "%(objectname)",
-    "%(*objecttype)",
-    "%(*objectname)",
-    "%(creatordate:unix)",
-    "%(upstream:short)",
-    "%(upstream:track,nobracket)",
-    "%(worktreepath)",
-    "%(symref)",
-  ];
-  const out = await query(
+function upstreamOf(follows: string, track: string): Pick<GitRef, "follows"> {
+  if (follows === "" || track === UPSTREAM_GONE) return {};
+  return {
+    follows: { name: follows, ahead: countIn(track, AHEAD), behind: countIn(track, BEHIND) },
+  };
+}
+
+function refOfLine(line: string): FolderRef | null {
+  const fields: string[] = line.split("\0");
+  if (fields.length !== REF_FIELDS.length) return null;
+  const [ref, type, id, peeledType, peeled, createdAt, follows, track, folder, symref] = fields;
+  if (symref !== "" || (type !== "commit" && peeledType !== "commit")) return null;
+  const [, area = "", name] = /^refs\/(heads|remotes|tags)\/(.+)$/.exec(ref) ?? [];
+  if (name === undefined) return null;
+  const kind: GitRef["kind"] = REF_KINDS[area];
+  return {
+    ref,
+    name,
+    kind,
+    id: type === "commit" ? id : peeled,
+    at: Number(createdAt),
+    ...upstreamOf(follows, track),
+    folder,
+  };
+}
+
+export async function listRefs(repo: string): Promise<FolderRef[]> {
+  const output: Buffer | null = await readGit(
     [
       "for-each-ref",
       "--sort=-creatordate",
-      `--format=${fields.join("%00")}`,
+      `--format=${REF_FIELDS.join("%00")}`,
       "refs/heads",
       "refs/remotes",
       "refs/tags",
     ],
     repo,
   );
-  const found: (GitRef & { folder: string })[] = [];
-  for (const line of (out?.toString("utf-8") ?? "").split("\n")) {
-    const [ref, type, id, peeledType, peeled, at, follows, track, folder, symref] =
-      line.split("\0");
-    if (!symref && symref !== "") continue; // no whole line
-    if (symref !== "" || (type !== "commit" && peeledType !== "commit")) continue;
-    const [, area, name] = /^refs\/(heads|remotes|tags)\/(.+)$/.exec(ref) ?? [];
-    if (name === undefined) continue;
-    const count = (what: string) => Number(new RegExp(`${what} (\\d+)`).exec(track)?.[1] ?? 0);
-    found.push({
-      ref,
-      name,
-      kind: KINDS[area as keyof typeof KINDS],
-      id: type === "commit" ? id : peeled,
-      at: Number(at),
-      // "gone": the remote branch it followed was deleted there
-      ...(follows !== "" && track !== "gone"
-        ? { follows: { name: follows, ahead: count("ahead"), behind: count("behind") } }
-        : {}),
-      folder,
-    });
-  }
-  return found;
+  return (output?.toString("utf-8") ?? "").split("\n").flatMap((line) => refOfLine(line) ?? []);
 }
 
-const FORMAT = "%x01%H%x00%P%x00%an%x00%at%x00%s";
-
-function commitOf(chunk: string): GitCommit {
-  const [id, parents, author, at, subject] = chunk.split("\0");
+function commitOfChunk(chunk: string): GitCommit {
+  const [id, parents, author, createdAt, subject] = chunk.split("\0");
   return {
     id,
     parents: parents.split(" ").filter(Boolean),
     subject: subject.replace(/\n$/, ""),
     author,
-    at: Number(at),
+    at: Number(createdAt),
   };
 }
 
-/** The newest `limit` commits of `ref`, or of every branch, tag and what is checked out (stashes are not in it); children before parents. */
 export async function listCommits(
   repo: string,
-  opts: { ref: string | null; head: boolean; limit: number },
+  options: { ref: string | null; head: boolean; limit: number },
 ): Promise<{ commits: GitCommit[]; more: boolean }> {
-  const from =
-    opts.ref !== null
-      ? [opts.ref]
-      : ["--branches", "--remotes", "--tags", ...(opts.head ? ["HEAD"] : [])];
-  const out = await query(
+  const from: string[] =
+    options.ref !== null
+      ? [options.ref]
+      : ["--branches", "--remotes", "--tags", ...(options.head ? ["HEAD"] : [])];
+  const output: Buffer | null = await readGit(
     [
       "log",
       "--date-order",
       "--no-show-signature",
-      `-n${opts.limit + 1}`,
-      `--format=${FORMAT}`,
+      `-n${options.limit + 1}`,
+      `--format=${COMMIT_FORMAT}`,
       ...from,
       "--",
     ],
     repo,
   );
-  const all = (out?.toString("utf-8") ?? "").split("\x01").slice(1).map(commitOf);
-  return { commits: all.slice(0, opts.limit), more: all.length > opts.limit };
+  const commits: GitCommit[] = (output?.toString("utf-8") ?? "")
+    .split("\x01")
+    .slice(1)
+    .map(commitOfChunk);
+  return { commits: commits.slice(0, options.limit), more: commits.length > options.limit };
 }
 
-const STATUS = { A: "added", D: "deleted", R: "renamed" } as const;
+function fileOfRawEntry(letter: string, names: readonly string[]): CommitFile {
+  const [was = "", renamedTo] = names;
+  const file: string = renamedTo ?? was;
+  return {
+    file,
+    ...(letter === "R" ? { was } : {}),
+    status: FILE_STATUSES[letter] ?? "changed",
+    added: 0,
+    removed: 0,
+    binary: false,
+  };
+}
 
-/** `git log --raw --numstat -z` of one commit -> its files. A rename has two names in both parts. */
-export function parseCommitFiles(out: string): GitCommitBody["files"] {
-  const parts = out.replace(/^\n/, "").split("\0");
-  const files = new Map<string, GitCommitBody["files"][number]>();
-  for (let i = 0; i < parts.length; i++) {
-    const raw = /^\n*:\d+ \d+ \S+ \S+ ([A-Z])/.exec(parts[i]);
+function countLines(file: CommitFile, added: string, removed: string): void {
+  if (added === "-") file.binary = true;
+  else Object.assign(file, { added: Number(added), removed: Number(removed) });
+}
+
+export function parseCommitFiles(output: string): CommitFile[] {
+  const parts: string[] = output.replace(/^\n/, "").split("\0");
+  const files: Map<string, CommitFile> = new Map();
+  let index: number = 0;
+  while (index < parts.length) {
+    const part: string = parts[index++];
+    const raw: RegExpExecArray | null = /^\n*:\d+ \d+ \S+ \S+ ([A-Z])/.exec(part);
     if (raw) {
-      const moved = raw[1] === "R" || raw[1] === "C";
-      const was = parts[++i];
-      const file = moved ? parts[++i] : was;
-      const status = STATUS[raw[1] as keyof typeof STATUS] ?? "changed";
-      files.set(file, {
-        file,
-        ...(raw[1] === "R" ? { was } : {}),
-        status,
-        added: 0,
-        removed: 0,
-        binary: false,
-      });
+      const nameCount: number = raw[1] === "R" || raw[1] === "C" ? 2 : 1;
+      const entry: CommitFile = fileOfRawEntry(raw[1], parts.slice(index, index + nameCount));
+      files.set(entry.file, entry);
+      index += nameCount;
       continue;
     }
-    const num = /^\n*(\d+|-)\t(\d+|-)\t(.*)$/s.exec(parts[i]);
-    if (!num) continue;
-    if (num[3] === "") i += 2; // the old name, then the new one
-    const f = files.get(num[3] === "" ? parts[i] : num[3]);
-    if (!f) continue;
-    if (num[1] === "-") f.binary = true;
-    else Object.assign(f, { added: Number(num[1]), removed: Number(num[2]) });
+    const counts: RegExpExecArray | null = /^\n*(\d+|-)\t(\d+|-)\t(.*)$/s.exec(part);
+    if (!counts) continue;
+    const [, added, removed, name] = counts;
+    const counted: string = name === "" ? parts[index + 1] : name;
+    if (name === "") index += 2;
+    const file: CommitFile | undefined = files.get(counted);
+    if (file) countLines(file, added, removed);
   }
   return [...files.values()];
 }
 
-/** The commit `id` with its files; null: the repo has none of that id. */
 export async function readCommit(repo: string, id: string): Promise<GitCommitBody | null> {
   if (!isId(id)) return null;
-  const [said, changed] = await Promise.all([
-    query(["log", "-1", "--no-show-signature", `--format=${FORMAT}%x00%ae%x00%b`, id, "--"], repo),
-    query(["log", ...FIRST_PARENT_DIFF_ARGS, "--raw", "--numstat", "-z", id, "--"], repo),
+  const [message, changed] = await Promise.all([
+    readGit(
+      ["log", "-1", "--no-show-signature", `--format=${COMMIT_FORMAT}%x00%ae%x00%b`, id, "--"],
+      repo,
+    ),
+    readGit(["log", ...FIRST_PARENT_DIFF_ARGS, "--raw", "--numstat", "-z", id, "--"], repo),
   ]);
-  if (said === null || changed === null) return null;
-  const text = said.toString("utf-8").slice(1);
-  const [email, ...body] = text.split("\0").slice(5);
-  const files = parseCommitFiles(changed.toString("utf-8"));
+  if (message === null || changed === null) return null;
+  const chunk: string = message.toString("utf-8").slice(1);
+  const [email, ...body] = chunk.split("\0").slice(5);
+  const files: CommitFile[] = parseCommitFiles(changed.toString("utf-8"));
   return {
-    ...commitOf(text),
+    ...commitOfChunk(chunk),
     email,
     body: body.join("\0").trim(),
-    files: files.slice(0, MAX_FILES),
+    files: files.slice(0, MAX_LISTED_FILES),
     total: files.length,
   };
 }
 
-type Left = NonNullable<GitBody["git"]>["left"];
-
-/** The files of the folder `repo` that differ from its last commit, new ones too (not the ignored ones). */
-export async function uncommittedFiles(repo: string): Promise<Left> {
-  const out = await query(
-    ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"],
-    repo,
-  );
-  return (out?.toString("utf-8") ?? "")
-    .split("\0")
-    .filter(Boolean)
-    .map((l) => {
-      const at = l.slice(0, 2);
-      const status = /[?A]/.test(at) ? "added" : at.includes("D") ? "deleted" : "changed";
-      return { file: l.slice(3), status };
-    });
+function statusOfLetters(letters: string): UncommittedFile["status"] {
+  if (/[?A]/.test(letters)) return "added";
+  return letters.includes("D") ? "deleted" : "changed";
 }
 
-/** What is not committed in `file`, as unified diff text; null: nothing is. */
+async function statusFiles(repo: string, paths: readonly string[]): Promise<UncommittedFile[]> {
+  const entries: string[] | null = await porcelainStatus(repo, ["--untracked-files=all", ...paths]);
+  return (entries ?? []).map((entry) => ({
+    file: entry.slice(3),
+    status: statusOfLetters(entry.slice(0, 2)),
+  }));
+}
+
+export function uncommittedFiles(repo: string): Promise<UncommittedFile[]> {
+  return statusFiles(repo, []);
+}
+
 export async function uncommittedDiff(repo: string, file: string): Promise<ChangeDiffBody | null> {
-  const f = (await uncommittedFiles(repo)).find((x) => x.file === file);
-  if (f === undefined) return null;
-  const how = ["--no-color", "--no-ext-diff", "--no-textconv"];
-  const known = f.status !== "added" && (await headOf(repo)) !== null;
-  // a new file has nothing to be compared with: 1 is git's word for "they differ"
-  const text = known
-    ? await query(["--literal-pathspecs", "diff", ...how, "HEAD", "--", file], repo)
-    : await gitWrite(repo, ["diff", ...how, "--no-index", "--", "/dev/null", file], {
-        codes: [0, 1],
-      });
-  return text === null ? null : diffBody(file, text.toString());
+  const found: UncommittedFile | undefined = (await statusFiles(repo, ["--", file])).find(
+    (entry) => entry.file === file,
+  );
+  if (found === undefined) return null;
+  const text: string | null =
+    found.status === "added"
+      ? await gitWrite(repo, ["diff", ...PLAIN_DIFF_ARGS, "--no-index", "--", "/dev/null", file], {
+          okExitCodes: [0, DIFF_DIFFERS_EXIT],
+        })
+      : ((
+          await readGit(
+            ["--literal-pathspecs", "diff", ...PLAIN_DIFF_ARGS, "HEAD", "--", file],
+            repo,
+          )
+        )?.toString("utf-8") ?? null);
+  return text === null ? null : diffBody(file, text);
 }
 
-/** git's output for one file as the page takes it: from the first hunk on, since git's own head (names, modes) is what the pane says already. */
 function diffBody(file: string, text: string): ChangeDiffBody {
-  const at = text.search(/^@@ /m);
-  const lines = at < 0 ? [] : text.slice(at).trimEnd().split(/\r?\n/);
+  const firstHunk: number = text.search(/^@@ /m);
+  const lines: string[] = firstHunk < 0 ? [] : text.slice(firstHunk).trimEnd().split(/\r?\n/);
   return {
     file,
-    diff: lines.slice(0, MAX_LINES).join("\n"),
+    diff: lines.slice(0, MAX_DIFF_LINES).join("\n"),
     endings: "",
-    binary: at < 0 && /^Binary files /m.test(text),
-    truncated: lines.length > MAX_LINES,
+    binary: firstHunk < 0 && /^Binary files /m.test(text),
+    truncated: lines.length > MAX_DIFF_LINES,
   };
 }
 
-/** What the commit `id` did to `file`, as unified diff text; null: it is none of its files. */
+async function listedCommitFile(
+  repo: string,
+  id: string,
+  file: string,
+): Promise<CommitFile | undefined> {
+  if (!isId(id)) return undefined;
+  const changed: Buffer | null = await readGit(
+    ["log", ...FIRST_PARENT_DIFF_ARGS, "--raw", "-z", id, "--"],
+    repo,
+  );
+  return parseCommitFiles(changed?.toString("utf-8") ?? "")
+    .slice(0, MAX_LISTED_FILES)
+    .find((entry) => entry.file === file);
+}
+
 export async function commitDiff(
   repo: string,
   id: string,
   file: string,
 ): Promise<ChangeDiffBody | null> {
-  const f = (await readCommit(repo, id))?.files.find((x) => x.file === file);
-  if (f === undefined) return null;
-  const names = f.was === undefined ? [file] : [f.was, file];
-  const out = await query(
+  const found: CommitFile | undefined = await listedCommitFile(repo, id, file);
+  if (found === undefined) return null;
+  const names: string[] = found.was === undefined ? [file] : [found.was, file];
+  const output: Buffer | null = await readGit(
     [
       "--literal-pathspecs",
       "log",
@@ -241,5 +283,5 @@ export async function commitDiff(
     ],
     repo,
   );
-  return out === null ? null : diffBody(file, out.toString("utf-8"));
+  return output === null ? null : diffBody(file, output.toString("utf-8"));
 }
