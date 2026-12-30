@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { MemoryBody, NoteVersion } from "../../../src/core/wire.ts";
 import Icon from "./Icon.tsx";
-import { type Called, call, jsonInit, post } from "../api.ts";
+import { type CallResult, request, jsonInit, post } from "../api.ts";
 import { about, lineDiff } from "../memory_note.ts";
-import { ago, useDismiss, useResource } from "../shared.tsx";
+import { timeAgo, useDismiss, useResource } from "../shared.tsx";
 
 /** What the agents remember about this project (Claude Code writes the files, every session
  *  starts by reading them): listed here so the human can read, correct and delete. A new `ping` (a bare /memory) opens it. */
@@ -27,7 +27,7 @@ export default function Memory(p: { ping: object | null }) {
   const facts = memory.data?.facts ?? [];
   const error = refused || memory.error; // why the last call was refused
   /** A change the human asked for: its refusal is shown and the list reloads; says whether it went through. */
-  const change = async (request: Promise<Called<unknown>>) => {
+  const change = async (request: Promise<CallResult<unknown>>) => {
     const r = await request;
     setRefused(r.ok ? "" : r.error);
     void load();
@@ -36,7 +36,7 @@ export default function Memory(p: { ping: object | null }) {
   const forget = (id: number) => change(post(`/api/memory/facts/${id}/forget`, {}));
   const drop = (id: number) =>
     confirm(`Delete fact #${id} for good? Forget keeps it as history.`) &&
-    change(call(`/api/memory/facts/${id}`, { method: "DELETE" }));
+    change(request(`/api/memory/facts/${id}`, { method: "DELETE" }));
   const closeEdit = () => {
     setEdit(null);
     setClash(false);
@@ -56,7 +56,7 @@ export default function Memory(p: { ping: object | null }) {
   /** Saves the draft over the note as it was when `base` was its hash; a 409 puts the slip up, not an error line. */
   const save = async (base: string | null) => {
     if (!edit || !url) return;
-    const r = await call(url, jsonInit("PUT", { text: edit.text, base }));
+    const r = await request(url, jsonInit("PUT", { text: edit.text, base }));
     setClash(!r.ok && r.status === 409);
     setRefused(r.ok || r.status === 409 ? "" : r.error);
     void load();
@@ -64,7 +64,7 @@ export default function Memory(p: { ping: object | null }) {
   };
   /** The note as the server has it now (undefined: it is gone); null when the server did not answer. */
   const now = async () => {
-    const r = await call<MemoryBody>("/api/memory");
+    const r = await request<MemoryBody>("/api/memory");
     if (!r.ok) setRefused(r.error);
     return r.ok ? r.body.files.find((f) => f.name === edit?.name) : null;
   };
@@ -85,7 +85,7 @@ export default function Memory(p: { ping: object | null }) {
       edit &&
       url &&
       confirm(`Delete ${edit.name}? The agents will forget it.`) &&
-      (await change(call(`${url}?base=${edit.base ?? ""}`, { method: "DELETE" })))
+      (await change(request(`${url}?base=${edit.base ?? ""}`, { method: "DELETE" })))
     )
       closeEdit();
   };
@@ -182,7 +182,7 @@ export default function Memory(p: { ping: object | null }) {
                     return (
                       <li key={v.n}>
                         <small title={new Date(v.at * 1000).toLocaleString()}>
-                          {ago(v.at)} · {v.by}
+                          {timeAgo(v.at)} · {v.by}
                           {v.before === null && " · created"}
                           {v.after === null && " · deleted"}
                         </small>
@@ -259,7 +259,7 @@ export default function Memory(p: { ping: object | null }) {
                   >
                     <span>{f.name}</span>
                     <small>{about(f.text)}</small>
-                    <time>{ago(f.updated)}</time>
+                    <time>{timeAgo(f.updated)}</time>
                   </button>
                 </li>
               ))}

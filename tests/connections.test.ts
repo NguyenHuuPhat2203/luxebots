@@ -9,7 +9,7 @@ import type { ChatBridge } from "../src/server/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "../src/server/chat_apps/discord_chat.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
-import { OSError } from "../src/std/compat.ts";
+import { OperatingSystemError } from "../src/std/compat.ts";
 import { personalApp, tmpDir, writeBotFile } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: Bot API and Discord payloads are JSON, read by key
@@ -378,7 +378,7 @@ test("test_the_link_comes_with_the_token_a_bad_token_changes_nothing_and_a_greet
     mkdirSync(home, { recursive: true });
     const bot: BotApi = {
       call: async () => {
-        throw new OSError("Telegram answered 401 Unauthorized");
+        throw new OperatingSystemError("Telegram answered 401 Unauthorized");
       },
       download: async () => new Uint8Array(),
     };
@@ -394,7 +394,8 @@ test("test_the_link_comes_with_the_token_a_bad_token_changes_nothing_and_a_greet
     mkdirSync(home, { recursive: true });
     const bot: BotApi = {
       call: async (method) => {
-        if (method === "sendMessage") throw new OSError("Telegram answered 403 Forbidden");
+        if (method === "sendMessage")
+          throw new OperatingSystemError("Telegram answered 403 Forbidden");
         return { username: "crewbot" };
       },
       download: async () => new Uint8Array(),

@@ -51,9 +51,9 @@ test("test_a_secret_is_kept_in_the_documented_json_listed_without_its_value_and_
   const body = JSON.parse(readFileSync(file, "utf-8"));
   assert.equal(body.version, 1);
   assert.equal(body.secrets[NAME].value, "tok-1");
-  assert.match(body.secrets[NAME].updated_at, /^\d{4}-\d\d-\d\dT/);
-  assert.equal(body.secrets[NAME].verified_at, body.secrets[NAME].updated_at);
-  assert.equal(body.secrets["telegram.token"].verified_at, null);
+  assert.match(body.secrets[NAME].updatedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.equal(body.secrets[NAME].verifiedAt, body.secrets[NAME].updatedAt);
+  assert.equal(body.secrets["telegram.token"].verifiedAt, null);
   if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
 
   // a value with spaces, newlines and diacritics is kept as it is
@@ -189,7 +189,7 @@ test("test_an_edit_of_the_file_by_another_process_is_read_told_once_per_changed_
 test("test_a_value_marked_unreadable_shows_so_until_set_and_put_runs_the_check_of_a_known_name_and_keeps_nothing_it_refuses", async () => {
   const { secrets } = store();
   secrets.markUnreadable("google.api_key");
-  assert.equal(secrets.list().find((r) => r.name === "google.api_key")?.needs_reset, true);
+  assert.equal(secrets.list().find((r) => r.name === "google.api_key")?.needsReset, true);
   assert.equal(Secrets.in(path.dirname(secrets.file)).needsReset("google.api_key"), true);
   assert.equal(secrets.needsReset("anthropic.api_key"), false);
   secrets.set("google.api_key", "AIza-new");
@@ -209,7 +209,7 @@ test("test_a_value_marked_unreadable_shows_so_until_set_and_put_runs_the_check_o
   assert.equal(secrets.get("google.api_key"), null);
   await secrets.put("google.api_key", "AIza-good", { fetchFn });
   assert.equal(secrets.get("google.api_key"), "AIza-good");
-  assert.ok(secrets.list().find((r) => r.name === "google.api_key")?.verified_at);
+  assert.ok(secrets.list().find((r) => r.name === "google.api_key")?.verifiedAt);
   assert.equal(calls.length, 2);
 
   await assert.rejects(
@@ -217,7 +217,7 @@ test("test_a_value_marked_unreadable_shows_so_until_set_and_put_runs_the_check_o
     /not an Anthropic API key/,
   );
   await secrets.put("anthropic.api_key", "sk-ant-x", { check: false }); // `--no-check`
-  assert.equal(secrets.list().find((r) => r.name === "anthropic.api_key")?.verified_at, null);
+  assert.equal(secrets.list().find((r) => r.name === "anthropic.api_key")?.verifiedAt, null);
   assert.equal(calls.length, 2);
 
   // the checks of a JSON secret and a Slack webhook are local

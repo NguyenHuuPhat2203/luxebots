@@ -5,7 +5,7 @@ import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
 import { projectDir } from "../src/core/home.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Memory } from "../src/memory/index.ts";
@@ -17,16 +17,16 @@ import { Routines } from "../src/reports/routines.ts";
 import { routineCommand } from "../src/server/commands/inbox.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
-import { ValueError } from "../src/std/compat.ts";
-import { lobbyDeps, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
+import { lobbyDeps, personalApp, startServer, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
-const spec = () => newBrainResult({ session_id: "s-ba", text: "", structured: SPEC });
+const spec = () => newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC });
 const ROUTE = {
   department: "it-department",
   model: "sonnet",
@@ -39,7 +39,7 @@ const ROUTE = {
 
 async function typed(p: Project, text: string): Promise<string> {
   const out: string[] = [];
-  await p.commands.run(text, { ...WEB, say: async (t) => void out.push(t) });
+  await p.commands.run(text, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
   return out.join("\n");
 }
 
@@ -85,9 +85,9 @@ test("test_the_flow_switch_is_off_by_default_round_trips_and_settings_flows_take
 test("test_while_the_flow_is_off_the_router_start_feature_decide_and_the_flow_commands_refuse", async () => {
   {
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s-r", text: "", structured: ROUTE }),
-      newBrainResult({ session_id: "s-dev", text: "done" }),
-      newBrainResult({ session_id: "s-r", text: "", structured: ROUTE }),
+      newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE }),
+      newBrainResult({ sessionId: "s-dev", text: "done" }),
+      newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE }),
       spec(),
     );
     const p = personalApp(tmpDir(), brain).project;
@@ -95,7 +95,7 @@ test("test_while_the_flow_is_off_the_router_start_feature_decide_and_the_flow_co
     await p.lobby.say("build a login API", { chat: "web:1" }).promise;
     await p.orch.waitIdle();
     assert.equal(p.orch.featureIds().length, 0);
-    assert.ok(brain.requests[1].claude_code); // the developer answered
+    assert.ok(brain.requests[1].claudeCode); // the developer answered
     p.settings.setFlows(true);
     await p.lobby.say("build a login API", { chat: "web:1" }).promise;
     await p.orch.waitIdle();
@@ -106,7 +106,7 @@ test("test_while_the_flow_is_off_the_router_start_feature_decide_and_the_flow_co
     settings.setFlows(false);
     await assert.rejects(
       orch.startFeature("r"),
-      (e) => e instanceof ValueError && e.message.includes("/settings flows on"),
+      (e) => e instanceof InvalidValueError && e.message.includes("/settings flows on"),
     );
     assert.equal(orch.featureIds().length, 0);
     settings.setFlows(true);
@@ -262,7 +262,7 @@ test("test_a_cleanup_routine_is_refused_and_the_features_route_hides_old_feature
 });
 
 const reply = (structured: unknown): BrainResult =>
-  newBrainResult({ session_id: "s", text: "", structured });
+  newBrainResult({ sessionId: "s", text: "", structured });
 
 /**
  * Runs a plan of two parallel tasks; `api` and `model` finish when their gates open. A test
@@ -300,10 +300,10 @@ const PARALLEL = {
       id: "api",
       role: "software-engineer",
       instruction: "DO-API",
-      depends_on: [],
+      dependsOn: [],
       files: ["a.py"],
     },
-    { id: "model", role: "ai-engineer", instruction: "DO-MODEL", depends_on: [], files: ["m.py"] },
+    { id: "model", role: "ai-engineer", instruction: "DO-MODEL", dependsOn: [], files: ["m.py"] },
   ],
 };
 
@@ -323,7 +323,7 @@ async function frozenWhileRunning(brain: Parallel, red: boolean) {
   if (red) {
     mkdirSync(path.join(tmp, ".luxebots"), { recursive: true });
     const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "process.exit(1)"]);
-    writeFileSync(path.join(tmp, FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
+    writeFileSync(path.join(tmp, CHECKS_FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
   }
   const deps = lobbyDeps();
   const human = new FakeHumans();

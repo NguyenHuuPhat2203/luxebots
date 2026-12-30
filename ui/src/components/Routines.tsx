@@ -18,7 +18,7 @@ const NEW: When = { every: "daily", day: "mon", time: "09:00", n: "30", unit: "m
 const stamp = (iso: string) => (iso ? iso.slice(0, 16).replace("T", " ") : "never");
 /** "due" once the slot has passed; a paused routine has none. */
 const next = (r: RoutineStatus) =>
-  r.paused || !r.next_run ? "none" : new Date(r.next_run) <= new Date() ? "due" : stamp(r.next_run);
+  r.paused || !r.nextRun ? "none" : new Date(r.nextRun) <= new Date() ? "due" : stamp(r.nextRun);
 
 /** The project's scheduled runs, and the same `/routine …` lines the chat takes: Run now, Pause or Resume,
  *  Delete, a Slack webhook (kept only in the field until sent), and a form that builds an `add` line. */
@@ -52,11 +52,11 @@ export default function Routines() {
             <dt>Slack</dt>
             <dd>{r.slack ? "on" : "off"}</dd>
             <dt>Last run</dt>
-            <dd>{stamp(r.last_run)}</dd>
+            <dd>{stamp(r.lastRun)}</dd>
             <dt>Next run</dt>
             <dd>{next(r)}</dd>
             <dt>Cost</dt>
-            <dd>{money(r.cost_usd, 3)}</dd>
+            <dd>{money(r.costUsd, 3)}</dd>
           </dl>
           <div className="row">
             <button

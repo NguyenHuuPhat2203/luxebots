@@ -1,5 +1,5 @@
 import { memo, useEffect } from "react";
-import type { ChannelMsg, GitCommit } from "../../../src/core/wire.ts";
+import type { ChannelMessage, GitCommit } from "../../../src/core/wire.ts";
 import type { Chip, GraphRow, Scale } from "../commit_graph.ts";
 import { useGit } from "../useGit.ts";
 import CommitView from "./CommitView.tsx";
@@ -21,7 +21,7 @@ const rowId = (id: string) => `gg-${id}`;
  *  branches and tags, the graph, the message, who and when (the last two go when it is narrow); the commit that is open
  *  (`commit`, "": none) is beside it, under it when it is narrow. */
 export default function GitGraph(p: {
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
   commit: string;
   onCommit: (id: string) => void;
   /** opens the form for a new branch at a commit */

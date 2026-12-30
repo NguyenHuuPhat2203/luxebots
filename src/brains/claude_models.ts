@@ -11,15 +11,15 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { ALIASES, EFFORTS } from "../core/domain.ts";
 import type { ModelChoice, ModelsBody } from "../core/wire.ts";
-import { timeout } from "../std/aio.ts";
+import { withTimeout } from "../std/aio.ts";
 import { errorText, unixNow } from "../std/compat.ts";
 import type { ClaudeAuth } from "./auth.ts";
 
 const ASK_MS = 20_000;
-const FRESH_S = 60 * 60;
+const MODELS_TTL_S = 60 * 60;
 
 /** What the page offers until Claude Code answered: its own names of the newest models. */
-const UNKNOWN: readonly ModelChoice[] = ALIASES.map((a) => ({
+const FALLBACK_CHOICES: readonly ModelChoice[] = ALIASES.map((a) => ({
   id: a,
   alias: a,
   name: a[0].toUpperCase() + a.slice(1),
@@ -49,7 +49,7 @@ async function askClaude(bin: string, env: Record<string, string>): Promise<Mode
     },
   });
   try {
-    return await timeout(asked.supportedModels(), ASK_MS);
+    return await withTimeout(asked.supportedModels(), ASK_MS);
   } finally {
     over.abort();
     asked.close();
@@ -102,7 +102,7 @@ export class ClaudeModels {
     const version = await this.auth.cli.version();
     const of = `${version}|${await this.auth.loggedIn()}`;
     const known = this.last;
-    if (!again && known?.of === of && this.now() - known.at < FRESH_S) return known.body;
+    if (!again && known?.of === of && this.now() - known.at < MODELS_TTL_S) return known.body;
     const at = this.now();
     const body = this.read(version, at);
     this.last = { of, at, body };
@@ -112,7 +112,12 @@ export class ClaudeModels {
   }
 
   private async read(version: string | null, at: number): Promise<ModelsBody> {
-    const without = (why: string): ModelsBody => ({ models: [...UNKNOWN], version, at, why });
+    const without = (why: string): ModelsBody => ({
+      models: [...FALLBACK_CHOICES],
+      version,
+      at,
+      why,
+    });
     try {
       const problem = await this.auth.cli.problem();
       if (problem !== null) return without(problem.text);

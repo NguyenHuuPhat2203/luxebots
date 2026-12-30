@@ -2,11 +2,11 @@
 // (tests/ui/jobs.test.ts). `jobRows` reads every job of the open chat off its lines and the live `job` messages; `jobs`
 // is what the panel shows of them at a time, `agentsOf` what the Agents table lists, and the rest is how a row reads.
 import type { FeatureSummary, JobMsg, JobView } from "../../src/core/wire.ts";
-import { fmtDur, inp, relPath } from "./blocks.ts";
+import { formatDuration, traceInput, relPath } from "./blocks.ts";
 import { tokens } from "./format.ts";
 import { clock } from "./dock.ts";
 import { agentInput, agentName, type ChatView, ownedFeatures, subagentState } from "./feed.ts";
-import type { RunState, Trace } from "./types.ts";
+import type { RunState, TraceMessage } from "./types.ts";
 
 /** `lead`: the chat's own developer (the Agents table only); `agent`: a subagent of the chat; `bash`: a shell in the
  *  background; `flow`: an agent of a feature the chat owns; `check`: a check the harness runs. */
@@ -60,10 +60,11 @@ const endOf = (status?: string): RunState | undefined =>
 
 const clip = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const firstLine = (s: string) => s.split("\n")[0];
-const uses = (rows: readonly Trace[] | undefined) => rows?.filter((r) => r.kind === "tool_use");
+const uses = (rows: readonly TraceMessage[] | undefined) =>
+  rows?.filter((r) => r.kind === "tool_use");
 
 /** The step a trace line is, for the `'- Tool: target` line under a running agent. */
-const stepOf = (t: Trace): JobRow["tool"] => ({
+const stepRow = (t: TraceMessage): JobRow["tool"] => ({
   name: t.tool ?? "",
   target: clip(firstLine(t.text)),
   at: t.at,
@@ -80,14 +81,18 @@ export interface JobSource {
 }
 
 type Counts = NonNullable<JobRow["stats"]>;
-const counts = (task?: Trace, result?: Trace, steps?: readonly Trace[]): Counts => {
-  const n = (k: "tool_uses" | "total_tokens" | "requests" | "context_tokens") =>
-    inp(result)[k] ?? inp(task)[k];
+const counts = (
+  task?: TraceMessage,
+  result?: TraceMessage,
+  steps?: readonly TraceMessage[],
+): Counts => {
+  const n = (k: "toolUses" | "totalTokens" | "requests" | "contextTokens") =>
+    traceInput(result)[k] ?? traceInput(task)[k];
   return {
-    tools: n("tool_uses") ?? uses(steps)?.length,
+    tools: n("toolUses") ?? uses(steps)?.length,
     requests: n("requests"),
-    tokens: n("total_tokens"),
-    context: n("context_tokens"),
+    tokens: n("totalTokens"),
+    context: n("contextTokens"),
   };
 };
 
@@ -106,7 +111,7 @@ export function jobRows(p: JobSource): JobRow[] {
   const calls = new Set<string>(); // every Agent call, a nested one too: its task line is no shell
   for (const rows of steps.values())
     for (const r of rows) if (r.tool === "Agent" && r.call) calls.add(r.call);
-  const at = new Map<string, { i: number; use: Trace }>();
+  const at = new Map<string, { i: number; use: TraceMessage }>();
   for (const [i, m] of items.entries()) {
     if ("rows" in m) {
       const f = p.features.find((f) => f.id === m.fid);
@@ -115,7 +120,7 @@ export function jobRows(p: JobSource): JobRow[] {
       if (!running && last?.kind !== "result") continue;
       const result = last?.kind === "result" ? last : undefined;
       const started = m.rows.find((r) => r.at)?.at;
-      const failed = inp(result).is_error;
+      const failed = traceInput(result).isError;
       out.push({
         key: m.key,
         kind: "flow",
@@ -123,13 +128,13 @@ export function jobRows(p: JobSource): JobRow[] {
         label: f?.title || m.fid,
         status: running ? "running" : failed ? "failed" : "done",
         started,
-        ended: result?.at ?? after(started, inp(result).duration_ms),
-        ms: inp(result).duration_ms,
-        tool: running ? stepOf(uses(m.rows)?.at(-1) ?? m.rows[0]) : undefined,
+        ended: result?.at ?? after(started, traceInput(result).durationMs),
+        ms: traceInput(result).durationMs,
+        tool: running ? stepRow(uses(m.rows)?.at(-1) ?? m.rows[0]) : undefined,
         stats: {
           tools: uses(m.rows)?.length,
-          tokens: inp(result).tokens,
-          context: inp(result).context_tokens,
+          tokens: traceInput(result).tokens,
+          context: traceInput(result).contextTokens,
         },
         row: Number.isFinite(m.at) ? m.at : undefined,
         act: { channel: m.fid, id: m.rows.find((r) => r.task)?.task ?? m.role },
@@ -144,7 +149,7 @@ export function jobRows(p: JobSource): JobRow[] {
     const result = results.get(m.call);
     const live = i >= turnFrom && p.turnRuns;
     const state = subagentState(task, result);
-    const word = endOf(inp(task).status);
+    const word = endOf(traceInput(task).status);
     const status: RunState =
       state === "running"
         ? live
@@ -152,10 +157,10 @@ export function jobRows(p: JobSource): JobRow[] {
           : "stopped"
         : word && word !== "done"
           ? word
-          : inp(result).is_error
+          : traceInput(result).isError
             ? "failed"
             : "done";
-    const closed = word !== undefined || (!!result && inp(result).async !== true);
+    const closed = word !== undefined || (!!result && traceInput(result).async !== true);
     const stats = counts(task, result, steps.get(m.call));
     const last = uses(steps.get(m.call))?.at(-1);
     out.push({
@@ -166,24 +171,26 @@ export function jobRows(p: JobSource): JobRow[] {
       status,
       started: m.at,
       ended: closed
-        ? ((word ? task?.at : result?.at) ?? after(m.at, inp(result).duration_ms))
+        ? ((word ? task?.at : result?.at) ?? after(m.at, traceInput(result).durationMs))
         : undefined,
       tool:
         status !== "running"
           ? undefined
           : last
-            ? stepOf(last)
-            : { name: inp(task).last_tool ?? "", target: clip(task?.text ?? "") },
+            ? stepRow(last)
+            : { name: traceInput(task).lastTool ?? "", target: clip(task?.text ?? "") },
       stats,
       row: m.id,
-      act: inp(task).task_id ? { channel: p.chat, id: inp(task).task_id as string } : undefined,
+      act: traceInput(task).taskId
+        ? { channel: p.chat, id: traceInput(task).taskId as string }
+        : undefined,
     });
   }
   for (const [call, task] of tasks) {
-    const type = inp(task).task_type; // set on every line of a task; old logs have none: guess
+    const type = traceInput(task).taskType; // set on every line of a task; old logs have none: guess
     if (type !== undefined ? type !== "local_bash" : calls.has(call)) continue;
     const use = at.get(call);
-    const word = endOf(inp(task).status);
+    const word = endOf(traceInput(task).status);
     const status: RunState =
       word ?? (use && use.i >= turnFrom && p.turnRuns ? "running" : "stopped");
     const input = (use?.use.input ?? {}) as Record<string, unknown>;
@@ -224,10 +231,16 @@ const after = (from: number | undefined, ms: number | undefined) =>
   from !== undefined && ms !== undefined ? from + ms / 1000 : undefined;
 
 /** The chat's developer, by what its last turn did: the tools it called (the top-level lines), the tokens of its result. */
-function leadRow(p: JobSource, turnFrom: number, result: Trace | undefined): JobRow | undefined {
+function leadRow(
+  p: JobSource,
+  turnFrom: number,
+  result: TraceMessage | undefined,
+): JobRow | undefined {
   const turn = p.view.items
     .slice(turnFrom + 1)
-    .filter((m): m is Trace => !("rows" in m) && m.type === "trace" && m.kind !== "rate_limit"); // a quota line is the router's
+    .filter(
+      (m): m is TraceMessage => !("rows" in m) && m.type === "trace" && m.kind !== "rate_limit",
+    ); // a quota line is the router's
   if (!turn.length && !p.turnRuns) return undefined;
   const human = turnFrom >= 0 ? p.view.items[turnFrom] : undefined;
   const typed = human && !("rows" in human) && human.type === "human" ? human : undefined;
@@ -238,16 +251,22 @@ function leadRow(p: JobSource, turnFrom: number, result: Trace | undefined): Job
     kind: "lead",
     name: turn.at(-1)?.role ?? "software-engineer",
     label: clip(firstLine(typed?.text ?? "")),
-    status: p.turnRuns ? "running" : !result ? "stopped" : inp(result).is_error ? "failed" : "done",
+    status: p.turnRuns
+      ? "running"
+      : !result
+        ? "stopped"
+        : traceInput(result).isError
+          ? "failed"
+          : "done",
     started,
-    ended: p.turnRuns ? undefined : (result?.at ?? after(started, inp(result).duration_ms)),
-    ms: inp(result).duration_ms,
-    tool: p.turnRuns && ran?.length ? stepOf(ran.at(-1) as Trace) : undefined,
+    ended: p.turnRuns ? undefined : (result?.at ?? after(started, traceInput(result).durationMs)),
+    ms: traceInput(result).durationMs,
+    tool: p.turnRuns && ran?.length ? stepRow(ran.at(-1) as TraceMessage) : undefined,
     row: typed?.id,
     stats: {
       tools: ran?.length,
-      tokens: inp(result).tokens,
-      context: inp(result).context_tokens,
+      tokens: traceInput(result).tokens,
+      context: traceInput(result).contextTokens,
     },
   };
 }
@@ -268,7 +287,7 @@ export function order(rows: readonly JobRow[]): JobRow[] {
 
 /** What the panel shows at `now` (unix s): what runs, and what ended in the last minute (one whose end nobody saw
  *  is not shown); the chat's own developer is the Agents table's. */
-export const jobs = (rows: readonly JobRow[], now: number): JobRow[] =>
+export const panelJobs = (rows: readonly JobRow[], now: number): JobRow[] =>
   order(
     rows.filter(
       (r) =>
@@ -296,17 +315,17 @@ export function summary(rows: readonly JobRow[]): string {
 }
 
 /** The rows the panel draws, and how many it leaves out. */
-export const cap = (rows: readonly JobRow[], max = MAX_ROWS) => ({
+export const capRows = (rows: readonly JobRow[], max = MAX_ROWS) => ({
   shown: rows.slice(0, max),
   more: Math.max(0, rows.length - max),
 });
 
 /** How long a job has gone on (`0:41`) or went (`1m26s`); empty when its start is not known. */
 export function elapsed(r: JobRow, now: number): string {
-  if (r.status !== "running" && r.ms !== undefined) return fmtDur(r.ms);
+  if (r.status !== "running" && r.ms !== undefined) return formatDuration(r.ms);
   if (r.started === undefined) return "";
   if (r.status === "running") return clock(now - r.started);
-  return r.ended === undefined ? "" : fmtDur(Math.max(0, r.ended - r.started) * 1000);
+  return r.ended === undefined ? "" : formatDuration(Math.max(0, r.ended - r.started) * 1000);
 }
 
 /** `N tools`, or nothing when the job counts none. */
@@ -335,7 +354,7 @@ export function stepText(t: JobRow["tool"], now?: number, root = ""): string {
   const what = t.name && target ? `${t.name}: ${target}` : t.name || target;
   return t.at === undefined || now === undefined
     ? what
-    : `${what} - ${fmtDur(Math.max(0, now - t.at) * 1000)}`;
+    : `${what} - ${formatDuration(Math.max(0, now - t.at) * 1000)}`;
 }
 
 /** What a human may do to one running agent: `stop` and `steer` a subagent that runs, `revive` one that ended, `stop` a
@@ -370,23 +389,23 @@ export function agentCells(r: JobRow, now: number, root = "") {
 // ---- the live jobs the server keeps ------------------------------------------------------------------------------
 
 /** The live `job` messages by `<feature>/<job>`, the latest of each. */
-export type Checks = Record<string, JobMsg>;
+export type JobsByKey = Record<string, JobMsg>;
 const keyOf = (j: JobMsg) => `${j.channel}/${j.job}`;
 
 /** A `job` message in: it replaces the earlier word on that job; a job that ended long ago falls away. */
-export function applyJob(prev: Checks, m: JobMsg, now: number): Checks {
-  const next: Checks = {};
+export function applyJob(prev: JobsByKey, m: JobMsg, now: number): JobsByKey {
+  const next: JobsByKey = {};
   for (const [k, j] of Object.entries(prev))
     if (j.ended === undefined || now - j.ended <= 5 * SHOW_DONE) next[k] = j;
   next[keyOf(m)] = m;
   return next;
 }
 
-const byKey = (list: readonly JobMsg[]): Checks =>
+const byKey = (list: readonly JobMsg[]): JobsByKey =>
   Object.fromEntries(list.map((j) => [keyOf(j), j]));
 
 /** What `GET /api/jobs` says at load: the stream may have spoken first, and its word stays. */
-export const seedJobs = (prev: Checks, list: readonly JobMsg[]): Checks => ({
+export const seedJobs = (prev: JobsByKey, list: readonly JobMsg[]): JobsByKey => ({
   ...byKey(list),
   ...prev,
 });

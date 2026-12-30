@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { errorText } from "../std/compat.ts";
-import { exec, exited, launch, stop } from "../std/proc.ts";
+import { launch, runToEnd, stopProcessTree, whenExited } from "../std/proc.ts";
 
 /** What a SQLite file is called. A `.db` file may be another program's: its first bytes tell. */
 export const SQLITE = /\.(db|sqlite3?)$/i;
@@ -54,10 +54,11 @@ export const readSqlite = (
   table: string,
   from: number,
   count: number,
-): Promise<Rows | string> => asked({ at, table, from, count });
+): Promise<Rows | string> => readInChild({ at, table, from, count });
 
 /** The tables of the database, without its views. A string says why there are none. */
-export const shapeOf = (at: string): Promise<TableShape[] | string> => asked({ at, shape: true });
+export const shapeOf = (at: string): Promise<TableShape[] | string> =>
+  readInChild({ at, shape: true });
 
 /** Each row of `table` (as `readSqlite` names it) as it is read, the columns' names first. A string says why there are none; a throw of `onRow` ends it. */
 export async function eachRow(
@@ -69,7 +70,7 @@ export async function eachRow(
     env: envOf(),
     stdio: ["ignore", "pipe", "ignore"],
   });
-  const limit = setTimeout(() => void stop(proc), ALL_MS);
+  const limit = setTimeout(() => void stopProcessTree(proc), ALL_MS);
   let why: string | null = null;
   try {
     for await (const line of createInterface({ input: proc.stdout as Readable })) {
@@ -77,11 +78,11 @@ export async function eachRow(
       if (typeof got === "string") why = got;
       else onRow(got);
     }
-    await exited(proc);
+    await whenExited(proc);
     return why ?? (proc.exitCode === 0 ? null : "This table could not be read to its end.");
   } finally {
     clearTimeout(limit);
-    await stop(proc);
+    await stopProcessTree(proc);
   }
 }
 
@@ -89,9 +90,12 @@ const argsOf = (ask: Ask) => [import.meta.filename, JSON.stringify(ask)];
 /** The desktop app's own program is Electron. */
 const envOf = () => ({ ...process.env, ELECTRON_RUN_AS_NODE: "1" });
 
-async function asked<T>(ask: Ask): Promise<T | string> {
+async function readInChild<T>(ask: Ask): Promise<T | string> {
   try {
-    const { output } = await exec(process.execPath, argsOf(ask), { env: envOf(), ms: LIMIT_MS });
+    const { output } = await runToEnd(process.execPath, argsOf(ask), {
+      env: envOf(),
+      ms: LIMIT_MS,
+    });
     // a warning of Node's may stand before it
     return JSON.parse(output.trimEnd().split("\n").at(-1) ?? "") as T | string;
   } catch (e) {

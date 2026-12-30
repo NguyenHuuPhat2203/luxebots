@@ -24,13 +24,13 @@ import type { Trust } from "../repo/trust.ts";
 import { Undo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep, type Slots } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
-import { errorText, type Json, pyRepr, ValueError } from "../std/compat.ts";
+import { errorText, InvalidValueError, type Json, pyRepr } from "../std/compat.ts";
 import { RepoBot } from "./bot.ts";
 import { Conductor, taskHolder } from "./conductor.ts";
 import { MemoryFeed } from "./feed.ts";
 import { Finish } from "./finish.ts";
 import type { Humans } from "./ports.ts";
-import { AgentRunner, type ChecksRun, cutOff, type Place, type Sleep } from "./runner.ts";
+import { AgentRunner, type AgentWorkplace, type ChecksRun, cutOff, type Sleep } from "./runner.ts";
 import { Shipping } from "./ship.ts";
 import {
   type Action,
@@ -61,13 +61,14 @@ const STOPPED = "stopped by the human";
  * Python's `copy.deepcopy` for a feature: Maps, Sets, arrays and plain objects copied, class
  * instances (a `Plan` has methods) keep their prototype. `structuredClone` would drop it.
  */
-function deepcopy<T>(x: T): T {
+function cloneFeature<T>(x: T): T {
   if (x === null || typeof x !== "object") return x;
-  if (x instanceof Map) return new Map([...x].map(([k, v]) => [deepcopy(k), deepcopy(v)])) as T;
-  if (x instanceof Set) return new Set([...x].map(deepcopy)) as T;
-  if (Array.isArray(x)) return x.map(deepcopy) as T;
+  if (x instanceof Map)
+    return new Map([...x].map(([k, v]) => [cloneFeature(k), cloneFeature(v)])) as T;
+  if (x instanceof Set) return new Set([...x].map(cloneFeature)) as T;
+  if (Array.isArray(x)) return x.map(cloneFeature) as T;
   const out = Object.create(Object.getPrototypeOf(x));
-  for (const [k, v] of Object.entries(x)) out[k] = deepcopy(v);
+  for (const [k, v] of Object.entries(x)) out[k] = cloneFeature(v);
   return out;
 }
 
@@ -77,9 +78,7 @@ interface OrchestratorOptions {
   slots?: Slots;
   /** the provider's quota, shared by every project of the process; default: its own */
   meter?: Meter;
-  onTrace?:
-    | ((feature_id: string, role: Role, ev: TraceEvent, task_id: string | null) => void)
-    | null;
+  onTrace?: ((featureId: string, role: Role, ev: TraceEvent, taskId: string | null) => void) | null;
   /**
    * Called after every event with the feature in its new state, before the actions
    * the event sets off (so a UI sees the state, then what follows from it).
@@ -295,21 +294,21 @@ export class Orchestrator {
   }
 
   /** The provider session the feature's agent of `role` resumes, or null. */
-  session(feature_id: string, role: Role): string | null {
-    return this.sessions.get(feature_id, role);
+  session(featureId: string, role: Role): string | null {
+    return this.sessions.get(featureId, role);
   }
 
   /**
    * The feature's state as its log says. Shared, not copied: `Readonly` says what the
    * callers may do (`handle` steps a copy and keeps that).
    */
-  feature(feature_id: string): Readonly<Feature> {
-    const mark = this.store.mark(feature_id);
-    let hit = this._features.get(feature_id);
+  feature(featureId: string): Readonly<Feature> {
+    const mark = this.store.mark(featureId);
+    let hit = this._features.get(featureId);
     if (hit === undefined || hit[0][0] !== mark[0] || hit[0][1] !== mark[1]) {
-      const f = Feature.replay(feature_id, this.store.load(feature_id), this.limits);
+      const f = Feature.replay(featureId, this.store.load(featureId), this.limits);
       hit = [mark, f];
-      this._features.set(feature_id, hit);
+      this._features.set(featureId, hit);
     }
     return hit[1];
   }
@@ -392,7 +391,7 @@ export class Orchestrator {
   }
 
   async handle(event: Event): Promise<void> {
-    const fid = event.feature_id;
+    const fid = event.featureId;
     let lock = this.locks.get(fid);
     if (lock === undefined) {
       lock = new Lock();
@@ -400,7 +399,7 @@ export class Orchestrator {
     }
     const { feature, before, planned, actions } = await lock.run(async () => {
       // A copy: the cached state may be in the hands of a reader right now.
-      const feature = deepcopy(this.feature(fid));
+      const feature = cloneFeature(this.feature(fid));
       const before = feature.decisions.length;
       const planned = feature.planned !== null;
       // Step first: an event the state machine refuses (a hand-edited spec of the wrong
@@ -429,7 +428,7 @@ export class Orchestrator {
    * Where an agent of `f` works (see `Place`): the feature's own worktree when it has a git
    * side, else the role's repo. Its undo is kept under the repo's project either way.
    */
-  private where(f: Readonly<Feature>, role: Role): Place {
+  private where(f: Readonly<Feature>, role: Role): AgentWorkplace {
     const repo = this.repos[role] ?? process.cwd();
     if (f.git === null || this._remote) return { cwd: repo, state: projectDir(repo), own: false };
     const state = projectDir(this.mainRepo() ?? repo);
@@ -437,12 +436,12 @@ export class Orchestrator {
   }
 
   /** The feature a human's command names; a `ValueError` when there is none, or the flow is off. */
-  private named(feature_id: string): Readonly<Feature> {
-    if (!this.settings.flowsOn()) throw new ValueError(FLOWS_OFF);
-    if (!this.store.featureIds().includes(feature_id)) {
-      throw new ValueError(`no feature ${feature_id}`);
+  private named(featureId: string): Readonly<Feature> {
+    if (!this.settings.flowsOn()) throw new InvalidValueError(FLOWS_OFF);
+    if (!this.store.featureIds().includes(featureId)) {
+      throw new InvalidValueError(`no feature ${featureId}`);
     }
-    return this.feature(feature_id);
+    return this.feature(featureId);
   }
 
   /**
@@ -451,23 +450,23 @@ export class Orchestrator {
    * the agents that start), the push or the request of one that failed to ship. A `ValueError` when
    * nothing of it can be retried.
    */
-  async retry(feature_id: string, reason = ""): Promise<void> {
-    const f = this.named(feature_id);
+  async retry(featureId: string, reason = ""): Promise<void> {
+    const f = this.named(featureId);
     if (f.state === State.SHIP_FAILED) {
       if (reason)
-        throw new ValueError("only its push is tried again: no agent runs to be told that");
-      return this.handle(newEvent(feature_id, EventKind.PR_RETRY));
+        throw new InvalidValueError("only its push is tried again: no agent runs to be told that");
+      return this.handle(newEvent(featureId, EventKind.PR_RETRY));
     }
     if (f.state !== State.HALTED) {
-      throw new ValueError(`feature ${feature_id} is ${f.state}: nothing of it failed`);
+      throw new InvalidValueError(`feature ${featureId} is ${f.state}: nothing of it failed`);
     }
     if (f.stopped === null) {
-      throw new ValueError(
-        `feature ${feature_id} cannot go on (${f.halted}): /delete starts it anew`,
+      throw new InvalidValueError(
+        `feature ${featureId} cannot go on (${f.halted}): /delete starts it anew`,
       );
     }
     const payload = { ...(reason && { reason }), ...this.budget() };
-    await this.handle(newEvent(feature_id, EventKind.RETRY, payload));
+    await this.handle(newEvent(featureId, EventKind.RETRY, payload));
     this.rehold(); // a halted feature held no file: what its undecided tasks wrote is theirs again
   }
 
@@ -475,12 +474,12 @@ export class Orchestrator {
    * Puts the feature's agents ahead of the other features' in the line for a place to work
    * (`/settings parallel`), or back in turn. A `ValueError` when it is over.
    */
-  async urgent(feature_id: string, on: boolean): Promise<void> {
-    const f = this.named(feature_id);
+  async urgent(featureId: string, on: boolean): Promise<void> {
+    const f = this.named(featureId);
     if (!isOpen(f) && f.state !== State.HALTED) {
-      throw new ValueError(`feature ${feature_id} is ${f.state} already`);
+      throw new InvalidValueError(`feature ${featureId} is ${f.state} already`);
     }
-    if (f.urgent !== on) await this.handle(newEvent(feature_id, EventKind.URGENT, { on }));
+    if (f.urgent !== on) await this.handle(newEvent(featureId, EventKind.URGENT, { on }));
   }
 
   /** What a feature may cost, for its log: a later `/settings cost` must not change how it replays. */
@@ -495,30 +494,30 @@ export class Orchestrator {
    * goes). A `ValueError` when it is over, or its request to merge is open: that one is closed on
    * its host.
    */
-  async cancel(feature_id: string, reason = ""): Promise<void> {
-    const f = this.named(feature_id);
+  async cancel(featureId: string, reason = ""): Promise<void> {
+    const f = this.named(featureId);
     if (f.state === State.SHIPPING || f.state === State.WAITING_MERGE) {
-      throw new ValueError(
+      throw new InvalidValueError(
         "cannot cancel a feature with an open MR/PR: close it on the host, that ends the feature",
       );
     }
     if (!isOpen(f) && f.state !== State.HALTED) {
-      throw new ValueError(`feature ${feature_id} is ${f.state} already`);
+      throw new InvalidValueError(`feature ${featureId} is ${f.state} already`);
     }
-    await this.stopJobs(feature_id);
-    this.frozen.delete(feature_id);
-    await this.putBack(feature_id);
-    await this.handle(newEvent(feature_id, EventKind.CANCELLED, { reason }));
+    await this.stopJobs(featureId);
+    this.frozen.delete(featureId);
+    await this.putBack(featureId);
+    await this.handle(newEvent(featureId, EventKind.CANCELLED, { reason }));
   }
 
   /** The files the feature's undecided tasks wrote, back as they were before each (said). */
-  private async putBack(feature_id: string): Promise<void> {
+  private async putBack(featureId: string): Promise<void> {
     if (this._remote) return;
-    const f = this.feature(feature_id);
+    const f = this.feature(featureId);
     const put: string[] = [];
     const left: string[] = [];
     for (const t of f.plan?.tasks ?? []) {
-      if (!f.dispatched.has(t.id) || f.done_tasks.has(t.id) || !CODER_ROLES.has(t.role)) continue;
+      if (!f.dispatched.has(t.id) || f.doneTasks.has(t.id) || !CODER_ROLES.has(t.role)) continue;
       const { cwd, state } = this.where(f, t.role);
       const kept = new Undo(path.join(state, "undo", f.id, t.id), cwd);
       // cut off mid-run: what is there now is what it left (a finished run sealed its own)
@@ -531,7 +530,7 @@ export class Orchestrator {
       ...(put.length > 0 ? [`${put.join(", ")} put back as before`] : []),
       ...(left.length > 0 ? [`${left.join(", ")} left as is (changed after the coder's run)`] : []),
     ];
-    if (said.length > 0) await this.human.notify(feature_id, `undecided work: ${said.join("; ")}`);
+    if (said.length > 0) await this.human.notify(featureId, `undecided work: ${said.join("; ")}`);
   }
 
   /**
@@ -544,21 +543,21 @@ export class Orchestrator {
     if (!this.settings.flowsOn()) return 0;
     const merged = await this.shipping.poll(async (event) => {
       await this.handle(event);
-      if (event.kind === EventKind.PR_HEALTH) await this.fixUnasked(event.feature_id, opts.signal);
+      if (event.kind === EventKind.PR_HEALTH) await this.fixUnasked(event.featureId, opts.signal);
     }, opts);
     return merged + (await this.bot.poll(opts));
   }
 
-  private async fixUnasked(feature_id: string, signal?: AbortSignal): Promise<void> {
-    const { pr, fix_round } = this.feature(feature_id);
+  private async fixUnasked(featureId: string, signal?: AbortSignal): Promise<void> {
+    const { pr, fixRound } = this.feature(featureId);
     if (!this.bot.on() || !(pr?.checks === "failed" || pr?.conflict)) return;
-    if (fix_round >= this.limits.max_fix_rounds) return; // said already, with `/fix`
-    await this.human.notify(feature_id, "the repo bot is on: starting a fix round for it");
+    if (fixRound >= this.limits.maxFixRounds) return; // said already, with `/fix`
+    await this.human.notify(featureId, "the repo bot is on: starting a fix round for it");
     try {
-      await this.fix(feature_id, "", signal);
+      await this.fix(featureId, "", signal);
     } catch (e) {
       if (isAbort(e)) throw e;
-      await this.human.notify(feature_id, `the fix round did not start: ${errorText(e)}`);
+      await this.human.notify(featureId, `the fix round did not start: ${errorText(e)}`);
     }
   }
 
@@ -568,31 +567,31 @@ export class Orchestrator {
    * The same branch is pushed after the done gate. A `ValueError` when the feature waits for no
    * merge, or nothing is asked and nothing is wrong.
    */
-  async fix(feature_id: string, asked = "", signal?: AbortSignal): Promise<void> {
-    const f = this.named(feature_id);
+  async fix(featureId: string, asked = "", signal?: AbortSignal): Promise<void> {
+    const f = this.named(featureId);
     if (f.state !== State.WAITING_MERGE || f.pr === null) {
-      throw new ValueError(
-        `feature ${feature_id} is ${f.state}: only one with an open MR/PR is fixed`,
+      throw new InvalidValueError(
+        `feature ${featureId} is ${f.state}: only one with an open MR/PR is fixed`,
       );
     }
     const wrong = await this.shipping.trouble(f, signal);
     if (!asked && !wrong) {
-      throw new ValueError(`nothing is wrong with ${f.pr.ref}: say what to fix`);
+      throw new InvalidValueError(`nothing is wrong with ${f.pr.ref}: say what to fix`);
     }
     const payload = {
       author: asked ? "the human" : "its host",
       text: [asked, wrong].filter(Boolean).join("\n\n"),
       url: f.pr.url,
     };
-    await this.handle(newEvent(feature_id, EventKind.PR_FEEDBACK, payload));
+    await this.handle(newEvent(featureId, EventKind.PR_FEEDBACK, payload));
   }
 
   /**
    * An agent, staging or deploy job of this feature is in flight in this process (after a
    * restart: once `resume` has started its cut-off work again).
    */
-  running(feature_id: string): boolean {
-    return (this.jobs.get(feature_id)?.size ?? 0) > 0;
+  running(featureId: string): boolean {
+    return (this.jobs.get(featureId)?.size ?? 0) > 0;
   }
 
   /** The chat's features, latest touched first; a chat with none: every feature, newest first. */
@@ -611,7 +610,7 @@ export class Orchestrator {
    * not move a feature that is already running.
    */
   async startFeature(request: string, opts: StartOptions = {}): Promise<string> {
-    if (!this.settings.flowsOn()) throw new ValueError(FLOWS_OFF);
+    if (!this.settings.flowsOn()) throw new InvalidValueError(FLOWS_OFF);
     const { model = null, effort = null, bypass = false, chat = "", editor = false } = opts;
     const flow = opts.flow ?? "";
     let declared: Map<string, Flow>;
@@ -619,14 +618,14 @@ export class Orchestrator {
     try {
       declared = this.declaredFlows();
     } catch (e) {
-      if (!(e instanceof ValueError)) throw e;
+      if (!(e instanceof InvalidValueError)) throw e;
       if (flow) throw e;
       declared = new Map();
       broken = `${e.message}; the built-in flow is used`;
     }
     const picked = declared.get(flow || "default");
     if (flow && picked === undefined) {
-      throw new ValueError(
+      throw new InvalidValueError(
         `no flow ${pyRepr(flow)}; the repo declares: ${[...declared.keys()].join(", ") || "none"}`,
       );
     }
@@ -664,36 +663,36 @@ export class Orchestrator {
    * `startFeature`.
    */
   async decide(
-    feature_id: string,
+    featureId: string,
     approved: boolean,
     opts: DecideOptions = {},
   ): Promise<string | null> {
-    if (!this.settings.flowsOn()) throw new ValueError(FLOWS_OFF);
+    if (!this.settings.flowsOn()) throw new InvalidValueError(FLOWS_OFF);
     const { reason = "", at, chat, editor = false, output } = opts;
-    const waiting = waitingGates(this.feature(feature_id));
+    const waiting = waitingGates(this.feature(featureId));
     if (waiting.length === 0 || (at && !waiting.some((w) => w[0] === at[0] && w[1] === at[1]))) {
       return null;
     }
-    const [gate, task_id] = at ?? waiting[0];
+    const [gate, taskId] = at ?? waiting[0];
     if (this._remote) {
       // the feature keeps the chat that started it
     } else if (chat === undefined) {
-      this.links.web(feature_id);
+      this.links.web(featureId);
     } else {
-      this.links.touch(chat, feature_id, editor);
+      this.links.touch(chat, featureId, editor);
     }
-    const payload: Payloads["rejected"] = { gate, task_id, reason };
+    const payload: Payloads["rejected"] = { gate, taskId, reason };
     if (output !== undefined) payload.output = output;
     if (!approved && gate === Gate.DONE && reason.trim()) payload.redo = true;
     const kind = approved ? EventKind.APPROVED : EventKind.REJECTED;
-    const files = task_id ? (this.feature(feature_id).changes.get(task_id)?.files ?? []) : [];
-    await this.handle(newEvent(feature_id, kind, payload));
+    const files = taskId ? (this.feature(featureId).changes.get(taskId)?.files ?? []) : [];
+    await this.handle(newEvent(featureId, kind, payload));
     // a human read the change that edits the checks file: it is the one that counts now
     if (approved && gate === Gate.CHANGE && checksFileIn(files) !== null) {
-      const { cwd, own } = this.where(this.feature(feature_id), Role.TECH_LEAD);
+      const { cwd, own } = this.where(this.feature(featureId), Role.TECH_LEAD);
       this.trust?.pin(own ? cwd : undefined);
     }
-    const what = `${gate}${task_id ? ` (task ${task_id})` : ""}`;
+    const what = `${gate}${taskId ? ` (task ${taskId})` : ""}`;
     return approved ? `${what} approved` : `${what} rejected: ${reason}`;
   }
 
@@ -702,35 +701,35 @@ export class Orchestrator {
    * from its original request. Returns false when there was nothing to restart. An agent
    * still working on it is stopped first, and has stopped when its events are forgotten.
    */
-  async restart(feature_id: string): Promise<boolean> {
-    const exists = this.store.featureIds().includes(feature_id);
-    const current = exists ? this.feature(feature_id) : null;
+  async restart(featureId: string): Promise<boolean> {
+    const exists = this.store.featureIds().includes(featureId);
+    const current = exists ? this.feature(featureId) : null;
     if (
       current !== null &&
       (current.state === State.SHIPPING || current.state === State.WAITING_MERGE)
     ) {
-      throw new ValueError(
+      throw new InvalidValueError(
         "cannot delete a feature with an open MR/PR: close the open MR/PR on remote first, or wait for it to merge",
       );
     }
-    await this.stopJobs(feature_id);
-    this.conductor.settle(feature_id, new Set());
+    await this.stopJobs(featureId);
+    this.conductor.settle(featureId, new Set());
     if (current) await this.shipping.drop(current);
-    const first = this.store.load(feature_id).find((e) => e.kind === EventKind.REQUESTED);
-    this.sessions.clearAll(feature_id);
-    this.store.delete(feature_id);
-    this.frozen.delete(feature_id);
-    this._features.delete(feature_id);
-    this.finish.dropUndo(feature_id);
-    if (this.memory) this.memory.harness.dropFeature(feature_id);
+    const first = this.store.load(featureId).find((e) => e.kind === EventKind.REQUESTED);
+    this.sessions.clearAll(featureId);
+    this.store.delete(featureId);
+    this.frozen.delete(featureId);
+    this._features.delete(featureId);
+    this.finish.dropUndo(featureId);
+    if (this.memory) this.memory.harness.dropFeature(featureId);
     if (first === undefined) return false;
     const req = { ...payloadOf(first, EventKind.REQUESTED) };
     delete req.git;
     delete req.budget;
     Object.assign(req, this.budget());
-    const freshGit = await this.shipping.snapshot(req.request, feature_id);
+    const freshGit = await this.shipping.snapshot(req.request, featureId);
     if (freshGit) req.git = freshGit;
-    await this.handle(newEvent(feature_id, EventKind.REQUESTED, req));
+    await this.handle(newEvent(featureId, EventKind.REQUESTED, req));
     return true;
   }
 
@@ -739,8 +738,8 @@ export class Orchestrator {
   }
 
   /** Every job of the feature aborted, and over: none is left writing. */
-  private async stopJobs(feature_id: string): Promise<void> {
-    const live = () => [...(this.jobs.get(feature_id) ?? [])];
+  private async stopJobs(featureId: string): Promise<void> {
+    const live = () => [...(this.jobs.get(featureId) ?? [])];
     for (let jobs = live(); jobs.length > 0; jobs = live()) {
       for (const job of jobs) job.abort();
       await Promise.allSettled(jobs.map((job) => job.promise));
@@ -748,7 +747,7 @@ export class Orchestrator {
   }
 
   private spawn(
-    feature_id: string,
+    featureId: string,
     job: (signal: AbortSignal) => Promise<void>,
     own?: { id: string; halt: AbortController },
   ): void {
@@ -756,26 +755,26 @@ export class Orchestrator {
       try {
         await job(signal);
       } finally {
-        this.jobs.get(feature_id)?.delete(handle);
-        if (own) this.over(feature_id, own);
+        this.jobs.get(featureId)?.delete(handle);
+        if (own) this.over(featureId, own);
       }
     });
-    let mine = this.jobs.get(feature_id);
+    let mine = this.jobs.get(featureId);
     if (mine === undefined) {
       mine = new Set();
-      this.jobs.set(feature_id, mine);
+      this.jobs.set(featureId, mine);
     }
     mine.add(handle);
     if (own) {
-      const halts = this.halts.get(feature_id) ?? new Map<string, AbortController>();
-      this.halts.set(feature_id, halts);
+      const halts = this.halts.get(featureId) ?? new Map<string, AbortController>();
+      this.halts.set(featureId, halts);
       halts.set(own.id, own.halt);
     }
   }
 
   /** The agent run is over: nothing of it is left to stop, and the same work may start again. */
-  private over(feature_id: string, run: { id: string; halt: AbortController }): void {
-    const halts = this.halts.get(feature_id);
+  private over(featureId: string, run: { id: string; halt: AbortController }): void {
+    const halts = this.halts.get(featureId);
     if (halts?.get(run.id) === run.halt) halts.delete(run.id);
   }
 
@@ -784,8 +783,8 @@ export class Orchestrator {
    * none. The feature records it as that agent's failure (`stopped by the human`), as for any
    * agent that fails; the feature's other runs are not touched. False: no such run is in flight.
    */
-  stopRun(feature_id: string, id: string): boolean {
-    const halt = this.halts.get(feature_id)?.get(id);
+  stopRun(featureId: string, id: string): boolean {
+    const halt = this.halts.get(featureId)?.get(id);
     if (halt === undefined) return false;
     halt.abort();
     return true;
@@ -801,13 +800,13 @@ export class Orchestrator {
     }
     switch (action.kind) {
       case "run_agent": {
-        const own = { id: action.task_id ?? String(action.role), halt: new AbortController() };
+        const own = { id: action.taskId ?? String(action.role), halt: new AbortController() };
         // a retry asks for every run that was not answered: one that is still at work goes on
         if (this.halts.get(fid)?.has(own.id)) break;
         this.spawn(
           fid,
           async (signal) => {
-            const { role, task_id } = action;
+            const { role, taskId } = action;
             let event: Event;
             try {
               event = await this.runner.run(
@@ -818,7 +817,7 @@ export class Orchestrator {
             } catch (e) {
               // only this run was stopped: the feature records it as a failed agent. The app's own stop (signal) goes on up.
               if (!isAbort(e) || signal.aborted || !own.halt.signal.aborted) throw e;
-              event = newEvent(fid, EventKind.AGENT_FAILED, { role, task_id, reason: STOPPED });
+              event = newEvent(fid, EventKind.AGENT_FAILED, { role, taskId, reason: STOPPED });
             }
             this.over(fid, own);
             await this.handle(event);
@@ -830,9 +829,9 @@ export class Orchestrator {
 
       case "ask_human": {
         let text = action.text;
-        const more = this.memory ? this.memory.harness.pendingText(fid, action.task_id) : "";
+        const more = this.memory ? this.memory.harness.pendingText(fid, action.taskId) : "";
         if (more) text = `${text}\n\n${more}`;
-        await this.human.ask(fid, action.gate, text, action.task_id, action.data);
+        await this.human.ask(fid, action.gate, text, action.taskId, action.data);
         break;
       }
       // Nothing outside to wait for: QA starts the repo's own app for its run (`AgentRunner`), and

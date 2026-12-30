@@ -97,15 +97,15 @@ export class EventStore {
   append(event: Event): void {
     this.db
       .prepare("INSERT INTO events(feature_id, kind, payload) VALUES (?, ?, ?)")
-      .run(event.feature_id, event.kind, pyDumps(event.payload));
+      .run(event.featureId, event.kind, pyDumps(event.payload));
   }
 
-  load(feature_id: string): Event[] {
+  load(featureId: string): Event[] {
     const rows = this.db
       .prepare("SELECT kind, payload FROM events WHERE feature_id = ? ORDER BY id")
-      .all(feature_id) as { kind: string; payload: string }[];
+      .all(featureId) as { kind: string; payload: string }[];
     return rows.map((r) => ({
-      feature_id,
+      featureId,
       kind: asEventKind(r.kind),
       payload: JSON.parse(r.payload),
     }));
@@ -119,12 +119,12 @@ export class EventStore {
   }
 
   /** (how many events, the last one's id): changes with every append or delete. */
-  mark(feature_id: string): [number, number] {
+  mark(featureId: string): [number, number] {
     const row = this.db
       .prepare(
         "SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS last FROM events WHERE feature_id = ?",
       )
-      .get(feature_id) as { n: number; last: number };
+      .get(featureId) as { n: number; last: number };
     return [Number(row.n), Number(row.last)];
   }
 
@@ -139,7 +139,7 @@ export class EventStore {
     return new Map(rows.map((r) => [r.feature_id, [Number(r.a), Number(r.b)]]));
   }
 
-  delete(feature_id: string): void {
-    this.db.prepare("DELETE FROM events WHERE feature_id = ?").run(feature_id);
+  delete(featureId: string): void {
+    this.db.prepare("DELETE FROM events WHERE feature_id = ?").run(featureId);
   }
 }

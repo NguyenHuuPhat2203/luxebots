@@ -6,7 +6,7 @@ import type { Hub } from "../../src/server/chat_apps/hub.ts";
 import type { BotApi } from "../../src/server/chat_apps/telegram_chat.ts";
 import type { Project } from "../../src/server/project.ts";
 import { sleep } from "../../src/std/aio.ts";
-import { OSError } from "../../src/std/compat.ts";
+import { OperatingSystemError } from "../../src/std/compat.ts";
 import { personalApp, writeBotFile } from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
 
@@ -26,16 +26,16 @@ export const ROUTE = {
 };
 export const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 export const PLAN = {
-  tasks: [{ id: "api", role: "software-engineer", instruction: "i", depends_on: [] }],
+  tasks: [{ id: "api", role: "software-engineer", instruction: "i", dependsOn: [] }],
 };
 
-export const result = (session_id: string, text: string, structured?: Json) =>
-  newBrainResult({ session_id, text, structured: structured ?? null });
+export const result = (sessionId: string, text: string, structured?: Json) =>
+  newBrainResult({ sessionId, text, structured: structured ?? null });
 
 /**
  * The Bot API in memory: every call recorded, `getMe` refuses the token "bad",
@@ -53,7 +53,7 @@ export class FakeBot implements BotApi {
 
   async call(method: string, _wait = 30, params: Json = {}): Promise<Json> {
     if (method === "getMe" && this.token === "bad") {
-      throw new OSError("Telegram answered 401 Unauthorized");
+      throw new OperatingSystemError("Telegram answered 401 Unauthorized");
     }
     this.calls.push([method, params]);
     if (method === "getUpdates") {

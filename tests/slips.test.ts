@@ -4,31 +4,31 @@ import path from "node:path";
 import { mock, test } from "node:test";
 import { newBrainResult } from "../src/core/domain.ts";
 import { UiLog } from "../src/core/uilog.ts";
-import type { ChannelMsg, SlipsBody } from "../src/core/wire.ts";
+import type { ChannelMessage, SlipsBody } from "../src/core/wire.ts";
 import { FLOWS_OFF } from "../src/orchestrator/orchestrator.ts";
 import { State } from "../src/orchestrator/state.ts";
 import type { Project } from "../src/server/project.ts";
 import { Channels } from "../src/server/project.ts";
 import { answer, asking, listSlips } from "../src/server/slips.ts";
 import type { Queue } from "../src/std/aio.ts";
-import { personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { personalApp, startServer, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, Writer } from "./support/writer.ts";
+import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
-const spec = () => newBrainResult({ session_id: "s-ba", text: "", structured: SPEC });
+const spec = () => newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC });
 
 /** A personal app whose developer is a `Writer`, with a feature waiting at its spec gate in the chat. */
 async function waiting() {
   const dir = tmpDir();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
-  const brain = new Writer(repo);
+  const brain = new ScriptedWriter(repo);
   const { app, project } = personalApp(dir, brain, { repo });
   brain.script = null; // the feature's agents take scripted results
   brain.queue(spec());
@@ -40,7 +40,7 @@ async function waiting() {
 }
 
 /** The chat's developer writes `a.txt`: a change waits for its decision. */
-async function leave(p: Project, brain: Writer): Promise<string> {
+async function leave(p: Project, brain: ScriptedWriter): Promise<string> {
   brain.script = { "a.txt": "x\n" };
   await p.lobby.say("go", { chat: CHAT }).promise;
   await p.orch.waitIdle();
@@ -51,7 +51,7 @@ async function leave(p: Project, brain: Writer): Promise<string> {
 
 async function typed(p: Project, text: string, chat = CHAT): Promise<string> {
   const out: string[] = [];
-  await p.commands.run(text, { ...WEB, chat, say: async (t) => void out.push(t) });
+  await p.commands.run(text, { ...WEB_OWNER_CALL, chat, say: async (t) => void out.push(t) });
   return out.join("\n");
 }
 
@@ -59,8 +59,8 @@ const post = (url: string, body: unknown) =>
   fetch(`${url}/api/slips/answer`, { method: "POST", body: JSON.stringify(body) });
 
 /** What the subscribers have been sent so far. */
-async function drain(q: Queue<ChannelMsg>): Promise<ChannelMsg[]> {
-  const out: ChannelMsg[] = [];
+async function drain(q: Queue<ChannelMessage>): Promise<ChannelMessage[]> {
+  const out: ChannelMessage[] = [];
   while (!q.empty()) out.push(await q.get());
   return out;
 }
@@ -253,8 +253,8 @@ test("test_slips_logged_before_kinds_read_as_gates_and_the_channel_logs_a_slip_o
     // an ask logged before slips had kinds reads as a gate with its key
     freshHome();
     const log = new UiLog();
-    log.append("f1", { type: "ask", feature_id: "f1", gate: "change", text: "t", task_id: "api" });
-    log.append("f1", { type: "ask", feature_id: "f1", gate: "spec", text: "s", task_id: null });
+    log.append("f1", { type: "ask", feature_id: "f1", gate: "change", text: "t", taskId: "api" });
+    log.append("f1", { type: "ask", feature_id: "f1", gate: "spec", text: "s", taskId: null });
     const [change, spec] = log.load("f1");
     assert.deepEqual(
       [change, spec].map((m) => m.type === "ask" && [m.kind, m.key, m.channel]),

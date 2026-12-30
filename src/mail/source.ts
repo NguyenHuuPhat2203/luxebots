@@ -13,8 +13,8 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { timeout } from "../std/aio.ts";
-import { comparePaths, type Json, KeyError } from "../std/compat.ts";
+import { withTimeout } from "../std/aio.ts";
+import { comparePaths, type Json, MissingKeyError } from "../std/compat.ts";
 import { CALENDAR_URL, GMAIL, GoogleError } from "./google.ts";
 import { GRAPH, type GraphPage } from "./microsoft_graph.ts";
 import { addresses, bytesText, decodeWords, htmlText } from "./mime.ts";
@@ -75,7 +75,7 @@ export interface Meeting {
   readonly end: string;
   readonly subject: string;
   readonly where: string;
-  readonly all_day: boolean;
+  readonly allDay: boolean;
 }
 
 /** One file of the mock mailbox, as read. */
@@ -96,7 +96,7 @@ interface MockMeeting {
   where?: string;
 }
 
-export function utc(at: Date): string {
+export function utcIso(at: Date): string {
   return `${at.toISOString().slice(0, 19)}Z`;
 }
 
@@ -173,7 +173,7 @@ export class MockSource extends MailSource {
     const at = (hm: string): string => {
       const d = new Date(start);
       d.setHours(Number(hm.slice(0, 2)), Number(hm.slice(3)));
-      return utc(d);
+      return utcIso(d);
     };
     const day: MockMeeting[] = existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : [];
     return day.map((e) => ({
@@ -181,7 +181,7 @@ export class MockSource extends MailSource {
       end: at(e.end),
       subject: e.subject,
       where: e.where ?? "",
-      all_day: false,
+      allDay: false,
     }));
   }
 
@@ -255,7 +255,7 @@ export class MockSource extends MailSource {
         subject,
         sender,
         to,
-        received: utc(new Date(now.getTime() - hours * 3_600_000)),
+        received: utcIso(new Date(now.getTime() - hours * 3_600_000)),
         body,
       };
       writeFileSync(
@@ -293,7 +293,7 @@ export class OutlookSource extends MailSource {
   }
 
   async changes(cursor: string | null): Promise<[Mail[], string]> {
-    const since = utc(new Date(this.now().getTime() - FIRST_DAYS * DAY_MS));
+    const since = utcIso(new Date(this.now().getTime() - FIRST_DAYS * DAY_MS));
     const first = `${GRAPH}/me/mailFolders/inbox/messages/delta?${FIELDS}`;
     let url = cursor || `${first}&$filter=receivedDateTime+ge+${since}`;
     const mails: Mail[] = [];
@@ -303,7 +303,7 @@ export class OutlookSource extends MailSource {
       const link = page["@odata.deltaLink"];
       if (link) return [mails, link];
       const next = page["@odata.nextLink"];
-      if (next === undefined) throw new KeyError("'@odata.nextLink'");
+      if (next === undefined) throw new MissingKeyError("'@odata.nextLink'");
       url = next;
     }
   }
@@ -325,7 +325,7 @@ export class OutlookSource extends MailSource {
 
   override async events(start: Date, end: Date): Promise<Meeting[]> {
     // ponytail: the first 50 of the span, no paging; follow @odata.nextLink if a day has more.
-    const span = `startDateTime=${quotePlus(utc(start))}&endDateTime=${quotePlus(utc(end))}`;
+    const span = `startDateTime=${quotePlus(utcIso(start))}&endDateTime=${quotePlus(utcIso(end))}`;
     const fields =
       "$select=subject,start,end,location,isAllDay,isCancelled&$orderby=start/dateTime";
     const page = await this.read<GraphPage<GraphEvent>>(
@@ -338,7 +338,7 @@ export class OutlookSource extends MailSource {
         end: `${e.end.dateTime.slice(0, 19)}Z`,
         subject: e.subject || "(no subject)",
         where: e.location?.displayName ?? "",
-        all_day: Boolean(e.isAllDay),
+        allDay: Boolean(e.isAllDay),
       }));
   }
 }
@@ -454,7 +454,7 @@ function gmailMail(m: GmailMessage, now: Date): Mail {
     subject: decodeWords(headerOf(top, "Subject")) || "(no subject)",
     sender: gmailSender(headerOf(top, "From")),
     // one odd mail must not stop a fetch: internalDate, else the Date header, else now
-    received: utc(
+    received: utcIso(
       [new Date(Number(m.internalDate)), new Date(headerOf(top, "Date"))].find(
         (d) => !Number.isNaN(d.getTime()),
       ) ?? now,
@@ -466,9 +466,9 @@ function gmailMail(m: GmailMessage, now: Date): Mail {
 
 /** An event's `date` (all day) or `dateTime` (with its offset) as UTC; a day starts at local midnight. */
 function googleTime(t: { dateTime?: string; date?: string }): string {
-  if (t.dateTime) return utc(new Date(t.dateTime));
+  if (t.dateTime) return utcIso(new Date(t.dateTime));
   const [y = 0, mo = 1, d = 1] = (t.date ?? "").split("-").map(Number);
-  return utc(new Date(y, mo - 1, d));
+  return utcIso(new Date(y, mo - 1, d));
 }
 
 /**
@@ -558,7 +558,7 @@ export class GmailSource extends MailSource {
 
   override async events(start: Date, end: Date): Promise<Meeting[]> {
     // ponytail: the first 50 of the span, no paging; follow nextPageToken if a day has more.
-    const span = `timeMin=${percentEncode(utc(start), "")}&timeMax=${percentEncode(utc(end), "")}`;
+    const span = `timeMin=${percentEncode(utcIso(start), "")}&timeMax=${percentEncode(utcIso(end), "")}`;
     const url = `${CALENDAR_URL}/calendars/primary/events?${span}&singleEvents=true&orderBy=startTime&maxResults=50`;
     const page = await this.read<{ items?: GoogleEvent[] }>(url);
     return (page.items ?? [])
@@ -568,7 +568,7 @@ export class GmailSource extends MailSource {
         end: googleTime(e.end),
         subject: e.summary || "(no subject)",
         where: e.location ?? "",
-        all_day: !e.start.dateTime,
+        allDay: !e.start.dateTime,
       }));
   }
 }
@@ -603,7 +603,11 @@ interface McpResults {
  * ponytail: a connection per call, and Work IQ MCP's tool only; keep the connection open when
  * calls come in rows, map the names when another server is used.
  */
-async function _fetch(config: McpServer, pathOf: string, signal: AbortSignal): Promise<Json> {
+async function fetchThroughMcp(
+  config: McpServer,
+  pathOf: string,
+  signal: AbortSignal,
+): Promise<Json> {
   const transport =
     config.command !== undefined
       ? new StdioClientTransport({
@@ -646,7 +650,7 @@ export function graphThroughMcp(config: McpServer): (url: string) => Promise<Jso
     const stop = new AbortController();
     try {
       const rel = url.startsWith(GRAPH) ? url.slice(GRAPH.length) : url;
-      return await timeout(_fetch(config, rel, stop.signal), WAIT * 1000);
+      return await withTimeout(fetchThroughMcp(config, rel, stop.signal), WAIT * 1000);
     } catch (e) {
       stop.abort(); // closes the connection and the server process it started
       throw e;

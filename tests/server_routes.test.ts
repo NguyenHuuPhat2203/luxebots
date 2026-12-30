@@ -5,7 +5,7 @@ import path from "node:path";
 import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { type BrainRequest, newBrainResult, Role } from "../src/core/domain.ts";
-import { home } from "../src/core/home.ts";
+import { homeDir } from "../src/core/home.ts";
 import { Users } from "../src/core/users.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import type { ChatBridge } from "../src/server/chat_apps/chat_bridge.ts";
@@ -18,7 +18,7 @@ const ROUTE = {
   model: "sonnet",
   effort: "medium",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
@@ -28,16 +28,16 @@ type Json = Record<string, any>;
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
-const TASK = { id: "api", role: "software-engineer", instruction: "i", depends_on: [] };
+const TASK = { id: "api", role: "software-engineer", instruction: "i", dependsOn: [] };
 const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct", verified: [] };
 
-const result = (session_id: string, text: string, structured?: Json, cost_usd = 0) =>
-  newBrainResult({ session_id, text, structured: structured ?? null, cost_usd });
+const result = (sessionId: string, text: string, structured?: Json, costUsd = 0) =>
+  newBrainResult({ sessionId, text, structured: structured ?? null, costUsd });
 
 /** A real directory with its on-disk spelling (what `Path.resolve()` gives). */
 const realDir = (): string => realpathSync.native(tmpDir());
@@ -52,8 +52,8 @@ const post = (url: string, route: string, body: unknown, headers: Json = {}) =>
 /** The developer's request when the web request says `extra` besides its text (undefined: it never ran). */
 async function developerRequest(extra: Record<string, unknown>): Promise<BrainRequest | undefined> {
   const brain = new FakeBrain(
-    newBrainResult({ session_id: "s-route", text: "", structured: ROUTE }),
-    newBrainResult({ session_id: "s-dev", text: "sure" }),
+    newBrainResult({ sessionId: "s-route", text: "", structured: ROUTE }),
+    newBrainResult({ sessionId: "s-dev", text: "sure" }),
   );
   const { app, project } = personalApp(realpathSync.native(tmpDir()), brain);
   const server = await startServer(app);
@@ -150,7 +150,7 @@ test("test_a_request_body_that_is_wrong_is_a_400_and_runs_nothing_and_a_hand_edi
         id: "a",
         role: "software-engineer",
         instruction: "i",
-        depends_on: [],
+        dependsOn: [],
         files: "a.ts",
       };
       for (const output of [
@@ -179,10 +179,10 @@ test("test_a_request_body_that_is_wrong_is_a_400_and_runs_nothing_and_a_hand_edi
     const { server } = await personalServer();
     try {
       for (const output of [
-        { acceptance_criteria: "abc" },
-        { acceptance_criteria: [{}] },
-        { user_stories: 3 },
-        { user_stories: [{}] },
+        { acceptanceCriteria: "abc" },
+        { acceptanceCriteria: [{}] },
+        { userStories: 3 },
+        { userStories: [{}] },
         { questions: {} },
         { questions: [{ question: "q", options: ["a", "b"], recommended: 5 }] },
         { questions: [{ question: "q", options: [1], recommended: 0 }] },
@@ -237,7 +237,7 @@ test("test_a_bot_or_a_clock_job_that_throws_leaves_its_error_and_does_not_stop_t
     const idles = { name: "discord", run: async () => {} } as unknown as ChatBridge<string>;
     const logged = mock.method(console, "error", () => {});
     const { app } = personalApp(tmpDir(), brain, {
-      inbox: (note) => new Inbox(home(), brain, note),
+      inbox: (note) => new Inbox(homeDir(), brain, note),
       bots: () => [dies, idles],
     });
     try {

@@ -3,13 +3,13 @@
  * agents write turned into the HTML Telegram shows. The token is the secret (whoever holds it
  * is the bot): it stays out of every error.
  */
-import { OSError, reason } from "../std/compat.ts";
+import { networkFailureText, OperatingSystemError } from "../std/compat.ts";
 import { CALL_TIMEOUT_MS, readCapped } from "../std/web_call.ts";
 
 const API = "https://api.telegram.org";
 export const LIMIT = 3500; // characters per message; Telegram takes 4096 after its own parsing
 
-export class Bot {
+export class TelegramBot {
   private readonly token: string;
   private readonly fetchFn: typeof fetch;
 
@@ -33,7 +33,7 @@ export class Bot {
         signal: AbortSignal.timeout(wait * 1000),
       });
     } catch (e) {
-      throw new OSError(`Telegram unreachable: ${reason(e)}`);
+      throw new OperatingSystemError(`Telegram unreachable: ${networkFailureText(e)}`);
     }
     if (!res.ok) {
       let said = "";
@@ -42,7 +42,7 @@ export class Bot {
       } catch {
         said = "";
       }
-      throw new OSError(`Telegram answered ${res.status} ${said}`.trim());
+      throw new OperatingSystemError(`Telegram answered ${res.status} ${said}`.trim());
     }
     return ((await res.json()) as { result: unknown }).result;
   }
@@ -57,17 +57,17 @@ export class Bot {
       if (!res.ok) throw new Error(res.statusText);
       return await readCapped(res, limit);
     } catch (e) {
-      throw new OSError(`Telegram file not downloaded: ${reason(e)}`);
+      throw new OperatingSystemError(`Telegram file not downloaded: ${networkFailureText(e)}`);
     }
   }
 }
 
-const W = "[\\p{L}\\p{N}_]";
+const WORD_CHAR = "[\\p{L}\\p{N}_]";
 const FENCE = /```[\p{L}\p{N}_+-]*\n?(.*?)```/su;
 const CODE = /`([^`\n]+)`/u;
 const BOLD = /\*\*(\S(?:.*?\S)?)\*\*/gu;
 const ITALIC = new RegExp(
-  `(?<!${W}|\\*)([*_])([^\\s*_](?:[^*_\\n]*?[^\\s*_])?)\\1(?!${W}|\\*)`,
+  `(?<!${WORD_CHAR}|\\*)([*_])([^\\s*_](?:[^*_\\n]*?[^\\s*_])?)\\1(?!${WORD_CHAR}|\\*)`,
   "gu",
 );
 
@@ -80,7 +80,7 @@ function escapeHtml(s: string): string {
  * Markdown as Telegram HTML: code blocks, inline code, bold, italics. Only a pair that
  * opens and closes becomes a tag, so a reply cut mid-way (a draft) still parses.
  */
-export function html(md: string): string {
+export function markdownToTelegramHtml(md: string): string {
   const out: string[] = [];
   md.split(FENCE).forEach((part, i) => {
     if (i % 2) {

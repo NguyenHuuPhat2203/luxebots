@@ -1,10 +1,10 @@
 /** What the Changes pane reads: the change a chat's developer has open, and one of its files as a diff. */
 import type { ServerResponse } from "node:http";
 import type { ChangeBody } from "../../core/wire.ts";
-import { type Req, type Route, sendJson } from "../http.ts";
+import { type HttpRoute, type Req, sendJson } from "../http.ts";
 import type { Server } from "../projects.ts";
 
-export function changeRoutes(s: Pick<Server, "projects">): Route[] {
+export function changeRoutes(s: Pick<Server, "projects">): HttpRoute[] {
   /** The open change of `?chat=` (the default web chat when it is missing), also while its turn still runs. */
   async function change(req: Req, res: ServerResponse): Promise<void> {
     const body: ChangeBody = {

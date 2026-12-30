@@ -24,7 +24,7 @@ import path from "node:path";
 import { PROVIDERS, type PushAuth, scrubToken } from "../integrations/git_host.ts";
 import { isAbort } from "../std/aio.ts";
 import { errorText, isDir, isFile, relativeTo, resolveReal, which } from "../std/compat.ts";
-import { exec } from "../std/proc.ts";
+import { runToEnd } from "../std/proc.ts";
 import { git, safeRef, safeRemote } from "./repo.ts";
 
 const MAX_BRANCH_LEN = 48;
@@ -80,7 +80,7 @@ export class WorktreeError extends Error {
 }
 
 /** The remote did not answer, or git timed out: another try may pass. */
-export class Unreachable extends WorktreeError {
+export class RemoteUnreachableError extends WorktreeError {
   override name = "Unreachable";
   override readonly transient = true;
 }
@@ -167,7 +167,7 @@ function markerOf(dir: string): string {
 }
 
 /** True when `dir` is a worktree whose setup finished. */
-export function ready(dir: string): boolean {
+export function isWorktreeReady(dir: string): boolean {
   return existsSync(path.join(dir, ".git")) && existsSync(markerOf(dir));
 }
 
@@ -188,7 +188,7 @@ function setupEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
  * `base` with git never asking for a password and the transports it may use narrowed to
  * `GIT_ENV`'s: a narrower `GIT_ALLOW_PROTOCOL` already set (a test's `file`) stays narrower.
  */
-function quiet(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function withPromptlessGit(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const ours = GIT_ENV.GIT_ALLOW_PROTOCOL.split(":");
   const theirs = base.GIT_ALLOW_PROTOCOL?.split(":");
   const allowed = theirs === undefined ? ours : ours.filter((p) => theirs.includes(p));
@@ -201,7 +201,7 @@ export function gitAuthEnv(
   auth?: PushAuth | null,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const env = quiet(baseEnv);
+  const env = withPromptlessGit(baseEnv);
   if (auth?.token && url && /^https:\/\//i.test(url.trim())) {
     const user = PROVIDERS[auth.provider].pushUser;
     const basic = Buffer.from(`${user}:${auth.token}`, "utf-8").toString("base64");
@@ -293,7 +293,7 @@ function programIn(dir: string, name: string): string | null {
  * `repo.gitRun` because a time limit or a Stop must end git's whole process tree, which
  * `gitRun` cannot. Throws `Unreachable` when the remote did not answer or git timed out.
  */
-export async function runGit(
+export async function gitWrite(
   cwd: string,
   args: string[],
   opts: {
@@ -309,10 +309,10 @@ export async function runGit(
   if (gitExe === null) throw new WorktreeError("git is not installed");
   const name = args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-c");
   const token = opts.token ?? "";
-  const env = quiet(opts.env ?? process.env);
+  const env = withPromptlessGit(opts.env ?? process.env);
   let res: { code: number | null; output: string };
   try {
-    res = await exec(gitExe, ["-C", cwd, ...SAFE_GIT_FLAGS, ...args], {
+    res = await runToEnd(gitExe, ["-C", cwd, ...SAFE_GIT_FLAGS, ...args], {
       env,
       ms: opts.timeoutMs ?? 60_000,
       signal: opts.signal,
@@ -320,16 +320,16 @@ export async function runGit(
   } catch (e) {
     if (isAbort(e)) throw e;
     if (e instanceof Error && e.name === "TimeoutError") {
-      throw new Unreachable(`git ${name} timed out`);
+      throw new RemoteUnreachableError(`git ${name} timed out`);
     }
     const msg = scrubToken(errorText(e), token);
-    const Failure = TRANSIENT_GIT.test(msg) ? Unreachable : WorktreeError;
+    const Failure = TRANSIENT_GIT.test(msg) ? RemoteUnreachableError : WorktreeError;
     throw new Failure(`git ${name} failed: ${msg}`);
   }
   if (res.code === null || !(opts.codes ?? [0]).includes(res.code)) {
     const cleaned = scrubToken(res.output.trim(), token);
     const tail = cleaned.slice(-400);
-    const Failure = TRANSIENT_GIT.test(cleaned) ? Unreachable : WorktreeError;
+    const Failure = TRANSIENT_GIT.test(cleaned) ? RemoteUnreachableError : WorktreeError;
     const failed = new Failure(`git ${name} failed${tail ? `: ${tail}` : ` (exit ${res.code})`}`);
     failed.output = cleaned;
     throw failed;
@@ -367,7 +367,7 @@ export async function unmerged(cwd: string): Promise<string[]> {
 }
 
 /** Those of `files` (in the work tree `dir`) with git's conflict markers still in them. */
-export function markedIn(dir: string, files: readonly string[]): string[] {
+export function filesWithConflictMarkers(dir: string, files: readonly string[]): string[] {
   return files.filter((f) => {
     const p = path.join(dir, f);
     return isFile(p) && /^(?:<{7}|>{7}) /m.test(readFileSync(p, "utf-8"));
@@ -375,7 +375,7 @@ export function markedIn(dir: string, files: readonly string[]): string[] {
 }
 
 /** The user's own git identity, or `luxebots`'s where they set none, as flags of a git that commits. */
-export async function identity(dir: string): Promise<string[]> {
+export async function identityFlags(dir: string): Promise<string[]> {
   const flags: string[] = [];
   const name = await query(["config", "user.name"], dir);
   const email = await query(["config", "user.email"], dir);
@@ -401,10 +401,10 @@ async function commitDirty(
   signal?: AbortSignal,
   token = "",
 ): Promise<boolean> {
-  await runGit(dir, ["add", "-A"], { signal, token });
+  await gitWrite(dir, ["add", "-A"], { signal, token });
   if (!(await isDirty(dir)) && !(await isMerging(dir))) return false;
-  const args = [...(await identity(dir)), "commit", "--no-verify", "-m", message];
-  await runGit(dir, args, { signal, token });
+  const args = [...(await identityFlags(dir)), "commit", "--no-verify", "-m", message];
+  await gitWrite(dir, args, { signal, token });
   return true;
 }
 
@@ -415,7 +415,7 @@ async function fetchBranch(
   branch: string,
 ): Promise<string> {
   const ref = `refs/remotes/${from.remote}/${branch}`;
-  await runGit(cwd, ["fetch", "--no-tags", "--", from.url, `+refs/heads/${branch}:${ref}`], {
+  await gitWrite(cwd, ["fetch", "--no-tags", "--", from.url, `+refs/heads/${branch}:${ref}`], {
     env: gitAuthEnv(from.url, from.auth),
     timeoutMs: 120_000,
     signal: from.signal,
@@ -448,7 +448,7 @@ export async function mergeBase(opts: {
   const ref = await fetchBranch(dir, opts, base);
   const args = ["merge", "--no-verify", "--no-ff", "-m", `Merge ${base}`, ref];
   try {
-    await runGit(dir, [...(await identity(dir)), ...args], { signal });
+    await gitWrite(dir, [...(await identityFlags(dir)), ...args], { signal });
   } catch (e) {
     if (isAbort(e)) throw e;
     const files = await unmerged(dir);
@@ -468,7 +468,7 @@ async function runSetup(
   const prog = programIn(dir, setup[0]);
   if (prog === null) throw new WorktreeError(`worktree setup not found: ${setup[0]}`);
   try {
-    const done = await exec(prog, setup.slice(1), {
+    const done = await runToEnd(prog, setup.slice(1), {
       cwd: dir,
       env: setupEnv(),
       ms: timeoutS * 1000,
@@ -520,7 +520,7 @@ export async function createWorktree(opts: {
   if (opts.from) assertSafeRefName(opts.from, "branch");
   const start = opts.from ?? opts.base;
   if (opts.setup && opts.setup.length > 0) assertSafeSetupPath(opts.dir, opts.setup[0]);
-  if (ready(opts.dir)) return { fetched: false, note: null };
+  if (isWorktreeReady(opts.dir)) return { fetched: false, note: null };
 
   let fetched = false;
   let note: string | null = null;
@@ -532,7 +532,7 @@ export async function createWorktree(opts: {
     rmSync(marker, { force: true });
     if (existsSync(opts.dir)) {
       rmSync(opts.dir, { recursive: true, force: true });
-      await runGit(opts.repo, ["worktree", "prune"], { signal: opts.signal });
+      await gitWrite(opts.repo, ["worktree", "prune"], { signal: opts.signal });
     }
 
     const ref = `refs/remotes/${opts.remote}/${start}`;
@@ -544,7 +544,7 @@ export async function createWorktree(opts: {
       if ((await resolveBaseRef(opts.repo, opts.remote, start)) === null) throw e;
       note = `fetch of ${start} failed, starting from the copy fetched before: ${scrubToken(errorText(e), token ?? "")}`;
     }
-    await runGit(opts.repo, ["worktree", "add", "-B", opts.branch, "--", opts.dir, ref], {
+    await gitWrite(opts.repo, ["worktree", "add", "-B", opts.branch, "--", opts.dir, ref], {
       env: gitAuthEnv(opts.url, opts.auth), // a checkout may fetch (Git LFS)
       signal: opts.signal,
       token,
@@ -585,20 +585,20 @@ export async function createLocalWorktree(opts: {
   assertConfinedWorktreeDir(opts.worktreesRoot, marker);
   if (!RESEARCH_BRANCH.test(opts.branch)) assertManagedBranch(opts.branch);
   if (opts.setup && opts.setup.length > 0) assertSafeSetupPath(opts.dir, opts.setup[0]);
-  if (ready(opts.dir)) return;
+  if (isWorktreeReady(opts.dir)) return;
   await assertRepoConfigSafe(opts.repo);
   if (!existsSync(path.join(opts.dir, ".git"))) {
     mkdirSync(opts.worktreesRoot, { recursive: true });
     rmSync(marker, { force: true });
     rmSync(opts.dir, { recursive: true, force: true }); // half made
-    await runGit(opts.repo, ["worktree", "prune"], { signal: opts.signal });
+    await gitWrite(opts.repo, ["worktree", "prune"], { signal: opts.signal });
     const kept = await query(
       ["rev-parse", "--verify", "-q", `refs/heads/${opts.branch}`],
       opts.repo,
     );
     const at =
       kept === null ? ["-b", opts.branch, "--", opts.dir, "HEAD"] : ["--", opts.dir, opts.branch];
-    await runGit(opts.repo, ["worktree", "add", ...at], { signal: opts.signal });
+    await gitWrite(opts.repo, ["worktree", "add", ...at], { signal: opts.signal });
   }
   if (opts.setup && opts.setup.length > 0) {
     await runSetup(opts.dir, opts.setup, opts.setupTimeoutS ?? 300, opts.signal);
@@ -640,12 +640,12 @@ export async function uncommitted(dir: string): Promise<number> {
 }
 
 /** The object id git printed for `args` (a warning may stand beside it). */
-async function objectOf(
+async function printedObjectId(
   cwd: string,
   args: string[],
   opts: { env?: NodeJS.ProcessEnv; signal?: AbortSignal } = {},
 ): Promise<string> {
-  const id = /^[0-9a-f]{40,64}$/m.exec((await runGit(cwd, args, opts)).replaceAll("\r", ""));
+  const id = /^[0-9a-f]{40,64}$/m.exec((await gitWrite(cwd, args, opts)).replaceAll("\r", ""));
   if (id === null) throw new WorktreeError(`git ${args[0]} printed no object id`);
   return id[0];
 }
@@ -659,15 +659,15 @@ async function commitTree(
   signal?: AbortSignal,
 ): Promise<string> {
   const on = parents.flatMap((p) => ["-p", p]);
-  const args = [...(await identity(cwd)), "commit-tree", tree, ...on, "-m", message];
-  return objectOf(cwd, args, { signal });
+  const args = [...(await identityFlags(cwd)), "commit-tree", tree, ...on, "-m", message];
+  return printedObjectId(cwd, args, { signal });
 }
 
 /**
  * The work tree `dir` as it is now, what is not committed included, as a commit on its HEAD that
  * no branch names (HEAD itself when nothing differs). Its index, branch and files are not touched.
  */
-async function snapshot(dir: string, signal?: AbortSignal): Promise<string> {
+async function snapshotCommit(dir: string, signal?: AbortSignal): Promise<string> {
   const head = await headOf(dir);
   if (head === null) throw new WorktreeError("the folder has no commit yet");
   const tmp = mkdtempSync(path.join(tmpdir(), "luxebots-index-"));
@@ -677,9 +677,9 @@ async function snapshot(dir: string, signal?: AbortSignal): Promise<string> {
     const from = own === null ? "" : path.resolve(dir, own.toString("utf-8").trim());
     if (isFile(from)) copyFileSync(from, index); // what git knows of each file: only changed ones are read
     const env = { ...process.env, GIT_INDEX_FILE: index };
-    await runGit(dir, ["add", "-A"], { env, signal });
-    const tree = await objectOf(dir, ["write-tree"], { env, signal });
-    const same = await objectOf(dir, ["rev-parse", `${head}^{tree}`], { signal });
+    await gitWrite(dir, ["add", "-A"], { env, signal });
+    const tree = await printedObjectId(dir, ["write-tree"], { env, signal });
+    const same = await printedObjectId(dir, ["rev-parse", `${head}^{tree}`], { signal });
     if (tree === same) return head;
     return await commitTree(dir, tree, [head], "The folder as it was, not committed", signal);
   } finally {
@@ -692,7 +692,7 @@ async function snapshot(dir: string, signal?: AbortSignal): Promise<string> {
  * two do not go together (their text in the tree has git's conflict markers). `base` need not be
  * an ancestor of either: each is first rewritten as one commit on it. Needs git 2.38.
  */
-async function together(
+async function mergeTrees(
   cwd: string,
   base: string,
   ours: string,
@@ -703,14 +703,14 @@ async function together(
   const a = await commitTree(cwd, `${ours}^{tree}`, [base], "ours", signal);
   const b = await commitTree(cwd, `${theirs}^{tree}`, [base], "theirs", signal);
   const args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", a, b];
-  const out = await runGit(cwd, args, { signal, codes: [0, 1] }); // 1: it conflicts
+  const out = await gitWrite(cwd, args, { signal, codes: [0, 1] }); // 1: it conflicts
   const [tree, ...conflicts] = out.split("\0").filter(Boolean);
   if (!/^[0-9a-f]{40,64}$/.test(tree ?? "")) throw new WorktreeError(`git merge-tree: ${out}`);
   return { tree, conflicts };
 }
 
 /** What `bringBack` and `takeIn` work on: the repo, a task's worktree and the commit both last had in common. */
-interface Apart {
+interface WorktreeSync {
   readonly repo: string;
   readonly worktreesRoot: string;
   readonly dir: string;
@@ -724,13 +724,15 @@ interface Apart {
  * `conflicts`: the files both sides changed in ways that do not go together; the folder is then
  * left as it was, as it is when the patch cannot be put in whole. `files`: what changed in the folder.
  */
-export async function bringBack(o: Apart): Promise<{ files: string[]; conflicts: string[] }> {
+export async function bringBack(
+  o: WorktreeSync,
+): Promise<{ files: string[]; conflicts: string[] }> {
   assertConfinedWorktreeDir(o.worktreesRoot, o.dir, o.repo);
   await assertRepoConfigSafe(o.repo);
   const work = await headOf(o.dir);
   if (work === null) throw new WorktreeError(`no commit in ${o.dir}`);
-  const folder = await snapshot(o.repo, o.signal);
-  const { tree, conflicts } = await together(o.repo, o.from, folder, work, o.signal);
+  const folder = await snapshotCommit(o.repo, o.signal);
+  const { tree, conflicts } = await mergeTrees(o.repo, o.from, folder, work, o.signal);
   if (conflicts.length > 0) return { files: [], conflicts };
   const names = await query(["diff", "--name-only", "--no-renames", "-z", folder, tree], o.repo);
   if (names === null) throw new WorktreeError("git diff failed");
@@ -740,12 +742,12 @@ export async function bringBack(o: Apart): Promise<{ files: string[]; conflicts:
   try {
     const patch = path.join(tmp, "patch");
     const plain = ["--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv"];
-    await runGit(o.repo, ["diff", ...plain, `--output=${patch}`, folder, tree], {
+    await gitWrite(o.repo, ["diff", ...plain, `--output=${patch}`, folder, tree], {
       signal: o.signal,
     });
     // all of it or none: git checks every file against the patch before it writes the first. Not
     // stopped half way by a signal, which would leave some files written.
-    await runGit(o.repo, ["apply", "--whitespace=nowarn", "--", patch]);
+    await gitWrite(o.repo, ["apply", "--whitespace=nowarn", "--", patch]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -757,16 +759,16 @@ export async function bringBack(o: Apart): Promise<{ files: string[]; conflicts:
  * `dir`, whose work is committed. `conflicts`: the files left with git's markers in them, for an
  * agent to resolve. `from`: the commit both have in common from now on.
  */
-export async function takeIn(o: Apart): Promise<{ from: string; conflicts: string[] }> {
+export async function takeIn(o: WorktreeSync): Promise<{ from: string; conflicts: string[] }> {
   assertConfinedWorktreeDir(o.worktreesRoot, o.dir, o.repo);
   await assertRepoConfigSafe(o.repo);
   const work = await headOf(o.dir);
   if (work === null) throw new WorktreeError(`no commit in ${o.dir}`);
-  const from = await snapshot(o.repo, o.signal);
-  const { tree, conflicts } = await together(o.repo, o.from, work, from, o.signal);
+  const from = await snapshotCommit(o.repo, o.signal);
+  const { tree, conflicts } = await mergeTrees(o.repo, o.from, work, from, o.signal);
   const message = "Take in what changed in the folder";
   const merged = await commitTree(o.repo, tree, [work, from], message, o.signal);
-  await runGit(o.dir, ["reset", "--hard", merged], { signal: o.signal });
+  await gitWrite(o.dir, ["reset", "--hard", merged], { signal: o.signal });
   return { from, conflicts };
 }
 
@@ -774,8 +776,8 @@ export async function takeIn(o: Apart): Promise<{ from: string; conflicts: strin
 export async function restoreWorktree(worktreesRoot: string, dir: string): Promise<void> {
   assertConfinedWorktreeDir(worktreesRoot, dir);
   await assertRepoConfigSafe(dir);
-  await runGit(dir, ["reset", "--hard", "HEAD"]);
-  await runGit(dir, ["clean", "-fd"]);
+  await gitWrite(dir, ["reset", "--hard", "HEAD"]);
+  await gitWrite(dir, ["clean", "-fd"]);
 }
 
 /**
@@ -820,7 +822,7 @@ export async function commitAndPush(opts: {
   assertSafeRemoteUrl(opts.url);
   await assertRepoConfigSafe(opts.dir);
 
-  const marked = markedIn(opts.dir, await unmerged(opts.dir));
+  const marked = filesWithConflictMarkers(opts.dir, await unmerged(opts.dir));
   if (marked.length > 0) {
     throw new WorktreeError(`conflict markers left in ${marked.join(", ")} (in ${opts.dir})`);
   }
@@ -835,7 +837,7 @@ export async function commitAndPush(opts: {
 
   const env = gitAuthEnv(opts.url, opts.auth);
 
-  await runGit(
+  await gitWrite(
     opts.dir,
     ["push", "--no-verify", "--", opts.url, `HEAD:refs/heads/${opts.branch}`],
     { env, signal: opts.signal, token },

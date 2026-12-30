@@ -3,7 +3,7 @@
 
 /** The parts of the app that want the room of this column, each a tab at most once, by its id. */
 export const VIEWS = { graph: "Git graph", office: "Office" } as const;
-export type View = keyof typeof VIEWS;
+export type MiddleView = keyof typeof VIEWS;
 
 /** The tab of the figure that is open: one, whichever it is. */
 export const FIGURE = "figure";
@@ -13,7 +13,7 @@ export type Tab =
   | { kind: "file"; id: string; file: string; loose?: boolean }
   | { kind: "web"; id: string; url: string; title?: string }
   | { kind: "figure"; id: string; url: string; title?: string }
-  | { kind: "view"; id: View };
+  | { kind: "view"; id: MiddleView };
 
 /** The id of the chat's own tab, which is always there, first. */
 export const CHAT = "chat";
@@ -30,7 +30,7 @@ export function openFile(tabs: readonly Tab[], file: string, loose: boolean): Ta
 }
 
 /** The view `id` open. */
-export const openView = (tabs: readonly Tab[], id: View): Tab[] =>
+export const openView = (tabs: readonly Tab[], id: MiddleView): Tab[] =>
   tabs.some((t) => t.id === id) ? [...tabs] : [...tabs, { kind: "view", id }];
 
 /** The figure at `url` open, in the place of the one before it. */

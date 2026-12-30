@@ -12,11 +12,11 @@ import { personaPrompt } from "../agents/agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { Changes, ChatChange } from "../chat/changes.ts";
 import { type Finding, newBrainRequest } from "../core/domain.ts";
-import { FILE } from "../core/flow.ts";
+import { CHECKS_FILE } from "../core/flow.ts";
 import type { Proposal, ProposalRow } from "../core/wire.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import { type Feature, State } from "../orchestrator/state.ts";
-import { fixed, ValueError } from "../std/compat.ts";
+import { decimals, InvalidValueError } from "../std/compat.ts";
 
 export const USAGE = "usage: /retro (what keeps repeating, with a fix for each) | /retro apply <n>";
 const RULES = 6000; // characters of the repo's CLAUDE.md shown to the model
@@ -48,7 +48,7 @@ const APPLY: Record<Proposal["kind"], string> = {
     "Add it to the repo's CLAUDE.md (create the file if there is none) as one or two" +
     " lines, in the section where it belongs. Change nothing else.",
   check:
-    `Add it to ${FILE} as a check (\`[checks.<name>]\`, \`run = "<command>"\`,` +
+    `Add it to ${CHECKS_FILE} as a check (\`[checks.<name>]\`, \`run = "<command>"\`,` +
     " `timeout = <seconds>`; create the file if there is none), after confirming the command" +
     " exists and passes in this repo as it is now. Change nothing else.",
 };
@@ -63,14 +63,14 @@ export function failedChecks(rec: ChatChange): Map<string, number> {
 }
 
 /** One thing that went wrong: its line, and the key of the memory fact of the human's decision it came from (null: no decision). */
-interface Trail {
+interface EvidenceLine {
   line: string;
   key: string | null;
 }
 
 /** What went wrong, in order: each line the feature's id (or `change #n`) first. */
-function trail(features: Feature[], changes: readonly ChatChange[]): Trail[] {
-  const out: Trail[] = [];
+function trail(features: Feature[], changes: readonly ChatChange[]): EvidenceLine[] {
+  const out: EvidenceLine[] = [];
   for (const f of features) {
     f.decisions.forEach((d, n) => {
       if (!d.approved && d.reason) {
@@ -86,7 +86,7 @@ function trail(features: Feature[], changes: readonly ChatChange[]): Trail[] {
       out.push({ line: `${f.id} · ${who} found (P${x.priority}): ${x.title}`, key: null });
     }
     const failed = new Map<string, number>();
-    for (const name of f.check_failed) failed.set(name, (failed.get(name) ?? 0) + 1);
+    for (const name of f.checkFailed) failed.set(name, (failed.get(name) ?? 0) + 1);
     for (const [name, n] of failed) {
       out.push({ line: `${f.id} · check \`${name}\` failed ${n}x on a coder's change`, key: null });
     }
@@ -158,20 +158,20 @@ export class Retro {
         : "(none)";
     const result = await this.brain.run(
       newBrainRequest({
-        system_prompt: personaPrompt("retro"),
+        systemPrompt: personaPrompt("retro"),
         instruction:
           `Evidence (cite the line numbers each proposal comes from, in "evidence"):\n` +
           `${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}\n\nCLAUDE.md:\n${known}`,
         cwd: this.repo,
         model: "haiku",
         effort: "low",
-        output_schema: SCHEMA,
-        max_calls: 2,
-        max_budget_usd: 0.2,
-        claude_code: false,
+        outputSchema: SCHEMA,
+        maxCalls: 2,
+        maxBudgetUsd: 0.2,
+        claudeCode: false,
       }),
     );
-    if (result.is_error) throw new Error(result.error || result.text);
+    if (result.isError) throw new Error(result.error || result.text);
     const patterns =
       (result.structured as { patterns: (Proposal & { evidence: number[] })[] } | null)?.patterns ??
       [];
@@ -184,7 +184,7 @@ export class Retro {
         }),
       ),
     ]);
-    const head = `retro: ${lines.length} events in ${of} ($${fixed(result.cost_usd, 3)})`;
+    const head = `retro: ${lines.length} events in ${of} ($${decimals(result.costUsd, 3)})`;
     if (this.proposals.length === 0) return `${head}: nothing repeats`;
     const out = [`${head}, ${this.proposals.length} repeat:`];
     this.proposals.forEach((p, i) => {
@@ -216,7 +216,9 @@ export class Retro {
   proposal(n: string): Proposal {
     // ponytail: ASCII digits only; Python's str.isdigit also takes other Unicode digits
     if (!(/^[0-9]+$/.test(n) && Number(n) > 0 && Number(n) <= this.proposals.length)) {
-      throw new ValueError(`no proposal #${n}: run /retro first, then pick one of its numbers`);
+      throw new InvalidValueError(
+        `no proposal #${n}: run /retro first, then pick one of its numbers`,
+      );
     }
     return this.proposals[Number(n) - 1];
   }

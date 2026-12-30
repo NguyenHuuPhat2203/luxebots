@@ -8,8 +8,8 @@ import { Users } from "../src/core/users.ts";
 import {
   authed,
   BadRequest,
+  type HttpRoute,
   OwnHostOnly,
-  type Route,
   router,
   SameOrigin,
   sendJson,
@@ -17,13 +17,13 @@ import {
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
-const ok: Route[2] = async (_req, res) => sendJson(res, { ok: true });
+const ok: HttpRoute[2] = async (_req, res) => sendJson(res, { ok: true });
 
 test("test_the_router_answers_404_405_head_400_and_500_and_authed_checks_the_key_the_origin_and_the_host", async () => {
   {
     // the router answers 404 for no path 405 with allow for a wrong method and head for get
     freshHome();
-    const routes: Route[] = [
+    const routes: HttpRoute[] = [
       [["GET"], /^\/a$/, ok],
       [["POST", "PUT"], /^\/b\/(?<id>[0-9]+)$/, async (req, res) => sendJson(res, req.params)],
       [
@@ -56,7 +56,7 @@ test("test_the_router_answers_404_405_head_400_and_500_and_authed_checks_the_key
   {
     // the router answers a bad request with 400 and any other error with 500 and a log line
     freshHome();
-    const routes: Route[] = [
+    const routes: HttpRoute[] = [
       [
         ["GET"],
         /^\/bad$/,
@@ -106,7 +106,7 @@ test("test_the_router_answers_404_405_head_400_and_500_and_authed_checks_the_key
     // authed lets a personal install through and a company server only with a known key
     freshHome();
     const seen: string[] = [];
-    const routes: Route[] = [
+    const routes: HttpRoute[] = [
       [
         ["GET"],
         /^\/x$/,

@@ -20,7 +20,7 @@ import {
   newBrainRequest,
   newBrainResult,
   newHarnessTool,
-  type Trace,
+  type TraceListener,
   tierOf,
 } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
@@ -58,7 +58,7 @@ async function optionsOf(request: Partial<BrainRequest>, sandbox = false): Promi
     return (async function* (): AsyncGenerator<SDKMessage> {})();
   };
   const full = newBrainRequest({
-    system_prompt: "",
+    systemPrompt: "",
     instruction: "x",
     cwd: tmpDir(),
     tools: TOOLS,
@@ -259,10 +259,10 @@ test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_
   class Asking extends FakeBrain {
     told: string | null | undefined;
     constructor() {
-      super(newBrainResult({ session_id: "s", text: "done" }));
+      super(newBrainResult({ sessionId: "s", text: "done" }));
     }
-    override async run(request: BrainRequest, _trace?: Trace, signal?: AbortSignal) {
-      this.told = await request.can_use_tool?.("Bash", { command: "ls" }, signal ?? never);
+    override async run(request: BrainRequest, _trace?: TraceListener, signal?: AbortSignal) {
+      this.told = await request.canUseTool?.("Bash", { command: "ls" }, signal ?? never);
       await sleep(100, signal); // the run goes on after the answer
       return super.run(request);
     }
@@ -273,7 +273,7 @@ test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_
       skillsIn: tmp,
       idleS,
       runS,
-      hooks: { approval: "exec", can_use_tool: a.gate("c", "exec") },
+      hooks: { approval: "exec", canUseTool: a.gate("c", "exec") },
     });
   const task = newAgentTask({ channel: "c", instruction: "go", cwd: tmp });
 
@@ -298,9 +298,9 @@ test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_
 
   // a run that waits on nobody and shows no sign of work is stopped by the idle limit, on a clock of the test's
   class Silent extends FakeBrain {
-    override async run(_request: BrainRequest, _trace?: Trace, signal?: AbortSignal) {
+    override async run(_request: BrainRequest, _trace?: TraceListener, signal?: AbortSignal) {
       await sleep(30_000, signal);
-      return newBrainResult({ session_id: "s", text: "never" });
+      return newBrainResult({ sessionId: "s", text: "never" });
     }
   }
   let clock = 0;
@@ -309,7 +309,7 @@ test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_
     idleS: 0.2,
     runS: 1000,
     now: () => clock,
-    hooks: { approval: "exec", can_use_tool: new Approvals(host()).gate("c", "exec") },
+    hooks: { approval: "exec", canUseTool: new Approvals(host()).gate("c", "exec") },
   }).run(task);
   clock = 1;
   await assert.rejects(
@@ -322,17 +322,17 @@ test("test_the_sdk_options_and_can_use_tool_follow_the_approval_mode_and_lent_to
   {
     // the sdk options follow the approval mode
     freshHome();
-    const yolo = await optionsOf({ can_use_tool: ask });
+    const yolo = await optionsOf({ canUseTool: ask });
     assert.deepEqual(yolo.allowedTools, TOOLS); // nothing changes
     assert.equal(yolo.permissionMode, "acceptEdits");
     assert.equal(yolo.canUseTool, undefined);
 
-    const write = await optionsOf({ approval: "exec", can_use_tool: ask });
+    const write = await optionsOf({ approval: "exec", canUseTool: ask });
     assert.deepEqual(write.allowedTools, ["Read", "Glob", "Grep", "Edit", "Write"]);
     assert.equal(write.permissionMode, "acceptEdits");
     assert.equal(typeof write.canUseTool, "function");
 
-    const always = await optionsOf({ approval: "always-ask", can_use_tool: ask });
+    const always = await optionsOf({ approval: "always-ask", canUseTool: ask });
     assert.deepEqual(always.allowedTools, ["Read", "Glob", "Grep"]);
     assert.equal(always.permissionMode, "default"); // so an edit asks too
     assert.deepEqual(always.tools, TOOLS); // still all there to call
@@ -347,7 +347,7 @@ test("test_the_sdk_options_and_can_use_tool_follow_the_approval_mode_and_lent_to
     const sandbox = async (request: Partial<BrainRequest>) =>
       (await optionsOf(request, true)).sandbox?.autoAllowBashIfSandboxed;
     assert.equal(await sandbox({}), true);
-    assert.equal(await sandbox({ approval: "exec", can_use_tool: ask }), false);
+    assert.equal(await sandbox({ approval: "exec", canUseTool: ask }), false);
   }
   {
     // can use tool asks the handler and lets subagents and the harness through
@@ -356,7 +356,7 @@ test("test_the_sdk_options_and_can_use_tool_follow_the_approval_mode_and_lent_to
     let verdict: string | null = null;
     const options = await optionsOf({
       approval: "exec",
-      can_use_tool: async (tool, input, signal) => {
+      canUseTool: async (tool, input, signal) => {
         asked.push([tool, input, signal]);
         return verdict;
       },
@@ -401,7 +401,7 @@ test("test_the_sdk_options_and_can_use_tool_follow_the_approval_mode_and_lent_to
       });
     const request: Partial<BrainRequest> = {
       functions: [tool("create_file", true), tool("read_file", false)],
-      can_use_tool: async (...args) => {
+      canUseTool: async (...args) => {
         asked.push(args);
         return "no";
       },

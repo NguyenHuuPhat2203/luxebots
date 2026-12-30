@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CanvasBody, Figure } from "../../src/core/wire.ts";
-import { call } from "./api.ts";
+import type { CanvasBody, FigureVersion } from "../../src/core/wire.ts";
+import { request } from "./api.ts";
 import { touchesCanvas } from "./canvas_view.ts";
 import { Loader } from "./change_view.ts";
 import type { Subscribe } from "./shared.tsx";
@@ -8,14 +8,14 @@ import type { Subscribe } from "./shared.tsx";
 /** Every figure of the project (null: not read yet), asked again when a message may have changed the list and when `reload`
  *  says so. `on` false: the page has no Canvas. */
 export function useFigures(subscribe: Subscribe, on: boolean) {
-  const [figures, setFigures] = useState<Figure[] | null>(null);
+  const [figures, setFigures] = useState<FigureVersion[] | null>(null);
   const [why, setWhy] = useState("");
-  const loader = useRef<Loader<Figure[]> | null>(null);
+  const loader = useRef<Loader<FigureVersion[]> | null>(null);
   useEffect(() => {
     if (!on) return;
-    const l = new Loader<Figure[]>(
+    const l = new Loader<FigureVersion[]>(
       async () => {
-        const r = await call<CanvasBody>("/api/canvas");
+        const r = await request<CanvasBody>("/api/canvas");
         if (!r.ok) throw new Error(r.error);
         return r.body.figures;
       },

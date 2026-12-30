@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { waitingSlips } from "../chat_list";
 import { post } from "../api";
 import type { Act, JobRow } from "../job_rows";
-import type { ChatView } from "../useChatView";
+import type { ChatPaneView } from "../useChatView";
 import type { Feed } from "../useFeed";
 import type { Nav } from "../useNav";
 import Work from "./TeamBoard";
@@ -12,7 +12,7 @@ import Work from "./TeamBoard";
 export default function WorkPane(p: {
   feed: Pick<Feed, "features" | "slips" | "chats" | "notify">;
   nav: Pick<Nav, "selected" | "jumpTo">;
-  view: Pick<ChatView, "progress" | "rows">;
+  view: Pick<ChatPaneView, "progress" | "rows">;
   admin: boolean;
   openSlip: (id: string, chat: string | null) => void;
 }) {

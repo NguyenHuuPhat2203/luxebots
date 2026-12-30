@@ -4,11 +4,11 @@ import { TabStatus, useCard, useRun } from "../shared.tsx";
 import FieldForm from "./FieldForm.tsx";
 
 /** What a row of the card says of when a secret was kept and when its provider last took it. */
-function when(r: SecretRow): string {
-  if (r.needs_reset) return "needs to be set again";
+function secretStateText(r: SecretRow): string {
+  if (r.needsReset) return "needs to be set again";
   if (!r.set) return "not set";
   const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : "never");
-  return `set ${day(r.updated_at)} · checked ${day(r.verified_at)}`;
+  return `set ${day(r.updatedAt)} · checked ${day(r.verifiedAt)}`;
 }
 
 /** Every key and token luxebots keeps (Settings › Connections): names and state only, a value goes in once through POST /api/secrets and is never shown again. The ones with a flow of their own say where to set them. Asked every 2 s only while the card is open. */
@@ -39,7 +39,7 @@ export default function SecretsCard() {
               <li key={r.name}>
                 <span>{r.label}</span>
                 <small>
-                  <code>{r.name}</code> · {when(r)}
+                  <code>{r.name}</code> · {secretStateText(r)}
                 </small>
                 {r.where !== null && <small>set with {r.where}</small>}
                 {r.set && (

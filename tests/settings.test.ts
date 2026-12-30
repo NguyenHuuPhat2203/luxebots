@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Settings } from "../src/core/settings.ts";
-import { ValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 const fileWith = (content: string): string => {
@@ -17,7 +17,7 @@ test("test_a_settings_file_that_is_broken_names_itself_and_a_hand_edited_cache_t
     const file = fileWith(broken);
     assert.throws(
       () => new Settings(file).role("coder"),
-      (e) => e instanceof ValueError && e.message.startsWith(file),
+      (e) => e instanceof InvalidValueError && e.message.startsWith(file),
       JSON.stringify(broken),
     );
   }

@@ -7,15 +7,15 @@
  */
 import type { Entities } from "./entities.ts";
 import type { Facts } from "./facts.ts";
-import type { Store } from "./memory_store.ts";
+import type { MemoryStore } from "./memory_store.ts";
 import {
   type EntityKind,
-  eid,
+  entityId,
   type FactRec,
   type Kind,
   MAX_TEXT,
   PENDING_HEAD,
-  parts,
+  splitId,
   type Verdict,
 } from "./model.ts";
 
@@ -29,11 +29,11 @@ export interface Decision {
 }
 
 export class HarnessMemory {
-  private readonly store: Store;
+  private readonly store: MemoryStore;
   private readonly entities: Entities;
   private readonly facts: Facts;
 
-  constructor(store: Store, entities: Entities, facts: Facts) {
+  constructor(store: MemoryStore, entities: Entities, facts: Facts) {
     this.store = store;
     this.entities = entities;
     this.facts = facts;
@@ -41,7 +41,7 @@ export class HarnessMemory {
 
   /** Record a feature; its request is searchable, and is only overwritten by a new one. */
   feature(fid: string, name: string, request = ""): void {
-    const feature = eid("feature", fid);
+    const feature = entityId("feature", fid);
     this.store.tx(() => {
       this.store.run(
         "INSERT INTO entity(id, kind, name, body) VALUES (?, 'feature', ?, ?) " +
@@ -59,7 +59,7 @@ export class HarnessMemory {
   planned(fid: string, tasks: readonly (readonly [string, string, readonly string[]])[]): void {
     this.store.tx(() => {
       for (const [tid, role, files] of tasks) {
-        const task = eid("task", `${fid}/${tid}`);
+        const task = entityId("task", `${fid}/${tid}`);
         this.store.run(
           "INSERT INTO entity(id, kind, name) VALUES (?, 'task', ?) " +
             "ON CONFLICT(id) DO UPDATE SET name = excluded.name",
@@ -67,7 +67,7 @@ export class HarnessMemory {
           `${tid} · ${role}`,
         );
         this.entities.indexEntity(task);
-        this.entities.link(eid("feature", fid), "plans", task);
+        this.entities.link(entityId("feature", fid), "plans", task);
         this.entities.files(task, "touches", files);
       }
     });
@@ -76,7 +76,7 @@ export class HarnessMemory {
   /** The files a task wrote. */
   changed(fid: string, task: string, files: readonly string[]): void {
     this.store.tx(() => {
-      const entity = eid("task", `${fid}/${task}`);
+      const entity = entityId("task", `${fid}/${task}`);
       this.entities.ensure(entity, "task", task);
       this.entities.files(entity, "changed", files);
     });
@@ -95,11 +95,11 @@ export class HarnessMemory {
     text += `: ${verdict}`;
     text += why ? `: ${why}` : "";
     this.store.tx(() => {
-      const about: [string, EntityKind, string][] = [[eid("feature", fid), "feature", fid]];
-      if (d.task) about.push([eid("task", `${fid}/${d.task}`), "task", d.task]);
+      const about: [string, EntityKind, string][] = [[entityId("feature", fid), "feature", fid]];
+      if (d.task) about.push([entityId("task", `${fid}/${d.task}`), "task", d.task]);
       for (const f of files) {
         const p = this.entities.tryPath(f);
-        if (p !== null) about.push([eid("file", p), "file", p]);
+        if (p !== null) about.push([entityId("file", p), "file", p]);
       }
       const fact = this.facts.add(
         {
@@ -138,14 +138,14 @@ export class HarnessMemory {
   ): void {
     const why = reason.trim();
     this.store.tx(() => {
-      this.facts.answered(eid("chat", chat), approved);
+      this.facts.answered(entityId("chat", chat), approved);
       if (why === "") return;
       const about = new Map<string, number | null>();
       for (const f of files) {
         const p = this.entities.tryPath(f);
         if (p === null) continue;
-        this.entities.ensure(eid("file", p), "file", p);
-        about.set(eid("file", p), null);
+        this.entities.ensure(entityId("file", p), "file", p);
+        about.set(entityId("file", p), null);
       }
       if (about.size === 0) return; // a decision about nothing could not be found again
       const verdict: Verdict = approved ? "approved" : "rejected";
@@ -179,7 +179,7 @@ export class HarnessMemory {
       text.slice(0, MAX_TEXT),
       "decision",
       "human",
-      eid("file", rel),
+      entityId("file", rel),
       "file",
     );
   }
@@ -212,7 +212,7 @@ export class HarnessMemory {
       `skill ${name}: ${description}`.slice(0, MAX_TEXT),
       "reference",
       "developer",
-      eid("skill", name),
+      entityId("skill", name),
       "skill",
       chat,
     );
@@ -228,7 +228,7 @@ export class HarnessMemory {
     chat = "",
   ): number {
     return this.store.tx(() => {
-      this.entities.ensure(entity, entityKind, parts(entity).rest);
+      this.entities.ensure(entity, entityKind, splitId(entity).rest);
       // saved again: the new text replaces what it said before. Looked up before the new fact
       // is written, so the new one is not among them.
       const older =
@@ -237,7 +237,7 @@ export class HarnessMemory {
               "SELECT id FROM fact WHERE kind = 'reference' " +
                 "AND source = 'decided' AND role = 'developer' AND state = 'kept' " +
                 "AND text LIKE ? AND id IN (SELECT fact FROM about WHERE entity = ?)",
-              `skill ${parts(entity).rest}: %`,
+              `skill ${splitId(entity).rest}: %`,
               entity,
             )
           : [];
@@ -256,8 +256,8 @@ export class HarnessMemory {
       );
       for (const { id } of older) this.facts.retire(id, "skill saved again", fact);
       if (chat) {
-        this.entities.ensure(eid("chat", chat), "chat", chat);
-        this.entities.link(entity, "learned_from", eid("chat", chat));
+        this.entities.ensure(entityId("chat", chat), "chat", chat);
+        this.entities.link(entity, "learned_from", entityId("chat", chat));
       }
       return fact;
     });
@@ -275,12 +275,12 @@ export class HarnessMemory {
       this.facts.clearRequests(fid);
       this.store.run(
         "DELETE FROM edge WHERE src = ? OR src LIKE ?",
-        eid("feature", fid),
-        eid("task", `${fid}/%`),
+        entityId("feature", fid),
+        entityId("task", `${fid}/%`),
       );
       for (const { id } of this.store.all<{ id: string }>(
         "SELECT id FROM entity WHERE id LIKE ?",
-        eid("task", `${fid}/%`),
+        entityId("task", `${fid}/%`),
       )) {
         this.entities.drop(id);
       }
@@ -308,12 +308,15 @@ export class HarnessMemory {
   settle(fid: string, task: string | null, answer: { approved: boolean; human: boolean }): void {
     const { approved, human } = answer;
     this.store.tx(() => {
-      this.facts.answered(task ? eid("task", `${fid}/${task}`) : eid("feature", fid), approved);
+      this.facts.answered(
+        task ? entityId("task", `${fid}/${task}`) : entityId("feature", fid),
+        approved,
+      );
       if (approved) this.facts.keepPending(fid, task, { confirmed: human });
       else this.facts.dropPending(fid, task);
       for (const waiting of this.facts.retireRequests(fid, task)) {
         if (approved && human) {
-          this.facts.retireByHuman(waiting.fact, waiting.request.why, waiting.request.replaced_by);
+          this.facts.retireByHuman(waiting.fact, waiting.request.why, waiting.request.replacedBy);
         } else if (approved) {
           this.facts.releaseRequest(waiting);
         } else {

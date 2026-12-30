@@ -5,8 +5,8 @@
  * the order it is read, so a value is one placeholder in the whole file.
  */
 import { clipText } from "../brains/brain.ts";
-import type { ChannelMsg } from "../core/wire.ts";
-import { fixed, isoDate, isoSeconds } from "../std/compat.ts";
+import type { ChannelMessage } from "../core/wire.ts";
+import { decimals, isoDate, isoSeconds } from "../std/compat.ts";
 import type { Counts, Redactor } from "../std/redact.ts";
 
 export const FORMATS = ["md", "html"] as const;
@@ -71,7 +71,11 @@ const stamp = (at: number | undefined): string =>
         .slice(0, 16);
 
 /** The blocks of a log, every string redacted as it is read. */
-function read(msgs: readonly ChannelMsg[], scrub: (s: string) => string, facts: Facts): Block[] {
+function read(
+  msgs: readonly ChannelMessage[],
+  scrub: (s: string) => string,
+  facts: Facts,
+): Block[] {
   const blocks: Block[] = [];
   const calls = new Map<string, Extract<Block, { t: "tool" }>>();
   for (const m of msgs) {
@@ -107,14 +111,14 @@ function read(msgs: readonly ChannelMsg[], scrub: (s: string) => string, facts: 
 }
 
 function traced(
-  m: Extract<ChannelMsg, { type: "trace" }>,
+  m: Extract<ChannelMessage, { type: "trace" }>,
   blocks: Block[],
   calls: Map<string, Extract<Block, { t: "tool" }>>,
   scrub: (s: string) => string,
   facts: Facts,
 ): void {
   if (m.kind === "rate_limit") return;
-  const input = m.input as { thinking?: boolean; model?: string; cost_usd?: number } | null;
+  const input = m.input as { thinking?: boolean; model?: string; costUsd?: number } | null;
   if (m.role !== "") facts.roles.add(scrub(m.role));
   if (typeof input?.model === "string") facts.models.add(scrub(input.model));
   const role = scrub(m.role);
@@ -144,9 +148,9 @@ function traced(
     }
     const out = scrub(m.text);
     const kept = clipText(out, "head", OUTPUT_LINES, OUTPUT_CHARS);
-    const more = kept.total_lines ? `\n… ${kept.total_lines} lines, the rest is left out` : "";
+    const more = kept.totalLines ? `\n… ${kept.totalLines} lines, the rest is left out` : "";
     block.output = out === "" ? "" : kept.text + more;
-    block.failed = Boolean((m.input as { is_error?: boolean } | null)?.is_error);
+    block.failed = Boolean((m.input as { isError?: boolean } | null)?.isError);
   } else if (m.kind === "diff") {
     const d = m.input as { file?: string; add?: number; del?: number } | null;
     blocks.push({
@@ -156,7 +160,7 @@ function traced(
       text: scrub(m.text),
     });
   } else if (m.kind === "result") {
-    if (m.role !== "router") facts.cost += input?.cost_usd ?? 0;
+    if (m.role !== "router") facts.cost += input?.costUsd ?? 0;
     if (m.text.trim() !== "") blocks.push({ t: "result", role, text: scrub(m.text) });
   }
 }
@@ -189,7 +193,7 @@ function countsLine(counts: Counts, raw: boolean): string {
  * passes `opts.redactor` (title, folder and file name too), except what the harness itself
  * wrote (the header's words).
  */
-export function exportLog(msgs: readonly ChannelMsg[], opts: ExportOpts): Exported {
+export function exportLog(msgs: readonly ChannelMessage[], opts: ExportOpts): Exported {
   const scrub = (s: string): string => (opts.redactor ? opts.redactor.redact(s) : s);
   const first = msgs.find((m) => m.type === "human");
   const named = first?.type === "human" ? oneLine(first.text ?? "") : "";
@@ -203,7 +207,7 @@ export function exportLog(msgs: readonly ChannelMsg[], opts: ExportOpts): Export
     when: `${isoDate(opts.now)} ${isoSeconds(opts.now).slice(11, 16)}`,
     roles: [...facts.roles].join(", ") || "none",
     models: [...facts.models].join(", ") || "none",
-    cost: `$${fixed(facts.cost, 2)}`,
+    cost: `$${decimals(facts.cost, 2)}`,
     redacted: countsLine(opts.redactor?.counts ?? {}, opts.redactor === null),
     caveat: opts.redactor === null ? RAW_CAVEAT : CAVEAT,
   };

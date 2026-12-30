@@ -1,10 +1,10 @@
 // A Jupyter notebook read for showing it: pure, no React and no DOM, so node checks it (tests/ui/notebook.test.ts).
-import type { Spec } from "./chart.ts";
+import type { ChartSpec } from "./chart.ts";
 
 export type Output =
   | { t: "text"; v: string; failed: boolean }
   | { t: "image"; src: string }
-  | { t: "chart"; spec: Spec };
+  | { t: "chart"; spec: ChartSpec };
 export type Cell = {
   kind: "markdown" | "code" | "raw";
   source: string;
@@ -23,9 +23,9 @@ type Json = Record<string, unknown>;
 const object = (v: unknown): Json => (typeof v === "object" && v !== null ? (v as Json) : {});
 
 /** The best of the forms an output is kept in. A table's HTML is not shown: its text says the same. */
-function shown(data: Json): Output | null {
+function bestOutput(data: Json): Output | null {
   const chart = data["application/vnd.plotly.v1+json"];
-  if (Array.isArray(object(chart).data)) return { t: "chart", spec: chart as Spec };
+  if (Array.isArray(object(chart).data)) return { t: "chart", spec: chart as ChartSpec };
   for (const type of ["image/png", "image/jpeg", "image/gif"])
     if (data[type])
       return { t: "image", src: `data:${type};base64,${joined(data[type]).replace(/\s/g, "")}` };
@@ -50,7 +50,7 @@ function outputOf(raw: unknown): Output | null {
       failed: true,
     };
   }
-  return shown(object(o.data));
+  return bestOutput(object(o.data));
 }
 
 /** The cells of a notebook's text; null: it is none, or of a format before 4 (2013). */

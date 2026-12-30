@@ -2,7 +2,7 @@
 import type { TableShape } from "./sqlite.ts";
 
 /** Past this many columns in all, only those that lead to another table are drawn: more cannot be read. */
-const MOST = 250;
+const MAX_DRAWN_COLUMNS = 250;
 
 /** A line between two tables: `columns` of `from` name a row of `to`. `guess`: nobody declared it. */
 interface Link {
@@ -72,7 +72,7 @@ const typed = (type: string) =>
 /** The ERD as Mermaid's source. `keysOnly`: there are too many columns, so only the ones that lead to a table are in it. */
 export function erd(tables: readonly TableShape[]): { source: string; keysOnly: boolean } {
   const links = linksOf(tables);
-  const keysOnly = tables.reduce((n, t) => n + t.columns.length, 0) > MOST;
+  const keysOnly = tables.reduce((n, t) => n + t.columns.length, 0) > MAX_DRAWN_COLUMNS;
   const boxes = tables.map((t) => {
     const leads = new Set(links.filter((l) => l.from === t).flatMap((l) => l.columns.map(low)));
     const declared = new Set(t.refs.flatMap((r) => r.columns.map(low)));

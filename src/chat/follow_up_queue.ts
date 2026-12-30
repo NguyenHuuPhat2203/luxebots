@@ -5,7 +5,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { AUTO, Effort, Image } from "../core/domain.ts";
+import type { Attachment, AUTO, Effort } from "../core/domain.ts";
 import type { PdfSpot, QueuePause, QueueView } from "../core/wire.ts";
 import { readJson } from "../std/compat.ts";
 
@@ -13,7 +13,7 @@ import { readJson } from "../std/compat.ts";
 export interface QueueItem {
   id: string;
   text: string;
-  images: Image[];
+  images: Attachment[];
   /** what the human picked, as the lobby takes it (`SayOptions`) */
   model: string | null;
   effort: Effort | typeof AUTO | null;

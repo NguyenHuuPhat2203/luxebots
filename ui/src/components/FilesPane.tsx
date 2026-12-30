@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import type { ChannelMsg, CodeBody, FileAct } from "../../../src/core/wire.ts";
-import { call, post } from "../api.ts";
+import type { ChannelMessage, CodeBody, FileAct } from "../../../src/core/wire.ts";
+import { request, post } from "../api.ts";
 import { Path } from "../blocks/Frame.tsx";
 import { Loader, touches } from "../change_view.ts";
 import { above, found, type Node, treeOf } from "../file_tree.ts";
@@ -15,7 +15,7 @@ const unfolded = new Set<string>();
  *  `find`: the field that finds a file is asked for, and takes the focus. Read again when the chat's developer writes or its
  *  turn ends (`touches`), and after what the human did to a file here. App gives each chat a pane of its own (`key`). */
 export default function FilesPane(
-  p: Files & { subscribe: (fn: (m: ChannelMsg) => void) => () => void },
+  p: Files & { subscribe: (fn: (m: ChannelMessage) => void) => () => void },
 ) {
   const { chat, subscribe } = p;
   const [code, setCode] = useState<CodeBody | null>(null);
@@ -24,7 +24,7 @@ export default function FilesPane(
   useEffect(() => {
     const l = new Loader<CodeBody>(
       async () => {
-        const r = await call<CodeBody>(`/api/code?chat=${encodeURIComponent(chat)}`);
+        const r = await request<CodeBody>(`/api/code?chat=${encodeURIComponent(chat)}`);
         if (!r.ok) throw new Error(r.error);
         return r.body;
       },

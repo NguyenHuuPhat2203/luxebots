@@ -18,9 +18,9 @@ import {
   createWorktree,
   defaultBase,
   hasChanges,
+  isWorktreeReady,
   makeBranchName,
   mergeBase,
-  ready,
   remoteUrl,
   removeWorktree,
   WorktreeError,
@@ -79,9 +79,9 @@ export interface ShippingDeps {
   /** the repo the features branch from; null: the project has none on this disk */
   repo: string | null;
   /** the feature as its log says (read, never changed), and every feature */
-  feature: (feature_id: string) => Readonly<Feature>;
+  feature: (featureId: string) => Readonly<Feature>;
   features: () => Readonly<Feature>[];
-  notify: (feature_id: string, text: string) => Promise<void>;
+  notify: (featureId: string, text: string) => Promise<void>;
   /** writes the feature's record into the checkout at `dir` */
   record: (f: Readonly<Feature>, dir: string) => Promise<void>;
   limits: Limits;
@@ -131,11 +131,11 @@ export class Shipping {
   }
 
   /** Where a feature's worktree is. */
-  dir(feature_id: string): string {
-    if (!FEATURE_ID.test(feature_id)) {
-      throw new WorktreeError(`invalid feature id for worktree: ${feature_id}`);
+  dir(featureId: string): string {
+    if (!FEATURE_ID.test(featureId)) {
+      throw new WorktreeError(`invalid feature id for worktree: ${featureId}`);
     }
-    return path.join(this.root(), feature_id);
+    return path.join(this.root(), featureId);
   }
 
   /** The repo's `[git]` table; null when it declares none, or its checks file may not be read. */
@@ -165,13 +165,13 @@ export class Shipping {
    * into, the remote. Null: this feature ships nothing (hosting is off, or the repo's remote is
    * on no connected host) and works in the repo itself.
    */
-  async snapshot(request: string, feature_id: string): Promise<FeatureGit | null> {
+  async snapshot(request: string, featureId: string): Promise<FeatureGit | null> {
     if (!this.repo || !this.git?.hostingOn()) return null;
     const decl = this.declared();
     const remote = decl?.remote ?? "origin";
     if ((await this.host(remote)) === null) return null;
     const base = decl?.base ?? (await defaultBase(this.repo, remote));
-    const branch = makeBranchName(feature_id, randomBytes(2).toString("hex"), request);
+    const branch = makeBranchName(featureId, randomBytes(2).toString("hex"), request);
     return { branch, base, remote };
   }
 
@@ -179,21 +179,21 @@ export class Shipping {
    * The feature's worktree, made when it is not there and set up when its setup never
    * finished (see `createWorktree`). A feature with no git side works in the repo.
    */
-  async worktree(feature_id: string, signal?: AbortSignal): Promise<string> {
-    const { git, pr } = this.feature(feature_id);
+  async worktree(featureId: string, signal?: AbortSignal): Promise<string> {
+    const { git, pr } = this.feature(featureId);
     const repo = this.repo;
     if (!git || !repo) return repo ?? process.cwd();
-    const dir = this.dir(feature_id);
+    const dir = this.dir(featureId);
     this.trust?.covers(dir); // its checks file is a branch's, not the one its human read
-    let lock = this.making.get(feature_id);
+    let lock = this.making.get(featureId);
     if (lock === undefined) {
       lock = new Lock();
-      this.making.set(feature_id, lock);
+      this.making.set(featureId, lock);
     }
     return lock.run(async () => {
       const decl = this.declared();
       const to = await this.host(git.remote);
-      if (to === null && !ready(dir)) {
+      if (to === null && !isWorktreeReady(dir)) {
         throw new WorktreeError("git host is disconnected or the repo's remote is on none (/git)");
       }
       const made = await createWorktree({
@@ -207,10 +207,10 @@ export class Shipping {
         url: to?.url ?? "",
         auth: to?.auth ?? null,
         setup: decl?.setup ?? null,
-        setupTimeoutS: decl?.setup_timeout,
+        setupTimeoutS: decl?.setupTimeout,
         signal,
       });
-      if (made.note) await this.notify(feature_id, made.note);
+      if (made.note) await this.notify(featureId, made.note);
       return dir;
     }, signal);
   }
@@ -228,13 +228,13 @@ export class Shipping {
    * and pushed, its request to merge opened -> `PR_OPENED`, or `PR_FAILED` with the reason. A
    * Stop rejects with an abort error.
    */
-  async ship(feature_id: string, signal: AbortSignal): Promise<Event> {
-    const failed = (reason: string) => newEvent(feature_id, EventKind.PR_FAILED, { reason });
-    const f = this.feature(feature_id);
+  async ship(featureId: string, signal: AbortSignal): Promise<Event> {
+    const failed = (reason: string) => newEvent(featureId, EventKind.PR_FAILED, { reason });
+    const f = this.feature(featureId);
     if (!f.git) return failed("feature has no git branch configured");
     if (!this.repo) return failed("no repository configured");
     try {
-      const dir = await this.worktree(feature_id, signal);
+      const dir = await this.worktree(featureId, signal);
       const at = { worktreesRoot: this.root(), dir, base: f.git.base, remote: f.git.remote };
       // Asked before the record is written: a feature that changed nothing opens no request
       // that holds its record alone.
@@ -273,7 +273,7 @@ export class Shipping {
       draft: decl?.draft ?? false,
       labels: decl?.labels ?? [],
     };
-    const backoff = this.limits.retry_backoff_s;
+    const backoff = this.limits.retryBackoffS;
     for (let attempt = 0; ; attempt++) {
       try {
         await commitAndPush({
@@ -313,7 +313,7 @@ export class Shipping {
 
   /** An open request says what was pushed to it since. The push is done: a description the host refuses is told, not tried again. */
   private async redescribe(
-    feature_id: string,
+    featureId: string,
     to: Resolved,
     pr: FeaturePR,
     body: string,
@@ -324,16 +324,16 @@ export class Shipping {
       if (next !== text) await to.host.setDescription(pr.number, next);
     } catch (e) {
       const why = to.scrub(errorText(e));
-      await this.notify(feature_id, `the description of ${pr.ref} was not updated: ${why}`);
+      await this.notify(featureId, `the description of ${pr.ref} was not updated: ${why}`);
     }
   }
 
   /** A look that failed, said in the feature once for each reason until a look works again. */
-  private async tell(feature_id: string, text: string): Promise<void> {
-    const said = this.told.get(feature_id) ?? new Set<string>();
+  private async tell(featureId: string, text: string): Promise<void> {
+    const said = this.told.get(featureId) ?? new Set<string>();
     if (said.has(text)) return;
-    this.told.set(feature_id, said.add(text));
-    await this.notify(feature_id, text);
+    this.told.set(featureId, said.add(text));
+    await this.notify(featureId, text);
   }
 
   /**
@@ -441,9 +441,9 @@ export class Shipping {
           await emit(
             pr.state === "merged"
               ? newEvent(f.id, EventKind.PR_MERGED, {
-                  merged_by: pr.merged_by,
-                  merged_at: pr.merged_at,
-                  merge_commit: pr.merge_commit,
+                  mergedBy: pr.mergedBy,
+                  mergedAt: pr.mergedAt,
+                  mergeCommit: pr.mergeCommit,
                 })
               : newEvent(f.id, EventKind.PR_CLOSED, { reason: "closed on remote" }),
           );

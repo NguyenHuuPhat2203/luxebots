@@ -12,7 +12,7 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, newBrainResult, newTraceEvent } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -20,9 +20,16 @@ import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { ASK } from "../src/server/editor/tools.ts";
 import type { Project } from "../src/server/project.ts";
 import { answer, lobbySlips } from "../src/server/slips.ts";
-import { abortable, Event } from "../src/std/aio.ts";
-import { BASH, checksAllowed, handApp, waiting } from "./support/hand.ts";
-import { lobbyDeps, newLobby, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { Latch, untilAborted } from "../src/std/aio.ts";
+import { BASH, checksAllowed, toolCallerApp, waitingSlips } from "./support/hand.ts";
+import {
+  lobbyDeps,
+  newLobby,
+  personalApp,
+  startServer,
+  tmpDir,
+  WEB_OWNER_CALL,
+} from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { TelegramProbe } from "./support/probes.ts";
 import { AUTO, CHAT, GREEN } from "./support/writer.ts";
@@ -35,16 +42,16 @@ const ROUTE = {
   model: "sonnet",
   effort: "low",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
-const route = () => newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+const route = () => newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
 type Trace = Parameters<FakeBrain["run"]>[1];
 
 async function typed(p: Project, text: string, chat = CHAT, kit: typeof ASK | null = null) {
   const out: string[] = [];
-  const call = kit === null ? WEB : { ...WEB, via: "editor" as const, kit };
+  const call = kit === null ? WEB_OWNER_CALL : { ...WEB_OWNER_CALL, via: "editor" as const, kit };
   await p.commands.run(text, { ...call, chat, say: async (t) => void out.push(t) });
   return out.join("\n");
 }
@@ -76,16 +83,16 @@ class Refused extends FakeBrain {
   }
 
   override async run(request: BrainRequest, _trace?: Trace, signal?: AbortSignal) {
-    if (!request.claude_code) return route();
+    if (!request.claudeCode) return route();
     for (const [rel, text] of Object.entries(this.writes)) {
-      request.before_write?.(path.join(this.repo, rel));
+      request.beforeWrite?.(path.join(this.repo, rel));
       this.put(rel, text);
     }
-    await request.before_stop?.(Object.keys(this.writes).length > 0); // a denied write fires no PostToolUse: not "edited"
+    await request.beforeStop?.(Object.keys(this.writes).length > 0); // a denied write fires no PostToolUse: not "edited"
     if (this.refuse !== null) {
       const file = path.join(this.repo, this.refuse);
-      request.before_write?.(file); // the hook runs before the permission rules
-      const call = request.can_use_tool?.(
+      request.beforeWrite?.(file); // the hook runs before the permission rules
+      const call = request.canUseTool?.(
         "Edit",
         { file_path: file },
         signal ?? new AbortController().signal,
@@ -94,7 +101,7 @@ class Refused extends FakeBrain {
       this.told = (await call) ?? null;
       if (this.told === null) this.put(this.refuse, "written\n");
     }
-    return newBrainResult({ session_id: "s-dev", text: "done" });
+    return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }
 
@@ -103,7 +110,7 @@ function refusing(toml = AUTO) {
   const dir = realpathSync.native(tmpDir());
   const repo = path.join(dir, "repo");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
-  writeFileSync(path.join(repo, FILE), toml, "utf-8");
+  writeFileSync(path.join(repo, CHECKS_FILE), toml, "utf-8");
   const brain = new Refused(repo);
   const { project } = personalApp(dir, brain, { repo });
   project.settings.setApproval("always-ask");
@@ -112,7 +119,7 @@ function refusing(toml = AUTO) {
   const denied = async () => {
     const turn = project.lobby.say("go", { chat: CHAT });
     await brain.reached.promise;
-    const [slip] = waiting(project, "tool");
+    const [slip] = waitingSlips(project, "tool");
     assert.ok(slip);
     assert.ok("note" in (await answer(project, CHAT, slip[0], { approved: false, reason: "no" })));
     await turn.promise;
@@ -122,23 +129,23 @@ function refusing(toml = AUTO) {
 
 /** Routes to IT; the developer says what it was asked, as a result line the response carries. */
 class Working extends FakeBrain {
-  readonly began = new Event();
+  readonly began = new Latch();
   hang = false;
   aborted = false;
 
   override async run(request: BrainRequest, trace?: Trace, signal?: AbortSignal) {
-    if (!request.claude_code) return route();
+    if (!request.claudeCode) return route();
     this.began.set();
     if (this.hang) {
       try {
-        await abortable(Promise.withResolvers<never>().promise, signal);
+        await untilAborted(Promise.withResolvers<never>().promise, signal);
       } catch (e) {
         this.aborted = true;
         throw e;
       }
     }
     trace?.(newTraceEvent({ kind: "result", text: `worked on: ${request.instruction}` }));
-    return newBrainResult({ session_id: "s-dev", text: "" });
+    return newBrainResult({ sessionId: "s-dev", text: "" });
   }
 }
 
@@ -204,12 +211,12 @@ test("test_ask_mode_answers_the_chats_tool_slip_and_refuses_gates_and_rejects", 
   {
     // ask mode answers the chats own tool slip with approve and reject
     freshHome();
-    const { project, brain } = handApp("always-ask");
+    const { project, brain } = toolCallerApp("always-ask");
     brain.plan = [["Agent", { description: "review it", subagent_type: "review" }]];
     brain.reached = Promise.withResolvers<void>();
     const handle = project.lobby.say("go", { chat: CHAT, kit: ASK });
     await brain.reached.promise;
-    assert.equal(waiting(project, "tool").length, 1);
+    assert.equal(waitingSlips(project, "tool").length, 1);
     assert.match(await typed(project, "/approve", CHAT, ASK), /approved Agent/);
     await handle.promise;
     assert.deepEqual(brain.told, [null]);
@@ -225,13 +232,13 @@ test("test_ask_mode_answers_the_chats_tool_slip_and_refuses_gates_and_rejects", 
   {
     // ask mode still refuses to answer a feature gate
     freshHome();
-    const { project } = handApp();
+    const { project } = toolCallerApp();
     assert.match(await typed(project, "/approve f1", CHAT, ASK), /Ask mode is read-only/);
   }
   {
     // ask mode refuses to reject a change and leaves its files and starts no turn
     freshHome();
-    const { project, repo, brain, turn } = handApp();
+    const { project, repo, brain, turn } = toolCallerApp();
     brain.writes = { "a.txt": "x\n" };
     await (await turn(CHAT)).promise;
     const asked = brain.asked.length;
@@ -247,7 +254,7 @@ test("test_a_change_survives_the_flow_switch_and_two_chats_keep_separate_changes
   {
     // a change left open survives the flow switch and is still answered by approve
     freshHome();
-    const { project, brain, turn } = handApp();
+    const { project, brain, turn } = toolCallerApp();
     brain.writes = { "a.txt": "x\n" };
     await (await turn(CHAT)).promise;
     assert.equal(changesOf(project).length, 1);
@@ -265,7 +272,7 @@ test("test_a_change_survives_the_flow_switch_and_two_chats_keep_separate_changes
   {
     // two chats keep separate changes in one repo
     freshHome();
-    const { project, repo, brain, turn } = handApp();
+    const { project, repo, brain, turn } = toolCallerApp();
     brain.writes = { "a.txt": "one\n" };
     await (await turn("web:1")).promise;
     brain.writes = { "b.txt": "two\n" };
@@ -378,7 +385,7 @@ test("test_steer_from_the_editor_and_stop_from_a_chat_app_reach_the_turn_they_st
 });
 
 test("test_an_owners_developer_turn_journals_the_notes_by_its_chat_and_a_members_does_not", async () => {
-  const done = () => newBrainResult({ session_id: "d", text: "ok" });
+  const done = () => newBrainResult({ sessionId: "d", text: "ok" });
   const brain = new FakeBrain(done(), route(), done());
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();

@@ -1,12 +1,12 @@
 /** The slips a chat app has sent with buttons: which are still waiting, which were answered, and which survive a restart (`BotFile`). */
-import type { SlipMsg } from "../../core/wire.ts";
+import type { SlipMessage } from "../../core/wire.ts";
 import { resolveReal } from "../../std/compat.ts";
 import type { Project } from "../project.ts";
 import { chatOf, listSlips } from "../slips.ts";
 import type { Account, BotFile, SavedSlip } from "./bot_file.ts";
 
 /** A slip sent with buttons: its project, the chat it went to, and the slip as the project holds it. */
-type Held = [Project, string, SlipMsg];
+type Held = [Project, string, SlipMessage];
 
 /** Answered keys kept, so a late press is not taken for a restart's. */
 const MAX_ANSWERED = 200;
@@ -15,7 +15,7 @@ const MAX_ANSWERED = 200;
 const repoKey = (p: Project): string => p.workspace || resolveReal(p.repo);
 
 /** Whether the saved slip is the slip `ask` of project `p` as it waits now, in the chat it was sent to. */
-function matches(saved: SavedSlip, ask: SlipMsg, p: Project): boolean {
+function matches(saved: SavedSlip, ask: SlipMessage, p: Project): boolean {
   return (
     ask.channel === saved.ask.channel &&
     ask.key === saved.ask.key &&
@@ -58,7 +58,7 @@ export class SlipBook {
   }
 
   /** The slip `ask`, sent to `chat` as `key`. */
-  hold(key: string, p: Project, chat: string, ask: SlipMsg): void {
+  hold(key: string, p: Project, chat: string, ask: SlipMessage): void {
     this.open.set(key, [p, chat, ask]);
   }
 
@@ -123,8 +123,8 @@ export class SlipBook {
    * waiting is held again (its message was posted already, so it is not sent twice), one that is
    * gone is marked answered. Returns the waiting slips that were rebound.
    */
-  rebind(p: Project, waiting: readonly SlipMsg[]): Set<SlipMsg> {
-    const rebound = new Set<SlipMsg>();
+  rebind(p: Project, waiting: readonly SlipMessage[]): Set<SlipMessage> {
+    const rebound = new Set<SlipMessage>();
     const repo = repoKey(p);
     for (const saved of [...this.file.slips]) {
       if (saved.user !== p.user || saved.repo !== repo) continue;
@@ -141,7 +141,7 @@ export class SlipBook {
 
   /** The slip `key` of `channel` in `p` is over (decided elsewhere, or withdrawn): every copy of it is marked answered, so no old button answers what the project may put up again under that key. */
   decided(p: Project, channel: string, key: string): void {
-    const same = (a: SlipMsg) => a.channel === channel && a.key === key;
+    const same = (a: SlipMessage) => a.channel === channel && a.key === key;
     for (const [button, [q, , a]] of [...this.open]) {
       if (q === p && same(a)) {
         this.open.delete(button);

@@ -143,7 +143,7 @@ export default function Models({ onFlows }: { onFlows: () => void }) {
               ))}
             </select>
             <small>
-              all agents together; {money(data.spent_today, 2)} today. Over it features wait until
+              all agents together; {money(data.spentToday, 2)} today. Over it features wait until
               tomorrow, chats are refused
             </small>
           </label>

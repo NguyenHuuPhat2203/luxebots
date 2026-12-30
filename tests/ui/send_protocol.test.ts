@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { QueuedMsg } from "../../src/core/wire.ts";
-import type { Called } from "../../ui/src/api.ts";
+import type { QueuedMessage } from "../../src/core/wire.ts";
+import type { CallResult } from "../../ui/src/api.ts";
 import {
   dropSteer,
   EMPTY_QUEUE,
@@ -27,11 +27,11 @@ import {
 
 const CHAT = "web:c1";
 const msg = (id: string, text = id): Queued => ({ id, text, images: [] });
-const ok = <T>(body: T): Called<T> => ({ ok: true, body });
-const refused = (error: string): Called<never> => ({ ok: false, error, status: 400 });
+const ok = <T>(body: T): CallResult<T> => ({ ok: true, body });
+const refused = (error: string): CallResult<never> => ({ ok: false, error, status: 400 });
 
 /** Ports over a real queue (the pure functions of dock.ts), and a log of what the protocol did, in order. */
-function rig(answer: (url: string) => Called<unknown> | Promise<Called<unknown>>) {
+function rig(answer: (url: string) => CallResult<unknown> | Promise<CallResult<unknown>>) {
   let queue: Queue = EMPTY_QUEUE;
   const log: string[] = [];
   const given: Queued[][] = [];
@@ -135,7 +135,7 @@ test("test_a_line_begins_a_turn_a_refusal_takes_it_back_and_a_follow_up_goes_whe
   followUp(cmd.ports, CHAT, { text: "", images: [] }, true);
   sendDraft(cmd.ports, CHAT, { text: "\n", images: [] }, true);
   assert.equal(cmd.posts.length, 2);
-  const pic = { media_type: "image/png", data: "AAAA", name: "a.png" };
+  const pic = { mediaType: "image/png", data: "AAAA", name: "a.png" };
   sendDraft(cmd.ports, CHAT, { text: "", images: [pic] }, false);
   assert.equal(cmd.posts.length, 3);
   sendDraft(cmd.ports, CHAT, { text: "Sửa lỗi đăng nhập", images: [] }, true);
@@ -147,7 +147,7 @@ test("test_a_line_begins_a_turn_a_refusal_takes_it_back_and_a_follow_up_goes_whe
 test("test_a_withdraw_waits_for_the_steer_to_land_is_not_repeated_and_is_tried_again_when_unanswered", async () => {
   // a withdraw waits for the steers own request to land
   {
-    const landing = Promise.withResolvers<Called<unknown>>();
+    const landing = Promise.withResolvers<CallResult<unknown>>();
     const r = rig((url) => (url === "/api/lobby" ? landing.promise : ok({ removed: true })));
     sendDraft(r.ports, CHAT, { text: "later", images: [] }, true); // steers: its request is still on its way
     const taken = takeBack(r.ports, CHAT, msg("id1", "later"));
@@ -177,7 +177,7 @@ test("test_a_withdraw_waits_for_the_steer_to_land_is_not_repeated_and_is_tried_a
   }
   // a second press while the withdraw is on its way does nothing
   {
-    const answering = Promise.withResolvers<Called<unknown>>();
+    const answering = Promise.withResolvers<CallResult<unknown>>();
     const r = rig((url) => (url === "/api/lobby/withdraw" ? answering.promise : ok({})));
     r.ports.queue.steer(CHAT, msg("s1"));
     const first = takeBack(r.ports, CHAT, msg("s1"));
@@ -206,10 +206,10 @@ test("test_a_withdraw_waits_for_the_steer_to_land_is_not_repeated_and_is_tried_a
 test("test_stop_and_alt_up_give_back_what_the_server_holds_and_nothing_when_it_refuses", async () => {
   // stop gives back the steers with their images and every follow up
   {
-    const shot = { media_type: "image/png", data: "AAA", name: "a.png" };
-    const back: QueuedMsg[] = [{ id: "s1", text: "one", images: [] }];
-    const follow: QueuedMsg[] = [{ id: "f1", text: "later", images: [] }];
-    const r = rig(() => ok({ stopped: true, back, follow_ups: follow }));
+    const shot = { mediaType: "image/png", data: "AAA", name: "a.png" };
+    const back: QueuedMessage[] = [{ id: "s1", text: "one", images: [] }];
+    const follow: QueuedMessage[] = [{ id: "f1", text: "later", images: [] }];
+    const r = rig(() => ok({ stopped: true, back, followUps: follow }));
     r.ports.queue.steer(CHAT, { id: "s1", text: "one", images: [shot] });
     await stop(r.ports, CHAT);
     assert.ok(r.log.includes("back s1"));
@@ -267,7 +267,7 @@ test("test_stop_and_alt_up_give_back_what_the_server_holds_and_nothing_when_it_r
   await sendNext(nope.ports, CHAT);
   assert.equal(nope.log.at(-1), "note nothing waits");
   // stop with nothing queued gives nothing back but still marks no one
-  const quiet = rig(() => ok({ stopped: true, back: [], follow_ups: [] }));
+  const quiet = rig(() => ok({ stopped: true, back: [], followUps: [] }));
   await stop(quiet.ports, CHAT);
   assert.deepEqual(quiet.given, [[]]);
   assert.ok(quiet.log.includes("back "));

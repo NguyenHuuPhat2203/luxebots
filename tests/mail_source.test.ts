@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { MockSource, OutlookSource } from "../src/mail/source.ts";
-import { KeyError } from "../src/std/compat.ts";
+import { MissingKeyError } from "../src/std/compat.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 const AT = "2026-11-16T03:00:00Z";
@@ -51,7 +51,7 @@ test("test_a_mail_missing_what_graph_may_leave_out_is_read_with_plain_fallbacks_
       to: "cc: c@x, ",
     },
   ]);
-  await assert.rejects(answering({ value: [] }).changes(null), KeyError);
+  await assert.rejects(answering({ value: [] }).changes(null), MissingKeyError);
 });
 
 test("test_a_conversation_a_meeting_and_the_mock_mailbox_read_without_their_optional_fields", async () => {
@@ -66,7 +66,7 @@ test("test_a_conversation_a_meeting_and_the_mock_mailbox_read_without_their_opti
     end: "2026-11-16T03:00:00Z",
     subject: "(no subject)",
     where: "",
-    all_day: true,
+    allDay: true,
   });
   // the mock mailbox reads a mail without recipients and a day without a calendar
   const folder = tmpDir();

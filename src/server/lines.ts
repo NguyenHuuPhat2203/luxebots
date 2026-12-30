@@ -1,9 +1,9 @@
 /** What a chat window shows of the channel's messages: `Lines` turns them into text. */
 
-import type { ChannelMsg, SlipKind, SlipMsg, TraceInput } from "../core/wire.ts";
-import { fixed, relativeTo } from "../std/compat.ts";
+import type { ChannelMessage, SlipKind, SlipMessage, TraceInput } from "../core/wire.ts";
+import { decimals, relativeTo } from "../std/compat.ts";
 
-type Trace = Extract<ChannelMsg, { type: "trace" }>;
+type Trace = Extract<ChannelMessage, { type: "trace" }>;
 
 /** 184 -> `184ms`, 1200 -> `1.2s`, 88000 -> `1m28s`. The same as `fmtDur` of `ui/src/blocks.ts` (a test pins them equal). */
 export function fmtDur(ms: number): string {
@@ -73,7 +73,7 @@ function glanceOf(tool: string, kind: string, r: TraceInput, args: TraceInput): 
     case "Read": {
       if (r.image) return "image";
       if (r.lines === undefined) return "";
-      const from = r.from_line ?? 1;
+      const from = r.fromLine ?? 1;
       const total = r.total ?? r.lines;
       return from > 1 || total > r.lines
         ? `lines ${from}-${from + r.lines - 1} of ${total}`
@@ -87,14 +87,14 @@ function glanceOf(tool: string, kind: string, r: TraceInput, args: TraceInput): 
     case "Glob":
       return r.files === undefined ? "" : `${r.files}${plus} files`;
     case "Bash":
-      if (r.background_id) return "in background";
-      if (typeof r.timed_out_ms === "number") return "timed out";
-      if (r.is_error) {
-        return r.exit_code !== undefined ? `exit ${r.exit_code}` : (r.exit_note ?? "failed");
+      if (r.backgroundId) return "in background";
+      if (typeof r.timedOutMs === "number") return "timed out";
+      if (r.isError) {
+        return r.exitCode !== undefined ? `exit ${r.exitCode}` : (r.exitNote ?? "failed");
       }
       return r.view?.glance ?? "";
     case "WebFetch":
-      return [r.http_status, r.bytes === undefined ? undefined : fmtBytes(r.bytes)]
+      return [r.httpStatus, r.bytes === undefined ? undefined : fmtBytes(r.bytes)]
         .filter((x) => x !== undefined)
         .join(" ");
     case "WebSearch":
@@ -147,7 +147,7 @@ const TERMINAL: Record<string, true> = {
 /** How a subagent ended: by its last `task` line's status, else by its call's result. */
 function agentState(status: string | undefined, r: TraceInput): State {
   if (status === "killed" || status === "stopped" || r.interrupted) return "stopped";
-  return r.is_error ||
+  return r.isError ||
     (status !== undefined && Object.hasOwn(TERMINAL, status) && status !== "completed")
     ? "failed"
     : "done";
@@ -186,15 +186,15 @@ export interface SlipFacts {
   /** logged, and kept across a restart; a tool call waits only in the run that asked */
   readonly kept: boolean;
   /** the slip as a chat reads it */
-  readonly text: (ask: SlipMsg) => string;
+  readonly text: (ask: SlipMessage) => string;
   /** how a plain chat answers it without buttons */
-  readonly reply: (ask: SlipMsg) => string;
+  readonly reply: (ask: SlipMessage) => string;
   /** what a chat is told when a picker left it unanswered */
-  readonly still: (ask: SlipMsg) => string;
+  readonly still: (ask: SlipMessage) => string;
 }
 
 /** The first line of a change or a tool call, bold, and the rest; a command (`fenced`) is shown as it is, not read as markdown. */
-function chatSlip(ask: SlipMsg, fenced: boolean): string {
+function chatSlip(ask: SlipMessage, fenced: boolean): string {
   const [head, ...rest] = ask.text.split("\n");
   const more = rest.join("\n");
   const shown = fenced && more !== "" && !more.includes("```") ? `\`\`\`\n${more}\n\`\`\`` : more;
@@ -207,7 +207,7 @@ export const SLIP: Record<SlipKind, SlipFacts> = {
     named: true,
     kept: true,
     text: (ask) => {
-      const task = ask.task_id ? ` · task ${ask.task_id}` : "";
+      const task = ask.taskId ? ` · task ${ask.taskId}` : "";
       return unmark(`**Gate \`${ask.gate}\` · ${ask.channel}${task}**\n${ask.text}`);
     },
     reply: ({ channel }) =>
@@ -234,17 +234,18 @@ export const SLIP: Record<SlipKind, SlipFacts> = {
 };
 
 /** The answers a slip takes, in the order they are offered. */
-export const verbs = (ask: SlipMsg): readonly Verb[] => SLIP[ask.kind].verbs;
+export const verbs = (ask: SlipMessage): readonly Verb[] => SLIP[ask.kind].verbs;
 
 /** The part of a slip a Reject sends back: "the plan", "the change". */
-export const rejectTarget = (ask: SlipMsg | undefined): string => `the ${ask?.gate ?? "change"}`;
+export const rejectTarget = (ask: SlipMessage | undefined): string =>
+  `the ${ask?.gate ?? "change"}`;
 
 /** What a Reject asks the human: what should change, in the gate or in the change. */
-export const rejectWhat = (ask: SlipMsg): string =>
+export const rejectWhat = (ask: SlipMessage): string =>
   SLIP[ask.kind].named ? `${rejectTarget(ask)} of feature ${ask.channel}` : rejectTarget(ask);
 
 /** What a button or an option of the picker says for `verb`. */
-export function labelOf(verb: Verb, ask: SlipMsg): string {
+export function labelOf(verb: Verb, ask: SlipMessage): string {
   const tool = ask.data?.tool;
   // Discord takes 80 characters in a label, Slack 75: a long tool name must not lose the slip
   const name =
@@ -262,7 +263,7 @@ export function labelOf(verb: Verb, ask: SlipMsg): string {
  * belong to the chat they are in, so they carry their own first line (`Change #2: ...`,
  * `Allow Bash?`) and no feature id: `/approve <chat>` would not name them.
  */
-export const slipText = (ask: SlipMsg): string => SLIP[ask.kind].text(ask);
+export const slipText = (ask: SlipMessage): string => SLIP[ask.kind].text(ask);
 
 /**
  * The calls a chat has under way: the state `Lines` keeps between a call's start and its end. One per chat, so a
@@ -316,7 +317,7 @@ export class Lines {
   private readonly background: Calls["background"];
   private last: TraceInput = {};
   private readonly followed: Set<string>;
-  private readonly slips: SlipMsg[] = [];
+  private readonly slips: SlipMessage[] = [];
   private streamed = false;
   private open = false; // the last emitted text left its line unterminated
   /** The start of the line the model is streaming while it is not known whether it reads as a tool line (held back, not yet shown); null once the line is past that. */
@@ -352,7 +353,7 @@ export class Lines {
   }
 
   /** The slips kept for the editor's picker, not yet taken. */
-  get asks(): readonly SlipMsg[] {
+  get asks(): readonly SlipMessage[] {
     return this.slips;
   }
 
@@ -362,22 +363,22 @@ export class Lines {
   }
 
   /** The slips kept so far, and no longer kept. */
-  takeAsks(): SlipMsg[] {
+  takeAsks(): SlipMessage[] {
     return this.slips.splice(0);
   }
 
   /** A slip to put to the picker again (a rejection asks for its reason, or the gate is still waiting). */
-  requeue(ask: SlipMsg): void {
+  requeue(ask: SlipMessage): void {
     this.slips.push(ask);
   }
 
-  call(msg: ChannelMsg): string | null {
+  call(msg: ChannelMessage): string | null {
     const s = this.line(msg);
     if (s) this.open = !s.endsWith("\n");
     return s;
   }
 
-  private line(msg: ChannelMsg): string | null {
+  private line(msg: ChannelMessage): string | null {
     const fid = msg.channel;
     const own = fid === this.chat;
     if (msg.type === "decision") {
@@ -500,13 +501,13 @@ export class Lines {
     this.pending.delete(call);
     const r = (msg.input ?? {}) as TraceInput; // a `rate_limit` line is not a call's
     if (seen && tool === "Agent") return this.agentResult(call, args, r);
-    const mark: State = r.is_error ? "failed" : r.interrupted ? "stopped" : "done";
+    const mark: State = r.isError ? "failed" : r.interrupted ? "stopped" : "done";
     return para(
       mark,
       `${tool} ${this.target(tool, args, text)}`.trim(),
       glanceOf(tool, msg.kind, r, args),
-      r.is_error ? oneLine(msg.text ?? "") : undefined,
-      typeof r.duration_ms === "number" ? fmtDur(r.duration_ms) : undefined,
+      r.isError ? oneLine(msg.text ?? "") : undefined,
+      typeof r.durationMs === "number" ? fmtDur(r.durationMs) : undefined,
     );
   }
 
@@ -525,9 +526,9 @@ export class Lines {
     return para(
       state,
       head,
-      stats.tool_uses === undefined ? undefined : `${stats.tool_uses} tools`,
-      stats.total_tokens === undefined ? undefined : `${fmtTok(stats.total_tokens)} tok`,
-      typeof stats.duration_ms === "number" ? fmtDur(stats.duration_ms) : undefined,
+      stats.toolUses === undefined ? undefined : `${stats.toolUses} tools`,
+      stats.totalTokens === undefined ? undefined : `${fmtTok(stats.totalTokens)} tok`,
+      typeof stats.durationMs === "number" ? fmtDur(stats.durationMs) : undefined,
     );
   }
 
@@ -580,11 +581,11 @@ export class Lines {
     this.runs.delete(run);
     const c = msg.input ?? {};
     return `${start ?? ""}${para(
-      c.is_error ? "failed" : "done",
+      c.isError ? "failed" : "done",
       `${msg.role} ${fid}`,
       `${tools} tools`,
-      `$${fixed(c.cost_usd ?? 0, 3)}`,
-      c.duration_ms ? fmtDur(c.duration_ms) : undefined,
+      `$${decimals(c.costUsd ?? 0, 3)}`,
+      c.durationMs ? fmtDur(c.durationMs) : undefined,
     )}`;
   }
 }

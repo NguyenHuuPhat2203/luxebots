@@ -80,7 +80,7 @@ export interface BotDeps {
   /** starts a feature from an issue -> its id */
   start: (request: string, issue: IssueRef) => Promise<string>;
   handle: (event: Event) => Promise<void>;
-  notify: (feature_id: string, text: string) => Promise<void>;
+  notify: (featureId: string, text: string) => Promise<void>;
   /** ms since the epoch; default: the clock */
   now?: () => number;
 }
@@ -131,7 +131,7 @@ export class RepoBot {
   /** The comment is handled for good (or is none of the bot's business). */
   private remember(c: HostComment): void {
     this.state.seen = [...this.state.seen, c.id].slice(-MAX_SEEN);
-    if (Date.parse(c.created_at) > Date.parse(this.state.since)) this.state.since = c.created_at;
+    if (Date.parse(c.createdAt) > Date.parse(this.state.since)) this.state.since = c.createdAt;
   }
 
   /**
@@ -190,7 +190,7 @@ export class RepoBot {
       waiting.flatMap((f) => (f.pr ? [f.pr.number] : [])),
     );
     const fresh = found.filter(
-      (c) => !this.state.seen.includes(c.id) && Date.parse(c.created_at) >= since,
+      (c) => !this.state.seen.includes(c.id) && Date.parse(c.createdAt) >= since,
     );
     let acted = 0;
     /** request number -> the reviews and mentions of it, in one poll's order */
@@ -286,7 +286,7 @@ export class RepoBot {
         return `@${c.author}${c.review ? " (changes requested)" : ""}: ${said}\n(${c.url})`;
       })
       .join("\n\n");
-    const was = f.fix_round;
+    const was = f.fixRound;
     try {
       await this.deps.handle(
         newEvent(f.id, EventKind.PR_FEEDBACK, { author, text, url: items[0].url }),
@@ -300,12 +300,12 @@ export class RepoBot {
     }
     // the round is counted when the event is stepped; the planner it starts may have moved on already
     const now = this.deps.features().find((x) => x.id === f.id);
-    if (now === undefined || now.fix_round <= was || f.pr === null) return 0;
+    if (now === undefined || now.fixRound <= was || f.pr === null) return 0;
     await this.say(
       at,
       f.pr.number,
       "pr",
-      `Fix round ${now.fix_round} started for this review; its gates wait for a human in luxebots.`,
+      `Fix round ${now.fixRound} started for this review; its gates wait for a human in luxebots.`,
       f.id,
     );
     return 1;
@@ -313,14 +313,14 @@ export class RepoBot {
 
   /** After the push of a fix round: the request says so. */
   async pushed(f: Readonly<Feature>): Promise<void> {
-    if (!this.state.on || f.fix_round === 0 || f.pr === null || f.git === null) return;
+    if (!this.state.on || f.fixRound === 0 || f.pr === null || f.git === null) return;
     const at = await this.deps.resolve();
     if (!at) return;
     await this.say(
       at,
       f.pr.number,
       "pr",
-      `Pushed fix round ${f.fix_round} to \`${f.git.branch}\`.`,
+      `Pushed fix round ${f.fixRound} to \`${f.git.branch}\`.`,
       f.id,
     );
   }

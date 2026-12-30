@@ -6,7 +6,7 @@
  * copy a forked chat's developer has not started yet (`copy`).
  */
 import { DatabaseSync } from "node:sqlite";
-import type { Copy } from "../core/domain.ts";
+import type { SessionFork } from "../core/domain.ts";
 
 /**
  * Where the conversation of `who` (its name in the `SessionStore`) stood just before a message:
@@ -51,7 +51,7 @@ export class Rewinds {
    * What `who` is to continue as a copy while it has no session of its own: a forked chat's first
    * run. Null: nothing (it is not a fork, or it has run since).
    */
-  copyOf(chat: string, who: string): Copy | null {
+  copyOf(chat: string, who: string): SessionFork | null {
     const r = this.db
       .prepare("SELECT session, at FROM rewind_copy WHERE channel = ? AND who = ?")
       .get(chat, who) as unknown as Row | undefined;
@@ -59,7 +59,7 @@ export class Rewinds {
   }
 
   /** `who` of `chat` starts from `copy` at its next run (the chat is a fork). */
-  fork(chat: string, who: string, copy: Copy): void {
+  fork(chat: string, who: string, copy: SessionFork): void {
     this.db
       .prepare("INSERT OR REPLACE INTO rewind_copy(channel, who, session, at) VALUES (?, ?, ?, ?)")
       .run(chat, who, copy.session, copy.at);

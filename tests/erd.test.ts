@@ -8,7 +8,7 @@ import { erd } from "../src/repo/erd.ts";
 import { shapeOf } from "../src/repo/sqlite.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, Writer } from "./support/writer.ts";
+import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 /** The database `sql` makes, as an ERD. */
 async function drawn(sql: string): Promise<{ lines: string[]; keysOnly: boolean }> {
@@ -68,7 +68,7 @@ test("test_the_erd_of_a_file_goes_on_the_canvas_of_its_chat_and_again_only_when_
   const repo = path.join(dir, "repo");
   mkdirSync(repo);
   const db = new DatabaseSync(path.join(repo, "shop.db"));
-  const { app } = personalApp(dir, new Writer(repo), { repo });
+  const { app } = personalApp(dir, new ScriptedWriter(repo), { repo });
   const server = await startServer(app);
   const draw = async (file: string) => {
     const q = new URLSearchParams({ chat: CHAT, file });

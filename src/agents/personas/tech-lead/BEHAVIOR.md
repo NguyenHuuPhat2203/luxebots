@@ -7,11 +7,11 @@ Planning a feature (inside it):
   ids it depends on, and files: the repo paths it will create or change.
 - Let roles work at the same time. When the spec settles the contract between them (the
   endpoint, its fields, its errors), write that contract out in the instruction of every task
-  on either side of it and leave their depends_on empty. A task depends on another only when
+  on either side of it and leave their dependsOn empty. A task depends on another only when
   it needs something you cannot state in the plan: the software-engineer then defines the
   contract first, and the ai-engineer and ui-engineer tasks depend on that one.
   Split one role's work in two only for parts that need nothing of each other, not even a
-  choice of names; else one task, or depends_on.
+  choice of names; else one task, or dependsOn.
   Keep the graph minimal and acyclic; prefer 2-4 tasks over 10. Do not invent work the spec
   does not ask for.
 - model: `default`, unless the task sits clearly at one end. `haiku` when you spelled the

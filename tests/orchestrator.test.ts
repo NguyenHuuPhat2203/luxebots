@@ -17,7 +17,7 @@ import {
   newTraceEvent,
   planFromDict,
   Role,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
 import { UiLog } from "../src/core/uilog.ts";
@@ -27,34 +27,34 @@ import {
   type Decision,
   EventKind,
   Feature,
+  type FinishedRun,
   Gate,
   inFlight,
   newEvent,
   newLimits,
-  type Run,
   RunAgent,
   State,
 } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { scorecard } from "../src/reports/stats.ts";
-import { Event, sleep } from "../src/std/aio.ts";
+import { Latch, sleep } from "../src/std/aio.ts";
 import { flowsOn, lobbyDeps, noWait, tmpDir } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 const PLAN = {
   tasks: [
-    { id: "api", role: "software-engineer", instruction: "api", depends_on: [], files: ["api.py"] },
-    { id: "model", role: "ai-engineer", instruction: "model", depends_on: [], files: ["model.py"] },
+    { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
+    { id: "model", role: "ai-engineer", instruction: "model", dependsOn: [], files: ["model.py"] },
     {
       id: "screen",
       role: "ui-engineer",
       instruction: "ui",
-      depends_on: ["api"],
+      dependsOn: ["api"],
       files: ["ui.tsx"],
     },
   ],
@@ -63,21 +63,21 @@ const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct", verified: [] };
 
 function result(structured: unknown, init: Partial<BrainResult> = {}): BrainResult {
-  return newBrainResult({ session_id: "s", text: "", structured, ...init });
+  return newBrainResult({ sessionId: "s", text: "", structured, ...init });
 }
 
 function finished(
   fid: string,
   role: Role,
   output: Record<string, unknown>,
-  task_id: string | null = null,
+  taskId: string | null = null,
   cost = 1.0,
 ) {
-  return newEvent(fid, EventKind.AGENT_FINISHED, { role, task_id, output, cost_usd: cost });
+  return newEvent(fid, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd: cost });
 }
 
-function approved(fid: string, gate: Gate, task_id: string | null = null) {
-  return newEvent(fid, EventKind.APPROVED, { gate, task_id });
+function approved(fid: string, gate: Gate, taskId: string | null = null) {
+  return newEvent(fid, EventKind.APPROVED, { gate, taskId });
 }
 
 /** Reports a quota hit on its first run, as the Claude brain does when the SDK says so. */
@@ -86,13 +86,13 @@ class QuotaHit extends FakeBrain {
 
   override async run(
     request: BrainRequest,
-    trace?: Trace,
+    trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (!this.hit) {
       this.hit = true;
-      const resets_at = Date.now() / 1000 + 3600; // far enough that no load can pass it
-      const input = { status: "rejected" as const, type: "five_hour", resets_at };
+      const resetsAt = Date.now() / 1000 + 3600; // far enough that no load can pass it
+      const input = { status: "rejected" as const, type: "five_hour", resetsAt: resetsAt };
       trace?.(newTraceEvent({ kind: "rate_limit", text: "", input }));
     }
     return super.run(request, trace, signal);
@@ -103,11 +103,11 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
   // Bypass mode: BA → plan → one SE task; humans only approve the change.
   const tmp = tmpDir();
   const brain = new QuotaHit(
-    result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
-    result({ tasks: [PLAN.tasks[0]] }, { session_id: "s-plan", cost_usd: 0.1 }),
-    result(CHANGE, { session_id: "s-se", cost_usd: 0.1 }),
-    result(PASS, { session_id: "s-qa", cost_usd: 0.1 }),
-    result(PASS, { session_id: "s-sec", cost_usd: 0.1 }),
+    result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
+    result({ tasks: [PLAN.tasks[0]] }, { sessionId: "s-plan", costUsd: 0.1 }),
+    result(CHANGE, { sessionId: "s-se", costUsd: 0.1 }),
+    result(PASS, { sessionId: "s-qa", costUsd: 0.1 }),
+    result(PASS, { sessionId: "s-sec", costUsd: 0.1 }),
   );
   const human = new FakeChatHumans();
   const store = new EventStore(path.join(tmp, "events.db"));
@@ -139,7 +139,7 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
   assert.equal(kinds.at(-1), EventKind.AGENT_FINISHED);
   assert.deepEqual(human.asked.at(-1), ["F5", Gate.DONE, null]);
   const replayed = orch.feature("F5");
-  assert.ok(replayed.state === State.DONE_GATE && Math.abs(replayed.cost_usd - 0.5) < 1e-9);
+  assert.ok(replayed.state === State.DONE_GATE && Math.abs(replayed.costUsd - 0.5) < 1e-9);
   assert.equal(brain.requests[2].cwd, tmp);
   assert.ok(brain.requests.every((r) => r.model === "claude-opus-5-5" && r.effort === "high"));
 });
@@ -147,10 +147,10 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
 test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_is_started_again", async () => {
   {
     const brain = new FakeBrain(
-      result(null, { session_id: "s1", is_error: true, error: "rate limited" }),
-      result(SPEC, { session_id: "s2", cost_usd: 0.1 }),
-      result(null, { session_id: "s3", is_error: true, error: "down" }),
-      result(null, { session_id: "s4", is_error: true, error: "still down" }),
+      result(null, { sessionId: "s1", isError: true, error: "rate limited" }),
+      result(SPEC, { sessionId: "s2", costUsd: 0.1 }),
+      result(null, { sessionId: "s3", isError: true, error: "down" }),
+      result(null, { sessionId: "s4", isError: true, error: "still down" }),
     );
     const human = new FakeChatHumans();
     const orch = new Orchestrator(
@@ -159,7 +159,7 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
       new InMemorySessionStore(),
       human,
       {},
-      { ...lobbyDeps(), limits: newLimits({ retry_backoff_s: [0.0] }) },
+      { ...lobbyDeps(), limits: newLimits({ retryBackoffS: [0.0] }) },
     );
 
     await orch.handle(newEvent("F6", EventKind.REQUESTED, { request: "r" }));
@@ -194,7 +194,7 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     const left = (log: typeof events) => inFlight(Feature.replay("F20", log));
     assert.deepEqual(left(events.slice(0, 1)), [new RunAgent(Role.BUSINESS_ANALYST, "r")]);
     assert.deepEqual(
-      left(events).map((a) => (a as RunAgent).task_id),
+      left(events).map((a) => (a as RunAgent).taskId),
       ["model"],
     );
     const failed = newEvent("F20", EventKind.AGENT_FAILED, { role: "ai-engineer", reason: "x" });
@@ -204,7 +204,7 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     for (const e of events) store.append(e);
     store.append(newEvent("F21", EventKind.REQUESTED, { request: "r" }));
     store.append(finished("F21", Role.BUSINESS_ANALYST, SPEC)); // waits at its spec gate
-    const brain = new FakeBrain(result(CHANGE, { session_id: "s-ai", cost_usd: 0.1 }));
+    const brain = new FakeBrain(result(CHANGE, { sessionId: "s-ai", costUsd: 0.1 }));
     const human = new FakeChatHumans();
     const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
     const orch = new Orchestrator(
@@ -236,9 +236,9 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
 function usage(read: number, write: number, held: number) {
   return {
     input: 100,
-    cache_read: read,
-    cache_write: write,
-    cache_write_1h: 0,
+    cacheRead: read,
+    cacheWrite: write,
+    cacheWrite1h: 0,
     output: 50,
     context: held,
   };
@@ -249,7 +249,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
   writeFileSync(path.join(tmp, "app.py"), "x = 1\n", "utf-8");
   const used = usage(0, 900, 1000);
   const brain = new FakeBrain(
-    ...[0, 1].map(() => result(SPEC, { session_id: "s-ba", usage: used })),
+    ...[0, 1].map(() => result(SPEC, { sessionId: "s-ba", usage: used })),
   );
   const settings = flowsOn(new Settings(path.join(tmp, "settings.json")));
   settings.setCacheTtl("1h");
@@ -275,7 +275,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
     first.instruction.includes("The repository's files") && first.instruction.includes("app.py"),
   );
   assert.ok(!again.instruction.includes("The repository's files")); // its session has seen them
-  assert.ok(first.cache_ttl === "1h" && again.cache_ttl === "1h");
+  assert.ok(first.cacheTtl === "1h" && again.cacheTtl === "1h");
   const f = orch.feature("F30");
   assert.deepEqual(
     f.runs.map((r) => r.resumed),
@@ -317,7 +317,7 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
         return hung.promise;
       }
     }
-    const brain = new Hanging(result(SPEC, { session_id: "s-ba" }));
+    const brain = new Hanging(result(SPEC, { sessionId: "s-ba" }));
     const human = new FakeChatHumans();
     const orch = new Orchestrator(
       new EventStore(),
@@ -343,9 +343,9 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
   {
     const tmp = tmpDir();
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s-ba", text: "", structured: SPEC, cost_usd: 0.3 }),
-      newBrainResult({ session_id: "s-ba2", text: "compacted", cost_usd: 0.01 }),
-      newBrainResult({ session_id: "s-ba3", text: "", structured: SPEC, cost_usd: 0.2 }),
+      newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC, costUsd: 0.3 }),
+      newBrainResult({ sessionId: "s-ba2", text: "compacted", costUsd: 0.01 }),
+      newBrainResult({ sessionId: "s-ba3", text: "", structured: SPEC, costUsd: 0.2 }),
     );
     const human = new FakeChatHumans();
     const store = new EventStore(`${tmp}/e.db`);
@@ -358,14 +358,14 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
     await orch.waitIdle();
     log.append("F8", { type: "notify", text: "seen" });
     assert.ok(
-      orch.feature("F8").cost_usd === 0.3 && sessions.get("F8", Role.BUSINESS_ANALYST) === "s-ba",
+      orch.feature("F8").costUsd === 0.3 && sessions.get("F8", Role.BUSINESS_ANALYST) === "s-ba",
     );
 
     // compact: a "/compact" turn on the live session, session id refreshed, cost noted
     assert.deepEqual(ctx.compact("F8"), [Role.BUSINESS_ANALYST]);
     await orch.waitIdle();
     assert.equal(brain.requests.at(-1)?.instruction, "/compact");
-    assert.equal(brain.requests.at(-1)?.session_id, "s-ba");
+    assert.equal(brain.requests.at(-1)?.sessionId, "s-ba");
     assert.ok(
       sessions.get("F8", Role.BUSINESS_ANALYST) === "s-ba2" &&
         human.notices.at(-1)?.[1].includes("compacted"),
@@ -374,17 +374,17 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
     // new: sessions gone, history and cost stay
     assert.deepEqual(ctx.new("F8"), [Role.BUSINESS_ANALYST]);
     assert.ok(sessions.get("F8", Role.BUSINESS_ANALYST) === null && log.load("F8").length > 0);
-    assert.equal(orch.feature("F8").cost_usd, 0.3);
+    assert.equal(orch.feature("F8").costUsd, 0.3);
 
     // clear: history gone too, cost stays
     ctx.clear("F8");
-    assert.ok(log.load("F8").length === 0 && orch.feature("F8").cost_usd === 0.3);
+    assert.ok(log.load("F8").length === 0 && orch.feature("F8").costUsd === 0.3);
 
     // delete: events gone, restarted in place from the original request → cost from 0
     assert.equal(await orch.restart("F8"), true);
     await orch.waitIdle();
     const f = orch.feature("F8");
-    assert.ok(f.request === "r" && f.cost_usd === 0.2 && f.state === State.SPEC_GATE);
+    assert.ok(f.request === "r" && f.costUsd === 0.2 && f.state === State.SPEC_GATE);
     assert.equal(await orch.restart("nope"), false);
   }
 });
@@ -397,7 +397,7 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
       task: string | null = null,
       by: By = "human",
       role?: Role,
-    ): Decision => ({ gate, task_id: task, approved: ok, reason: "", by, ...(role && { role }) });
+    ): Decision => ({ gate, taskId: task, approved: ok, reason: "", by, ...(role && { role }) });
     const answers = [
       d("spec", false),
       d("spec", true),
@@ -409,15 +409,15 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
     ];
     const a = new Feature("a", {
       state: State.DEPLOYED,
-      cost_usd: 0.4,
-      fix_round: 1,
+      costUsd: 0.4,
+      fixRound: 1,
       decisions: answers,
       planned: planFromDict(PLAN),
-      check_failed: ["tests", "tests"],
+      checkFailed: ["tests", "tests"],
     });
     const b = new Feature("b", {
       state: State.PLANNING,
-      cost_usd: 0.1,
+      costUsd: 0.1,
       decisions: [d("spec", true)],
     });
     const wednesday = Math.trunc(new Date(2026, 10, 4, 12, 0, 0).getTime() / 1000);
@@ -449,10 +449,10 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
       start: number,
       at: number,
       resumed: boolean,
-      use: Run["usage"],
-    ): Run => ({
+      use: FinishedRun["usage"],
+    ): FinishedRun => ({
       role,
-      task_id: null,
+      taskId: null,
       start,
       at,
       resumed,
@@ -499,21 +499,21 @@ test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", asy
     private readonly hang: boolean;
 
     constructor(beats: number, hang = false) {
-      super(newBrainResult({ session_id: "s", text: "done" }));
+      super(newBrainResult({ sessionId: "s", text: "done" }));
       this.beats = beats;
       this.hang = hang;
     }
 
     override async run(
       request: BrainRequest,
-      trace?: Trace,
+      trace?: TraceListener,
       signal?: AbortSignal,
     ): Promise<BrainResult> {
       for (let i = 0; i < this.beats; i++) {
         await sleep(20, signal);
         trace?.(newTraceEvent({ kind: "delta", text: "x" }));
       }
-      if (this.hang) await new Event().wait(signal); // a stuck tool: nothing ever comes again
+      if (this.hang) await new Latch().wait(signal); // a stuck tool: nothing ever comes again
       return super.run(request, trace);
     }
   }

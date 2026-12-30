@@ -9,10 +9,10 @@
 
 import { planFromDict, type Toolkit } from "../core/domain.ts";
 import { gateKey, gateOfKey } from "../core/flow.ts";
-import type { CopyTo, SlipMsg } from "../core/wire.ts";
+import type { CopyTo, SlipMessage } from "../core/wire.ts";
 import { FLOWS_OFF } from "../orchestrator/orchestrator.ts";
 import { asGate, Gate, specFromDict, waitingGates } from "../orchestrator/state.ts";
-import { errorText, type Json, ValueError } from "../std/compat.ts";
+import { errorText, InvalidValueError, type Json } from "../std/compat.ts";
 import { answerOf, SLIP, type Verb } from "./lines.ts";
 import type { Project } from "./project.ts";
 
@@ -42,7 +42,7 @@ export function refusal(gate: Gate, out: Json): string | null {
     if (gate === Gate.PLAN) planFromDict(out);
     if (gate === Gate.SPEC) specFromDict(out);
   } catch (e) {
-    if (!(e instanceof ValueError)) throw e;
+    if (!(e instanceof InvalidValueError)) throw e;
     return gate === Gate.PLAN ? `invalid plan: ${e.message}` : e.message;
   }
   return null;
@@ -57,8 +57,10 @@ const nothing = (channel: string, key: string): AnswerResult => ({
  * Every slip waiting in the project: the lobby's (a change, a tool call) and, while the flow
  * is on, each gate a feature waits at, as it was last put to a human.
  */
-export function listSlips(p: Pick<Project, "orch" | "changes" | "approvals" | "log">): SlipMsg[] {
-  const out: SlipMsg[] = [];
+export function listSlips(
+  p: Pick<Project, "orch" | "changes" | "approvals" | "log">,
+): SlipMessage[] {
+  const out: SlipMessage[] = [];
   if (p.orch.flowsOn) {
     for (const fid of p.orch.featureIds()) {
       for (const [gate, task] of waitingGates(p.orch.feature(fid))) {
@@ -71,7 +73,7 @@ export function listSlips(p: Pick<Project, "orch" | "changes" | "approvals" | "l
 }
 
 /** The slips waiting in the lobby's chats: the developer's changes and the tool calls it waits to make. */
-export function lobbySlips(p: Pick<Project, "changes" | "approvals">): SlipMsg[] {
+export function lobbySlips(p: Pick<Project, "changes" | "approvals">): SlipMessage[] {
   return [...p.changes.slips(), ...p.approvals.slips()];
 }
 
@@ -102,7 +104,7 @@ export function chatOf(p: Pick<Project, "links">, channel: string): string {
 export function chatSlips(
   p: Pick<Project, "orch" | "changes" | "approvals" | "log" | "links">,
   chat: string,
-): SlipMsg[] {
+): SlipMessage[] {
   return listSlips(p).filter((ask) => chatOf(p, ask.channel) === chat);
 }
 
@@ -195,7 +197,7 @@ export async function answer(
   try {
     gate = asGate(at[0]);
   } catch (e) {
-    if (e instanceof ValueError) return nothing(channel, key);
+    if (e instanceof InvalidValueError) return nothing(channel, key);
     throw e;
   }
   if (output !== undefined) {
@@ -217,7 +219,7 @@ export async function answer(
 export async function decide(
   p: Answering & Pick<Project, "channels">,
   chat: string,
-  ask: SlipMsg,
+  ask: SlipMessage,
   verb: Verb,
   reason = "",
 ): Promise<void> {
@@ -230,7 +232,7 @@ export async function decide(
  * or a tool call that no longer waits (a restart, another answer, a new turn) says so, whatever
  * the flow switch says.
  */
-export function outcomeText(ask: SlipMsg, done: AnswerResult): string {
+export function outcomeText(ask: SlipMessage, done: AnswerResult): string {
   const gate = SLIP[ask.kind].named;
   if ("note" in done) return gate ? `feature ${ask.channel} ${done.note}` : done.note;
   if (done.status === 409 && !gate) return "that slip is not waiting any more";

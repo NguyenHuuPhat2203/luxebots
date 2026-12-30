@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { type HarnessTool, newHarnessTool } from "../core/domain.ts";
 import type { PdfSpot } from "../core/wire.ts";
 import { errorText } from "../std/compat.ts";
-import { exec } from "../std/proc.ts";
+import { runToEnd } from "../std/proc.ts";
 import { locate } from "./files.ts";
 
 interface Ask {
@@ -31,10 +31,14 @@ const AROUND = 160;
 /** What the agent reads: the pages, the places where the words stand, or "error: …". */
 export async function readPdf(ask: Ask): Promise<string> {
   try {
-    const { output } = await exec(process.execPath, [import.meta.filename, JSON.stringify(ask)], {
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, // the desktop app's own program is Electron
-      ms: LIMIT_MS,
-    });
+    const { output } = await runToEnd(
+      process.execPath,
+      [import.meta.filename, JSON.stringify(ask)],
+      {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, // the desktop app's own program is Electron
+        ms: LIMIT_MS,
+      },
+    );
     return JSON.parse(output.trimEnd().split("\n").at(-1) ?? "") as string; // the reader's warnings may stand before it
   } catch (e) {
     return e instanceof Error && e.name === "TimeoutError"

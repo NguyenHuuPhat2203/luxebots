@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
-import { abortable, timeout } from "./aio.ts";
-import { OSError } from "./compat.ts";
+import { untilAborted, withTimeout } from "./aio.ts";
+import { OperatingSystemError } from "./compat.ts";
 
 /**
  * Start `prog`: resolves once the process exists, rejects (an OSError) when it cannot start.
@@ -47,7 +47,7 @@ export function launch(
  * Where a child's stdout and stderr go, in the order it wrote them (a pipe a grandchild keeps open never ends).
  * `read` is all of it; `fresh` only what came since the last `fresh` (a character cut by the read waits for its rest).
  */
-export function sink(): {
+export function outputFile(): {
   fd: number;
   read: () => string;
   fresh: () => string;
@@ -123,15 +123,18 @@ const RECYCLE = [
  * ponytail: Windows only, and a file larger than its drive's bin, or a bin switched off, is deleted for good.
  */
 export async function recycle(file: string): Promise<void> {
-  if (process.platform !== "win32") throw new OSError("Files are deleted here on Windows only.");
-  const { code, output } = await exec(
+  if (process.platform !== "win32")
+    throw new OperatingSystemError("Files are deleted here on Windows only.");
+  const { code, output } = await runToEnd(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", RECYCLE],
     { env: { ...process.env, LUXEBOTS_FILE: file }, ms: 30_000 },
   );
-  if (code === 3) throw new OSError("This drive has no Recycle Bin. Delete the file in Explorer.");
-  if (code === 4) throw new OSError("Another program has this file open. Close it there first.");
-  if (code !== 0) throw new OSError(output.trim() || "Windows did not delete it.");
+  if (code === 3)
+    throw new OperatingSystemError("This drive has no Recycle Bin. Delete the file in Explorer.");
+  if (code === 4)
+    throw new OperatingSystemError("Another program has this file open. Close it there first.");
+  if (code !== 0) throw new OperatingSystemError(output.trim() || "Windows did not delete it.");
 }
 
 /** Open `url` in the machine's browser; nothing happens where there is none. */
@@ -148,7 +151,7 @@ export function openBrowser(url: string): void {
 }
 
 /** Resolves when `proc` has ended (at once if it already has). */
-export function exited(proc: ChildProcess): Promise<void> {
+export function whenExited(proc: ChildProcess): Promise<void> {
   const { promise, resolve } = Promise.withResolvers<void>();
   if (proc.exitCode !== null || proc.signalCode !== null) resolve();
   else proc.once("exit", () => resolve());
@@ -165,8 +168,8 @@ export const STOP_GRACE_MS = 5000;
  * ponytail: the group gets the SIGKILL even when the leader ended in time, which also ends
  * a straggler that was still shutting down gracefully.
  */
-export async function stop(proc: ChildProcess, graceMs = STOP_GRACE_MS): Promise<void> {
-  const ended = exited(proc);
+export async function stopProcessTree(proc: ChildProcess, graceMs = STOP_GRACE_MS): Promise<void> {
+  const ended = whenExited(proc);
   if (proc.exitCode === null && proc.signalCode === null) {
     if (process.platform === "win32") {
       await promisify(execFile)("taskkill", ["/T", "/F", "/PID", String(proc.pid)], {
@@ -183,7 +186,7 @@ export async function stop(proc: ChildProcess, graceMs = STOP_GRACE_MS): Promise
         }
       };
       signalGroup("SIGTERM");
-      await timeout(ended, graceMs).catch(() => undefined);
+      await withTimeout(ended, graceMs).catch(() => undefined);
       signalGroup("SIGKILL");
     }
   }
@@ -201,7 +204,7 @@ const OUTPUT_POLL_MS = 500;
  * It is called every 500 ms, with "" when nothing new came (a caller holding something back
  * gets its turn), and once at the end when something is left. A throw in it is ignored.
  */
-export async function exec(
+export async function runToEnd(
   prog: string,
   args: string[],
   opts: {
@@ -212,7 +215,7 @@ export async function exec(
     onOutput?: (text: string) => void;
   },
 ): Promise<{ code: number | null; output: string }> {
-  const out = sink();
+  const out = outputFile();
   const hand = (final: boolean): void => {
     const text = out.fresh();
     if (final && text === "") return;
@@ -231,9 +234,9 @@ export async function exec(
     });
     if (opts.onOutput) poll = setInterval(() => hand(false), OUTPUT_POLL_MS);
     try {
-      await abortable(timeout(exited(proc), opts.ms), opts.signal);
+      await untilAborted(withTimeout(whenExited(proc), opts.ms), opts.signal);
     } catch (e) {
-      await stop(proc);
+      await stopProcessTree(proc);
       throw e;
     } finally {
       clearInterval(poll);

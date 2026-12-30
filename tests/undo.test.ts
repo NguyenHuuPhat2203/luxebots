@@ -10,7 +10,7 @@ import {
   newBrainResult,
   newTraceEvent,
   Role,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { signals } from "../src/core/flow.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
@@ -18,7 +18,7 @@ import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Undo } from "../src/repo/undo.ts";
-import { ValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
 import { lobbyDeps, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
@@ -27,21 +27,21 @@ const read = (p: string) => readFileSync(p, "utf-8");
 
 const SPEC = {
   title: "Export",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 const TASK = {
   id: "api",
   role: "software-engineer",
   instruction: "api",
-  depends_on: [],
+  dependsOn: [],
   files: ["api.py"],
 };
 const CHANGE = { status: "changed", summary: "done" };
 
-const result = (session_id: string, structured: unknown): BrainResult =>
-  newBrainResult({ session_id, text: "", structured });
+const result = (sessionId: string, structured: unknown): BrainResult =>
+  newBrainResult({ sessionId, text: "", structured });
 
 test("test_a_long_table_written_again_is_compared_without_matching_every_line", () => {
   const dir = tmpDir();
@@ -76,12 +76,12 @@ class Writing extends FakeBrain {
     this.writes = writes;
   }
 
-  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
-    if (request.before_write) {
+  override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
+    if (request.beforeWrite) {
       const files = this.writes.shift() ?? {};
       for (const [i, [name, text]] of Object.entries(files).entries()) {
         const file = path.join(this.repo, name);
-        request.before_write(file);
+        request.beforeWrite(file);
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, text, "utf-8");
         trace?.(
@@ -177,7 +177,7 @@ test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_lef
     const kept = new Undo(folder, tmp);
     assert.throws(
       () => kept.restore(),
-      (e) => e instanceof ValueError && e.message.includes("manifest.json"),
+      (e) => e instanceof InvalidValueError && e.message.includes("manifest.json"),
     );
   }
 });

@@ -7,7 +7,7 @@ export type P = { x: number; z: number };
 /** A place to stand, facing `yaw` (0 = toward the viewer). `exit`: step aside there before walking off. */
 export type Spot = P & { yaw: number; exit?: P };
 /** The seat behind a desk; `at` is the desk itself. */
-export type Desk = Spot & { at: P };
+export type DeskSpot = Spot & { at: P };
 type V3 = [number, number, number];
 
 /** Everything in the office is made of these: soft-edged shapes in flat matt colours. Geometries
@@ -193,9 +193,9 @@ const DUSK = {
 export type World = {
   scene: THREE.Scene;
   kit: Kit;
-  desks: Record<string, Desk>;
+  desks: Record<string, DeskSpot>;
   /** Desk for any name: a role's own desk, else a guest desk built on first use. */
-  deskFor: (name: string) => Desk;
+  deskFor: (name: string) => DeskSpot;
   /** What its figure does at the desk: the laptop's lid lights while it types (`laptop`), the closed book disappears from the
    *  desk while it reads or writes in it (`book`). A role without a desk is ignored. */
   deskBusy: (role: string, use: { laptop: boolean; book: boolean }) => void;
@@ -411,9 +411,9 @@ export function buildWorld(): World {
   kit.rod(scene, 0.3, 0.36, [8.55, 1.82, -6.55], kit.lit("#fff0bd"), 0.18);
   kit.rod(scene, 0.2, 0.46, [8.6, 0.23, -1.7], "#cbd5df", 0.25);
 
-  const desks: Record<string, Desk> = {};
+  const desks: Record<string, DeskSpot> = {};
   const props: Record<string, { lid: THREE.MeshLambertMaterial; book: THREE.Object3D }> = {};
-  const makeDesk = (x: number, z: number, name: string): Desk => {
+  const makeDesk = (x: number, z: number, name: string): DeskSpot => {
     // the figure sits behind the desk, facing the room; the laptop's lid is what the room sees
     const g = group(x, 0, z),
       color = colorFor(name),
@@ -437,7 +437,7 @@ export function buildWorld(): World {
   };
   for (const [role, [x, z]] of Object.entries(DESK_AT)) desks[role] = makeDesk(x, z, role);
   let guests = 0;
-  const deskFor = (name: string): Desk => {
+  const deskFor = (name: string): DeskSpot => {
     if (!desks[name]) {
       const [x, z] = GUEST_AT[guests++ % GUEST_AT.length]; // ponytail: >4 guests share desks
       desks[name] = makeDesk(x, z, name);

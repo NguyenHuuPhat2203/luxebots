@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { Memory, NOTHING, Who } from "../src/memory/index.ts";
+import { Caller, Memory, NOTHING_RECALLED } from "../src/memory/index.ts";
 import { memoryTools } from "../src/memory/tools.ts";
 import { tmpDir } from "./support/helpers.ts";
 
@@ -18,7 +18,7 @@ function query(tmp: string, sql: string, ...p: (string | number)[]): unknown[][]
 }
 
 const A = "aaaaaaaa";
-const DEV = new Who("developer", { chat: "web:1" });
+const DEV = new Caller("developer", { chat: "web:1" });
 
 function graph(tmp: string): Memory {
   const repo = path.join(tmp, "repo");
@@ -54,7 +54,7 @@ test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", asy
   assert.equal(wrong.id, null);
   assert.equal(wrong.done, false);
   assert.ok(wrong.text.startsWith("error: kind"));
-  const writer = new Who("software-engineer", { feature: A, task: "t1", gated: true });
+  const writer = new Caller("software-engineer", { feature: A, task: "t1", gated: true });
   const requested = g.agents.forget(writer, 1, "moved");
   assert.deepEqual(requested, {
     id: 1,
@@ -100,7 +100,7 @@ test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", asy
       about: ["src/api.py:1"],
       source: "inferred",
     }); // #4
-    const asker = new Who("software-engineer", { feature: A, task: "t1", gated: true });
+    const asker = new Caller("software-engineer", { feature: A, task: "t1", gated: true });
     g.agents.forget(asker, 3, "moved", 4);
     g.harness.settle(A, "t1", { approved: true, human: true }); // the human approves: #3 retires, #4 is confirmed
     assert.equal(confirmed(4), 1);
@@ -109,7 +109,7 @@ test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", asy
   {
     const g = graph(tmpDir());
     const told: string[] = [];
-    const who = new Who("developer", { chat: "web:1" });
+    const who = new Caller("developer", { chat: "web:1" });
     const say = async (line: string): Promise<void> => void told.push(line);
     const tools = new Map(memoryTools(g.agents, who, true, say).map((t) => [t.name, t]));
     const remember = tools.get("remember");
@@ -133,7 +133,7 @@ test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", asy
 });
 
 /** The tools of `who` by name. */
-function toolsOf(g: Memory, who: Who) {
+function toolsOf(g: Memory, who: Caller) {
   return new Map(memoryTools(g.agents, who, true, null).map((t) => [t.name, t]));
 }
 
@@ -324,13 +324,13 @@ const BAD_ARGUMENTS: [string, string, Record<string, unknown>, string][] = [
   [
     "forget with a replacement that is no number",
     "forget",
-    { id: 1, why: "w", replaced_by: "y" },
+    { id: 1, why: "w", replacedBy: "y" },
     "error: invalid literal for int() with base 10: 'y'",
   ],
   [
     "forget with a replacement that is not there",
     "forget",
-    { id: 1, why: "w", replaced_by: 99 },
+    { id: 1, why: "w", replacedBy: 99 },
     "error: no fact #99",
   ],
   [
@@ -351,7 +351,10 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
     about: ["src/api.py"],
     source: "read",
   }); // #1, so forget has one to name
-  const tools = toolsOf(g, new Who("developer", { chat: "web:1", heard: () => "the human spoke" }));
+  const tools = toolsOf(
+    g,
+    new Caller("developer", { chat: "web:1", heard: () => "the human spoke" }),
+  );
   for (const [label, name, args, text] of BAD_ARGUMENTS) {
     const tool = tools.get(name);
     assert.ok(tool, name);
@@ -398,7 +401,7 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
     g.agents.forget(DEV, 2, "gone");
     const recall = toolsOf(g, DEV).get("recall");
     assert.ok(recall);
-    assert.equal(recall.read_only, true);
+    assert.equal(recall.readOnly, true);
     assert.equal(await recall.handler({}), "error: give about or query");
     assert.equal(await recall.handler({ query: "limit" }), g.agents.recall(DEV, "limit"));
     assert.equal(
@@ -406,7 +409,7 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
       g.agents.recall(DEV, "", ["src/api.py"], { retired: true }),
     );
     // a string is walked letter by letter, as Python walks it: "xy" names x and y
-    assert.equal(await recall.handler({ about: "xy" }), NOTHING);
+    assert.equal(await recall.handler({ about: "xy" }), NOTHING_RECALLED);
     assert.equal(
       await recall.handler({ about: "xy", retired: true }),
       g.agents.recall(DEV, "", ["x"], { retired: true }),
@@ -444,7 +447,7 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
       source: "inferred",
     });
     const forget = toolsOf(g, DEV).get("forget");
-    assert.equal(await forget?.handler({ id: "1", why: "moved", replaced_by: "2" }), "forgot #1");
+    assert.equal(await forget?.handler({ id: "1", why: "moved", replacedBy: "2" }), "forgot #1");
     assert.ok(g.human.show("#1").includes("retired"));
     assert.ok(g.human.show("#1").includes(", replaced by #2"));
   }

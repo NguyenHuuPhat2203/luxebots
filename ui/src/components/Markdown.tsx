@@ -11,7 +11,7 @@ import { useOpenFile, useRel } from "../blocks/Frame.tsx";
 import { fileRef } from "../file_tree.ts";
 import Icon from "./Icon";
 import { withPages } from "../pdf_citations.ts";
-import { type Block, type Inline, linkHost, parse, SAFE_HREF } from "../markdown";
+import { type MarkdownBlock, type Inline, linkHost, parseMarkdown, SAFE_HREF } from "../markdown";
 
 /* The tree has no ids and never reorders under the reader: a node's place is its key. */
 
@@ -132,7 +132,7 @@ function CodeBlock(p: { lang: string; v: string }) {
   );
 }
 
-function Blocks(p: { blocks: Block[] }): ReactNode {
+function Blocks(p: { blocks: MarkdownBlock[] }): ReactNode {
   return p.blocks.map((b, i) => {
     const key = i;
     switch (b.t) {
@@ -226,7 +226,7 @@ function Blocks(p: { blocks: Block[] }): ReactNode {
 /** An agent's prose as Markdown: React elements only, links open in a new tab, code blocks copy. `pdf`: it is about a PDF of
  *  so many pages, and the ones it names can be shown. */
 export default function Markdown(p: { text: string; pdf?: { pages: number; show: ShowPage } }) {
-  const blocks = parse(p.text);
+  const blocks = parseMarkdown(p.text);
   return (
     <PageOf value={p.pdf?.show ?? null}>
       <div className="md">

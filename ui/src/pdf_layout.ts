@@ -16,14 +16,14 @@ export type Part = Box & {
 };
 
 /** A text run as pdf.js gives it (`getTextContent`). */
-export type Run = {
+export type PdfTextRun = {
   str: string;
   transform: readonly number[];
   width: number;
   fontName?: string;
 };
 /** What a page draws, step by step, as pdf.js gives it (`getOperatorList`): the step's name and its arguments. */
-export type Step = { name: string; args: unknown };
+export type PdfOperator = { name: string; args: unknown };
 
 type Matrix = readonly number[];
 const times = (a: Matrix, b: Matrix): Matrix => [
@@ -58,7 +58,7 @@ const around = (points: readonly (readonly [number, number])[]): Box => {
 };
 
 /** The page's words where they stand. `view`: the page's own transform to points from its top left. */
-export function piecesOf(runs: readonly Run[], view: Matrix): Piece[] {
+export function piecesOf(runs: readonly PdfTextRun[], view: Matrix): Piece[] {
   return runs.flatMap((r) => {
     if (r.str.trim() === "") return [];
     const m = times(view, r.transform);
@@ -101,7 +101,7 @@ const NUMBERS = (v: unknown): v is ArrayLike<number> =>
 
 /** Where the page draws: its pictures and lines, those that touch as one. A drawing as large as the page is its paper. */
 export function drawingsOf(
-  steps: readonly Step[],
+  steps: readonly PdfOperator[],
   view: Matrix,
   page: Box,
   noPaint: number,
@@ -142,7 +142,7 @@ const median = (all: readonly number[], none: number): number =>
   all.length === 0 ? none : all.toSorted((a, b) => a - b)[Math.floor(all.length / 2)];
 
 /** The runs that stand on one line with no gap as wide as a column's between them. */
-function linesOf(pieces: readonly Piece[]): Line[] {
+function textLinesOf(pieces: readonly Piece[]): Line[] {
   const lines: Line[] = [];
   for (const p of pieces.toSorted((a, b) => a.x - b.x)) {
     let best: Line | null = null;
@@ -251,7 +251,7 @@ export function partsOf(pieces: readonly Piece[], drawings: readonly Box[], page
     letters.set(size, (letters.get(size) ?? 0) + p.text.length);
   }
   const usual = [...letters].reduce((a, b) => (b[1] > a[1] ? b : a), [10, 0])[0];
-  let blocks = blocksOf(linesOf(flat));
+  let blocks = blocksOf(textLinesOf(flat));
   const near = (b: Block) => Math.abs(b.size - usual) < 0.15 * usual;
   const prose = (b: Block) => {
     const each = b.text.length / b.lines.length;

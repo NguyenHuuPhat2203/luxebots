@@ -203,7 +203,7 @@ export class Undo {
     if (old.includes(0) || now.includes(0)) return null;
     const a = lines(old.toString("utf-8"));
     const b = lines(now.toString("utf-8"));
-    const ops = compared(a.body, b.body);
+    const ops = lineOpcodes(a.body, b.body);
     const removed: string[] = [];
     const added: string[] = [];
     for (const [tag, i1, i2, j1, j2] of ops) {
@@ -269,7 +269,7 @@ const MATCHED = 25_000_000;
  * The steps from `a` to `b`. Of two long files (a table a script wrote again: minutes) the lines both begin and end
  * with are the same, and all between is one replacement.
  */
-function compared(a: string[], b: string[]): Ops {
+function lineOpcodes(a: string[], b: string[]): Ops {
   if (a.length * b.length <= MATCHED) return new SequenceMatcher(a, b, false).getOpcodes();
   const most = Math.min(a.length, b.length);
   let top = 0;

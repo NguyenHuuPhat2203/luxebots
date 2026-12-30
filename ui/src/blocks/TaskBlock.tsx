@@ -1,22 +1,22 @@
 import { memo, type ReactNode, useMemo, useState } from "react";
 import {
-  type Block,
-  clip,
+  type ToolBlock,
+  clipRows,
   entries,
-  fmtDur,
+  formatDuration,
   foldTasks,
-  linesOf,
+  splitLines,
   sameTasks,
   type TaskRow,
   taskFooter,
-  taskRow,
+  subagentRow,
   taskState,
   taskTitle,
 } from "../blocks.ts";
 import { tokens } from "../format";
 import { colorFor } from "../office/colors";
 import Transcript, { Prose } from "../components/TraceLine.tsx";
-import { ROLES, type Trace } from "../types.ts";
+import { ROLES, type TraceMessage } from "../types.ts";
 import BlockView from "./BlockView";
 import { Body, dash, Frame, Glyph, Lines, lead, More, useClock, useExpand, useRel } from "./Frame";
 import ThoughtView from "./Thought";
@@ -25,11 +25,11 @@ import { ReadGroupView } from "./ReadBlock";
 const FOLD = 4; // subagent rows before the fold
 const OUT = { fold: 3, open: 12 }; // result lines under a finished row
 const ERR_FOLD = 1; // a failed row shows its first error line until opened
-const NO_STEPS: ReadonlyMap<string, Trace[]> = new Map();
+const NO_STEPS: ReadonlyMap<string, TraceMessage[]> = new Map();
 
 /** A subagent's or a run's own lines as blocks, drawn as the transcript draws them (reads grouped, thinking folded),
  *  one level in. `live`: it still runs. */
-export function Nested({ rows, live }: { rows: readonly Trace[]; live: boolean }) {
+export function Nested({ rows, live }: { rows: readonly TraceMessage[]; live: boolean }) {
   const es = useMemo(
     () =>
       entries(
@@ -88,16 +88,24 @@ const LABEL: Record<TaskRow["state"], string> = {
 
 /** One subagent: its row, the tool it runs now (while it runs) or the first lines of its answer (once done), and under the
  *  row, when its name is clicked, its own blocks. */
-function Row({ row, steps, live }: { row: TaskRow; steps: readonly Trace[]; live: boolean }) {
+function Row({
+  row,
+  steps,
+  live,
+}: {
+  row: TaskRow;
+  steps: readonly TraceMessage[];
+  live: boolean;
+}) {
   const [shown, show] = useState(false);
   const { open, expand } = useExpand(row.key);
   const rel = useRel();
-  const lines = row.state === "running" ? [] : linesOf(row.text);
-  const cut = clip(lines, open ? OUT.open : row.state === "failed" ? ERR_FOLD : OUT.fold);
+  const lines = row.state === "running" ? [] : splitLines(row.text);
+  const cut = clipRows(lines, open ? OUT.open : row.state === "failed" ? ERR_FOLD : OUT.fold);
   const meta: ReactNode[] = [`${row.tools} ${row.tools === 1 ? "tool" : "tools"}`];
   if (row.req) meta.push(`${row.req} req`);
   if (row.tok) meta.push(`${tokens(row.tok)} tok`);
-  if (row.ms !== undefined) meta.push(fmtDur(row.ms));
+  if (row.ms !== undefined) meta.push(formatDuration(row.ms));
   return (
     <div className="trow">
       <div className="ln">
@@ -120,7 +128,7 @@ function Row({ row, steps, live }: { row: TaskRow; steps: readonly Trace[]; live
           {lead("'- ")}
           {row.tool.name}
           {row.tool.target && `: ${rel(row.tool.target)}`}
-          {row.tool.ms !== undefined && ` - ${fmtDur(row.tool.ms)}`}
+          {row.tool.ms !== undefined && ` - ${formatDuration(row.tool.ms)}`}
         </div>
       )}
       {cut.shown.length > 0 && (
@@ -144,13 +152,13 @@ function TaskView({
   live,
 }: {
   id: string;
-  blocks: Block[];
-  steps: ReadonlyMap<string, Trace[]>;
+  blocks: ToolBlock[];
+  steps: ReadonlyMap<string, TraceMessage[]>;
   live: boolean;
 }) {
   const { open, expand } = useExpand(id);
   const now = Date.now();
-  const rows = blocks.map((b) => taskRow(b, steps.get(b.call) ?? [], now, live));
+  const rows = blocks.map((b) => subagentRow(b, steps.get(b.call) ?? [], now, live));
   const state = taskState(rows);
   useClock(state === "running");
   const fold = foldTasks(rows, open ? rows.length : FOLD);

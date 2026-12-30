@@ -1,6 +1,6 @@
 /** What a chat app's bridge says to its chats: one outbox for each, filled by a follower of every project's channel and sent once a second. */
 import { randomBytes } from "node:crypto";
-import type { ChannelMsg, SlipMsg } from "../../core/wire.ts";
+import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
 import { INBOX_CHAT } from "../../mail/inbox.ts";
 import { ROUTINES_CHAT } from "../../reports/routines.ts";
 import { type Handle, isAbort, sleep } from "../../std/aio.ts";
@@ -12,12 +12,12 @@ import type { SavedSlip } from "./bot_file.ts";
 import type { SlipBook } from "./slip_book.ts";
 
 /** One chat's outbox, sent once a second. */
-export interface Out {
+export interface ChatOutbox {
   lines: Lines;
   text: string;
   turn: Handle<void> | null; // its lobby turn, while one runs
   live: boolean; // its developer is writing (a turn a command started too)
-  slips: [Project, SlipMsg][];
+  slips: [Project, SlipMessage][];
 }
 
 /** How often every chat's outbox is sent. */
@@ -70,14 +70,14 @@ export interface OutboxSending {
   split(text: string): string[];
   sendText(chat: string, text: string): Promise<void>;
   writing(chat: string, slipNext: boolean, tail: string, running: boolean): Promise<void>;
-  sendSlip(chat: string, parts: string[], key: string, ask: SlipMsg): Promise<void>;
+  sendSlip(chat: string, parts: string[], key: string, ask: SlipMessage): Promise<void>;
   slipMeta(key: string): SavedSlip["posted"];
 }
 
 export class Outbox {
   private readonly route: OutboxRouting;
   private readonly send: OutboxSending;
-  private readonly outs = new Map<string, Out>();
+  private readonly outs = new Map<string, ChatOutbox>();
   private readonly pumps = new Map<Project, AbortController>(); // a project -> its follower
 
   constructor(route: OutboxRouting, send: OutboxSending) {
@@ -86,12 +86,12 @@ export class Outbox {
   }
 
   /** The chat's outbox, if it has one. */
-  get(chat: string): Out | undefined {
+  get(chat: string): ChatOutbox | undefined {
     return this.outs.get(chat);
   }
 
   /** Every chat's outbox. */
-  all(): [string, Out][] {
+  all(): [string, ChatOutbox][] {
     return [...this.outs];
   }
 
@@ -109,7 +109,7 @@ export class Outbox {
   }
 
   /** The chat's outbox, made when it has none. */
-  out(chat: string, root?: string): Out {
+  out(chat: string, root?: string): ChatOutbox {
     let out = this.outs.get(chat);
     if (out === undefined) {
       out = {
@@ -170,7 +170,7 @@ export class Outbox {
   }
 
   /** `msg` into the outbox of the chat it belongs to, if any. */
-  private take(p: Project, msg: ChannelMsg): Promise<void> | void {
+  private take(p: Project, msg: ChannelMessage): Promise<void> | void {
     const fid = msg.channel ?? "";
     if (fid === INBOX_CHAT || fid === ROUTINES_CHAT) {
       if (msg.type === "notify" && this.route.reporting()) return this.report(`\n${msg.text}\n`);
@@ -238,7 +238,7 @@ export class Outbox {
    * Whole messages out; a running turn's last piece shown by `writing`; then gate slips. Text
    * that streams in while the whole messages go out waits after that last piece.
    */
-  async flush(chat: string, out: Out): Promise<void> {
+  async flush(chat: string, out: ChatOutbox): Promise<void> {
     if (out.turn?.done) {
       // every line of it is out: none to come
       out.turn = null;

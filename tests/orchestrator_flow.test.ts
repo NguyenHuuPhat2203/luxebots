@@ -3,10 +3,10 @@ import { test } from "node:test";
 import {
   type BrainResult,
   BugKind,
+  type FeatureSpec,
   type Finding,
   newBrainResult,
   Role,
-  type Spec,
 } from "../src/core/domain.ts";
 import { dump } from "../src/orchestrator/slips.ts";
 import {
@@ -31,19 +31,19 @@ import {
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
-} satisfies Spec;
+} satisfies FeatureSpec;
 const PLAN = {
   tasks: [
-    { id: "api", role: "software-engineer", instruction: "api", depends_on: [], files: ["api.py"] },
-    { id: "model", role: "ai-engineer", instruction: "model", depends_on: [], files: ["model.py"] },
+    { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
+    { id: "model", role: "ai-engineer", instruction: "model", dependsOn: [], files: ["model.py"] },
     {
       id: "screen",
       role: "ui-engineer",
       instruction: "ui",
-      depends_on: ["api"],
+      dependsOn: ["api"],
       files: ["ui.tsx"],
     },
   ],
@@ -67,26 +67,26 @@ function finished(
   fid: string,
   role: Role,
   output: Record<string, unknown>,
-  task_id: string | null = null,
+  taskId: string | null = null,
   cost = 1.0,
 ) {
-  return newEvent(fid, EventKind.AGENT_FINISHED, { role, task_id, output, cost_usd: cost });
+  return newEvent(fid, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd: cost });
 }
 
 function approved(
   fid: string,
   gate: Gate,
-  task_id: string | null = null,
+  taskId: string | null = null,
   output: Record<string, unknown> | null = null,
 ) {
-  const payload = { gate, task_id, ...(output ? { output } : {}) };
+  const payload = { gate, taskId, ...(output ? { output } : {}) };
   return newEvent(fid, EventKind.APPROVED, payload);
 }
 
-const tasks = (xs: Action[]) => xs.map((a) => (a as RunAgent).task_id);
+const tasks = (xs: Action[]) => xs.map((a) => (a as RunAgent).taskId);
 
 const _result = (structured: unknown): BrainResult =>
-  newBrainResult({ session_id: "s", text: "", structured });
+  newBrainResult({ sessionId: "s", text: "", structured });
 
 const _BUG: Finding = {
   title: "500",
@@ -142,7 +142,7 @@ test("test_gated_happy_path_with_dag_parallelism_and_service_fix_loop", () => {
     new DropUndo(), // the first round's changes are decided
     new RunAgent(Role.SOFTWARE_ENGINEER, fix[1].instruction, "fix1-software-engineer"),
   ]);
-  assert.equal(f.fix_round, 1);
+  assert.equal(f.fixRound, 1);
   step(f, finished("F1", Role.SOFTWARE_ENGINEER, CHANGE, "fix1-software-engineer"));
   assert.deepEqual(step(f, approved("F1", Gate.CHANGE, "fix1-software-engineer")), [
     new BringUpStaging(),
@@ -171,9 +171,9 @@ test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_tog
   // Rounds used up: no halt and no new round; security, then the human decides.
   f2.state = State.QA;
   const other = { ...SERVICE_BUG, findings: [{ ...FINDING, title: "still 500 on empty body" }] };
-  const limits = newLimits({ max_fix_rounds: 1 });
+  const limits = newLimits({ maxFixRounds: 1 });
   const out = step(f2, finished("F2", Role.QUALITY_ASSURANCE, other), limits);
-  assert.ok((out.at(-1) as RunAgent).role === Role.DEVOPS_ENGINEER && f2.fix_round === 1);
+  assert.ok((out.at(-1) as RunAgent).role === Role.DEVOPS_ENGINEER && f2.fixRound === 1);
   const [done2] = step(f2, finished("F2", Role.DEVOPS_ENGINEER, PASS), limits) as AskHuman[];
   assert.ok(done2.gate === Gate.DONE && done2.text.includes("still 500 on empty body"));
 
@@ -190,13 +190,13 @@ test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_tog
   );
   assert.ok(!again.instruction.includes("ac1")); // scoped: not the whole spec again
   step(f9, finished("F9", Role.QUALITY_ASSURANCE, SERVICE_BUG));
-  assert.ok(f9.state === State.SECURITY && f9.fix_round === 1);
+  assert.ok(f9.state === State.SECURITY && f9.fixRound === 1);
   const [done9] = step(f9, finished("F9", Role.DEVOPS_ENGINEER, PASS)) as AskHuman[];
   assert.ok(done9.gate === Gate.DONE && done9.text.includes("500"));
 
   // findings below the bar do not block and reach the done gate
   const human = { text: "fits a phone screen", verify: "human" as const };
-  const spec = { ...SPEC, acceptance_criteria: [...SPEC.acceptance_criteria, human] };
+  const spec = { ...SPEC, acceptanceCriteria: [...SPEC.acceptanceCriteria, human] };
   const f10 = new Feature("F10", { state: State.QA, spec });
   const nit = { ...FINDING, title: "rename handler", priority: 2 };
   const unsure = { ...FINDING, title: "maybe a 500", confidence: 0.5 };
@@ -217,7 +217,7 @@ test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_tog
   }
 
   // a reviewer that looks again is given its notes and what it left to a person: only what it repeats is listed
-  const again10 = new Feature("F10", { state: State.STAGING, spec: SPEC, fix_round: 1 });
+  const again10 = new Feature("F10", { state: State.STAGING, spec: SPEC, fixRound: 1 });
   again10.reports.push(
     [Role.QUALITY_ASSURANCE, { ...report, verified: [] } as Review],
     [Role.DEVOPS_ENGINEER, { ...PASS, unverified: ["rotate the key"], verified: [] }],
@@ -239,9 +239,9 @@ test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_tog
   const round = {
     state: State.STAGING,
     spec: SPEC,
-    fix_round: 1,
+    fixRound: 1,
     findings: [FINDING],
-    findings_by: Role.QUALITY_ASSURANCE,
+    findingsBy: Role.QUALITY_ASSURANCE,
     reports: [[Role.QUALITY_ASSURANCE, mixed]] as [Role, typeof mixed][],
   } as ConstructorParameters<typeof Feature>[1];
   const [mine] = step(new Feature("F10", round), newEvent("F10", EventKind.STAGING_READY));
@@ -253,12 +253,12 @@ test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_tog
   const f11 = new Feature("F11", { bypass: true, state: State.PLANNING });
   const plan = {
     tasks: [
-      { id: "a", role: "software-engineer", instruction: "a", depends_on: [], files: ["app.py"] },
+      { id: "a", role: "software-engineer", instruction: "a", dependsOn: [], files: ["app.py"] },
       // the same file, written another way
-      { id: "b", role: "ai-engineer", instruction: "b", depends_on: [], files: ["./APP.py"] },
-      { id: "c", role: "ui-engineer", instruction: "c", depends_on: [], files: [] },
+      { id: "b", role: "ai-engineer", instruction: "b", dependsOn: [], files: ["./APP.py"] },
+      { id: "c", role: "ui-engineer", instruction: "c", dependsOn: [], files: [] },
       // own file, a's role
-      { id: "d", role: "software-engineer", instruction: "d", depends_on: [], files: ["d.py"] },
+      { id: "d", role: "software-engineer", instruction: "d", dependsOn: [], files: ["d.py"] },
     ],
   };
   assert.deepEqual(tasks(step(f11, finished("F11", Role.TECH_LEAD, plan))), ["a", "d"]);
@@ -278,11 +278,11 @@ test("test_findings_replan_stop_looping_or_wait_below_the_bar_and_coders_run_tog
 
   // a conversation is free again once its task's change is approved, not before: a rework goes on in it
   const f12 = new Feature("F13", { bypass: true, state: State.PLANNING });
-  const own = (id: string, depends_on: string[] = []) => ({
+  const own = (id: string, dependsOn: string[] = []) => ({
     id,
     role: "software-engineer",
     instruction: id,
-    depends_on,
+    dependsOn: dependsOn,
     files: [`${id}.py`],
   });
   const chain = { tasks: [own("a"), own("b"), own("c", ["b"]), own("d", ["a"])] };
@@ -300,7 +300,7 @@ test("test_the_state_machine_halts_for_cost_declines_at_the_done_gate_and_refuse
   const [halt] = step(
     f,
     finished("F3", Role.BUSINESS_ANALYST, SPEC, null, 99),
-    newLimits({ max_cost_usd: 10 }),
+    newLimits({ maxCostUsd: 10 }),
   );
   assert.equal((halt as { text: string }).text, "HALTED: cost 99.00 USD over limit 10.00");
   const ignored = step(new Feature("F4"), newEvent("F4", EventKind.DEPLOYED));
@@ -324,7 +324,7 @@ test("test_the_state_machine_halts_for_cost_declines_at_the_done_gate_and_refuse
   assert.throws(() => taskOf(noPlan, "api"), /feature F7 has no plan yet/);
   noPlan.state = State.EXECUTING;
   assert.throws(
-    () => step(noPlan, newEvent("F7", EventKind.APPROVED, { gate: "change", task_id: "api" })),
+    () => step(noPlan, newEvent("F7", EventKind.APPROVED, { gate: "change", taskId: "api" })),
     /feature F7 has no plan yet/,
   );
 
@@ -337,16 +337,16 @@ test("test_the_state_machine_halts_for_cost_declines_at_the_done_gate_and_refuse
   assert.equal(p.state, State.EXECUTING);
   assert.equal(taskOf(p, "api").role, Role.SOFTWARE_ENGINEER);
   assert.throws(
-    () => step(p, newEvent("F8", EventKind.REJECTED, { gate: "change", task_id: "zz" })),
+    () => step(p, newEvent("F8", EventKind.REJECTED, { gate: "change", taskId: "zz" })),
     /feature F8: its plan has no task zz/,
   );
   // approving a change the task never made throws instead of shipping nothing
   assert.throws(
-    () => step(p, newEvent("F8", EventKind.APPROVED, { gate: "change", task_id: "api" })),
+    () => step(p, newEvent("F8", EventKind.APPROVED, { gate: "change", taskId: "api" })),
     /feature F8: task api has no change to approve/,
   );
   assert.equal(p.shipped.size, 0);
-  assert.equal(p.done_tasks.size, 0);
+  assert.equal(p.doneTasks.size, 0);
   // a task event that names no task throws
   assert.throws(
     () => step(p, newEvent("F8", EventKind.APPROVED, { gate: "change" })),

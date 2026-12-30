@@ -1,6 +1,6 @@
 /** The `/` commands a chat app's bridge answers itself (`/start`, `/repo`, `/stop`, `/steer`); every other word goes to the project's `Commands`. */
 
-import type { SlipMsg } from "../../core/wire.ts";
+import type { SlipMessage } from "../../core/wire.ts";
 import { resolveReal } from "../../std/compat.ts";
 import { partition } from "../commands/part.ts";
 import { SLIP } from "../lines.ts";
@@ -9,7 +9,7 @@ import type { Account } from "./bot_file.ts";
 import type { Hub } from "./hub.ts";
 
 // ponytail: ASCII digits only (Python's isdigit also takes other scripts); widen if a user types them
-export const DIGITS = /^[0-9]+$/;
+export const ASCII_DIGITS = /^[0-9]+$/;
 
 /** What a member's DM is told for a command that is not one marked `member`. */
 const OWNER_COMMANDS = "commands are for the owner of this bot";
@@ -23,7 +23,7 @@ export interface ChatHost {
   /** words for the chat's developer, as if typed */
   speak(p: Project, chat: string, text: string): Promise<void>;
   /** the Reject reason the chat was waiting for, now dropped: its slip */
-  dropReason(chat: string): [Project, SlipMsg] | undefined;
+  dropReason(chat: string): [Project, SlipMessage] | undefined;
 }
 
 /** What a command the bridge answers itself is given. */
@@ -107,7 +107,7 @@ export class ChatCommands {
       const rows = repos.map((r, i) => `${i + 1}. ${r}${r === now ? " (now)" : ""}`);
       return `projects (\`/repo <n>\` switches):\n${rows.join("\n")}`;
     }
-    if (!DIGITS.test(arg) || Number(arg) < 1 || Number(arg) > repos.length) {
+    if (!ASCII_DIGITS.test(arg) || Number(arg) < 1 || Number(arg) > repos.length) {
       return `usage: /repo <1..${repos.length}>`;
     }
     this.hub.switch(repos[Number(arg) - 1], user);

@@ -7,7 +7,7 @@ import {
   pointOf,
   type RawArea,
   type RawPoint,
-  type Spec,
+  type ChartSpec,
 } from "../chart.ts";
 import { type Frame, legendAt, markMoved, marked, type Px } from "../chart_edits.ts";
 import {
@@ -26,8 +26,11 @@ import { pictureOf, plotly, specAt } from "../plotly.ts";
 import "../styles/data.css";
 
 /** The chart at `url` (null: none is wanted), or why it cannot be shown. */
-export function useSpec(url: string | null, kept: boolean): { spec: Spec | null; why: string } {
-  const [got, setGot] = useState<{ url: string; spec: Spec | null; why: string } | null>(null);
+export function useSpec(
+  url: string | null,
+  kept: boolean,
+): { spec: ChartSpec | null; why: string } {
+  const [got, setGot] = useState<{ url: string; spec: ChartSpec | null; why: string } | null>(null);
   useEffect(() => {
     if (url === null) return;
     let left = false;
@@ -61,7 +64,7 @@ export type ChartEdit = {
   /** what is drawn with now; null: the pointer takes hold of what is there */
   pen: Pen | null;
   /** the chart changed; one `group` is one thing to undo */
-  onSpec: (spec: Spec, group: string) => void;
+  onSpec: (spec: ChartSpec, group: string) => void;
   /** a part was clicked */
   onPart: (part: ChartPart, sides: Sides) => void;
   /** a mark was drawn */
@@ -73,7 +76,7 @@ export type ChartEdit = {
  *  part it is on, a drag moves a mark or the legend, and a pen draws; Plotly draws all of it (`chartedit.ts`). */
 export default function Chart(p: {
   title: string;
-  spec: Spec;
+  spec: ChartSpec;
   tool?: "zoom" | "select";
   pins?: readonly (Pin | null)[];
   fit?: number;
@@ -190,12 +193,12 @@ function holdOf(
   el: Drawn,
   box: HTMLElement,
   over: { current: HTMLElement | null },
-  shown: { current: Spec },
+  shown: { current: ChartSpec },
   edit: { current: ChartEdit | undefined },
 ): () => void {
   type Hold = {
     from: Px;
-    spec: Spec;
+    spec: ChartSpec;
     hit: Hit | null;
     pen: Pen | null;
     line: Px[];
@@ -258,7 +261,7 @@ function holdOf(
   const change = (h: Hold) => {
     const p = h.line[h.line.length - 1];
     const d = { x: p.x - h.from.x, y: p.y - h.from.y };
-    const to = (s: Spec) => edit.current?.onSpec(s, h.group);
+    const to = (s: ChartSpec) => edit.current?.onSpec(s, h.group);
     if (h.pen) return h.frame && to(marked(h.spec, h.pen, h.line, h.frame).spec);
     if (h.hit?.moves === "legend") {
       const l = el._fullLayout?._size;

@@ -4,16 +4,16 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { Secrets } from "../src/core/secrets.ts";
-import type { ChannelMsg } from "../src/core/wire.ts";
+import type { ChannelMessage } from "../src/core/wire.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { BotFile } from "../src/server/chat_apps/bot_file.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
-import { type Out, plainLinks } from "../src/server/chat_apps/outbox.ts";
+import { type ChatOutbox, plainLinks } from "../src/server/chat_apps/outbox.ts";
 import { TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
 import { sleep, spawn } from "../src/std/aio.ts";
-import { OSError } from "../src/std/compat.ts";
-import { BASH, EDIT, handApp, until, waiting } from "./support/hand.ts";
+import { OperatingSystemError } from "../src/std/compat.ts";
+import { BASH, EDIT, eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
 import { NullBridge, tmpDir } from "./support/helpers.ts";
 import * as slack from "./support/slack_kit.ts";
 import { CHATS, WINDOWS } from "./support/window_kit.ts";
@@ -281,7 +281,7 @@ function telegramOver(dir: string, secrets: Secrets) {
       return {
         call: async (method) => {
           if (method !== "getMe") return [];
-          if (token.startsWith("bad")) throw new OSError("Unauthorized");
+          if (token.startsWith("bad")) throw new OperatingSystemError("Unauthorized");
           return { username: `bot_${token}` };
         },
         download: async () => new Uint8Array(),
@@ -426,7 +426,7 @@ test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_do
   const read = (root?: string): string => {
     const lines = bridge.outOf("c", root).lines;
     const tr = (k: Record<string, unknown>) =>
-      ({ type: "trace", channel: "c", role: "software-engineer", ...k }) as ChannelMsg;
+      ({ type: "trace", channel: "c", role: "software-engineer", ...k }) as ChannelMessage;
     lines.call(tr({ kind: "tool_use", tool: "Read", call: "r", input: { file_path: file } }));
     return (
       lines.call(tr({ kind: "tool_result", call: "r", text: "", input: { lines: 1 } })) ?? ""
@@ -439,7 +439,7 @@ test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_do
 
   // what a chat is told in words: a line in italics, a list as it is, a fork's title, a notice without text
   const lines = bridge.outOf("c").lines;
-  const said = (m: Record<string, unknown>) => lines.call({ channel: "c", ...m } as ChannelMsg);
+  const said = (m: Record<string, unknown>) => lines.call({ channel: "c", ...m } as ChannelMessage);
   assert.equal(said({ type: "notify", text: "one line" }), "\n*one line*\n");
   assert.equal(said({ type: "notify", text: "a list\n- one\n- two" }), "\na list\n- one\n- two\n");
   assert.equal(said({ type: "notify" }), "\n**\n"); // BUG?: a notice with no text is an empty italic pair
@@ -452,10 +452,10 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
     protected override readonly limit = 10;
     readonly sent: string[] = [];
     meanwhile = "";
-    box(chat: string): Out {
+    box(chat: string): ChatOutbox {
       return this.out(chat);
     }
-    override async flush(chat: string, out: Out): Promise<void> {
+    override async flush(chat: string, out: ChatOutbox): Promise<void> {
       await super.flush(chat, out);
     }
     protected override async sendText(chat: string, text: string): Promise<void> {
@@ -474,10 +474,10 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
 
   class Sent extends NullBridge {
     readonly sent: string[] = [];
-    box(chat: string): Out {
+    box(chat: string): ChatOutbox {
       return this.out(chat);
     }
-    override async flush(chat: string, out: Out): Promise<void> {
+    override async flush(chat: string, out: ChatOutbox): Promise<void> {
       await super.flush(chat, out);
     }
     protected override async sendText(_chat: string, text: string): Promise<void> {
@@ -500,10 +500,10 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
   // a slip the app's cut leaves nothing of goes out whole
   class Whole extends NullBridge {
     readonly slipped: unknown[] = [];
-    box(chat: string): Out {
+    box(chat: string): ChatOutbox {
       return this.out(chat);
     }
-    override async flush(chat: string, out: Out): Promise<void> {
+    override async flush(chat: string, out: ChatOutbox): Promise<void> {
       await super.flush(chat, out);
     }
     protected override split(): string[] {
@@ -522,9 +522,9 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
     channel: "f1",
     gate: "spec",
     text: "the spec",
-    task_id: null,
+    taskId: null,
   };
-  const withSlip = Object.assign(whole.box("c"), { slips: [[p, ask]] as Out["slips"] });
+  const withSlip = Object.assign(whole.box("c"), { slips: [[p, ask]] as ChatOutbox["slips"] });
   await whole.flush("c", withSlip);
   assert.equal(whole.slipped.length, 1);
   assert.ok((whole.slipped[0] as string[])[0].includes("Gate `spec` · f1"));
@@ -580,7 +580,7 @@ test("test_the_tool_slips_of_every_window_have_three_buttons_steer_a_typed_messa
   for (const [name, open] of WINDOWS) {
     {
       // three buttons, each answering its call; the chat's approval covers the next call
-      const { dir, project: p, brain, turn } = handApp("always-ask");
+      const { dir, project: p, brain, turn } = toolCallerApp("always-ask");
       const win = open(dir, p);
       win.start();
       brain.plan = [BASH, ["Bash", { command: "ls" }], EDIT];
@@ -630,12 +630,12 @@ test("test_the_tool_slips_of_every_window_have_three_buttons_steer_a_typed_messa
     }
     {
       // a message typed while a tool call waits denies it and steers
-      const { dir, project: p, brain, turn } = handApp("always-ask");
+      const { dir, project: p, brain, turn } = toolCallerApp("always-ask");
       const win = open(dir, p);
       brain.plan = [BASH];
       brain.hear = true;
       const done = await turn(win.chat);
-      assert.equal(waiting(p, "tool").length, 1, name);
+      assert.equal(waitingSlips(p, "tool").length, 1, name);
       await win.say("use lint instead");
       await done.promise;
       assert.deepEqual(brain.told, ["the human sent a message instead: use lint instead"], name);
@@ -643,7 +643,7 @@ test("test_the_tool_slips_of_every_window_have_three_buttons_steer_a_typed_messa
     }
     {
       // a bridge that first follows a project is put the slips already waiting; a change left later too
-      const { dir, repo, project: p, brain, turn } = handApp("always-ask");
+      const { dir, repo, project: p, brain, turn } = toolCallerApp("always-ask");
       writeFileSync(path.join(repo, "a.txt"), "old");
       brain.writes = { "a.txt": "new" };
       brain.plan = [BASH];
@@ -676,7 +676,7 @@ test("test_a_change_slip_of_every_window_is_rejected_with_a_reason_approved_and_
   for (const [name, open] of WINDOWS) {
     {
       // Reject with a reason sends the developer back; the next change is approved with its button
-      const { dir, repo, project: p, brain, turn } = handApp();
+      const { dir, repo, project: p, brain, turn } = toolCallerApp();
       writeFileSync(path.join(repo, "a.txt"), "old");
       const win = open(dir, p);
       win.start();
@@ -693,7 +693,7 @@ test("test_a_change_slip_of_every_window_is_rejected_with_a_reason_approved_and_
       );
       await win.reject(change.buttons[1].id, "keep the old one");
       assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "old", name);
-      await until(() => brain.asked.length === 2); // the developer is sent back with the reason
+      await eventually(() => brain.asked.length === 2); // the developer is sent back with the reason
       assert.ok(brain.asked[1]?.includes("keep the old one"), `${name}: ${brain.asked.join("\n")}`);
       await win.settle();
       assert.ok(
@@ -707,11 +707,11 @@ test("test_a_change_slip_of_every_window_is_rejected_with_a_reason_approved_and_
       await win.press(win.slips().at(-1)?.buttons[0].id ?? "");
       await win.settle();
       assert.ok(win.said().includes("change #2 approved"), `${name}: ${win.said()}`);
-      assert.deepEqual(waiting(p, "change"), [], name);
+      assert.deepEqual(waitingSlips(p, "change"), [], name);
     }
     {
       // the buttons of a withdrawn change slip do not approve the bigger change put up again
-      const { dir, repo, project: p, brain, turn } = handApp();
+      const { dir, repo, project: p, brain, turn } = toolCallerApp();
       writeFileSync(path.join(repo, "a.txt"), "old");
       const win = open(dir, p);
       win.start();
@@ -726,7 +726,7 @@ test("test_a_change_slip_of_every_window_is_rejected_with_a_reason_approved_and_
       const old = await win.press(first.buttons[0].id); // answered already, not a restart's slip
       assert.equal(old.stripped, true, name);
       assert.ok(!old.told?.includes("restart"), name);
-      assert.equal(waiting(p, "change").length, 1, name); // the change nobody saw is still open
+      assert.equal(waitingSlips(p, "change").length, 1, name); // the change nobody saw is still open
       await win.press(win.slips().at(-1)?.buttons[0].id ?? ""); // the slip that shows both
       await win.settle();
       assert.ok(win.said().includes("change #1 approved"), `${name}: ${win.said()}`);

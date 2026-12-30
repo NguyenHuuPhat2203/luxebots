@@ -10,7 +10,7 @@ import {
   withEffort,
   withModel,
 } from "../model_pick.ts";
-import { ago, useDismiss } from "../shared.tsx";
+import { timeAgo, useDismiss } from "../shared.tsx";
 import type { ModelPick } from "../types.ts";
 import { useModels } from "../useModels.ts";
 import Icon from "./Icon.tsx";
@@ -176,6 +176,6 @@ export default function ModelPill(p: { pick: ModelPick; onPick: (pick: ModelPick
 }
 
 const since = (at: number) => {
-  const t = ago(at);
+  const t = timeAgo(at);
   return t === "now" ? "just now" : `${t} ago`;
 };

@@ -21,7 +21,7 @@ test("test_every_state_of_a_feature_has_its_step_its_words_and_its_face", () => 
     id: role,
     role,
     status,
-    depends_on: [],
+    dependsOn: [],
   });
   const tasks = [
     task("ai-engineer", "done"),
@@ -32,7 +32,7 @@ test("test_every_state_of_a_feature_has_its_step_its_words_and_its_face", () => 
     [at("executing", { tasks }).who, at("executing", { tasks }).works],
     ["devops-engineer", true],
   );
-  const waits = at("executing", { tasks, waiting: { gate: "change", task_id: "ui-engineer" } });
+  const waits = at("executing", { tasks, waiting: { gate: "change", taskId: "ui-engineer" } });
   assert.deepEqual([waits.who, waits.works], ["ui-engineer", undefined]);
   assert.equal(at("brand_new").say, "brand new"); // a state this page does not know
 });

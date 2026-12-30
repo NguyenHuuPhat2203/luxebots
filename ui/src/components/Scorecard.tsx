@@ -9,14 +9,14 @@ const usd = (n: number) => money(n, 2);
 const KEYS: Record<keyof CacheNumbers, string> = {
   runs: "Agent runs",
   input: "Uncached input tokens",
-  cache_read: "Read from cache",
-  cache_write: "Written to cache",
-  cache_write_1h: "Written to the hour cache",
+  cacheRead: "Read from cache",
+  cacheWrite: "Written to cache",
+  cacheWrite1h: "Written to the hour cache",
   resumed: "Resumed sessions",
   expired: "Cache expired",
   rewritten: "Rewritten tokens",
   changed: "Changed model or tools",
-  hour_net: "Hour cache would save (token equivalents)",
+  hourNet: "Hour cache would save (token equivalents)",
 };
 
 const Row = ({ k, v }: { k: string; v: ReactNode }) => (
@@ -27,7 +27,7 @@ const Row = ({ k, v }: { k: string; v: ReactNode }) => (
 );
 
 function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
-  const d = s.deployed_means;
+  const d = s.deployedMeans;
   const c = s.cache;
   return (
     <>
@@ -46,13 +46,13 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
             <dt>Open</dt>
             <dd>{s.open}</dd>
             <dt>Cost</dt>
-            <dd>{usd(s.cost_usd)}</dd>
-            {s.cost_per_change !== null && (
+            <dd>{usd(s.costUsd)}</dd>
+            {s.costPerChange !== null && (
               <>
                 <dt>Per approved change</dt>
                 <dd>
-                  {usd(s.cost_per_change)}, {s.changes_approved} approved, {s.changes_sent_back}{" "}
-                  sent back
+                  {usd(s.costPerChange)}, {s.changesApproved} approved, {s.changesSentBack} sent
+                  back
                 </dd>
               </>
             )}
@@ -60,8 +60,8 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
               <>
                 <dt>A deployed one</dt>
                 <dd>
-                  {usd(d.cost_usd)}, {d.fix_rounds.toFixed(1)} fix rounds,{" "}
-                  {(d.median_s / 3600).toFixed(1)} h to deploy (median)
+                  {usd(d.costUsd)}, {d.fixRounds.toFixed(1)} fix rounds,{" "}
+                  {(d.medianS / 3600).toFixed(1)} h to deploy (median)
                 </dd>
               </>
             )}
@@ -87,21 +87,19 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
                   <td>{w.week}</td>
                   <td>{w.started}</td>
                   <td>{w.deployed}</td>
-                  <td>
-                    {w.signed_first_pct !== null ? `${Math.round(w.signed_first_pct)}%` : "none"}
-                  </td>
-                  <td>{usd(w.avg_cost_usd)}</td>
+                  <td>{w.signedFirstPct !== null ? `${Math.round(w.signedFirstPct)}%` : "none"}</td>
+                  <td>{usd(w.avgCostUsd)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </section>
       )}
-      {s.first_answers.length > 0 && (
+      {s.firstAnswers.length > 0 && (
         <section className="card">
           <h3>Signed the first time a human was asked</h3>
           <dl className="facts">
-            {s.first_answers.map((a) => (
+            {s.firstAnswers.map((a) => (
               <Row
                 key={`${a.gate}-${a.who}`}
                 k={a.who ? `${a.gate}, ${a.who}` : a.gate}
@@ -111,21 +109,21 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
           </dl>
         </section>
       )}
-      {s.without_human.length > 0 && (
+      {s.withoutHuman.length > 0 && (
         <section className="card">
           <h3>Gates that passed without a human</h3>
           <dl className="facts">
-            {s.without_human.map((w) => (
+            {s.withoutHuman.map((w) => (
               <Row key={w.by} k={w.by} v={w.count} />
             ))}
           </dl>
         </section>
       )}
-      {s.failed_checks.length > 0 && (
+      {s.failedChecks.length > 0 && (
         <section className="card">
           <h3>Checks that failed on a coder's change</h3>
           <dl className="facts">
-            {s.failed_checks.map((c) => (
+            {s.failedChecks.map((c) => (
               <Row key={c.name} k={c.name} v={`${c.count} times`} />
             ))}
           </dl>
@@ -136,15 +134,15 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
           <h3>Changes</h3>
           <dl className="facts">
             <Row k="Made" v={s.changes.total} />
-            <Row k="Approved by the checks" v={s.changes.by_checks} />
-            <Row k="Approved by a human" v={s.changes.by_human} />
-            <Row k="Sent back" v={s.changes.sent_back} />
+            <Row k="Approved by the checks" v={s.changes.byChecks} />
+            <Row k="Approved by a human" v={s.changes.byHuman} />
+            <Row k="Sent back" v={s.changes.sentBack} />
             <Row k="Open" v={s.changes.open} />
-            <Row k="Cost" v={usd(s.changes.cost_usd)} />
-            {s.changes.cost_per_approved !== null && (
-              <Row k="Per approved change" v={usd(s.changes.cost_per_approved)} />
+            <Row k="Cost" v={usd(s.changes.costUsd)} />
+            {s.changes.costPerApproved !== null && (
+              <Row k="Per approved change" v={usd(s.changes.costPerApproved)} />
             )}
-            {s.changes.failed_checks.map((f) => (
+            {s.changes.failedChecks.map((f) => (
               <Row key={f.name} k={`Check ${f.name} failed`} v={`${f.count} times`} />
             ))}
           </dl>
@@ -165,8 +163,8 @@ function Numbers({ s }: { s: NonNullable<ScorecardBody["stats"]> }) {
                     <td>{w.week}</td>
                     <td>{w.changes}</td>
                     <td>{w.approved}</td>
-                    <td>{w.sent_back}</td>
-                    <td>{w.cost_per_approved !== null ? usd(w.cost_per_approved) : "none"}</td>
+                    <td>{w.sentBack}</td>
+                    <td>{w.costPerApproved !== null ? usd(w.costPerApproved) : "none"}</td>
                   </tr>
                 ))}
               </tbody>

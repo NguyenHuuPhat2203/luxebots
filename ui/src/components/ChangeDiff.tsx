@@ -7,11 +7,11 @@ import NotedLines, { notedPast } from "./NotedLines.tsx";
 const DIFF = 40; // diff lines before the fold, in at most 8 hunks, as in the transcript
 
 /** What the diff of the open file is: its body and its lines, or why there is none. */
-export type Shown = { file: string; body: ChangeDiffBody | null; rows: Row[]; why: string };
+export type OpenDiff = { file: string; body: ChangeDiffBody | null; rows: Row[]; why: string };
 
 /** One file's diff, whose lines take notes (`NotedLines`). */
 export default function ChangeDiff(
-  p: { shown: Shown } & Omit<ComponentProps<typeof NotedLines>, "file" | "rows">,
+  p: { shown: OpenDiff } & Omit<ComponentProps<typeof NotedLines>, "file" | "rows">,
 ) {
   const [more, setMore] = useState(false);
   const { shown, ...on } = p;

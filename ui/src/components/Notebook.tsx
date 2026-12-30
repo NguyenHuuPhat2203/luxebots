@@ -1,5 +1,5 @@
 import { type ReactNode, useMemo, useState } from "react";
-import type { ChannelMsg } from "../../../src/core/wire.ts";
+import type { ChannelMessage } from "../../../src/core/wire.ts";
 import { askText } from "../ask_text.ts";
 import { Path } from "../blocks/Frame.tsx";
 import type { Draft } from "../composer.ts";
@@ -23,7 +23,7 @@ export default function Notebook(p: {
   file: string;
   /** the switch to the file's text */
   views: ReactNode;
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
   onSend: (draft: Draft) => void;
 }) {
   const { chat, file } = p;

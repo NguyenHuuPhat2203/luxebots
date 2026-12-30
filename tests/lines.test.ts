@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { ChannelMsg as Channel } from "../src/core/wire.ts";
+import type { ChannelMessage as Channel } from "../src/core/wire.ts";
 import {
   chatId,
   editorContext,
@@ -11,7 +11,7 @@ import {
   lastUserText,
 } from "../src/server/editor/messages.ts";
 import { Calls, fmtBytes, fmtDur, fmtTok, Lines } from "../src/server/lines.ts";
-import { fmtBytes as webBytes, fmtDur as webDur } from "../ui/src/blocks.ts";
+import { formatBytes as webBytes, formatDuration as webDur } from "../ui/src/blocks.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: messages are JSON, as the editor sends them
@@ -44,7 +44,7 @@ test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate"
       type: "state" as const,
       channel: "e7b1dd97",
       state: "spec_drafting",
-      cost_usd: 0,
+      costUsd: 0,
     };
     assert.equal(lines.call({ ...state, channel: "0ther000", chat: "web:9" }), null);
     assert.ok(lines.call({ ...state, chat: "" }) === null);
@@ -57,7 +57,7 @@ test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate"
       channel: "e7b1dd97",
       gate: "spec",
       text: "title: T",
-      task_id: null,
+      taskId: null,
     };
     const seq = [
       t({ kind: "delta", text: "", input: { start: true } }),
@@ -66,7 +66,7 @@ test("test_a_feature_agent_shows_as_one_start_and_one_finish_line_then_its_gate"
       t({ kind: "tool_use", tool: "Read", text: "calc.py" }),
       t({ kind: "tool_result", text: "def add(): ..." }),
       t({ kind: "tool_use", tool: "Glob", text: "*.py" }),
-      t({ kind: "result", text: "title: T", input: { cost_usd: 0.012, duration_ms: 9400 } }),
+      t({ kind: "result", text: "title: T", input: { costUsd: 0.012, durationMs: 9400 } }),
       ask,
     ];
     const out = show(lines, seq);
@@ -109,7 +109,7 @@ test("test_lines_hide_tool_json_and_repeated_text_and_give_a_chat_app_short_tool
         call: "t1",
         input: { file_path: "calc.py" },
       }),
-      tr("tool_result", { call: "t1", text: "x", input: { lines: 12, duration_ms: 400 } }),
+      tr("tool_result", { call: "t1", text: "x", input: { lines: 12, durationMs: 400 } }),
       tr("result", { text: "$0.01" }),
       tr("text", { text: "elsewhere" }, "business-analyst", "f1"),
     ];
@@ -129,9 +129,9 @@ test("test_lines_hide_tool_json_and_repeated_text_and_give_a_chat_app_short_tool
     const seq = [
       tr("delta", { text: "", input: { start: true, thinking: true } }),
       tr("delta", { text: "secret thoughts", input: { thinking: true } }),
-      tr("text", { text: "secret thoughts, kept", input: { thinking: true, duration_ms: 900 } }),
+      tr("text", { text: "secret thoughts, kept", input: { thinking: true, durationMs: 900 } }),
       tr("tool_use", { tool: "Bash", text: long, call: "c1", input: { command: long } }),
-      tr("tool_result", { text: long, call: "c1", input: { total_lines: 900, clip: "tail" } }),
+      tr("tool_result", { text: long, call: "c1", input: { totalLines: 900, clip: "tail" } }),
       tr("tool_use", { tool: "Edit", text: long, call: "c2", input: { file_path: "a.ts" } }),
       tr("diff", { text: long, call: "c2", input: { file: "a.ts", add: 1, del: 0 } }),
     ];
@@ -263,7 +263,7 @@ test("test_an_editor_conversation_is_one_chat_whose_agent_mode_and_ask_mode_word
     const msg = { role: "user", content: [{ type: "text", text: "lỗi này" }, png, web] };
     const [img, ...rest] = images([msg]);
     assert.equal(rest.length, 0);
-    assert.deepEqual([img.media_type, img.data], ["image/png", "iVBOR"]);
+    assert.deepEqual([img.mediaType, img.data], ["image/png", "iVBOR"]);
   }
 
   {
@@ -295,7 +295,7 @@ test("test_an_editor_conversation_is_one_chat_whose_agent_mode_and_ask_mode_word
         kind: "tool_result",
         text: "ok",
         call: "d3",
-        input: { tool_uses: 3, total_tokens: 32100, duration_ms: 88000 },
+        input: { toolUses: 3, totalTokens: 32100, durationMs: 88000 },
       }),
     ];
     assert.equal(
@@ -346,14 +346,14 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
       [
         "Read",
         { file_path: "a.ts" },
-        { lines: 58, duration_ms: 400 },
+        { lines: 58, durationMs: 400 },
         {},
         "[+] Read a.ts - 58 lines - 400ms",
       ],
       [
         "Read",
         { file_path: "a.ts" },
-        { lines: 20, from_line: 11, total: 90 },
+        { lines: 20, fromLine: 11, total: 90 },
         {},
         "[+] Read a.ts - lines 11-30 of 90",
       ],
@@ -390,7 +390,7 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
       [
         "Edit",
         { file_path: "a.ts" },
-        { add: 4, del: 1, duration_ms: 1200 },
+        { add: 4, del: 1, durationMs: 1200 },
         { kind: "diff" },
         "[+] Edit a.ts - +4 -1 - 1.2s",
       ],
@@ -418,7 +418,7 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
       [
         "Bash",
         { description: "Run tests", command: "npm test" },
-        { view: { glance: "38 passed" }, duration_ms: 88000 },
+        { view: { glance: "38 passed" }, durationMs: 88000 },
         {},
         "[+] Bash Run tests - 38 passed - 1m28s",
       ],
@@ -426,21 +426,15 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
       [
         "Bash",
         { command: "sleep 99" },
-        { background_id: "b1" },
+        { backgroundId: "b1" },
         {},
         "[+] Bash sleep 99 - in background",
       ],
-      [
-        "Bash",
-        { command: "sleep 99" },
-        { timed_out_ms: 5000 },
-        {},
-        "[+] Bash sleep 99 - timed out",
-      ],
+      ["Bash", { command: "sleep 99" }, { timedOutMs: 5000 }, {}, "[+] Bash sleep 99 - timed out"],
       [
         "WebFetch",
         { url: "https://a.com/x" },
-        { http_status: 200, bytes: 2048 },
+        { httpStatus: 200, bytes: 2048 },
         {},
         "[+] WebFetch https://a.com/x - 200 2.0 KB",
       ],
@@ -463,7 +457,7 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
         {},
         "[+] TodoWrite - 2/3 done",
       ],
-      ["mcp__x__find", { query: "q" }, { duration_ms: 184 }, {}, "[+] mcp__x__find q - 184ms"],
+      ["mcp__x__find", { query: "q" }, { durationMs: 184 }, {}, "[+] mcp__x__find q - 184ms"],
     ];
     for (const [tool, args, result, opt, want] of rows) {
       assert.equal(call(tool, args, result, opt), `\n\`${want}\`\n`, tool);
@@ -474,28 +468,28 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
     call(
       "Bash",
       { description: "Build" },
-      { is_error: true, exit_code: 2, duration_ms: 400 },
+      { isError: true, exitCode: 2, durationMs: 400 },
       { text: "\nmake: *** failed\nmore" },
     ),
     "\n`[-] Bash Build - exit 2 - make: *** failed - 400ms`\n",
   );
   assert.equal(
-    call("Bash", { description: "Build" }, { is_error: true, exit_note: "killed" }, { text: "x" }),
+    call("Bash", { description: "Build" }, { isError: true, exitNote: "killed" }, { text: "x" }),
     "\n`[-] Bash Build - killed - x`\n",
   );
   assert.equal(
-    call("Bash", { description: "Build" }, { is_error: true }, { text: "y".repeat(200) }),
+    call("Bash", { description: "Build" }, { isError: true }, { text: "y".repeat(200) }),
     `\n\`[-] Bash Build - failed - ${"y".repeat(80)}\`\n`,
   );
   assert.equal(
-    call("Read", { file_path: "gone.ts" }, { is_error: true }, { text: "File not found" }),
+    call("Read", { file_path: "gone.ts" }, { isError: true }, { text: "File not found" }),
     "\n`[-] Read gone.ts - File not found`\n",
   );
 
   {
     // a stopped call and a call the turn ended on are marked stopped
     assert.equal(
-      call("Bash", { description: "Serve" }, { interrupted: true, duration_ms: 3000 }),
+      call("Bash", { description: "Serve" }, { interrupted: true, durationMs: 3000 }),
       "\n`[#] Bash Serve - 3.0s`\n",
     );
     const tr = (k: Msg): Channel =>
@@ -532,7 +526,7 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
           kind: "tool_result",
           call: "s1",
           text: "ok",
-          input: { tool_uses: 5, total_tokens: 950, duration_ms: 1200 },
+          input: { toolUses: 5, totalTokens: 950, durationMs: 1200 },
         }),
       ]),
       "\n`[+] scout: Map the repo - 5 tools - 950 tok - 1.2s`\n",
@@ -541,8 +535,8 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
     assert.equal(
       show(lines, [
         use("s2", "Kill me"),
-        tr({ kind: "task", call: "s2", text: "", input: { status: "killed", tool_uses: 1 } }),
-        tr({ kind: "tool_result", call: "s2", text: "", input: { duration_ms: 90 } }),
+        tr({ kind: "task", call: "s2", text: "", input: { status: "killed", toolUses: 1 } }),
+        tr({ kind: "tool_result", call: "s2", text: "", input: { durationMs: 90 } }),
       ]),
       "\n`[#] scout: Kill me - 1 tools - 90ms`\n",
     );
@@ -552,7 +546,7 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
         use("s3", "Long job"),
         tr({ kind: "task", call: "s3", text: "", input: { status: "running" } }),
         tr({ kind: "tool_result", call: "s3", text: "launched", input: { async: true } }),
-        tr({ kind: "task", call: "s3", text: "", input: { status: "running", tool_uses: 2 } }),
+        tr({ kind: "task", call: "s3", text: "", input: { status: "running", toolUses: 2 } }),
       ]),
       "\n`[/] scout: Long job - in background`\n",
     );
@@ -562,7 +556,7 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
           kind: "task",
           call: "s3",
           text: "done",
-          input: { status: "completed", tool_uses: 9, total_tokens: 32100, duration_ms: 61000 },
+          input: { status: "completed", toolUses: 9, totalTokens: 32100, durationMs: 61000 },
         }),
       ]),
       "\n`[+] scout: Long job - 9 tools - 32.1K tok - 1m01s`\n",
@@ -625,7 +619,7 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
   }
   // a newline in a description does not break the inline code
   assert.equal(
-    call("Bash", { description: "Run\nthe tests" }, { duration_ms: 5 }),
+    call("Bash", { description: "Run\nthe tests" }, { durationMs: 5 }),
     "\n`[+] Bash Run the tests - 5ms`\n",
   );
   assert.equal(
@@ -638,9 +632,9 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
     const tr = (k: Msg): Channel => loose({ type: "trace", channel: "", role: "reviewer", ...k });
     const out = show(new Lines(new Set()), [
       tr({ kind: "tool_use", tool: "Bash", call: "x", text: "ls -la\nmore" }),
-      tr({ kind: "tool_result", call: "x", text: "boom", input: { is_error: true, exit_code: 2 } }),
+      tr({ kind: "tool_result", call: "x", text: "boom", input: { isError: true, exitCode: 2 } }),
       tr({ kind: "tool_use", tool: "WebSearch", call: "w", text: "node 24" }),
-      tr({ kind: "tool_result", call: "w", text: "", input: { duration_ms: 300 } }),
+      tr({ kind: "tool_result", call: "w", text: "", input: { durationMs: 300 } }),
     ]);
     assert.equal(out, "\n`[-] Bash ls -la - exit 2 - boom`\n\n`[+] WebSearch node 24 - 300ms`\n");
   }
@@ -670,8 +664,8 @@ test("test_calls_kept_between_requests_end_in_a_line_and_a_result_never_seen_pri
     const second = new Lines(new Set(), { calls });
     assert.equal(
       show(second, [
-        tr({ kind: "tool_result", call: "b", text: "", input: { duration_ms: 90 } }),
-        tr({ kind: "task", call: "a", text: "", input: { status: "completed", tool_uses: 2 } }),
+        tr({ kind: "tool_result", call: "b", text: "", input: { durationMs: 90 } }),
+        tr({ kind: "task", call: "a", text: "", input: { status: "completed", toolUses: 2 } }),
       ]),
       "\n`[+] Bash Build - 90ms`\n\n`[+] scout: Map - 2 tools`\n",
     );
@@ -689,14 +683,14 @@ test("test_calls_kept_between_requests_end_in_a_line_and_a_result_never_seen_pri
           tool: "Read",
           call: "z",
           text: "",
-          input: { lines: 4, duration_ms: 12 },
+          input: { lines: 4, durationMs: 12 },
         }),
       ]),
       "\n`[+] Read - 4 lines - 12ms`\n",
     );
     assert.equal(
       show(lines, [
-        tr({ kind: "tool_result", call: "y", text: "bad\nmore", input: { is_error: true } }),
+        tr({ kind: "tool_result", call: "y", text: "bad\nmore", input: { isError: true } }),
       ]),
       "\n`[-] tool - bad`\n",
     );
@@ -827,7 +821,7 @@ test("test_prose_that_imitates_a_tool_line_is_left_as_prose_and_a_real_one_is_ke
       ...said("`[+] Bash fake - 1 passed`\n"),
       tr("text", { text: "`[+] Bash fake - 1 passed`\n" }),
       tr("tool_use", { tool: "Read", text: "a.ts", call: "t1", input: { file_path: "a.ts" } }),
-      tr("tool_result", { call: "t1", text: "x", input: { lines: 3, duration_ms: 400 } }),
+      tr("tool_result", { call: "t1", text: "x", input: { lines: 3, durationMs: 400 } }),
     ]);
     assert.equal(out, "`(+) Bash fake - 1 passed`\n\n`[+] Read a.ts - 3 lines - 400ms`\n");
   }

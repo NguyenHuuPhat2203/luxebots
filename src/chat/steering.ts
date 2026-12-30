@@ -6,7 +6,7 @@
  * developer run.
  */
 import { randomUUID } from "node:crypto";
-import { type Image, INSTRUCTION, type Steer } from "../core/domain.ts";
+import { type Attachment, INSTRUCTION_READ, type Steer } from "../core/domain.ts";
 import { Queue } from "../std/aio.ts";
 
 /** Where `delivered` is said: `Humans` is one. */
@@ -15,7 +15,7 @@ export interface Reports {
 }
 
 /** The tool calls that wait for a human: a message typed to the developer denies them (`Approvals` is one). */
-export interface Waiting {
+export interface WaitingCalls {
   denyForText(chat: string, text: string): void;
 }
 
@@ -23,11 +23,11 @@ export interface Waiting {
 export interface Unread {
   id: string;
   text: string;
-  images: Image[];
+  images: Attachment[];
 }
 
 /** What one developer run of a chat hears. */
-export class Heard {
+export class RunInbox {
   private readonly queue = new Queue<Steer>();
   /** ids of the harness's own notes in the queue: not the human's, so never `pending`, never carried on */
   private readonly notes = new Set<string>();
@@ -88,8 +88,8 @@ export class Heard {
   }
 
   /** The model's stream took message `id`, or (`INSTRUCTION`) answered the instruction itself. */
-  delivered(id: string | typeof INSTRUCTION): void {
-    if (id === INSTRUCTION) this.instructionRead();
+  delivered(id: string | typeof INSTRUCTION_READ): void {
+    if (id === INSTRUCTION_READ) this.instructionRead();
     else if (this.pending.delete(id)) this.reports.delivered(this.chat, id);
   }
 
@@ -106,9 +106,9 @@ export class Heard {
 
 export class Steering {
   private readonly reports: Reports;
-  private readonly waiting: Waiting;
+  private readonly waiting: WaitingCalls;
   /** a chat's developer at work, listening: what the human types goes to it (`tell`) */
-  private readonly listening = new Map<string, Heard>();
+  private readonly listening = new Map<string, RunInbox>();
   /** steers drained at the end of a run into the chat's next turn, until its developer run has them in `pending` */
   private readonly carried = new Map<string, Steer[]>();
   /**
@@ -117,16 +117,16 @@ export class Steering {
    */
   private readonly words = new Map<string, string[]>();
 
-  constructor(reports: Reports, waiting: Waiting) {
+  constructor(reports: Reports, waiting: WaitingCalls) {
     this.reports = reports;
     this.waiting = waiting;
   }
 
   /** A developer run of `chat` begins to listen; the steers carried over from its last run are its instruction. */
-  listen(chat: string): Heard {
+  listen(chat: string): RunInbox {
     const carried = this.carried.get(chat) ?? [];
     this.carried.delete(chat);
-    const heard = new Heard(chat, carried, this.reports);
+    const heard = new RunInbox(chat, carried, this.reports);
     this.listening.set(chat, heard);
     return heard;
   }
@@ -136,7 +136,7 @@ export class Steering {
    * before it started) has heard it all: the steers that were it were heard. Not after a Stop
    * (`stopped`), which has given them back.
    */
-  leave(chat: string, heard: Heard, stopped: boolean): void {
+  leave(chat: string, heard: RunInbox, stopped: boolean): void {
     this.listening.delete(chat);
     if (!stopped) heard.instructionRead();
   }
@@ -145,7 +145,7 @@ export class Steering {
    * What the run's stream left in the queue, told after it had read its last message: they go
    * to the chat's next turn, and are that turn's `pending` until its model has read them.
    */
-  async carry(chat: string, heard: Heard): Promise<Steer[]> {
+  async carry(chat: string, heard: RunInbox): Promise<Steer[]> {
     const left = await heard.drain();
     if (left.length > 0) this.carried.set(chat, left);
     return left;
@@ -166,7 +166,11 @@ export class Steering {
    * false: nobody is listening. The tool calls that wait are denied with it: the human answered
    * in words, and the model learns why.
    */
-  tell(chat: string, text: string, opts: { id?: string; images?: readonly Image[] } = {}): boolean {
+  tell(
+    chat: string,
+    text: string,
+    opts: { id?: string; images?: readonly Attachment[] } = {},
+  ): boolean {
     const s = this.listening.get(chat);
     if (s === undefined) return false;
     s.put({ id: opts.id ?? randomUUID(), text, images: opts.images ?? [] });

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { UsageBody } from "../../../src/core/wire.ts";
-import { call } from "../api.ts";
+import { request } from "../api.ts";
 import { useDismiss } from "../shared.tsx";
-import { memory, percent, shortOf } from "../machine_usage.ts";
+import { memory, percent, memoryHog } from "../machine_usage.ts";
 import Icon from "./Icon.tsx";
 
 const EVERY_MS = 3000;
@@ -16,7 +16,7 @@ export function useUsage(on: boolean): UsageBody | null {
     let timer = 0;
     const look = async () => {
       if (!document.hidden) {
-        const r = await call<UsageBody | null>("/api/usage");
+        const r = await request<UsageBody | null>("/api/usage");
         if (over) return;
         setUsage(r.ok ? r.body : null);
       }
@@ -44,7 +44,7 @@ export function UsageChip({ usage: u }: { usage: UsageBody }) {
     <span className="usage" ref={box}>
       <button
         type="button"
-        className={shortOf(u) ? "short" : undefined}
+        className={memoryHog(u) ? "short" : undefined}
         aria-expanded={open}
         title="What the agents use of this computer"
         onClick={() => setOpen(!open)}
@@ -94,9 +94,9 @@ export function UsageChip({ usage: u }: { usage: UsageBody }) {
 }
 
 /** Over the composer, when a command of the agents is about to fill the machine's memory. */
-export function LowMemory({ usage: u }: { usage: UsageBody | null }) {
+export function LowMemoryWarning({ usage: u }: { usage: UsageBody | null }) {
   const [shut, setShut] = useState(false);
-  const one = u && shortOf(u);
+  const one = u && memoryHog(u);
   if (!u || !one || shut) return null;
   return (
     <div className="low-memory" role="status">

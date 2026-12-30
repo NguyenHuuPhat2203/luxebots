@@ -36,6 +36,8 @@ export function readBox(raw: string | null): Box | null {
 }
 
 /** The left column's width: as it starts, and how far it goes. */
-export const SIDE = { start: 324, least: 230, most: 560 } as const;
+export const TASK_LIST_WIDTH = { start: 324, least: 230, most: 560 } as const;
 export const sideWidth = (px: number) =>
-  Number.isFinite(px) ? Math.round(Math.max(SIDE.least, Math.min(px, SIDE.most))) : SIDE.start;
+  Number.isFinite(px)
+    ? Math.round(Math.max(TASK_LIST_WIDTH.least, Math.min(px, TASK_LIST_WIDTH.most)))
+    : TASK_LIST_WIDTH.start;

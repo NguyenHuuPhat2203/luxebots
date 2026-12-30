@@ -5,19 +5,19 @@ import path from "node:path";
 import { memoryFiles } from "../../core/home.ts";
 import { hash, OUTSIDE } from "../../core/notes_journal.ts";
 import type { MemoryBody, NoteVersion } from "../../core/wire.ts";
-import type { Outcome } from "../../memory/index.ts";
+import type { WriteOutcome } from "../../memory/index.ts";
 import { readText } from "../../std/compat.ts";
-import { BadRequest, field, type Req, type Route, sendJson } from "../http.ts";
+import { BadRequest, field, type HttpRoute, type Req, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
 /** What a fact route answers: 404 for a fact that is not there, else the graph's own words. */
-function factAnswer(res: ServerResponse, outcome: Outcome): void {
+function factAnswer(res: ServerResponse, outcome: WriteOutcome): void {
   if (outcome.id === null) sendJson(res, { error: outcome.text }, 404);
   else sendJson(res, { ok: true, said: outcome.text });
 }
 
-export function memoryRoutes(s: Pick<Server, "projects">): Route[] {
+export function memoryRoutes(s: Pick<Server, "projects">): HttpRoute[] {
   const cur = (req: Req): Project => s.projects.of(req);
 
   /**

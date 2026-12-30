@@ -13,13 +13,13 @@ export class Finish {
   private readonly limits: Limits;
   /** a company server: the repo is not on this disk, so no record is written */
   private readonly remote: boolean;
-  private readonly notify: (feature_id: string, text: string) => Promise<void>;
+  private readonly notify: (featureId: string, text: string) => Promise<void>;
 
   constructor(opts: {
     repos: Partial<Record<Role, string>>;
     limits: Limits;
     remote: boolean;
-    notify: (feature_id: string, text: string) => Promise<void>;
+    notify: (featureId: string, text: string) => Promise<void>;
   }) {
     this.repos = opts.repos;
     this.limits = opts.limits;
@@ -31,9 +31,9 @@ export class Finish {
    * The files a feature's tasks kept for an undo: none is coming once it is deployed, or when
    * it starts over.
    */
-  dropUndo(feature_id: string): void {
+  dropUndo(featureId: string): void {
     for (const root of new Set(Object.values(this.repos))) {
-      rmSync(path.join(projectDir(root), "undo", feature_id), { recursive: true, force: true });
+      rmSync(path.join(projectDir(root), "undo", featureId), { recursive: true, force: true });
     }
   }
 

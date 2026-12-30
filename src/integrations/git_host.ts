@@ -51,7 +51,7 @@ export class GitHostError extends Error {
 }
 
 /** The host did not answer at all (no network, the time limit): another try may pass. */
-export class HostDown extends GitHostError {
+export class HostDownError extends GitHostError {
   override name = "HostDown";
 
   override get transient(): boolean {
@@ -111,11 +111,11 @@ export interface HostComment {
   readonly number: number;
   readonly on: "issue" | "pr";
   readonly author: string;
-  readonly author_id: number | null;
+  readonly authorId: number | null;
   /** GitHub's `author_association` (OWNER, MEMBER, NONE, ...); null: the host has none */
   readonly association: string | null;
   readonly body: string;
-  readonly created_at: string;
+  readonly createdAt: string;
   /** a review that asks for changes; null: any other comment */
   readonly review: "changes_requested" | null;
   readonly url: string;
@@ -239,13 +239,13 @@ export function parseRemote(
   return null;
 }
 
-type JsonObj = Record<string, unknown>;
+type JsonObject = Record<string, unknown>;
 
-function asObj(v: unknown, label: string): JsonObj {
+function asObj(v: unknown, label: string): JsonObject {
   if (typeof v !== "object" || v === null || Array.isArray(v)) {
     throw new GitHostError(`unexpected ${label} response`);
   }
-  return v as JsonObj;
+  return v as JsonObject;
 }
 
 function strOrNull(v: unknown): string | null {
@@ -259,12 +259,12 @@ function safeHttpUrl(v: unknown): string {
 
 function nestedStr(obj: unknown, key: string): string | null {
   if (typeof obj !== "object" || obj === null || Array.isArray(obj)) return null;
-  return strOrNull((obj as JsonObj)[key]);
+  return strOrNull((obj as JsonObject)[key]);
 }
 
 function nestedNum(obj: unknown, key: string): number | null {
   if (typeof obj !== "object" || obj === null || Array.isArray(obj)) return null;
-  const v = (obj as JsonObj)[key];
+  const v = (obj as JsonObject)[key];
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
@@ -275,7 +275,7 @@ function trailingNumber(url: unknown): number | null {
 }
 
 /** A comment written on a line of the diff, with where: its text alone does not say. */
-const onLine = (file: string | null, line: number | null, body: string): string =>
+const withLineLocation = (file: string | null, line: number | null, body: string): string =>
   file === null ? body : `\`${file}${line === null ? "" : `:${line}`}\`: ${body}`;
 
 /** What GitHub calls the permission levels that may write. */
@@ -291,7 +291,7 @@ interface Api {
 }
 
 /** One JSON request to a host's API: what it answered, or a `GitHostError` that holds no token. */
-async function call(api: Api, pathname: string, init: RequestInit = {}): Promise<unknown> {
+async function callApi(api: Api, pathname: string, init: RequestInit = {}): Promise<unknown> {
   const headers = new Headers(api.headers);
   if (init.body !== undefined) headers.set("Content-Type", "application/json");
   let res: Response;
@@ -308,13 +308,13 @@ async function call(api: Api, pathname: string, init: RequestInit = {}): Promise
         `${new URL(api.base).host} answered with a redirect: the project moved, update the repo's remote`,
       );
     }
-    throw new HostDown(`${api.name} request failed: ${scrubToken(errorText(e), api.token)}`);
+    throw new HostDownError(`${api.name} request failed: ${scrubToken(errorText(e), api.token)}`);
   }
   if (!res.ok) {
     let body = "";
     try {
       const text = (await res.text()).trim();
-      body = scrubToken(said(text).slice(0, 300), api.token);
+      body = scrubToken(errorMessageOf(text).slice(0, 300), api.token);
     } catch {
       // an error body that cannot be read: the status says enough
     }
@@ -392,7 +392,7 @@ async function toldJobs(
 }
 
 /** What an error body says: the `message` both hosts answer in JSON (GitHub `Bad credentials`, GitLab `401 Unauthorized`), else the body itself. */
-function said(text: string): string {
+function errorMessageOf(text: string): string {
   try {
     const m = (JSON.parse(text) as { message?: unknown }).message;
     return typeof m === "string" ? m : text;
@@ -458,9 +458,9 @@ export class GitLabHost implements GitHost {
       state,
       branch: String(d.source_branch ?? ""),
       base: String(d.target_branch ?? ""),
-      merged_by: mergedBy,
-      merged_at: strOrNull(d.merged_at),
-      merge_commit: strOrNull(d.merge_commit_sha),
+      mergedBy,
+      mergedAt: strOrNull(d.merged_at),
+      mergeCommit: strOrNull(d.merge_commit_sha),
     };
   }
 
@@ -470,7 +470,7 @@ export class GitLabHost implements GitHost {
       source_branch: branch,
       target_branch: base,
     });
-    const data = await call(this.api, `${this.project}/merge_requests?${qs.toString()}`);
+    const data = await callApi(this.api, `${this.project}/merge_requests?${qs.toString()}`);
     if (!Array.isArray(data) || data.length === 0) return null;
     return this.mapMR(data[0]);
   }
@@ -488,7 +488,7 @@ export class GitLabHost implements GitHost {
     if (input.labels && input.labels.length > 0) {
       payload.labels = input.labels.join(",");
     }
-    const data = await call(this.api, `${this.project}/merge_requests`, {
+    const data = await callApi(this.api, `${this.project}/merge_requests`, {
       method: "POST",
       body: JSON.stringify(payload),
     });
@@ -496,23 +496,26 @@ export class GitLabHost implements GitHost {
   }
 
   async getPR(number: number): Promise<FeaturePR> {
-    return this.mapMR(await call(this.api, `${this.project}/merge_requests/${number}`));
+    return this.mapMR(await callApi(this.api, `${this.project}/merge_requests/${number}`));
   }
 
   async description(number: number): Promise<string> {
-    const d = await call(this.api, `${this.project}/merge_requests/${number}`);
+    const d = await callApi(this.api, `${this.project}/merge_requests/${number}`);
     return strOrNull(asObj(d, "GitLab MR").description) ?? "";
   }
 
   async setDescription(number: number, text: string): Promise<void> {
-    await call(this.api, `${this.project}/merge_requests/${number}`, {
+    await callApi(this.api, `${this.project}/merge_requests/${number}`, {
       method: "PUT",
       body: JSON.stringify({ description: text }),
     });
   }
 
   async health(number: number): Promise<PRHealth> {
-    const d = asObj(await call(this.api, `${this.project}/merge_requests/${number}`), "GitLab MR");
+    const d = asObj(
+      await callApi(this.api, `${this.project}/merge_requests/${number}`),
+      "GitLab MR",
+    );
     const p = d.head_pipeline;
     // just after a push it is still the pipeline of the commit before; one of the merged result has a commit of its own
     const own = nestedStr(p, "sha") === d.sha || nestedStr(p, "ref")?.endsWith("/merge") === true;
@@ -534,7 +537,7 @@ export class GitLabHost implements GitHost {
     const jobs: Parameters<typeof toldJobs>[1][number][] = [];
     for (const { id } of runs) {
       const q = "scope[]=failed&per_page=100";
-      const data = await call(this.api, `${this.project}/pipelines/${id}/jobs?${q}`);
+      const data = await callApi(this.api, `${this.project}/pipelines/${id}/jobs?${q}`);
       if (!Array.isArray(data)) throw new GitHostError("unexpected GitLab jobs response");
       for (const d of data.map((x) => asObj(x, "GitLab job"))) {
         if (d.allow_failure === true) continue;
@@ -558,7 +561,7 @@ export class GitLabHost implements GitHost {
       sort: "asc",
       per_page: "100",
     }).toString();
-    const events = await call(this.api, `${this.project}/events?${qs}`);
+    const events = await callApi(this.api, `${this.project}/events?${qs}`);
     if (!Array.isArray(events)) throw new GitHostError("unexpected GitLab events response");
     const out: HostComment[] = [];
     for (const e of events) {
@@ -580,26 +583,26 @@ export class GitLabHost implements GitHost {
         number,
         on,
         author: nestedStr(note.author, "username") ?? "",
-        author_id: nestedNum(note.author, "id"),
+        authorId: nestedNum(note.author, "id"),
         association: null,
-        body: onLine(
+        body: withLineLocation(
           nestedStr(note.position, "new_path"),
           nestedNum(note.position, "new_line"),
           typeof note.body === "string" ? note.body : "",
         ),
-        created_at: created,
+        createdAt: created,
         review: null,
         url: `${this.web}/-/${on === "issue" ? "issues" : "merge_requests"}/${number}#note_${note.id}`,
       });
     }
-    return out.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    return out.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   }
 
   async canWrite(c: HostComment): Promise<boolean> {
-    if (c.author_id === null) return false;
+    if (c.authorId === null) return false;
     try {
       const d = asObj(
-        await call(this.api, `${this.project}/members/all/${c.author_id}`),
+        await callApi(this.api, `${this.project}/members/all/${c.authorId}`),
         "GitLab member",
       );
       return Number(d.access_level) >= 30; // developer
@@ -610,7 +613,7 @@ export class GitLabHost implements GitHost {
   }
 
   async issue(number: number): Promise<HostIssue> {
-    const d = asObj(await call(this.api, `${this.project}/issues/${number}`), "GitLab issue");
+    const d = asObj(await callApi(this.api, `${this.project}/issues/${number}`), "GitLab issue");
     return {
       title: strOrNull(d.title) ?? "",
       body: typeof d.description === "string" ? d.description : "",
@@ -620,7 +623,7 @@ export class GitLabHost implements GitHost {
 
   async comment(number: number, on: "issue" | "pr", body: string): Promise<void> {
     const kind = on === "issue" ? "issues" : "merge_requests";
-    await call(this.api, `${this.project}/${kind}/${number}/notes`, {
+    await callApi(this.api, `${this.project}/${kind}/${number}/notes`, {
       method: "POST",
       body: JSON.stringify({ body }),
     });
@@ -631,8 +634,8 @@ export class GitLabHost implements GitHost {
 const FAILED = ["failure", "timed_out", "startup_failure"];
 
 /** A comment on a line of a GitHub diff; `original_line` when the line is gone since. */
-const lineComment = (d: JsonObj): string =>
-  onLine(
+const lineComment = (d: JsonObject): string =>
+  withLineLocation(
     strOrNull(d.path),
     nestedNum(d, "line") ?? nestedNum(d, "original_line"),
     typeof d.body === "string" ? d.body : "",
@@ -665,9 +668,9 @@ export class GitHubHost implements GitHost {
       state,
       branch: nestedStr(d.head, "ref") ?? "",
       base: nestedStr(d.base, "ref") ?? "",
-      merged_by: nestedStr(d.merged_by, "login"),
-      merged_at: strOrNull(d.merged_at),
-      merge_commit: strOrNull(d.merge_commit_sha),
+      mergedBy: nestedStr(d.merged_by, "login"),
+      mergedAt: strOrNull(d.merged_at),
+      mergeCommit: strOrNull(d.merge_commit_sha),
     };
   }
 
@@ -677,13 +680,13 @@ export class GitHubHost implements GitHost {
       head: `${this.owner}:${branch}`,
       base,
     });
-    const data = await call(this.api, `${this.repo}/pulls?${qs.toString()}`);
+    const data = await callApi(this.api, `${this.repo}/pulls?${qs.toString()}`);
     if (!Array.isArray(data) || data.length === 0) return null;
     return this.mapPR(data[0]);
   }
 
   async createPR(input: CreatePRInput): Promise<FeaturePR> {
-    const data = await call(this.api, `${this.repo}/pulls`, {
+    const data = await callApi(this.api, `${this.repo}/pulls`, {
       method: "POST",
       body: JSON.stringify({
         title: input.title,
@@ -696,7 +699,7 @@ export class GitHubHost implements GitHost {
     const pr = this.mapPR(data);
     if (input.labels && input.labels.length > 0) {
       try {
-        await call(this.api, `${this.repo}/issues/${pr.number}/labels`, {
+        await callApi(this.api, `${this.repo}/issues/${pr.number}/labels`, {
           method: "POST",
           body: JSON.stringify({ labels: [...input.labels] }),
         });
@@ -708,16 +711,16 @@ export class GitHubHost implements GitHost {
   }
 
   async getPR(number: number): Promise<FeaturePR> {
-    return this.mapPR(await call(this.api, `${this.repo}/pulls/${number}`));
+    return this.mapPR(await callApi(this.api, `${this.repo}/pulls/${number}`));
   }
 
   async description(number: number): Promise<string> {
-    const d = await call(this.api, `${this.repo}/pulls/${number}`);
+    const d = await callApi(this.api, `${this.repo}/pulls/${number}`);
     return strOrNull(asObj(d, "GitHub PR").body) ?? "";
   }
 
   async setDescription(number: number, text: string): Promise<void> {
-    await call(this.api, `${this.repo}/pulls/${number}`, {
+    await callApi(this.api, `${this.repo}/pulls/${number}`, {
       method: "PATCH",
       body: JSON.stringify({ body: text }),
     });
@@ -728,14 +731,14 @@ export class GitHubHost implements GitHost {
    * cannot read at all; read `/commits/<sha>/check-runs` too when GitHub gives it that right.
    */
   async health(number: number): Promise<PRHealth> {
-    const d = asObj(await call(this.api, `${this.repo}/pulls/${number}`), "GitHub PR");
+    const d = asObj(await callApi(this.api, `${this.repo}/pulls/${number}`), "GitHub PR");
     const head = nestedStr(d.head, "sha") ?? "";
     const merging = String(d.mergeable_state);
     const conflict = merging === "dirty" ? true : d.mergeable == null ? null : false;
-    let runs: JsonObj[];
+    let runs: JsonObject[];
     try {
       const q = new URLSearchParams({ head_sha: head, per_page: "100" });
-      const got = asObj(await call(this.api, `${this.repo}/actions/runs?${q}`), "GitHub runs");
+      const got = asObj(await callApi(this.api, `${this.repo}/actions/runs?${q}`), "GitHub runs");
       runs = Array.isArray(got.workflow_runs)
         ? got.workflow_runs.map((r) => asObj(r, "GitHub run"))
         : [];
@@ -745,7 +748,7 @@ export class GitHubHost implements GitHost {
       return { head, checks: null, failed: [], conflict, unread };
     }
     // a workflow that runs for the push and for the pull request fails twice the same way: its newest run (they come first) is told
-    const workflow = (r: JsonObj) => r.workflow_id ?? r.name;
+    const workflow = (r: JsonObject) => r.workflow_id ?? r.name;
     const failed = runs
       .filter((r) => FAILED.includes(String(r.conclusion)))
       .filter((r, i, all) => all.findIndex((x) => workflow(x) === workflow(r)) === i)
@@ -765,7 +768,7 @@ export class GitHubHost implements GitHost {
     for (const { id } of runs) {
       const q = "filter=latest&per_page=100";
       const got = asObj(
-        await call(this.api, `${this.repo}/actions/runs/${id}/jobs?${q}`),
+        await callApi(this.api, `${this.repo}/actions/runs/${id}/jobs?${q}`),
         "GitHub jobs",
       );
       for (const x of Array.isArray(got.jobs) ? got.jobs : []) {
@@ -786,7 +789,7 @@ export class GitHubHost implements GitHost {
   }
 
   private mapComment(
-    d: JsonObj,
+    d: JsonObject,
     id: string,
     number: number,
     on: "issue" | "pr",
@@ -797,17 +800,17 @@ export class GitHubHost implements GitHost {
       number,
       on,
       author: nestedStr(d.user, "login") ?? "",
-      author_id: nestedNum(d.user, "id"),
+      authorId: nestedNum(d.user, "id"),
       association: strOrNull(d.author_association),
       body: typeof d.body === "string" ? d.body : "",
-      created_at: strOrNull(d.created_at) ?? strOrNull(d.submitted_at) ?? "",
+      createdAt: strOrNull(d.created_at) ?? strOrNull(d.submitted_at) ?? "",
       review,
       url: safeHttpUrl(d.html_url),
     };
   }
 
-  private async list(pathname: string): Promise<JsonObj[]> {
-    const data = await call(this.api, pathname);
+  private async list(pathname: string): Promise<JsonObject[]> {
+    const data = await callApi(this.api, pathname);
     if (!Array.isArray(data)) throw new GitHostError("unexpected GitHub comments response");
     return data.map((d) => asObj(d, "GitHub comment"));
   }
@@ -850,7 +853,7 @@ export class GitHubHost implements GitHost {
       if (number === null || asking.has(d.pull_request_review_id)) continue;
       out.push(this.mapComment({ ...d, body: lineComment(d) }, `rc:${d.id}`, number, "pr"));
     }
-    return out.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    return out.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   }
 
   async canWrite(c: HostComment): Promise<boolean> {
@@ -858,7 +861,7 @@ export class GitHubHost implements GitHost {
     if (!["OWNER", "MEMBER", "COLLABORATOR"].includes(c.association ?? "")) return false;
     try {
       const d = asObj(
-        await call(
+        await callApi(
           this.api,
           `${this.repo}/collaborators/${encodeURIComponent(c.author)}/permission`,
         ),
@@ -872,7 +875,7 @@ export class GitHubHost implements GitHost {
   }
 
   async issue(number: number): Promise<HostIssue> {
-    const d = asObj(await call(this.api, `${this.repo}/issues/${number}`), "GitHub issue");
+    const d = asObj(await callApi(this.api, `${this.repo}/issues/${number}`), "GitHub issue");
     return {
       title: strOrNull(d.title) ?? "",
       body: typeof d.body === "string" ? d.body : "",
@@ -882,7 +885,7 @@ export class GitHubHost implements GitHost {
 
   async comment(number: number, _on: "issue" | "pr", body: string): Promise<void> {
     // a pull request's conversation is its issue's
-    await call(this.api, `${this.repo}/issues/${number}/comments`, {
+    await callApi(this.api, `${this.repo}/issues/${number}/comments`, {
       method: "POST",
       body: JSON.stringify({ body }),
     });
@@ -890,14 +893,14 @@ export class GitHubHost implements GitHost {
 }
 
 async function gitlabAccount(baseUrl: string, token: string, fetchFn: typeof fetch) {
-  const d = asObj(await call(gitlabApi(baseUrl, token, fetchFn), "/user"), "GitLab user");
+  const d = asObj(await callApi(gitlabApi(baseUrl, token, fetchFn), "/user"), "GitLab user");
   const user = strOrNull(d.username);
   if (!user) throw new GitHostError("GitLab did not return a username");
   return user;
 }
 
 async function githubAccount(baseUrl: string, token: string, fetchFn: typeof fetch) {
-  const d = asObj(await call(githubApi(baseUrl, token, fetchFn), "/user"), "GitHub user");
+  const d = asObj(await callApi(githubApi(baseUrl, token, fetchFn), "/user"), "GitHub user");
   const user = strOrNull(d.login);
   if (!user) throw new GitHostError("GitHub did not return a login");
   return user;
@@ -1038,9 +1041,9 @@ export class FakeGitHost implements GitHost {
       state: "open",
       branch: input.branch,
       base: input.base,
-      merged_by: null,
-      merged_at: null,
-      merge_commit: null,
+      mergedBy: null,
+      mergedAt: null,
+      mergeCommit: null,
     };
     this.prs.set(num, pr);
     this.texts.set(num, input.body);
@@ -1078,12 +1081,12 @@ export class FakeGitHost implements GitHost {
   }
 
   /** a comment the project holds (a test's): the fields not given are an issue comment of a writer's */
-  addComment(c: Partial<HostComment> & { number: number; body: string; created_at: string }): void {
+  addComment(c: Partial<HostComment> & { number: number; body: string; createdAt: string }): void {
     this.held.push({
       id: `ic:${this.held.length + 1}`,
       on: "issue",
       author: "alice",
-      author_id: 1,
+      authorId: 1,
       association: "OWNER",
       review: null,
       url: `${this.baseUrl}/${this.projectPath}/comment/${this.held.length + 1}`,
@@ -1110,8 +1113,8 @@ export class FakeGitHost implements GitHost {
     this.commentCalls++;
     this.lastPrs = [...prs];
     return this.held
-      .filter((c) => Date.parse(c.created_at) >= Date.parse(since))
-      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+      .filter((c) => Date.parse(c.createdAt) >= Date.parse(since))
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   }
 
   async canWrite(c: HostComment): Promise<boolean> {
@@ -1142,9 +1145,9 @@ export class FakeGitHost implements GitHost {
     this.prs.set(number, {
       ...pr,
       state: "merged",
-      merged_by: mergedBy,
-      merged_at: mergedAt,
-      merge_commit: mergeCommit,
+      mergedBy,
+      mergedAt,
+      mergeCommit,
     });
   }
 

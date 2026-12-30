@@ -1,18 +1,18 @@
 /** What the HTTP clients of outside services share: a JSON call that retries once on a 429, a download capped by size, and the reconnect back-off. */
 import { sleep } from "./aio.ts";
-import { type Json, OSError, reason } from "./compat.ts";
+import { type Json, networkFailureText, OperatingSystemError } from "./compat.ts";
 
 /** How long a call waits for an answer when its caller gave no signal. */
 export const CALL_TIMEOUT_MS = 30_000;
 const BACKOFF_MAX_MS = 30_000;
 
 /** Waits `ms`; returns early when `signal` aborts. */
-export const pause = (ms: number, signal?: AbortSignal): Promise<void> =>
+export const sleepQuietly = (ms: number, signal?: AbortSignal): Promise<void> =>
   sleep(ms, signal).catch(() => {});
 
 /** Waits the back-off after `failures` failures in a row: `base_ms` doubling, at most 30 s. */
 export const backoff = (base_ms: number, failures: number, signal?: AbortSignal): Promise<void> =>
-  pause(Math.min(base_ms * 2 ** failures, BACKOFF_MAX_MS), signal);
+  sleepQuietly(Math.min(base_ms * 2 ** failures, BACKOFF_MAX_MS), signal);
 
 export interface JsonCall {
   readonly fetchFn: typeof fetch;
@@ -41,7 +41,7 @@ export async function jsonCall(
         signal: call.signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
     } catch (e) {
-      throw new OSError(`${call.service} unreachable: ${reason(e)}`);
+      throw new OperatingSystemError(`${call.service} unreachable: ${networkFailureText(e)}`);
     }
     const text = await res.text().catch(() => "");
     let json: Json = {};

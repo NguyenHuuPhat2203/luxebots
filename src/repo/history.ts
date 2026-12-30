@@ -5,14 +5,22 @@
  */
 import type { ChangeDiffBody, GitBody, GitCommit, GitCommitBody, GitRef } from "../core/wire.ts";
 import { safeRef } from "./repo.ts";
-import { headOf, query, runGit } from "./worktree.ts";
+import { gitWrite, headOf, query } from "./worktree.ts";
 
 /** Files of one commit that are listed, and lines of one file's diff. */
 const MAX_FILES = 500;
 const MAX_LINES = 2000;
 
 /** How a commit's own change is asked for: against its first parent, whole for a first commit. */
-const OWN = ["-1", "-m", "--first-parent", "--format=", "-M", "--no-ext-diff", "--no-textconv"];
+const FIRST_PARENT_DIFF_ARGS = [
+  "-1",
+  "-m",
+  "--first-parent",
+  "--format=",
+  "-M",
+  "--no-ext-diff",
+  "--no-textconv",
+];
 
 /** A commit id as this API takes one: whole, so it is neither an option nor an expression. */
 export const isId = (id: string): boolean => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(id);
@@ -24,7 +32,7 @@ export const isRef = (ref: string): boolean =>
 const KINDS = { heads: "branch", remotes: "remote", tags: "tag" } as const;
 
 /** The repo's branches and tags, those with the newest commit first; a tag of something else than a commit is left out. */
-export async function refs(repo: string): Promise<(GitRef & { folder: string })[]> {
+export async function listRefs(repo: string): Promise<(GitRef & { folder: string })[]> {
   const fields = [
     "%(refname)",
     "%(objecttype)",
@@ -87,7 +95,7 @@ function commitOf(chunk: string): GitCommit {
 }
 
 /** The newest `limit` commits of `ref`, or of every branch, tag and what is checked out (stashes are not in it); children before parents. */
-export async function log(
+export async function listCommits(
   repo: string,
   opts: { ref: string | null; head: boolean; limit: number },
 ): Promise<{ commits: GitCommit[]; more: boolean }> {
@@ -114,7 +122,7 @@ export async function log(
 const STATUS = { A: "added", D: "deleted", R: "renamed" } as const;
 
 /** `git log --raw --numstat -z` of one commit -> its files. A rename has two names in both parts. */
-export function filesOf(out: string): GitCommitBody["files"] {
+export function parseCommitFiles(out: string): GitCommitBody["files"] {
   const parts = out.replace(/^\n/, "").split("\0");
   const files = new Map<string, GitCommitBody["files"][number]>();
   for (let i = 0; i < parts.length; i++) {
@@ -146,16 +154,16 @@ export function filesOf(out: string): GitCommitBody["files"] {
 }
 
 /** The commit `id` with its files; null: the repo has none of that id. */
-export async function commit(repo: string, id: string): Promise<GitCommitBody | null> {
+export async function readCommit(repo: string, id: string): Promise<GitCommitBody | null> {
   if (!isId(id)) return null;
   const [said, changed] = await Promise.all([
     query(["log", "-1", "--no-show-signature", `--format=${FORMAT}%x00%ae%x00%b`, id, "--"], repo),
-    query(["log", ...OWN, "--raw", "--numstat", "-z", id, "--"], repo),
+    query(["log", ...FIRST_PARENT_DIFF_ARGS, "--raw", "--numstat", "-z", id, "--"], repo),
   ]);
   if (said === null || changed === null) return null;
   const text = said.toString("utf-8").slice(1);
   const [email, ...body] = text.split("\0").slice(5);
-  const files = filesOf(changed.toString("utf-8"));
+  const files = parseCommitFiles(changed.toString("utf-8"));
   return {
     ...commitOf(text),
     email,
@@ -168,7 +176,7 @@ export async function commit(repo: string, id: string): Promise<GitCommitBody | 
 type Left = NonNullable<GitBody["git"]>["left"];
 
 /** The files of the folder `repo` that differ from its last commit, new ones too (not the ignored ones). */
-export async function left(repo: string): Promise<Left> {
+export async function uncommittedFiles(repo: string): Promise<Left> {
   const out = await query(
     ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"],
     repo,
@@ -184,15 +192,15 @@ export async function left(repo: string): Promise<Left> {
 }
 
 /** What is not committed in `file`, as unified diff text; null: nothing is. */
-export async function leftDiff(repo: string, file: string): Promise<ChangeDiffBody | null> {
-  const f = (await left(repo)).find((x) => x.file === file);
+export async function uncommittedDiff(repo: string, file: string): Promise<ChangeDiffBody | null> {
+  const f = (await uncommittedFiles(repo)).find((x) => x.file === file);
   if (f === undefined) return null;
   const how = ["--no-color", "--no-ext-diff", "--no-textconv"];
   const known = f.status !== "added" && (await headOf(repo)) !== null;
   // a new file has nothing to be compared with: 1 is git's word for "they differ"
   const text = known
     ? await query(["--literal-pathspecs", "diff", ...how, "HEAD", "--", file], repo)
-    : await runGit(repo, ["diff", ...how, "--no-index", "--", "/dev/null", file], {
+    : await gitWrite(repo, ["diff", ...how, "--no-index", "--", "/dev/null", file], {
         codes: [0, 1],
       });
   return text === null ? null : diffBody(file, text.toString());
@@ -217,11 +225,20 @@ export async function commitDiff(
   id: string,
   file: string,
 ): Promise<ChangeDiffBody | null> {
-  const f = (await commit(repo, id))?.files.find((x) => x.file === file);
+  const f = (await readCommit(repo, id))?.files.find((x) => x.file === file);
   if (f === undefined) return null;
   const names = f.was === undefined ? [file] : [f.was, file];
   const out = await query(
-    ["--literal-pathspecs", "log", ...OWN, "-p", "--no-color", id, "--", ...names],
+    [
+      "--literal-pathspecs",
+      "log",
+      ...FIRST_PARENT_DIFF_ARGS,
+      "-p",
+      "--no-color",
+      id,
+      "--",
+      ...names,
+    ],
     repo,
   );
   return out === null ? null : diffBody(file, out.toString("utf-8"));

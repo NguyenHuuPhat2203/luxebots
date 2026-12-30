@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { McpServerView, McpStatus } from "../../../src/core/wire.ts";
-import { type Run, TabStatus, useCard, useRun } from "../shared.tsx";
+import { type CardAction, TabStatus, useCard, useRun } from "../shared.tsx";
 import FieldForm from "./FieldForm.tsx";
 
 /** What a server is for, in words: its roles and whether a read-only role may have it. */
@@ -15,7 +15,7 @@ function Server(p: {
   busy: string;
   run: (command: string, key?: string) => Promise<boolean>;
   label: (key: string, text: string) => string;
-  keep: Run;
+  keep: CardAction;
 }) {
   const { s, busy, run, label, keep } = p;
   const kind = s.type === "stdio" ? "Environment" : "Headers";
@@ -29,7 +29,7 @@ function Server(p: {
       </small>
       <small>For {forWhom(s)}.</small>
       <small>
-        {kind} {s.secret_set ? "set" : "not set"} · <code>{s.secret}</code>
+        {kind} {s.secretSet ? "set" : "not set"} · <code>{s.secret}</code>
       </small>
       <div>
         <button
@@ -81,11 +81,11 @@ function Server(p: {
             type: "password",
           },
         ]}
-        submit={keep.label(`set ${s.secret}`, s.secret_set ? "Replace" : "Keep")}
+        submit={keep.label(`set ${s.secret}`, s.secretSet ? "Replace" : "Keep")}
         busy={!!keep.busy}
         send={([value]) => keep.run(`/secret set ${s.secret} ${value}`, `set ${s.secret}`)}
       >
-        {s.secret_set && (
+        {s.secretSet && (
           <button
             type="button"
             disabled={!!keep.busy}

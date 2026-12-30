@@ -1,10 +1,10 @@
 import {
   argsOfBlock,
-  type Block,
-  clip,
-  inp,
+  type ToolBlock,
+  clipRows,
+  traceInput,
   KEPT,
-  linesOf,
+  splitLines,
   moreHead,
   paramsLine,
 } from "../blocks.ts";
@@ -14,13 +14,13 @@ const RESULT = 4; // result lines before the fold
 
 /** Any tool without a block of its own, an MCP tool too: no frame, its name, its arguments on one line (all of them,
  *  wrapped, once opened) and the first lines of what it answered. */
-export default function Generic({ b }: { b: Block }) {
+export default function Generic({ b }: { b: ToolBlock }) {
   const { open, expand } = useExpand(b.key);
   const params = paramsLine(argsOfBlock(b));
   const text = b.result?.text ?? "";
-  const lines = linesOf(text);
-  const shown = open ? lines : clip(lines, RESULT).shown;
-  const lost = open ? (inp(b.result).total_lines ?? 0) - lines.length : 0;
+  const lines = splitLines(text);
+  const shown = open ? lines : clipRows(lines, RESULT).shown;
+  const lost = open ? (traceInput(b.result).totalLines ?? 0) - lines.length : 0;
   return (
     <Plain state={b.state} head={b.tool}>
       {params && (

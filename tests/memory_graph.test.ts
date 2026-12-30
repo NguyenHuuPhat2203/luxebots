@@ -4,12 +4,12 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { exportVault } from "../src/memory/export.ts";
-import { BRIEF_HEAD, Memory, NOTHING, Who } from "../src/memory/index.ts";
+import { BRIEF_HEAD, Caller, Memory, NOTHING_RECALLED } from "../src/memory/index.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 const A = "aaaaaaaa";
 const B = "bbbbbbbb";
-const DEV = new Who("developer", { chat: "web:1" });
+const DEV = new Caller("developer", { chat: "web:1" });
 
 function graph(tmp: string): Memory {
   const repo = path.join(tmp, "repo");
@@ -75,7 +75,7 @@ test("test_briefs_keep_to_their_cap_count_their_reads_and_a_human_forgetting_del
       source: "inferred",
     });
   }
-  const coder = new Who("software-engineer", { feature: B, task: "t1" });
+  const coder = new Caller("software-engineer", { feature: B, task: "t1" });
   const lines = g.agents.briefFiles(coder, ["src/api.py"]).split("\n");
   assert.equal(lines.length, 31); // the head, 29 facts, the more line
   assert.equal(lines[0], BRIEF_HEAD);
@@ -96,7 +96,7 @@ test("test_briefs_keep_to_their_cap_count_their_reads_and_a_human_forgetting_del
       source: "inferred",
     });
     const out = g.agents.briefRequest(
-      new Who("business-analyst", { feature: B }),
+      new Caller("business-analyst", { feature: B }),
       "monthly report PDF",
     );
     assert.deepEqual(out.replace(/\d{4}-\d\d-\d\d/g, "DATE").split("\n"), [
@@ -115,7 +115,7 @@ test("test_briefs_keep_to_their_cap_count_their_reads_and_a_human_forgetting_del
   {
     const tmp = tmpDir();
     const g = graph(tmp);
-    const writer = new Who("software-engineer", { feature: A, task: "api", gated: true });
+    const writer = new Caller("software-engineer", { feature: A, task: "api", gated: true });
     g.agents.remember(writer, {
       text: "the client retries twice",
       kind: "project",
@@ -128,7 +128,7 @@ test("test_briefs_keep_to_their_cap_count_their_reads_and_a_human_forgetting_del
     assert.deepEqual(rows(db, "SELECT COUNT(*) FROM about"), [[0]]);
     assert.deepEqual(rows(db, "SELECT COUNT(*) FROM search WHERE ref = 'fact:1'"), [[0]]);
     db.close();
-    assert.equal(g.agents.recall(writer, "retries"), NOTHING);
+    assert.equal(g.agents.recall(writer, "retries"), NOTHING_RECALLED);
   }
 });
 
@@ -177,9 +177,9 @@ async function transcript(tmp: string): Promise<string> {
   mkdirSync(path.join(tmp, "notes"), { recursive: true });
   const out: string[] = [];
   const say = (label: string, text: string) => out.push(`## ${label}\n${text}`);
-  const said = new Who("developer", { chat: "web:1", heard: () => "keep LIMIT at 10, please" });
-  const writer = new Who("software-engineer", { feature: A, task: "api", gated: true });
-  const other = new Who("software-engineer", { feature: B, task: "t1" });
+  const said = new Caller("developer", { chat: "web:1", heard: () => "keep LIMIT at 10, please" });
+  const writer = new Caller("software-engineer", { feature: A, task: "api", gated: true });
+  const other = new Caller("software-engineer", { feature: B, task: "t1" });
 
   rejected(g);
   g.harness.feature(B, "Faster export", "make the PDF export faster");
@@ -272,7 +272,7 @@ async function transcript(tmp: string): Promise<string> {
   say("brief files", g.agents.briefFiles(other, ["src/api.py", "CLAUDE.md", "src/other.py"]));
   say(
     "brief request",
-    g.agents.briefRequest(new Who("business-analyst", { feature: B }), "export the PDF report"),
+    g.agents.briefRequest(new Caller("business-analyst", { feature: B }), "export the PDF report"),
   );
   say("pending text", g.harness.pendingText(A, "api"));
   say("pending text ui", g.harness.pendingText(A, "ui"));

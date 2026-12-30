@@ -16,7 +16,7 @@
  */
 import path from "node:path";
 import { cochange, coupled, type Graph } from "../repo/cochange.ts";
-import { Event, timeout } from "../std/aio.ts";
+import { Latch, withTimeout } from "../std/aio.ts";
 import { relativeTo, resolveReal } from "../std/compat.ts";
 
 /** A job that writes files: a feature's coder task (`feature`, `task`), or a chat's developer. */
@@ -52,7 +52,7 @@ export interface ChatHold {
 const QUIET_MS = 10 * 60 * 1000;
 
 /** What a job holds: each file by the key it is compared with, and how it is shown; `root`: the key of the tree it writes in. */
-interface Holds {
+interface HeldFiles {
   key: string;
   label: string;
   root: string;
@@ -77,7 +77,7 @@ export const apartNote = (files: readonly string[]): string =>
 
 export class Conductor {
   /** task key -> its feature, task and what it holds */
-  private readonly tasks = new Map<string, Holds & { feature: string; task: string }>();
+  private readonly tasks = new Map<string, HeldFiles & { feature: string; task: string }>();
   /** key -> how many of its runs are on (a chat's turn may start another inside itself) */
   private readonly runs = new Map<string, number>();
   /** key -> how many of its runs are in the repo's checks, not writing */
@@ -91,7 +91,7 @@ export class Conductor {
   private readonly trees = new Map<string, string>();
   private chats: () => readonly ChatHold[] = () => [];
   /** set and replaced at every move: whoever waits looks again */
-  private moved = new Event();
+  private moved = new Latch();
   private readonly off: boolean;
   private readonly quietMs: number;
   private readonly now: () => number;
@@ -111,13 +111,13 @@ export class Conductor {
   /** What is held or written moved (a change decided, a turn over): whoever waits looks again. */
   wake(): void {
     const moved = this.moved;
-    this.moved = new Event();
+    this.moved = new Latch();
     moved.set();
   }
 
   /** Every job's holds but `me`'s. */
-  private holds(me: string): Holds[] {
-    const out: Holds[] = [...this.tasks.values()].filter((t) => t.key !== me);
+  private holds(me: string): HeldFiles[] {
+    const out: HeldFiles[] = [...this.tasks.values()].filter((t) => t.key !== me);
     for (const c of this.chats()) {
       const key = chatHolder(c.chat).key;
       if (key === me) continue;
@@ -351,7 +351,7 @@ export class Conductor {
       const left = until - this.now();
       if (left <= 0) return;
       try {
-        await timeout(moved.wait(signal), left);
+        await withTimeout(moved.wait(signal), left);
       } catch (e) {
         if ((e as Error).name === "TimeoutError") return;
         throw e;

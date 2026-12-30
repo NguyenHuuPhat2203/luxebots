@@ -4,7 +4,7 @@ import type { Users } from "../core/users.ts";
 import { isAbort, sleep } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
 import type { EditorEndpoint } from "./editor/endpoint.ts";
-import { authed, OwnHostOnly, type Route, router, SameOrigin } from "./http.ts";
+import { authed, type HttpRoute, OwnHostOnly, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
 import { canvasRoutes } from "./routes/canvas.ts";
 import { changeRoutes } from "./routes/changes.ts";
@@ -20,7 +20,7 @@ import { settingsRoutes } from "./routes/settings.ts";
 import { slipRoutes } from "./routes/slips.ts";
 import { staticRoutes } from "./routes/static.ts";
 
-const CLOCK = 5; // seconds between two looks at what is due (the inbox's fetch, the routines)
+const CLOCK_PERIOD_S = 5; // seconds between two looks at what is due (the inbox's fetch, the routines)
 
 export interface App {
   readonly handler: RequestListener;
@@ -44,7 +44,7 @@ export interface AppOptions {
 
 /** `s` = the registry of projects and what they share (`compose` builds it). `editor` = the endpoint VS Code talks to. */
 export function createApp(s: Server, editor: EditorEndpoint, opts: AppOptions = {}): App {
-  const { users = null, period = CLOCK, light = false } = opts;
+  const { users = null, period = CLOCK_PERIOD_S, light = false } = opts;
   const lifespan = new AbortController();
   let tasks: Promise<unknown>[] = [];
 
@@ -99,7 +99,7 @@ export function createApp(s: Server, editor: EditorEndpoint, opts: AppOptions = 
     await s.projects.stop();
   }
 
-  const routes: Route[] = [
+  const routes: HttpRoute[] = [
     ...staticRoutes(),
     ...sessionRoutes(users),
     ...authed(users, [

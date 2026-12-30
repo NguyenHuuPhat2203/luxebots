@@ -19,8 +19,8 @@ import {
   defaultBase,
   gitAuthEnv,
   hasChanges,
+  isWorktreeReady,
   makeBranchName,
-  ready,
   remoteUrl,
   removeWorktree,
   WorktreeError,
@@ -337,13 +337,13 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
       () => createWorktree({ ...f9, setup: nodeArgs("process.exit(1)") }),
       WorktreeError,
     );
-    assert.equal(ready(f9.dir), false);
+    assert.equal(isWorktreeReady(f9.dir), false);
     const mine = path.join(f9.dir, "agent.txt");
     writeFileSync(mine, "uncommitted work\n", "utf-8");
     const ran = path.join(root, "ran.txt");
     const counting = nodeArgs(`require('fs').appendFileSync(${JSON.stringify(ran)}, 'x')`);
     await createWorktree({ ...f9, setup: counting });
-    assert.equal(ready(f9.dir), true);
+    assert.equal(isWorktreeReady(f9.dir), true);
     assert.equal(readFileSync(ran, "utf-8"), "x");
     assert.equal(readFileSync(mine, "utf-8"), "uncommitted work\n");
     const again = await createWorktree({ ...f9, setup: counting });
@@ -368,7 +368,7 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
     assert.ok(existsSync(started));
     stop.abort();
     assert.ok(isAbort(await settled));
-    assert.equal(ready(f10.dir), false);
+    assert.equal(isWorktreeReady(f10.dir), false);
   } finally {
     if (prevApi === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = prevApi;
@@ -396,7 +396,7 @@ test("test_createWorktree_with_no_fetch_and_no_copy_before_stops_and_a_repo_whos
       url: path.join(root, "unreachable.git"),
     };
     await assert.rejects(() => createWorktree(at), WorktreeError);
-    assert.equal(ready(at.dir), false);
+    assert.equal(isWorktreeReady(at.dir), false);
 
     // with a copy fetched before, a failed fetch starts from it and says so; the local commit stays out
     const copy = { dir: path.join(worktreesRoot, "f16"), branch: "luxebots/f16-aaaa" };

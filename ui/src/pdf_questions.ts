@@ -1,6 +1,6 @@
 // The questions a human asked in a PDF and their answers, read out of the chat's own lines, and the search in a PDF's words:
 // pure, node checks it (tests/ui/pdf_questions.test.ts).
-import type { ChannelMsg, PdfSpot, QueueView } from "../../src/core/wire.ts";
+import type { ChannelMessage, PdfSpot, QueueView } from "../../src/core/wire.ts";
 import type { Box, Piece } from "./pdf_layout.ts";
 import { bare } from "./pdf_words.ts";
 
@@ -18,7 +18,7 @@ export type Thread = { spot: PdfSpot; asked: Asked[] };
 /** The threads of `file` in `chat`, the oldest first. `runs`: the chat's turn runs. An answer is what the agent wrote after
  *  its last tool call or the app's last note: what it says on the way there is for the chat. */
 export function threadsOf(
-  msgs: readonly ChannelMsg[],
+  msgs: readonly ChannelMessage[],
   queue: QueueView | undefined,
   chat: string,
   file: string,

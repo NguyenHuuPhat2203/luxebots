@@ -1,23 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMsg } from "../../src/core/wire.ts";
+import type { ChannelMessage } from "../../src/core/wire.ts";
 import {
-  type Block,
-  clip,
+  blockLooksSame,
   clipDiff,
+  clipRows,
   diffLines,
   domainOf,
   type Entry,
   editStat,
   entries,
-  fmtBytes,
-  fmtDur,
+  entryIndexByRowId,
+  type FoldedCalls,
   folded,
+  formatBytes,
+  formatDuration,
   foundCount,
   globPaths,
   grepTree,
   KEPT,
-  linesOf,
   meterBar,
   meterCount,
   moreHead,
@@ -29,25 +30,24 @@ import {
   rangeLabel,
   readRange,
   relPath,
-  rowIndex,
-  type Steps,
-  sameBlock,
   sameReads,
   sameTasks,
   sameThought,
+  splitLines,
   spoken,
   stepsText,
   type TaskGroup,
   type Thought,
+  type ToolBlock,
   target,
   treeRows,
   unbullet,
 } from "../../ui/src/blocks.ts";
 import { merge } from "../../ui/src/feed.ts";
-import type { Trace } from "../../ui/src/types.ts";
+import type { TraceMessage } from "../../ui/src/types.ts";
 
 let n = 0;
-const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
+const trace = (kind: TraceMessage["kind"], extra: Partial<TraceMessage> = {}): TraceMessage =>
   ({
     type: "trace",
     channel: "",
@@ -56,13 +56,13 @@ const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
     text: "",
     id: ++n,
     ...extra,
-  }) as Trace;
-const human = () => ({ type: "human", channel: "", text: "go", id: ++n }) as ChannelMsg;
+  }) as TraceMessage;
+const human = () => ({ type: "human", channel: "", text: "go", id: ++n }) as ChannelMessage;
 const use = (tool: string, call: string, input: Record<string, unknown> = {}) =>
   trace("tool_use", { tool, call, input, text: tool });
 const res = (call: string, text = "", input: Record<string, unknown> = {}) =>
   trace("tool_result", { call, text, input });
-const blocks = (es: Entry[]) => es.filter((e): e is Block => "type" in e && e.type === "block");
+const blocks = (es: Entry[]) => es.filter((e): e is ToolBlock => "type" in e && e.type === "block");
 const kinds = (es: Entry[]) =>
   es.map((e) => ("rows" in e ? "run" : e.type === "trace" ? e.kind : e.type));
 
@@ -113,14 +113,14 @@ test("test_a_call_and_its_result_are_one_block_and_its_state_says_how_it_went", 
   }
   // state is failed done warning stopped pending running
   {
-    const state = (items: ChannelMsg[], live = true) =>
+    const state = (items: ChannelMessage[], live = true) =>
       blocks(entries([human(), ...items], live))[0].state;
-    assert.equal(state([use("Bash", "a"), res("a", "boom", { is_error: true })]), "failed");
+    assert.equal(state([use("Bash", "a"), res("a", "boom", { isError: true })]), "failed");
     assert.equal(state([use("Bash", "a"), res("a", "ok")]), "done");
     assert.equal(state([use("Grep", "a"), res("a", "", { matches: 0 })]), "warning");
     assert.equal(state([use("Glob", "a"), res("a", "", { files: 0 })]), "warning");
     assert.equal(state([use("Read", "a"), res("a", "x", { truncated: true })]), "warning");
-    assert.equal(state([use("Bash", "a"), res("a", "x", { timed_out_ms: 1000 })]), "warning");
+    assert.equal(state([use("Bash", "a"), res("a", "x", { timedOutMs: 1000 })]), "warning");
     assert.equal(state([use("Bash", "a"), res("a", "x", { interrupted: true })]), "stopped");
     assert.equal(state([trace("delta", { tool: "Bash", call: "a", text: "{" })]), "pending");
     assert.equal(state([use("Bash", "a")]), "running");
@@ -133,7 +133,7 @@ test("test_a_call_and_its_result_are_one_block_and_its_state_says_how_it_went", 
     );
     // an error beats an interruption; an error on a Grep with no hit is still failed
     assert.equal(
-      state([use("Grep", "a"), res("a", "bad", { is_error: true, matches: 0 })]),
+      state([use("Grep", "a"), res("a", "bad", { isError: true, matches: 0 })]),
       "failed",
     );
   }
@@ -148,7 +148,7 @@ test("test_a_call_and_its_result_are_one_block_and_its_state_says_how_it_went", 
 test("test_reads_and_agent_calls_in_a_row_make_groups_and_an_agent_block_stands_as_its_subagent", () => {
   // reads in a row by one agent make a group and prose splits them
   {
-    const rows = (items: ChannelMsg[]) => kinds(entries([human(), ...items], false));
+    const rows = (items: ChannelMessage[]) => kinds(entries([human(), ...items], false));
     assert.deepEqual(rows([use("Read", "a"), use("Read", "b"), res("a"), res("b")]), [
       "human",
       "reads",
@@ -169,7 +169,7 @@ test("test_reads_and_agent_calls_in_a_row_make_groups_and_an_agent_block_stands_
     assert.deepEqual(rows([use("Read", "a"), other]), ["human", "block", "block"]);
     // a line no row shows does not split a group
     assert.deepEqual(
-      rows([use("Read", "a"), { type: "state", channel: "" } as ChannelMsg, use("Read", "b")]),
+      rows([use("Read", "a"), { type: "state", channel: "" } as ChannelMessage, use("Read", "b")]),
       ["human", "reads"],
     );
     const g = entries([use("Read", "a"), use("Read", "b"), use("Read", "c")], false)[0];
@@ -187,14 +187,14 @@ test("test_reads_and_agent_calls_in_a_row_make_groups_and_an_agent_block_stands_
   }
   // an agent block stands as its subagent does
   {
-    const ctx = (status?: string, result?: Trace) => ({
+    const ctx = (status?: string, result?: TraceMessage) => ({
       tasks: new Map(status ? [["a", trace("task", { call: "a", input: { status } })]] : []),
       results: new Map(result ? [["a", result]] : []),
     });
     const state = (c: ReturnType<typeof ctx>, live = false) =>
       blocks(entries([human(), use("Agent", "a")], live, c)).length
         ? undefined
-        : (entries([human(), use("Agent", "a")], live, c)[1] as { blocks: Block[] }).blocks[0]
+        : (entries([human(), use("Agent", "a")], live, c)[1] as { blocks: ToolBlock[] }).blocks[0]
             .state;
     assert.equal(state(ctx()), "running");
     assert.equal(state(ctx("completed")), "done");
@@ -210,7 +210,7 @@ test("test_thinking_is_a_thought_apart_from_the_words_and_rows_point_at_their_bl
       [
         human(),
         trace("delta", { text: "hmm", input: { thinking: true } }),
-        trace("text", { text: "t", input: { thinking: true, duration_ms: 2400 } }),
+        trace("text", { text: "t", input: { thinking: true, durationMs: 2400 } }),
         trace("text", { text: "", input: { thinking: true, redacted: true } }),
         trace("text", { text: "hello" }),
       ],
@@ -225,15 +225,15 @@ test("test_thinking_is_a_thought_apart_from_the_words_and_rows_point_at_their_bl
   // merge keeps a thinking stream and a prose stream apart
   {
     const think = (text: string) =>
-      trace("delta", { text, input: { thinking: true }, id: undefined }) as ChannelMsg;
-    const say = (text: string) => trace("delta", { text, id: undefined }) as ChannelMsg;
+      trace("delta", { text, input: { thinking: true }, id: undefined }) as ChannelMessage;
+    const say = (text: string) => trace("delta", { text, id: undefined }) as ChannelMessage;
     const m = merge([], [think("a"), think("b"), say("c"), say("d")]);
     assert.deepEqual(
       m.map((x) => (x.type === "trace" ? x.text : "")),
       ["ab", "cd"],
     );
     // the settled thinking replaces the live thinking, not the prose
-    const settled = trace("text", { text: "ab!", input: { thinking: true } }) as ChannelMsg;
+    const settled = trace("text", { text: "ab!", input: { thinking: true } }) as ChannelMessage;
     const after = merge(m, [settled]);
     assert.deepEqual(
       after.map((x) => (x.type === "trace" ? x.text : "")),
@@ -246,7 +246,7 @@ test("test_thinking_is_a_thought_apart_from_the_words_and_rows_point_at_their_bl
     const b = use("Read", "b");
     const ra = res("a");
     const es = entries([human(), a, b, ra, res("b")], false);
-    const idx = rowIndex(es);
+    const idx = entryIndexByRowId(es);
     assert.deepEqual(idx.get(ra.id as number), { at: a.id as number, keys: ["a", "b"] });
     assert.deepEqual(idx.get(b.id as number)?.keys, ["a", "b"]);
   }
@@ -258,9 +258,9 @@ test("test_a_block_a_group_or_a_thought_draws_again_only_when_what_it_shows_chan
     const items = [human(), use("Bash", "a")];
     const x = blocks(entries(items, true))[0];
     const same = blocks(entries(items, true))[0];
-    assert.ok(x !== same && sameBlock(x, same));
+    assert.ok(x !== same && blockLooksSame(x, same));
     const r = res("a", "ok");
-    assert.ok(!sameBlock(x, blocks(entries([...items, r], true))[0]));
+    assert.ok(!blockLooksSame(x, blocks(entries([...items, r], true))[0]));
   }
   // thought read and task groups draw again only when what they show changed
   {
@@ -274,21 +274,21 @@ test("test_a_block_a_group_or_a_thought_draws_again_only_when_what_it_shows_chan
     assert.ok(r1 !== r2 && sameReads(r1, r2));
     const done = run([...items, res("a", "ok")]);
     assert.ok(!sameReads(r1, reads(done) as ReadGroup));
-    const props = (e: unknown, steps: ReadonlyMap<string, Trace[]>) => ({
+    const props = (e: unknown, steps: ReadonlyMap<string, TraceMessage[]>) => ({
       id: (e as TaskGroup).key,
       blocks: (e as TaskGroup).blocks,
       steps,
       live: true,
     });
     const call = (tasks(first) as TaskGroup).blocks[0].call ?? "";
-    const step = use("Read", "s1") as Trace;
+    const step = use("Read", "s1") as TraceMessage;
     const stepsMap = new Map([[call, [step]]]);
     assert.ok(sameTasks(props(tasks(first), stepsMap), props(tasks(again), stepsMap)));
     // the map is rebuilt on every update: the same lines in a new map and new arrays are the same
     assert.ok(
       sameTasks(props(tasks(first), stepsMap), props(tasks(again), new Map([[call, [step]]]))),
     );
-    const more = new Map([[call, [step, use("Bash", "s2") as Trace]]]);
+    const more = new Map([[call, [step, use("Bash", "s2") as TraceMessage]]]);
     assert.ok(!sameTasks(props(tasks(first), stepsMap), props(tasks(again), more)));
     assert.ok(
       !sameTasks(
@@ -316,10 +316,10 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
   // clip keeps the head or the tail
   {
     const l = ["a", "b", "c", "d", "e"];
-    assert.deepEqual(clip(l, 2), { shown: ["a", "b"], hidden: 3 });
-    assert.deepEqual(clip(l, 2, "tail"), { shown: ["d", "e"], hidden: 3 });
-    assert.deepEqual(clip(l, 5), { shown: l, hidden: 0 });
-    assert.deepEqual(clip([], 3, "tail"), { shown: [], hidden: 0 });
+    assert.deepEqual(clipRows(l, 2), { shown: ["a", "b"], hidden: 3 });
+    assert.deepEqual(clipRows(l, 2, "tail"), { shown: ["d", "e"], hidden: 3 });
+    assert.deepEqual(clipRows(l, 5), { shown: l, hidden: 0 });
+    assert.deepEqual(clipRows([], 3, "tail"), { shown: [], hidden: 0 });
   }
   // clipDiff stops at 40 lines or the ninth hunk
   {
@@ -438,8 +438,8 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
     ["hunk", "del", "add", "ctx"],
   );
   // clip and clipDiff on their boundaries
-  assert.deepEqual(clip([1, 2, 3], 0), { shown: [], hidden: 3 });
-  assert.deepEqual(clip([1, 2, 3], 3, "tail"), { shown: [1, 2, 3], hidden: 0 });
+  assert.deepEqual(clipRows([1, 2, 3], 0), { shown: [], hidden: 3 });
+  assert.deepEqual(clipRows([1, 2, 3], 3, "tail"), { shown: [1, 2, 3], hidden: 0 });
   assert.deepEqual(clipDiff([]), { shown: [], hidden: 0 });
   const eight = Array.from({ length: 8 }, (_, i) => ({ k: "hunk" as const, t: `@@ ${i}` }));
   assert.deepEqual(clipDiff(eight), { shown: eight, hidden: 0 }); // eight hunks fit, the ninth does not
@@ -457,16 +457,16 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
 });
 
 test("test_durations_ranges_and_meters_read_short", () => {
-  assert.equal(fmtDur(184), "184ms");
-  assert.equal(fmtDur(1200), "1.2s");
-  assert.equal(fmtDur(30_000), "30.0s");
-  assert.equal(fmtDur(88_000), "1m28s");
-  assert.equal(fmtDur(120_000), "2m00s");
-  assert.equal(fmtDur(59_960), "1m00s");
-  assert.equal(fmtDur(62_000), "1m02s");
-  assert.equal(fmtDur(3_600_000), "60m00s");
-  assert.equal(fmtDur(-5), "0ms");
-  assert.deepEqual(readRange({}, { from_line: 437, lines: 12 }), { from: 437, to: 448 });
+  assert.equal(formatDuration(184), "184ms");
+  assert.equal(formatDuration(1200), "1.2s");
+  assert.equal(formatDuration(30_000), "30.0s");
+  assert.equal(formatDuration(88_000), "1m28s");
+  assert.equal(formatDuration(120_000), "2m00s");
+  assert.equal(formatDuration(59_960), "1m00s");
+  assert.equal(formatDuration(62_000), "1m02s");
+  assert.equal(formatDuration(3_600_000), "60m00s");
+  assert.equal(formatDuration(-5), "0ms");
+  assert.deepEqual(readRange({}, { fromLine: 437, lines: 12 }), { from: 437, to: 448 });
   assert.deepEqual(readRange({ offset: 10, limit: 5 }, {}), { from: 10, to: 14 });
   assert.deepEqual(readRange({ limit: 5 }, {}), { from: 1, to: 5 });
   assert.deepEqual(readRange({ offset: 10 }, {}), { from: 10, to: undefined });
@@ -491,9 +491,9 @@ test("test_durations_ranges_and_meters_read_short", () => {
     [3_599_000, "59m59s"],
     [Number.NaN, "NaNmNaNs"], // BUG?: a NaN duration reads "NaNmNaNs", not a dash or 0ms
   ];
-  for (const [ms, want] of DURS) assert.equal(fmtDur(ms), want, String(ms));
+  for (const [ms, want] of DURS) assert.equal(formatDuration(ms), want, String(ms));
   // a result that names no line count falls back to the call, and a zero count is no range
-  assert.deepEqual(readRange({ offset: 3 }, { from_line: 9, lines: 0 }), {
+  assert.deepEqual(readRange({ offset: 3 }, { fromLine: 9, lines: 0 }), {
     from: 3,
     to: undefined,
   });
@@ -550,7 +550,7 @@ test("test_paths_targets_partial_input_and_spoken_text_read_plainly", () => {
   assert.equal(spoken(trace("text", { text: "hello" })), "software-engineer: hello");
   assert.equal(spoken(trace("text", { text: "hmm", input: { thinking: true } })), undefined);
   assert.equal(spoken(trace("tool_use", { text: "x" })), undefined);
-  assert.equal(spoken({ type: "notify", channel: "", text: "note" } as ChannelMsg), "note");
+  assert.equal(spoken({ type: "notify", channel: "", text: "note" } as ChannelMessage), "note");
 });
 
 test("test_text_of_a_tool_answer_is_cut_into_lines_counted_and_named_without_surprises", () => {
@@ -564,7 +564,7 @@ test("test_text_of_a_tool_answer_is_cut_into_lines_counted_and_named_without_sur
     ["a\n\n", ["a", ""]], // only the one a trailing newline leaves is dropped
     ["Tiếng Việt\nđường", ["Tiếng Việt", "đường"]],
   ];
-  for (const [text, want] of LINES) assert.deepEqual(linesOf(text), want, JSON.stringify(text));
+  for (const [text, want] of LINES) assert.deepEqual(splitLines(text), want, JSON.stringify(text));
 
   const FOUND: [string, number][] = [
     ["", 0],
@@ -585,7 +585,7 @@ test("test_text_of_a_tool_answer_is_cut_into_lines_counted_and_named_without_sur
     [1024 ** 2, "1.0 MB"],
     [5 * 1024 ** 2, "5.0 MB"],
   ];
-  for (const [n, want] of BYTES) assert.equal(fmtBytes(n), want, String(n));
+  for (const [n, want] of BYTES) assert.equal(formatBytes(n), want, String(n));
 
   const DOMAINS: [string, string][] = [
     ["https://www.a.com/x", "a.com"],
@@ -614,15 +614,15 @@ test("test_what_an_agent_did_between_two_things_it_said_is_one_line_that_counts_
     use("Edit", "e1", { file_path: "a.ts" }),
     use("Edit", "e2", { file_path: "b.ts" }),
     use("Bash", "b", { command: "npm test" }),
-    res("b", "boom", { is_error: true }),
+    res("b", "boom", { isError: true }),
     use("TodoWrite", "t", { todos: [] }),
     trace("text", { text: "Done." }),
     use("remember", "m"),
     use("Bash", "o", { command: "ls" }),
     trace("tool_use", { tool: "Read", call: "q", role: "quality-assurance", input: {} }),
-  ] as ChannelMsg[];
+  ] as ChannelMessage[];
   const lines = folded(entries(items, false));
-  const steps = lines.filter((e): e is Steps => "type" in e && e.type === "steps");
+  const steps = lines.filter((e): e is FoldedCalls => "type" in e && e.type === "steps");
   assert.deepEqual(kinds(lines as Entry[]), ["human", "steps", "text", "steps", "steps"]);
   assert.deepEqual(steps.map(stepsText), [
     "Read 1 file, searched 1 time, changed 2 files, ran 1 command, 1 failed", // a file counts once; the list it kept does not
@@ -630,7 +630,7 @@ test("test_what_an_agent_did_between_two_things_it_said_is_one_line_that_counts_
     "Read 1 file", // another agent's: a line of its own
   ]);
   assert.equal(steps[0].row, steps[0].of[0].type === "thought" ? steps[0].of[0].row.id : -1);
-  const thought = folded(entries(items.slice(0, 2), false))[1] as Steps;
+  const thought = folded(entries(items.slice(0, 2), false))[1] as FoldedCalls;
   assert.equal(stepsText(thought), "Thought");
   // a subagent's card is no step: it stands on its own and parts what is around it
   const crew = folded(

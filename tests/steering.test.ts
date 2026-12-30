@@ -4,10 +4,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { IT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { type BrainRequest, INSTRUCTION, newBrainResult, type Steer } from "../src/core/domain.ts";
-import type { ChannelMsg } from "../src/core/wire.ts";
+import {
+  type BrainRequest,
+  INSTRUCTION_READ,
+  newBrainResult,
+  type Steer,
+} from "../src/core/domain.ts";
+import type { ChannelMessage } from "../src/core/wire.ts";
 import { lobbySlips } from "../src/server/slips.ts";
-import { abortable, Event } from "../src/std/aio.ts";
+import { Latch, untilAborted } from "../src/std/aio.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT } from "./support/writer.ts";
@@ -17,12 +22,12 @@ const ROUTE = {
   model: "sonnet",
   effort: "low",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
 
-const PNG = { media_type: "image/png", data: Buffer.from("png bytes").toString("base64") };
+const PNG = { mediaType: "image/png", data: Buffer.from("png bytes").toString("base64") };
 
 /**
  * The chat's developer as a script. Its turn "work" starts, then waits for `release` (or the
@@ -31,8 +36,8 @@ const PNG = { media_type: "image/png", data: Buffer.from("png bytes").toString("
  * and delivers them. Any other instruction is a quick turn.
  */
 class Listener extends FakeBrain {
-  began = new Event();
-  firstRead = new Event();
+  began = new Latch();
+  firstRead = new Latch();
   release = Promise.withResolvers<void>();
   readFirst = false;
   reads = 0;
@@ -46,7 +51,7 @@ class Listener extends FakeBrain {
   beforeEnd: (() => void) | null = null;
   /** the turn with this instruction never ends by itself; `hung` is set when it starts */
   hangOn: string | null = null;
-  hung = new Event();
+  hung = new Latch();
   /** the hanging turn first says its instruction was read, as Claude Code's first frame does */
   readInstruction = false;
   /** the turn with this instruction fails before it answers */
@@ -56,23 +61,23 @@ class Listener extends FakeBrain {
     const f = await request.steers?.(signal);
     if (!f) return;
     this.heard.push(f);
-    request.on_delivered?.(f.id);
+    request.onDelivered?.(f.id);
   }
 
   override async run(request: BrainRequest, _trace?: unknown, signal?: AbortSignal) {
-    if (!request.claude_code)
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    if (!request.claudeCode)
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     this.requests.push(request);
     this.turns.push(request.instruction);
     if (request.instruction === this.failOn) throw new Error("provider down");
     if (request.instruction === this.hangOn) {
-      if (this.readInstruction) request.on_delivered?.(INSTRUCTION); // it has answered once
+      if (this.readInstruction) request.onDelivered?.(INSTRUCTION_READ); // it has answered once
       this.hung.set();
-      await abortable(new Promise<never>(() => {}), signal); // until Stop
+      await untilAborted(new Promise<never>(() => {}), signal); // until Stop
     }
-    if (request.instruction !== "work") return newBrainResult({ session_id: "s-dev", text: "ok" });
+    if (request.instruction !== "work") return newBrainResult({ sessionId: "s-dev", text: "ok" });
     if (this.command !== null) {
-      const call = request.can_use_tool?.("Bash", { command: this.command }, signal as AbortSignal);
+      const call = request.canUseTool?.("Bash", { command: this.command }, signal as AbortSignal);
       this.began.set(); // the slip is up
       this.answer.resolve((await call) ?? null);
     } else {
@@ -82,10 +87,10 @@ class Listener extends FakeBrain {
       await this.read(request, signal);
       this.firstRead.set();
     }
-    await abortable(this.release.promise, signal);
+    await untilAborted(this.release.promise, signal);
     for (let n = 0; n < this.reads; n++) await this.read(request, signal);
     this.beforeEnd?.(); // as the developer is about to end its turn
-    return newBrainResult({ session_id: "s-dev", text: "done" });
+    return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }
 
@@ -103,13 +108,13 @@ async function env() {
   /** the human lines of the chat's log */
   const humans = async () => {
     const got = await fetch(`${server.url}/api/log?channel=${CHAT}`);
-    const log = (await got.json()) as ChannelMsg[];
-    return log.filter((m) => m.type === "human") as Extract<ChannelMsg, { type: "human" }>[];
+    const log = (await got.json()) as ChannelMessage[];
+    return log.filter((m) => m.type === "human") as Extract<ChannelMessage, { type: "human" }>[];
   };
   /** what the channel said live since the last call */
   const q = project.channels.subscribe();
-  const live = async (type: ChannelMsg["type"]): Promise<ChannelMsg[]> => {
-    const out: ChannelMsg[] = [];
+  const live = async (type: ChannelMessage["type"]): Promise<ChannelMessage[]> => {
+    const out: ChannelMessage[] = [];
     while (q.size > 0) out.push(await q.get());
     return out.filter((m) => m.type === type);
   };
@@ -283,7 +288,7 @@ test("test_withdraw_and_stop_give_back_the_steers_the_developer_was_not_told_it_
           { id: "b", text: "second", images: [PNG] }, // its images come back too
           { id: "c", text: "third", images: [] },
         ],
-        follow_ups: [],
+        followUps: [],
       });
       await idle();
       assert.deepEqual(brain.turns, ["work"]); // given back, not run as a turn of their own
@@ -294,7 +299,7 @@ test("test_withdraw_and_stop_give_back_the_steers_the_developer_was_not_told_it_
       assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
         stopped: false,
         back: [],
-        follow_ups: [],
+        followUps: [],
       });
     } finally {
       await server.close();
@@ -314,7 +319,7 @@ test("test_withdraw_and_stop_give_back_the_steers_the_developer_was_not_told_it_
       assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
         stopped: true,
         back: [{ id: "late", text: "late", images: [] }],
-        follow_ups: [],
+        followUps: [],
       });
       await idle();
       assert.deepEqual(await live("delivered"), []);
@@ -340,7 +345,7 @@ test("test_withdraw_and_stop_give_back_the_steers_the_developer_was_not_told_it_
       assert.deepEqual(await (await post("/api/lobby/stop", { chat: CHAT })).json(), {
         stopped: true,
         back: [], // work already done is not sent back to be sent again
-        follow_ups: [],
+        followUps: [],
       });
       await idle();
       assert.deepEqual(await live("delivered"), []); // and not said twice
@@ -411,7 +416,7 @@ test("test_a_steer_at_the_turns_end_is_one_more_turn_and_carried_steers_keep_the
       brain.reads = 0;
       brain.turns = [];
       brain.release = Promise.withResolvers<void>();
-      brain.began = new Event();
+      brain.began = new Latch();
       await send({ text: "work" });
       await brain.began.wait();
       await send({ text: "three", id: "3" });

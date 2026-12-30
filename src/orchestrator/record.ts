@@ -5,8 +5,8 @@
  * feature's business-analyst and tech-lead can read what was decided before and why.
  */
 import type { Plan } from "../core/domain.ts";
-import { redactTokens, verdict } from "../core/flow.ts";
-import { fixed } from "../std/compat.ts";
+import { checkVerdict, redactTokens } from "../core/flow.ts";
+import { decimals } from "../std/compat.ts";
 import { criterionLines, leftOpen, seenRunning } from "./slips.ts";
 import { By, DEFAULT_LIMITS, type Feature, type Limits, oneLine, title } from "./state.ts";
 
@@ -16,11 +16,11 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
   const spec = f.spec;
   const out: string[] = [
     `# ${title(f)}`,
-    `Feature \`${f.id}\` · cost $${fixed(f.cost_usd, 2)} · fix rounds: ${f.fix_round}`,
+    `Feature \`${f.id}\` · cost $${decimals(f.costUsd, 2)} · fix rounds: ${f.fixRound}`,
     `## Request\n${f.request.trim()}`,
   ];
   if (spec) {
-    const lines = spec.user_stories.map((s) => `- ${s}`);
+    const lines = spec.userStories.map((s) => `- ${s}`);
     lines.push("", "Acceptance criteria:");
     lines.push(...criterionLines(spec));
     if (spec.questions.length > 0) {
@@ -38,7 +38,7 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
       )
       .join("\n");
   if (f.planned) out.push(`## Plan\n${tasks(f.planned)}`);
-  for (const [i, plan] of f.fix_plans.entries()) {
+  for (const [i, plan] of f.fixPlans.entries()) {
     out.push(`### Fix round ${i + 1}\n${tasks(plan)}`);
   }
   if (f.shipped.size > 0) {
@@ -47,7 +47,7 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
       lines.push(`- \`${task}\`: ${oneLine(change.summary, 400)}`);
       if (change.files.length > 0) lines.push(`  files: ${change.files.join(", ")}`);
       if (change.checks && change.checks.length > 0) {
-        const text = change.checks.map((c) => `${c.name} ${verdict(c.ok)}`).join(", ");
+        const text = change.checks.map((c) => `${c.name} ${checkVerdict(c.ok)}`).join(", ");
         lines.push(`  checks: ${text}`);
       }
     }
@@ -55,7 +55,7 @@ export function record(f: Feature, limits: Limits = DEFAULT_LIMITS): string {
   }
   if (f.decisions.length > 0) {
     const lines = f.decisions.map((d) => {
-      const where = d.gate + (d.task_id ? ` (task ${d.task_id})` : "");
+      const where = d.gate + (d.taskId ? ` (task ${d.taskId})` : "");
       const verdict = d.approved ? "approved" : "rejected";
       const by = d.by === By.HUMAN ? "" : ` by ${d.by}`;
       const why = d.reason ? `: ${oneLine(d.reason, 400)}` : "";

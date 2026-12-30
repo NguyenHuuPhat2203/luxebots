@@ -6,7 +6,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Writable } from "node:stream";
-import type { ChannelMsg, SlipMsg } from "../../core/wire.ts";
+import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
 import { errorText } from "../../std/compat.ts";
 import { Lines, verbs } from "../lines.ts";
 import { ApiError, type Client, type Stream } from "./client.ts";
@@ -215,7 +215,7 @@ export class TuiChat {
   private async stop(): Promise<void> {
     try {
       const back = await this.client.stop(this.chat);
-      const texts = [...back.back, ...back.follow_ups].map((m) => m.text);
+      const texts = [...back.back, ...back.followUps].map((m) => m.text);
       if (texts.length > 0) this.paste(texts.join("\n"));
     } catch (e) {
       this.fail(e);
@@ -305,7 +305,7 @@ export class TuiChat {
   }
 
   /** What the messages mean to this chat: text, a slip, a turn that starts or ends. */
-  private step(msg: ChannelMsg): void {
+  private step(msg: ChannelMessage): void {
     const own = msg.channel === this.chat;
     if (msg.type === "human") {
       if (!own || !this.echoes()) return;
@@ -341,7 +341,7 @@ export class TuiChat {
     this.setBusy(msg.running);
   }
 
-  protected handle(msg: ChannelMsg): void {
+  protected handle(msg: ChannelMessage): void {
     try {
       this.step(msg);
     } catch (e) {
@@ -356,7 +356,7 @@ export class TuiChat {
   }
 
   /** The slips that wait in this chat or in a feature that answers to it (the server's `chatSlips` is the same rule). */
-  protected ofChat(asks: SlipMsg[]): SlipMsg[] {
+  protected ofChat(asks: SlipMessage[]): SlipMessage[] {
     return asks.filter((a) => a.channel === this.chat || this.lines.fids.has(a.channel));
   }
 
@@ -458,7 +458,7 @@ export class TuiChat {
 }
 
 /** The `turn` message of the server. */
-type TurnMsg = Extract<ChannelMsg, { type: "turn" }>;
+type TurnMsg = Extract<ChannelMessage, { type: "turn" }>;
 
 /**
  * Print mode (`luxebots chat -p`): one message, the lines of the turn it makes, then the exit

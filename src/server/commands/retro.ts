@@ -2,12 +2,12 @@
 import type { Changes } from "../../chat/changes.ts";
 import { ASK_ONLY } from "../../chat/seats.ts";
 import type { Toolkit } from "../../core/domain.ts";
-import { FILE } from "../../core/flow.ts";
+import { CHECKS_FILE } from "../../core/flow.ts";
 import type { Memory } from "../../memory/index.ts";
 import type { Orchestrator } from "../../orchestrator/orchestrator.ts";
 import { USAGE as RETRO_USAGE, type Retro } from "../../reports/retro.ts";
 import * as stats from "../../reports/stats.ts";
-import { type Asked, type Part, words } from "./part.ts";
+import { type CommandCall, type Part, words } from "./part.ts";
 
 /**
  * Has the chat's developer do `text` with `kit`'s tools. With a `signal` the call waits for
@@ -45,7 +45,10 @@ export function retroCommands(
    * `/retro`: the report; `/retro apply <n>` has the developer put one proposal into the
    * repo (the memory notes it first).
    */
-  const retrospect = async (arg: string, { chat, kit, signal, say }: Asked): Promise<void> => {
+  const retrospect = async (
+    arg: string,
+    { chat, kit, signal, say }: CommandCall,
+  ): Promise<void> => {
     const [sub, ...n] = words(arg);
     if (!arg) return say(await retro.report());
     if (sub !== "apply") return say(RETRO_USAGE);
@@ -53,7 +56,7 @@ export function retroCommands(
     if (n.length !== 1) return say(RETRO_USAGE);
     const p = retro.proposal(n[0]);
     if (memory) {
-      const file = p.kind === "rule" ? "CLAUDE.md" : FILE;
+      const file = p.kind === "rule" ? "CLAUDE.md" : CHECKS_FILE;
       const by = memory.harness.steered(p.kind, p.problem, p.proposal, file);
       // a check stops the problem for good (a written rule did not, in the studies): the decisions it came from are retired
       const keys = retro.decisions(n[0]);

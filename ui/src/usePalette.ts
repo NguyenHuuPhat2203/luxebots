@@ -1,9 +1,9 @@
 import { type KeyboardEvent, useId, useState } from "react";
 import type { CommandRow } from "../../src/core/wire.ts";
-import { BOXES, type Box, OPENS, type Opens } from "./types.ts";
+import { COMMAND_BOXES, type Box, OPENS, type Opens } from "./types.ts";
 
 /** Whether `c` is a command whose arguments open a step-by-step box. */
-export const isBox = (c: string): c is Box => (BOXES as readonly string[]).includes(c);
+export const isBox = (c: string): c is Box => (COMMAND_BOXES as readonly string[]).includes(c);
 
 /** What choosing a command does besides typing it: open its UI, open its step-by-step box, or put it in the input. */
 type Acts = {

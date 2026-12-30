@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  CHECKS_FILE,
   checksFileIn,
-  FILE,
+  checkVerdict,
   Flow,
   fnmatch,
   GATES,
@@ -15,7 +16,6 @@ import {
   signals,
   TOKEN_PREFIXES,
   text,
-  verdict,
 } from "../src/core/flow.ts";
 
 test("test_fnmatch_follows_python_and_a_change_gate_path_works_by_name_or_by_path", () => {
@@ -116,7 +116,7 @@ test("test_a_flow_its_check_results_and_a_changes_self_pass_are_said_and_judged_
   assert.deepEqual(new Flow().steps, ["spec", "plan", "code", "qa", "security"]);
   assert.deepEqual(new Flow().gates, ["spec", "plan", "change", "bugs", "done"]);
 
-  assert.deepEqual([true, false, null].map(verdict), ["passed", "FAILED", "not run"]);
+  assert.deepEqual([true, false, null].map(checkVerdict), ["passed", "FAILED", "not run"]);
   assert.equal(
     text([
       { name: "tests", ok: true, output: "ignored when it passed" },
@@ -197,9 +197,9 @@ test("test_a_flow_its_check_results_and_a_changes_self_pass_are_said_and_judged_
     assert.deepEqual(gateOfKey(gateKey(gate, id)), [gate, id]); // a key reads back as made
   }
 
-  assert.equal(FILE, ".luxebots/checks.toml");
-  assert.equal(checksFileIn(["a.ts", ".luxebots/checks.toml"]), FILE);
-  assert.equal(checksFileIn([".LuxeBots\\Checks.toml"]), FILE); // any case, either separator
+  assert.equal(CHECKS_FILE, ".luxebots/checks.toml");
+  assert.equal(checksFileIn(["a.ts", ".luxebots/checks.toml"]), CHECKS_FILE);
+  assert.equal(checksFileIn([".LuxeBots\\Checks.toml"]), CHECKS_FILE); // any case, either separator
   assert.equal(
     checksFileIn([
       "sub/.luxebots/checks.toml",

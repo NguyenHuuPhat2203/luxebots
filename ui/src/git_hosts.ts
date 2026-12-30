@@ -24,7 +24,7 @@ export function shipsThrough(s: GitStatus): GitHostStatus | null {
   if (r === null) return null;
   return (
     s.hosts.find(
-      (h) => h.provider === r.provider && h.connected && origin(h.url) === origin(r.base_url),
+      (h) => h.provider === r.provider && h.connected && origin(h.url) === origin(r.baseUrl),
     ) ?? null
   );
 }

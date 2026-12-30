@@ -5,7 +5,7 @@ import { authCommands } from "../src/server/commands/auth.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { secretCommands } from "../src/server/commands/secrets.ts";
 import { secretRefusal } from "../src/server/commands/table.ts";
-import { FakeAuth, tmpSecrets, WEB } from "./support/helpers.ts";
+import { FakeAuth, tmpSecrets, WEB_OWNER_CALL } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 /** The commands over `secrets`, and what each line said. */
@@ -19,7 +19,7 @@ function over(secrets: Secrets | null, fetchFn?: typeof fetch) {
     said,
     run: async (line: string, admin = true) => {
       said.length = 0;
-      await commands.run(line, { ...WEB, admin, say: async (t) => void said.push(t) });
+      await commands.run(line, { ...WEB_OWNER_CALL, admin, say: async (t) => void said.push(t) });
       return said.join("\n");
     },
   };
@@ -82,7 +82,7 @@ test("test_a_provider_key_is_checked_kept_and_dropped_by_logout_and_openai_and_g
     assert.match(await c.run("/login google api-key AIza-good"), /^google: using your API key/);
     assert.deepEqual(seen, ["AIza-bad", "AIza-good"]);
     assert.equal(secrets.get("google.api_key"), "AIza-good");
-    assert.ok(secrets.list().find((r) => r.name === "google.api_key")?.verified_at);
+    assert.ok(secrets.list().find((r) => r.name === "google.api_key")?.verifiedAt);
     assert.match(await c.run("/status"), /^google: API key$/m);
     assert.equal(
       await c.run("/logout google"),

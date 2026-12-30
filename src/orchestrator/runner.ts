@@ -9,26 +9,26 @@ import {
   type Agent,
   AgentError,
   type AgentOptions,
-  agent,
-  type Done,
+  type AgentOutcome,
+  agentFor,
   type FlowOutput,
   type RunHooks,
   sessionName,
 } from "../agents/agents.ts";
 import type { Roster } from "../agents/roster.ts";
-import { type Brain, BrainError, Unsupported } from "../brains/brain.ts";
+import { type Brain, BrainError, UnsupportedRequestError } from "../brains/brain.ts";
 import { Meter } from "../brains/meter.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import type { Canvas } from "../chat/canvas.ts";
 import {
-  type AgentTask,
+  type AgentAssignment,
   CODER_ROLES,
+  type FeatureSpec,
   newAgentTask,
   Plan,
   planToDict,
-  type Report,
+  type ReviewReport,
   Role,
-  type Spec,
   type Toolkit,
   type TraceEvent,
 } from "../core/domain.ts";
@@ -37,7 +37,7 @@ import { projectDir } from "../core/home.ts";
 import type { NotesJournal } from "../core/notes_journal.ts";
 import type { Settings } from "../core/settings.ts";
 import type { RateLimit } from "../core/wire.ts";
-import { type Memory, Who } from "../memory/index.ts";
+import { Caller, type Memory } from "../memory/index.ts";
 import { memoryTools } from "../memory/tools.ts";
 import { Browser, BrowserError, NOTE } from "../repo/browser.ts";
 import * as checks from "../repo/checks.ts";
@@ -45,13 +45,13 @@ import { mapOf } from "../repo/repo.ts";
 import { Undo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep, Slots } from "../std/aio.ts";
 import {
+  decimals,
   errorText,
-  fixed,
+  InvalidValueError,
   type Json,
   pyG,
   relativeTo,
   resolveReal,
-  ValueError,
 } from "../std/compat.ts";
 import { apartNote, type Conductor, type Holder, taskHolder } from "./conductor.ts";
 import { criterionLine } from "./slips.ts";
@@ -92,15 +92,15 @@ const APP =
  * it would undo the rework's own writes.
  */
 export function cutOff(a: RunAgent): RunAgent {
-  return new RunAgent(a.role, a.instruction + CUT_OFF, a.task_id, false);
+  return new RunAgent(a.role, a.instruction + CUT_OFF, a.taskId, false);
 }
 
 /** The repo's declared checks, or why its file cannot be read (said on the slip, not thrown). */
-function declaredIn(repo: string): checks.Checks | ValueError {
+function declaredIn(repo: string): checks.Checks | InvalidValueError {
   try {
     return checks.load(repo);
   } catch (e) {
-    if (!(e instanceof ValueError)) throw e;
+    if (!(e instanceof InvalidValueError)) throw e;
     return e;
   }
 }
@@ -110,14 +110,14 @@ function declaredIn(repo: string): checks.Checks | ValueError {
  * repo's `[change_gate]` on every file the task wrote, what its diff shows), and what is
  * only worth knowing. A change made with an editor's tools has no kept copies: no diff.
  */
-function marks(
-  declared: checks.Checks | ValueError,
+function heldAndHints(
+  declared: checks.Checks | InvalidValueError,
   files: string[],
   kept: Undo | null,
 ): Pick<TaskChange, "held" | "hints"> {
   let { held, hints } = kept ? signals(kept.diffs()) : { held: [], hints: [] };
   // a broken file is on the slip already, as checks
-  if (!(declared instanceof ValueError)) held = [...declared.hold_rules.held(files), ...held];
+  if (!(declared instanceof InvalidValueError)) held = [...declared.holdRules.held(files), ...held];
   const out: Pick<TaskChange, "held" | "hints"> = {};
   if (held.length > 0) out.held = held;
   if (hints.length > 0) out.hints = hints;
@@ -126,7 +126,7 @@ function marks(
 
 /** What `brief` prepares for an agent job: the task as told, what the harness keeps, whether it resumes. */
 interface Brief {
-  readonly task: AgentTask;
+  readonly task: AgentAssignment;
   /** a coder's files as they were before the task (null: no undo for this run) */
   readonly kept: Undo | null;
   /** the agent has a session to resume */
@@ -136,14 +136,14 @@ interface Brief {
 }
 
 /** One agent run: what it returned, the screenshots it took (null: no browser was lent), the agent, when it began (epoch seconds). */
-interface Ran extends Done<FlowOutput> {
+interface RunOutcome extends AgentOutcome<FlowOutput> {
   shots: string[] | null;
   agent: Agent<FlowOutput>;
   start: number;
 }
 
 /** A review's output with only what has its screenshot counted as seen in the app. */
-function onlySeen(report: Report, seen: readonly string[]): Review {
+function onlySeen(report: ReviewReport, seen: readonly string[]): Review {
   const verified = report.verified
     .map((v) => ({ criterion: v.criterion, shot: `${v.shot.replace(/\.png$/, "")}.png` }))
     .filter((v) => seen.includes(v.shot));
@@ -152,7 +152,7 @@ function onlySeen(report: Report, seen: readonly string[]): Review {
 
 /** What QA is told when it has the app: the task, then the spec's criteria by number (what `verified` points at). */
 export function inAppInstruction(instruction: string, f: Feature): string {
-  const criteria = f.spec?.acceptance_criteria ?? [];
+  const criteria = f.spec?.acceptanceCriteria ?? [];
   const numbered = criteria.map((c, i) => criterionLine(c, `${i + 1}.`)).join("\n");
   return `${instruction}${NOTE}Acceptance criteria by number:\n${numbered}`;
 }
@@ -165,14 +165,14 @@ export type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
  * `cwd` is a checkout of the feature's own (a git worktree), not the repo: its agents use
  * Claude Code's own tools only, stay inside it, and may not move it with git.
  */
-export interface Place {
+export interface AgentWorkplace {
   readonly cwd: string;
   readonly state: string;
   readonly own: boolean;
 }
 
 /** Why `file` may not be written from a checkout of a feature's own at `root`, or null: it is outside it, or one of git's files. */
-function outside(root: string, file: string): string | null {
+function outsideWorktreeRefusal(root: string, file: string): string | null {
   const rel = relativeTo(root, resolveReal(path.resolve(root, file)));
   return rel === null || rel === ".git" || rel.startsWith(".git/")
     ? `${file} is outside this feature's worktree: writes must stay inside the worktree.`
@@ -217,15 +217,13 @@ export interface RunnerDeps {
   shots: string | null;
   /** Company server: neither the repo nor its app is on this machine. */
   remote: boolean;
-  notify: (feature_id: string, text: string) => Promise<void>;
+  notify: (featureId: string, text: string) => Promise<void>;
   /** a declared check of a feature's change says how it goes; default: nobody hears */
-  job?: (feature_id: string, job: checks.JobUpdate) => void;
+  job?: (featureId: string, job: checks.JobUpdate) => void;
   /** the feature as its log says (read, never changed) */
-  feature: (feature_id: string) => Readonly<Feature>;
+  feature: (featureId: string) => Readonly<Feature>;
   /** `task_id`: the plan task the run works on, null for a run that is none (the spec, the plan) */
-  onTrace:
-    | ((feature_id: string, role: Role, ev: TraceEvent, task_id: string | null) => void)
-    | null;
+  onTrace: ((featureId: string, role: Role, ev: TraceEvent, taskId: string | null) => void) | null;
   /** default: the real one */
   sleep?: Sleep;
   /** The clock (ms); a test passes one it steers. */
@@ -233,7 +231,7 @@ export interface RunnerDeps {
   /** chat -> the tools its editor lends, or null; default: no editor lends any */
   editorKit?: (chat: string) => Toolkit | null;
   /** where an agent of the feature works, made ready first; default: the role's repo */
-  place?: (feature_id: string, role: Role, signal?: AbortSignal) => Promise<Place>;
+  place?: (featureId: string, role: Role, signal?: AbortSignal) => Promise<AgentWorkplace>;
 }
 
 export class AgentRunner {
@@ -311,7 +309,8 @@ export class AgentRunner {
     run: ChecksRun = {},
   ): Promise<CheckResult[]> {
     const { signal, report, holder = null, say } = run;
-    const once = () => this.checking.run(() => checks.run(repo, declared, signal, report), signal);
+    const once = () =>
+      this.checking.run(() => checks.runChecks(repo, declared, signal, report), signal);
     if (holder === null) return once();
     return this.conductor.checking(holder, async () => {
       const since = this.now();
@@ -333,62 +332,58 @@ export class AgentRunner {
    * returns into it) or AGENT_FAILED. A Stop rejects with an abort error. When it ends, however
    * it ends, the auto memory notes it changed are journaled.
    */
-  async run(feature_id: string, action: RunAgent, signal: AbortSignal): Promise<Event> {
+  async run(featureId: string, action: RunAgent, signal: AbortSignal): Promise<Event> {
     try {
-      return await this.attempts(feature_id, action, signal);
+      return await this.attempts(featureId, action, signal);
     } finally {
       try {
-        this.journal?.sync(`${action.role} · feature ${feature_id}`);
+        this.journal?.sync(`${action.role} · feature ${featureId}`);
       } catch (e) {
-        await this.notify(feature_id, `notes journal: ${errorText(e)}`);
+        await this.notify(featureId, `notes journal: ${errorText(e)}`);
       }
     }
   }
 
-  private async attempts(
-    feature_id: string,
-    action: RunAgent,
-    signal: AbortSignal,
-  ): Promise<Event> {
-    const { role, task_id } = action;
+  private async attempts(featureId: string, action: RunAgent, signal: AbortSignal): Promise<Event> {
+    const { role, taskId } = action;
     const trace = (ev: TraceEvent): void => {
-      if (this.onTrace) this.onTrace(feature_id, role, ev, task_id);
+      if (this.onTrace) this.onTrace(featureId, role, ev, taskId);
     };
-    let place: Place;
+    let place: AgentWorkplace;
     try {
-      place = await this.place(feature_id, role, signal);
+      place = await this.place(featureId, role, signal);
     } catch (e) {
       if (isAbort(e)) throw e;
-      return newEvent(feature_id, EventKind.AGENT_FAILED, { role, task_id, reason: errorText(e) });
+      return newEvent(featureId, EventKind.AGENT_FAILED, { role, taskId, reason: errorText(e) });
     }
     // A coder's task starts once nothing it needs is held or written by another job.
-    const holder = this.holderOf(feature_id, action);
+    const holder = this.holderOf(featureId, action);
     if (holder !== null) {
-      const plan = this.feature(feature_id).plan;
-      const declared = plan?.tasks.find((t) => t.id === task_id)?.files ?? [];
-      const say = (text: string) => this.notify(feature_id, text);
+      const plan = this.feature(featureId).plan;
+      const declared = plan?.tasks.find((t) => t.id === taskId)?.files ?? [];
+      const say = (text: string) => this.notify(featureId, text);
       await this.conductor.admit(holder, declared, place.cwd, signal, say);
     }
-    let brief = await this.brief(feature_id, action, place);
+    let brief = await this.brief(featureId, action, place);
     const asked = brief.task.instruction;
     const waits = (n: number) =>
       this.notify(
-        feature_id,
+        featureId,
         `${holder?.label ?? role} waits its turn: at most ${n} of the agents work at once (/settings parallel)`,
       );
-    const backoff = this.limits.retry_backoff_s;
+    const backoff = this.limits.retryBackoffS;
     let spent = 0; // by the attempts that failed
     for (let attempt = 0; ; attempt++) {
       const delay: number | undefined = backoff[attempt];
-      let ran: Ran;
+      let ran: RunOutcome;
       try {
-        const one = () => this.once(feature_id, action, brief, trace, signal);
+        const one = () => this.once(featureId, action, brief, trace, signal);
         const work = () =>
           holder !== null ? this.conductor.running(holder, place.cwd, one) : one();
-        ran = await this.inTurn(feature_id, work, signal, waits);
+        ran = await this.inTurn(featureId, work, signal, waits);
       } catch (e) {
         if (isAbort(e)) throw e;
-        if (e instanceof Unsupported && e.reason === "over_budget") {
+        if (e instanceof UnsupportedRequestError && e.reason === "over_budget") {
           attempt -= 1; // the budget ran out as it started: no attempt, it waits like the others
           continue;
         }
@@ -398,13 +393,13 @@ export class AgentRunner {
         // and so is a run stopped for showing no sign of work (`Agent.idleS`). Bad
         // output or a parse error is not retried: halt. Nor is one whose feature is over its cost limit.
         const transient = e instanceof AgentError || e instanceof BrainError;
-        const over = overCost(this.feature(feature_id), this.limits, spent);
+        const over = overCost(this.feature(featureId), this.limits, spent);
         if (!transient || delay === undefined || over) {
-          const cost_usd = spent;
-          return newEvent(feature_id, EventKind.AGENT_FAILED, { role, task_id, reason, cost_usd });
+          const costUsd = spent;
+          return newEvent(featureId, EventKind.AGENT_FAILED, { role, taskId, reason, costUsd });
         }
         const note = `${role} failed (${reason}); retry ${attempt + 1}/${backoff.length} in ${pyG(delay)}s`;
-        await this.notify(feature_id, note);
+        await this.notify(featureId, note);
         await this.sleep(delay * 1000, signal);
         // what the attempt left on disk, and why it failed: a bad plan would else come back the same
         const left = CODER_ROLES.has(role) && !asked.includes(RETRIED) ? RETRIED : "";
@@ -412,31 +407,29 @@ export class AgentRunner {
         brief = { ...brief, task: { ...brief.task, instruction: asked + left + why } };
         continue;
       }
-      return this.finished(feature_id, action, brief, { ...ran, cost: ran.cost + spent });
+      return this.finished(featureId, action, brief, { ...ran, cost: ran.cost + spent });
     }
   }
 
   /** The job a coder's task is to the conductor; null for a role that writes nothing, and on a company server. */
-  private holderOf(feature_id: string, action: RunAgent): Holder | null {
-    const { role, task_id } = action;
-    return CODER_ROLES.has(role) && task_id && !this.remote
-      ? taskHolder(feature_id, task_id)
-      : null;
+  private holderOf(featureId: string, action: RunAgent): Holder | null {
+    const { role, taskId } = action;
+    return CODER_ROLES.has(role) && taskId && !this.remote ? taskHolder(featureId, taskId) : null;
   }
 
   /** Model precedence: /settings override for the role > the plan's for the task > the feature's pick. */
   private task(
-    feature_id: string,
+    featureId: string,
     instruction: string,
     role: Role,
     cwd: string,
-    task_id: string | null,
-  ): AgentTask {
-    const f = this.feature(feature_id);
+    taskId: string | null,
+  ): AgentAssignment {
+    const f = this.feature(featureId);
     const o = this.settings.role(role);
-    const planned = f.plan?.tasks.find((t) => t.id === task_id)?.model;
+    const planned = f.plan?.tasks.find((t) => t.id === taskId)?.model;
     return newAgentTask({
-      channel: feature_id,
+      channel: featureId,
       instruction,
       cwd,
       model: o.model || planned || f.model,
@@ -450,50 +443,50 @@ export class AgentRunner {
    * waits too. An urgent feature's goes ahead in the line.
    */
   private async inTurn<T>(
-    feature_id: string,
+    featureId: string,
     work: () => Promise<T>,
     signal: AbortSignal,
     waits: (limit: number) => Promise<void>,
   ): Promise<T> {
     for (;;) {
-      await this.waitBudget(feature_id, signal);
-      const waited = await this.waitRateLimit(feature_id, signal);
+      await this.waitBudget(featureId, signal);
+      const waited = await this.waitRateLimit(featureId, signal);
       const hit = () => {
         const now = this.meter.quota();
-        return now !== waited && now?.status === "rejected" && Boolean(now.resets_at);
+        return now !== waited && now?.status === "rejected" && Boolean(now.resetsAt);
       };
       const ran = await this.slots.run(
         async () => (hit() || this.meter.over() !== null ? null : { result: await work() }),
         signal,
         waits,
-        () => this.feature(feature_id).urgent,
+        () => this.feature(featureId).urgent,
       );
       if (ran !== null) return ran.result;
     }
   }
 
   /** The day's budget is used up: wait until the next day begins, or the human raises it (looked at each minute). */
-  private async waitBudget(feature_id: string, signal: AbortSignal): Promise<void> {
+  private async waitBudget(featureId: string, signal: AbortSignal): Promise<void> {
     for (let said = false; ; said = true) {
       const why = this.meter.over();
       if (why === null) return;
       if (!said) {
         const how = "waits until tomorrow, or until /settings daily is raised";
-        await this.notify(feature_id, `${why}: ${how}`);
+        await this.notify(featureId, `${why}: ${how}`);
       }
       await this.sleep(60_000, signal);
     }
   }
 
   /** Subscription quota hit: sleep until the window resets instead of burning retries. The reading it went by. */
-  private async waitRateLimit(feature_id: string, signal: AbortSignal): Promise<RateLimit | null> {
+  private async waitRateLimit(featureId: string, signal: AbortSignal): Promise<RateLimit | null> {
     const rl = this.meter.quota();
-    if (rl?.status === "rejected" && rl.resets_at) {
-      const wait = rl.resets_at - this.now() / 1000;
+    if (rl?.status === "rejected" && rl.resetsAt) {
+      const wait = rl.resetsAt - this.now() / 1000;
       if (wait > 0) {
         await this.notify(
-          feature_id,
-          `rate limit hit (${rl.type}); waiting ${fixed(wait / 60, 0)} min`,
+          featureId,
+          `rate limit hit (${rl.type}); waiting ${decimals(wait / 60, 0)} min`,
         );
         await this.sleep(wait * 1000, signal);
       }
@@ -505,8 +498,8 @@ export class AgentRunner {
    * What the human wrote to this feature: its request and every reason they gave at a
    * gate (the words a `said` fact may quote).
    */
-  private heard(feature_id: string): string {
-    const f = this.feature(feature_id);
+  private heard(featureId: string): string {
+    const f = this.feature(featureId);
     const said = f.decisions.filter((d) => d.by === By.HUMAN && d.reason).map((d) => d.reason);
     return [f.request, ...said].join("\n");
   }
@@ -514,31 +507,31 @@ export class AgentRunner {
   /** `extra`: what only this run has (a browser's tools, the undo's `before_write`). */
   private build(
     role: Role,
-    feature_id: string,
-    task_id: string | null,
+    featureId: string,
+    taskId: string | null,
     extra: Pick<AgentOptions, "functions"> & {
-      before_write?: RunHooks["before_write"];
+      beforeWrite?: RunHooks["beforeWrite"];
       own: boolean;
     },
   ): Agent<FlowOutput> {
     const [name, prompt] = this.roster.persona(role);
     // In a checkout of the feature's own an editor's tools would write the repo it has open instead.
     const { own } = extra;
-    const chat = own ? null : this.links.editor(feature_id);
+    const chat = own ? null : this.links.editor(featureId);
     const kit = chat ? this.editorKit(chat) : null;
-    const who = new Who(role, {
-      feature: feature_id,
-      task: task_id,
+    const who = new Caller(role, {
+      feature: featureId,
+      task: taskId,
       gated: true,
-      heard: () => this.heard(feature_id),
+      heard: () => this.heard(featureId),
     });
     const remembering = this.memory
       ? memoryTools(this.memory.agents, who, !kit?.readonly, null)
       : [];
-    return agent(role, this.brain, this.sessions, {
+    return agentFor(role, this.brain, this.sessions, {
       name,
       prompt,
-      seat: this.lane(feature_id, task_id),
+      seat: this.lane(featureId, taskId),
       kit,
       confined: own || undefined,
       isolated: own || undefined, // the worktree's CLAUDE.md and .claude/ are the host's, not what its human read
@@ -547,7 +540,7 @@ export class AgentRunner {
       subagents: role === Role.TECH_LEAD ? this.roster.consultants() : undefined,
       cacheTtl: this.settings.cacheTtl(),
       functions: [...remembering, ...(extra.functions ?? [])],
-      hooks: { before_write: extra.before_write },
+      hooks: { beforeWrite: extra.beforeWrite },
     });
   }
 
@@ -558,7 +551,7 @@ export class AgentRunner {
   private stage(repo: string): checks.Staging | null {
     if (this.remote || this.shots === null) return null;
     const declared = declaredIn(repo);
-    return declared instanceof ValueError ? null : declared.staging;
+    return declared instanceof InvalidValueError ? null : declared.staging;
   }
 
   /**
@@ -566,38 +559,38 @@ export class AgentRunner {
    * it (`inApp`); an app or a browser that does not start is said and QA reads only.
    */
   private async once(
-    feature_id: string,
+    featureId: string,
     action: RunAgent,
     brief: Brief,
     trace: (ev: TraceEvent) => void,
     signal: AbortSignal,
-  ): Promise<Ran> {
-    const { role, task_id } = action;
+  ): Promise<RunOutcome> {
+    const { role, taskId } = action;
     const { task, kept, own } = brief;
     const start = this.now() / 1000;
     const stage = role === Role.QUALITY_ASSURANCE ? this.stage(task.cwd) : null;
     if (stage !== null && this.shots !== null) {
-      const app = { feature_id, role, task_id, stage, shots: this.shots, own };
+      const app = { featureId, role, taskId, stage, shots: this.shots, own };
       const ran = await this.inApp(app, task, trace, signal);
       if (ran !== null) return { ...ran, start };
     }
     // A write is the task's from then on, kept as it was for an undo; one another job holds is
     // refused, and so is one that leaves the feature's own checkout.
-    const holder = this.holderOf(feature_id, action);
+    const holder = this.holderOf(featureId, action);
     const root = own ? resolveReal(task.cwd) : null;
     const held = kept && holder ? { kept, holder } : null;
     const keep =
       held || root !== null
         ? (file: string): string | null => {
-            const out = root === null ? null : outside(root, file);
+            const out = root === null ? null : outsideWorktreeRefusal(root, file);
             if (out !== null || held === null) return out;
             const refused = this.conductor.refuse(held.holder, file, task.cwd);
             if (refused === null) held.kept.keep(file);
             return refused;
           }
         : null;
-    const functions = this.canvas ? [this.canvas.tool(feature_id, task.cwd)] : [];
-    const a = this.build(role, feature_id, task_id, { before_write: keep, own, functions });
+    const functions = this.canvas ? [this.canvas.tool(featureId, task.cwd)] : [];
+    const a = this.build(role, featureId, taskId, { beforeWrite: keep, own, functions });
     return { ...(await a.run(task, trace, signal)), shots: null, agent: a, start };
   }
 
@@ -607,26 +600,26 @@ export class AgentRunner {
    */
   private async inApp(
     app: {
-      feature_id: string;
+      featureId: string;
       role: Role;
-      task_id: string | null;
+      taskId: string | null;
       stage: checks.Staging;
       shots: string;
       own: boolean;
     },
-    task: AgentTask,
+    task: AgentAssignment,
     trace: (ev: TraceEvent) => void,
     signal: AbortSignal,
-  ): Promise<Omit<Ran, "start"> | null> {
-    const { feature_id, role, task_id, stage } = app;
+  ): Promise<Omit<RunOutcome, "start"> | null> {
+    const { featureId, role, taskId, stage } = app;
     const asked = {
       ...task,
-      instruction: inAppInstruction(task.instruction, this.feature(feature_id)),
+      instruction: inAppInstruction(task.instruction, this.feature(featureId)),
     };
-    const browsing = async (): Promise<Omit<Ran, "start">> => {
-      const browser = await Browser.open(stage.url, path.join(app.shots, feature_id));
+    const browsing = async (): Promise<Omit<RunOutcome, "start">> => {
+      const browser = await Browser.open(stage.url, path.join(app.shots, featureId));
       try {
-        const a = this.build(role, feature_id, task_id, {
+        const a = this.build(role, featureId, taskId, {
           functions: browser.tools(),
           own: app.own,
         });
@@ -640,7 +633,7 @@ export class AgentRunner {
         return await checks.serve(task.cwd, stage, browsing, signal);
       } catch (e) {
         if (!(e instanceof checks.StagingError || e instanceof BrowserError)) throw e;
-        await this.notify(feature_id, `QA reads only, the app was not started: ${e.message}`);
+        await this.notify(featureId, `QA reads only, the app was not started: ${e.message}`);
         return null;
       }
     });
@@ -650,7 +643,7 @@ export class AgentRunner {
    * A rejected change undone -> what its coder is told about it; the human is told
    * which files were put back.
    */
-  private async putBack(feature_id: string, task_id: string, kept: Undo): Promise<string> {
+  private async putBack(featureId: string, taskId: string, kept: Undo): Promise<string> {
     const { put, left } = kept.restore();
     if (put.length === 0 && left.length === 0) {
       // nothing kept: no file tool wrote (only those are kept), or nothing changed
@@ -659,7 +652,7 @@ export class AgentRunner {
     const said: string[] = [];
     if (put.length > 0) said.push(`${put.join(", ")} put back as before the task`);
     if (left.length > 0) said.push(`${left.join(", ")} left as is (changed after the coder's run)`);
-    await this.notify(feature_id, `change (task ${task_id}) undone: ${said.join("; ")}`);
+    await this.notify(featureId, `change (task ${taskId}) undone: ${said.join("; ")}`);
     let told = `The harness undid your rejected change: ${put.join(", ") || "no file"} back as`;
     told += " they were before this task.";
     if (left.length > 0) {
@@ -674,19 +667,19 @@ export class AgentRunner {
    * a coder's task keeps each file it writes as it was before, until the change is decided
    * (a Reject puts them back before the rework starts). `resumed`: it has a session.
    */
-  private async brief(feature_id: string, action: RunAgent, place: Place): Promise<Brief> {
-    const { role, instruction, task_id, undo } = action;
-    let task = this.task(feature_id, instruction, role, place.cwd, task_id);
+  private async brief(featureId: string, action: RunAgent, place: AgentWorkplace): Promise<Brief> {
+    const { role, instruction, taskId, undo } = action;
+    let task = this.task(featureId, instruction, role, place.cwd, taskId);
     let kept: Undo | null = null;
-    if (CODER_ROLES.has(role) && task_id && !this.remote) {
-      kept = new Undo(path.join(place.state, "undo", feature_id, task_id), task.cwd);
+    if (CODER_ROLES.has(role) && taskId && !this.remote) {
+      kept = new Undo(path.join(place.state, "undo", featureId, taskId), task.cwd);
       if (undo) {
-        const told = await this.putBack(feature_id, task_id, kept);
+        const told = await this.putBack(featureId, taskId, kept);
         task = { ...task, instruction: task.instruction + told };
       }
     }
-    const who = sessionName(role, this.lane(feature_id, task_id));
-    const resumed = this.sessions.get(feature_id, who) !== null;
+    const who = sessionName(role, this.lane(featureId, taskId));
+    const resumed = this.sessions.get(featureId, who) !== null;
     if (!resumed && this.repos[role] !== undefined && !this.remote) {
       // A first turn gets the repo's files listed: one map instead of each agent
       // listing folders with tools (kept while the files stay the same).
@@ -696,12 +689,12 @@ export class AgentRunner {
     if (
       !resumed &&
       role === Role.BUSINESS_ANALYST &&
-      this.feature(feature_id).steps.has("qa") &&
+      this.feature(featureId).steps.has("qa") &&
       this.stage(task.cwd) !== null
     ) {
       task = { ...task, instruction: task.instruction + APP };
     }
-    const block = this.recalled(feature_id, action, resumed);
+    const block = this.recalled(featureId, action, resumed);
     if (block) task = { ...task, instruction: `${task.instruction}\n\n${block}` };
     return { task, kept, resumed, own: place.own };
   }
@@ -710,21 +703,21 @@ export class AgentRunner {
    * Which conversation of its role a run goes on in: null for the role's own, else the number of
    * another one, for a task that runs beside another task of the role (`Feature.lanes`).
    */
-  private lane(feature_id: string, task_id: string | null): string | null {
-    const lane = task_id === null ? 1 : (this.feature(feature_id).lanes.get(task_id) ?? 1);
+  private lane(featureId: string, taskId: string | null): string | null {
+    const lane = taskId === null ? 1 : (this.feature(featureId).lanes.get(taskId) ?? 1);
     return lane > 1 ? String(lane) : null;
   }
 
   /** What the memory tells a run before it starts (`AgentMemory.briefFiles` and `briefRequest`); "" when nothing. */
-  private recalled(feature_id: string, action: RunAgent, resumed: boolean): string {
+  private recalled(featureId: string, action: RunAgent, resumed: boolean): string {
     if (!this.memory) return "";
-    const { role, task_id, undo } = action;
-    const f = this.feature(feature_id);
-    const who = new Who(role, { feature: feature_id, task: task_id });
+    const { role, taskId, undo } = action;
+    const f = this.feature(featureId);
+    const who = new Caller(role, { feature: featureId, task: taskId });
     if (CODER_ROLES.has(role)) {
-      if (!task_id || f.touched.has(task_id) || undo) return "";
+      if (!taskId || f.touched.has(taskId) || undo) return "";
       const planned = f.plan ? f.plan.tasks : [];
-      return this.memory.agents.briefFiles(who, planned.find((t) => t.id === task_id)?.files ?? []);
+      return this.memory.agents.briefFiles(who, planned.find((t) => t.id === taskId)?.files ?? []);
     }
     return resumed
       ? ""
@@ -737,17 +730,17 @@ export class AgentRunner {
    * repo's checks run on it and what keeps it at its gate.
    */
   private async finished(
-    feature_id: string,
+    featureId: string,
     action: RunAgent,
     brief: Brief,
-    ran: Ran,
+    ran: RunOutcome,
   ): Promise<Event> {
-    const { role, task_id } = action;
+    const { role, taskId } = action;
     const { task, kept } = brief;
     const { output, cost, shots } = ran;
-    const run = await this.runRecord(feature_id, ran, task, brief.resumed);
+    const run = await this.runRecord(featureId, ran, task, brief.resumed);
     const extra: { run: RunRecord; auto?: boolean } = { run };
-    let out: TaskChange | Review | Spec | Json;
+    let out: TaskChange | Review | FeatureSpec | Json;
     if (output instanceof Plan) {
       out = planToDict(output); // the plan is a class, the other outputs are plain objects
     } else if ("verified" in output) {
@@ -755,20 +748,20 @@ export class AgentRunner {
     } else if (CODER_ROLES.has(role) && "status" in output && output.status === "changed") {
       const declared = declaredIn(task.cwd);
       const [results, auto] = await this.gateChecks(
-        feature_id,
-        task_id,
+        featureId,
+        taskId,
         declared,
         task.cwd,
         output.files,
       );
-      const files = taskFiles(this.feature(feature_id), task_id, output.files);
-      const marked = marks(declared, files, kept);
+      const files = taskFiles(this.feature(featureId), taskId, output.files);
+      const marked = heldAndHints(declared, files, kept);
       // a feature in its own worktree and a chat (or another feature) both changed these
-      const holder = this.holderOf(feature_id, action);
+      const holder = this.holderOf(featureId, action);
       const apart = holder !== null ? this.conductor.elsewhere(holder, files, task.cwd) : [];
       if (apart.length > 0) {
         marked.hints = [...(marked.hints ?? []), apartNote(apart)];
-        await this.notify(feature_id, `${holder?.label}: ${apartNote(apart)}`);
+        await this.notify(featureId, `${holder?.label}: ${apartNote(apart)}`);
       }
       out = {
         ...output,
@@ -780,11 +773,11 @@ export class AgentRunner {
       out = { ...output };
     }
     kept?.seal();
-    return newEvent(feature_id, EventKind.AGENT_FINISHED, {
+    return newEvent(featureId, EventKind.AGENT_FINISHED, {
       role,
-      task_id,
+      taskId,
       output: out,
-      cost_usd: cost,
+      costUsd: cost,
       ...extra,
     });
   }
@@ -796,13 +789,13 @@ export class AgentRunner {
    * shell until a human has read what it wrote there.
    */
   private async gateChecks(
-    feature_id: string,
-    task_id: string | null,
-    declared: checks.Checks | ValueError,
+    featureId: string,
+    taskId: string | null,
+    declared: checks.Checks | InvalidValueError,
     repo: string,
     files: readonly string[],
   ): Promise<[CheckResult[], boolean]> {
-    if (declared instanceof ValueError) {
+    if (declared instanceof InvalidValueError) {
       return [[{ name: "checks", ok: null, output: declared.message }], false];
     }
     const edited = checksFileIn(files);
@@ -811,13 +804,13 @@ export class AgentRunner {
       return [[{ name: "checks", ok: null, output: said }], false];
     }
     if (declared.commands.size === 0) return [[], false];
-    await this.notify(feature_id, `running checks: ${[...declared.commands.keys()].join(", ")}`);
+    await this.notify(featureId, `running checks: ${[...declared.commands.keys()].join(", ")}`);
     const run: ChecksRun = {
-      report: (j) => this.job?.(feature_id, j),
-      holder: task_id !== null && !this.remote ? taskHolder(feature_id, task_id) : null,
-      say: (text) => this.notify(feature_id, text),
+      report: (j) => this.job?.(featureId, j),
+      holder: taskId !== null && !this.remote ? taskHolder(featureId, taskId) : null,
+      say: (text) => this.notify(featureId, text),
     };
-    return [await this.runChecks(repo, declared, run), declared.auto_approve_change];
+    return [await this.runChecks(repo, declared, run), declared.autoApproveChange];
   }
 
   /**
@@ -826,13 +819,13 @@ export class AgentRunner {
    * prompt cache: said, so the price of that turn is not a mystery.
    */
   private async runRecord(
-    feature_id: string,
-    ran: Ran,
-    task: AgentTask,
+    featureId: string,
+    ran: RunOutcome,
+    task: AgentAssignment,
     resumed: boolean,
   ): Promise<RunRecord> {
     const a = ran.agent;
-    const last = this.feature(feature_id).runs.findLast((r) => r.role === a.role);
+    const last = this.feature(featureId).runs.findLast((r) => r.role === a.role);
     const tools = [...a.tools];
     const changed: string[] = [];
     if (resumed && last) {
@@ -848,7 +841,7 @@ export class AgentRunner {
     }
     if (changed.length > 0) {
       const said = `${a.role} came back with other ${changed.join(" and ")}: its conversation was`;
-      await this.notify(feature_id, `${said} read again without the prompt cache`);
+      await this.notify(featureId, `${said} read again without the prompt cache`);
     }
     return {
       start: ran.start,

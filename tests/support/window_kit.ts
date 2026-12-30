@@ -59,7 +59,7 @@ export interface Options {
 
 export type Open = (dir: string, p: Project, options?: Options) => Win;
 
-const diff = <T>(all: T[], before: number): T[] => all.slice(before);
+const addedSince = <T>(all: T[], before: number): T[] => all.slice(before);
 
 function slackWin(dir: string, p: Project, o: Options = {}): Win {
   const { ME, MEMBER, MEMBER_DM, CHANNEL } = slack;
@@ -73,8 +73,8 @@ function slackWin(dir: string, p: Project, o: Options = {}): Win {
   const outcome = async (act: () => Promise<unknown>): Promise<Outcome> => {
     const [e, u] = [rest.ephemerals().length, rest.updates().length];
     await act();
-    const told = diff(rest.ephemerals(), e).at(-1)?.text ?? null;
-    const stripped = diff(rest.updates(), u).some((m) => m.blocks?.length === 1);
+    const told = addedSince(rest.ephemerals(), e).at(-1)?.text ?? null;
+    const stripped = addedSince(rest.updates(), u).some((m) => m.blocks?.length === 1);
     return { told, stripped };
   };
   const lux = (text: string, who: Who) => ({
@@ -136,8 +136,8 @@ function discordWin(dir: string, p: Project, o: Options = {}): Win {
   const outcome = async (act: () => Promise<unknown>): Promise<Outcome> => {
     const [a, c] = [rest.answers().length, rest.calls.length];
     await act();
-    const answers = diff(rest.answers(), a);
-    const patched = diff(rest.calls, c).some(
+    const answers = addedSince(rest.answers(), a);
+    const patched = addedSince(rest.calls, c).some(
       ([m, path, body]) =>
         m === "PATCH" && path.includes("/messages/7") && body.components?.length === 0,
     );
@@ -189,7 +189,7 @@ function telegramWin(dir: string, p: Project, o: Options = {}): Win {
   const outcome = async (act: () => Promise<unknown>): Promise<Outcome> => {
     const n = bot.calls.length;
     await act();
-    const fresh = diff(bot.calls, n);
+    const fresh = addedSince(bot.calls, n);
     const answered = fresh.find(([m, params]) => m === "answerCallbackQuery" && params.text)?.[1]
       .text;
     const sent = fresh

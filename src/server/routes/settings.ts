@@ -13,11 +13,18 @@ import type {
 import { card } from "../../reports/stats.ts";
 import { settingsStatus } from "../commands/setup.ts";
 import { ADMIN, appRows, COMMANDS } from "../commands/table.ts";
-import { adminOnly, field, type Req, type Route, type RouteHandler, sendJson } from "../http.ts";
+import {
+  adminOnly,
+  field,
+  type HttpRoute,
+  type Req,
+  type RouteHandler,
+  sendJson,
+} from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
-export function settingsRoutes(s: Server): Route[] {
+export function settingsRoutes(s: Server): HttpRoute[] {
   const { projects, auth, inbox, git, mcp, secrets, apps, nothing, meter, luxebots } = s;
   const cur = (req: Req): Project => projects.of(req);
 
@@ -37,7 +44,7 @@ export function settingsRoutes(s: Server): Route[] {
       here?(p: Project): boolean;
       accepts?(command: string): boolean;
     },
-  ): Route[] {
+  ): HttpRoute[] {
     const admin = spec.commands.some((c) => ADMIN.includes(c)); // as `Commands` itself decides
     const refused = (req: Req, res: ServerResponse): boolean => {
       if (spec.here && !spec.here(cur(req))) {
@@ -110,13 +117,13 @@ export function settingsRoutes(s: Server): Route[] {
       commands: ["/login", "/logout", "/update"],
       status: async (): Promise<AccountStatus> => {
         const st = await auth.status();
-        const logged_in = Boolean(st.loggedIn);
+        const loggedIn = Boolean(st.loggedIn);
         return {
-          logged_in,
-          method: auth.usingApiKey() ? "api key" : logged_in ? "subscription" : "none",
-          email: logged_in && typeof st.email === "string" ? st.email : "",
-          rate_limit: meter.quota(),
-          claude_code: await auth.cli.view(),
+          loggedIn,
+          method: auth.usingApiKey() ? "api key" : loggedIn ? "subscription" : "none",
+          email: loggedIn && typeof st.email === "string" ? st.email : "",
+          rateLimit: meter.quota(),
+          claudeCode: await auth.cli.view(),
           luxebots: luxebots(),
         };
       },

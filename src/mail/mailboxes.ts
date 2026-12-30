@@ -18,14 +18,14 @@ import { GmailSource, InboxError, type MailSource, MockSource, OutlookSource } f
 /** The order of mailboxes everywhere: fetch, status, calendar. */
 export const KINDS: readonly MailboxKind[] = ["outlook", "gmail", "mock"];
 /** How a mailbox is named to the human and to the model. */
-export const LABEL: Record<MailboxKind, string> = {
+export const MAILBOX_LABEL: Record<MailboxKind, string> = {
   outlook: "Outlook",
   gmail: "Gmail",
   mock: "mock",
 };
 
 /** The kinds that sign in to a service. */
-export type Real = "outlook" | "gmail";
+export type RealMailboxKind = "outlook" | "gmail";
 
 /**
  * One mailbox as inbox.json keeps it: Outlook uses `client_id` and `tenant_id`, Gmail `client_id`
@@ -33,17 +33,21 @@ export type Real = "outlook" | "gmail";
  * is theirs to answer.
  */
 export interface MailboxConfig {
-  client_id: string;
-  tenant_id: string;
+  clientId: string;
+  tenantId: string;
   owner: string;
 }
 
 /** Builds the owner's sign-in to a mailbox over the store that keeps its tokens. */
-export type SignIn = (kind: Real, secrets: Secrets, config: MailboxConfig) => OAuth;
+export type SignInFactory = (
+  kind: RealMailboxKind,
+  secrets: Secrets,
+  config: MailboxConfig,
+) => OAuth;
 
 /** What differs between the real mailboxes: how the owner signs in, what a signed-in one is read from, and whether Outlook's MCP server reads it too. */
 const REAL: Record<
-  Real,
+  RealMailboxKind,
   {
     signIn: (secrets: Secrets, config: MailboxConfig) => OAuth;
     source: (auth: OAuth) => MailSource;
@@ -51,12 +55,12 @@ const REAL: Record<
   }
 > = {
   outlook: {
-    signIn: (secrets, config) => new GraphAuth(secrets, config.client_id, config.tenant_id),
+    signIn: (secrets, config) => new GraphAuth(secrets, config.clientId, config.tenantId),
     source: (auth) => new OutlookSource(async (url) => graphGet(url, await auth.token())),
     mcp: true,
   },
   gmail: {
-    signIn: (secrets, config) => new GoogleAuth(secrets, config.client_id),
+    signIn: (secrets, config) => new GoogleAuth(secrets, config.clientId),
     source: (auth) => new GmailSource(async (url) => googleGet(url, await auth.token())),
     mcp: false,
   },
@@ -65,14 +69,14 @@ const REAL: Record<
 /** Whether `kind`'s mail and meetings can be read through the MCP server of inbox.json (`mcp`). */
 export const readsThroughMcp = (kind: MailboxKind): boolean => kind !== "mock" && REAL[kind].mcp;
 
-const signInTo: SignIn = (kind, secrets, config) => REAL[kind].signIn(secrets, config);
+const signInTo: SignInFactory = (kind, secrets, config) => REAL[kind].signIn(secrets, config);
 
 export class Mailboxes {
   private readonly configs: Partial<Record<MailboxKind, MailboxConfig>>;
   private readonly root: string;
   private readonly secrets: Secrets;
   private readonly sources: Partial<Record<MailboxKind, MailSource>>;
-  private readonly makeAuth: SignIn;
+  private readonly makeAuth: SignInFactory;
   /** each real mailbox's sign-in, kept: each use of it reads its token cache from the store */
   private readonly auths: Partial<Record<MailboxKind, OAuth>> = {};
 
@@ -82,7 +86,7 @@ export class Mailboxes {
     root: string,
     secrets: Secrets,
     sources: Partial<Record<MailboxKind, MailSource>> = {},
-    makeAuth: SignIn = signInTo,
+    makeAuth: SignInFactory = signInTo,
   ) {
     this.configs = configs;
     this.root = root;
@@ -103,8 +107,8 @@ export class Mailboxes {
   }
 
   /** The real mailboxes set up. */
-  real(): Real[] {
-    return this.kinds().filter((k): k is Real => k !== "mock");
+  real(): RealMailboxKind[] {
+    return this.kinds().filter((k): k is RealMailboxKind => k !== "mock");
   }
 
   has(kind: MailboxKind): boolean {
@@ -120,7 +124,7 @@ export class Mailboxes {
     const kinds = this.kinds();
     if (kinds.length === 1) return this.owner(kinds[0] as MailboxKind) || "unknown";
     const known = kinds.filter((k) => this.owner(k));
-    return known.map((k) => `${this.owner(k)} (${LABEL[k]})`).join(", ") || "unknown";
+    return known.map((k) => `${this.owner(k)} (${MAILBOX_LABEL[k]})`).join(", ") || "unknown";
   }
 
   private dial(kind: MailboxKind): void {
@@ -136,7 +140,7 @@ export class Mailboxes {
     if (given) return given;
     if (kind === "mock") return new MockSource(path.join(this.root, "inbox-mock"));
     const auth = this.auths[kind];
-    if (!auth) throw new InboxError(`no ${LABEL[kind]} mailbox`);
+    if (!auth) throw new InboxError(`no ${MAILBOX_LABEL[kind]} mailbox`);
     return REAL[kind].source(auth);
   }
 
@@ -172,10 +176,10 @@ export class Mailboxes {
    * null: the mailbox was replaced or removed while the owner was in the browser, and nothing
    * is kept.
    */
-  async signIn(kind: Real): Promise<{ who: string; provider: string } | null> {
+  async signIn(kind: RealMailboxKind): Promise<{ who: string; provider: string } | null> {
     const auth = this.auths[kind];
     const config = this.configs[kind];
-    if (!auth || !config) throw new InboxError(`no ${LABEL[kind]} mailbox`);
+    if (!auth || !config) throw new InboxError(`no ${MAILBOX_LABEL[kind]} mailbox`);
     const who = await auth.login();
     if (auth !== this.auths[kind]) return null;
     config.owner = who;

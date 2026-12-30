@@ -22,11 +22,11 @@ import {
   commitAndPush,
   createLocalWorktree,
   defaultBase,
+  filesWithConflictMarkers,
   headOf,
   isRepoRoot,
+  isWorktreeReady,
   makeBranchName,
-  markedIn,
-  ready,
   remoteUrl,
   removeWorktree,
   resolveBaseRef,
@@ -170,7 +170,7 @@ export class Copies {
         rec.host = host;
         this.save();
       }
-      if (ready(dir)) return;
+      if (isWorktreeReady(dir)) return;
       if (rec.from === null) {
         rec.base = await branchOf(repo);
         rec.from = await headOf(repo);
@@ -192,7 +192,7 @@ export class Copies {
         dir,
         branch: rec.branch,
         setup: decl?.setup ?? null,
-        setupTimeoutS: decl?.setup_timeout,
+        setupTimeoutS: decl?.setupTimeout,
         signal,
       });
     }, signal);
@@ -324,10 +324,10 @@ export class Copies {
     if (rec === null) throw new WorktreeError("this chat works in your folder, not in a copy");
     return this.lock(rec).run(async () => {
       const at = { repo: this.d.repo, worktreesRoot: this.root(), dir: this.dir(rec) };
-      if (rec.from === null || !ready(at.dir)) {
+      if (rec.from === null || !isWorktreeReady(at.dir)) {
         throw new WorktreeError("this task has no copy yet: nothing was done in it");
       }
-      const left = markedIn(at.dir, rec.mixed);
+      const left = filesWithConflictMarkers(at.dir, rec.mixed);
       if (left.length > 0) {
         throw new WorktreeError(
           `conflict markers are left in ${listed(left)}: ask the agent to finish them`,

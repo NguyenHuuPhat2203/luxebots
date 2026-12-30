@@ -4,15 +4,15 @@ import {
   alertsOn,
   type EndedTurns,
   newAlerts,
-  noAlerts,
+  whyAlertsUnavailable,
   type Seen,
 } from "../desktop_alerts.ts";
-import { ack, type BellOpen, type BellTab, bellRows, type Note, readAcked } from "../feed.ts";
+import { ack, type BellOpen, type BellTab, bellRows, type BellItem, readAcked } from "../feed.ts";
 import Icon from "./Icon.tsx";
-import { ago, useDismiss, useTablist } from "../shared.tsx";
-import type { Connections, FeatureSummary, SlipMsg } from "../../../src/core/wire.ts";
+import { timeAgo, useDismiss, useTablist } from "../shared.tsx";
+import type { Connections, FeatureSummary, SlipMessage } from "../../../src/core/wire.ts";
 import { desktop } from "../desktop.ts";
-import { FEEDS, type Tab as SheetTab } from "../types.ts";
+import { FEEDS, type SettingsTab as SheetTab } from "../types.ts";
 import { useStored } from "../useStored.ts";
 
 const isOn = (raw: string | null) => raw === "on";
@@ -41,9 +41,9 @@ const EMPTY: Record<BellTab, string> = {
  *  a finished turn as a browser notification, only while the page is hidden or unfocused.
  *  Bell keeps what was read (`seen`, `acked`, in `localStorage`) and draws the rows. */
 function Bell(p: {
-  notes: Note[];
+  notes: BellItem[];
   features: FeatureSummary[];
-  slips: SlipMsg[];
+  slips: SlipMessage[];
   selected: string;
   onChat: (chat: string) => void;
   onSlip: (id: string, chat: string | null) => void;
@@ -103,7 +103,7 @@ function Bell(p: {
     secure: window.isSecureContext,
     broke,
   };
-  const why = noAlerts(env);
+  const why = whyAlertsUnavailable(env);
   const on = alertsOn(stored, env);
   const memory = useRef<Seen>(null);
   const goNow = useRef(go);
@@ -190,7 +190,7 @@ function Bell(p: {
                   >
                     <span>{r.head}</span>
                     {r.sub && <small>{r.sub}</small>}
-                    <time>{typeof r.when === "number" ? ago(r.when) : r.when}</time>
+                    <time>{typeof r.when === "number" ? timeAgo(r.when) : r.when}</time>
                   </button>
                 </li>
               ))}

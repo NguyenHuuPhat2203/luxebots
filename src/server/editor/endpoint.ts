@@ -12,8 +12,8 @@ import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { asEffort, Toolkit } from "../../core/domain.ts";
 import type { User } from "../../core/users.ts";
-import type { ChannelMsg, SlipMsg } from "../../core/wire.ts";
-import { abortable, isAbort, type Queue, sleep, spawn } from "../../std/aio.ts";
+import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
+import { isAbort, type Queue, sleep, spawn, untilAborted } from "../../std/aio.ts";
 import { type Json, unixNow } from "../../std/compat.ts";
 import { secretRefusal } from "../commands/table.ts";
 import { type Req, sendJson, sse } from "../http.ts";
@@ -69,7 +69,7 @@ const WORD = /\s*\S+|\s+/g; // a word with its leading space; keeps newlines int
  * of the chat that offers tools carries them), the tools its last Agent-mode request
  * offered, and (company server) the `Toolkit.note` that goes with them.
  */
-class EditorChat {
+class EditorConversation {
   readonly bridge = new Bridge();
   readonly calls = new Calls(); // the calls under way, kept from one request to the next
   private tools: ToolDef[] = [];
@@ -132,12 +132,12 @@ class EditorTurn {
   readonly task: Job;
   readonly project: Project;
   readonly chat: string;
-  readonly slips = new Map<string, SlipMsg>();
+  readonly slips = new Map<string, SlipMessage>();
   /** The ids of the calls its last response ended with: the editor answers them in its next request. */
   private calls = new Set<string>();
   /** Aborted by `stop`: ends the turn's `it` at its next wait. */
   private readonly stopped = new AbortController();
-  private readonly queue: Queue<ChannelMsg>;
+  private readonly queue: Queue<ChannelMessage>;
   private readonly tools: boolean;
 
   /** `queue` = the project channel's, subscribed before the turn's jobs started. */
@@ -147,7 +147,7 @@ class EditorTurn {
     task: Job,
     project: Project,
     chat: string,
-    queue: Queue<ChannelMsg>,
+    queue: Queue<ChannelMessage>,
     tools: boolean,
   ) {
     this.bridge = bridge;
@@ -200,7 +200,7 @@ class EditorTurn {
           yield "\n*still running; send a message here to pick it up again*\n";
           break;
         }
-        let msg: ChannelMsg | null = null;
+        let msg: ChannelMessage | null = null;
         const tick = new AbortController();
         const timer = setTimeout(() => tick.abort(), tools ? 100 : 500);
         try {
@@ -284,7 +284,7 @@ function startJobs(
   said: string,
   kit: Toolkit | null,
   stalled: EditorTurn[],
-): { queue: Queue<ChannelMsg>; jobs: Job[] } {
+): { queue: Queue<ChannelMessage>; jobs: Job[] } {
   const command = said.startsWith("/");
   const queue = p.channels.subscribe(); // before the jobs start, so nothing they say is missed
   const jobs: Job[] = stalled.map((t) => t.task);
@@ -311,7 +311,7 @@ function startJobs(
 export class EditorEndpoint {
   private readonly host: EditorHost;
   private readonly mode: EditorTools;
-  private readonly editors = new Map<string, EditorChat>(); // in memory: a restart drops calls in flight
+  private readonly editors = new Map<string, EditorConversation>(); // in memory: a restart drops calls in flight
   /** Turns waiting on the editor to run their calls (see ui/editor/tools.ts). */
   private readonly waiting = new Set<EditorTurn>();
 
@@ -325,7 +325,7 @@ export class EditorEndpoint {
    * read-only (Ask mode, nothing offered), or null (`native` mode). A company server
    * lends the editor's tools or none at all, never a built-in.
    */
-  private lend(e: EditorChat, tools: readonly ToolDef[]): Toolkit | null {
+  private lend(e: EditorConversation, tools: readonly ToolDef[]): Toolkit | null {
     if (!this.host.projects.remote) return toolkit(e.bridge, tools, this.mode);
     const kit = toolkit(e.bridge, tools, "mcp");
     if (kit === null || kit === ASK) return NO_TOOLS;
@@ -357,7 +357,7 @@ export class EditorEndpoint {
    * (skipped, auto-reply) leaves it waiting. The answer goes through the funnel, by the slip's
    * key.
    */
-  private async answerSlip(t: EditorTurn, ask: SlipMsg, said: string): Promise<void> {
+  private async answerSlip(t: EditorTurn, ask: SlipMessage, said: string): Promise<void> {
     const picked = asPicked(said, ask);
     const { choice, why } = picked ?? { choice: null, why: "" };
     const verb = ask.rejecting ? "reject" : pickedVerb(ask, choice);
@@ -438,7 +438,7 @@ export class EditorEndpoint {
       // Not `for await`: leaving that loop would close `t.it`, and the turn goes on
       // in the editor's next request.
       for (;;) {
-        const r = await abortable(t.it.next(), signal);
+        const r = await untilAborted(t.it.next(), signal);
         if (r.done) break;
         const s = r.value;
         if (typeof s !== "string") {
@@ -470,8 +470,8 @@ export class EditorEndpoint {
     yield JSON.stringify(chunk(c, {}, finish));
     const u = t.lines.usage;
     if (withUsage && finish === "stop" && Object.keys(u).length > 0) {
-      const p_ = u.context_tokens ?? 0;
-      const c_ = u.output_tokens ?? 0;
+      const p_ = u.contextTokens ?? 0;
+      const c_ = u.outputTokens ?? 0;
       const usage = { prompt_tokens: p_, completion_tokens: c_, total_tokens: p_ + c_ };
       yield JSON.stringify({ ...chunk(c, {}), choices: [], usage });
     }
@@ -550,10 +550,10 @@ export class EditorEndpoint {
   }
 
   /** What the chat lends, made the first time and told what its latest request offers. */
-  private chatOf(chat: string, p: Project, c: Completion): EditorChat {
+  private chatOf(chat: string, p: Project, c: Completion): EditorConversation {
     let editor = this.editors.get(chat);
     if (editor === undefined) {
-      editor = new EditorChat();
+      editor = new EditorConversation();
       this.editors.set(chat, editor);
     }
     if (c.tools.length > 0) {

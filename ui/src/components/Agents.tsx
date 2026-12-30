@@ -14,7 +14,7 @@ const PROMPT: Record<Exclude<Act, "stop">, string> = {
 };
 
 /** What a row says when the agent does nothing now. */
-const OVER: Record<JobRow["status"], string> = {
+const RUN_STATE_LABEL: Record<JobRow["status"], string> = {
   running: "Working",
   done: "Finished",
   failed: "Failed",
@@ -67,7 +67,7 @@ export default function Agents(p: {
           c.tokens && `${c.tokens} tokens`,
           c.context && `${c.context} in context`,
         ];
-        const says = [r.status === "running" ? "" : OVER[r.status], c.doing]
+        const says = [r.status === "running" ? "" : RUN_STATE_LABEL[r.status], c.doing]
           .filter(Boolean)
           .join(": ");
         return (
@@ -75,7 +75,7 @@ export default function Agents(p: {
             <Person
               name={r.name}
               state={r.status === "running" ? "run" : "off"}
-              says={says || OVER[r.status]}
+              says={says || RUN_STATE_LABEL[r.status]}
               title={[says, numbers.filter(Boolean).join(", ")].filter(Boolean).join("\n")}
               onPick={r.row === undefined ? undefined : () => p.onPick(r.row as number)}
             >

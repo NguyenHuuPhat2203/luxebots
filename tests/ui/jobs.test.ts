@@ -1,29 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMsg, FeatureSummary, JobMsg } from "../../src/core/wire.ts";
+import type { ChannelMessage, FeatureSummary, JobMsg } from "../../src/core/wire.ts";
 import { chatView } from "../../ui/src/feed.ts";
 import {
   actsOn,
   agentCells,
   agentsOf,
   applyJob,
-  cap,
+  capRows,
   elapsed,
   type JobRow,
   type JobSource,
   jobRows,
-  jobs,
   order,
+  panelJobs,
   replaceJobs,
   rowText,
   seedJobs,
   stepText,
   summary,
 } from "../../ui/src/job_rows.ts";
-import type { Trace } from "../../ui/src/types.ts";
+import type { TraceMessage } from "../../ui/src/types.ts";
 
 const CHAT = "web:c1";
-const trace = (kind: Trace["kind"], extra: Record<string, unknown> = {}): Trace =>
+const trace = (kind: TraceMessage["kind"], extra: Record<string, unknown> = {}): TraceMessage =>
   ({
     type: "trace",
     channel: CHAT,
@@ -31,7 +31,7 @@ const trace = (kind: Trace["kind"], extra: Record<string, unknown> = {}): Trace 
     kind,
     text: "",
     ...extra,
-  }) as Trace;
+  }) as TraceMessage;
 const feature = (over: Partial<FeatureSummary> = {}): FeatureSummary => ({
   id: "f1",
   title: "Export",
@@ -39,8 +39,8 @@ const feature = (over: Partial<FeatureSummary> = {}): FeatureSummary => ({
   halted: "",
   waiting: null,
   chat: CHAT,
-  cost_usd: 0,
-  fix_round: 0,
+  costUsd: 0,
+  fixRound: 0,
   model: "",
   effort: "",
   urgent: false,
@@ -60,7 +60,7 @@ const check = (over: Partial<JobMsg> = {}): JobMsg => ({
   started: 112,
   ...over,
 });
-const source = (msgs: ChannelMsg[], over: Partial<JobSource> = {}): JobSource => {
+const source = (msgs: ChannelMessage[], over: Partial<JobSource> = {}): JobSource => {
   const features = over.features ?? [feature()];
   return {
     view: chatView(msgs, features, CHAT),
@@ -73,7 +73,7 @@ const source = (msgs: ChannelMsg[], over: Partial<JobSource> = {}): JobSource =>
 };
 const names = (rows: readonly JobRow[]) => rows.map((r) => r.name);
 
-const human = (extra: Record<string, unknown> = {}): ChannelMsg => ({
+const human = (extra: Record<string, unknown> = {}): ChannelMessage => ({
   type: "human",
   channel: CHAT,
   text: "export the report",
@@ -92,7 +92,7 @@ const agent = (call: string, type: string, id: number, at: number, extra = {}) =
     ...extra,
   });
 /** a lead's turn: a subagent at work with a step, a shell in the background and a feature's run */
-const turn = (): ChannelMsg[] => [
+const turn = (): ChannelMessage[] => [
   human(),
   agent("r", "review", 10, 100),
   trace("tool_use", {
@@ -102,7 +102,7 @@ const turn = (): ChannelMsg[] => [
     id: 11,
     at: 117,
   }),
-  trace("task", { call: "r", text: "reading", input: { status: "running", tool_uses: 14 } }),
+  trace("task", { call: "r", text: "reading", input: { status: "running", toolUses: 14 } }),
   trace("tool_use", {
     tool: "Bash",
     call: "b",
@@ -111,8 +111,8 @@ const turn = (): ChannelMsg[] => [
     text: "npm run dev",
     input: { command: "npm run dev", description: "dev server" },
   }),
-  trace("tool_result", { call: "b", id: 21, input: { background_id: "b1" } }),
-  trace("task", { call: "b", input: { status: "running", task_type: "local_bash" } }),
+  trace("tool_result", { call: "b", id: 21, input: { backgroundId: "b1" } }),
+  trace("task", { call: "b", input: { status: "running", taskType: "local_bash" } }),
   trace("text", { channel: "f1", role: "tech-lead", id: 40, at: 110 }),
   trace("tool_use", {
     channel: "f1",
@@ -129,7 +129,7 @@ test("test_the_panel_lists_subagents_shells_runs_and_checks_and_names_a_shell_on
   {
     const msgs = [
       trace("tool_use", { tool: "Foo", call: "x", id: 1, at: 100, text: "x" }),
-      trace("task", { call: "x", input: { status: "running", task_type: "local_agent" } }),
+      trace("task", { call: "x", input: { status: "running", taskType: "local_agent" } }),
     ];
     const rows = jobRows(source(msgs));
     assert.deepEqual(
@@ -145,7 +145,7 @@ test("test_the_panel_lists_subagents_shells_runs_and_checks_and_names_a_shell_on
       check({ channel: "other", job: "x", label: "someone else" }), // not this chat's
       check({ channel: CHAT, job: "lint", label: "lint", started: 113 }), // the chat's own
     ];
-    const rows = jobs(jobRows(source(turn(), { checks })), 120);
+    const rows = panelJobs(jobRows(source(turn(), { checks })), 120);
     assert.deepEqual(
       rows.map((r) => [r.kind, r.name, r.status]),
       [
@@ -201,10 +201,10 @@ test("test_the_panel_lists_subagents_shells_runs_and_checks_and_names_a_shell_on
 test("test_a_job_stays_a_minute_after_its_end_a_stop_cuts_subagents_short_and_a_feature_run_ends_with_its_result", () => {
   // a job that is over stays a minute and the ones that run come first
   {
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       human(),
       agent("d", "done-early", 10, 100, {}),
-      trace("tool_result", { call: "d", id: 11, at: 140, input: { duration_ms: 40_000 } }),
+      trace("tool_result", { call: "d", id: 11, at: 140, input: { durationMs: 40_000 } }),
       agent("e", "done-late", 20, 101),
       trace("tool_result", { call: "e", id: 21, at: 186, input: {} }),
       agent("s", "stopped", 30, 102),
@@ -214,7 +214,7 @@ test("test_a_job_stays_a_minute_after_its_end_a_stop_cuts_subagents_short_and_a_
     const rows = jobRows(source(msgs, { checks: [check({ status: "failed", ended: 170 })] }));
     // the flow run of f1 has no line here: only the chat's own jobs
     assert.deepEqual(
-      jobs(rows, 190).map((r) => [r.name, r.status]),
+      panelJobs(rows, 190).map((r) => [r.name, r.status]),
       [
         ["working", "running"], // runs: first
         ["done-late", "done"], // then the latest end first
@@ -224,9 +224,9 @@ test("test_a_job_stays_a_minute_after_its_end_a_stop_cuts_subagents_short_and_a_
       ],
     );
     // 60 s after its end a job leaves the panel; one that runs never does
-    assert.deepEqual(names(jobs(rows, 201)), ["working", "done-late", "tests", "stopped"]);
-    assert.deepEqual(names(jobs(rows, 246)), ["working", "done-late"]);
-    assert.deepEqual(names(jobs(rows, 247)), ["working"]);
+    assert.deepEqual(names(panelJobs(rows, 201)), ["working", "done-late", "tests", "stopped"]);
+    assert.deepEqual(names(panelJobs(rows, 246)), ["working", "done-late"]);
+    assert.deepEqual(names(panelJobs(rows, 247)), ["working"]);
     // the times it reads
     const late = rows.find((r) => r.name === "done-late") as JobRow;
     assert.deepEqual(rowText(late, 190), { head: "done-late done", time: "1m25s" });
@@ -239,7 +239,7 @@ test("test_a_job_stays_a_minute_after_its_end_a_stop_cuts_subagents_short_and_a_
     const stopped = jobRows(source(msgs, { turnRuns: false }));
     const r = stopped.find((r) => r.name === "review") as JobRow;
     assert.equal(r.status, "stopped");
-    assert.deepEqual(names(jobs(stopped, 120)), ["tech-lead"]); // a feature's run still goes on
+    assert.deepEqual(names(panelJobs(stopped, 120)), ["tech-lead"]); // a feature's run still goes on
     // the Agents table keeps it
     assert.ok(agentsOf(stopped).some((a) => a.name === "review"));
     // a line the human typed after them starts another turn; a steered one does not
@@ -256,7 +256,7 @@ test("test_a_job_stays_a_minute_after_its_end_a_stop_cuts_subagents_short_and_a_
   {
     const msgs = turn();
     for (const f of [
-      feature({ waiting: { gate: "spec", task_id: null } }),
+      feature({ waiting: { gate: "spec", taskId: null } }),
       feature({ state: "deployed" }),
     ]) {
       assert.ok(!jobRows(source(msgs, { features: [f] })).some((r) => r.kind === "flow"));
@@ -268,7 +268,7 @@ test("test_a_job_stays_a_minute_after_its_end_a_stop_cuts_subagents_short_and_a_
         role: "tech-lead",
         id: 42,
         at: 196,
-        input: { tokens: 5000, context_tokens: 8000 },
+        input: { tokens: 5000, contextTokens: 8000 },
       }),
     ];
     const flow = jobRows(source(ended)).find((r) => r.kind === "flow") as JobRow;
@@ -280,7 +280,7 @@ test("test_a_job_stays_a_minute_after_its_end_a_stop_cuts_subagents_short_and_a_
         role: "tech-lead",
         id: 42,
         at: 196,
-        input: { is_error: true },
+        input: { isError: true },
       }),
     );
     assert.equal(jobRows(source(failed)).find((r) => r.kind === "flow")?.status, "failed");
@@ -289,7 +289,7 @@ test("test_a_job_stays_a_minute_after_its_end_a_stop_cuts_subagents_short_and_a_
 
 test("test_a_run_that_ended_shows_the_time_it_says_it_worked_not_the_whole_seconds_between_its_lines", () => {
   // a planner that called no tool: its first line is its last
-  const ran = (duration_ms?: number) =>
+  const ran = (durationMs?: number) =>
     jobRows(
       source([
         human(),
@@ -298,7 +298,7 @@ test("test_a_run_that_ended_shows_the_time_it_says_it_worked_not_the_whole_secon
           role: "tech-lead",
           id: 40,
           at: 130,
-          input: { duration_ms },
+          input: { durationMs: durationMs },
         }),
       ]),
     ).find((r) => r.kind === "flow");
@@ -317,17 +317,17 @@ test("test_the_agents_table_the_header_counts_and_a_check_row_say_how_things_wen
         id: 13,
         at: 150,
         input: {
-          tool_uses: 14,
-          total_tokens: 32_100,
+          toolUses: 14,
+          totalTokens: 32_100,
           requests: 9,
-          context_tokens: 12_400,
-          duration_ms: 50_000,
+          contextTokens: 12_400,
+          durationMs: 50_000,
         },
       }),
       trace("result", {
         id: 60,
         at: 160,
-        input: { tokens: 90_000, context_tokens: 41_000, duration_ms: 70_000 },
+        input: { tokens: 90_000, contextTokens: 41_000, durationMs: 70_000 },
       }),
     ];
     const rows = agentsOf(jobRows(source(msgs, { turnRuns: false, checks: [check()] })));
@@ -379,9 +379,9 @@ test("test_the_agents_table_the_header_counts_and_a_check_row_say_how_things_wen
     assert.equal(summary([row("failed"), row("stopped")]), "1 failed - 1 stopped");
     assert.equal(summary([]), "");
     const nine = Array.from({ length: 9 }, (_, i) => row("running", i));
-    const { shown, more } = cap(nine);
+    const { shown, more } = capRows(nine);
     assert.deepEqual([shown.length, more], [8, 1]);
-    assert.deepEqual(cap(nine.slice(0, 8)).more, 0);
+    assert.deepEqual(capRows(nine.slice(0, 8)).more, 0);
     assert.deepEqual(names(order([row("done", 1), row("running", 2)])), ["a2", "a1"]);
   }
   // a check row says how it ended
@@ -396,7 +396,7 @@ test("test_the_agents_table_the_header_counts_and_a_check_row_say_how_things_wen
       }),
     );
     assert.deepEqual(
-      jobs(rows, 210).map((r) => rowText(r, 210)),
+      panelJobs(rows, 210).map((r) => rowText(r, 210)),
       [
         { head: "tests done", time: "1m28s" },
         { head: "lint failed", time: "10.0s" },
@@ -527,8 +527,8 @@ test("test_the_agents_table_the_header_counts_and_a_check_row_say_how_things_wen
     ]),
     "1 running - 1 done - 1 failed - 1 stopped",
   );
-  assert.deepEqual(cap([], 3), { shown: [], more: 0 });
-  assert.deepEqual(cap(ORDER, 0), { shown: [], more: 5 });
+  assert.deepEqual(capRows([], 3), { shown: [], more: 0 });
+  assert.deepEqual(capRows(ORDER, 0), { shown: [], more: 5 });
   // what a row takes: a finished feature run and a lead take nothing
   assert.deepEqual(
     actsOn(mk({ kind: "flow", status: "done", act: { channel: "f", id: "x" } })),

@@ -27,7 +27,7 @@ const WINDOW: Record<string, string> = { five_hour: "session", seven_day: "week"
 /** What is left of the quota: `62% of the session left`, `Limit reached, back at 14:00`; "" when it is not known. */
 export function quotaLeft(r: RateLimit | null): string {
   if (r?.status === "rejected") {
-    const at = r.resets_at && new Date(r.resets_at * 1000);
+    const at = r.resetsAt && new Date(r.resetsAt * 1000);
     return at
       ? `Limit reached, back at ${at.getHours()}:${String(at.getMinutes()).padStart(2, "0")}`
       : "Limit reached";

@@ -3,7 +3,7 @@ import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { ClaudeAuth } from "../src/brains/auth.ts";
-import { FakeBrain, Unsupported } from "../src/brains/brain.ts";
+import { FakeBrain, UnsupportedRequestError } from "../src/brains/brain.ts";
 import { ClaudeBrain, type QueryFn } from "../src/brains/claude.ts";
 import { ClaudeCli, findClaude, MIN_CLAUDE } from "../src/brains/claude_cli.ts";
 import { newBrainRequest } from "../src/core/domain.ts";
@@ -131,13 +131,13 @@ test("test_a_missing_or_old_claude_code_refuses_runs_with_what_to_do_and_a_recen
     asked.push(p.options.pathToClaudeCodeExecutable);
     return (async function* () {})(); // no result: a BrainError
   };
-  const request = newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() });
+  const request = newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() });
   const run = (cli: ClaudeCli) =>
     new ClaudeBrain({ query, cli }).run(request).catch((e: unknown) => e);
 
   const none = machine({ version: null });
   const missing = await run(none.cli);
-  assert.ok(missing instanceof Unsupported && missing.reason === "not_installed");
+  assert.ok(missing instanceof UnsupportedRequestError && missing.reason === "not_installed");
   assert.match(missing.message, /not installed on this machine: install it \(https:/);
   const auth = new ClaudeAuth(path.join(tmpDir(), "claude"), {
     cli: none.cli,
@@ -148,7 +148,7 @@ test("test_a_missing_or_old_claude_code_refuses_runs_with_what_to_do_and_a_recen
   assert.equal(auth.runEnv().DISABLE_AUTOUPDATER, "1"); // an agent's run never updates the owner's install
 
   const old = await run(machine({ version: "2.1.99" }).cli);
-  assert.ok(old instanceof Unsupported && old.reason === "too_old");
+  assert.ok(old instanceof UnsupportedRequestError && old.reason === "too_old");
   assert.match(old.message, new RegExp(`2\\.1\\.99 is too old.*${MIN_CLAUDE}.*/update`));
   assert.deepEqual(asked, []);
 
@@ -212,7 +212,7 @@ test("test_the_page_is_told_of_an_update_and_the_button_waits_until_no_agent_wor
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    return (await res.json()) as { ok: boolean; reply: string; status: { claude_code: object } };
+    return (await res.json()) as { ok: boolean; reply: string; status: { claudeCode: object } };
   };
   try {
     const status = async () =>
@@ -232,7 +232,7 @@ test("test_the_page_is_told_of_an_update_and_the_button_waits_until_no_agent_wor
 
     const done = await send("/api/account", { command: "/update" });
     assert.equal(done.reply, "Claude Code updated: 2.1.340 → 2.1.352");
-    assert.deepEqual(done.status.claude_code, {
+    assert.deepEqual(done.status.claudeCode, {
       path: m.bin,
       version: "2.1.352",
       problem: null,

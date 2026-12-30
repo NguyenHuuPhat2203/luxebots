@@ -5,18 +5,24 @@
 
 import type { Seat } from "../../chat/seats.ts";
 import { Secrets } from "../../core/secrets.ts";
-import { LIMIT, Socket, type SocketApi, Web, type WebApi } from "../../integrations/slack_bot.ts";
+import {
+  MESSAGE_CHARS,
+  Socket,
+  type SocketApi,
+  Web,
+  type WebApi,
+} from "../../integrations/slack_bot.ts";
 import { sleep } from "../../std/aio.ts";
-import { errorText, isOSError, type Json, OSError } from "../../std/compat.ts";
+import { errorText, isOSError, type Json, OperatingSystemError } from "../../std/compat.ts";
 import { rejectTarget } from "../lines.ts";
 import type { SavedSlip } from "./bot_file.ts";
 import {
   ChatBridge,
-  type Choice,
   OWNER_ANSWERS,
   RESTART as RESTARTED,
-  STALE,
-  verbOf,
+  type SlipButton,
+  STALE_NOTICE,
+  verbOfButton,
 } from "./chat_bridge.ts";
 import type { Hub } from "./hub.ts";
 import { type SFile, SlackChannels, type SMessage } from "./slack_channels.ts";
@@ -60,7 +66,10 @@ interface Posted {
 
 // Slack keeps a message that starts with `/` for itself: the commands of the notice go through /lux
 const RESTART = RESTARTED.replace("/approve", "/lux approve").replace("/reject", "/lux reject");
-const STALE_HERE = STALE.replace("/approve", "/lux approve").replace("/reject", "/lux reject");
+const STALE_HERE = STALE_NOTICE.replace("/approve", "/lux approve").replace(
+  "/reject",
+  "/lux reject",
+);
 const NOT_A_DM = "use /lux in a direct message with the bot";
 /** The tokens in a `token` word list, whatever the order: the app-level and the bot's. */
 function pair(words: string): { app: string; bot: string } | null {
@@ -354,7 +363,7 @@ export class SlackChat extends ChatBridge<string> {
       isChannel && threadTs ? `${this.prefix}${channel}:${threadTs}` : this.prefix + channel;
     const id = p.actions?.[0]?.action_id ?? "";
     const key = id.slice(1);
-    const verb = key ? verbOf(id) : null;
+    const verb = key ? verbOfButton(id) : null;
     if (isChannel) {
       if (id === "stop") {
         if (!this.running(chat)) return;
@@ -454,7 +463,7 @@ export class SlackChat extends ChatBridge<string> {
 
   // -- out ------------------------------------------------------------------------------
 
-  protected readonly limit = LIMIT;
+  protected readonly limit = MESSAGE_CHARS;
 
   /** The text finalizes the live message (closing the stream or editing without the Stop button). */
   protected sendText(chat: string, raw: string): Promise<void> {
@@ -474,7 +483,7 @@ export class SlackChat extends ChatBridge<string> {
     chat: string,
     parts: string[],
     key: string,
-    choices: Choice[],
+    choices: SlipButton[],
   ): Promise<void> {
     const style = { approve: "primary", chat: undefined, reject: "danger", deny: "danger" };
     const buttons = [
@@ -524,19 +533,19 @@ export class SlackChat extends ChatBridge<string> {
         !token.split(/\s+/).some((x) => x.startsWith("xapp-")) && "the app-level token (xapp-…)",
         !token.split(/\s+/).some((x) => x.startsWith("xoxb-")) && "the bot token (xoxb-…)",
       ].filter(Boolean);
-      throw new OSError(`missing ${need.join(" and ")}: both tokens are needed`);
+      throw new OperatingSystemError(`missing ${need.join(" and ")}: both tokens are needed`);
     }
     const web = this.makeWeb(tokens.bot);
     let me: { user: string; user_id?: string; bot_id?: string; team_id?: string };
     try {
       me = (await web.call("auth.test")) as typeof me;
     } catch (e) {
-      throw new OSError(`bot token: ${errorText(e)}`);
+      throw new OperatingSystemError(`bot token: ${errorText(e)}`);
     }
     try {
       await this.makeWeb(tokens.app).call("apps.connections.open"); // Socket Mode is on and the token may open it
     } catch (e) {
-      throw new OSError(`app-level token: ${errorText(e)}`);
+      throw new OperatingSystemError(`app-level token: ${errorText(e)}`);
     }
     this.web = web;
     if (!me.bot_id || me.bot_id !== this.channels.botId) {

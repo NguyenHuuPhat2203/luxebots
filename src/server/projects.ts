@@ -13,7 +13,7 @@ import type { Brain } from "../brains/brain.ts";
 import { projectDir, projectsOf, userProjectDir } from "../core/home.ts";
 import type { ProjectRow } from "../core/wire.ts";
 import { errorText, isDir, isFile, resolveReal } from "../std/compat.ts";
-import { BadRequest, REPO_HEADER, type Req } from "./http.ts";
+import { BadRequest, PROJECT_HEADER, type Req } from "./http.ts";
 import { buildProject, type Project, type Shared } from "./project.ts";
 import { listSlips } from "./slips.ts";
 
@@ -130,7 +130,7 @@ export class Projects {
    * the project the user's web UI shows. A folder that is none is a `BadRequest`.
    */
   of(req: Req): Project {
-    const sent = this.remote ? "" : req.header(REPO_HEADER);
+    const sent = this.remote ? "" : req.header(PROJECT_HEADER);
     if (sent === "") return this.current(req.user.name);
     let dir = sent;
     try {

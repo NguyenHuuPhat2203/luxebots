@@ -8,7 +8,7 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import type { JobMsg, JobsBody } from "../src/core/wire.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
@@ -29,7 +29,7 @@ import {
 
 const NODE = process.execPath.replaceAll("\\", "/");
 
-type Update = Parameters<NonNullable<Parameters<typeof checks.run>[3]>>[0];
+type Update = Parameters<NonNullable<Parameters<typeof checks.runChecks>[3]>>[0];
 
 /** A channel that keeps the jobs it was told of. */
 class Jobs extends FakeChatHumans {
@@ -51,7 +51,7 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
   {
     const seen: Update[] = [];
     const at: number[] = []; // when each report came
-    const out = await checks.run(tmpDir(), declare(SLOW), undefined, (j) => {
+    const out = await checks.runChecks(tmpDir(), declare(SLOW), undefined, (j) => {
       seen.push(j);
       at.push(performance.now());
     });
@@ -77,7 +77,7 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
     const code =
       "console.log('one'); setTimeout(() => console.log('two'), 100); setTimeout(() => {}, 2000);";
     const seen: Update[] = [];
-    await checks.run(tmpDir(), declare(code), undefined, (j) => seen.push(j));
+    await checks.runChecks(tmpDir(), declare(code), undefined, (j) => seen.push(j));
     const both = seen.findIndex((j) => j.status === "running" && j.view?.stage === "two");
     assert.ok(both >= 0, "a running message showed both lines");
     assert.equal(seen[both].view?.glance, "lines 2");
@@ -87,27 +87,32 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
     // `npm test` in the command text makes it a test run; its summary has no newline at the end
     const code = "/* npm test */ process.stdout.write('✔ a (1ms)\\nℹ tests 1');";
     const seen: Update[] = [];
-    await checks.run(tmpDir(), declare(code), undefined, (j) => seen.push(j));
+    await checks.runChecks(tmpDir(), declare(code), undefined, (j) => seen.push(j));
     assert.deepEqual(seen.at(-1)?.view?.meter, { label: "tests passed", done: 1, total: 1 });
   }
   {
     const repo = tmpDir();
     const seen: Update[] = [];
     const report = (j: Update) => seen.push(j);
-    await checks.run(repo, declare("process.exit(3)"), undefined, report);
+    await checks.runChecks(repo, declare("process.exit(3)"), undefined, report);
     assert.equal(seen.at(-1)?.status, "failed");
 
     seen.length = 0;
     const gone = checks.newChecks({
       commands: new Map([["lint", [["no-such-program-luxebots"], 5]]]),
     });
-    await checks.run(repo, gone, undefined, report);
+    await checks.runChecks(repo, gone, undefined, report);
     assert.equal(seen.at(-1)?.status, "failed");
     assert.match(seen.at(-1)?.view?.stage ?? "", /could not run: .*no-such-program-luxebots/);
 
     seen.length = 0;
     const stop = new AbortController();
-    const stopped = checks.run(repo, declare("setInterval(() => {}, 1000)"), stop.signal, report);
+    const stopped = checks.runChecks(
+      repo,
+      declare("setInterval(() => {}, 1000)"),
+      stop.signal,
+      report,
+    );
     while (seen.length === 0) await sleep(10);
     stop.abort();
     await assert.rejects(stopped, { name: "AbortError" });
@@ -118,9 +123,9 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
     execFileSync("git", ["init", "-q"], { cwd: repo });
     const seen: Update[] = [];
     const report = (j: Update) => seen.push(j);
-    await checks.run(repo, declare("console.log('ok')"), undefined, report);
+    await checks.runChecks(repo, declare("console.log('ok')"), undefined, report);
     seen.length = 0;
-    await checks.run(repo, declare("console.log('ok')"), undefined, report);
+    await checks.runChecks(repo, declare("console.log('ok')"), undefined, report);
     assert.deepEqual(
       seen.map((j) => [j.status, j.view?.stage]),
       [["done", "not run again"]],
@@ -224,7 +229,7 @@ class Developer extends FakeBrain {
   }
 
   override async run(request: BrainRequest): Promise<BrainResult> {
-    if (!request.claude_code) {
+    if (!request.claudeCode) {
       const route = {
         department: "it-department",
         model: "sonnet",
@@ -234,11 +239,11 @@ class Developer extends FakeBrain {
         approved: false,
         reason: "",
       };
-      return newBrainResult({ session_id: "s-r", text: "", structured: route });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: route });
     }
     writeFileSync(path.join(this.repo, "changed.txt"), "x");
-    await request.before_stop?.(true);
-    return newBrainResult({ session_id: "s-dev", text: "done" });
+    await request.beforeStop?.(true);
+    return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }
 
@@ -246,7 +251,7 @@ function toml(repo: string, code: string): void {
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   const argv = JSON.stringify([NODE, "-e", code]);
   writeFileSync(
-    path.join(repo, FILE),
+    path.join(repo, CHECKS_FILE),
     `auto_approve_change = true\n[checks.tests]\nrun = ${argv}\n`,
   );
 }
@@ -271,21 +276,21 @@ test("test_the_checks_of_the_developer_and_of_a_features_change_gate_report_to_t
   {
     const repo = tmpDir();
     toml(repo, "console.log('2 passed')");
-    const res = (session_id: string, structured: unknown) =>
-      newBrainResult({ session_id, text: "", structured, cost_usd: 0.1 });
+    const res = (sessionId: string, structured: unknown) =>
+      newBrainResult({ sessionId, text: "", structured, costUsd: 0.1 });
     const task = {
       id: "api",
       role: "software-engineer",
       instruction: "api",
-      depends_on: [],
+      dependsOn: [],
       files: ["api.py"],
     };
     const pass = { findings: [], unverified: [], summary: "correct", verified: [] };
     const brain = new FakeBrain(
       res("s-ba", {
         title: "Export",
-        user_stories: ["s"],
-        acceptance_criteria: [{ text: "ac1", verify: "read" }],
+        userStories: ["s"],
+        acceptanceCriteria: [{ text: "ac1", verify: "read" }],
         questions: [],
       }),
       res("s-plan", { tasks: [task] }),

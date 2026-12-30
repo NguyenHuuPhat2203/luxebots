@@ -1,6 +1,6 @@
 /** One chat bot's file `<root>/<name>.json`: who is allowed, who waits, the owner, and the slips whose buttons survive a restart. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import type { BotStatus, SlipMsg } from "../../core/wire.ts";
+import type { BotStatus, SlipMessage } from "../../core/wire.ts";
 import { unixNow } from "../../std/compat.ts";
 
 /** A server user a chat app's account is mapped to (company server). */
@@ -30,7 +30,7 @@ export interface SavedSlip {
   readonly repo: string;
   readonly user: string;
   readonly chat: string;
-  readonly ask: SlipMsg;
+  readonly ask: SlipMessage;
   readonly posted?: { readonly channel: string; readonly ts: string; readonly text: string };
 }
 

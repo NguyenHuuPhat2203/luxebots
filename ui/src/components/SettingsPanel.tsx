@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Connections as Conns } from "../../../src/core/wire.ts";
-import type { Tab } from "../types";
+import type { SettingsTab } from "../types";
 import Account from "./Account";
 import Connections from "./Connections";
 import Models from "./Models";
@@ -19,7 +19,7 @@ type Props = {
 };
 
 /** Each tab's content: a missing tab is a compile error. */
-const TABS: Record<Tab, (p: Props) => ReactNode> = {
+const TAB_CONTENT: Record<SettingsTab, (p: Props) => ReactNode> = {
   account: () => <Account />,
   models: (p) => <Models onFlows={p.onFlows} />,
   connections: (p) =>
@@ -29,6 +29,6 @@ const TABS: Record<Tab, (p: Props) => ReactNode> = {
 };
 
 /** The open tab of the Settings sheet. */
-export default function SettingsPanel(p: Props & { tab: Tab }) {
-  return TABS[p.tab](p);
+export default function SettingsPanel(p: Props & { tab: SettingsTab }) {
+  return TAB_CONTENT[p.tab](p);
 }

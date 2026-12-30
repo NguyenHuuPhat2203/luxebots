@@ -16,23 +16,24 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-export class ValueError extends Error {
+export class InvalidValueError extends Error {
   override name = "ValueError";
 }
 
-export class KeyError extends Error {
+export class MissingKeyError extends Error {
   override name = "KeyError";
 }
 
 /** Python's `OSError`: why a file, a process or the network failed. */
-export class OSError extends Error {
+export class OperatingSystemError extends Error {
   override name = "OSError";
 }
 
 /** True for `OSError` and for Node system errors (ENOENT, EACCES, ECONNREFUSED...): those carry a numeric `errno`. Not `ABORT_ERR` or other `ERR_*`. */
 export function isOSError(e: unknown): boolean {
   return (
-    e instanceof OSError || (e instanceof Error && "errno" in e && typeof e.errno === "number")
+    e instanceof OperatingSystemError ||
+    (e instanceof Error && "errno" in e && typeof e.errno === "number")
   );
 }
 
@@ -81,7 +82,7 @@ export function pyReprJson(v: unknown): string {
 }
 
 /** Python's `str(v)` of what JSON can hold: a string as it is, anything else as its repr. */
-export function pyStr(v: unknown): string {
+export function textOf(v: unknown): string {
   return typeof v === "string" ? v : pyReprJson(v);
 }
 
@@ -96,15 +97,15 @@ export function pyType(v: unknown): string {
 }
 
 /** Python's `int(v)`: ValueError for a bad string, TypeError for what has no integer meaning. */
-export function pyInt(v: unknown): number {
+export function toInteger(v: unknown): number {
   if (typeof v === "boolean") return v ? 1 : 0;
   if (typeof v === "number") {
-    if (!Number.isFinite(v)) throw new ValueError(`cannot convert float ${v} to integer`);
+    if (!Number.isFinite(v)) throw new InvalidValueError(`cannot convert float ${v} to integer`);
     return Math.trunc(v);
   }
   if (typeof v === "string") {
     if (!/^\s*[+-]?\d+\s*$/.test(v)) {
-      throw new ValueError(`invalid literal for int() with base 10: ${pyRepr(v)}`);
+      throw new InvalidValueError(`invalid literal for int() with base 10: ${pyRepr(v)}`);
     }
     return Number(v);
   }
@@ -142,7 +143,7 @@ function pyRound(x: number, ndigits = 0): number {
  * sign kept when a negative `x` rounds to zero (`-0.00`). |x| >= 1e21 prints in exponent form
  * (JS), unlike Python.
  */
-export function fixed(x: number, n: number): string {
+export function decimals(x: number, n: number): string {
   const s = pyRound(x, n).toFixed(n);
   return (x < 0 || Object.is(x, -0)) && !s.startsWith("-") ? `-${s}` : s;
 }
@@ -187,30 +188,30 @@ export function pyDumps(obj: unknown, indent?: number): string {
 }
 
 /** Python's order of `sorted(strs)`: by code point, which is the order of the UTF-8 bytes (not of the UTF-16 units, nor the locale). */
-export function byCodePoint(a: string, b: string): number {
+export function compareCodePoints(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b));
 }
 
-const two = (n: number): string => String(n).padStart(2, "0");
+const twoDigits = (n: number): string => String(n).padStart(2, "0");
 
 /** `%Y-%m-%d` of a date, in the machine's zone. */
 export function isoDate(d: Date): string {
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  return `${d.getFullYear()}-${twoDigits(d.getMonth() + 1)}-${twoDigits(d.getDate())}`;
 }
 
 /** `%H:%M` of a date, in the machine's zone. */
 export function hourMinute(d: Date): string {
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+  return `${twoDigits(d.getHours())}:${twoDigits(d.getMinutes())}`;
 }
 
 /** `%d/%m %H:%M` of a date, in the machine's zone. */
 export function dayMonthTime(d: Date): string {
-  return `${two(d.getDate())}/${two(d.getMonth() + 1)} ${hourMinute(d)}`;
+  return `${twoDigits(d.getDate())}/${twoDigits(d.getMonth() + 1)} ${hourMinute(d)}`;
 }
 
 /** `datetime.now().isoformat(timespec="seconds")`: local time, `YYYY-MM-DDTHH:MM:SS`, no zone. */
 export function isoSeconds(d: Date = new Date()): string {
-  return `${isoDate(d)}T${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+  return `${isoDate(d)}T${twoDigits(d.getHours())}:${twoDigits(d.getMinutes())}:${twoDigits(d.getSeconds())}`;
 }
 
 /** Unix seconds, whole: the `at` of a message that carries one. */
@@ -296,7 +297,7 @@ export function readJson<T>(file: string, fallback: T): T {
   try {
     return JSON.parse(text) as T;
   } catch (e) {
-    throw new ValueError(`${file}: ${errorText(e)}`);
+    throw new InvalidValueError(`${file}: ${errorText(e)}`);
   }
 }
 
@@ -330,11 +331,11 @@ export function sha256Hex(data: string | Uint8Array): string {
  */
 export function comparePaths(a: string, b: string): number {
   const [x, y] = process.platform === "win32" ? [a.toLowerCase(), b.toLowerCase()] : [a, b];
-  return x < y ? -1 : x > y ? 1 : byCodePoint(a, b);
+  return x < y ? -1 : x > y ? 1 : compareCodePoints(a, b);
 }
 
 /** Why a network call failed, without the URL (it can hold the token). */
-export function reason(e: unknown): string {
+export function networkFailureText(e: unknown): string {
   return (e as { cause?: { message?: string } }).cause?.message ?? (e as Error).message;
 }
 
@@ -343,7 +344,7 @@ export function reason(e: unknown): string {
  * never inside a surrogate pair.
  * ponytail: a cut inside a code block shows its fences as text; split by block if it shows.
  */
-export function pieces(text: string, limit: number): string[] {
+export function splitForMessages(text: string, limit: number): string[] {
   const out: string[] = [];
   while (text.length > limit) {
     let cut = text.lastIndexOf("\n", limit - 1);

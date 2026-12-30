@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ChannelMsg } from "../../../src/core/wire.ts";
+import type { ChannelMessage } from "../../../src/core/wire.ts";
 import { count } from "../format.ts";
 import { ALL, type Git, type GitRead, useGit } from "../useGit.ts";
 import Branches, { type Asked } from "./Branches.tsx";
@@ -22,7 +22,7 @@ export type Rest = { files: number; form: ReactNode };
  *  server's) has the changes alone. */
 export default function GitPane(p: {
   folder: boolean;
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
   titles: Record<string, string>;
   /** opens the chat (or the feature) whose copy a branch is */
   onTask: (channel: string) => void;

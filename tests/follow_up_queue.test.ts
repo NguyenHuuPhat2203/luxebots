@@ -7,9 +7,9 @@ import { IT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { FollowUpQueue, type QueueItem } from "../src/chat/follow_up_queue.ts";
 import { type BrainRequest, newBrainResult } from "../src/core/domain.ts";
-import type { ChannelMsg, QueueView } from "../src/core/wire.ts";
+import type { ChannelMessage, QueueView } from "../src/core/wire.ts";
 import type { Project } from "../src/server/project.ts";
-import { abortable, Event, sleep } from "../src/std/aio.ts";
+import { Latch, sleep, untilAborted } from "../src/std/aio.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT } from "./support/writer.ts";
@@ -23,7 +23,7 @@ const ROUTE = {
   approved: false,
   reason: "",
 };
-const PNG = { media_type: "image/png" as const, data: Buffer.from("png bytes").toString("base64") };
+const PNG = { mediaType: "image/png" as const, data: Buffer.from("png bytes").toString("base64") };
 
 const item = (id: string, over: Partial<QueueItem> = {}): QueueItem => ({
   id,
@@ -49,23 +49,23 @@ function unit(file = path.join(tmpDir(), "queue.json")) {
 
 /** The chat's developer as a script: "work" waits for `release`, a turn named in `hang` waits for its own release. */
 class Dev extends FakeBrain {
-  began = new Event();
+  began = new Latch();
   release = Promise.withResolvers<void>();
   hang = new Map<string, PromiseWithResolvers<void>>();
   turns: string[] = [];
 
   override async run(request: BrainRequest, _trace?: unknown, signal?: AbortSignal) {
-    if (!request.claude_code)
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    if (!request.claudeCode)
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     this.requests.push(request);
     this.turns.push(request.instruction);
     if (request.instruction === "work") {
       this.began.set();
-      await abortable(this.release.promise, signal);
+      await untilAborted(this.release.promise, signal);
     }
-    await abortable(this.hang.get(request.instruction)?.promise ?? Promise.resolve(), signal);
+    await untilAborted(this.hang.get(request.instruction)?.promise ?? Promise.resolve(), signal);
     if (request.instruction === "boom") throw new Error("provider down");
-    return newBrainResult({ session_id: "s-dev", text: "ok" });
+    return newBrainResult({ sessionId: "s-dev", text: "ok" });
   }
 }
 
@@ -73,7 +73,7 @@ class Dev extends FakeBrain {
 async function listen(url: string) {
   const res = await fetch(`${url}/api/stream`);
   const reader = (res.body as ReadableStream<Uint8Array>).getReader();
-  const seen: ChannelMsg[] = [];
+  const seen: ChannelMessage[] = [];
   const decoder = new TextDecoder();
   let buf = "";
   void (async () => {
@@ -84,15 +84,15 @@ async function listen(url: string) {
       for (let i = buf.indexOf("\r\n\r\n"); i >= 0; i = buf.indexOf("\r\n\r\n")) {
         const data = /^data: (.*)$/m.exec(buf.slice(0, i));
         buf = buf.slice(i + 4);
-        if (data) seen.push(JSON.parse(data[1]) as ChannelMsg);
+        if (data) seen.push(JSON.parse(data[1]) as ChannelMessage);
       }
     }
   })();
   return { seen, close: () => void reader.cancel().catch(() => {}) };
 }
 
-type QueueMsg = Extract<ChannelMsg, { type: "queue" }>;
-const queuesOf = (seen: ChannelMsg[]) => seen.filter((m): m is QueueMsg => m.type === "queue");
+type QueueMsg = Extract<ChannelMessage, { type: "queue" }>;
+const queuesOf = (seen: ChannelMessage[]) => seen.filter((m): m is QueueMsg => m.type === "queue");
 
 async function until(ok: () => boolean, what: string): Promise<void> {
   for (let i = 0; i < 500 && !ok(); i++) await sleep(10);
@@ -125,8 +125,8 @@ async function env(dir = tmpDir(), brain = new Dev()) {
   const humans = async () => {
     const log = (await (
       await fetch(`${server.url}/api/log?channel=${CHAT}`)
-    ).json()) as ChannelMsg[];
-    return log.filter((m) => m.type === "human") as Extract<ChannelMsg, { type: "human" }>[];
+    ).json()) as ChannelMessage[];
+    return log.filter((m) => m.type === "human") as Extract<ChannelMessage, { type: "human" }>[];
   };
   return {
     brain,
@@ -297,7 +297,7 @@ test("test_the_server_keeps_one_queue_for_every_client_sends_one_card_for_each_e
         () => queuesOf(a.seen).length === 2 && queuesOf(b.seen).length === 2,
         "both clients heard it",
       );
-      const last = (seen: ChannelMsg[]) => queuesOf(seen).at(-1);
+      const last = (seen: ChannelMessage[]) => queuesOf(seen).at(-1);
       const cards = [
         { id: "f1", text: "one", images: 0 },
         { id: "f2", text: "two", images: 1 }, // the images are only counted
@@ -400,7 +400,7 @@ test("test_the_server_keeps_one_queue_for_every_client_sends_one_card_for_each_e
       assert.deepEqual(stopped, {
         stopped: true,
         back: [],
-        follow_ups: [
+        followUps: [
           { id: "f1", text: "later", images: [PNG] },
           { id: "f2", text: "after", images: [] },
         ],

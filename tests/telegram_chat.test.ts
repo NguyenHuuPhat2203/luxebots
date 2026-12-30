@@ -8,11 +8,11 @@ import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { FLOWS_OFF } from "../src/orchestrator/orchestrator.ts";
 import { State } from "../src/orchestrator/state.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
-import type { Out } from "../src/server/chat_apps/outbox.ts";
+import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
 import { asking } from "../src/server/slips.ts";
 import { sleep } from "../src/std/aio.ts";
-import { OSError } from "../src/std/compat.ts";
-import { BASH, handApp, until, waiting } from "./support/hand.ts";
+import { OperatingSystemError } from "../src/std/compat.ts";
+import { BASH, eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
 import { tmpDir } from "./support/helpers.ts";
 import { TelegramProbe } from "./support/probes.ts";
 import {
@@ -113,7 +113,7 @@ test("test_the_bot_polls_and_answers_while_the_server_runs_and_stopping_does_not
     bot.updates = [[{ update_id: 5, ...msg(ME, "sửa lỗi đăng nhập") }]];
     const stop = new AbortController();
     const server = tg.run(stop.signal);
-    await until(() => bot.sent().some((m) => m.text.includes("xong"))); // the outbox is sent once a second
+    await eventually(() => bot.sent().some((m) => m.text.includes("xong"))); // the outbox is sent once a second
     stop.abort();
     await server;
     assert.ok(
@@ -131,12 +131,12 @@ test("test_the_bot_polls_and_answers_while_the_server_runs_and_stopping_does_not
     const [tg, bot] = bridge(dir, p, [ME]);
     const call = bot.call.bind(bot);
     bot.call = async (method, wait, params) => {
-      if (method === "getUpdates") throw new OSError("Telegram unreachable: offline");
+      if (method === "getUpdates") throw new OperatingSystemError("Telegram unreachable: offline");
       return call(method, wait, params);
     };
     const stop = new AbortController();
     const server = tg.run(stop.signal);
-    await until(() => tg.error.startsWith("poll:"));
+    await eventually(() => tg.error.startsWith("poll:"));
     assert.equal(tg.error, "poll: Telegram unreachable: offline");
     const t = Date.now();
     stop.abort();
@@ -283,7 +283,7 @@ test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () 
 test("test_a_reject_reason_denies_waiting_calls_is_not_spent_on_a_withdrawn_slip_and_a_button_of_none_of_ours_keeps_the_slip", async () => {
   {
     // a reject reason denies the calls that wait before it rejects
-    const { dir, project: p, brain, turn } = handApp("always-ask");
+    const { dir, project: p, brain, turn } = toolCallerApp("always-ask");
     const order: [string, boolean, string, string | null][] = [];
     p.orch.decide = (async (fid: string, approved: boolean, opts?: { reason?: string }) => {
       // the calls that wait are already denied when the gate is rejected
@@ -298,9 +298,12 @@ test("test_a_reject_reason_denies_waiting_calls_is_not_spent_on_a_withdrawn_slip
       channel: "f1",
       gate: "spec",
       text: "t",
-      task_id: null,
+      taskId: null,
     };
-    await tg.flush(CHAT, Object.assign(tg.box(CHAT), { slips: [[p, gate]] as Out["slips"] }));
+    await tg.flush(
+      CHAT,
+      Object.assign(tg.box(CHAT), { slips: [[p, gate]] as ChatOutbox["slips"] }),
+    );
     await tg.handle(pressing(slips(bot)[0].buttons[1][1])); // Reject: its reason is the next message
     brain.plan = [BASH];
     const done = await turn(CHAT);
@@ -311,7 +314,7 @@ test("test_a_reject_reason_denies_waiting_calls_is_not_spent_on_a_withdrawn_slip
   }
   {
     // a reject reason waiting for a withdrawn change slip is not spent on the bigger change
-    const { dir, repo, project: p, brain, turn } = handApp();
+    const { dir, repo, project: p, brain, turn } = toolCallerApp();
     writeFileSync(path.join(repo, "a.txt"), "old");
     const [tg, bot] = bridge(dir, p, [ME]);
     tg.startPumps();
@@ -323,14 +326,14 @@ test("test_a_reject_reason_denies_waiting_calls_is_not_spent_on_a_withdrawn_slip
     await (await turn(CHAT)).promise; // a new turn: the slip is withdrawn and put up again
     await settle(tg);
     await tg.handle(msg(ME, "and add tests"));
-    await until(() => brain.asked.length === 3);
+    await eventually(() => brain.asked.length === 3);
     assert.ok(brain.asked[2]?.includes("and add tests"), brain.asked.join("\n")); // an ordinary message, a turn
     assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "new"); // nothing was put back
-    assert.equal(waiting(p, "change").length, 1);
+    assert.equal(waitingSlips(p, "change").length, 1);
   }
   {
     // a button that is none of ours does not use up the slip
-    const { dir, repo, project: p, brain, turn } = handApp();
+    const { dir, repo, project: p, brain, turn } = toolCallerApp();
     writeFileSync(path.join(repo, "a.txt"), "old");
     const [tg, bot] = bridge(dir, p, [ME]);
     tg.startPumps();

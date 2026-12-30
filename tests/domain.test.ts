@@ -6,7 +6,7 @@ import {
   asImageType,
   asTtl,
   describe,
-  disjoint,
+  filesDisjoint,
   isOwnerMcp,
   needsApproval,
   newPlanTask,
@@ -15,14 +15,14 @@ import {
   planToDict,
   tierOf,
 } from "../src/core/domain.ts";
-import { ValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
 
 const TASK = { id: "a", role: "software-engineer", instruction: "do it" };
 
 const refused = (d: Record<string, unknown>, message: RegExp, why: string) =>
   assert.throws(
     () => planFromDict(d),
-    (e) => e instanceof ValueError && message.test(e.message),
+    (e) => e instanceof InvalidValueError && message.test(e.message),
     why,
   );
 
@@ -39,14 +39,14 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
       "a number among the files",
     ],
     [
-      { tasks: [{ ...TASK, depends_on: [1] }] },
-      /depends_on must be a list of strings/,
-      "depends_on holds a number",
+      { tasks: [{ ...TASK, dependsOn: [1] }] },
+      /dependsOn must be a list of strings/,
+      "dependsOn holds a number",
     ],
     [
-      { tasks: [{ ...TASK, depends_on: "a" }] },
-      /depends_on must be a list of strings/,
-      "depends_on is a string",
+      { tasks: [{ ...TASK, dependsOn: "a" }] },
+      /dependsOn must be a list of strings/,
+      "dependsOn is a string",
     ],
     [{ tasks: [{ ...TASK, id: 1 }] }, /id must be a string/, "id is a number"],
     [{ tasks: [{ ...TASK, id: null }] }, /id must be a string/, "id is null"],
@@ -67,12 +67,12 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
     [{ tasks: ["a"] }, /each task must be an object/, "a string as a task"],
     [{ tasks: [{ ...TASK, role: "janitor" }] }, /janitor/, "an unknown role"],
     [{ tasks: [TASK, { ...TASK, instruction: "again" }] }, /duplicate task id/, "a duplicate id"],
-    [{ tasks: [{ ...TASK, depends_on: ["a"] }] }, /cycle/, "a task that depends on itself"],
+    [{ tasks: [{ ...TASK, dependsOn: ["a"] }] }, /cycle/, "a task that depends on itself"],
     [
       {
         tasks: [
-          { ...TASK, depends_on: ["b"] },
-          { id: "b", role: "ui-engineer", instruction: "", depends_on: ["a"] },
+          { ...TASK, dependsOn: ["b"] },
+          { id: "b", role: "ui-engineer", instruction: "", dependsOn: ["a"] },
         ],
       },
       /cycle/,
@@ -82,20 +82,20 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
       {
         tasks: [
           TASK,
-          { id: "b", role: "ui-engineer", instruction: "", depends_on: ["c"] },
-          { id: "c", role: "ui-engineer", instruction: "", depends_on: ["b"] },
+          { id: "b", role: "ui-engineer", instruction: "", dependsOn: ["c"] },
+          { id: "c", role: "ui-engineer", instruction: "", dependsOn: ["b"] },
         ],
       },
       /cycle/,
       "a cycle beside a free task",
     ],
     [
-      { tasks: [{ ...TASK, depends_on: ["zz"] }] },
+      { tasks: [{ ...TASK, dependsOn: ["zz"] }] },
       /a: unknown dependency \['zz'\]/,
       "an unknown dependency",
     ],
     [
-      { tasks: [{ ...TASK, depends_on: ["zz", "yy", "zz"] }] },
+      { tasks: [{ ...TASK, dependsOn: ["zz", "yy", "zz"] }] },
       /unknown dependency \['yy', 'zz'\]/,
       "unknown ones sorted and listed once",
     ],
@@ -114,16 +114,16 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
   for (const [d, message, why] of BAD) refused(d, message, why);
 
   // no files, no dependencies, null ones: empty lists
-  const bare = planFromDict({ tasks: [{ ...TASK, depends_on: null }] });
+  const bare = planFromDict({ tasks: [{ ...TASK, dependsOn: null }] });
   assert.deepEqual(bare.tasks[0]?.files, []);
-  assert.deepEqual(bare.tasks[0]?.depends_on, []);
+  assert.deepEqual(bare.tasks[0]?.dependsOn, []);
 
   const tasks = [
     {
       id: "a",
       role: "software-engineer",
       instruction: "build it",
-      depends_on: [],
+      dependsOn: [],
       files: ["src/a.ts", "src/b.ts"],
     },
     {
@@ -131,15 +131,15 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
       role: "ui-engineer",
       model: "haiku",
       instruction: "show it",
-      depends_on: ["a"],
+      dependsOn: ["a"],
       files: [],
     },
-    { id: "c", role: "ai-engineer", instruction: "tiếng Việt", depends_on: ["a", "b"], files: [] },
+    { id: "c", role: "ai-engineer", instruction: "tiếng Việt", dependsOn: ["a", "b"], files: [] },
   ];
   const plan = planFromDict({
     tasks: [
-      { ...tasks[0], depends_on: undefined, model: "default" }, // the feature's own: not kept
-      { id: "b", role: "ui-engineer", model: "haiku", instruction: "show it", depends_on: ["a"] },
+      { ...tasks[0], dependsOn: undefined, model: "default" }, // the feature's own: not kept
+      { id: "b", role: "ui-engineer", model: "haiku", instruction: "show it", dependsOn: ["a"] },
       tasks[2],
     ],
   });
@@ -148,7 +148,7 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
     "id",
     "role",
     "instruction",
-    "depends_on",
+    "dependsOn",
     "files",
   ]);
   assert.deepEqual(planToDict(plan), { tasks }); // the machine form reads back as itself
@@ -201,8 +201,16 @@ test("test_two_tasks_run_side_by_side_only_when_both_name_files_and_share_none",
     [["a.ts", "b.ts"], ["c.ts", "d.ts"], true],
   ];
   for (const [a, b, want] of CASES) {
-    assert.equal(disjoint(task(a), task(b)), want, `${JSON.stringify(a)} ${JSON.stringify(b)}`);
-    assert.equal(disjoint(task(b), task(a)), want, `${JSON.stringify(b)} ${JSON.stringify(a)}`);
+    assert.equal(
+      filesDisjoint(task(a), task(b)),
+      want,
+      `${JSON.stringify(a)} ${JSON.stringify(b)}`,
+    );
+    assert.equal(
+      filesDisjoint(task(b), task(a)),
+      want,
+      `${JSON.stringify(b)} ${JSON.stringify(a)}`,
+    );
   }
 });
 
@@ -268,13 +276,13 @@ test("test_aliases_ttls_and_image_types_are_what_they_name_and_nothing_else", ()
 
 test("test_describe_renders_nested_output_as_plain_text", () => {
   const plan = {
-    tasks: [{ id: "se-fix", role: "software-engineer", instruction: "fix add()", depends_on: [] }],
+    tasks: [{ id: "se-fix", role: "software-engineer", instruction: "fix add()", dependsOn: [] }],
     note: null,
   };
   assert.equal(
     describe(plan),
     "tasks:\n  - id: se-fix\n    role: software-engineer\n    instruction: fix add()\n" +
-      "    depends_on: -\nnote: ",
+      "    dependsOn: -\nnote: ",
   );
   const CASES: [unknown, string][] = [
     [{ passed: true, bugs: [] }, "passed: True\nbugs: -"],

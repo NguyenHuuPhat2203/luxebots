@@ -16,10 +16,16 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ShellWatch } from "../core/domain.ts";
 import { type CheckResult, checksFileIn, selfPass, signals } from "../core/flow.ts";
-import { slug } from "../core/home.ts";
-import type { ChangeBody, ChangeData, ChangeDiffBody, CopyView, SlipMsg } from "../core/wire.ts";
+import { slugOf } from "../core/home.ts";
+import type {
+  ChangeBody,
+  ChangeData,
+  ChangeDiffBody,
+  CopyView,
+  SlipMessage,
+} from "../core/wire.ts";
 import * as checks from "../repo/checks.ts";
-import { Shadow, type ShadowWindow } from "../repo/shadow.ts";
+import { type ShadowWindow, ShellChangeWatcher } from "../repo/shadow.ts";
 import { endingLines, endingsText, Undo } from "../repo/undo.ts";
 import { errorText, isDir, unixNow } from "../std/compat.ts";
 import { changeSlip } from "./change_slip.ts";
@@ -72,13 +78,13 @@ export interface ChatChange {
   /** why it was sent back, or why it passed on its own */
   reason: string;
   /** unix s */
-  opened_at: number;
-  closed_at: number | null;
+  openedAt: number;
+  closedAt: number | null;
   files: { file: string; removed: number; added: number; endings?: number }[];
   held: string[];
   hints: string[];
   rounds: Round[];
-  cost_usd: number;
+  costUsd: number;
   /** the turns that wrote into it */
   turns: number;
 }
@@ -143,7 +149,7 @@ export class Changes {
     { depth: number; wrote: boolean; from: string; held: boolean }
   >();
   /** folder -> the watch of the shell commands that run in it */
-  private readonly shadows = new Map<string, Shadow>();
+  private readonly shadows = new Map<string, ShellChangeWatcher>();
   /** shell command id -> its window, while it is watched (`from`: what the change held before the turn's first write, when this command is a turn's first) */
   private readonly shells = new Map<
     string,
@@ -238,11 +244,11 @@ export class Changes {
     return path.join(this.dir, cwd === this.cwd ? "shadow" : `shadow-${path.basename(cwd)}`);
   }
 
-  private shadowOf(chat: string): Shadow {
+  private shadowOf(chat: string): ShellChangeWatcher {
     const cwd = this.where(chat);
     let shadow = this.shadows.get(cwd);
     if (shadow === undefined) {
-      shadow = new Shadow(this.shadowDir(cwd), cwd);
+      shadow = new ShellChangeWatcher(this.shadowDir(cwd), cwd);
       this.shadows.set(cwd, shadow);
     }
     return shadow;
@@ -254,7 +260,7 @@ export class Changes {
   }
 
   /** The slips waiting: the open changes whose turn is over. */
-  slips(): SlipMsg[] {
+  slips(): SlipMessage[] {
     return [...this.open.values()].filter((e) => e.asked).map((e) => this.askOf(e));
   }
 
@@ -480,7 +486,7 @@ export class Changes {
   cost(chat: string, usd: number): void {
     const e = this.open.get(chat);
     if (e === undefined) return;
-    e.rec.cost_usd += usd;
+    e.rec.costUsd += usd;
     this.save(e.rec);
   }
 
@@ -536,7 +542,7 @@ export class Changes {
     const verdict = selfPass({
       changed: true,
       results: this.fresh(e) ?? [],
-      auto: (declared?.auto_approve_change ?? false) && !l.held,
+      auto: (declared?.autoApproveChange ?? false) && !l.held,
       keepsGate: true, // a chat has no flow that could keep none
       held: rec.held,
     });
@@ -625,7 +631,7 @@ export class Changes {
       }),
       held: [
         ...(data.length > 0 ? [`changes data that was there before: ${data.join(", ")}`] : []),
-        ...(declared?.hold_rules.held(files) ?? []),
+        ...(declared?.holdRules.held(files) ?? []),
         ...seen.held,
         ...(edited !== null
           ? [`edits ${edited}: a check is a command, a person reads what it says first`]
@@ -693,7 +699,7 @@ export class Changes {
     });
   }
 
-  private askOf(e: Entry): SlipMsg {
+  private askOf(e: Entry): SlipMessage {
     const { text, data } = this.slipOf(e);
     return {
       type: "ask",
@@ -701,7 +707,7 @@ export class Changes {
       key: changeKey(e.rec.id),
       channel: e.rec.chat,
       gate: null,
-      task_id: null,
+      taskId: null,
       text,
       data,
     };
@@ -724,13 +730,13 @@ export class Changes {
       state: "open",
       by: null,
       reason: "",
-      opened_at: at,
-      closed_at: null,
+      openedAt: at,
+      closedAt: null,
       files: [],
       held: [],
       hints: [],
       rounds: [],
-      cost_usd: 0,
+      costUsd: 0,
       turns: 0,
     };
     const e: Entry = {
@@ -747,7 +753,7 @@ export class Changes {
   }
 
   private undoOf(rec: ChatChange): Undo {
-    const folder = path.join(this.dir, "undo", `chat-${slug(rec.chat) || "web"}`, String(rec.id));
+    const folder = path.join(this.dir, "undo", `chat-${slugOf(rec.chat) || "web"}`, String(rec.id));
     return new Undo(folder, this.where(rec.chat));
   }
 
@@ -760,7 +766,7 @@ export class Changes {
     e.rec.state = state;
     e.rec.by = by;
     e.rec.reason = reason;
-    e.rec.closed_at = unixNow();
+    e.rec.closedAt = unixNow();
     this.open.delete(e.rec.chat);
     this.save(e.rec);
   }
@@ -782,12 +788,12 @@ export class Changes {
         c.state,
         c.by,
         c.reason,
-        c.closed_at,
+        c.closedAt,
         JSON.stringify(c.files),
         JSON.stringify(c.held),
         JSON.stringify(c.hints),
         JSON.stringify(c.rounds),
-        c.cost_usd,
+        c.costUsd,
         c.turns,
         c.id,
       );
@@ -801,13 +807,13 @@ export class Changes {
       state: r.state,
       by: r.closed_by,
       reason: r.reason,
-      opened_at: Number(r.opened_at),
-      closed_at: r.closed_at === null ? null : Number(r.closed_at),
+      openedAt: Number(r.opened_at),
+      closedAt: r.closed_at === null ? null : Number(r.closed_at),
       files: JSON.parse(r.files),
       held: JSON.parse(r.held),
       hints: JSON.parse(r.hints),
       rounds: JSON.parse(r.rounds),
-      cost_usd: Number(r.cost_usd),
+      costUsd: Number(r.cost_usd),
       turns: Number(r.turns),
     }));
   }

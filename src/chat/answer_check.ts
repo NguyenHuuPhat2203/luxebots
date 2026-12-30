@@ -6,7 +6,7 @@
 import { AnswerCheckAgent } from "../agents/lobby_agents.ts";
 import { type Brain, billed, clipText } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
-import { type AgentTask, newAgentTask, type TraceEvent } from "../core/domain.ts";
+import { type AgentAssignment, newAgentTask, type TraceEvent } from "../core/domain.ts";
 import { ANSWER_CHECK_MODEL } from "../core/settings.ts";
 import { isAbort } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
@@ -30,7 +30,7 @@ export const sentBack = (wrong: string): string =>
 /** The self-check of one turn: it takes in the trace (`see`) and reads the answer when the turn is about to end (`stop`). */
 export class AnswerCheck {
   private readonly agent: AnswerCheckAgent;
-  private readonly task: AgentTask;
+  private readonly task: AgentAssignment;
   private readonly say: (text: string) => Promise<void>;
   /** what was run and printed in this turn */
   private readonly lines: string[] = [];
@@ -43,7 +43,7 @@ export class AnswerCheck {
   constructor(
     brain: Brain,
     sessions: SessionStore,
-    task: AgentTask,
+    task: AgentAssignment,
     say: (text: string) => Promise<void>,
   ) {
     this.agent = new AnswerCheckAgent(brain, sessions);
@@ -100,7 +100,7 @@ export class AnswerCheck {
     return sentBack(wrong);
   }
 
-  private look(answer: string): AgentTask {
+  private look(answer: string): AgentAssignment {
     const seen = clipText(this.lines.join("\n"), "tail", SHOWN_LINES, SHOWN_BYTES);
     const instruction = [
       "The human's request:",

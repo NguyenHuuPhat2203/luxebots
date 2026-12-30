@@ -68,7 +68,7 @@ function logOf(): UiLog {
 class Probe extends FakeBrain {
   tools: string[][] = [];
   override async run(request: BrainRequest, ...rest: [never?, never?]) {
-    if (request.claude_code) this.tools.push(request.functions.map((f) => f.name));
+    if (request.claudeCode) this.tools.push(request.functions.map((f) => f.name));
     return super.run(request, ...rest);
   }
 }
@@ -142,25 +142,25 @@ test("test_only_the_owners_developer_turn_is_offered_search_chats_and_it_quotes_
     assert.match(await tool.handler({ query: "  " }), /^error: query is empty/);
     web = true;
     assert.match(await tool.handler({ query: "retry 429" }), /^error: this chat has read the web/);
-    assert.equal(tool.read_only, true);
+    assert.equal(tool.readOnly, true);
   }
   {
     // only the owners developer turn is offered search chats
     freshHome();
     const route = newBrainResult({
-      session_id: "r",
+      sessionId: "r",
       text: "",
       structured: {
         department: IT,
         model: "sonnet",
         effort: "low",
         flow: "none",
-        feature_id: "",
+        featureId: "",
         approved: false,
         reason: "",
       },
     });
-    const done = () => newBrainResult({ session_id: "d", text: "ok" });
+    const done = () => newBrainResult({ sessionId: "d", text: "ok" });
     const brain = new Probe(done(), route, done());
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();

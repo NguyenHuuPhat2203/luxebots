@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { AgentError, agent, CoderAgent, ReviewAgent, TechLeadAgent } from "../src/agents/agents.ts";
+import {
+  AgentError,
+  agentFor,
+  CoderAgent,
+  ReviewAgent,
+  TechLeadAgent,
+} from "../src/agents/agents.ts";
 import { DepartmentAgent, DeskAgent, DeveloperAgent } from "../src/agents/lobby_agents.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
@@ -15,7 +21,7 @@ import {
   newTraceEvent,
   Role,
   Toolkit,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { tmpDir } from "./support/helpers.ts";
 
@@ -41,7 +47,7 @@ const QA_OUTPUT = {
 
 /** Writes a.py (twice, two tool shapes), fails to write b.py, reads c.py, patches d.py. */
 class Writer extends FakeBrain {
-  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
+  override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
     const patch = "*** Begin Patch\n*** Update File: sub/d.py\n@@\n*** End Patch";
     const calls: [string, string, Record<string, unknown>, boolean][] = [
       ["1", "Edit", { file_path: path.join(request.cwd, "a.py") }, false],
@@ -56,7 +62,7 @@ class Writer extends FakeBrain {
         newTraceEvent({
           kind: "tool_result",
           text: "",
-          input: failed ? { is_error: true } : null,
+          input: failed ? { isError: true } : null,
           call,
         }),
       );
@@ -69,9 +75,9 @@ test("test_the_qa_and_plan_agents_parse_their_answers_resume_their_session_and_r
   {
     // qa agent parses and resumes its own session
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s1", text: "", structured: QA_OUTPUT, cost_usd: 0.5 }),
+      newBrainResult({ sessionId: "s1", text: "", structured: QA_OUTPUT, costUsd: 0.5 }),
       newBrainResult({
-        session_id: "s1",
+        sessionId: "s1",
         text: "",
         structured: { ...QA_OUTPUT, findings: [] },
       }),
@@ -85,10 +91,10 @@ test("test_the_qa_and_plan_agents_parse_their_answers_resume_their_session_and_r
     const found = first.findings[0];
     assert.ok(found.kind === BugKind.INTEGRATION && found.owner === Role.SOFTWARE_ENGINEER);
     assert.ok(cost === 0.5 && second.findings.length === 0);
-    assert.equal(brain.requests[0].session_id, null);
-    assert.equal(brain.requests[1].session_id, "s1");
+    assert.equal(brain.requests[0].sessionId, null);
+    assert.equal(brain.requests[1].sessionId, "s1");
     assert.deepEqual(brain.requests[0].tools, ["Read", "Glob", "Grep"]);
-    assert.ok(brain.requests[0].sandbox.denied_commands.includes("Bash(git push*)"));
+    assert.ok(brain.requests[0].sandbox.deniedCommands.includes("Bash(git push*)"));
   }
 
   {
@@ -96,7 +102,7 @@ test("test_the_qa_and_plan_agents_parse_their_answers_resume_their_session_and_r
     // Not the coder's own list: every successful write call, repo-relative, once.
     const brain = new Writer(
       newBrainResult({
-        session_id: "s",
+        sessionId: "s",
         text: "",
         structured: { status: "changed", summary: "s" },
       }),
@@ -111,10 +117,10 @@ test("test_the_qa_and_plan_agents_parse_their_answers_resume_their_session_and_r
   {
     // plan agent turns invalid plan into agent error
     const bad = {
-      tasks: [{ id: "a", role: "software-engineer", instruction: "", depends_on: ["a"] }],
+      tasks: [{ id: "a", role: "software-engineer", instruction: "", dependsOn: ["a"] }],
     };
     const agent = new TechLeadAgent(
-      new FakeBrain(newBrainResult({ session_id: "s", text: "", structured: bad })),
+      new FakeBrain(newBrainResult({ sessionId: "s", text: "", structured: bad })),
       new InMemorySessionStore(),
     );
     await assert.rejects(
@@ -127,7 +133,7 @@ test("test_the_qa_and_plan_agents_parse_their_answers_resume_their_session_and_r
     // a plan with a missing key is an invalid plan agent error
     const agent = new TechLeadAgent(
       new FakeBrain(
-        newBrainResult({ session_id: "s", text: "", structured: { tasks: [{ id: "a" }] } }),
+        newBrainResult({ sessionId: "s", text: "", structured: { tasks: [{ id: "a" }] } }),
       ),
       new InMemorySessionStore(),
     );
@@ -143,7 +149,7 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
     // the planners prompt names the coder roles in plain words
     const brain = new FakeBrain(
       newBrainResult({
-        session_id: "s",
+        sessionId: "s",
         text: "",
         structured: { tasks: [{ id: "a", role: "ui-engineer", instruction: "x" }] },
       }),
@@ -151,10 +157,10 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
     const lead = new TechLeadAgent(brain, new InMemorySessionStore());
     await lead.run(newAgentTask({ channel: "F", instruction: "plan", cwd: "." }));
     assert.match(
-      brain.requests[0].system_prompt,
+      brain.requests[0].systemPrompt,
       / Coder roles: ai-engineer, software-engineer, ui-engineer\. Tools per role: /,
     );
-    assert.ok(!brain.requests[0].system_prompt.includes("<Role."));
+    assert.ok(!brain.requests[0].systemPrompt.includes("<Role."));
   }
 
   {
@@ -166,7 +172,7 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
       Edit: [],
       Write: [],
     });
-    const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "ok" }));
+    const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "ok" }));
     const dev = new DeveloperAgent(brain, new InMemorySessionStore(), {
       kit,
       functions: [fn("remember")],
@@ -182,7 +188,7 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
 
   {
     // a department answers in free text with the read tools and no team
-    const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "hello", cost_usd: 0.3 }));
+    const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "hello", costUsd: 0.3 }));
     const dept = new DepartmentAgent(brain, new InMemorySessionStore(), {
       name: "legal",
       prompt: "You are legal.",
@@ -194,10 +200,10 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
     const [request] = brain.requests;
     assert.deepEqual(request.tools, ["Read", "Glob", "Grep", "Agent"]);
     assert.deepEqual(request.subagents, []);
-    assert.deepEqual([request.max_calls, request.max_budget_usd], [40, 2.0]);
-    assert.equal(request.output_schema, null);
-    assert.ok(request.system_prompt.startsWith("You are legal."));
-    assert.ok(!request.system_prompt.includes("Coder roles")); // the planner's facts are not its own
+    assert.deepEqual([request.maxCalls, request.maxBudgetUsd], [40, 2.0]);
+    assert.equal(request.outputSchema, null);
+    assert.ok(request.systemPrompt.startsWith("You are legal."));
+    assert.ok(!request.systemPrompt.includes("Coder roles")); // the planner's facts are not its own
   }
 
   {
@@ -205,7 +211,7 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
     const asked = async (
       make: (brain: FakeBrain) => { run: (t: ReturnType<typeof newAgentTask>) => Promise<unknown> },
     ) => {
-      const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "t", structured: {} }));
+      const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "t", structured: {} }));
       // the dummy output may not parse as the agent's own: the request is what is read
       await make(brain)
         .run(newAgentTask({ channel: "c", instruction: "go", cwd: "." }))
@@ -215,21 +221,21 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
     const sessions = new InMemorySessionStore();
     assert.deepEqual(await asked((b) => new CoderAgent(b, sessions, Role.UI_ENGINEER)), {
       role: "ui-engineer",
-      read_only: false,
+      readOnly: false,
     });
     assert.deepEqual(await asked((b) => new ReviewAgent(b, sessions, Role.QUALITY_ASSURANCE)), {
       role: "quality-assurance",
-      read_only: true,
+      readOnly: true,
     });
     assert.deepEqual(await asked((b) => new TechLeadAgent(b, sessions)), {
       role: "tech-lead",
-      read_only: true, // it may spawn a consultant, which changes nothing
+      readOnly: true, // it may spawn a consultant, which changes nothing
     });
     assert.deepEqual(
       await asked((b) => new DepartmentAgent(b, sessions, { name: "legal", prompt: "p" })),
       {
         role: "legal", // a custom agent is asked for by its own name
-        read_only: true,
+        readOnly: true,
       },
     );
     assert.equal(
@@ -253,7 +259,7 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
       { Edit: ["vscode_edit"] },
     );
     assert.equal(
-      (await asked((b) => new CoderAgent(b, sessions, Role.UI_ENGINEER, { kit })))?.read_only,
+      (await asked((b) => new CoderAgent(b, sessions, Role.UI_ENGINEER, { kit })))?.readOnly,
       false, // an editor's file tool writes as Edit does
     );
   }
@@ -263,7 +269,7 @@ test("test_a_run_returns_its_usage_labels_its_errors_with_its_own_name_and_keeps
   {
     // a run returns its usage instead of keeping it on the agent
     const usage = { input: 5, output: 7 };
-    const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "ok", usage }));
+    const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "ok", usage }));
     const dev = new DeveloperAgent(brain, new InMemorySessionStore(), { subagents: [] });
     const done = await dev.run(newAgentTask({ channel: "web:1", instruction: "go", cwd: "." }));
     assert.deepEqual(done.usage, usage);
@@ -273,13 +279,13 @@ test("test_a_run_returns_its_usage_labels_its_errors_with_its_own_name_and_keeps
   {
     // an agents error is labelled with its own name not the role it runs under
     const failing = () =>
-      new FakeBrain(newBrainResult({ session_id: "s", text: "", is_error: true, error: "boom" }));
+      new FakeBrain(newBrainResult({ sessionId: "s", text: "", isError: true, error: "boom" }));
     const sessions = new InMemorySessionStore();
     const agents = [
       new DepartmentAgent(failing(), sessions, { name: "legal", prompt: "You are legal." }),
       new DeskAgent(failing(), sessions, { name: "inbox", prompt: "You read mail." }),
       new DeveloperAgent(failing(), sessions, { subagents: [] }),
-      agent(Role.QUALITY_ASSURANCE, failing(), sessions),
+      agentFor(Role.QUALITY_ASSURANCE, failing(), sessions),
     ];
     const said: string[] = [];
     for (const a of agents) {
@@ -299,7 +305,7 @@ test("test_a_run_returns_its_usage_labels_its_errors_with_its_own_name_and_keeps
     const sessions = new InMemorySessionStore();
     const qa = new ReviewAgent(
       new FakeBrain(
-        newBrainResult({ session_id: "s9", text: "", is_error: true, error: "max turns" }),
+        newBrainResult({ sessionId: "s9", text: "", isError: true, error: "max turns" }),
       ),
       sessions,
       Role.QUALITY_ASSURANCE,
@@ -315,7 +321,11 @@ test("test_a_run_returns_its_usage_labels_its_errors_with_its_own_name_and_keeps
   {
     // the idle limit is read against the clock the agent is given
     class Hanging extends FakeBrain {
-      override async run(_r: BrainRequest, _t?: Trace, signal?: AbortSignal): Promise<BrainResult> {
+      override async run(
+        _r: BrainRequest,
+        _t?: TraceListener,
+        signal?: AbortSignal,
+      ): Promise<BrainResult> {
         await new Promise((_, reject) =>
           signal?.addEventListener("abort", () => reject(signal.reason)),
         );

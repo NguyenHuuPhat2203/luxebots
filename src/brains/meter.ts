@@ -4,10 +4,10 @@
  * whoever built it (a feature, a chat, a routine, the inbox): a limit one of them hits is known
  * to all of them, and no run starts over the day's budget.
  */
-import type { BrainRequest, BrainResult, Trace } from "../core/domain.ts";
+import type { BrainRequest, BrainResult, TraceListener } from "../core/domain.ts";
 import type { RateLimit } from "../core/wire.ts";
-import { fixed, isoDate, readJson, writeJson } from "../std/compat.ts";
-import { Brain, Unsupported } from "./brain.ts";
+import { decimals, isoDate, readJson, writeJson } from "../std/compat.ts";
+import { Brain, UnsupportedRequestError } from "./brain.ts";
 
 interface MeterOptions {
   /** keeps what the day has cost over a restart; null: this process only */
@@ -80,7 +80,7 @@ export class Meter {
     const most = this.daily();
     const spent = this.spent();
     if (most === null || spent < most) return null;
-    return `today's budget is used ($${fixed(spent, 2)} of $${fixed(most, 2)})`;
+    return `today's budget is used ($${decimals(spent, 2)} of $${decimals(most, 2)})`;
   }
 
   private today(): string {
@@ -102,19 +102,19 @@ export class Metered extends Brain {
   /** A run nobody traces stays untraced: its quota reading is not heard. */
   override async run(
     request: BrainRequest,
-    trace?: Trace,
+    trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     const over = this.meter.over();
-    if (over !== null) throw new Unsupported("over_budget", over);
-    const heard: Trace | undefined =
+    if (over !== null) throw new UnsupportedRequestError("over_budget", over);
+    const heard: TraceListener | undefined =
       trace &&
       ((ev) => {
         if (ev.kind === "rate_limit") this.meter.heard(ev.input);
         trace(ev);
       });
     const result = await this.meter.during(this.inner.run(request, heard, signal));
-    this.meter.paid(result.cost_usd);
+    this.meter.paid(result.costUsd);
     return result;
   }
 }

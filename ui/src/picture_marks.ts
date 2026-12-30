@@ -56,39 +56,44 @@ export const shifted = (m: FigureMark, dx: number, dy: number): FigureMark =>
       ? { ...m, x: m.x + dx, y: m.y + dy }
       : { ...m, x: m.x + dx, y: m.y + dy, x2: m.x2 + dx, y2: m.y2 + dy };
 
-const r = (n: number) => Math.round(n * 100) / 100;
+const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** The line of a mark on a picture of this size, as an SVG path; "" for words. */
 export function pathOf(m: FigureMark, s: Size): string {
   if (m.k === "text") return "";
-  if (m.k === "pen") return `M${m.p.map(([x, y]) => `${r(x * s.w)},${r(y * s.h)}`).join("L")}`;
+  if (m.k === "pen")
+    return `M${m.p.map(([x, y]) => `${round2(x * s.w)},${round2(y * s.h)}`).join("L")}`;
   const [x, y, a, b] = [m.x * s.w, m.y * s.h, m.x2 * s.w, m.y2 * s.h];
-  if (m.k === "rect") return `M${r(x)},${r(y)}H${r(a)}V${r(b)}H${r(x)}Z`;
+  if (m.k === "rect") return `M${round2(x)},${round2(y)}H${round2(a)}V${round2(b)}H${round2(x)}Z`;
   if (m.k === "oval") {
     const [rx, ry] = [Math.abs(a - x) / 2, Math.abs(b - y) / 2];
-    const arc = `A${r(rx)},${r(ry)} 0 1 0 `;
-    const [left, right, mid] = [r((x + a) / 2 - rx), r((x + a) / 2 + rx), r((y + b) / 2)];
+    const arc = `A${round2(rx)},${round2(ry)} 0 1 0 `;
+    const [left, right, mid] = [
+      round2((x + a) / 2 - rx),
+      round2((x + a) / 2 + rx),
+      round2((y + b) / 2),
+    ];
     return `M${left},${mid}${arc}${right},${mid}${arc}${left},${mid}Z`;
   }
   const turn = Math.atan2(b - y, a - x);
   const long = lineOf(s) * 5;
   const barb = (d: number) =>
-    `${r(a - long * Math.cos(turn + d))},${r(b - long * Math.sin(turn + d))}`;
+    `${round2(a - long * Math.cos(turn + d))},${round2(b - long * Math.sin(turn + d))}`;
   return (
     "M" +
-    r(x) +
+    round2(x) +
     "," +
-    r(y) +
+    round2(y) +
     "L" +
-    r(a) +
+    round2(a) +
     "," +
-    r(b) +
+    round2(b) +
     "M" +
     barb(0.5) +
     "L" +
-    r(a) +
+    round2(a) +
     "," +
-    r(b) +
+    round2(b) +
     "L" +
     barb(-0.5)
   );

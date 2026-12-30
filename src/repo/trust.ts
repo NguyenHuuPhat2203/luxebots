@@ -8,7 +8,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { FILE } from "../core/flow.ts";
+import { CHECKS_FILE } from "../core/flow.ts";
 import { isFile, type Json, readJson, sha256Hex, writeJson } from "../std/compat.ts";
 import * as checks from "./checks.ts";
 
@@ -21,7 +21,7 @@ interface Saved {
 }
 
 /** How many hashes of `Saved.also` are kept: the newest ones. */
-const ALSO = 20;
+const MAX_OTHER_CHECKOUT_HASHES = 20;
 
 /** What a chat's owner hears of a repo nobody trusted yet. */
 export const NOT_TRUSTED =
@@ -80,7 +80,7 @@ export class Trust {
    * not count: git may check the same file out with other ones in another checkout.
    */
   private now(dir = this.repo): string {
-    const file = path.join(dir, FILE);
+    const file = path.join(dir, CHECKS_FILE);
     return isFile(file) ? sha256Hex(readFileSync(file, "utf-8").replaceAll("\r\n", "\n")) : "";
   }
 
@@ -115,7 +115,10 @@ export class Trust {
     this.save(
       dir === this.repo
         ? { ...s, checks: now }
-        : { ...s, also: [...s.also.filter((h) => h !== now), now].slice(-ALSO) },
+        : {
+            ...s,
+            also: [...s.also.filter((h) => h !== now), now].slice(-MAX_OTHER_CHECKOUT_HASHES),
+          },
     );
   }
 
@@ -150,8 +153,8 @@ export class Trust {
       const names = existsSync(dir) ? readdirSync(dir).sort() : [];
       if (names.length > 0) out.push(`.claude/${folder}: ${names.join(", ")}`);
     }
-    if (isFile(at(FILE))) {
-      out.push(`${FILE}:\n${readFileSync(at(FILE), "utf-8").trimEnd()}`);
+    if (isFile(at(CHECKS_FILE))) {
+      out.push(`${CHECKS_FILE}:\n${readFileSync(at(CHECKS_FILE), "utf-8").trimEnd()}`);
     }
     return out;
   }

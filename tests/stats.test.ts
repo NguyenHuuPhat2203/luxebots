@@ -4,9 +4,9 @@ import { Role } from "../src/core/domain.ts";
 import { type Decision, Feature, State } from "../src/orchestrator/state.ts";
 import { compute, scorecard } from "../src/reports/stats.ts";
 
-const human = (task_id: string, role?: Role): Decision => ({
+const human = (taskId: string, role?: Role): Decision => ({
   gate: "change",
-  task_id,
+  taskId,
   approved: true,
   reason: "",
   by: "human",
@@ -20,7 +20,7 @@ test("test_the_median_the_coder_and_the_first_answers_of_a_features_gates", () =
     ["a", [0, 1000]],
     ["b", [0, 2001]],
   ]);
-  assert.equal(compute(features, spans)?.deployed_means?.median_s, 1500.5);
+  assert.equal(compute(features, spans)?.deployedMeans?.medianS, 1500.5);
   assert.ok(scorecard(features, spans).includes(" 25 min from request to deploy (median)"));
   // the coder of a change comes from its decision never from the task id
   {
@@ -41,7 +41,7 @@ test("test_the_median_the_coder_and_the_first_answers_of_a_features_gates", () =
     const spans = new Map<string, [number, number]>([["a", [0, 60]]]);
     const f = new Feature("a", { decisions: [decision("zeta"), decision("alpha")] });
     assert.deepEqual(
-      compute([f], spans)?.first_answers.map((a) => a.gate),
+      compute([f], spans)?.firstAnswers.map((a) => a.gate),
       ["alpha", "zeta"],
     );
   }

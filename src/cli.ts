@@ -29,13 +29,14 @@ import { ClaudeModels } from "./brains/claude_models.ts";
 import { CodexBrain, openaiRoute } from "./brains/codex.ts";
 import { Meter, Metered } from "./brains/meter.ts";
 import { AUTO, asEffort, EFFORTS } from "./core/domain.ts";
+import { migrateFieldNames } from "./core/field_names_migration.ts";
 import { GitConfig } from "./core/git_config.ts";
-import { home, sealHome } from "./core/home.ts";
+import { homeDir, sealHome } from "./core/home.ts";
 import { McpConfig } from "./core/mcp.ts";
 import { luxebotsView, ownRelease, VERSION } from "./core/release.ts";
 import { Secrets } from "./core/secrets.ts";
 import { migrateSecrets } from "./core/secrets_migration.ts";
-import { PARALLEL, Settings } from "./core/settings.ts";
+import { DEFAULT_PARALLEL, Settings } from "./core/settings.ts";
 import { Users } from "./core/users.ts";
 import type { LuxebotsView } from "./core/wire.ts";
 import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
@@ -60,10 +61,10 @@ import {
 import { ApiError, Client } from "./server/tui/client.ts";
 import type { Terminal, TerminalInput } from "./server/tui/screen.ts";
 import { runChat } from "./server/tui/terminal_chat.ts";
-import { Slots, timeout } from "./std/aio.ts";
-import { errorText, resolveReal, ValueError } from "./std/compat.ts";
+import { Slots, withTimeout } from "./std/aio.ts";
+import { errorText, InvalidValueError, resolveReal } from "./std/compat.ts";
 import { openBrowser } from "./std/proc.ts";
-import { Usage } from "./std/processes.ts";
+import { MachineUsage } from "./std/processes.ts";
 
 const USAGE =
   "usage: luxebots [-h] [--version] [--port PORT] [--open] {serve,user,secret,chat} ...\n" +
@@ -121,13 +122,13 @@ export function compose(
   opts: Pick<AppOptions, "period" | "light"> = {},
 ): { app: App; projects: Projects } {
   const { auth, users, personal, editorTools } = parts;
-  const settings = new Settings(path.join(home(), "settings.json"));
+  const settings = new Settings(path.join(homeDir(), "settings.json"));
   const meter = new Meter({
-    file: path.join(home(), "spend.json"),
+    file: path.join(homeDir(), "spend.json"),
     daily: () => settings.dailyLimit(),
   });
   const brain = new Metered(parts.brain, meter);
-  const secrets = parts.secrets ?? Secrets.in(home());
+  const secrets = parts.secrets ?? Secrets.in(homeDir());
   const nothing = users ? NO_TOOLS : null; // what agents get when no editor lends tools
   let projects: Projects;
   const hub: Hub = {
@@ -161,8 +162,8 @@ export function compose(
   const apps = new Map((botFactory?.(hub) ?? []).map((b) => [b.name, b] as const));
   // a company server serves many people: no limit of its own until its admin sets one
   const models = parts.models ?? new ClaudeModels(auth);
-  const usage = users ? null : new Usage();
-  const most = users ? Number.POSITIVE_INFINITY : PARALLEL;
+  const usage = users ? null : new MachineUsage();
+  const most = users ? Number.POSITIVE_INFINITY : DEFAULT_PARALLEL;
   const shared: Shared = {
     auth,
     inbox,
@@ -211,7 +212,7 @@ export function editorToolsOf(value: string | undefined): EditorTools | undefine
 
 /** The identity every `luxebots` shares: where its state is, who it signs in as, and where the cost of its sessions is kept. */
 function identity(secrets: Secrets) {
-  const root = home();
+  const root = homeDir();
   return {
     root,
     auth: new ClaudeAuth(path.join(root, "claude"), { secrets }),
@@ -325,7 +326,7 @@ function runUser(
     const key = users.add(name, admin);
     return `${name}: ${key}\nShown once. It goes in \`apiKey\` of their VS Code model.`;
   } catch (e) {
-    if (e instanceof ValueError) throw new UsageError(e.message);
+    if (e instanceof InvalidValueError) throw new UsageError(e.message);
     throw e;
   }
 }
@@ -389,10 +390,10 @@ export async function runSecret(
     const rows = d.secrets.list();
     const width = Math.max(...rows.map((r) => r.name.length));
     for (const r of rows) {
-      const state = r.needs_reset
+      const state = r.needsReset
         ? "needs to be set again"
         : r.set
-          ? `set, updated ${r.updated_at || "-"}, verified ${r.verified_at ?? "-"}`
+          ? `set, updated ${r.updatedAt || "-"}, verified ${r.verifiedAt ?? "-"}`
           : "not set";
       d.out.write(`${r.name.padEnd(width)}  ${r.label}: ${state}\n`);
     }
@@ -415,7 +416,7 @@ export async function runSecret(
     d.err.write(`luxebots: ${errorText(e)}\n`);
     return 1;
   }
-  const verified = d.secrets.list().find((r) => r.name === name)?.verified_at;
+  const verified = d.secrets.list().find((r) => r.name === name)?.verifiedAt;
   d.out.write(`${name} set${verified ? " (checked)" : ""}\n`);
   return 0;
 }
@@ -631,7 +632,7 @@ export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
 
 /** The app a terminal chat runs when none runs: the light one, over the folder the chat works in. */
 export function chatApp(cwd: string): { app: App; projects: Projects } {
-  return compose(chatParts(Secrets.in(home()), cwd), { light: true });
+  return compose(chatParts(Secrets.in(homeDir()), cwd), { light: true });
 }
 
 /** All of `stream`, as text. */
@@ -652,7 +653,8 @@ function parse(argv: string[]) {
 
 /** The home's store, once what older versions kept elsewhere is in it; what the migration reports goes to stderr. */
 async function moved(): Promise<Secrets> {
-  const root = home();
+  const root = homeDir();
+  migrateFieldNames(root);
   const secrets = Secrets.in(root);
   await migrateSecrets(root, secrets);
   return secrets;
@@ -713,7 +715,7 @@ async function serve(build: () => Parts, port: number, open: boolean): Promise<n
   if (sealed) console.error(`luxebots: ${sealed}`);
   const parts = build();
   const { app } = compose(parts);
-  const root = home();
+  const root = homeDir();
   console.log(
     parts.personal
       ? `repo ${resolveReal(parts.personal.repo)}\nhome ${root}\nhttp://127.0.0.1:${port}`
@@ -761,7 +763,7 @@ async function run(argv: string[]): Promise<number> {
   // before anything reads a credential, whatever an older luxebots kept elsewhere moves into the store
   const secrets = cmd === "user" ? null : await moved();
   if (cmd === "chat") return chatCommand(values, port);
-  const users = new Users(path.join(home(), "users.json"));
+  const users = new Users(path.join(homeDir(), "users.json"));
   if (cmd === "user") {
     console.log(runUser(users, rest[0], rest[1], values.admin));
     return 0;
@@ -776,7 +778,7 @@ async function run(argv: string[]): Promise<number> {
       err: process.stderr,
     });
   }
-  const store = secrets ?? Secrets.in(home());
+  const store = secrets ?? Secrets.in(homeDir());
   if (cmd !== "serve")
     return serve(() => ({ ...personalParts(store), app: values.app }), port, values.open);
   if (users.all().length === 0)
@@ -806,7 +808,7 @@ export async function shutdown(
 ): Promise<void> {
   server.close();
   server.closeAllConnections();
-  await timeout(stop(), ms).catch(() => undefined);
+  await withTimeout(stop(), ms).catch(() => undefined);
 }
 
 const OPTIONS = {

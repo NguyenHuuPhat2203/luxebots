@@ -11,8 +11,14 @@ import { State } from "../src/orchestrator/state.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { Lines } from "../src/server/lines.ts";
 import { sleep } from "../src/std/aio.ts";
-import { until } from "./support/hand.ts";
-import { chatsOf, companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { eventually } from "./support/hand.ts";
+import {
+  companyApp,
+  offlineChatParts,
+  personalApp,
+  startServer,
+  tmpDir,
+} from "./support/helpers.ts";
 import { SlackProbe } from "./support/probes.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
@@ -27,7 +33,7 @@ const post = (url: string, route: string, body: unknown) =>
 
 async function personal() {
   const brain = new FakeBrain();
-  const { project, app } = personalApp(tmpDir(), brain, chatsOf(brain));
+  const { project, app } = personalApp(tmpDir(), brain, offlineChatParts(brain));
   const server = await startServer(app);
   return { project, server };
 }
@@ -148,19 +154,19 @@ const ROUTE = {
 };
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 const PLAN = {
-  tasks: [{ id: "api", role: "software-engineer", instruction: "i", depends_on: [] }],
+  tasks: [{ id: "api", role: "software-engineer", instruction: "i", dependsOn: [] }],
 };
 const ALICE_CHAT = "slack:D0ALICE";
 const GENERAL_THREAD = "slack:C0GENERAL:1700000000.000100";
 const OWNER_ANSWERS = "only the owner of this bot answers this, in the web UI";
 
-const result = (session_id: string, text: string, structured: Json | null = null) =>
-  newBrainResult({ session_id, text, structured });
+const result = (sessionId: string, text: string, structured: Json | null = null) =>
+  newBrainResult({ sessionId, text, structured });
 
 /** A router answer, then one reply: what one developer turn takes. */
 const talk = () => new FakeBrain(result("r1", "", ROUTE), result("d1", "Hello"));
@@ -466,7 +472,7 @@ test("test_a_server_user_cannot_make_the_bot_post_into_a_slack_channel_thread_or
         });
         assert.equal(sent.status, 200);
         turns += 2;
-        await until(() => c.brain.requests.length >= turns);
+        await eventually(() => c.brain.requests.length >= turns);
         await settle(c.slack);
       }
       assert.ok(!c.web.posted.some((m) => m.channel === "C0GENERAL"));

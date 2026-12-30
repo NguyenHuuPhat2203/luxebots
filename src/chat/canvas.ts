@@ -10,7 +10,7 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type HarnessTool, newHarnessTool } from "../core/domain.ts";
-import type { Figure, FigureEdit, FigureEdited, FigureMark } from "../core/wire.ts";
+import type { FigureEdit, FigureEdited, FigureMark, FigureVersion } from "../core/wire.ts";
 import {
   isDir,
   isFile,
@@ -23,7 +23,7 @@ import {
 } from "../std/compat.ts";
 
 /** What a figure's file can be, and how the page draws it. */
-const KINDS: Readonly<Record<string, Figure["kind"]>> = {
+const KINDS: Readonly<Record<string, FigureVersion["kind"]>> = {
   ".png": "image",
   ".jpg": "image",
   ".jpeg": "image",
@@ -35,7 +35,7 @@ const KINDS: Readonly<Record<string, Figure["kind"]>> = {
   ".pdf": "pdf",
   ".html": "page",
 };
-const kindOf = (file: string): Figure["kind"] | undefined =>
+const kindOf = (file: string): FigureVersion["kind"] | undefined =>
   KINDS[path.extname(file).toLowerCase()];
 
 /** What a chart's file is called in a repo, so that another JSON file of a change is not taken for one. */
@@ -154,12 +154,12 @@ export class Canvas {
   }
 
   /** Every figure of the project, each version by itself, newest first. */
-  list(): Figure[] {
+  list(): FigureVersion[] {
     const kept = this.recs.map((r) => this.figure(r));
     return [...kept, ...this.shots()].sort((a, b) => b.at - a.at || (b.id ?? 0) - (a.id ?? 0));
   }
 
-  private figure(r: Rec): Figure {
+  private figure(r: Rec): FigureVersion {
     return {
       id: r.id,
       chat: this.chatOf(r.channel),
@@ -182,30 +182,32 @@ export class Canvas {
   }
 
   /** QA's screenshots, where `repo/browser.ts` saved them. */
-  private shots(): Figure[] {
+  private shots(): FigureVersion[] {
     const root = this.d.shots;
     if (root === null || !isDir(root)) return [];
-    return readdirSync(root, { recursive: true, encoding: "utf-8" }).flatMap((rel): Figure[] => {
-      const [feature, name, deeper] = rel.split(path.sep);
-      if (!name?.endsWith(".png") || deeper !== undefined) return [];
-      const title = name.slice(0, -4).replaceAll("-", " ");
-      return [
-        {
-          id: null,
-          chat: this.d.chatOf(feature),
-          title,
-          of: `${feature}/${name}`,
-          file: null,
-          kind: "image",
-          script: null,
-          data: [],
-          url: `/api/features/${feature}/shots/${name}`,
-          hand: null,
-          drawn: null,
-          at: statSync(path.join(root, rel)).mtimeMs / 1000,
-        },
-      ];
-    });
+    return readdirSync(root, { recursive: true, encoding: "utf-8" }).flatMap(
+      (rel): FigureVersion[] => {
+        const [feature, name, deeper] = rel.split(path.sep);
+        if (!name?.endsWith(".png") || deeper !== undefined) return [];
+        const title = name.slice(0, -4).replaceAll("-", " ");
+        return [
+          {
+            id: null,
+            chat: this.d.chatOf(feature),
+            title,
+            of: `${feature}/${name}`,
+            file: null,
+            kind: "image",
+            script: null,
+            data: [],
+            url: `/api/features/${feature}/shots/${name}`,
+            hand: null,
+            drawn: null,
+            at: statSync(path.join(root, rel)).mtimeMs / 1000,
+          },
+        ];
+      },
+    );
   }
 
   /** Where the bytes named `name` (the last part of a figure's `url`) are, or null. */
@@ -259,7 +261,7 @@ export class Canvas {
         if (file === null) return "the picture is gone";
         made = { bytes: readFileSync(file), from: under, hand: "" };
       } else {
-        const type = to.picture?.media_type;
+        const type = to.picture?.mediaType;
         if ((type !== "image/png" && type !== "image/jpeg") || typeof to.picture?.data !== "string")
           return "the picture is missing";
         made = {
@@ -378,7 +380,7 @@ export class Canvas {
         " about 25 boxes cannot be read, so make several, one per part, and say what you left out. chart, diagram," +
         " svg and html are kept for the Canvas only:" +
         " no file is written to the repo. The same file, or the same title, again is a new version. Of a figure" +
-        " made from data, name the script and the data_files: the human sees them, and a question about the" +
+        " made from data, name the script and the dataFiles: the human sees them, and a question about the" +
         " figure is answered from them. The human may change a figure by hand: the answer then says what, for you to keep.",
       schema: {
         type: "object",
@@ -393,7 +395,7 @@ export class Canvas {
           svg: { type: "string" },
           html: { type: "string" },
           script: { type: "string", description: "the path of the script that made it" },
-          data_files: {
+          dataFiles: {
             type: "array",
             items: { type: "string" },
             description: "the paths of the data files it was made from",
@@ -420,7 +422,7 @@ export class Canvas {
           return `error: diagram ${noDiagram(diagram)}`;
         if (chart !== "" && !isChart(chart)) return `error: chart ${NO_CHART}`;
         const made: { script?: string; data?: string[] } = {};
-        for (const f of [script, ...(Array.isArray(a.data_files) ? a.data_files.map(text) : [])]) {
+        for (const f of [script, ...(Array.isArray(a.dataFiles) ? a.dataFiles.map(text) : [])]) {
           if (f === "") continue;
           const kept = named(cwd, f);
           if (kept === null) return `error: no such file: ${f}`;

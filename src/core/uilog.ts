@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { type Json, pyDumps, unixNow } from "../std/compat.ts";
 import { Role } from "./domain.ts";
 import { gateKey } from "./flow.ts";
-import type { ChannelMsg, Chat, Hit, SlipMsg } from "./wire.ts";
+import type { ChannelMessage, Chat, Hit, SlipMessage } from "./wire.ts";
 
 /**
  * Where a lobby chat lives: "web" (`""`, `web:<hex>`), "vscode" (`vscode:<hex>`), "tui" (`tui:<hex>`,
@@ -27,7 +27,7 @@ const FORK = "fork: ";
 export const SEARCH = "/search ";
 
 /** A message as the log holds it: a build from before `channel` had that name wrote it as `feature_id`. */
-type Stored = ChannelMsg & { feature_id?: string };
+type Stored = ChannelMessage & { feature_id?: string };
 
 /**
  * A log row's message: what `Channels.push` wrote, given the row's `id` when it is known.
@@ -35,7 +35,7 @@ type Stored = ChannelMsg & { feature_id?: string };
  * from its gate and task, and a chat's slip has no gate, so a row from before keys named their
  * kind reads like a new one.
  */
-function row(msg: string, id?: number): ChannelMsg {
+function row(msg: string, id?: number): ChannelMessage {
   const m = JSON.parse(msg) as Stored; // the one cast: the log only holds what `push` wrote
   if (m.feature_id !== undefined) {
     m.channel = m.feature_id;
@@ -43,14 +43,14 @@ function row(msg: string, id?: number): ChannelMsg {
   }
   if (m.type === "ask") {
     m.kind ??= "gate";
-    if (m.kind === "gate") m.key = gateKey(m.gate, m.task_id ?? null);
+    if (m.kind === "gate") m.key = gateKey(m.gate, m.taskId ?? null);
     else m.gate = null;
   }
   return id === undefined ? m : { ...m, id };
 }
 
 /** The words of a line worth searching, or null: a line with no text, a streaming delta, the model's thinking, a quota line, a /search answer. */
-function content(m: ChannelMsg): string | null {
+function content(m: ChannelMessage): string | null {
   if (
     !("text" in m) ||
     (m.type === "trace" &&
@@ -107,7 +107,7 @@ export class UiLog {
     return Number(r.lastInsertRowid || 0);
   }
 
-  load(channel: string): ChannelMsg[] {
+  load(channel: string): ChannelMessage[] {
     const rows = this.db
       .prepare("SELECT id, msg FROM log WHERE feature_id = ? ORDER BY id")
       .all(channel) as { id: number; msg: string }[];
@@ -115,7 +115,7 @@ export class UiLog {
   }
 
   /** The message of `channel` at log row `id`, or null. */
-  at(channel: string, id: number): ChannelMsg | null {
+  at(channel: string, id: number): ChannelMessage | null {
     const r = this.db
       .prepare("SELECT msg FROM log WHERE feature_id = ? AND id = ?")
       .get(channel, id) as { msg: string } | undefined;
@@ -123,7 +123,7 @@ export class UiLog {
   }
 
   /** The slip `key` of the channel as it was last put to a human, or null: what a card shows. */
-  lastSlip(channel: string, key: string): SlipMsg | null {
+  lastSlip(channel: string, key: string): SlipMessage | null {
     const rows = this.db
       .prepare("SELECT id, msg FROM log WHERE feature_id = ? ORDER BY id DESC")
       .iterate(channel) as Iterable<{ id: number; msg: string }>;
@@ -186,7 +186,7 @@ export class UiLog {
    * ponytail: the copied results keep their cost, so the cost shown for a fork counts what
    * it inherited; a flag on the copy when that matters.
    */
-  fork(from: string, to: string, before: number): ChannelMsg[] {
+  fork(from: string, to: string, before: number): ChannelMessage[] {
     const rows = this.load(from);
     const first = rows.find((m) => m.type === "fork" || m.type === "human");
     const was = first?.type === "fork" ? first.title : first?.type === "human" ? first.text : "";
@@ -221,7 +221,7 @@ export class UiLog {
           id: chat,
           title: "",
           updated: 0,
-          cost_usd: 0.0,
+          costUsd: 0.0,
           source: chatSource(chat, names),
           running: false, // the route fills it from the lobby
         };
@@ -235,7 +235,7 @@ export class UiLog {
           m.pdfs?.[0] ?? (m.images ? `${m.images} image${m.images === 1 ? "" : "s"}` : "");
         if (what !== "" && !attached.has(chat)) attached.set(chat, what);
       } else if (m.type === "trace" && m.kind === "result" && m.role !== "router") {
-        c.cost_usd += m.input?.cost_usd ?? 0.0;
+        c.costUsd += m.input?.costUsd ?? 0.0;
       }
     }
     for (const [chat, what] of attached) {

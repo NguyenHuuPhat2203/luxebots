@@ -9,13 +9,13 @@ export interface RateLimit {
   status: "allowed" | "allowed_warning" | "rejected";
   type?: string | null;
   utilization?: number | null;
-  resets_at?: number | null;
+  resetsAt?: number | null;
 }
 
 export interface TaskSummary {
   id: string;
   role: string;
-  depends_on: string[];
+  dependsOn: string[];
   /** `gate`: its change waits at the change gate */
   status: "pending" | "running" | "gate" | "done";
 }
@@ -32,11 +32,11 @@ export interface FeatureSummary {
    */
   halted: string;
   /** The gate this feature waits at (the `change` gate included), else null. */
-  waiting: { gate: string; task_id: string | null } | null;
+  waiting: { gate: string; taskId: string | null } | null;
   /** The lobby chat the feature answers to (started or last decided there), else null. */
   chat: string | null;
-  cost_usd: number;
-  fix_round: number;
+  costUsd: number;
+  fixRound: number;
   model: string;
   effort: string;
   /** Its agents go ahead of the other features' in the line for a place (`/urgent`). */
@@ -55,8 +55,8 @@ export type Approval = "yolo" | "exec" | "always-ask";
 
 /** GET /api/status: what the server says about the requester. `user: ""` is a personal install. */
 export interface StatusBody {
-  logged_in: boolean;
-  rate_limit: RateLimit | null;
+  loggedIn: boolean;
+  rateLimit: RateLimit | null;
   /** The project their UI shows. */
   repo: string;
   /** The ones they can switch to. */
@@ -135,7 +135,7 @@ export interface Chat {
   title: string;
   /** Unix s of its last dated line. */
   updated: number;
-  cost_usd: number;
+  costUsd: number;
   source: string | null;
   /** a turn of this chat runs or waits in line */
   running: boolean;
@@ -183,11 +183,11 @@ export type Connections = Record<string, BotStatus>;
 
 /** GET /api/account (admin only on a company server). Never holds a key. */
 export interface AccountStatus {
-  logged_in: boolean;
+  loggedIn: boolean;
   method: "subscription" | "api key" | "none";
   email: string;
-  rate_limit: RateLimit | null;
-  claude_code: ClaudeCodeView;
+  rateLimit: RateLimit | null;
+  claudeCode: ClaudeCodeView;
   luxebots: LuxebotsView;
 }
 
@@ -196,12 +196,12 @@ export interface SecretRow {
   name: string;
   label: string;
   set: boolean;
-  updated_at: string | null;
-  verified_at: string | null;
+  updatedAt: string | null;
+  verifiedAt: string | null;
   /** the command that sets it when it has a flow of its own; null: the card sets it */
   where: string | null;
   /** an older file held a value this user could not read: it has to be set again */
-  needs_reset: boolean;
+  needsReset: boolean;
 }
 
 /** GET /api/secrets (personal install, admin): every key and token, and whether a Claude subscription is signed in (kept by Claude Code itself, read-only here). */
@@ -226,7 +226,7 @@ export interface McpServerView {
   reads: boolean;
   /** the name in the secrets store of its HTTP headers (remote) or environment (stdio) */
   secret: string;
-  secret_set: boolean;
+  secretSet: boolean;
 }
 
 /** GET /api/mcp (personal install): the owner's MCP servers and how many there may be. */
@@ -325,7 +325,7 @@ export interface SettingsStatus {
   /** What all agents together may cost in a day, in USD, null = no limit (`/settings daily`). */
   daily: number | null;
   /** What they have cost today, in USD. */
-  spent_today: number;
+  spentToday: number;
   /** How many agents work at once, null = the default (`/settings parallel`). */
   parallel: number | null;
 }
@@ -344,12 +344,12 @@ export interface InboxMailbox {
 export interface InboxStatus {
   mailboxes: InboxMailbox[];
   on: boolean;
-  digest_at: string;
-  interval_s: number;
-  keep_days: number;
+  digestAt: string;
+  intervalS: number;
+  keepDays: number;
   skip: string[];
   slack: boolean;
-  cost_usd: number;
+  costUsd: number;
 }
 
 export type RoutineKind = "custom" | "cleanup" | "report" | "news" | "memory";
@@ -363,24 +363,24 @@ export interface RoutineStatus {
   prompt: string;
   slack: boolean;
   paused: boolean;
-  last_run: string;
-  next_run: string | null;
-  cost_usd: number;
+  lastRun: string;
+  nextRun: string | null;
+  costUsd: number;
 }
 
 /** The prompt cache across a project's agent runs. */
 export interface CacheNumbers {
   runs: number;
   input: number;
-  cache_read: number;
-  cache_write: number;
-  cache_write_1h: number;
+  cacheRead: number;
+  cacheWrite: number;
+  cacheWrite1h: number;
   resumed: number;
   expired: number;
   rewritten: number;
   changed: number;
   /** only when an hour cache is judged; negative = it would cost */
-  hour_net?: number;
+  hourNet?: number;
 }
 
 /** The numbers behind the "Changes" part of /stats: what the chat's developer left in the repo. */
@@ -388,19 +388,19 @@ export interface ChangeNumbers {
   total: number;
   open: number;
   /** passed on its own, on green checks */
-  by_checks: number;
-  by_human: number;
-  sent_back: number;
-  cost_usd: number;
+  byChecks: number;
+  byHuman: number;
+  sentBack: number;
+  costUsd: number;
   /** All the changes' cost over those approved; null while none is. */
-  cost_per_approved: number | null;
-  failed_checks: { name: string; count: number }[];
+  costPerApproved: number | null;
+  failedChecks: { name: string; count: number }[];
   weeks: {
     week: string;
     changes: number;
     approved: number;
-    sent_back: number;
-    cost_per_approved: number | null;
+    sentBack: number;
+    costPerApproved: number | null;
   }[];
 }
 
@@ -413,21 +413,21 @@ export interface Scorecard {
   /** Ended by a human's no at the done gate. */
   declined: number;
   open: number;
-  cost_usd: number;
-  first_answers: { who: string; gate: string; signed: number; asked: number }[];
-  without_human: { by: string; count: number }[];
-  cost_per_change: number | null;
+  costUsd: number;
+  firstAnswers: { who: string; gate: string; signed: number; asked: number }[];
+  withoutHuman: { by: string; count: number }[];
+  costPerChange: number | null;
   /** Approved / sent back change gates, behind `cost_per_change`. */
-  changes_approved: number;
-  changes_sent_back: number;
-  deployed_means: { cost_usd: number; fix_rounds: number; median_s: number } | null;
-  failed_checks: { name: string; count: number }[];
+  changesApproved: number;
+  changesSentBack: number;
+  deployedMeans: { costUsd: number; fixRounds: number; medianS: number } | null;
+  failedChecks: { name: string; count: number }[];
   weeks: {
     week: string;
     started: number;
     deployed: number;
-    signed_first_pct: number | null;
-    avg_cost_usd: number;
+    signedFirstPct: number | null;
+    avgCostUsd: number;
   }[];
   /** The chat developer's changes; null without one. */
   changes: ChangeNumbers | null;
@@ -469,33 +469,33 @@ export interface JobView {
 export interface TraceInput {
   start?: boolean;
   json?: boolean;
-  cost_usd?: number;
+  costUsd?: number;
   tokens?: number;
   /** result: the run; tool_result and diff: the call, from its tool_use (server clock); task: the subagent's own */
-  duration_ms?: number;
+  durationMs?: number;
   /** the prompt of the run's last model call: what an editor shows as used */
-  context_tokens?: number;
-  output_tokens?: number;
+  contextTokens?: number;
+  outputTokens?: number;
   /** on a `result`: the context window of the model the run used (Claude only) */
-  context_window?: number;
-  is_error?: boolean;
+  contextWindow?: number;
+  isError?: boolean;
   /** a `text` (kept) or `delta` (live) that is the model's thinking; `redacted`: the provider hid it */
   thinking?: boolean;
   redacted?: boolean;
   /** a tool_result or diff the log keeps only part of: how many lines the whole had, which end is kept */
-  total_lines?: number;
+  totalLines?: number;
   clip?: "head" | "tail";
   /** Bash: stopped before its end; timed out after N ms; started in the background (its task id); Claude's word on its exit */
   interrupted?: boolean;
-  timed_out_ms?: number;
-  background_id?: string;
-  exit_note?: string;
+  timedOutMs?: number;
+  backgroundId?: string;
+  exitNote?: string;
   /** Codex: the command's exit code */
-  exit_code?: number;
+  exitCode?: number;
   /** what a known CLI's output says (src/repo/widgets.ts) */
   view?: JobView;
   /** Read: the first line shown, how many lines, of how many; an image was read */
-  from_line?: number;
+  fromLine?: number;
   lines?: number;
   total?: number;
   image?: boolean;
@@ -505,7 +505,7 @@ export interface TraceInput {
   files?: number;
   matches?: number;
   /** WebFetch */
-  http_status?: number;
+  httpStatus?: number;
   bytes?: number;
   url?: string;
   /** WebSearch: the sources it found, at most 8 */
@@ -517,14 +517,14 @@ export interface TraceInput {
   create?: boolean;
   /** task lines and the Agent call's tool_result: the subagent's progress */
   status?: string;
-  last_tool?: string;
-  tool_uses?: number;
-  total_tokens?: number;
+  lastTool?: string;
+  toolUses?: number;
+  totalTokens?: number;
   requests?: number;
   model?: string;
   /** task lines: the subagent's task id, what `POST /api/agents/*` and `SendMessage` name it by */
-  task_id?: string;
-  task_type?: string;
+  taskId?: string;
+  taskType?: string;
   /** an `Agent` call's tool_use: the subagent it starts and what for (the model's own arguments) */
   subagent_type?: string;
   description?: string;
@@ -539,13 +539,13 @@ export interface TraceInput {
  * `channel` is where it belongs: a feature's id or a chat's. `id` = the log row, absent on
  * the messages no log keeps (`state`, `decision`, `reset`, `connections` and a trace's `delta`).
  */
-export type ChannelMsg =
+export type ChannelMessage =
   /** every feature event; `chat` = the lobby chat that owns it */
   | {
       type: "state";
       channel: string;
       state: string;
-      cost_usd: number;
+      costUsd: number;
       chat: string | null;
       id?: number;
     }
@@ -607,7 +607,7 @@ export type ChannelMsg =
       channel: string;
       gate: string;
       text: string;
-      task_id: string | null;
+      taskId: string | null;
       data?: Record<string, unknown> | null;
       rejecting?: boolean;
       id?: number;
@@ -619,7 +619,7 @@ export type ChannelMsg =
       channel: string;
       gate: null;
       text: string;
-      task_id: null;
+      taskId: null;
       data?: Record<string, unknown> | null;
       rejecting?: boolean;
       id?: number;
@@ -634,7 +634,7 @@ export type ChannelMsg =
       key: string;
       channel: string;
       gate: string | null;
-      task_id: string | null;
+      taskId: string | null;
       approved: boolean;
       withdrawn?: true;
       id?: number;
@@ -713,7 +713,7 @@ export type ChannelMsg =
 export type SlipKind = "gate" | "change" | "tool";
 
 /** A slip as the channel carries it: the `ask` message that puts it to a human. */
-export type SlipMsg = Extract<ChannelMsg, { type: "ask" }>;
+export type SlipMessage = Extract<ChannelMessage, { type: "ask" }>;
 
 /** The `data` of a change slip: what the chat's developer left since the last approval. */
 export type ChangeData = {
@@ -872,11 +872,11 @@ export type ToolData = {
 
 /** GET /api/slips: every slip waiting in the project (a feature's gate only while the flow is on). */
 export interface SlipsBody {
-  slips: SlipMsg[];
+  slips: SlipMessage[];
 }
 
 /** A job as the channel carries it. */
-export type JobMsg = Extract<ChannelMsg, { type: "job" }>;
+export type JobMsg = Extract<ChannelMessage, { type: "job" }>;
 
 /** GET /api/jobs: every job running, and those that ended in the last 60 s. */
 export interface JobsBody {
@@ -889,8 +889,8 @@ export interface JobsBody {
  */
 export interface StopBody {
   stopped: boolean;
-  back: QueuedMsg[];
-  follow_ups: QueuedMsg[];
+  back: QueuedMessage[];
+  followUps: QueuedMessage[];
 }
 
 /** Why a chat's follow-up queue waits for the human: its turn stopped or failed, or the server restarted with cards in it. */
@@ -931,10 +931,10 @@ export interface QueueView {
 }
 
 /** A follow-up taken out of the queue, whole, for the composer (`POST /api/queue/take`, and `follow` of Stop). */
-export interface QueuedMsg {
+export interface QueuedMessage {
   id: string;
   text: string;
-  images: { media_type: string; data: string; name?: string }[];
+  images: { mediaType: string; data: string; name?: string }[];
 }
 
 /** The answer of `POST /api/lobby/withdraw`: false when the developer's stream already has the steer. */
@@ -1013,7 +1013,7 @@ export type Shots = { feature: string; shots: { name: string; note: string }[] }
  * One version of a figure on the Canvas (`chat/canvas.ts`): a picture, a chart, a PDF or a page an agent of the project
  * made. The versions of one figure share `chat` and `of`.
  */
-export interface Figure {
+export interface FigureVersion {
   /** what `DELETE /api/canvas/<id>` takes; null: QA's screenshot, which stays with its feature */
   id: number | null;
   /** the chat whose agent made it, or the one its feature answers to; null: no chat's */
@@ -1053,10 +1053,10 @@ export interface FigureEdit {
   source?: string;
   said?: string;
   marks?: FigureMark[];
-  picture?: { media_type: "image/png" | "image/jpeg"; data: string };
+  picture?: { mediaType: "image/png" | "image/jpeg"; data: string };
 }
 export interface FigureEdited {
-  figure: Figure;
+  figure: FigureVersion;
   /** which version of its figure it is, from 1 */
   version: number;
 }
@@ -1069,7 +1069,7 @@ export interface ErdBody {
 
 /** GET /api/canvas: every figure of the project, newest first. */
 export interface CanvasBody {
-  figures: Figure[];
+  figures: FigureVersion[];
 }
 
 /** The git hosts a feature's branch can become a request to merge on. */
@@ -1087,9 +1087,9 @@ export interface FeaturePR {
   state: PRState;
   branch: string;
   base: string;
-  merged_by: string | null;
-  merged_at: string | null;
-  merge_commit: string | null;
+  mergedBy: string | null;
+  mergedAt: string | null;
+  mergeCommit: string | null;
   /** While it is open, as last seen on its host: the commit its CI ran on and how that ended (absent: none, or still running), whether it conflicts with its base. */
   head?: string;
   checks?: "passed" | "failed";
@@ -1099,8 +1099,8 @@ export interface FeaturePR {
 /** Parsed remote reference for the active repo, as shown by GET /api/git. */
 export interface GitRemoteView {
   provider: GitProvider;
-  base_url: string;
-  project_path: string;
+  baseUrl: string;
+  projectPath: string;
 }
 
 /** One Git host entry in GET /api/git. Never holds the token. */
@@ -1115,7 +1115,7 @@ export interface GitHostStatus {
 /** GET /api/git (personal install). Hosts ordered gitlab, github; never holds any token. */
 export interface GitStatus {
   on: boolean;
-  poll_interval_s: number;
+  pollIntervalS: number;
   /** whether the repo bot answers `@luxebots` in this project's repo (kept per project, not in git.json) */
   bot: boolean;
   remote: GitRemoteView | null;

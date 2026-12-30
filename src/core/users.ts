@@ -5,7 +5,7 @@
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { byCodePoint, sha256Hex, ValueError, writeJson } from "../std/compat.ts";
+import { compareCodePoints, InvalidValueError, sha256Hex, writeJson } from "../std/compat.ts";
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/; // also a folder name: <home>/users/<name>
 
@@ -41,7 +41,9 @@ export class Users {
    */
   add(name: string, admin = false): string {
     if (!NAME.test(name)) {
-      throw new ValueError("name: lowercase letters, digits, . _ - (max 32, no leading symbol)");
+      throw new InvalidValueError(
+        "name: lowercase letters, digits, . _ - (max 32, no leading symbol)",
+      );
     }
     const key = `hc_${randomBytes(32).toString("base64url")}`;
     this.save({ ...this.load(), [name]: { hash: sha256Hex(key), admin } });
@@ -69,7 +71,7 @@ export class Users {
 
   all(): User[] {
     return Object.entries(this.load())
-      .sort(([a], [b]) => byCodePoint(a, b))
+      .sort(([a], [b]) => compareCodePoints(a, b))
       .map(([name, u]) => ({ name, admin: Boolean(u.admin) }));
   }
 }

@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  abortable,
-  Event,
   isAbort,
+  Latch,
   Lock,
   Queue,
   Slots,
   sleep,
   spawn,
-  timeout,
+  untilAborted,
+  withTimeout,
 } from "../src/std/aio.ts";
 
 const tick = () => new Promise<void>((r) => setImmediate(r));
@@ -41,27 +41,27 @@ test("test_waits_pass_their_value_and_end_with_an_abort_error_when_their_signal_
   await assert.rejects(q, (e) => isAbort(e) && (e as Error).cause instanceof Error);
 
   // abortable: the value, or the abort; the promise itself keeps running
-  assert.equal(await abortable(Promise.resolve(3)), 3);
-  assert.equal(await abortable(Promise.resolve(4), new AbortController().signal), 4);
+  assert.equal(await untilAborted(Promise.resolve(3)), 3);
+  assert.equal(await untilAborted(Promise.resolve(4), new AbortController().signal), 4);
   const stop = new AbortController();
   const never = new Promise<number>(() => {});
-  const waiting = abortable(never, stop.signal);
+  const waiting = untilAborted(never, stop.signal);
   stop.abort();
   await assert.rejects(waiting, isAbort);
-  await assert.rejects(abortable(never, stop.signal), isAbort);
-  await assert.rejects(abortable(Promise.reject(new Error("boom"))), /boom/);
+  await assert.rejects(untilAborted(never, stop.signal), isAbort);
+  await assert.rejects(untilAborted(Promise.reject(new Error("boom"))), /boom/);
   await assert.rejects(
-    abortable(Promise.reject(new Error("late boom")), new AbortController().signal),
+    untilAborted(Promise.reject(new Error("late boom")), new AbortController().signal),
     /late boom/,
   );
 
   // timeout: the value in time, a TimeoutError past the limit, the promise's own error
-  assert.equal(await timeout(Promise.resolve("ok"), 1000), "ok");
-  await assert.rejects(timeout(new Promise(() => {}), 10), {
+  assert.equal(await withTimeout(Promise.resolve("ok"), 1000), "ok");
+  await assert.rejects(withTimeout(new Promise(() => {}), 10), {
     name: "TimeoutError",
     message: "timed out after 10 ms",
   });
-  await assert.rejects(timeout(Promise.reject(new Error("boom")), 1000), /boom/);
+  await assert.rejects(withTimeout(Promise.reject(new Error("boom")), 1000), /boom/);
 });
 
 test("test_a_lock_lets_one_holder_in_at_a_time_in_arrival_order_and_is_freed_by_a_throw_or_an_abort", async () => {
@@ -229,7 +229,7 @@ test("test_a_queue_hands_items_out_in_order_and_an_event_wakes_every_waiter_and_
   await assert.rejects(q.get(c.signal), isAbort); // an item is there, but the signal is already aborted
   assert.equal(q.size, 1);
 
-  const e = new Event();
+  const e = new Latch();
   const a = e.wait();
   const b = e.wait();
   e.set();
@@ -238,7 +238,7 @@ test("test_a_queue_hands_items_out_in_order_and_an_event_wakes_every_waiter_and_
   e.set(); // twice is the same
   await assert.rejects(e.wait(c.signal), isAbort); // set, but the signal is already aborted
   const d = new AbortController();
-  const waiting = new Event().wait(d.signal);
+  const waiting = new Latch().wait(d.signal);
   d.abort();
   await assert.rejects(waiting, isAbort);
 });

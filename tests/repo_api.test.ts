@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { ChangeDiffBody, GitAct, GitBody, GitCommitBody } from "../src/core/wire.ts";
-import { filesOf } from "../src/repo/history.ts";
+import { parseCommitFiles } from "../src/repo/history.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, Writer } from "./support/writer.ts";
+import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=An", "-c", "user.email=an@x", ...args], {
@@ -36,7 +36,7 @@ async function project() {
   const first = save("a.txt", "one\ntwo\nthree\n", "first");
   git(repo, "remote", "add", "origin", origin);
   git(repo, "push", "-q", "-u", "origin", "main");
-  const brain = new Writer(repo);
+  const brain = new ScriptedWriter(repo);
   const made = personalApp(dir, brain, { repo });
   const server = await startServer(made.app);
   const get = async <T>(query = "") => {
@@ -382,9 +382,9 @@ test("test_the_folder_stays_as_it_is_while_a_change_in_it_waits_and_a_tasks_bran
 test("test_what_git_says_of_a_commits_files_is_read_whatever_their_names_are", () => {
   const raw = (status: string, ...names: string[]) =>
     `:100644 100644 abc def ${status}\0${names.join("\0")}\0`;
-  assert.deepEqual(filesOf(""), []);
+  assert.deepEqual(parseCommitFiles(""), []);
   assert.deepEqual(
-    filesOf(
+    parseCommitFiles(
       `${raw("M", "a\tb")}${raw("R090", "old", "new")}${raw("D", "1\t2\tx")}1\t2\ta\tb\0${"3\t0\t\0old\0new\0"}-\t-\t1\t2\tx\0`,
     ).map((f) => [f.file, f.was, f.status, f.added, f.removed, f.binary]),
     [

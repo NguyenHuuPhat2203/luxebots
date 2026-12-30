@@ -4,6 +4,6 @@ import { main } from "../src/cli.ts";
 process.parentPort.on("message", () => {
   if (!process.emit("SIGTERM")) process.exit(0); // nothing started yet: nothing to stop
 });
-const code = await main(process.argv.slice(2));
-if (code !== 0) process.exit(code);
+const exitCode = await main(process.argv.slice(2));
+if (exitCode !== 0) process.exit(exitCode);
 process.parentPort.postMessage("listening");

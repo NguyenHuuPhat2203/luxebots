@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import type { ChangeData, ChannelMsg, SlipKind, SlipMsg } from "../../src/core/wire.ts";
+import type { ChangeData, ChannelMessage, SlipKind, SlipMessage } from "../../src/core/wire.ts";
 import { diffLines } from "../../ui/src/blocks.ts";
 import {
   type Change,
@@ -22,24 +22,24 @@ import { checkText } from "../../ui/src/format.ts";
 const trace = (
   kind: "diff" | "tool_result" | "tool_use" | "text" | "delta",
   chat = "web:1",
-): ChannelMsg => ({
+): ChannelMessage => ({
   type: "trace",
   channel: chat,
   role: "developer",
   kind,
   text: "",
 });
-const slip = (kind: SlipKind, chat = "web:1"): SlipMsg =>
+const slip = (kind: SlipKind, chat = "web:1"): SlipMessage =>
   kind === "gate"
-    ? { type: "ask", kind, key: "gate:1", channel: chat, gate: "plan", text: "", task_id: null }
-    : { type: "ask", kind, key: `${kind}:1`, channel: chat, gate: null, text: "", task_id: null };
-const decision = (kind: SlipKind, chat = "web:1"): ChannelMsg => ({
+    ? { type: "ask", kind, key: "gate:1", channel: chat, gate: "plan", text: "", taskId: null }
+    : { type: "ask", kind, key: `${kind}:1`, channel: chat, gate: null, text: "", taskId: null };
+const decision = (kind: SlipKind, chat = "web:1"): ChannelMessage => ({
   type: "decision",
   kind,
   key: `${kind}:1`,
   channel: chat,
   gate: kind === "gate" ? "plan" : null,
-  task_id: null,
+  taskId: null,
   approved: true,
 });
 
@@ -64,8 +64,8 @@ test("test_the_change_is_asked_again_when_a_turn_a_slip_or_a_written_file_says_s
   assert.equal(touches({ type: "notify", channel: "web:1", text: "hi" }, "web:1"), false);
   assert.equal(touches({ type: "human", channel: "web:1", text: "hi" }, "web:1"), false);
   // no other kind of line asks again, in this chat or another
-  const others: ChannelMsg[] = [
-    { type: "state", channel: "web:1", state: "x", cost_usd: 0, chat: null },
+  const others: ChannelMessage[] = [
+    { type: "state", channel: "web:1", state: "x", costUsd: 0, chat: null },
     { type: "reset", channel: "web:1" },
     {
       type: "job",
@@ -143,8 +143,8 @@ const file = (over: Partial<Change["files"][number]> = {}): Change["files"][numb
 });
 
 test("test_the_row_that_leads_to_the_slip_needs_the_slip_to_be_there", () => {
-  const asMsg = (kind: "change" | "tool" | "gate", chat: string): SlipMsg =>
-    slip(kind, chat) as SlipMsg;
+  const asMsg = (kind: "change" | "tool" | "gate", chat: string): SlipMessage =>
+    slip(kind, chat) as SlipMessage;
   assert.equal(changeSlip([], "web:1"), undefined); // the change waits, the slip has not reached the page
   assert.equal(changeSlip([asMsg("tool", "web:1"), asMsg("gate", "web:1")], "web:1"), undefined);
   assert.equal(changeSlip([asMsg("change", "web:2")], "web:1"), undefined);

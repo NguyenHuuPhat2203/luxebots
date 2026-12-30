@@ -12,7 +12,7 @@ const USAGE =
 async function statusLines(git: GitConfig, orch: Orchestrator): Promise<string> {
   const st = git.status(await orch.shipping.remoteUrl(), orch.bot.on());
   const lines: string[] = [
-    `git hosting: ${st.on ? "on" : "off"}, poll every ${st.poll_interval_s}s, bot ${st.bot ? "on" : "off"}`,
+    `git hosting: ${st.on ? "on" : "off"}, poll every ${st.pollIntervalS}s, bot ${st.bot ? "on" : "off"}`,
   ];
   for (const h of st.hosts) {
     const state = h.connected ? `connected as @${h.user} (${h.url})` : `not connected (${h.url})`;
@@ -20,7 +20,7 @@ async function statusLines(git: GitConfig, orch: Orchestrator): Promise<string> 
   }
   lines.push(
     st.remote
-      ? `remote: ${st.remote.provider} ${st.remote.project_path} (${st.remote.base_url})`
+      ? `remote: ${st.remote.provider} ${st.remote.projectPath} (${st.remote.baseUrl})`
       : "remote: none detected",
   );
   const active = orch

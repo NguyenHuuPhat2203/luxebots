@@ -5,22 +5,25 @@ import type {
   CopyTo,
   CopyView,
   SlipKind,
-  SlipMsg,
+  SlipMessage,
   SlipsBody,
   ChangeData,
-  ChannelMsg,
+  ChannelMessage,
   FeatureSummary,
   ToolData,
 } from "../../src/core/wire.ts";
-import { call } from "./api.ts";
+import { request } from "./api.ts";
 
 /** What names one slip: its channel and its key (a key is unique only inside its channel). */
-export const slipId = (a: Pick<SlipMsg, "channel" | "key">) => `${a.channel}|${a.key}`;
+export const slipId = (a: Pick<SlipMessage, "channel" | "key">) => `${a.channel}|${a.key}`;
 
 /** The list after a batch of live messages: an `ask` puts its slip up (one of the same key is replaced where it stood), a
  *  `decision` takes it down, a `reset` takes down every slip of that channel. The server's list is the truth
  *  (`fetchSlips`, asked again when `touchesSlips` says so); this only makes the page quick. */
-export function applySlips(prev: readonly SlipMsg[], batch: readonly ChannelMsg[]): SlipMsg[] {
+export function applySlips(
+  prev: readonly SlipMessage[],
+  batch: readonly ChannelMessage[],
+): SlipMessage[] {
   let out = [...prev];
   for (const m of batch) {
     if (m.type === "ask") {
@@ -35,14 +38,14 @@ export function applySlips(prev: readonly SlipMsg[], batch: readonly ChannelMsg[
 
 /** Whether a batch may have changed the list in a way `applySlips` cannot see (a feature that halts loses its gates
  *  without a `decision`): the page asks the server again. */
-export const touchesSlips = (batch: readonly ChannelMsg[]) =>
+export const touchesSlips = (batch: readonly ChannelMessage[]) =>
   batch.some(
     (m) => m.type === "ask" || m.type === "decision" || m.type === "reset" || m.type === "state",
   );
 
 /** `GET /api/slips`, or null when the server did not give a list (the page keeps what it had). */
-export async function fetchSlips(get: typeof fetch = fetch): Promise<SlipMsg[] | null> {
-  const r = await call<SlipsBody>("/api/slips", undefined, get);
+export async function fetchSlips(get: typeof fetch = fetch): Promise<SlipMessage[] | null> {
+  const r = await request<SlipsBody>("/api/slips", undefined, get);
   return r.ok && Array.isArray(r.body.slips) ? r.body.slips : null;
 }
 
@@ -52,10 +55,10 @@ const FIRST: Record<SlipKind, number> = { tool: 0, change: 1, gate: 2 };
  *  answers in): its own tool calls, its change, then the gates of its features, and in every chat the gates of a feature
  *  no chat owns. What waits in another chat waits there (the task list and the bell say so). */
 export const shown = (
-  slips: readonly SlipMsg[],
+  slips: readonly SlipMessage[],
   chat: string,
   features: readonly FeatureSummary[],
-): SlipMsg[] =>
+): SlipMessage[] =>
   slips
     .filter((a) => (slipChat(a, features) ?? chat) === chat)
     .sort((a, b) => FIRST[a.kind] - FIRST[b.kind]);
@@ -65,10 +68,10 @@ export const shown = (
  *  composer's keys answer, and the developer waits on it), else the one the bell opened (`front`, a `slipId`), else the
  *  first. A tool slip the bell picked is honoured among several. */
 export function frontOf(
-  list: readonly SlipMsg[],
+  list: readonly SlipMessage[],
   front: string,
   answering = "",
-): SlipMsg | undefined {
+): SlipMessage | undefined {
   const answered = answering === "" ? undefined : list.find((a) => slipId(a) === answering);
   if (answered) return answered;
   const picked = list.find((a) => slipId(a) === front);
@@ -77,7 +80,7 @@ export function frontOf(
 }
 
 /** The bell's pick once its slip is answered or gone: no pick, so a later slip is not held back by a stale one. */
-export const keepFront = (slips: readonly SlipMsg[], front: string) =>
+export const keepFront = (slips: readonly SlipMessage[], front: string) =>
   slips.some((a) => slipId(a) === front) ? front : "";
 
 /** What a gate asks: the title of its card, the few words of the task list, and whose work it is about. */
@@ -103,7 +106,7 @@ const GATE: Record<string, { title: string; brief: string; who: string }> = {
 const DECIDE = { title: "Your decision is needed", brief: "Waits for you", who: "tech-lead" };
 const gateOf = (gate: string | null) => GATE[gate ?? ""] ?? DECIDE;
 
-const APPROVE_OR_CHANGE = (_: SlipMsg, edited: boolean): Choice[] => [
+const APPROVE_OR_CHANGE = (_: SlipMessage, edited: boolean): Choice[] => [
   { label: edited ? "Approve edited" : "Approve", approve: true },
   { label: "Ask for changes", approve: false },
 ];
@@ -128,11 +131,11 @@ const SLIP: Record<
   {
     title: (s: { gate: string | null }) => string;
     brief: (s: { gate: string | null }) => string;
-    says: (a: SlipMsg, title?: string) => string;
+    says: (a: SlipMessage, title?: string) => string;
     hint: string;
     reasonRequired: boolean;
     takesFocus: boolean;
-    choices: (a: SlipMsg, edited: boolean) => Choice[];
+    choices: (a: SlipMessage, edited: boolean) => Choice[];
   }
 > = {
   tool: {
@@ -184,10 +187,10 @@ export const slipTitle = (s: { kind: SlipKind; gate: string | null }) => SLIP[s.
 /** What waits, in the few words the task list has room for. */
 export const slipBrief = (s: { kind: SlipKind; gate: string | null }) => SLIP[s.kind].brief(s);
 /** Whose work a slip is about: the role of the task it names, the gate's own role, a chat's developer for its change or call. */
-export const slipWho = (a: SlipMsg, features: readonly FeatureSummary[]): string => {
+export const slipRole = (a: SlipMessage, features: readonly FeatureSummary[]): string => {
   if (a.kind !== "gate") return "software-engineer";
   const tasks = features.find((f) => f.id === a.channel)?.tasks;
-  return tasks?.find((t) => t.id === a.task_id)?.role ?? gateOf(a.gate).who;
+  return tasks?.find((t) => t.id === a.taskId)?.role ?? gateOf(a.gate).who;
 };
 
 /** Whether a slip that opens takes the focus. */
@@ -195,14 +198,14 @@ export const takesFocus = (kind: SlipKind, composerHasText: boolean) =>
   !composerHasText && SLIP[kind].takesFocus;
 
 /** The chat a slip is about: a tool or change slip's own channel, a gate's feature's chat (null when no chat owns it). */
-export const slipChat = (a: SlipMsg, features: readonly FeatureSummary[]): string | null =>
+export const slipChat = (a: SlipMessage, features: readonly FeatureSummary[]): string | null =>
   a.kind === "gate" ? (features.find((f) => f.id === a.channel)?.chat ?? null) : a.channel;
 
 /** The `data` of a change slip (null when the slip is not one or carries none). */
-export const changeOf = (a: SlipMsg) =>
+export const changeOf = (a: SlipMessage) =>
   a.kind === "change" ? ((a.data ?? null) as ChangeData | null) : null;
 /** The `data` of a tool slip. */
-export const toolOf = (a: SlipMsg) =>
+export const toolOf = (a: SlipMessage) =>
   a.kind === "tool" ? ((a.data ?? null) as ToolData | null) : null;
 
 /** A call's detail as one line: its first non-empty line, cut at `max`; `more` when there is more of it. */
@@ -215,12 +218,12 @@ export function oneLine(detail: string, max = 120): { line: string; more: boolea
 
 /** The feature a slip's head names: a gate whose feature no chat owns (`own`: the features of the open chat), since it is
  *  docked whichever chat is open; a gate of this chat's own feature and every other slip name none. */
-export const headFeature = (a: SlipMsg, own: readonly string[]) =>
+export const headFeature = (a: SlipMessage, own: readonly string[]) =>
   a.kind === "gate" && !own.includes(a.channel) ? a.channel : undefined;
 
 /** What a spec or a plan holds, for the card to show without its details: the plan's tasks, or the spec's criteria. Each
  *  is read as it came: an entry that has not the shape is left out. */
-export function planOf(a: SlipMsg): { id: string; role: string; text: string }[] {
+export function planOf(a: SlipMessage): { id: string; role: string; text: string }[] {
   const tasks = a.gate === "plan" ? (a.data?.tasks as unknown) : null;
   return (Array.isArray(tasks) ? tasks : []).flatMap((t) =>
     typeof t?.role === "string" && typeof t.instruction === "string"
@@ -228,8 +231,8 @@ export function planOf(a: SlipMsg): { id: string; role: string; text: string }[]
       : [],
   );
 }
-export function criteriaOf(a: SlipMsg): string[] {
-  const all = a.gate === "spec" ? (a.data?.acceptance_criteria as unknown) : null;
+export function criteriaOf(a: SlipMessage): string[] {
+  const all = a.gate === "spec" ? (a.data?.acceptanceCriteria as unknown) : null;
   return (Array.isArray(all) ? all : []).flatMap((c) =>
     typeof c?.text === "string" ? [c.text] : [],
   );
@@ -248,17 +251,18 @@ export const checksNote = (d: ChangeData) =>
 export type Choice = { label: string; approve: boolean; scope?: "chat"; to?: CopyTo };
 
 /** The choices of a card, in the order of its list. */
-export const choices = (a: SlipMsg, edited = false): Choice[] => SLIP[a.kind].choices(a, edited);
+export const choices = (a: SlipMessage, edited = false): Choice[] =>
+  SLIP[a.kind].choices(a, edited);
 
 /** Whether a no needs words. */
-export const reasonRequired = (a: SlipMsg) => SLIP[a.kind].reasonRequired;
+export const reasonRequired = (a: SlipMessage) => SLIP[a.kind].reasonRequired;
 
 /** What the screen reader says when a slip comes to the front: its title, then what waits. */
-export const slipSays = (a: SlipMsg, title?: string) =>
+export const slipSays = (a: SlipMessage, title?: string) =>
   `${slipTitle(a)} - ${SLIP[a.kind].says(a, title)}`;
 
 /** The placeholder of the box a no opens. */
-export const reasonHint = (a: SlipMsg) => SLIP[a.kind].hint;
+export const reasonHint = (a: SlipMessage) => SLIP[a.kind].hint;
 
 /** One answer of the human: `output` = the spec or plan as edited. */
 export type Answer = {
@@ -270,7 +274,7 @@ export type Answer = {
 };
 
 /** The body of `POST /api/slips/answer` for an answer to a slip. */
-export const answerBody = (a: SlipMsg, r: Answer) => ({
+export const answerBody = (a: SlipMessage, r: Answer) => ({
   channel: a.channel,
   key: a.key,
   approved: r.approved,

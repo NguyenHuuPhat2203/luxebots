@@ -14,7 +14,7 @@ import type { Secrets } from "../../core/secrets.ts";
 import { type Part, partition, type Say } from "./part.ts";
 
 /** The providers whose subscription is the sign-in of their own CLI, and their key's name. */
-const BY_CLI: Readonly<Record<string, { cli: string; key: string }>> = {
+const CLI_SIGN_IN: Readonly<Record<string, { cli: string; key: string }>> = {
   openai: { cli: "codex", key: OPENAI_KEY },
   google: { cli: "agy", key: GOOGLE_KEY },
 };
@@ -58,7 +58,7 @@ async function login(
         : "anthropic: not signed in, the window was closed before the sign-in was done",
     );
   }
-  const by = BY_CLI[provider];
+  const by = CLI_SIGN_IN[provider];
   if (by === undefined || !["api-key", "subscription"].includes(method)) return say(USAGE);
   if (secrets === null) return say(`${provider} is not available on this server`);
   if (method === "api-key") {
@@ -76,7 +76,7 @@ async function login(
 async function logout(auth: ClaudeAuth, secrets: Secrets | null, arg: string): Promise<string> {
   const provider = arg.trim();
   if (provider === "anthropic") return `anthropic: ${await auth.logout()}`;
-  const by = BY_CLI[provider];
+  const by = CLI_SIGN_IN[provider];
   if (by === undefined) return "usage: /logout anthropic|openai|google";
   if (secrets?.drop(by.key)) return `${provider}: API key dropped; the subscription is used`;
   return `${provider}: no API key was kept; the subscription is \`${by.cli}\`'s own: sign out there`;
@@ -89,7 +89,7 @@ async function status(auth: ClaudeAuth, secrets: Secrets | null): Promise<string
     `luxebots ${VERSION}, ${problem ?? `Claude Code ${version ?? "(version unknown)"} (${path})`}`,
     `anthropic: ${describe(await auth.status())}`,
   ];
-  for (const [provider, by] of Object.entries(BY_CLI)) {
+  for (const [provider, by] of Object.entries(CLI_SIGN_IN)) {
     if (secrets === null) lines.push(`${provider}: not on this server`);
     else if (secrets.has(by.key)) lines.push(`${provider}: API key`);
     else lines.push(`${provider}: subscription (the sign-in of \`${by.cli}\`)`);

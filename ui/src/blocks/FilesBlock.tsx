@@ -1,13 +1,13 @@
-import { type Block, clip, moreHead } from "../blocks.ts";
+import { type ToolBlock, clipRows, moreHead } from "../blocks.ts";
 import { Body, Err, Frame, More, TreeLine, useExpand } from "./Frame";
 
 const FOLD = 8; // paths before the fold
 
 /** Codex's FileChange: a frame, `~ Files: 3 changed`, the paths as a tree (the call's text lists them). */
-export default function Files({ b }: { b: Block }) {
+export default function Files({ b }: { b: ToolBlock }) {
   const { open, expand } = useExpand(b.key);
   const paths = (b.use?.text ?? b.row.text).split(", ").filter(Boolean);
-  const { shown } = clip(paths, open ? paths.length : FOLD);
+  const { shown } = clipRows(paths, open ? paths.length : FOLD);
   return (
     <Frame state={b.state} head={`Files: ${paths.length} changed`}>
       {b.state === "failed" ? (

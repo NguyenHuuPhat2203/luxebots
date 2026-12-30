@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type {
   ChangeData,
-  ChannelMsg,
+  ChannelMessage,
   FeatureSummary,
-  SlipMsg,
+  SlipMessage,
   ToolData,
 } from "../../src/core/wire.ts";
 import { applyBatch, bellRows } from "../../ui/src/feed.ts";
@@ -25,40 +25,40 @@ import {
   reasonRequired,
   shown,
   slipId,
+  slipRole,
   slipSays,
   slipTitle,
-  slipWho,
   takesFocus,
   toolOf,
   touchesSlips,
 } from "../../ui/src/slips.ts";
 
-const gate = (channel: string, name: string, task: string | null = null): SlipMsg => ({
+const gate = (channel: string, name: string, task: string | null = null): SlipMessage => ({
   type: "ask",
   kind: "gate",
   key: `gate:${name}:${task ?? ""}`,
   channel,
   gate: name,
-  task_id: task,
+  taskId: task,
   text: `the ${name}`,
 });
-const tool = (chat: string, key: string, data: Partial<ToolData> = {}): SlipMsg => ({
+const tool = (chat: string, key: string, data: Partial<ToolData> = {}): SlipMessage => ({
   type: "ask",
   kind: "tool",
   key,
   channel: chat,
   gate: null,
-  task_id: null,
+  taskId: null,
   text: "Allow Bash?\nnpm test",
   data: { tool: "Bash", tier: "exec", detail: "npm test", ...data },
 });
-const change = (chat: string, id: number, data: Partial<ChangeData> = {}): SlipMsg => ({
+const change = (chat: string, id: number, data: Partial<ChangeData> = {}): SlipMessage => ({
   type: "ask",
   kind: "change",
   key: `change:${id}`,
   channel: chat,
   gate: null,
-  task_id: null,
+  taskId: null,
   text: `Change #${id}: 1 file (+2 -1), 1 turn`,
   data: {
     id,
@@ -71,13 +71,13 @@ const change = (chat: string, id: number, data: Partial<ChangeData> = {}): SlipM
     ...data,
   },
 });
-const decision = (a: SlipMsg, approved = true): ChannelMsg => ({
+const decision = (a: SlipMessage, approved = true): ChannelMessage => ({
   type: "decision",
   kind: a.kind,
   key: a.key,
   channel: a.channel,
   gate: a.gate,
-  task_id: a.task_id,
+  taskId: a.taskId,
   approved,
 });
 const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummary => ({
@@ -87,8 +87,8 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   halted: "",
   waiting: null,
   chat: null,
-  cost_usd: 0,
-  fix_round: 0,
+  costUsd: 0,
+  fixRound: 0,
   model: "",
   effort: "",
   urgent: false,
@@ -98,7 +98,7 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   pr: null,
   ...extra,
 });
-const ids = (list: readonly SlipMsg[]) => list.map(slipId);
+const ids = (list: readonly SlipMessage[]) => list.map(slipId);
 
 test("test_the_slip_list_follows_asks_decisions_resets_and_the_servers_list", async () => {
   // an ask puts a slip up where its key stood and a decision takes down that key only
@@ -127,7 +127,7 @@ test("test_the_slip_list_follows_asks_decisions_resets_and_the_servers_list", as
   }
   // only a message about slips makes the page ask the server for them again
   {
-    const trace: ChannelMsg = {
+    const trace: ChannelMessage = {
       type: "trace",
       channel: "web:a",
       role: "software-engineer",
@@ -138,7 +138,7 @@ test("test_the_slip_list_follows_asks_decisions_resets_and_the_servers_list", as
     assert.equal(touchesSlips([trace, tool("web:a", "tool:1")]), true);
     assert.equal(touchesSlips([decision(tool("web:a", "tool:1"))]), true);
     assert.equal(
-      touchesSlips([{ type: "state", channel: "F", state: "halted", cost_usd: 0, chat: null }]),
+      touchesSlips([{ type: "state", channel: "F", state: "halted", costUsd: 0, chat: null }]),
       true,
     ); // a halted feature loses its gates with no decision
   }
@@ -346,17 +346,17 @@ test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
     assert.deepEqual(planOf(plan), [{ id: "t1", role: "ui-engineer", text: "Draw it" }]);
     const spec = {
       ...gate("F", "spec"),
-      data: { acceptance_criteria: [{ text: "It adds up" }, 5] },
+      data: { acceptanceCriteria: [{ text: "It adds up" }, 5] },
     };
     assert.deepEqual(criteriaOf(spec), ["It adds up"]);
     assert.deepEqual([planOf(spec), criteriaOf(plan), planOf(gate("F", "plan"))], [[], [], []]);
     // whose work it is: the task's own role at the change gate, else the gate's
-    const tasks = [{ id: "t1", role: "ui-engineer", depends_on: [], status: "gate" as const }];
-    const part = { ...gate("F", "change"), task_id: "t1" } as SlipMsg;
-    assert.equal(slipWho(part, [feature("F", { tasks })]), "ui-engineer");
-    assert.equal(slipWho(part, []), "software-engineer");
-    assert.equal(slipWho(gate("F", "bugs"), []), "quality-assurance");
-    assert.equal(slipWho(tool("web:a", "t"), []), "software-engineer");
+    const tasks = [{ id: "t1", role: "ui-engineer", dependsOn: [], status: "gate" as const }];
+    const part = { ...gate("F", "change"), taskId: "t1" } as SlipMessage;
+    assert.equal(slipRole(part, [feature("F", { tasks })]), "ui-engineer");
+    assert.equal(slipRole(part, []), "software-engineer");
+    assert.equal(slipRole(gate("F", "bugs"), []), "quality-assurance");
+    assert.equal(slipRole(tool("web:a", "t"), []), "software-engineer");
   }
   // the checks of a change read in words
   {
@@ -391,7 +391,7 @@ test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
     ["", "Your decision is needed"],
   ];
   for (const [name, want] of TITLES) assert.equal(slipTitle(gate("F", name)), want, name);
-  const bare: SlipMsg = { ...tool("web:a", "t"), data: undefined };
+  const bare: SlipMessage = { ...tool("web:a", "t"), data: undefined };
   assert.match(slipSays(bare), /A tool call is waiting/);
   assert.deepEqual(choices(bare)[1], {
     label: "Approve this tool for this chat",
@@ -419,7 +419,7 @@ test("test_the_bell_lists_each_waiting_slip_and_the_transcript_never_holds_a_too
   {
     const rows = bellRows({
       features: [
-        feature("F", { title: "Login", chat: "web:z", waiting: { gate: "plan", task_id: null } }),
+        feature("F", { title: "Login", chat: "web:z", waiting: { gate: "plan", taskId: null } }),
       ],
       slips: [
         gate("F", "plan"),
@@ -456,7 +456,7 @@ test("test_the_bell_lists_each_waiting_slip_and_the_transcript_never_holds_a_too
   // a feature waiting with no slip in the list is not in the bell
   {
     const rows = bellRows({
-      features: [feature("F", { waiting: { gate: "plan", task_id: null } })],
+      features: [feature("F", { waiting: { gate: "plan", taskId: null } })],
       slips: [],
       notes: [],
       conns: null,

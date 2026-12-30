@@ -16,46 +16,51 @@ import {
   AsideAgent,
   DepartmentAgent,
   DeskAgent,
-  newRoute,
-  type Route,
+  newRouterVerdict,
   RouterAgent,
+  type RoutingDecision,
 } from "../agents/lobby_agents.ts";
 import { IT, type Roster } from "../agents/roster.ts";
 import type { Brain } from "../brains/brain.ts";
 import { isClaudeSession, type SessionStore } from "../brains/sessions.ts";
 import {
-  type AgentTask,
+  type AgentAssignment,
   type Alias,
+  type Attachment,
   AUTO,
   asEffort,
-  type Copy,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
   type Effort,
-  type Image,
   newAgentTask,
   Role,
+  type SessionFork,
   type Toolkit,
   type TraceEvent,
 } from "../core/domain.ts";
 import { checksFileIn } from "../core/flow.ts";
 import type { Settings } from "../core/settings.ts";
-import { DESK, DESK_FOR, type Desk, INBOX_CHAT } from "../mail/inbox.ts";
+import { DESK, DESK_FOR, INBOX_CHAT, type InboxDesk } from "../mail/inbox.ts";
 import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import { isOpen, waitingGate } from "../orchestrator/state.ts";
 import type { Trust } from "../repo/trust.ts";
 import { type Handle, isAbort } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { errorText, fixed, isDir } from "../std/compat.ts";
+import { decimals, errorText, isDir } from "../std/compat.ts";
 import type { Analyses } from "./analyses.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Changes } from "./changes.ts";
 import type { Copies } from "./copies.ts";
-import { type Carried, type DeveloperDeps, DeveloperTurn, type Hear } from "./developer.ts";
+import {
+  type CarriedSteers,
+  type ChatTraceListener,
+  type DeveloperDeps,
+  DeveloperTurn,
+} from "./developer.ts";
 import type { ChatHumans } from "./humans.ts";
 import type { Rewinds } from "./rewinds.ts";
-import { CHEAP, modelFor, OWNER_ONLY, policyOf, type Seat } from "./seats.ts";
+import { CHEAP_RUN, modelFor, OWNER_ONLY, policyOf, type Seat } from "./seats.ts";
 import { type Ended, Turns } from "./turns.ts";
 
 /** What the router runs on unless `/settings` names a model: a small one, thinking little. */
@@ -77,11 +82,11 @@ const ASIDE_USAGE =
 
 export interface SayOptions {
   chat?: string;
-  model?: Wanted["model"];
-  effort?: Wanted["effort"];
+  model?: ModelPick["model"];
+  effort?: ModelPick["effort"];
   kit?: Toolkit | null;
   editorContext?: string;
-  images?: readonly Image[];
+  images?: readonly Attachment[];
   /** a follow-up: it waits for the chat's running turn, so the tool calls that wait for a human stay up */
   followUp?: boolean;
   /** not the owner speaking (a chat app's server channel); absent: the owner */
@@ -107,13 +112,13 @@ export interface ChatSlipAnswer {
 }
 
 /** The model and effort a human picked for a message: null, none of their own (the default); `AUTO`, the router's. */
-interface Wanted {
+interface ModelPick {
   model: string | null;
   effort: Effort | typeof AUTO | null;
 }
 
 /** What a message runs on: what was picked, else the default. With the model left to the router, so is an effort nobody picked. */
-function runsOn(pick: Wanted, route: Route): { model: string; effort: Effort } {
+function resolveRun(pick: ModelPick, route: RoutingDecision): { model: string; effort: Effort } {
   const auto = pick.model === AUTO;
   const effort = pick.effort ?? (auto ? AUTO : DEFAULT_EFFORT);
   return {
@@ -123,13 +128,13 @@ function runsOn(pick: Wanted, route: Route): { model: string; effort: Effort } {
 }
 
 /** One message of a chat with the picks it came with. */
-interface Said extends Wanted {
+interface ChatMessage extends ModelPick {
   text: string;
   chat: string;
   kit: Toolkit | null;
   /** what the editor sent with it (open file, selection, attachments): for the developer, not the router */
   editorContext: string;
-  images: readonly Image[];
+  images: readonly Attachment[];
   seat: Seat | null;
   /** the sender's id of the message; `""`: none */
   id: string;
@@ -140,7 +145,7 @@ interface Said extends Wanted {
 type Destination<D> = "ask_only" | "decide" | { desk: D } | "department" | "start" | "developer";
 
 /** What the lobby knows of a message's surroundings when it picks where it goes. */
-export interface Surroundings {
+export interface RoutingContext {
   /** ask mode: nothing is written */
   readonly readonly: boolean;
   /** a company server */
@@ -154,10 +159,10 @@ export interface Surroundings {
  * chosen (or null). Ask mode (or a company server's web chat) lends nothing to work with: no
  * new feature, and no answer that would move a feature onto this chat's tools.
  */
-export function classify<D>(
-  route: Route,
+export function destinationOf<D>(
+  route: RoutingDecision,
   desk: D | null,
-  { readonly, remote, flows }: Surroundings,
+  { readonly, remote, flows }: RoutingContext,
 ): Destination<D> {
   const flow = flows && (route.department === IT || route.flow === "decide") ? route.flow : "none";
   if (flow !== "none" && readonly && (flow === "start" || !remote)) return "ask_only";
@@ -168,7 +173,7 @@ export function classify<D>(
 }
 
 /** The router's `route` with who the human asked for: `team` starts a feature, `one` never does; an answer to a gate or a question for a department goes where the router says. `analysis` is always the developer's. */
-export function asked(route: Route, mode: Mode | null): Route {
+export function routeForMode(route: RoutingDecision, mode: Mode | null): RoutingDecision {
   if (mode === "team") return { ...route, department: IT, flow: "start" };
   if (mode === "analysis") return { ...route, department: IT, flow: "none" };
   return mode === "one" && route.flow === "start" ? { ...route, flow: "none" } : route;
@@ -182,7 +187,7 @@ export interface LobbyOptions {
   /** null: the developer remembers nothing */
   memory: DeveloperDeps["memory"];
   cwd?: string | null;
-  onTrace?: Hear | null;
+  onTrace?: ChatTraceListener | null;
   /** The human's words in a chat (a `said` fact quotes them). */
   said?: ((chat: string) => string) | null;
   /** The owner's chats, for the developer's `search_chats`; null: it has none. */
@@ -190,7 +195,7 @@ export interface LobbyOptions {
   /** The auto memory notes, journaled when an owner's developer turn ends; null: not kept. */
   journal?: DeveloperDeps["journal"];
   /** The mailbox whose agent answers mail questions; null: none. */
-  desk?: Desk | null;
+  desk?: InboxDesk | null;
   /** What the developer leaves in the repo, kept as changes for a human to decide; null: none are kept. */
   changes?: (DeveloperDeps["changes"] & Pick<Changes, "held" | "noting" | "answer">) | null;
   /** Where the figures of the chats' developers are shown; null: nowhere. */
@@ -224,22 +229,22 @@ export interface LobbyOptions {
 }
 
 /** What the lobby asks of the orchestrator: start a feature, answer a gate in words, list a chat's features, and run the repo's checks for the developer. */
-type Needed = "startFeature" | "decide" | "chatFeatures" | "remote" | "runChecks";
+type OrchestratorNeeds = "startFeature" | "decide" | "chatFeatures" | "remote" | "runChecks";
 
 export class Lobby {
-  private readonly orch: Pick<Orchestrator, Needed>;
+  private readonly orch: Pick<Orchestrator, OrchestratorNeeds>;
   private readonly brain: Brain;
   private readonly sessions: SessionStore;
   private readonly human: ChatHumans;
   private readonly background: Background;
   private readonly cwd: string;
-  private readonly onTrace: Hear | null;
+  private readonly onTrace: ChatTraceListener | null;
   private readonly recent: ((chat: string) => string) | null;
   private readonly rewinds: LobbyOptions["rewinds"];
   private readonly settings: LobbyOptions["settings"];
   private readonly roster: LobbyOptions["roster"];
   /** Mail questions go to the inbox's agent (null: this install has none). */
-  private readonly desk: Desk | null;
+  private readonly desk: InboxDesk | null;
   /** The changes the developer's turns leave (null: this lobby keeps none). */
   private readonly changes: LobbyOptions["changes"];
   private readonly analyses: NonNullable<LobbyOptions["analyses"]> | null;
@@ -252,7 +257,7 @@ export class Lobby {
   private readonly trust: LobbyOptions["trust"];
 
   constructor(
-    orch: Pick<Orchestrator, Needed>,
+    orch: Pick<Orchestrator, OrchestratorNeeds>,
     brain: Brain,
     sessions: SessionStore,
     human: ChatHumans,
@@ -317,7 +322,7 @@ export class Lobby {
       chats: opts.chats ?? null,
       journal: opts.journal ?? null,
       trust: this.trust,
-      again: (carried: Carried, signal) =>
+      again: (carried: CarriedSteers, signal) =>
         this.turn(
           { ...carried, model: null, effort: null, editorContext: "", id: "", mode: null },
           signal,
@@ -333,7 +338,7 @@ export class Lobby {
    */
   say(text: string, opts: SayOptions = {}): Handle<void> {
     const { chat = "", model = null, effort = null, kit = null, images = [] } = opts;
-    const t: Said = {
+    const t: ChatMessage = {
       text,
       chat,
       model,
@@ -371,7 +376,7 @@ export class Lobby {
 
   /** The developer works on `task` in its chat's folder; a copy that cannot be made ends the turn with the reason, before anything runs. */
   private async work(
-    task: AgentTask,
+    task: AgentAssignment,
     kit: Toolkit | null,
     signal: AbortSignal,
     seat: Seat | null,
@@ -432,12 +437,12 @@ export class Lobby {
     return done.note;
   }
 
-  private async turn(t: Said, signal: AbortSignal): Promise<void> {
+  private async turn(t: ChatMessage, signal: AbortSignal): Promise<void> {
     const { text, chat, seat } = t;
     const policy = policyOf(seat);
     const kit = policy.kit ?? t.kit;
     const desk = policy.owns && this.desk?.ready() ? this.desk : null; // the owner's mail
-    const deskTask = (on: { model: string; effort: Effort }): AgentTask =>
+    const deskTask = (on: { model: string; effort: Effort }): AgentAssignment =>
       newAgentTask({
         channel: chat,
         instruction: text,
@@ -449,8 +454,8 @@ export class Lobby {
       // the inbox's own chat: no router in between, and cheap unless the human picked otherwise
       const own = (x: string | null) => (x === null || x === AUTO ? undefined : x);
       const on = {
-        model: own(t.model) ?? CHEAP.model,
-        effort: asEffort(own(t.effort)) ?? CHEAP.effort,
+        model: own(t.model) ?? CHEAP_RUN.model,
+        effort: asEffort(own(t.effort)) ?? CHEAP_RUN.effort,
       };
       await this.mail(desk, deskTask(on), signal);
       return;
@@ -458,9 +463,12 @@ export class Lobby {
     const flows = this.settings.flowsOn();
     const [waiting, open] = this.gates(chat, flows);
     const mode = this.analyses?.has(chat) ? "analysis" : t.mode;
-    const route = asked(await this.route(text, chat, waiting, open, desk !== null, signal), mode);
+    const route = routeForMode(
+      await this.route(text, chat, waiting, open, desk !== null, signal),
+      mode,
+    );
     const o = this.settings.role(String(Role.SOFTWARE_ENGINEER)); // /settings > pick > default
-    const on = runsOn(t, route);
+    const on = resolveRun(t, route);
     const task = newAgentTask({
       channel: chat,
       instruction: t.editorContext !== "" ? `${text}\n\n${t.editorContext}` : text,
@@ -472,7 +480,7 @@ export class Lobby {
         effort: o.effort || on.effort,
       }),
     });
-    const dest = classify(route, desk, {
+    const dest = destinationOf(route, desk, {
       readonly: kit?.readonly ?? false,
       remote: this.orch.remote,
       flows,
@@ -541,7 +549,7 @@ export class Lobby {
     const policy = policyOf(seat);
     const who = sessionName(String(Role.SOFTWARE_ENGINEER), seat);
     const own = this.sessions.get(chat, who);
-    const stands: Copy | null =
+    const stands: SessionFork | null =
       own === null ? this.rewinds.copyOf(chat, who) : { session: own, at: null };
     const copy = stands !== null && isClaudeSession(stands.session) ? stands : null;
     const recent = copy === null ? (this.recent?.(chat) ?? "") : "";
@@ -568,7 +576,7 @@ export class Lobby {
       const done = await agent.run(task, undefined, signal);
       await this.human.aside(
         chat,
-        `btw: ${question}\n\n${done.output}\n\n($${fixed(done.cost, 3)})`,
+        `btw: ${question}\n\n${done.output}\n\n($${decimals(done.cost, 3)})`,
       );
     } catch (e) {
       if (isAbort(e)) throw e;
@@ -608,9 +616,9 @@ export class Lobby {
     open: Map<string, string>,
     mail: boolean,
     signal: AbortSignal,
-  ): Promise<Route> {
+  ): Promise<RoutingDecision> {
     if (text.trim() === "")
-      return newRoute({ department: IT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT }); // images only: nothing to route
+      return newRouterVerdict({ department: IT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT }); // images only: nothing to route
     const o = this.settings.role(String(Role.ROUTER));
     const task = newAgentTask({
       channel: "",
@@ -639,7 +647,7 @@ export class Lobby {
       return route;
     } catch (e) {
       if (isAbort(e)) throw e;
-      return newRoute({ department: IT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT });
+      return newRouterVerdict({ department: IT, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT });
     }
   }
 
@@ -651,12 +659,12 @@ export class Lobby {
   private async decide(
     chat: string,
     text: string,
-    route: Route,
+    route: RoutingDecision,
     waiting: Map<string, string>,
     kit: Toolkit | null,
   ): Promise<void> {
     const [only] = waiting.keys();
-    const fid = waiting.size === 1 ? only : route.feature_id;
+    const fid = waiting.size === 1 ? only : route.featureId;
     if (!fid || (waiting.size > 1 && !text.includes(fid))) {
       const gates = [...waiting].map(([k, v]) => `\`${k}\` (${v})`).join("; ");
       await this.human.notify(
@@ -683,7 +691,7 @@ export class Lobby {
    */
   private async department(
     name: string,
-    task: AgentTask,
+    task: AgentAssignment,
     seat: Seat | null,
     signal: AbortSignal,
   ): Promise<void> {
@@ -711,7 +719,7 @@ export class Lobby {
    * The inbox's agent answers about the human's mail, in its own session per chat.
    * It has tools that read mail and nothing else: mail is text from outside the team.
    */
-  private async mail(desk: Desk, task: AgentTask, signal: AbortSignal): Promise<void> {
+  private async mail(desk: InboxDesk, task: AgentAssignment, signal: AbortSignal): Promise<void> {
     const agent = () =>
       new DeskAgent(this.brain, this.sessions, {
         name: DESK,
@@ -727,12 +735,12 @@ export class Lobby {
    */
   private async answer(
     run: (
-      task: AgentTask,
+      task: AgentAssignment,
       trace: ((ev: TraceEvent) => void) | undefined,
       signal: AbortSignal,
     ) => Promise<unknown>,
     name: string,
-    task: AgentTask,
+    task: AgentAssignment,
     signal: AbortSignal,
   ): Promise<void> {
     const chat = task.channel;

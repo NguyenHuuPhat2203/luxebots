@@ -1,7 +1,7 @@
 // The branches and the newest commits of the project's folder, as the Git pane and the Git graph read them.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChannelMsg, GitAct, GitBody } from "../../src/core/wire.ts";
-import { call, jsonInit } from "./api.ts";
+import type { ChannelMessage, GitAct, GitBody } from "../../src/core/wire.ts";
+import { request, jsonInit } from "./api.ts";
 import { Loader } from "./change_view.ts";
 import { count } from "./format.ts";
 
@@ -12,12 +12,12 @@ const PAGE = 300;
 export const ALL = "";
 
 /** Reads again, for each one that is on screen: what one of them did shows in the others too. */
-const pokes = new Set<() => void>();
+const gitReloaders = new Set<() => void>();
 
 /** `git` is undefined until it was answered, null when the folder is no git repository of its own; `only` is the branch whose
  *  history it is. It is read again after each `act`, when a turn or a slip ends, and when the window gets the focus: git is
  *  used elsewhere too. Nothing reaches the network unasked. */
-export function useGit(subscribe: (fn: (m: ChannelMsg) => void) => () => void) {
+export function useGit(subscribe: (fn: (m: ChannelMessage) => void) => () => void) {
   const [git, setGit] = useState<Git | null | undefined>(undefined);
   const [why, setWhy] = useState("");
   const [only, setOnly] = useState(ALL);
@@ -31,7 +31,7 @@ export function useGit(subscribe: (fn: (m: ChannelMsg) => void) => () => void) {
     const l = new Loader<Git | null>(
       async () => {
         const query = `limit=${limit}&ref=${encodeURIComponent(only)}`;
-        const r = await call<GitBody>(`/api/repo?${query}`);
+        const r = await request<GitBody>(`/api/repo?${query}`);
         if (!r.ok) throw new Error(r.error);
         return r.body.git;
       },
@@ -44,14 +44,14 @@ export function useGit(subscribe: (fn: (m: ChannelMsg) => void) => () => void) {
     loader.current = l;
     const poke = () => l.poke();
     poke();
-    pokes.add(poke);
+    gitReloaders.add(poke);
     const off = subscribe((m) => {
       if (m.type === "turn" || m.type === "decision" || m.type === "ask") poke();
     });
     window.addEventListener("focus", poke);
     return () => {
       off();
-      pokes.delete(poke);
+      gitReloaders.delete(poke);
       window.removeEventListener("focus", poke);
       loader.current = null;
       l.stop();
@@ -67,7 +67,7 @@ export function useGit(subscribe: (fn: (m: ChannelMsg) => void) => () => void) {
   const act = useCallback(async (a: GitAct): Promise<boolean> => {
     setDoing(a.do);
     setSaid(null);
-    const r = await call<{ note: string; only?: number }>("/api/repo", jsonInit("POST", a));
+    const r = await request<{ note: string; only?: number }>("/api/repo", jsonInit("POST", a));
     setDoing(null);
     if (r.ok && r.body.only && a.do === "delete") {
       const name = a.ref.replace("refs/heads/", "");
@@ -76,7 +76,7 @@ export function useGit(subscribe: (fn: (m: ChannelMsg) => void) => () => void) {
       return act({ ...a, sure: true });
     }
     setSaid(r.ok ? { text: r.body.note, bad: false } : { text: r.error, bad: true });
-    for (const poke of pokes) poke();
+    for (const poke of gitReloaders) poke();
     return r.ok;
   }, []);
   /** Shows the history of `ref`, of every branch for `ALL`. */

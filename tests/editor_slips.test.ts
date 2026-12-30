@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { chatId } from "../src/server/editor/messages.ts";
 import { ASK_TOOL } from "../src/server/editor/picker.ts";
 import { sleep } from "../src/std/aio.ts";
-import { BASH, handApp, waiting } from "./support/hand.ts";
+import { BASH, toolCallerApp, waitingSlips } from "./support/hand.ts";
 import { startServer } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
@@ -53,14 +53,14 @@ test("test_a_tool_slip_is_a_picker_with_three_options_and_a_typed_message_denies
   {
     // a tool slip is a picker with three options read back by its key
     freshHome();
-    const { app, project: p, brain } = handApp("always-ask");
+    const { app, project: p, brain } = toolCallerApp("always-ask");
     const server = await startServer(app);
     try {
       const ed = editor(server.url);
       brain.plan = [BASH];
       let { call } = await ed.turn(ASK);
       assert.ok(call);
-      const [slip] = waiting(p, "tool");
+      const [slip] = waitingSlips(p, "tool");
       const [q, ...rest] = ed.questions(call);
       assert.equal(rest.length, 0);
       assert.equal(q.header, slip[0]); // the key names the question, not "<chat> · tool"
@@ -75,7 +75,7 @@ test("test_a_tool_slip_is_a_picker_with_three_options_and_a_typed_message_denies
       const denied = await ed.turn([...ASK, ...ed.picked(call, { [q.header]: ed.option("Deny") })]);
       assert.ok(denied.text.includes("denied Bash"), denied.text);
       assert.deepEqual(brain.told, ["the human denied it"]);
-      assert.deepEqual(waiting(p, "tool"), []);
+      assert.deepEqual(waitingSlips(p, "tool"), []);
 
       // Approve for this chat: the call runs, and the next of that tool asks nothing
       const again = [
@@ -106,7 +106,7 @@ test("test_a_tool_slip_is_a_picker_with_three_options_and_a_typed_message_denies
   {
     // a picker answer that names no option leaves a tool call waiting
     freshHome();
-    const { app, project: p, brain } = handApp("always-ask");
+    const { app, project: p, brain } = toolCallerApp("always-ask");
     const server = await startServer(app);
     try {
       const ed = editor(server.url);
@@ -125,7 +125,7 @@ test("test_a_tool_slip_is_a_picker_with_three_options_and_a_typed_message_denies
         notes().some((t) => t.includes("tool call still waiting")),
         notes().join("\n"),
       );
-      assert.equal(waiting(p, "tool").length, 1);
+      assert.equal(waitingSlips(p, "tool").length, 1);
       p.lobby.stop(chat); // let the turn go
       await pending;
     } finally {
@@ -135,7 +135,7 @@ test("test_a_tool_slip_is_a_picker_with_three_options_and_a_typed_message_denies
   {
     // a message typed while a tool call waits in vscode denies it and steers
     freshHome();
-    const { app, project: p, brain } = handApp("always-ask");
+    const { app, project: p, brain } = toolCallerApp("always-ask");
     const server = await startServer(app);
     try {
       const ed = editor(server.url);
@@ -143,14 +143,14 @@ test("test_a_tool_slip_is_a_picker_with_three_options_and_a_typed_message_denies
       brain.hear = true;
       const { call } = await ed.turn(ASK);
       assert.ok(call);
-      assert.equal(waiting(p, "tool").length, 1);
+      assert.equal(waitingSlips(p, "tool").length, 1);
       // VS Code's "Steer with message" cancels the call that waits for the human's OK: no result
       const sent = { role: "assistant", content: "", tool_calls: [call] };
       const then = await ed.turn([...ASK, sent, { role: "user", content: "use lint instead" }]);
       assert.equal(then.stop, "stop");
       assert.deepEqual(brain.told, ["the human sent a message instead: use lint instead"]);
       assert.deepEqual(brain.heard, ["use lint instead"]);
-      assert.deepEqual(waiting(p, "tool"), []);
+      assert.deepEqual(waitingSlips(p, "tool"), []);
       assert.ok(!then.text.includes("still waiting"), then.text);
     } finally {
       await server.close();
@@ -162,7 +162,7 @@ test("test_a_change_is_a_picker_and_a_chat_first_followed_is_put_the_slips_that_
   {
     // a change is a picker and a reject asks what to change then sends the developer back
     freshHome();
-    const { app, repo, project: p, brain } = handApp();
+    const { app, repo, project: p, brain } = toolCallerApp();
     writeFileSync(path.join(repo, "a.txt"), "old");
     const server = await startServer(app);
     try {
@@ -170,7 +170,7 @@ test("test_a_change_is_a_picker_and_a_chat_first_followed_is_put_the_slips_that_
       brain.writes = { "a.txt": "new" };
       const first = await ed.turn(ASK);
       assert.ok(first.call);
-      const [slip] = waiting(p, "change");
+      const [slip] = waitingSlips(p, "change");
       const [q] = ed.questions(first.call);
       assert.equal(q.header, slip[0]);
       assert.deepEqual(
@@ -200,7 +200,7 @@ test("test_a_change_is_a_picker_and_a_chat_first_followed_is_put_the_slips_that_
   {
     // a chat the editor first follows is put the slips that already wait in it
     freshHome();
-    const { app, repo, project: p, brain } = handApp();
+    const { app, repo, project: p, brain } = toolCallerApp();
     writeFileSync(path.join(repo, "a.txt"), "old");
     const server = await startServer(app);
     try {
@@ -208,7 +208,7 @@ test("test_a_change_is_a_picker_and_a_chat_first_followed_is_put_the_slips_that_
       const chat = chatId(ASK, p.repo);
       brain.writes = { "a.txt": "new" };
       await p.lobby.say("go", { chat }).promise; // the change was left before the editor looked at this chat
-      assert.equal(waiting(p, "change").length, 1);
+      assert.equal(waitingSlips(p, "change").length, 1);
       // the chat's next request is a command, which starts no turn: the picker is put all the same
       const stats = [
         ...ASK,
@@ -218,13 +218,13 @@ test("test_a_change_is_a_picker_and_a_chat_first_followed_is_put_the_slips_that_
       const seen = await ed.turn(stats);
       assert.ok(seen.call, seen.text);
       const [q] = ed.questions(seen.call);
-      assert.equal(q.header, waiting(p, "change")[0][0]);
+      assert.equal(q.header, waitingSlips(p, "change")[0][0]);
       const approved = await ed.turn([
         ...stats,
         ...ed.picked(seen.call, { [q.header]: ed.option("Approve") }),
       ]);
       assert.ok(approved.text.includes("change #1 approved"), approved.text);
-      assert.deepEqual(waiting(p, "change"), []);
+      assert.deepEqual(waitingSlips(p, "change"), []);
     } finally {
       await server.close();
     }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FigureMark } from "../../../src/core/wire.ts";
-import type { Spec } from "../chart.ts";
+import type { ChartSpec } from "../chart.ts";
 import {
   axisNamed,
   axisTitle,
@@ -41,9 +41,9 @@ type Put<T> = (next: T, group?: string) => void;
 
 /** What can be changed of a part of a chart. Its numbers cannot: they are the data's. */
 export function ChartPartControls(p: {
-  spec: Spec;
+  spec: ChartSpec;
   part: ChartPart;
-  put: Put<Spec>;
+  put: Put<ChartSpec>;
   onDone: () => void;
 }) {
   const { spec, part, put } = p;
@@ -162,11 +162,11 @@ export function ChartPartControls(p: {
 
 /** Where an axis starts and ends. */
 function Ends(p: {
-  spec: Spec;
+  spec: ChartSpec;
   axis: string;
   log: boolean;
   ends: [number, number];
-  put: Put<Spec>;
+  put: Put<ChartSpec>;
 }) {
   const { spec, axis, log, put } = p;
   const [fresh, setFresh] = useState(0); // the fields are written again when the chart chooses

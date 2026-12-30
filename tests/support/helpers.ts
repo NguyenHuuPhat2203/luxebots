@@ -20,7 +20,7 @@ import { Rewinds } from "../../src/chat/rewinds.ts";
 import { Steering } from "../../src/chat/steering.ts";
 import { Watchdog } from "../../src/chat/watchdog.ts";
 import { compose, type Personal } from "../../src/cli.ts";
-import { home } from "../../src/core/home.ts";
+import { homeDir } from "../../src/core/home.ts";
 import { Secrets } from "../../src/core/secrets.ts";
 import { Settings } from "../../src/core/settings.ts";
 import { UiLog } from "../../src/core/uilog.ts";
@@ -41,7 +41,7 @@ import type { Project } from "../../src/server/project.ts";
 import type { Projects } from "../../src/server/projects.ts";
 import type { App } from "../../src/server/server.ts";
 import type { Answering } from "../../src/server/slips.ts";
-import { abortable, Slots, sleep } from "../../src/std/aio.ts";
+import { Slots, sleep, untilAborted } from "../../src/std/aio.ts";
 
 const made: string[] = [];
 
@@ -148,7 +148,7 @@ export async function startServer(app: Servable): Promise<{ url: string; close()
 }
 
 /** A Claude Code recent enough for luxebots, never the machine's: it is not run, and nobody asks the network for a newer one. */
-class QuietCli extends ClaudeCli {
+class OfflineClaudeCli extends ClaudeCli {
   constructor() {
     super({
       find: () => process.execPath,
@@ -171,7 +171,7 @@ export class FakeAuth extends ClaudeAuth {
     const dir = tmpDir();
     super(path.join(dir, "claude"), {
       secrets: Secrets.in(dir),
-      cli: new QuietCli(),
+      cli: new OfflineClaudeCli(),
     });
   }
 
@@ -191,7 +191,7 @@ export class FakeAuth extends ClaudeAuth {
 }
 
 /** A bot of the Telegram Bot API that answers from memory: `getMe` names it "crewbot". */
-const FAKE_BOT: BotApi = {
+const SILENT_TELEGRAM_BOT: BotApi = {
   call: async (method) => {
     if (method === "getMe") return { username: "crewbot" };
     await sleep(10); // a long poll that comes back empty
@@ -201,15 +201,15 @@ const FAKE_BOT: BotApi = {
 };
 
 /** A personal install's mailbox and chat bots: they dial nothing out. */
-export function chatsOf(brain: Brain): {
+export function offlineChatParts(brain: Brain): {
   inbox: (note: (text: string) => void) => Inbox;
   bots: (hub: Hub) => ChatBridge<string | number>[];
 } {
   return {
-    inbox: (note) => new Inbox(home(), brain, note),
+    inbox: (note) => new Inbox(homeDir(), brain, note),
     bots: (hub) => [
-      new TelegramChat(home(), hub, { bot: () => FAKE_BOT }),
-      new DiscordChat(home(), hub),
+      new TelegramChat(homeDir(), hub, { bot: () => SILENT_TELEGRAM_BOT }),
+      new DiscordChat(homeDir(), hub),
     ],
   };
 }
@@ -269,12 +269,12 @@ export function personalApp(
   );
   const project = projects.for("", "");
   project.trust.set(true);
-  unasked(project.settings);
+  approveWithoutAsking(project.settings);
   return { app, projects, project, repo };
 }
 
 /** Where a command is typed in the web UI's default chat: the owner's, no editor tools. */
-export const WEB: Call = { chat: "", kit: null, admin: true, via: "web" };
+export const WEB_OWNER_CALL: Call = { chat: "", kit: null, admin: true, via: "web" };
 
 /** A `Context` of its own (memory-only sessions and log) over `orch`'s background tasks. */
 export function contextFor(brain: Brain, human: Humans, orch: Orchestrator): Context {
@@ -300,7 +300,7 @@ export function companyApp(
 }
 
 /** Nobody is there to answer a slip, so nothing asks: a test of what is asked picks a mode of its own. */
-export function unasked(settings: Settings): Settings {
+export function approveWithoutAsking(settings: Settings): Settings {
   if (settings.pickedApproval() === null) settings.setApproval("yolo");
   return settings;
 }
@@ -314,7 +314,7 @@ interface LobbyDeps {
 
 /** Turns the gated feature flow on (it is off by default) in `settings`: a test that runs a feature starts here. */
 export function flowsOn(
-  settings: Settings = new Settings(path.join(home(), "settings.json")),
+  settings: Settings = new Settings(path.join(homeDir(), "settings.json")),
 ): Settings {
   settings.setFlows(true);
   return settings;
@@ -359,7 +359,7 @@ export function newLobby(
     >,
 ): Lobby {
   const approvals = opts.approvals ?? new Approvals(human);
-  unasked(opts.settings);
+  approveWithoutAsking(opts.settings);
   return new Lobby(orch, brain, sessions, human, orch.background, {
     conductor: orch.conductor,
     slots: new Slots(() => Number.POSITIVE_INFINITY),
@@ -379,10 +379,10 @@ export function projectDeps(): LobbyDeps & { links: Links } {
 
 /** A `sleep` that does not wait (but still stops at an abort): the orchestrator's retry back-off in a test. */
 export const noWait = (_ms: number, signal?: AbortSignal): Promise<void> =>
-  abortable(Promise.resolve(), signal);
+  untilAborted(Promise.resolve(), signal);
 
 /** A mailbox that brings what it is given, or fails when told to. */
-export class Box extends MailSource {
+export class ScriptedMailSource extends MailSource {
   /** what the next fetch brings */
   inbox: Mail[] = [];
   /** whole conversations as the mailbox knows them (older mails, other folders) */

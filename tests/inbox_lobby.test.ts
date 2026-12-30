@@ -11,16 +11,16 @@ import { Inbox } from "../src/mail/inbox.ts";
 import type { Mail } from "../src/mail/source.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { Box, lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
+import { lobbyDeps, newLobby, ScriptedMailSource, tmpDir } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
-  const out = mails.map(([summary, needs_reply, story], i) => ({
+  const out = mails.map(([summary, needsReply, story], i) => ({
     n: i + 1,
     summary,
-    needs_reply,
+    needsReply: needsReply,
     story,
   }));
-  return newBrainResult({ session_id: "s", text: "", structured: { mails: out } });
+  return newBrainResult({ sessionId: "s", text: "", structured: { mails: out } });
 }
 
 const OFFER: Mail = {
@@ -36,7 +36,7 @@ const OFFER: Mail = {
 const ROUTE = { department: "it-department", model: "sonnet", effort: "medium", flow: "none" };
 
 const routed = (structured: unknown): BrainResult =>
-  newBrainResult({ session_id: "s-r", text: "", structured });
+  newBrainResult({ sessionId: "s-r", text: "", structured });
 
 test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_discord_reaches_it", async () => {
   // mail questions go to an agent that only reads mail
@@ -44,16 +44,16 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
   // agent, and the router sends mail questions from other chats there. The agent has no
   // file or shell tool and no repo settings: only tools that read mail, by the number the
   // human was shown. Nothing it has starts work on the code.
-  const box = new Box();
+  const box = new ScriptedMailSource();
   const notes: string[] = [];
   box.inbox = [OFFER];
   const brain = new FakeBrain(
     routed(ROUTE),
-    newBrainResult({ session_id: "s-dev", text: "no mailbox yet" }),
+    newBrainResult({ sessionId: "s-dev", text: "no mailbox yet" }),
     summed(["Minh offers 3% off", true, ""]),
-    newBrainResult({ session_id: "s-desk", text: "#1 needs a reply" }),
+    newBrainResult({ sessionId: "s-desk", text: "#1 needs a reply" }),
     routed({ ...ROUTE, department: "inbox", model: "haiku" }),
-    newBrainResult({ session_id: "s-desk2", text: "one mail" }),
+    newBrainResult({ sessionId: "s-desk2", text: "one mail" }),
   );
   const root = tmpDir();
   const inboxOf = (): Inbox =>
@@ -77,7 +77,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
   await ask("mail?", "web:inbox"); // no mailbox set up: an ordinary message
   assert.ok(brain.requests.at(-1)?.tools.includes("Edit"));
   // inbox.json now names the mock mailbox (`/inbox mock` would seed its own mails)
-  const mock = { client_id: "", tenant_id: "", client_secret: "", owner: "" };
+  const mock = { clientId: "", tenantId: "", client_secret: "", owner: "" };
   writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes: { mock } }));
   const second = inboxOf();
   await second.sync();
@@ -85,14 +85,14 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
   await ask("mail nào cần trả lời?", "web:inbox");
   const desk = brain.requests.at(-1);
   assert.ok(desk); // no router call came before it
-  assert.ok(desk.system_prompt.startsWith("You are the inbox desk"));
+  assert.ok(desk.systemPrompt.startsWith("You are the inbox desk"));
   assert.deepEqual(desk.tools, []);
-  assert.equal(desk.claude_code, false);
+  assert.equal(desk.claudeCode, false);
   assert.deepEqual([desk.model, desk.effort], ["haiku", "low"]);
   const fns = new Map(desk.functions.map((f) => [f.name, f.handler]));
   assert.deepEqual([...fns.keys()], ["inbox_list", "inbox_read", "inbox_calendar"]);
   const listed = await (fns.get("inbox_list") as (a: object) => Promise<string>)({
-    needs_reply: true,
+    needsReply: true,
   });
   assert.ok(listed.includes("• #1 · needs reply · Minh"));
   assert.ok(listed.startsWith("--- mail list"));
@@ -103,17 +103,17 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
   assert.ok(none.includes("no mail #:") && !none.includes("None")); // a JSON null is no number
   // From another chat the router knows the inbox as a department.
   await ask("có mail nào của anh Minh không?", "vscode:1");
-  assert.ok(brain.requests.at(-2)?.system_prompt.includes("inbox: the human's own e-mail"));
-  assert.ok(brain.requests.at(-1)?.system_prompt.startsWith("You are the inbox desk"));
+  assert.ok(brain.requests.at(-2)?.systemPrompt.includes("inbox: the human's own e-mail"));
+  assert.ok(brain.requests.at(-1)?.systemPrompt.startsWith("You are the inbox desk"));
   assert.equal(sessions.get("vscode:1", "department:inbox"), "s-desk2"); // its own session in the chat
   assert.ok(sessions.open("vscode:1").includes("department:inbox")); // so /new and /compact reach it
   assert.deepEqual(orch.featureIds(), []);
   // no one in a discord server reaches the owners mail
   {
-    const box = new Box();
+    const box = new ScriptedMailSource();
     box.inbox = [OFFER];
     const named = routed({ ...ROUTE, department: "inbox" }); // a router that names it anyway
-    const answer = newBrainResult({ session_id: "s-dev", text: "not here" });
+    const answer = newBrainResult({ sessionId: "s-dev", text: "not here" });
     const brain = new FakeBrain(
       summed(["Minh offers 3% off", true, ""]),
       named,
@@ -122,7 +122,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
       answer,
     );
     const root = tmpDir();
-    const mock = { client_id: "", tenant_id: "", client_secret: "", owner: "" };
+    const mock = { clientId: "", tenantId: "", client_secret: "", owner: "" };
     writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes: { mock } }));
     const inbox = new Inbox(root, brain, () => {}, { sources: { mock: box } });
     await inbox.sync();
@@ -137,8 +137,8 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
     for (const seat of ["guest", "member"] as const) {
       await lobby.say("u9: any mail from Minh?", { chat: `discord:${seat}`, seat }).promise;
       const [router, answer] = brain.requests.slice(-2);
-      assert.ok(!router.system_prompt.includes("inbox: the human's own e-mail"));
-      assert.ok(!answer.system_prompt.startsWith("You are the inbox desk"));
+      assert.ok(!router.systemPrompt.includes("inbox: the human's own e-mail"));
+      assert.ok(!answer.systemPrompt.startsWith("You are the inbox desk"));
       assert.ok(!answer.functions.some((f) => f.name.startsWith("inbox_")), seat);
     }
   }

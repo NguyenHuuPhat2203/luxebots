@@ -1,9 +1,9 @@
 import {
   argsOfBlock,
-  type Block,
-  clip,
+  type ToolBlock,
+  clipRows,
   foundCount,
-  linesOf,
+  splitLines,
   moreHead,
   unbullet,
 } from "../blocks.ts";
@@ -17,15 +17,15 @@ const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x ===
 
 /** The harness's memory tools (`recall`, `remember`, `forget`): no frame, `mem Recall: query - 3 found`, the facts under
  *  it (8 rows), or what a remember or forget answered (3 lines). */
-export default function Memory({ b }: { b: Block }) {
+export default function Memory({ b }: { b: ToolBlock }) {
   const { open, expand } = useExpand(b.key);
   const args = argsOfBlock(b);
   const text = b.result?.text ?? "";
   const bad = b.state === "failed" || /^error:/i.test(text.trim());
-  const lines = linesOf(text).map(unbullet);
+  const lines = splitLines(text).map(unbullet);
   const recall = b.tool === "recall";
   const cap = recall ? RECALL : NOTE;
-  const shown = open ? lines : clip(lines, cap).shown;
+  const shown = open ? lines : clipRows(lines, cap).shown;
   const about = strings(args.about).join(", ");
   let head: string;
   if (recall) {

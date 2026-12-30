@@ -1,11 +1,11 @@
 import {
   argsOfBlock,
-  type Block,
+  type ToolBlock,
   globPaths,
   grepTree,
-  inp,
+  traceInput,
   KEPT,
-  linesOf,
+  splitLines,
   moreHead,
   target,
   treeRows,
@@ -18,10 +18,10 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** Grep and Glob: no frame, a status line (`[/] Grep: pattern in path - 5 matches - 3 files`) and a tree under it, the
  *  files and, under each, the lines that hit; Glob has the paths alone. */
-export default function Search({ b }: { b: Block }) {
+export default function Search({ b }: { b: ToolBlock }) {
   const { open, expand } = useExpand(b.key);
   const args = argsOfBlock(b);
-  const r = inp(b.result);
+  const r = traceInput(b.result);
   const grep = b.tool === "Grep";
   const what = target(b.tool, args) || b.use?.text.split("\n")[0] || "";
   const rel = useRel();
@@ -51,7 +51,7 @@ export default function Search({ b }: { b: Block }) {
     ...stats,
     ...(!grep && where && b.result && !failed ? [`in ${where}`] : []),
   ];
-  const lost = open && r.total_lines !== undefined ? r.total_lines - linesOf(text).length : 0;
+  const lost = open && r.totalLines !== undefined ? r.totalLines - splitLines(text).length : 0;
   return (
     <Plain state={b.state} head={dash(parts)}>
       {failed && <Err id={b.key} text={text} indent />}

@@ -22,9 +22,9 @@ import {
   type BrainRequest,
   type BrainResult,
   newBrainResult,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
-import { home, projectDir } from "../src/core/home.ts";
+import { homeDir, projectDir } from "../src/core/home.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { Users } from "../src/core/users.ts";
 import type { App } from "../src/server/server.ts";
@@ -35,10 +35,10 @@ import {
   readRecord,
   writeRecord,
 } from "../src/server/server_record.ts";
-import { abortable } from "../src/std/aio.ts";
+import { untilAborted } from "../src/std/aio.ts";
 import { resolveReal } from "../src/std/compat.ts";
 import { companyApp, personalApp, startServer, tmpDir, withEnv } from "./support/helpers.ts";
-import { Keyboard, Term } from "./support/tui_term.ts";
+import { Keyboard, VirtualTerminal } from "./support/tui_term.ts";
 
 /** What `main` printed (stdout, stderr) and the exit code it answered, with the console held. */
 async function run(...argv: string[]): Promise<{ code: number; out: string; err: string }> {
@@ -60,7 +60,7 @@ const ROUTE = {
   model: "sonnet",
   effort: "low",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
@@ -101,8 +101,8 @@ async function printChat(
 
 const reply = (text: string) =>
   new FakeBrain(
-    newBrainResult({ session_id: "s-r", text: "", structured: ROUTE }),
-    newBrainResult({ session_id: "s-dev", text }),
+    newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE }),
+    newBrainResult({ sessionId: "s-dev", text }),
   );
 
 /** A developer that waits as a model run does: until it is aborted or released. What it writes after that is the harm. */
@@ -118,17 +118,17 @@ class Blocking extends FakeBrain {
 
   override async run(
     request: BrainRequest,
-    _trace?: Trace,
+    _trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    if (!request.claude_code) {
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    if (!request.claudeCode) {
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     }
     this.requests.push(request);
     this.began.resolve(signal);
-    await abortable(this.release.promise, signal);
+    await untilAborted(this.release.promise, signal);
     writeFileSync(this.late, "written after the chat left");
-    return newBrainResult({ session_id: "s-dev", text: "done" });
+    return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }
 
@@ -158,7 +158,7 @@ test("test_the_cli_manages_users_prints_the_usage_for_wrong_arguments_and_help_a
     assert.equal(added.code, 0);
     assert.match(added.out, /^alice: hc_\S+\nShown once\./);
     const key = /alice: (hc_\S+)/.exec(added.out)?.[1] ?? "";
-    assert.ok(new Users(path.join(home(), "users.json")).who(key)?.admin);
+    assert.ok(new Users(path.join(homeDir(), "users.json")).who(key)?.admin);
 
     await run("user", "add", "bob");
     assert.equal((await run("user", "list")).out, "alice (admin)\nbob");
@@ -453,7 +453,7 @@ test("test_a_chat_follows_the_homes_record_never_takes_it_from_a_live_holder_and
 test("test_a_terminal_chat_records_itself_and_stops_the_run_its_message_started_when_it_leaves", async () => {
   {
     const own = await freePort();
-    const out = new Term(60, 12);
+    const out = new VirtualTerminal(60, 12);
     const kb = new Keyboard();
     let built = 0;
     const first = chat(
@@ -491,7 +491,7 @@ test("test_a_terminal_chat_records_itself_and_stops_the_run_its_message_started_
     const brain = new Blocking(late);
     const { app, project } = personalApp(dir, brain, { repo });
     const own = await freePort();
-    const out = new Term(60, 12);
+    const out = new VirtualTerminal(60, 12);
     const kb = new Keyboard();
     const done = chat(
       { resume: false },
@@ -706,7 +706,7 @@ test("test_the_secret_commands_set_check_list_and_drop_without_ever_printing_a_v
     assert.equal(await skipped.run("set", "anthropic.api_key", true), 0);
     assert.equal(skipped.secrets.get("anthropic.api_key"), "sk-ant-offline");
     assert.equal(
-      skipped.secrets.list().find((r) => r.name === "anthropic.api_key")?.verified_at,
+      skipped.secrets.list().find((r) => r.name === "anthropic.api_key")?.verifiedAt,
       null,
     );
   }
@@ -744,7 +744,7 @@ test("test_the_secret_commands_set_check_list_and_drop_without_ever_printing_a_v
   }
   {
     process.env.LUXEBOTS_HOME = tmpDir(); // each case of the old tests had a home of its own
-    const root = home();
+    const root = homeDir();
     mkdirSync(root, { recursive: true });
     writeFileSync(path.join(root, "anthropic_api_key"), "sk-ant-OLDKEY\n");
     const listed = await run("secret", "list");

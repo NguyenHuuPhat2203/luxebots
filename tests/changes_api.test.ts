@@ -5,28 +5,28 @@ import path from "node:path";
 import { test } from "node:test";
 import { MAX_DIFF } from "../src/chat/changes.ts";
 import type { BrainRequest, BrainResult } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
 import { Users } from "../src/core/users.ts";
 import type { ChangeBody, ChangeDiffBody, StatusBody } from "../src/core/wire.ts";
 import { asking } from "../src/server/slips.ts";
 import { diffLines } from "../ui/src/blocks.ts";
 import { companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, GREEN, node, Writer } from "./support/writer.ts";
+import { CHAT, GREEN, nodeCommandJson, ScriptedWriter } from "./support/writer.ts";
 
 /** A developer that deletes `gone.txt` (kept first, as a file tool would) in its first turn, before it writes its script. */
-class Remover extends Writer {
+class Remover extends ScriptedWriter {
   private removed = false;
 
   override async run(
     request: BrainRequest,
-    trace?: Parameters<Writer["run"]>[1],
+    trace?: Parameters<ScriptedWriter["run"]>[1],
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    if (request.claude_code && !this.removed) {
+    if (request.claudeCode && !this.removed) {
       this.removed = true;
       const file = path.join(this.repo, "gone.txt");
-      request.before_write?.(file);
+      request.beforeWrite?.(file);
       rmSync(file);
     }
     return super.run(request, trace, signal);
@@ -34,11 +34,14 @@ class Remover extends Writer {
 }
 
 /** A personal server over a repo (with `toml` as its checks file) whose developer is `brain`. */
-async function serve(toml = "", make: (repo: string) => Writer = (repo) => new Writer(repo)) {
+async function serve(
+  toml = "",
+  make: (repo: string) => ScriptedWriter = (repo) => new ScriptedWriter(repo),
+) {
   const dir = tmpDir();
   const repo = path.join(dir, "repo");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
-  if (toml) writeFileSync(path.join(repo, FILE), toml, "utf-8");
+  if (toml) writeFileSync(path.join(repo, CHECKS_FILE), toml, "utf-8");
   const brain = make(repo);
   const { app, project } = personalApp(dir, brain, { repo });
   const server = await startServer(app);
@@ -132,7 +135,7 @@ test("test_the_change_of_a_chat_is_listed_while_open_gone_once_approved_and_the_
     // status names the repos staging url for the preview pane
     freshHome();
     const staging = (url: string) =>
-      `[staging]\nrun = ${node("0")}\nurl = ${JSON.stringify(url)}\n${GREEN}`;
+      `[staging]\nrun = ${nodeCommandJson("0")}\nurl = ${JSON.stringify(url)}\n${GREEN}`;
     const preview = async (toml: string) => {
       const s = await serve(toml);
       try {

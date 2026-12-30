@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { SlipMsg } from "../../src/core/wire.ts";
+import type { SlipMessage } from "../../src/core/wire.ts";
 import { post } from "./api";
 import { type Answer, answerBody, frontOf, keepFront, shown } from "./slips";
 import type { Feed } from "./useFeed";
@@ -28,7 +28,7 @@ export function useSlipDock(
   /** Null when the server took the answer, else its reason: the slip shows it, and so does a line in the open chat. A 409
    *  says the slip is not there any more (answered elsewhere): the list is asked again. A taken answer's note (what a
    *  Reject put back, a gate's next step) is a line in the chat too, as the chat apps print it. */
-  const answer = (m: SlipMsg) => async (a: Answer) => {
+  const answer = (m: SlipMessage) => async (a: Answer) => {
     const r = await post<{ note?: string }>("/api/slips/answer", answerBody(m, a));
     if (r.ok) {
       if (r.body.note) notify(selected, r.body.note);

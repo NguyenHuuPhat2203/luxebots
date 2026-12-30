@@ -3,13 +3,19 @@
  * (no public URL needed). Two secrets: the bot token (`xoxb-`, whoever holds it is the bot) and
  * the app-level token (`xapp-`, opens the socket): neither is ever in an error.
  */
-import { errorText, isOSError, type Json, OSError, reason } from "../std/compat.ts";
+import {
+  errorText,
+  isOSError,
+  type Json,
+  networkFailureText,
+  OperatingSystemError,
+} from "../std/compat.ts";
 import { backoff, CALL_TIMEOUT_MS, jsonCall, readCapped } from "../std/web_call.ts";
 
 const API = "https://slack.com/api/";
 const FILES_ORIGIN = "https://files.slack.com"; // the only origin the bot token is sent to when downloading
 const HOOKS_ORIGIN = "https://hooks.slack.com"; // where a command's `response_url` points
-export const LIMIT = 3500; // characters per message (a markdown block takes 12 000)
+export const MESSAGE_CHARS = 3500; // characters per message (a markdown block takes 12 000)
 
 function hasOrigin(url: string, origin: string): boolean {
   try {
@@ -31,7 +37,7 @@ const FORM = new Set([
 ]);
 
 /** Slack said `ok: false`: `code` is its `error` (`invalid_auth`, `channel_not_found`). */
-export class SlackError extends OSError {
+export class SlackError extends OperatingSystemError {
   readonly code: string;
   constructor(code: string, message: string) {
     super(message);
@@ -116,7 +122,7 @@ export class Web {
     limit = Number.POSITIVE_INFINITY,
   ): Promise<Uint8Array> {
     if (!hasOrigin(url, FILES_ORIGIN))
-      throw new OSError("Slack file not downloaded: not a Slack file url");
+      throw new OperatingSystemError("Slack file not downloaded: not a Slack file url");
     try {
       const res = await this.fetchFn(url, {
         headers: { Authorization: `Bearer ${this.token}` },
@@ -130,7 +136,7 @@ export class Web {
       }
       return await readCapped(res, limit);
     } catch (e) {
-      throw new OSError(`Slack file not downloaded: ${reason(e)}`);
+      throw new OperatingSystemError(`Slack file not downloaded: ${networkFailureText(e)}`);
     }
   }
 
@@ -141,7 +147,7 @@ export class Web {
    */
   async respond(url: string, body: Json, signal?: AbortSignal): Promise<void> {
     if (!hasOrigin(url, HOOKS_ORIGIN))
-      throw new OSError("Slack answer not sent: not a Slack response url");
+      throw new OperatingSystemError("Slack answer not sent: not a Slack response url");
     let res: Response;
     try {
       res = await this.fetchFn(url, {
@@ -151,11 +157,11 @@ export class Web {
         signal: signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
     } catch (e) {
-      throw new OSError(`Slack unreachable: ${reason(e)}`);
+      throw new OperatingSystemError(`Slack unreachable: ${networkFailureText(e)}`);
     }
     if (!res.ok) {
       const said = (await res.text().catch(() => "")).trim().slice(0, 100);
-      throw new OSError(`Slack answered ${res.status} ${said}`.trim());
+      throw new OperatingSystemError(`Slack answered ${res.status} ${said}`.trim());
     }
   }
 }

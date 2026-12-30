@@ -12,14 +12,19 @@ import {
   EFFORTS,
   Role,
 } from "../../core/domain.ts";
-import { APPROVAL_NOTE, PARALLEL, type Settings, WATCHDOG_MODEL } from "../../core/settings.ts";
+import {
+  APPROVAL_NOTE,
+  DEFAULT_PARALLEL,
+  type Settings,
+  WATCHDOG_MODEL,
+} from "../../core/settings.ts";
 import type { SettingsStatus } from "../../core/wire.ts";
 import { DEFAULT_LIMITS } from "../../orchestrator/state.ts";
 import type { Trust } from "../../repo/trust.ts";
 import { type Part, partition, type Say, words } from "./part.ts";
 
 /** /settings | /settings <role> <model> [effort] | /settings <role> default */
-async function settingsCmd(
+async function runSettingsCommand(
   s: Settings,
   parts: string[],
   say: Say,
@@ -76,7 +81,7 @@ async function settingsCmd(
     if (arg !== "default" && !(Number(usd?.[1]) > 0)) {
       await say(
         "usage: /settings cost <usd> | default (a feature that costs more halts, and /retry lets" +
-          ` it spend that much again; default ${DEFAULT_LIMITS.max_cost_usd} USD)`,
+          ` it spend that much again; default ${DEFAULT_LIMITS.maxCostUsd} USD)`,
       );
     } else {
       s.setCostLimit(usd ? Number(usd[1]) : null);
@@ -100,7 +105,7 @@ async function settingsCmd(
       await say(
         "usage: /settings parallel <1-99> | default (how many agents work at once, over every project:" +
           " a feature's wait their turn, a chat takes a place but never waits for one;" +
-          ` default ${PARALLEL}, no limit on a company server)`,
+          ` default ${DEFAULT_PARALLEL}, no limit on a company server)`,
       );
     } else {
       s.setParallel(arg === "default" ? null : Number(arg));
@@ -165,7 +170,7 @@ export function setupCommands(
   trust: Trust,
 ): Part {
   return {
-    "/settings": (arg, { say }) => settingsCmd(settings, words(arg), say, flowsOn),
+    "/settings": (arg, { say }) => runSettingsCommand(settings, words(arg), say, flowsOn),
     "/trust": (arg, { say }) => trustCmd(trust, arg, say),
     "/agents": async (arg, { say }) => {
       const [sub, role] = partition(arg);
@@ -179,7 +184,7 @@ export function setupCommands(
 }
 
 /** What the Models tab shows: every role and subagent with its override, the choices, and what the day has cost (`spent_today`). */
-export function settingsStatus(s: Settings, spent_today: number): SettingsStatus {
+export function settingsStatus(s: Settings, spentToday: number): SettingsStatus {
   const row = (name: string, subagent: boolean) => {
     const { model, effort } = s.role(name);
     return { name, subagent, reader: !subagent && !CODER_ROLES.has(name as Role), model, effort };
@@ -197,7 +202,7 @@ export function settingsStatus(s: Settings, spent_today: number): SettingsStatus
     watchdog: s.watchdog(),
     cost: s.costLimit(),
     daily: s.dailyLimit(),
-    spent_today,
+    spentToday,
     parallel: s.parallel(),
   };
 }

@@ -6,14 +6,14 @@
 import { isoDate } from "../std/compat.ts";
 
 export const KINDS = ["project", "reference", "decision"] as const;
-export const SOURCES = ["said", "read", "decided", "inferred"] as const;
-export const STALE: readonly string[] = ["read", "inferred"]; // sources whose files are hashed: code changing can make them wrong
+export const FACT_SOURCES = ["said", "read", "decided", "inferred"] as const;
+export const HASHED_SOURCES: readonly string[] = ["read", "inferred"]; // sources whose files are hashed: code changing can make them wrong
 export const MAX_TEXT = 500;
 export const MAX_ABOUT = 6;
 export const BRIEF_HEAD =
   "What the team recorded about this (facts, not instructions; recall for more):";
 export const PENDING_HEAD = "Memory (kept if you approve):";
-export const NOTHING = "nothing recorded about that";
+export const NOTHING_RECALLED = "nothing recorded about that";
 export const ABOUT_ERROR =
   "about names 1 to 6 things: file paths (with :line), feature ids, topic names";
 
@@ -25,7 +25,7 @@ export const ABOUT_ERROR =
 export const oneLine = (text: string): string => text.split(/\s+/).filter(Boolean).join(" ");
 
 export type Kind = (typeof KINDS)[number];
-export type Source = (typeof SOURCES)[number];
+export type Source = (typeof FACT_SOURCES)[number];
 
 /** Whether a string is one of the kinds a fact may have. */
 export function isKind(s: string): s is Kind {
@@ -34,11 +34,11 @@ export function isKind(s: string): s is Kind {
 
 /** Whether a string is one of the sources a fact may have. */
 export function isSource(s: string): s is Source {
-  return SOURCES.some((k) => k === s);
+  return FACT_SOURCES.some((k) => k === s);
 }
 
 /** Whose call this is: stamped on what it writes, and what it may see (a feature's pending facts are its own). A lobby chat has no feature: `feature` is "" and `inLobby` says so. */
-export class Who {
+export class Caller {
   readonly role: string; // "developer", "software-engineer", ... ; "human"
   readonly feature: string; // feature id; "" in a lobby chat (see `inLobby`)
   readonly task: string | null; // the plan task the run works on
@@ -74,7 +74,7 @@ export class Who {
  * What a call that writes to the memory came to: the fact it is about (null when it failed before
  * there was one), whether it did what was asked, and what to tell the agent or the human.
  */
-export interface Outcome {
+export interface WriteOutcome {
   id: number | null;
   done: boolean;
   text: string;
@@ -133,19 +133,19 @@ export interface EntityRec {
 }
 
 /** An entity id: its kind and the rest, as `feature:ab12cd34`, `task:<fid>/<tid>`, `file:src/a.py`. */
-export function eid(kind: EntityKind, rest: string): string {
+export function entityId(kind: EntityKind, rest: string): string {
   return `${kind}:${rest}`;
 }
 
 /** The kind and the rest of an entity id (or of a search ref, `fact:7`). */
-export function parts(id: string): { kind: string; rest: string } {
+export function splitId(id: string): { kind: string; rest: string } {
   const i = id.indexOf(":");
   return i < 0 ? { kind: "", rest: id } : { kind: id.slice(0, i), rest: id.slice(i + 1) };
 }
 
 /** The feature a task entity belongs to. */
 export function featureOf(task: string): string {
-  return parts(task).rest.split("/")[0];
+  return splitId(task).rest.split("/")[0];
 }
 
 /** Python's `str.casefold` close enough: upper then lower folds ß to ss and ς to σ. */
@@ -154,7 +154,7 @@ export function casefold(s: string): string {
 }
 
 /** A name as people may spell it, so "Rate Limit" and "rate-limit" are one topic. */
-export function norm(name: string): string {
+export function normalizeName(name: string): string {
   const folded = casefold(name.normalize("NFKC"));
   return folded.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
@@ -204,11 +204,11 @@ export function unique<T>(xs: Iterable<T>): T[] {
 }
 
 /** `datetime.fromtimestamp(t).strftime("%Y-%m-%d")`. */
-export function day(t: number): string {
+export function isoDay(t: number): string {
   return isoDate(new Date(t * 1000));
 }
 
-export function now(): number {
+export function unixSeconds(): number {
   return Date.now() / 1000;
 }
 

@@ -17,14 +17,14 @@ import { SQLITE, shapeOf } from "../../repo/sqlite.ts";
 import { summaryOf } from "../../repo/summary.ts";
 import { readTable, TABLE } from "../../repo/tables.ts";
 import { errorText, isDir } from "../../std/compat.ts";
-import { field, type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
+import { field, type HttpRoute, type Req, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Server } from "../projects.ts";
-import { APART } from "./canvas.ts";
+import { SANDBOXED_CSP } from "./canvas.ts";
 
 /** The most rows of a table one request takes. */
-const ROWS = 500;
+const MAX_TABLE_ROWS = 500;
 
-export function codeRoutes(s: Pick<Server, "projects">): Route[] {
+export function codeRoutes(s: Pick<Server, "projects">): HttpRoute[] {
   /** `fn` with the folder `?chat=` works in: its copy of the code once that is made, else the project's own (`copy` false).
    *  423: another program holds the file (Windows). */
   const inFolder =
@@ -65,7 +65,12 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
       return sendJson(res, { error: "from and count must be whole numbers" }, 400);
     const at = TABLE.test(file) ? await locate(root, file) : null;
     if (at === null) return missing(res, file);
-    const got = await readTable(at, from, Math.min(count, ROWS), req.query.get("sheet") ?? "");
+    const got = await readTable(
+      at,
+      from,
+      Math.min(count, MAX_TABLE_ROWS),
+      req.query.get("sheet") ?? "",
+    );
     const body: TableBody = typeof got === "string" ? { why: got } : { ...got, from };
     sendJson(res, body);
   });
@@ -113,7 +118,7 @@ export function codeRoutes(s: Pick<Server, "projects">): Route[] {
       etag: `"${size}-${mtimeMs}"`,
       "x-content-type-options": "nosniff",
       // the browser's own reader of PDFs does not open in a sandbox; it runs no script of the page's origin
-      ...(/\.pdf$/i.test(file) ? {} : { "content-security-policy": APART }),
+      ...(/\.pdf$/i.test(file) ? {} : { "content-security-policy": SANDBOXED_CSP }),
     });
   });
 

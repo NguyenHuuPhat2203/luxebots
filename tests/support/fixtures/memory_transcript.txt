@@ -147,7 +147,7 @@ waiting #1: LIMIT moved
 ["topic:retries","topic","Retries","[]",""]
 ["topic:vendor api","topic","vendor API","[]",""]
 -- fact
-[1,"decision:aaaaaaaa:0","change gate (task api): rejected: do not call the API in the loop","decision","decided",null,"human","aaaaaaaa","api","","kept",null,null,"{\"feature\":\"\",\"task\":\"api\",\"why\":\"LIMIT moved\",\"by\":\"software-engineer\",\"replaced_by\":4,\"at":0}",1,4]
+[1,"decision:aaaaaaaa:0","change gate (task api): rejected: do not call the API in the loop","decision","decided",null,"human","aaaaaaaa","api","","kept",null,null,"{\"feature\":\"\",\"task\":\"api\",\"why\":\"LIMIT moved\",\"by\":\"software-engineer\",\"replacedBy\":4,\"at":0}",1,4]
 [2,"decision:bbbbbbbb:0","spec gate: rejected: too vague","decision","decided",null,"human","bbbbbbbb",null,"","kept",null,null,null,1,0]
 [3,"decision:bbbbbbbb:1","plan gate: approved: go ahead","decision","decided",null,"human","bbbbbbbb",null,"","retired",7,"replaced by #7",null,1,0]
 [4,null,"LIMIT is 10","project","read",null,"developer","",null,"web:1","kept",null,null,null,0,3]

@@ -7,7 +7,7 @@
  */
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import type { Done } from "../agents/agents.ts";
+import type { AgentOutcome } from "../agents/agents.ts";
 import { DeveloperAgent } from "../agents/lobby_agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
@@ -33,8 +33,8 @@ import {
 } from "../repo/worktree.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { errorText, fixed } from "../std/compat.ts";
-import { exec } from "../std/proc.ts";
+import { decimals, errorText } from "../std/compat.ts";
+import { runToEnd } from "../std/proc.ts";
 import type { Approvals } from "./approvals.ts";
 
 export const DEFAULT_MAX = 10;
@@ -50,7 +50,7 @@ export const USAGE =
 export type Direction = "lower" | "higher";
 
 /** What `/autoresearch <goal> ...` asks for. */
-export interface Spec {
+export interface AutoresearchGoal {
   readonly goal: string;
   /** the command that prints the metric, run in the worktree */
   readonly metric: string;
@@ -69,7 +69,7 @@ const valueFlag = (name: string, value: string): RegExp =>
  * The arguments of a run as typed: the flags are taken out wherever they stand and what is left
  * is the goal. A string is what is wrong with them, for the human.
  */
-export function parseSpec(arg: string): Spec | string {
+export function parseSpec(arg: string): AutoresearchGoal | string {
   let rest = ` ${arg} `;
   const take = (re: RegExp): RegExpExecArray | null => {
     const m = re.exec(rest);
@@ -144,7 +144,7 @@ type Measured = { ok: true; name: string; value: number } | { ok: false; why: st
 interface Active {
   readonly id: string;
   readonly chat: string;
-  readonly spec: Spec;
+  readonly spec: AutoresearchGoal;
   readonly branch: string;
   readonly dir: string;
   readonly stopper: AbortController;
@@ -188,7 +188,7 @@ export interface AutoResearchDeps {
   trace: (chat: string, role: string, ev: TraceEvent) => void;
 }
 
-const money = (usd: number): string => `$${fixed(usd, 2)}`;
+const money = (usd: number): string => `$${decimals(usd, 2)}`;
 
 /** The table of earlier tries the developer is shown. */
 function table(name: string, tries: readonly Try[]): string {
@@ -219,7 +219,7 @@ export class AutoResearch {
    * Start a run in `chat`: the refusals are thrown (`AutoResearchError`), the rest happens in the
    * background and is told in the chat: the baseline, one line per try, the summary.
    */
-  async start(chat: string, spec: Spec): Promise<Started> {
+  async start(chat: string, spec: AutoresearchGoal): Promise<Started> {
     const last = this.run;
     if (last !== null) {
       throw new AutoResearchError(
@@ -336,7 +336,7 @@ export class AutoResearch {
       dir: run.dir,
       branch: run.branch,
       setup: declared?.setup,
-      setupTimeoutS: declared?.setup_timeout,
+      setupTimeoutS: declared?.setupTimeout,
       signal,
     });
     const base = await this.measure(run, signal);
@@ -406,7 +406,11 @@ export class AutoResearch {
     if (prog === null) return { ok: false, why: `${argv[0]} not found` };
     let done: { code: number | null; output: string };
     try {
-      done = await exec(prog, argv.slice(1), { cwd: run.dir, ms: METRIC_LIMIT_S * 1000, signal });
+      done = await runToEnd(prog, argv.slice(1), {
+        cwd: run.dir,
+        ms: METRIC_LIMIT_S * 1000,
+        signal,
+      });
     } catch (e) {
       if (isAbort(e)) throw e;
       const late = e instanceof Error && e.name === "TimeoutError";
@@ -422,7 +426,7 @@ export class AutoResearch {
   }
 
   /** One developer turn in the run's worktree, in a session of the run's own. */
-  private develop(run: Active, signal: AbortSignal): Promise<Done<string>> {
+  private develop(run: Active, signal: AbortSignal): Promise<AgentOutcome<string>> {
     const { settings, approvals, brain, sessions, slots, trace } = this.deps;
     const o = settings.role(String(Role.SOFTWARE_ENGINEER));
     const mode = settings.approval();
@@ -432,7 +436,7 @@ export class AutoResearch {
       denied: ["WebSearch", "WebFetch"], // nobody reads what a page tells it while no one watches
       maxBudgetUsd: run.spec.budget - run.spent,
       cacheTtl: settings.cacheTtl(),
-      hooks: { approval: mode, can_use_tool: approvals.gate(run.chat, mode) },
+      hooks: { approval: mode, canUseTool: approvals.gate(run.chat, mode) },
     });
     const task = newAgentTask({
       channel: this.channel(run),

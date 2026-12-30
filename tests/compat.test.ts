@@ -14,35 +14,35 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  byCodePoint,
+  compareCodePoints,
   comparePaths,
   dayMonthTime,
+  decimals,
   errorText,
-  fixed,
   hourMinute,
+  InvalidValueError,
   isDir,
   isFile,
   isOSError,
   isoDate,
   isoSeconds,
-  KeyError,
-  OSError,
-  pieces,
+  MissingKeyError,
+  networkFailureText,
+  OperatingSystemError,
   pyDumps,
   pyG,
-  pyInt,
   pyRepr,
   pyReprJson,
-  pyStr,
   pyType,
   readJson,
   readText,
-  reason,
   relativeTo,
   resolveReal,
   sha256Hex,
+  splitForMessages,
   splitLines,
-  ValueError,
+  textOf,
+  toInteger,
   which,
   writeJson,
 } from "../src/std/compat.ts";
@@ -71,21 +71,21 @@ test("test_errors_know_a_system_error_from_an_abort_or_a_url_error_and_carry_the
   const enoent = thrown(() => statSync(path.join(tmpDir(), "x")));
   assert.equal((enoent as { code?: string }).code, "ENOENT");
   assert.equal(isOSError(enoent), true);
-  assert.equal(isOSError(new OSError("x")), true);
+  assert.equal(isOSError(new OperatingSystemError("x")), true);
   assert.equal(isOSError(new Error("x")), false);
   assert.equal(isOSError("ENOENT"), false);
   assert.equal(isOSError(null), false);
   assert.equal(isOSError(undefined), false);
 
-  const v = new ValueError("bad");
+  const v = new InvalidValueError("bad");
   assert.ok(v instanceof Error);
   assert.equal(v.name, "ValueError");
   assert.equal(v.message, "bad");
-  assert.equal(new KeyError("k").name, "KeyError");
-  assert.ok(new OSError("x") instanceof Error);
+  assert.equal(new MissingKeyError("k").name, "KeyError");
+  assert.ok(new OperatingSystemError("x") instanceof Error);
 
   assert.equal(errorText(new Error("boom")), "boom");
-  assert.equal(errorText(new ValueError("")), "");
+  assert.equal(errorText(new InvalidValueError("")), "");
   assert.equal(errorText("plain"), "plain");
   assert.equal(errorText(7), "7");
   assert.equal(errorText(null), "null");
@@ -93,11 +93,11 @@ test("test_errors_know_a_system_error_from_an_abort_or_a_url_error_and_carry_the
 
   // a network error's reason is the cause's text and never the URL; no cause: the error's own
   assert.equal(
-    reason({ message: "fetch failed", cause: { message: "ECONNREFUSED" } }),
+    networkFailureText({ message: "fetch failed", cause: { message: "ECONNREFUSED" } }),
     "ECONNREFUSED",
   );
-  assert.equal(reason(new Error("plain")), "plain");
-  assert.equal(reason({ message: "m", cause: {} }), "m");
+  assert.equal(networkFailureText(new Error("plain")), "plain");
+  assert.equal(networkFailureText({ message: "m", cause: {} }), "m");
 });
 
 test("test_python_text_helpers_follow_python_on_lines_repr_str_int_and_order", () => {
@@ -142,9 +142,9 @@ test("test_python_text_helpers_follow_python_on_lines_repr_str_int_and_order", (
     [{}, "{}"],
   ];
   for (const [v, want] of JSONS) assert.equal(pyReprJson(v), want, JSON.stringify(v));
-  assert.equal(pyStr("as is 'quoted'"), "as is 'quoted'");
-  assert.equal(pyStr(null), "None");
-  assert.equal(pyStr(["a"]), "['a']");
+  assert.equal(textOf("as is 'quoted'"), "as is 'quoted'");
+  assert.equal(textOf(null), "None");
+  assert.equal(textOf(["a"]), "['a']");
   const TYPES: [unknown, string][] = [
     [null, "NoneType"],
     [undefined, "NoneType"],
@@ -169,30 +169,30 @@ test("test_python_text_helpers_follow_python_on_lines_repr_str_int_and_order", (
     ["007", 7],
     [0, 0],
   ];
-  for (const [v, want] of INTS) assert.equal(pyInt(v), want, JSON.stringify(v));
+  for (const [v, want] of INTS) assert.equal(toInteger(v), want, JSON.stringify(v));
   for (const bad of ["1.5", "", " ", "1e3", "0x10", "1 2", "abc", "٣"]) {
-    assert.ok(thrown(() => pyInt(bad)) instanceof ValueError, JSON.stringify(bad));
+    assert.ok(thrown(() => toInteger(bad)) instanceof InvalidValueError, JSON.stringify(bad));
   }
   assert.match(
-    (thrown(() => pyInt("x")) as Error).message,
+    (thrown(() => toInteger("x")) as Error).message,
     /invalid literal for int\(\) with base 10: 'x'/,
   );
   for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-    assert.ok(thrown(() => pyInt(bad)) instanceof ValueError, String(bad));
+    assert.ok(thrown(() => toInteger(bad)) instanceof InvalidValueError, String(bad));
   }
   for (const bad of [null, undefined, [], {}]) {
-    assert.ok(thrown(() => pyInt(bad)) instanceof TypeError, JSON.stringify(bad));
+    assert.ok(thrown(() => toInteger(bad)) instanceof TypeError, JSON.stringify(bad));
   }
-  assert.match((thrown(() => pyInt(null)) as Error).message, /not 'NoneType'/);
+  assert.match((thrown(() => toInteger(null)) as Error).message, /not 'NoneType'/);
 
-  assert.deepEqual(["b", "B", "a"].sort(byCodePoint), ["B", "a", "b"]);
-  assert.deepEqual(["é", "e", "z", "Z"].sort(byCodePoint), ["Z", "e", "z", "é"]);
-  assert.ok(byCodePoint("\uFF5E", "😀") < 0); // U+FF5E < U+1F600, though UTF-16 units say otherwise
-  assert.ok(byCodePoint("😀", "\uFF5E") > 0);
-  assert.ok(byCodePoint("a", "b") < 0);
-  assert.ok(byCodePoint("a", "ab") < 0); // a prefix sorts first
-  assert.equal(byCodePoint("same", "same"), 0);
-  assert.equal(byCodePoint("", ""), 0);
+  assert.deepEqual(["b", "B", "a"].sort(compareCodePoints), ["B", "a", "b"]);
+  assert.deepEqual(["é", "e", "z", "Z"].sort(compareCodePoints), ["Z", "e", "z", "é"]);
+  assert.ok(compareCodePoints("\uFF5E", "😀") < 0); // U+FF5E < U+1F600, though UTF-16 units say otherwise
+  assert.ok(compareCodePoints("😀", "\uFF5E") > 0);
+  assert.ok(compareCodePoints("a", "b") < 0);
+  assert.ok(compareCodePoints("a", "ab") < 0); // a prefix sorts first
+  assert.equal(compareCodePoints("same", "same"), 0);
+  assert.equal(compareCodePoints("", ""), 0);
 
   const abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
   assert.equal(sha256Hex("abc"), abc);
@@ -234,10 +234,10 @@ test("test_fixed_and_pyG_round_like_python_an_exact_binary_tie_to_the_even_digit
     [123456789.125, 2, "123456789.12"],
     [0.1, 25, "0.1000000000000000055511151"], // past 22 digits: the binary value as it is
   ];
-  for (const [x, n, want] of FIXED) assert.equal(fixed(x, n), want, `fixed(${x}, ${n})`);
-  assert.equal(fixed(Number.POSITIVE_INFINITY, 2), "Infinity");
-  assert.equal(fixed(Number.NaN, 2), "NaN");
-  assert.equal(fixed(2 ** 53, 1), "9007199254740992.0");
+  for (const [x, n, want] of FIXED) assert.equal(decimals(x, n), want, `fixed(${x}, ${n})`);
+  assert.equal(decimals(Number.POSITIVE_INFINITY, 2), "Infinity");
+  assert.equal(decimals(Number.NaN, 2), "NaN");
+  assert.equal(decimals(2 ** 53, 1), "9007199254740992.0");
 
   const G: [number, string][] = [
     [2.5, "2.5"],
@@ -299,17 +299,17 @@ test("test_json_dumps_and_pieces_write_what_python_and_the_chat_apps_expect", ()
   );
   assert.equal(pyDumps(new Map()), "{}");
 
-  assert.deepEqual(pieces("short", 10), ["short"]);
-  assert.deepEqual(pieces("", 10), []);
-  assert.deepEqual(pieces("   ", 5), []); // only blanks: nothing to send
-  assert.deepEqual(pieces("   \n  ", 3), ["   "]); // blanks cut off a longer text are kept, the blank tail is not
-  assert.deepEqual(pieces("abcdefghij", 5), ["abcde", "fghij"]);
-  assert.deepEqual(pieces("abcde", 5), ["abcde"]); // exactly the limit: one piece
-  assert.deepEqual(pieces("abcdef", 5), ["abcde", "f"]);
-  assert.deepEqual(pieces("aaaa\nbbbb\ncccc", 10), ["aaaa\nbbbb\n", "cccc"]); // cut at a line end
-  assert.deepEqual(pieces("a\nbbbbbbbbbbbb", 8), ["a\nbbbbbb", "bbbbbb"]); // the line end is too early: cut at the limit
-  assert.deepEqual(pieces("ab😀cd", 3), ["ab", "😀c", "d"]); // never inside a surrogate pair
-  assert.equal(pieces("x".repeat(25), 10).join(""), "x".repeat(25));
+  assert.deepEqual(splitForMessages("short", 10), ["short"]);
+  assert.deepEqual(splitForMessages("", 10), []);
+  assert.deepEqual(splitForMessages("   ", 5), []); // only blanks: nothing to send
+  assert.deepEqual(splitForMessages("   \n  ", 3), ["   "]); // blanks cut off a longer text are kept, the blank tail is not
+  assert.deepEqual(splitForMessages("abcdefghij", 5), ["abcde", "fghij"]);
+  assert.deepEqual(splitForMessages("abcde", 5), ["abcde"]); // exactly the limit: one piece
+  assert.deepEqual(splitForMessages("abcdef", 5), ["abcde", "f"]);
+  assert.deepEqual(splitForMessages("aaaa\nbbbb\ncccc", 10), ["aaaa\nbbbb\n", "cccc"]); // cut at a line end
+  assert.deepEqual(splitForMessages("a\nbbbbbbbbbbbb", 8), ["a\nbbbbbb", "bbbbbb"]); // the line end is too early: cut at the limit
+  assert.deepEqual(splitForMessages("ab😀cd", 3), ["ab", "😀c", "d"]); // never inside a surrogate pair
+  assert.equal(splitForMessages("x".repeat(25), 10).join(""), "x".repeat(25));
 });
 
 test("test_file_helpers_resolve_classify_read_and_write_paths_as_python_does", () => {
@@ -349,10 +349,10 @@ test("test_file_helpers_resolve_classify_read_and_write_paths_as_python_does", (
     writeFileSync(json, '{"a": 1,}');
     assert.throws(
       () => readJson(json, {}),
-      (e) => e instanceof ValueError && e.message.startsWith(`${json}: `),
+      (e) => e instanceof InvalidValueError && e.message.startsWith(`${json}: `),
     );
     writeFileSync(json, "");
-    assert.throws(() => readJson(json, {}), ValueError); // an empty file is broken, not absent
+    assert.throws(() => readJson(json, {}), InvalidValueError); // an empty file is broken, not absent
     writeFileSync(json, '{"a": 2}');
     assert.deepEqual(readJson(json, {}), { a: 2 });
     assert.throws(() => readJson(dir, {}), /EISDIR|EPERM|EACCES/); // another failure is not the fallback

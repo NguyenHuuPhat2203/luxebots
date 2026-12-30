@@ -4,7 +4,7 @@
 export type Unsaved = { text: string; base: string };
 
 const PREFIX = "unsaved:";
-const LATER = 400; // ms after the last letter
+const SAVE_DELAY_MS = 400; // ms after the last letter
 
 const typed = new Map<string, Unsaved>();
 for (const key of Object.keys(localStorage)) {
@@ -33,7 +33,7 @@ addEventListener("pagehide", () => {
   for (const id of [...late.keys()]) write(id);
 });
 
-function told() {
+function notifyWatchers() {
   ids = new Set(typed.keys());
   for (const f of watchers) f();
 }
@@ -46,16 +46,16 @@ export const unsaved = {
     clearTimeout(late.get(id));
     late.set(
       id,
-      setTimeout(() => write(id), LATER),
+      setTimeout(() => write(id), SAVE_DELAY_MS),
     );
-    if (fresh) told();
+    if (fresh) notifyWatchers();
   },
   drop(id: string) {
     if (!typed.delete(id)) return;
     clearTimeout(late.get(id));
     late.delete(id);
     localStorage.removeItem(PREFIX + id);
-    told();
+    notifyWatchers();
   },
   /** the files that have some; a new set only when that changes */
   ids: () => ids,

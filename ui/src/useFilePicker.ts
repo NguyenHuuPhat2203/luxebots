@@ -1,5 +1,5 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { call, Latest } from "./api";
+import { request, Latest } from "./api";
 import { type AtWord, keepClosed } from "./composer";
 
 /** The `@` list of the composer: the workspace paths that match `at` (asked once typing pauses; null when the caret is in
@@ -15,7 +15,7 @@ export function useFilePicker(at: AtWord | null) {
     const live = latest.current.start();
     if (query === undefined) return setFiles([]);
     const t = setTimeout(async () => {
-      const r = await call<string[]>(`/api/files?q=${encodeURIComponent(query)}`);
+      const r = await request<string[]>(`/api/files?q=${encodeURIComponent(query)}`);
       if (!live()) return;
       setFiles(r.ok ? r.body : []);
       setCur(0);

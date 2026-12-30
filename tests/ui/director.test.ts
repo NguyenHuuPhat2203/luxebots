@@ -1,40 +1,40 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMsg } from "../../src/core/wire.ts";
+import type { ChannelMessage } from "../../src/core/wire.ts";
 import { type Cue, Director } from "../../ui/src/office/director.ts";
-import type { Trace } from "../../ui/src/types.ts";
+import type { TraceMessage } from "../../ui/src/types.ts";
 
 const SE = "software-engineer";
-const t = (kind: Trace["kind"], extra: Partial<Trace> = {}): ChannelMsg =>
-  ({ type: "trace", channel: "f", role: SE, kind, text: "", ...extra }) as ChannelMsg;
-const gateSlip = (channel: string, gate: string, task_id: string | null = null): ChannelMsg => ({
+const t = (kind: TraceMessage["kind"], extra: Partial<TraceMessage> = {}): ChannelMessage =>
+  ({ type: "trace", channel: "f", role: SE, kind, text: "", ...extra }) as ChannelMessage;
+const gateSlip = (channel: string, gate: string, taskId: string | null = null): ChannelMessage => ({
   type: "ask",
   kind: "gate",
-  key: `gate:${gate}:${task_id ?? ""}`,
+  key: `gate:${gate}:${taskId ?? ""}`,
   channel,
   gate,
   text: "",
-  task_id,
+  taskId,
 });
-const state = (channel: string, s: string): ChannelMsg => ({
+const state = (channel: string, s: string): ChannelMessage => ({
   type: "state",
   channel,
   state: s,
-  cost_usd: 0,
+  costUsd: 0,
   chat: null,
 });
 const decision = (
   channel: string,
   gate: string,
   approved: boolean,
-  task_id: string | null = null,
-): ChannelMsg => ({
+  taskId: string | null = null,
+): ChannelMessage => ({
   type: "decision",
   kind: "gate",
-  key: `gate:${gate}:${task_id ?? ""}`,
+  key: `gate:${gate}:${taskId ?? ""}`,
   channel,
   gate,
-  task_id,
+  taskId,
   approved,
 });
 
@@ -51,7 +51,7 @@ const marks = (cs: Cue[]) =>
           ? [[c.fig, "idle", c.action.on]]
           : [],
   );
-const flow = (...ms: ChannelMsg[]): unknown[][] =>
+const flow = (...ms: ChannelMessage[]): unknown[][] =>
   work(new Director().direct(ms)).map((c) => [
     c.fig,
     c.action.kind === "release" ? c.action.approved : c.action.kind,
@@ -61,8 +61,8 @@ test("test_tools_become_walking_cues_a_kept_thinking_is_not_spoken_and_a_diff_cl
   // tools become walking cues and a subagent enters and leaves
   {
     const d = new Director();
-    const direct = (b: ChannelMsg[]) => work(d.direct(b));
-    const kinds = (b: ChannelMsg[]) => direct(b).map((c) => c.action.kind);
+    const direct = (b: ChannelMessage[]) => work(d.direct(b));
+    const kinds = (b: ChannelMessage[]) => direct(b).map((c) => c.action.kind);
     // Read -> fetch (shelf trip); Edit -> write; Bash -> type
     assert.deepEqual(kinds([t("tool_use", { tool: "Read" })]), ["fetch"]);
     assert.deepEqual(kinds([t("tool_use", { tool: "Edit" })]), ["write"]);
@@ -96,7 +96,7 @@ test("test_tools_become_walking_cues_a_kept_thinking_is_not_spoken_and_a_diff_cl
   }
   // a kept thinking is not spoken by its figure but a reply is
   {
-    const said = (m: ChannelMsg) =>
+    const said = (m: ChannelMessage) =>
       new Director().direct([m]).filter((c) => c.action.kind === "say");
     assert.equal(
       said(t("text", { text: "hmm, let me think", input: { thinking: true } })).length,
@@ -126,7 +126,7 @@ test("test_tools_become_walking_cues_a_kept_thinking_is_not_spoken_and_a_diff_cl
   }
   // edges: a tool nobody knows types, a rate limit and the step of an unknown subagent are ignored, an empty batch does nothing
   const e = new Director();
-  const go = (b: ChannelMsg[], now = 1) => work(e.direct(b, now)).map((c) => c.action.kind);
+  const go = (b: ChannelMessage[], now = 1) => work(e.direct(b, now)).map((c) => c.action.kind);
   assert.deepEqual(go([t("tool_use", { tool: "Foo" })]), ["type"]);
   assert.deepEqual(go([t("tool_use", { tool: "" })]), ["type"]);
   assert.deepEqual(go([t("rate_limit")]), []);
@@ -178,7 +178,7 @@ test("test_subagents_enter_leave_mark_themselves_and_their_caller_when_stopped_o
   // subagents have their own marker and a failed one marks its caller
   {
     const x = new Director();
-    const at = (ms: number, ...m: ChannelMsg[]) => x.direct(m, ms);
+    const at = (ms: number, ...m: ChannelMessage[]) => x.direct(m, ms);
     const agent = (call: string) =>
       t("tool_use", { tool: "Agent", call, input: { subagent_type: "review" } });
     at(0, agent("c1"));
@@ -368,22 +368,22 @@ test("test_gates_slips_and_decisions_move_the_figure_that_holds_them_to_the_tabl
   );
 });
 
-const slip = (chat: string, kind: "change" | "tool", key: string): ChannelMsg => ({
+const slip = (chat: string, kind: "change" | "tool", key: string): ChannelMessage => ({
   type: "ask",
   kind,
   key,
   channel: chat,
   gate: null,
   text: "",
-  task_id: null,
+  taskId: null,
 });
-const answered = (chat: string, key: string, approved = true): ChannelMsg => ({
+const answered = (chat: string, key: string, approved = true): ChannelMessage => ({
   type: "decision",
   kind: key.startsWith("tool:") ? "tool" : "change",
   key,
   channel: chat,
   gate: null,
-  task_id: null,
+  taskId: null,
   approved,
 });
 
@@ -391,7 +391,7 @@ test("test_markers_and_labels_are_cues_on_change_only_and_waiting_beats_every_ma
   // markers and labels are cues on change only
   {
     const x = new Director();
-    const at = (ms: number, ...m: ChannelMsg[]) => marks(x.direct(m, 1_000_000 + ms));
+    const at = (ms: number, ...m: ChannelMessage[]) => marks(x.direct(m, 1_000_000 + ms));
     // thinking: the first delta shows it, the next hundred say nothing
     assert.deepEqual(at(0, t("delta", { input: { start: true } })), [[SE, "icon", "think"]]);
     assert.deepEqual(at(10, ...Array.from({ length: 100 }, () => t("delta", { text: "x" }))), []);
@@ -419,7 +419,7 @@ test("test_markers_and_labels_are_cues_on_change_only_and_waiting_beats_every_ma
         [SE, "label", { text: "Bash npm run build --verbose…", since: 1_000_060 }],
       ],
     );
-    assert.deepEqual(at(70, t("tool_result", { call: "b1", input: { is_error: true } })), [
+    assert.deepEqual(at(70, t("tool_result", { call: "b1", input: { isError: true } })), [
       [SE, "icon", "error"],
       [SE, "label", null],
     ]);
@@ -433,7 +433,7 @@ test("test_markers_and_labels_are_cues_on_change_only_and_waiting_beats_every_ma
       at(
         100,
         t("tool_result", { call: "r1" }),
-        t("result", { input: { cost_usd: 0.0412, duration_ms: 31_400, is_error: false } }),
+        t("result", { input: { costUsd: 0.0412, durationMs: 31_400, isError: false } }),
       ),
       [
         [SE, "label", null],
@@ -447,7 +447,7 @@ test("test_markers_and_labels_are_cues_on_change_only_and_waiting_beats_every_ma
     ]);
     // turn end with an error: error mark until the next trace of that figure
     assert.deepEqual(
-      at(120, t("result", { input: { cost_usd: 0, duration_ms: 1000, is_error: true } })),
+      at(120, t("result", { input: { costUsd: 0, durationMs: 1000, isError: true } })),
       [
         [SE, "icon", "error"],
         [SE, "label", { text: "$0.00 · 1.0s", fade: true }],
@@ -464,13 +464,13 @@ test("test_markers_and_labels_are_cues_on_change_only_and_waiting_beats_every_ma
   // waiting for the human beats every marker until the gate is closed
   {
     const x = new Director();
-    const at = (ms: number, ...m: ChannelMsg[]) => marks(x.direct(m, ms));
+    const at = (ms: number, ...m: ChannelMessage[]) => marks(x.direct(m, ms));
     assert.deepEqual(at(0, gateSlip("a", "plan")), [["tech-lead", "icon", "wait"]]);
-    const TL = (kind: Trace["kind"], extra: Partial<Trace> = {}) =>
+    const TL = (kind: TraceMessage["kind"], extra: Partial<TraceMessage> = {}) =>
       t(kind, { role: "tech-lead", ...extra });
     // error and thinking hide behind the wait
     assert.deepEqual(
-      at(1, TL("tool_result", { call: "z", input: { is_error: true } }), TL("delta")),
+      at(1, TL("tool_result", { call: "z", input: { isError: true } }), TL("delta")),
       [],
     );
     assert.deepEqual(at(2, decision("a", "plan", true)), [["tech-lead", "icon", "error"]]);
@@ -490,7 +490,7 @@ test("test_a_role_stands_up_after_silence_and_sits_on_any_trace_a_seated_desk_to
   {
     // not while a tool runs, not at a gate; any trace sits it back down
     const x = new Director();
-    const at = (ms: number, ...m: ChannelMsg[]) => x.direct(m, ms);
+    const at = (ms: number, ...m: ChannelMessage[]) => x.direct(m, ms);
     assert.deepEqual(x.tick(100_000), []); // nobody has worked yet: nothing to stand up
     at(1, t("tool_use", { tool: "Edit", text: "a.py", call: "e1" })); // waiting on VS Code's Keep/Undo: no tool_result
     assert.deepEqual(x.tick(60_000), []);
@@ -536,7 +536,7 @@ test("test_a_role_stands_up_after_silence_and_sits_on_any_trace_a_seated_desk_to
 });
 
 test("test_a_stopped_turn_ends_its_chats_open_tools_and_thinking_and_leaves_other_chats_alone", () => {
-  const turn = (channel: string): ChannelMsg => ({ type: "turn", channel, running: false });
+  const turn = (channel: string): ChannelMessage => ({ type: "turn", channel, running: false });
   const d = new Director();
   d.direct([t("tool_use", { tool: "Grep", text: "toCsv", call: "g1", channel: "web:1" })], 1);
   d.direct([t("tool_use", { tool: "Read", text: "b.ts", call: "r1", channel: "web:2" })], 2);

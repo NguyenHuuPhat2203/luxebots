@@ -10,7 +10,7 @@ import type { ToolData } from "../src/core/wire.ts";
 import { settingsStatus } from "../src/server/commands/setup.ts";
 import type { Project } from "../src/server/project.ts";
 import { answer, asking, kindOf, lobbySlips } from "../src/server/slips.ts";
-import { personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { personalApp, startServer, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT } from "./support/writer.ts";
 
@@ -19,7 +19,7 @@ const ROUTE = {
   model: "sonnet",
   effort: "low",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
@@ -38,17 +38,17 @@ class Asker extends FakeBrain {
   reached = Promise.withResolvers<void>();
 
   override async run(request: BrainRequest, _trace?: unknown, signal?: AbortSignal) {
-    if (!request.claude_code)
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    if (!request.claudeCode)
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     this.requests.push(request);
     const own = signal ?? new AbortController().signal;
     const calls = this.plan
       .splice(0)
-      .map(([tool, input]) => request.can_use_tool?.(tool, input, own) ?? Promise.resolve(null));
+      .map(([tool, input]) => request.canUseTool?.(tool, input, own) ?? Promise.resolve(null));
     this.reached.resolve();
     this.told.push(...(await Promise.all(calls)));
     if (this.hear) this.heard.push((await request.steers?.(own))?.text ?? "");
-    return newBrainResult({ session_id: "s-dev", text: "done" });
+    return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }
 
@@ -93,7 +93,7 @@ const tools = (p: Project): { key: string; tool: string }[] =>
 
 async function typed(p: Project, text: string, chat = CHAT): Promise<string> {
   const out: string[] = [];
-  await p.commands.run(text, { ...WEB, chat, say: async (t) => void out.push(t) });
+  await p.commands.run(text, { ...WEB_OWNER_CALL, chat, say: async (t) => void out.push(t) });
   return out.join("\n");
 }
 
@@ -131,7 +131,7 @@ test("test_each_approval_mode_asks_the_right_calls_and_the_request_and_settings_
     assert.deepEqual(brain.told, [null, null, null, null]);
     assert.deepEqual(waiting(project), []);
     assert.equal(brain.requests[0]?.approval, "yolo");
-    assert.equal(typeof brain.requests[0]?.can_use_tool, "function");
+    assert.equal(typeof brain.requests[0]?.canUseTool, "function");
   }
   {
     // settings approval sets the mode and the models tab carries it

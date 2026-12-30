@@ -7,7 +7,7 @@ const readPic = (f: File) =>
     const r = new FileReader();
     r.onload = () =>
       resolve({
-        media_type: f.type,
+        mediaType: f.type,
         data: String(r.result).replace(/^data:[^,]*,/, ""),
         name: f.name,
       });

@@ -2,21 +2,21 @@
  * The clean-up: what a routine finds in the memory without a model (`lint`), what a model
  * proposes from it, and what the human applies one by one.
  */
-import { pyStr } from "../std/compat.ts";
+import { textOf } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
 import type { Facts } from "./facts.ts";
-import type { Store } from "./memory_store.ts";
+import type { MemoryStore } from "./memory_store.ts";
 import {
   type AboutRec,
   aliasesOf,
+  Caller,
   type EntityRec,
   type FactRec,
+  HASHED_SOURCES,
   MAX_TEXT,
-  norm,
-  parts,
-  STALE,
+  normalizeName,
+  splitId,
   unique,
-  Who,
   wordsOf,
 } from "./model.ts";
 import type { Notes } from "./notes.ts";
@@ -61,7 +61,7 @@ interface Gist {
 }
 
 export function gistOf(text: string): Gist {
-  return { words: new Set(wordsOf(text)), norm: norm(text) };
+  return { words: new Set(wordsOf(text)), norm: normalizeName(text) };
 }
 
 /** Whether lint calls two facts duplicates: the same text, or words that overlap enough. */
@@ -75,16 +75,16 @@ export function isClose(x: string, y: string): boolean {
 }
 
 /** What a proposal holds besides its ids: why, and for a rewrite the text. */
-interface Said {
+interface ProposalText {
   why: string;
   text: string;
 }
 
 /** A clean-up the model proposed: retire facts, rewrite them as one, or merge two topics into one. */
 type Proposal =
-  | (Said & { op: "retire"; ids: number[] })
-  | (Said & { op: "rewrite"; ids: number[] })
-  | (Said & { op: "merge"; ids: [string, string] });
+  | (ProposalText & { op: "retire"; ids: number[] })
+  | (ProposalText & { op: "rewrite"; ids: number[] })
+  | (ProposalText & { op: "merge"; ids: [string, string] });
 
 /** A row of the `proposal` table. */
 interface ProposalRow {
@@ -106,12 +106,12 @@ function proposalOf(row: ProposalRow): Proposal {
   };
 }
 
-function idsText(p: Proposal): string {
+function proposalTargetsText(p: Proposal): string {
   return p.op === "merge" ? p.ids.join(" | ") : p.ids.map((i) => `#${i}`).join(" ");
 }
 
 /** Python's `str(v or "")`. */
-function orEmpty(v: unknown): string {
+function pythonTruthyText(v: unknown): string {
   const empty =
     v === null ||
     v === undefined ||
@@ -120,7 +120,7 @@ function orEmpty(v: unknown): string {
     v === "" ||
     (Array.isArray(v) && v.length === 0) ||
     (typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0);
-  return empty ? "" : pyStr(v);
+  return empty ? "" : textOf(v);
 }
 
 /** What lint reads of a kept fact; `lastUsed` is when it was last read, else when it was written. */
@@ -137,12 +137,12 @@ export interface Finding {
 }
 
 export class MemoryCleanUp {
-  private readonly store: Store;
+  private readonly store: MemoryStore;
   private readonly entities: Entities;
   private readonly notes: Notes;
   private readonly facts: Facts;
 
-  constructor(store: Store, entities: Entities, notes: Notes, facts: Facts) {
+  constructor(store: MemoryStore, entities: Entities, notes: Notes, facts: Facts) {
     this.store = store;
     this.entities = entities;
     this.notes = notes;
@@ -195,7 +195,7 @@ export class MemoryCleanUp {
   private staleLines(kept: readonly KeptFact[]): Finding[] {
     const out: Finding[] = [];
     for (const f of kept) {
-      if (STALE.includes(f.source)) {
+      if (HASHED_SOURCES.includes(f.source)) {
         const stale = this.entities.stale(f.id);
         if (stale.length > 0) {
           out.push({ line: `stale #${f.id}: ${stale.join("; ")}`, facts: [f.id], entities: [] });
@@ -232,7 +232,7 @@ export class MemoryCleanUp {
     );
     topics.forEach((x, i) => {
       for (const y of topics.slice(i + 1)) {
-        if (isClose(parts(x.id).rest, parts(y.id).rest)) {
+        if (isClose(splitId(x.id).rest, splitId(y.id).rest)) {
           out.push({
             line: `close topics ${x.name} | ${y.name}`,
             facts: [],
@@ -302,7 +302,7 @@ export class MemoryCleanUp {
       if (targets.length > 0) {
         const names = targets.map((t) => this.entities.shown(t));
         out.push({
-          line: `note ${parts(note.id).rest} mentions ${names.join(", ")}`,
+          line: `note ${splitId(note.id).rest} mentions ${names.join(", ")}`,
           facts: [],
           entities: targets,
         });
@@ -330,8 +330,8 @@ export class MemoryCleanUp {
 
   /** The topic a name stands for, or null (a name that is no topic, or no valid name: a model wrote it). */
   private topic(name: string): string | null {
-    const found = norm(name) ? this.entities.find(name) : null;
-    return found && parts(found[0]).kind === "topic" ? found[0] : null;
+    const found = normalizeName(name) ? this.entities.find(name) : null;
+    return found && splitId(found[0]).kind === "topic" ? found[0] : null;
   }
 
   /**
@@ -358,7 +358,7 @@ export class MemoryCleanUp {
           p.why,
           this.store.now(),
         );
-        const line = `${n}. ${p.op} ${idsText(p)}: ${p.why}`;
+        const line = `${n}. ${p.op} ${proposalTargetsText(p)}: ${p.why}`;
         shown.push(line + (p.op === "rewrite" ? ` → ${p.text}` : ""));
       }
     });
@@ -371,9 +371,9 @@ export class MemoryCleanUp {
     const rec = item as Record<string, unknown>; // a model wrote it: every field is checked below
     if (!Array.isArray(rec.ids)) return null;
     const op = rec.op;
-    const why = orEmpty(rec.why).trim().slice(0, MAX_TEXT);
-    const raw = rec.ids.map((i) => pyStr(i).trim());
-    const text = orEmpty(rec.text).trim();
+    const why = pythonTruthyText(rec.why).trim().slice(0, MAX_TEXT);
+    const raw = rec.ids.map((i) => textOf(i).trim());
+    const text = pythonTruthyText(rec.text).trim();
     if ((op !== "retire" && op !== "merge" && op !== "rewrite") || raw.length === 0 || why === "") {
       return null;
     }
@@ -402,7 +402,7 @@ export class MemoryCleanUp {
     );
     if (row === undefined) return `no proposal #${n} (run the memory routine first)`;
     const p = proposalOf(row);
-    const applied = `applied ${n}: ${p.op} ${idsText(p)}`;
+    const applied = `applied ${n}: ${p.op} ${proposalTargetsText(p)}`;
     return this.store.tx(() => {
       this.store.run("DELETE FROM proposal WHERE n = ?", n);
       if (p.op === "retire") {
@@ -415,7 +415,7 @@ export class MemoryCleanUp {
       }
       if (p.op === "rewrite") {
         if (!p.ids.every((i) => this.facts.isKept(i))) {
-          return `proposal #${n} is out of date: one of ${idsText(p)} changed`;
+          return `proposal #${n} is out of date: one of ${proposalTargetsText(p)} changed`;
         }
         this.rewrite(p.ids, p.text, p.why);
         return applied;
@@ -423,7 +423,7 @@ export class MemoryCleanUp {
       const src = this.topic(p.ids[0]);
       const dst = this.topic(p.ids[1]);
       if (!(src && dst) || src === dst) {
-        return `proposal #${n} is out of date: a topic of ${idsText(p)} is gone`;
+        return `proposal #${n} is out of date: a topic of ${proposalTargetsText(p)} is gone`;
       }
       this.merge(src, dst);
       return applied;
@@ -449,7 +449,7 @@ export class MemoryCleanUp {
       { text, kind, source: "inferred", role: "human", at, state: "kept", confirmed: true },
       about,
     );
-    for (const fact of ids) this.facts.close(new Who("human"), fact, why, created, at);
+    for (const fact of ids) this.facts.close(new Caller("human"), fact, why, created, at);
   }
 
   /** Topic `src` becomes `dst`: its facts move over, and its names become aliases of `dst`, so the old spelling still finds them. */
@@ -470,7 +470,7 @@ export class MemoryCleanUp {
     const merged = unique([
       ...aliasesOf(into.aliases),
       from.name,
-      parts(src).rest,
+      splitId(src).rest,
       ...aliasesOf(from.aliases),
     ]);
     this.store.run("UPDATE entity SET aliases = ? WHERE id = ?", JSON.stringify(merged), dst);

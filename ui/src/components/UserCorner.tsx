@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import type { RateLimit } from "../../../src/core/wire.ts";
-import { call } from "../api.ts";
+import { request } from "../api.ts";
 import { quotaLeft } from "../format.ts";
 import Icon from "./Icon.tsx";
 
@@ -41,7 +41,7 @@ export default function Me(p: {
               title="Sign out"
               aria-label="Sign out"
               onClick={() =>
-                call("/api/session", { method: "DELETE" }).then(() => location.reload())
+                request("/api/session", { method: "DELETE" }).then(() => location.reload())
               }
             >
               <Icon name="log-out" />

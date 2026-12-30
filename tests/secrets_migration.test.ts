@@ -128,14 +128,14 @@ test("test_the_stores_old_names_move_to_the_new_ones_with_a_backup_a_kept_new_va
         "gemini.api_key": {
           value: "AIza-old",
           updated_at: "2026-01-01",
-          verified_at: "2026-01-02",
+          verifiedAt: "2026-01-02",
         },
         "google.client_secret": {
           value: "GOCSPX-old",
           updated_at: "2026-01-01",
-          verified_at: null,
+          verifiedAt: null,
         },
-        "gmail.client_secret": { value: "GOCSPX-new", updated_at: "2026-02-01", verified_at: null },
+        "gmail.client_secret": { value: "GOCSPX-new", updated_at: "2026-02-01", verifiedAt: null },
       },
     };
     const home = homeWith({ "secrets.json": json(store) });
@@ -143,10 +143,7 @@ test("test_the_stores_old_names_move_to_the_new_ones_with_a_backup_a_kept_new_va
     const { result, secrets } = await migrate(home);
     assert.deepEqual(result.renamed.sort(), ["gemini.api_key", "google.client_secret"]);
     assert.equal(secrets.get("google.api_key"), "AIza-old");
-    assert.equal(
-      secrets.list().find((r) => r.name === "google.api_key")?.verified_at,
-      "2026-01-02",
-    );
+    assert.equal(secrets.list().find((r) => r.name === "google.api_key")?.verifiedAt, "2026-01-02");
     assert.equal(secrets.get("gmail.client_secret"), "GOCSPX-new"); // already kept: the old one is dropped
     assert.equal(secrets.get("gemini.api_key"), null);
     assert.equal(secrets.get("google.client_secret"), null);
@@ -167,7 +164,7 @@ test("test_the_tokens_of_the_json_files_and_the_sealed_sign_in_caches_move_and_t
   {
     const git = {
       on: true,
-      poll_interval_s: 60,
+      pollIntervalS: 60,
       hosts: {
         gitlab: {
           url: "https://gitlab.example",
@@ -189,7 +186,7 @@ test("test_the_tokens_of_the_json_files_and_the_sealed_sign_in_caches_move_and_t
           error: "",
         });
         assert.deepEqual(now.hosts.github, { url: "https://github.com", user: "bob", error: "" });
-        assert.deepEqual([now.on, now.poll_interval_s], [true, 60]);
+        assert.deepEqual([now.on, now.pollIntervalS], [true, 60]);
         assert.ok(!read(home, "git.json").includes("glpat"));
       },
     );
@@ -232,7 +229,7 @@ test("test_the_tokens_of_the_json_files_and_the_sealed_sign_in_caches_move_and_t
         gmail: { client_id: "g-id", tenant_id: "", client_secret: "GOCSPX-sec", owner: "me@gmail" },
       },
       on: true,
-      keep_days: 7,
+      keepDays: 7,
       mcp: { type: "http", url: "https://mcp.example/x", headers: { Authorization: "Bearer m" } },
       slack: "https://hooks.slack.com/services/T/B/H",
     };
@@ -248,7 +245,7 @@ test("test_the_tokens_of_the_json_files_and_the_sealed_sign_in_caches_move_and_t
         assert.equal(now.mailboxes.gmail.client_id, "g-id");
         assert.ok(!("client_secret" in now.mailboxes.gmail) && !("slack" in now));
         assert.deepEqual(now.mcp, { type: "http", url: "https://mcp.example/x" });
-        assert.deepEqual([now.keep_days, now.mailboxes.outlook.owner], [7, "me@corp"]);
+        assert.deepEqual([now.keepDays, now.mailboxes.outlook.owner], [7, "me@corp"]);
       },
     );
   }
@@ -313,7 +310,7 @@ test("test_a_sealed_value_that_cannot_be_read_is_reported_once_marked_and_its_fi
   {
     const git = {
       on: true,
-      poll_interval_s: 30,
+      pollIntervalS: 30,
       hosts: {
         gitlab: { url: "https://gitlab.com", sealed: b64("glpat-x"), user: "ann", error: "" },
       },

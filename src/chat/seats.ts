@@ -123,7 +123,7 @@ export const SEATS: Readonly<Record<Seat | "owner", SeatPolicy>> = {
 export const policyOf = (seat: Seat | null): SeatPolicy => SEATS[seat ?? "owner"];
 
 /** The model and effort of a cheap seat's turn, and of the inbox's own chat. */
-export const CHEAP: { readonly model: string; readonly effort: Effort } = {
+export const CHEAP_RUN: { readonly model: string; readonly effort: Effort } = {
   model: "haiku",
   effort: "low",
 };
@@ -133,7 +133,7 @@ export function modelFor(
   seat: Seat | null,
   wanted: { model: string; effort: Effort },
 ): { model: string; effort: Effort } {
-  return policyOf(seat).cheap ? CHEAP : wanted;
+  return policyOf(seat).cheap ? CHEAP_RUN : wanted;
 }
 
 /** How `mode` is asked of `seat`: never less than `exec` when it is held, or the repo is not trusted. */

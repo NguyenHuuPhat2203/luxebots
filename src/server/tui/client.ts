@@ -5,17 +5,17 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
-  ChannelMsg,
+  ChannelMessage,
   Chat,
   FeatureSummary,
   ForkBody,
   QueueView,
-  SlipMsg,
+  SlipMessage,
   SlipsBody,
   StatusBody,
   StopBody,
 } from "../../core/wire.ts";
-import { REPO_HEADER } from "../http.ts";
+import { PROJECT_HEADER } from "../http.ts";
 
 /** The controls a terminal acts on (C0 and C1) but a line break and a tab. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the controls are what it removes
@@ -95,7 +95,7 @@ export class Client {
 
   private headers(json = false): Record<string, string> {
     return {
-      [REPO_HEADER]: encodeURIComponent(this.repo),
+      [PROJECT_HEADER]: encodeURIComponent(this.repo),
       ...(json ? { "content-type": "application/json" } : {}),
     };
   }
@@ -158,7 +158,7 @@ export class Client {
     return this.post("/api/lobby/stop", { chat });
   }
 
-  async slips(): Promise<SlipMsg[]> {
+  async slips(): Promise<SlipMessage[]> {
     return (await this.get<SlipsBody>("/api/slips")).slips;
   }
 
@@ -175,7 +175,7 @@ export class Client {
     return this.post("/api/chats/fork", { channel, message });
   }
 
-  log(channel: string): Promise<ChannelMsg[]> {
+  log(channel: string): Promise<ChannelMessage[]> {
     return this.get(`/api/log?channel=${encodeURIComponent(channel)}`);
   }
 
@@ -206,7 +206,7 @@ export class Client {
    * takes. A 4xx at the first connect is no network trouble: `ready` rejects with why.
    */
   stream(
-    onMsg: (msg: ChannelMsg) => void,
+    onMsg: (msg: ChannelMessage) => void,
     up: (again: boolean) => void,
     down: () => void = () => {},
   ): Stream {
@@ -239,7 +239,7 @@ export class Client {
           up(seen);
           seen = true;
           lost = false;
-          for await (const data of events(res.body)) onMsg(parseServer(data) as ChannelMsg);
+          for await (const data of events(res.body)) onMsg(parseServer(data) as ChannelMessage);
         } catch {
           if (stop.signal.aborted) return;
         }

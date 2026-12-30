@@ -46,7 +46,7 @@ export type AlertEnv = {
 };
 
 /** Why desktop alerts cannot be turned on here, or null when they can. */
-export function noAlerts(env: AlertEnv): string | null {
+export function whyAlertsUnavailable(env: AlertEnv): string | null {
   if (env.permission === null) return "This browser has no notifications.";
   if (!env.secure) return "Needs https or localhost.";
   if (env.broke) return "This browser cannot show notifications from a page.";
@@ -57,4 +57,4 @@ export function noAlerts(env: AlertEnv): string | null {
 /** Whether alerts are on in fact: chosen (`stored`), usable, and the browser's permission is granted (a permission reset to
  *  "Ask" shows off, though the choice is kept). */
 export const alertsOn = (stored: boolean, env: AlertEnv): boolean =>
-  stored && noAlerts(env) === null && env.permission === "granted";
+  stored && whyAlertsUnavailable(env) === null && env.permission === "granted";

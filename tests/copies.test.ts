@@ -4,14 +4,14 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { test } from "node:test";
 import type { BrainRequest } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
 import { GitConfig } from "../src/core/git_config.ts";
 import { memoryDir } from "../src/core/home.ts";
 import type { ChangeData, Chat, StatusBody } from "../src/core/wire.ts";
 import { FakeGitHost } from "../src/integrations/git_host.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { AUTO, Writer } from "./support/writer.ts";
+import { AUTO, ScriptedWriter } from "./support/writer.ts";
 
 const CHAT = "web:0000000a";
 
@@ -25,11 +25,13 @@ function git(cwd: string, ...args: string[]): string {
 const LONG = `and ${"every other button ".repeat(12)}too`; // more than a chat's title keeps
 
 /** A developer that keeps what each of its runs was asked and where. */
-class Watched extends Writer {
+class Watched extends ScriptedWriter {
   readonly runs: BrainRequest[] = [];
 
-  override async run(...args: Parameters<Writer["run"]>): ReturnType<Writer["run"]> {
-    if (args[0].claude_code) this.runs.push(args[0]);
+  override async run(
+    ...args: Parameters<ScriptedWriter["run"]>
+  ): ReturnType<ScriptedWriter["run"]> {
+    if (args[0].claudeCode) this.runs.push(args[0]);
     const done = await super.run(...args);
     return { ...done, tail: `t${this.runs.length}` }; // where a fork continues from
   }
@@ -50,7 +52,7 @@ async function setUp() {
     mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
     writeFileSync(path.join(repo, file), text);
   };
-  put(FILE, AUTO);
+  put(CHECKS_FILE, AUTO);
   put("a.txt", "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\n");
   put("gone.txt", "bye\r\n");
   git(repo, "add", "-A");
@@ -119,7 +121,7 @@ test("test_a_task_in_its_own_copy_leaves_the_folder_alone_until_its_human_brings
     assert.match(copy.branch, /^luxebots\/task-[0-9a-f]{4}-doi-mau-nut$/);
     const [run] = e.brain.runs;
     assert.equal(run.cwd, copy.dir);
-    assert.ok(run.system_prompt.includes(e.repo)); // told whose folder the other one is
+    assert.ok(run.systemPrompt.includes(e.repo)); // told whose folder the other one is
     assert.equal(memoryDir(copy.dir), memoryDir(e.repo)); // one memory for the project
     assert.equal(git(e.repo, "status", "--porcelain"), before);
     assert.ok(!existsSync(path.join(copy.dir, "mine.txt")));

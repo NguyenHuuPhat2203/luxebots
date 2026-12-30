@@ -7,11 +7,11 @@ import { Secrets } from "../src/core/secrets.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
-import type { Out } from "../src/server/chat_apps/outbox.ts";
+import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
 import { SlackChat } from "../src/server/chat_apps/slack_chat.ts";
 import { type Handle, sleep, spawn } from "../src/std/aio.ts";
-import { OSError } from "../src/std/compat.ts";
-import { handApp, until, waiting } from "./support/hand.ts";
+import { OperatingSystemError } from "../src/std/compat.ts";
+import { eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
 import { tmpDir } from "./support/helpers.ts";
 import { SlackProbe } from "./support/probes.ts";
 import {
@@ -331,7 +331,8 @@ test("test_slash_lux_is_a_command_typed_in_the_bots_dm_refused_elsewhere_and_run
     await dc.command("allow U0THREE");
     const call = rest.call.bind(rest);
     rest.call = async (method, params) => {
-      if (method === "conversations.open") throw new OSError("Slack answered 500 down");
+      if (method === "conversations.open")
+        throw new OperatingSystemError("Slack answered 500 down");
       return call(method, params);
     };
     await feed(dc, "slash_commands", lux("D0THREE", "U0THREE"));
@@ -383,7 +384,8 @@ test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_second
   const call = rest.call.bind(rest);
   let failing = true;
   rest.call = async (method, params) => {
-    if (method === "chat.update" && failing) throw new OSError("Slack unreachable: down");
+    if (method === "chat.update" && failing)
+      throw new OperatingSystemError("Slack unreachable: down");
     return call(method, params);
   };
   next.text = "ab";
@@ -403,7 +405,7 @@ test("test_the_stop_button_stops_for_an_allowed_user_alone_and_a_click_runs_whil
   const [dc, rest] = bridge(dir, p, [ME, MEMBER]);
   let aborted = 0;
   // a turn handle with only what `stop` touches
-  const turn = { done: false, abort: () => aborted++ } as unknown as Out["turn"];
+  const turn = { done: false, abort: () => aborted++ } as unknown as ChatOutbox["turn"];
   dc.box(CHAT).turn = turn;
   await feed(dc, "interactive", press("stop", { user: { id: "U999" } }));
   assert.equal(aborted, 0);
@@ -655,19 +657,20 @@ test("test_a_slip_whose_edit_failed_stays_a_decided_one_is_forgotten_and_the_sam
     channel: fid,
     gate: "spec",
     text: "t",
-    task_id: null,
+    taskId: null,
   });
   {
     // a failed edit leaves the slip and a second click decides once
     const [dc, rest] = bridge(dir, p, [ME]);
-    const out = Object.assign(dc.box(CHAT), { slips: [[p, ask("f1")]] as Out["slips"] });
+    const out = Object.assign(dc.box(CHAT), { slips: [[p, ask("f1")]] as ChatOutbox["slips"] });
     await dc.flush(CHAT, out);
     const approve = slipButtons(rest)[0].action_id;
 
     const call = rest.call.bind(rest);
     let failing = true;
     rest.call = async (method, params) => {
-      if (failing && method === "chat.update") throw new OSError("Slack unreachable: late");
+      if (failing && method === "chat.update")
+        throw new OperatingSystemError("Slack unreachable: late");
       return call(method, params);
     };
     await feed(dc, "interactive", press(approve));
@@ -684,7 +687,7 @@ test("test_a_slip_whose_edit_failed_stays_a_decided_one_is_forgotten_and_the_sam
     // a decided slip is forgotten and a new token clears what is kept
     const home = tmpDir();
     const [dc, rest] = bridge(home, p, [ME]);
-    const out = Object.assign(dc.box(CHAT), { slips: [[p, ask("f1")]] as Out["slips"] });
+    const out = Object.assign(dc.box(CHAT), { slips: [[p, ask("f1")]] as ChatOutbox["slips"] });
     await dc.flush(CHAT, out);
     assert.deepEqual(dc.held(), [1, 0]); // its message is kept while it waits
     await feed(dc, "interactive", press(slipButtons(rest)[0].action_id));
@@ -714,11 +717,11 @@ test("test_a_slip_whose_edit_failed_stays_a_decided_one_is_forgotten_and_the_sam
     // the same bot reconnected keeps its open slips and their messages
     const [dc, rest] = bridge(tmpDir(), p, [ME]);
     await dc.command("token xapp-1-good xoxb-1-good"); // the bot is known now
-    const out = Object.assign(dc.box(CHAT), { slips: [[p, ask("f1")]] as Out["slips"] });
+    const out = Object.assign(dc.box(CHAT), { slips: [[p, ask("f1")]] as ChatOutbox["slips"] });
     await dc.flush(CHAT, out);
     const first = slipButtons(rest)[0].action_id;
     await feed(dc, "interactive", press(first)); // f1 is decided before the reconnect
-    out.slips.push(...([[p, ask("f2")]] as Out["slips"]));
+    out.slips.push(...([[p, ask("f2")]] as ChatOutbox["slips"]));
     await dc.flush(CHAT, out);
     const open = slipButtons(rest)[0].action_id; // f2 is open
     assert.deepEqual(dc.held(), [1, 1]);
@@ -754,7 +757,7 @@ test("test_a_slip_whose_edit_failed_stays_a_decided_one_is_forgotten_and_the_sam
 });
 
 test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not_dropped", async () => {
-  const { dir, repo, project: p, brain, turn } = handApp();
+  const { dir, repo, project: p, brain, turn } = toolCallerApp();
   writeFileSync(path.join(repo, "a.txt"), "old");
   const [dc, rest] = bridge(dir, p, [ME]);
   dc.startPumps();
@@ -774,7 +777,7 @@ test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not
       why: "that slip is not waiting any more; /lux approve or /lux reject answers what waits now",
     },
   });
-  assert.equal(waiting(p, "change").length, 1);
+  assert.equal(waitingSlips(p, "change").length, 1);
   assert.equal(brain.asked.length, 2); // the reason did not send the developer back
 });
 
@@ -877,7 +880,7 @@ test("test_the_two_slack_tokens_are_followed_together_once_both_are_in_the_store
     secrets.set("slack.app_token", "xapp-1-good");
     await dc.adopted();
     assert.deepEqual([dc.status().connected, dc.status().name], [true, "crewbot"]);
-    await until(() => socket.appTokens.length >= 1);
+    await eventually(() => socket.appTokens.length >= 1);
     assert.deepEqual(socket.appTokens, ["xapp-1-good"]);
 
     secrets.drop("slack.app_token"); // either one missing stops the bot
@@ -888,7 +891,7 @@ test("test_the_two_slack_tokens_are_followed_together_once_both_are_in_the_store
     // what `/slack token` writes is both tokens in one write: one connection, not two
     await dc.command("token xapp-2-good xoxb-2-good");
     await dc.adopted();
-    await until(() => socket.appTokens.length >= 2);
+    await eventually(() => socket.appTokens.length >= 2);
     assert.deepEqual(socket.appTokens, ["xapp-1-good", "xapp-2-good"]);
   } finally {
     stop.abort();
@@ -908,12 +911,12 @@ test("test_the_socket_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_se
   assert.equal(socket.made, 1);
   assert.deepEqual(socket.appTokens, ["xapp-1-A0APP-good"]);
   assert.equal(socket.feed?.("events_api", dm(ME, "sửa lỗi đăng nhập")), undefined);
-  await until(() => JSON.stringify(rest.calls).includes("xong")); // the outbox is sent once a second
+  await eventually(() => JSON.stringify(rest.calls).includes("xong")); // the outbox is sent once a second
   assert.ok(JSON.stringify(rest.calls).includes("xong"), dc.error);
 
   // a new token: the old session ends and a new one opens
   await dc.command("token xapp-2-good xoxb-2-good");
-  await until(() => socket.made >= 2);
+  await eventually(() => socket.made >= 2);
   assert.equal(socket.made, 2);
   assert.equal(socket.closed, 1);
   assert.equal(socket.appTokens[1], "xapp-2-good");
@@ -929,7 +932,7 @@ test("test_the_socket_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_se
   // a token change while a drop is being retried: the new session opens (not a refused token)
   (socket.last as Session).error = "closed 1006, reconnecting";
   await dc.command("token xapp-3-good xoxb-3-good");
-  await until(() => socket.made >= 3);
+  await eventually(() => socket.made >= 3);
   assert.equal(socket.made, 3);
   assert.ok(!dc.error.startsWith("gateway: closed"));
 
@@ -1144,7 +1147,10 @@ test("test_in_a_work_channel_only_allowed_users_talk_and_only_the_owner_answers_
 
   // Stop in a work channel works for allowed users, ignored for guests
   let aborted = 0;
-  dc.box(threadChat).turn = { done: false, abort: () => aborted++ } as unknown as Out["turn"];
+  dc.box(threadChat).turn = {
+    done: false,
+    abort: () => aborted++,
+  } as unknown as ChatOutbox["turn"];
   await feed(dc, "interactive", {
     type: "block_actions",
     user: { id: GUEST },
@@ -1214,10 +1220,13 @@ test("test_guest_limits_cap_concurrent_threads_and_images_and_pass_download_limi
 // -- Native streaming API (`chat.startStream` / `appendStream` / `stopStream`) ------------
 
 /** A running turn of `chat` whose first text is streaming; `stopped.aborted` counts its Stop. */
-async function streamedTurn(dc: SlackProbe, chat: string): Promise<[Out, { aborted: number }]> {
+async function streamedTurn(
+  dc: SlackProbe,
+  chat: string,
+): Promise<[ChatOutbox, { aborted: number }]> {
   const stopped = { aborted: 0 };
   const out = dc.box(chat);
-  out.turn = { done: false, abort: () => stopped.aborted++ } as unknown as Out["turn"];
+  out.turn = { done: false, abort: () => stopped.aborted++ } as unknown as ChatOutbox["turn"];
   out.text = "Hello";
   await dc.flush(chat, out);
   return [out, stopped];
@@ -1310,7 +1319,7 @@ test("test_native_streaming_starts_appends_and_stops_a_stream_with_its_own_stop_
     await feed(dc, "interactive", stopIn(ts, "2100.1"));
     assert.equal(stopped.aborted, 1);
 
-    out.turn = { done: true } as unknown as Out["turn"]; // the turn ended
+    out.turn = { done: true } as unknown as ChatOutbox["turn"]; // the turn ended
     await dc.flush(THREAD, out);
     assert.deepEqual(rest.to("chat.delete"), [{ channel: CHAN, ts }]);
   }
@@ -1321,7 +1330,7 @@ test("test_native_streaming_starts_appends_and_stops_a_stream_with_its_own_stop_
     rest.failDelete = true;
     const [out] = await streamedTurn(dc, THREAD);
     const ts = rest.ts.get(rest.posts()[0]) as string;
-    out.turn = { done: true } as unknown as Out["turn"];
+    out.turn = { done: true } as unknown as ChatOutbox["turn"];
     await dc.flush(THREAD, out);
     const edited = rest.updates().find((u) => u.ts === ts);
     assert.equal(edited?.blocks.length, 1); // the text alone
@@ -1342,7 +1351,7 @@ test("test_native_streaming_starts_appends_and_stops_a_stream_with_its_own_stop_
     rest.streaming = true;
     const call = rest.call.bind(rest);
     rest.call = async (method, params) => {
-      if (method === "chat.postMessage") throw new OSError("Slack answered 500 down");
+      if (method === "chat.postMessage") throw new OperatingSystemError("Slack answered 500 down");
       return call(method, params);
     };
     const out = dc.box(THREAD);

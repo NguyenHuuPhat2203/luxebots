@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { skillWriter } from "../src/agents/lobby_agents.ts";
 import { Entities } from "../src/memory/entities.ts";
 import { Facts } from "../src/memory/facts.ts";
-import { Memory, Who } from "../src/memory/index.ts";
-import { Store } from "../src/memory/memory_store.ts";
+import { Caller, Memory } from "../src/memory/index.ts";
+import { MemoryStore } from "../src/memory/memory_store.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 /** Rows of a query on the graph's file, read through a second connection. */
@@ -22,7 +22,7 @@ function query(tmp: string, sql: string, ...p: (string | number)[]): unknown[][]
 
 const A = "aaaaaaaa";
 const B = "bbbbbbbb";
-const DEV = new Who("developer", { chat: "web:1" });
+const DEV = new Caller("developer", { chat: "web:1" });
 
 function graph(tmp: string): Memory {
   const repo = path.join(tmp, "repo");
@@ -56,14 +56,14 @@ test("test_retirements_are_cleared_or_handed_to_the_human", () => {
     about: ["src/api.py:1"],
     source: "read",
   }); // #1, kept
-  const writer = new Who("software-engineer", { feature: A, task: "t1", gated: true });
+  const writer = new Caller("software-engineer", { feature: A, task: "t1", gated: true });
   g.agents.remember(writer, {
     text: "limit is raised",
     kind: "project",
     about: ["src/api.py"],
     source: "read",
   }); // #2, A's, pending
-  const asker = new Who("software-engineer", { feature: B, task: "t1", gated: true });
+  const asker = new Caller("software-engineer", { feature: B, task: "t1", gated: true });
   g.agents.forget(asker, 1, "the limit moved", 2); // B asks to retire #1 in favour of #2
   assert.deepEqual(retiring(tmp), [1]);
   g.harness.dropFeature(A); // A is discarded: #2 is gone, so nothing may wait for it
@@ -82,7 +82,7 @@ test("test_retirements_are_cleared_or_handed_to_the_human", () => {
     confirmed: false,
   };
   const id = facts.add(rec, about);
-  const who = new Who("software-engineer", { feature: A, task: "t1", gated: true });
+  const who = new Caller("software-engineer", { feature: A, task: "t1", gated: true });
   const requested = () => store.one<{ r: string | null }>("SELECT retiring AS r FROM fact").r;
   facts.close(who, id, "moved", null, 5);
   const [waiting] = facts.retireRequests(A, "t1");
@@ -91,7 +91,7 @@ test("test_retirements_are_cleared_or_handed_to_the_human", () => {
   assert.equal(waiting.request.feature, A); // the request it was handed is not changed
   assert.equal(
     requested(),
-    '{"feature":"","task":"t1","why":"moved","by":"software-engineer","replaced_by":null,"at":5}',
+    '{"feature":"","task":"t1","why":"moved","by":"software-engineer","replacedBy":null,"at":5}',
   );
   assert.deepEqual(facts.retireRequests(A, "t1"), []);
   assert.deepEqual(
@@ -112,7 +112,7 @@ function core(tmp: string) {
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
-  const store = new Store(path.join(tmp, "memory.db"));
+  const store = new MemoryStore(path.join(tmp, "memory.db"));
   const entities = new Entities(store, repo);
   return { store, entities, facts: new Facts(store, entities) };
 }

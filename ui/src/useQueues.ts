@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { QueuedMsg, QueueView } from "../../src/core/wire.ts";
+import type { QueuedMessage, QueueView } from "../../src/core/wire.ts";
 import {
   dropOldQueues,
   dropRead,
@@ -76,8 +76,8 @@ export function useQueues(
     giveBack: (
       chat: string,
       snap: QueueState,
-      back: readonly QueuedMsg[],
-      follow: readonly QueuedMsg[],
+      back: readonly QueuedMessage[],
+      follow: readonly QueuedMessage[],
     ) =>
       change(chat, (q) => {
         const out = giveBack(q, snap, back, follow);

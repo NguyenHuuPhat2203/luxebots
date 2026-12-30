@@ -6,13 +6,13 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
 import { memoryDir } from "../src/core/home.ts";
 import { hash } from "../src/core/notes_journal.ts";
-import { type Memory, Who } from "../src/memory/index.ts";
+import { Caller, type Memory } from "../src/memory/index.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are JSON, read by key
 type Json = Record<string, any>;
 
-const DEV = new Who("developer", { chat: "web:1" });
+const DEV = new Caller("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
 
 /** The facts of these tests: a feature, a rejected change, two things the agents learned. */
@@ -51,7 +51,7 @@ async function memoryClient() {
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
-  const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "" }));
+  const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "" }));
   const { app, project } = personalApp(tmp, brain);
   assert.ok(project.memory);
   seed(project.memory);
@@ -124,7 +124,7 @@ test("test_the_memory_command_and_api_show_list_forget_delete_and_export_facts",
 
 /** The server over a bare project in a temp folder. */
 async function client() {
-  const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "" }));
+  const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "" }));
   const { app, project } = personalApp(tmpDir(), brain);
   const server = await startServer(app);
   const send = (method: string, route: string, body?: unknown) =>

@@ -13,20 +13,26 @@ import {
   type BrainResult,
   newTraceEvent,
   PDF,
-  type Trace,
+  type TraceListener,
   type Usage,
 } from "../core/domain.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { viewOf } from "../repo/widgets.ts";
 import { which } from "../std/compat.ts";
-import { type Brain, BrainError, clipText, type Route, SNIPPET } from "./brain.ts";
+import {
+  type Brain,
+  BrainError,
+  clipText,
+  type ProviderRoute,
+  TRACE_SNIPPET_CHARS,
+} from "./brain.ts";
 import {
   CliBrain,
   conclude,
   type Engine,
   type Fold,
   type Launch,
-  type Plan,
+  type ProcessPlan,
   parseEvent,
   READ_ONLY_NOTES,
   scrubbing,
@@ -75,7 +81,7 @@ export class CodexBrain extends CliBrain {
     this.secrets = secrets;
   }
 
-  protected override plan({ request, resume, prompt, tmp, trace }: Launch): Plan {
+  protected override plan({ request, resume, prompt, tmp, trace }: Launch): ProcessPlan {
     // the key, when one is kept, wins over the CLI's own sign-in; without one, never a stray env key
     const { CODEX_API_KEY: _, ...env } = process.env;
     const key = this.secrets.get(OPENAI_KEY);
@@ -85,7 +91,7 @@ export class CodexBrain extends CliBrain {
       env: key === null ? env : { ...env, CODEX_API_KEY: key },
       stdin: prompt,
       scrub,
-      run: new Run(request.output_schema !== null, trace, scrub),
+      run: new CodexFold(request.outputSchema !== null, trace, scrub),
     };
   }
 
@@ -101,14 +107,14 @@ export class CodexBrain extends CliBrain {
       "-c",
       `model_reasoning_effort="${request.effort === "max" ? "xhigh" : request.effort}"`,
     );
-    if (request.output_schema !== null) {
+    if (request.outputSchema !== null) {
       const schema = path.join(tmp, "schema.json");
-      writeFileSync(schema, JSON.stringify(request.output_schema), "utf8");
+      writeFileSync(schema, JSON.stringify(request.outputSchema), "utf8");
       argv.push("--output-schema", schema);
     }
-    const pictures = request.images.filter((i) => i.media_type !== PDF); // `notes` says that a PDF is not read
+    const pictures = request.images.filter((i) => i.mediaType !== PDF); // `notes` says that a PDF is not read
     pictures.forEach((img, i) => {
-      const ext = img.media_type.slice(img.media_type.lastIndexOf("/") + 1) || "png";
+      const ext = img.mediaType.slice(img.mediaType.lastIndexOf("/") + 1) || "png";
       const file = path.join(tmp, `image${i}.${ext}`);
       writeFileSync(file, Buffer.from(img.data, "base64"));
       argv.push("-i", file);
@@ -145,24 +151,28 @@ interface CodexItem {
 }
 
 type Phase = "started" | "completed";
-type Took = () => { duration_ms?: number };
+type Took = () => { durationMs?: number };
 /** What an item of one kind shows in one phase: `took` is how long since it started (once). */
 type Show = (item: CodexItem, call: string | null, took: Took) => void;
 
 /** Folds the JSONL events of one run into a result, tracing the visible ones. */
-class Run implements Fold {
+class CodexFold implements Fold {
   private thread: string | null = null;
   private text = "";
   private failed: string | null = null;
   private lastError = "";
   private done = false;
   private usage: Usage | null = null; // null: no turn completed
-  private readonly trace: Trace;
+  private readonly trace: TraceListener;
   private readonly began = new Map<string, number>(); // call -> when its item started (no clock in the item)
   private readonly structured: boolean;
   private readonly scrub: (text: string) => string;
 
-  constructor(structured: boolean, trace: Trace | undefined, scrub: (text: string) => string) {
+  constructor(
+    structured: boolean,
+    trace: TraceListener | undefined,
+    scrub: (text: string) => string,
+  ) {
     this.structured = structured;
     this.trace = trace ?? (() => undefined);
     this.scrub = scrub;
@@ -184,9 +194,9 @@ class Run implements Fold {
       const cached = u.cached_input_tokens || 0;
       this.usage = {
         input: (u.input_tokens || 0) - cached,
-        cache_read: cached,
-        cache_write: 0,
-        cache_write_1h: 0,
+        cacheRead: cached,
+        cacheWrite: 0,
+        cacheWrite1h: 0,
         output: u.output_tokens || 0,
         context: 0,
       };
@@ -206,7 +216,7 @@ class Run implements Fold {
     mcp_tool_call: {
       started: (item, call) =>
         this.use(`${item.server}.${item.tool}`, call, {
-          text: String(item.arguments || "").slice(0, SNIPPET),
+          text: String(item.arguments || "").slice(0, TRACE_SNIPPET_CHARS),
           input: argsOf(item.arguments),
         }),
       completed: (item, call, took) => this.mcpDone(item, call, took),
@@ -230,10 +240,10 @@ class Run implements Fold {
 
   private item(completed: boolean, item: CodexItem): void {
     const call = item.id ?? null;
-    const took = (): { duration_ms?: number } => {
+    const took = (): { durationMs?: number } => {
       const t0 = call === null ? undefined : this.began.get(call);
       if (call !== null) this.began.delete(call);
-      return t0 === undefined ? {} : { duration_ms: Math.round(performance.now() - t0) };
+      return t0 === undefined ? {} : { durationMs: Math.round(performance.now() - t0) };
     };
     if (!completed && call !== null) this.began.set(call, performance.now());
     this.items[item.type ?? ""]?.[completed ? "completed" : "started"]?.(item, call, took);
@@ -277,8 +287,8 @@ class Run implements Fold {
     const { text, ...clip } = clipText(whole, "tail");
     const view = viewOf(item.command || "", whole);
     const input = {
-      ...(item.exit_code != null && item.exit_code !== 0 ? { is_error: true } : {}),
-      ...(item.exit_code != null ? { exit_code: item.exit_code } : {}),
+      ...(item.exit_code != null && item.exit_code !== 0 ? { isError: true } : {}),
+      ...(item.exit_code != null ? { exitCode: item.exit_code } : {}),
       ...took(),
       ...clip,
       ...(view === null ? {} : { view }),
@@ -301,7 +311,7 @@ class Run implements Fold {
       .join("\n");
     const failed = item.error != null;
     const { text, ...clip } = clipText(failed ? (item.error?.message ?? "") : said, "head");
-    const input = { ...(failed ? { is_error: true } : {}), ...took(), ...clip };
+    const input = { ...(failed ? { isError: true } : {}), ...took(), ...clip };
     const tool = `${item.server}.${item.tool}`;
     this.trace(newTraceEvent({ kind: "tool_result", text, input, call, tool }));
   }
@@ -319,26 +329,26 @@ class Run implements Fold {
       try {
         structured = JSON.parse(this.text);
       } catch {
-        error = `codex returned no JSON: ${this.text.slice(0, SNIPPET)}`;
+        error = `codex returned no JSON: ${this.text.slice(0, TRACE_SNIPPET_CHARS)}`;
       }
     }
     // a ChatGPT plan reports no price. ponytail: an API key's run is not priced either; a price
     // table per model (as `antigravity.ts` has) once the key is used for more than a review
     return conclude({
       trace: this.trace,
-      session_id: PREFIX + this.thread,
+      sessionId: PREFIX + this.thread,
       text: this.text,
       structured,
       error,
       usage: this.usage,
-      cost_usd: 0.0,
+      costUsd: 0.0,
       ms,
     });
   }
 }
 
 /** OpenAI as `ByModel` routes to it: `openai[/<model>]`, its sessions `openai:<thread>`; null: not on this server. */
-export const openaiRoute = (brain: Brain | null): Route => ({
+export const openaiRoute = (brain: Brain | null): ProviderRoute => ({
   name: "OpenAI",
   owns: isOpenAI,
   prefix: PREFIX,

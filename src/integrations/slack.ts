@@ -4,7 +4,13 @@
  * back. The URL is the secret (whoever holds it can post to that channel): it is kept in the
  * harness's home and never echoed.
  */
-import { errorText, isOSError, OSError, reason, ValueError } from "../std/compat.ts";
+import {
+  errorText,
+  InvalidValueError,
+  isOSError,
+  networkFailureText,
+  OperatingSystemError,
+} from "../std/compat.ts";
 
 const PREFIX = "https://hooks.slack.com/services/";
 
@@ -14,7 +20,7 @@ const PREFIX = "https://hooks.slack.com/services/";
  */
 export function check(url: string): string {
   if (!url.startsWith(PREFIX)) {
-    throw new ValueError(`not a Slack incoming webhook (those start with ${PREFIX})`);
+    throw new InvalidValueError(`not a Slack incoming webhook (those start with ${PREFIX})`);
   }
   return url;
 }
@@ -40,12 +46,12 @@ export async function post(
       signal: AbortSignal.timeout(20_000),
     });
   } catch (e) {
-    if (e instanceof ValueError) throw e;
+    if (e instanceof InvalidValueError) throw e;
     // The URL is the secret: a network error is reported without it.
-    throw new OSError(`Slack unreachable: ${reason(e)}`);
+    throw new OperatingSystemError(`Slack unreachable: ${networkFailureText(e)}`);
   }
   const said = (await res.text()).trim().slice(0, 200);
-  if (!res.ok) throw new OSError(`Slack answered ${res.status} ${said}`.trim());
+  if (!res.ok) throw new OperatingSystemError(`Slack answered ${res.status} ${said}`.trim());
 }
 
 /** What posts to a channel: `post`, or a stand-in (tests). */
@@ -64,7 +70,7 @@ export async function deliver(
   try {
     await send(url, text);
   } catch (e) {
-    if (!(isOSError(e) || e instanceof ValueError)) throw e;
+    if (!(isOSError(e) || e instanceof InvalidValueError)) throw e;
     failed(errorText(e));
   }
 }

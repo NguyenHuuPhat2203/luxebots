@@ -32,8 +32,8 @@ const MEMORY = ["recall", "remember", "forget", "search_chats", "read_pdf", "sho
 async function lentFor(mode: EditorTools | undefined, env?: string) {
   const dir = realpathSync.native(tmpDir());
   const brain = new FakeBrain(
-    newBrainResult({ session_id: "s-route", text: "", structured: ROUTE }),
-    newBrainResult({ session_id: "s-dev", text: "done" }),
+    newBrainResult({ sessionId: "s-route", text: "", structured: ROUTE }),
+    newBrainResult({ sessionId: "s-dev", text: "done" }),
   );
   const { app } = personalApp(dir, brain, { repo: dir, editorTools: mode });
   const server = await startServer(app);
@@ -80,7 +80,7 @@ test("test_the_editor_lends_reads_together_and_edits_one_at_a_time_and_names_the
     const offered = names.map((n) => ({ type: "function", function: { name: n, parameters: {} } }));
     const kit = toolkit(new Bridge(), offered, "mcp");
     assert.ok(kit !== null);
-    assert.deepEqual(Object.fromEntries(kit.functions.map((f) => [f.name, f.read_only])), {
+    assert.deepEqual(Object.fromEntries(kit.functions.map((f) => [f.name, f.readOnly])), {
       read_file: true,
       grep_search: true,
       list_dir: true,

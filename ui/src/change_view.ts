@@ -1,5 +1,5 @@
 // What the Changes pane reads and when it asks again: pure, no React and no DOM, so node checks it (tests/ui/change_view.test.ts).
-import type { SlipMsg, ChangeBody, ChannelMsg } from "../../src/core/wire.ts";
+import type { SlipMessage, ChangeBody, ChannelMessage } from "../../src/core/wire.ts";
 import { Latest } from "./api.ts";
 import type { DiffLine } from "./blocks.ts";
 
@@ -8,7 +8,7 @@ export type Change = NonNullable<ChangeBody["change"]>;
 
 /** Whether `m` may have changed the open change of `chat`: its turn starts or ends, its slip comes or goes (an `ask` or a
  *  `decision` of kind `change`), or a tool wrote a file (the `diff` of an Edit or a Write result). */
-export function touches(m: ChannelMsg, chat: string): boolean {
+export function touches(m: ChannelMessage, chat: string): boolean {
   if (m.channel !== chat) return false;
   switch (m.type) {
     case "turn":
@@ -55,7 +55,7 @@ export function fileNotes(f: {
 
 /** The slip of the chat's change among the slips waiting, the one the row of the pane opens; undefined when it is not there
  *  (the change says it waits a moment before the slip reaches the page). */
-export const changeSlip = (slips: readonly SlipMsg[], chat: string) =>
+export const changeSlip = (slips: readonly SlipMessage[], chat: string) =>
   slips.find((a) => a.kind === "change" && a.channel === chat);
 
 /** A line of a diff with its number: `n` in the file as it is now, or as it was for a line taken away (`side` "old"); a

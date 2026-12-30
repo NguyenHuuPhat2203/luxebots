@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { centred, fitBox, readBox, SIDE, sideWidth } from "../../ui/src/floating_window.ts";
+import {
+  centred,
+  fitBox,
+  readBox,
+  sideWidth,
+  TASK_LIST_WIDTH,
+} from "../../ui/src/floating_window.ts";
 
 test("test_a_window_stays_whole_in_the_page_under_the_bar_and_a_broken_save_is_none", () => {
   const page = { w: 1000, h: 700 };
@@ -14,9 +20,9 @@ test("test_a_window_stays_whole_in_the_page_under_the_bar_and_a_broken_save_is_n
   for (const raw of [null, "", "{", "3", "[]", '{"x":1}', '{"x":1,"y":1,"w":0,"h":5}', "null"])
     assert.equal(readBox(raw), null, String(raw));
   assert.deepEqual([100, 400.4, 9000, Number.NaN].map(sideWidth), [
-    SIDE.least,
+    TASK_LIST_WIDTH.least,
     400,
-    SIDE.most,
-    SIDE.start,
+    TASK_LIST_WIDTH.most,
+    TASK_LIST_WIDTH.start,
   ]);
 });

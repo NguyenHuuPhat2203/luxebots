@@ -15,7 +15,7 @@ test("test_the_human_their_quota_and_a_projects_tile_are_named_in_few_words", ()
   assert.equal(left(null, 0.5), "50% of the quota left");
   assert.deepEqual([left("five_hour", null), quotaLeft(null)], ["", ""]);
   const at = new Date(2026, 0, 1, 9, 5).getTime() / 1000;
-  assert.equal(quotaLeft({ status: "rejected", resets_at: at }), "Limit reached, back at 9:05");
+  assert.equal(quotaLeft({ status: "rejected", resetsAt: at }), "Limit reached, back at 9:05");
   assert.equal(quotaLeft({ status: "rejected" }), "Limit reached");
   const TILES = {
     "D:\\code\\shop-web": "SW",

@@ -10,15 +10,15 @@ import { chatSource } from "../src/core/uilog.ts";
 import { LOCAL, type User, Users } from "../src/core/users.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { BadRequest, REPO_HEADER, Req } from "../src/server/http.ts";
+import { BadRequest, PROJECT_HEADER, Req } from "../src/server/http.ts";
 import { resolveReal } from "../src/std/compat.ts";
 import { companyApp, personalApp, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 
@@ -50,8 +50,8 @@ test("test_projects_are_built_once_picked_by_the_header_and_picked_up_at_start",
     cutOff(first, "F1");
     cutOff(second, "F2");
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s-1", text: "", structured: SPEC }),
-      newBrainResult({ session_id: "s-2", text: "", structured: SPEC }),
+      newBrainResult({ sessionId: "s-1", text: "", structured: SPEC }),
+      newBrainResult({ sessionId: "s-2", text: "", structured: SPEC }),
     );
     const { app, projects } = personalApp(dir, brain, { repo: first });
     assert.deepEqual(
@@ -119,16 +119,22 @@ test("test_projects_are_built_once_picked_by_the_header_and_picked_up_at_start",
     mkdirSync(a);
     mkdirSync(b);
     assert.equal(projects.of(asked({})), project); // no header: what the web UI shows
-    assert.equal(projects.of(asked({ [REPO_HEADER]: "" })), project);
-    const inA = projects.of(asked({ [REPO_HEADER]: encodeURIComponent(a) }));
+    assert.equal(projects.of(asked({ [PROJECT_HEADER]: "" })), project);
+    const inA = projects.of(asked({ [PROJECT_HEADER]: encodeURIComponent(a) }));
     assert.equal(inA, projects.for("", realpathSync.native(a)));
     assert.notEqual(inA, project);
-    assert.notEqual(projects.of(asked({ [REPO_HEADER]: encodeURIComponent(b) })), inA);
-    assert.equal(projects.of(asked({ [REPO_HEADER]: a })), inA); // a path sent as it is, no `%` in it
-    assert.equal(projects.of(asked({ [REPO_HEADER]: encodeURIComponent(project.repo) })), project);
+    assert.notEqual(projects.of(asked({ [PROJECT_HEADER]: encodeURIComponent(b) })), inA);
+    assert.equal(projects.of(asked({ [PROJECT_HEADER]: a })), inA); // a path sent as it is, no `%` in it
+    assert.equal(
+      projects.of(asked({ [PROJECT_HEADER]: encodeURIComponent(project.repo) })),
+      project,
+    );
     assert.equal(projects.current(""), project); // the web UI shows what it showed
-    assert.throws(() => projects.of(asked({ [REPO_HEADER]: path.join(dir, "none") })), BadRequest);
-    assert.throws(() => projects.of(asked({ [REPO_HEADER]: "a/b" })), /not a full path: a\/b/);
+    assert.throws(
+      () => projects.of(asked({ [PROJECT_HEADER]: path.join(dir, "none") })),
+      BadRequest,
+    );
+    assert.throws(() => projects.of(asked({ [PROJECT_HEADER]: "a/b" })), /not a full path: a\/b/);
   }
   {
     // a chat app's connections changing reaches the owner's web UI, and a project that cannot resume is told of
@@ -206,9 +212,9 @@ test("test_a_company_servers_project_is_one_per_user_and_workspace_and_a_user_re
     const { projects } = companyApp(users);
     const alice: User = { name: "alice", admin: false };
     const dir = tmpDir();
-    const named = projects.of(asked({ [REPO_HEADER]: encodeURIComponent(dir) }, alice));
+    const named = projects.of(asked({ [PROJECT_HEADER]: encodeURIComponent(dir) }, alice));
     assert.equal(named, projects.current("alice"));
-    const missing = projects.of(asked({ [REPO_HEADER]: "no/such/folder" }, alice));
+    const missing = projects.of(asked({ [PROJECT_HEADER]: "no/such/folder" }, alice));
     assert.equal(missing, projects.current("alice"));
     assert.deepEqual(projects.known("alice"), []); // no project was made for the folder
   }

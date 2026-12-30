@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Chat, FeatureSummary, SlipMsg } from "../../src/core/wire.ts";
+import type { Chat, FeatureSummary, SlipMessage } from "../../src/core/wire.ts";
 import {
+  type ChatStanding,
   chatName,
   exportHref,
   forkable,
   groupChats,
-  type Standing,
   sourceLabel,
   standings,
   unasked,
@@ -23,13 +23,13 @@ const chat = (id: string, updated: number, extra: Partial<Chat> = {}): Chat => (
   id,
   title: id,
   updated,
-  cost_usd: 0,
+  costUsd: 0,
   source: "web",
   running: false,
   ...extra,
 });
 const none = new Set<string>();
-const WAITS: Standing = { say: "Plan is ready", who: "tech-lead", waiting: true, works: false };
+const WAITS: ChatStanding = { say: "Plan is ready", who: "tech-lead", waiting: true, works: false };
 const group = (
   chats: Chat[],
   p: { selected?: string; fresh?: boolean; waiting?: Set<string>; running?: Set<string> } = {},
@@ -50,8 +50,8 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   halted: "",
   waiting: null,
   chat: null,
-  cost_usd: 0,
-  fix_round: 0,
+  costUsd: 0,
+  fixRound: 0,
   model: "",
   effort: "",
   urgent: false,
@@ -61,23 +61,23 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   pr: null,
   ...extra,
 });
-const tool = (chat: string, key = "t1"): SlipMsg => ({
+const tool = (chat: string, key = "t1"): SlipMessage => ({
   type: "ask",
   kind: "tool",
   key,
   channel: chat,
   gate: null,
-  task_id: null,
+  taskId: null,
   text: "Allow Bash?",
   data: { tool: "Bash", tier: "exec", detail: "npm test" },
 });
-const gate = (channel: string, name = "spec"): SlipMsg => ({
+const gate = (channel: string, name = "spec"): SlipMessage => ({
   type: "ask",
   kind: "gate",
   key: `gate:${name}:`,
   channel,
   gate: name,
-  task_id: null,
+  taskId: null,
   text: `the ${name}`,
 });
 
@@ -263,7 +263,7 @@ test("test_the_slips_of_a_project_wait_in_the_chats_they_name_and_are_listed_for
   }
   // with no slip a chat stands as its feature does: one at work before one that ended after it
   {
-    const tasks = [{ id: "t1", role: "ui-engineer", depends_on: [], status: "running" as const }];
+    const tasks = [{ id: "t1", role: "ui-engineer", dependsOn: [], status: "running" as const }];
     const s = standings(
       [],
       [

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GraphAuth, GraphError, graphGet } from "../src/mail/microsoft_graph.ts";
-import { OSError } from "../src/std/compat.ts";
+import { OperatingSystemError } from "../src/std/compat.ts";
 import { tmpSecrets } from "./support/helpers.ts";
 
 /** Run `fn` with the global `fetch` replaced. */
@@ -20,7 +20,7 @@ test("test_graph_get_sends_the_token_and_says_what_went_wrong", async () => {
     (async () => {
       throw new Error("ECONNRESET");
     }) as unknown as typeof fetch,
-    () => assert.rejects(graphGet("https://graph.example/x", "t"), OSError),
+    () => assert.rejects(graphGet("https://graph.example/x", "t"), OperatingSystemError),
   );
   await withFetch((async () => new Response("", { status: 401 })) as unknown as typeof fetch, () =>
     assert.rejects(
@@ -66,7 +66,7 @@ test("test_graph_auth_with_nothing_kept_or_retired_hands_out_no_token", async ()
       const port = new URL(q.get("redirect_uri") as string).port;
       await fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`);
     };
-    const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: http, open });
+    const auth = new GraphAuth(tmpSecrets(), "c", "t", { http, open });
     await auth.login();
     assert.equal(await auth.token(), "at");
     auth.retire();
@@ -110,8 +110,8 @@ test("test_graph_auth_login_says_why_it_ended_without_a_code", async () => {
       const port = new URL(q.get("redirect_uri") as string).port;
       await fetch(`http://127.0.0.1:${port}/?code=x&state=${q.get("state")}`);
     };
-    const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: http, open });
-    await assert.rejects(auth.login(), OSError);
+    const auth = new GraphAuth(tmpSecrets(), "c", "t", { http, open });
+    await assert.rejects(auth.login(), OperatingSystemError);
   }
   // graph auth says the error of a redirect that has no description
   {

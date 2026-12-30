@@ -19,8 +19,8 @@ import {
   newBrainResult,
   newTraceEvent,
   type Steer,
-  type Trace,
   type TraceEvent,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -44,11 +44,11 @@ interface Look {
   cost?: number;
 }
 
-const use = (trace: Trace, n: number) =>
+const use = (trace: TraceListener, n: number) =>
   trace(newTraceEvent({ kind: "tool_use", text: `Read f${n}.ts`, tool: "Read", call: `c${n}` }));
-const done = (trace: Trace, n: number) =>
+const done = (trace: TraceListener, n: number) =>
   trace(newTraceEvent({ kind: "tool_result", text: "ok", tool: "Read", call: `c${n}` }));
-const write = (trace: Trace, n: number) =>
+const write = (trace: TraceListener, n: number) =>
   trace(
     newTraceEvent({
       kind: "diff",
@@ -59,12 +59,12 @@ const write = (trace: Trace, n: number) =>
     }),
   );
 /** A tool call that ends with its result. */
-const read = (trace: Trace, n: number) => {
+const read = (trace: TraceListener, n: number) => {
   use(trace, n);
   done(trace, n);
 };
 /** A tool call that writes a file. */
-const edit = (trace: Trace, n: number) => {
+const edit = (trace: TraceListener, n: number) => {
   use(trace, 100 + n);
   write(trace, n);
 };
@@ -74,7 +74,7 @@ const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 /** The developer as a script, and the watchdog's reviews as a queue of answers. */
 class Scene extends FakeBrain {
   /** what the developer does in its turn */
-  script: (request: BrainRequest, trace: Trace) => Promise<void> = async () => {};
+  script: (request: BrainRequest, trace: TraceListener) => Promise<void> = async () => {};
   /** the reviewer's answers in order; the last one repeats */
   looks: Look[] = [{ severity: "none" }];
   /** the requests the reviewer got */
@@ -105,15 +105,15 @@ class Scene extends FakeBrain {
     return first;
   }
 
-  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
-    const props = request.output_schema?.properties as Record<string, unknown> | undefined;
+  override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
+    const props = request.outputSchema?.properties as Record<string, unknown> | undefined;
     if (props !== undefined && "severity" in props) return await this.review(request);
-    if (!request.claude_code) {
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    if (!request.claudeCode) {
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     }
     this.developers += 1;
     await this.script(request, trace ?? (() => {}));
-    return newBrainResult({ session_id: "s-dev", text: "done", cost_usd: 0.5 });
+    return newBrainResult({ sessionId: "s-dev", text: "done", costUsd: 0.5 });
   }
 
   private async review(request: BrainRequest): Promise<BrainResult> {
@@ -123,10 +123,10 @@ class Scene extends FakeBrain {
     const look = this.looks[Math.min(this.reviews.length, this.looks.length) - 1];
     this.answered += 1;
     return newBrainResult({
-      session_id: "s-wd",
+      sessionId: "s-wd",
       text: "",
       structured: { severity: look.severity, note: look.note ?? "" },
-      cost_usd: look.cost ?? 0.01,
+      costUsd: look.cost ?? 0.01,
     });
   }
 }
@@ -177,7 +177,7 @@ test("test_a_review_is_steered_to_the_developer_by_its_severity_and_never_handed
     const [review] = brain.reviews;
     assert.equal(review.model, "haiku");
     assert.deepEqual(review.tools, []);
-    assert.equal(review.claude_code, false);
+    assert.equal(review.claudeCode, false);
     assert.match(review.instruction, /fix the bug/);
     assert.match(review.instruction, /diff of f1\.ts:\n\+changed line 1/);
     assert.equal(sessions.get(CHAT, "watchdog"), "s-wd");
@@ -408,15 +408,15 @@ test("test_a_review_that_ends_late_fails_costs_or_is_a_guests_is_dropped_charged
     brain.script = async (_request, trace) => {
       edit(trace, 1);
       await brain.reviewed(1);
-      const own = { cost_usd: 0.5, tokens: 1000, duration_ms: 2000 };
+      const own = { costUsd: 0.5, tokens: 1000, durationMs: 2000 };
       trace(newTraceEvent({ kind: "result", text: "$0.500  1.0k tok  2s", input: own }));
       trace(newTraceEvent({ kind: "result", text: "$0.500  1.0k tok  2s", input: own }));
     };
     await run();
     const [first, second] = traced.filter((ev) => ev.kind === "result");
-    assert.equal((first.input as { cost_usd: number }).cost_usd, 0.53);
+    assert.equal((first.input as { costUsd: number }).costUsd, 0.53);
     assert.equal(first.text, "$0.530  1.0k tok  2s");
-    assert.equal((second.input as { cost_usd: number }).cost_usd, 0.5); // billed once
+    assert.equal((second.input as { costUsd: number }).costUsd, 0.5); // billed once
   }
 
   {

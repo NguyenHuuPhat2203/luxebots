@@ -18,7 +18,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { Secrets } from "../core/secrets.ts";
 import { errorText } from "../std/compat.ts";
-import { exec, exited, openConsole, stop } from "../std/proc.ts";
+import { openConsole, runToEnd, stopProcessTree, whenExited } from "../std/proc.ts";
 import { ClaudeCli } from "./claude_cli.ts";
 
 /** What `claude` is asked for a sign-in with a plan. */
@@ -184,12 +184,12 @@ export class ClaudeAuth {
    */
   async signIn(): Promise<AuthStatus> {
     const bin = this.cli.bin();
-    if (this.window) await stop(this.window);
+    if (this.window) await stopProcessTree(this.window);
     mkdirSync(this.configDir, { recursive: true });
     const env = { ...process.env, ...this.runEnv() };
     const child = await this.openWindow(bin, LOGIN, { title: "Sign in to Claude Code", env });
     this.window = child;
-    await exited(child);
+    await whenExited(child);
     if (this.window === child) this.window = null;
     this.forgetLogin();
     return await this.status();
@@ -216,7 +216,7 @@ export class ClaudeAuth {
    * Async, so a missing program rejects like any failed run (`follow` catches it) instead of throwing.
    */
   private async run(...args: string[]): Promise<{ code: number | null; output: string }> {
-    return await exec(this.cli.bin(), args, {
+    return await runToEnd(this.cli.bin(), args, {
       env: { ...process.env, ...this.runEnv() },
       ms: this.cliTimeoutMs,
     });

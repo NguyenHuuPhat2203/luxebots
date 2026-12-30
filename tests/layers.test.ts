@@ -36,6 +36,7 @@ const LAYERS: Set<string>[] = [
     "mail/oauth",
     "mail/mime",
     "core/secrets_migration",
+    "core/field_names_migration",
     "core/notes_journal",
   ]),
   new Set([

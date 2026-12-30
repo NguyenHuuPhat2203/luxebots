@@ -31,7 +31,7 @@ export async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /** Wait for `p`, but reject with an abort error as soon as `signal` aborts (`p` keeps running). */
-export function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+export function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return p;
   return new Promise<T>((resolve, reject) => {
     if (signal.aborted) return reject(abortError(signal));
@@ -42,7 +42,7 @@ export function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
 }
 
 /** asyncio.wait_for: `p`'s value, or a TimeoutError after `ms` (`p` keeps running). */
-export function timeout<T>(p: Promise<T>, ms: number): Promise<T> {
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -201,7 +201,7 @@ export class Queue<T> {
 }
 
 /** asyncio.Event: `set` wakes every waiter; it stays set. */
-export class Event {
+export class Latch {
   private flag = false;
   private waiters: Array<() => void> = [];
 

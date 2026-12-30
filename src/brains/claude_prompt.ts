@@ -1,8 +1,14 @@
 /** The prompt of a Claude run: the instruction, and the follow-ups the human types while it works. */
 import { randomUUID, type UUID } from "node:crypto";
 import type { SDKAssistantMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { type BrainRequest, type Image, INSTRUCTION, PDF, type Steer } from "../core/domain.ts";
-import { Event } from "../std/aio.ts";
+import {
+  type Attachment,
+  type BrainRequest,
+  INSTRUCTION_READ,
+  PDF,
+  type Steer,
+} from "../core/domain.ts";
+import { Latch } from "../std/aio.ts";
 
 type UserContent = SDKUserMessage["message"]["content"];
 
@@ -16,7 +22,7 @@ export class FollowUps {
   private readonly sent = new Map<string, { id: string; frame: string | null }>();
   private frame: string | null = null;
   private started = false;
-  private readonly over = new Event(); // a result is in: follow-ups typed later are the next turn's
+  private readonly over = new Latch(); // a result is in: follow-ups typed later are the next turn's
 
   /**
    * Plain text; or streamed user messages: the instruction (with any images), then each
@@ -71,7 +77,7 @@ export class FollowUps {
     const main = message.parent_tool_use_id === null;
     if (main && !this.started) {
       this.started = true;
-      request.on_delivered?.(INSTRUCTION);
+      request.onDelivered?.(INSTRUCTION_READ);
     }
     const listed = message.user_message_uuids;
     for (const [uuid, s] of this.sent) {
@@ -80,7 +86,7 @@ export class FollowUps {
         : main && s.frame !== null && s.frame !== message.message.id;
       if (read) {
         this.sent.delete(uuid);
-        request.on_delivered?.(s.id);
+        request.onDelivered?.(s.id);
       } else if (main && s.frame === null) {
         s.frame = message.message.id;
       }
@@ -98,16 +104,19 @@ export class FollowUps {
  * The images and PDFs, then the text, as the blocks of one user message. Claude Code itself takes a PDF the API refuses (too
  * many pages, a password, broken) out of the conversation, and tells the model why.
  */
-function blocks(text: string, images: readonly Image[]): UserContent {
+function blocks(text: string, images: readonly Attachment[]): UserContent {
   return [
-    ...images.map(({ media_type, data, name }) =>
-      media_type === PDF
+    ...images.map(({ mediaType, data, name }) =>
+      mediaType === PDF
         ? {
             type: "document" as const,
             title: name,
-            source: { type: "base64" as const, media_type, data },
+            source: { type: "base64" as const, media_type: mediaType, data },
           }
-        : { type: "image" as const, source: { type: "base64" as const, media_type, data } },
+        : {
+            type: "image" as const,
+            source: { type: "base64" as const, media_type: mediaType, data },
+          },
     ),
     ...(text.trim() === "" ? [] : [{ type: "text" as const, text }]), // the API refuses an empty text block, and one of only whitespace
   ];

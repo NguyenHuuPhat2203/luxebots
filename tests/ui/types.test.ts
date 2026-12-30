@@ -10,7 +10,7 @@ import {
   TTLS,
 } from "../../src/core/domain.ts";
 import { INBOX_CHAT } from "../../src/mail/inbox.ts";
-import { LABEL } from "../../src/mail/mailboxes.ts";
+import { MAILBOX_LABEL } from "../../src/mail/mailboxes.ts";
 import { PENDING_HEAD as SERVER_PENDING_HEAD } from "../../src/memory/model.ts";
 import { Gate } from "../../src/orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../../src/reports/routines.ts";
@@ -20,7 +20,7 @@ import { GATE_ROLE } from "../../ui/src/office/director.ts";
 import {
   APPROVALS,
   CACHES,
-  EFFORTS,
+  EFFORT_PICKS,
   hiddenTabs,
   INBOX,
   MAILBOX_NAMES,
@@ -28,7 +28,7 @@ import {
   ROLES,
   ROUTINES,
   ALIASES as WEB_ALIASES,
-  CREW as WEB_CREW,
+  CREW_NAMES as WEB_CREW,
 } from "../../ui/src/types.ts";
 
 test("test_the_tabs_a_user_may_not_see_follow_from_admin_and_routines", () => {
@@ -42,12 +42,12 @@ test("test_the_tabs_a_user_may_not_see_follow_from_admin_and_routines", () => {
 test("test_the_values_the_page_copies_from_the_server_match_the_servers", () => {
   assert.deepEqual([...ROLES].sort(), Object.values(Role).sort());
   assert.deepEqual(WEB_ALIASES, [...ALIASES]);
-  assert.deepEqual(EFFORTS, ["auto", ...SERVER_EFFORTS]);
+  assert.deepEqual(EFFORT_PICKS, ["auto", ...SERVER_EFFORTS]);
   assert.deepEqual(CACHES, ["default", ...TTLS]);
   assert.deepEqual(APPROVALS.map((a) => a.mode).sort(), [...SERVER_APPROVALS].sort());
   assert.equal(INBOX, INBOX_CHAT);
   assert.equal(ROUTINES, ROUTINES_CHAT);
-  assert.deepEqual(MAILBOX_NAMES, LABEL);
+  assert.deepEqual(MAILBOX_NAMES, MAILBOX_LABEL);
   assert.deepEqual(
     [...WEB_CREW],
     CREW.map((c) => c.name),

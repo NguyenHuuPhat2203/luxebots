@@ -12,24 +12,24 @@ import path from "node:path";
 import type { GitConfig } from "../core/git_config.ts";
 import type { GitAct } from "../core/wire.ts";
 import { errorText } from "../std/compat.ts";
-import { isId, isRef, left } from "./history.ts";
+import { isId, isRef, uncommittedFiles } from "./history.ts";
 import { safeRef, safeRemote } from "./repo.ts";
 import {
   assertRepoConfigSafe,
   assertSafeRemoteUrl,
   branchOf,
   gitAuthEnv,
+  gitWrite,
   headOf,
-  identity,
+  identityFlags,
   query,
   remoteUrl,
-  runGit,
   unmerged,
   WorktreeError,
 } from "./worktree.ts";
 
 /** The hosts the human connected: whose token signs a fetch or a push in; null: none here. */
-type Hosts = Pick<GitConfig, "resolve"> | null;
+type ConnectedHosts = Pick<GitConfig, "resolve"> | null;
 
 const NETWORK_MS = 180_000;
 /** Files named in a refusal before the rest are counted. */
@@ -45,7 +45,7 @@ const UNDER_WAY = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merg
 export const movesFiles = (a: GitAct): boolean =>
   !["fetch", "push", "delete"].includes(a.do) && !(a.do === "create" && !a.go);
 
-const listed = (files: readonly string[]): string =>
+const namedFiles = (files: readonly string[]): string =>
   files.slice(0, NAMED).join(", ") +
   (files.length > NAMED ? ` and ${files.length - NAMED} more` : "");
 
@@ -57,7 +57,7 @@ function refusal(e: unknown): Error {
   if (over) {
     const files = over[1].split(/\r?\n/).flatMap((l) => l.trim() || []);
     return new WorktreeError(
-      `${listed(files)} ${files.length === 1 ? "has" : "have"} changes you have not committed, and this would write over them: commit them or put them back first`,
+      `${namedFiles(files)} ${files.length === 1 ? "has" : "have"} changes you have not committed, and this would write over them: commit them or put them back first`,
     );
   }
   if (/non-fast-forward|fetch first/.test(said))
@@ -69,19 +69,19 @@ function refusal(e: unknown): Error {
   return e;
 }
 
-class Repo {
+class FolderGit {
   private readonly dir: string;
-  private readonly hosts: Hosts;
+  private readonly hosts: ConnectedHosts;
 
-  constructor(dir: string, hosts: Hosts) {
+  constructor(dir: string, hosts: ConnectedHosts) {
     this.dir = dir;
     this.hosts = hosts;
   }
 
   /** git in the repo, its messages in English (`refusal` reads them). */
-  private run(args: string[], opts: Parameters<typeof runGit>[2] = {}): Promise<string> {
+  private run(args: string[], opts: Parameters<typeof gitWrite>[2] = {}): Promise<string> {
     const env = { ...(opts.env ?? process.env), LC_ALL: "C" };
-    return runGit(this.dir, args, { ...opts, env });
+    return gitWrite(this.dir, args, { ...opts, env });
   }
 
   private async lines(args: string[]): Promise<string[]> {
@@ -95,7 +95,7 @@ class Repo {
 
   private async known(ref: string): Promise<void> {
     if (!isRef(ref) || !(await this.has(ref)))
-      throw new WorktreeError(`there is no branch ${short(ref)} any more`);
+      throw new WorktreeError(`there is no branch ${shortRefName(ref)} any more`);
   }
 
   private async on(): Promise<string> {
@@ -159,13 +159,13 @@ class Repo {
     } catch (e) {
       if (!(e instanceof WorktreeError) || !/fast-forward/.test(e.output)) throw e;
       throw new WorktreeError(
-        `${branch} and ${short(from)} both have new commits: merge ${short(from)} into ${branch} (under Branches)`,
+        `${branch} and ${shortRefName(from)} both have new commits: merge ${shortRefName(from)} into ${branch} (under Branches)`,
       );
     }
     const n = await this.lines(["rev-list", "--count", `${was}..HEAD`]);
     return n[0] === "0"
-      ? `${branch} has everything ${short(from)} has`
-      : `${branch} took ${commits(n[0])} from ${short(from)}`;
+      ? `${branch} has everything ${shortRefName(from)} has`
+      : `${branch} took ${commits(n[0])} from ${shortRefName(from)}`;
   }
 
   async push(): Promise<string> {
@@ -185,13 +185,13 @@ class Repo {
   async switch(ref: string): Promise<string> {
     await this.known(ref);
     if (ref.startsWith(HEADS)) {
-      await this.run(["switch", "--no-guess", short(ref)]);
-      return `your folder is on ${short(ref)}`;
+      await this.run(["switch", "--no-guess", shortRefName(ref)]);
+      return `your folder is on ${shortRefName(ref)}`;
     }
     if (!ref.startsWith(REMOTES)) throw new WorktreeError("only a branch can be switched to");
-    const name = short(ref).slice(short(ref).indexOf("/") + 1);
+    const name = shortRefName(ref).slice(shortRefName(ref).indexOf("/") + 1);
     if (await this.has(HEADS + name)) await this.run(["switch", "--no-guess", name]);
-    else await this.run(["switch", "--track", "-c", name, short(ref)]);
+    else await this.run(["switch", "--track", "-c", name, shortRefName(ref)]);
     return `your folder is on ${name}`;
   }
 
@@ -209,7 +209,7 @@ class Repo {
   async delete(ref: string, sure: boolean): Promise<string> {
     await this.known(ref);
     if (!ref.startsWith(HEADS)) throw new WorktreeError("only a branch on this machine is deleted");
-    const name = short(ref);
+    const name = shortRefName(ref);
     const others = ["--not", `--exclude=${name}`, "--branches", "--remotes", "--tags"];
     const [only] = await this.lines(["rev-list", "--count", ref, ...others]);
     if (only !== "0" && !sure) throw new OnlyHere(name, Number(only));
@@ -221,11 +221,11 @@ class Repo {
   async merge(ref: string): Promise<string> {
     await this.known(ref);
     const branch = await this.on();
-    const message = `Merge branch '${short(ref)}' into ${branch}`;
-    const done = await this.join(["merge", "--no-verify", "-m", message, ref], short(ref));
+    const message = `Merge branch '${shortRefName(ref)}' into ${branch}`;
+    const done = await this.join(["merge", "--no-verify", "-m", message, ref], shortRefName(ref));
     return done
-      ? `merged ${short(ref)} into ${branch}`
-      : `${branch} has everything ${short(ref)} has`;
+      ? `merged ${shortRefName(ref)} into ${branch}`
+      : `${branch} has everything ${shortRefName(ref)} has`;
   }
 
   async apply(what: "pick" | "revert", id: string): Promise<string> {
@@ -258,14 +258,14 @@ class Repo {
   async commit(message: string, files: readonly string[]): Promise<string> {
     const said = message.trim();
     if (said === "") throw new WorktreeError("say in a few words what the commit is for");
-    const open = new Map((await left(this.dir)).map((f) => [f.file, f.status]));
+    const open = new Map((await uncommittedFiles(this.dir)).map((f) => [f.file, f.status]));
     const gone = files.filter((f) => !open.has(f));
     if (gone.length > 0)
-      throw new WorktreeError(`${listed(gone)}: nothing to commit there any more`);
+      throw new WorktreeError(`${namedFiles(gone)}: nothing to commit there any more`);
     if (files.length === 0) throw new WorktreeError("choose at least one file");
     const fresh = files.filter((f) => open.get(f) === "added"); // git commits by name only what it knows
     if (fresh.length > 0) await this.onFiles(["add"], fresh);
-    const own = [...(await identity(this.dir)), "commit", "--no-verify", "--only"];
+    const own = [...(await identityFlags(this.dir)), "commit", "--no-verify", "--only"];
     await this.onFiles([...own, "--cleanup=whitespace", "-m", said], files);
     const n = `${files.length} file${files.length === 1 ? "" : "s"}`;
     return `committed ${n} on ${(await branchOf(this.dir)) ?? "no branch"}`;
@@ -275,13 +275,13 @@ class Repo {
   private async join(args: string[], what: string): Promise<boolean> {
     const was = await headOf(this.dir);
     try {
-      await this.run([...(await identity(this.dir)), ...args]);
+      await this.run([...(await identityFlags(this.dir)), ...args]);
     } catch (e) {
       const files = await unmerged(this.dir);
       if (await this.underWay()) await this.run([args[0], "--abort"]);
       if (files.length > 0)
         throw new WorktreeError(
-          `your branch and ${what} changed the same lines of ${listed(files)}, so nothing was changed: ask an agent to put them together`,
+          `your branch and ${what} changed the same lines of ${namedFiles(files)}, so nothing was changed: ask an agent to put them together`,
         );
       if (e instanceof WorktreeError && /nothing to commit|is now empty/.test(e.output))
         return false;
@@ -301,7 +301,7 @@ class Repo {
 }
 
 /** A branch without `refs/heads/` or `refs/remotes/`. */
-const short = (ref: string): string => ref.replace(/^refs\/(heads|remotes|tags)\//, "");
+const shortRefName = (ref: string): string => ref.replace(/^refs\/(heads|remotes|tags)\//, "");
 const commits = (n: string): string => `${n} commit${n === "1" ? "" : "s"}`;
 
 /** A branch that is not deleted unasked: `count` of its commits are on no other branch. */
@@ -315,9 +315,13 @@ export class OnlyHere extends WorktreeError {
 }
 
 /** Does `a` in the folder `repo` -> what to say. What cannot be done throws, says why, and leaves the folder as it was. */
-export async function act(repo: string, a: GitAct, hosts: Hosts): Promise<string> {
+export async function runGitAction(
+  repo: string,
+  a: GitAct,
+  hosts: ConnectedHosts,
+): Promise<string> {
   await assertRepoConfigSafe(repo);
-  const r = new Repo(repo, hosts);
+  const r = new FolderGit(repo, hosts);
   if (movesFiles(a) && (await r.underWay()))
     throw new WorktreeError(
       "a merge or a rebase is under way in this folder: finish it or take it back with git first",

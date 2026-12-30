@@ -2,37 +2,37 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { newRoute } from "../src/agents/lobby_agents.ts";
+import { newRouterVerdict } from "../src/agents/lobby_agents.ts";
 import { IT, Roster } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Approvals } from "../src/chat/approvals.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
-import { asked, classify } from "../src/chat/lobby.ts";
+import { destinationOf, routeForMode } from "../src/chat/lobby.ts";
 import { Steering } from "../src/chat/steering.ts";
 import {
   type BrainRequest,
   type BrainResult,
   newBrainResult,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
 import { DESK } from "../src/mail/inbox.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { Event } from "../src/std/aio.ts";
+import { Latch } from "../src/std/aio.ts";
 import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const route = (department: string, flow = "none") =>
-  newRoute({ department, flow, model: "sonnet", effort: "low" });
+  newRouterVerdict({ department, flow, model: "sonnet", effort: "low" });
 
 const ROUTE = {
   department: IT,
   model: "sonnet",
   effort: "low",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
@@ -42,19 +42,19 @@ const ROUTE = {
  * runs just before the hook does, as the developer's last edit would.
  */
 class Developer extends FakeBrain {
-  stop: BrainRequest["before_stop"] = null;
+  stop: BrainRequest["beforeStop"] = null;
   /** what the hook said when asked: undefined = there was none */
   said: string | null | undefined;
   atStop: (() => void) | null = null;
 
-  override async run(request: BrainRequest, _trace?: Trace): Promise<BrainResult> {
-    if (!request.claude_code) {
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+  override async run(request: BrainRequest, _trace?: TraceListener): Promise<BrainResult> {
+    if (!request.claudeCode) {
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     }
-    this.stop = request.before_stop;
+    this.stop = request.beforeStop;
     this.atStop?.();
-    this.said = await request.before_stop?.(true);
-    return newBrainResult({ session_id: "s-dev", text: "done" });
+    this.said = await request.beforeStop?.(true);
+    return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }
 
@@ -71,7 +71,7 @@ function lobbyIn(repo: string, brain: Developer, deps = lobbyDeps()) {
 
 const declared = (repo: string, toml: string) => {
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
-  writeFileSync(path.join(repo, FILE), toml, "utf-8");
+  writeFileSync(path.join(repo, CHECKS_FILE), toml, "utf-8");
 };
 
 const CANCEL_ROUTE = {
@@ -79,7 +79,7 @@ const CANCEL_ROUTE = {
   model: "sonnet",
   effort: "medium",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
@@ -89,54 +89,54 @@ test("test_classify_says_where_a_message_goes_without_a_brain", () => {
     // classify says where a message goes without a brain
     freshHome();
     const on = { readonly: false, remote: false, flows: true };
-    assert.equal(classify(route(IT), null, on), "developer");
-    assert.equal(classify(route(IT, "start"), null, on), "start");
-    assert.equal(classify(route(IT, "decide"), null, on), "decide");
-    assert.equal(classify(route("legal"), null, on), "department");
+    assert.equal(destinationOf(route(IT), null, on), "developer");
+    assert.equal(destinationOf(route(IT, "start"), null, on), "start");
+    assert.equal(destinationOf(route(IT, "decide"), null, on), "decide");
+    assert.equal(destinationOf(route("legal"), null, on), "department");
     const desk = "the inbox's agent"; // classify only passes it on: no mailbox is needed
-    assert.deepEqual(classify(route(DESK), desk, on), { desk });
-    assert.equal(classify(route(DESK), null, on), "department"); // no inbox chosen
+    assert.deepEqual(destinationOf(route(DESK), desk, on), { desk });
+    assert.equal(destinationOf(route(DESK), null, on), "department"); // no inbox chosen
     // a flow named by a custom department is ignored; only a decision survives it
-    assert.equal(classify(route("legal", "start"), null, on), "department");
-    assert.equal(classify(route("legal", "decide"), null, on), "decide");
+    assert.equal(destinationOf(route("legal", "start"), null, on), "department");
+    assert.equal(destinationOf(route("legal", "decide"), null, on), "decide");
   }
   {
     // classify sends start and decide to the developer while the flow is off
     freshHome();
     const off = { readonly: false, remote: false, flows: false };
-    assert.equal(classify(route(IT, "start"), null, off), "developer");
-    assert.equal(classify(route(IT, "decide"), null, off), "developer");
-    assert.equal(classify(route("legal", "decide"), null, off), "department");
+    assert.equal(destinationOf(route(IT, "start"), null, off), "developer");
+    assert.equal(destinationOf(route(IT, "decide"), null, off), "developer");
+    assert.equal(destinationOf(route("legal", "decide"), null, off), "department");
     const askOff = { readonly: true, remote: true, flows: false };
-    assert.equal(classify(route(IT, "start"), null, askOff), "developer"); // not even ask-only
+    assert.equal(destinationOf(route(IT, "start"), null, askOff), "developer"); // not even ask-only
   }
   {
     // classify keeps ask mode from starting or deciding
     freshHome();
     const ask = (remote: boolean) => ({ readonly: true, remote, flows: true });
-    assert.equal(classify(route(IT, "start"), null, ask(true)), "ask_only");
-    assert.equal(classify(route(IT, "decide"), null, ask(false)), "ask_only");
-    assert.equal(classify(route(IT, "decide"), null, ask(true)), "decide"); // a company server's feature keeps its own chat's tools
-    assert.equal(classify(route(IT), null, ask(false)), "developer"); // a question is still answered
+    assert.equal(destinationOf(route(IT, "start"), null, ask(true)), "ask_only");
+    assert.equal(destinationOf(route(IT, "decide"), null, ask(false)), "ask_only");
+    assert.equal(destinationOf(route(IT, "decide"), null, ask(true)), "decide"); // a company server's feature keeps its own chat's tools
+    assert.equal(destinationOf(route(IT), null, ask(false)), "developer"); // a question is still answered
   }
   // who the human asked for goes over the router: the whole team starts a feature, one agent never does
-  assert.equal(asked(route("legal"), "team").flow, "start");
-  assert.equal(asked(route("legal"), "team").department, IT);
-  assert.equal(asked(route(IT, "start"), "one").flow, "none");
-  assert.equal(asked(route(IT, "decide"), "one").flow, "decide"); // an answer to a gate stays one
-  assert.equal(asked(route("legal"), "one").department, "legal");
+  assert.equal(routeForMode(route("legal"), "team").flow, "start");
+  assert.equal(routeForMode(route("legal"), "team").department, IT);
+  assert.equal(routeForMode(route(IT, "start"), "one").flow, "none");
+  assert.equal(routeForMode(route(IT, "decide"), "one").flow, "decide"); // an answer to a gate stays one
+  assert.equal(routeForMode(route("legal"), "one").department, "legal");
   for (const [department, flow] of [["legal"], [IT, "start"], [IT, "decide"]] as const) {
-    const to = asked(route(department, flow), "analysis");
+    const to = routeForMode(route(department, flow), "analysis");
     assert.deepEqual([to.department, to.flow], [IT, "none"]);
   }
-  assert.deepEqual(asked(route(IT, "start"), null), route(IT, "start"));
+  assert.deepEqual(routeForMode(route(IT, "start"), null), route(IT, "start"));
 });
 
 test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () => {
   {
     // a guest in a discord server starts no feature
     freshHome();
-    const routed = newBrainResult({ session_id: "s-r", text: "", structured: route(IT, "start") });
+    const routed = newBrainResult({ sessionId: "s-r", text: "", structured: route(IT, "start") });
     const brain = new FakeBrain(routed);
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -153,14 +153,14 @@ test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () =
     freshHome();
     const brain = new FakeBrain(
       newBrainResult({
-        session_id: "r",
+        sessionId: "r",
         text: "",
         structured: {
           department: "legal",
           model: "sonnet",
           effort: "low",
           flow: "none",
-          feature_id: "",
+          featureId: "",
           approved: false,
           reason: "",
         },
@@ -246,15 +246,15 @@ test("test_a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still
   // Stop: the developer is aborted, its chat hears `stopped`, and the chat's lock is let
   // go, so the turn queued behind it, and the one typed afterwards, both run.
   class Hanging extends FakeBrain {
-    began = new Event();
+    began = new Latch();
     aborted = 0;
 
     override async run(
       request: BrainRequest,
-      _trace?: Trace,
+      _trace?: TraceListener,
       signal?: AbortSignal,
     ): Promise<BrainResult> {
-      if (request.claude_code && request.instruction === "hang") {
+      if (request.claudeCode && request.instruction === "hang") {
         const hung = Promise.withResolvers<never>();
         signal?.addEventListener("abort", () => {
           this.aborted++;
@@ -266,9 +266,9 @@ test("test_a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still
       }
       // Whatever order the chats interleave in: the router gets a route, the developer a text.
       this.requests.push(request);
-      return request.claude_code
-        ? newBrainResult({ session_id: "s-dev", text: "done" })
-        : newBrainResult({ session_id: "s-r", text: "", structured: CANCEL_ROUTE });
+      return request.claudeCode
+        ? newBrainResult({ sessionId: "s-dev", text: "done" })
+        : newBrainResult({ sessionId: "s-r", text: "", structured: CANCEL_ROUTE });
     }
   }
 
@@ -292,7 +292,7 @@ test("test_a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still
     [["web:1", "stopped"]],
   );
 
-  brain.began = new Event();
+  brain.began = new Latch();
   await lobby.say("again", { chat: "web:1" }).promise;
   assert.equal(brain.requests.at(-1)?.instruction, "again");
 

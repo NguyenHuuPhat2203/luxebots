@@ -6,22 +6,22 @@
  * wrote that was never approved (a `pending` fact) was never kept: when the feature that wrote
  * it forgets it, it is dropped (`close`).
  */
-import { ValueError } from "../std/compat.ts";
+import { InvalidValueError } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
-import type { Store } from "./memory_store.ts";
+import type { MemoryStore } from "./memory_store.ts";
 import {
-  day,
+  type Caller,
   type FactRec,
   type FactState,
+  HASHED_SOURCES,
+  isoDay,
   type Kind,
   MAX_TEXT,
-  type Outcome,
   oneLine,
-  parts,
   type Source,
-  STALE,
+  splitId,
   type Verdict,
-  type Who,
+  type WriteOutcome,
 } from "./model.ts";
 
 /** `RetireRequest.feature` once no feature owns the request any more: it is the human's now. */
@@ -33,12 +33,12 @@ interface RetireRequest {
   task: string | null;
   why: string;
   by: string;
-  replaced_by: number | null;
+  replacedBy: number | null;
   at: number;
 }
 
 /** A retirement request, with the fact it would retire. */
-export interface Requested {
+export interface PendingRetirement {
   fact: number;
   text: string;
   request: RetireRequest;
@@ -79,19 +79,19 @@ type LineRec = Pick<
 >;
 
 /** The retirement kept in a `retiring` cell. */
-function requestOf(raw: string): RetireRequest {
+function parseRetireRequest(raw: string): RetireRequest {
   return JSON.parse(raw) as RetireRequest;
 }
 
-function forgot(fact: number): Outcome {
+function forgotOutcome(fact: number): WriteOutcome {
   return { id: fact, done: true, text: `forgot #${fact}` };
 }
 
 export class Facts {
-  private readonly store: Store;
+  private readonly store: MemoryStore;
   private readonly entities: Entities;
 
-  constructor(store: Store, entities: Entities) {
+  constructor(store: MemoryStore, entities: Entities) {
     this.store = store;
     this.entities = entities;
   }
@@ -125,9 +125,9 @@ export class Facts {
     );
     if (cur.changes === 0) return null;
     for (const [entity, line] of about) {
-      const { kind, rest } = parts(entity);
+      const { kind, rest } = splitId(entity);
       const onFile = kind === "file";
-      const sha = onFile && STALE.includes(rec.source) ? this.entities.sha(rest) : null;
+      const sha = onFile && HASHED_SOURCES.includes(rec.source) ? this.entities.sha(rest) : null;
       this.store.run(
         "INSERT INTO about(fact, entity, line, sha) VALUES (?, ?, ?, ?)",
         cur.id,
@@ -158,7 +158,7 @@ export class Facts {
   }
 
   /** Whether `who` sees a fact: kept ones, its own feature's pending ones, retired ones when asked. */
-  visible(who: Who, fact: number, withRetired: boolean): boolean {
+  visible(who: Caller, fact: number, withRetired: boolean): boolean {
     const row = this.store.get<Pick<FactRec, "state" | "feature">>(
       "SELECT state, feature FROM fact WHERE id = ?",
       fact,
@@ -186,12 +186,12 @@ export class Facts {
     );
     const names = this.entities.names(fact).join(", ");
     const who = Facts.by(f.role, f.feature);
-    const when = day(f.at);
-    const flags = STALE.includes(f.source) ? this.entities.stale(fact) : [];
+    const when = isoDay(f.at);
+    const flags = HASHED_SOURCES.includes(f.source) ? this.entities.stale(fact) : [];
     if (f.state === "pending") flags.push("waiting for the next gate");
     if (f.retiring !== null) flags.push("waiting to be retired");
     if (f.state === "retired") {
-      const gone = day(f.until || f.at);
+      const gone = isoDay(f.until || f.at);
       flags.push(
         `retired ${gone}: ${oneLine(f.why ?? "")}${f.replaced_by ? `, replaced by #${f.replaced_by}` : ""}`,
       );
@@ -201,7 +201,7 @@ export class Facts {
   }
 
   /** The fact must be one `who` may see and it must still be true, else a ValueError. */
-  open(who: Who, fact: number): void {
+  open(who: Caller, fact: number): void {
     const row = this.store.get<Pick<FactRec, "state" | "feature" | "retiring">>(
       "SELECT state, feature, retiring FROM fact WHERE id = ?",
       fact,
@@ -210,31 +210,39 @@ export class Facts {
       row === undefined ||
       (row.state === "pending" && !(!who.inLobby() && row.feature === who.feature))
     ) {
-      throw new ValueError(`no fact #${fact}`);
+      throw new InvalidValueError(`no fact #${fact}`);
     }
-    if (row.state === "retired") throw new ValueError(`#${fact} is already retired`);
+    if (row.state === "retired") throw new InvalidValueError(`#${fact} is already retired`);
     if (row.retiring !== null) {
-      const other = requestOf(row.retiring).feature;
+      const other = parseRetireRequest(row.retiring).feature;
       if (other === HUMAN_OWNED && who.gated) {
-        throw new ValueError(`#${fact} is already waiting for the human to retire it`);
+        throw new InvalidValueError(`#${fact} is already waiting for the human to retire it`);
       }
       if (other && other !== who.feature) {
-        throw new ValueError(`#${fact} is already waiting to be retired by feature ${other}`);
+        throw new InvalidValueError(
+          `#${fact} is already waiting to be retired by feature ${other}`,
+        );
       }
     }
   }
 
   /** Retire a fact now, or ask to at the next gate; a feature's own unapproved fact was never kept, so it is dropped (erased), not retired. */
-  close(who: Who, fact: number, why: string, replacedBy: number | null, at: number): Outcome {
-    if (why.length > MAX_TEXT) throw new ValueError(`why is at most ${MAX_TEXT} characters`);
+  close(
+    who: Caller,
+    fact: number,
+    why: string,
+    replacedBy: number | null,
+    at: number,
+  ): WriteOutcome {
+    if (why.length > MAX_TEXT) throw new InvalidValueError(`why is at most ${MAX_TEXT} characters`);
     const row = this.store.get<Pick<FactRec, "state" | "feature">>(
       "SELECT state, feature FROM fact WHERE id = ?",
       fact,
     );
-    if (row === undefined) throw new ValueError(`no fact #${fact}`);
+    if (row === undefined) throw new InvalidValueError(`no fact #${fact}`);
     if (row.state === "pending" && row.feature === who.feature) {
       this.erase(fact);
-      return forgot(fact);
+      return forgotOutcome(fact);
     }
     if (who.gated) {
       const request: RetireRequest = {
@@ -242,7 +250,7 @@ export class Facts {
         task: who.task,
         why,
         by: who.role,
-        replaced_by: replacedBy,
+        replacedBy,
         at,
       };
       this.store.run("UPDATE fact SET retiring = ? WHERE id = ?", JSON.stringify(request), fact);
@@ -253,7 +261,7 @@ export class Facts {
       };
     }
     this.retire(fact, why, replacedBy, at);
-    return forgot(fact);
+    return forgotOutcome(fact);
   }
 
   /** Close a fact for good as history, with why and what replaces it. */
@@ -283,7 +291,7 @@ export class Facts {
     this.store.run("DELETE FROM fact WHERE id = ?", fact);
     this.store.run("DELETE FROM search WHERE ref = ?", `fact:${fact}`);
     this.store.run(
-      "UPDATE fact SET retiring = NULL WHERE json_extract(retiring, '$.replaced_by') = ?",
+      "UPDATE fact SET retiring = NULL WHERE json_extract(retiring, '$.replacedBy') = ?",
       fact,
     );
   }
@@ -293,7 +301,7 @@ export class Facts {
    * retire it is carried out, and the fact that replaces it is confirmed. Inside the caller's
    * transaction, which decides the commit.
    */
-  humanClose(fact: number, why: string): Outcome {
+  humanClose(fact: number, why: string): WriteOutcome {
     const reason = why.trim() || "forgotten by the human";
     const row = this.store.get<Pick<FactRec, "state" | "retiring">>(
       "SELECT state, retiring FROM fact WHERE id = ?",
@@ -305,11 +313,12 @@ export class Facts {
     }
     if (row.state === "pending") {
       this.erase(fact); // never kept: nothing to keep as history
-      return forgot(fact);
+      return forgotOutcome(fact);
     }
-    const replaced = row.retiring !== null ? (requestOf(row.retiring).replaced_by ?? null) : null;
+    const replaced =
+      row.retiring !== null ? (parseRetireRequest(row.retiring).replacedBy ?? null) : null;
     this.retireByHuman(fact, reason, replaced);
-    return forgot(fact);
+    return forgotOutcome(fact);
   }
 
   /** Add one to the reads of these facts and stamp when they were read (a write). */
@@ -360,30 +369,30 @@ export class Facts {
   }
 
   /** Every retirement request, oldest fact first. */
-  private allRetireRequests(): Requested[] {
-    const out: Requested[] = [];
+  private allRetireRequests(): PendingRetirement[] {
+    const out: PendingRetirement[] = [];
     for (const f of this.store.all<Pick<FactRec, "id" | "text"> & { retiring: string }>(
       "SELECT id, text, retiring FROM fact WHERE retiring IS NOT NULL ORDER BY id",
     )) {
-      out.push({ fact: f.id, text: f.text, request: requestOf(f.retiring) });
+      out.push({ fact: f.id, text: f.text, request: parseRetireRequest(f.retiring) });
     }
     return out;
   }
 
   /** The retirement requests a feature's task made, and those it made outside any task (they go with its next gate). */
-  retireRequests(fid: string, task: string | null): Requested[] {
+  retireRequests(fid: string, task: string | null): PendingRetirement[] {
     return this.allRetireRequests().filter(
       ({ request }) => request.feature === fid && (request.task === task || request.task === null),
     );
   }
 
   /** The retirement requests no feature owns any more (its gate passed on its own), which only a human can settle. */
-  unowned(): Requested[] {
+  unowned(): PendingRetirement[] {
     return this.allRetireRequests().filter(({ request }) => request.feature === HUMAN_OWNED);
   }
 
   /** A gate passed on its own: the human, not the feature, now owns the request. */
-  releaseRequest({ fact, request }: Requested): void {
+  releaseRequest({ fact, request }: PendingRetirement): void {
     this.store.run(
       "UPDATE fact SET retiring = ? WHERE id = ?",
       JSON.stringify({ ...request, feature: HUMAN_OWNED }),

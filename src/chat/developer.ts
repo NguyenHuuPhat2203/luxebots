@@ -5,11 +5,11 @@ import { CREW, DeveloperAgent } from "../agents/lobby_agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import {
-  type AgentTask,
+  type AgentAssignment,
   type Approval,
+  type Attachment,
   type BrainRequest,
   type HarnessTool,
-  type Image,
   Role,
   type ShellWatch,
   type Subagent,
@@ -22,7 +22,7 @@ import type { NotesJournal } from "../core/notes_journal.ts";
 import type { Settings } from "../core/settings.ts";
 import type { UiLog } from "../core/uilog.ts";
 import type { WatchSeverity } from "../core/wire.ts";
-import { type Memory, Who } from "../memory/index.ts";
+import { Caller, type Memory } from "../memory/index.ts";
 import { memoryTools } from "../memory/tools.ts";
 import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
@@ -43,7 +43,7 @@ import type { Fleet } from "./fleet.ts";
 import type { Changed, DataTurn, Originals } from "./originals.ts";
 import type { Rewinds } from "./rewinds.ts";
 import { modeFor, policyOf, type Seat } from "./seats.ts";
-import type { Heard, Steering } from "./steering.ts";
+import type { RunInbox, Steering } from "./steering.ts";
 import { turnChecks } from "./turn_checks.ts";
 import type { Ended, Turns } from "./turns.ts";
 import type { Watchdog } from "./watchdog.ts";
@@ -56,33 +56,33 @@ export interface DeveloperHumans {
 }
 
 /** Where the trace lines of a run go: its chat, the agent's name and the line. */
-export type Hear = (chat: string, role: string, ev: TraceEvent) => void;
+export type ChatTraceListener = (chat: string, role: string, ev: TraceEvent) => void;
 
 /** What the human told the developer after its run had read its last message: a turn of its own. */
-export interface Carried {
+export interface CarriedSteers {
   readonly text: string;
   readonly chat: string;
   readonly kit: Toolkit | null;
-  readonly images: readonly Image[];
+  readonly images: readonly Attachment[];
   readonly seat: Seat | null;
 }
 
 /** What a developer's turn asks before it may stop (the repo's checks, an analysis's self-check), or null. */
-type BeforeStop = BrainRequest["before_stop"];
+type BeforeStop = BrainRequest["beforeStop"];
 
 /** What this turn's agent is built from: the pieces `run` made before it. */
-interface Wiring {
-  readonly task: AgentTask;
+interface DeveloperWiring {
+  readonly task: AgentAssignment;
   readonly kit: Toolkit | null;
   readonly seat: Seat | null;
   /** the developer's session name for this seat */
   readonly who: string;
-  readonly remembered: { functions: readonly HarnessTool[]; task: AgentTask };
-  readonly heard: Heard;
-  readonly control: BrainRequest["on_control"];
+  readonly remembered: { functions: readonly HarnessTool[]; task: AgentAssignment };
+  readonly heard: RunInbox;
+  readonly control: BrainRequest["onControl"];
   readonly beforeStop: BeforeStop;
   readonly mode: Approval;
-  readonly ask: NonNullable<BrainRequest["can_use_tool"]>;
+  readonly ask: NonNullable<BrainRequest["canUseTool"]>;
   readonly data: DataTurn | null;
 }
 
@@ -165,7 +165,7 @@ export interface DeveloperDeps {
   /** null: the developer remembers nothing */
   readonly memory: Pick<Memory, "agents" | "harness"> | null;
   readonly cwd: string;
-  readonly onTrace: Hear | null;
+  readonly onTrace: ChatTraceListener | null;
   /** The owner's chats, for the owner's `search_chats`; null: the developer has none. */
   readonly chats: Pick<UiLog, "find" | "title"> | null;
   /** The auto memory notes, journaled when an owner's turn ends; null: not kept. */
@@ -175,7 +175,7 @@ export interface DeveloperDeps {
   /** Whether its human trusts the repo (`/trust`); null: nothing here to trust, so it is. */
   readonly trust: Trust | null;
   /** Runs what was told after the run's last read as a turn of its own, in this one. */
-  readonly again: (carried: Carried, signal: AbortSignal) => Promise<void>;
+  readonly again: (carried: CarriedSteers, signal: AbortSignal) => Promise<void>;
 }
 
 export class DeveloperTurn {
@@ -198,7 +198,7 @@ export class DeveloperTurn {
    * tree of the repo changes too (a feature's worktree), is said.
    */
   async run(
-    task: AgentTask,
+    task: AgentAssignment,
     kit: Toolkit | null,
     signal: AbortSignal,
     seat: Seat | null,
@@ -241,7 +241,7 @@ export class DeveloperTurn {
   }
 
   private async work(
-    task: AgentTask,
+    task: AgentAssignment,
     kit: Toolkit | null,
     signal: AbortSignal,
     seat: Seat | null,
@@ -330,7 +330,7 @@ export class DeveloperTurn {
    * themselves (and show the human the diff); a chat that lends none cannot write at all. A
    * skill is the owner's to save.
    */
-  private developer(w: Wiring): DeveloperAgent {
+  private developer(w: DeveloperWiring): DeveloperAgent {
     const { approvals, brain, changes, conductor, human, memory, rewinds, sessions, settings } =
       this.d;
     const { task, kit, seat, who, heard } = w;
@@ -359,10 +359,10 @@ export class DeveloperTurn {
       ],
       hooks: {
         steers: (s) => heard.next(s),
-        on_delivered: (id) => heard.delivered(id),
-        on_control: w.control,
-        before_stop: w.beforeStop,
-        before_write: (file) => {
+        onDelivered: (id) => heard.delivered(id),
+        onControl: w.control,
+        beforeStop: w.beforeStop,
+        beforeWrite: (file) => {
           if (approvals.readWeb(chat) && this.isNote(file, task.cwd)) return NOTES_CLOSED;
           if (analysis && RAW_DATA.test(file) && isFile(path.resolve(task.cwd, file)))
             return DATA_KEPT;
@@ -371,9 +371,9 @@ export class DeveloperTurn {
           if (refused === null) changes.keep(chat, file);
           return refused;
         },
-        watch_shell: changes ? this.shellOf(chat, changes, w.data) : undefined,
+        watchShell: changes ? this.shellOf(chat, changes, w.data) : undefined,
         approval: w.mode,
-        can_use_tool: w.ask,
+        canUseTool: w.ask,
       },
       web: approvals.watch(chat, {
         typed,
@@ -393,7 +393,7 @@ export class DeveloperTurn {
    */
   private async carryOn(
     chat: string,
-    heard: Heard,
+    heard: RunInbox,
     kit: Toolkit | null,
     seat: Seat | null,
     signal: AbortSignal,
@@ -421,10 +421,10 @@ export class DeveloperTurn {
    * the owner's own turn writes it: a member recalls, a guest gets none of it.
    */
   private remembering(
-    task: AgentTask,
+    task: AgentAssignment,
     kit: Toolkit | null,
     seat: Seat | null,
-  ): { functions: readonly HarnessTool[]; task: AgentTask } {
+  ): { functions: readonly HarnessTool[]; task: AgentAssignment } {
     const g = this.d.memory;
     const access = policyOf(seat).memory;
     const chat = task.channel;
@@ -436,7 +436,7 @@ export class DeveloperTurn {
     if (!g || access === "none") return { functions: search, task }; // a guest's words are not the owner's
     const said = this.d.said;
     const words = task.instruction;
-    const who = new Who("developer", { chat, heard: () => (said ? said(chat) : words) });
+    const who = new Caller("developer", { chat, heard: () => (said ? said(chat) : words) });
     const write = access === "write" && !(kit?.readonly ?? false);
     const functions = [
       ...memoryTools(g.agents, who, write, (line) => this.d.human.notify(chat, line)),
@@ -476,10 +476,10 @@ export class DeveloperTurn {
    * a command.
    */
   private async checksAtStop(
-    task: AgentTask,
+    task: AgentAssignment,
     chat: string,
     signal: AbortSignal,
-    ask: NonNullable<BrainRequest["can_use_tool"]>,
+    ask: NonNullable<BrainRequest["canUseTool"]>,
   ): Promise<BeforeStop> {
     if (checks.fileOf(task.cwd) === null) return null;
     const { changes, human, orch } = this.d;

@@ -9,15 +9,15 @@ import type { AccountStatus } from "../../../src/core/wire.ts";
 export default function Account() {
   const { data, error, loading, load } = useResource<AccountStatus>("/api/account");
   const { busy, reply, run, label } = useRun("/api/account", load);
-  const rl = data?.rate_limit;
-  const claude = data?.claude_code;
+  const rl = data?.rateLimit;
+  const claude = data?.claudeCode;
   const own = data?.luxebots;
   return (
     <div className="tab">
       {data && (
         <>
           <section className="card">
-            <h3>{data.logged_in ? "Signed in" : "Not signed in"}</h3>
+            <h3>{data.loggedIn ? "Signed in" : "Not signed in"}</h3>
             <dl className="facts">
               {data.method !== "none" && (
                 <>
@@ -36,8 +36,8 @@ export default function Account() {
                   <dt>Quota</dt>
                   <dd>
                     {rl.type?.replaceAll("_", " ") ?? "quota"}, {quotaText(rl)}
-                    {rl.resets_at
-                      ? `, resets ${new Date(rl.resets_at * 1000).toLocaleTimeString()}`
+                    {rl.resetsAt
+                      ? `, resets ${new Date(rl.resetsAt * 1000).toLocaleTimeString()}`
                       : ""}
                   </dd>
                 </>
@@ -115,7 +115,7 @@ export default function Account() {
               send={([key]) => run(`/login anthropic api-key ${key}`, "api")}
             />
           </section>
-          {data.logged_in && (
+          {data.loggedIn && (
             <section className="card">
               <button
                 type="button"

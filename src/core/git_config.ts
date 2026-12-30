@@ -18,7 +18,7 @@ import {
   realHosts,
   scrubToken,
 } from "../integrations/git_host.ts";
-import { isFile, readJson, ValueError, writeJson } from "../std/compat.ts";
+import { InvalidValueError, isFile, readJson, writeJson } from "../std/compat.ts";
 import { Secrets } from "./secrets.ts";
 import type { GitHostStatus, GitProvider, GitRemoteView, GitStatus } from "./wire.ts";
 
@@ -34,7 +34,7 @@ interface SavedHost {
 
 interface StoredFile {
   on: boolean;
-  poll_interval_s: number;
+  pollIntervalS: number;
   hosts: Partial<Record<GitProvider, SavedHost>>;
 }
 
@@ -63,17 +63,17 @@ const isHttps = (url: string): boolean => /^https:\/\//i.test(url);
 function normalizeUrl(provider: GitProvider, raw?: string): string {
   const value = (raw ?? PROVIDERS[provider].url).trim();
   if (!isHttps(value)) {
-    throw new ValueError(`${provider} url must start with https://`);
+    throw new InvalidValueError(`${provider} url must start with https://`);
   }
   let parsed: URL;
   try {
     parsed = new URL(value);
   } catch {
-    throw new ValueError(`invalid ${provider} url: ${value}`);
+    throw new InvalidValueError(`invalid ${provider} url: ${value}`);
   }
-  if (!parsed.hostname) throw new ValueError(`invalid ${provider} url: ${value}`);
+  if (!parsed.hostname) throw new InvalidValueError(`invalid ${provider} url: ${value}`);
   if (parsed.username || parsed.password) {
-    throw new ValueError(`${provider} url must not contain embedded credentials`);
+    throw new InvalidValueError(`${provider} url must not contain embedded credentials`);
   }
   return value.replace(/\/+$/, "");
 }
@@ -115,20 +115,20 @@ export class GitConfig {
 
   private load(): StoredFile {
     if (!isFile(this.file)) {
-      return { on: true, poll_interval_s: DEFAULT_POLL_S, hosts: {} };
+      return { on: true, pollIntervalS: DEFAULT_POLL_S, hosts: {} };
     }
     const raw = readJson<unknown>(this.file, null);
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-      throw new ValueError(`${this.file}: expected a JSON object`);
+      throw new InvalidValueError(`${this.file}: expected a JSON object`);
     }
     const obj = raw as Record<string, unknown>;
     const on = typeof obj.on === "boolean" ? obj.on : true;
     const poll =
-      typeof obj.poll_interval_s === "number" &&
-      Number.isInteger(obj.poll_interval_s) &&
-      obj.poll_interval_s >= MIN_POLL_S &&
-      obj.poll_interval_s <= MAX_POLL_S
-        ? obj.poll_interval_s
+      typeof obj.pollIntervalS === "number" &&
+      Number.isInteger(obj.pollIntervalS) &&
+      obj.pollIntervalS >= MIN_POLL_S &&
+      obj.pollIntervalS <= MAX_POLL_S
+        ? obj.pollIntervalS
         : DEFAULT_POLL_S;
     const hosts: Partial<Record<GitProvider, SavedHost>> = {};
     if (typeof obj.hosts === "object" && obj.hosts !== null && !Array.isArray(obj.hosts)) {
@@ -145,7 +145,7 @@ export class GitConfig {
         };
       }
     }
-    return { on, poll_interval_s: poll, hosts };
+    return { on, pollIntervalS: poll, hosts };
   }
 
   /** Written beside the file, then moved over it: a reader never finds half a file. */
@@ -185,16 +185,16 @@ export class GitConfig {
   }
 
   pollIntervalS(): number {
-    return this.data.poll_interval_s;
+    return this.data.pollIntervalS;
   }
 
   setPollIntervalS(seconds: number): void {
     if (!Number.isInteger(seconds) || seconds < MIN_POLL_S || seconds > MAX_POLL_S) {
-      throw new ValueError(
+      throw new InvalidValueError(
         `poll interval must be an integer between ${MIN_POLL_S} and ${MAX_POLL_S} seconds`,
       );
     }
-    this.data.poll_interval_s = seconds;
+    this.data.pollIntervalS = seconds;
     this.save();
   }
 
@@ -206,7 +206,7 @@ export class GitConfig {
   ): Promise<{ user: string; url: string }> {
     const cleanToken = token.trim();
     if (!cleanToken || /\s/.test(cleanToken)) {
-      throw new ValueError("token must be a non-empty string without whitespace");
+      throw new InvalidValueError("token must be a non-empty string without whitespace");
     }
     const cleanUrl = normalizeUrl(provider, url);
     const user = await this.hosts.account(provider, cleanUrl, cleanToken);
@@ -259,8 +259,8 @@ export class GitConfig {
     const remote: GitRemoteView | null = parsed
       ? {
           provider: parsed.provider,
-          base_url: parsed.baseUrl,
-          project_path: parsed.projectPath,
+          baseUrl: parsed.baseUrl,
+          projectPath: parsed.projectPath,
         }
       : null;
     const hosts: GitHostStatus[] = PROVIDER_NAMES.map((provider) => {
@@ -278,7 +278,7 @@ export class GitConfig {
     });
     return {
       on: this.data.on,
-      poll_interval_s: this.data.poll_interval_s,
+      pollIntervalS: this.data.pollIntervalS,
       bot,
       remote,
       hosts,

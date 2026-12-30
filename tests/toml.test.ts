@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
 import { parseToml } from "../src/std/toml.ts";
 
 test("test_toml_reads_everything_the_checks_file_uses", () => {
@@ -127,7 +127,7 @@ test("test_toml_a_syntax_error_is_a_value_error_with_its_line", () => {
   ] as const) {
     assert.throws(
       () => parseToml(bad),
-      (e) => e instanceof ValueError && e.message.includes(`line ${line}`),
+      (e) => e instanceof InvalidValueError && e.message.includes(`line ${line}`),
       JSON.stringify(bad),
     );
   }

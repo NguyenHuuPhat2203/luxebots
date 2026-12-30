@@ -13,15 +13,15 @@ import {
   newTraceEvent,
   Role,
   type Steer,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { Users } from "../src/core/users.ts";
-import type { ChannelMsg } from "../src/core/wire.ts";
+import type { ChannelMessage } from "../src/core/wire.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { abortable, Event, sleep } from "../src/std/aio.ts";
+import { Latch, sleep, untilAborted } from "../src/std/aio.ts";
 import {
   companyApp,
   flowsOn,
@@ -37,7 +37,7 @@ const ROUTE = {
   model: "sonnet",
   effort: "low",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
@@ -48,7 +48,7 @@ const task = (id: string, text: string, status: string) =>
     kind: "task",
     text,
     call: `call-${id}`,
-    input: { status, task_id: id, task_type: "local_agent" },
+    input: { status, taskId: id, taskType: "local_agent" },
   });
 
 /**
@@ -57,20 +57,20 @@ const task = (id: string, text: string, status: string) =>
  * Any other instruction is a quick turn that is only recorded.
  */
 class Crew extends FakeBrain {
-  began = new Event();
+  began = new Latch();
   release = Promise.withResolvers<void>();
   reads = 0;
   heard: Steer[] = [];
   turns: string[] = [];
   stopped: string[] = [];
 
-  override async run(request: BrainRequest, trace?: Trace, signal?: AbortSignal) {
-    if (!request.claude_code) {
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+  override async run(request: BrainRequest, trace?: TraceListener, signal?: AbortSignal) {
+    if (!request.claudeCode) {
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     }
     this.requests.push(request);
     this.turns.push(request.instruction);
-    request.on_control?.({
+    request.onControl?.({
       stopTask: async (id) => {
         this.stopped.push(id);
       },
@@ -81,15 +81,15 @@ class Crew extends FakeBrain {
         trace?.(task("t2", "Run the tests", "running"));
         trace?.(task("t2", "", "completed"));
         this.began.set();
-        await abortable(this.release.promise, signal);
+        await untilAborted(this.release.promise, signal);
         for (let n = 0; n < this.reads; n++) {
           const s = await request.steers?.(signal);
           if (s) this.heard.push(s);
         }
       }
-      return newBrainResult({ session_id: "s-dev", text: "done" });
+      return newBrainResult({ sessionId: "s-dev", text: "done" });
     } finally {
-      request.on_control?.(null);
+      request.onControl?.(null);
     }
   }
 }
@@ -112,8 +112,8 @@ async function env() {
   const humans = async () => {
     const log = (await (
       await fetch(`${server.url}/api/log?channel=${CHAT}`)
-    ).json()) as ChannelMsg[];
-    return log.filter((m) => m.type === "human") as Extract<ChannelMsg, { type: "human" }>[];
+    ).json()) as ChannelMessage[];
+    return log.filter((m) => m.type === "human") as Extract<ChannelMessage, { type: "human" }>[];
   };
   return { brain, project, server, agent, send, humans, idle: () => project.orch.waitIdle() };
 }
@@ -266,13 +266,13 @@ test("test_the_subagent_command_and_the_routes_do_the_same_and_a_member_of_a_com
   {
     // a chat the process has not run knows its subagents from its log
     const lines = [
-      { kind: "task", text: "Review the export", input: { status: "running", task_id: "a" } },
-      { kind: "task", text: "", input: { status: "completed", task_id: "a" } },
-      { kind: "task", text: "Run the tests", input: { status: "running", task_id: "b" } },
+      { kind: "task", text: "Review the export", input: { status: "running", taskId: "a" } },
+      { kind: "task", text: "", input: { status: "completed", taskId: "a" } },
+      { kind: "task", text: "Run the tests", input: { status: "running", taskId: "b" } },
       {
         kind: "task",
         text: "dev server",
-        input: { status: "running", task_id: "c", task_type: "local_bash" },
+        input: { status: "running", taskId: "c", taskType: "local_bash" },
       },
       { kind: "text", text: "not a task line" },
     ];
@@ -299,14 +299,14 @@ class Tasks extends FakeBrain {
 
   override async run(
     request: BrainRequest,
-    trace?: Trace,
+    trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (request.instruction.startsWith("api")) {
       this.api = signal ?? null;
       trace?.(newTraceEvent({ kind: "text", text: "on it" }));
       this.apiBegan.resolve();
-      return abortable(new Promise<never>(() => {}), signal); // until it is stopped
+      return untilAborted(new Promise<never>(() => {}), signal); // until it is stopped
     }
     if (request.instruction.startsWith("model")) {
       this.model = signal ?? null;
@@ -314,7 +314,7 @@ class Tasks extends FakeBrain {
       await this.modelRelease.promise;
       this.modelDone = true;
       return newBrainResult({
-        session_id: "s-m",
+        sessionId: "s-m",
         text: "",
         structured: { status: "changed", summary: "done" },
       });
@@ -386,8 +386,8 @@ test("test_a_subagent_is_stopped_through_the_running_request_and_a_stop_with_not
     const dir = tmpDir();
     const spec = {
       title: "T",
-      user_stories: ["s"],
-      acceptance_criteria: [{ text: "ac1", verify: "read" }],
+      userStories: ["s"],
+      acceptanceCriteria: [{ text: "ac1", verify: "read" }],
       questions: [],
     };
     const plan = {
@@ -396,21 +396,21 @@ test("test_a_subagent_is_stopped_through_the_running_request_and_a_stop_with_not
           id: "api",
           role: "software-engineer",
           instruction: "api",
-          depends_on: [],
+          dependsOn: [],
           files: ["api.py"],
         },
         {
           id: "model",
           role: "ai-engineer",
           instruction: "model",
-          depends_on: [],
+          dependsOn: [],
           files: ["model.py"],
         },
       ],
     };
     const brain = new Tasks(
-      newBrainResult({ session_id: "s-ba", text: "", structured: spec }),
-      newBrainResult({ session_id: "s-plan", text: "", structured: plan }),
+      newBrainResult({ sessionId: "s-ba", text: "", structured: spec }),
+      newBrainResult({ sessionId: "s-plan", text: "", structured: plan }),
     );
     const seen: [string, string | null][] = [];
     const human = new FakeHumans();
@@ -422,7 +422,7 @@ test("test_a_subagent_is_stopped_through_the_running_request_and_a_stop_with_not
       { [Role.SOFTWARE_ENGINEER]: dir, [Role.AI_ENGINEER]: dir },
       {
         ...lobbyDeps(),
-        onTrace: (_fid, role, _ev, task_id) => seen.push([role, task_id]),
+        onTrace: (_fid, role, _ev, taskId) => seen.push([role, taskId]),
       },
     );
     flowsOn();

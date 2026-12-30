@@ -34,7 +34,7 @@ export interface Routed {
 }
 
 /** What the channel handling asks of the bridge. */
-export interface ChannelHost {
+export interface SlackChannelsHost {
   /** `slack:`, the chats' prefix */
   readonly prefix: string;
   api(): WebApi;
@@ -50,7 +50,7 @@ export interface ChannelHost {
 }
 
 export class SlackChannels {
-  private readonly host: ChannelHost;
+  private readonly host: SlackChannelsHost;
   private readonly guests = new GuestLimiter();
   /** the bot the tokens belong to (`auth.test`): its slips outlive a reconnect */
   botId = "";
@@ -64,7 +64,7 @@ export class SlackChannels {
   private readonly failedLookups = new Map<string, number>(); // `<channel>:<thread_ts>` -> until when a failed lookup is not asked again
   private readonly seen = new Set<string>(); // `<channel>:<ts>` deduplicates `app_mention` + `message`
 
-  constructor(host: ChannelHost) {
+  constructor(host: SlackChannelsHost) {
     this.host = host;
   }
 

@@ -20,7 +20,7 @@
  */
 
 import type { Seat } from "../../chat/seats.ts";
-import { asImageType, type Image } from "../../core/domain.ts";
+import { type Attachment, asImageType } from "../../core/domain.ts";
 import { Secrets } from "../../core/secrets.ts";
 import {
   DIRECT_MESSAGES,
@@ -34,18 +34,18 @@ import {
 } from "../../integrations/discord.ts";
 import { sleep } from "../../std/aio.ts";
 import { errorText, isOSError, type Json } from "../../std/compat.ts";
-import { MAX_IMAGE_BYTES, MAX_IMAGES } from "../images.ts";
+import { MAX_ATTACHMENTS, MAX_IMAGE_BYTES } from "../images.ts";
 import { rejectTarget } from "../lines.ts";
 import {
   ChatBridge,
-  type Choice,
   OWNER_ANSWERS,
   RESTART,
-  STALE,
-  verbOf,
+  type SlipButton,
+  STALE_NOTICE,
+  verbOfButton,
   WORK_ONLY,
 } from "./chat_bridge.ts";
-import { DIGITS } from "./chat_commands.ts";
+import { ASCII_DIGITS } from "./chat_commands.ts";
 import { DiscordOut } from "./discord_out.ts";
 import { GuestLimiter } from "./guest_limiter.ts";
 import type { Hub } from "./hub.ts";
@@ -351,15 +351,15 @@ export class DiscordChat extends ChatBridge<string> {
       chat: this.prefix + channel,
       text: this.words(m),
       seat,
-      images: async (): Promise<Image[]> => {
-        const out: Image[] = [];
-        const most = seat === "guest" ? MAX_IMAGES : Number.POSITIVE_INFINITY;
+      images: async (): Promise<Attachment[]> => {
+        const out: Attachment[] = [];
+        const most = seat === "guest" ? MAX_ATTACHMENTS : Number.POSITIVE_INFINITY;
         for (const a of m.attachments ?? []) {
           if (out.length >= most) break;
-          const media_type = asImageType(String(a.content_type ?? "").split(";")[0]);
-          if (media_type === null || (a.size ?? 0) > MAX_IMAGE_BYTES) continue;
+          const mediaType = asImageType(String(a.content_type ?? "").split(";")[0]);
+          if (mediaType === null || (a.size ?? 0) > MAX_IMAGE_BYTES) continue;
           const raw = await this.api().download(a.url, undefined, MAX_IMAGE_BYTES);
-          out.push({ media_type, data: Buffer.from(raw).toString("base64") });
+          out.push({ mediaType, data: Buffer.from(raw).toString("base64") });
         }
         return out;
       },
@@ -420,7 +420,7 @@ export class DiscordChat extends ChatBridge<string> {
     const id = d.data?.custom_id ?? "";
     if (
       !this.owns(user) &&
-      (verbOf(id) !== null || (d.type === INTERACTION.modalSubmit && id.startsWith("why")))
+      (verbOfButton(id) !== null || (d.type === INTERACTION.modalSubmit && id.startsWith("why")))
     ) {
       await this.whisper(d, OWNER_ANSWERS); // the slip stays
       return;
@@ -438,7 +438,7 @@ export class DiscordChat extends ChatBridge<string> {
   private async serverPress(d: Interaction): Promise<void> {
     const id = d.data?.custom_id ?? "";
     if (id !== "stop") {
-      if (verbOf(id) !== null) await this.whisper(d, OWNER_ANSWERS);
+      if (verbOfButton(id) !== null) await this.whisper(d, OWNER_ANSWERS);
       else await this.answer(d, REPLY.defer);
       return;
     }
@@ -454,7 +454,7 @@ export class DiscordChat extends ChatBridge<string> {
   /** A button: Stop, Approve, or Reject (opens the modal that asks why). */
   private async button(d: Interaction, id: string): Promise<void> {
     const key = id.slice(1);
-    const verb = verbOf(id);
+    const verb = verbOfButton(id);
     if (id === "stop") {
       await this.answer(d, REPLY.defer);
       this.stop(this.prefix + String(d.channel_id));
@@ -492,7 +492,7 @@ export class DiscordChat extends ChatBridge<string> {
   private async modal(d: Interaction, key: string): Promise<void> {
     if (this.book.press(key) === "answered") {
       // the reason that was typed would be lost without a word: say so, to the user alone
-      await this.whisper(d, STALE);
+      await this.whisper(d, STALE_NOTICE);
       return;
     }
     if (await this.stale(d, key, REPLY.defer)) return;
@@ -528,7 +528,7 @@ export class DiscordChat extends ChatBridge<string> {
     chat: string,
     parts: string[],
     _key: string,
-    choices: Choice[],
+    choices: SlipButton[],
   ): Promise<void> {
     const style = { approve: 3, chat: 2, reject: 4, deny: 4 };
     const buttons = [
@@ -564,13 +564,13 @@ export class DiscordChat extends ChatBridge<string> {
 
   /** `/discord channel add|remove <channel id>` (the base's `command`) opens a server channel for work or closes it. */
   protected override readonly workChannels = {
-    valid: DIGITS,
+    valid: ASCII_DIGITS,
     refusal: "a channel id is digits: Copy Channel ID in Discord",
     unopened: "in a server, the bot only reads",
   };
 
   protected parseUser(text: string): string | null {
-    return DIGITS.test(text) ? text : null; // a snowflake stays a string
+    return ASCII_DIGITS.test(text) ? text : null; // a snowflake stays a string
   }
 
   protected async connect(token: string): Promise<{ name: string; link: string }> {

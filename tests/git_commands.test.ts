@@ -11,7 +11,7 @@ import { Users } from "../src/core/users.ts";
 import type { AreaReply, FeatureSummary, GitStatus } from "../src/core/wire.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { secretRefusal } from "../src/server/commands/table.ts";
-import { companyApp, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { companyApp, personalApp, startServer, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
 
 function gitSync(cwd: string, args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -75,7 +75,7 @@ async function gitApp() {
   const srv = await startServer(app);
   const run = async (cmd: string): Promise<string> => {
     const out: string[] = [];
-    await project.commands.run(cmd, { ...WEB, say: async (t) => void out.push(t) });
+    await project.commands.run(cmd, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
     return out.join("\n");
   };
   const post = async (command: string) =>
@@ -146,7 +146,7 @@ test("test_the_git_commands_connect_a_host_say_its_status_and_never_a_token_in_c
     const st = await status();
     assert.ok(!JSON.stringify(st).includes(TOKEN));
     assert.deepEqual([st.on, st.bot, st.hosts[0].connected], [true, false, true]);
-    assert.equal(st.remote?.project_path, "team/sub/app");
+    assert.equal(st.remote?.projectPath, "team/sub/app");
     await post("/git bot on");
     assert.equal((await status()).bot, true);
 
@@ -183,7 +183,7 @@ test("test_git_is_not_available_on_a_company_server_neither_its_api_nor_its_comm
     assert.equal(res.status, 404);
     const out: string[] = [];
     await comp.projects.current("admin").commands.run("/git", {
-      ...WEB,
+      ...WEB_OWNER_CALL,
       say: async (t) => void out.push(t),
     });
     assert.ok(/not available/i.test(out.join("\n")));
@@ -226,7 +226,7 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
 
   const brain = new FakeBrain(
     newBrainResult({
-      session_id: "s1",
+      sessionId: "s1",
       text: "",
       structured: {
         tasks: [
@@ -234,14 +234,14 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
             id: "t1",
             role: "software-engineer",
             instruction: "edit",
-            depends_on: [],
+            dependsOn: [],
             files: ["a.txt"],
           },
         ],
       },
     }),
     newBrainResult({
-      session_id: "s2",
+      sessionId: "s2",
       text: "",
       structured: { status: "changed", summary: "done", branch: "", files: ["a.txt"] },
     }),
@@ -262,7 +262,7 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
     // the status names the feature that waits for a human
     const say = async (cmd: string): Promise<string> => {
       const out: string[] = [];
-      await project.commands.run(cmd, { ...WEB, say: async (t) => void out.push(t) });
+      await project.commands.run(cmd, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
       return out.join("\n");
     };
     const failed = await say("/git");

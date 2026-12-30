@@ -1,13 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMsg, FeatureSummary, JobMsg } from "../../src/core/wire.ts";
+import type { ChannelMessage, FeatureSummary, JobMsg } from "../../src/core/wire.ts";
 import { chatView } from "../../ui/src/feed.ts";
 import { actsOn, type JobRow, type JobSource, jobRows } from "../../ui/src/job_rows.ts";
-import type { Trace } from "../../ui/src/types.ts";
+import type { TraceMessage } from "../../ui/src/types.ts";
 
 const CHAT = "web:c1";
-const trace = (kind: Trace["kind"], extra: Record<string, unknown> = {}): Trace =>
-  ({ type: "trace", channel: CHAT, role: "software-engineer", kind, text: "", ...extra }) as Trace;
+const trace = (kind: TraceMessage["kind"], extra: Record<string, unknown> = {}): TraceMessage =>
+  ({
+    type: "trace",
+    channel: CHAT,
+    role: "software-engineer",
+    kind,
+    text: "",
+    ...extra,
+  }) as TraceMessage;
 const feature = (over: Partial<FeatureSummary> = {}): FeatureSummary => ({
   id: "f1",
   title: "Export",
@@ -15,8 +22,8 @@ const feature = (over: Partial<FeatureSummary> = {}): FeatureSummary => ({
   halted: "",
   waiting: null,
   chat: CHAT,
-  cost_usd: 0,
-  fix_round: 0,
+  costUsd: 0,
+  fixRound: 0,
   model: "",
   effort: "",
   urgent: false,
@@ -26,7 +33,7 @@ const feature = (over: Partial<FeatureSummary> = {}): FeatureSummary => ({
   pr: null,
   ...over,
 });
-const source = (msgs: ChannelMsg[], over: Partial<JobSource> = {}): JobSource => {
+const source = (msgs: ChannelMessage[], over: Partial<JobSource> = {}): JobSource => {
   const features = over.features ?? [feature()];
   return {
     view: chatView(msgs, features, CHAT),
@@ -37,7 +44,7 @@ const source = (msgs: ChannelMsg[], over: Partial<JobSource> = {}): JobSource =>
     ...over,
   };
 };
-const human: ChannelMsg = { type: "human", channel: CHAT, text: "go", id: 1, at: 90 };
+const human: ChannelMessage = { type: "human", channel: CHAT, text: "go", id: 1, at: 90 };
 const agent = (call: string, id: number) =>
   trace("tool_use", {
     tool: "Agent",
@@ -64,7 +71,7 @@ test("test_a_subagent_a_feature_run_and_a_shell_take_the_acts_they_can_and_a_che
     const msgs = [
       human,
       agent("r", 10),
-      trace("task", { call: "r", text: "reading", input: { status: "running", task_id: "t1" } }),
+      trace("task", { call: "r", text: "reading", input: { status: "running", taskId: "t1" } }),
     ];
     const running = row(jobRows(source(msgs)), "agent");
     assert.deepEqual(running.act, { channel: CHAT, id: "t1" });
@@ -75,7 +82,7 @@ test("test_a_subagent_a_feature_run_and_a_shell_take_the_acts_they_can_and_a_che
     assert.deepEqual(actsOn(cut), ["revive"]);
     const done = [
       ...msgs,
-      trace("task", { call: "r", input: { status: "completed", task_id: "t1" } }),
+      trace("task", { call: "r", input: { status: "completed", taskId: "t1" } }),
     ];
     assert.deepEqual(actsOn(row(jobRows(source(done)), "agent")), ["revive"]);
 
@@ -129,7 +136,7 @@ test("test_a_subagent_a_feature_run_and_a_shell_take_the_acts_they_can_and_a_che
       }),
       trace("task", {
         call: "b",
-        input: { status: "running", task_type: "local_bash", task_id: "sh1" },
+        input: { status: "running", taskType: "local_bash", taskId: "sh1" },
       }),
       // a tool of the lead and an Agent line that names no call are no jobs
       trace("tool_use", { tool: "Read", call: "rd", id: 22, at: 106, text: "a.ts" }),

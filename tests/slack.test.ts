@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connect, deliver, post } from "../src/integrations/slack.ts";
-import { OSError, ValueError } from "../src/std/compat.ts";
+import { InvalidValueError, OperatingSystemError } from "../src/std/compat.ts";
 
 const URL = "https://hooks.slack.com/services/T0/B0/SECRET";
 
@@ -32,7 +32,7 @@ test("test_post_escapes_the_control_characters_and_reports_a_network_error_or_sl
     });
   }) as unknown as typeof fetch;
   await assert.rejects(post(URL, "hi", down), (e) => {
-    assert.ok(e instanceof OSError);
+    assert.ok(e instanceof OperatingSystemError);
     assert.equal(e.message, "Slack unreachable: getaddrinfo ENOTFOUND hooks.slack.com");
     assert.ok(!e.message.includes("SECRET"), e.message);
     return true;
@@ -56,10 +56,10 @@ test("test_deliver_hands_a_post_that_did_not_arrive_to_failed_and_connect_posts_
     "hi",
     (why) => said.push(why),
   );
-  await deliver(failing(new OSError("Slack answered 404 no_service")), URL, "x", (w) =>
+  await deliver(failing(new OperatingSystemError("Slack answered 404 no_service")), URL, "x", (w) =>
     said.push(w),
   );
-  await deliver(failing(new ValueError("not a Slack incoming webhook")), URL, "x", (w) =>
+  await deliver(failing(new InvalidValueError("not a Slack incoming webhook")), URL, "x", (w) =>
     said.push(w),
   );
   assert.deepEqual(sent, ["hi"]);
@@ -74,7 +74,7 @@ test("test_deliver_hands_a_post_that_did_not_arrive_to_failed_and_connect_posts_
   assert.equal(await connect(send, URL, "hello"), URL);
   assert.deepEqual(posted, [[URL, "hello"]]);
   for (const other of ["https://example.com/hook", "", "http://hooks.slack.com/services/T0/B0/X"]) {
-    await assert.rejects(connect(send, other, "hello"), ValueError, other);
+    await assert.rejects(connect(send, other, "hello"), InvalidValueError, other);
   }
   assert.equal(posted.length, 1); // nothing was posted to another site
 });

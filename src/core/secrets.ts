@@ -39,7 +39,7 @@ export interface KnownSecret {
 }
 
 /** One cheap authenticated call; never echoes the key. */
-async function call(
+async function probeKey(
   url: string,
   headers: Record<string, string>,
   whose: string,
@@ -64,7 +64,7 @@ const anthropic: SecretCheck = async (value, fetchFn) => {
   if (!value.startsWith("sk-ant-")) {
     throw new SecretError("not an Anthropic API key (expected sk-ant-…)");
   }
-  await call(
+  await probeKey(
     "https://api.anthropic.com/v1/models?limit=1",
     { "x-api-key": value, "anthropic-version": "2023-06-01" },
     "Anthropic",
@@ -74,7 +74,7 @@ const anthropic: SecretCheck = async (value, fetchFn) => {
 
 const google: SecretCheck = async (value, fetchFn) => {
   oneLine(value);
-  await call(
+  await probeKey(
     "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
     { "x-goog-api-key": value },
     "Google",
@@ -85,7 +85,7 @@ const google: SecretCheck = async (value, fetchFn) => {
 const openai: SecretCheck = async (value, fetchFn) => {
   oneLine(value);
   if (!value.startsWith("sk-")) throw new SecretError("not an OpenAI API key (expected sk-…)");
-  await call(
+  await probeKey(
     "https://api.openai.com/v1/models",
     { authorization: `Bearer ${value}` },
     "OpenAI",
@@ -235,18 +235,18 @@ export interface SecretInfo {
   name: string;
   label: string;
   set: boolean;
-  updated_at: string | null;
-  verified_at: string | null;
+  updatedAt: string | null;
+  verifiedAt: string | null;
   /** the command that sets it, or null: the card does */
   where: string | null;
   /** a value existed but could not be moved here (see `markUnreadable`): it has to be set again */
-  needs_reset: boolean;
+  needsReset: boolean;
 }
 
 interface Entry {
   value: string;
-  updated_at: string;
-  verified_at: string | null;
+  updatedAt: string;
+  verifiedAt: string | null;
 }
 
 /** The file as it is read: the secrets, and the names whose old value could not be read. */
@@ -312,8 +312,8 @@ export class Secrets {
         if (typeof e?.value !== "string") continue;
         data.secrets.set(name, {
           value: e.value,
-          updated_at: typeof e.updated_at === "string" ? e.updated_at : "",
-          verified_at: typeof e.verified_at === "string" ? e.verified_at : null,
+          updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : "",
+          verifiedAt: typeof e.verifiedAt === "string" ? e.verifiedAt : null,
         });
       }
       const unreadable = (root.unreadable ?? {}) as Record<string, unknown>;
@@ -411,8 +411,8 @@ export class Secrets {
     for (const [name, value] of Object.entries(values)) {
       this.data.secrets.set(name, {
         value,
-        updated_at: at,
-        verified_at: opts.verified ? at : null,
+        updatedAt: at,
+        verifiedAt: opts.verified ? at : null,
       });
       this.data.unreadable.delete(name);
     }
@@ -511,10 +511,10 @@ export class Secrets {
         name,
         label: known ? `${known.label}${scope}` : name,
         set: e !== undefined,
-        updated_at: e?.updated_at || null,
-        verified_at: e?.verified_at ?? null,
+        updatedAt: e?.updatedAt || null,
+        verifiedAt: e?.verifiedAt ?? null,
         where: known?.where ?? null,
-        needs_reset: this.data.unreadable.has(name),
+        needsReset: this.data.unreadable.has(name),
       };
     });
   }

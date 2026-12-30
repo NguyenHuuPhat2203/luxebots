@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { GitConfig } from "../src/core/git_config.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { FakeGitHost } from "../src/integrations/git_host.ts";
-import { ValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 const TOKEN = "glpat-abc-super-secret";
@@ -29,7 +29,7 @@ test("test_a_git_config_file_that_is_missing_or_holds_odd_values_gives_hosting_o
   assert.equal(cfg.hostingOn(), true);
   assert.equal(cfg.pollIntervalS(), 30);
   const st = cfg.status();
-  assert.deepEqual([st.on, st.poll_interval_s, st.remote], [true, 30, null]);
+  assert.deepEqual([st.on, st.pollIntervalS, st.remote], [true, 30, null]);
   assert.deepEqual(
     st.hosts.map((h) => [h.provider, h.connected]),
     [
@@ -42,7 +42,7 @@ test("test_a_git_config_file_that_is_missing_or_holds_odd_values_gives_hosting_o
   for (const poll of [9, 3601, 30.5, "60", null]) {
     writeFileSync(
       file,
-      JSON.stringify({ on: "yes", poll_interval_s: poll, hosts: { gitlab: 3, github: { x: 1 } } }),
+      JSON.stringify({ on: "yes", pollIntervalS: poll, hosts: { gitlab: 3, github: { x: 1 } } }),
     );
     const odd = new GitConfig(file, { hosts: new FakeGitHost("gitlab").hosts() });
     assert.deepEqual([odd.hostingOn(), odd.pollIntervalS()], [true, 30], String(poll));
@@ -55,7 +55,7 @@ test("test_a_git_config_file_that_is_missing_or_holds_odd_values_gives_hosting_o
     [10, 10],
     [3600, 3600],
   ] as const) {
-    writeFileSync(file, JSON.stringify({ poll_interval_s: poll }));
+    writeFileSync(file, JSON.stringify({ pollIntervalS: poll }));
     assert.equal(new GitConfig(file).pollIntervalS(), want, String(poll));
   }
 });
@@ -66,7 +66,7 @@ test("test_a_broken_git_config_file_is_a_value_error_naming_it", () => {
     writeFileSync(file, text, "utf-8");
     assert.throws(
       () => new GitConfig(file),
-      (e: unknown) => e instanceof ValueError && e.message.includes("git.json"),
+      (e: unknown) => e instanceof InvalidValueError && e.message.includes("git.json"),
       text,
     );
   }
@@ -80,7 +80,7 @@ test("test_hosting_and_the_poll_interval_are_kept_in_the_file_and_an_interval_ou
   assert.equal(reopen().hostingOn(), true);
 
   for (const bad of [5, 9, 3601, 9999, 0, -30, 30.5, Number.NaN]) {
-    assert.throws(() => cfg.setPollIntervalS(bad), ValueError, String(bad));
+    assert.throws(() => cfg.setPollIntervalS(bad), InvalidValueError, String(bad));
   }
   assert.equal(cfg.pollIntervalS(), 30);
   for (const good of [10, 60, 3600]) {
@@ -100,7 +100,7 @@ test("test_a_connected_host_keeps_its_token_in_the_store_only_and_signs_pushes_a
   // the file holds no token; the store does, and the host took it
   assert.ok(!readFileSync(file, "utf-8").includes(TOKEN));
   assert.equal(secrets.get("gitlab.token"), TOKEN);
-  assert.ok(secrets.list().find((r) => r.name === "gitlab.token")?.verified_at);
+  assert.ok(secrets.list().find((r) => r.name === "gitlab.token")?.verifiedAt);
 
   // a restart: still connected as its user, still signs a push with its token
   const again = reopen();
@@ -110,8 +110,8 @@ test("test_a_connected_host_keeps_its_token_in_the_store_only_and_signs_pushes_a
   assert.ok(!JSON.stringify(st).includes(TOKEN));
   assert.deepEqual(st.remote, {
     provider: "gitlab",
-    base_url: "https://git.corp.local",
-    project_path: "org/sub/repo",
+    baseUrl: "https://git.corp.local",
+    projectPath: "org/sub/repo",
   });
   const resolved = again.resolve(REMOTE);
   assert.ok(resolved !== null);
@@ -170,7 +170,7 @@ test("test_connect_refuses_a_url_with_credentials_a_token_with_whitespace_and_pl
   ] as const) {
     await assert.rejects(
       () => cfg.connect("gitlab", token, url),
-      (e: unknown) => e instanceof ValueError && want.test(e.message),
+      (e: unknown) => e instanceof InvalidValueError && want.test(e.message),
       `${JSON.stringify(token)} ${url}`,
     );
   }
@@ -178,7 +178,7 @@ test("test_connect_refuses_a_url_with_credentials_a_token_with_whitespace_and_pl
 
   // a plain-http host left by an older file is no longer given its token
   const old = { url: "http://git.corp.local", user: "alice", error: "" };
-  writeFileSync(file, JSON.stringify({ on: true, poll_interval_s: 30, hosts: { gitlab: old } }));
+  writeFileSync(file, JSON.stringify({ on: true, pollIntervalS: 30, hosts: { gitlab: old } }));
   Secrets.in(path.dirname(file)).set("gitlab.token", TOKEN);
   const kept = reopen();
   assert.equal(kept.resolve("http://git.corp.local/org/sub/repo.git"), null);

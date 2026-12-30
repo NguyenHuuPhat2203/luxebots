@@ -6,8 +6,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { isDir, isFile, isOSError, splitLines } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
-import type { Store } from "./memory_store.ts";
-import { type EntityRec, eid, unique } from "./model.ts";
+import type { MemoryStore } from "./memory_store.ts";
+import { type EntityRec, entityId, unique } from "./model.ts";
 
 /** A note's `description:` from its front matter, else its first line of text. */
 function noteTitle(body: string): string {
@@ -29,12 +29,12 @@ function noteTitle(body: string): string {
 }
 
 export class Notes {
-  private readonly store: Store;
+  private readonly store: MemoryStore;
   private readonly entities: Entities;
   /** The auto memory's folder, or null when there is none. The vault copies from it. */
   readonly folder: string | null;
 
-  constructor(store: Store, entities: Entities, folder: string | null) {
+  constructor(store: MemoryStore, entities: Entities, folder: string | null) {
     this.store = store;
     this.entities = entities;
     this.folder = folder;
@@ -61,14 +61,14 @@ export class Notes {
           .all<Pick<EntityRec, "id" | "mtime">>("SELECT id, mtime FROM entity WHERE kind = 'note'")
           .map((e) => [e.id, e.mtime]),
       );
-      const present = new Set([...files.keys()].map((n) => eid("note", n)));
+      const present = new Set([...files.keys()].map((n) => entityId("note", n)));
       for (const note of known.keys()) {
         if (present.has(note)) continue;
         this.store.run("DELETE FROM edge WHERE src = ?", note);
         this.entities.drop(note);
       }
       for (const [name, file] of files) {
-        const note = eid("note", name);
+        const note = entityId("note", name);
         let mtime: number;
         let body: string;
         try {
@@ -103,15 +103,15 @@ export class Notes {
         if (!isFile(path.resolve(repo, code))) continue;
         const p = this.entities.tryPath(code);
         if (p === null) continue;
-        this.entities.ensure(eid("file", p), "file", p);
-        this.entities.link(note, "mentions", eid("file", p));
+        this.entities.ensure(entityId("file", p), "file", p);
+        this.entities.link(note, "mentions", entityId("file", p));
       }
     }
     for (const fid of unique(
       [...body.matchAll(/(?<![\p{L}\p{N}_])[0-9a-f]{8}(?![\p{L}\p{N}_])/gu)].map((m) => m[0]),
     )) {
-      if (this.entities.has(eid("feature", fid))) {
-        this.entities.link(note, "mentions", eid("feature", fid));
+      if (this.entities.has(entityId("feature", fid))) {
+        this.entities.link(note, "mentions", entityId("feature", fid));
       }
     }
   }

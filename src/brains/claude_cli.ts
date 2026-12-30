@@ -10,12 +10,12 @@ import path from "node:path";
 import { hourly, older, versionIn } from "../core/release.ts";
 import type { ClaudeCodeView } from "../core/wire.ts";
 import { isFile, which } from "../std/compat.ts";
-import { exec } from "../std/proc.ts";
+import { runToEnd } from "../std/proc.ts";
 
 /** The oldest Claude Code luxebots runs: the one its Agent SDK was released with. Raise it with the SDK. */
 export const MIN_CLAUDE = "2.1.330";
 /** Names the `claude` to run when it is not where `findClaude` looks. */
-const OWN = "LUXEBOTS_CLAUDE";
+const CLAUDE_PATH_ENV = "LUXEBOTS_CLAUDE";
 const SETUP = "https://code.claude.com/docs/en/setup";
 /**
  * What the suggestion compares with. The `stable` channel is about a week behind `latest`: an
@@ -37,7 +37,7 @@ export interface ClaudeProblem {
  * native installer puts in `~/.local/bin` (a PATH may be older than the install). Null: none.
  */
 export function findClaude(userHome: string = homedir()): string | null {
-  const own = process.env[OWN];
+  const own = process.env[CLAUDE_PATH_ENV];
   if (own) return isFile(own) ? own : null;
   const found = which("claude") ?? which(path.join(userHome, ".local", "bin", "claude"));
   if (found === null || !/\.(cmd|bat)$/i.test(found)) return found;
@@ -50,7 +50,7 @@ export function findClaude(userHome: string = homedir()): string | null {
 export class ClaudeCli {
   private readonly find: () => string | null;
   private readonly env: () => Record<string, string>;
-  private readonly run: typeof exec;
+  private readonly run: typeof runToEnd;
   private readonly stable: () => string | null;
   /** the version read last, and of which file (an update changes the file) */
   private read: { of: string; version: Promise<string | null> } | null = null;
@@ -64,13 +64,13 @@ export class ClaudeCli {
     opts: {
       env?: () => Record<string, string>;
       find?: () => string | null;
-      run?: typeof exec;
+      run?: typeof runToEnd;
       fetchFn?: typeof fetch;
     } = {},
   ) {
     this.env = opts.env ?? (() => ({}));
     this.find = opts.find ?? findClaude;
-    this.run = opts.run ?? exec;
+    this.run = opts.run ?? runToEnd;
     this.stable = hourly(STABLE, opts.fetchFn);
   }
 
@@ -149,8 +149,8 @@ export class ClaudeCli {
 }
 
 function missing(): string {
-  const own = process.env[OWN];
+  const own = process.env[CLAUDE_PATH_ENV];
   return own
-    ? `Claude Code was not found: ${OWN} names ${own}, which is no file`
-    : `Claude Code is not installed on this machine: install it (${SETUP}) and try again, or name it with ${OWN}`;
+    ? `Claude Code was not found: ${CLAUDE_PATH_ENV} names ${own}, which is no file`
+    : `Claude Code is not installed on this machine: install it (${SETUP}) and try again, or name it with ${CLAUDE_PATH_ENV}`;
 }

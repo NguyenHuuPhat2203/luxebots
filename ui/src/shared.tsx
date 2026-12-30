@@ -7,12 +7,12 @@ import {
   useRef,
   useState,
 } from "react";
-import type { AreaReply, ChannelMsg, RateLimit } from "../../src/core/wire.ts";
-import { call, post } from "./api.ts";
+import type { AreaReply, ChannelMessage, RateLimit } from "../../src/core/wire.ts";
+import { request, post } from "./api.ts";
 import { desktop } from "./desktop.ts";
 
 /** The raw event feed of the stream: every message as it came; returns the stop. */
-export type Subscribe = (fn: (m: ChannelMsg) => void) => () => void;
+export type Subscribe = (fn: (m: ChannelMessage) => void) => () => void;
 
 /** Plain text with http(s) URLs turned into links (login URL, PR links). */
 export function linkify(text: string) {
@@ -33,7 +33,7 @@ export const quotaText = (rl: RateLimit) =>
   rl.utilization != null ? `${Math.round(rl.utilization * 100)}%` : rl.status;
 
 /** How long ago a unix-seconds time was: `now`, `5m`, `3h`, `2d`. */
-export const ago = (t: number) => {
+export const timeAgo = (t: number) => {
   const s = Math.max(0, Date.now() / 1000 - t);
   return s < 60
     ? "now"
@@ -122,7 +122,7 @@ export function useResource<T>(url: string | null, every = 0) {
   const [gone, setGone] = useState(false);
   const load = useCallback(async () => {
     if (url === null) return;
-    const r = await call<T>(url);
+    const r = await request<T>(url);
     if (r.ok) {
       setData(r.body);
       setError("");
@@ -259,4 +259,4 @@ export function useMenuKeys(open: boolean, leave: () => void) {
 }
 
 /** What `useRun` gives a card: `busy`, `reply`, `run`, `label`. */
-export type Run = ReturnType<typeof useRun>;
+export type CardAction = ReturnType<typeof useRun>;

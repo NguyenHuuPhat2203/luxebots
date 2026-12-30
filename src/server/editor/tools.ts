@@ -31,7 +31,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { type HarnessTool, newHarnessTool, Toolkit } from "../../core/domain.ts";
-import { timeout } from "../../std/aio.ts";
+import { withTimeout } from "../../std/aio.ts";
 import type { Json } from "../../std/compat.ts";
 
 export const WAIT = 600; // ponytail: 10 min for the human to Keep/Undo; then the call fails and Claude goes on
@@ -95,7 +95,7 @@ export class Bridge {
     this.last = performance.now() / 1000;
     this.out.push({ id: cid, name, arguments: JSON.stringify(args) });
     try {
-      return await timeout(result, WAIT * 1000);
+      return await withTimeout(result, WAIT * 1000);
     } catch (e) {
       if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
       return `error: the editor never ran ${name} (the human left the turn)`;
@@ -225,7 +225,7 @@ function passthrough(bridge: Bridge, f: EditorFunction): HarnessTool {
     description: f.description ?? "",
     schema,
     handler: (args) => bridge.call(name, args),
-    read_only: READS.has(name),
+    readOnly: READS.has(name),
     writes: WRITERS.has(name) ? fileIn("filePath") : null,
     shell: SHELLS.has(name) ? (args) => args.isBackground === true : null,
   });

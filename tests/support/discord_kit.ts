@@ -7,7 +7,7 @@ import type { GatewayApi, RestApi } from "../../src/integrations/discord.ts";
 import type { Hub } from "../../src/server/chat_apps/hub.ts";
 import type { Project } from "../../src/server/project.ts";
 import { type Handle, sleep, spawn } from "../../src/std/aio.ts";
-import { OSError } from "../../src/std/compat.ts";
+import { OperatingSystemError } from "../../src/std/compat.ts";
 import { personalApp, writeBotFile } from "./helpers.ts";
 import { DiscordProbe } from "./probes.ts";
 
@@ -29,16 +29,16 @@ export const ROUTE = {
 };
 export const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 export const PLAN = {
-  tasks: [{ id: "api", role: "software-engineer", instruction: "i", depends_on: [] }],
+  tasks: [{ id: "api", role: "software-engineer", instruction: "i", dependsOn: [] }],
 };
 
-export const result = (session_id: string, text: string, structured?: Json) =>
-  newBrainResult({ session_id, text, structured: structured ?? null });
+export const result = (sessionId: string, text: string, structured?: Json) =>
+  newBrainResult({ sessionId, text, structured: structured ?? null });
 
 /** Discord's REST in memory: every call recorded; `GET /users/@me` refuses the token "bad". */
 export class FakeRest implements RestApi {
@@ -62,14 +62,14 @@ export class FakeRest implements RestApi {
 
   async call(method: string, path: string, body: Json = {}): Promise<Json> {
     if (this.failPosts && path.includes("/messages")) {
-      throw new OSError("Discord answered 500 down");
+      throw new OperatingSystemError("Discord answered 500 down");
     }
     if (path === "/users/@me" && this.token === "bad") {
-      throw new OSError("Discord answered 401 401: Unauthorized");
+      throw new OperatingSystemError("Discord answered 401 401: Unauthorized");
     }
     this.calls.push([method, path, body]);
     if (this.failChannel && method === "GET" && path.startsWith("/channels/")) {
-      throw new OSError("Discord answered 403 Missing Access");
+      throw new OperatingSystemError("Discord answered 403 Missing Access");
     }
     if (path === "/users/@me") return { id: BOT, username: "crewbot" };
     if (method === "GET" && path.startsWith("/channels/")) {
@@ -80,7 +80,7 @@ export class FakeRest implements RestApi {
     if (path.endsWith("/threads")) return { id: this.threadId };
     if (path === "/users/@me/channels") return { id: this.dmId };
     if (path === "/applications/@me") {
-      if (this.noApp) throw new OSError("Discord answered 403 Forbidden");
+      if (this.noApp) throw new OperatingSystemError("Discord answered 403 Forbidden");
       return { id: "4242" };
     }
     return { id: `m${++this.n}` };
@@ -110,7 +110,7 @@ export class FakeRest implements RestApi {
 }
 
 /** A Gateway session as the fake drives it: its `error` can be set, as the real one sets its own. */
-export interface Session extends GatewayApi {
+export interface FakeSession extends GatewayApi {
   error: string;
 }
 
@@ -119,7 +119,7 @@ export class FakeGateway {
   made = 0;
   closed = 0;
   feed: ((type: string, data: Json) => Promise<void>) | null = null;
-  last: Session | null = null; // the session made last
+  last: FakeSession | null = null; // the session made last
   failWith = "";
   once = false; // only the next session fails
   intents: number[] = []; // each session's
@@ -128,11 +128,11 @@ export class FakeGateway {
     _token: string,
     onEvent: (type: string, data: Json) => Promise<void>,
     intents: number,
-  ): Session => {
+  ): FakeSession => {
     this.made++;
     this.feed = onEvent;
     this.intents.push(intents);
-    const g: Session = {
+    const g: FakeSession = {
       error: "",
       run: async (signal) => {
         if (this.failWith) {

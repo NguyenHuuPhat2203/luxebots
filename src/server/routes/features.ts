@@ -6,8 +6,8 @@ import type { FeatureSummary, TaskSummary } from "../../core/wire.ts";
 import { GitHostError } from "../../integrations/git_host.ts";
 import { taskStatus, title, waitingGate } from "../../orchestrator/state.ts";
 import { WorktreeError } from "../../repo/worktree.ts";
-import { errorText, isFile, ValueError } from "../../std/compat.ts";
-import { field, type Req, type Route, type RouteHandler, sendFile, sendJson } from "../http.ts";
+import { errorText, InvalidValueError, isFile } from "../../std/compat.ts";
+import { field, type HttpRoute, type Req, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
@@ -19,7 +19,7 @@ function summary(p: Project, fid: string): FeatureSummary {
     (t): TaskSummary => ({
       id: t.id,
       role: String(t.role),
-      depends_on: [...t.depends_on],
+      dependsOn: [...t.dependsOn],
       status: taskStatus(f, t.id),
     }),
   );
@@ -33,10 +33,10 @@ function summary(p: Project, fid: string): FeatureSummary {
     title: title(f),
     state: String(f.state),
     halted: f.halted,
-    waiting: w ? { gate: String(w[0]), task_id: w[1] } : null,
+    waiting: w ? { gate: String(w[0]), taskId: w[1] } : null,
     chat: p.links.chat(fid),
-    cost_usd: f.cost_usd,
-    fix_round: f.fix_round,
+    costUsd: f.costUsd,
+    fixRound: f.fixRound,
     model: f.model,
     effort: f.effort,
     urgent: f.urgent,
@@ -49,7 +49,7 @@ function summary(p: Project, fid: string): FeatureSummary {
   };
 }
 
-export function featureRoutes(s: Pick<Server, "projects">): Route[] {
+export function featureRoutes(s: Pick<Server, "projects">): HttpRoute[] {
   const cur = (req: Req): Project => s.projects.of(req);
 
   async function features(req: Req, res: ServerResponse): Promise<void> {
@@ -79,7 +79,7 @@ export function featureRoutes(s: Pick<Server, "projects">): Route[] {
         await what(cur(req), req.params.id, reason, body.on === true);
       } catch (e) {
         // the git host or git itself said no: the human reads why, as with a command
-        const told = [ValueError, WorktreeError, GitHostError].some((k) => e instanceof k);
+        const told = [InvalidValueError, WorktreeError, GitHostError].some((k) => e instanceof k);
         if (!told) throw e;
         return sendJson(res, { error: errorText(e) }, 409);
       }

@@ -4,7 +4,7 @@ import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { type RedactContext, Redactor } from "../../std/redact.ts";
 import { asFormat, exportLog } from "../export.ts";
-import { type Req, type Route, sendJson } from "../http.ts";
+import { type HttpRoute, type Req, sendJson } from "../http.ts";
 import type { Server } from "../projects.ts";
 
 /** What this machine knows that an export must not carry: the store's values, the account, the OS user, the host. */
@@ -29,7 +29,9 @@ async function knownToThisMachine(
   };
 }
 
-export function exportRoutes(s: Pick<Server, "projects" | "auth" | "secrets" | "git">): Route[] {
+export function exportRoutes(
+  s: Pick<Server, "projects" | "auth" | "secrets" | "git">,
+): HttpRoute[] {
   async function download(req: Req, res: ServerResponse): Promise<void> {
     const format = asFormat(req.query.get("format") ?? "md");
     const raw = req.query.get("raw") ?? "0";

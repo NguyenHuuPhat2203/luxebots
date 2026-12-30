@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { asImageType, type Image } from "../../core/domain.ts";
+import { type Attachment, asImageType } from "../../core/domain.ts";
 import { isDir, resolveReal } from "../../std/compat.ts";
 
 /** One message of an editor request, as far as what is read of it. */
@@ -144,7 +144,7 @@ export function editorContext(messages: EditorMessage[]): string {
 }
 
 /** Pasted images (`image_url` data URLs) of the last user message; remote URLs skipped. */
-export function images(messages: EditorMessage[]): Image[] {
+export function images(messages: EditorMessage[]): Attachment[] {
   const c = lastUser(messages).content;
   const parts: ContentPart[] = Array.isArray(c) ? c : [];
   return parts
@@ -152,7 +152,7 @@ export function images(messages: EditorMessage[]): Image[] {
     .map((p) => p.image_url?.url ?? "")
     .flatMap((u) => {
       const h = DATA_URL.exec(u);
-      const media_type = asImageType(h?.[1]);
-      return h && media_type ? [{ media_type, data: h[2] }] : [];
+      const mediaType = asImageType(h?.[1]);
+      return h && mediaType ? [{ mediaType, data: h[2] }] : [];
     });
 }

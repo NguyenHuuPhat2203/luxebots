@@ -4,7 +4,7 @@
 export type Intent = "explain" | "problem" | "change";
 
 /** A thing marked, in the agent's words ("" for the whole), and what the human wrote about it ("" for nothing). */
-export type Mark = { where: string; text: string };
+export type MarkedSpot = { where: string; text: string };
 
 const WITH_MARKS: Record<Intent, (what: string) => string> = {
   explain: (what) => `Explain this in ${what}:`,
@@ -17,7 +17,12 @@ const FIND =
   "Find out where it goes wrong: in the data, in the calculation or in the drawing. It may be right after all. Show me the evidence.";
 
 /** `known`: what is known of where it comes from, for an agent that did not make it ("" for nothing). */
-export function askText(intent: Intent, what: string, marks: readonly Mark[], known = ""): string {
+export function askText(
+  intent: Intent,
+  what: string,
+  marks: readonly MarkedSpot[],
+  known = "",
+): string {
   const list = marks
     .map((m, i) =>
       [`${i + 1}.`, m.where && `(${m.where})`, m.text.trim()].filter(Boolean).join(" "),

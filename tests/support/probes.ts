@@ -1,6 +1,6 @@
 import type { ChatBridge } from "../../src/server/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "../../src/server/chat_apps/discord_chat.ts";
-import type { Out } from "../../src/server/chat_apps/outbox.ts";
+import type { ChatOutbox } from "../../src/server/chat_apps/outbox.ts";
 import { SlackChat } from "../../src/server/chat_apps/slack_chat.ts";
 import { TelegramChat } from "../../src/server/chat_apps/telegram_chat.ts";
 
@@ -10,11 +10,11 @@ type Bridge = abstract new (...args: any[]) => ChatBridge<string | number>;
 /** Reaches the outbox the subclasses see, which a test needs to drive a flush by hand. */
 function probing<B extends Bridge>(Base: B) {
   abstract class Probe extends Base {
-    peek(chat: string): Out | undefined {
+    peek(chat: string): ChatOutbox | undefined {
       return this.outbox.get(chat);
     }
     /** The chat's outbox, made when it has none. */
-    box(chat: string): Out {
+    box(chat: string): ChatOutbox {
       return this.out(chat);
     }
     async flushAll(): Promise<void> {
@@ -28,7 +28,7 @@ function probing<B extends Bridge>(Base: B) {
     override startPumps(): void {
       super.startPumps();
     }
-    override async flush(chat: string, out: Out): Promise<void> {
+    override async flush(chat: string, out: ChatOutbox): Promise<void> {
       await super.flush(chat, out);
     }
   }

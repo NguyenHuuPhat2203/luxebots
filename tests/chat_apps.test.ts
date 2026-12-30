@@ -3,15 +3,15 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { home } from "../src/core/home.ts";
+import { homeDir } from "../src/core/home.ts";
 import type { ChatBridge } from "../src/server/chat_apps/chat_bridge.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
 import { secretRefusal } from "../src/server/commands/table.ts";
 import {
-  chatsOf,
   FakeAuth,
   NullBridge,
+  offlineChatParts,
   personalApp,
   startServer,
   tmpDir,
@@ -34,18 +34,18 @@ async function withThree() {
   const dir = tmpDir();
   // the owner is allowed in Telegram (user 42) and Matrix (user 7)
   writeFileSync(
-    path.join(home(), "telegram.json"),
+    path.join(homeDir(), "telegram.json"),
     JSON.stringify({ token: "t", allow: [42], owner: 42 }),
   );
   writeFileSync(
-    path.join(home(), "matrix.json"),
+    path.join(homeDir(), "matrix.json"),
     JSON.stringify({ token: "t", allow: ["7"], owner: "7" }),
   );
   const brain = new FakeBrain();
-  const two = chatsOf(brain);
+  const two = offlineChatParts(brain);
   let apps: ReadonlyMap<string, ChatBridge<string | number>> = new Map();
   const bots = (hub: Hub) => {
-    const made = [...two.bots(hub), new NullBridge(home(), hub, "matrix")];
+    const made = [...two.bots(hub), new NullBridge(homeDir(), hub, "matrix")];
     apps = new Map(made.map((b) => [b.name, b]));
     return made;
   };
@@ -211,7 +211,7 @@ test("test_the_token_refusal_names_apps_not_commands_and_a_chat_app_chat_only_lo
 
   const dir = tmpDir();
   writeFileSync(
-    path.join(home(), "telegram.json"),
+    path.join(homeDir(), "telegram.json"),
     JSON.stringify({ token: "t", allow: [42], owner: 42 }),
   );
   const p = personalApp(dir, new FakeBrain()).project;
@@ -229,7 +229,7 @@ test("test_the_token_refusal_names_apps_not_commands_and_a_chat_app_chat_only_lo
     call: async () => ({ username: "b" }),
     download: async () => new Uint8Array(),
   };
-  const tg = new TelegramChat(home(), hub, { bot: () => bot });
+  const tg = new TelegramChat(homeDir(), hub, { bot: () => bot });
   const said = (text: string) =>
     tg.handle({ message: { chat: { id: 42, type: "private" }, from: { id: 42 }, text } });
   await said("/learn token rotation");

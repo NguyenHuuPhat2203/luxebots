@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ChangeDiffBody, GitAct, GitCommitBody } from "../../../src/core/wire.ts";
-import { call } from "../api.ts";
+import { request } from "../api.ts";
 import { diffLines, moreHead } from "../blocks.ts";
 import { Path } from "../blocks/Frame.tsx";
 import { numbered, type Row, totals } from "../change_view.ts";
@@ -32,7 +32,7 @@ export default function CommitView(p: {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     let stale = false;
-    call<GitCommitBody>(`/api/repo/commit?id=${id}`).then((r) => {
+    request<GitCommitBody>(`/api/repo/commit?id=${id}`).then((r) => {
       if (stale) return;
       if (r.ok) {
         setCommit(r.body);
@@ -189,10 +189,12 @@ export function FileDiff({ id, file }: { id: string; file: string }) {
   const [all, setAll] = useState(false);
   useEffect(() => {
     let stale = false;
-    call<ChangeDiffBody>(`/api/repo/diff?id=${id}&file=${encodeURIComponent(file)}`).then((r) => {
-      if (stale) return;
-      setShown(r.ok ? { body: r.body, rows: numbered(diffLines(r.body.diff)) } : r.error);
-    });
+    request<ChangeDiffBody>(`/api/repo/diff?id=${id}&file=${encodeURIComponent(file)}`).then(
+      (r) => {
+        if (stale) return;
+        setShown(r.ok ? { body: r.body, rows: numbered(diffLines(r.body.diff)) } : r.error);
+      },
+    );
     return () => {
       stale = true;
     };

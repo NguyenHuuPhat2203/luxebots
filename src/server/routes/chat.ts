@@ -2,9 +2,16 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { ForkRefused } from "../../chat/context.ts";
-import { AUTO, asEffort, asImageType, type Image, PDF } from "../../core/domain.ts";
+import { type Attachment, AUTO, asEffort, asImageType, PDF } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
-import type { Chat, JobsBody, PdfSpot, QueuedMsg, StatusBody, StopBody } from "../../core/wire.ts";
+import type {
+  Chat,
+  JobsBody,
+  PdfSpot,
+  QueuedMessage,
+  StatusBody,
+  StopBody,
+} from "../../core/wire.ts";
 import { FLOWS_OFF } from "../../orchestrator/orchestrator.ts";
 import { loadOrNone } from "../../repo/checks.ts";
 import { searchFiles } from "../../repo/repo.ts";
@@ -13,13 +20,13 @@ import {
   adminOnly,
   BadRequest,
   field,
+  type HttpRoute,
   type Req,
-  type Route,
   type RouteHandler,
   sendJson,
   sse,
 } from "../http.ts";
-import { MAX_IMAGE_BYTES, MAX_IMAGES, MAX_PDF_BYTES } from "../images.ts";
+import { MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_PDF_BYTES } from "../images.ts";
 import { deleteChat, fork, type Project, steer } from "../project.ts";
 import { folderRefusal, type Server } from "../projects.ts";
 
@@ -28,27 +35,28 @@ const modelIn = (pick: unknown): string | null =>
   typeof pick === "string" && pick !== "" ? pick : null;
 
 /** `images` of a message: the list, an error text (400), or null when one is too large (413). */
-function attached(raw: unknown): Image[] | string | null {
+function parseAttachments(raw: unknown): Attachment[] | string | null {
   if (raw === undefined) return [];
-  if (!Array.isArray(raw) || raw.length > MAX_IMAGES) return `images: at most ${MAX_IMAGES}`;
-  const out: Image[] = [];
-  for (const x of raw as ({ media_type?: unknown; data?: unknown; name?: unknown } | null)[]) {
-    const type = x?.media_type === PDF ? PDF : asImageType(x?.media_type);
+  if (!Array.isArray(raw) || raw.length > MAX_ATTACHMENTS)
+    return `images: at most ${MAX_ATTACHMENTS}`;
+  const out: Attachment[] = [];
+  for (const x of raw as ({ mediaType?: unknown; data?: unknown; name?: unknown } | null)[]) {
+    const type = x?.mediaType === PDF ? PDF : asImageType(x?.mediaType);
     if (type === null || typeof x?.data !== "string")
       return "images: a png, jpeg, gif, webp or pdf";
     const name = typeof x.name === "string" ? x.name.slice(-200) : "";
     out.push({
-      media_type: type,
+      mediaType: type,
       data: x.data,
       ...(type === PDF ? { name: name || "document.pdf" } : {}),
     });
   }
-  const most = (i: Image) => (i.media_type === PDF ? MAX_PDF_BYTES : MAX_IMAGE_BYTES);
+  const most = (i: Attachment) => (i.mediaType === PDF ? MAX_PDF_BYTES : MAX_IMAGE_BYTES);
   return out.some((i) => Buffer.byteLength(i.data, "base64") > most(i)) ? null : out;
 }
 
 /** `about` of a message: where in a PDF it was asked; undefined: nowhere, or not well said. */
-function spotOf(raw: unknown): PdfSpot | undefined {
+function parsePdfSpot(raw: unknown): PdfSpot | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const { thread, file, page, box, label, quote, marks, around } = raw as Record<string, unknown>;
   const share = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1;
@@ -82,7 +90,7 @@ function spotOf(raw: unknown): PdfSpot | undefined {
 
 export function chatRoutes(
   s: Pick<Server, "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots" | "app">,
-): Route[] {
+): HttpRoute[] {
   const { projects, auth, apps, nothing, meter, luxebots } = s;
   const cur = (req: Req): Project => projects.of(req);
 
@@ -97,8 +105,8 @@ export function chatRoutes(
     const copies = p.copies?.can() ?? false; // asked beside the rest: the page waits for this answer
     const claude = await auth.cli.view();
     const body: StatusBody = {
-      logged_in: await auth.loggedIn(),
-      rate_limit: meter.quota(),
+      loggedIn: await auth.loggedIn(),
+      rateLimit: meter.quota(),
       repo: projects.label(p),
       repos: projects.known(p.user),
       user: req.user.name, // "" = a personal install: nobody to sign out
@@ -165,7 +173,7 @@ export function chatRoutes(
     if (kind !== "steer" && kind !== "follow_up") {
       return sendJson(res, { error: 'kind must be "steer" or "follow_up"' }, 400);
     }
-    const images = attached(body.images);
+    const images = parseAttachments(body.images);
     if (typeof images === "string") return sendJson(res, { error: images }, 400);
     if (images === null)
       return sendJson(res, { error: "an image is over 5 MB, or a PDF over 20 MB" }, 413);
@@ -177,7 +185,7 @@ export function chatRoutes(
     if (place !== undefined && place !== "copy" && place !== "folder") {
       return sendJson(res, { error: 'place must be "copy" or "folder"' }, 400);
     }
-    const about = spotOf(body.about);
+    const about = parsePdfSpot(body.about);
     if (body.about !== undefined && about === undefined) {
       return sendJson(res, { error: "about must be a part of a PDF" }, 400);
     }
@@ -282,10 +290,10 @@ export function chatRoutes(
     const { lobby, queue, steering } = cur(req);
     const chat = chatOf(await req.json());
     const back = steering.unread(chat); // before the abort, which would lose them
-    const follow_ups: QueuedMsg[] = queue
+    const followUps: QueuedMessage[] = queue
       .drain(chat)
       .map(({ id, text, images }) => ({ id, text, images }));
-    const body: StopBody = { stopped: lobby.stop(chat), back, follow_ups };
+    const body: StopBody = { stopped: lobby.stop(chat), back, followUps };
     sendJson(res, body);
   }
 

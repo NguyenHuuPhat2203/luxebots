@@ -14,10 +14,10 @@ import { test } from "node:test";
 import type { CodeBody, CodeFileBody, TableBody } from "../src/core/wire.ts";
 import { deleteFile, endedAs } from "../src/repo/files.ts";
 import { searchFiles } from "../src/repo/repo.ts";
-import { OSError } from "../src/std/compat.ts";
+import { OperatingSystemError } from "../src/std/compat.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, Writer } from "./support/writer.ts";
+import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
@@ -41,7 +41,7 @@ test("test_the_files_of_the_folder_a_chat_works_in_are_listed_read_and_saved_and
   git(repo, "init", "-q");
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "first");
-  const brain = new Writer(repo);
+  const brain = new ScriptedWriter(repo);
   const { app, project } = personalApp(dir, brain, { repo });
   const server = await startServer(app);
   const at = (file: string, chat: string) =>
@@ -124,7 +124,7 @@ test("test_a_file_is_made_renamed_and_deleted_only_where_it_is_listed_and_what_i
   git(repo, "init", "-q");
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "first");
-  const { app } = personalApp(dir, new Writer(repo), { repo });
+  const { app } = personalApp(dir, new ScriptedWriter(repo), { repo });
   const server = await startServer(app);
   const act = async (body: unknown) => {
     const url = `${server.url}/api/code/file?chat=${encodeURIComponent(CHAT)}`;
@@ -184,7 +184,7 @@ test("test_a_file_is_made_renamed_and_deleted_only_where_it_is_listed_and_what_i
     // deleted: into the bin, else it stays and says why
     const bin: string[] = [];
     const stuck = async () => {
-      throw new OSError("Another program has this file open.");
+      throw new OperatingSystemError("Another program has this file open.");
     };
     assert.deepEqual(await deleteFile(repo, "b.md", stuck), {
       why: "Another program has this file open.",
@@ -226,7 +226,7 @@ test("test_a_table_is_read_by_its_rows_also_one_git_ignores_and_a_report_shows_t
   put(".gitignore", "data/\n*.env\n.venv/\n");
   writeFileSync(path.join(dir, "outside.csv"), "a\n");
   git(repo, "init", "-q");
-  const { app } = personalApp(dir, new Writer(repo), { repo });
+  const { app } = personalApp(dir, new ScriptedWriter(repo), { repo });
   const server = await startServer(app);
   const ask = (what: string, q: Record<string, string>) =>
     fetch(`${server.url}/api/code/${what}?${new URLSearchParams({ chat: CHAT, ...q })}`);

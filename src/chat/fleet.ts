@@ -4,7 +4,7 @@
  * from the run's `task` trace lines (and, for a chat the process has not run yet, from the lines
  * its log kept), so they are known after the turn ends and after a restart.
  */
-import type { BrainRequest, Trace } from "../core/domain.ts";
+import type { BrainRequest, TraceListener } from "../core/domain.ts";
 
 /** How a subagent stands: `stopped` is a human's Stop or a run cut off before its end was seen. */
 export type Standing = "running" | "done" | "failed" | "stopped";
@@ -27,12 +27,12 @@ export interface TaskLine {
 export type Stopped = "stopped" | "idle" | "unknown" | "over";
 
 /** What the fleet keeps of one subagent: its description, and how it ended (undefined: not yet). */
-interface Entry {
+interface SubagentRecord {
   description: string;
   ended?: Standing;
 }
 
-type Control = NonNullable<Parameters<NonNullable<BrainRequest["on_control"]>>[0]>;
+type Control = NonNullable<Parameters<NonNullable<BrainRequest["onControl"]>>[0]>;
 
 /** How a task's last word ends it; anything else (`running`, `pending`, `paused`) does not. */
 const ENDS: Readonly<Record<string, Standing>> = {
@@ -45,7 +45,7 @@ const ENDS: Readonly<Record<string, Standing>> = {
 export class Fleet {
   private readonly history: (channel: string) => readonly TaskLine[];
   /** channel -> its subagents by task id, the first line's text being the description */
-  private readonly seen = new Map<string, Map<string, Entry>>();
+  private readonly seen = new Map<string, Map<string, SubagentRecord>>();
   /** channel -> the control of its running request */
   private readonly live = new Map<string, Control>();
 
@@ -54,7 +54,7 @@ export class Fleet {
     this.history = history;
   }
 
-  private known(channel: string): Map<string, Entry> {
+  private known(channel: string): Map<string, SubagentRecord> {
     let mine = this.seen.get(channel);
     if (mine === undefined) {
       mine = new Map();
@@ -65,14 +65,14 @@ export class Fleet {
     return mine;
   }
 
-  private note(mine: Map<string, Entry>, line: TaskLine): void {
+  private note(mine: Map<string, SubagentRecord>, line: TaskLine): void {
     if (line.kind !== "task") return;
     const input = (line.input ?? {}) as Record<string, unknown>;
-    const id = input.task_id;
+    const id = input.taskId;
     // a background shell has a task id too, and is not a subagent
     if (
       typeof id !== "string" ||
-      (input.task_type !== undefined && input.task_type !== "local_agent")
+      (input.taskType !== undefined && input.taskType !== "local_agent")
     ) {
       return;
     }
@@ -88,8 +88,8 @@ export class Fleet {
    */
   watch(
     channel: string,
-    trace: Trace | undefined,
-  ): { trace: Trace | undefined; control: NonNullable<BrainRequest["on_control"]> } {
+    trace: TraceListener | undefined,
+  ): { trace: TraceListener | undefined; control: NonNullable<BrainRequest["onControl"]> } {
     const mine = this.known(channel);
     let held: Control | null = null;
     return {

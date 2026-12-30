@@ -1,11 +1,19 @@
 /** What the Git pane reads of the project's repository, and what its human does with the branches. */
 import type { ServerResponse } from "node:http";
 import type { GitAct, GitBody } from "../../core/wire.ts";
-import { act, movesFiles, OnlyHere } from "../../repo/branches.ts";
-import { commit, commitDiff, isRef, left, leftDiff, log, refs } from "../../repo/history.ts";
+import { movesFiles, OnlyHere, runGitAction } from "../../repo/branches.ts";
+import {
+  commitDiff,
+  isRef,
+  listCommits,
+  listRefs,
+  readCommit,
+  uncommittedDiff,
+  uncommittedFiles,
+} from "../../repo/history.ts";
 import { branchOf, headOf, isRepoRoot, remoteUrl } from "../../repo/worktree.ts";
 import { errorText, resolveReal } from "../../std/compat.ts";
-import { type Req, type Route, type RouteHandler, sendJson } from "../http.ts";
+import { type HttpRoute, type Req, type RouteHandler, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
@@ -44,7 +52,7 @@ function tasksOf(p: Project): Map<string, string> {
   return at;
 }
 
-export function repoRoutes(s: Pick<Server, "projects" | "git">): Route[] {
+export function repoRoutes(s: Pick<Server, "projects" | "git">): HttpRoute[] {
   const here =
     (fn: (req: Req, res: ServerResponse, p: Project) => Promise<void>) =>
     async (...[req, res]: Parameters<RouteHandler>): Promise<void> => {
@@ -66,10 +74,10 @@ export function repoRoutes(s: Pick<Server, "projects" | "git">): Route[] {
     const [branch, head, all, open] = await Promise.all([
       branchOf(repo),
       headOf(repo),
-      refs(repo),
-      left(repo),
+      listRefs(repo),
+      uncommittedFiles(repo),
     ]);
-    const { commits, more } = await log(repo, { ref, head: head !== null, limit });
+    const { commits, more } = await listCommits(repo, { ref, head: head !== null, limit });
     const tasks = tasksOf(p);
     const mine = resolveReal(repo);
     const body: GitBody = {
@@ -95,7 +103,7 @@ export function repoRoutes(s: Pick<Server, "projects" | "git">): Route[] {
   });
 
   const one = here(async (req, res, p) => {
-    const body = await commit(p.repo, req.query.get("id") ?? "");
+    const body = await readCommit(p.repo, req.query.get("id") ?? "");
     if (body === null) return sendJson(res, { error: "There is no such commit here." }, 404);
     sendJson(res, body);
   });
@@ -103,7 +111,8 @@ export function repoRoutes(s: Pick<Server, "projects" | "git">): Route[] {
   const diff = here(async (req, res, p) => {
     const file = req.query.get("file") ?? "";
     const id = req.query.get("id") ?? "";
-    const body = id === "" ? await leftDiff(p.repo, file) : await commitDiff(p.repo, id, file);
+    const body =
+      id === "" ? await uncommittedDiff(p.repo, file) : await commitDiff(p.repo, id, file);
     if (body === null) return sendJson(res, { error: `nothing changed in ${file} there` }, 404);
     sendJson(res, body);
   });
@@ -117,7 +126,7 @@ export function repoRoutes(s: Pick<Server, "projects" | "git">): Route[] {
     // ponytail: an agent that starts while git runs is not held back; a lock both take if that is ever seen
     if (movesFiles(a) && p.orch.conductor.inUse(p.repo)) return sendJson(res, { error: BUSY }, 409);
     try {
-      sendJson(res, { ok: true, note: await act(p.repo, a, s.git) });
+      sendJson(res, { ok: true, note: await runGitAction(p.repo, a, s.git) });
     } catch (e) {
       if (e instanceof OnlyHere) return sendJson(res, { ok: false, only: e.count });
       sendJson(res, { error: errorText(e) }, 409);

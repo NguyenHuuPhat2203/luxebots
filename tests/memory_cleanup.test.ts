@@ -13,14 +13,14 @@ import {
 } from "../src/memory/cleanup.ts";
 import { Entities } from "../src/memory/entities.ts";
 import { Facts } from "../src/memory/facts.ts";
-import { Memory, norm, Who } from "../src/memory/index.ts";
-import { Store } from "../src/memory/memory_store.ts";
+import { Caller, Memory, normalizeName } from "../src/memory/index.ts";
+import { MemoryStore } from "../src/memory/memory_store.ts";
 import { Notes } from "../src/memory/notes.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 const files = new WeakMap<Memory, string>(); // the file each graph of these tests keeps
 
-const DEV = new Who("developer", { chat: "web:1" });
+const DEV = new Caller("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
 
 function graph(tmp: string, notes = false, now?: () => number): Memory {
@@ -71,10 +71,10 @@ test("test_facts_and_topic_names_are_close_by_words_letters_and_spelling", () =>
   assert.ok(!isDuplicate(gist("one two three four"), gist("one two five six"))); // 2 of 6: 0.33
   // no words at all (punctuation only): only the same text makes them one
   assert.ok(isDuplicate(gist("!!"), gist("??")));
-  assert.equal(norm("Rate Limit"), "rate limit");
-  assert.equal(norm("rate-limit"), "rate limit");
-  assert.equal(norm("  Rate_Limit!! "), "rate limit");
-  assert.equal(norm("ＰＤＦ export"), "pdf export");
+  assert.equal(normalizeName("Rate Limit"), "rate limit");
+  assert.equal(normalizeName("rate-limit"), "rate limit");
+  assert.equal(normalizeName("  Rate_Limit!! "), "rate limit");
+  assert.equal(normalizeName("ＰＤＦ export"), "pdf export");
   assert.equal(distance("pdf", "pdf"), 0);
   assert.equal(distance("pdf", "pdfs"), 1);
   assert.equal(distance("kitten", "sitting"), 3);
@@ -88,7 +88,7 @@ test("test_facts_and_topic_names_are_close_by_words_letters_and_spelling", () =>
 test("test_proposals_retire_rewrite_and_merge_when_applied_and_a_stale_one_says_so", () => {
   // a proposal that no longer holds says it is out of date
   const g = graph(tmpDir());
-  const h = new Who("human", { chat: "web:1" });
+  const h = new Caller("human", { chat: "web:1" });
   const say = (text: string, topic: string) =>
     g.agents.remember(h, { text, kind: "project", about: [topic], source: "inferred" });
   say("Billing runs nightly", "billing"); // 1
@@ -168,7 +168,7 @@ test("test_proposals_retire_rewrite_and_merge_when_applied_and_a_stale_one_says_
     const g = linted(tmp);
     g.cleanup.propose([{ op: "retire", ids: ["#2", "#3"], why: "dup" }]);
     // the parts over the same file, with the second closing of a fact failing
-    const store = new Store(path.join(tmp, "memory.db"));
+    const store = new MemoryStore(path.join(tmp, "memory.db"));
     const entities = new Entities(store, path.join(tmp, "repo"));
     const facts = new Facts(store, entities);
     const cleanup = new MemoryCleanUp(store, entities, new Notes(store, entities, null), facts);
@@ -266,7 +266,7 @@ test("test_lint_finds_one_of_each_kind_and_context_holds_the_facts_every_line_co
 function linted(tmp: string): Memory {
   let t = Date.now() / 1000; // the memory's clock: a fact said 31 days ago is a fact said when it read so
   const g = graph(tmp, true, () => t);
-  const h = new Who("human", { chat: "web:1" });
+  const h = new Caller("human", { chat: "web:1" });
   g.agents.remember(DEV, {
     text: "LIMIT is 10",
     kind: "project",
@@ -284,7 +284,7 @@ function linted(tmp: string): Memory {
   say("Vendor allows ten calls a second", "reference", "vendor"); // 6
   t += 31 * 86400;
   say("Staging is slow on Mondays", "project", "staging"); // 7
-  const who = new Who("software-engineer", { feature: A, task: "api", gated: true });
+  const who = new Caller("software-engineer", { feature: A, task: "api", gated: true });
   g.agents.remember(DEV, {
     text: "Cache lives in Redis",
     kind: "project",

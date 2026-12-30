@@ -1,10 +1,10 @@
 /** The turns of the chats: one at a time per chat, which of them a Stop reaches, and how a chat's last one ended. */
-import { abortable, type Handle, isAbort, Lock } from "../std/aio.ts";
+import { type Handle, isAbort, Lock, untilAborted } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 
 export type Ended = "done" | "stopped" | "failed";
 
-const RANK: Readonly<Record<Ended, number>> = { done: 0, stopped: 1, failed: 2 };
+const ENDED_SEVERITY: Readonly<Record<Ended, number>> = { done: 0, stopped: 1, failed: 2 };
 
 export interface TurnsOptions {
   /** Runs the turns. */
@@ -61,7 +61,7 @@ export class Turns {
   private settled(chat: string, set: Set<Handle<void>>, h: Handle<void>, ended: Ended): void {
     set.delete(h);
     const before = this.worst.get(chat) ?? "done";
-    const worst = RANK[ended] > RANK[before] ? ended : before;
+    const worst = ENDED_SEVERITY[ended] > ENDED_SEVERITY[before] ? ended : before;
     if (set.size > 0) {
       this.worst.set(chat, worst);
       return;
@@ -105,7 +105,7 @@ export class Turns {
     });
     run.catch(() => {}); // a dropped turn rejects later, when the lock reaches it
     try {
-      await abortable(started.promise, signal);
+      await untilAborted(started.promise, signal);
       await run;
       signal.throwIfAborted(); // Stop came during a step that cannot be interrupted
     } catch (e) {

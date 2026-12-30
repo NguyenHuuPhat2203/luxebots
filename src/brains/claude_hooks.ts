@@ -12,12 +12,12 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { BrainRequest, ShellWatch, WebWatch } from "../core/domain.ts";
 import { EXEC_TOOLS, FILE_WRITERS } from "../core/domain.ts";
-import { home } from "../core/home.ts";
+import { homeDir } from "../core/home.ts";
 import { gitGuard } from "../repo/git_guard.ts";
-import { errorText, pyStr, relativeTo, resolveReal } from "../std/compat.ts";
+import { errorText, relativeTo, resolveReal, textOf } from "../std/compat.ts";
 import { inputOf, MCP_PREFIX, unprefixed } from "./claude_values.ts";
 
-const WRAP_UP = (n: number) =>
+const wrapUpNotice = (n: number) =>
   `You have used your budget of ${n} model calls. Wrap up now: start nothing new, finish` +
   " the step you are on and give your final answer, saying what is left undone.";
 
@@ -53,12 +53,12 @@ export class Budget {
       return {};
     }
     this.told = true;
-    const notice = WRAP_UP(this.soft);
+    const notice = wrapUpNotice(this.soft);
     return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: notice } };
   };
 }
 
-const CREW = (names: string) =>
+const crewReminder = (names: string) =>
   `You changed files but did not spawn ${names}. Spawn them now, all in one message so they` +
   " work at the same time, act on what they report, then give your final answer.";
 
@@ -91,7 +91,7 @@ export class Crew {
       if (FILE_WRITERS.has(name) && !file.split(/[\\/]/).includes(".venv")) {
         this.changed = true;
       } else if ((name === "Agent" || name === "Task") && this.changed) {
-        this.spawned.add(pyStr(args.subagent_type)); // a call without one is recorded as "None"
+        this.spawned.add(textOf(args.subagent_type)); // a call without one is recorded as "None"
       }
     }
     return {};
@@ -101,7 +101,7 @@ export class Crew {
     const missing = this.names.filter((n) => !this.spawned.has(n));
     if (!(this.changed && missing.length > 0) || this.told) return {};
     this.told = true;
-    return { decision: "block", reason: CREW(missing.join(", ")) };
+    return { decision: "block", reason: crewReminder(missing.join(", ")) };
   };
 }
 
@@ -117,7 +117,7 @@ function deny(why: string): HookJSONOutput {
 }
 
 /** `hooks` in order: the first that answers (a denial) is the answer, and the rest do not run. */
-function chain(...hooks: HookCallback[]): HookCallback {
+function firstAnswer(...hooks: HookCallback[]): HookCallback {
   return async (input, id, options) => {
     for (const hook of hooks) {
       const out = await hook(input, id, options);
@@ -131,7 +131,7 @@ function chain(...hooks: HookCallback[]): HookCallback {
  * `hook`, a guard: when it throws, the call is denied. The SDK lets a call go ahead when a hook
  * of it fails, which a guard must never do.
  */
-function strict(hook: HookCallback): HookCallback {
+function denyOnThrow(hook: HookCallback): HookCallback {
   return async (input, id, options) => {
     try {
       return await hook(input, id, options);
@@ -143,8 +143,8 @@ function strict(hook: HookCallback): HookCallback {
 
 // A hook that may wait for a human gets a time limit no run reaches (`Agent.runS`): the SDK lets
 // a call go ahead when its hook runs out of time. `answered` refuses on its own a minute earlier.
-const ASK_S = 24 * 60 * 60;
-const NOBODY = "nobody answered in time: it does not run.";
+const HUMAN_HOOK_TIMEOUT_S = 24 * 60 * 60;
+const NO_ANSWER_REFUSAL = "nobody answered in time: it does not run.";
 
 /** What `ask` answers, or a refusal once it has waited almost `ASK_S` (its wait is then stopped). */
 async function answered(
@@ -152,9 +152,9 @@ async function answered(
   signal: AbortSignal,
 ): Promise<string | null> {
   const late = new AbortController();
-  const timer = setTimeout(() => late.abort(), (ASK_S - 60) * 1000);
+  const timer = setTimeout(() => late.abort(), (HUMAN_HOOK_TIMEOUT_S - 60) * 1000);
   const gaveUp = Promise.withResolvers<string>();
-  late.signal.addEventListener("abort", () => gaveUp.resolve(NOBODY), { once: true });
+  late.signal.addEventListener("abort", () => gaveUp.resolve(NO_ANSWER_REFUSAL), { once: true });
   try {
     return await Promise.race([ask(AbortSignal.any([signal, late.signal])), gaveUp.promise]);
   } finally {
@@ -162,25 +162,25 @@ async function answered(
   }
 }
 
-const WRITES = "Edit|Write|MultiEdit|NotebookEdit"; // Claude Code's own file tools
+const BUILTIN_WRITER_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"; // Claude Code's own file tools
 
 /**
  * PreToolUse on Claude Code's file tools: the file a call is about to write goes to
  * `beforeWrite` first, and a text it gives back denies the call (the model reads it). An
  * editor's file tools are harness tools: `sdkServer` does the same for them (`HarnessTool.writes`).
  */
-function keep(beforeWrite: (path: string) => string | null): HookCallback {
+function beforeWriteHook(beforeWrite: (path: string) => string | null): HookCallback {
   return async (input) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const args = inputOf(input.tool_input);
     const file = args.file_path || args.notebook_path;
-    if (!WRITES.split("|").includes(input.tool_name) || !file) return {};
+    if (!BUILTIN_WRITER_MATCHER.split("|").includes(input.tool_name) || !file) return {};
     const refused = beforeWrite(String(file));
     return refused === null ? {} : deny(refused);
   };
 }
 
-const READS = "Read|Grep|Glob"; // Claude Code's own tools that read files
+const BUILTIN_READER_MATCHER = "Read|Grep|Glob"; // Claude Code's own tools that read files
 
 /** A `..` that climbs a folder, anywhere in a glob (`../x`, `a/..`, `{src,..}`). */
 const CLIMB = /(^|[\\/{,])\.\.($|[\\/},])/;
@@ -205,7 +205,7 @@ function globBase(pattern: string): string {
 function fence(cwd: string, readRoot: string | null, notes: string | null): HookCallback {
   const repo = resolveReal(cwd);
   const root = readRoot === null ? null : resolveReal(readRoot);
-  const state = resolveReal(home());
+  const state = resolveReal(homeDir());
   const kept = notes === null ? null : resolveReal(notes);
   const within = (dir: string | null, p: string): boolean =>
     dir !== null && relativeTo(dir, p) !== null;
@@ -234,7 +234,7 @@ function fence(cwd: string, readRoot: string | null, notes: string | null): Hook
       return typeof v === "string" ? v : "";
     };
     let why: string | null = null;
-    if (WRITES.split("|").includes(input.tool_name)) {
+    if (BUILTIN_WRITER_MATCHER.split("|").includes(input.tool_name)) {
       const file = text("file_path") || text("notebook_path");
       if (file !== "") why = refusal(file, true);
     } else if (input.tool_name === "Read") {
@@ -261,7 +261,7 @@ function fence(cwd: string, readRoot: string | null, notes: string | null): Hook
  * rule has no exception, and the notes are in the home.
  */
 export function sealed(cwd: string): string[] {
-  const rel = relativeTo(resolveReal(cwd), resolveReal(home()));
+  const rel = relativeTo(resolveReal(cwd), resolveReal(homeDir()));
   return rel === null || rel === "." ? [] : [`Read(${rel}/**)`];
 }
 
@@ -269,7 +269,7 @@ export function sealed(cwd: string): string[] {
  * PreToolUse on what executes, under `yolo`: `ask` hears of the call (see `BrainRequest.approval`),
  * and a text it answers denies it. A subagent's call passes: its spawn was heard.
  */
-function gate(ask: NonNullable<BrainRequest["can_use_tool"]>): HookCallback {
+function approvalHook(ask: NonNullable<BrainRequest["canUseTool"]>): HookCallback {
   return async (input, _id, { signal }) => {
     if (input.hook_event_name !== "PreToolUse" || input.agent_id !== undefined) return {};
     const why = await answered((s) => ask(input.tool_name, inputOf(input.tool_input), s), signal);
@@ -348,17 +348,17 @@ function webBefore(watch: WebWatch | null): HookCallback {
 }
 
 /** Every string in `x`, one per line: what a tool's result says, whatever its shape. */
-function strings(x: unknown): string {
+function allStringsOf(x: unknown): string {
   if (typeof x === "string") return x;
   if (x === null || typeof x !== "object") return "";
-  return Object.values(x).map(strings).filter(Boolean).join("\n");
+  return Object.values(x).map(allStringsOf).filter(Boolean).join("\n");
 }
 
 /** PostToolUse on Claude Code's web tools: `watch.after` gets what the call returned. */
 function webAfter(watch: WebWatch): HookCallback {
   return async (input) => {
     if (input.hook_event_name === "PostToolUse") {
-      watch.after(input.tool_name, strings(input.tool_response));
+      watch.after(input.tool_name, allStringsOf(input.tool_response));
     }
     return {};
   };
@@ -418,7 +418,7 @@ function shellHooks(watch: ShellWatch): { start: HookCallback; done: HookCallbac
  * run: its watch ends.
  */
 export function permit(
-  ask: NonNullable<BrainRequest["can_use_tool"]>,
+  ask: NonNullable<BrainRequest["canUseTool"]>,
   watch: ShellWatch | null,
   lentWriters: ReadonlySet<string>,
 ): CanUseTool {
@@ -441,7 +441,7 @@ export function permit(
  * Stop: the crew first (spawn review and test once a file changed), then
  * `beforeStop` (a lobby developer's checks, an analysis's self-check): its text sends the agent back to work.
  */
-function stop(crew: Crew, beforeStop: BrainRequest["before_stop"]): HookCallback {
+function stopHook(crew: Crew, beforeStop: BrainRequest["beforeStop"]): HookCallback {
   return async (input) => {
     const said = await crew.stop();
     if ("decision" in said) return said;
@@ -457,7 +457,7 @@ function stop(crew: Crew, beforeStop: BrainRequest["before_stop"]): HookCallback
 type Hooks = NonNullable<Options["hooks"]>;
 
 /** What `claudeHooks` needs of its run besides the request: its counters, the notes folder, the owner's MCP servers. */
-interface Around {
+interface HookContext {
   readonly budget: Budget;
   readonly crew: Crew;
   readonly notes: string | null;
@@ -470,43 +470,54 @@ interface Around {
  */
 export function claudeHooks(
   request: BrainRequest,
-  { budget, crew, notes, servers }: Around,
+  { budget, crew, notes, servers }: HookContext,
 ): Hooks {
   const hooks: Hooks = {
     PostToolUse: [{ hooks: [budget.hook, crew.tool] }],
     // Checks a `before_stop` runs take their time: the default is 60 s.
-    Stop: [{ hooks: [stop(crew, request.before_stop)], timeout: 3600 }],
+    Stop: [{ hooks: [stopHook(crew, request.beforeStop)], timeout: 3600 }],
   };
-  const fenced = strict(fence(request.cwd, request.read_root, notes));
-  const writes = request.before_write !== null ? keep(request.before_write) : null;
+  const fenced = denyOnThrow(fence(request.cwd, request.readRoot, notes));
+  const writes = request.beforeWrite !== null ? beforeWriteHook(request.beforeWrite) : null;
   const pre: HookCallbackMatcher[] = [
-    { matcher: READS, hooks: [fenced] },
-    { matcher: WRITES, hooks: [writes !== null ? chain(fenced, writes) : fenced] },
-    { matcher: COMMANDS, hooks: [strict(gitBefore)] },
+    { matcher: BUILTIN_READER_MATCHER, hooks: [fenced] },
+    {
+      matcher: BUILTIN_WRITER_MATCHER,
+      hooks: [writes !== null ? firstAnswer(fenced, writes) : fenced],
+    },
+    { matcher: COMMANDS, hooks: [denyOnThrow(gitBefore)] },
   ];
   // Under `yolo` nothing is asked ahead of time, yet the handler hears of each call that
   // executes: it may have a reason of its own to ask (its chat has read the web).
   const heard =
-    request.approval === "yolo" && request.can_use_tool !== null
-      ? strict(gate(request.can_use_tool))
+    request.approval === "yolo" && request.canUseTool !== null
+      ? denyOnThrow(approvalHook(request.canUseTool))
       : null;
-  if (request.watch_shell !== null) {
-    const shell = shellHooks(request.watch_shell);
+  if (request.watchShell !== null) {
+    const shell = shellHooks(request.watchShell);
     const done = { matcher: SHELL, hooks: [shell.done] };
     // a command the handler refuses is never watched
-    const start = heard !== null ? chain(heard, shell.start) : shell.start;
-    pre.push({ matcher: SHELL, hooks: [start], timeout: ASK_S });
+    const start = heard !== null ? firstAnswer(heard, shell.start) : shell.start;
+    pre.push({ matcher: SHELL, hooks: [start], timeout: HUMAN_HOOK_TIMEOUT_S });
     hooks.PostToolUse = [...(hooks.PostToolUse ?? []), done];
     hooks.PostToolUseFailure = [done];
     hooks.PermissionDenied = [done]; // a call that will not run is over too
   } else if (heard !== null) {
-    pre.push({ matcher: SHELL, hooks: [heard], timeout: ASK_S });
+    pre.push({ matcher: SHELL, hooks: [heard], timeout: HUMAN_HOOK_TIMEOUT_S });
   }
-  if (heard !== null) pre.push({ matcher: SPAWNS, hooks: [heard], timeout: ASK_S });
+  if (heard !== null) pre.push({ matcher: SPAWNS, hooks: [heard], timeout: HUMAN_HOOK_TIMEOUT_S });
   if (heard !== null && servers.length > 0) {
-    pre.push({ matcher: `^mcp__(${servers.join("|")})__`, hooks: [heard], timeout: ASK_S });
+    pre.push({
+      matcher: `^mcp__(${servers.join("|")})__`,
+      hooks: [heard],
+      timeout: HUMAN_HOOK_TIMEOUT_S,
+    });
   }
-  pre.push({ matcher: WEB, hooks: [strict(webBefore(request.web))], timeout: ASK_S });
+  pre.push({
+    matcher: WEB,
+    hooks: [denyOnThrow(webBefore(request.web))],
+    timeout: HUMAN_HOOK_TIMEOUT_S,
+  });
   if (request.web !== null) {
     hooks.PostToolUse = [
       ...(hooks.PostToolUse ?? []),
@@ -521,7 +532,7 @@ export function claudeHooks(
  * The lent tools that write a file (an editor's edit tools) and so are asked about as Edit is:
  * only when `ask` is there and the mode is `always-ask`.
  */
-export function lentWriters(request: BrainRequest, ask: BrainRequest["can_use_tool"]): Set<string> {
+export function lentWriters(request: BrainRequest, ask: BrainRequest["canUseTool"]): Set<string> {
   return new Set(
     ask !== null && request.approval === "always-ask"
       ? request.functions.filter((f) => f.writes !== null).map((f) => `${MCP_PREFIX}${f.name}`)

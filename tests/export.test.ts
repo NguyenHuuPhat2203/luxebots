@@ -4,10 +4,17 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { Users } from "../src/core/users.ts";
-import type { ChannelMsg } from "../src/core/wire.ts";
+import type { ChannelMessage } from "../src/core/wire.ts";
 import { exportLog } from "../src/server/export.ts";
 import { Redactor } from "../src/std/redact.ts";
-import { companyApp, FakeAuth, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import {
+  companyApp,
+  FakeAuth,
+  personalApp,
+  startServer,
+  tmpDir,
+  WEB_OWNER_CALL,
+} from "./support/helpers.ts";
 
 const CHAT = "web:ab12cd34";
 const TOKEN = `ghp_${"A1".repeat(18)}`;
@@ -15,16 +22,16 @@ const NOW = new Date(2026, 11, 5, 10, 30);
 const REPO = String.raw`C:\Users\phat\proj`;
 
 const trace = (
-  kind: Extract<ChannelMsg, { type: "trace" }>["kind"],
+  kind: Extract<ChannelMessage, { type: "trace" }>["kind"],
   text: string,
   more: Record<string, unknown> = {},
-): ChannelMsg =>
-  ({ type: "trace", channel: CHAT, role: "developer", kind, text, ...more }) as ChannelMsg;
+): ChannelMessage =>
+  ({ type: "trace", channel: CHAT, role: "developer", kind, text, ...more }) as ChannelMessage;
 
 const outputLines = Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n");
 
 /** A chat as the log keeps it: every kind of line, and in each one something to take out or to escape. */
-const LOG: ChannelMsg[] = [
+const LOG: ChannelMessage[] = [
   {
     type: "human",
     channel: CHAT,
@@ -42,7 +49,7 @@ const LOG: ChannelMsg[] = [
     `ok jane@corp.io\n\`\`\`\n</details><script>alert(2)</script>\n${outputLines}`,
     {
       call: "c1",
-      input: { is_error: false },
+      input: { isError: false },
     },
   ),
   trace("diff", "@@ -1 +1 @@\n-old\n+new password=hunter2", {
@@ -55,7 +62,7 @@ const LOG: ChannelMsg[] = [
     channel: CHAT,
     gate: null,
     text: "Keep it? </details>",
-    task_id: null,
+    taskId: null,
   },
   {
     type: "decision",
@@ -63,13 +70,13 @@ const LOG: ChannelMsg[] = [
     key: "change",
     channel: CHAT,
     gate: null,
-    task_id: null,
+    taskId: null,
     approved: true,
   },
   { type: "notify", channel: CHAT, text: "Note for bob@corp.io" },
   trace("task", "sub", { input: { model: "sonnet", status: "running" } }),
-  trace("result", "", { input: { cost_usd: 0.5 } }),
-  trace("result", "", { role: "router", input: { cost_usd: 9 } }),
+  trace("result", "", { input: { costUsd: 0.5 } }),
+  trace("result", "", { role: "router", input: { costUsd: 9 } }),
   { type: "human", channel: CHAT, text: "second: JANE@corp.io again", told: true },
 ];
 
@@ -223,7 +230,7 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
   }
   // an unclosed fence in a reply does not swallow the page and a role cannot inject
   {
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       trace("text", "start\n```\nnever closed </pre><b>x</b>", {
         role: "<img src=x onerror=alert(1)>",
       }),
@@ -244,7 +251,7 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
   }
   // backticks in a tool summary and an output cannot break the markdown
   {
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       trace("tool_use", "echo `date`", { tool: "Bash", call: "c" }),
       trace("tool_result", "a\n`````\nb", { call: "c" }),
     ];
@@ -262,7 +269,7 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
   // with a time, a seat and images, a rate limit (left out) and a subagent's reply
   {
     const at = Math.floor(NOW.getTime() / 1000);
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       trace("rate_limit", "slow down"),
       {
         type: "ask",
@@ -271,7 +278,7 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
         channel: CHAT,
         gate: null,
         text: "ok?",
-        task_id: null,
+        taskId: null,
       },
       {
         type: "decision",
@@ -279,7 +286,7 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
         key: "k",
         channel: CHAT,
         gate: null,
-        task_id: null,
+        taskId: null,
         approved: false,
       },
       {
@@ -288,7 +295,7 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
         key: "k",
         channel: CHAT,
         gate: null,
-        task_id: null,
+        taskId: null,
         approved: true,
         withdrawn: true,
       },
@@ -298,13 +305,13 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
         key: "k",
         channel: CHAT,
         gate: null,
-        task_id: null,
+        taskId: null,
         approved: true,
       },
       { type: "notify", channel: CHAT, text: "timed", at },
       { type: "human", channel: CHAT, text: "look", seat: "guest", images: 2, pdfs: ["a.pdf"], at },
       trace("tool_result", "orphan out", { tool: "Read" }),
-      trace("tool_result", "", { call: "gone", input: { is_error: true } }),
+      trace("tool_result", "", { call: "gone", input: { isError: true } }),
       trace("text", "   "),
       trace("text", "sub reply", { parent: "p1" }),
     ];
@@ -437,9 +444,9 @@ test("test_a_company_server_and_the_export_command_keep_raw_to_the_admin", async
   const s = await served([]);
   try {
     const said: string[] = [];
-    const run = (text: string, call: Partial<typeof WEB> & { origin?: string } = {}) =>
+    const run = (text: string, call: Partial<typeof WEB_OWNER_CALL> & { origin?: string } = {}) =>
       s.project.commands.run(text, {
-        ...WEB,
+        ...WEB_OWNER_CALL,
         chat: CHAT,
         origin: "http://127.0.0.1:1",
         ...call,

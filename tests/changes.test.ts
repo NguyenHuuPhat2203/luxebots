@@ -4,16 +4,21 @@ import path from "node:path";
 import { test } from "node:test";
 import { Changes, changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
-import { type CheckResult, FILE, selfPass } from "../src/core/flow.ts";
-import { until } from "./support/hand.ts";
+import { CHECKS_FILE, type CheckResult, selfPass } from "../src/core/flow.ts";
+import { eventually } from "./support/hand.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { AUTO, CHAT, chatEnv, GREEN, node } from "./support/writer.ts";
+import { AUTO, CHAT, GREEN, nodeCommandJson, writerLobby } from "./support/writer.ts";
 
-const WAITS: [string, string, Record<string, string>, (e: ReturnType<typeof chatEnv>) => void][] = [
+const WAITS: [
+  string,
+  string,
+  Record<string, string>,
+  (e: ReturnType<typeof writerLobby>) => void,
+][] = [
   ["the repo did not opt in", GREEN, { "a.txt": "x\n" }, () => {}],
   [
     "a check fails",
-    `auto_approve_change = true\n[checks.tests]\nrun = ${node("process.exit(1)")}\n`,
+    `auto_approve_change = true\n[checks.tests]\nrun = ${nodeCommandJson("process.exit(1)")}\n`,
     { "a.txt": "x\n" },
     () => {},
   ],
@@ -30,14 +35,14 @@ const WAITS: [string, string, Record<string, string>, (e: ReturnType<typeof chat
     { "tests/a.test.ts": "new\n" },
     (e) => e.put("tests/a.test.ts", "old\n"),
   ],
-  ["it edits the checks file", AUTO, { [FILE]: `${AUTO}# a comment\n` }, () => {}],
+  ["it edits the checks file", AUTO, { [CHECKS_FILE]: `${AUTO}# a comment\n` }, () => {}],
 ];
 
 test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_green_checks_the_repo_trusts", async () => {
   {
     // a first write opens a change and the next turns add to it
     freshHome();
-    const e = chatEnv();
+    const e = writerLobby();
     await e.turn({}, 0.5); // wrote nothing: nothing opened
     assert.deepEqual(e.changes.all(), []);
     await e.turn({ "a.txt": "one\n" }, 0.25);
@@ -51,7 +56,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
       { file: "b.txt", removed: 0, added: 2 },
     ]);
     assert.equal(c.turns, 2);
-    assert.equal(c.cost_usd, 0.75); // the turn that wrote nothing was not part of it
+    assert.equal(c.costUsd, 0.75); // the turn that wrote nothing was not part of it
     assert.deepEqual(
       e.human.slips.map(([chat, kind, key]) => [chat, kind, key]),
       [
@@ -64,7 +69,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   {
     // a green change passes on its own when the repo opted in
     freshHome();
-    const e = chatEnv(AUTO);
+    const e = writerLobby(AUTO);
     await e.turn({ "a.txt": "x\n" });
     const [c] = e.changes.all();
     assert.equal(c.state, "auto");
@@ -83,7 +88,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   // a change waits with a slip whatever holds it
   for (const [why, toml, files, before] of WAITS) {
     freshHome();
-    const e = chatEnv(toml);
+    const e = writerLobby(toml);
     before(e);
     await e.turn(files);
     const [c] = e.changes.all();
@@ -95,10 +100,10 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   {
     // a change a member asked for waits for the owner even when the repo opted in
     freshHome();
-    const e = chatEnv(AUTO);
+    const e = writerLobby(AUTO);
     e.brain.script = { "a.txt": "x\n" };
     const turn = e.lobby.say("u1: do it", { chat: CHAT, seat: "member" });
-    await until(() => e.human.slips.length === 1);
+    await eventually(() => e.human.slips.length === 1);
     const [, kind, key] = e.human.slips[0];
     assert.equal(kind, "tool"); // the checks run what the turn wrote: they wait for the owner too
     e.approvals.answer(CHAT, key, { approved: true });
@@ -111,7 +116,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   {
     // a slip names what is held and the checks
     freshHome();
-    const e = chatEnv(`${AUTO}[change_gate]\npaths = ["secret/"]\n`);
+    const e = writerLobby(`${AUTO}[change_gate]\npaths = ["secret/"]\n`);
     await e.turn({ "secret/k.txt": "x\n" });
     const [ask] = e.changes.slips();
     assert.equal(ask.kind, "change");
@@ -131,7 +136,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   {
     // checks that ran before the last write do not let a change pass
     freshHome();
-    const e = chatEnv(AUTO);
+    const e = writerLobby(AUTO);
     e.brain.after = { "late.txt": "written after the checks\n" };
     await e.turn({ "a.txt": "x\n" });
     const [c] = e.changes.all();
@@ -142,14 +147,14 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   {
     // a change that edits the checks file runs no check until a human approves it
     freshHome();
-    const e = chatEnv(GREEN);
+    const e = writerLobby(GREEN);
     const ran = () => existsSync(path.join(e.repo, "ran.txt"));
     const said = () => e.human.notices.map(([, t]) => t);
     // the developer writes a check of its own: a command no human has read yet
-    const own = `[checks.tests]\nrun = ${node("require('fs').writeFileSync('ran.txt', 'x')")}\n`;
-    await e.turn({ [FILE]: own });
+    const own = `[checks.tests]\nrun = ${nodeCommandJson("require('fs').writeFileSync('ran.txt', 'x')")}\n`;
+    await e.turn({ [CHECKS_FILE]: own });
     assert.ok(!ran());
-    const why = `checks not run: this change edits ${FILE}; once it is approved, the next change runs them`;
+    const why = `checks not run: this change edits ${CHECKS_FILE}; once it is approved, the next change runs them`;
     assert.ok(said().includes(why));
     assert.ok(!said().some((t) => t.startsWith("checks passed")));
     await e.turn({ "a.txt": "x\n" }); // a later turn of the same change
@@ -164,10 +169,13 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   {
     // a checks file that does not load is said in the chat and the change waits
     freshHome();
-    const e = chatEnv("[checks.tests]\ntimeout = 5\n"); // a check with no command
+    const e = writerLobby("[checks.tests]\ntimeout = 5\n"); // a check with no command
     await e.turn({ "a.txt": "x\n" });
     const said = e.human.notices.map(([, t]) => t);
-    assert.ok(said.includes(`checks not run: ${FILE}: checks.tests: no run`), said.join("\n"));
+    assert.ok(
+      said.includes(`checks not run: ${CHECKS_FILE}: checks.tests: no run`),
+      said.join("\n"),
+    );
     const [c] = e.changes.all();
     assert.equal(c.state, "open");
     assert.equal(e.changes.asking(CHAT), changeKey(c.id));
@@ -204,7 +212,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
   {
     // a stopped turn still leaves its change to be decided
     freshHome();
-    const e = chatEnv(AUTO);
+    const e = writerLobby(AUTO);
     e.brain.hang = true;
     e.brain.script = { "a.txt": "x\n" };
     const turn = e.lobby.say("go", { chat: CHAT });
@@ -218,7 +226,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
   {
     // approving a change closes it and a second answer finds nothing
     freshHome();
-    const e = chatEnv();
+    const e = writerLobby();
     await e.turn({ "a.txt": "x\n" });
     const [c] = e.changes.all();
     const key = changeKey(c.id);
@@ -229,7 +237,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
     assert.equal(after.state, "approved");
     assert.equal(after.by, "human");
     assert.equal(after.reason, "looks right");
-    assert.notEqual(after.closed_at, null);
+    assert.notEqual(after.closedAt, null);
     assert.deepEqual(e.human.settled.at(-1), [CHAT, "change", key, true]);
     assert.equal(e.read("a.txt"), "x\n"); // kept
     assert.equal(e.changes.answer(CHAT, key, true, ""), null);
@@ -241,7 +249,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
   {
     // rejecting a change puts the files back and asks the developer to redo it
     freshHome();
-    const e = chatEnv();
+    const e = writerLobby();
     e.put("a.txt", "before\n");
     e.put("c.txt", "mine\n");
     await e.turn({ "a.txt": "after\n", "new.txt": "n\n", "c.txt": "theirs\n" });
@@ -274,7 +282,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
   {
     // an open change is back after a restart with its slip and its undo
     freshHome();
-    const e = chatEnv();
+    const e = writerLobby();
     e.put("a.txt", "before\n");
     await e.turn({ "a.txt": "after\n" }, 0.25);
     const [c] = e.changes.all();
@@ -282,7 +290,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
     assert.equal(again.slips().length, 1);
     assert.equal(again.slips()[0].key, changeKey(c.id));
     assert.equal(again.asking(CHAT), changeKey(c.id));
-    assert.equal(again.all()[0].cost_usd, 0.25);
+    assert.equal(again.all()[0].costUsd, 0.25);
     const done = again.answer(CHAT, changeKey(c.id), false, "no");
     assert.equal(e.read("a.txt"), "before\n"); // the snapshot outlived the process
     assert.match(done?.note ?? "", /put back: a\.txt/);
@@ -292,7 +300,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
     // a humans answer to a change reaches the memory with the files the change wrote
     freshHome();
     const told: unknown[][] = [];
-    const e = chatEnv("", { chatAnswered: (...args) => void told.push(args) });
+    const e = writerLobby("", { chatAnswered: (...args) => void told.push(args) });
     await e.turn({ "a.txt": "x\n", "b.txt": "y\n" });
     const [c] = e.changes.all();
     e.lobby.answerSlip(CHAT, changeKey(c.id), {
@@ -314,7 +322,7 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
   {
     // a change cut off mid turn is sealed and described when it is loaded again
     freshHome();
-    const e = chatEnv();
+    const e = writerLobby();
     e.put("a.txt", "before\n");
     e.brain.hang = true;
     e.brain.script = { "a.txt": "after\n", "new.txt": "n\n" };
@@ -343,7 +351,7 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
   {
     // a reload after a finished turn does not seal over a hand edit
     freshHome();
-    const e = chatEnv();
+    const e = writerLobby();
     e.put("a.txt", "before\n");
     await e.turn({ "a.txt": "after\n" });
     e.put("a.txt", "edited by hand\n"); // between the slip and the restart
@@ -355,7 +363,7 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
   {
     // a round that was stale before a restart does not let the change pass after it
     freshHome();
-    const e = chatEnv(AUTO);
+    const e = writerLobby(AUTO);
     e.brain.after = { "late.txt": "written after the checks\n" };
     await e.turn({ "a.txt": "x\n" });
     assert.equal(e.changes.all()[0].state, "open"); // the green round is older than late.txt
@@ -368,7 +376,7 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
   {
     // a turn that writes nothing does not seal over a hand edit
     freshHome();
-    const e = chatEnv();
+    const e = writerLobby();
     e.put("a.txt", "before\n");
     await e.turn({ "a.txt": "after\n" });
     e.put("a.txt", "edited by hand\n"); // the slip is up, and the human changes the file

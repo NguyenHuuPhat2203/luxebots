@@ -2,17 +2,17 @@
 
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { FileEditOutput, FileWriteOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
-import type { Trace } from "../core/domain.ts";
+import type { TraceListener } from "../core/domain.ts";
 import { describe, newTraceEvent } from "../core/domain.ts";
 import { viewOf } from "../repo/widgets.ts";
-import { type Json, pyStr, splitLines } from "../std/compat.ts";
-import { clipText, resultEvent, runCost, SNIPPET } from "./brain.ts";
+import { type Json, splitLines, textOf } from "../std/compat.ts";
+import { clipText, resultEvent, runCost, TRACE_SNIPPET_CHARS } from "./brain.ts";
 import { inputOf, promptTokens, since, truthy, unprefixed, usage } from "./claude_values.ts";
 
 // --- The SDK's messages as trace lines ----------------------------------------------------
 
-type Of<T extends SDKMessage["type"]> = Extract<SDKMessage, { type: T }>;
-type StreamEvent = Of<"stream_event">["event"];
+type SdkMessageOf<T extends SDKMessage["type"]> = Extract<SDKMessage, { type: T }>;
+type StreamEvent = SdkMessageOf<"stream_event">["event"];
 
 /**
  * What one run's trace remembers between its messages, so `traceMessage` stays a function of
@@ -24,7 +24,7 @@ export interface RunTrace {
   /** a task's id -> the call it belongs to and what `task_started` said of it (`task_updated` names only the task) */
   tasks: Map<string, { call: string; kind?: Json }>;
   /** an Agent call -> the distinct model requests its subagent made, and its latest prompt's tokens */
-  agents: Map<string, { requests: Set<string>; context_tokens: number }>;
+  agents: Map<string, { requests: Set<string>; contextTokens: number }>;
   /** where a thinking block began, by the agent that thinks (`""`: the main one) */
   thinking: Map<string, number>;
   /** ids of the SDK's own StructuredOutput calls: their result is not shown */
@@ -43,14 +43,15 @@ export function newRunTrace(now: () => number = () => performance.now()): RunTra
   };
 }
 
-const TAILED = new Set(["Bash", "BashOutput", "TaskOutput"]); // what these print last matters most
-const STRING_CAP = 8 * 1024; // a string of a tool call's input
+const TAIL_CLIPPED_TOOLS = new Set(["Bash", "BashOutput", "TaskOutput"]); // what these print last matters most
+const INPUT_STRING_CAP_CHARS = 8 * 1024; // a string of a tool call's input
 const DIFF_LINES = 200;
 const DIFF_BYTES = 16 * 1024;
 
 /** `x` with every string in it cut to `STRING_CAP`; a cut one ends in `…`. */
 function capStrings(x: unknown): unknown {
-  if (typeof x === "string") return x.length > STRING_CAP ? `${x.slice(0, STRING_CAP - 1)}…` : x;
+  if (typeof x === "string")
+    return x.length > INPUT_STRING_CAP_CHARS ? `${x.slice(0, INPUT_STRING_CAP_CHARS - 1)}…` : x;
   if (Array.isArray(x)) return x.map(capStrings);
   if (typeof x === "object" && x !== null) {
     return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, capStrings(v)]));
@@ -59,7 +60,7 @@ function capStrings(x: unknown): unknown {
 }
 
 /** `o` without its undefined values. */
-function defined(o: Json): Json {
+function withoutUndefined(o: Json): Json {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 }
 
@@ -70,7 +71,7 @@ function defined(o: Json): Json {
  */
 export function traceMessage(
   message: SDKMessage,
-  trace: Trace,
+  trace: TraceListener,
   context = 0,
   spent = 0,
   run: RunTrace = newRunTrace(),
@@ -99,7 +100,12 @@ export function traceMessage(
   }
 }
 
-function traceStream(ev: StreamEvent, trace: Trace, parent: string | null, run: RunTrace): void {
+function traceStream(
+  ev: StreamEvent,
+  trace: TraceListener,
+  parent: string | null,
+  run: RunTrace,
+): void {
   if (ev.type === "content_block_start") {
     // New live line: `input={"start": True}`; a tool call streams its JSON into it.
     const cb = ev.content_block;
@@ -130,17 +136,17 @@ function traceStream(ev: StreamEvent, trace: Trace, parent: string | null, run: 
 }
 
 function traceAssistant(
-  message: Of<"assistant">,
-  trace: Trace,
+  message: SdkMessageOf<"assistant">,
+  trace: TraceListener,
   parent: string | null,
   run: RunTrace,
 ): void {
   if (parent !== null) {
     // a subagent's model call (its blocks arrive as messages of one id): the Agent row counts them
-    const seen = run.agents.get(parent) ?? { requests: new Set<string>(), context_tokens: 0 };
+    const seen = run.agents.get(parent) ?? { requests: new Set<string>(), contextTokens: 0 };
     seen.requests.add(message.message.id);
     const u = message.message.usage;
-    if (u) seen.context_tokens = promptTokens(u);
+    if (u) seen.contextTokens = promptTokens(u);
     run.agents.set(parent, seen);
   }
   for (const block of message.message.content) {
@@ -152,9 +158,9 @@ function traceAssistant(
       const redacted = block.type === "redacted_thinking";
       const input = redacted
         ? { thinking: true, redacted: true }
-        : defined({
+        : withoutUndefined({
             thinking: true,
-            duration_ms: t0 === undefined ? undefined : Math.round(run.now() - t0),
+            durationMs: t0 === undefined ? undefined : Math.round(run.now() - t0),
           });
       const text = block.type === "thinking" ? String(capStrings(block.thinking)) : "";
       trace(newTraceEvent({ kind: "text", text, input, parent }));
@@ -169,7 +175,7 @@ function traceAssistant(
       trace(
         newTraceEvent({
           kind: "tool_use",
-          text: summarize(input),
+          text: toolUseSummary(input),
           tool,
           input,
           call: block.id,
@@ -181,30 +187,30 @@ function traceAssistant(
 }
 
 /** The call's tool, its Bash command and how long it took (server clock); forgets it. */
-function finished(
+function takeFinishedCall(
   run: RunTrace,
   call: string | null,
-): { tool?: string; command?: string; duration_ms?: number } {
+): { tool?: string; command?: string; durationMs?: number } {
   const c = call === null ? undefined : run.calls.get(call);
   if (call === null || c === undefined) return {};
   run.calls.delete(call);
-  return { tool: c.tool, command: c.command, duration_ms: Math.round(run.now() - c.t0) };
+  return { tool: c.tool, command: c.command, durationMs: Math.round(run.now() - c.t0) };
 }
 
 /** A subagent's request count and context, for the lines of its Agent call. */
 function agentStats(run: RunTrace, call: string | null): Json {
   const a = call === null ? undefined : run.agents.get(call);
-  return a ? { requests: a.requests.size, context_tokens: a.context_tokens } : {};
+  return a ? { requests: a.requests.size, contextTokens: a.contextTokens } : {};
 }
 
 /** What a tool's own result (`tool_use_result`) says, by its shape: a body to show instead of the model's text, and fields. */
-function fieldsOf(meta: Json): { text?: string; fields: Json } {
+function toolResultFields(meta: Json): { text?: string; fields: Json } {
   const file = inputOf(meta.file);
   if (meta.type === "text" && typeof file.content === "string") {
     return {
       text: file.content, // no line numbers, unlike what the model reads
       fields: {
-        from_line: file.startLine,
+        fromLine: file.startLine,
         lines: file.numLines,
         total: file.totalLines,
         ...(file.truncatedByTokenCap ? { truncated: true } : {}),
@@ -225,13 +231,13 @@ function fieldsOf(meta: Json): { text?: string; fields: Json } {
     };
   }
   if (typeof meta.code === "number" && "bytes" in meta && "url" in meta) {
-    return { fields: { http_status: meta.code, bytes: meta.bytes, url: meta.url } };
+    return { fields: { httpStatus: meta.code, bytes: meta.bytes, url: meta.url } };
   }
   if (Array.isArray(meta.results) && "durationSeconds" in meta) {
     const sources = meta.results
       .flatMap((r) => inputOf(r).content)
       .filter((h): h is Json => typeof h === "object" && h !== null)
-      .map((h) => ({ title: pyStr(h.title ?? ""), url: pyStr(h.url ?? "") }))
+      .map((h) => ({ title: textOf(h.title ?? ""), url: textOf(h.url ?? "") }))
       .slice(0, 8);
     return { fields: { sources } };
   }
@@ -239,18 +245,18 @@ function fieldsOf(meta: Json): { text?: string; fields: Json } {
     return {
       fields: {
         ...(meta.interrupted ? { interrupted: true } : {}),
-        timed_out_ms: meta.timedOutAfterMs,
-        background_id: meta.backgroundTaskId,
-        exit_note: meta.returnCodeInterpretation,
+        timedOutMs: meta.timedOutAfterMs,
+        backgroundId: meta.backgroundTaskId,
+        exitNote: meta.returnCodeInterpretation,
       },
     };
   }
   if ("totalToolUseCount" in meta || "resolvedModel" in meta) {
     return {
       fields: {
-        tool_uses: meta.totalToolUseCount,
-        total_tokens: meta.totalTokens,
-        ...(meta.totalDurationMs === undefined ? {} : { duration_ms: meta.totalDurationMs }), // a background launch has none: keep the call's time
+        toolUses: meta.totalToolUseCount,
+        totalTokens: meta.totalTokens,
+        ...(meta.totalDurationMs === undefined ? {} : { durationMs: meta.totalDurationMs }), // a background launch has none: keep the call's time
         model: meta.resolvedModel,
       },
     };
@@ -258,24 +264,29 @@ function fieldsOf(meta: Json): { text?: string; fields: Json } {
   return { fields: {} };
 }
 
-function traceUser(message: Of<"user">, trace: Trace, parent: string | null, run: RunTrace): void {
+function traceUser(
+  message: SdkMessageOf<"user">,
+  trace: TraceListener,
+  parent: string | null,
+  run: RunTrace,
+): void {
   const blocks = message.message.content;
   if (!Array.isArray(blocks)) return;
   const meta = inputOf(message.tool_use_result);
-  const patch = diff(meta);
+  const patch = unifiedDiffOf(meta);
   if (patch !== null) {
     let call: string | null = null;
     for (const block of blocks) if (block.type === "tool_result") call ??= block.tool_use_id;
-    const { tool, duration_ms } = finished(run, call);
+    const { tool, durationMs } = takeFinishedCall(run, call);
     const { text, ...cut } = clipText(patch.text, "head", DIFF_LINES, DIFF_BYTES);
     const { file, add, del, create } = patch;
-    const input = defined({
+    const input = withoutUndefined({
       file,
       add,
       del,
       create: create ? true : undefined,
       ...cut,
-      duration_ms,
+      durationMs,
     });
     trace(newTraceEvent({ kind: "diff", text, input, call, parent, tool: tool ?? null }));
     return;
@@ -293,18 +304,21 @@ function traceUser(message: Of<"user">, trace: Trace, parent: string | null, run
               .map((p) => ("text" in p ? p.text : ""))
               .filter(Boolean)
               .join("\n");
-      const { tool, command, duration_ms } = finished(run, call);
-      const own = fieldsOf(meta);
+      const { tool, command, durationMs } = takeFinishedCall(run, call);
+      const own = toolResultFields(meta);
       const whole = own.text ?? said;
-      const cut = clipText(whole, tool !== undefined && TAILED.has(tool) ? "tail" : "head");
-      const failed = block.is_error ? { is_error: true } : {};
+      const cut = clipText(
+        whole,
+        tool !== undefined && TAIL_CLIPPED_TOOLS.has(tool) ? "tail" : "head",
+      );
+      const failed = block.is_error ? { isError: true } : {};
       const { text, ...clip } = cut;
       // what a known CLI's output says, read from all of it, not the part the log keeps
       const view = tool === "Bash" && command !== undefined ? viewOf(command, whole) : null;
-      const input = defined({
+      const input = withoutUndefined({
         ...launched,
         ...failed,
-        duration_ms,
+        durationMs,
         ...own.fields,
         ...agentStats(run, call),
         ...clip,
@@ -325,7 +339,7 @@ function traceUser(message: Of<"user">, trace: Trace, parent: string | null, run
 }
 
 /** Subagent lifecycle: id = the Agent tool call it belongs to. */
-function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
+function traceTask(message: SdkMessageOf<"system">, trace: TraceListener, run: RunTrace): void {
   if (message.subtype === "task_updated") {
     // names the task only; a killed or paused one has no other word
     const known = run.tasks.get(message.task_id);
@@ -336,7 +350,7 @@ function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
       newTraceEvent({
         kind: "task",
         text: description ?? "",
-        input: { status, task_id: message.task_id, ...known?.kind, ...agentStats(run, call) },
+        input: { status, taskId: message.task_id, ...known?.kind, ...agentStats(run, call) },
         call,
       }),
     );
@@ -352,7 +366,9 @@ function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
   const call = message.tool_use_id ?? null;
   if (call !== null) {
     const said =
-      message.subtype === "task_started" ? defined({ task_type: message.task_type }) : undefined;
+      message.subtype === "task_started"
+        ? withoutUndefined({ taskType: message.task_type })
+        : undefined;
     run.tasks.set(message.task_id, { call, kind: said ?? run.tasks.get(message.task_id)?.kind });
   }
   const kind = run.tasks.get(message.task_id)?.kind;
@@ -365,9 +381,16 @@ function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
       : message.subtype === "task_progress"
         ? (message.summary ?? message.description)
         : message.description;
-  const last_tool = message.subtype === "task_progress" ? (message.last_tool_name ?? null) : null;
-  let info: Json = { status, task_id: message.task_id, last_tool, ...kind };
-  if ("usage" in message && message.usage) info = { ...info, ...message.usage }; // tokens/tool_uses/duration_ms per subagent
+  const lastTool = message.subtype === "task_progress" ? (message.last_tool_name ?? null) : null;
+  let info: Json = { status, taskId: message.task_id, lastTool, ...kind };
+  if ("usage" in message && message.usage) {
+    const {
+      tool_uses: toolUses,
+      total_tokens: totalTokens,
+      duration_ms: durationMs,
+    } = message.usage;
+    info = { ...info, toolUses, totalTokens, durationMs };
+  }
   trace(newTraceEvent({ kind: "task", text, input: { ...info, ...agentStats(run, call) }, call }));
 }
 
@@ -375,7 +398,12 @@ function traceTask(message: Of<"system">, trace: Trace, run: RunTrace): void {
  * Free-text replies were already streamed as `text`; structured output, an error, or
  * (chat/lobby) the turn's cost is what remains.
  */
-function traceResult(m: SDKResultMessage, trace: Trace, context: number, spent: number): void {
+function traceResult(
+  m: SDKResultMessage,
+  trace: TraceListener,
+  context: number,
+  spent: number,
+): void {
   const cost = runCost(
     usage(m.usage, context),
     since(m.total_cost_usd, spent),
@@ -391,13 +419,13 @@ function traceResult(m: SDKResultMessage, trace: Trace, context: number, spent: 
 }
 
 /** camelCase in the TS SDK; the trace keeps its own snake_case field names. */
-function traceRateLimit(message: Of<"rate_limit_event">, trace: Trace): void {
+function traceRateLimit(message: SdkMessageOf<"rate_limit_event">, trace: TraceListener): void {
   const i = message.rate_limit_info;
   const info = {
     status: i.status,
     type: i.rateLimitType ?? null,
     utilization: i.utilization ?? null,
-    resets_at: i.resetsAt ?? null,
+    resetsAt: i.resetsAt ?? null,
   };
   trace(
     newTraceEvent({
@@ -412,9 +440,9 @@ function traceRateLimit(message: Of<"rate_limit_event">, trace: Trace): void {
  * One line per tool call: the path or pattern a human cares about; for a subagent,
  * which one and what for.
  */
-function summarize(toolInput: Json): string {
+function toolUseSummary(toolInput: Json): string {
   if ("subagent_type" in toolInput) {
-    return `${pyStr(toolInput.subagent_type)}: ${"description" in toolInput ? pyStr(toolInput.description) : ""}`;
+    return `${textOf(toolInput.subagent_type)}: ${"description" in toolInput ? textOf(toolInput.description) : ""}`;
   }
   if (Array.isArray(toolInput.todos)) return `${toolInput.todos.length} todos`;
   for (const key of [
@@ -427,9 +455,9 @@ function summarize(toolInput: Json): string {
     "command",
     "notebook_path",
   ]) {
-    if (key in toolInput) return pyStr(toolInput[key]);
+    if (key in toolInput) return textOf(toolInput[key]);
   }
-  return pyStr(toolInput).slice(0, SNIPPET);
+  return textOf(toolInput).slice(0, TRACE_SNIPPET_CHARS);
 }
 
 /**
@@ -437,7 +465,7 @@ function summarize(toolInput: Json): string {
  * Edit/Write (`structuredPatch` hunks; a fresh Write has none, so its whole content shows as
  * added lines) or NotebookEdit (a cell's old and new source).
  */
-function diff(
+function unifiedDiffOf(
   meta: Json,
 ): { file: string; text: string; add: number; del: number; create: boolean } | null {
   if ("structuredPatch" in meta) {
@@ -473,7 +501,7 @@ function diff(
   if (typeof meta.notebook_path === "string" && "new_source" in meta && !meta.error) {
     const file = meta.notebook_path;
     const old = typeof meta.old_source === "string" ? splitLines(meta.old_source) : [];
-    const now = splitLines(pyStr(meta.new_source));
+    const now = splitLines(textOf(meta.new_source));
     const text = [
       `--- ${file}`,
       `+++ ${file}`,

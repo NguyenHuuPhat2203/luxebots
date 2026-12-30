@@ -107,11 +107,11 @@ function partsOf(svg: string): Pick<Drawn, "boxes" | "arrows"> {
   }
 }
 
-let ids = 0;
+let nextMermaidId = 0;
 /** Mermaid's words as a picture (a data URL). Throws with its own words when it cannot read them. */
 async function draw(source: string): Promise<Drawn> {
   const m = await mermaid();
-  const { svg } = await m.render(`mermaid-${++ids}`, source);
+  const { svg } = await m.render(`mermaid-${++nextMermaidId}`, source);
   return {
     src: asPicture(svg),
     ...(svg.includes("flowchart") ? partsOf(svg) : { boxes: [], arrows: [] }),
@@ -144,7 +144,7 @@ function drawn(url: string): Promise<string> {
   return asked;
 }
 
-const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The words of the diagram at `url` (null: none is wanted); `why`: they are not to be had. */
 export function useSource(url: string | null): { text: string | null; why: string } {
@@ -154,7 +154,7 @@ export function useSource(url: string | null): { text: string | null; why: strin
     let left = false;
     sourceAt(url).then(
       (text) => left || setGot({ url, text, why: "" }),
-      (e: unknown) => left || setGot({ url, text: null, why: said(e) }),
+      (e: unknown) => left || setGot({ url, text: null, why: errorText(e) }),
     );
     return () => {
       left = true;
@@ -163,7 +163,7 @@ export function useSource(url: string | null): { text: string | null; why: strin
   return got?.url === url ? got : { text: null, why: "" };
 }
 
-const TYPING = 180; // ms after the last letter
+const REDRAW_DELAY_MS = 180; // ms after the last letter
 
 /** The diagram of these words, which are being changed: the last one that could be drawn, and why the newest could not. */
 export function useDrawing(source: string | null): {
@@ -184,9 +184,9 @@ export function useDrawing(source: string | null): {
       () =>
         draw(source).then(
           (d) => left || setGot({ drawn: d, of: source, why: "" }),
-          (e: unknown) => left || setGot((was) => ({ ...was, why: said(e) })),
+          (e: unknown) => left || setGot((was) => ({ ...was, why: errorText(e) })),
         ),
-      first ? 0 : TYPING,
+      first ? 0 : REDRAW_DELAY_MS,
     );
     return () => {
       left = true;
@@ -204,7 +204,7 @@ export function useDrawn(url: string | null): { src: string | null; why: string 
     let left = false;
     drawn(url).then(
       (src) => left || setGot({ url, src, why: "" }),
-      (e: unknown) => left || setGot({ url, src: null, why: said(e) }),
+      (e: unknown) => left || setGot({ url, src: null, why: errorText(e) }),
     );
     return () => {
       left = true;

@@ -1,10 +1,10 @@
 import path from "node:path";
 import type { Seat } from "../../chat/seats.ts";
-import type { Image } from "../../core/domain.ts";
+import type { Attachment } from "../../core/domain.ts";
 import type { Secrets } from "../../core/secrets.ts";
-import type { BotStatus, SlipMsg } from "../../core/wire.ts";
+import type { BotStatus, SlipMessage } from "../../core/wire.ts";
 import { isAbort } from "../../std/aio.ts";
-import { errorText, pieces } from "../../std/compat.ts";
+import { errorText, splitForMessages } from "../../std/compat.ts";
 import { secretRefusal } from "../commands/table.ts";
 import { labelOf, type Verb, verbs } from "../lines.ts";
 import { type Project, steer } from "../project.ts";
@@ -13,7 +13,7 @@ import { BotAdmin, type WorkChannels } from "./bot_admin.ts";
 import { type Account, BotFile, type SavedSlip } from "./bot_file.ts";
 import { ChatCommands } from "./chat_commands.ts";
 import type { Hub } from "./hub.ts";
-import { type Out, Outbox, type OutboxRouting, type OutboxSending } from "./outbox.ts";
+import { type ChatOutbox, Outbox, type OutboxRouting, type OutboxSending } from "./outbox.ts";
 import { SlipBook } from "./slip_book.ts";
 
 /** What a transport hands `receive` for one message of a user. */
@@ -22,7 +22,7 @@ interface Incoming<Id extends string | number> {
   who: string; // the sender's name now, as the app shows it
   chat: string; // `<name>:<chat>`, the key of the chat's outbox and log
   text: string; // as typed, or the caption of an image
-  images: () => Promise<Image[]>; // fetched only for an allowed user
+  images: () => Promise<Attachment[]>; // fetched only for an allowed user
   reply: (text: string) => Promise<void>; // plain text back to where it came from
   /** Someone in a server channel (see `Seat`): no `/` command runs, and the model hears who speaks. A DM has none: `receive` gives a member's DM its seat. */
   seat?: Seat;
@@ -33,26 +33,30 @@ export const RESTART =
   "This slip is from before a restart: /approve or /reject <what to change> answers what waits now.";
 
 /** What a button or a modal of a slip that is gone is answered with: answered elsewhere, or withdrawn. */
-export const STALE =
+export const STALE_NOTICE =
   "that slip is not waiting any more; /approve or /reject answers what waits now";
 
 /** A button of a slip: the answer it gives, what it says, and the id the app sends back (`<letter><key>`). */
-export interface Choice {
+export interface SlipButton {
   verb: Verb;
   label: string;
   id: string;
 }
 
-const LETTERS: Record<Verb, string> = { approve: "a", chat: "c", reject: "r", deny: "d" };
+const VERB_LETTERS: Record<Verb, string> = { approve: "a", chat: "c", reject: "r", deny: "d" };
 
 /** The buttons of the slip `ask`, sent as `key`. */
-export function choices(ask: SlipMsg, key: string): Choice[] {
-  return verbs(ask).map((verb) => ({ verb, label: labelOf(verb, ask), id: LETTERS[verb] + key }));
+export function slipButtons(ask: SlipMessage, key: string): SlipButton[] {
+  return verbs(ask).map((verb) => ({
+    verb,
+    label: labelOf(verb, ask),
+    id: VERB_LETTERS[verb] + key,
+  }));
 }
 
 /** The answer a button id (`<letter><key>`) gives, or null for an id that is none. */
-export function verbOf(id: string): Verb | null {
-  return (Object.keys(LETTERS) as Verb[]).find((v) => LETTERS[v] === id[0]) ?? null;
+export function verbOfButton(id: string): Verb | null {
+  return (Object.keys(VERB_LETTERS) as Verb[]).find((v) => VERB_LETTERS[v] === id[0]) ?? null;
 }
 
 /** What an allowed user who is not the owner is told when they press a slip. */
@@ -84,7 +88,7 @@ export abstract class ChatBridge<Id extends string | number> {
   private failure: Failure | null = null;
   /** The slips sent with buttons, waiting or answered. */
   protected readonly book: SlipBook;
-  private readonly rejecting = new Map<string, [Project, SlipMsg]>(); // chat -> slip
+  private readonly rejecting = new Map<string, [Project, SlipMessage]>(); // chat -> slip
 
   /** `name` is the app's, lower case: `<root>/<name>.json`, `/<name>`, chats `<name>:…`. */
   protected constructor(
@@ -165,7 +169,7 @@ export abstract class ChatBridge<Id extends string | number> {
       split: (text) => this.split(text),
       sendText: (chat, text) => this.sendText(chat, text),
       writing: (chat, slipNext, tail, running) => this.writing(chat, slipNext, tail, running),
-      sendSlip: (chat, parts, key, ask) => this.sendSlip(chat, parts, key, choices(ask, key)),
+      sendSlip: (chat, parts, key, ask) => this.sendSlip(chat, parts, key, slipButtons(ask, key)),
       slipMeta: (key) => this.slipMeta(key),
     };
   }
@@ -272,7 +276,7 @@ export abstract class ChatBridge<Id extends string | number> {
   protected abstract sendText(chat: string, text: string): Promise<void>;
   /** `text` cut into messages the app takes: at most `limit` characters each. */
   protected split(text: string): string[] {
-    return pieces(text, this.limit);
+    return splitForMessages(text, this.limit);
   }
   /** Characters per message the app takes. */
   protected abstract readonly limit: number;
@@ -298,7 +302,7 @@ export abstract class ChatBridge<Id extends string | number> {
     chat: string,
     parts: string[],
     key: string,
-    choices: Choice[],
+    choices: SlipButton[],
   ): Promise<void>;
   /** Optional transport metadata of a just-sent slip (e.g. Slack's channel/ts) to persist across restarts. */
   protected slipMeta(_key: string): SavedSlip["posted"] {
@@ -410,7 +414,7 @@ export abstract class ChatBridge<Id extends string | number> {
     p: Project,
     chat: string,
     text: string,
-    images: Image[],
+    images: Attachment[],
     seat?: Seat,
   ): Promise<void> {
     if (!(await this.hub.loggedIn())) {
@@ -445,14 +449,14 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** The Reject reason the chat was waiting for, now dropped: its slip. */
-  private dropReason(chat: string): [Project, SlipMsg] | undefined {
+  private dropReason(chat: string): [Project, SlipMessage] | undefined {
     const r = this.rejecting.get(chat);
     this.rejecting.delete(chat);
     return r;
   }
 
   /** The chat's next plain message is the reason to reject `ask` with (see `receive`). */
-  protected expectReason(chat: string, p: Project, ask: SlipMsg): void {
+  protected expectReason(chat: string, p: Project, ask: SlipMessage): void {
     this.rejecting.set(chat, [p, ask]);
   }
 
@@ -476,7 +480,7 @@ export abstract class ChatBridge<Id extends string | number> {
   // -- out ------------------------------------------------------------------------------
 
   /** The chat's outbox, made when it has none. */
-  protected out(chat: string, root?: string): Out {
+  protected out(chat: string, root?: string): ChatOutbox {
     return this.outbox.out(chat, root);
   }
 
@@ -486,7 +490,7 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   /** Whole messages out, a running turn's last piece, then the slips: see `Outbox.flush`. */
-  protected flush(chat: string, out: Out): Promise<void> {
+  protected flush(chat: string, out: ChatOutbox): Promise<void> {
     return this.outbox.flush(chat, out);
   }
 

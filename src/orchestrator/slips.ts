@@ -4,10 +4,10 @@
  * Pure: no I/O, and nothing here changes a feature.
  */
 
-import { type Criterion, describe, type Finding, Role, type Spec } from "../core/domain.ts";
-import { text as checksText, redactTokens, verdict } from "../core/flow.ts";
+import { type Criterion, describe, type FeatureSpec, type Finding, Role } from "../core/domain.ts";
+import { text as checksText, checkVerdict, redactTokens } from "../core/flow.ts";
 import type { Shots } from "../core/wire.ts";
-import { fixed, pyDumps, splitLines } from "../std/compat.ts";
+import { decimals, pyDumps, splitLines } from "../std/compat.ts";
 import { type Feature, type Limits, oneLine, type Review, type TaskChange } from "./state.ts";
 
 /** `json.dumps(obj, indent=2)`: how an object is put in a prompt. */
@@ -19,18 +19,18 @@ export function criterionLine(c: Criterion, bullet = "-"): string {
 }
 
 /** A spec's criteria as lines. */
-export function criterionLines(spec: Spec): string[] {
-  return spec.acceptance_criteria.map((c) => criterionLine(c));
+export function criterionLines(spec: FeatureSpec): string[] {
+  return spec.acceptanceCriteria.map((c) => criterionLine(c));
 }
 
 /**
  * The spec gate slip: stories, criteria with who can check each, and the open
  * questions with the answer the spec assumes (*).
  */
-export function specText(spec: Spec): string {
+export function specText(spec: FeatureSpec): string {
   const lines: string[] = [
     spec.title,
-    ...spec.user_stories.map((s) => `- ${s}`),
+    ...spec.userStories.map((s) => `- ${s}`),
     "",
     "Acceptance criteria:",
     ...criterionLines(spec),
@@ -49,7 +49,7 @@ export function specText(spec: Spec): string {
 
 /** A finding blocks (a fix round) at this priority and confidence or better. */
 export function blocks(x: Finding, limits: Limits): boolean {
-  return x.priority <= limits.block_priority && x.confidence >= limits.block_confidence;
+  return x.priority <= limits.blockPriority && x.confidence >= limits.blockConfidence;
 }
 
 /** `- [P1 · 90%] title (owner · path:line)`, then the body indented. */
@@ -57,7 +57,7 @@ export function findingsText(found: readonly Finding[]): string {
   return found
     .map(
       (x) =>
-        `- [P${x.priority} · ${fixed(x.confidence * 100, 0)}%] ${x.title}` +
+        `- [P${x.priority} · ${decimals(x.confidence * 100, 0)}%] ${x.title}` +
         ` (${x.owner} · ${x.location})` +
         splitLines(x.body)
           .map((ln) => `\n  ${ln}`)
@@ -76,7 +76,7 @@ function qa(f: Feature): Review | null {
  * screenshot showing each (the service keeps only screenshots that exist).
  */
 export function seenRunning(f: Feature): Map<string, string> {
-  const criteria = f.spec?.acceptance_criteria ?? [];
+  const criteria = f.spec?.acceptanceCriteria ?? [];
   const out = new Map<string, string>();
   for (const v of qa(f)?.verified ?? []) {
     if (0 < v.criterion && v.criterion <= criteria.length) {
@@ -112,7 +112,7 @@ export function leftOpen(
   const notes = new Map(found.filter((x) => !blocks(x, limits)).map((x) => [x.title, x]));
   const seen = seenRunning(f);
   const check = new Set<string>([
-    ...(f.spec?.acceptance_criteria ?? [])
+    ...(f.spec?.acceptanceCriteria ?? [])
       .filter((c) => c.verify !== "read" && !seen.has(c.text))
       .map((c) => c.text),
     ...latest.flatMap((r) => r.unverified),
@@ -167,13 +167,13 @@ export function doneText(f: Feature, limits: Limits): string {
   }
   if (f.shipped.size > 0) {
     const lines = [...f.shipped].map(([task, c]) => {
-      const checks = (c.checks ?? []).map((x) => `${x.name} ${verdict(x.ok)}`);
+      const checks = (c.checks ?? []).map((x) => `${x.name} ${checkVerdict(x.ok)}`);
       const facts = [c.files.join(", "), ...checks].filter(Boolean).join("; ");
       return `- ${task}: ${oneLine(c.summary, 400)}${facts ? ` (${facts})` : ""}`;
     });
     parts.unshift(`Changes:\n${lines.join("\n")}`);
   }
-  parts.push(`Cost $${fixed(f.cost_usd, 2)}, fix rounds: ${f.fix_round}`);
+  parts.push(`Cost $${decimals(f.costUsd, 2)}, fix rounds: ${f.fixRound}`);
   return [`${head} ${doneAsk(f)}`, ...parts].join("\n\n");
 }
 
@@ -201,7 +201,7 @@ export function changeText(change: TaskChange, would = ""): string {
 export function leftBy(f: Feature, role: Role): string {
   const last = new Map(f.reports).get(role);
   if (last === undefined) return "";
-  const asked = new Set(f.findings_by === role ? f.findings.map((x) => x.title) : []);
+  const asked = new Set(f.findingsBy === role ? f.findings.map((x) => x.title) : []);
   const notes = last.findings.filter((x) => !asked.has(x.title));
   let out = "";
   if (notes.length > 0) {
@@ -223,10 +223,10 @@ export function leftBy(f: Feature, role: Role): string {
  * those and the fix; a reviewer new to the feature sees every approved change.
  */
 export function reviewText(f: Feature, role: Role): string {
-  const criteria = dump(f.spec?.acceptance_criteria ?? []);
-  if (f.fix_round && f.findings_by === role) {
+  const criteria = dump(f.spec?.acceptanceCriteria ?? []);
+  if (f.fixRound && f.findingsBy === role) {
     return (
-      `Re-review after fix round ${f.fix_round}. Check only these findings from your last` +
+      `Re-review after fix round ${f.fixRound}. Check only these findings from your last` +
       ` review:\n${dump(f.findings)}\nand the fix:\n${dump(f.changes)}\nReport a listed` +
       " finding again only if it is still there, a new one only if the fix introduced it."
     );
@@ -238,7 +238,7 @@ export function reviewText(f: Feature, role: Role): string {
       `The fix:\n${dump(f.changes)}`
     );
   }
-  if (f.fix_round && role === Role.QUALITY_ASSURANCE) {
+  if (f.fixRound && role === Role.QUALITY_ASSURANCE) {
     return (
       "This fix answers security findings. Check it breaks none of the acceptance" +
       ` criteria:\n${criteria}\nThe fix:\n${dump(f.changes)}`
@@ -261,10 +261,10 @@ export function prBody(f: Feature, limits: Limits): string {
 
   if (f.spec) {
     const specLines: string[] = [];
-    if (f.spec.user_stories.length > 0) {
-      specLines.push(...f.spec.user_stories.map((s) => `- ${s}`));
+    if (f.spec.userStories.length > 0) {
+      specLines.push(...f.spec.userStories.map((s) => `- ${s}`));
     }
-    if (f.spec.acceptance_criteria.length > 0) {
+    if (f.spec.acceptanceCriteria.length > 0) {
       if (specLines.length > 0) specLines.push("");
       specLines.push("### Acceptance Criteria", ...criterionLines(f.spec));
     }
@@ -283,7 +283,7 @@ export function prBody(f: Feature, limits: Limits): string {
       }
       if (change.checks && change.checks.length > 0) {
         lines.push(
-          `- Checks: ${change.checks.map((c) => `${c.name} ${verdict(c.ok)}`).join(", ")}`,
+          `- Checks: ${change.checks.map((c) => `${c.name} ${checkVerdict(c.ok)}`).join(", ")}`,
         );
       }
       rows.push(lines.join("\n"));

@@ -66,13 +66,13 @@ interface Window {
 }
 
 /** A file that differs between two trees, with its blob in the older one (null: it was not there). */
-interface Diffed {
+interface ChangedBlob {
   file: string;
   blob: string | null;
 }
 
 /** Where git runs for one folder: its executable, environment and fixed options. */
-interface Repo {
+interface ShadowGit {
   exe: string;
   /** the folder's path in the work tree, with slashes ("." when it is the root) */
   prefix: string;
@@ -85,7 +85,7 @@ interface Repo {
 const slashed = (p: string): string => p.replaceAll("\\", "/");
 
 /** Run git with `repo`'s executable and environment in `cwd`; `input` goes to its stdin. */
-function run(
+function shadowGit(
   repo: { exe: string; env: NodeJS.ProcessEnv },
   args: string[],
   cwd: string,
@@ -113,7 +113,7 @@ function run(
 }
 
 /** The size of the files under `dir`, in bytes, read without blocking (0 when there is none). */
-async function bytes(dir: string): Promise<number> {
+async function folderSize(dir: string): Promise<number> {
   let entries: Dirent[];
   try {
     entries = await readdir(dir, { withFileTypes: true });
@@ -123,7 +123,7 @@ async function bytes(dir: string): Promise<number> {
   const sizes = await Promise.all(
     entries.map((e) =>
       e.isDirectory()
-        ? bytes(path.join(dir, e.name))
+        ? folderSize(path.join(dir, e.name))
         : stat(path.join(dir, e.name)).then((s) => s.size),
     ),
   );
@@ -145,14 +145,14 @@ function parseBlobs(out: Buffer, ids: string[]): Map<string, Buffer> {
   return blobs;
 }
 
-export class Shadow {
+export class ShellChangeWatcher {
   private readonly folder: string;
   private readonly cwd: string;
   /** every git command runs under it: two windows never use the index at once */
   private readonly lock = new Lock();
   /** the windows open now, oldest first: their snapshots' trees and whose command each watches */
   private readonly windows: Window[] = [];
-  private found: Promise<Repo | null> | null = null;
+  private found: Promise<ShadowGit | null> | null = null;
   private snapshots = TRIM_EVERY;
   private readonly limit: number;
 
@@ -190,7 +190,7 @@ export class Shadow {
     await this.lock.run(() => this.trim(true));
   }
 
-  private close(repo: Repo, win: Window): Promise<ShellChange[]> {
+  private close(repo: ShadowGit, win: Window): Promise<ShellChange[]> {
     return this.lock.run(async () => {
       if (!this.windows.includes(win)) return [];
       try {
@@ -214,7 +214,7 @@ export class Shadow {
     });
   }
 
-  private locate(): Promise<Repo | null> {
+  private locate(): Promise<ShadowGit | null> {
     this.found ??= this.find().catch((e) => {
       this.found = null; // a folder that could not be made may be next time
       throw e;
@@ -222,13 +222,13 @@ export class Shadow {
     return this.found;
   }
 
-  private async find(): Promise<Repo | null> {
+  private async find(): Promise<ShadowGit | null> {
     const exe = which("git");
     if (exe === null) return null;
     const plain = { exe, env: { ...process.env, ...UNTRANSLATED } };
     let said: string;
     try {
-      const version = await run(plain, ["--version"], this.cwd);
+      const version = await shadowGit(plain, ["--version"], this.cwd);
       const [, major, minor] = /(\d+)\.(\d+)/.exec(version.toString("utf-8")) ?? [];
       if (Number(major) * 1000 + Number(minor) < MIN_GIT[0] * 1000 + MIN_GIT[1]) return null;
       const parts = [
@@ -237,7 +237,7 @@ export class Shadow {
         "--git-common-dir",
         "--show-object-format",
       ];
-      said = (await run(plain, ["rev-parse", ...parts], this.cwd)).toString("utf-8");
+      said = (await shadowGit(plain, ["rev-parse", ...parts], this.cwd)).toString("utf-8");
     } catch {
       return null; // not a repository (or git does not run here)
     }
@@ -250,7 +250,7 @@ export class Shadow {
     const gitDir = path.join(this.folder, "git");
     if (!existsSync(path.join(gitDir, "HEAD"))) {
       mkdirSync(this.folder, { recursive: true });
-      await run(plain, ["init", "--bare", "-q", "--template=", slashed(gitDir)], this.cwd);
+      await shadowGit(plain, ["init", "--bare", "-q", "--template=", slashed(gitDir)], this.cwd);
     }
     const attributes = path.join(this.folder, "attributes");
     writeFileSync(attributes, ""); // no file of the repo's or the user's says how to convert
@@ -283,13 +283,13 @@ export class Shadow {
     if (this.windows.length > 0 || (!force && this.snapshots < TRIM_EVERY)) return;
     this.snapshots = 0;
     const objects = path.join(this.folder, "objects");
-    if ((await bytes(objects)) <= this.limit) return;
+    if ((await folderSize(objects)) <= this.limit) return;
     await rm(objects, { recursive: true, force: true });
     await rm(path.join(this.folder, "index"), { force: true });
   }
 
   /** The files under `cwd` as a tree id: the private index brought up to date, then written out. */
-  private async snapshot(repo: Repo): Promise<string> {
+  private async snapshot(repo: ShadowGit): Promise<string> {
     mkdirSync(path.join(this.folder, "objects"), { recursive: true });
     const [from, to] = repo.exclude; // the repo's own excludes still apply
     mkdirSync(path.dirname(to), { recursive: true });
@@ -297,21 +297,23 @@ export class Shadow {
     else rmSync(to, { force: true });
     this.snapshots += 1;
     try {
-      await run(repo, [...repo.options, "add", "-A", "--ignore-errors", "--", "."], this.cwd);
+      await shadowGit(repo, [...repo.options, "add", "-A", "--ignore-errors", "--", "."], this.cwd);
     } catch (e) {
       // exit 1 with git's words for it: a file it could not read (a database a server holds
       // open) was left out and the rest is in; any other failure is the snapshot's
       if (!(e instanceof GitError && e.code === 1 && UNREADABLE.test(e.stderr))) throw e;
     }
-    return (await run(repo, [...repo.options, "write-tree"], this.cwd)).toString("utf-8").trim();
+    return (await shadowGit(repo, [...repo.options, "write-tree"], this.cwd))
+      .toString("utf-8")
+      .trim();
   }
 
   /** The files of `cwd` that differ between two trees, with the blob each had in `base` (null: it was not there). */
-  private async diff(repo: Repo, base: string, now: string): Promise<Diffed[]> {
+  private async diff(repo: ShadowGit, base: string, now: string): Promise<ChangedBlob[]> {
     const args = ["diff-tree", "-r", "-z", "--no-renames", base, now];
-    const out = await run(repo, [...repo.options, ...args], this.cwd);
+    const out = await shadowGit(repo, [...repo.options, ...args], this.cwd);
     const parts = out.toString("utf-8").split("\0");
-    const found: Diffed[] = [];
+    const found: ChangedBlob[] = [];
     for (let i = 0; i + 1 < parts.length; i += 2) {
       const [from, to, blob, after] = parts[i].slice(1).split(" ");
       if ([from, to].some((m) => m === GITLINK || m === SYMLINK) || blob === after) continue;
@@ -322,12 +324,12 @@ export class Shadow {
   }
 
   /** `found` with each blob read. */
-  private async contents(repo: Repo, found: Diffed[]): Promise<ShellChange[]> {
+  private async contents(repo: ShadowGit, found: ChangedBlob[]): Promise<ShellChange[]> {
     const ids = [...new Set(found.flatMap((f) => (f.blob === null ? [] : [f.blob])))];
     const batch =
       ids.length === 0
         ? null
-        : await run(
+        : await shadowGit(
             repo,
             [...repo.options, "cat-file", "--batch"],
             this.cwd,
@@ -341,7 +343,7 @@ export class Shadow {
   }
 
   /** `file` (relative to the work tree's root) relative to `cwd`; null: it is not under it. */
-  private inside(repo: Repo, file: string): string | null {
+  private inside(repo: ShadowGit, file: string): string | null {
     if (repo.prefix === ".") return file;
     return file.startsWith(`${repo.prefix}/`) ? file.slice(repo.prefix.length + 1) : null;
   }

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { entries as toEntries, folded, rowIndex, spoken } from "../blocks";
+import { entries as toEntries, folded, entryIndexByRowId, spoken } from "../blocks";
 import { ExpandProvider, useExpandApi } from "../blocks/Frame";
 import BlockView from "../blocks/BlockView";
 import StepsView from "../blocks/Steps";
@@ -65,7 +65,7 @@ function LogBody(p: Props) {
     [items, live, tasks, results],
   );
   const lines = useMemo(() => folded(entries), [entries]);
-  const index = useMemo(() => rowIndex(entries), [entries]);
+  const index = useMemo(() => entryIndexByRowId(entries), [entries]);
   const last = items[items.length - 1];
   // biome-ignore lint/correctness/useExhaustiveDependencies: the transcript growing, or its last line changing, is the trigger; the effect reads neither
   useLayoutEffect(() => {

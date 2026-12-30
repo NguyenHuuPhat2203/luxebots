@@ -8,10 +8,10 @@ import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import {
   type BrainResult,
   BugKind,
+  type FeatureSpec,
   type Finding,
   newBrainResult,
   Role,
-  type Spec,
 } from "../src/core/domain.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
@@ -35,24 +35,24 @@ import {
 } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
 import { scorecard } from "../src/reports/stats.ts";
-import { ValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
 import { lobbyDeps, tmpDir } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
-} satisfies Spec;
+} satisfies FeatureSpec;
 const PLAN = {
   tasks: [
-    { id: "api", role: "software-engineer", instruction: "api", depends_on: [], files: ["api.py"] },
-    { id: "model", role: "ai-engineer", instruction: "model", depends_on: [], files: ["model.py"] },
+    { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
+    { id: "model", role: "ai-engineer", instruction: "model", dependsOn: [], files: ["model.py"] },
     {
       id: "screen",
       role: "ui-engineer",
       instruction: "ui",
-      depends_on: ["api"],
+      dependsOn: ["api"],
       files: ["ui.tsx"],
     },
   ],
@@ -76,26 +76,26 @@ function finished(
   fid: string,
   role: Role,
   output: Record<string, unknown>,
-  task_id: string | null = null,
+  taskId: string | null = null,
   cost = 1.0,
 ) {
-  return newEvent(fid, EventKind.AGENT_FINISHED, { role, task_id, output, cost_usd: cost });
+  return newEvent(fid, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd: cost });
 }
 
 function _approved(
   fid: string,
   gate: Gate,
-  task_id: string | null = null,
+  taskId: string | null = null,
   output: Record<string, unknown> | null = null,
 ) {
-  const payload = { gate, task_id, ...(output ? { output } : {}) };
+  const payload = { gate, taskId, ...(output ? { output } : {}) };
   return newEvent(fid, EventKind.APPROVED, payload);
 }
 
-const _tasks = (xs: Action[]) => xs.map((a) => (a as RunAgent).task_id);
+const _tasks = (xs: Action[]) => xs.map((a) => (a as RunAgent).taskId);
 
 const result = (structured: unknown): BrainResult =>
-  newBrainResult({ session_id: "s", text: "", structured });
+  newBrainResult({ sessionId: "s", text: "", structured });
 
 const BUG: Finding = {
   title: "500",
@@ -116,11 +116,11 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
     const f = new Feature("F", {
       state: State.BUGS_GATE,
       findings: [BUG],
-      findings_by: reviewer,
+      findingsBy: reviewer,
     });
     const reject = newEvent("F", EventKind.REJECTED, {
       gate: Gate.BUGS,
-      task_id: null,
+      taskId: null,
       reason: "works for me",
     });
     assert.deepEqual(step(f, reject), [
@@ -131,7 +131,7 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
     ]);
     assert.equal(f.state, state);
     assert.deepEqual(f.decisions, [
-      { gate: Gate.BUGS, task_id: null, approved: false, reason: "works for me", by: By.HUMAN },
+      { gate: Gate.BUGS, taskId: null, approved: false, reason: "works for me", by: By.HUMAN },
     ]);
   }
 
@@ -143,10 +143,10 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
   assert.equal(f.state, State.SECURITY);
   step(f, finished("F", Role.DEVOPS_ENGINEER, { ...PASS, findings: [BUG], summary: "leaks" }));
   assert.equal(f.state, State.BUGS_GATE);
-  step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.BUGS, task_id: null }));
+  step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.BUGS, taskId: null }));
   const fix = "fix1-software-engineer";
   step(f, finished("F", Role.SOFTWARE_ENGINEER, CHANGE, fix));
-  const [staging] = step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.CHANGE, task_id: fix }));
+  const [staging] = step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.CHANGE, taskId: fix }));
   assert.ok(staging instanceof BringUpStaging);
   // the fix answers a security finding, so QA only checks that it breaks no criterion
   const [qaAgain] = step(f, newEvent("F", EventKind.STAGING_READY)) as RunAgent[];
@@ -154,7 +154,7 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
   assert.equal(
     qaAgain.instruction,
     "This fix answers security findings. Check it breaks none of the acceptance criteria:\n" +
-      `${dump(SPEC.acceptance_criteria)}\nThe fix:\n${dump(f.changes)}`,
+      `${dump(SPEC.acceptanceCriteria)}\nThe fix:\n${dump(f.changes)}`,
   );
   const [sec] = step(f, finished("F", Role.QUALITY_ASSURANCE, PASS)) as RunAgent[];
   assert.equal(sec.role, Role.DEVOPS_ENGINEER);
@@ -186,8 +186,8 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
   const said = (summary: string) => ({ findings: [], unverified: [], verified: [], summary });
   const built = new Feature("F", {
     git: { branch: "luxebots/x", base: "main", remote: "origin" },
-    cost_usd: 0.349,
-    fix_round: 1,
+    costUsd: 0.349,
+    fixRound: 1,
     reports: [
       [Role.QUALITY_ASSURANCE, said("broken")],
       [Role.QUALITY_ASSURANCE, said("works now")],
@@ -223,12 +223,12 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
       ...extra,
     ]);
   const edit = (output: Record<string, unknown>) =>
-    newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null, output });
+    newEvent("F", EventKind.APPROVED, { gate: "spec", taskId: null, output });
 
   // an empty edit at the spec gate keeps the spec
   const empty = new Feature("F9", { state: State.SPEC_DRAFTING });
   step(empty, finished("F9", Role.BUSINESS_ANALYST, SPEC));
-  step(empty, newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null, output: {} }));
+  step(empty, newEvent("F", EventKind.APPROVED, { gate: "spec", taskId: null, output: {} }));
   assert.deepEqual(empty.spec, SPEC);
   assert.equal(empty.state, State.PLANNING);
 
@@ -236,16 +236,16 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
   const c = { text: "it works", verify: "run" } as const;
   assert.equal(criterionLine(c), "- [run] it works");
   assert.equal(criterionLine(c, "2."), "2. [run] it works");
-  assert.ok(specText({ ...SPEC, acceptance_criteria: [c] }).includes("\n- [run] it works"));
+  assert.ok(specText({ ...SPEC, acceptanceCriteria: [c] }).includes("\n- [run] it works"));
 
   // a spec of an older log: plain-string criteria and no `questions`
-  const legacy = { title: "T", user_stories: ["s"], acceptance_criteria: ["it works", RUN] };
+  const legacy = { title: "T", userStories: ["s"], acceptanceCriteria: ["it works", RUN] };
   const old = Feature.replay("F", [
     newEvent("F", EventKind.REQUESTED, { request: "r" }),
     finished("F", Role.BUSINESS_ANALYST, legacy),
   ]);
-  const oldSpec = old.spec as Spec;
-  assert.deepEqual(oldSpec.acceptance_criteria, [RUN]);
+  const oldSpec = old.spec as FeatureSpec;
+  assert.deepEqual(oldSpec.acceptanceCriteria, [RUN]);
   assert.deepEqual(oldSpec.questions, []);
   assert.ok(!specText(oldSpec).includes("undefined"));
   // the prompt the runner builds for QA in the app
@@ -258,8 +258,8 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
   const malformed = draft([
     edit({
       title: "x",
-      user_stories: ["a", {}],
-      acceptance_criteria: [{}, "legacy", RUN, { text: "t", verify: "maybe" }],
+      userStories: ["a", {}],
+      acceptanceCriteria: [{}, "legacy", RUN, { text: "t", verify: "maybe" }],
       questions: [
         { question: "q", options: ["a", "b"], recommended: 5 },
         { question: "q2", options: ["a", "b"], recommended: 1 },
@@ -268,8 +268,8 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
   ]);
   assert.deepEqual(malformed.spec, {
     title: "x",
-    user_stories: ["a"],
-    acceptance_criteria: [RUN],
+    userStories: ["a"],
+    acceptanceCriteria: [RUN],
     questions: [{ question: "q2", options: ["a", "b"], recommended: 1 }],
   });
   assert.equal(malformed.state, State.PLANNING);
@@ -278,15 +278,15 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
   const hand = draft([
     edit({
       title: "x",
-      user_stories: [],
-      acceptance_criteria: [{ ...RUN, note: "x" }],
+      userStories: [],
+      acceptanceCriteria: [{ ...RUN, note: "x" }],
       questions: [
         { question: "q", options: ["a", "b"], recommended: 1, answer: "a", extra: 1 },
         { question: "q2", options: ["a"], recommended: 0, answer: 7 },
       ],
     }),
   ]);
-  assert.deepEqual(hand.spec?.acceptance_criteria, [RUN]);
+  assert.deepEqual(hand.spec?.acceptanceCriteria, [RUN]);
   assert.deepEqual(hand.spec?.questions, [
     { question: "q", options: ["a", "b"], recommended: 1, answer: "a" },
     { question: "q2", options: ["a"], recommended: 0 },
@@ -295,15 +295,15 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
   // an edit with no criteria or questions reads as empty
   const bare = draft([edit({ title: "x" })]);
   assert.equal(bare.spec?.title, "x");
-  assert.deepEqual([bare.spec?.acceptance_criteria, bare.spec?.questions], [[], []]);
-  assert.ok(!specText(bare.spec as Spec).includes("undefined"));
+  assert.deepEqual([bare.spec?.acceptanceCriteria, bare.spec?.questions], [[], []]);
+  assert.ok(!specText(bare.spec as FeatureSpec).includes("undefined"));
   assert.ok(inAppInstruction("go", bare).endsWith("Acceptance criteria by number:\n"));
   assert.ok(!record(bare).includes("undefined"));
 
   // an edit at the gate is cleaned the same way as a drafted spec
   const gate = new Feature("F", { state: State.SPEC_GATE, spec: SPEC });
-  step(gate, edit({ title: "T2", user_stories: ["s"], acceptance_criteria: ["old", RUN] }));
-  assert.deepEqual(gate.spec?.acceptance_criteria, [RUN]);
+  step(gate, edit({ title: "T2", userStories: ["s"], acceptanceCriteria: ["old", RUN] }));
+  assert.deepEqual(gate.spec?.acceptanceCriteria, [RUN]);
   assert.deepEqual(gate.spec?.questions, []);
   const text = record(gate).split("## Spec")[1].split("##")[0];
   assert.ok(text.includes("- [run] ac2") && !text.includes("undefined"), text);
@@ -343,35 +343,35 @@ const OLD_LOG: [string, string][] = [
   [EventKind.REQUESTED, '{"request": "add X", "bypass": true, "model": null, "effort": null}'],
   [
     EventKind.AGENT_FINISHED,
-    `{"role": "business-analyst", "task_id": null, "output": ${JSON.stringify(SPEC)}, "cost_usd": 0.1}`,
+    `{"role": "business-analyst", "taskId": null, "output": ${JSON.stringify(SPEC)}, "costUsd": 0.1}`,
   ],
   [
     EventKind.AGENT_FINISHED,
-    `{"role": "tech-lead", "task_id": null, "output": {"tasks": [${JSON.stringify(API)}]}, "cost_usd": 0.1}`,
+    `{"role": "tech-lead", "taskId": null, "output": {"tasks": [${JSON.stringify(API)}]}, "costUsd": 0.1}`,
   ],
   [
     EventKind.AGENT_FINISHED,
-    '{"role": "software-engineer", "task_id": "api", "output": {"status": "changed", "summary": "done",' +
+    '{"role": "software-engineer", "taskId": "api", "output": {"status": "changed", "summary": "done",' +
       ' "branch": "feat", "files": ["api.py"], "checks": [{"name": "tests", "ok": true, "output": ""}]},' +
-      ' "cost_usd": 0.2, "auto": true}',
+      ' "costUsd": 0.2, "auto": true}',
   ],
   [EventKind.STAGING_READY, "{}"],
   [
     EventKind.AGENT_FINISHED,
-    '{"role": "quality-assurance", "task_id": null, "output": {"findings": [{"title": "500",' +
+    '{"role": "quality-assurance", "taskId": null, "output": {"findings": [{"title": "500",' +
       ' "body": "x", "priority": 1, "confidence": 0.9, "location": "api.py:3", "kind": "service",' +
       ' "owner": "software-engineer"}], "unverified": [], "summary": "broken", "verified": [],' +
-      ' "shots": []}, "cost_usd": 0.1, "run": {"start": 1.5, "at": 9.5, "resumed": false,' +
-      ' "usage": {"input": 5, "cache_read": 0, "cache_write": 0, "cache_write_1h": 0, "output": 1,' +
+      ' "shots": []}, "costUsd": 0.1, "run": {"start": 1.5, "at": 9.5, "resumed": false,' +
+      ' "usage": {"input": 5, "cacheRead": 0, "cacheWrite": 0, "cacheWrite1h": 0, "output": 1,' +
       ' "context": 5}, "model": "m", "tools": [], "changed": []}}',
   ],
-  [EventKind.APPROVED, '{"gate": "bugs", "task_id": null, "reason": ""}'],
+  [EventKind.APPROVED, '{"gate": "bugs", "taskId": null, "reason": ""}'],
   [
     EventKind.AGENT_FINISHED,
-    '{"role": "software-engineer", "task_id": "fix1-software-engineer", "output": {"status":' +
-      ' "changed", "summary": "fixed", "branch": "feat", "files": ["api.py"]}, "cost_usd": 0.1}',
+    '{"role": "software-engineer", "taskId": "fix1-software-engineer", "output": {"status":' +
+      ' "changed", "summary": "fixed", "branch": "feat", "files": ["api.py"]}, "costUsd": 0.1}',
   ],
-  [EventKind.APPROVED, '{"gate": "change", "task_id": "fix1-software-engineer", "reason": ""}'],
+  [EventKind.APPROVED, '{"gate": "change", "taskId": "fix1-software-engineer", "reason": ""}'],
 ];
 
 test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_refuses_halts_only_the_feature_it_cannot_replay_and_counts_its_events", async () => {
@@ -390,30 +390,30 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
 
   const old = Feature.replay("F", new EventStore(file).load("F"));
   assert.equal(old.state, State.STAGING);
-  assert.equal(old.fix_round, 1);
+  assert.equal(old.fixRound, 1);
   // its record has the plan of the fix round after the one it was approved with
   assert.match(
     record(old),
     /## Plan\n- `api` .*\n\n### Fix round 1\n- `fix1-software-engineer` · software-engineer · /,
   );
-  assert.ok(Math.abs(old.cost_usd - 0.6) < 1e-9);
+  assert.ok(Math.abs(old.costUsd - 0.6) < 1e-9);
   assert.deepEqual(
-    old.runs.map((r) => [r.role, r.task_id, r.start]),
+    old.runs.map((r) => [r.role, r.taskId, r.start]),
     [["quality-assurance", null, 1.5]],
   );
   assert.deepEqual(old.decisions, [
     {
       gate: "change",
-      task_id: "api",
+      taskId: "api",
       approved: true,
       reason: "checks passed: tests",
       by: "checks",
       role: "software-engineer",
     },
-    { gate: "bugs", task_id: null, approved: true, reason: "", by: "human" },
+    { gate: "bugs", taskId: null, approved: true, reason: "", by: "human" },
     {
       gate: "change",
-      task_id: "fix1-software-engineer",
+      taskId: "fix1-software-engineer",
       approved: true,
       reason: "",
       by: "human",
@@ -428,7 +428,7 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
   const store = new EventStore();
   store.append(newEvent("F", EventKind.REQUESTED, { request: "r" }));
   store.append(finished("F", Role.BUSINESS_ANALYST, SPEC));
-  store.append(newEvent("F", EventKind.APPROVED, { gate: "spec", task_id: null }));
+  store.append(newEvent("F", EventKind.APPROVED, { gate: "spec", taskId: null }));
   const orch = new Orchestrator(
     store,
     new FakeBrain(),
@@ -440,7 +440,7 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
   assert.equal(orch.feature("F").state, State.PLANNING);
   await assert.rejects(
     orch.handle(finished("F", Role.TECH_LEAD, { tasks: "x" })), // a plan `planFromDict` refuses
-    (e) => e instanceof ValueError,
+    (e) => e instanceof InvalidValueError,
   );
   assert.equal(store.load("F").length, 3); // nothing was appended
   assert.equal(orch.feature("F").state, State.PLANNING);
@@ -452,7 +452,7 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
   mixed.append(newEvent("G", EventKind.AGENT_FINISHED, { role: "business-analyst", output: SPEC }));
   mixed.append(newEvent("B", EventKind.REQUESTED, { request: "bad" }));
   mixed.append(newEvent("B", EventKind.AGENT_FINISHED, { role: "business-analyst", output: SPEC }));
-  mixed.append(newEvent("B", EventKind.APPROVED, { gate: "spec", task_id: null }));
+  mixed.append(newEvent("B", EventKind.APPROVED, { gate: "spec", taskId: null }));
   mixed.append(
     newEvent("B", EventKind.AGENT_FINISHED, {
       role: "tech-lead",
@@ -493,11 +493,11 @@ test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which
       finished("F", Role.BUSINESS_ANALYST, SPEC),
       finished("F", Role.TECH_LEAD, { tasks: [API] }),
       finished("F", Role.SOFTWARE_ENGINEER, CHANGE, "api"),
-      newEvent("F", EventKind.APPROVED, { gate: "change", task_id: "api" }), // staging never came up
+      newEvent("F", EventKind.APPROVED, { gate: "change", taskId: "api" }), // staging never came up
       newEvent("F", EventKind.STAGING_READY),
       finished("F", Role.QUALITY_ASSURANCE, PASS),
       finished("F", Role.DEVOPS_ENGINEER, PASS),
-      newEvent("F", EventKind.APPROVED, { gate: "done", task_id: null }), // the deploy never ran
+      newEvent("F", EventKind.APPROVED, { gate: "done", taskId: null }), // the deploy never ran
     ].slice(0, upTo);
 
   const staging = new EventStore();

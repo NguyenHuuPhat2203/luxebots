@@ -10,12 +10,12 @@ import { type Doc, readPage } from "../pdf_reader.ts";
 import type { Box } from "../pdf_layout.ts";
 import {
   type At,
-  type Choice,
+  type PdfQuestionTarget,
   choiceOf,
   inOrder,
   type Mark,
   marksOf,
-  type Pick,
+  type PdfPick,
   type Sheet,
   startAt,
   under,
@@ -52,7 +52,7 @@ export default function PdfPicker(p: {
   /** what an answer leads to */
   shown: readonly Mark[];
   /** `x`: where on its page the hand let go */
-  onPick: (choice: Choice, x: number) => void;
+  onPick: (choice: PdfQuestionTarget, x: number) => void;
   /** a press on the pages: what is open there is done with */
   onAway: () => void;
   children: ReactNode;
@@ -63,7 +63,7 @@ export default function PdfPicker(p: {
   const [over, setOver] = useState<{ key: string; marks: Mark[]; words: boolean } | null>(null);
   const [held, setHeld] = useState<Mark[] | null>(null); // what a drag has gone over
   const press = useRef<Press | null>(null);
-  const picked = useRef<Pick | Mark | null>(null);
+  const picked = useRef<PdfPick | Mark | null>(null);
   const hand = useRef<Hand>({ clientX: 0, clientY: 0 });
   const rolls = useRef<ReturnType<typeof setInterval>>(undefined);
   useEffect(() => {

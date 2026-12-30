@@ -6,7 +6,7 @@
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { home } from "../core/home.ts";
+import { homeDir } from "../core/home.ts";
 
 export interface ServerRecord {
   readonly pid: number;
@@ -15,12 +15,12 @@ export interface ServerRecord {
   readonly kind: "server" | "chat";
 }
 
-const file = (): string => path.join(home(), "server.json");
+const recordFile = (): string => path.join(homeDir(), "server.json");
 
 /** The record as it is on disk, live or not; null when there is none, or it is no record. */
 export function readRecord(): ServerRecord | null {
   try {
-    const read: unknown = JSON.parse(readFileSync(file(), "utf-8"));
+    const read: unknown = JSON.parse(readFileSync(recordFile(), "utf-8"));
     if (typeof read !== "object" || read === null) return null;
     const { pid, port, kind } = read as Record<string, unknown>;
     if (!Number.isInteger(pid) || !Number.isInteger(port)) return null;
@@ -32,13 +32,13 @@ export function readRecord(): ServerRecord | null {
 }
 
 export function writeRecord(record: ServerRecord): void {
-  mkdirSync(home(), { recursive: true });
-  writeFileSync(file(), JSON.stringify(record), "utf-8");
+  mkdirSync(homeDir(), { recursive: true });
+  writeFileSync(recordFile(), JSON.stringify(record), "utf-8");
 }
 
 /** Remove the record when it is `pid`'s: a later process may have written its own. */
 export function dropRecord(pid: number): void {
-  if (readRecord()?.pid === pid) rmSync(file(), { force: true });
+  if (readRecord()?.pid === pid) rmSync(recordFile(), { force: true });
 }
 
 /** Whether luxebots answers on `port`: a personal install with its status, a company server with a refusal of a keyless call. */
@@ -56,7 +56,7 @@ export async function luxebotsAt(port: number): Promise<boolean> {
 }
 
 /** Whether a process with this pid exists (one we may not signal still exists). */
-function alive(pid: number): boolean {
+function processExists(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -68,7 +68,9 @@ function alive(pid: number): boolean {
 /** The record, when its process exists and luxebots answers where it says: a record a hard kill left, or one whose port another server took over, is none. */
 export async function liveRecord(): Promise<ServerRecord | null> {
   const record = readRecord();
-  return record !== null && alive(record.pid) && (await luxebotsAt(record.port)) ? record : null;
+  return record !== null && processExists(record.pid) && (await luxebotsAt(record.port))
+    ? record
+    : null;
 }
 
 /** What holds the home, for a message. */
@@ -99,17 +101,17 @@ export class HomeTaken extends ClaimError {
  * lose the file to other starters, it throws an error that names it.
  */
 export async function claimHome(record: ServerRecord): Promise<void> {
-  mkdirSync(home(), { recursive: true });
+  mkdirSync(homeDir(), { recursive: true });
   for (let tries = 0; ; tries++) {
     try {
-      writeFileSync(file(), JSON.stringify(record), { encoding: "utf-8", flag: "wx" });
+      writeFileSync(recordFile(), JSON.stringify(record), { encoding: "utf-8", flag: "wx" });
       return;
     } catch (e) {
       if (!(e instanceof Error && "code" in e && e.code === "EEXIST")) throw e;
     }
     if (tries === 3) {
       throw new ClaimError(
-        `cannot claim this home: ${file()} was taken again and again by other starters`,
+        `cannot claim this home: ${recordFile()} was taken again and again by other starters`,
       );
     }
     const seen = JSON.stringify(readRecord());
@@ -119,6 +121,6 @@ export async function claimHome(record: ServerRecord): Promise<void> {
     }
     // judged stale a moment ago: another starter may have claimed the home since, and its
     // record is not ours to remove
-    if (JSON.stringify(readRecord()) === seen) rmSync(file(), { force: true });
+    if (JSON.stringify(readRecord()) === seen) rmSync(recordFile(), { force: true });
   }
 }

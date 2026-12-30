@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ChannelMsg, PdfSpot, QueueView } from "../../../src/core/wire.ts";
+import type { ChannelMessage, PdfSpot, QueueView } from "../../../src/core/wire.ts";
 import { Loader, touches } from "../change_view.ts";
 import type { Pic } from "../composer.ts";
 import type { Spot } from "../file_tree.ts";
 import { type Doc, openPdf, type PageLink, pictureOf, placeOf, readPage } from "../pdf_reader.ts";
 import type { Box } from "../pdf_layout.ts";
 import { findIn, labelOf, threadsOf } from "../pdf_questions.ts";
-import { type Choice, type Mark, marksOf, whereSaid } from "../pdf_words.ts";
+import { type PdfQuestionTarget, type Mark, marksOf, whereSaid } from "../pdf_words.ts";
 import { fileAt, tagOf } from "../useFileText.ts";
 import { useStoredText } from "../useStored.ts";
 import Icon from "./Icon.tsx";
@@ -17,7 +17,7 @@ import "../styles/pdf.css";
 
 /** What a PDF needs of the chat its questions go to. */
 export type PdfChat = ChatState & {
-  msgs: readonly ChannelMsg[];
+  msgs: readonly ChannelMessage[];
   queue: QueueView | undefined;
   runs: boolean;
   /** sends a question about `about` -> why it was not taken, or "" */
@@ -75,7 +75,7 @@ export default function PdfFile(p: {
   chat: string;
   file: string;
   at: Spot | null;
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
   talk: PdfChat;
 }) {
   const { chat, file, subscribe, talk } = p;
@@ -235,7 +235,7 @@ export default function PdfFile(p: {
   );
   const current = open && threads.find((t) => t.spot.thread === open.thread);
   const pick = useCallback(
-    (c: Choice, x: number) => {
+    (c: PdfQuestionTarget, x: number) => {
       const spot: PdfSpot = {
         thread: crypto.randomUUID(),
         file,

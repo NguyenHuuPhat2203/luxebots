@@ -42,9 +42,9 @@ export type Zone = Side | "center";
 /** The smallest share a kid keeps when a splitter moves. */
 export const MIN_SHARE = 0.08;
 /** The share a pane pinned to a window edge takes. */
-const EDGE = 0.25;
+const EDGE_PANE_SHARE = 0.25;
 /** The share of the tools beside the chat. */
-const TOOLS = 0.44;
+const TOOLS_SHARE = 0.44;
 
 const homeOf = (id: PaneId): Home => PANES[id].home;
 const isPane = (x: unknown): x is PaneId => typeof x === "string" && Object.hasOwn(PANES, x);
@@ -124,7 +124,7 @@ export function initial(
     const ids = start.filter((id) => table[id].home === h);
     return { kind: "tabs", ids, active: ids[0] };
   };
-  const root = tidy(beside(at("main"), at("tools"), "right", TOOLS));
+  const root = tidy(beside(at("main"), at("tools"), "right", TOOLS_SHARE));
   return { root: root ?? solo("chat"), closed: offered.filter((id) => !table[id].start) };
 }
 
@@ -160,7 +160,7 @@ export function moveToEdge(l: Layout, id: PaneId, side: Side): Layout {
   if (!isOpen(l, id)) return l;
   const rest = tidy(strip(l.root, id));
   if (!rest) return l; // the only pane: nothing to be beside
-  const root = tidy(beside(rest, solo(id), side, EDGE));
+  const root = tidy(beside(rest, solo(id), side, EDGE_PANE_SHARE));
   return root ? { ...l, root } : l;
 }
 
@@ -191,7 +191,7 @@ export function open(l: Layout, id: PaneId, front = true): Layout {
           ids: joined(g.ids, id),
           active: front ? id : g.active,
         }))
-      : beside(l.root, solo(id), "right", TOOLS);
+      : beside(l.root, solo(id), "right", TOOLS_SHARE);
   return { root: tidy(root) ?? l.root, closed };
 }
 
@@ -291,7 +291,7 @@ const isObj = (x: unknown): x is Record<string, unknown> =>
 
 /** A tree as saved: null when its shape is wrong (a kind, a direction, shares that are not positive numbers summing to 1,
  *  a split of fewer than two kids, a group whose active tab is not its own). A pane that is not `offered` is dropped. */
-function read(x: unknown, offered: readonly PaneId[]): Tree | null {
+function readTree(x: unknown, offered: readonly PaneId[]): Tree | null {
   if (!isObj(x)) return null;
   if (x.kind === "tabs") {
     const { ids, active } = x;
@@ -312,7 +312,7 @@ function read(x: unknown, offered: readonly PaneId[]): Tree | null {
     return null;
   if (!sizes.every((s) => typeof s === "number" && Number.isFinite(s) && s > 0)) return null;
   if (Math.abs(sizes.reduce((a, b) => a + b, 0) - 1) > 1e-6) return null;
-  const read1 = kids.map((k) => read(k, offered));
+  const read1 = kids.map((k) => readTree(k, offered));
   if (read1.some((k) => k === null)) return null;
   return { kind: "split", dir: x.dir, kids: read1 as Tree[], sizes };
 }
@@ -321,7 +321,7 @@ function read(x: unknown, offered: readonly PaneId[]): Tree | null {
  *  with panes this build no longer has dropped, and every pane it does not know that the human has not closed opened at
  *  its place (as a tab behind the one shown when its place has a group already: a pane the human did not ask for does not
  *  take the screen from the one they were looking at). */
-export function parse(raw: string | null, offered: readonly PaneId[] = WHOLE): Layout {
+export function parseLayout(raw: string | null, offered: readonly PaneId[] = WHOLE): Layout {
   if (raw === null) return initial(offered);
   let data: unknown;
   try {
@@ -335,7 +335,7 @@ export function parse(raw: string | null, offered: readonly PaneId[] = WHOLE): L
     !data.closed.every((c) => typeof c === "string")
   )
     return initial(offered);
-  const tree = read(data.root, offered);
+  const tree = readTree(data.root, offered);
   const root = tree && tidy(tree);
   if (!root) return initial(offered);
   const here = paneIds(root);

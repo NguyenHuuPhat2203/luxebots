@@ -10,7 +10,7 @@ import {
   type BrainResult,
   newBrainResult,
   Role,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
@@ -29,21 +29,28 @@ import {
   step,
 } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { Event as Signal, sleep } from "../src/std/aio.ts";
-import { lobbyDeps, noWait, personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { Latch as Signal, sleep } from "../src/std/aio.ts";
+import {
+  lobbyDeps,
+  noWait,
+  personalApp,
+  startServer,
+  tmpDir,
+  WEB_OWNER_CALL,
+} from "./support/helpers.ts";
 
 const SPEC = {
   title: "Export",
-  user_stories: [],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: [],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 const PASS = { findings: [], unverified: [], summary: "fine", verified: [] };
-const task = (id: string, role: Role, file: string, depends_on: string[] = []) => ({
+const task = (id: string, role: Role, file: string, dependsOn: string[] = []) => ({
   id,
   role,
   instruction: `do ${id}`,
-  depends_on,
+  dependsOn: dependsOn,
   files: [file],
 });
 const API = task("api", Role.SOFTWARE_ENGINEER, "api.txt");
@@ -56,12 +63,12 @@ const changed = (files: string[], ok: boolean | null = null) => ({
 });
 
 const F = "F";
-const done = (role: Role, output: unknown, task_id: string | null = null, cost_usd = 1): Event =>
-  newEvent(F, EventKind.AGENT_FINISHED, { role, task_id, output, cost_usd });
-const failed = (role: Role, task_id: string | null = null, cost_usd = 0): Event =>
-  newEvent(F, EventKind.AGENT_FAILED, { role, task_id, reason: "boom", cost_usd });
-const approve = (gate: Gate, task_id: string | null = null): Event =>
-  newEvent(F, EventKind.APPROVED, { gate, task_id });
+const done = (role: Role, output: unknown, taskId: string | null = null, costUsd = 1): Event =>
+  newEvent(F, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd });
+const failed = (role: Role, taskId: string | null = null, costUsd = 0): Event =>
+  newEvent(F, EventKind.AGENT_FAILED, { role, taskId, reason: "boom", costUsd });
+const approve = (gate: Gate, taskId: string | null = null): Event =>
+  newEvent(F, EventKind.APPROVED, { gate, taskId });
 const RETRY = newEvent(F, EventKind.RETRY);
 const START = newEvent(F, EventKind.REQUESTED, { request: "export", bypass: true });
 
@@ -77,12 +84,12 @@ function walk(
 }
 const names = (actions: Action[]): string[] =>
   actions.map((a) => {
-    if (a.kind === "run_agent") return `run ${a.role} ${a.task_id ?? "-"}`;
-    return a.kind === "ask_human" ? `ask ${a.gate} ${a.task_id ?? "-"}` : a.kind;
+    if (a.kind === "run_agent") return `run ${a.role} ${a.taskId ?? "-"}`;
+    return a.kind === "ask_human" ? `ask ${a.gate} ${a.taskId ?? "-"}` : a.kind;
   });
-const run = (actions: Action[], task_id: string | null = null): RunAgent =>
+const run = (actions: Action[], taskId: string | null = null): RunAgent =>
   actions.find(
-    (a) => a.kind === "run_agent" && (task_id === null || a.task_id === task_id),
+    (a) => a.kind === "run_agent" && (taskId === null || a.taskId === taskId),
   ) as RunAgent;
 
 const PLANNED = [
@@ -97,7 +104,7 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
   const one = walk(halted);
   assert.equal(one.f.state, State.HALTED);
   assert.equal(one.f.halted, "software-engineer failed: boom");
-  assert.equal(one.f.cost_usd, 2.5); // a failed run is paid for
+  assert.equal(one.f.costUsd, 2.5); // a failed run is paid for
   assert.deepEqual(inFlight(one.f), []);
 
   // the other coder ends after the halt: its change is not lost, the retry puts it to the human and runs only the failed one
@@ -107,7 +114,7 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
   assert.equal(back.f.state, State.EXECUTING);
   assert.equal(back.f.halted, "");
   assert.deepEqual(back.did, ["ask change ui", "run software-engineer api"]);
-  assert.equal(back.f.cost_usd, 3.5); // counted once
+  assert.equal(back.f.costUsd, 3.5); // counted once
   assert.equal(run(back.last).instruction, `do api${RETRIED}`);
   assert.deepEqual(names(inFlight(back.f)), ["run software-engineer api"]);
 
@@ -120,7 +127,7 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
   // a rework that failed runs again without the undo of the rejected change (it would undo its own writes)
   const reject = newEvent(F, EventKind.REJECTED, {
     gate: Gate.CHANGE,
-    task_id: "api",
+    taskId: "api",
     reason: "no",
   });
   const rework = [...PLANNED, done(Role.SOFTWARE_ENGINEER, changed(["api.txt"]), "api"), reject];
@@ -162,7 +169,7 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
 });
 
 test("test_a_retry_over_the_cost_limit_keeps_the_paid_work_and_allows_that_much_again", () => {
-  const limits = newLimits({ max_cost_usd: 10 });
+  const limits = newLimits({ maxCostUsd: 10 });
   // exactly at the limit goes on; a cent past it halts, and the output that was paid for is kept
   const at = walk([START, done(Role.BUSINESS_ANALYST, SPEC, null, 10)], limits);
   assert.equal(at.f.state, State.PLANNING);
@@ -219,7 +226,7 @@ test("test_a_no_at_the_done_gate_that_says_what_to_change_starts_a_fix_round_who
   // with it the tech lead plans the fix and the worktree stays
   const sent = walk([...atDone, no("make the button blue", true)]);
   assert.equal(sent.f.state, State.PLANNING);
-  assert.equal(sent.f.fix_round, 1);
+  assert.equal(sent.f.fixRound, 1);
   assert.deepEqual(sent.did, ["run tech-lead -"]);
   assert.ok(run(sent.last).instruction.endsWith(":\nmake the button blue"));
 
@@ -266,24 +273,28 @@ class Coders extends FakeBrain {
     this.answers = answers;
   }
 
-  override async run(r: BrainRequest, _t?: Trace, signal?: AbortSignal): Promise<BrainResult> {
+  override async run(
+    r: BrainRequest,
+    _t?: TraceListener,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
     const id = /^do (\w+)/.exec(r.instruction)?.[1];
     if (id === undefined) {
       const structured = this.answers.shift();
-      return newBrainResult({ session_id: "s", text: "", structured, cost_usd: 0.1 });
+      return newBrainResult({ sessionId: "s", text: "", structured, costUsd: 0.1 });
     }
     const file = path.join(this.repo, `${id}.txt`);
-    r.before_write?.(file);
+    r.beforeWrite?.(file);
     writeFileSync(file, `${id} by the coder\n`, "utf-8");
     this.began.push(id);
     await this.hold.get(id)?.wait(signal);
     const bad = this.fail.delete(id);
     return newBrainResult({
-      session_id: `s-${id}`,
+      sessionId: `s-${id}`,
       text: "",
       structured: changed([`${id}.txt`]),
-      cost_usd: 0.2,
-      ...(bad && { is_error: true, error: "out of turns" }),
+      costUsd: 0.2,
+      ...(bad && { isError: true, error: "out of turns" }),
     });
   }
 }
@@ -300,7 +311,7 @@ function service(...answers: unknown[]) {
   const human = new FakeHumans();
   const store = new EventStore(path.join(tmpDir(), "events.db"));
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, repo]));
-  const deps = { ...lobbyDeps(), sleep: noWait, limits: newLimits({ retry_backoff_s: [] }) };
+  const deps = { ...lobbyDeps(), sleep: noWait, limits: newLimits({ retryBackoffS: [] }) };
   const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, repos, deps);
   const text = (name: string) => {
     const p = path.join(repo, `${name}.txt`);
@@ -317,7 +328,7 @@ test("test_a_retry_runs_only_what_is_not_running_and_a_cancel_stops_the_agents_a
   brain.hold.set("ui", release);
   const fid = await orch.startFeature("export", { bypass: true });
   await until("api failed", () => orch.feature(fid).state === State.HALTED);
-  assert.ok(orch.feature(fid).cost_usd > 0.39); // spec, plan and the failed run
+  assert.ok(orch.feature(fid).costUsd > 0.39); // spec, plan and the failed run
 
   // ui is still at work: the retry starts api alone
   await orch.retry(fid);
@@ -402,7 +413,7 @@ test("test_a_reject_in_a_fix_round_puts_back_that_round_and_not_the_work_approve
   writeFileSync(path.join(repo, "api.txt"), "approved\n", "utf-8"); // what round 1 left, told apart
   await orch.decide(fid, false, { reason: "shorter" });
   await orch.waitIdle();
-  assert.equal(orch.feature(fid).fix_round, 1);
+  assert.equal(orch.feature(fid).fixRound, 1);
   assert.equal(text("api"), "api by the coder\n");
   await orch.cancel(fid);
   assert.equal(text("api"), "approved\n");
@@ -410,11 +421,11 @@ test("test_a_reject_in_a_fix_round_puts_back_that_round_and_not_the_work_approve
 
 test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_why_they_cannot", async () => {
   const dir = tmpDir();
-  const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "", structured: null }));
+  const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "", structured: null }));
   const { app, project } = personalApp(dir, brain);
   const say = async (line: string): Promise<string> => {
     const out: string[] = [];
-    await project.commands.run(line, { ...WEB, say: async (t) => void out.push(t) });
+    await project.commands.run(line, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
     return out.join("\n");
   };
   const srv = await startServer(app);
@@ -433,7 +444,7 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
       return fid;
     };
     const fid = await halt();
-    brain.queue(newBrainResult({ session_id: "s", text: "", structured: SPEC }));
+    brain.queue(newBrainResult({ sessionId: "s", text: "", structured: SPEC }));
     assert.equal(await say("/retry"), `feature ${fid} goes on`);
     await project.orch.waitIdle();
     assert.equal(project.orch.feature(fid).state, State.SPEC_GATE);
@@ -468,11 +479,11 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
 
     // the settings' limits: a feature keeps the cost limit it started with
     await say("/settings cost 3");
-    brain.queue(newBrainResult({ session_id: "s", text: "", structured: null }));
+    brain.queue(newBrainResult({ sessionId: "s", text: "", structured: null }));
     const twice = await halt();
     await say("/settings cost default");
     assert.equal(project.orch.feature(twice).budget, 3);
-    brain.queue(newBrainResult({ session_id: "s", text: "", structured: SPEC }));
+    brain.queue(newBrainResult({ sessionId: "s", text: "", structured: SPEC }));
     assert.equal(await say(`/retry ${twice} keep it small`), `feature ${twice} goes on`);
     await project.orch.waitIdle();
     assert.match(brain.requests.at(-1)?.instruction ?? "", /before you go on: keep it small/);
@@ -492,7 +503,11 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
   let atWork = 0;
   let most = 0;
   class Holding extends FakeBrain {
-    override async run(r: BrainRequest, _t?: Trace, signal?: AbortSignal): Promise<BrainResult> {
+    override async run(
+      r: BrainRequest,
+      _t?: TraceListener,
+      signal?: AbortSignal,
+    ): Promise<BrainResult> {
       this.requests.push(r);
       atWork += 1;
       most = Math.max(most, atWork);
@@ -501,7 +516,7 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
       } finally {
         atWork -= 1;
       }
-      return newBrainResult({ session_id: "s", text: "", structured: SPEC });
+      return newBrainResult({ sessionId: "s", text: "", structured: SPEC });
     }
   }
   const brain = new Holding();

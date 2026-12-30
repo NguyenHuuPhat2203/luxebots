@@ -5,7 +5,7 @@
 /** `id`: the tool slip in front (`slipId`), "" when none. `at`: when it came up (ms). `keyed`: the slip a key answered
  *  and the server has not yet taken or refused. */
 export type SlipKeys = { id: string; at: number; keyed: string };
-export const NO_SLIP: SlipKeys = { id: "", at: 0, keyed: "" };
+export const NO_KEY_GUARD: SlipKeys = { id: "", at: 0, keyed: "" };
 
 /** The slip in front is `id` (or none, ""): a new one starts its half second now. */
 export const seeSlip = (s: SlipKeys, id: string, now: number): SlipKeys =>

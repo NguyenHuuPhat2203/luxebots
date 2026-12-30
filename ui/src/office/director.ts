@@ -1,10 +1,10 @@
-import { fmtDur } from "../blocks.ts";
+import { formatDuration } from "../blocks.ts";
 import { money } from "../format.ts";
 import { toolInfo } from "../tool_table.ts";
 import { slipId } from "../slips.ts";
 import { agentName, resultInput, subagentState } from "../feed.ts";
-import type { ChannelMsg } from "../../../src/core/wire.ts";
-import type { Trace } from "../types.ts";
+import type { ChannelMessage } from "../../../src/core/wire.ts";
+import type { TraceMessage } from "../types.ts";
 
 export type Icon = "wait" | "error" | "think" | "done";
 /** Line under the name tag. `since` (ms epoch): ticking `· 12s`; `fade`: shown briefly, then gone. */
@@ -76,7 +76,7 @@ export class Director {
   private figs = new Map<string, Fig>();
 
   /** Turn a batch of new messages into cues, in order. Pure apart from this object's memory. */
-  direct(batch: ChannelMsg[], now = Date.now()): Cue[] {
+  direct(batch: ChannelMessage[], now = Date.now()): Cue[] {
     const out: Cue[] = [];
     for (const m of batch) {
       if (m.type === "trace") this.trace(m, out, now);
@@ -235,7 +235,7 @@ export class Director {
     this.figs.delete(id);
   }
 
-  private trace(m: Trace, out: Cue[], now: number) {
+  private trace(m: TraceMessage, out: Cue[], now: number) {
     if (m.kind === "rate_limit") return;
     if (m.kind === "task") {
       if (!m.call || !this.calls.has(m.call)) return;
@@ -324,7 +324,7 @@ export class Director {
       case "tool_result": {
         const res = resultInput(m);
         if (m.call) f.inflight.delete(m.call);
-        if (res.is_error) f.err = "tool";
+        if (res.isError) f.err = "tool";
         if (
           !m.parent &&
           m.call &&
@@ -338,9 +338,9 @@ export class Director {
         const res = resultInput(m);
         f.inflight.clear();
         f.thinking = false;
-        if (res.is_error) f.err = "turn";
+        if (res.isError) f.err = "turn";
         else f.done = true;
-        f.summary = `${money(res.cost_usd ?? 0, 2)} · ${fmtDur(res.duration_ms ?? 0)}`;
+        f.summary = `${money(res.costUsd ?? 0, 2)} · ${formatDuration(res.durationMs ?? 0)}`;
         break;
       }
     }

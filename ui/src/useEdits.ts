@@ -1,29 +1,29 @@
 import { useCallback, useReducer } from "react";
 import type { FigureMark } from "../../src/core/wire.ts";
-import type { Spec } from "./chart.ts";
+import type { ChartSpec } from "./chart.ts";
 
 /** What of a figure is changed by hand: a chart's values and looks, a diagram's words, what is drawn on a picture. */
-export type Edited = Spec | string | FigureMark[];
+export type Edited = ChartSpec | string | FigureMark[];
 type Kept = { now: Edited; undo: Edited[]; redo: Edited[]; group: string };
 
 /** What was changed in each figure and not saved, by its address: for the tab picked again, and (up to `MOST` letters) for the
  *  app opened again. */
-const kept = new Map<string, Kept>();
+const unsavedFigureEdits = new Map<string, Kept>();
 const PREFIX = "edits:";
-const MOST = 1_000_000;
+const MAX_SAVED_EDIT_CHARS = 1_000_000;
 for (const key of Object.keys(localStorage)) {
   if (!key.startsWith(PREFIX)) continue;
   try {
     const now = JSON.parse(localStorage.getItem(key) ?? "") as Edited;
-    kept.set(key.slice(PREFIX.length), { now, undo: [], redo: [], group: "" });
+    unsavedFigureEdits.set(key.slice(PREFIX.length), { now, undo: [], redo: [], group: "" });
   } catch {}
   localStorage.removeItem(key);
 }
 addEventListener("pagehide", () => {
-  for (const [id, k] of kept) {
+  for (const [id, k] of unsavedFigureEdits) {
     const text = JSON.stringify(k.now);
     try {
-      if (text.length <= MOST) localStorage.setItem(PREFIX + id, text);
+      if (text.length <= MAX_SAVED_EDIT_CHARS) localStorage.setItem(PREFIX + id, text);
     } catch {} // no room left there
   }
 });
@@ -32,13 +32,13 @@ addEventListener("pagehide", () => {
  *  change before it goes on with that one (letters typed, a mark that moves), so one Undo takes both back. */
 export function useEdits<T extends Edited>(id: string, base: T | null) {
   const [, drawn] = useReducer((n: number) => n + 1, 0);
-  const k = base === null ? undefined : kept.get(id);
+  const k = base === null ? undefined : unsavedFigureEdits.get(id);
   const put = useCallback(
     (now: T, group = "") => {
       if (base === null) return;
-      const was = kept.get(id);
+      const was = unsavedFigureEdits.get(id);
       const on = group !== "" && was?.group === group;
-      kept.set(id, {
+      unsavedFigureEdits.set(id, {
         now,
         undo: on ? was.undo : [...(was?.undo ?? []), was?.now ?? base],
         redo: [],
@@ -55,7 +55,7 @@ export function useEdits<T extends Edited>(id: string, base: T | null) {
     if (!k || !steps?.length) return null;
     return () => {
       const now = steps[steps.length - 1];
-      kept.set(id, {
+      unsavedFigureEdits.set(id, {
         ...k,
         now,
         [from]: steps.slice(0, -1),
@@ -73,7 +73,7 @@ export function useEdits<T extends Edited>(id: string, base: T | null) {
     redo: step("redo", "undo"),
     /** it is saved, or not wanted */
     drop: () => {
-      kept.delete(id);
+      unsavedFigureEdits.delete(id);
       drawn();
     },
   };

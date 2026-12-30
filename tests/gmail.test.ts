@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GoogleError } from "../src/mail/google.ts";
-import { GmailSource, utc } from "../src/mail/source.ts";
+import { GmailSource, utcIso } from "../src/mail/source.ts";
 import type { Json } from "../src/std/compat.ts";
 
 const NOW = new Date("2026-11-24T10:00:00Z");
@@ -328,14 +328,14 @@ test("test_a_thread_is_read_without_drafts_and_events_leave_out_the_cancelled", 
         end: "2026-11-24T15:00:00Z",
         subject: "Standup",
         where: "Room 1",
-        all_day: false,
+        allDay: false,
       },
       {
-        start: utc(new Date(2026, 10, 24)),
-        end: utc(new Date(2026, 10, 25)),
+        start: utcIso(new Date(2026, 10, 24)),
+        end: utcIso(new Date(2026, 10, 25)),
         subject: "(no subject)",
         where: "",
-        all_day: true,
+        allDay: true,
       },
     ]);
   }

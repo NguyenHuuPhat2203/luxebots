@@ -17,19 +17,19 @@ import path from "node:path";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import type {
-  AgentTask,
+  AgentAssignment,
   BrainRequest,
   BrainResult,
   Changeset,
-  Copy,
+  FeatureSpec,
   HarnessTool,
   Plan,
-  Report,
-  Spec,
+  ReviewReport,
+  SessionFork,
   Subagent,
   Toolkit,
-  Trace,
   TraceEvent,
+  TraceListener,
   Usage,
 } from "../core/domain.ts";
 import {
@@ -39,9 +39,9 @@ import {
   asVerify,
   BugKind,
   CODER_ROLES,
+  canWriteOrRun,
   DEFAULT_TASK_MODEL,
   FILE_WRITERS,
-  mayWrite,
   newBrainRequest,
   newChangeset,
   newSandboxPolicy,
@@ -50,19 +50,19 @@ import {
   Role,
   type SandboxPolicy,
   type Ttl,
-  Verify,
+  Verifier,
 } from "../core/domain.ts";
-import { abortable, sleep } from "../std/aio.ts";
+import { sleep, untilAborted } from "../std/aio.ts";
 import {
-  byCodePoint,
+  compareCodePoints,
+  InvalidValueError,
   type Json,
-  KeyError,
+  MissingKeyError,
   pyG,
-  pyInt,
   readText,
   relativeTo,
   resolveReal,
-  ValueError,
+  toInteger,
 } from "../std/compat.ts";
 
 export const READ_TOOLS: readonly string[] = ["Read", "Glob", "Grep"];
@@ -88,7 +88,7 @@ export function loadPersona(folder: string): string {
       const ka = a !== "SOUL.md";
       const kb = b !== "SOUL.md";
       if (ka !== kb) return ka ? 1 : -1;
-      return byCodePoint(a, b);
+      return compareCodePoints(a, b);
     });
   return names.map((n) => readText(path.join(folder, n)).trim()).join("\n\n");
 }
@@ -122,7 +122,7 @@ const NARRATE =
   " Think out loud for the humans watching: before each tool call and before your final " +
   "answer, write one or two plain sentences on what you found and what you will do next.";
 
-function span(seconds: number): string {
+function durationWords(seconds: number): string {
   if (seconds >= 3600) return `${pyG(seconds / 3600)} h`;
   return seconds >= 60 ? `${pyG(seconds / 60)} min` : `${pyG(seconds)} s`;
 }
@@ -173,7 +173,7 @@ export interface AgentOptions {
    * Continue this conversation as a copy while the agent has no session of its own (`BrainRequest.fork`):
    * a forked chat's first run, a side question. A stateless agent has no session of its own.
    */
-  copy?: Copy | null;
+  copy?: SessionFork | null;
   /** called with the session and its last message (`BrainResult.tail`) when a run ended well: where a chat can be forked */
   onSession?: ((session: string, tail: string | null) => void) | null;
   /** seconds of no sign of work before a run is stopped (see `idleS`) */
@@ -193,13 +193,13 @@ export type RunHooks = Partial<
   Pick<
     BrainRequest,
     | "steers"
-    | "on_delivered"
-    | "on_control"
-    | "before_write"
-    | "watch_shell"
-    | "before_stop"
+    | "onDelivered"
+    | "onControl"
+    | "beforeWrite"
+    | "watchShell"
+    | "beforeStop"
     | "approval"
-    | "can_use_tool"
+    | "canUseTool"
   >
 >;
 
@@ -207,7 +207,7 @@ export type RunHooks = Partial<
  * What a kind decides for itself, which its callers do not: built-in tools, the crew due after
  * an edit, and the name its conversation is kept under in a channel (default: its role).
  */
-interface Kind {
+interface KindDefaults {
   tools?: readonly string[];
   afterEdits?: readonly string[];
   session?: string;
@@ -239,11 +239,11 @@ function equipped(
 /** `policy` with `denied` (a lent kit's deny rules) on top of its own. */
 function withDenied(policy: SandboxPolicy, denied: readonly string[]): SandboxPolicy {
   if (denied.length === 0) return policy;
-  return { ...policy, denied_commands: [...policy.denied_commands, ...denied] };
+  return { ...policy, deniedCommands: [...policy.deniedCommands, ...denied] };
 }
 
 /** What a run returns: the parsed output, its cost in USD (the orchestrator enforces budgets), the tokens it used. */
-export interface Done<T> {
+export interface AgentOutcome<T> {
   readonly output: T;
   readonly cost: number;
   readonly usage: Partial<Usage>;
@@ -278,7 +278,7 @@ class IdleClock {
   }
 
   /** `trace`, which also marks a sign of work. */
-  watching(trace: Trace | undefined): Trace {
+  watching(trace: TraceListener | undefined): TraceListener {
     return (ev) => {
       this.last = this.now();
       if (trace) trace(ev);
@@ -288,7 +288,7 @@ class IdleClock {
   /** `request` with the callbacks that make the run wait on someone wrapped, so the clock knows. */
   lend(request: BrainRequest): BrainRequest {
     let out = request;
-    const stop = request.before_stop;
+    const stop = request.beforeStop;
     if (stop !== null) {
       const checking = async (edited: boolean, said?: string): Promise<string | null> => {
         this.busy = true;
@@ -299,10 +299,9 @@ class IdleClock {
           this.last = this.now();
         }
       };
-      out = { ...out, before_stop: checking };
+      out = { ...out, beforeStop: checking };
     }
-    if (request.can_use_tool !== null)
-      out = { ...out, can_use_tool: this.held(request.can_use_tool) };
+    if (request.canUseTool !== null) out = { ...out, canUseTool: this.held(request.canUseTool) };
     const web = request.web;
     if (web !== null) out = { ...out, web: { ...web, before: this.held(web.before) } };
     return out;
@@ -311,9 +310,9 @@ class IdleClock {
   /** Why the run should stop now, or null. */
   why(): string | null {
     const t = this.now();
-    if (t - this.start > this.runS) return `still running after ${span(this.runS)}`;
+    if (t - this.start > this.runS) return `still running after ${durationWords(this.runS)}`;
     if (!this.busy && this.waiting === 0 && t - this.last > this.idleS) {
-      return `no sign of work for ${span(this.idleS)}`;
+      return `no sign of work for ${durationWords(this.idleS)}`;
     }
     return null;
   }
@@ -334,8 +333,8 @@ class IdleClock {
 
 /** One run's view of its trace and its result (`Agent.tracked`). */
 interface Tracked<T> {
-  readonly trace: Trace | undefined;
-  readonly finish: (result: BrainResult) => Done<T>;
+  readonly trace: TraceListener | undefined;
+  readonly finish: (result: BrainResult) => AgentOutcome<T>;
 }
 
 export abstract class Agent<T> {
@@ -364,7 +363,7 @@ export abstract class Agent<T> {
   private readonly web: BrainRequest["web"];
   private readonly cacheTtl: Ttl | null;
   private readonly hooks: RunHooks;
-  private readonly copy: Copy | null;
+  private readonly copy: SessionFork | null;
   private readonly onSession: AgentOptions["onSession"];
   /** who asks is a guest: a stranger, who gets none of the owner's MCP servers */
   private readonly guest: boolean;
@@ -394,7 +393,7 @@ export abstract class Agent<T> {
     brain: Brain,
     sessions: SessionStore,
     role: Role | null,
-    opts: AgentOptions & Kind = {},
+    opts: AgentOptions & KindDefaults = {},
   ) {
     const name = opts.name || role;
     if (!name) throw new Error("an agent with no role needs a name");
@@ -436,74 +435,78 @@ export abstract class Agent<T> {
    * tool calls) while the agent works; `signal` stops the run (the brain is aborted and
    * this rejects with an abort error).
    */
-  async run(task: AgentTask, trace?: Trace, signal?: AbortSignal): Promise<Done<T>> {
+  async run(
+    task: AgentAssignment,
+    trace?: TraceListener,
+    signal?: AbortSignal,
+  ): Promise<AgentOutcome<T>> {
     const tracked = this.tracked(task, trace);
     const result = await this.runOnce(task, tracked.trace, signal);
     try {
       return tracked.finish(result);
     } catch (e) {
-      if (e instanceof AgentError) e.cost = result.cost_usd; // an output that cannot be read
+      if (e instanceof AgentError) e.cost = result.costUsd; // an output that cannot be read
       throw e;
     }
   }
 
   /** What a run does with its trace lines and its result: a kind may watch the lines to say more than the model reports. */
-  protected tracked(_task: AgentTask, trace?: Trace): Tracked<T> {
+  protected tracked(_task: AgentAssignment, trace?: TraceListener): Tracked<T> {
     return { trace, finish: (result) => this.done(result) };
   }
 
   /** `result` as a `Done`: `output` is what `parse` makes of it unless the kind has more to say. */
-  protected done(result: BrainResult, output: T = this.parse(result)): Done<T> {
-    return { output, cost: result.cost_usd, usage: result.usage };
+  protected done(result: BrainResult, output: T = this.parse(result)): AgentOutcome<T> {
+    return { output, cost: result.costUsd, usage: result.usage };
   }
 
   protected async runOnce(
-    task: AgentTask,
-    trace?: Trace,
+    task: AgentAssignment,
+    trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     const note = this.note ? `\n\n${this.note}` : "";
     const own = this.stateless ? null : this.sessions.get(task.channel, this.session);
     const copy = own === null ? this.copy : null;
     const request = newBrainRequest({
-      system_prompt: `${this.prompt}\n\n${COMMON}${this.rules}${NARRATE}${note}`,
+      systemPrompt: `${this.prompt}\n\n${COMMON}${this.rules}${NARRATE}${note}`,
       instruction: task.instruction,
       cwd: task.cwd,
-      session_id: own ?? copy?.session ?? null,
+      sessionId: own ?? copy?.session ?? null,
       fork: copy === null ? null : { at: copy.at },
       tools: this.tools,
-      output_schema: this.outputSchema,
-      max_calls: this.maxCalls,
-      max_budget_usd: this.maxBudgetUsd,
+      outputSchema: this.outputSchema,
+      maxCalls: this.maxCalls,
+      maxBudgetUsd: this.maxBudgetUsd,
       sandbox: withDenied(newSandboxPolicy(), this.denied),
       subagents: this.subagents.map((s) => ({ ...s, prompt: `${s.prompt}\n\n${COMMON}${note}` })),
-      after_edits: this.afterEdits,
+      afterEdits: this.afterEdits,
       functions: this.functions,
       model: task.model,
       effort: task.effort,
       images: task.images,
-      claude_code: this.claudeCode,
+      claudeCode: this.claudeCode,
       trusted: !this.stranger,
-      cache_ttl: this.cacheTtl,
-      read_root: this.confined ? task.cwd : null,
+      cacheTtl: this.cacheTtl,
+      readRoot: this.confined ? task.cwd : null,
       web: this.web,
       ...this.hooks,
       mcp:
         this.claudeCode && !this.guest
           ? {
               role: this.role ?? this.name,
-              read_only: !mayWrite(this.tools, this.functions),
+              readOnly: !canWriteOrRun(this.tools, this.functions),
             }
           : null,
     });
     const result = await this.watched(request, trace, signal);
-    if (!this.stateless) this.sessions.set(task.channel, this.session, result.session_id);
-    if (result.is_error) {
+    if (!this.stateless) this.sessions.set(task.channel, this.session, result.sessionId);
+    if (result.isError) {
       const failed = this.failure(result.error || result.text);
-      failed.cost = result.cost_usd;
+      failed.cost = result.costUsd;
       throw failed;
     }
-    this.onSession?.(result.session_id, result.tail);
+    this.onSession?.(result.sessionId, result.tail);
     return result;
   }
 
@@ -516,7 +519,7 @@ export abstract class Agent<T> {
    */
   private async watched(
     request: BrainRequest,
-    trace: Trace | undefined,
+    trace: TraceListener | undefined,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     const clock = new IdleClock(this.idleS, this.runS, this.now);
@@ -540,7 +543,7 @@ export abstract class Agent<T> {
         const tick = new AbortController();
         const ms = Math.min(30.0, this.idleS / 2) * 1000;
         try {
-          await abortable(
+          await untilAborted(
             Promise.race([settled, sleep(ms, tick.signal).catch(() => undefined)]),
             sig,
           );
@@ -590,12 +593,12 @@ const RECORDS =
 /** What the spec schema below makes the model send. */
 interface SpecOut {
   title: string;
-  user_stories: string[];
-  acceptance_criteria: { text: string; verify: string }[];
+  userStories: string[];
+  acceptanceCriteria: { text: string; verify: string }[];
   questions: { question: string; options: string[]; recommended: number }[];
 }
 
-class BusinessAnalystAgent extends Agent<Spec> {
+class BusinessAnalystAgent extends Agent<FeatureSpec> {
   // Facts the BA cannot know (behaviour is personas/business-analyst/BEHAVIOR.md).
   protected override readonly rules =
     " Who can check what in this team: reviewers read the code and the tests; nobody" +
@@ -607,12 +610,12 @@ class BusinessAnalystAgent extends Agent<Spec> {
     RECORDS;
   protected override readonly outputSchema = schema({
     title: { type: "string" },
-    user_stories: STRINGS,
-    acceptance_criteria: {
+    userStories: STRINGS,
+    acceptanceCriteria: {
       type: "array",
       items: schema({
         text: { type: "string" },
-        verify: { type: "string", enum: Object.values(Verify) },
+        verify: { type: "string", enum: Object.values(Verifier) },
       }),
     },
     questions: {
@@ -626,19 +629,19 @@ class BusinessAnalystAgent extends Agent<Spec> {
     },
   });
 
-  parse(result: BrainResult): Spec {
+  parse(result: BrainResult): FeatureSpec {
     const d = result.structured as SpecOut;
     return {
       title: d.title,
-      user_stories: [...d.user_stories],
-      acceptance_criteria: d.acceptance_criteria.map((c) => ({
+      userStories: [...d.userStories],
+      acceptanceCriteria: d.acceptanceCriteria.map((c) => ({
         text: c.text,
         verify: asVerify(c.verify),
       })),
       questions: d.questions.map((q) => ({
         question: q.question,
         options: [...q.options],
-        recommended: Math.min(Math.max(pyInt(q.recommended), 0), q.options.length - 1),
+        recommended: Math.min(Math.max(toInteger(q.recommended), 0), q.options.length - 1),
       })),
     };
   }
@@ -650,7 +653,7 @@ const PATCHED = /^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$/gm;
  * Paths a write call names: `file_path` / `filePath` / `notebook_path`, each
  * replacement's `filePath`, or the file headers of an apply_patch.
  */
-function written(tool: string, args: Record<string, unknown>): string[] {
+function writtenPaths(tool: string, args: Record<string, unknown>): string[] {
   if (!FILE_WRITERS.has(tool)) return [];
   if (tool === "apply_patch") {
     const input = args.input;
@@ -705,14 +708,14 @@ export class CoderAgent extends Agent<Changeset> {
    * The files are the writes the agent was seen making (failed calls dropped),
    * never what it reports.
    */
-  protected override tracked(task: AgentTask, trace?: Trace): Tracked<Changeset> {
+  protected override tracked(task: AgentAssignment, trace?: TraceListener): Tracked<Changeset> {
     const writes = new Map<string, string[]>();
     const failed = new Set<string>();
     return {
       trace: (ev: TraceEvent): void => {
         if (ev.kind === "tool_use" && ev.call && ev.input !== null) {
-          writes.set(ev.call, written(ev.tool ?? "", ev.input));
-        } else if (ev.kind === "tool_result" && ev.call && ev.input?.is_error) {
+          writes.set(ev.call, writtenPaths(ev.tool ?? "", ev.input));
+        } else if (ev.kind === "tool_result" && ev.call && ev.input?.isError) {
           failed.add(ev.call);
         }
         if (trace) trace(ev);
@@ -757,7 +760,7 @@ interface ReportOut {
  * plus what reading cannot settle. Which findings block is the harness's call. Reads only
  * (`READ_TOOLS`): Bash is off for now (re-enable: add "Bash" to the tools).
  */
-export class ReviewAgent extends Agent<Report> {
+export class ReviewAgent extends Agent<ReviewReport> {
   protected override readonly rules =
     " You have no shell. Unless this run's instruction lends you a browser on the" +
     " running app, you cannot run it either: what only a run or a person can settle" +
@@ -788,19 +791,19 @@ export class ReviewAgent extends Agent<Report> {
     },
   });
 
-  parse(result: BrainResult): Report {
+  parse(result: BrainResult): ReviewReport {
     const d = result.structured as ReportOut;
     const findings = d.findings.map((x) => ({
       title: x.title,
       body: x.body,
-      priority: pyInt(x.priority),
+      priority: toInteger(x.priority),
       confidence: Number(x.confidence),
       location: x.location,
       kind: asBugKind(x.kind),
       owner: asRole(x.owner),
     }));
     const seen = d.verified.map((v) => ({
-      criterion: pyInt(v.criterion),
+      criterion: toInteger(v.criterion),
       shot: String(v.shot),
     }));
     return { findings, unverified: [...d.unverified], summary: d.summary, verified: seen };
@@ -856,7 +859,7 @@ export class TechLeadAgent extends Agent<Plan> {
         role: { type: "string", enum: SORTED_CODERS },
         model: { type: "string", enum: [DEFAULT_TASK_MODEL, ...ALIASES] },
         instruction: { type: "string" },
-        depends_on: STRINGS,
+        dependsOn: STRINGS,
         files: STRINGS,
       }),
     },
@@ -876,14 +879,14 @@ export class TechLeadAgent extends Agent<Plan> {
     try {
       return planFromDict(result.structured as Json);
     } catch (e) {
-      if (e instanceof ValueError) throw this.failure(`invalid plan: ${e.message}`);
+      if (e instanceof InvalidValueError) throw this.failure(`invalid plan: ${e.message}`);
       throw e;
     }
   }
 }
 
 /** What the agent of a flow role returns: a spec, a change, a review, or a plan. */
-export type FlowOutput = Spec | Changeset | Report | Plan;
+export type FlowOutput = FeatureSpec | Changeset | ReviewReport | Plan;
 
 type Make = (
   brain: Brain,
@@ -915,12 +918,12 @@ const KIND: Record<FlowRole, Make> = {
 };
 
 /** Factory: role → configured agent. `name`/`prompt` = a custom persona (Roster). */
-export function agent(
+export function agentFor(
   role: Role,
   brain: Brain,
   sessions: SessionStore,
   opts: AgentOptions = {},
 ): Agent<FlowOutput> {
-  if (role === Role.ROUTER) throw new KeyError(`'${role}'`);
+  if (role === Role.ROUTER) throw new MissingKeyError(`'${role}'`);
   return KIND[role](brain, sessions, role, opts);
 }

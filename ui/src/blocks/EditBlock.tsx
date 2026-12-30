@@ -1,12 +1,12 @@
 import {
   argsOfBlock,
-  type Block,
+  type ToolBlock,
   clipDiff,
   diffLines,
   editStat,
-  inp,
+  traceInput,
   KEPT,
-  linesOf,
+  splitLines,
   moreHead,
 } from "../blocks.ts";
 import { Body, Err, Frame, More, Path, useExpand } from "./Frame";
@@ -15,12 +15,12 @@ import { Code } from "./ReadBlock";
 const DIFF = 40; // diff lines before the fold, in at most 8 hunks
 const NEW_FILE = 6; // lines of a new file before the fold
 
-function Diff({ b }: { b: Block }) {
+function Diff({ b }: { b: ToolBlock }) {
   const { open, expand } = useExpand(b.key);
   const text = b.result?.text ?? "";
   const all = diffLines(text);
   const shown = open ? all : clipDiff(all, DIFF).shown;
-  const lost = open ? (inp(b.result).total_lines ?? 0) - linesOf(text).length : 0;
+  const lost = open ? (traceInput(b.result).totalLines ?? 0) - splitLines(text).length : 0;
   return (
     <>
       {shown.map((l, i) => (
@@ -39,12 +39,12 @@ function Diff({ b }: { b: Block }) {
 
 /** Edit, MultiEdit, NotebookEdit and Write: a frame whose bar names the file and what changed (`+A/-R`), the diff under
  *  it. A Write that makes a new file shows the file's first lines instead, with their numbers. */
-export default function Edit({ b }: { b: Block }) {
+export default function Edit({ b }: { b: ToolBlock }) {
   const st = editStat(b);
   const hasDiff = b.result?.kind === "diff";
   const fresh = b.tool === "Write" && !(hasDiff && !st.create);
   const content = String(argsOfBlock(b).content ?? "");
-  const lines = linesOf(content);
+  const lines = splitLines(content);
   const count = hasDiff ? st.add : lines.length;
   const done = b.state === "done" || b.state === "warning";
   const head = fresh ? (

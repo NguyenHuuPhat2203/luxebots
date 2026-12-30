@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BotStatus, ChannelMsg, FeatureSummary, SlipMsg } from "../../src/core/wire.ts";
+import type {
+  BotStatus,
+  ChannelMessage,
+  FeatureSummary,
+  SlipMessage,
+} from "../../src/core/wire.ts";
 import {
   ack,
   agentName,
   applyBatch,
+  type BellItem,
   type BellRow,
   type BellTab,
   bellRows,
   chatView,
   diffStat,
-  isNote,
+  isBellItem,
   loadHistory,
   merge,
-  type Note,
   readAcked,
   resultInput,
   runLive,
@@ -24,9 +29,9 @@ import {
   turnRunning,
   withHistory,
 } from "../../ui/src/feed.ts";
-import type { Trace } from "../../ui/src/types.ts";
+import type { TraceMessage } from "../../ui/src/types.ts";
 
-const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
+const trace = (kind: TraceMessage["kind"], extra: Partial<TraceMessage> = {}): TraceMessage =>
   ({
     type: "trace",
     channel: "",
@@ -34,8 +39,8 @@ const trace = (kind: Trace["kind"], extra: Partial<Trace> = {}): Trace =>
     kind,
     text: "",
     ...extra,
-  }) as Trace;
-const human = (id: number): ChannelMsg => ({ type: "human", channel: "", text: "hi", id });
+  }) as TraceMessage;
+const human = (id: number): ChannelMessage => ({ type: "human", channel: "", text: "hi", id });
 const reply =
   (body: unknown, status = 200) =>
   async () =>
@@ -48,7 +53,7 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
     const more = trace("delta", { text: "llo" });
     const out = merge([], [start, more]);
     assert.equal(out.length, 1);
-    assert.equal((out[0] as Trace).text, "hello");
+    assert.equal((out[0] as TraceMessage).text, "hello");
     const done = merge(out, [trace("text", { text: "hello!", id: 7 })]);
     assert.deepEqual(
       done.map((m) => [m.type === "trace" && m.kind, m.type === "trace" && m.text]),
@@ -82,8 +87,8 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
       merge([first, other], [second]).map((m) => m.type === "trace" && m.text),
       ["two", "other"],
     );
-    const r1 = trace("result", { text: "r1", input: { cost_usd: 1 } });
-    const r2 = trace("result", { text: "r2", input: { cost_usd: 2 } });
+    const r1 = trace("result", { text: "r1", input: { costUsd: 1 } });
+    const r2 = trace("result", { text: "r2", input: { costUsd: 2 } });
     const out = merge([human(1), r1], [r2]);
     assert.deepEqual(
       out.map((m) => m.type === "trace" && m.text),
@@ -101,25 +106,25 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
       [1, 2, 3, 4],
     );
     // lines with no log id (deltas, local notes) are never taken for each other
-    const notes: ChannelMsg[] = [{ type: "notify", channel: "", text: "a" }];
+    const notes: ChannelMessage[] = [{ type: "notify", channel: "", text: "a" }];
     assert.equal(withHistory(notes, [{ type: "notify", channel: "", text: "b" }]).length, 2);
   }
   // apply batch drops state lines and forgets a reset channel
   {
-    const prev: ChannelMsg[] = [
+    const prev: ChannelMessage[] = [
       { ...human(1), channel: "f1" },
       { ...human(2), channel: "f2" },
     ];
-    const batch: ChannelMsg[] = [
+    const batch: ChannelMessage[] = [
       { type: "reset", channel: "f1" },
-      { type: "state", channel: "f2", state: "x", cost_usd: 0, chat: null },
+      { type: "state", channel: "f2", state: "x", costUsd: 0, chat: null },
       {
         type: "decision",
         kind: "gate",
         key: "gate:g:",
         channel: "f2",
         gate: "g",
-        task_id: null,
+        taskId: null,
         approved: true,
       },
       { ...human(3), channel: "f1" },
@@ -131,13 +136,13 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
   }
   // edges: nothing, no mutation of what was there, a piece with no line to grow starts one, Vietnamese pieces join whole
   assert.deepEqual(merge([], []), []);
-  const was: ChannelMsg[] = [trace("delta", { text: "đ", input: { start: true } })];
+  const was: ChannelMessage[] = [trace("delta", { text: "đ", input: { start: true } })];
   const grown = merge(was, [trace("delta", { text: "ường" })]);
-  assert.equal((was[0] as Trace).text, "đ"); // the old list and its line are not touched
-  assert.equal((grown[0] as Trace).text, "đường");
+  assert.equal((was[0] as TraceMessage).text, "đ"); // the old list and its line are not touched
+  assert.equal((grown[0] as TraceMessage).text, "đường");
   const orphan = merge([], [trace("delta", { text: "tail" })]);
   assert.deepEqual(
-    orphan.map((m) => (m as Trace).text),
+    orphan.map((m) => (m as TraceMessage).text),
     ["tail"],
   );
   // a tool call streams its JSON into its own line, a subagent's pieces stay apart, the call settles it
@@ -156,21 +161,21 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
   const inner = trace("delta", { text: "inner", parent: "a", input: { start: true } });
   const streaming = merge([], [call, json, inner, trace("delta", { text: "!", parent: "a" })]);
   assert.deepEqual(
-    streaming.map((m) => (m as Trace).text),
+    streaming.map((m) => (m as TraceMessage).text),
     ['{"command":"ls"}', "inner!"],
   );
   const settled = merge(streaming, [
     trace("tool_use", { tool: "Bash", call: "c1", text: "ls", id: 9 }),
   ]);
   assert.deepEqual(
-    settled.map((m) => [(m as Trace).kind, (m as Trace).text]),
+    settled.map((m) => [(m as TraceMessage).kind, (m as TraceMessage).text]),
     [
       ["tool_use", "ls"],
       ["delta", "inner!"],
     ],
   );
   // a line of another kind passes through whole
-  const odd: ChannelMsg[] = [{ type: "notify", channel: "", text: "n" }];
+  const odd: ChannelMessage[] = [{ type: "notify", channel: "", text: "n" }];
   assert.deepEqual(merge(odd, odd), [odd[0], odd[0]]);
   assert.deepEqual(applyBatch(odd, []), odd);
   assert.equal(withHistory([], []).length, 0);
@@ -201,7 +206,7 @@ test("test_a_subagent_is_running_done_failed_or_stopped_and_the_steps_nest_in_it
   {
     const call = (id: string, name: string) =>
       trace("tool_use", { tool: "Agent", call: id, input: { subagent_type: name }, id: 1 });
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       human(1),
       call("a", "review"),
       trace("tool_use", { tool: "Read", call: "s1", parent: "a" }),
@@ -226,7 +231,7 @@ test("test_a_subagent_is_running_done_failed_or_stopped_and_the_steps_nest_in_it
   }
   // subagent state is running done failed or stopped for the card the dag and the office
   {
-    const table: [string, Trace | undefined, Trace | undefined, string][] = [
+    const table: [string, TraceMessage | undefined, TraceMessage | undefined, string][] = [
       ["nothing yet", undefined, undefined, "running"],
       ["progress line", task("running"), undefined, "running"],
       ["completed", task("completed"), undefined, "done"],
@@ -294,8 +299,8 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   halted: "",
   waiting: null,
   chat: null,
-  cost_usd: 0,
-  fix_round: 0,
+  costUsd: 0,
+  fixRound: 0,
   model: "",
   effort: "",
   urgent: false,
@@ -308,33 +313,33 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
 const line = (
   id: number,
   channel: string,
-  kind: Trace["kind"],
-  extra: Partial<Trace> = {},
-): Trace => trace(kind, { id, channel, ...extra });
+  kind: TraceMessage["kind"],
+  extra: Partial<TraceMessage> = {},
+): TraceMessage => trace(kind, { id, channel, ...extra });
 const asking = (
   id: number,
   channel: string,
   gate: string,
   text: string,
-  task_id: string | null = null,
-): ChannelMsg => ({
+  taskId: string | null = null,
+): ChannelMessage => ({
   type: "ask",
   kind: "gate",
-  key: `gate:${gate}:${task_id ?? ""}`,
+  key: `gate:${gate}:${taskId ?? ""}`,
   id,
   channel,
   gate,
   text,
-  task_id,
+  taskId,
 });
 
 test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by_its_feature", () => {
   // chat view slots a feature run among the lines by row id
   {
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       { type: "human", channel: "web:a", text: "go", id: 1 },
       line(2, "F", "tool_use", { tool: "Read", call: "t1" }),
-      line(3, "F", "result", { input: { cost_usd: 0.1 } }),
+      line(3, "F", "result", { input: { costUsd: 0.1 } }),
       { type: "human", channel: "web:a", text: "and?", id: 5 },
     ];
     const view = chatView(msgs, [feature("F", { chat: "web:a" })], "web:a");
@@ -351,7 +356,7 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
   }
   // chat view puts a run last when the lines have no later row
   {
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       { type: "human", channel: "web:a", text: "go", id: 1 },
       line(9, "F", "text", { text: "hi" }),
     ];
@@ -363,7 +368,7 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
   }
   // a run without a result is live while its feature is working
   {
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       line(1, "F", "tool_use", { tool: "Read", call: "a", role: "business-analyst" }),
       line(2, "F", "tool_use", { tool: "Read", call: "b", role: "software-engineer" }),
       line(3, "G", "tool_use", { tool: "Read", call: "c", role: "software-engineer" }),
@@ -389,14 +394,14 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
       "H/software-engineer": false, // it has a result
     });
     // waiting at a gate, or deployed: every run of it is over
-    const waiting = { gate: "spec", task_id: null };
+    const waiting = { gate: "spec", taskId: null };
     const over = { "F/business-analyst": false, "F/software-engineer": false };
     assert.deepEqual(live([feature("F", { ...mine, waiting })]), over);
     assert.deepEqual(live([feature("F", { ...mine, state: "deployed" })]), over);
   }
   // a run without a result is done when its feature waits or deployed and stopped otherwise
   {
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       line(1, "F", "tool_use", { tool: "Read", call: "a", role: "business-analyst" }),
       line(2, "H", "tool_use", { tool: "Read", call: "b", role: "business-analyst" }),
       line(3, "H", "result", { role: "business-analyst" }),
@@ -408,7 +413,7 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
           .map((r) => [r.fid, r.done]),
       );
     const mine = { chat: "web:a" };
-    const waiting = { gate: "spec", task_id: null };
+    const waiting = { gate: "spec", taskId: null };
     const H = feature("H", { ...mine, waiting }); // it has a result: the result says how it ended
     assert.deepEqual(ends([feature("F", { ...mine, waiting }), H]), { F: true, H: false });
     assert.deepEqual(ends([feature("F", { ...mine, state: "deployed" }), H]), {
@@ -421,7 +426,7 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
   }
   // edges: deltas, task lines and rate limits belong to no run, a run's parallel tasks are runs of their own,
   // a line with no row id still makes a run (placed last), and a chat that owns nothing draws no run
-  const mixed: ChannelMsg[] = [
+  const mixed: ChannelMessage[] = [
     { type: "human", channel: "web:a", text: "go", id: 1 },
     line(2, "F", "delta", { text: "x" }),
     line(3, "F", "rate_limit"),
@@ -447,7 +452,7 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
 test("test_the_chat_view_reads_its_gate_texts_its_turn_and_whether_the_developer_is_busy", () => {
   // chat view slips are the gate texts without the memory tail
   {
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       asking(1, "F", "plan", "the plan\n\nMemory (kept if you approve):\n- a fact"),
       asking(2, "G", "plan", "not mine"),
     ];
@@ -462,12 +467,12 @@ test("test_the_chat_view_reads_its_gate_texts_its_turn_and_whether_the_developer
   {
     const call = (id: number, c: string) =>
       line(id, "", "tool_use", { tool: "Agent", call: c, input: { subagent_type: "review" } });
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       call(1, "old"),
       { type: "human", channel: "", text: "next", id: 2 },
       call(3, "new"),
       line(4, "", "tool_use", { tool: "Read", call: "r" }),
-      line(5, "", "result", { input: { cost_usd: 1 } }),
+      line(5, "", "result", { input: { costUsd: 1 } }),
     ];
     const view = chatView(msgs, [], "");
     assert.deepEqual(
@@ -501,13 +506,13 @@ test("test_the_traces_inputs_notes_and_turns_read_as_what_they_are", () => {
   assert.deepEqual(taskInput(undefined), {});
   assert.equal(taskInput(trace("task", { input: { status: "failed" } })).status, "failed");
   assert.deepEqual(resultInput(trace("result", { input: null })), {});
-  assert.equal(resultInput(trace("result", { input: { is_error: true } })).is_error, true);
+  assert.equal(resultInput(trace("result", { input: { isError: true } })).isError, true);
   // only a dated line of a feed chat is a note
   {
     const note = (
       channel: string,
-      extra: Partial<Extract<ChannelMsg, { type: "notify" }>> = {},
-    ): ChannelMsg => ({
+      extra: Partial<Extract<ChannelMessage, { type: "notify" }>> = {},
+    ): ChannelMessage => ({
       type: "notify",
       channel,
       text: "mail",
@@ -515,19 +520,19 @@ test("test_the_traces_inputs_notes_and_turns_read_as_what_they_are", () => {
       id: 1,
       ...extra,
     });
-    assert.equal(isNote(note("web:inbox")), true);
-    assert.equal(isNote(note("web:routines")), true);
-    assert.equal(isNote(note("web:a")), false);
-    assert.equal(isNote(note("web:inbox", { at: undefined })), false);
-    assert.equal(isNote(note("web:inbox", { id: undefined })), false);
+    assert.equal(isBellItem(note("web:inbox")), true);
+    assert.equal(isBellItem(note("web:routines")), true);
+    assert.equal(isBellItem(note("web:a")), false);
+    assert.equal(isBellItem(note("web:inbox", { at: undefined })), false);
+    assert.equal(isBellItem(note("web:inbox", { id: undefined })), false);
     // a watchdog's blocker in any chat counts; its lesser notes stay lines of that chat
-    assert.equal(isNote(note("web:a", { watchdog: "blocker" })), true);
-    assert.equal(isNote(note("web:a", { watchdog: "concern" })), false);
-    assert.equal(isNote(note("web:a", { watchdog: "blocker", id: undefined })), false);
-    assert.equal(isNote({ type: "human", channel: "web:inbox", text: "x", id: 1 }), false);
+    assert.equal(isBellItem(note("web:a", { watchdog: "blocker" })), true);
+    assert.equal(isBellItem(note("web:a", { watchdog: "concern" })), false);
+    assert.equal(isBellItem(note("web:a", { watchdog: "blocker", id: undefined })), false);
+    assert.equal(isBellItem({ type: "human", channel: "web:inbox", text: "x", id: 1 }), false);
   }
   // a turn runs while the traces after the last human line have no result
-  const TURNS: [string, ChannelMsg[], boolean][] = [
+  const TURNS: [string, ChannelMessage[], boolean][] = [
     ["nothing", [], false],
     ["a human line only", [human(1)], false],
     ["a trace after it", [human(1), trace("text")], true],
@@ -567,16 +572,16 @@ const task = (status: string) => trace("task", { call: "c", input: { status } })
 const result = (async?: boolean) => trace("tool_result", { call: "c", input: { async } });
 
 /** The slip of a feature waiting at a gate, as the server lists it. */
-const waiting = (channel: string, gate: string, task_id: string | null): SlipMsg => ({
+const waiting = (channel: string, gate: string, taskId: string | null): SlipMessage => ({
   type: "ask",
   kind: "gate",
-  key: `gate:${gate}:${task_id ?? ""}`,
+  key: `gate:${gate}:${taskId ?? ""}`,
   channel,
   gate,
   text: "",
-  task_id,
+  taskId,
 });
-const note = (id: number, at: number, text = `note ${id}`): Note => ({
+const note = (id: number, at: number, text = `note ${id}`): BellItem => ({
   id,
   channel: "web:inbox",
   text,
@@ -603,10 +608,10 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
   // bell rows sort gates requests stopped features and notes into tabs
   {
     const features = [
-      feature("g1", { waiting: { gate: "plan", task_id: null }, title: "A plan", chat: "web:c1" }),
+      feature("g1", { waiting: { gate: "plan", taskId: null }, title: "A plan", chat: "web:c1" }),
       feature("h1", { state: "halted", halted: "quota", title: "Stuck", chat: "web:c2" }),
       feature("h2", { state: "halted", halted: "tests", chat: null }),
-      feature("d1", { state: "deployed", title: "Shipped", cost_usd: 1.234, chat: "web:c3" }),
+      feature("d1", { state: "deployed", title: "Shipped", costUsd: 1.234, chat: "web:c3" }),
     ];
     const notes = [note(1, 100), note(2, 200, "Digest\n • 3 mails"), note(3, 300)];
     const conns = { telegram: bot([{ id: "7", name: "Eve", text: "hi", at: 50 }]) };
@@ -662,7 +667,7 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
   // bell rows show a gate name with its task and nothing when all is quiet
   {
     const rows = bellRows({
-      features: [feature("f", { title: "T", waiting: { gate: "change", task_id: "t1" } })],
+      features: [feature("f", { title: "T", waiting: { gate: "change", taskId: "t1" } })],
       slips: [waiting("f", "change", "t1")],
       notes: [],
       conns: null,
@@ -682,7 +687,7 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
   }
   // a watchdog blocker is a needs you row until its chat is opened
   {
-    const blocker: Note = {
+    const blocker: BellItem = {
       id: 9,
       channel: "web:c1",
       text: "watchdog (blocker): stop deleting src/auth.ts",

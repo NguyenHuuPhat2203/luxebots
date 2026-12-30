@@ -332,5 +332,5 @@ async function pictureOf(web: Web | null): Promise<Pic> {
   g.fillRect(0, 0, c.width, c.height);
   g.drawImage(img, 0, 0, c.width, c.height);
   const data = c.toDataURL("image/jpeg", 0.9);
-  return { media_type: "image/jpeg", data: data.slice(data.indexOf(",") + 1), name: "page" };
+  return { mediaType: "image/jpeg", data: data.slice(data.indexOf(",") + 1), name: "page" };
 }

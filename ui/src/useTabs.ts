@@ -14,7 +14,7 @@ import {
   renamed,
   type Tab,
   tabsKey,
-  type View,
+  type MiddleView,
 } from "./middle_tabs.ts";
 import { unsaved } from "./unsaved_text.ts";
 import { useStored } from "./useStored.ts";
@@ -71,7 +71,7 @@ export function useTabs(repo: string, chat: string, front: string, setFront: (id
         change((now) => openFigure(now, url, title));
         setFront(FIGURE);
       },
-      openView: (id: View) => {
+      openView: (id: MiddleView) => {
         change((now) => openView(now, id));
         setFront(id);
       },

@@ -7,7 +7,7 @@
 import { type CheckResult, checksFileIn, text as checksText } from "../core/flow.ts";
 import * as checks from "../repo/checks.ts";
 import { fingerprint } from "../repo/repo.ts";
-import { ValueError } from "../std/compat.ts";
+import { InvalidValueError } from "../std/compat.ts";
 
 /**
  * A developer's turn whose change fails the repo's checks goes back to it this many times
@@ -83,7 +83,7 @@ export function turnChecks(
     try {
       declared = checks.load(cwd);
     } catch (e) {
-      if (!(e instanceof ValueError)) throw e;
+      if (!(e instanceof InvalidValueError)) throw e;
       return skip(e.message); // the human's to fix: not this turn's, in passing
     }
     if (declared.commands.size === 0) return null;

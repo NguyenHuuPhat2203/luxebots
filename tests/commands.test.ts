@@ -23,13 +23,13 @@ import { ADMIN, appBarred, COMMANDS, HELP, secretRefusal } from "../src/server/c
 import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
 import {
-  chatsOf,
   companyApp,
   FakeAuth,
+  offlineChatParts,
   personalApp,
   startServer,
   tmpDir,
-  WEB,
+  WEB_OWNER_CALL,
   withEnv,
   writeBotFile,
 } from "./support/helpers.ts";
@@ -89,7 +89,7 @@ class SignedOut extends FakeAuth {
 /** What one command line says when typed in the web composer. */
 async function typed(p: Project, text: string): Promise<string> {
   const out: string[] = [];
-  await p.commands.run(text, { ...WEB, say: async (t) => void out.push(t) });
+  await p.commands.run(text, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
   return out.join("\n");
 }
 
@@ -98,7 +98,7 @@ const ROUTE = {
   model: "sonnet",
   effort: "medium",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
@@ -214,7 +214,7 @@ test("test_secrets_and_apps_commands_are_refused_where_they_are_not_the_owners",
       async (_chat, text) => void said.push(text),
       apps,
     );
-    const typed = { ...WEB, chat: "telegram:42" };
+    const typed = { ...WEB_OWNER_CALL, chat: "telegram:42" };
     await c.run("/logout anthropic", { ...typed, via: "app" });
     await c.run("/telegram allow 7", { ...typed, via: "app" });
     assert.deepEqual(said, [
@@ -228,7 +228,7 @@ test("test_secrets_and_apps_commands_are_refused_where_they_are_not_the_owners",
       await c.run("/logout anthropic", { ...typed, via }); // the web UI types into an app's chat too
       await c.run("/telegram on", { ...typed, via });
     }
-    await c.run("/logout anthropic", { ...WEB, chat: "web:1", via: "app" }); // not an app's chat: nothing to keep off
+    await c.run("/logout anthropic", { ...WEB_OWNER_CALL, chat: "web:1", via: "app" }); // not an app's chat: nothing to keep off
     assert.deepEqual(said, [
       "anthropic: signed out",
       "telegram: on",
@@ -251,7 +251,7 @@ test("test_help_and_the_table_are_one_place_for_the_commands_of_a_project", asyn
 
     const dir = tmpDir();
     const brain = new FakeBrain();
-    const { app } = personalApp(dir, brain, chatsOf(brain));
+    const { app } = personalApp(dir, brain, offlineChatParts(brain));
     const server = await startServer(app);
     try {
       assert.deepEqual(await (await fetch(`${server.url}/api/commands`)).json(), COMMANDS);
@@ -278,7 +278,8 @@ test("test_help_and_the_table_are_one_place_for_the_commands_of_a_project", asyn
       routineCommands(null),
       appCommands(new Map()),
     );
-    for (const cmd of ["/inbox", "/routine", "/telegram", "/discord"]) await c.run(cmd, WEB);
+    for (const cmd of ["/inbox", "/routine", "/telegram", "/discord"])
+      await c.run(cmd, WEB_OWNER_CALL);
     assert.deepEqual(
       said,
       ["/inbox", "/routine", "/telegram", "/discord"].map(
@@ -290,7 +291,7 @@ test("test_help_and_the_table_are_one_place_for_the_commands_of_a_project", asyn
     // the commands of a built project are the commands of the table and no other
     freshHome();
     const brain = new FakeBrain();
-    const personal = personalApp(tmpDir(), brain, chatsOf(brain)).project;
+    const personal = personalApp(tmpDir(), brain, offlineChatParts(brain)).project;
     assert.deepEqual(drift(personal.commands.names()), []);
     const users = new Users(path.join(tmpDir(), "users.json"));
     users.add("alice");
@@ -316,9 +317,9 @@ test("test_help_and_the_table_are_one_place_for_the_commands_of_a_project", asyn
       [authCommands(new Broken())],
       async (_chat, text) => void said.push(text),
     );
-    await c.run("/status", { ...WEB, admin: false });
-    await c.run("/nope", WEB);
-    await c.run("/status", WEB);
+    await c.run("/status", { ...WEB_OWNER_CALL, admin: false });
+    await c.run("/nope", WEB_OWNER_CALL);
+    await c.run("/status", WEB_OWNER_CALL);
     assert.deepEqual(said, ["/status is for this server's admin", HELP, "/status failed: boom"]);
   }
 });
@@ -335,11 +336,14 @@ test("test_the_inbox_and_login_say_where_to_fetch", async () => {
     );
 
     const web: string[] = [];
-    await commands(web, inboxCommands(make(), [])).run("/inbox mock", WEB);
+    await commands(web, inboxCommands(make(), [])).run("/inbox mock", WEB_OWNER_CALL);
     assert.ok(web[0].startsWith(bare) && web[0].endsWith("Fetch now in Settings › Connections."));
 
     const editor: string[] = [];
-    await commands(editor, inboxCommands(make(), [])).run("/inbox mock", { ...WEB, via: "editor" });
+    await commands(editor, inboxCommands(make(), [])).run("/inbox mock", {
+      ...WEB_OWNER_CALL,
+      via: "editor",
+    });
     assert.ok(editor[0].startsWith(bare) && editor[0].endsWith("Fetch now with /inbox."));
     assert.ok(!editor[0].includes("Settings"));
 
@@ -347,7 +351,7 @@ test("test_the_inbox_and_login_say_where_to_fetch", async () => {
     const apps = ["telegram", "discord"];
     for (const chat of ["telegram:42", "discord:7"]) {
       await commands(app, inboxCommands(make(), apps)).run("/inbox mock", {
-        ...WEB,
+        ...WEB_OWNER_CALL,
         chat,
         via: "app",
       });
@@ -357,13 +361,13 @@ test("test_the_inbox_and_login_say_where_to_fetch", async () => {
 
     const typed: string[] = []; // the web UI types into an app's chat too: still no button there
     await commands(typed, inboxCommands(make(), apps)).run("/inbox mock", {
-      ...WEB,
+      ...WEB_OWNER_CALL,
       chat: "telegram:42",
     });
     assert.ok(typed[0].endsWith("Fetch now with /inbox."));
 
     const usage: string[] = []; // a refusal to act is no success: no hint
-    await commands(usage, inboxCommands(make(), [])).run("/inbox mock extra", WEB);
+    await commands(usage, inboxCommands(make(), [])).run("/inbox mock extra", WEB_OWNER_CALL);
     assert.ok(usage[0].startsWith("usage:") && !usage[0].includes("Fetch now"));
   }
   {
@@ -374,7 +378,8 @@ test("test_the_inbox_and_login_say_where_to_fetch", async () => {
     const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {}, { signIn });
     await inboxCommand(inbox, "gmail client-id GOCSPX-x");
     const said: string[] = [];
-    const run = (line: string) => commands(said, inboxCommands(inbox, [])).run(line, WEB);
+    const run = (line: string) =>
+      commands(said, inboxCommands(inbox, [])).run(line, WEB_OWNER_CALL);
     await run("/inbox login gmail");
     assert.ok(said[0].startsWith("inbox: signed in to Google as me@gmail.com"), said[0]);
     assert.ok(said[0].endsWith("Fetch now in Settings › Connections."), said[0]);
@@ -395,7 +400,10 @@ test("test_commands_answer_elsewhere_refuse_what_is_unknown_and_act_on_sessions_
       [authCommands(new SignedOut())],
       async (_chat, text) => void chat.push(text),
     );
-    await c.run("/logout anthropic", { ...WEB, say: async (t) => void elsewhere.push(t) });
+    await c.run("/logout anthropic", {
+      ...WEB_OWNER_CALL,
+      say: async (t) => void elsewhere.push(t),
+    });
     assert.deepEqual([chat, elsewhere], [[], ["anthropic: signed out"]]);
   }
   {
@@ -445,9 +453,9 @@ test("test_commands_answer_elsewhere_refuse_what_is_unknown_and_act_on_sessions_
     // new and compact act on the open sessions and delete wipes a feature
     freshHome();
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s-route", text: "", structured: ROUTE }),
-      newBrainResult({ session_id: "s-dev", text: "sure" }),
-      newBrainResult({ session_id: "s-dev", text: "compacted" }),
+      newBrainResult({ sessionId: "s-route", text: "", structured: ROUTE }),
+      newBrainResult({ sessionId: "s-dev", text: "sure" }),
+      newBrainResult({ sessionId: "s-dev", text: "compacted" }),
     );
     const p = personalApp(tmpDir(), brain).project;
     assert.equal(await typed(p, "/new"), "fresh session for nobody (none open)");
@@ -492,7 +500,7 @@ test("test_commands_answer_elsewhere_refuse_what_is_unknown_and_act_on_sessions_
     const ask = async (g: Memory | null, where: string | null, arg: string): Promise<string> => {
       const out: string[] = [];
       const run = memoryCommands(log, g, where, [])["/memory"];
-      await run(arg, { ...WEB, say: async (t) => void out.push(t) });
+      await run(arg, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
       return out.join("\n");
     };
     const ON_SERVER = "the agents' memory is on the server here: read and edit it in the web UI";

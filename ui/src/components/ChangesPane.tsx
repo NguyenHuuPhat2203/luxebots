@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChangeBody, ChangeDiffBody, ChannelMsg, SlipMsg } from "../../../src/core/wire.ts";
-import { call, post } from "../api.ts";
+import type {
+  ChangeBody,
+  ChangeDiffBody,
+  ChannelMessage,
+  SlipMessage,
+} from "../../../src/core/wire.ts";
+import { request, post } from "../api.ts";
 import { diffLines } from "../blocks.ts";
 import { Path, useOpenFile } from "../blocks/Frame.tsx";
 import {
@@ -20,7 +25,7 @@ import {
 import type { Draft } from "../composer.ts";
 import { slipId } from "../slips.ts";
 import { checkText } from "../format.ts";
-import ChangeDiff, { type Shown } from "./ChangeDiff.tsx";
+import ChangeDiff, { type OpenDiff } from "./ChangeDiff.tsx";
 import type { Rest } from "./GitPane.tsx";
 import { useLineNotes } from "../useLineNotes.ts";
 import Icon from "./Icon.tsx";
@@ -42,8 +47,8 @@ export default function ChangesPane(p: {
   chat: string;
   /** what the notes on its lines are kept under: another project may have a chat of the same name */
   noted: string;
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
-  slips: readonly SlipMsg[];
+  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
+  slips: readonly SlipMessage[];
   onOpenSlip: (id: string, chat: string) => void;
   file: string | null | undefined;
   onFile: (file: string | null) => void;
@@ -53,7 +58,7 @@ export default function ChangesPane(p: {
   const { chat, file, rest } = p;
   const slip = changeSlip(p.slips, p.chat); // undefined: the slip has not reached the page yet
   const [change, setChange] = useState<Change | null | undefined>(undefined); // undefined: not answered yet
-  const [shown, setShown] = useState<Shown | null>(null);
+  const [shown, setShown] = useState<OpenDiff | null>(null);
   const [why, setWhy] = useState(""); // why the last ask failed; the next change that comes clears it
   const { keep, add, write, drop, ...line } = useLineNotes(drafts, p.noted);
   const openFile = useOpenFile();
@@ -64,7 +69,7 @@ export default function ChangesPane(p: {
     setWhy("");
     const loader = new Loader<Change | null>(
       async () => {
-        const r = await call<ChangeBody>(`/api/changes?chat=${encodeURIComponent(p.chat)}`);
+        const r = await request<ChangeBody>(`/api/changes?chat=${encodeURIComponent(p.chat)}`);
         if (!r.ok) throw new Error(r.error);
         return r.body.change;
       },
@@ -95,7 +100,7 @@ export default function ChangesPane(p: {
     if (open === "") return setShown(null);
     let stale = false;
     const query = `chat=${encodeURIComponent(p.chat)}&file=${encodeURIComponent(open)}`;
-    call<ChangeDiffBody>(`/api/changes/diff?${query}`).then((r) => {
+    request<ChangeDiffBody>(`/api/changes/diff?${query}`).then((r) => {
       if (stale) return;
       const rows = r.ok ? numbered(diffLines(r.body.diff)) : [];
       if (r.ok) keep((now) => follow(now, open, rows));

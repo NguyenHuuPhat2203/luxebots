@@ -90,12 +90,12 @@ async function played<T>(
 
 const req = (dir: string, kw: Partial<BrainRequest> = {}): BrainRequest =>
   newBrainRequest({
-    system_prompt: "SYS",
+    systemPrompt: "SYS",
     instruction: "INS",
     cwd: dir,
     model: "google",
     tools: ["Read"],
-    claude_code: false,
+    claudeCode: false,
     ...kw,
   });
 
@@ -130,8 +130,8 @@ test("test_the_command_line_and_per_run_settings_of_agy", async () => {
         req(dir, {
           model: "google/gemini-4-neon",
           effort: "low",
-          session_id: "google:C0",
-          output_schema: { type: "object" },
+          sessionId: "google:C0",
+          outputSchema: { type: "object" },
         }),
       );
       const { argv } = log();
@@ -244,31 +244,31 @@ test("test_events_become_trace_usage_and_a_priced_cost_with_a_key", async () => 
   assert.deepEqual([use?.tool, use?.call, use?.input], ["read_file", "2", { Path: "a.txt" }]);
   assert.equal(use?.text, '{"Path":"a.txt"}');
   assert.deepEqual([ok?.kind, ok?.text, ok?.call], ["tool_result", "1 lines, 3 bytes", "2"]);
-  assert.equal(inp(ok).duration_ms, 750);
-  assert.deepEqual([bad?.text, inp(bad).is_error], ["permission check failed", true]);
-  assert.equal(inp(bad).duration_ms, 500);
+  assert.equal(inp(ok).durationMs, 750);
+  assert.deepEqual([bad?.text, inp(bad).isError], ["permission check failed", true]);
+  assert.equal(inp(bad).durationMs, 500);
   assert.equal(listed?.text, '{"entries":["a","b"]}');
-  assert.ok(!("duration_ms" in inp(listed)));
+  assert.ok(!("durationMs" in inp(listed)));
   assert.deepEqual([grep?.kind, grep?.text, grep?.input], ["tool_use", "{}", {}]);
   assert.deepEqual([text?.kind, text?.text], ["text", "The end\n"]);
   assert.equal(done?.kind, "result");
   assert.equal(seen.length, 7);
-  assert.equal(result.session_id, "google:C");
+  assert.equal(result.sessionId, "google:C");
   assert.deepEqual(result.usage, {
     input: 1_000_000,
-    cache_read: 500,
-    cache_write: 0,
-    cache_write_1h: 0,
+    cacheRead: 500,
+    cacheWrite: 0,
+    cacheWrite1h: 0,
     output: 100_000,
     context: 0,
   });
-  assert.ok(Math.abs(result.cost_usd - (1.5 * 1.0005 + 7.5 * 0.1)) < 1e-9);
+  assert.ok(Math.abs(result.costUsd - (1.5 * 1.0005 + 7.5 * 0.1)) < 1e-9);
   // each model has its price; a model not on the list is not priced
   const [inRate, outRate] = GOOGLE_MODELS["gemini-4-neon"];
   const neon = (await run("k", "google/gemini-4-neon")).result;
-  assert.ok(Math.abs(neon.cost_usd - (inRate * 1.0005 + outRate * 0.1)) < 1e-9);
-  assert.equal((await run("k", "google/gemini-9")).result.cost_usd, 0);
-  assert.equal((await run(null)).result.cost_usd, 0); // a plan reports no price
+  assert.ok(Math.abs(neon.costUsd - (inRate * 1.0005 + outRate * 0.1)) < 1e-9);
+  assert.equal((await run("k", "google/gemini-9")).result.costUsd, 0);
+  assert.equal((await run(null)).result.costUsd, 0); // a plan reports no price
 });
 
 test("test_a_result_says_how_it_ended_its_structure_and_its_usage", async () => {
@@ -280,34 +280,34 @@ test("test_a_result_says_how_it_ended_its_structure_and_its_usage", async () => 
   assert.deepEqual(
     (
       await run([INIT, text, RESULT({ response: "{}", structured_output: { a: 1 } })], {
-        output_schema: schema,
+        outputSchema: schema,
       })
     ).structured,
     { a: 1 },
   );
   assert.deepEqual(
-    (await run([INIT, RESULT({ response: '{"b":2}' })], { output_schema: schema })).structured,
+    (await run([INIT, RESULT({ response: '{"b":2}' })], { outputSchema: schema })).structured,
     { b: 2 },
   );
   // a failed result: its error as text or as JSON, else the status
   const failed = await run([INIT, RESULT({ status: "ERROR", error: "quota used up" })]);
-  assert.deepEqual([failed.is_error, failed.error], [true, "quota used up"]);
+  assert.deepEqual([failed.isError, failed.error], [true, "quota used up"]);
   const object = await run([INIT, RESULT({ status: "ERROR", error: { code: 429 } })]);
   assert.equal(object.error, '{"code":429}');
   const bare = await run([INIT, RESULT({ status: "CANCELLED" })]);
-  assert.deepEqual([bare.is_error, bare.error], [true, "CANCELLED"]);
+  assert.deepEqual([bare.isError, bare.error], [true, "CANCELLED"]);
   // a failed result is never parsed for its structure
   const noParse = await run([INIT, RESULT({ status: "ERROR", response: "x", error: "e" })], {
-    output_schema: schema,
+    outputSchema: schema,
   });
   assert.deepEqual([noParse.error, noParse.structured], ["e", null]);
   // no usage in the result: zeros; a missing field: zero
   const none = await run([INIT, RESULT({ usage: undefined })]);
   assert.deepEqual(none.usage, {
     input: 0,
-    cache_read: 0,
-    cache_write: 0,
-    cache_write_1h: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cacheWrite1h: 0,
     output: 0,
     context: 0,
   });
@@ -316,6 +316,6 @@ test("test_a_result_says_how_it_ended_its_structure_and_its_usage", async () => 
   const late = await run([
     { event: "result", result: { conversation_id: "L", status: "SUCCESS" } },
   ]);
-  assert.deepEqual([late.session_id, late.text], ["google:L", ""]);
-  assert.equal((await run([step({ step_index: 1 }), RESULT()])).session_id, "google:C");
+  assert.deepEqual([late.sessionId, late.text], ["google:L", ""]);
+  assert.equal((await run([step({ step_index: 1 }), RESULT()])).sessionId, "google:C");
 });

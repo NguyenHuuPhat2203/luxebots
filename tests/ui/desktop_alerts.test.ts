@@ -5,8 +5,8 @@ import {
   alertsOn,
   type EndedTurns,
   newAlerts,
-  noAlerts,
   type Seen,
+  whyAlertsUnavailable,
 } from "../../ui/src/desktop_alerts.ts";
 import type { Ended } from "../../ui/src/dock.ts";
 import type { BellRow } from "../../ui/src/feed.ts";
@@ -106,19 +106,28 @@ const env = (over: Partial<AlertEnv> = {}): AlertEnv => ({
 });
 
 test("test_alerts_say_why_they_cannot_be_turned_on_and_read_on_only_when_granted", () => {
-  assert.equal(noAlerts(env()), null);
-  assert.equal(noAlerts(env({ permission: "default" })), null);
-  assert.match(noAlerts(env({ permission: null })) ?? "", /no notifications/);
-  assert.match(noAlerts(env({ secure: false })) ?? "", /https or localhost/);
-  assert.match(noAlerts(env({ permission: "denied" })) ?? "", /Blocked/);
-  assert.match(noAlerts(env({ broke: true })) ?? "", /cannot show notifications from a page/);
+  assert.equal(whyAlertsUnavailable(env()), null);
+  assert.equal(whyAlertsUnavailable(env({ permission: "default" })), null);
+  assert.match(whyAlertsUnavailable(env({ permission: null })) ?? "", /no notifications/);
+  assert.match(whyAlertsUnavailable(env({ secure: false })) ?? "", /https or localhost/);
+  assert.match(whyAlertsUnavailable(env({ permission: "denied" })) ?? "", /Blocked/);
+  assert.match(
+    whyAlertsUnavailable(env({ broke: true })) ?? "",
+    /cannot show notifications from a page/,
+  );
   // when several things are wrong, the reason that cannot be fixed on the page comes first
   assert.match(
-    noAlerts(env({ permission: null, secure: false, broke: true })) ?? "",
+    whyAlertsUnavailable(env({ permission: null, secure: false, broke: true })) ?? "",
     /no notifications/,
   );
-  assert.match(noAlerts(env({ secure: false, broke: true, permission: "denied" })) ?? "", /https/);
-  assert.match(noAlerts(env({ broke: true, permission: "denied" })) ?? "", /cannot show/);
+  assert.match(
+    whyAlertsUnavailable(env({ secure: false, broke: true, permission: "denied" })) ?? "",
+    /https/,
+  );
+  assert.match(
+    whyAlertsUnavailable(env({ broke: true, permission: "denied" })) ?? "",
+    /cannot show/,
+  );
 
   assert.equal(alertsOn(true, env()), true);
   assert.equal(alertsOn(false, env()), false);

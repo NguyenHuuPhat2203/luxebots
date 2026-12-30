@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMsg, PdfSpot } from "../../src/core/wire.ts";
+import type { ChannelMessage, PdfSpot } from "../../src/core/wire.ts";
 import type { Piece } from "../../ui/src/pdf_layout.ts";
 import { findIn, labelOf, threadsOf } from "../../ui/src/pdf_questions.ts";
 
@@ -13,7 +13,7 @@ const spot = (thread: string, file = "a.pdf"): PdfSpot => ({
   label: thread,
   quote: "",
 });
-const ask = (id: string, text: string, about?: PdfSpot, told = false): ChannelMsg => ({
+const ask = (id: string, text: string, about?: PdfSpot, told = false): ChannelMessage => ({
   type: "human",
   channel: C,
   text,
@@ -21,7 +21,7 @@ const ask = (id: string, text: string, about?: PdfSpot, told = false): ChannelMs
   ...(told ? { told: true } : {}),
   ...(about ? { about } : {}),
 });
-const trace = (kind: string, text = "", more: object = {}): ChannelMsg =>
+const trace = (kind: string, text = "", more: object = {}): ChannelMessage =>
   ({
     type: "trace",
     channel: C,
@@ -33,10 +33,10 @@ const trace = (kind: string, text = "", more: object = {}): ChannelMsg =>
     kind,
     text,
     ...more,
-  }) as ChannelMsg;
-const said = (text: string): ChannelMsg => ({ type: "notify", channel: C, text });
+  }) as ChannelMessage;
+const said = (text: string): ChannelMessage => ({ type: "notify", channel: C, text });
 /** Each question of `a.pdf` as [thread, words, state, answer, note]. */
-const rows = (msgs: ChannelMsg[], runs = false, queue?: Parameters<typeof threadsOf>[1]) =>
+const rows = (msgs: ChannelMessage[], runs = false, queue?: Parameters<typeof threadsOf>[1]) =>
   threadsOf(msgs, queue, C, "a.pdf", runs).flatMap((t) =>
     t.asked.map((a) => [t.spot.thread, a.ask, a.state, a.answer, a.note]),
   );

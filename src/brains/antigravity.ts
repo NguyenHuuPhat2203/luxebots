@@ -16,12 +16,18 @@ import {
   type BrainRequest,
   type BrainResult,
   newTraceEvent,
-  type Trace,
+  type TraceListener,
   type Usage,
 } from "../core/domain.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { which } from "../std/compat.ts";
-import { type Brain, BrainError, clipText, type Route, SNIPPET } from "./brain.ts";
+import {
+  type Brain,
+  BrainError,
+  clipText,
+  type ProviderRoute,
+  TRACE_SNIPPET_CHARS,
+} from "./brain.ts";
 import {
   CliBrain,
   conclude,
@@ -31,7 +37,7 @@ import {
   NO_USAGE,
   type Notes,
   named,
-  type Plan,
+  type ProcessPlan,
   parseEvent,
   READ_ONLY_NOTES,
   scrubbing,
@@ -59,7 +65,7 @@ const modelOf = (model: string): string =>
   model.startsWith("google/") ? model.slice("google/".length) : DEFAULT_MODEL;
 
 /** Google as `ByModel` routes to it: `google[/<model>]`, its sessions `google:<conversation>`; null: not on this server. */
-export const googleRoute = (brain: Brain | null): Route => ({
+export const googleRoute = (brain: Brain | null): ProviderRoute => ({
   name: "Google",
   owns: isGoogle,
   prefix: PREFIX,
@@ -72,7 +78,7 @@ export const googleRoute = (brain: Brain | null): Route => ({
  */
 function priced(model: string, usage: Usage): number {
   const [input, output] = GOOGLE_MODELS[model] ?? [0, 0];
-  return ((usage.input + usage.cache_read) * input + usage.output * output) / 1_000_000;
+  return ((usage.input + usage.cacheRead) * input + usage.output * output) / 1_000_000;
 }
 
 /** agy's notes: the read-only table, but it has a web tool to name (every URL tool is denied) and its stream input takes text only. */
@@ -100,7 +106,7 @@ export class AntigravityBrain extends CliBrain {
     this.secrets = secrets;
   }
 
-  protected override plan({ request, resume, prompt, tmp, trace }: Launch): Plan {
+  protected override plan({ request, resume, prompt, tmp, trace }: Launch): ProcessPlan {
     const key = this.secrets.get(GOOGLE_KEY);
     const model = modelOf(request.model);
     // The key reaches agy through its environment for this run only; the plan's login is agy's own.
@@ -113,7 +119,7 @@ export class AntigravityBrain extends CliBrain {
       env,
       stdin: `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`,
       scrub,
-      run: new Run(request.output_schema !== null, trace, scrub, key === null ? null : model),
+      run: new AgyFold(request.outputSchema !== null, trace, scrub, key === null ? null : model),
     };
   }
 
@@ -157,9 +163,9 @@ export class AntigravityBrain extends CliBrain {
       request.effort === "xhigh" || request.effort === "max" ? "high" : request.effort, // its most
     ];
     if (resume !== null) argv.push("--conversation", resume);
-    if (request.output_schema !== null) {
+    if (request.outputSchema !== null) {
       const schema = path.join(tmp, "schema.json");
-      writeFileSync(schema, JSON.stringify(request.output_schema), "utf8");
+      writeFileSync(schema, JSON.stringify(request.outputSchema), "utf8");
       argv.push("--json-schema", schema);
     }
     return argv;
@@ -202,22 +208,22 @@ interface AgyResult {
   structured_output?: unknown;
 }
 
-const asText = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v));
+const jsonText = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v));
 
 /** Folds the events of one run into a result, tracing the visible ones. */
-class Run implements Fold {
+class AgyFold implements Fold {
   private conversation: string | null = null;
   private result: AgyResult | null = null;
   private readonly said = new Map<number, string>(); // step -> the answer so far
   private readonly opened = new Set<number>(); // tool steps whose `tool_use` is traced
-  private readonly trace: Trace;
+  private readonly trace: TraceListener;
   private readonly structured: boolean;
   private readonly redact: (text: string) => string;
   private readonly priceModel: string | null; // null: the plan reports no price
 
   constructor(
     structured: boolean,
-    trace: Trace | undefined,
+    trace: TraceListener | undefined,
     redact: (text: string) => string,
     priceModel: string | null,
   ) {
@@ -250,7 +256,7 @@ class Run implements Fold {
         this.trace(
           newTraceEvent({
             kind: "tool_use",
-            text: JSON.stringify(input).slice(0, SNIPPET),
+            text: JSON.stringify(input).slice(0, TRACE_SNIPPET_CHARS),
             tool: s.tool_name ?? "",
             input,
             call,
@@ -259,12 +265,12 @@ class Run implements Fold {
       } else if (s.state === "DONE" || s.state === "ERROR") {
         const failed = s.state === "ERROR";
         const shown = failed ? info.error?.message : info.output;
-        const { text, ...clip } = clipText(shown == null ? "" : asText(shown), "head");
+        const { text, ...clip } = clipText(shown == null ? "" : jsonText(shown), "head");
         const input = {
-          ...(failed ? { is_error: true } : {}),
+          ...(failed ? { isError: true } : {}),
           ...(s.duration_seconds === undefined
             ? {}
-            : { duration_ms: Math.round(s.duration_seconds * 1000) }),
+            : { durationMs: Math.round(s.duration_seconds * 1000) }),
           ...clip,
         };
         this.trace(
@@ -291,7 +297,7 @@ class Run implements Fold {
     let error: string | null = null;
     if (r === null) error = tail || `agy exited with code ${code} without a result`;
     else if (r.status !== "SUCCESS")
-      error = this.redact(r.error ? asText(r.error) : String(r.status));
+      error = this.redact(r.error ? jsonText(r.error) : String(r.status));
     const response = r?.response ?? "";
     let structured: unknown = null;
     if (error === null && this.structured) {
@@ -300,7 +306,7 @@ class Run implements Fold {
         try {
           structured = JSON.parse(response);
         } catch {
-          error = `google returned no JSON: ${response.slice(0, SNIPPET)}`;
+          error = `google returned no JSON: ${response.slice(0, TRACE_SNIPPET_CHARS)}`;
         }
       }
     }
@@ -309,19 +315,19 @@ class Run implements Fold {
       ? {
           ...NO_USAGE,
           input: u.input_tokens || 0,
-          cache_read: u.cache_read_tokens || 0,
+          cacheRead: u.cache_read_tokens || 0,
           output: u.output_tokens || 0,
         }
       : NO_USAGE;
     // the plan reports no price: only a key's run is priced
     return conclude({
       trace: this.trace,
-      session_id: PREFIX + this.conversation,
+      sessionId: PREFIX + this.conversation,
       text: response,
       structured,
       error,
       usage,
-      cost_usd: this.priceModel === null ? 0.0 : priced(this.priceModel, usage),
+      costUsd: this.priceModel === null ? 0.0 : priced(this.priceModel, usage),
       ms,
     });
   }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "./Icon.tsx";
-import { call } from "../api.ts";
-import { ago, useDismiss } from "../shared.tsx";
+import { request } from "../api.ts";
+import { timeAgo, useDismiss } from "../shared.tsx";
 import type { Chat, FeatureSummary, Hit } from "../../../src/core/wire.ts";
 
 /** The snippet with each match in <mark> (case-insensitive, any script). */
@@ -39,7 +39,7 @@ export default function Search(p: {
     if (text.length < 2) return setHits([]);
     let stale = false;
     const t = setTimeout(async () => {
-      const r = await call<Hit[]>(`/api/search?q=${encodeURIComponent(text)}`);
+      const r = await request<Hit[]>(`/api/search?q=${encodeURIComponent(text)}`);
       if (r.ok && !stale) setHits(r.body);
     }, 250);
     return () => {
@@ -92,7 +92,7 @@ export default function Search(p: {
                 >
                   <span>{marked(h.text, q.trim())}</span>
                   <small>{where(h)}</small>
-                  {h.at && <time>{ago(h.at)}</time>}
+                  {h.at && <time>{timeAgo(h.at)}</time>}
                 </button>
               </li>
             ))}

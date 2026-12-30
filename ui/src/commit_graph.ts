@@ -6,9 +6,9 @@ import type { GitCommit, GitRef } from "../../src/core/wire.ts";
 const OWN = 6;
 
 /** A line of one row of the graph, from a lane at its top or its dot to a lane at its bottom or its dot (`null`: the dot). */
-export type Line = { from: number | null; to: number | null; hue: number };
+export type GraphEdge = { from: number | null; to: number | null; hue: number };
 /** A commit's row: the lane its dot is in, and the lines that pass, reach or leave it. */
-export type GraphRow = { lane: number; hue: number; lines: Line[]; lanes: number };
+export type GraphRow = { lane: number; hue: number; lines: GraphEdge[]; lanes: number };
 
 /** How many colours there are (`--g0` … in git.css): the first is the newest commit's line's own, the lanes beside it take
  *  turns with the others. */
@@ -32,7 +32,7 @@ export function graphRows(commits: readonly GitCommit[]): GraphRow[] {
     const waiting = lanes.findIndex((l) => l?.id === c.id);
     const lane = waiting < 0 ? free() : waiting;
     const hue = lanes[lane]?.hue ?? fresh();
-    const lines: Line[] = [];
+    const lines: GraphEdge[] = [];
     const width = Math.max(lanes.length, lane + 1);
     for (const [i, l] of lanes.entries()) {
       if (l === null) continue;
@@ -69,7 +69,7 @@ export const laneAt = (lane: number, s: Scale) => s.lane / 2 + 2 + lane * s.lane
 
 /** A line of a row as an SVG path: straight down its lane, or between its lane and the dot (in the lane `dot`) along the
  *  row's middle, with a round corner. */
-export function linePath(l: Line, dot: number, s: Scale): string {
+export function linePath(l: GraphEdge, dot: number, s: Scale): string {
   const mid = s.row / 2;
   const a = laneAt(l.from ?? dot, s);
   const b = laneAt(l.to ?? dot, s);

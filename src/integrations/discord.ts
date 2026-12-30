@@ -3,8 +3,8 @@
  * resume) over the platform WebSocket, and the cut of a reply into 2000-character
  * messages. The token is the secret (whoever holds it is the bot): it stays out of every error.
  */
-import { type Json, OSError, reason } from "../std/compat.ts";
-import { backoff, CALL_TIMEOUT_MS, jsonCall, pause, readCapped } from "../std/web_call.ts";
+import { type Json, networkFailureText, OperatingSystemError } from "../std/compat.ts";
+import { backoff, CALL_TIMEOUT_MS, jsonCall, readCapped, sleepQuietly } from "../std/web_call.ts";
 
 const API = "https://discord.com/api/v10";
 const GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
@@ -69,7 +69,8 @@ export class Rest {
       signal,
       retryAfter: (_, said) => Number(said.retry_after ?? 1),
     });
-    if (!res.ok) throw new OSError(`Discord answered ${res.status} ${json.message ?? ""}`.trim());
+    if (!res.ok)
+      throw new OperatingSystemError(`Discord answered ${res.status} ${json.message ?? ""}`.trim());
     return text ? json : undefined;
   }
 
@@ -86,7 +87,7 @@ export class Rest {
       if (!res.ok) throw new Error(res.statusText);
       return await readCapped(res, limit);
     } catch (e) {
-      throw new OSError(`Discord file not downloaded: ${reason(e)}`);
+      throw new OperatingSystemError(`Discord file not downloaded: ${networkFailureText(e)}`);
     }
   }
 }
@@ -173,7 +174,7 @@ export class Gateway {
       if (NOT_RESUMABLE.has(code)) this.forget();
       if (this.invalid) {
         this.invalid = false; // Discord asks for 1-5 s before identifying again
-        await pause(this.invalidMs + Math.random() * 4 * this.invalidMs, signal);
+        await sleepQuietly(this.invalidMs + Math.random() * 4 * this.invalidMs, signal);
       }
       await backoff(this.backoff, this.failures, signal);
       this.failures++;

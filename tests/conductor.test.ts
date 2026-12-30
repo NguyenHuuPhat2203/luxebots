@@ -13,9 +13,9 @@ import {
   type BrainResult,
   newBrainResult,
   Role,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
 import { Settings } from "../src/core/settings.ts";
 import { type ChatHold, Conductor, chatHolder, taskHolder } from "../src/orchestrator/conductor.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
@@ -25,7 +25,7 @@ import { EventStore, Links } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";
 import { sleep } from "../src/std/aio.ts";
 import { lobbyDeps, noWait, tmpDir } from "./support/helpers.ts";
-import { CHAT, chatEnv } from "./support/writer.ts";
+import { CHAT, writerLobby } from "./support/writer.ts";
 
 const signal = new AbortController().signal;
 
@@ -215,11 +215,11 @@ class Writing extends FakeBrain {
     this.writes = writes;
   }
 
-  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
-    if (request.before_write) {
+  override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
+    if (request.beforeWrite) {
       for (const [name, text] of Object.entries(this.writes.shift() ?? {})) {
         const file = path.join(this.repo, name);
-        const no = request.before_write(file);
+        const no = request.beforeWrite(file);
         if (no !== null) {
           this.refused.push(no);
           continue;
@@ -231,17 +231,17 @@ class Writing extends FakeBrain {
   }
 }
 
-const result = (session_id: string, structured: unknown): BrainResult =>
-  newBrainResult({ session_id, text: "", structured });
+const result = (sessionId: string, structured: unknown): BrainResult =>
+  newBrainResult({ sessionId, text: "", structured });
 const SPEC = {
   title: "Export",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 const PLAN = {
   tasks: [
-    { id: "api", role: "software-engineer", instruction: "api", depends_on: [], files: ["api.py"] },
+    { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
   ],
 };
 const CHANGE = { status: "changed", summary: "done" };
@@ -334,7 +334,7 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
 
 test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_while_another_job_writes_run_again", async () => {
   {
-    const env = chatEnv(); // no checks: every change waits for a human
+    const env = writerLobby(); // no checks: every change waits for a human
     env.put("x.ts", "old\n");
     await env.turn({ "x.ts": "from web:1\n" });
     env.brain.script = { "x.ts": "from web:2\n", "y.ts": "y\n" };
@@ -364,7 +364,7 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_
       "-e",
       "process.exit(require('fs').existsSync('ok') ? 0 : 1)",
     ]);
-    writeFileSync(path.join(repo, FILE), `[checks.ok]\nrun = ${ok}\n`, "utf-8");
+    writeFileSync(path.join(repo, CHECKS_FILE), `[checks.ok]\nrun = ${ok}\n`, "utf-8");
     const conductor = new Conductor();
     const tmp = tmpDir();
     const runner = new AgentRunner({

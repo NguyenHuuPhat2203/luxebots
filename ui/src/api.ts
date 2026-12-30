@@ -1,7 +1,7 @@
 // How the page talks to the server: pure, no React, so the transcript's history load (feed.ts) and node's tests use it too.
 import type { PdfSpot } from "../../src/core/wire.ts";
 import { PDF, type Pic } from "./composer.ts";
-import type { Mode, Place } from "./types.ts";
+import type { Mode, TaskLocation } from "./types.ts";
 
 /** A request init that sends `body` as JSON with `method`. */
 export const jsonInit = (method: string, body: unknown): RequestInit => ({
@@ -12,14 +12,18 @@ export const jsonInit = (method: string, body: unknown): RequestInit => ({
 
 /** What a request came to: its JSON body, or why it has none: the server's `error`, else `error <status>`, else that
  *  the server did not answer (`status` 0). `status` lets a caller act on 401, 403 or 404. */
-export type Called<T> = { ok: true; body: T } | { ok: false; error: string; status: number };
+export type CallResult<T> = { ok: true; body: T } | { ok: false; error: string; status: number };
 
-let asking = 0;
+let requestsInFlight = 0;
 
 /** Resolves once the page has asked the server for nothing for a moment, and no later than after `most` ms. */
-export async function quiet(most: number): Promise<void> {
+export async function untilRequestsSettle(most: number): Promise<void> {
   const end = performance.now() + most;
-  for (let calm = 0; calm < 2 && performance.now() < end; calm = asking > 0 ? 0 : calm + 1) {
+  for (
+    let calm = 0;
+    calm < 2 && performance.now() < end;
+    calm = requestsInFlight > 0 ? 0 : calm + 1
+  ) {
     await new Promise((go) => setTimeout(go, 20)); // what came is drawn meanwhile, and may ask for more
   }
 }
@@ -27,12 +31,12 @@ export async function quiet(most: number): Promise<void> {
 /** The one way the page talks to the server (the SSE stream and the SVG assets apart): it never throws, and a refusal,
  *  a plain-text 500 and a dead server all come back as `{ ok: false, error, status }` for the caller to show or act on.
  *  `T` is the body the route promises; `get` is the fetch to use (a test's). */
-export async function call<T = Record<string, unknown>>(
+export async function request<T = Record<string, unknown>>(
   url: string,
   init?: RequestInit,
   get: typeof fetch = fetch,
-): Promise<Called<T>> {
-  asking++;
+): Promise<CallResult<T>> {
+  requestsInFlight++;
   try {
     const r = await get(url, init);
     const body = await r.json().catch(() => undefined);
@@ -45,7 +49,7 @@ export async function call<T = Record<string, unknown>>(
   } catch {
     return { ok: false, error: "The server did not answer.", status: 0 };
   } finally {
-    asking--;
+    requestsInFlight--;
   }
 }
 
@@ -61,26 +65,26 @@ export class Latest {
 
 /** POST `body` as JSON. */
 export const post = <T = Record<string, unknown>>(url: string, body: unknown) =>
-  call<T>(url, jsonInit("POST", body));
+  request<T>(url, jsonInit("POST", body));
 
 /** How a line reaches a chat whose developer works: `steer` goes into the running turn (it starts one when none runs),
  *  `follow_up` waits for the turn to end. `id` is the client's own: `delivered` and the transcript's line name it. `about`: the part of a PDF it asks about. */
-export type Sending = { kind?: "steer" | "follow_up"; id?: string; about?: PdfSpot };
+export type DeliveryMode = { kind?: "steer" | "follow_up"; id?: string; about?: PdfSpot };
 
 /** The body of POST /api/lobby: a line typed in `chat`, the model and effort picked, who a new task goes to and where it works, and its images and PDFs (an image's `name` stays in the browser). */
 export const lobbyBody = (
   text: string,
   chat: string,
-  pick: { model: string; effort: string; mode?: Mode; place?: Place },
+  pick: { model: string; effort: string; mode?: Mode; place?: TaskLocation },
   images: readonly Pic[] = [],
-  sending: Sending = {},
+  sending: DeliveryMode = {},
 ) => ({
   text,
   chat,
   ...pick,
   ...(images.length && {
-    images: images.map(({ media_type, data, name }) =>
-      media_type === PDF ? { media_type, data, name } : { media_type, data },
+    images: images.map(({ mediaType, data, name }) =>
+      mediaType === PDF ? { mediaType, data, name } : { mediaType, data },
     ),
   }),
   ...(sending.kind && { kind: sending.kind }),

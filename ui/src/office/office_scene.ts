@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Chibi, plate, type Pose } from "./chibi";
 import type { Action, Cue, Label } from "./director";
-import { fmtDur } from "../blocks.ts";
+import { formatDuration } from "../blocks.ts";
 import { colorFor } from "./colors";
 import { AISLE, BACK, buildWorld, type P, type Spot, type World } from "./world";
 
@@ -58,7 +58,7 @@ const AT = new THREE.Vector3(0.4, 0.4, 0),
 
 /** The office in WebGL with a 2D canvas over it for the labels (crisp text, and a label that would
  *  cover another moves up). Cues queue per figure; one loop advances the queues and draws both. */
-export class Stage {
+export class OfficeScene {
   private readonly world: World = buildWorld();
   private readonly figures = new Map<string, Fig>();
   private readonly renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -184,7 +184,7 @@ export class Stage {
       f.chibi.setLabel(
         f.label.since === undefined
           ? f.label.text
-          : `${f.label.text} · ${fmtDur(Date.now() - f.label.since)}`,
+          : `${f.label.text} · ${formatDuration(Date.now() - f.label.since)}`,
       );
     else if (!f.label) f.chibi.setLabel(null);
   }

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { type Stack, stacks } from "../canvas_view.ts";
 import type { Draft } from "../composer.ts";
-import { ago } from "../shared.tsx";
+import { timeAgo } from "../shared.tsx";
 import type { Figures } from "../useFigures.ts";
 import { useStoredText } from "../useStored.ts";
 import { ChartPicture } from "./Chart.tsx";
@@ -117,7 +117,7 @@ function Tile(p: {
         )}
         <b>{last.title}</b>
         <small>
-          {[versions.length > 1 && `${versions.length} versions`, ago(last.at), of]
+          {[versions.length > 1 && `${versions.length} versions`, timeAgo(last.at), of]
             .filter(Boolean)
             .join(" · ")}
         </small>

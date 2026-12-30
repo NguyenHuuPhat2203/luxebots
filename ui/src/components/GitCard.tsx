@@ -2,14 +2,14 @@
 import { useState } from "react";
 import type { GitProvider, GitStatus } from "../../../src/core/wire.ts";
 import { HOSTS, shipsThrough } from "../git_hosts.ts";
-import { type Run, TabStatus, useCard, useRun } from "../shared.tsx";
+import { type CardAction, TabStatus, useCard, useRun } from "../shared.tsx";
 import FieldForm from "./FieldForm.tsx";
 import GitConnect from "./GitConnect.tsx";
 
-type Section = { data: GitStatus; ctl: Run };
+type CardSectionProps = { data: GitStatus; ctl: CardAction };
 
 /** What shipping asks of a repo's remote: its name for a merge request on its host. */
-const requestOf = (data: GitStatus) =>
+const mergeRequestWord = (data: GitStatus) =>
   data.remote ? HOSTS[data.remote.provider].request : "request to merge";
 
 /** Git hosting: this repo's remote and whether features ship there, the hosts (no token ever comes back from GET
@@ -55,7 +55,7 @@ export default function GitCard() {
 function RepoLine({ data }: { data: GitStatus }) {
   const { remote } = data;
   const at = shipsThrough(data);
-  const request = requestOf(data);
+  const request = mergeRequestWord(data);
   const state = !remote ? "none" : at ? "ready" : "wait";
   return (
     <p className="git-repo" data-state={state}>
@@ -66,7 +66,7 @@ function RepoLine({ data }: { data: GitStatus }) {
         </>
       ) : (
         <>
-          <code>{remote.project_path}</code> on {HOSTS[remote.provider].name}
+          <code>{remote.projectPath}</code> on {HOSTS[remote.provider].name}
           <small>
             {!at
               ? `Connect ${HOSTS[remote.provider].name} to ship features here as ${request}s.`
@@ -81,7 +81,7 @@ function RepoLine({ data }: { data: GitStatus }) {
 }
 
 /** The hosts, each with its Connect, New token and Disconnect, and the panel that connects the one that is open. */
-function Hosts({ data, ctl, reload }: Section & { reload: () => void }) {
+function Hosts({ data, ctl, reload }: CardSectionProps & { reload: () => void }) {
   const { busy, run, label } = ctl;
   const { remote } = data;
   const [open, setOpen] = useState<GitProvider | null | undefined>(undefined);
@@ -162,9 +162,9 @@ function Hosts({ data, ctl, reload }: Section & { reload: () => void }) {
 }
 
 /** Once a host is connected: whether features ship, the repo bot, and how often merges are looked for. */
-function Shipping({ data, ctl }: Section) {
+function Shipping({ data, ctl }: CardSectionProps) {
   const { busy, run, label } = ctl;
-  const request = requestOf(data);
+  const request = mergeRequestWord(data);
   return (
     <>
       <label>
@@ -190,7 +190,7 @@ function Shipping({ data, ctl }: Section) {
         requests, a fix round. The bot acts as your token's account, answers only people who can
         write to the project, and every gate stays yours.
       </p>
-      <p className="note">luxebots looks for merged requests every {data.poll_interval_s} s.</p>
+      <p className="note">luxebots looks for merged requests every {data.pollIntervalS} s.</p>
       <FieldForm
         fields={[
           {

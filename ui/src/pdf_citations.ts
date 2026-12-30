@@ -1,6 +1,6 @@
 // The pages of a PDF that an answer names ("page 5", "pages 4 and 5", "trang 5"), found in its Markdown tree, each with the
 // words quoted near it: pure, node checks it (tests/ui/pdf_citations.test.ts).
-import { type Block, type Inline, plain } from "./markdown.ts";
+import { type MarkdownBlock, type Inline, inlineText } from "./markdown.ts";
 
 const NUMBER = /\d{1,4}(?![\p{L}\d]|[.,]\d)/u.source;
 /** One page, or for a word that says there are more, a list. A page "of other.pdf" is not one of this PDF. */
@@ -27,13 +27,13 @@ function quotesNear(all: string, from: number, to: number): string[] {
 
 /** The words of one paragraph with the pages they name as nodes of their own. `last`: how many pages the PDF has. */
 function inWords(nodes: Inline[], last: number): Inline[] {
-  const all = plain(nodes);
+  const all = inlineText(nodes);
   let at = 0;
   const walk = (ns: Inline[]): Inline[] =>
     ns.flatMap((n): Inline[] => {
       const from = at;
       if (n.t === "strong" || n.t === "em" || n.t === "del") return [{ ...n, c: walk(n.c) }];
-      at += plain([n]).length;
+      at += inlineText([n]).length;
       if (n.t !== "text") return [n];
       const out: Inline[] = [];
       let done = 0;
@@ -59,8 +59,8 @@ function inWords(nodes: Inline[], last: number): Inline[] {
 }
 
 /** The blocks of an answer with the pages they name as nodes of their own; code and links stay as they are. */
-export function withPages(blocks: Block[], last: number): Block[] {
-  return blocks.map((b): Block => {
+export function withPages(blocks: MarkdownBlock[], last: number): MarkdownBlock[] {
+  return blocks.map((b): MarkdownBlock => {
     if (b.t === "p" || b.t === "heading") return { ...b, c: inWords(b.c, last) };
     if (b.t === "quote") return { ...b, blocks: withPages(b.blocks, last) };
     if (b.t === "list") {

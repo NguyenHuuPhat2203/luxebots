@@ -17,9 +17,9 @@ import {
   newHarnessTool,
   Role,
   Toolkit,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
@@ -28,7 +28,7 @@ import * as checks from "../src/repo/checks.ts";
 import { featureCommands } from "../src/server/commands/features.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { ASK, NO_TOOLS } from "../src/server/editor/tools.ts";
-import { Event, sleep } from "../src/std/aio.ts";
+import { Latch, sleep } from "../src/std/aio.ts";
 import {
   answeringOf,
   contextFor,
@@ -37,24 +37,24 @@ import {
   newLobby,
   noWait,
   tmpDir,
-  WEB,
+  WEB_OWNER_CALL,
 } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 const PLAN = {
   tasks: [
-    { id: "api", role: "software-engineer", instruction: "api", depends_on: [], files: ["api.py"] },
-    { id: "model", role: "ai-engineer", instruction: "model", depends_on: [], files: ["model.py"] },
+    { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
+    { id: "model", role: "ai-engineer", instruction: "model", dependsOn: [], files: ["model.py"] },
     {
       id: "screen",
       role: "ui-engineer",
       instruction: "ui",
-      depends_on: ["api"],
+      dependsOn: ["api"],
       files: ["ui.tsx"],
     },
   ],
@@ -65,7 +65,7 @@ const ROUTE = {
   model: "sonnet",
   effort: "medium",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
@@ -73,19 +73,19 @@ const PLAN_TASK = {
   id: "api",
   role: "software-engineer",
   instruction: "api",
-  depends_on: [],
+  dependsOn: [],
   files: ["api.py"],
 };
 
 function result(structured: unknown, init: Partial<BrainResult> = {}): BrainResult {
-  return newBrainResult({ session_id: "s", text: "", structured, ...init });
+  return newBrainResult({ sessionId: "s", text: "", structured, ...init });
 }
 
 test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_the_pick_and_ask_mode_answers_but_never_starts_a_feature", async () => {
   {
     const brain = new FakeBrain(
-      result(ROUTE, { session_id: "s-r" }),
-      newBrainResult({ session_id: "s-dev", text: "done" }),
+      result(ROUTE, { sessionId: "s-r" }),
+      newBrainResult({ sessionId: "s-dev", text: "done" }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -118,9 +118,9 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
     settings.set("business-analyst", "opus", "high");
     settings.set("software-engineer", "haiku");
     const brain = new FakeBrain(
-      result(ROUTE, { session_id: "s-r" }),
-      newBrainResult({ session_id: "s-dev", text: "hi" }),
-      result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
+      result(ROUTE, { sessionId: "s-r" }),
+      newBrainResult({ sessionId: "s-dev", text: "hi" }),
+      result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
     );
     const sessions = new InMemorySessionStore();
     const human = new FakeChatHumans();
@@ -150,7 +150,7 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
     assert.equal(ba.effort, "high");
   }
   {
-    const brain = new FakeBrain(result({ ...ROUTE, flow: "start" }, { session_id: "s-r" }));
+    const brain = new FakeBrain(result({ ...ROUTE, flow: "start" }, { sessionId: "s-r" }));
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
     const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
@@ -161,7 +161,7 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
 
     assert.deepEqual(orch.featureIds(), []);
     assert.ok((human.notices.at(-1) as [string, string])[1].includes("Agent mode"));
-    const crew = new FakeBrain(newBrainResult({ session_id: "s", text: "ok" }));
+    const crew = new FakeBrain(newBrainResult({ sessionId: "s", text: "ok" }));
     const dev = new DeveloperAgent(crew, sessions, { kit: ASK });
     assert.deepEqual(dev.tools, [
       "Read",
@@ -183,9 +183,9 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
     const log: string[] = [];
 
     class Slow extends FakeBrain {
-      override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
+      override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
         const r = await super.run(request, trace);
-        if (request.claude_code) {
+        if (request.claudeCode) {
           // the developer, not the router
           log.push(`start ${request.instruction}`);
           await sleep(10);
@@ -196,8 +196,8 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
     }
 
     const turn = [
-      result(ROUTE, { session_id: "s-r" }),
-      newBrainResult({ session_id: "s-dev", text: "done" }),
+      result(ROUTE, { sessionId: "s-r" }),
+      newBrainResult({ sessionId: "s-dev", text: "done" }),
     ];
     const brain = new Slow(...turn, ...turn, ...turn);
     const human = new FakeChatHumans();
@@ -217,13 +217,13 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
     // While a chat's developer works (web or VS Code), what the human types goes to it; what
     // it has not read by the end of its run is the chat's next turn, within this one.
     class Listening extends FakeBrain {
-      atWork = new Event();
-      go = new Event();
+      atWork = new Latch();
+      go = new Latch();
       heard: string[] = [];
 
-      override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
+      override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
         const r = await super.run(request, trace);
-        if (request.claude_code) {
+        if (request.claudeCode) {
           // the developer, not the router
           this.atWork.set();
           if (request.instruction === "fix the login") {
@@ -238,8 +238,8 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
     }
 
     const turn = [
-      result(ROUTE, { session_id: "s-r" }),
-      newBrainResult({ session_id: "s-dev", text: "done" }),
+      result(ROUTE, { sessionId: "s-r" }),
+      newBrainResult({ sessionId: "s-dev", text: "done" }),
     ];
     const brain = new Listening(...turn, ...turn, ...turn, ...turn);
     const human = new FakeChatHumans();
@@ -257,8 +257,8 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
     told.push(steering.tell("web:1", "and add a test")); // never read by this run
     brain.go.set();
     await orch.waitIdle();
-    brain.atWork = new Event();
-    brain.go = new Event();
+    brain.atWork = new Latch();
+    brain.go = new Latch();
     lobby.say("rename it", { chat: "vscode:1" });
     await brain.atWork.wait();
     told.push(steering.tell("vscode:1", "and the tests"));
@@ -267,7 +267,7 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
 
     assert.deepEqual(told, [false, true, true, true]);
     assert.deepEqual(brain.heard, ["use the new endpoint"]);
-    const developer = brain.requests.filter((r) => r.claude_code).map((r) => r.instruction);
+    const developer = brain.requests.filter((r) => r.claudeCode).map((r) => r.instruction);
     assert.deepEqual(developer, ["fix the login", "and add a test", "rename it", "and the tests"]);
   }
 });
@@ -284,7 +284,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
       " console.log('try', n, 'took', Number(process.hrtime.bigint() % 997n), 'ms');" +
       " process.exit(n === '2' ? 0 : 1)";
     const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", code]);
-    writeFileSync(path.join(repo, FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
+    writeFileSync(path.join(repo, CHECKS_FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
 
     /** Each time the hook sends the developer back, it writes its next try. */
     class Fixing extends FakeBrain {
@@ -296,8 +296,8 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
         this.tries = tries;
       }
 
-      override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
-        const stop = request.before_stop;
+      override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
+        const stop = request.beforeStop;
         if (stop) {
           for (const n of this.tries) {
             writeFileSync(path.join(repo, "n.txt"), n, "utf-8");
@@ -313,8 +313,8 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
     async function turn(tries: string[]): Promise<[string[], string]> {
       const brain = new Fixing(
         tries,
-        result(ROUTE, { session_id: "s-r" }),
-        newBrainResult({ session_id: "s-dev", text: "done" }),
+        result(ROUTE, { sessionId: "s-r" }),
+        newBrainResult({ sessionId: "s-dev", text: "done" }),
       );
       const human = new FakeChatHumans();
       const sessions = new InMemorySessionStore();
@@ -354,14 +354,14 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
     const argv = (code: string) =>
       JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", code]);
     const hang = "require('fs').writeFileSync('started.txt', '1'); setInterval(() => {}, 1000)";
-    writeFileSync(path.join(repo, FILE), `[checks.hang]\nrun = ${argv(hang)}\n`, "utf-8");
+    writeFileSync(path.join(repo, CHECKS_FILE), `[checks.hang]\nrun = ${argv(hang)}\n`, "utf-8");
 
     class Checking extends FakeBrain {
       ended: unknown = null;
 
-      override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
+      override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
         try {
-          await request.before_stop?.(true);
+          await request.beforeStop?.(true);
         } catch (e) {
           this.ended = e;
           throw e;
@@ -370,7 +370,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
       }
     }
 
-    const brain = new Checking(result(ROUTE, { session_id: "s-r" }));
+    const brain = new Checking(result(ROUTE, { sessionId: "s-r" }));
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
     const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
@@ -400,8 +400,8 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     // A big feature goes into the flow; a later "ok" for the waiting gate approves it,
     // "no, ..." rejects it with the human's words as the reason. The router sees the gates.
     const brain = new FakeBrain(
-      result({ ...ROUTE, flow: "start" }, { session_id: "s-r1" }),
-      result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
+      result({ ...ROUTE, flow: "start" }, { sessionId: "s-r1" }),
+      result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -414,12 +414,12 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     assert.equal(orch.featureIds().length, 1);
     brain.queue(
       result(
-        { ...ROUTE, flow: "decide", feature_id: fid, approved: false, reason: "add a logout too" },
-        { session_id: "s-r2" },
+        { ...ROUTE, flow: "decide", featureId: fid, approved: false, reason: "add a logout too" },
+        { sessionId: "s-r2" },
       ),
-      result(SPEC, { session_id: "s-ba2", cost_usd: 0.1 }),
-      result({ ...ROUTE, flow: "decide", feature_id: fid, approved: true }, { session_id: "s-r3" }),
-      result(PLAN, { session_id: "s-plan", cost_usd: 0.1 }),
+      result(SPEC, { sessionId: "s-ba2", costUsd: 0.1 }),
+      result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r3" }),
+      result(PLAN, { sessionId: "s-plan", costUsd: 0.1 }),
     );
     await lobby.say("no, add a logout too", { chat: "vscode:1" }).promise;
     await orch.waitIdle();
@@ -427,7 +427,7 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     await orch.waitIdle();
 
     const route2 = brain.requests[2];
-    assert.ok(route2.system_prompt.includes(fid) && route2.system_prompt.includes("gate spec")); // router sees it
+    assert.ok(route2.systemPrompt.includes(fid) && route2.systemPrompt.includes("gate spec")); // router sees it
     assert.ok(brain.requests[3].instruction.includes("add a logout too")); // the BA redoes with the reason
     assert.equal(orch.feature(fid).state, State.PLAN_GATE); // spec approved, plan drafted
     const notes = human.notices.filter(([c]) => c === "vscode:1").map(([, t]) => t);
@@ -441,10 +441,10 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     const start = { ...ROUTE, flow: "start" };
     const plan = { tasks: [PLAN_TASK] };
     const brain = new FakeBrain(
-      result(start, { session_id: "s-r1" }),
-      result(SPEC, { session_id: "s-ba1", cost_usd: 0.1 }),
-      result(start, { session_id: "s-r2" }),
-      result(SPEC, { session_id: "s-ba2", cost_usd: 0.1 }),
+      result(start, { sessionId: "s-r1" }),
+      result(SPEC, { sessionId: "s-ba1", costUsd: 0.1 }),
+      result(start, { sessionId: "s-r2" }),
+      result(SPEC, { sessionId: "s-ba2", costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -469,15 +469,15 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     }
     const [b, a] = links.features("web:1"); // latest first
     const ok = { ...ROUTE, flow: "decide", approved: true };
-    brain.queue(result({ ...ok, feature_id: b }, { session_id: "s-r3" }));
+    brain.queue(result({ ...ok, featureId: b }, { sessionId: "s-r3" }));
     await lobby.say("ok", { chat: "web:1" }).promise;
     await orch.waitIdle();
     assert.deepEqual(new Set([a, b].map((f) => orch.feature(f).state)), new Set([State.SPEC_GATE]));
     assert.ok((human.notices.at(-1) as [string, string])[1].startsWith("Which gate?"));
     brain.queue(
-      result({ ...ok, feature_id: a }, { session_id: "s-r4" }),
-      result(plan, { session_id: "s-plan", cost_usd: 0.1 }),
-      result(plan, { session_id: "s-plan2", cost_usd: 0.1 }),
+      result({ ...ok, featureId: a }, { sessionId: "s-r4" }),
+      result(plan, { sessionId: "s-plan", costUsd: 0.1 }),
+      result(plan, { sessionId: "s-plan2", costUsd: 0.1 }),
     );
     await lobby.say(`ok ${a}`, { chat: "web:1" }).promise;
     await orch.waitIdle();
@@ -487,9 +487,9 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
       [featureCommands(answeringOf(orch, lobby, human), contextFor(brain, human, orch), () => {})],
       say,
     );
-    await commands.run(`/approve ${b}`, { ...WEB, chat: "web:1" });
+    await commands.run(`/approve ${b}`, { ...WEB_OWNER_CALL, chat: "web:1" });
     await orch.waitIdle();
-    await commands.run(`/reject ${b}`, { ...WEB, chat: "web:9" }); // it now waits at the plan gate
+    await commands.run(`/reject ${b}`, { ...WEB_OWNER_CALL, chat: "web:9" }); // it now waits at the plan gate
 
     assert.equal(orch.feature(b).state, State.PLANNING); // plan sent back, by the command
     assert.equal(said[0], `feature ${b} spec approved`);
@@ -498,8 +498,8 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
   }
   {
     const brain = new FakeBrain(
-      result({ ...ROUTE, flow: "start" }, { session_id: "s-r1" }),
-      result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
+      result({ ...ROUTE, flow: "start" }, { sessionId: "s-r1" }),
+      result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -518,7 +518,7 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     const [fid] = links.features("discord:7");
     assert.equal(orch.feature(fid).state, State.SPEC_GATE);
     brain.queue(
-      result({ ...ROUTE, flow: "decide", feature_id: fid, approved: true }, { session_id: "s-r2" }),
+      result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r2" }),
     );
     await lobby.say("u1: ok", { chat: "discord:7", seat: "member" }).promise;
     await orch.waitIdle();
@@ -552,9 +552,9 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
     });
     const oneTask = { tasks: [PLAN.tasks[0]] };
     const brain = new FakeBrain(
-      result({ ...ROUTE, flow: "start" }, { session_id: "s-r" }),
-      result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
-      result(oneTask, { session_id: "s-plan", cost_usd: 0.1 }),
+      result({ ...ROUTE, flow: "start" }, { sessionId: "s-r" }),
+      result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
+      result(oneTask, { sessionId: "s-plan", costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -577,8 +577,8 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
     assert.equal(await orch.decide(fid, true), "spec approved"); // on the web card
     await orch.waitIdle();
     brain.queue(
-      result({ ...ROUTE, flow: "decide", feature_id: fid, approved: true }, { session_id: "s-r2" }),
-      result(CHANGE, { session_id: "s-se", cost_usd: 0.1 }),
+      result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r2" }),
+      result(CHANGE, { sessionId: "s-se", costUsd: 0.1 }),
     );
     await lobby.say("ok", { chat: "vscode:1", kit }).promise; // the editor approves the plan
     await orch.waitIdle();
@@ -608,9 +608,9 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
       { Read: ["read_file"], Glob: [], Grep: [], Edit: [], Write: [] },
     );
     const brain = new FakeBrain(
-      result({ ...ROUTE, flow: "start" }, { session_id: "s-r" }),
-      result(SPEC, { session_id: "s-ba", cost_usd: 0.1 }),
-      result({ tasks: [PLAN_TASK] }, { session_id: "s-plan", cost_usd: 0.1 }),
+      result({ ...ROUTE, flow: "start" }, { sessionId: "s-r" }),
+      result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
+      result({ tasks: [PLAN_TASK] }, { sessionId: "s-plan", costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -630,9 +630,9 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
     assert.equal(await orch.decide(fid, true), "spec approved"); // on the web card
     await orch.waitIdle();
     brain.queue(
-      result({ ...ROUTE, flow: "decide", feature_id: fid, approved: true }, { session_id: "s-r2" }),
-      result(CHANGE, { session_id: "s-se", cost_usd: 0.1 }),
-      result({ ...ROUTE, flow: "start" }, { session_id: "s-r3" }),
+      result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r2" }),
+      result(CHANGE, { sessionId: "s-se", costUsd: 0.1 }),
+      result({ ...ROUTE, flow: "start" }, { sessionId: "s-r3" }),
     );
     await lobby.say("ok", { chat: "vscode:1", kit: NO_TOOLS }).promise; // typed in the web UI
     await orch.waitIdle();

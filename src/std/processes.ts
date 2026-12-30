@@ -5,10 +5,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { cpus, freemem, totalmem } from "node:os";
 import type { UsageBody, UsageRow } from "../core/wire.ts";
-import { exec } from "./proc.ts";
+import { runToEnd } from "./proc.ts";
 
 /** One process of the machine: `ms`, the CPU time it has used so far; `ram` in bytes. */
-export interface Proc {
+export interface ProcessInfo {
   readonly pid: number;
   readonly parent: number;
   readonly ram: number;
@@ -31,13 +31,13 @@ const LISTER = [
   '[Console]::Out.Write("`t`n");[Console]::Out.Flush()}',
 ].join("\n");
 
-const asProc = (line: string): Proc => {
+const asProc = (line: string): ProcessInfo => {
   const [pid, parent, ram, ms, ...rest] = line.split("\t");
   return { pid: +pid, parent: +parent, ram: +ram, ms: +ms, line: rest.join(" ") };
 };
 
 /** `[[dd-]hh:]mm:ss[.cc]` of `ps` in milliseconds. */
-export function psTime(t: string): number {
+export function psTimeToMs(t: string): number {
   const [clock, days = "0"] = t.split("-").reverse();
   const s = clock.split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
   return Math.round((Number(days) * 86_400 + s) * 1000);
@@ -48,16 +48,16 @@ class Lister {
   private child: ChildProcess | null = null;
   private idle: NodeJS.Timeout | undefined;
 
-  async list(): Promise<Proc[]> {
+  async list(): Promise<ProcessInfo[]> {
     return process.platform === "win32" ? this.windows() : posix();
   }
 
-  private windows(): Promise<Proc[]> {
+  private windows(): Promise<ProcessInfo[]> {
     const child = this.child ?? this.start();
     clearTimeout(this.idle);
-    const { promise, resolve } = Promise.withResolvers<Proc[]>();
+    const { promise, resolve } = Promise.withResolvers<ProcessInfo[]>();
     let text = "";
-    const done = (procs: Proc[], over = false) => {
+    const done = (procs: ProcessInfo[], over = false) => {
       clearTimeout(limit);
       child.stdout?.off("data", hear);
       child.off("exit", gone);
@@ -100,18 +100,20 @@ class Lister {
   }
 }
 
-async function posix(): Promise<Proc[]> {
-  const { output } = await exec("ps", ["-axo", "pid=,ppid=,rss=,time=,args="], { ms: ANSWER_MS });
+async function posix(): Promise<ProcessInfo[]> {
+  const { output } = await runToEnd("ps", ["-axo", "pid=,ppid=,rss=,time=,args="], {
+    ms: ANSWER_MS,
+  });
   return output.split("\n").flatMap((l) => {
     const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l);
     return m === null
       ? []
-      : [{ pid: +m[1], parent: +m[2], ram: +m[3] * 1024, ms: psTime(m[4]), line: m[5] }];
+      : [{ pid: +m[1], parent: +m[2], ram: +m[3] * 1024, ms: psTimeToMs(m[4]), line: m[5] }];
   });
 }
 
 /** A command line as a person knows it: the program without its folder, then what it was given. */
-export function nameOf(line: string): string {
+export function displayNameOf(line: string): string {
   const m = /^\s*(?:"([^"]*)"|(\S+))\s*(.*)$/s.exec(line);
   if (m === null) return line;
   const program = (m[1] ?? m[2])
@@ -133,13 +135,13 @@ const ROWS = 6;
  * ponytail: a command that outlives the shell that started it hangs under no one, and is not counted.
  */
 export function usageOf(
-  all: readonly Proc[],
+  all: readonly ProcessInfo[],
   root: number,
   before: { ms: ReadonlyMap<number, number>; elapsed: number; cores: number } | null,
 ): Pick<UsageBody, "rows" | "more" | "cpu" | "ram"> | null {
-  const under = new Map<number, Proc[]>();
+  const under = new Map<number, ProcessInfo[]>();
   for (const p of all) under.set(p.parent, [...(under.get(p.parent) ?? []), p]);
-  const mine: Proc[] = [];
+  const mine: ProcessInfo[] = [];
   const seen = new Set([root]);
   const walk = [root];
   for (let at = walk.pop(); at !== undefined; at = walk.pop()) {
@@ -151,14 +153,14 @@ export function usageOf(
     }
   }
   if (mine.length === 0) return null;
-  const share = (p: Proc) => {
+  const share = (p: ProcessInfo) => {
     const was = before?.ms.get(p.pid);
     if (!before || was === undefined || before.elapsed <= 0) return 0;
     return Math.max(0, ((p.ms - was) / before.elapsed / before.cores) * 100);
   };
   const rows = new Map<string, UsageRow>();
   for (const p of mine) {
-    const name = nameOf(p.line);
+    const name = displayNameOf(p.line);
     const row = rows.get(name) ?? { name, cpu: 0, ram: 0 };
     rows.set(name, { name, cpu: row.cpu + share(p), ram: row.ram + p.ram });
   }
@@ -174,7 +176,7 @@ export function usageOf(
 }
 
 /** What luxebots' agents and their commands use of this machine. */
-export class Usage {
+export class MachineUsage {
   private readonly lister = new Lister();
   private before: { ms: Map<number, number>; at: number } | null = null;
   private asked: Promise<UsageBody | null> | null = null;

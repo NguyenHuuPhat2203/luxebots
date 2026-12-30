@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Roster } from "../agents/roster.ts";
 import type { ClaudeAuth } from "../brains/auth.ts";
-import { type Brain, Shaped, Unsupported } from "../brains/brain.ts";
+import { type Brain, Shaped, UnsupportedRequestError } from "../brains/brain.ts";
 import type { ClaudeModels } from "../brains/claude_models.ts";
 import type { Meter } from "../brains/meter.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
@@ -24,17 +24,17 @@ import { Rewinds } from "../chat/rewinds.ts";
 import type { Seat } from "../chat/seats.ts";
 import { Steering } from "../chat/steering.ts";
 import { Watchdog } from "../chat/watchdog.ts";
-import { type Image, PDF, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
+import { type Attachment, PDF, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
-import { home, memoryDir, projectDir } from "../core/home.ts";
+import { homeDir, memoryDir, projectDir } from "../core/home.ts";
 import type { McpConfig } from "../core/mcp.ts";
 import { NotesJournal } from "../core/notes_journal.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
 import { UiLog } from "../core/uilog.ts";
 import type {
-  ChannelMsg,
+  ChannelMessage,
   ForkBody,
   JobMsg,
   LuxebotsView,
@@ -59,10 +59,10 @@ import { askedIn } from "../repo/pdf.ts";
 import { Trust } from "../repo/trust.ts";
 import { Retro } from "../reports/retro.ts";
 import { ROUTINES_CHAT, Routines } from "../reports/routines.ts";
-import { abortable, type Handle, isAbort, Queue, type Slots } from "../std/aio.ts";
+import { type Handle, isAbort, Queue, type Slots, untilAborted } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
 import { errorText, type Json, resolveReal, unixNow } from "../std/compat.ts";
-import type { Usage } from "../std/processes.ts";
+import type { MachineUsage } from "../std/processes.ts";
 import type { ChatBridge } from "./chat_apps/chat_bridge.ts";
 import { appChatCommands, appCommands } from "./commands/apps.ts";
 import { authCommands } from "./commands/auth.ts";
@@ -97,7 +97,7 @@ const JOB_KEPT_S = 60;
  */
 export class Channels extends Humans {
   private readonly log: UiLog | null;
-  private readonly subs = new Set<Queue<ChannelMsg>>();
+  private readonly subs = new Set<Queue<ChannelMessage>>();
   /** feature/job -> its latest message: running, or ended within `JOB_KEPT_S` */
   private readonly latest = new Map<string, JobMsg>();
   constructor(log: UiLog | null = null) {
@@ -106,7 +106,7 @@ export class Channels extends Humans {
   }
 
   /** `keep`: also write it to the UI log (unless it is a live message by nature). */
-  push(msg: ChannelMsg, keep = true): void {
+  push(msg: ChannelMessage, keep = true): void {
     const live =
       LIVE.includes(msg.type) ||
       (msg.type === "trace" && msg.kind === "delta") ||
@@ -115,13 +115,13 @@ export class Channels extends Humans {
     for (const q of this.subs) q.put(msg);
   }
 
-  subscribe(): Queue<ChannelMsg> {
-    const q = new Queue<ChannelMsg>();
+  subscribe(): Queue<ChannelMessage> {
+    const q = new Queue<ChannelMessage>();
     this.subs.add(q);
     return q;
   }
 
-  unsubscribe(q: Queue<ChannelMsg>): void {
+  unsubscribe(q: Queue<ChannelMessage>): void {
     this.subs.delete(q);
   }
 
@@ -154,7 +154,7 @@ export class Channels extends Humans {
     opts: {
       told?: boolean;
       at?: number;
-      images?: readonly Image[];
+      images?: readonly Attachment[];
       client?: string;
       seat?: Seat;
       fork?: boolean;
@@ -162,7 +162,7 @@ export class Channels extends Humans {
     } = {},
   ): void {
     const { told = false, at = unixNow(), images = [], client = "", seat, fork = false } = opts;
-    const pdfs = images.filter((i) => i.media_type === PDF).map((i) => i.name ?? "document.pdf");
+    const pdfs = images.filter((i) => i.mediaType === PDF).map((i) => i.name ?? "document.pdf");
     const pictures = images.length - pdfs.length;
     this.push({
       type: "human",
@@ -188,40 +188,40 @@ export class Channels extends Humans {
       type: "state",
       channel: f.id,
       state: String(f.state),
-      cost_usd: f.cost_usd,
+      costUsd: f.costUsd,
       chat,
     });
     if (e.kind === EventKind.APPROVED || e.kind === EventKind.REJECTED) {
       const answered = payloadOf(e, e.kind);
-      const task_id = answered.task_id ?? null;
+      const taskId = answered.taskId ?? null;
       this.push({
         type: "decision",
         kind: "gate",
-        key: gateKey(answered.gate, task_id),
+        key: gateKey(answered.gate, taskId),
         channel: f.id,
         gate: answered.gate,
-        task_id,
+        taskId,
         approved: e.kind === EventKind.APPROVED,
       });
     }
   }
 
   override async ask(
-    feature_id: string,
+    featureId: string,
     gate: Gate,
     text: string,
-    task_id: string | null,
+    taskId: string | null,
     data: Json | null = null,
   ): Promise<void> {
-    const key = gateKey(String(gate), task_id);
+    const key = gateKey(String(gate), taskId);
     this.push({
       type: "ask",
       kind: "gate",
       key,
-      channel: feature_id,
+      channel: featureId,
       gate: String(gate),
       text,
-      task_id,
+      taskId,
       data,
     });
   }
@@ -237,7 +237,7 @@ export class Channels extends Humans {
       last.text === text &&
       JSON.stringify(last.data ?? null) === JSON.stringify(data);
     this.push(
-      { type: "ask", kind, key, channel: chat, gate: null, text, task_id: null, data },
+      { type: "ask", kind, key, channel: chat, gate: null, text, taskId: null, data },
       !again,
     );
   }
@@ -250,7 +250,7 @@ export class Channels extends Humans {
       key,
       channel: chat,
       gate: null,
-      task_id: null,
+      taskId: null,
       approved: approved === true,
       ...(approved === null ? { withdrawn: true as const } : {}),
     });
@@ -397,13 +397,13 @@ export interface Shared {
   /** which models the machine's Claude Code offers */
   readonly models: ClaudeModels;
   /** what the agents use of this machine; null on a company server */
-  readonly usage: Usage | null;
+  readonly usage: MachineUsage | null;
   /** which luxebots this is, and whether a newer one is out */
   readonly luxebots: () => LuxebotsView;
 }
 
 /** What `steer` did with the words: the running turn took them, or they started `turn`. */
-export type Steered = { told: true } | { told: false; turn: Handle<void> };
+export type SteerResult = { told: true } | { told: false; turn: Handle<void> };
 
 /**
  * The human's words for the chat's developer, as the log keeps them: told to the running turn
@@ -418,7 +418,7 @@ export function steer(
   chat: string,
   text: string,
   opts: SayOptions & { shown?: string; at?: number; about?: PdfSpot } = {},
-): Steered {
+): SteerResult {
   const { id = randomUUID(), shown = text, at, about, ...say } = opts;
   const images = opts.images ?? [];
   const asked = about ? askedIn(about, text, p.log.said(chat, 10)) : text;
@@ -442,11 +442,12 @@ export function steer(
 }
 
 /** What the first line of a fork says when the chat it came from has a change open. */
-const HELD =
+const FORK_LEAVES_CHANGE_NOTE =
   "this chat continues the conversation, not the work tree: the change open in the chat it was forked from stays there";
 
 /** What the first line of a fork says when the chat it came from works in a copy of the code. */
-const SHARED = "this chat works in the same copy of the code as the one it was forked from";
+const FORK_SHARES_COPY_NOTE =
+  "this chat works in the same copy of the code as the one it was forked from";
 
 /**
  * A new chat forked from `chat` at its message at log row `row` (`Context.fork`; a `ForkRefused` says why
@@ -462,9 +463,10 @@ export async function fork(
   if (p.analyses.has(chat)) p.analyses.add(forked.channel);
   if (p.copies?.view(chat)) {
     p.copies.share(chat, forked.channel);
-    await p.channels.notify(forked.channel, SHARED);
+    await p.channels.notify(forked.channel, FORK_SHARES_COPY_NOTE);
   }
-  if (p.changes.files(chat).length > 0) await p.channels.notify(forked.channel, HELD);
+  if (p.changes.files(chat).length > 0)
+    await p.channels.notify(forked.channel, FORK_LEAVES_CHANGE_NOTE);
   return forked;
 }
 
@@ -507,7 +509,7 @@ export async function deleteChat(p: Project, chat: string): Promise<string | nul
 function commandsOf(
   p: Omit<Project, "commands">,
   shared: Shared,
-  place: Place,
+  place: ProjectDisk,
   onFlowsOn: () => Promise<void>,
 ): Commands {
   const apps = [...shared.apps.keys()];
@@ -516,7 +518,7 @@ function commandsOf(
   const watch = async (turn: Handle<void>, signal?: AbortSignal): Promise<void> => {
     if (signal === undefined) return;
     try {
-      await abortable(turn.promise, signal);
+      await untilAborted(turn.promise, signal);
     } catch (e) {
       if (isAbort(e)) turn.abort();
       throw e;
@@ -559,7 +561,7 @@ function commandsOf(
  * a trust file, a memory of the repo, shots, git hosting, MCP servers and the credentials; a
  * company server's project is one user's, its repo on the user's machine, and has none of them.
  */
-interface Place {
+interface ProjectDisk {
   readonly remote: boolean;
   /** where its state goes */
   readonly dir: string;
@@ -575,7 +577,7 @@ interface Place {
   readonly secrets: Secrets | null;
 }
 
-function placeOf(repo: string, owner: UserWorkspace | null, shared: Shared): Place {
+function projectDiskOf(repo: string, owner: UserWorkspace | null, shared: Shared): ProjectDisk {
   if (owner !== null) {
     return {
       remote: true,
@@ -619,7 +621,7 @@ const STATE_DB = "events.db";
 /** What every part of a project is built over: where its state is, the stores they share and the brain. */
 interface Base {
   readonly repo: string;
-  readonly place: Place;
+  readonly place: ProjectDisk;
   readonly db: string;
   readonly trust: Trust;
   readonly brain: Brain;
@@ -644,17 +646,17 @@ export function shapedBy(provider: Brain, trust: Trust): Brain {
     (e) => {
       if (e.reason === "over_budget") {
         const how = "it opens again tomorrow, or when /settings daily is raised";
-        return new Unsupported(e.reason, `${e.message}: ${how}`);
+        return new UnsupportedRequestError(e.reason, `${e.message}: ${how}`);
       }
       if (e.reason !== "untrusted") return e;
       const how = "/trust this folder first, or put the role on a Claude model";
-      return new Unsupported(e.reason, `${e.message}: ${how}`);
+      return new UnsupportedRequestError(e.reason, `${e.message}: ${how}`);
     },
   );
 }
 
 /** Makes the project's folder and opens the stores its parts share. */
-function openBase(repo: string, provider: Brain, place: Place): Base {
+function openProjectBase(repo: string, provider: Brain, place: ProjectDisk): Base {
   mkdirSync(place.dir, { recursive: true });
   writeFileSync(path.join(place.dir, "repo.txt"), place.marker, "utf-8");
   const db = path.join(place.dir, STATE_DB);
@@ -689,7 +691,7 @@ function openBase(repo: string, provider: Brain, place: Place): Base {
     // outside the notes' folder, so an agent that writes a note cannot write its history
     journal: new NotesJournal(memoryDir(repo), path.join(place.dir, "notes-journal.ndjson")),
     // a company server lends no agent a command of its own to ask about
-    settings: new Settings(path.join(home(), "settings.json"), place.remote ? "yolo" : "exec"),
+    settings: new Settings(path.join(homeDir(), "settings.json"), place.remote ? "yolo" : "exec"),
     roster: new Roster(),
   };
 }
@@ -726,7 +728,7 @@ function orchestratorOf(w: Base, shared: Shared): Orchestrator {
 }
 
 /** The chat side of a project: what its developers changed, the calls that wait, the lobby, its follow-up queue, its subagents and the contexts. */
-function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
+function buildChatParts(w: Base, orch: Orchestrator, shared: Shared) {
   const { channels, log, repo } = w;
   const copies = w.place.remote
     ? null
@@ -828,7 +830,7 @@ function chatSide(w: Base, orch: Orchestrator, shared: Shared) {
 }
 
 /** What only a personal install has, its repo being on its disk: the scheduled runs and the optimise loop. */
-function ownerOnly(w: Base, orch: Orchestrator, approvals: Approvals, shared: Shared) {
+function buildOwnerParts(w: Base, orch: Orchestrator, approvals: Approvals, shared: Shared) {
   const { channels } = w;
   return {
     routines: new Routines(path.join(w.place.dir, "routines.json"), w.repo, w.brain, orch, {
@@ -865,14 +867,14 @@ export function buildProject(
   shared: Shared,
   onFlowsOn: () => Promise<void>,
 ): Project {
-  const place = placeOf(repo, owner, shared);
-  const base = openBase(repo, provider, place);
+  const place = projectDiskOf(repo, owner, shared);
+  const base = openProjectBase(repo, provider, place);
   const orch = orchestratorOf(base, shared);
-  const talk = chatSide(base, orch, shared);
+  const talk = buildChatParts(base, orch, shared);
   const retro = new Retro(orch, base.brain, repo, talk.changes);
   const { routines, autoresearch } = place.remote
     ? { routines: null, autoresearch: null }
-    : ownerOnly(base, orch, talk.approvals, shared);
+    : buildOwnerParts(base, orch, talk.approvals, shared);
   const { background, log, channels, canvas, memory, journal, settings, roster, links, trust } =
     base;
   const built = {

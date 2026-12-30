@@ -25,8 +25,8 @@ import { compute, render } from "../src/reports/stats.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { retroCommands } from "../src/server/commands/retro.ts";
 import { ASK } from "../src/server/editor/tools.ts";
-import { lobbyDeps, newLobby, tmpDir, WEB } from "./support/helpers.ts";
-import { CHAT, chatEnv, node } from "./support/writer.ts";
+import { lobbyDeps, newLobby, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
+import { CHAT, nodeCommandJson, writerLobby } from "./support/writer.ts";
 
 const finding = (title: string, priority: number): Finding => ({
   title,
@@ -52,7 +52,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       [Role.TECH_LEAD, review(finding("No test for export", 1))],
       [Role.SOFTWARE_ENGINEER, review(finding("No test for export", 2))], // the same finding, said again
     ],
-    check_failed: ["tests", "lint", "tests"],
+    checkFailed: ["tests", "lint", "tests"],
     state: State.HALTED,
     halted: "out of budget",
   });
@@ -92,13 +92,13 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     };
     const brain = new FakeBrain(
       newBrainResult({
-        session_id: "s",
+        sessionId: "s",
         text: "",
         structured: { patterns: [pattern] },
-        cost_usd: 0.002,
+        costUsd: 0.002,
       }),
-      newBrainResult({ session_id: "s-dev", text: "draft" }),
-      newBrainResult({ session_id: "s-dev", text: "done" }),
+      newBrainResult({ sessionId: "s-dev", text: "draft" }),
+      newBrainResult({ sessionId: "s-dev", text: "done" }),
     );
     const settings = new Settings(path.join(tmp, "settings.json"));
     settings.set("review", "opus");
@@ -110,7 +110,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       ["f2", "cannot test these criteria"],
     ]) {
       store.append(newEvent(fid, EventKind.REQUESTED, { request: "r" }));
-      const finished = { role: Role.BUSINESS_ANALYST, output: SPEC, cost_usd: 0.0 };
+      const finished = { role: Role.BUSINESS_ANALYST, output: SPEC, costUsd: 0.0 };
       store.append(newEvent(fid, EventKind.AGENT_FINISHED, finished));
       store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: why }));
     }
@@ -130,7 +130,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
     const retro = new Retro(orch, brain, tmp, changes);
     const cmds = new Commands([retroCommands(orch, retro, changes, null, develop)], say);
-    const web = { ...WEB, chat: "web:1" };
+    const web = { ...WEB_OWNER_CALL, chat: "web:1" };
 
     await cmds.run("/retro apply 1", web);
     assert.ok((out.at(-1) as string).includes("run /retro first"));
@@ -153,7 +153,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       learned.instruction.includes(".claude/skills/") &&
         learned.instruction.includes("how we run the tests"),
     );
-    assert.equal(learned.session_id, "s-dev");
+    assert.equal(learned.sessionId, "s-dev");
     assert.equal(sessions.get("web:1", Role.SOFTWARE_ENGINEER), "s-dev");
     // /settings review opus: the reviewer is not on the model that wrote the change.
     assert.deepEqual(Object.fromEntries(applied.subagents.map((s) => [s.name, s.model])), {
@@ -165,8 +165,8 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 
@@ -175,7 +175,7 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
   // `.claude/` is where Claude Code refuses an unattended write, so the developer saves
   // a skill through the harness; the name cannot point anywhere else.
   const tmp = tmpDir();
-  const brain = new FakeBrain(newBrainResult({ session_id: "s", text: "ok" }));
+  const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "ok" }));
   const sessions = new InMemorySessionStore();
   const dev = new DeveloperAgent(brain, sessions, { skillsIn: tmp });
   await dev.run(newAgentTask({ channel: "web:1", instruction: "go", cwd: tmp }));
@@ -202,8 +202,8 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
   assert.deepEqual(readdirSync(tmp), [".claude"]);
   // A chat that lends no writes (Ask mode) gets no such tool.
   const asked = new FakeBrain(
-    newBrainResult({ session_id: "s", text: "ok" }),
-    newBrainResult({ session_id: "s", text: "ok" }),
+    newBrainResult({ sessionId: "s", text: "ok" }),
+    newBrainResult({ sessionId: "s", text: "ok" }),
   );
   const orch = new Orchestrator(
     new EventStore(),
@@ -235,7 +235,7 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
     ]);
     const pattern = { problem: "p", seen: 2, kind: "check", proposal: "run x" };
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s", text: "", structured: { patterns: [pattern] } }),
+      newBrainResult({ sessionId: "s", text: "", structured: { patterns: [pattern] } }),
     );
     const said = await new Retro(e.orch, brain, e.repo, e.changes).report();
     assert.ok(said.startsWith("retro: 3 events in 0 features and 2 changes"));
@@ -252,12 +252,12 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
       {
         total: 2,
         open: 0,
-        by_checks: 0,
-        by_human: 1,
-        sent_back: 1,
-        cost_usd: 0.75,
-        cost_per_approved: 0.75,
-        failed_checks: [{ name: "tests", count: 2 }],
+        byChecks: 0,
+        byHuman: 1,
+        sentBack: 1,
+        costUsd: 0.75,
+        costPerApproved: 0.75,
+        failedChecks: [{ name: "tests", count: 2 }],
         weeks: undefined,
       },
     );
@@ -271,7 +271,7 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
 
 /** A chat whose first change failed a check and was sent back, and whose second was approved anyway. */
 async function twoChanges() {
-  const e = chatEnv(`[checks.tests]\nrun = ${node("process.exit(1)")}\n`);
+  const e = writerLobby(`[checks.tests]\nrun = ${nodeCommandJson("process.exit(1)")}\n`);
   await e.turn({ "a.txt": "one\n" }, 0.5);
   const [first] = e.changes.all();
   e.changes.answer(CHAT, changeKey(first.id), false, "too big");
@@ -289,9 +289,9 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
     { problem: "p2", seen: 2, kind: "rule", proposal: "say why", evidence: [1] },
   ];
   const brain = new FakeBrain(
-    newBrainResult({ session_id: "s", text: "", structured: { patterns } }),
-    newBrainResult({ session_id: "s-dev", text: "done" }),
-    newBrainResult({ session_id: "s-dev", text: "done" }),
+    newBrainResult({ sessionId: "s", text: "", structured: { patterns } }),
+    newBrainResult({ sessionId: "s-dev", text: "done" }),
+    newBrainResult({ sessionId: "s-dev", text: "done" }),
   );
   const store = new EventStore();
   for (const [fid, why] of [
@@ -299,7 +299,7 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
     ["f2", "cannot test these criteria"],
   ]) {
     store.append(newEvent(fid, EventKind.REQUESTED, { request: "r" }));
-    const finished = { role: Role.BUSINESS_ANALYST, output: SPEC, cost_usd: 0.0 };
+    const finished = { role: Role.BUSINESS_ANALYST, output: SPEC, costUsd: 0.0 };
     store.append(newEvent(fid, EventKind.AGENT_FINISHED, finished));
     store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: why }));
   }
@@ -320,7 +320,7 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
   const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
   const retro = new Retro(orch, brain, tmp, changes);
   const cmds = new Commands([retroCommands(orch, retro, changes, memory, develop)], async () => {});
-  const web = { ...WEB, chat: "web:1" };
+  const web = { ...WEB_OWNER_CALL, chat: "web:1" };
   await cmds.run("/retro", web);
   assert.match(brain.requests[0].instruction, /1\. f1 · a human rejected the spec gate/);
   assert.deepEqual(retro.decisions("1"), ["decision:f1:0", "decision:f2:0"]);
@@ -335,7 +335,7 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
     const e = await twoChanges();
     const pattern = { problem: "p", seen: 2, kind: "check", proposal: "run x", evidence: [1, 2] };
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s", text: "", structured: { patterns: [pattern] } }),
+      newBrainResult({ sessionId: "s", text: "", structured: { patterns: [pattern] } }),
     );
     const retro = new Retro(e.orch, brain, e.repo, e.changes);
     await retro.report();

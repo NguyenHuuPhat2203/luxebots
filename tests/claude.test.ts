@@ -24,13 +24,13 @@ import {
   type ShellWatch,
   type TraceEvent,
 } from "../src/core/domain.ts";
-import { home, memoryDir } from "../src/core/home.ts";
+import { homeDir, memoryDir } from "../src/core/home.ts";
 import { McpConfig } from "../src/core/mcp.ts";
 import { sleep } from "../src/std/aio.ts";
-import { ValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
 import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
 
-const ask = () => newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() });
+const ask = () => newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() });
 
 /** A stream of one finished run, as the SDK sends it. */
 const finished: QueryFn = () =>
@@ -133,7 +133,7 @@ test("test_a_run_that_fails_is_a_retryable_brain_error_or_not_by_where_it_failed
     writeFileSync(file, "{not json");
     assert.throws(
       () => new ClaudeBrain({ query: finished, ledger: file }),
-      (e) => e instanceof ValueError && e.message.startsWith(file),
+      (e) => e instanceof InvalidValueError && e.message.startsWith(file),
     );
   }
 });
@@ -203,7 +203,7 @@ test("test_the_file_a_write_tool_is_about_to_touch_goes_to_before_write_which_ma
     // the file a claude code tool is about to write goes to before write
     const kept: string[] = [];
     const hooks = await hooksOf({
-      before_write: (p) => {
+      beforeWrite: (p) => {
         kept.push(p);
         return null;
       },
@@ -220,7 +220,7 @@ test("test_the_file_a_write_tool_is_about_to_touch_goes_to_before_write_which_ma
   {
     // a write that before write refuses is denied with its text for the model
     const hooks = await hooksOf({
-      before_write: (p) => (p === "held.ts" ? "held.ts is held by chat web:2" : null),
+      beforeWrite: (p) => (p === "held.ts" ? "held.ts is held by chat web:2" : null),
     });
     const keep = pre(hooks, WRITES);
     assert.deepEqual(await run(keep, preTool("Edit", { file_path: "held.ts" })), {
@@ -245,14 +245,14 @@ test("test_file_tools_stay_out_of_luxebots_state_write_only_in_the_repo_and_read
     // no file tool opens luxebots own state but the runs notes
     const repo = tmpDir();
     const hooks = await hooksOf({ cwd: repo });
-    const secret = path.join(home(), "discord.json");
+    const secret = path.join(homeDir(), "discord.json");
     const note = path.join(memoryDir(repo), "MEMORY.md");
     for (const [matcher, tool, input] of [
       [READS, "Read", { file_path: secret }],
-      [READS, "Grep", { pattern: "token", path: home() }],
-      [READS, "Glob", { pattern: `${home().replaceAll("\\", "/")}/**/*.json` }],
+      [READS, "Grep", { pattern: "token", path: homeDir() }],
+      [READS, "Glob", { pattern: `${homeDir().replaceAll("\\", "/")}/**/*.json` }],
       [WRITES, "Write", { file_path: secret }],
-      [WRITES, "Edit", { file_path: path.join(home(), "settings.json") }],
+      [WRITES, "Edit", { file_path: path.join(homeDir(), "settings.json") }],
     ] as const) {
       assert.match(
         denial(await run(pre(hooks, matcher), preTool(tool, input))) ?? "",
@@ -263,7 +263,7 @@ test("test_file_tools_stay_out_of_luxebots_state_write_only_in_the_repo_and_read
     assert.deepEqual(await run(pre(hooks, READS), preTool("Read", { file_path: note })), {});
     assert.deepEqual(await run(pre(hooks, WRITES), preTool("Write", { file_path: note })), {});
     // a turn someone else asked for keeps no notes: they are the owner's
-    const other = await hooksOf({ cwd: repo, read_root: repo });
+    const other = await hooksOf({ cwd: repo, readRoot: repo });
     assert.notEqual(
       denial(await run(pre(other, READS), preTool("Read", { file_path: note }))),
       null,
@@ -282,7 +282,7 @@ test("test_file_tools_stay_out_of_luxebots_state_write_only_in_the_repo_and_read
     const kept: string[] = [];
     const hooks = await hooksOf({
       cwd: repo,
-      before_write: (p) => {
+      beforeWrite: (p) => {
         kept.push(p);
         return null;
       },
@@ -318,7 +318,7 @@ test("test_file_tools_stay_out_of_luxebots_state_write_only_in_the_repo_and_read
     const repo = tmpDir();
     mkdirSync(path.join(repo, "src"));
     symlinkSync(tmpDir(), path.join(repo, "link"), "junction"); // a folder inside that leads out
-    const hooks = await hooksOf({ cwd: repo, read_root: repo });
+    const hooks = await hooksOf({ cwd: repo, readRoot: repo });
     const reads = pre(hooks, READS);
     const denied = async (tool: string, input: Record<string, unknown>) =>
       "hookSpecificOutput" in (await run(reads, preTool(tool, input)));
@@ -362,7 +362,7 @@ test("test_before_stop_and_the_crew_decide_whether_the_agent_may_stop", async ()
     const asked: [boolean, string?][] = [];
     const says = ["checks failed", null];
     const hooks = await hooksOf({
-      before_stop: async (wroteFile, said) => {
+      beforeStop: async (wroteFile, said) => {
         asked.push([wroteFile, said]);
         return says.shift() ?? null;
       },
@@ -382,8 +382,8 @@ test("test_before_stop_and_the_crew_decide_whether_the_agent_may_stop", async ()
     // the crew is asked for before before stop is
     let asked = 0;
     const hooks = await hooksOf({
-      after_edits: ["review"],
-      before_stop: async () => {
+      afterEdits: ["review"],
+      beforeStop: async () => {
         asked++;
         return null;
       },
@@ -445,8 +445,8 @@ test("test_a_shell_call_is_checked_for_git_writes_and_put_to_the_handler_and_a_f
     let verdict: string | null = null;
     const hooks = await hooksOf({
       tools: ["Read", "Bash", "Agent"],
-      watch_shell: watch,
-      can_use_tool: async (tool, input) => {
+      watchShell: watch,
+      canUseTool: async (tool, input) => {
         heard.push(`${tool} ${String(input.command ?? input.description)}`);
         return verdict;
       },
@@ -472,7 +472,7 @@ test("test_a_shell_call_is_checked_for_git_writes_and_put_to_the_handler_and_a_f
     const asking = await hooksOf({
       tools: ["Read", "Bash"],
       approval: "exec",
-      can_use_tool: async () => "no",
+      canUseTool: async () => "no",
     });
     assert.equal(pre(asking, "Bash"), undefined);
   }
@@ -481,7 +481,7 @@ test("test_a_shell_call_is_checked_for_git_writes_and_put_to_the_handler_and_a_f
     // a guard that throws denies the call
     const hooks = await hooksOf({
       tools: ["Read", "Bash"],
-      can_use_tool: async () => {
+      canUseTool: async () => {
         throw new Error("the slips are down");
       },
     });
@@ -615,7 +615,7 @@ test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_end_only_when_a_watch
   {
     // a bash call is watched from its pre hook to its result failure or denial
     const { calls, watch } = watching();
-    const hooks = await hooksOf({ before_write: () => null, watch_shell: watch });
+    const hooks = await hooksOf({ beforeWrite: () => null, watchShell: watch });
     assert.deepEqual(
       hooks.PreToolUse?.map((m) => m.matcher),
       [READS, WRITES, "Bash|PowerShell|Monitor", "Bash", WEB], // files first, then commands
@@ -661,7 +661,7 @@ test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_end_only_when_a_watch
 
   {
     // without watch shell no command is watched
-    const hooks = await hooksOf({ before_write: () => null });
+    const hooks = await hooksOf({ beforeWrite: () => null });
     assert.equal(pre(hooks, "Bash"), undefined);
     assert.equal(hooks.PostToolUse?.length, 1);
     assert.equal(hooks.PostToolUseFailure, undefined);
@@ -681,8 +681,8 @@ test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_end_only_when_a_watch
       ...ask(),
       tools: ["Read", "Bash"],
       approval: "exec",
-      can_use_tool: async () => verdict,
-      watch_shell: watch,
+      canUseTool: async () => verdict,
+      watchShell: watch,
     });
     const can = options?.canUseTool as CanUseTool;
     const extra = (toolUseID: string) => ({ signal, toolUseID, requestId: "r" });
@@ -705,7 +705,7 @@ test("test_a_live_request_lends_its_control_to_stop_a_subagent_and_its_task_line
         task_id: "t1",
         tool_use_id: "c1",
         description: "Review the export",
-        task_type: "local_agent",
+        taskType: "local_agent",
         uuid: "u1",
         session_id: "s1",
       } as unknown as SDKMessage;
@@ -721,11 +721,11 @@ test("test_a_live_request_lends_its_control_to_stop_a_subagent_and_its_task_line
   const controls: (RunControl | null)[] = [];
   const lines: TraceEvent[] = [];
   const run = new ClaudeBrain({ query }).run(
-    { ...ask(), on_control: (c) => controls.push(c) },
+    { ...ask(), onControl: (c) => controls.push(c) },
     (e) => lines.push(e),
   );
   while (lines.length === 0) await sleep(5);
-  assert.equal((lines[0].input as Record<string, unknown>).task_id, "t1"); // what a stop names the subagent by
+  assert.equal((lines[0].input as Record<string, unknown>).taskId, "t1"); // what a stop names the subagent by
   await controls[0]?.stopTask("t1");
   assert.deepEqual(stopped, ["t1"]);
   release.resolve();
@@ -737,7 +737,7 @@ test("test_a_live_request_lends_its_control_to_stop_a_subagent_and_its_task_line
   const held: { control: RunControl | null } = { control: null };
   await plain.run({
     ...ask(),
-    on_control: (c) => {
+    onControl: (c) => {
       held.control ??= c;
     },
   });
@@ -801,17 +801,17 @@ test("test_what_a_request_asks_reaches_the_sdk_options_and_what_a_run_returns_re
       })();
     const result = await new ClaudeBrain({ query }).run(ask());
     assert.equal(result.text, "done");
-    assert.equal(result.cost_usd, 0.5);
-    assert.equal(result.usage.cache_write_1h, 0);
+    assert.equal(result.costUsd, 0.5);
+    assert.equal(result.usage.cacheWrite1h, 0);
   }
 
   {
     // a fork request resumes a copy of its session up to the message it names
     const asked: Options[] = [];
     const brain = new ClaudeBrain({ query: streaming([], (o) => asked.push(o)) });
-    await brain.run({ ...ask(), session_id: "s-old", fork: { at: "m-7" } });
-    await brain.run({ ...ask(), session_id: "s-old", fork: { at: null } });
-    await brain.run({ ...ask(), session_id: "s-old" });
+    await brain.run({ ...ask(), sessionId: "s-old", fork: { at: "m-7" } });
+    await brain.run({ ...ask(), sessionId: "s-old", fork: { at: null } });
+    await brain.run({ ...ask(), sessionId: "s-old" });
     assert.deepEqual(
       asked.map((o) => [o.resume, o.forkSession, o.resumeSessionAt]),
       [
@@ -878,7 +878,7 @@ async function mcpRun(
 
 const WIKI = { type: "http", url: "https://wiki.example.com/mcp" };
 const FILES = { type: "stdio", command: "npx", args: ["x"], roles: ["software-engineer"] };
-const DEV = { role: "software-engineer", read_only: false };
+const DEV = { role: "software-engineer", readOnly: false };
 
 test("test_the_options_of_a_run_follow_its_repo_its_asker_and_the_mcp_servers_it_may_have", async () => {
   {
@@ -902,7 +902,7 @@ test("test_the_options_of_a_run_follow_its_repo_its_asker_and_the_mcp_servers_it
     assert.deepEqual(untrusted.tools, ["Read"]);
     assert.equal((untrusted.systemPrompt as { preset?: string }).preset, "claude_code");
     // someone else asked: the owner's notes are neither read nor written
-    const other = await optionsOf({ cwd: repo, read_root: repo });
+    const other = await optionsOf({ cwd: repo, readRoot: repo });
     assert.deepEqual(other.settings, {
       disableClaudeAiConnectors: true,
       showThinkingSummaries: true,
@@ -915,7 +915,7 @@ test("test_the_options_of_a_run_follow_its_repo_its_asker_and_the_mcp_servers_it
     );
     // and when luxebots's own state lies inside the repo, a search leaves it out
     await withEnv({ LUXEBOTS_HOME: path.join(repo, ".luxebots") }, async () => {
-      const inside = await optionsOf({ cwd: repo, read_root: repo });
+      const inside = await optionsOf({ cwd: repo, readRoot: repo });
       assert.ok(inside.disallowedTools?.includes("Read(.luxebots/**)"));
       const reads = pre(inside.hooks ?? {}, READS);
       assert.notEqual(
@@ -960,11 +960,11 @@ test("test_the_options_of_a_run_follow_its_repo_its_asker_and_the_mcp_servers_it
         (await mcpRun({ wiki: WIKI, files: FILES }, {}, { mcp })).mcpServers ?? {},
       ).sort();
     assert.deepEqual(await names(DEV), ["files", "wiki"]);
-    assert.deepEqual(await names({ role: "ui-engineer", read_only: false }), ["wiki"]); // not in `files`
-    assert.deepEqual(await names({ role: "tech-lead", read_only: true }), []); // neither says reads
+    assert.deepEqual(await names({ role: "ui-engineer", readOnly: false }), ["wiki"]); // not in `files`
+    assert.deepEqual(await names({ role: "tech-lead", readOnly: true }), []); // neither says reads
     assert.deepEqual(await names(null), []); // a guest, a run without repo settings
     const reads = { wiki: { ...WIKI, reads: true }, files: FILES };
-    const reader = await mcpRun(reads, {}, { mcp: { role: "tech-lead", read_only: true } });
+    const reader = await mcpRun(reads, {}, { mcp: { role: "tech-lead", readOnly: true } });
     assert.deepEqual(Object.keys(reader.mcpServers ?? {}), ["wiki"]);
   }
 
@@ -980,11 +980,7 @@ test("test_an_mcp_tool_runs_ahead_of_time_in_yolo_and_waits_for_the_human_in_exe
   {
     // in yolo the owners tools run and in exec they wait for the human through canUseTool
     // yolo: allowed ahead of time, no handler in the way
-    const yolo = await mcpRun(
-      { wiki: WIKI },
-      {},
-      { mcp: DEV, approval: "yolo", can_use_tool: null },
-    );
+    const yolo = await mcpRun({ wiki: WIKI }, {}, { mcp: DEV, approval: "yolo", canUseTool: null });
     assert.ok(yolo.allowedTools?.includes("mcp__wiki"));
     assert.equal(yolo.canUseTool, undefined);
 
@@ -998,7 +994,7 @@ test("test_an_mcp_tool_runs_ahead_of_time_in_yolo_and_waits_for_the_human_in_exe
         {
           mcp: DEV,
           approval,
-          can_use_tool: async (tool, _input, _signal, tier) => {
+          canUseTool: async (tool, _input, _signal, tier) => {
             asked.push([tool, tier]);
             return verdict;
           },
@@ -1034,7 +1030,7 @@ test("test_an_mcp_tool_runs_ahead_of_time_in_yolo_and_waits_for_the_human_in_exe
       {
         mcp: DEV,
         approval: "yolo",
-        can_use_tool: async (tool) => {
+        canUseTool: async (tool) => {
           heard.push(tool);
           return tool === "mcp__wiki__search" ? "no" : null;
         },
@@ -1097,7 +1093,7 @@ test("test_a_result_message_says_how_it_ended_what_it_structured_and_how_full_it
     [{ is_error: true, result: "" }, "success", "success"],
   ] as const) {
     const { result, seen } = await streamed([resultOf(extra)]);
-    assert.deepEqual([result.is_error, result.error], [true, want], JSON.stringify(extra));
+    assert.deepEqual([result.isError, result.error], [true, want], JSON.stringify(extra));
     assert.equal(seen.at(-1)?.text, shown, JSON.stringify(extra));
   }
   // a structured answer is shown by its structure, an empty one by the cost line
@@ -1125,7 +1121,7 @@ test("test_a_result_message_says_how_it_ended_what_it_structured_and_how_full_it
   });
   const ctx = await streamed([start(null, 10), start("call-1", 999), resultOf({})]);
   assert.equal(ctx.result.usage.context, 15);
-  assert.equal(((ctx.seen.at(-1)?.input ?? {}) as Record<string, unknown>).context_tokens, 15);
+  assert.equal(((ctx.seen.at(-1)?.input ?? {}) as Record<string, unknown>).contextTokens, 15);
   // a rate-limit event with only its status
   const limited = await streamed([
     {
@@ -1141,7 +1137,7 @@ test("test_a_result_message_says_how_it_ended_what_it_structured_and_how_full_it
     status: "allowed",
     type: null,
     utilization: null,
-    resets_at: null,
+    resetsAt: null,
   });
   // a schema asks for JSON output, an empty one does not; the cache lifetime goes in the environment
   let options: Options | undefined;
@@ -1150,10 +1146,10 @@ test("test_a_result_message_says_how_it_ended_what_it_structured_and_how_full_it
     return finished(params);
   };
   const brain = new ClaudeBrain({ query });
-  await brain.run({ ...ask(), output_schema: { type: "object" }, cache_ttl: "1h" });
+  await brain.run({ ...ask(), outputSchema: { type: "object" }, cacheTtl: "1h" });
   assert.deepEqual(options?.outputFormat, { type: "json_schema", schema: { type: "object" } });
   assert.equal(options?.env?.CLAUDE_CODE_PROMPT_CACHE_TTL, "1h");
-  await brain.run({ ...ask(), output_schema: {} });
+  await brain.run({ ...ask(), outputSchema: {} });
   assert.equal(options?.outputFormat, undefined);
   assert.ok(!("CLAUDE_CODE_PROMPT_CACHE_TTL" in (options?.env ?? {})));
 });

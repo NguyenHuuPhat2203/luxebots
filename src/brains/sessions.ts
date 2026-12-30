@@ -11,7 +11,7 @@ import { readJson, writeJson } from "../std/compat.ts";
 export abstract class SessionStore {
   abstract get(channel: string, who: string): string | null;
 
-  abstract set(channel: string, who: string, session_id: string): void;
+  abstract set(channel: string, who: string, sessionId: string): void;
 
   /** Forget the session: `who` starts a fresh conversation next turn. */
   abstract clear(channel: string, who: string): void;
@@ -49,8 +49,8 @@ export class InMemorySessionStore extends SessionStore {
     return this.data.get(SessionStore.key(channel, who)) ?? null;
   }
 
-  set(channel: string, who: string, session_id: string): void {
-    this.data.set(SessionStore.key(channel, who), session_id);
+  set(channel: string, who: string, sessionId: string): void {
+    this.data.set(SessionStore.key(channel, who), sessionId);
   }
 
   clear(channel: string, who: string): void {
@@ -95,9 +95,9 @@ export class JsonSessionStore extends SessionStore {
     return this.load().get(SessionStore.key(channel, who)) ?? null;
   }
 
-  set(channel: string, who: string, session_id: string): void {
+  set(channel: string, who: string, sessionId: string): void {
     const data = this.load();
-    data.set(SessionStore.key(channel, who), session_id);
+    data.set(SessionStore.key(channel, who), sessionId);
     this.save(data);
   }
 

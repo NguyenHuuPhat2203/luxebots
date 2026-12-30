@@ -10,7 +10,7 @@ export const ATTACH_LIMITS =
   "Up to 4 files: images (png, jpeg, gif, webp) of 5 MB, PDFs of 20 MB and about 100 pages.";
 
 /** An image or a PDF the person attached: `data` is base64 without the `data:` prefix. */
-export type Pic = { media_type: string; data: string; name: string };
+export type Pic = { mediaType: string; data: string; name: string };
 /** What the composer hands over to be sent. */
 export type Draft = { text: string; images: Pic[] };
 

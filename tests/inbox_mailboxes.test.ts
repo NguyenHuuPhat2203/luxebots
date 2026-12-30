@@ -10,19 +10,19 @@ import { GoogleAuth } from "../src/mail/google.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import type { MailboxConfig } from "../src/mail/mailboxes.ts";
 import type { OAuth } from "../src/mail/oauth.ts";
-import { InboxError, type Mail, type Meeting, utc } from "../src/mail/source.ts";
+import { InboxError, type Mail, type Meeting, utcIso } from "../src/mail/source.ts";
 import { inboxCommand } from "../src/server/commands/inbox.ts";
 import { type Json, readJson } from "../src/std/compat.ts";
-import { Box, homeWith, tmpDir } from "./support/helpers.ts";
+import { homeWith, ScriptedMailSource, tmpDir } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean][]): BrainResult {
-  const out = mails.map(([summary, needs_reply], i) => ({
+  const out = mails.map(([summary, needsReply], i) => ({
     n: i + 1,
     summary,
-    needs_reply,
+    needsReply: needsReply,
     story: "",
   }));
-  return newBrainResult({ session_id: "s", text: "", structured: { mails: out } });
+  return newBrainResult({ sessionId: "s", text: "", structured: { mails: out } });
 }
 
 const mail = (id: string, thread: string, sender: string, received: string, body = "hi"): Mail => ({
@@ -86,17 +86,17 @@ test("test_an_old_inbox_json_and_db_are_read_as_mailboxes", async () => {
     tenant_id: "tid",
     owner: "me@corp.example",
     on: false,
-    keep_days: 7,
+    keepDays: 7,
   });
   const inbox = new Inbox(graph, new FakeBrain(), () => {});
   const saved = read(graph);
   assert.deepEqual(saved.mailboxes, {
-    outlook: { client_id: "cid", tenant_id: "tid", owner: "me@corp.example" },
+    outlook: { clientId: "cid", tenantId: "tid", owner: "me@corp.example" },
   });
   for (const gone of ["source", "client_id", "tenant_id", "owner"]) {
     assert.equal(gone in saved, false, gone);
   }
-  assert.deepEqual([saved.on, saved.keep_days], [false, 7]); // the rest is kept
+  assert.deepEqual([saved.on, saved.keepDays], [false, 7]); // the rest is kept
   assert.deepEqual(inbox.status().mailboxes, [
     { kind: "outlook", owner: "me@corp.example", error: "" },
   ]);
@@ -104,7 +104,7 @@ test("test_an_old_inbox_json_and_db_are_read_as_mailboxes", async () => {
   const mock = old({ source: "mock", owner: "you@hrst.example" });
   new Inbox(mock, new FakeBrain(), () => {});
   assert.deepEqual(read(mock).mailboxes, {
-    mock: { client_id: "", tenant_id: "", owner: "you@hrst.example" },
+    mock: { clientId: "", tenantId: "", owner: "you@hrst.example" },
   });
 
   const none = old({ source: "", client_id: "", tenant_id: "", owner: "" });
@@ -114,7 +114,7 @@ test("test_an_old_inbox_json_and_db_are_read_as_mailboxes", async () => {
   {
     const root = homeWith({ outlook: "me@corp.example" });
     oldDb(root);
-    const box = new Box();
+    const box = new ScriptedMailSource();
     const inbox = new Inbox(root, new FakeBrain(), () => {}, {
       sources: { outlook: box },
       now: NOW,
@@ -127,12 +127,12 @@ test("test_an_old_inbox_json_and_db_are_read_as_mailboxes", async () => {
       rows(root, "SELECT key, value FROM state WHERE key LIKE 'cursor%' ORDER BY key"),
       [["cursor:outlook", "c1"]],
     );
-    assert.equal(inbox.status().cost_usd, 0.5);
+    assert.equal(inbox.status().costUsd, 0.5);
 
     // two mailboxes: whose rows they were is not known, so they are dropped
     const two = homeWith({ outlook: "a@x", gmail: "b@x" });
     oldDb(two);
-    const sources = { outlook: new Box(), gmail: new Box() };
+    const sources = { outlook: new ScriptedMailSource(), gmail: new ScriptedMailSource() };
     const both = new Inbox(two, new FakeBrain(), () => {}, { sources, now: NOW });
     assert.deepEqual(rows(two, "SELECT id FROM mail"), []);
     assert.ok(both.digest().endsWith("no mail"));
@@ -161,8 +161,8 @@ function oldDb(root: string): void {
 
 test("test_two_mailboxes_are_fetched_into_one_store_and_a_failing_one_does_not_stop_the_other", async () => {
   // two mailboxes are fetched into one store and every mail names its mailbox
-  const outlook = new Box();
-  const gmail = new Box();
+  const outlook = new ScriptedMailSource();
+  const gmail = new ScriptedMailSource();
   outlook.inbox = [OUT];
   gmail.inbox = [GOO];
   const root = homeWith({ outlook: "me@corp.example", gmail: "me@gmail.example" });
@@ -196,7 +196,7 @@ test("test_two_mailboxes_are_fetched_into_one_store_and_a_failing_one_does_not_s
   assert.ok(inbox.digest().includes(" · Gmail\n"));
 
   // one mailbox: the text is as it was
-  const alone = new Box();
+  const alone = new ScriptedMailSource();
   alone.inbox = [OUT];
   const single = new FakeBrain(summed(["Minh wants a quote", true]));
   const lone = new Inbox(homeWith({ outlook: "me@corp.example" }), single, () => {}, {
@@ -209,15 +209,15 @@ test("test_two_mailboxes_are_fetched_into_one_store_and_a_failing_one_does_not_s
   assert.ok(!text.includes("Mailbox: ") && !lone.digest().includes("Outlook"));
   // a mailbox that fails does not stop the other nor the digest
   {
-    const outlook = new Box();
-    const gmail = new Box();
+    const outlook = new ScriptedMailSource();
+    const gmail = new ScriptedMailSource();
     const why = "Google answered HTTP 403: Gmail API has not been used in project 1";
     gmail.fails = why;
     outlook.inbox = [OUT];
     const notes: string[] = [];
     let clock = new Date(2026, 10, 16, 8);
     const brain = new FakeBrain(summed(["Minh wants a quote", true]));
-    const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digest_at: "09:00" });
+    const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digestAt: "09:00" });
     const inbox = new Inbox(root, brain, (t) => notes.push(t), {
       sources: { outlook, gmail },
       now: () => clock,
@@ -278,7 +278,7 @@ test("test_two_mailboxes_are_fetched_into_one_store_and_a_failing_one_does_not_s
       posted.push(text);
     };
     const slack = "https://hooks.slack.com/services/T0/B0/live";
-    const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digest_at: "09:00" });
+    const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digestAt: "09:00" });
     Secrets.in(root).set("inbox.slack_webhook", slack);
     let clock9 = new Date(2026, 10, 16, 9, 5);
     const brain = new FakeBrain(summed(["Ann asks", false]));
@@ -303,7 +303,7 @@ test("test_two_mailboxes_are_fetched_into_one_store_and_a_failing_one_does_not_s
 
 test("test_a_failing_model_or_store_throws_whatever_the_mailboxes_do", async () => {
   // the model failing to sum up still throws whatever the mailboxes do
-  const box = new Box();
+  const box = new ScriptedMailSource();
   box.inbox = [OUT];
   const inbox = new Inbox(homeWith(["gmail"]), new FakeBrain(), () => {}, {
     sources: { gmail: box },
@@ -316,7 +316,7 @@ test("test_a_failing_model_or_store_throws_whatever_the_mailboxes_do", async () 
   assert.deepEqual(inbox.status().mailboxes[0]?.error, "");
   // a store failure during a fetch throws and is not a mailbox failure
   {
-    const box = new Box();
+    const box = new ScriptedMailSource();
     // a mail the store cannot keep: SQLite refuses to bind its missing body
     box.inbox = [{ ...OUT, body: undefined } as unknown as Mail];
     const notes: string[] = [];
@@ -337,8 +337,8 @@ test("test_a_failing_model_or_store_throws_whatever_the_mailboxes_do", async () 
 test("test_mailboxes_are_added_replaced_removed_and_signed_in_with_their_client_secret", async () => {
   // outlook and gmail are added replaced and removed and mock stands alone
   const { signIn, retired } = pretend();
-  const outlook = new Box();
-  const gmail = new Box();
+  const outlook = new ScriptedMailSource();
+  const gmail = new ScriptedMailSource();
   outlook.inbox = [OUT];
   gmail.inbox = [GOO];
   const root = tmpDir();
@@ -360,7 +360,7 @@ test("test_mailboxes_are_added_replaced_removed_and_signed_in_with_their_client_
     "inbox: Google client saved. Now /inbox login gmail (opens your browser).",
   );
   assert.deepEqual(kinds(), ["outlook", "gmail"]);
-  assert.deepEqual(file().mailboxes.gmail, { client_id: "gid", tenant_id: "", owner: "" });
+  assert.deepEqual(file().mailboxes.gmail, { clientId: "gid", tenantId: "", owner: "" });
   assert.equal(Secrets.in(root).get("gmail.client_secret"), "GOCSPX-s3"); // not in inbox.json
   assert.ok(!readFileSync(path.join(root, "inbox.json"), "utf-8").includes("GOCSPX"));
   assert.equal(inbox.ready(), true);
@@ -374,8 +374,8 @@ test("test_mailboxes_are_added_replaced_removed_and_signed_in_with_their_client_
   assert.deepEqual(rows(root, "SELECT key FROM state WHERE key LIKE 'cursor%'"), [
     ["cursor:gmail"],
   ]);
-  assert.equal(file().mailboxes.outlook.client_id, "cid2");
-  assert.equal(inbox.status().cost_usd, 0); // the inbox's own marks and cost are not a mailbox's
+  assert.equal(file().mailboxes.outlook.clientId, "cid2");
+  assert.equal(inbox.status().costUsd, 0); // the inbox's own marks and cost are not a mailbox's
   assert.equal(new Inbox(root, new FakeBrain(), () => {}, { signIn }).status().mailboxes.length, 2);
 
   // mock takes the others away; a real mailbox takes the mock away
@@ -468,7 +468,7 @@ test("test_a_sign_in_or_a_change_waits_for_the_fetch_in_flight_and_saves_nothing
     );
   };
   const signIn = (_kind: "outlook" | "gmail", secrets: Secrets, box: MailboxConfig) =>
-    new GoogleAuth(secrets, box.client_id, { http, open });
+    new GoogleAuth(secrets, box.clientId, { http, open });
   const root = tmpDir();
   const inbox = new Inbox(root, new FakeBrain(), () => {}, { signIn });
   await inboxCommand(inbox, "gmail a GOCSPX-a");
@@ -482,7 +482,7 @@ test("test_a_sign_in_or_a_change_waits_for_the_fetch_in_flight_and_saves_nothing
   assert.equal(Secrets.in(root).get("gmail.oauth"), null);
   // a mailbox change waits for the fetch in flight and keeps the others mail
   {
-    class Slow extends Box {
+    class Slow extends ScriptedMailSource {
       readonly entered = Promise.withResolvers<void>();
       readonly release = Promise.withResolvers<void>();
       override async changes(cursor: string | null): Promise<[Mail[], string]> {
@@ -492,7 +492,7 @@ test("test_a_sign_in_or_a_change_waits_for_the_fetch_in_flight_and_saves_nothing
       }
     }
     const outlook = new Slow();
-    const gmail = new Box();
+    const gmail = new ScriptedMailSource();
     outlook.inbox = [OUT];
     gmail.inbox = [GOO];
     const root = homeWith(["outlook", "gmail"]);
@@ -509,7 +509,7 @@ test("test_a_sign_in_or_a_change_waits_for_the_fetch_in_flight_and_saves_nothing
   // a sign in that worked clears the mailboxs stored fetch error
   {
     const { signIn } = pretend("me@gmail.example");
-    const gmail = new Box();
+    const gmail = new ScriptedMailSource();
     gmail.fails = "not signed in to Google: sign in with /inbox login gmail";
     const inbox = new Inbox(homeWith(["gmail"]), new FakeBrain(), () => {}, {
       signIn,
@@ -527,7 +527,7 @@ test("test_a_sign_in_or_a_change_waits_for_the_fetch_in_flight_and_saves_nothing
 });
 
 /** The calendar of a mailbox as a test sets it. */
-class Calendar extends Box {
+class Calendar extends ScriptedMailSource {
   meetings: Meeting[] = [];
   down = "";
 
@@ -538,11 +538,11 @@ class Calendar extends Box {
 }
 
 const meeting = (hour: number, subject: string, where = ""): Meeting => ({
-  start: utc(new Date(2026, 10, 16, hour)),
-  end: utc(new Date(2026, 10, 16, hour + 1)),
+  start: utcIso(new Date(2026, 10, 16, hour)),
+  end: utcIso(new Date(2026, 10, 16, hour + 1)),
   subject,
   where,
-  all_day: false,
+  allDay: false,
 });
 
 const clock = (hour: number): string => `${String(hour).padStart(2, "0")}:00`;
@@ -614,7 +614,7 @@ test("test_the_calendar_of_two_mailboxes_is_merged_and_the_mcp_server_serves_out
     const day = [{ start: "11:00", end: "11:30", subject: "Server standup" }];
     writeFileSync(path.join(server, "calendar", "day.json"), JSON.stringify(day), "utf-8");
 
-    const outlook = new Box();
+    const outlook = new ScriptedMailSource();
     const gmail = new Calendar();
     outlook.inbox = [OUT];
     gmail.inbox = [GOO];
@@ -647,14 +647,14 @@ test("test_the_calendar_of_two_mailboxes_is_merged_and_the_mcp_server_serves_out
   // a calendar that throws anything is one not available line and the digest still comes
   {
     const outlook = new Calendar();
-    const gmail = new Box();
+    const gmail = new ScriptedMailSource();
     outlook.meetings = [meeting(10, "Review")];
     gmail.events = async () => {
       throw new Error("Command failed: powershell.exe"); // a token DPAPI cannot unseal, say
     };
     const notes: string[] = [];
     const brain = new FakeBrain();
-    const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digest_at: "09:00" });
+    const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digestAt: "09:00" });
     const inbox = new Inbox(root, brain, (t) => notes.push(t), {
       sources: { outlook, gmail },
       now: () => new Date(2026, 10, 16, 9, 5),
@@ -668,6 +668,6 @@ test("test_the_calendar_of_two_mailboxes_is_merged_and_the_mcp_server_serves_out
         "Gmail calendar: not available (Command failed: powershell.exe)",
       ].join("\n"),
     );
-    assert.equal(inbox.status().cost_usd, 0);
+    assert.equal(inbox.status().costUsd, 0);
   }
 });

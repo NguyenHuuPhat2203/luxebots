@@ -6,26 +6,26 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import {
+  InvalidValueError,
   isFile,
   isOSError,
   relativeTo,
   resolveReal,
   sha256Hex,
-  ValueError,
 } from "../std/compat.ts";
-import type { Store } from "./memory_store.ts";
+import type { MemoryStore } from "./memory_store.ts";
 import {
   ABOUT_ERROR,
   type AboutRec,
   aliasesOf,
   type EntityKind,
   type EntityRec,
-  eid,
+  entityId,
   type FactRec,
   featureOf,
-  norm,
-  parts,
+  normalizeName,
   searchKeys,
+  splitId,
   unique,
   wordsOf,
 } from "./model.ts";
@@ -34,7 +34,7 @@ import {
 type AboutName = Pick<AboutRec, "entity" | "line"> & { name: string | null };
 
 /** An entity and, for a file named with `:line`, the line. */
-type Found = [string, number | null];
+type ResolvedEntity = [string, number | null];
 
 const MAX_NAME = 80; // characters of a topic or skill name
 const MAX_PATH = 260; // characters of a file path in about
@@ -44,7 +44,7 @@ const FILE = /^\S+\.[A-Za-z0-9]{1,8}(:\d+)?$/;
 const FEATURE = /^(?:feature:)?([0-9a-f]{8})$/;
 
 /** `posixpath.normpath`. */
-function normpath(p: string): string {
+function normalizePosixPath(p: string): string {
   const r = path.posix.normalize(p);
   return r.length > 1 && r.endsWith("/") ? r.slice(0, -1) : r;
 }
@@ -54,9 +54,9 @@ export class Entities {
   readonly repo: string | null;
   private readonly hashes = new Map<string, string>();
 
-  private readonly store: Store;
+  private readonly store: MemoryStore;
 
-  constructor(store: Store, repo: string | null) {
+  constructor(store: MemoryStore, repo: string | null) {
     this.store = store;
     this.repo = repo !== null ? resolveReal(repo) : null;
   }
@@ -71,9 +71,9 @@ export class Entities {
       line = Number(m[1]);
     }
     text = text.replaceAll("\\", "/");
-    if (this.repo === null) return [normpath(text), line];
+    if (this.repo === null) return [normalizePosixPath(text), line];
     const rel = relativeTo(this.repo, resolveReal(path.resolve(this.repo, text)));
-    if (rel === null) throw new ValueError(`${name.trim()} is outside the repo`);
+    if (rel === null) throw new InvalidValueError(`${name.trim()} is outside the repo`);
     return [rel, line];
   }
 
@@ -82,7 +82,7 @@ export class Entities {
     try {
       return this.path(name)[0];
     } catch (e) {
-      if (e instanceof ValueError) return null;
+      if (e instanceof InvalidValueError) return null;
       throw e;
     }
   }
@@ -92,62 +92,70 @@ export class Entities {
    * skill, task, file, else a topic. What is missing is made (a file must exist when the repo is
    * here); a name that is no valid name is a ValueError.
    */
-  resolve(name: string): Found {
+  resolve(name: string): ResolvedEntity {
     return this.lookUp(name, true);
   }
 
   /** The entity a name stands for if it is known, else null (also for a name that is no valid name, such as a path outside the repo). */
-  find(name: string): Found | null {
+  find(name: string): ResolvedEntity | null {
     try {
       return this.lookUp(name, false);
     } catch (e) {
-      if (e instanceof ValueError) return null;
+      if (e instanceof InvalidValueError) return null;
       throw e;
     }
   }
 
-  private lookUp(name: string, create: true): Found;
-  private lookUp(name: string, create: false): Found | null;
-  private lookUp(name: string, create: boolean): Found | null {
+  private lookUp(name: string, create: true): ResolvedEntity;
+  private lookUp(name: string, create: false): ResolvedEntity | null;
+  private lookUp(name: string, create: boolean): ResolvedEntity | null {
     const text = name.trim();
     const m = FEATURE.exec(text);
-    if (m && this.has(eid("feature", m[1]))) return [eid("feature", m[1]), null];
-    const { kind, rest } = parts(text);
+    if (m && this.has(entityId("feature", m[1]))) return [entityId("feature", m[1]), null];
+    const { kind, rest } = splitId(text);
     if (kind === "skill") {
-      if (rest.length > MAX_NAME) throw new ValueError(NAME_ERROR);
-      if (!SKILL.test(rest)) throw new ValueError("skill names are lowercase-kebab-case");
+      if (rest.length > MAX_NAME) throw new InvalidValueError(NAME_ERROR);
+      if (!SKILL.test(rest)) throw new InvalidValueError("skill names are lowercase-kebab-case");
       return this.known(text, "skill", rest, create);
     }
     if (kind === "task" && this.has(text)) return [text, null];
     if (text.includes("/") || text.includes("\\") || FILE.test(text)) {
       if (text.length > MAX_PATH) {
-        throw new ValueError(`file paths in about are at most ${MAX_PATH} characters`);
+        throw new InvalidValueError(`file paths in about are at most ${MAX_PATH} characters`);
       }
       const [p, line] = this.path(text);
-      const file = eid("file", p);
+      const file = entityId("file", p);
       if (!create && !this.has(file)) return null;
       if (create && this.repo !== null && !isFile(path.resolve(this.repo, p))) {
-        throw new ValueError(
+        throw new InvalidValueError(
           `no such file in the repo: ${text} (name a topic instead, or write the file first)`,
         );
       }
       this.ensure(file, "file", p);
       return [file, line];
     }
-    const n = norm(text);
-    if (!n) throw new ValueError(ABOUT_ERROR);
-    if (text.length > MAX_NAME) throw new ValueError(NAME_ERROR);
+    const n = normalizeName(text);
+    if (!n) throw new InvalidValueError(ABOUT_ERROR);
+    if (text.length > MAX_NAME) throw new InvalidValueError(NAME_ERROR);
     for (const t of this.store.all<Pick<EntityRec, "id" | "aliases">>(
       "SELECT id, aliases FROM entity WHERE kind = 'topic'",
     )) {
-      if (t.id === eid("topic", n) || aliasesOf(t.aliases).some((a) => norm(a) === n)) {
+      if (
+        t.id === entityId("topic", n) ||
+        aliasesOf(t.aliases).some((a) => normalizeName(a) === n)
+      ) {
         return [t.id, null];
       }
     }
-    return this.known(eid("topic", n), "topic", text, create);
+    return this.known(entityId("topic", n), "topic", text, create);
   }
 
-  private known(id: string, kind: EntityKind, name: string, create: boolean): Found | null {
+  private known(
+    id: string,
+    kind: EntityKind,
+    name: string,
+    create: boolean,
+  ): ResolvedEntity | null {
     if (!this.has(id)) {
       if (!create) return null;
       this.ensure(id, kind, name);
@@ -179,8 +187,8 @@ export class Entities {
     for (const f of files) {
       const p = this.tryPath(f);
       if (p === null) continue;
-      this.ensure(eid("file", p), "file", p);
-      this.link(task, rel, eid("file", p));
+      this.ensure(entityId("file", p), "file", p);
+      this.link(task, rel, entityId("file", p));
     }
   }
 
@@ -207,7 +215,7 @@ export class Entities {
 
   /** One step along the links: a file leads to the tasks that touched it and their features, a feature to its tasks. */
   neighbours(entity: string): string[] {
-    const { kind } = parts(entity);
+    const { kind } = splitId(entity);
     if (kind === "file") {
       const tasks = this.store
         .all<{ src: string }>(
@@ -215,7 +223,7 @@ export class Entities {
           entity,
         )
         .map((e) => e.src);
-      return [...tasks, ...tasks.map((t) => eid("feature", featureOf(t)))];
+      return [...tasks, ...tasks.map((t) => entityId("feature", featureOf(t)))];
     }
     if (kind === "feature") {
       return this.store
@@ -247,8 +255,8 @@ export class Entities {
       fact,
     );
     const files = this.aboutOf(fact)
-      .filter((a) => parts(a.entity).kind === "file")
-      .map((a) => parts(a.entity).rest);
+      .filter((a) => splitId(a.entity).kind === "file")
+      .map((a) => splitId(a.entity).rest);
     this.index(`fact:${fact}`, [text, ...this.names(fact), ...searchKeys(text, files)].join(" "));
   }
 
@@ -262,7 +270,7 @@ export class Entities {
 
   /** An entity as a fact line names it: a feature or task by id, a file by path. */
   label(id: string, line: number | null, name: string | null): string {
-    const { kind, rest } = parts(id);
+    const { kind, rest } = splitId(id);
     if (kind === "feature" || kind === "task") return rest;
     if (kind === "file") return line ? `${rest}:${line}` : rest;
     if (kind === "skill") return `skill:${name || rest}`;
@@ -325,7 +333,7 @@ export class Entities {
       "SELECT entity, sha FROM about WHERE fact = ? AND sha IS NOT NULL ORDER BY rowid",
       fact,
     )) {
-      const file = parts(a.entity).rest;
+      const file = splitId(a.entity).rest;
       const current = this.sha(file);
       if (current === null) out.push(`${file} is gone`);
       else if (current !== a.sha) out.push(`${file} changed since: check it before relying on it`);

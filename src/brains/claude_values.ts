@@ -28,9 +28,9 @@ export function unprefixed(name: string): string {
 export function usage(u: NonNullableUsage, context: number): Usage {
   return {
     input: u.input_tokens,
-    cache_read: u.cache_read_input_tokens,
-    cache_write: u.cache_creation_input_tokens,
-    cache_write_1h: u.cache_creation?.ephemeral_1h_input_tokens ?? 0, // a CLI may leave the split out
+    cacheRead: u.cache_read_input_tokens,
+    cacheWrite: u.cache_creation_input_tokens,
+    cacheWrite1h: u.cache_creation?.ephemeral_1h_input_tokens ?? 0, // a CLI may leave the split out
     output: u.output_tokens,
     context,
   };

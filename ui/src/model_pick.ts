@@ -1,6 +1,6 @@
 // The models a person picks from, and what a pick means: pure, no React and no DOM, so node checks it (tests/ui/model_pick.test.ts).
 import type { ModelChoice } from "../../src/core/wire.ts";
-import { EFFORTS, type ModelPick } from "./types.ts";
+import { EFFORT_PICKS, type ModelPick } from "./types.ts";
 
 /** The pick that leaves the choice to the router. */
 export const AUTO = "auto";
@@ -27,7 +27,7 @@ export function effortsOf(models: readonly ModelChoice[], pick: ModelPick): stri
   const one = modelNamed(models, model);
   if (one?.efforts.length === 0) return [];
   // the router never spends more than high
-  return one ? [AUTO, ...one.efforts] : EFFORTS.slice(0, 4);
+  return one ? [AUTO, ...one.efforts] : EFFORT_PICKS.slice(0, 4);
 }
 
 /**

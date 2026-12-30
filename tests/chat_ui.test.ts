@@ -13,8 +13,8 @@ import {
   type BrainResult,
   newBrainResult,
   newTraceEvent,
-  type Trace,
   type TraceEvent,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
@@ -22,7 +22,7 @@ import { EventStore } from "../src/orchestrator/store.ts";
 import { searchFiles } from "../src/repo/repo.ts";
 import { LIVE } from "../src/server/lines.ts";
 import { Channels } from "../src/server/project.ts";
-import { Event } from "../src/std/aio.ts";
+import { Latch } from "../src/std/aio.ts";
 import {
   FakeAuth,
   lobbyDeps,
@@ -41,23 +41,23 @@ const ROUTE = {
   model: "sonnet",
   effort: "medium",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
 
 /** The router gets a route, the developer a text; a developer asked "hang" never answers until aborted. */
 class Hanging extends FakeBrain {
-  began = new Event();
+  began = new Latch();
 
   override async run(
     request: BrainRequest,
-    _trace?: Trace,
+    _trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     this.requests.push(request);
-    if (!request.claude_code) {
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    if (!request.claudeCode) {
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     }
     if (request.instruction === "boom") throw new BrainError("provider down");
     if (request.instruction === "hang") {
@@ -66,7 +66,7 @@ class Hanging extends FakeBrain {
       this.began.set();
       return hung.promise;
     }
-    return newBrainResult({ session_id: "s-dev", text: "done" });
+    return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }
 
@@ -87,9 +87,9 @@ function git(repo: string, ...args: string[]): void {
   execFileSync("git", args, { cwd: repo, stdio: "ignore" });
 }
 
-const PNG = { media_type: "image/png", data: Buffer.from("png bytes").toString("base64") };
+const PNG = { mediaType: "image/png", data: Buffer.from("png bytes").toString("base64") };
 const REPORT = {
-  media_type: "application/pdf",
+  mediaType: "application/pdf",
   data: Buffer.from("%PDF-1.4").toString("base64"),
   name: "Q3 report.pdf",
 };
@@ -236,7 +236,7 @@ test("test_a_turn_starts_ends_stopped_or_failed_in_its_chat_and_the_worst_end_of
       assert.deepEqual(await (await post("/api/lobby/stop", { chat: "web:1" })).json(), {
         stopped: false,
         back: [],
-        follow_ups: [],
+        followUps: [],
       });
       await post("/api/lobby", { text: "hang", chat: "web:1" });
       await brain.began.wait();
@@ -246,7 +246,7 @@ test("test_a_turn_starts_ends_stopped_or_failed_in_its_chat_and_the_worst_end_of
       assert.deepEqual(await (await post("/api/lobby/stop", { chat: "web:1" })).json(), {
         stopped: true,
         back: [],
-        follow_ups: [],
+        followUps: [],
       });
       await project.orch.waitIdle();
       assert.equal((await row())?.running, false);
@@ -287,8 +287,8 @@ test("test_the_context_window_is_the_largest_modelUsage_and_files_filters_by_let
     };
     const modelUsage = { haiku: { contextWindow: 200_000 }, opus: { contextWindow: 1_000_000 } };
     const input = (m: SDKMessage): Json => (run(m)?.input ?? {}) as Json;
-    assert.equal(input(result({ modelUsage })).context_window, 1_000_000);
-    assert.ok(!("context_window" in input(result({})))); // none reported: none set
+    assert.equal(input(result({ modelUsage })).contextWindow, 1_000_000);
+    assert.ok(!("contextWindow" in input(result({})))); // none reported: none set
   }
   {
     // files filters by letters in order puts file name hits first and stops at 30
@@ -338,11 +338,11 @@ test("test_images_are_checked_at_the_server_and_a_message_needs_text_or_an_image
       const chat = "web:1";
       assert.equal(await status({ text: "x", chat, images: [PNG, PNG, PNG, PNG, PNG] }), 400);
       assert.equal(
-        await status({ text: "x", chat, images: [{ ...PNG, media_type: "image/bmp" }] }),
+        await status({ text: "x", chat, images: [{ ...PNG, mediaType: "image/bmp" }] }),
         400,
       );
       assert.equal(
-        await status({ text: "x", chat, images: [{ media_type: "image/png", data: 5 }] }),
+        await status({ text: "x", chat, images: [{ mediaType: "image/png", data: 5 }] }),
         400,
       );
       assert.equal(await status({ text: "x", chat, images: "no" }), 400);
@@ -379,7 +379,7 @@ test("test_images_are_checked_at_the_server_and_a_message_needs_text_or_an_image
       );
       assert.deepEqual((stopped.back as Json[])[1].images, [REPORT]); // whole, with its name
       assert.deepEqual(
-        (stopped.follow_ups as Json[]).map((f) => [f.text, f.images]),
+        (stopped.followUps as Json[]).map((f) => [f.text, f.images]),
         [["later", both]],
       );
       await project.orch.waitIdle();
@@ -398,7 +398,7 @@ test("test_images_are_checked_at_the_server_and_a_message_needs_text_or_an_image
         200,
       );
       await project.orch.waitIdle();
-      const dev = brain.requests.find((r) => r.claude_code && r.instruction.startsWith("see"));
+      const dev = brain.requests.find((r) => r.claudeCode && r.instruction.startsWith("see"));
       assert.deepEqual(dev?.images, [PNG, { ...REPORT, name: "document.pdf" }]);
     } finally {
       await server.close();
@@ -419,9 +419,9 @@ test("test_images_are_checked_at_the_server_and_a_message_needs_text_or_an_image
         200,
       );
       await project.orch.waitIdle();
-      const dev = brain.requests.find((r) => r.claude_code);
+      const dev = brain.requests.find((r) => r.claudeCode);
       assert.deepEqual(dev?.images, [PNG]);
-      assert.ok(!brain.requests.some((r) => !r.claude_code)); // no router for it
+      assert.ok(!brain.requests.some((r) => !r.claudeCode)); // no router for it
     } finally {
       await server.close();
     }

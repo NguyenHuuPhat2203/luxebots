@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect } from "react";
 import { useTablist } from "../shared.tsx";
 import type { Connections as Conns } from "../../../src/core/wire.ts";
-import { TABS, TAB_NAMES, type Tab } from "../types.ts";
+import { TABS, TAB_NAMES, type SettingsTab } from "../types.ts";
 import { useFloat } from "../useFloat.ts";
 import Icon from "./Icon.tsx";
 
@@ -11,13 +11,13 @@ const SIZE = { w: 620, h: 560 };
  *  on a `narrow` screen it covers the panes. Closes with its button or Escape. `conns` null (company server) hides Connections. `children` draws the open tab
  *  (the one this window shows, which is not always `tab`: a tab the server does not offer falls to the first). A tab loads when opened. */
 export default function Settings(p: {
-  tab: Tab;
-  setTab: (t: Tab) => void;
+  tab: SettingsTab;
+  setTab: (t: SettingsTab) => void;
   close: () => void;
   conns: Conns | null;
-  gone: readonly Tab[];
+  gone: readonly SettingsTab[];
   narrow: boolean;
-  children: (tab: Tab) => ReactNode;
+  children: (tab: SettingsTab) => ReactNode;
 }) {
   const { close } = p;
   const float = useFloat("settings-box", SIZE, p.narrow);
@@ -32,7 +32,7 @@ export default function Settings(p: {
   }, [close]);
   const shown = TABS.filter((t) => !p.gone.includes(t) && (t !== "connections" || p.conns));
   const tab = shown.includes(p.tab) ? p.tab : shown[0];
-  const tabId = (t: Tab) => `tab-${t}`;
+  const tabId = (t: SettingsTab) => `tab-${t}`;
   const tabs = useTablist(shown, tab, p.setTab, tabId);
   // on open: into the window
   const { ref } = tabs;

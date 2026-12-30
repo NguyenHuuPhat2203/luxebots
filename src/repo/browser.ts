@@ -11,7 +11,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Locator, type Page, type Browser as PwBrowser } from "playwright-core";
-import { fenced, type HarnessTool, newHarnessTool } from "../core/domain.ts";
+import { fenceUntrusted, type HarnessTool, newHarnessTool } from "../core/domain.ts";
 import { errorText, splitLines } from "../std/compat.ts";
 import { SequenceMatcher } from "../std/difflib.ts";
 
@@ -51,7 +51,7 @@ function origin(url: string): string {
   return `${u.protocol}//${u.host}`;
 }
 
-function args(properties: Record<string, string>): Record<string, unknown> {
+function stringArgsSchema(properties: Record<string, string>): Record<string, unknown> {
   return {
     type: "object",
     properties: Object.fromEntries(
@@ -156,7 +156,7 @@ export class Browser {
 
   private static wrap(text: string): string {
     if (text.length > PAGE) text = `${text.slice(0, PAGE)}\n(cut: the page is longer)`;
-    return fenced("page, data from the app under test", text);
+    return fenceUntrusted("page, data from the app under test", text);
   }
 
   /**
@@ -226,7 +226,7 @@ export class Browser {
       newHarnessTool({
         name: "browser_open",
         description: "Open a page of the app under test and return it as a tree with element refs.",
-        schema: args({ path: 'path inside the app, like "/" or "/settings"' }),
+        schema: stringArgsSchema({ path: 'path inside the app, like "/" or "/settings"' }),
         handler: async (a) => {
           const p = String(a.path || "/");
           if (!p.startsWith("/") || p.startsWith("//")) {
@@ -241,21 +241,21 @@ export class Browser {
       newHarnessTool({
         name: "browser_snapshot",
         description: "The current page as a tree with element refs.",
-        schema: args({}),
+        schema: stringArgsSchema({}),
         handler: async () => Browser.wrap(await this.look()),
-        read_only: true,
+        readOnly: true,
       }),
       newHarnessTool({
         name: "browser_click",
         description: "Click an element.",
-        schema: args({ ref }),
+        schema: stringArgsSchema({ ref }),
         handler: (a) => this.on(a, (el) => el.click()),
       }),
       newHarnessTool({
         name: "browser_fill",
         description:
           "Replace the value of a text field, or pick an option of a select (a combobox).",
-        schema: args({ ref, value: "the text to put in, or the option's label" }),
+        schema: stringArgsSchema({ ref, value: "the text to put in, or the option's label" }),
         handler: (a) =>
           this.on(a, async (el) => {
             const value = String(a.value ?? "");
@@ -266,13 +266,13 @@ export class Browser {
       newHarnessTool({
         name: "browser_press",
         description: "Press a key where the focus is.",
-        schema: args({ key: "a key name: Enter, Escape, Tab, ArrowDown" }),
+        schema: stringArgsSchema({ key: "a key name: Enter, Escape, Tab, ArrowDown" }),
         handler: (a) => this.act(() => page.keyboard.press(String(a.key ?? ""))),
       }),
       newHarnessTool({
         name: "browser_wait",
         description: "Wait until a text shows on the page (25 s at most). No error: it is there.",
-        schema: args({ text: "text to wait for" }),
+        schema: stringArgsSchema({ text: "text to wait for" }),
         handler: (a) => {
           const seen = page.getByText(String(a.text ?? "")).first();
           return this.act(() => seen.waitFor({ timeout: 25_000 }));
@@ -281,7 +281,7 @@ export class Browser {
       newHarnessTool({
         name: "browser_shot",
         description: "Save a screenshot of the page as evidence; returns its file name.",
-        schema: args({ name: "lowercase-kebab-case, what it shows: bell-open" }),
+        schema: stringArgsSchema({ name: "lowercase-kebab-case, what it shows: bell-open" }),
         handler: async (a) => {
           const name = String(a.name ?? "");
           if (!NAME.test(name)) return "error: name is lowercase-kebab-case, like bell-open";

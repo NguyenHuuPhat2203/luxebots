@@ -4,16 +4,20 @@
  * from `node:crypto`.
  */
 import { randomBytes } from "node:crypto";
-import { pyRepr, pyReprJson, ValueError } from "../std/compat.ts";
+import { InvalidValueError, pyRepr, pyReprJson } from "../std/compat.ts";
 import type { RateLimit } from "./wire.ts";
 
 /**
  * Python's `Enum(x)` for a value that may be no member: the member of `values` whose value is
  * `x`; else a ValueError worded as Python words it (`'x' is not a valid Gate`, `None ...`).
  */
-export function member<T extends string>(kind: string, values: Record<string, T>, x: unknown): T {
+export function enumMember<T extends string>(
+  kind: string,
+  values: Record<string, T>,
+  x: unknown,
+): T {
   const found = Object.values(values).find((v) => v === x);
-  if (found === undefined) throw new ValueError(`${pyReprJson(x)} is not a valid ${kind}`);
+  if (found === undefined) throw new InvalidValueError(`${pyReprJson(x)} is not a valid ${kind}`);
   return found;
 }
 
@@ -39,7 +43,7 @@ export type Role = (typeof Role)[keyof typeof Role];
 
 /** `x` as a Role; a ValueError for a string that is no role. */
 export function asRole(x: unknown): Role {
-  return member("Role", Role, x);
+  return enumMember("Role", Role, x);
 }
 
 /**
@@ -90,8 +94,8 @@ export function asImageType(x: unknown): ImageType | null {
 export const PDF = "application/pdf";
 
 /** An image or a PDF the human attached to a message: base64 bytes and media type. `name`: what a PDF's file is called. */
-export interface Image {
-  readonly media_type: ImageType | typeof PDF;
+export interface Attachment {
+  readonly mediaType: ImageType | typeof PDF;
   readonly data: string;
   readonly name?: string;
 }
@@ -103,28 +107,28 @@ export interface Image {
 export interface Steer {
   readonly id: string;
   readonly text: string;
-  readonly images: readonly Image[];
+  readonly images: readonly Attachment[];
 }
 
 /** What `BrainRequest.on_delivered` is called with when the run's instruction itself was read, not a steer. */
-export const INSTRUCTION: unique symbol = Symbol("instruction");
+export const INSTRUCTION_READ: unique symbol = Symbol("instruction");
 
 /**
  * Unit of work handed to one agent. `channel` = where it runs and what its session is kept
  * under: a feature's id (ties PRs across repos, FEAT-123) or a lobby chat's.
  */
-export interface AgentTask {
+export interface AgentAssignment {
   readonly channel: string;
   readonly instruction: string;
   readonly cwd: string;
   readonly model: string;
   readonly effort: Effort;
-  readonly images: readonly Image[];
+  readonly images: readonly Attachment[];
 }
 
 export function newAgentTask(
-  init: Pick<AgentTask, "channel" | "instruction" | "cwd"> & Partial<AgentTask>,
-): AgentTask {
+  init: Pick<AgentAssignment, "channel" | "instruction" | "cwd"> & Partial<AgentAssignment>,
+): AgentAssignment {
   return { model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, images: [], ...init };
 }
 
@@ -133,14 +137,14 @@ export function newAgentTask(
  * nothing that rewrites the human's git history or working tree (the persona says why).
  */
 export interface SandboxPolicy {
-  readonly allowed_domains: readonly string[];
-  readonly denied_commands: readonly string[];
+  readonly allowedDomains: readonly string[];
+  readonly deniedCommands: readonly string[];
 }
 
 export function newSandboxPolicy(init: Partial<SandboxPolicy> = {}): SandboxPolicy {
   return {
-    allowed_domains: [],
-    denied_commands: [
+    allowedDomains: [],
+    deniedCommands: [
       ...[
         "push",
         "commit",
@@ -246,7 +250,7 @@ export function needsApproval(mode: Approval, tool: string, tier = tierOf(tool))
  * A conversation to continue as a copy: the provider session `session` as it stood at its
  * message `at` (null: all of it). The original is left as it was.
  */
-export interface Copy {
+export interface SessionFork {
   readonly session: string;
   readonly at: string | null;
 }
@@ -257,12 +261,12 @@ export interface Copy {
  * (`codex.ts`). `tools` both restricts and auto-approves the tool set.
  */
 export interface BrainRequest {
-  readonly system_prompt: string;
+  readonly systemPrompt: string;
   readonly instruction: string;
   readonly cwd: string;
   readonly model: string;
   readonly effort: Effort;
-  readonly session_id: string | null;
+  readonly sessionId: string | null;
   /**
    * Continue `session_id` as a copy (a new session id comes back, `session_id` is left as it was),
    * up to its message `at` (null: all of it). Ignored when there is no `session_id`, and by an
@@ -270,25 +274,25 @@ export interface BrainRequest {
    */
   readonly fork: { readonly at: string | null } | null;
   readonly tools: readonly string[];
-  readonly output_schema: Record<string, unknown> | null;
+  readonly outputSchema: Record<string, unknown> | null;
   /** model calls; past them the agent is told to wrap up, stopped at 1.5x */
-  readonly max_calls: number;
-  readonly max_budget_usd: number;
+  readonly maxCalls: number;
+  readonly maxBudgetUsd: number;
   readonly sandbox: SandboxPolicy;
   /** the model may spawn these (Agent tool) */
   readonly subagents: readonly Subagent[];
   /** of those, the ones it spawns once it changed a file */
-  readonly after_edits: readonly string[];
+  readonly afterEdits: readonly string[];
   /** harness-side tools the model may call */
   readonly functions: readonly HarnessTool[];
   /** sent with the instruction as one user message */
-  readonly images: readonly Image[];
+  readonly images: readonly Attachment[];
   /**
    * Run as Claude Code in the repo: its own system prompt with ours appended, plus the
    * repo's CLAUDE.md, .claude/ settings, hooks, agents and skills. False: our prompt
    * alone, no repo settings (the router, a classifier).
    */
-  readonly claude_code: boolean;
+  readonly claudeCode: boolean;
   /**
    * The repo's own files may decide what runs: its CLAUDE.md and `.claude/` (settings, hooks,
    * agents, skills) are loaded. False (a repo its human has not trusted): Claude Code's prompt
@@ -299,7 +303,7 @@ export interface BrainRequest {
    * How long the conversation's prompt cache lives: "1h" or "5m"; null leaves it to
    * Claude Code (an hour on a subscription within its usage, five minutes otherwise).
    */
-  readonly cache_ttl: Ttl | null;
+  readonly cacheTtl: Ttl | null;
   /**
    * Waits for the next message the human types while this run works (a chat's
    * developer); each reaches the model once its current step is done. null: the
@@ -312,26 +316,26 @@ export interface BrainRequest {
    * has been read (the model answered it once). Never called for a steer that was not
    * read, and never by an engine that takes no steers.
    */
-  readonly on_delivered: ((id: string | typeof INSTRUCTION) => void) | null;
+  readonly onDelivered: ((id: string | typeof INSTRUCTION_READ) => void) | null;
   /**
    * Called with what the caller may do to the run's subagents once the run is live, and with
    * null when it is over: a chat's developer lends it so a human can stop one subagent. An
    * engine with no subagents to stop never calls it.
    */
-  readonly on_control: ((control: RunControl | null) => void) | null;
+  readonly onControl: ((control: RunControl | null) => void) | null;
   /**
    * Called with the path a file tool is about to write, before it writes (a coder's task keeps
    * the file as it was, for an undo) -> null lets the write go on; a text refuses it and is what
    * the model reads (another job holds that file).
    */
-  readonly before_write: ((path: string) => string | null) | null;
+  readonly beforeWrite: ((path: string) => string | null) | null;
   /**
    * Reads stay inside this folder (absolute; a turn someone other than the owner asked for: its
    * repo): Claude Code's Read, Grep and Glob are denied a path outside it, and the run neither
    * reads nor writes the notes of Claude Code's auto memory. null: they read anywhere but
    * luxebots's own state.
    */
-  readonly read_root: string | null;
+  readonly readRoot: string | null;
   /**
    * Around each web call of the run (Claude Code's WebSearch and WebFetch, a subagent's too):
    * see `WebWatch`. null: none is watched.
@@ -341,12 +345,12 @@ export interface BrainRequest {
    * Around each shell command of the developer (Claude Code's Bash, an editor's terminal), so
    * the files it changes are kept like a file tool's writes. null: no command is watched.
    */
-  readonly watch_shell: ShellWatch | null;
+  readonly watchShell: ShellWatch | null;
   /**
    * Called when the agent is about to end its turn (true: it wrote a file with a file
    * tool in this run; `said`: its last words, the answer): a text sends it back to work with that text, null lets it stop.
    */
-  readonly before_stop: ((wroteFile: boolean, said?: string) => Promise<string | null>) | null;
+  readonly beforeStop: ((wroteFile: boolean, said?: string) => Promise<string | null>) | null;
   /**
    * Which tool calls wait for a human (`approval`, see `needsApproval`) and how they are
    * asked: `can_use_tool` gets the tool and its input and answers null to let it run, or why
@@ -357,7 +361,7 @@ export interface BrainRequest {
    * unless it has a reason of its own to ask (its chat has read the web).
    */
   readonly approval: Approval;
-  readonly can_use_tool:
+  readonly canUseTool:
     | ((
         tool: string,
         input: Record<string, unknown>,
@@ -375,7 +379,7 @@ export interface BrainRequest {
 /** Who asks for MCP servers: the role (or custom agent) name, and whether the run can change nothing (no file, no command). */
 export interface McpAccess {
   readonly role: string;
-  readonly read_only: boolean;
+  readonly readOnly: boolean;
 }
 
 /** Whether a tool writes a file or runs a command: the one rule for "this role is read-only". */
@@ -384,7 +388,10 @@ export function writesOrRuns(tool: string): boolean {
 }
 
 /** Whether a run with these tools and lent functions can write a file or run a command. */
-export function mayWrite(tools: readonly string[], functions: readonly HarnessTool[]): boolean {
+export function canWriteOrRun(
+  tools: readonly string[],
+  functions: readonly HarnessTool[],
+): boolean {
   return tools.some(writesOrRuns) || functions.some((f) => f.writes !== null || f.shell !== null);
 }
 
@@ -415,35 +422,35 @@ export interface WebWatch {
 }
 
 export function newBrainRequest(
-  init: Pick<BrainRequest, "system_prompt" | "instruction" | "cwd"> & Partial<BrainRequest>,
+  init: Pick<BrainRequest, "systemPrompt" | "instruction" | "cwd"> & Partial<BrainRequest>,
 ): BrainRequest {
   return {
     model: DEFAULT_MODEL,
     effort: DEFAULT_EFFORT,
-    session_id: null,
+    sessionId: null,
     fork: null,
     tools: [],
-    output_schema: null,
-    max_calls: 30,
-    max_budget_usd: 5.0,
+    outputSchema: null,
+    maxCalls: 30,
+    maxBudgetUsd: 5.0,
     sandbox: newSandboxPolicy(),
     subagents: [],
-    after_edits: [],
+    afterEdits: [],
     functions: [],
     images: [],
-    claude_code: true,
+    claudeCode: true,
     trusted: true,
-    cache_ttl: null,
+    cacheTtl: null,
     steers: null,
-    on_delivered: null,
-    on_control: null,
-    before_write: null,
-    read_root: null,
+    onDelivered: null,
+    onControl: null,
+    beforeWrite: null,
+    readRoot: null,
     web: null,
-    watch_shell: null,
-    before_stop: null,
+    watchShell: null,
+    beforeStop: null,
     approval: "yolo",
-    can_use_tool: null,
+    canUseTool: null,
     mcp: null,
     // a field handed over as `undefined` (an optional callback not lent) keeps its default
     ...(Object.fromEntries(Object.entries(init).filter(([, v]) => v !== undefined)) as typeof init),
@@ -489,7 +496,7 @@ export interface HarnessTool {
   readonly description: string;
   readonly schema: Record<string, unknown>;
   readonly handler: (input: Record<string, unknown>) => Promise<string>;
-  readonly read_only: boolean;
+  readonly readOnly: boolean;
   readonly writes: ((input: Record<string, unknown>) => string | null) | null;
   readonly shell: ((input: Record<string, unknown>) => boolean) | null;
   readonly keeps: boolean;
@@ -498,14 +505,14 @@ export interface HarnessTool {
 export function newHarnessTool(
   init: Pick<HarnessTool, "name" | "description" | "schema" | "handler"> & Partial<HarnessTool>,
 ): HarnessTool {
-  return { read_only: false, writes: null, shell: null, keeps: false, ...init };
+  return { readOnly: false, writes: null, shell: null, keeps: false, ...init };
 }
 
 /**
  * Text from outside the team (a web page, a mail) between two markers it cannot forge,
  * so the model reading it can tell where the data ends.
  */
-export function fenced(what: string, text: string): string {
+export function fenceUntrusted(what: string, text: string): string {
   const mark = randomBytes(8).toString("hex");
   return `--- ${what} ${mark} ---\n${text}\n--- end ${mark} ---`;
 }
@@ -596,15 +603,15 @@ export function newTraceEvent(init: TraceInit): TraceEvent {
   return { tool: null, call: null, parent: null, input: null, ...init };
 }
 
-export type Trace = (event: TraceEvent) => void;
+export type TraceListener = (event: TraceEvent) => void;
 
 /** Provider-neutral result. `structured` is populated when `output_schema` was set. */
 export interface BrainResult {
-  readonly session_id: string;
+  readonly sessionId: string;
   readonly text: string;
   readonly structured: unknown;
-  readonly cost_usd: number;
-  readonly is_error: boolean;
+  readonly costUsd: number;
+  readonly isError: boolean;
   readonly error: string | null;
   /** `{}` when the provider reported no token counts */
   readonly usage: Partial<Usage>;
@@ -618,34 +625,34 @@ export interface BrainResult {
  */
 export interface Usage {
   readonly input: number;
-  readonly cache_read: number;
-  readonly cache_write: number;
-  readonly cache_write_1h: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly cacheWrite1h: number;
   readonly output: number;
   readonly context: number;
 }
 
 /** What one run cost, as its `result` trace line carries it (and the chat's cost line reads it). */
 export interface RunCost {
-  readonly cost_usd: number;
+  readonly costUsd: number;
   /** every token the run counted, input and output */
   readonly tokens: number;
-  readonly duration_ms: number;
+  readonly durationMs: number;
   /** the prompt of the run's last model call: what an editor shows as used */
-  readonly context_tokens: number;
-  readonly output_tokens: number;
+  readonly contextTokens: number;
+  readonly outputTokens: number;
   /** the context window of the model the run used (Claude only) */
-  readonly context_window?: number;
-  readonly is_error: boolean;
+  readonly contextWindow?: number;
+  readonly isError: boolean;
 }
 
 export function newBrainResult(
-  init: Pick<BrainResult, "session_id" | "text"> & Partial<BrainResult>,
+  init: Pick<BrainResult, "sessionId" | "text"> & Partial<BrainResult>,
 ): BrainResult {
   return {
     structured: null,
-    cost_usd: 0.0,
-    is_error: false,
+    costUsd: 0.0,
+    isError: false,
     error: null,
     usage: {},
     tail: null,
@@ -659,17 +666,17 @@ export function newBrainResult(
  * Who can settle an acceptance criterion: a reviewer reading the code and tests, a
  * run (tests, the app), or a person (staging, UX).
  */
-export const Verify = { READ: "read", RUN: "run", HUMAN: "human" } as const;
-export type Verify = (typeof Verify)[keyof typeof Verify];
+export const Verifier = { READ: "read", RUN: "run", HUMAN: "human" } as const;
+export type Verifier = (typeof Verifier)[keyof typeof Verifier];
 
-export function asVerify(x: unknown): Verify {
-  return member("Verify", Verify, x);
+export function asVerify(x: unknown): Verifier {
+  return enumMember("Verify", Verifier, x);
 }
 
 export interface Criterion {
   /** Given <state>, when <action>, then <observable result> */
   readonly text: string;
-  readonly verify: Verify;
+  readonly verify: Verifier;
 }
 
 /**
@@ -685,10 +692,10 @@ export interface Question {
 }
 
 /** BA output, waits at human gate 1. A type, not an interface: the gate holds it as a `Json`. */
-export type Spec = {
+export type FeatureSpec = {
   readonly title: string;
-  readonly user_stories: readonly string[];
-  readonly acceptance_criteria: readonly Criterion[];
+  readonly userStories: readonly string[];
+  readonly acceptanceCriteria: readonly Criterion[];
   readonly questions: readonly Question[];
 };
 
@@ -713,7 +720,7 @@ export const BugKind = { SERVICE: "service", INTEGRATION: "integration" } as con
 export type BugKind = (typeof BugKind)[keyof typeof BugKind];
 
 export function asBugKind(x: unknown): BugKind {
-  return member("BugKind", BugKind, x);
+  return enumMember("BugKind", BugKind, x);
 }
 
 /**
@@ -742,7 +749,7 @@ interface Verified {
  * not the reviewer's; `unverified` = what reading cannot settle, left to the human;
  * `verified` = acceptance criteria QA saw hold in the running app.
  */
-export interface Report {
+export interface ReviewReport {
   readonly findings: readonly Finding[];
   readonly unverified: readonly string[];
   readonly summary: string;
@@ -755,7 +762,7 @@ export const CODER_ROLES: ReadonlySet<Role> = new Set([
   Role.UI_ENGINEER,
 ]);
 
-function norm(path: string): string {
+function normalizedPath(path: string): string {
   let p = path.replaceAll("\\", "/");
   if (p.startsWith("./")) p = p.slice(2);
   return p.replace(/\/+$/, "").toLowerCase();
@@ -765,7 +772,7 @@ export interface PlanTask {
   readonly id: string;
   readonly role: Role;
   readonly instruction: string;
-  readonly depends_on: readonly string[];
+  readonly dependsOn: readonly string[];
   /** what it will create or change; empty = not known */
   readonly files: readonly string[];
   /** the model the plan gives it; none: the feature's */
@@ -780,7 +787,9 @@ function taskModel(x: unknown): Alias | undefined {
   if (x === undefined || x === null || x === "" || x === DEFAULT_TASK_MODEL) return undefined;
   const known = asAlias(x);
   if (known === undefined) {
-    throw new ValueError(`model must be one of ${[DEFAULT_TASK_MODEL, ...ALIASES].join(", ")}`);
+    throw new InvalidValueError(
+      `model must be one of ${[DEFAULT_TASK_MODEL, ...ALIASES].join(", ")}`,
+    );
   }
   return known;
 }
@@ -788,18 +797,18 @@ function taskModel(x: unknown): Alias | undefined {
 export function newPlanTask(
   init: Pick<PlanTask, "id" | "role" | "instruction"> & Partial<PlanTask>,
 ): PlanTask {
-  return { depends_on: [], files: [], ...init };
+  return { dependsOn: [], files: [], ...init };
 }
 
 /**
  * Safe to run alongside `other`: both name their files and none is
  * shared (the same path, one inside the other, or one path written relative, one absolute).
  */
-export function disjoint(task: PlanTask, other: PlanTask): boolean {
+export function filesDisjoint(task: PlanTask, other: PlanTask): boolean {
   if (!(task.files.length > 0 && other.files.length > 0)) return false;
-  const bs = other.files.map(norm);
+  const bs = other.files.map(normalizedPath);
   return !task.files
-    .map(norm)
+    .map(normalizedPath)
     .some((a) =>
       bs.some(
         (b) =>
@@ -820,26 +829,28 @@ export class Plan {
   constructor(tasks: readonly PlanTask[]) {
     this.tasks = tasks;
     const ids = tasks.map((t) => t.id);
-    if (new Set(ids).size !== ids.length) throw new ValueError("duplicate task id");
+    if (new Set(ids).size !== ids.length) throw new InvalidValueError("duplicate task id");
     for (const t of tasks) {
       if (!CODER_ROLES.has(t.role)) {
-        throw new ValueError(`${t.id}: role ${t.role} is not a coder role`);
+        throw new InvalidValueError(`${t.id}: role ${t.role} is not a coder role`);
       }
-      const unknown = [...new Set(t.depends_on)].filter((d) => !ids.includes(d)).sort();
+      const unknown = [...new Set(t.dependsOn)].filter((d) => !ids.includes(d)).sort();
       if (unknown.length > 0) {
-        throw new ValueError(`${t.id}: unknown dependency [${unknown.map(pyRepr).join(", ")}]`);
+        throw new InvalidValueError(
+          `${t.id}: unknown dependency [${unknown.map(pyRepr).join(", ")}]`,
+        );
       }
     }
     const done = new Set<string>();
     for (let batch = this.ready(done); batch.length > 0; batch = this.ready(done)) {
       for (const t of batch) done.add(t.id);
     }
-    if (done.size !== ids.length) throw new ValueError("dependency cycle");
+    if (done.size !== ids.length) throw new InvalidValueError("dependency cycle");
   }
 
   /** Tasks not yet done whose dependencies are all done. */
   ready(done: ReadonlySet<string>): readonly PlanTask[] {
-    return this.tasks.filter((t) => !done.has(t.id) && t.depends_on.every((d) => done.has(d)));
+    return this.tasks.filter((t) => !done.has(t.id) && t.dependsOn.every((d) => done.has(d)));
   }
 }
 
@@ -850,28 +861,28 @@ export class Plan {
  */
 export function planFromDict(d: Record<string, unknown>): Plan {
   const need = (o: Record<string, unknown>, k: string): unknown => {
-    if (!Object.hasOwn(o, k)) throw new ValueError(`missing ${k}`);
+    if (!Object.hasOwn(o, k)) throw new InvalidValueError(`missing ${k}`);
     return o[k];
   };
   const text = (o: Record<string, unknown>, k: string): string => {
     const v = need(o, k);
-    if (typeof v !== "string") throw new ValueError(`${k} must be a string`);
+    if (typeof v !== "string") throw new InvalidValueError(`${k} must be a string`);
     return v;
   };
   const texts = (o: Record<string, unknown>, k: string): string[] => {
     const v = o[k] ?? [];
     if (!Array.isArray(v) || !v.every((x): x is string => typeof x === "string")) {
-      throw new ValueError(`${k} must be a list of strings`);
+      throw new InvalidValueError(`${k} must be a list of strings`);
     }
     return [...v];
   };
   const tasks = need(d, "tasks");
-  if (!Array.isArray(tasks)) throw new ValueError("tasks must be a list");
-  if (tasks.length === 0) throw new ValueError("a plan needs at least one task"); // nothing would ever end it
+  if (!Array.isArray(tasks)) throw new InvalidValueError("tasks must be a list");
+  if (tasks.length === 0) throw new InvalidValueError("a plan needs at least one task"); // nothing would ever end it
   return new Plan(
     tasks.map((t: unknown) => {
       if (typeof t !== "object" || t === null || Array.isArray(t)) {
-        throw new ValueError("each task must be an object");
+        throw new InvalidValueError("each task must be an object");
       }
       const o: Record<string, unknown> = { ...t };
       const model = taskModel(o.model);
@@ -880,7 +891,7 @@ export function planFromDict(d: Record<string, unknown>): Plan {
         role: asRole(need(o, "role")),
         ...(model ? { model } : {}),
         instruction: text(o, "instruction"),
-        depends_on: texts(o, "depends_on"),
+        dependsOn: texts(o, "dependsOn"),
         files: texts(o, "files"),
       };
     }),
@@ -895,7 +906,7 @@ export function planToDict(plan: Plan): { tasks: PlanTask[] } {
       role: t.role,
       ...(t.model ? { model: t.model } : {}),
       instruction: t.instruction,
-      depends_on: [...t.depends_on],
+      dependsOn: [...t.dependsOn],
       files: [...t.files],
     })),
   };

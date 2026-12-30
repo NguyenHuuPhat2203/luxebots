@@ -2,10 +2,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
-import { nameOf, type Proc, psTime, Usage, usageOf } from "../src/std/processes.ts";
+import {
+  displayNameOf,
+  MachineUsage,
+  type ProcessInfo,
+  psTimeToMs,
+  usageOf,
+} from "../src/std/processes.ts";
 
 const MB = 1024 ** 2;
-const proc = (pid: number, parent: number, ram: number, ms: number, line: string): Proc => ({
+const proc = (pid: number, parent: number, ram: number, ms: number, line: string): ProcessInfo => ({
   pid,
   parent,
   ram: ram * MB,
@@ -45,10 +51,16 @@ test("test_only_what_the_server_started_counts_and_each_command_is_one_row", () 
 });
 
 test("test_a_command_line_is_named_by_its_program_and_ps_times_are_read", () => {
-  assert.equal(nameOf('"C:\\Program Files\\nodejs\\node.exe" "a b.js" --x'), 'node "a b.js" --x');
-  assert.equal(nameOf("/usr/bin/python3 train.py"), "python3 train.py");
-  assert.equal(nameOf("Registry"), "Registry");
-  assert.deepEqual(["00:01.50", "01:02:03", "2-00:00:01"].map(psTime), [1500, 3723000, 172801000]);
+  assert.equal(
+    displayNameOf('"C:\\Program Files\\nodejs\\node.exe" "a b.js" --x'),
+    'node "a b.js" --x',
+  );
+  assert.equal(displayNameOf("/usr/bin/python3 train.py"), "python3 train.py");
+  assert.equal(displayNameOf("Registry"), "Registry");
+  assert.deepEqual(
+    ["00:01.50", "01:02:03", "2-00:00:01"].map(psTimeToMs),
+    [1500, 3723000, 172801000],
+  );
 });
 
 test("test_a_child_of_this_process_is_seen_on_this_machine", async () => {
@@ -56,7 +68,7 @@ test("test_a_child_of_this_process_is_seen_on_this_machine", async () => {
     stdio: "ignore",
   });
   try {
-    const used = await new Usage().view();
+    const used = await new MachineUsage().view();
     assert.ok(used && used.ram > 0 && used.total > used.free);
   } finally {
     child.kill();

@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
 import { Glyph, lead, useClock, useRepoRoot } from "../blocks/Frame";
 import JobView from "./JobView";
-import { cap, type JobRow, jobs, rowText, SHOW_DONE, stepText, summary } from "../job_rows";
+import {
+  capRows,
+  type JobRow,
+  panelJobs,
+  rowText,
+  SHOW_DONE,
+  stepText,
+  summary,
+} from "../job_rows";
 
 /** The jobs of the open chat, as the lines of a terminal (see `jobrows.ts` for what each says): above the composer, or in
  *  the Team pane:
@@ -16,7 +24,7 @@ export default function Jobs(p: {
   onAgents?: () => void;
 }) {
   const now = Date.now() / 1000;
-  const shown = jobs(p.rows, now);
+  const shown = panelJobs(p.rows, now);
   // the one clock of the blocks moves the spinners and the times while a job runs
   useClock(shown.some((r) => r.status === "running"));
   // a finished job leaves at the end of its minute: wake up then, with no timer in the meantime
@@ -34,7 +42,7 @@ export default function Jobs(p: {
     return () => clearTimeout(t);
   }, [leaves]);
   if (!shown.length) return null;
-  const { shown: rows, more } = cap(shown);
+  const { shown: rows, more } = capRows(shown);
   return (
     <section className="jobs" aria-label="Jobs">
       <header>

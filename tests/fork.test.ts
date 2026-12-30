@@ -15,12 +15,12 @@ import {
   type BrainRequest,
   newBrainResult,
   newTraceEvent,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { fork, type Project, steer } from "../src/server/project.ts";
-import { abortable } from "../src/std/aio.ts";
-import { until } from "./support/hand.ts";
-import { personalApp, startServer, tmpDir, WEB } from "./support/helpers.ts";
+import { untilAborted } from "../src/std/aio.ts";
+import { eventually } from "./support/hand.ts";
+import { personalApp, startServer, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
 
 const ROUTE = {
   department: IT,
@@ -52,26 +52,26 @@ class Dev extends FakeBrain {
   /** written by each developer run */
   writes: Record<string, string> = {};
 
-  override async run(request: BrainRequest, trace?: Trace, signal?: AbortSignal) {
-    if (!request.claude_code)
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
-    if (request.system_prompt.includes("side question")) {
+  override async run(request: BrainRequest, trace?: TraceListener, signal?: AbortSignal) {
+    if (!request.claudeCode)
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+    if (request.systemPrompt.includes("side question")) {
       this.side.push(request);
-      return newBrainResult({ session_id: "s-side", text: "side answer", cost_usd: 0.01 });
+      return newBrainResult({ sessionId: "s-side", text: "side answer", costUsd: 0.01 });
     }
     this.dev.push(request);
     const n = this.dev.length;
     for (const [rel, text] of Object.entries(this.writes)) {
       const file = path.join(request.cwd, rel);
-      request.before_write?.(file);
+      request.beforeWrite?.(file);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, text);
     }
     trace?.(newTraceEvent({ kind: "text", text: `reply ${n}` }));
-    if (this.hold) await abortable(this.hold, signal);
-    const copy = request.fork !== null && request.session_id !== null;
+    if (this.hold) await untilAborted(this.hold, signal);
+    const copy = request.fork !== null && request.sessionId !== null;
     return newBrainResult({
-      session_id: copy ? `fork-${n}` : this.session,
+      sessionId: copy ? `fork-${n}` : this.session,
       text: `reply ${n}`,
       tail: this.tails ? `t${n}` : null,
     });
@@ -108,7 +108,7 @@ test("test_a_message_that_has_no_kept_point_or_ran_on_another_provider_or_is_a_g
     await type(p, CHAT, "first");
     brain.hold = Promise.withResolvers<void>().promise; // settles never: only a stop ends the run
     const running = steer(p, CHAT, "second");
-    await until(() => brain.dev.length === 2);
+    await eventually(() => brain.dev.length === 2);
     const told = steer(p, CHAT, "told meanwhile");
     assert.equal(told.told, true); // read inside the turn that was running: it begins nothing
     p.lobby.stop(CHAT);
@@ -129,7 +129,7 @@ test("test_a_message_that_has_no_kept_point_or_ran_on_another_provider_or_is_a_g
     await type(p, CHAT, "one");
     brain.hold = Promise.withResolvers<void>().promise; // settles never: only a stop ends the run
     const cut = steer(p, CHAT, "two");
-    await until(() => brain.dev.length === 2);
+    await eventually(() => brain.dev.length === 2);
     p.lobby.stop(CHAT);
     if (!cut.told) await cut.turn.promise.catch(() => undefined);
     brain.hold = null;
@@ -170,7 +170,7 @@ test("test_a_fork_continues_a_copy_of_the_session_as_it_stood_before_the_picked_
     const { project: p, brain } = setup();
     for (const text of ["first", "second", "third"]) await type(p, CHAT, text);
     assert.deepEqual(
-      brain.dev.map((r) => r.session_id),
+      brain.dev.map((r) => r.sessionId),
       [null, "s-dev", "s-dev"],
     );
     const before = p.log.load(CHAT);
@@ -190,14 +190,14 @@ test("test_a_fork_continues_a_copy_of_the_session_as_it_stood_before_the_picked_
     // its developer's first run continues a copy of the session at the end of the first turn
     await type(p, forked.channel, "second, edited");
     const first = brain.dev.at(-1);
-    assert.equal(first?.session_id, "s-dev");
+    assert.equal(first?.sessionId, "s-dev");
     assert.deepEqual(first?.fork, { at: "t1" });
     // and goes on in the copy's own session; the original goes on in its own
     await type(p, forked.channel, "after it");
-    assert.equal(brain.dev.at(-1)?.session_id, `fork-${brain.dev.length - 1}`);
+    assert.equal(brain.dev.at(-1)?.sessionId, `fork-${brain.dev.length - 1}`);
     assert.equal(brain.dev.at(-1)?.fork, null);
     await type(p, CHAT, "fourth");
-    assert.equal(brain.dev.at(-1)?.session_id, "s-dev");
+    assert.equal(brain.dev.at(-1)?.sessionId, "s-dev");
     assert.equal(brain.dev.at(-1)?.fork, null);
   }
 
@@ -212,7 +212,7 @@ test("test_a_fork_continues_a_copy_of_the_session_as_it_stood_before_the_picked_
       ["fork"],
     );
     await type(p, forked.channel, "first, edited");
-    assert.equal(brain.dev.at(-1)?.session_id, null);
+    assert.equal(brain.dev.at(-1)?.sessionId, null);
     assert.equal(brain.dev.at(-1)?.fork, null);
   }
 
@@ -264,7 +264,7 @@ test("test_a_fork_continues_a_copy_of_the_session_as_it_stood_before_the_picked_
     const forked = await fork(p, CHAT, rowOf(p, CHAT, 1));
     p.context.new(forked.channel);
     await type(p, forked.channel, "fresh");
-    assert.equal(brain.dev.at(-1)?.session_id, null);
+    assert.equal(brain.dev.at(-1)?.sessionId, null);
     assert.equal(brain.dev.at(-1)?.fork, null);
   }
 
@@ -288,7 +288,7 @@ test("test_the_fork_command_and_route_fork_from_a_message_and_refuse_what_cannot
       for (const text of ["first", "second", "third"]) await type(p, CHAT, text);
       const out: string[] = [];
       const run = (text: string) =>
-        p.commands.run(text, { ...WEB, chat: CHAT, say: async (t) => void out.push(t) });
+        p.commands.run(text, { ...WEB_OWNER_CALL, chat: CHAT, say: async (t) => void out.push(t) });
       await run("/fork 2");
       await run("/fork 9");
       await run("/fork zero");
@@ -339,7 +339,7 @@ test("test_the_btw_command_asks_on_the_side_and_without_a_question_says_how", as
   {
     // btw without a question says how to use it and asks nothing
     const { project: p, brain } = setup();
-    await p.commands.run("/btw", { ...WEB, chat: CHAT });
+    await p.commands.run("/btw", { ...WEB_OWNER_CALL, chat: CHAT });
     await p.background.waitIdle();
     const note = p.log.load(CHAT).find((m) => m.type === "notify");
     assert.ok(note?.type === "notify");
@@ -351,7 +351,7 @@ test("test_the_btw_command_asks_on_the_side_and_without_a_question_says_how", as
     // the btw command asks on the side and answers as an aside
     const { project: p, brain } = setup();
     await type(p, CHAT, "one");
-    await p.commands.run("/btw is it done?", { ...WEB, chat: CHAT });
+    await p.commands.run("/btw is it done?", { ...WEB_OWNER_CALL, chat: CHAT });
     await p.background.waitIdle();
     assert.equal(brain.side.length, 1);
     assert.match(brain.side[0]?.instruction ?? "", /^is it done\?$/);
@@ -368,21 +368,21 @@ test("test_a_side_question_runs_on_a_copy_of_the_session_or_the_recent_lines_and
     const held = Promise.withResolvers<void>();
     brain.hold = held.promise;
     const turn = steer(p, CHAT, "two");
-    await until(() => brain.dev.length === 2);
+    await eventually(() => brain.dev.length === 2);
 
     await p.lobby.aside(CHAT, "what does two do?").promise; // answered while the turn is still running
     assert.ok(p.lobby.running(CHAT));
     const [side] = brain.side;
     assert.ok(side);
     assert.deepEqual(side.tools, ["Read", "Glob", "Grep"]);
-    assert.equal(side.session_id, "s-dev"); // a copy of the developer's session as it stands
+    assert.equal(side.sessionId, "s-dev"); // a copy of the developer's session as it stands
     assert.deepEqual(side.fork, { at: null });
-    assert.deepEqual([side.functions, side.subagents, side.after_edits], [[], [], []]);
-    assert.equal(side.before_write, null);
-    assert.equal(side.watch_shell, null);
-    assert.equal(side.can_use_tool, null);
+    assert.deepEqual([side.functions, side.subagents, side.afterEdits], [[], [], []]);
+    assert.equal(side.beforeWrite, null);
+    assert.equal(side.watchShell, null);
+    assert.equal(side.canUseTool, null);
     assert.equal(side.steers, null);
-    assert.ok(side.max_calls <= 10 && side.max_budget_usd <= 0.25);
+    assert.ok(side.maxCalls <= 10 && side.maxBudgetUsd <= 0.25);
     assert.equal(side.cwd, repo);
 
     const aside = p.log.load(CHAT).find((m) => m.type === "notify" && m.aside);
@@ -394,7 +394,7 @@ test("test_a_side_question_runs_on_a_copy_of_the_session_or_the_recent_lines_and
     brain.hold = null;
     await type(p, CHAT, "three");
     // the developer's session is the one its own runs made; nothing it is sent mentions the question
-    assert.equal(brain.dev.at(-1)?.session_id, "s-dev");
+    assert.equal(brain.dev.at(-1)?.sessionId, "s-dev");
     assert.equal(brain.dev.at(-1)?.fork, null);
     assert.ok(brain.dev.every((r) => !r.instruction.includes("what does two do")));
     assert.ok(!p.log.said(CHAT).includes("what does two do"));
@@ -407,7 +407,7 @@ test("test_a_side_question_runs_on_a_copy_of_the_session_or_the_recent_lines_and
     p.context.new(CHAT); // history stays, the session does not
     await p.lobby.aside(CHAT, "what did I ask?").promise;
     const [side] = brain.side;
-    assert.equal(side?.session_id, null);
+    assert.equal(side?.sessionId, null);
     assert.equal(side?.fork, null);
     assert.match(
       side?.instruction ?? "",
@@ -422,7 +422,7 @@ test("test_a_side_question_runs_on_a_copy_of_the_session_or_the_recent_lines_and
     brain.tails = false;
     await type(p, CHAT, "one");
     await p.lobby.aside(CHAT, "q").promise;
-    assert.equal(brain.side[0]?.session_id, null);
+    assert.equal(brain.side[0]?.sessionId, null);
     assert.match(brain.side[0]?.instruction ?? "", /Human: one/);
   }
 
@@ -434,8 +434,8 @@ test("test_a_side_question_runs_on_a_copy_of_the_session_or_the_recent_lines_and
     const [side] = brain.side;
     assert.ok(side);
     assert.equal(side.model, "haiku");
-    assert.equal(side.read_root, repo);
-    assert.equal(side.session_id, null); // the guest's own conversation has none: never the owner's
+    assert.equal(side.readRoot, repo);
+    assert.equal(side.sessionId, null); // the guest's own conversation has none: never the owner's
     assert.deepEqual(side.tools, ["Read", "Glob", "Grep"]);
   }
 });

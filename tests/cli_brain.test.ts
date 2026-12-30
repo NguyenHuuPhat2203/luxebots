@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { AntigravityBrain, GOOGLE_KEY } from "../src/brains/antigravity.ts";
-import { type Brain, BrainError, Unsupported } from "../src/brains/brain.ts";
+import { type Brain, BrainError, UnsupportedRequestError } from "../src/brains/brain.ts";
 import { CodexBrain, OPENAI_KEY } from "../src/brains/codex.ts";
 import {
   type BrainRequest,
@@ -162,12 +162,12 @@ function rig(engine: Engine, key: string | null): Run {
   const brain = engine.make(dir, key, [process.execPath, script]);
   const request = (kw: Partial<BrainRequest>) =>
     newBrainRequest({
-      system_prompt: "SYS",
+      systemPrompt: "SYS",
       instruction: "INS",
       cwd: dir,
       model: engine.model,
       tools: ["Read"],
-      claude_code: false,
+      claudeCode: false,
       ...kw,
     });
   return {
@@ -214,20 +214,23 @@ test("test_a_request_a_read_only_cli_engine_cannot_serve_is_refused_before_anyth
   for (const engine of ENGINES) {
     const r = rig(engine, null);
     r.prints(engine.answer("x"));
-    const refused: [Partial<BrainRequest>, Unsupported["reason"], RegExp][] = [
+    const refused: [Partial<BrainRequest>, UnsupportedRequestError["reason"], RegExp][] = [
       [{ tools: ["Edit"] }, "writes", /read-only roles here; the role needs Edit/],
       [{ tools: ["Bash"] }, "writes", /needs Bash/],
       [{ tools: ["PowerShell"] }, "writes", /needs PowerShell/],
       [{ tools: ["Read", "Write"] }, "writes", /needs Write/],
       [{ tools: ["Write", "Edit", "Read"] }, "writes", /needs Edit, Write/], // sorted
-      [{ read_root: r.dir }, "read_root", /inside the repo/],
+      [{ readRoot: r.dir }, "read_root", /inside the repo/],
       [{ trusted: false }, "untrusted", /reads/],
     ];
     for (const [kw, reason, message] of refused) {
       await assert.rejects(
         r.go(kw),
         (e) => {
-          assert.ok(e instanceof Unsupported && !(e instanceof BrainError), engine.name);
+          assert.ok(
+            e instanceof UnsupportedRequestError && !(e instanceof BrainError),
+            engine.name,
+          );
           assert.equal(e.reason, reason, `${engine.name} ${JSON.stringify(kw)}`);
           assert.ok(message.test(e.message), `${engine.name}: ${e.message}`);
           assert.ok(e.message.includes(engine.name));
@@ -239,17 +242,19 @@ test("test_a_request_a_read_only_cli_engine_cannot_serve_is_refused_before_anyth
     assert.ok(!r.ran(), `${engine.name} never ran`);
     // a read-only tool set, and no tools at all, are served
     for (const tools of [["Read", "Grep", "Glob"], []]) {
-      assert.equal((await r.go({ tools })).is_error, false, engine.name);
+      assert.equal((await r.go({ tools })).isError, false, engine.name);
     }
     // its program is not on PATH: not retryable either
     await assert.rejects(
       engine
         .make(r.dir, null, [""])
         .run(
-          newBrainRequest({ system_prompt: "", instruction: "x", cwd: r.dir, model: engine.model }),
+          newBrainRequest({ systemPrompt: "", instruction: "x", cwd: r.dir, model: engine.model }),
         ),
       (e) =>
-        e instanceof Unsupported && e.reason === "not_installed" && engine.missing.test(e.message),
+        e instanceof UnsupportedRequestError &&
+        e.reason === "not_installed" &&
+        engine.missing.test(e.message),
       engine.name,
     );
   }
@@ -261,13 +266,13 @@ test("test_the_system_prompt_goes_in_once_and_a_session_of_another_provider_is_n
     r.prints(engine.answer("x"));
     await r.go({});
     assert.ok(r.log().prompt.includes("SYS\n\nINS"), engine.name);
-    await r.go({ session_id: `${engine.prefix}T9` });
+    await r.go({ sessionId: `${engine.prefix}T9` });
     // the thread holds the system prompt already: only the instruction goes in
     assert.ok(!r.log().prompt.includes("SYS"), engine.name);
     assert.ok(r.log().prompt.includes("INS"), engine.name);
     assert.ok(r.log().argv.includes("T9") || r.log().argv.includes("--conversation"), engine.name);
     for (const sid of ["claude-abc", "", "codex:T9", "openai", "google"]) {
-      await r.go({ session_id: sid === "" ? null : sid });
+      await r.go({ sessionId: sid === "" ? null : sid });
       assert.ok(r.log().prompt.includes("SYS\n\nINS"), `${engine.name} ${sid}`);
       assert.ok(!r.log().argv.includes("T9"), `${engine.name} ${sid}`);
     }
@@ -280,8 +285,8 @@ test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_no
   const asks = async () => null;
   const plain: Partial<BrainRequest>[] = [
     {},
-    { can_use_tool: asks }, // yolo asks nothing
-    { model: "x", effort: "low", output_schema: null, claude_code: true, trusted: true },
+    { canUseTool: asks }, // yolo asks nothing
+    { model: "x", effort: "low", outputSchema: null, claudeCode: true, trusted: true },
   ];
   const named: [Partial<BrainRequest>, string][] = [
     [{ functions: [recall] }, "tools recall"],
@@ -298,37 +303,37 @@ test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_no
       { subagents: [newSubagent({ name: "review", description: "d", prompt: "p" })] },
       "subagents review",
     ],
-    [{ after_edits: ["review"] }, "after_edits"],
-    [{ max_calls: 12 }, "max_calls"],
-    [{ max_budget_usd: 1 }, "max_budget_usd"],
-    [{ sandbox: newSandboxPolicy({ allowed_domains: ["example.com"] }) }, "sandbox"],
-    [{ cache_ttl: "1h" }, "cache_ttl"],
+    [{ afterEdits: ["review"] }, "afterEdits"],
+    [{ maxCalls: 12 }, "maxCalls"],
+    [{ maxBudgetUsd: 1 }, "maxBudgetUsd"],
+    [{ sandbox: newSandboxPolicy({ allowedDomains: ["example.com"] }) }, "sandbox"],
+    [{ cacheTtl: "1h" }, "cacheTtl"],
     [{ steers: async () => null as never }, "steers"],
-    [{ before_write: () => null }, "before_write"],
-    [{ before_stop: async () => null }, "before_stop"],
-    [{ approval: "exec", can_use_tool: asks }, "approval"],
+    [{ beforeWrite: () => null }, "beforeWrite"],
+    [{ beforeStop: async () => null }, "beforeStop"],
+    [{ approval: "exec", canUseTool: asks }, "approval"],
     [
       {
         functions: [recall],
         subagents: [newSubagent({ name: "review", description: "d", prompt: "p" })],
-        after_edits: ["review"],
-        max_calls: 12,
-        max_budget_usd: 1,
-        sandbox: newSandboxPolicy({ allowed_domains: ["example.com"] }),
-        cache_ttl: "1h",
+        afterEdits: ["review"],
+        maxCalls: 12,
+        maxBudgetUsd: 1,
+        sandbox: newSandboxPolicy({ allowedDomains: ["example.com"] }),
+        cacheTtl: "1h",
         steers: async () => null as never,
-        before_write: () => null,
-        before_stop: async () => null,
+        beforeWrite: () => null,
+        beforeStop: async () => null,
         approval: "exec",
       },
-      "tools recall; subagents review; after_edits; max_calls; max_budget_usd; sandbox; cache_ttl; steers; before_write; before_stop; approval",
+      "tools recall; subagents review; afterEdits; maxCalls; maxBudgetUsd; sandbox; cacheTtl; steers; beforeWrite; beforeStop; approval",
     ],
   ];
   const extra: [Partial<BrainRequest>, string][] = [
-    [{ web: { allowed_domains: ["example.com"] } as never }, "web"],
-    [{ images: [{ media_type: "image/png", data: "AA==" }] }, "images"],
+    [{ web: { allowedDomains: ["example.com"] } as never }, "web"],
+    [{ images: [{ mediaType: "image/png", data: "AA==" }] }, "images"],
   ];
-  const pdf: Partial<BrainRequest> = { images: [{ media_type: "application/pdf", data: "AA==" }] };
+  const pdf: Partial<BrainRequest> = { images: [{ mediaType: "application/pdf", data: "AA==" }] };
   for (const engine of ENGINES) {
     const r = rig(engine, null);
     r.prints(engine.answer("x"));
@@ -352,8 +357,8 @@ test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_no
       );
     }
     // a resumed turn names them too
-    await r.go({ max_calls: 12, session_id: `${engine.prefix}T9` });
-    assert.equal(noteOf(r.log().prompt), "max_calls", engine.name);
+    await r.go({ maxCalls: 12, sessionId: `${engine.prefix}T9` });
+    assert.equal(noteOf(r.log().prompt), "maxCalls", engine.name);
   }
 });
 
@@ -373,7 +378,7 @@ test("test_a_kept_key_reaches_the_program_and_never_the_ambient_one_nor_any_text
     kept.prints(engine.failed("bad key k-secret, k-secret"));
     const seen: TraceEvent[] = [];
     const r = await kept.go({}, { trace: (e) => seen.push(e) });
-    assert.ok(r.is_error);
+    assert.ok(r.isError);
     assert.equal(r.error, "bad key [key], [key]", engine.name);
     assert.equal(seen.at(-1)?.text, "bad key [key], [key]", engine.name);
 
@@ -395,13 +400,13 @@ test("test_a_run_ends_in_a_result_an_error_result_or_a_brain_error_by_what_the_p
     // log lines among the events (not JSON, JSON that is no object) are skipped
     r.prints(["starting...", "[1,2]", '"text"', "null", "", ...engine.answer("fine")]);
     const ok = await r.go({});
-    assert.deepEqual([ok.text, ok.is_error, ok.error], ["fine", false, null], engine.name);
-    assert.ok(ok.session_id.startsWith(engine.prefix), engine.name);
+    assert.deepEqual([ok.text, ok.isError, ok.error], ["fine", false, null], engine.name);
+    assert.ok(ok.sessionId.startsWith(engine.prefix), engine.name);
     // no trace given: still fine
     // a conversation with no result: the stderr tail is the error, whatever the exit code
     r.prints(engine.quiet);
     const quiet = await r.go({}, { exit: 3, stderr: "boom" });
-    assert.ok(quiet.is_error, engine.name);
+    assert.ok(quiet.isError, engine.name);
     assert.equal(quiet.error, "boom", engine.name);
     // only the end of a long stderr is kept (800 characters), trimmed
     const long = await r.go({}, { stderr: `${"a".repeat(1000)}END  \n` });
@@ -419,15 +424,17 @@ test("test_a_run_ends_in_a_result_an_error_result_or_a_brain_error_by_what_the_p
     await assert.rejects(
       gone.run(
         newBrainRequest({
-          system_prompt: "",
+          systemPrompt: "",
           instruction: "x",
           cwd: r.dir,
           model: engine.model,
-          claude_code: false,
+          claudeCode: false,
         }),
       ),
       (e) =>
-        e instanceof BrainError && !(e instanceof Unsupported) && /cannot start/.test(e.message),
+        e instanceof BrainError &&
+        !(e instanceof UnsupportedRequestError) &&
+        /cannot start/.test(e.message),
       engine.name,
     );
   }
@@ -440,7 +447,7 @@ test("test_a_schema_run_hands_the_schema_over_in_a_file_that_is_gone_after_and_p
     const out = { verdict: "ok", notes: ["a", "é Việt"] };
     r.prints(engine.answer(JSON.stringify(out)));
     const seen: TraceEvent[] = [];
-    const ok = await r.go({ output_schema: schema }, { trace: (e) => seen.push(e) });
+    const ok = await r.go({ outputSchema: schema }, { trace: (e) => seen.push(e) });
     assert.deepEqual(ok.structured, out, engine.name);
     assert.equal(r.log().schemaText, JSON.stringify(schema), engine.name);
     assert.ok(
@@ -458,8 +465,8 @@ test("test_a_schema_run_hands_the_schema_over_in_a_file_that_is_gone_after_and_p
     // not JSON: an error naming the engine, with the start of the text only
     const prose = "prose ".repeat(100);
     r.prints(engine.answer(prose));
-    const bad = await r.go({ output_schema: schema });
-    assert.ok(bad.is_error, engine.name);
+    const bad = await r.go({ outputSchema: schema });
+    assert.ok(bad.isError, engine.name);
     assert.ok(bad.error?.startsWith(`${engine.name} returned no JSON: prose prose`), engine.name);
     assert.ok((bad.error?.length ?? 0) < prose.length, engine.name);
 
@@ -481,11 +488,11 @@ test("test_an_abort_before_or_during_a_run_rejects_with_an_abort_error_and_the_p
     );
     const brain = engine.make(dir, null, [process.execPath, script]);
     const request = newBrainRequest({
-      system_prompt: "",
+      systemPrompt: "",
       instruction: "x",
       cwd: dir,
       model: engine.model,
-      claude_code: false,
+      claudeCode: false,
     });
     // already aborted: never started
     await assert.rejects(

@@ -7,10 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Figure, FigureMark } from "../../../src/core/wire.ts";
+import type { FigureVersion, FigureMark } from "../../../src/core/wire.ts";
 import {
   type Look,
-  type Note,
+  type FigureNote,
   panned,
   type Size,
   type Spot,
@@ -32,7 +32,7 @@ import {
 } from "../picture_marks.ts";
 import type { Box, Drawn } from "../mermaid.ts";
 
-export const STEP = 1.4; // one press of a zoom button
+export const ZOOM_STEP = 1.4; // one press of a zoom button
 
 const ARROWS: Record<string, { x: number; y: number }> = {
   ArrowLeft: { x: 60, y: 0 },
@@ -72,13 +72,13 @@ type Held = {
  *  buttons) this one answers, since only it knows its size. With `edit` a click takes the part it is on, a drag moves a mark,
  *  and a pen draws one. `why`: a diagram that could not be drawn. */
 export default function Stage(p: {
-  f: Figure;
+  f: FigureVersion;
   /** the picture; null: it is not drawn yet, or it is none */
   src: string | null;
   why?: string;
   look: Look;
   setLook: (fn: (l: Look) => Look) => void;
-  notes: readonly Note[];
+  notes: readonly FigureNote[];
   onSpot: ((s: Spot) => void) | null;
   zoomOn: RefObject<HTMLDivElement | null> | null;
   edit?: StageEdit;
@@ -216,8 +216,8 @@ export default function Stage(p: {
     if (!box || !pic || e.target !== e.currentTarget || e.ctrlKey || e.metaKey) return;
     const by = ARROWS[e.key];
     if (by) setLook((l) => panned(l, by, pic, box));
-    else if (e.key === "+" || e.key === "=") setLook((l) => zoomed(l, STEP, pic, box));
-    else if (e.key === "-") setLook((l) => zoomed(l, 1 / STEP, pic, box));
+    else if (e.key === "+" || e.key === "=") setLook((l) => zoomed(l, ZOOM_STEP, pic, box));
+    else if (e.key === "-") setLook((l) => zoomed(l, 1 / ZOOM_STEP, pic, box));
     else if (e.key === "0") setLook(() => WHOLE);
     else return;
     e.preventDefault();
@@ -346,7 +346,7 @@ const LONG = 2000; // the longest side of a drawing without a size of its own, i
 export async function flatten(
   src: string,
   marks: readonly FigureMark[],
-): Promise<{ media_type: "image/png" | "image/jpeg"; data: string }> {
+): Promise<{ mediaType: "image/png" | "image/jpeg"; data: string }> {
   const img = new Image();
   img.src = src;
   await img.decode();
@@ -382,5 +382,5 @@ export async function flatten(
   }
   const type = /\.jpe?g(&|$)/i.test(src) ? "image/jpeg" : "image/png";
   const url = c.toDataURL(type, 0.92);
-  return { media_type: type, data: url.slice(url.indexOf(",") + 1) };
+  return { mediaType: type, data: url.slice(url.indexOf(",") + 1) };
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { FakeBrain, Unsupported } from "../src/brains/brain.ts";
+import { FakeBrain, UnsupportedRequestError } from "../src/brains/brain.ts";
 import { Meter, Metered } from "../src/brains/meter.ts";
 import {
   type BrainRequest,
@@ -13,15 +13,15 @@ import {
 import { State } from "../src/orchestrator/state.ts";
 import { personalApp, tmpDir } from "./support/helpers.ts";
 
-const request = newBrainRequest({ system_prompt: "", instruction: "go", cwd: "." });
+const request = newBrainRequest({ systemPrompt: "", instruction: "go", cwd: "." });
 
 test("test_no_run_starts_over_the_days_budget_and_the_day_is_kept_over_a_restart_and_ends_at_midnight", async () => {
   const file = path.join(tmpDir(), "spend.json");
   let now = new Date(2026, 11, 25, 23, 50).getTime();
   let most: number | null = 1;
   const open = () => new Meter({ file, daily: () => most, now: () => now });
-  const paid = (cost_usd: number, is_error = false) =>
-    newBrainResult({ session_id: "s", text: "", cost_usd, is_error });
+  const paid = (costUsd: number, isError = false) =>
+    newBrainResult({ sessionId: "s", text: "", costUsd, isError });
   const inner = new FakeBrain(paid(0.4), paid(0.7, true), paid(0), paid(0.2));
 
   let meter = open();
@@ -35,7 +35,10 @@ test("test_no_run_starts_over_the_days_budget_and_the_day_is_kept_over_a_restart
   brain = new Metered(inner, meter);
   await assert.rejects(
     brain.run(request),
-    (e) => e instanceof Unsupported && e.reason === "over_budget" && /\$1\.10/.test(e.message),
+    (e) =>
+      e instanceof UnsupportedRequestError &&
+      e.reason === "over_budget" &&
+      /\$1\.10/.test(e.message),
   );
   assert.equal(inner.requests.length, 2);
   most = 2; // raised: read at once
@@ -56,22 +59,22 @@ test("test_no_run_starts_over_the_days_budget_and_the_day_is_kept_over_a_restart
 });
 
 test("test_a_chat_takes_a_place_the_features_wait_for_but_none_while_it_waits_for_its_human_and_is_told_when_the_day_is_used_up", async () => {
-  const spec = { title: "T", user_stories: [], acceptance_criteria: [], questions: [] };
+  const spec = { title: "T", userStories: [], acceptanceCriteria: [], questions: [] };
   let go = Promise.withResolvers<void>();
   const answers: (string | null)[] = [];
   /** A developer that asks for two shell commands at once, then works until `go`; anyone else writes the spec. */
   class Asking extends FakeBrain {
     override async run(r: BrainRequest): Promise<BrainResult> {
       this.requests.push(r);
-      const ask = r.can_use_tool;
-      if (!r.output_schema && ask) {
+      const ask = r.canUseTool;
+      if (!r.outputSchema && ask) {
         const { signal } = new AbortController();
         const calls = ["a", "b"].map((command) => ask("Bash", { command }, signal));
         answers.push(...(await Promise.all(calls)));
         await go.promise;
       }
-      const structured = r.output_schema ? spec : null;
-      return newBrainResult({ session_id: "s", text: "ok", structured, cost_usd: 1 });
+      const structured = r.outputSchema ? spec : null;
+      return newBrainResult({ sessionId: "s", text: "ok", structured, costUsd: 1 });
     }
   }
   const brain = new Asking();

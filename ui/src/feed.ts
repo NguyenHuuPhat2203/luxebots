@@ -1,13 +1,13 @@
 // What the transcript is made of: pure, no React and no DOM, so node checks it (tests/ui/feed.test.ts).
 import type {
-  SlipMsg,
-  ChannelMsg,
+  SlipMessage,
+  ChannelMessage,
   Connections,
   FeatureSummary,
   TraceInput,
   WatchSeverity,
 } from "../../src/core/wire.ts";
-import { call } from "./api.ts";
+import { request } from "./api.ts";
 import { money } from "./format.ts";
 import { oneLine, slipId, slipTitle, toolOf } from "./slips.ts";
 import {
@@ -16,7 +16,7 @@ import {
   type ResultInput,
   type RunState,
   type TaskInput,
-  type Trace,
+  type TraceMessage,
 } from "./types.ts";
 
 /** Which subagents are lit in the team strip. */
@@ -31,15 +31,15 @@ const TERMINAL: Record<string, true> = {
 };
 
 /** The `input` of a trace, read as the shape its kind carries: the one place that casts it. */
-export const agentInput = (t: Trace) => (t.input ?? {}) as AgentInput;
-export const taskInput = (t?: Trace) => (t?.input ?? {}) as TaskInput;
-export const resultInput = (t?: Trace) => (t?.input ?? {}) as ResultInput;
+export const agentInput = (t: TraceMessage) => (t.input ?? {}) as AgentInput;
+export const taskInput = (t?: TraceMessage) => (t?.input ?? {}) as TaskInput;
+export const resultInput = (t?: TraceMessage) => (t?.input ?? {}) as ResultInput;
 /** The subagent an `Agent` call spawns. */
-export const agentName = (t: Trace) => agentInput(t).subagent_type ?? "agent";
+export const agentName = (t: TraceMessage) => agentInput(t).subagent_type ?? "agent";
 
 /** Whether a subagent's run is over: its `task` line says so, or its `Agent` call returned a result. A background
  *  agent returns an ack (`input.async`) at once: then only a terminal `task` ends it. */
-export function subagentDone(task?: Trace, result?: Trace): boolean {
+export function subagentDone(task?: TraceMessage, result?: TraceMessage): boolean {
   return (
     Object.hasOwn(TERMINAL, taskInput(task).status ?? "") ||
     (!!result && resultInput(result).async !== true)
@@ -49,7 +49,7 @@ export function subagentDone(task?: Trace, result?: Trace): boolean {
 /** How a subagent stands, the one reading the card, the DAG and the office all use: `running` until it is done (see
  *  `subagentDone`); then `stopped` when its `task` line says killed or stopped, `failed` when it says failed, else `done`.
  *  A foreground agent whose last `task` line says `running` and whose call then returned is `done`. */
-export function subagentState(task?: Trace, result?: Trace): RunState {
+export function subagentState(task?: TraceMessage, result?: TraceMessage): RunState {
   if (!subagentDone(task, result)) return "running";
   const status = taskInput(task).status ?? "";
   return status === "killed" || status === "stopped"
@@ -64,15 +64,15 @@ export function subagentState(task?: Trace, result?: Trace): RunState {
  *  - other `delta`s append to the last live line of the same feature/role/task/parent;
  *  - `text` replaces the live text line, `tool_use` replaces the live line with the same `call`;
  *  - `task` (subagent progress) replaces the previous task line with the same `call`. */
-export function merge(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
+export function merge(prev: ChannelMessage[], batch: ChannelMessage[]): ChannelMessage[] {
   const out = prev.slice();
-  const same = (o: ChannelMsg, m: Trace) =>
+  const same = (o: ChannelMessage, m: TraceMessage) =>
     o.type === "trace" &&
     o.channel === m.channel &&
     o.role === m.role &&
     (o.task ?? null) === (m.task ?? null) && // a role may work on two tasks of a feature at once
     (o.parent ?? null) === (m.parent ?? null);
-  const findLast = (pred: (o: Trace) => boolean, withinTurn = false) => {
+  const findLast = (pred: (o: TraceMessage) => boolean, withinTurn = false) => {
     for (let i = out.length - 1; i >= 0; i--) {
       const o = out[i];
       if (withinTurn && o.type === "human") return -1;
@@ -83,7 +83,7 @@ export function merge(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
   for (const m of batch) {
     if (m.type === "trace") {
       const flag = m.kind === "delta" ? m.input : null;
-      const think = (o: Trace) =>
+      const think = (o: TraceMessage) =>
         !!(o.input as TraceInput | null)?.thinking === !!(m.input as TraceInput | null)?.thinking;
       let i = -1;
       // a tool call's JSON pieces (input.json) extend its block (which has `tool`); text pieces extend a text block of
@@ -101,7 +101,7 @@ export function merge(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
       else if (m.kind === "result" && m.input)
         i = findLast((o) => o.kind === "result" && same(o, m), true);
       if (i >= 0) {
-        const o = out[i] as Trace;
+        const o = out[i] as TraceMessage;
         out[i] = m.kind === "delta" ? { ...o, text: o.text + m.text } : m;
         continue;
       }
@@ -112,16 +112,16 @@ export function merge(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
 }
 
 /** The channels a batch resets (/clear, /delete). */
-export const resets = (batch: readonly ChannelMsg[]): Set<string> =>
+export const resets = (batch: readonly ChannelMessage[]): Set<string> =>
   new Set(batch.filter((m) => m.type === "reset").map((m) => m.channel));
 
 /** The transcript after a batch of live messages: a `reset` forgets that channel's lines;
  *  `state` and `decision` only drive the feature list and the office, they are no lines. A tool slip is no line either
  *  (it lives only while its call waits, and the log never has it), and a change slip put up again as it was (a turn
  *  ended) is not a second line, as the log keeps it once. */
-export function applyBatch(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[] {
+export function applyBatch(prev: ChannelMessage[], batch: ChannelMessage[]): ChannelMessage[] {
   const gone = resets(batch);
-  const again = (m: SlipMsg) =>
+  const again = (m: SlipMessage) =>
     m.kind === "change" &&
     prev.some((p) => p.type === "ask" && slipId(p) === slipId(m) && p.text === m.text);
   return merge(
@@ -137,17 +137,17 @@ export function applyBatch(prev: ChannelMsg[], batch: ChannelMsg[]): ChannelMsg[
 }
 
 /** A channel's history from the server log goes before what arrived live; a row both have (same log id) is kept once, live. */
-export function withHistory(live: ChannelMsg[], hist: ChannelMsg[]): ChannelMsg[] {
+export function withHistory(live: ChannelMessage[], hist: ChannelMessage[]): ChannelMessage[] {
   const seen = new Set(live.map((m) => m.id).filter(Boolean));
   return [...hist.filter((m) => !seen.has(m.id)), ...live];
 }
 
 /** A chat's subagent runs, read off its lines: steps with a `parent` nest under the `Agent` call with that id; the call's
  *  tool_result ends it; `task` lines carry CLI progress. `top` is everything else, the lines drawn in order. */
-export function subagents(shown: readonly ChannelMsg[]) {
-  const steps = new Map<string, Trace[]>();
-  const results = new Map<string, Trace>();
-  const tasks = new Map<string, Trace>();
+export function subagents(shown: readonly ChannelMessage[]) {
+  const steps = new Map<string, TraceMessage[]>();
+  const results = new Map<string, TraceMessage>();
+  const tasks = new Map<string, TraceMessage>();
   const calls = new Map<string, string>(); // call id → subagent name
   for (const m of shown) {
     if (m.type !== "trace") continue;
@@ -173,7 +173,7 @@ export function subagents(shown: readonly ChannelMsg[]) {
 }
 
 /** What a subagent is doing now: its last step that has no result yet (undefined: none open). */
-export function latestTool(steps: readonly Trace[]): Trace | undefined {
+export function latestTool(steps: readonly TraceMessage[]): TraceMessage | undefined {
   const answered = new Set(
     steps.flatMap((s) => (s.kind === "tool_result" && s.call ? [s.call] : [])),
   );
@@ -187,10 +187,10 @@ export async function loadHistory(
   loaded: Set<string>,
   channel: string,
   get: typeof fetch,
-): Promise<ChannelMsg[]> {
+): Promise<ChannelMessage[]> {
   if (loaded.has(channel)) return [];
   loaded.add(channel);
-  const r = await call<ChannelMsg[]>(
+  const r = await request<ChannelMessage[]>(
     `/api/log?channel=${encodeURIComponent(channel)}`,
     undefined,
     get,
@@ -201,14 +201,14 @@ export async function loadHistory(
 }
 
 /** A dated line the bell lists: what a feed chat (inbox, routines) posted, or a watchdog's blocker in any chat. */
-export type Note = {
+export type BellItem = {
   id: number;
   channel: string;
   text: string;
   at: number;
   watchdog?: WatchSeverity;
 };
-export const isNote = (m: ChannelMsg): m is ChannelMsg & Note =>
+export const isBellItem = (m: ChannelMessage): m is ChannelMessage & BellItem =>
   m.type === "notify" &&
   (FEEDS.includes(m.channel) || m.watchdog === "blocker") &&
   !!m.at &&
@@ -216,11 +216,11 @@ export const isNote = (m: ChannelMsg): m is ChannelMsg & Note =>
 
 /** One agent run on a feature channel: consecutive traces of one (feature, role, task) up to its `result`. `at` = row id of the first line.
  *  `live`: still going (see `runLive`); `done`: over with no `result` line (see `runDone`). */
-export type Run = {
+export type RunGroup = {
   key: string;
   fid: string;
   role: string;
-  rows: Trace[];
+  rows: TraceMessage[];
   at: number;
   live: boolean;
   done: boolean;
@@ -233,18 +233,18 @@ const ENDED: Record<string, true> = { deployed: true, declined: true, halted: tr
 /** A run with no `result` is live while its feature is still working, however many of its runs go at once (the execute
  *  step runs a feature's coder tasks in parallel). A feature that waits at a gate, halted, declined or deployed has no agent
  *  running; one that crashed or was stopped spins until its feature next waits or halts. */
-export const runLive = (run: Run, f: FeatureSummary | undefined) =>
+export const runLive = (run: RunGroup, f: FeatureSummary | undefined) =>
   !run.rows.some((m) => m.kind === "result") && !!f && !f.waiting && !ENDED[f.state];
 
 /** A run with no `result` whose feature now waits at a gate or is deployed is over and done: its work went to the human
  *  (a real brain sends a `result`, a run that ends at a gate may not). A halted feature, a feature this chat does not
  *  know, or a stopped turn leaves it stopped. */
-export const runDone = (run: Run, f: FeatureSummary | undefined) =>
+export const runDone = (run: RunGroup, f: FeatureSummary | undefined) =>
   !run.rows.some((m) => m.kind === "result") && !!f && (!!f.waiting || f.state === "deployed");
 
-function featureRuns(rows: Trace[], features: readonly FeatureSummary[]): Run[] {
-  const open = new Map<string, Run>();
-  const runs: Run[] = [];
+function featureRuns(rows: TraceMessage[], features: readonly FeatureSummary[]): RunGroup[] {
+  const open = new Map<string, RunGroup>();
+  const runs: RunGroup[] = [];
   for (const m of rows) {
     if (SKIP[m.kind]) continue;
     const k = `${m.channel}/${m.role}${m.task ? `/${m.task}` : ""}`; // a feature's parallel tasks are runs of their own
@@ -280,7 +280,7 @@ export const ownedFeatures = (features: readonly FeatureSummary[], chat: string)
 /** The line a gate's text may end with: the memory kept if the human approves (`PENDING_HEAD` of src/memory/model.ts, which a test compares). */
 export const PENDING_HEAD = "Memory (kept if you approve):";
 
-export type Item = ChannelMsg | Run;
+export type Item = ChannelMessage | RunGroup;
 /** What the open chat shows, read off the transcript (`chatView`):
  *  - `items`: the chat's lines in order, with each run and each gate of this chat's features slotted in by row id;
  *  - `gateTexts`: the texts of this chat's gate slips (a run's result equal to one is shown by the slip);
@@ -290,17 +290,17 @@ export type Item = ChannelMsg | Run;
 export interface ChatView {
   items: Item[];
   gateTexts: Set<string>;
-  steps: Map<string, Trace[]>;
-  results: Map<string, Trace>;
-  tasks: Map<string, Trace>;
+  steps: Map<string, TraceMessage[]>;
+  results: Map<string, TraceMessage>;
+  tasks: Map<string, TraceMessage>;
   activity: Activity;
-  turnCalls: Trace[];
-  turnResult: Trace | undefined;
+  turnCalls: TraceMessage[];
+  turnResult: TraceMessage | undefined;
   leadBusy: boolean;
 }
 
 export function chatView(
-  msgs: readonly ChannelMsg[],
+  msgs: readonly ChannelMessage[],
   features: readonly FeatureSummary[],
   selected: string,
 ): ChatView {
@@ -308,7 +308,7 @@ export function chatView(
   const { steps, results, tasks, top, activity } = subagents(shown);
   const fids = ownedFeatures(features, selected);
   const runs = featureRuns(
-    msgs.filter((m): m is Trace => m.type === "trace" && fids.includes(m.channel)),
+    msgs.filter((m): m is TraceMessage => m.type === "trace" && fids.includes(m.channel)),
     features,
   );
   const gateTexts = new Set(
@@ -326,11 +326,11 @@ export function chatView(
   }
   const turn = shown.slice(shown.findLastIndex((m) => m.type === "human") + 1);
   const turnCalls = turn.filter(
-    (m): m is Trace =>
+    (m): m is TraceMessage =>
       m.type === "trace" && m.kind === "tool_use" && m.tool === "Agent" && !!m.call && !m.parent,
   );
   const turnResult = turn.findLast(
-    (m): m is Trace => m.type === "trace" && m.kind === "result" && !m.parent,
+    (m): m is TraceMessage => m.type === "trace" && m.kind === "result" && !m.parent,
   );
   const last = shown.findLast((m) => m.type === "trace");
   const leadBusy =
@@ -379,14 +379,14 @@ export const ack = (acked: readonly string[], id: string) =>
  *  stopped features opened once. Pure: Bell keeps the state and draws the rows. */
 export function bellRows(p: {
   features: readonly FeatureSummary[];
-  slips: readonly SlipMsg[];
-  notes: readonly Note[];
+  slips: readonly SlipMessage[];
+  notes: readonly BellItem[];
   conns: Connections | null;
   seen: number;
   acked: readonly string[];
 }): Record<BellTab, BellRow[]> {
   const name = (f: FeatureSummary) => [f.title, f.id].filter(Boolean).join(" · ");
-  const slip = (a: SlipMsg): BellRow => {
+  const slip = (a: SlipMessage): BellRow => {
     const f = p.features.find((x) => x.id === a.channel);
     const tool = toolOf(a);
     const id = slipId(a);
@@ -407,7 +407,7 @@ export function bellRows(p: {
       };
     return {
       ...row,
-      sub: [f?.title, a.channel, a.task_id].filter(Boolean).join(" · "),
+      sub: [f?.title, a.channel, a.taskId].filter(Boolean).join(" · "),
       when: "gate",
       open: { kind: "slip", id, chat: f?.chat ?? null },
     };
@@ -420,7 +420,7 @@ export function bellRows(p: {
     fresh,
     open: { kind: "chat", chat: f.chat, ack: f.id },
   });
-  const note = (n: Note, fresh: boolean): BellRow => {
+  const note = (n: BellItem, fresh: boolean): BellRow => {
     const [head, sub = ""] = n.text.split("\n");
     return {
       key: `n${n.id}`,
@@ -431,7 +431,7 @@ export function bellRows(p: {
       open: { kind: "chat", chat: n.channel },
     };
   };
-  const blocker = (n: Note, fresh: boolean): BellRow => ({
+  const blocker = (n: BellItem, fresh: boolean): BellRow => ({
     key: `w${n.id}`,
     head: "Watchdog: blocker",
     sub: n.text,
@@ -481,7 +481,7 @@ export function bellRows(p: {
           (f): BellRow => ({
             key: f.id,
             head: `Deployed: ${f.title}`,
-            sub: `feature ${f.id} · ${money(f.cost_usd, 2)}`,
+            sub: `feature ${f.id} · ${money(f.costUsd, 2)}`,
             when: "done",
             fresh: false,
             open: { kind: "chat", chat: f.chat },

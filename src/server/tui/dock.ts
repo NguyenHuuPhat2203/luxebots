@@ -1,5 +1,5 @@
 /** The slips waiting for the human in a terminal chat: the one in line is put up as a frame once, the keys answer it, a Reject asks for its reason. */
-import type { SlipMsg } from "../../core/wire.ts";
+import type { SlipMessage } from "../../core/wire.ts";
 import { answerOf, labelOf, slipText, type Verb, verbs } from "../lines.ts";
 import { ApiError, type Client } from "./client.ts";
 import { frame, type Look, Md } from "./style.ts";
@@ -20,26 +20,26 @@ export interface DockHost {
 
 export class SlipDock {
   private readonly host: DockHost;
-  private waiting: SlipMsg[] = [];
-  private readonly drawn = new Set<SlipMsg>();
+  private waiting: SlipMessage[] = [];
+  private readonly drawn = new Set<SlipMessage>();
   /** A Reject waits for its reason: the slip it is for. */
-  private rejecting: SlipMsg | null = null;
+  private rejecting: SlipMessage | null = null;
 
   constructor(host: DockHost) {
     this.host = host;
   }
 
   /** The slips waiting, the first is the one the keys answer. */
-  get slips(): readonly SlipMsg[] {
+  get slips(): readonly SlipMessage[] {
     return this.waiting;
   }
 
-  get first(): SlipMsg | undefined {
+  get first(): SlipMessage | undefined {
     return this.waiting[0];
   }
 
   /** The slip a Reject is asking the reason for, if any. */
-  get reason(): SlipMsg | null {
+  get reason(): SlipMessage | null {
     return this.rejecting;
   }
 
@@ -57,11 +57,11 @@ export class SlipDock {
     return ask ? `needs you: ${this.title(ask)} · ${this.hint(ask)}` : null;
   }
 
-  private title(ask: SlipMsg): string {
+  private title(ask: SlipMessage): string {
     return (slipText(ask).split("\n")[0] ?? "").replace(/\*\*|`/g, "");
   }
 
-  private hint(ask: SlipMsg): string {
+  private hint(ask: SlipMessage): string {
     const n = verbs(ask).length;
     return verbs(ask).includes("deny")
       ? `1-${n} or y/n, then Enter · Esc denies at once · or type a message to deny it and say why`
@@ -69,7 +69,7 @@ export class SlipDock {
   }
 
   /** A slip as a frame: its text, the numbered choices, and the keys. */
-  private frameOf(ask: SlipMsg): string[] {
+  private frameOf(ask: SlipMessage): string[] {
     const md = new Md(this.host.look);
     const [, ...rest] = slipText(ask).split("\n");
     const choices = verbs(ask)
@@ -92,7 +92,7 @@ export class SlipDock {
     this.host.shown();
   }
 
-  add(ask: SlipMsg): void {
+  add(ask: SlipMessage): void {
     if (this.waiting.some((s) => s.channel === ask.channel && s.key === ask.key)) return;
     this.waiting.push(ask);
     this.show();
@@ -110,15 +110,16 @@ export class SlipDock {
   }
 
   /** What the server says now waits: the slips that no longer do are dropped, the new ones put up. */
-  keep(mine: readonly SlipMsg[]): void {
-    const waiting = (s: SlipMsg) => mine.some((a) => a.channel === s.channel && a.key === s.key);
+  keep(mine: readonly SlipMessage[]): void {
+    const waiting = (s: SlipMessage) =>
+      mine.some((a) => a.channel === s.channel && a.key === s.key);
     const first = this.waiting[0];
     this.waiting = this.waiting.filter(waiting);
     if (this.waiting[0] !== first) this.show();
     for (const a of mine) this.add(a);
   }
 
-  private async answer(ask: SlipMsg, verb: Verb, reason = ""): Promise<void> {
+  private async answer(ask: SlipMessage, verb: Verb, reason = ""): Promise<void> {
     try {
       const done = await this.host.client.answer(ask.channel, ask.key, {
         ...answerOf(verb),
@@ -134,7 +135,7 @@ export class SlipDock {
   }
 
   /** What a line that is a digit, `y` or `n` and nothing else answers `ask` with; undefined for any other line. */
-  private verbOf(ask: SlipMsg, line: string): Verb | undefined {
+  private verbOf(ask: SlipMessage, line: string): Verb | undefined {
     const word = line.trim().toLowerCase();
     const all = verbs(ask);
     if (/^[1-9]$/.test(word)) return all[Number(word) - 1];

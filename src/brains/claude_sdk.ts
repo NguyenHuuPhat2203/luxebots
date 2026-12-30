@@ -31,7 +31,7 @@ export function sdkServer(
   fns: readonly HarnessTool[],
   beforeWrite: ((path: string) => string | null) | null = null,
   watch: ShellWatch | null = null,
-  ask: BrainRequest["can_use_tool"] = null,
+  ask: BrainRequest["canUseTool"] = null,
 ): McpSdkServerConfigWithInstance {
   const mcp = new McpServer({ name: RESERVED, version: "1.0.0" }, { capabilities: { tools: {} } });
   const byName = new Map(fns.map((f) => [f.name, f]));
@@ -44,7 +44,7 @@ export function sdkServer(
         description: f.description,
         inputSchema: f.schema as Tool["inputSchema"],
         // lets calls overlap
-        ...(f.read_only ? { annotations: { readOnlyHint: true } } : {}),
+        ...(f.readOnly ? { annotations: { readOnlyHint: true } } : {}),
       }),
     ),
   }));

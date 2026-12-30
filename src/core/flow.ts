@@ -7,7 +7,7 @@
 import { splitLines } from "../std/compat.ts";
 import type { FileDiff } from "../std/difflib.ts";
 
-export const FILE = ".luxebots/checks.toml";
+export const CHECKS_FILE = ".luxebots/checks.toml";
 
 /**
  * The checks file among `files` (repo-relative), or null. A change that edits it runs no
@@ -16,7 +16,7 @@ export const FILE = ".luxebots/checks.toml";
 export function checksFileIn(files: readonly string[]): string | null {
   for (const f of files) {
     const p = f.replaceAll("\\", "/").toLowerCase();
-    if (p === FILE) return p;
+    if (p === CHECKS_FILE) return p;
   }
   return null;
 }
@@ -80,7 +80,7 @@ export function fnmatch(name: string, pattern: string, ignoreCase: boolean): boo
  * path from the repo root, `*` crossing folders (a trailing slash: all below it, a leading
  * `**` + `/`: also at the root).
  */
-function matches(file: string, pattern: string): boolean {
+function matchesPattern(file: string, pattern: string): boolean {
   const norm = file.replaceAll("\\", "/");
   const ignoreCase = process.platform === "win32";
   if (!pattern.includes("/")) {
@@ -97,22 +97,22 @@ function matches(file: string, pattern: string): boolean {
  */
 export class HoldRules {
   readonly paths: readonly string[];
-  readonly max_files: number | null;
+  readonly maxFiles: number | null;
 
-  constructor(paths: readonly string[] = [], max_files: number | null = null) {
+  constructor(paths: readonly string[] = [], maxFiles: number | null = null) {
     this.paths = paths;
-    this.max_files = max_files;
+    this.maxFiles = maxFiles;
   }
 
   /** Why a change of these repo-relative files waits for a human; empty: nothing. */
   held(files: string[]): string[] {
     const out: string[] = [];
     for (const f of files) {
-      const hit = this.paths.find((p) => matches(f, p));
+      const hit = this.paths.find((p) => matchesPattern(f, p));
       if (hit !== undefined) out.push(`touches ${f} (${hit})`);
     }
-    if (this.max_files !== null && files.length > this.max_files) {
-      out.push(`changes ${files.length} files (more than ${this.max_files})`);
+    if (this.maxFiles !== null && files.length > this.maxFiles) {
+      out.push(`changes ${files.length} files (more than ${this.maxFiles})`);
     }
     return out;
   }
@@ -127,14 +127,14 @@ export interface CheckResult {
 }
 
 /** `passed`, `FAILED` or `not run`: a check's `ok` in words. */
-export const verdict = (ok: boolean | null): string =>
+export const checkVerdict = (ok: boolean | null): string =>
   ok === true ? "passed" : ok === false ? "FAILED" : "not run";
 
 /** `- tests: passed` / `- tests: FAILED` with its output indented, for a human or a model. */
 export function text(results: CheckResult[]): string {
   const lines: string[] = [];
   for (const c of results) {
-    lines.push(`- ${c.name}: ${verdict(c.ok)}`);
+    lines.push(`- ${c.name}: ${checkVerdict(c.ok)}`);
     if (c.ok !== true && c.output !== "") {
       lines.push(...splitLines(c.output).map((ln) => `  ${ln}`));
     }
@@ -188,7 +188,7 @@ const CONFIG = [
   "jest.config.*", "vitest.config.*", "tsconfig*.json", "biome.json*", ".golangci.y*ml",
   "phpunit.xml*",
 ]; // biome-ignore format: patterns packed as in Python
-const SHOWN = 5; // silenced lines listed on a slip, at most
+const MAX_SILENCED_SHOWN = 5; // silenced lines listed on a slip, at most
 
 /**
  * What a human should look at in a change, read from its diff alone -> `held`: what keeps it
@@ -214,11 +214,11 @@ export function signals(diffs: FileDiff[]): { held: string[]; hints: string[] } 
       if (SILENCED.test(ln)) silenced.push(`silences a check: ${file}: ${ln.trim().slice(0, 120)}`);
     }
   }
-  const more = silenced.length - SHOWN;
+  const more = silenced.length - MAX_SILENCED_SHOWN;
   return {
     held: [
       ...held,
-      ...silenced.slice(0, SHOWN),
+      ...silenced.slice(0, MAX_SILENCED_SHOWN),
       ...(more > 0 ? [`...and ${more} more silenced`] : []),
     ],
     hints,
@@ -230,8 +230,8 @@ export function signals(diffs: FileDiff[]): { held: string[]; hints: string[] } 
  * Every slip's key starts with its kind (a chat's change is `change:<id>`, a tool call
  * `tool:<call>`), so a key says by itself whose it is.
  */
-export const gateKey = (gate: string, task_id: string | null): string =>
-  `gate:${gate}:${task_id ?? ""}`;
+export const gateKey = (gate: string, taskId: string | null): string =>
+  `gate:${gate}:${taskId ?? ""}`;
 
 /** The gate and the task a `gateKey` names; null for any other slip's key. */
 export function gateOfKey(key: string): [gate: string, task_id: string | null] | null {

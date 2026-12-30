@@ -20,7 +20,7 @@ import {
   PANES,
   type PaneId,
   paneIds,
-  parse,
+  parseLayout,
   resize,
   type Tree,
   WHOLE,
@@ -343,7 +343,7 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
   // a saved layout comes back as it was saved
   {
     const l = sound(move(initial(), "git", "chat", "bottom"));
-    const back = parse(JSON.stringify(l));
+    const back = parseLayout(JSON.stringify(l));
     assert.deepEqual(back, l);
   }
   // a broken saved layout gives the default
@@ -397,17 +397,17 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
       }),
       JSON.stringify({ root: tabs(["chat"]), closed: "work" }),
     ];
-    for (const raw of bad) assert.deepEqual(parse(raw), dflt, String(raw));
+    for (const raw of bad) assert.deepEqual(parseLayout(raw), dflt, String(raw));
   }
   // a pane the saved layout does not know and the human has not closed joins the tools, behind the shown one
   {
     const old = JSON.stringify({ root: row(tabs(["chat"]), tabs(["work"])), closed: [] });
-    assert.equal(show(sound(parse(old)).root), "row(chat,{work*,files,canvas,git})");
+    assert.equal(show(sound(parseLayout(old)).root), "row(chat,{work*,files,canvas,git})");
     const kept = JSON.stringify({
       root: row(tabs(["chat"]), tabs(["git"])),
       closed: ["files", "work"],
     });
-    const l = sound(parse(kept));
+    const l = sound(parseLayout(kept));
     assert.equal(show(l.root), "row(chat,{git*,canvas})"); // what the human closed is not brought back
     assert.deepEqual(l.closed, ["files", "work"]);
   }
@@ -415,13 +415,15 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
   // of Git, and Office, now a tab of the middle column) go, also the one that was shown
   {
     const ids = ["changes", "work", "files", "git", "office"] as PaneId[];
-    const l = sound(parse(JSON.stringify({ root: row(tabs(["chat"]), tabs(ids)), closed: [] })));
+    const l = sound(
+      parseLayout(JSON.stringify({ root: row(tabs(["chat"]), tabs(ids)), closed: [] })),
+    );
     assert.equal(show(l.root), "row(chat,{work*,files,canvas,git})");
   }
   // a pane the human closed stays closed when the layout is loaded
   {
     const saved = JSON.stringify(close(initial(), "work"));
-    const l = sound(parse(saved));
+    const l = sound(parseLayout(saved));
     assert.ok(l.closed.includes("work"));
     assert.ok(!paneIds(l.root).includes("work"));
   }
@@ -435,13 +437,13 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
       ),
       closed: ["git", "sheets"],
     });
-    const l = sound(parse(saved));
+    const l = sound(parseLayout(saved));
     assert.equal(show(l.root), "row({files*,canvas},chat,work)");
     assert.deepEqual(l.closed, ["git"]);
   }
   // a pane both open and closed in the save is open
   {
-    const l = sound(parse(JSON.stringify({ root: initial().root, closed: ["work", "git"] })));
+    const l = sound(parseLayout(JSON.stringify({ root: initial().root, closed: ["work", "git"] })));
     assert.ok(paneIds(l.root).includes("work"));
     assert.ok(paneIds(l.root).includes("git"));
     assert.deepEqual(l.closed, []);
@@ -458,25 +460,29 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
       },
       closed: [],
     });
-  assert.equal(show(sound(parse(near(1 + 1e-7))).root).startsWith("row("), true);
-  assert.deepEqual(parse(near(1.01)), initial());
+  assert.equal(show(sound(parseLayout(near(1 + 1e-7))).root).startsWith("row("), true);
+  assert.deepEqual(parseLayout(near(1.01)), initial());
   assert.deepEqual(
-    parse(JSON.stringify({ root: { kind: "tabs", ids: ["chat"], active: "work" }, closed: [] })),
+    parseLayout(
+      JSON.stringify({ root: { kind: "tabs", ids: ["chat"], active: "work" }, closed: [] }),
+    ),
     initial(),
   );
   assert.deepEqual(
-    parse(JSON.stringify({ root: { kind: "tabs", ids: ["chat", 5], active: "chat" }, closed: [] })),
+    parseLayout(
+      JSON.stringify({ root: { kind: "tabs", ids: ["chat", 5], active: "chat" }, closed: [] }),
+    ),
     initial(),
   );
-  assert.deepEqual(parse('"chat"'), initial());
-  assert.deepEqual(parse("true"), initial());
-  const only = sound(parse(JSON.stringify({ root: tabs(["chat"]), closed: [] })));
+  assert.deepEqual(parseLayout('"chat"'), initial());
+  assert.deepEqual(parseLayout("true"), initial());
+  const only = sound(parseLayout(JSON.stringify({ root: tabs(["chat"]), closed: [] })));
   assert.ok(["files", "chat", "work"].every((id) => paneIds(only.root).includes(id as PaneId)));
   // a chat channel has its own two panes: none of the others comes back into what it saved, or into its default
   assert.equal(show(initial(CHANNEL).root), "row(chat,changes)");
-  assert.deepEqual(parse(null, CHANNEL), initial(CHANNEL));
+  assert.deepEqual(parseLayout(null, CHANNEL), initial(CHANNEL));
   const shut = JSON.stringify(close(initial(CHANNEL), "changes"));
-  assert.deepEqual(parse(shut, CHANNEL), { root: tabs(["chat"]), closed: ["changes"] });
+  assert.deepEqual(parseLayout(shut, CHANNEL), { root: tabs(["chat"]), closed: ["changes"] });
 });
 
 test("test_a_narrow_screen_flattens_the_layout_and_a_default_group_keeps_the_shown_tab_in_front", () => {
@@ -510,7 +516,7 @@ test("test_a_narrow_screen_flattens_the_layout_and_a_default_group_keeps_the_sho
     assert.deepEqual(l.closed, ["files", "canvas"]);
     assert.deepEqual([...onScreen(l)].sort(), ["chat", "work"]); // Office is open but not on screen
     // a save of that layout comes back the same
-    assert.deepEqual(parse(JSON.stringify(l)), l);
+    assert.deepEqual(parseLayout(JSON.stringify(l)), l);
   }
   // edges: one pane alone, and a pick that is no pane at all falls back to chat
   const solo = flatten(tabsOnly(), "work");

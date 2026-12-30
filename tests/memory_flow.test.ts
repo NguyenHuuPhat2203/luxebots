@@ -7,7 +7,7 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { newBrainResult, Role } from "../src/core/domain.ts";
-import { BRIEF_HEAD, Memory, NOTHING, PENDING_HEAD, Who } from "../src/memory/index.ts";
+import { BRIEF_HEAD, Caller, Memory, NOTHING_RECALLED, PENDING_HEAD } from "../src/memory/index.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -15,22 +15,22 @@ import { lobbyDeps, newLobby, noWait, tmpDir } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 const API = {
   id: "api",
   role: "software-engineer",
   instruction: "api",
-  depends_on: [],
+  dependsOn: [],
   files: ["api.py"],
 };
 const ONE_TASK = { tasks: [API] };
 const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct" };
 
-const DEV = new Who("developer", { chat: "web:1" });
+const DEV = new Caller("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
 
 /** Rows of a query as arrays (`fetchall()`), read through a second connection to the memory file. */
@@ -66,7 +66,7 @@ function flow(tmp: string, brain: FakeBrain, file = "memory.db", store?: EventSt
 
 const results = (...outputs: unknown[]) =>
   outputs.map((o, i) =>
-    newBrainResult({ session_id: `s${i}`, text: "", structured: o, cost_usd: 0.1 }),
+    newBrainResult({ sessionId: `s${i}`, text: "", structured: o, costUsd: 0.1 }),
   );
 
 test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
@@ -123,7 +123,7 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
     const { orch, memory, human } = flow(tmp, brain);
     writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
     memory.agents.remember(
-      new Who("software-engineer", { feature: "F7", task: "api", gated: true }),
+      new Caller("software-engineer", { feature: "F7", task: "api", gated: true }),
       {
         text: "the client retries twice",
         kind: "project",
@@ -165,7 +165,7 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
   );
 
   await second.orch.restart("F6");
-  assert.equal(second.memory.agents.recall(DEV, "wrong endpoint"), NOTHING);
+  assert.equal(second.memory.agents.recall(DEV, "wrong endpoint"), NOTHING_RECALLED);
   await second.orch.waitIdle();
   // a restart does not settle old gates again
   {
@@ -180,7 +180,7 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
     await orch.waitIdle();
 
     writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
-    const who = new Who("software-engineer", { feature: "F8", task: "api", gated: true });
+    const who = new Caller("software-engineer", { feature: "F8", task: "api", gated: true });
     assert.equal(
       g.agents
         .remember(who, {
@@ -222,7 +222,7 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
     const again = flow(tmp, new FakeBrain(), "memory.db", store);
     assert.ok(!again.memory.fresh);
     again.orch.rememberAll();
-    assert.equal(again.memory.agents.recall(DEV, "wrong endpoint"), NOTHING);
+    assert.equal(again.memory.agents.recall(DEV, "wrong endpoint"), NOTHING_RECALLED);
   }
 });
 
@@ -231,7 +231,7 @@ const ROUTE = {
   model: "sonnet",
   effort: "medium",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
@@ -239,8 +239,8 @@ const ROUTE = {
 test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async () => {
   // the lobby developer can remember and is told what is known
   const brain = new FakeBrain(
-    newBrainResult({ session_id: "s-r", text: "", structured: ROUTE }),
-    newBrainResult({ session_id: "s-dev", text: "done" }),
+    newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE }),
+    newBrainResult({ sessionId: "s-dev", text: "done" }),
   );
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
@@ -257,7 +257,7 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
     ...lobbyDeps(),
     memory: g,
   });
-  g.agents.remember(new Who("developer", { chat: "web:0" }), {
+  g.agents.remember(new Caller("developer", { chat: "web:0" }), {
     text: "PDF export uses wkhtmltopdf",
     kind: "project",
     about: ["PDF export"],

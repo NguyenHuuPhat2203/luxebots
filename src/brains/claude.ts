@@ -14,13 +14,13 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
-import type { BrainRequest, BrainResult, Trace, Ttl } from "../core/domain.ts";
+import type { BrainRequest, BrainResult, TraceListener, Ttl } from "../core/domain.ts";
 import { needsApproval } from "../core/domain.ts";
 import { memoryDir } from "../core/home.ts";
 import { type McpConfig, RESERVED } from "../core/mcp.ts";
 import { abortError } from "../std/aio.ts";
 import { errorText, readJson, writeJson } from "../std/compat.ts";
-import { Brain, BrainError, Unsupported } from "./brain.ts";
+import { Brain, BrainError, UnsupportedRequestError } from "./brain.ts";
 import type { ClaudeCli } from "./claude_cli.ts";
 import { Budget, Crew, claudeHooks, lentWriters, permit, sealed } from "./claude_hooks.ts";
 import { FollowUps } from "./claude_prompt.ts";
@@ -108,7 +108,7 @@ export class ClaudeBrain extends Brain {
     super();
     this.sandbox = init.sandbox ?? false;
     this.env = init.env ?? (() => ({}));
-    this.denied = init.disk === false ? DISK : [];
+    this.denied = init.disk === false ? MACHINE_TOOLS : [];
     this.ledger = new Ledger(init.ledger ?? null);
     this.query = init.query ?? sdkQuery;
     this.mcp = init.disk === false ? null : (init.mcp ?? null);
@@ -118,17 +118,17 @@ export class ClaudeBrain extends Brain {
   /** The environment of the `claude` process: the host's, then ours (blanks kept). */
   private processEnv(request: BrainRequest): Record<string, string | undefined> {
     const { CLAUDECODE: _nested, ...host } = process.env; // a run inside Claude Code is not nested
-    return { ...host, ...this.env(), ...LIMITS, ...ttl(request.cache_ttl) };
+    return { ...host, ...this.env(), ...SPAWN_LIMIT_ENV, ...cacheTtlEnv(request.cacheTtl) };
   }
 
   private options(
     request: BrainRequest,
-    trace: Trace | undefined,
+    trace: TraceListener | undefined,
     spent: number,
     around: Pick<Parameters<typeof claudeHooks>[1], "budget" | "crew">,
     controller: AbortController,
   ): Options {
-    const cc = request.claude_code;
+    const cc = request.claudeCode;
     // the owner's MCP servers of this run: their tools execute, as `isOwnerMcp` says
     const owned = request.mcp !== null && this.mcp !== null ? this.mcp.forRun(request.mcp) : {};
     const servers = Object.keys(owned);
@@ -138,27 +138,27 @@ export class ClaudeBrain extends Brain {
     const skills = own ? repoSkills(request.cwd) : []; // [] hides the CLI's bundled ones
     // Claude Code's auto memory is the notes of the owner's own turns: a turn someone else
     // asked for (`read_root`) neither reads nor writes them.
-    const notes = cc && request.read_root === null ? memoryDir(request.cwd) : null;
+    const notes = cc && request.readRoot === null ? memoryDir(request.cwd) : null;
     const subagents = sdkAgents(request);
     const hooks = claudeHooks(request, { ...around, notes, servers });
     // Asked calls are the ones the mode does not allow ahead of time: they reach `canUseTool`.
     // `always-ask` also leaves file edits to it (`default` mode); `exec` keeps `acceptEdits`.
-    const ask = request.approval !== "yolo" ? request.can_use_tool : null;
+    const ask = request.approval !== "yolo" ? request.canUseTool : null;
     const writers = lentWriters(request, ask);
     return {
       pathToClaudeCodeExecutable: this.cli?.bin(),
       env: this.processEnv(request),
       // Claude Code's own prompt (tool use, scope, verifying work) with ours after it.
       systemPrompt: cc
-        ? { type: "preset", preset: "claude_code", append: request.system_prompt }
-        : request.system_prompt,
+        ? { type: "preset", preset: "claude_code", append: request.systemPrompt }
+        : request.systemPrompt,
       cwd: request.cwd,
-      resume: request.session_id ?? undefined,
-      ...(copies(request)
+      resume: request.sessionId ?? undefined,
+      ...(resumesACopy(request)
         ? { forkSession: true, resumeSessionAt: request.fork?.at ?? undefined }
         : {}),
       tools: [...request.tools, ...(skills.length > 0 ? ["Skill"] : [])],
-      allowedTools: allowed(request, ask !== null, writers, servers),
+      allowedTools: preallowedTools(request, ask !== null, writers, servers),
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
       mcpServers: {
         ...owned,
@@ -166,9 +166,9 @@ export class ClaudeBrain extends Brain {
           ? {
               [RESERVED]: sdkServer(
                 request.functions,
-                request.before_write,
-                request.watch_shell,
-                request.can_use_tool,
+                request.beforeWrite,
+                request.watchShell,
+                request.canUseTool,
               ),
             }
           : {}),
@@ -176,21 +176,21 @@ export class ClaudeBrain extends Brain {
       // env and headers stay off the command line, where other accounts could read them
       mcpServersDelivery: servers.length > 0 ? "initialize" : undefined,
       permissionMode: ask !== null && request.approval === "always-ask" ? "default" : "acceptEdits",
-      canUseTool: ask === null ? undefined : permit(ask, request.watch_shell, writers),
+      canUseTool: ask === null ? undefined : permit(ask, request.watchShell, writers),
       // hard stop: 1.5x the budget; an answer in a shape is a tool call, which may come after words or be asked for again
       maxTurns:
-        request.max_calls +
-        Math.floor(request.max_calls / 2) +
-        (request.output_schema !== null && truthy(request.output_schema) ? 2 : 0),
+        request.maxCalls +
+        Math.floor(request.maxCalls / 2) +
+        (request.outputSchema !== null && truthy(request.outputSchema) ? 2 : 0),
       hooks:
         request.tools.length > 0 || request.functions.length > 0 || servers.length > 0
           ? hooks
           : undefined,
       includePartialMessages: trace !== undefined,
-      maxBudgetUsd: spent + request.max_budget_usd,
+      maxBudgetUsd: spent + request.maxBudgetUsd,
       outputFormat:
-        request.output_schema !== null && truthy(request.output_schema)
-          ? { type: "json_schema", schema: request.output_schema }
+        request.outputSchema !== null && truthy(request.outputSchema)
+          ? { type: "json_schema", schema: request.outputSchema }
           : undefined,
       model: request.model,
       effort: request.effort,
@@ -200,9 +200,9 @@ export class ClaudeBrain extends Brain {
       skills,
       settings: settingsOf(cc, notes),
       disallowedTools: [
-        ...request.sandbox.denied_commands,
+        ...request.sandbox.deniedCommands,
         ...this.denied,
-        ...(request.read_root !== null ? sealed(request.cwd) : []),
+        ...(request.readRoot !== null ? sealed(request.cwd) : []),
       ],
       sandbox: this.sandbox ? sandboxOf(request, ask !== null) : undefined,
       abortController: controller,
@@ -211,15 +211,15 @@ export class ClaudeBrain extends Brain {
 
   override async run(
     request: BrainRequest,
-    trace?: Trace,
+    trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     const problem = this.cli && (await this.cli.problem());
-    if (problem) throw new Unsupported(problem.reason, problem.text);
-    const budget = new Budget(request.max_calls);
-    const crew = new Crew(request.after_edits);
+    if (problem) throw new UnsupportedRequestError(problem.reason, problem.text);
+    const budget = new Budget(request.maxCalls);
+    const crew = new Crew(request.afterEdits);
     // a copy is a session of its own: Claude Code counts its cost from nothing (unlike a resumed one)
-    const start = copies(request) ? 0 : this.ledger.get(request.session_id);
+    const start = resumesACopy(request) ? 0 : this.ledger.get(request.sessionId);
     let spent = start;
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -235,7 +235,7 @@ export class ClaudeBrain extends Brain {
       options: this.options(request, trace, spent, { budget, crew }, controller),
     });
     // the caller may stop one subagent while the run is live; a fake query without it refuses
-    request.on_control?.({
+    request.onControl?.({
       stopTask: async (id) => {
         if (stream.stopTask === undefined) throw new BrainError("this query cannot stop a task");
         await stream.stopTask(id);
@@ -279,7 +279,7 @@ export class ClaudeBrain extends Brain {
       }
     } finally {
       followUps.end(); // the follow-up stream ends with the run
-      request.on_control?.(null);
+      request.onControl?.(null);
       signal?.removeEventListener("abort", abort);
       stream.close?.();
     }
@@ -294,7 +294,7 @@ const SIGNED_OUT =
   "Claude did not accept the sign-in luxebots uses (it ran out, or the API key is wrong): sign in again in Settings, Account, or with /login";
 
 /** What a run may use without being asked: its tools the mode does not hold back, the lent tools that do not write, the owner's MCP servers when nobody is asked. */
-function allowed(
+function preallowedTools(
   request: BrainRequest,
   asking: boolean,
   writers: ReadonlySet<string>,
@@ -330,7 +330,7 @@ function sandboxOf(request: BrainRequest, asking: boolean): Options["sandbox"] {
     failIfUnavailable: true, // never silently fall back to unsandboxed
     allowUnsandboxedCommands: false, // no dangerouslyDisableSandbox retry
     autoAllowBashIfSandboxed: !asking,
-    network: { allowedDomains: [...request.sandbox.allowed_domains] },
+    network: { allowedDomains: [...request.sandbox.allowedDomains] },
   };
 }
 
@@ -351,8 +351,8 @@ function sdkAgents(request: BrainRequest): Record<string, AgentDefinition> {
 }
 
 /** The request resumes a copy of its session (`BrainRequest.fork`): it needs a session to copy. */
-function copies(request: BrainRequest): boolean {
-  return request.fork !== null && request.session_id !== null;
+function resumesACopy(request: BrainRequest): boolean {
+  return request.fork !== null && request.sessionId !== null;
 }
 
 function toResult(
@@ -364,24 +364,24 @@ function toResult(
   const text = success?.result ?? "";
   const errors = message.subtype === "success" ? "" : message.errors.join("; ");
   return {
-    session_id: message.session_id,
+    sessionId: message.session_id,
     text,
     structured: success?.structured_output ?? null,
-    cost_usd: since(message.total_cost_usd, spent),
-    is_error: message.is_error,
+    costUsd: since(message.total_cost_usd, spent),
+    isError: message.is_error,
     error: message.is_error ? errors || text || message.subtype : null,
     usage: usage(message.usage, context),
   };
 }
 
 /** The conversation's cache lifetime, for Claude Code (2.1.242 and later). */
-function ttl(value: Ttl | null): Record<string, string> {
+function cacheTtlEnv(value: Ttl | null): Record<string, string> {
   return value ? { CLAUDE_CODE_PROMPT_CACHE_TTL: value } : {};
 }
 
 // Claude Code's built-ins that touch the machine it runs on (`ClaudeBrain({disk: false})`); a
 // page WebFetch opens is fetched from it too (WebSearch runs at the model's provider).
-const DISK = [
+const MACHINE_TOOLS = [
   "Read",
   "Write",
   "Edit",
@@ -393,9 +393,9 @@ const DISK = [
   "WebFetch",
 ];
 // Limits on what a run may spawn. Subagents never spawn their own (Claude Code's default nests 3 deep).
-const LIMITS = { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1" };
+const SPAWN_LIMIT_ENV = { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1" };
 
-const SKILL_NAME = /^[\p{L}\p{N}_.-]+$/u; // names the SDK accepts in its allow rules
+const LOADABLE_SKILL_NAME = /^[\p{L}\p{N}_.-]+$/u; // names the SDK accepts in its allow rules
 
 /**
  * The repo's own skills (`.claude/skills/<name>/SKILL.md`). Claude Code's bundled
@@ -410,6 +410,6 @@ function repoSkills(cwd: string): string[] {
     return [];
   }
   return names
-    .filter((n) => existsSync(path.join(dir, n, "SKILL.md")) && SKILL_NAME.test(n))
+    .filter((n) => existsSync(path.join(dir, n, "SKILL.md")) && LOADABLE_SKILL_NAME.test(n))
     .sort();
 }

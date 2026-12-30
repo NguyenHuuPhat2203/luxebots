@@ -1,11 +1,11 @@
 // What happens when the human sends, steers, queues, takes back or stops: pure, no React and no DOM, so node checks it
 // (tests/ui/send_protocol.test.ts). The page's side effects reach it as `Ports`. A line that is no command starts a turn when
 // none runs, so the chat is busy from now on, before the server says so (`begin`); a refusal takes that back.
-import type { QueuedMsg, StopBody, WithdrawBody } from "../../src/core/wire.ts";
-import { type Called, lobbyBody, type Sending } from "./api.ts";
+import type { QueuedMessage, StopBody, WithdrawBody } from "../../src/core/wire.ts";
+import { type CallResult, lobbyBody, type DeliveryMode } from "./api.ts";
 import { canSend, type Draft, type Pic } from "./composer.ts";
 import { lastQueued, type Queue, type Queued, queuedOf } from "./dock.ts";
-import type { Mode, Place } from "./types.ts";
+import type { Mode, TaskLocation } from "./types.ts";
 
 /** What the protocol changes in the queues (`useQueues` gives them). */
 export type QueueOps = {
@@ -19,16 +19,16 @@ export type QueueOps = {
   giveBack: (
     chat: string,
     snap: Queue,
-    back: readonly QueuedMsg[],
-    follow: readonly QueuedMsg[],
+    back: readonly QueuedMessage[],
+    follow: readonly QueuedMessage[],
   ) => Queued[];
 };
 
 /** Everything outside the protocol: the server, the turns, the chat's notes, the composer, the clock's ids. */
 export type Ports = {
-  post: <T>(url: string, body: unknown) => Promise<Called<T>>;
+  post: <T>(url: string, body: unknown) => Promise<CallResult<T>>;
   /** the model and effort every line carries, and who a new task goes to and where it works */
-  pick: { model: string; effort: string; mode?: Mode; place?: Place };
+  pick: { model: string; effort: string; mode?: Mode; place?: TaskLocation };
   /** `chat` runs a turn from now on; false when it ran already */
   begin: (chat: string) => boolean;
   abort: (chat: string) => void;
@@ -50,7 +50,7 @@ export async function deliver(
   chat: string,
   text: string,
   images: readonly Pic[],
-  sending: Sending = {},
+  sending: DeliveryMode = {},
 ): Promise<boolean> {
   const began = !text.startsWith("/") && p.begin(chat);
   const r = await p.post("/api/lobby", lobbyBody(text, chat, p.pick, images, sending));
@@ -103,7 +103,7 @@ export function followUp(p: Ports, chat: string, d: Draft, turnRuns: boolean): v
 /** A follow-up, whole, out of the server's queue (Edit, Delete, Alt+Up, Steer now): null when it left already (it was
  *  sent, or another tab took it). */
 export async function takeCard(p: Ports, chat: string, id: string): Promise<Queued | null> {
-  const r = await p.post<{ item: QueuedMsg | null }>("/api/queue/take", { chat, id });
+  const r = await p.post<{ item: QueuedMessage | null }>("/api/queue/take", { chat, id });
   if (!r.ok) {
     p.notify(chat, r.error);
     return null;
@@ -154,5 +154,5 @@ export async function stop(p: Ports, chat: string): Promise<void> {
   const r = await p.post<StopBody>("/api/lobby/stop", { chat });
   if (!r.ok) return p.notify(chat, r.error);
   p.markBack(r.body.back.map((b) => b.id));
-  p.give(p.queue.giveBack(chat, snap, r.body.back, r.body.follow_ups));
+  p.give(p.queue.giveBack(chat, snap, r.body.back, r.body.followUps));
 }

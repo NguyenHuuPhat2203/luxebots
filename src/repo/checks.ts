@@ -33,20 +33,28 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { type CheckResult, FILE, Flow, fnmatch, GATES, HoldRules, STEPS } from "../core/flow.ts";
+import {
+  CHECKS_FILE,
+  type CheckResult,
+  Flow,
+  fnmatch,
+  GATES,
+  HoldRules,
+  STEPS,
+} from "../core/flow.ts";
 import type { JobMsg, JobView } from "../core/wire.ts";
 import { isAbort, sleep } from "../std/aio.ts";
 import {
   errorText,
+  InvalidValueError,
   isFile,
   type Json,
   pyRepr,
   resolveReal,
   unixNow,
-  ValueError,
   which,
 } from "../std/compat.ts";
-import { exec, launch, sink, stop } from "../std/proc.ts";
+import { launch, outputFile, runToEnd, stopProcessTree } from "../std/proc.ts";
 import { parseToml } from "../std/toml.ts";
 import { fingerprint, safeRef, safeRemote } from "./repo.ts";
 import { type OutputReader, reader } from "./widgets.ts";
@@ -57,7 +65,7 @@ import { type OutputReader, reader } from "./widgets.ts";
  */
 const REUSE_S = 3600;
 /** `[repo, name, argv]` as JSON -> (fingerprint, when (seconds, monotonic), output). */
-const passed = new Map<string, [string, number, string]>();
+const passedChecks = new Map<string, [string, number, string]>();
 const TAIL = 2000; // characters of a failed check's output kept (the end: where the errors are)
 const OK_TAIL = 300; // of a passed one's (its closing line: "23 passed in 1.2s")
 
@@ -74,16 +82,16 @@ export interface GitDecl {
   readonly draft: boolean;
   readonly labels: readonly string[];
   readonly setup: readonly string[] | null;
-  readonly setup_timeout: number;
+  readonly setupTimeout: number;
 }
 
 export interface Checks {
   /** name -> (argv, seconds) */
   readonly commands: Map<string, [string[], number]>;
-  readonly auto_approve_change: boolean;
+  readonly autoApproveChange: boolean;
   readonly staging: Staging | null;
   readonly flows: Map<string, Flow>;
-  readonly hold_rules: HoldRules;
+  readonly holdRules: HoldRules;
   readonly git: GitDecl | null;
 }
 
@@ -91,10 +99,10 @@ export interface Checks {
 export function newChecks(init: Partial<Checks> = {}): Checks {
   return {
     commands: new Map(),
-    auto_approve_change: false,
+    autoApproveChange: false,
     staging: null,
     flows: new Map(),
-    hold_rules: new HoldRules(),
+    holdRules: new HoldRules(),
     git: null,
     ...init,
   };
@@ -116,20 +124,20 @@ export function shlexSplit(s: string): string[] {
       word = null;
     } else if (c === "'") {
       const end = s.indexOf("'", i + 1);
-      if (end < 0) throw new ValueError("No closing quotation");
+      if (end < 0) throw new InvalidValueError("No closing quotation");
       word = (word ?? "") + s.slice(i + 1, end);
       i = end;
     } else if (c === '"') {
       let part = "";
       for (i++; ; i++) {
-        if (i >= s.length) throw new ValueError("No closing quotation");
+        if (i >= s.length) throw new InvalidValueError("No closing quotation");
         if (s[i] === '"') break;
         if (s[i] === "\\" && i + 1 < s.length && '"\\'.includes(s[i + 1])) i++;
         part += s[i];
       }
       word = (word ?? "") + part;
     } else if (c === "\\") {
-      if (i + 1 >= s.length) throw new ValueError("No escaped character");
+      if (i + 1 >= s.length) throw new InvalidValueError("No escaped character");
       word = (word ?? "") + s[++i];
     } else {
       word = (word ?? "") + c;
@@ -143,20 +151,21 @@ function argvOf(runValue: unknown): string[] {
   let argv: string[];
   if (Array.isArray(runValue)) argv = runValue.map(String);
   else if (typeof runValue === "string") argv = shlexSplit(runValue);
-  else throw new ValueError(`run: a command string or a list, not ${JSON.stringify(runValue)}`);
-  if (argv.length === 0) throw new ValueError("empty command");
+  else
+    throw new InvalidValueError(`run: a command string or a list, not ${JSON.stringify(runValue)}`);
+  if (argv.length === 0) throw new InvalidValueError("empty command");
   return argv;
 }
 
-function dict(x: unknown, what: string): Json {
+function tomlTable(x: unknown, what: string): Json {
   if (typeof x !== "object" || x === null || Array.isArray(x)) {
-    throw new ValueError(`${what} is not a table`);
+    throw new InvalidValueError(`${what} is not a table`);
   }
   return x as Json;
 }
 
 function list(x: unknown, what: string): unknown[] {
-  if (!Array.isArray(x)) throw new ValueError(`${what} is not a list`);
+  if (!Array.isArray(x)) throw new InvalidValueError(`${what} is not a list`);
   return x;
 }
 
@@ -169,16 +178,18 @@ function flow(name: string, d: Json): Flow {
   ] as const) {
     const bad = picked.find((x) => !(known as readonly unknown[]).includes(x));
     if (bad !== undefined) {
-      throw new ValueError(
+      throw new InvalidValueError(
         `flow ${name}: unknown ${what} ${typeof bad === "string" ? pyRepr(bad) : String(bad)} (one of ${known.join(", ")})`,
       );
     }
   }
   if (!(steps.includes("plan") && steps.includes("code"))) {
-    throw new ValueError(`flow ${name}: steps must keep plan and code`);
+    throw new InvalidValueError(`flow ${name}: steps must keep plan and code`);
   }
   if (!gates.includes("done")) {
-    throw new ValueError(`flow ${name}: gates must keep done, a human signs before a deploy`);
+    throw new InvalidValueError(
+      `flow ${name}: gates must keep done, a human signs before a deploy`,
+    );
   }
   return new Flow(
     STEPS.filter((s) => steps.includes(s)),
@@ -191,7 +202,7 @@ function flow(name: string, d: Json): Flow {
 function seconds(d: Json, key: string, what: string, fallback: number): number {
   const x = d[key] ?? fallback;
   if (typeof x !== "number" || !Number.isFinite(x)) {
-    throw new ValueError(`${what}.${key}: a number of seconds, not ${JSON.stringify(x)}`);
+    throw new InvalidValueError(`${what}.${key}: a number of seconds, not ${JSON.stringify(x)}`);
   }
   return x;
 }
@@ -200,17 +211,17 @@ function changeGate(d: Json): HoldRules {
   const paths = d.paths ?? [];
   const most = d.max_files ?? null;
   if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string" && p !== "")) {
-    throw new ValueError("change_gate.paths: a list of path patterns");
+    throw new InvalidValueError("change_gate.paths: a list of path patterns");
   }
   for (const p of paths) {
     try {
       fnmatch("", p, false); // a pattern that cannot match would throw at every change
     } catch (e) {
-      throw new ValueError(`change_gate.paths: bad pattern ${pyRepr(p)}: ${errorText(e)}`);
+      throw new InvalidValueError(`change_gate.paths: bad pattern ${pyRepr(p)}: ${errorText(e)}`);
     }
   }
   if (most !== null && !(typeof most === "number" && Number.isInteger(most) && most >= 1)) {
-    throw new ValueError("change_gate.max_files: a whole number of files, 1 or more");
+    throw new InvalidValueError("change_gate.max_files: a whole number of files, 1 or more");
   }
   return new HoldRules(paths, most);
 }
@@ -219,21 +230,21 @@ function gitDecl(d: Json): GitDecl {
   let base: string | null = null;
   if (Object.hasOwn(d, "base")) {
     if (typeof d.base !== "string" || !safeRef(d.base.trim())) {
-      throw new ValueError("git.base: a valid non-empty branch name");
+      throw new InvalidValueError("git.base: a valid non-empty branch name");
     }
     base = d.base.trim();
   }
   let remote = "origin";
   if (Object.hasOwn(d, "remote")) {
     if (typeof d.remote !== "string" || !safeRemote(d.remote.trim())) {
-      throw new ValueError("git.remote: a valid non-empty remote name");
+      throw new InvalidValueError("git.remote: a valid non-empty remote name");
     }
     remote = d.remote.trim();
   }
   let draft = false;
   if (Object.hasOwn(d, "draft")) {
     if (typeof d.draft !== "boolean") {
-      throw new ValueError("git.draft: true or false");
+      throw new InvalidValueError("git.draft: true or false");
     }
     draft = d.draft;
   }
@@ -241,7 +252,7 @@ function gitDecl(d: Json): GitDecl {
   if (Object.hasOwn(d, "labels")) {
     const raw = d.labels;
     if (!Array.isArray(raw) || !raw.every((x) => typeof x === "string" && x !== "")) {
-      throw new ValueError("git.labels: a list of strings");
+      throw new InvalidValueError("git.labels: a list of strings");
     }
     labels = raw;
   }
@@ -250,20 +261,20 @@ function gitDecl(d: Json): GitDecl {
     try {
       setup = argvOf(d.setup);
     } catch (e) {
-      if (e instanceof ValueError) throw new ValueError(`git.setup: ${e.message}`);
+      if (e instanceof InvalidValueError) throw new InvalidValueError(`git.setup: ${e.message}`);
       throw e;
     }
   }
   const setupTimeout = seconds(d, "setup_timeout", "git", 300);
   if (setupTimeout <= 0) {
-    throw new ValueError("git.setup_timeout: a positive number of seconds");
+    throw new InvalidValueError("git.setup_timeout: a positive number of seconds");
   }
-  return { base, remote, draft, labels, setup, setup_timeout: setupTimeout };
+  return { base, remote, draft, labels, setup, setupTimeout };
 }
 
 /** The checks file the repo has (`FILE`), repo-relative; null: none. */
 export function fileOf(repo: string): string | null {
-  return isFile(path.join(repo, FILE)) ? FILE : null;
+  return isFile(path.join(repo, CHECKS_FILE)) ? CHECKS_FILE : null;
 }
 
 /** repo -> why its checks file may not be used now, or null (see `guard`). */
@@ -284,7 +295,7 @@ export function load(repo: string): Checks {
   const label = fileOf(repo);
   if (label === null) return newChecks();
   const refused = guards.get(resolveReal(repo))?.() ?? null;
-  if (refused !== null) throw new ValueError(`${label}: ${refused}`);
+  if (refused !== null) throw new InvalidValueError(`${label}: ${refused}`);
   let d: Json;
   const commands = new Map<string, [string[], number]>();
   const flows = new Map<string, Flow>();
@@ -293,17 +304,17 @@ export function load(repo: string): Checks {
   let git: GitDecl | null = null;
   try {
     d = parseToml(readFileSync(path.join(repo, label), "utf-8"));
-    for (const [name, c] of Object.entries(dict(d.checks ?? {}, "checks"))) {
-      const t = dict(c, `checks.${name}`);
-      if (!Object.hasOwn(t, "run")) throw new ValueError(`checks.${name}: no run`);
+    for (const [name, c] of Object.entries(tomlTable(d.checks ?? {}, "checks"))) {
+      const t = tomlTable(c, `checks.${name}`);
+      if (!Object.hasOwn(t, "run")) throw new InvalidValueError(`checks.${name}: no run`);
       commands.set(name, [argvOf(t.run), seconds(t, "timeout", `checks.${name}`, 300)]);
     }
-    const s = dict(d.staging ?? {}, "staging");
+    const s = tomlTable(d.staging ?? {}, "staging");
     if (Object.keys(s).length > 0) {
-      if (!Object.hasOwn(s, "run")) throw new ValueError("staging: no run");
-      if (!Object.hasOwn(s, "url")) throw new ValueError("staging: no url");
+      if (!Object.hasOwn(s, "run")) throw new InvalidValueError("staging: no run");
+      if (!Object.hasOwn(s, "url")) throw new InvalidValueError("staging: no url");
       const env = Object.fromEntries(
-        Object.entries(dict(s.env ?? {}, "staging.env")).map(([k, v]) => [k, String(v)]),
+        Object.entries(tomlTable(s.env ?? {}, "staging.env")).map(([k, v]) => [k, String(v)]),
       );
       staging = {
         argv: argvOf(s.run),
@@ -312,21 +323,21 @@ export function load(repo: string): Checks {
         timeout: seconds(s, "timeout", "staging", 60),
       };
     }
-    for (const [name, f] of Object.entries(dict(d.flows ?? {}, "flows"))) {
-      flows.set(name, flow(name, dict(f, `flow ${name}`)));
+    for (const [name, f] of Object.entries(tomlTable(d.flows ?? {}, "flows"))) {
+      flows.set(name, flow(name, tomlTable(f, `flow ${name}`)));
     }
-    gate = changeGate(dict(d.change_gate ?? {}, "change_gate"));
-    if (Object.hasOwn(d, "git")) git = gitDecl(dict(d.git, "git"));
+    gate = changeGate(tomlTable(d.change_gate ?? {}, "change_gate"));
+    if (Object.hasOwn(d, "git")) git = gitDecl(tomlTable(d.git, "git"));
   } catch (e) {
-    if (e instanceof ValueError) throw new ValueError(`${label}: ${e.message}`);
+    if (e instanceof InvalidValueError) throw new InvalidValueError(`${label}: ${e.message}`);
     throw e;
   }
   return {
     commands,
-    auto_approve_change: d.auto_approve_change === true,
+    autoApproveChange: d.auto_approve_change === true,
     staging,
     flows,
-    hold_rules: gate,
+    holdRules: gate,
     git,
   };
 }
@@ -336,7 +347,7 @@ export function loadOrNone(repo: string): Checks | null {
   try {
     return load(repo);
   } catch (e) {
-    if (e instanceof ValueError) return null;
+    if (e instanceof InvalidValueError) return null;
     throw e;
   }
 }
@@ -434,7 +445,7 @@ class CheckJob {
  * `report` hears of each check as a job: started, its output read as it grows (at most once a
  * second), done, failed (could not run too) or cancelled (the run was stopped).
  */
-export async function run(
+export async function runChecks(
   repo: string,
   declared?: Checks,
   signal?: AbortSignal,
@@ -446,7 +457,7 @@ export async function run(
   for (const [name, [argv, limit]] of (declared ?? load(repo)).commands) {
     signal?.throwIfAborted();
     const key = JSON.stringify([path.resolve(repo), name, argv]);
-    const hit = passed.get(key);
+    const hit = passedChecks.get(key);
     const now = performance.now() / 1000;
     const tracked = report ? new CheckJob(name, argv.join(" "), report) : null;
     if (before && hit && hit[0] === before && now - hit[1] < REUSE_S) {
@@ -462,7 +473,7 @@ export async function run(
     tracked?.start();
     try {
       if (prog === null) throw new Error(`not found: ${argv[0]}`);
-      const done = await exec(prog, argv.slice(1), {
+      const done = await runToEnd(prog, argv.slice(1), {
         cwd: repo,
         ms: limit * 1000,
         signal,
@@ -487,11 +498,11 @@ export async function run(
     }
     tracked?.end(ok ? "done" : "failed", late);
     out.push({ name, ok, output: said.slice(-(ok ? OK_TAIL : TAIL)) });
-    passed.delete(key);
+    passedChecks.delete(key);
     if (ok) ran.push([key, out[out.length - 1].output]);
   }
   if (before && ran.length > 0 && (await fingerprint(repo)) === before) {
-    for (const [key, said] of ran) passed.set(key, [before, performance.now() / 1000, said]);
+    for (const [key, said] of ran) passedChecks.set(key, [before, performance.now() / 1000, said]);
   }
   return out;
 }
@@ -526,7 +537,7 @@ export async function serve<T>(
     throw new StagingError(`something already answers at ${s.url}: stop it first`);
   const prog = program(repo, s.argv[0]);
   if (prog === null) throw new StagingError(`not found: ${s.argv[0]}`);
-  const said = sink();
+  const said = outputFile();
   try {
     let proc: ChildProcess;
     try {
@@ -554,7 +565,7 @@ export async function serve<T>(
       }
       return await body();
     } finally {
-      await stop(proc);
+      await stopProcessTree(proc);
     }
   } finally {
     said.dispose();

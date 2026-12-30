@@ -8,15 +8,15 @@
 import type { FactRow } from "../core/wire.ts";
 import type { Entities } from "./entities.ts";
 import { Facts } from "./facts.ts";
-import type { Store } from "./memory_store.ts";
+import type { MemoryStore } from "./memory_store.ts";
 import {
   type AboutRec,
   type EntityRec,
   type FactRec,
   type FactState,
-  type Outcome,
-  parts,
-  STALE,
+  HASHED_SOURCES,
+  splitId,
+  type WriteOutcome,
 } from "./model.ts";
 import type { Notes } from "./notes.ts";
 
@@ -61,12 +61,12 @@ interface Edge {
 }
 
 export class HumanMemory {
-  private readonly store: Store;
+  private readonly store: MemoryStore;
   private readonly entities: Entities;
   private readonly notes: Notes;
   private readonly facts: Facts;
 
-  constructor(store: Store, entities: Entities, notes: Notes, facts: Facts) {
+  constructor(store: MemoryStore, entities: Entities, notes: Notes, facts: Facts) {
     this.store = store;
     this.entities = entities;
     this.notes = notes;
@@ -84,7 +84,7 @@ export class HumanMemory {
     } else {
       const byKind = (k: string) => current.filter((r) => r.kind === k).length;
       const stale = current.filter(
-        (r) => STALE.includes(r.source) && this.entities.stale(r.id).length > 0,
+        (r) => HASHED_SOURCES.includes(r.source) && this.entities.stale(r.id).length > 0,
       ).length;
       const waiting = current.filter((r) => r.state === "pending" || r.retiring !== null).length;
       head =
@@ -123,7 +123,7 @@ export class HumanMemory {
       if (!this.facts.has(fact)) return `no fact #${fact}`;
       const about = this.entities
         .aboutOf(fact)
-        .map((a) => `- ${parts(a.entity).kind} ${this.entities.label(a.entity, a.line, a.name)}`);
+        .map((a) => `- ${splitId(a.entity).kind} ${this.entities.label(a.entity, a.line, a.name)}`);
       return [this.line(fact), "about:", ...about].join("\n");
     }
     if (found === null) return `nothing called ${text} in the memory`;
@@ -184,7 +184,7 @@ export class HumanMemory {
         by: Facts.by(f.role, f.feature),
         at: f.at,
         confirmed: Boolean(f.confirmed),
-        stale: STALE.includes(f.source) ? this.entities.stale(f.id) : [],
+        stale: HASHED_SOURCES.includes(f.source) ? this.entities.stale(f.id) : [],
         waiting: f.state === "pending" || f.retiring !== null,
         briefed: f.briefed,
         passed: f.passed,
@@ -209,7 +209,7 @@ export class HumanMemory {
   }
 
   /** Close a fact now, whatever its state: the human's word needs no gate. A feature's request to retire it is carried out, and the fact that replaces it is confirmed. */
-  forget(fact: number, why: string): Outcome {
+  forget(fact: number, why: string): WriteOutcome {
     return this.store.tx(() => this.facts.humanClose(fact, why));
   }
 
@@ -220,7 +220,7 @@ export class HumanMemory {
   }
 
   /** Delete a fact for good, with what it is about and its search entry. */
-  rm(fact: number): Outcome {
+  rm(fact: number): WriteOutcome {
     return this.store.tx(() => {
       if (!this.facts.has(fact)) return { id: null, done: false, text: `no fact #${fact}` };
       this.facts.erase(fact);

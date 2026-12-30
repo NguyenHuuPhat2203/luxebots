@@ -1,7 +1,7 @@
 // A chart's points as the human picks them: pure, no React, no DOM and no Plotly, so node checks it (tests/ui/chart.test.ts).
 
 /** A chart as it is kept: Plotly's traces and layout. */
-export type Spec = {
+export type ChartSpec = {
   data: Record<string, unknown>[];
   layout?: Record<string, unknown>;
 };
@@ -45,14 +45,14 @@ export type Pin = {
 /** What was picked: `label` for the human, `words` for the agent; `pin` null: this kind of chart has no axes to draw it on. */
 export type Picked = { label: string; words: string; pin: Pin | null };
 
-const shown = (v: unknown): string =>
+const valueText = (v: unknown): string =>
   typeof v === "string" ? v : typeof v === "number" ? String(v) : JSON.stringify(v);
-const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** A number or a date without the digits a mouse leaves behind. */
 const rounded = (v: unknown): string =>
   typeof v === "number"
     ? String(Number(v.toPrecision(6)))
-    : shown(v).replace(/(\d\d:\d\d(?::\d\d)?)\.\d+$/, "$1");
+    : valueText(v).replace(/(\d\d:\d\d(?::\d\d)?)\.\d+$/, "$1");
 const has = (v: unknown) => v !== undefined && v !== null && v !== "";
 
 /** An axis nobody named carries Plotly's own "Click to enter X axis title". */
@@ -60,7 +60,7 @@ const axisName = (axis: Axis | undefined, fallback: string): string =>
   axis?.title?.text?.replace(/<[^>]*>|^Click to enter .* title$/g, "").trim() || fallback;
 
 /** The values of a point, each with its axis' name, written by `say`. */
-function values(p: RawPoint, say = shown): [string, string][] {
+function values(p: RawPoint, say = valueText): [string, string][] {
   // a bar has a label and a value too, beside its axes
   if (!has(p.x) && (has(p.label) || has(p.value)))
     return [
@@ -82,20 +82,20 @@ function values(p: RawPoint, say = shown): [string, string][] {
 export function pointOf(p: RawPoint): Picked {
   const name = p.fullData?.name ?? `trace ${p.curveNumber}`;
   const at = values(p);
-  const said = at.map(([k, v]) => `${k} = ${cut(v, 120)}`).join(", ");
+  const said = at.map(([k, v]) => `${k} = ${truncate(v, 120)}`).join(", ");
   const n = p.pointNumbers?.length
     ? `made of ${p.pointNumbers.length} values`
     : p.pointNumber === undefined
       ? ""
-      : `index ${shown(p.pointNumber)} of trace ${p.curveNumber}, both counted from 0`; // two panels may name theirs the same
+      : `index ${valueText(p.pointNumber)} of trace ${p.curveNumber}, both counted from 0`; // two panels may name theirs the same
   const more = [
-    has(p.text) ? `text ${cut(shown(p.text), 120)}` : "",
-    has(p.customdata) ? `customdata ${cut(JSON.stringify(p.customdata), 200)}` : "",
+    has(p.text) ? `text ${truncate(valueText(p.text), 120)}` : "",
+    has(p.customdata) ? `customdata ${truncate(JSON.stringify(p.customdata), 200)}` : "",
   ];
   const words = [`"${name}": ${said}`, n, ...more].filter(Boolean).join("; ");
   return {
     // a trace nobody named is called "trace 0": no word for a human
-    label: cut(
+    label: truncate(
       [/^trace \d+$/.test(name) ? "" : name, ...values(p, rounded).map(([, v]) => v)]
         .filter(Boolean)
         .join(" · "),
@@ -138,7 +138,7 @@ export function areaOf(area: RawArea | undefined): Picked | null {
     .slice(0, NAMED)
     .map((p) =>
       values(p)
-        .map(([, v]) => cut(v, 40))
+        .map(([, v]) => truncate(v, 40))
         .join(", "),
     )
     .join(" | ");
@@ -175,7 +175,7 @@ const SELECTS = new Set([
   "waterfall",
   "funnel",
 ]);
-export const selects = (spec: Spec): boolean =>
+export const selects = (spec: ChartSpec): boolean =>
   spec.data.some((t) => SELECTS.has(t.type as string | undefined));
 
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -184,7 +184,7 @@ const INK = "#2a1e00";
 
 /** The layout a chart is drawn with: its own, filling its box, with a gold number at each pin (null: none is drawn). */
 export function layoutWith(
-  spec: Spec,
+  spec: ChartSpec,
   pins: readonly (Pin | null)[] = [],
   more: Record<string, unknown> = {},
 ): Record<string, unknown> {

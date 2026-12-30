@@ -14,25 +14,25 @@ import {
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
   describe,
-  disjoint,
   type Effort,
+  enumMember,
+  type FeatureSpec,
   type Finding,
-  member,
+  filesDisjoint,
   newPlanTask,
   Plan,
   type PlanTask,
   planFromDict,
   type Question,
-  type Report,
+  type ReviewReport,
   Role,
-  type Spec,
   type Usage,
-  Verify,
+  Verifier,
 } from "../core/domain.ts";
 import { type CheckResult, text as checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
 import type { FeaturePR, GitProvider, TaskSummary } from "../core/wire.ts";
 import { prLabel, prRef } from "../integrations/git_host.ts";
-import { errorText, fixed, type Json, ValueError } from "../std/compat.ts";
+import { decimals, errorText, InvalidValueError, type Json } from "../std/compat.ts";
 import {
   blocks,
   changeText,
@@ -106,11 +106,11 @@ export const EventKind = {
 } as const;
 export type EventKind = (typeof EventKind)[keyof typeof EventKind];
 
-export const asGate = (x: unknown): Gate => member("Gate", Gate, x);
-export const asEventKind = (x: unknown): EventKind => member("EventKind", EventKind, x);
+export const asGate = (x: unknown): Gate => enumMember("Gate", Gate, x);
+export const asEventKind = (x: unknown): EventKind => enumMember("EventKind", EventKind, x);
 
 export interface Event {
-  readonly feature_id: string;
+  readonly featureId: string;
   readonly kind: EventKind;
   /** What the log holds: each handler reads it as the shape its kind carries, once. */
   readonly payload: Json;
@@ -130,7 +130,7 @@ export type Payloads = {
   rejected: Answered & { gate: Gate; redo?: boolean };
   staging_ready: Record<string, never>;
   pr_opened: { provider: GitProvider; number: number; url: string; branch: string; base: string };
-  pr_merged: { merged_by: string | null; merged_at: string | null; merge_commit: string | null };
+  pr_merged: { mergedBy: string | null; mergedAt: string | null; mergeCommit: string | null };
   pr_closed: { reason?: string };
   pr_failed: { reason: string };
   pr_retry: Record<string, never>;
@@ -161,11 +161,11 @@ export interface FeatureGit {
 
 /** An event of `kind` (a kind with an empty payload needs none). */
 export function newEvent<K extends EventKind>(
-  feature_id: string,
+  featureId: string,
   kind: K,
   ...[payload]: Record<string, never> extends Payloads[K] ? [Payloads[K]?] : [Payloads[K]]
 ): Event {
-  return { feature_id, kind, payload: payload ?? {} };
+  return { featureId, kind, payload: payload ?? {} };
 }
 
 type Requested = {
@@ -184,22 +184,22 @@ type Requested = {
 };
 type Finished = {
   role: Role;
-  task_id?: string | null;
+  taskId?: string | null;
   output: unknown;
-  cost_usd?: number;
+  costUsd?: number;
   run?: RunRecord;
   /** the repo lets a change that passes its checks skip its gate */
   auto?: boolean;
 };
-type Failed = { role: Role; task_id?: string | null; reason: string; cost_usd?: number };
-type Answered = { task_id?: string | null; reason?: string; output?: unknown };
+type Failed = { role: Role; taskId?: string | null; reason: string; costUsd?: number };
+type Answered = { taskId?: string | null; reason?: string; output?: unknown };
 
 /**
  * What `e` carries, read as the payload of `kind` (the one place the log's `Json` is cast);
  * an event of another kind is a programming error.
  */
 export function payloadOf<K extends EventKind>(e: Event, kind: K): Payloads[K] {
-  if (e.kind !== kind) throw new Error(`feature ${e.feature_id}: ${e.kind} event read as ${kind}`);
+  if (e.kind !== kind) throw new Error(`feature ${e.featureId}: ${e.kind} event read as ${kind}`);
   return e.payload as Payloads[K];
 }
 
@@ -214,13 +214,13 @@ export class RunAgent {
   readonly kind = "run_agent";
   readonly role: Role;
   readonly instruction: string;
-  readonly task_id: string | null;
+  readonly taskId: string | null;
   /** first put the task's files back as they were before it (Reject) */
   readonly undo: boolean;
-  constructor(role: Role, instruction: string, task_id: string | null = null, undo = false) {
+  constructor(role: Role, instruction: string, taskId: string | null = null, undo = false) {
     this.role = role;
     this.instruction = instruction;
-    this.task_id = task_id;
+    this.taskId = taskId;
     this.undo = undo;
   }
 }
@@ -229,13 +229,13 @@ export class AskHuman {
   readonly kind = "ask_human";
   readonly gate: Gate;
   readonly text: string;
-  readonly task_id: string | null;
+  readonly taskId: string | null;
   /** editable object (spec/plan); approve may return it changed */
   readonly data: Json | null;
-  constructor(gate: Gate, text: string, task_id: string | null = null, data: Json | null = null) {
+  constructor(gate: Gate, text: string, taskId: string | null = null, data: Json | null = null) {
     this.gate = gate;
     this.text = text;
-    this.task_id = task_id;
+    this.taskId = taskId;
     this.data = data;
   }
 }
@@ -316,28 +316,28 @@ export type Action =
   | Repushed;
 
 export interface Limits {
-  readonly max_fix_rounds: number;
-  readonly max_cost_usd: number;
+  readonly maxFixRounds: number;
+  readonly maxCostUsd: number;
   /** provider errors before HALTED */
-  readonly retry_backoff_s: readonly number[];
+  readonly retryBackoffS: readonly number[];
   /**
    * A review finding blocks (fix round) at priority <= this (P0 release blocker, P1 must
    * fix) and confidence >= this; the rest are notes for the done gate.
    */
-  readonly block_priority: number;
-  readonly block_confidence: number;
+  readonly blockPriority: number;
+  readonly blockConfidence: number;
   /** Failed checks send a task back to its coder this many times before a human is asked. */
-  readonly max_check_rounds: number;
+  readonly maxCheckRounds: number;
 }
 
 export function newLimits(init: Partial<Limits> = {}): Limits {
   return {
-    max_fix_rounds: 3,
-    max_cost_usd: 50.0,
-    retry_backoff_s: [5.0, 20.0, 60.0],
-    block_priority: 1,
-    block_confidence: 0.8,
-    max_check_rounds: 2,
+    maxFixRounds: 3,
+    maxCostUsd: 50.0,
+    retryBackoffS: [5.0, 20.0, 60.0],
+    blockPriority: 1,
+    blockConfidence: 0.8,
+    maxCheckRounds: 2,
     ...init,
   };
 }
@@ -355,7 +355,7 @@ export interface TaskChange extends Changeset {
 }
 
 /** A review: what the reviewer reported, plus the screenshots the service kept (QA's). */
-export interface Review extends Report {
+export interface Review extends ReviewReport {
   shots?: string[];
 }
 
@@ -365,7 +365,7 @@ export interface Review extends Report {
  */
 export interface Decision {
   gate: Gate;
-  task_id: string | null;
+  taskId: string | null;
   approved: boolean;
   reason: string;
   by: By;
@@ -388,9 +388,9 @@ export interface RunRecord {
 }
 
 /** A finished agent run, in order. Older logs have none. */
-export interface Run extends RunRecord {
+export interface FinishedRun extends RunRecord {
   role: Role;
-  task_id: string | null;
+  taskId: string | null;
 }
 
 interface FeatureInit {
@@ -399,29 +399,29 @@ interface FeatureInit {
   model?: string;
   effort?: Effort;
   state?: State;
-  spec?: Spec | null;
+  spec?: FeatureSpec | null;
   plan?: Plan | null;
-  done_tasks?: Set<string>;
+  doneTasks?: Set<string>;
   dispatched?: Set<string>;
   lanes?: Map<string, number>;
   changes?: Map<string, TaskChange>;
   shipped?: Map<string, TaskChange>;
   reports?: [Role, Review][];
   findings?: Finding[];
-  findings_by?: Role | null;
-  fix_round?: number;
-  cost_usd?: number;
+  findingsBy?: Role | null;
+  fixRound?: number;
+  costUsd?: number;
   halted?: string;
   planned?: Plan | null;
-  fix_plans?: Plan[];
+  fixPlans?: Plan[];
   touched?: Map<string, string[]>;
-  check_rounds?: Map<string, number>;
-  check_failed?: string[];
+  checkRounds?: Map<string, number>;
+  checkFailed?: string[];
   decisions?: Decision[];
   flow?: string;
   steps?: ReadonlySet<string>;
   gates?: ReadonlySet<Gate>;
-  runs?: Run[];
+  runs?: FinishedRun[];
   git?: FeatureGit | null;
   pr?: FeaturePR | null;
   pushed?: number;
@@ -446,9 +446,9 @@ export class Feature {
   model: string;
   effort: Effort;
   state: State;
-  spec: Spec | null;
+  spec: FeatureSpec | null;
   plan: Plan | null;
-  done_tasks: Set<string>;
+  doneTasks: Set<string>;
   dispatched: Set<string>;
   /**
    * task -> which of its role's conversations it works in, from 1: a conversation is one task's at a
@@ -464,21 +464,21 @@ export class Feature {
   /** the blocking ones a fix round works on */
   findings: Finding[];
   /** the reviewer that filed them (null: none yet) */
-  findings_by: Role | null;
-  fix_round: number;
-  cost_usd: number;
+  findingsBy: Role | null;
+  fixRound: number;
+  costUsd: number;
   /** why it stopped, when it did: what went wrong (`HALTED`), or the human's reason (`DECLINED`) */
   halted: string;
   /** the plan as approved, before any fix round replaced it */
   planned: Plan | null;
   /** the plan of each fix round that started, in order */
-  fix_plans: Plan[];
+  fixPlans: Plan[];
   /** task -> files, every run */
   touched: Map<string, string[]>;
   /** task -> times sent back */
-  check_rounds: Map<string, number>;
+  checkRounds: Map<string, number>;
   /** names of checks that failed */
-  check_failed: string[];
+  checkFailed: string[];
   /** Every answer at a gate, in order. */
   decisions: Decision[];
   /** The repo's flow the feature was started with ("" = the built-in one). */
@@ -488,7 +488,7 @@ export class Feature {
   /** the gates a human signs at */
   gates: ReadonlySet<Gate>;
   /** Every finished agent run, in order. */
-  runs: Run[];
+  runs: FinishedRun[];
   /** Snapshotted git worktree/branch configuration when git shipping is enabled, else null. */
   git: FeatureGit | null;
   /** Opened/merged/closed MR or PR associated with this feature, else null. */
@@ -517,22 +517,22 @@ export class Feature {
     this.state = init.state ?? State.NEW;
     this.spec = init.spec ?? null;
     this.plan = init.plan ?? null;
-    this.done_tasks = init.done_tasks ?? new Set();
+    this.doneTasks = init.doneTasks ?? new Set();
     this.dispatched = init.dispatched ?? new Set();
     this.lanes = init.lanes ?? new Map();
     this.changes = init.changes ?? new Map();
     this.shipped = init.shipped ?? new Map();
     this.reports = init.reports ?? [];
     this.findings = init.findings ?? [];
-    this.findings_by = init.findings_by ?? null;
-    this.fix_round = init.fix_round ?? 0;
-    this.cost_usd = init.cost_usd ?? 0.0;
+    this.findingsBy = init.findingsBy ?? null;
+    this.fixRound = init.fixRound ?? 0;
+    this.costUsd = init.costUsd ?? 0.0;
     this.halted = init.halted ?? "";
     this.planned = init.planned ?? null;
-    this.fix_plans = init.fix_plans ?? [];
+    this.fixPlans = init.fixPlans ?? [];
     this.touched = init.touched ?? new Map();
-    this.check_rounds = init.check_rounds ?? new Map();
-    this.check_failed = init.check_failed ?? [];
+    this.checkRounds = init.checkRounds ?? new Map();
+    this.checkFailed = init.checkFailed ?? [];
     this.decisions = init.decisions ?? [];
     this.flow = init.flow ?? "";
     this.steps = init.steps ?? new Set(STEPS);
@@ -554,8 +554,8 @@ export class Feature {
    * that `step` now refuses) halts that feature, with what replayed before the refusal kept:
    * one bad log must never take the project's other features down with it.
    */
-  static replay(feature_id: string, events: Event[], limits: Limits = DEFAULT_LIMITS): Feature {
-    const f = new Feature(feature_id);
+  static replay(featureId: string, events: Event[], limits: Limits = DEFAULT_LIMITS): Feature {
+    const f = new Feature(featureId);
     for (const e of events) {
       try {
         step(f, e, limits);
@@ -571,7 +571,7 @@ export class Feature {
 
 /** Whether `f` costs more than it may, with `more` USD not counted in it yet. */
 export const overCost = (f: Readonly<Feature>, limits: Limits, more = 0): boolean =>
-  f.cost_usd + more > (f.budget ?? limits.max_cost_usd);
+  f.costUsd + more > (f.budget ?? limits.maxCostUsd);
 
 /** Neither deployed, halted nor declined: still on its way. */
 export const isOpen = (f: Feature): boolean =>
@@ -583,7 +583,7 @@ export const isOpen = (f: Feature): boolean =>
  */
 export function holding(f: Feature): Set<string> {
   if (!isOpen(f) || f.state !== State.EXECUTING) return new Set();
-  return new Set([...f.dispatched].filter((t) => !f.done_tasks.has(t)));
+  return new Set([...f.dispatched].filter((t) => !f.doneTasks.has(t)));
 }
 
 /** The feature's plan; a handler that needs one runs only once it has been made. */
@@ -617,9 +617,9 @@ function outputOf<T>(e: Event): T {
 }
 
 /** The task a task event names (a gate answer and a change always do). */
-function taskIdOf(f: Feature, p: { task_id?: string | null }): string {
-  if (p.task_id == null) throw new Error(`feature ${f.id}: the event names no task`);
-  return p.task_id;
+function taskIdOf(f: Feature, p: { taskId?: string | null }): string {
+  if (p.taskId == null) throw new Error(`feature ${f.id}: the event names no task`);
+  return p.taskId;
 }
 
 /** The state a reviewer's run puts a feature in. */
@@ -649,7 +649,7 @@ const GATE_AT: Partial<Record<State, Gate>> = {
 export function waitingGates(f: Feature): [Gate, string | null][] {
   const gate = GATE_AT[f.state];
   if (gate === Gate.CHANGE) {
-    return [...f.changes.keys()].filter((t) => !f.done_tasks.has(t)).map((t) => [gate, t]);
+    return [...f.changes.keys()].filter((t) => !f.doneTasks.has(t)).map((t) => [gate, t]);
   }
   return gate ? [[gate, null]] : [];
 }
@@ -670,24 +670,24 @@ export function waitingGate(f: Feature): [Gate, string | null] | null {
 }
 
 /** Where a plan task stands: `gate` is its change waiting at the change gate. */
-export function taskStatus(f: Feature, task_id: string): TaskSummary["status"] {
-  if (f.done_tasks.has(task_id)) return "done";
-  if (f.changes.has(task_id)) return "gate";
-  return f.dispatched.has(task_id) ? "running" : "pending";
+export function taskStatus(f: Feature, taskId: string): TaskSummary["status"] {
+  if (f.doneTasks.has(taskId)) return "done";
+  if (f.changes.has(taskId)) return "gate";
+  return f.dispatched.has(taskId) ? "running" : "pending";
 }
 
 type Handler = (f: Feature, e: Event, limits: Limits) => Action[];
 
 export function step(f: Feature, e: Event, limits: Limits = DEFAULT_LIMITS): Action[] {
-  const actions = advance(f, e, limits);
+  const actions = applyEvent(f, e, limits);
   track(f, e, actions);
   return actions;
 }
 
-function advance(f: Feature, e: Event, limits: Limits): Action[] {
+function applyEvent(f: Feature, e: Event, limits: Limits): Action[] {
   if (e.kind === EventKind.AGENT_FAILED) {
     const p = payloadOf(e, EventKind.AGENT_FAILED);
-    f.cost_usd += p.cost_usd ?? 0.0;
+    f.costUsd += p.costUsd ?? 0.0;
     // a run stopped because the human cancelled the feature is no failure of it
     return f.state === State.DECLINED ? [] : halt(f, `${p.role} failed: ${p.reason}`);
   }
@@ -704,15 +704,15 @@ function advance(f: Feature, e: Event, limits: Limits): Action[] {
   }
   if (e.kind === EventKind.AGENT_FINISHED) {
     const p = payloadOf(e, EventKind.AGENT_FINISHED);
-    f.cost_usd += p.cost_usd ?? 0.0;
-    if (p.run) f.runs.push({ role: p.role, task_id: p.task_id ?? null, ...p.run });
+    f.costUsd += p.costUsd ?? 0.0;
+    if (p.run) f.runs.push({ role: p.role, taskId: p.taskId ?? null, ...p.run });
     if (f.state === State.HALTED && f.stopped !== null) {
       f.stopped.late.push(e);
       return [new Notify(`${p.role} finished after the halt: kept for /retry ${f.id}`)];
     }
     if (overCost(f, limits)) {
-      const limit = f.budget ?? limits.max_cost_usd;
-      const out = halt(f, `cost ${fixed(f.cost_usd, 2)} USD over limit ${fixed(limit, 2)}`);
+      const limit = f.budget ?? limits.maxCostUsd;
+      const out = halt(f, `cost ${decimals(f.costUsd, 2)} USD over limit ${decimals(limit, 2)}`);
       f.stopped?.late.push(e); // paid for: a retry goes on from it
       return out;
     }
@@ -724,7 +724,7 @@ function advance(f: Feature, e: Event, limits: Limits): Action[] {
     const p = payloadOf(e, e.kind);
     answer(f, {
       gate,
-      task_id: p.task_id ?? null,
+      taskId: p.taskId ?? null,
       approved: e.kind === EventKind.APPROVED,
       reason: p.reason || "",
       by: By.HUMAN,
@@ -733,15 +733,15 @@ function advance(f: Feature, e: Event, limits: Limits): Action[] {
   return handler(f, e, limits);
 }
 
-const agentKey = (role: string, task_id: string | null | undefined) =>
-  JSON.stringify([role, task_id ?? null]);
+const unansweredRunKey = (role: string, taskId: string | null | undefined) =>
+  JSON.stringify([role, taskId ?? null]);
 
 /** Keep `f.open`: the work `e` answers is struck out (a failed run is not: `/retry` starts it again), the work `actions` start goes in. */
 function track(f: Feature, e: Event, actions: readonly Action[]): void {
   const { open } = f;
   if (e.kind === EventKind.AGENT_FINISHED) {
     const p = payloadOf(e, EventKind.AGENT_FINISHED);
-    open.delete(agentKey(p.role, p.task_id));
+    open.delete(unansweredRunKey(p.role, p.taskId));
   } else if (e.kind === EventKind.PR_OPENED || e.kind === EventKind.PR_FAILED) {
     open.delete(EventKind.PR_OPENED);
   } else {
@@ -750,7 +750,7 @@ function track(f: Feature, e: Event, actions: readonly Action[]): void {
   for (const a of actions) {
     switch (a.kind) {
       case "run_agent":
-        open.set(agentKey(a.role, a.task_id), a);
+        open.set(unansweredRunKey(a.role, a.taskId), a);
         break;
       case "staging":
         open.set(EventKind.STAGING_READY, a);
@@ -794,13 +794,13 @@ function signs(f: Feature, gate: Gate): boolean {
 
 /** Record an answer at a gate; at the change gate with the task's coder. */
 function answer(f: Feature, d: Decision): void {
-  const role = d.gate === Gate.CHANGE ? f.plan?.tasks.find((t) => t.id === d.task_id)?.role : null;
+  const role = d.gate === Gate.CHANGE ? f.plan?.tasks.find((t) => t.id === d.taskId)?.role : null;
   f.decisions.push(role ? { ...d, role } : d);
 }
 
 /** A gate that passed without a human: on green checks, or because the flow keeps none. */
-function own(f: Feature, gate: Gate, task_id: string | null, reason: string, by: By): void {
-  answer(f, { gate, task_id, approved: true, reason, by });
+function own(f: Feature, gate: Gate, taskId: string | null, reason: string, by: By): void {
+  answer(f, { gate, taskId, approved: true, reason, by });
 }
 
 function halt(f: Feature, reason: string): Action[] {
@@ -825,7 +825,7 @@ function decline(f: Feature, reason: string, where = ""): Action[] {
  */
 function onRetry(f: Feature, e: Event, limits: Limits): Action[] {
   if (f.stopped === null) return [new Notify("ignored retry: its event log cannot be replayed")];
-  const { reason = "", budget = limits.max_cost_usd } = payloadOf(e, EventKind.RETRY);
+  const { reason = "", budget = limits.maxCostUsd } = payloadOf(e, EventKind.RETRY);
   const { state, late } = f.stopped;
   const again = [...f.open.values()];
   f.state = state;
@@ -833,8 +833,10 @@ function onRetry(f: Feature, e: Event, limits: Limits): Action[] {
   f.stopped = null;
   const out: Action[] = [];
   if (overCost(f, limits)) {
-    f.budget = f.cost_usd + budget;
-    out.push(new Notify(`retried over its cost limit: it may now cost ${fixed(f.budget, 2)} USD`));
+    f.budget = f.costUsd + budget;
+    out.push(
+      new Notify(`retried over its cost limit: it may now cost ${decimals(f.budget, 2)} USD`),
+    );
   }
   for (const done of late) {
     // its cost and its run were counted when it came in
@@ -848,7 +850,7 @@ function onRetry(f: Feature, e: Event, limits: Limits): Action[] {
     }
     const said = a.instruction.includes(RETRIED) ? a.instruction : a.instruction + RETRIED;
     // its undo ran when the rework first started: again, it would undo the rework's own writes
-    out.push(new RunAgent(a.role, said, a.task_id, false));
+    out.push(new RunAgent(a.role, said, a.taskId, false));
   }
   if (!reason) return out;
   if (!out.some((a) => a.kind === "run_agent")) {
@@ -856,7 +858,7 @@ function onRetry(f: Feature, e: Event, limits: Limits): Action[] {
   }
   const told = `\n\nThe human says, before you go on: ${reason}`;
   return out.map((a) =>
-    a.kind === "run_agent" ? new RunAgent(a.role, a.instruction + told, a.task_id, a.undo) : a,
+    a.kind === "run_agent" ? new RunAgent(a.role, a.instruction + told, a.taskId, a.undo) : a,
   );
 }
 
@@ -910,7 +912,7 @@ function onRequested(f: Feature, e: Event): Action[] {
  * (an older log: they name no verifier) are dropped without a refusal. Malformed items
  * are dropped and refused. The shape rules of a spec live here and nowhere else.
  */
-function readSpec(d: unknown): { spec: Spec; refused: string | null } {
+function readSpec(d: unknown): { spec: FeatureSpec; refused: string | null } {
   const o = isObject(d) ? d : {};
   const refusals: string[] = [];
   const list = (key: string): unknown[] => {
@@ -929,11 +931,11 @@ function readSpec(d: unknown): { spec: Spec; refused: string | null } {
   if (o.title !== undefined && o.title !== null && typeof o.title !== "string") {
     refusals.push("title must be a string");
   }
-  const spec: Spec = {
+  const spec: FeatureSpec = {
     title,
-    user_stories: keep(list("user_stories"), isString, "user_stories must be strings"),
-    acceptance_criteria: keep(
-      list("acceptance_criteria").filter((c) => typeof c !== "string"),
+    userStories: keep(list("userStories"), isString, "userStories must be strings"),
+    acceptanceCriteria: keep(
+      list("acceptanceCriteria").filter((c) => typeof c !== "string"),
       isCriterion,
       "each criterion needs a text and a verify of read, run or human",
     ).map(({ text, verify }) => ({ text, verify })), // only the fields the type names
@@ -952,14 +954,14 @@ function readSpec(d: unknown): { spec: Spec; refused: string | null } {
 }
 
 /** What `step` reads a spec as: never throws, so no stored log can stop a replay. */
-export function cleanSpec(d: unknown): Spec {
+export function cleanSpec(d: unknown): FeatureSpec {
   return readSpec(d).spec;
 }
 
 /** A spec a human edited, read at the boundary: what `cleanSpec` would drop is refused (`ValueError`). */
-export function specFromDict(d: Record<string, unknown>): Spec {
+export function specFromDict(d: Record<string, unknown>): FeatureSpec {
   const { spec, refused } = readSpec(d);
-  if (refused !== null) throw new ValueError(`invalid spec: ${refused}`);
+  if (refused !== null) throw new InvalidValueError(`invalid spec: ${refused}`);
   return spec;
 }
 
@@ -973,7 +975,7 @@ function isString(x: unknown): x is string {
 
 function isCriterion(c: unknown): c is Criterion {
   return (
-    isObject(c) && typeof c.text === "string" && Object.values(Verify).some((v) => v === c.verify)
+    isObject(c) && typeof c.text === "string" && Object.values(Verifier).some((v) => v === c.verify)
   );
 }
 
@@ -1044,17 +1046,17 @@ function onPlanRejected(f: Feature, e: Event): Action[] {
 function startExecuting(f: Feature): Action[] {
   const plan = planOf(f);
   f.state = State.EXECUTING;
-  if (f.fix_round) f.fix_plans.push(plan);
+  if (f.fixRound) f.fixPlans.push(plan);
   else f.planned = plan;
-  f.done_tasks = new Set();
+  f.doneTasks = new Set();
   f.dispatched = new Set();
   f.changes = new Map();
-  if (!f.fix_round) return dispatchReady(f);
+  if (!f.fixRound) return dispatchReady(f);
   // A fix plan may name a task as an earlier round did: it is another task, with its own check
   // rounds, files and undo (else its Reject would put back work that was approved).
   for (const { id } of plan.tasks) {
     f.touched.delete(id);
-    f.check_rounds.delete(id);
+    f.checkRounds.delete(id);
   }
   return [new DropUndo(), ...dispatchReady(f)];
 }
@@ -1066,10 +1068,10 @@ function startExecuting(f: Feature): Action[] {
  */
 function dispatchReady(f: Feature): Action[] {
   const plan = planOf(f);
-  const busy = plan.tasks.filter((t) => f.dispatched.has(t.id) && !f.done_tasks.has(t.id));
+  const busy = plan.tasks.filter((t) => f.dispatched.has(t.id) && !f.doneTasks.has(t.id));
   const start: PlanTask[] = [];
-  for (const t of plan.ready(f.done_tasks)) {
-    if (!f.dispatched.has(t.id) && busy.every((b) => disjoint(t, b))) {
+  for (const t of plan.ready(f.doneTasks)) {
+    if (!f.dispatched.has(t.id) && busy.every((b) => filesDisjoint(t, b))) {
       const taken = busy.filter((b) => b.role === t.role).map((b) => f.lanes.get(b.id) ?? 1);
       let lane = 1;
       while (taken.includes(lane)) lane += 1;
@@ -1092,27 +1094,27 @@ function dispatchReady(f: Feature): Action[] {
  */
 function onChangeDone(f: Feature, e: Event, limits: Limits): Action[] {
   const p = payloadOf(e, EventKind.AGENT_FINISHED);
-  const task_id = taskIdOf(f, p);
-  const task = taskOf(f, task_id);
+  const taskId = taskIdOf(f, p);
+  const task = taskOf(f, taskId);
   const reported = outputOf<TaskChange>(e);
-  const files = taskFiles(f, task_id, reported.files ?? []);
-  f.touched.set(task_id, files);
+  const files = taskFiles(f, taskId, reported.files ?? []);
+  f.touched.set(taskId, files);
   const change: TaskChange = { ...reported, files };
   const results = change.checks ?? [];
   const failed = results.filter((c) => c.ok === false);
-  f.check_failed.push(...failed.map((c) => c.name));
-  if (failed.length > 0 && (f.check_rounds.get(task_id) ?? 0) < limits.max_check_rounds) {
-    f.check_rounds.set(task_id, (f.check_rounds.get(task_id) ?? 0) + 1);
+  f.checkFailed.push(...failed.map((c) => c.name));
+  if (failed.length > 0 && (f.checkRounds.get(taskId) ?? 0) < limits.maxCheckRounds) {
+    f.checkRounds.set(taskId, (f.checkRounds.get(taskId) ?? 0) + 1);
     return [
       new RunAgent(
         task.role,
         "The repo's checks failed on your change. Fix the code so they pass; do not" +
           ` weaken, skip or delete a check.\n${checksText(failed)}`,
-        task_id,
+        taskId,
       ),
     ];
   }
-  f.changes.set(task_id, change);
+  f.changes.set(taskId, change);
   const names = results.map((c) => c.name).join(", ");
   const verdict = selfPass({
     changed: change.status === "changed",
@@ -1124,12 +1126,12 @@ function onChangeDone(f: Feature, e: Event, limits: Limits): Action[] {
   const by: By | null = verdict.by;
   const why = by === By.FLOW ? `the ${f.flow} flow keeps no change gate` : verdict.why;
   if (by === null || !verdict.pass) {
-    return [new AskHuman(Gate.CHANGE, changeText(change, why), task_id)];
+    return [new AskHuman(Gate.CHANGE, changeText(change, why), taskId)];
   }
-  own(f, Gate.CHANGE, task_id, why, by);
+  own(f, Gate.CHANGE, taskId, why, by);
   const said = by === By.CHECKS ? `checks passed (${names})` : why;
-  const note = `change (task ${task_id}): ${said}; the gate passed on its own`;
-  return [new Notify(note), ...changeApproved(f, task_id, limits)];
+  const note = `change (task ${taskId}): ${said}; the gate passed on its own`;
+  return [new Notify(note), ...changeApproved(f, taskId, limits)];
 }
 
 function onChangeApproved(f: Feature, e: Event, limits: Limits): Action[] {
@@ -1137,15 +1139,15 @@ function onChangeApproved(f: Feature, e: Event, limits: Limits): Action[] {
 }
 
 /** Every task in: staging for the reviewers the flow has, or straight to the done gate. */
-function changeApproved(f: Feature, task_id: string, limits: Limits): Action[] {
+function changeApproved(f: Feature, taskId: string, limits: Limits): Action[] {
   const plan = planOf(f);
-  const change = f.changes.get(task_id);
+  const change = f.changes.get(taskId);
   if (change === undefined)
-    throw new Error(`feature ${f.id}: task ${task_id} has no change to approve`);
-  f.done_tasks.add(task_id);
+    throw new Error(`feature ${f.id}: task ${taskId} has no change to approve`);
+  f.doneTasks.add(taskId);
   // a fix round's task named as an earlier one does not replace what that one shipped
-  f.shipped.set(f.shipped.has(task_id) ? `${task_id} (fix ${f.fix_round})` : task_id, change);
-  if (f.done_tasks.size < plan.tasks.length) return dispatchReady(f);
+  f.shipped.set(f.shipped.has(taskId) ? `${taskId} (fix ${f.fixRound})` : taskId, change);
+  if (f.doneTasks.size < plan.tasks.length) return dispatchReady(f);
   if (!(f.steps.has("qa") || f.steps.has("security"))) return askDone(f, limits);
   f.state = State.STAGING;
   return [new BringUpStaging()];
@@ -1158,11 +1160,11 @@ function changeApproved(f: Feature, task_id: string, limits: Limits): Action[] {
  */
 function onChangeRejected(f: Feature, e: Event): Action[] {
   const p = payloadOf(e, EventKind.REJECTED);
-  const task_id = taskIdOf(f, p);
-  const task = taskOf(f, task_id);
-  f.changes.delete(task_id);
-  f.check_rounds.delete(task_id);
-  return [new RunAgent(task.role, `Rework. Lead feedback: ${p.reason}`, task_id, true)];
+  const taskId = taskIdOf(f, p);
+  const task = taskOf(f, taskId);
+  f.changes.delete(taskId);
+  f.checkRounds.delete(taskId);
+  return [new RunAgent(task.role, `Rework. Lead feedback: ${p.reason}`, taskId, true)];
 }
 
 function onStagingReady(f: Feature): Action[] {
@@ -1187,13 +1189,13 @@ function onReviewDone(f: Feature, e: Event, limits: Limits): Action[] {
   f.reports.push([role, report]);
   const blocking = report.findings.filter((x) => blocks(x, limits));
   let note = "";
-  if (blocking.length > 0 && f.fix_round && f.findings_by === role && same(blocking, f.findings)) {
+  if (blocking.length > 0 && f.fixRound && f.findingsBy === role && same(blocking, f.findings)) {
     note = `${role}: the last fix round changed none of its findings`;
-  } else if (blocking.length > 0 && f.fix_round >= limits.max_fix_rounds) {
-    note = `${role}: all ${limits.max_fix_rounds} fix rounds used`;
+  } else if (blocking.length > 0 && f.fixRound >= limits.maxFixRounds) {
+    note = `${role}: all ${limits.maxFixRounds} fix rounds used`;
   } else if (blocking.length > 0) {
     f.findings = blocking;
-    f.findings_by = role;
+    f.findingsBy = role;
     if (!signs(f, Gate.BUGS)) {
       const why = `the ${f.flow} flow keeps no bugs gate`;
       own(f, Gate.BUGS, null, why, By.FLOW);
@@ -1213,7 +1215,7 @@ function onReviewDone(f: Feature, e: Event, limits: Limits): Action[] {
 }
 
 function onBugsConfirmed(f: Feature): Action[] {
-  f.fix_round += 1;
+  f.fixRound += 1;
   f.asked = "";
   if (f.findings.some((x) => x.kind === BugKind.INTEGRATION)) {
     return startPlanning(
@@ -1230,7 +1232,7 @@ function onBugsConfirmed(f: Feature): Action[] {
   f.plan = new Plan(
     [...byOwner].map(([owner, xs]) =>
       newPlanTask({
-        id: `fix${f.fix_round}-${owner}`,
+        id: `fix${f.fixRound}-${owner}`,
         role: owner,
         instruction: `Fix these review findings:\n${dump(xs)}`,
       }),
@@ -1241,7 +1243,7 @@ function onBugsConfirmed(f: Feature): Action[] {
 
 /** The human disagrees: the reviewer that filed the findings looks again with why. */
 function onBugsRejected(f: Feature, e: Event): Action[] {
-  const role = f.findings_by;
+  const role = f.findingsBy;
   if (role === null) throw new Error(`feature ${f.id}: no reviewer filed the findings`);
   f.state = reviewState(role);
   return [
@@ -1276,9 +1278,9 @@ function onPrOpened(f: Feature, e: Event): Action[] {
     state: "open",
     branch: p.branch,
     base: p.base,
-    merged_by: null,
-    merged_at: null,
-    merge_commit: null,
+    mergedBy: null,
+    mergedAt: null,
+    mergeCommit: null,
   };
   const label = prLabel(p.provider, p.number);
   const note = new Notify(`${said} ${label} (${p.url}) — waiting for merge into ${p.base}`);
@@ -1287,9 +1289,9 @@ function onPrOpened(f: Feature, e: Event): Action[] {
 
 /** A fix round for what a human asked (`asked`), planned like the integration findings of `onBugsConfirmed`. Every gate is a human's again. */
 function fixRound(f: Feature, instruction: string, asked: string): Action[] {
-  f.fix_round += 1;
+  f.fixRound += 1;
   f.findings = [];
-  f.findings_by = null;
+  f.findingsBy = null;
   f.asked = asked;
   return startPlanning(f, `${instruction}:\n${asked}`);
 }
@@ -1343,14 +1345,14 @@ function onPrMerged(f: Feature, e: Event): Action[] {
     f.pr = {
       ...f.pr,
       state: "merged",
-      merged_by: p.merged_by,
-      merged_at: p.merged_at,
-      merge_commit: p.merge_commit,
+      mergedBy: p.mergedBy,
+      mergedAt: p.mergedAt,
+      mergeCommit: p.mergeCommit,
     };
   }
   f.state = State.DEPLOYING;
   const label = f.pr ? prLabel(f.pr.provider, f.pr.number) : "PR";
-  const who = p.merged_by ? ` by ${p.merged_by}` : "";
+  const who = p.mergedBy ? ` by ${p.mergedBy}` : "";
   return [new Notify(`${label} merged${who}`), new Deploy(), new DropWorktree()];
 }
 

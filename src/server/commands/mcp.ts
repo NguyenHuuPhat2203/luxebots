@@ -20,7 +20,7 @@ function listing(mcp: McpConfig): string {
   const rows = servers.map((s) => {
     const kind = s.type === "stdio" ? "stdio" : s.type;
     const keeps = s.type === "stdio" ? "environment" : "headers";
-    const secret = `${keeps} ${s.secret_set ? "set" : "not set"} (${s.secret})`;
+    const secret = `${keeps} ${s.secretSet ? "set" : "not set"} (${s.secret})`;
     const roles = s.roles === "all" ? "all roles that write" : s.roles.join(", ");
     return `- ${s.name}: ${kind} ${s.target}, ${s.on ? "on" : "off"}, roles ${roles}${s.reads ? " (reads only: read-only roles too)" : ""}; ${secret}`;
   });

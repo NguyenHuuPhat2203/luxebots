@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { Memory, NOTHING, Who } from "../src/memory/index.ts";
+import { Caller, Memory, NOTHING_RECALLED } from "../src/memory/index.ts";
 import { tmpDir } from "./support/helpers.ts";
 
-const DEV = new Who("developer", { chat: "web:1", heard: () => "use the token ok, thanks" });
+const DEV = new Caller("developer", { chat: "web:1", heard: () => "use the token ok, thanks" });
 const STORED = "stored-secret-value-1234";
 
 function graph(): Memory {
@@ -38,7 +38,7 @@ test("test_remember_refuses_secrets_invisible_characters_and_orders_to_agents", 
   const shaped = write(g, `the deploy uses ghp_${"Ab1".repeat(12)}`);
   assert.match(shaped, /^error: text holds a secret/);
   assert.match(write(g, "ok", { source: "said", quote: `use ${STORED}` }), /^error: quote holds/);
-  assert.equal(g.agents.recall(DEV, "deploy"), NOTHING); // not even the topic it was about
+  assert.equal(g.agents.recall(DEV, "deploy"), NOTHING_RECALLED); // not even the topic it was about
   // remember refuses invisible characters and names the code point
   {
     const g = graph();
@@ -64,7 +64,7 @@ test("test_remember_refuses_secrets_invisible_characters_and_orders_to_agents", 
 test("test_remember_keeps_the_humans_own_words_and_numbers_that_look_like_addresses", () => {
   // remember keeps the humans own words even when they read like an order
   const g = graph();
-  const owner = new Who("developer", { chat: "web:1", heard: () => "from now on we use pnpm" });
+  const owner = new Caller("developer", { chat: "web:1", heard: () => "from now on we use pnpm" });
   const fact = { kind: "decision", about: ["tooling"], source: "said" };
   const kept = g.agents.remember(owner, {
     ...fact,

@@ -18,7 +18,7 @@ import { freshHome } from "./support/lobby_kit.ts";
 
 const dec = (gate: Gate, approved: boolean, by: By = "human"): Decision => ({
   gate,
-  task_id: null,
+  taskId: null,
   approved,
   reason: "",
   by,
@@ -30,14 +30,14 @@ test("test_the_stats_card_matches_the_stats_text_and_median_minutes_survive_the_
     freshHome();
     const a = new Feature("a", {
       state: State.DEPLOYED,
-      cost_usd: 0.4,
-      fix_round: 1,
+      costUsd: 0.4,
+      fixRound: 1,
       decisions: [dec("spec", false), dec("spec", true), dec("change", true, "checks")],
-      check_failed: ["tests"],
+      checkFailed: ["tests"],
     });
     const b = new Feature("b", {
       state: State.PLANNING,
-      cost_usd: 0.1,
+      costUsd: 0.1,
       decisions: [dec("spec", true)],
     });
     const wed = Math.trunc(new Date(2026, 10, 4, 12).getTime() / 1000);
@@ -51,14 +51,14 @@ test("test_the_stats_card_matches_the_stats_text_and_median_minutes_survive_the_
     assert.equal(c.features, 2);
     assert.equal(c.deployed, 1);
     assert.equal(c.open, 1);
-    assert.equal(c.cost_usd, 0.5);
-    assert.deepEqual(c.first_answers, [
+    assert.equal(c.costUsd, 0.5);
+    assert.deepEqual(c.firstAnswers, [
       { who: "business-analyst", gate: "spec", signed: 1, asked: 2 },
     ]);
-    assert.deepEqual(c.without_human, [{ by: "checks", count: 1 }]);
-    assert.equal(c.cost_per_change, 0.5);
-    assert.equal(c.deployed_means?.median_s, 1800);
-    assert.deepEqual(c.failed_checks, [{ name: "tests", count: 1 }]);
+    assert.deepEqual(c.withoutHuman, [{ by: "checks", count: 1 }]);
+    assert.equal(c.costPerChange, 0.5);
+    assert.equal(c.deployedMeans?.medianS, 1800);
+    assert.deepEqual(c.failedChecks, [{ name: "tests", count: 1 }]);
     assert.equal(c.weeks.length, 2);
     assert.deepEqual(c.cache, null);
     assert.equal(render(c), scorecard([a, b], spans));
@@ -83,7 +83,7 @@ test("test_status_lines_of_retro_inbox_and_api_key_name_no_secret", async () => 
     freshHome();
     const pattern = { problem: "p", seen: 2, kind: "rule", proposal: "do x" };
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s", text: "", structured: { patterns: [pattern] } }),
+      newBrainResult({ sessionId: "s", text: "", structured: { patterns: [pattern] } }),
     );
     const f = (id: string) =>
       new Feature(id, { decisions: [{ ...dec("spec", false), reason: `why ${id}` }] });
@@ -124,7 +124,7 @@ test("test_status_lines_of_retro_inbox_and_api_key_name_no_secret", async () => 
       { kind: "gmail", owner: "me@gmail.com", error: "" },
     ]);
     assert.equal(s.slack, true);
-    assert.equal(s.cost_usd, 0);
+    assert.equal(s.costUsd, 0);
     const text = JSON.stringify(s);
     for (const hidden of ["secret", "GOCSPX", "tok", "mcp", "cid-77", "tenant-77"]) {
       assert.ok(!text.includes(hidden), hidden);

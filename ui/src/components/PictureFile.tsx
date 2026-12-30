@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import type { ChannelMsg, Figure } from "../../../src/core/wire.ts";
+import type { ChannelMessage, FigureVersion } from "../../../src/core/wire.ts";
 import { Loader, touches } from "../change_view.ts";
 import type { Draft } from "../composer.ts";
 import { fileAt, tagOf } from "../useFileText.ts";
@@ -12,7 +12,7 @@ export default function PictureFile(p: {
   file: string;
   /** the switch to the file's text; null: it has none */
   views: ReactNode;
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
   onSend: (draft: Draft) => void;
 }) {
   const { chat, file, subscribe } = p;
@@ -42,7 +42,7 @@ export default function PictureFile(p: {
         {why || "Loading…"}
       </p>
     );
-  const figure: Figure = {
+  const figure: FigureVersion = {
     id: null,
     chat,
     title: file.slice(file.lastIndexOf("/") + 1),

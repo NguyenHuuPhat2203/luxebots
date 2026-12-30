@@ -22,8 +22,8 @@ export default function GitConnect(p: {
   const typed = url.trim().replace(/\/+$/, "");
   const base = /^https:\/\/[^/\s]+/i.test(typed) ? typed : p.host.url;
   const mine =
-    p.remote?.provider === p.host.provider && p.remote.base_url === base ? p.remote : null;
-  const owner = mine ? mine.project_path.split("/")[0] : "";
+    p.remote?.provider === p.host.provider && p.remote.baseUrl === base ? p.remote : null;
+  const owner = mine ? mine.projectPath.split("/")[0] : "";
   const go = async () => {
     const t = token.trim();
     if (!t || sending) return;
@@ -55,7 +55,7 @@ export default function GitConnect(p: {
             {link(tokenPage("github", base, owner), "Make a token on GitHub")}: its name and the
             rights luxebots needs (contents, pull requests, issues and workflows, to write) are
             filled in. Under Repository access choose Only select repositories and pick{" "}
-            {mine ? <code>{mine.project_path}</code> : "the repos luxebots works on"}, then Generate
+            {mine ? <code>{mine.projectPath}</code> : "the repos luxebots works on"}, then Generate
             token. A repo where you are an outside collaborator takes a{" "}
             {link(tokenPage("github", base, "", true), "classic token")} instead.
           </li>

@@ -3,11 +3,11 @@ import { test } from "node:test";
 import type { GitStatus } from "../../src/core/wire.ts";
 import { shipsThrough, tokenPage } from "../../ui/src/git_hosts.ts";
 
-const status = (url: string, base_url: string, connected = true): GitStatus => ({
+const status = (url: string, baseUrl: string, connected = true): GitStatus => ({
   on: true,
-  poll_interval_s: 30,
+  pollIntervalS: 30,
   bot: false,
-  remote: { provider: "github", base_url, project_path: "acme/app" },
+  remote: { provider: "github", baseUrl, projectPath: "acme/app" },
   hosts: [
     { provider: "gitlab", url: "https://gitlab.com", connected: false, user: "", error: "" },
     { provider: "github", url, connected, user: "ann", error: "" },
@@ -74,7 +74,7 @@ test("test_token_pages_and_the_account_a_repo_ships_through", () => {
   assert.equal(
     shipsThrough({
       ...gl,
-      remote: { provider: "gitlab", base_url: "https://github.com", project_path: "a/b" },
+      remote: { provider: "gitlab", baseUrl: "https://github.com", projectPath: "a/b" },
     }),
     null,
   );

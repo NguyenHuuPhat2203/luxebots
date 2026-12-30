@@ -7,7 +7,7 @@ import {
   type BrainRequest,
   type BrainResult,
   newTraceEvent,
-  type Trace,
+  type TraceListener,
 } from "../../src/core/domain.ts";
 
 interface Measure {
@@ -40,7 +40,7 @@ function median(samples: readonly number[]): number {
 class StreamingBrain extends FakeBrain {
   enteredAt: number = 0;
 
-  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
+  override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
     this.enteredAt = performance.now();
     this.requests.push(request);
     for (let index: number = 0; index < DELTAS_PER_TURN; index += 1) {
@@ -50,15 +50,15 @@ class StreamingBrain extends FakeBrain {
     const text: string = `The answer has ${DELTAS_PER_TURN} parts.\n\n- one\n- two\n\n\`\`\`ts\nconst x = 1;\n\`\`\``;
     trace?.(newTraceEvent({ kind: "result", text }));
     return {
-      session_id: "bench-session",
+      sessionId: "bench-session",
       text,
       structured: null,
-      cost_usd: 0.01,
-      is_error: false,
+      costUsd: 0.01,
+      isError: false,
     } as BrainResult;
   }
 
-  private traceToolCall(trace: Trace | undefined, index: number): void {
+  private traceToolCall(trace: TraceListener | undefined, index: number): void {
     const call: string = `call-${this.requests.length}-${index}`;
     const input: Record<string, unknown> = { file_path: `src/file_${index}.ts` };
     trace?.(newTraceEvent({ kind: "tool_use", text: "Read", tool: "Read", call, input }));

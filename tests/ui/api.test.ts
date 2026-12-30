@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { call, jsonInit, Latest, lobbyBody, post } from "../../ui/src/api.ts";
+import { jsonInit, Latest, lobbyBody, post, request } from "../../ui/src/api.ts";
 
 const answer = (body: string, status: number) => async () => new Response(body, { status });
 const dead = async () => {
@@ -45,7 +45,7 @@ test("test_call_keeps_the_http_status_of_a_failure_and_the_servers_reason_and_ne
     ["list body", answer("[1,2]", 200), { ok: true, body: [1, 2] }],
   ];
   for (const [name, get, want] of CASES)
-    assert.deepEqual(await call("/x", undefined, get), want, name);
+    assert.deepEqual(await request("/x", undefined, get), want, name);
 });
 
 test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has", async () => {
@@ -55,7 +55,7 @@ test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has",
     seen.push({ url: String(url), init });
     return new Response("{}");
   };
-  await call("/api/session", { method: "POST", body: "{}" }, get);
+  await request("/api/session", { method: "POST", body: "{}" }, get);
   assert.equal(seen[0].url, "/api/session");
   assert.equal(seen[0].init?.body, "{}");
   // post sends the body as JSON through the page's own fetch
@@ -86,10 +86,10 @@ test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has",
     effort: "high",
   });
   assert.equal("images" in lobbyBody("hi", "c", pick, []), false);
-  const img = { media_type: "image/png", data: "AAAA", name: "a.png" };
-  const pdf = { media_type: "application/pdf", data: "AAAA", name: "a.pdf" };
+  const img = { mediaType: "image/png", data: "AAAA", name: "a.png" };
+  const pdf = { mediaType: "application/pdf", data: "AAAA", name: "a.pdf" };
   assert.deepEqual(lobbyBody("hi", "", pick, [img, pdf]).images, [
-    { media_type: "image/png", data: "AAAA" },
+    { mediaType: "image/png", data: "AAAA" },
     pdf,
   ]);
   assert.deepEqual(lobbyBody("hi", "c", pick, [], { kind: "steer", id: "s1" }), {

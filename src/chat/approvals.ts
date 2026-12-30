@@ -21,7 +21,7 @@ import {
   tierOf,
   type WebWatch,
 } from "../core/domain.ts";
-import type { SlipMsg, ToolData } from "../core/wire.ts";
+import type { SlipMessage, ToolData } from "../core/wire.ts";
 import { readJson } from "../std/compat.ts";
 
 /** Where the slips go: `Humans` is one. */
@@ -39,10 +39,10 @@ export interface Verdict {
   scope?: "once" | "chat";
 }
 
-interface Waiting {
+interface PendingCall {
   chat: string;
   tool: string;
-  ask: SlipMsg;
+  ask: SlipMessage;
   /**
    * null lets the call run; a text denies it with that text. `withdrawn`: the run stopped and
    * nobody answered (the slip goes away).
@@ -87,7 +87,7 @@ function addresses(text: string): string[] {
 
 export class Approvals {
   private readonly host: Slips;
-  private readonly waiting = new Map<string, Waiting>();
+  private readonly waiting = new Map<string, PendingCall>();
   /** chat -> the tools it approved for the rest of the chat */
   private readonly granted = new Map<string, Set<string>>();
   /** the chats that have read the web since their last fresh session (kept in `file`) */
@@ -120,7 +120,7 @@ export class Approvals {
   }
 
   /** The `can_use_tool` of `chat`'s developer under `mode`. */
-  gate(chat: string, mode: Approval): NonNullable<BrainRequest["can_use_tool"]> {
+  gate(chat: string, mode: Approval): NonNullable<BrainRequest["canUseTool"]> {
     return (tool, input, signal, tier) =>
       this.ask(chat, mode, tool, input, signal, tier ?? tierOf(tool));
   }
@@ -164,14 +164,14 @@ export class Approvals {
       done.resolve(verdict);
     };
     const stopped = (): void => settle(STOPPED, true);
-    const ask: SlipMsg = {
+    const ask: SlipMessage = {
       type: "ask",
       kind: "tool",
       key,
       channel: chat,
       gate: null,
       text,
-      task_id: null,
+      taskId: null,
       data,
     };
     // a developer has one place, whatever number of its calls wait
@@ -275,7 +275,7 @@ export class Approvals {
   }
 
   /** The calls waiting, as slips (`GET /api/slips`). */
-  slips(): SlipMsg[] {
+  slips(): SlipMessage[] {
     return [...this.waiting.values()].map((w) => w.ask);
   }
 

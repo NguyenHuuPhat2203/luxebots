@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { ChannelMsg, CodeFileBody } from "../../../src/core/wire.ts";
-import { call, jsonInit } from "../api.ts";
+import type { ChannelMessage, CodeFileBody } from "../../../src/core/wire.ts";
+import { request, jsonInit } from "../api.ts";
 import { Path } from "../blocks/Frame.tsx";
 import {
   type Buffer,
@@ -8,10 +8,10 @@ import {
   type Editor,
   editorKit,
   isClean,
-  type Kit,
+  type MonacoModule,
   openBuffer,
-  plain,
-  takeDisk,
+  withLfEndings,
+  reloadFromDisk,
 } from "../editor_buffers.ts";
 import { follow, inOrder, type LineNote, lineNotesText, Loader, touches } from "../change_view.ts";
 import type { Draft } from "../composer.ts";
@@ -41,7 +41,7 @@ export default function FileTab(p: {
   chat: string;
   file: string;
   at: Spot | null;
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
   /** the human began to change it */
   onChange: () => void;
   onOpen: (at: Spot) => void;
@@ -51,7 +51,7 @@ export default function FileTab(p: {
 }) {
   const { id, chat, file, at, subscribe } = p;
   const host = useRef<HTMLDivElement>(null);
-  const [made, setMade] = useState<{ kit: Kit; editor: Editor } | null>(null);
+  const [made, setMade] = useState<{ kit: MonacoModule; editor: Editor } | null>(null);
   const [disk, setDisk] = useState<OnDisk | null>(null);
   const [why, setWhy] = useState(""); // why there is no text to show, or why it could not be read again
   const [theirs, setTheirs] = useState<OnDisk | null>(null); // written over since the typing began
@@ -65,7 +65,7 @@ export default function FileTab(p: {
   useEffect(() => {
     const l = new Loader<CodeFileBody>(
       async () => {
-        const r = await call<CodeFileBody>(fileAt("file", chat, file));
+        const r = await request<CodeFileBody>(fileAt("file", chat, file));
         return r.ok ? r.body : { text: null, why: r.error };
       },
       (now) => {
@@ -126,7 +126,7 @@ export default function FileTab(p: {
     const { kit, editor } = made;
     let b = bufferOf(id);
     if (!b) b = openBuffer(kit, id, file, disk);
-    else if (disk.hash !== b.base && isClean(b)) takeDisk(id, b, disk);
+    else if (disk.hash !== b.base && isClean(b)) reloadFromDisk(id, b, disk);
     setTheirs(disk.hash === b.base ? null : disk);
     setDirty(!isClean(b));
     settle(b.model.getValue());
@@ -253,7 +253,7 @@ export default function FileTab(p: {
     setSaving(true);
     const version = b.model.getAlternativeVersionId();
     const text = textOf(made.kit, b);
-    const r = await call<{ hash: string }>(
+    const r = await request<{ hash: string }>(
       fileAt("file", chat, file),
       jsonInit("PUT", { text, base: over?.hash ?? b.base }),
     );
@@ -273,7 +273,7 @@ export default function FileTab(p: {
   const showTheirs = () => {
     const b = bufferOf(id);
     if (!b || !theirs) return;
-    takeDisk(id, b, theirs);
+    reloadFromDisk(id, b, theirs);
     settle(theirs.text);
     setTheirs(null);
     setDirty(false);
@@ -405,5 +405,5 @@ export default function FileTab(p: {
   );
 }
 
-const textOf = (kit: Kit, b: Buffer) =>
-  plain(b.model.getValue(kit.editor.EndOfLinePreference.LF, true));
+const textOf = (kit: MonacoModule, b: Buffer) =>
+  withLfEndings(b.model.getValue(kit.editor.EndOfLinePreference.LF, true));

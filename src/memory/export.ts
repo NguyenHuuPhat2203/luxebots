@@ -5,11 +5,11 @@
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { relativeTo, resolveReal } from "../std/compat.ts";
-import { day, type HumanMemory, norm, parts, type VaultEntity } from "./index.ts";
+import { type HumanMemory, isoDay, normalizeName, splitId, type VaultEntity } from "./index.ts";
 
 // not allowed in a Windows file name
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are the point
-const UNSAFE = /[<>:"\\|?*\x00-\x1f]/g;
+const WINDOWS_UNSAFE_FILENAME_CHARS = /[<>:"\\|?*\x00-\x1f]/g;
 
 /**
  * Write the graph as a vault, rewritten whole each time. Returns the pages written.
@@ -21,11 +21,11 @@ export function exportVault(human: HumanMemory, folder: string): number {
 
   /** The page of an entity, built from a sanitized name; null if it would land outside the vault (a name is data, never a path). */
   const pageOf = (e: VaultEntity): string | null => {
-    const { kind, rest } = parts(e.id);
-    const named = kind === "topic" ? (norm(e.name) || rest).replaceAll(" ", "-") : rest;
+    const { kind, rest } = splitId(e.id);
+    const named = kind === "topic" ? (normalizeName(e.name) || rest).replaceAll(" ", "-") : rest;
     const safe = named
       .split("/")
-      .map((p) => p.replace(UNSAFE, "_"))
+      .map((p) => p.replace(WINDOWS_UNSAFE_FILENAME_CHARS, "_"))
       .filter((s) => s !== "" && s !== "." && s !== "..")
       .map((s) => s.replace(/[ .]+$/, "") || "_")
       .join("/");
@@ -50,17 +50,17 @@ export function exportVault(human: HumanMemory, folder: string): number {
     if (rel === undefined) continue;
     const target = path.join(folder, rel);
     mkdirSync(path.dirname(target), { recursive: true });
-    if (parts(e.id).kind === "note") {
-      if (notes !== null) copyFileSync(path.join(notes, parts(e.id).rest), target);
+    if (splitId(e.id).kind === "note") {
+      if (notes !== null) copyFileSync(path.join(notes, splitId(e.id).rest), target);
       continue;
     }
     const lines = [`# ${e.name}`, "", "## Facts"];
     for (const f of e.facts) {
       if (f.state === "retired") {
-        const end = day(f.until || f.at);
+        const end = isoDay(f.until || f.at);
         lines.push(`- ~~[${f.kind}] ${f.text}~~ (#${f.id}, retired ${end}: ${f.why})`);
       } else if (f.state === "kept") {
-        lines.push(`- [${f.kind}] ${f.text} (#${f.id}, ${f.source}, ${day(f.at)})`);
+        lines.push(`- [${f.kind}] ${f.text} (#${f.id}, ${f.source}, ${isoDay(f.at)})`);
       }
     }
     lines.push("", "## Links");

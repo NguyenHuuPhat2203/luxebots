@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useRef, useState } from "react";
-import type { ChannelMsg } from "../../../src/core/wire.ts";
+import type { ChannelMessage } from "../../../src/core/wire.ts";
 import { Path } from "../blocks/Frame.tsx";
 import { pageHtml } from "../page_export.ts";
 import { beside } from "../table_page.ts";
@@ -16,7 +16,7 @@ export default function MarkdownPage(p: {
   file: string;
   /** the switch to the file's text */
   views: ReactNode;
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
 }) {
   const { chat, file } = p;
   const { text, why } = useFileText(chat, file, p.subscribe);

@@ -3,12 +3,12 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { home } from "../src/core/home.ts";
+import { homeDir } from "../src/core/home.ts";
 import { Users } from "../src/core/users.ts";
 import {
-  chatsOf,
   companyApp,
   FakeAuth,
+  offlineChatParts,
   personalApp,
   startServer,
   tmpDir,
@@ -32,7 +32,7 @@ const get = async (url: string, route: string) => (await (await fetch(url + rout
 async function personal() {
   const brain = new FakeBrain();
   const auth = new FakeAuth();
-  const { project, app } = personalApp(tmpDir(), brain, { ...chatsOf(brain), auth });
+  const { project, app } = personalApp(tmpDir(), brain, { ...offlineChatParts(brain), auth });
   const server = await startServer(app);
   return { project, auth, server };
 }
@@ -54,14 +54,14 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
     try {
       const account = await get(server.url, "/api/account");
       assert.deepEqual(Object.keys(account), [
-        "logged_in",
+        "loggedIn",
         "method",
         "email",
-        "rate_limit",
-        "claude_code",
+        "rateLimit",
+        "claudeCode",
         "luxebots",
       ]);
-      assert.equal(account.logged_in, true);
+      assert.equal(account.loggedIn, true);
       assert.equal(account.method, "subscription");
       auth.holdKey("sk-ant-SECRETKEY");
       const keyed = await get(server.url, "/api/account");
@@ -79,7 +79,7 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
         "watchdog",
         "cost",
         "daily",
-        "spent_today",
+        "spentToday",
         "parallel",
       ]);
       assert.equal(s.flows, true); // the helper turns it on: the real default is off
@@ -101,12 +101,12 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
       assert.deepEqual(Object.keys(inbox), [
         "mailboxes",
         "on",
-        "digest_at",
-        "interval_s",
-        "keep_days",
+        "digestAt",
+        "intervalS",
+        "keepDays",
         "skip",
         "slack",
-        "cost_usd",
+        "costUsd",
       ]);
       assert.deepEqual(await get(server.url, "/api/routines"), []);
       const card = await get(server.url, "/api/scorecard");
@@ -164,7 +164,7 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
         await post(server.url, "/api/inbox", { command: "/inbox keep 7" })
       ).json()) as Json;
       assert.ok(body.reply.includes("7 days"));
-      assert.equal(body.status.keep_days, 7);
+      assert.equal(body.status.keepDays, 7);
 
       body = (await (
         await post(server.url, "/api/routines", { command: "/routine add daily 09:00 look" })
@@ -378,10 +378,10 @@ test("test_no_body_holds_a_key_and_the_secrets_area_lists_sets_and_drops_without
         "name",
         "label",
         "set",
-        "updated_at",
-        "verified_at",
+        "updatedAt",
+        "verifiedAt",
         "where",
-        "needs_reset",
+        "needsReset",
       ]);
       const names = body.secrets.map((r: Json) => r.name);
       for (const n of ["anthropic.api_key", "google.api_key", "gitlab.token", "slack.bot_token"]) {
@@ -461,7 +461,7 @@ test("test_no_body_holds_a_key_and_the_secrets_area_lists_sets_and_drops_without
 test("test_commands_are_asked_about_until_a_human_picks_otherwise_and_a_company_server_tells_nothing_of_its_machine", async () => {
   freshHome();
   const { project, app } = personalApp(tmpDir(), new FakeBrain());
-  rmSync(path.join(home(), "settings.json")); // as at the first start: nobody has picked
+  rmSync(path.join(homeDir(), "settings.json")); // as at the first start: nobody has picked
   const server = await startServer(app);
   try {
     assert.equal((await get(server.url, "/api/status")).approval, "exec");

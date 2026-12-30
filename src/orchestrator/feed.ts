@@ -49,7 +49,7 @@ export class MemoryFeed {
     }
     for (let n = before; n < f.decisions.length; n++) {
       const d = f.decisions[n];
-      const task: string | null = d.task_id;
+      const task: string | null = d.taskId;
       let files = task ? [...(f.touched.get(task) ?? [])] : [];
       if (task && files.length === 0 && f.planned) {
         files = [...(f.planned.tasks.find((t) => t.id === task)?.files ?? [])];

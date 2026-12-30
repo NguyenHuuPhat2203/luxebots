@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import {
   argsOfBlock,
-  type Block,
-  clip,
-  fmtDur,
-  inp,
+  type ToolBlock,
+  clipRows,
+  formatDuration,
+  traceInput,
   KEPT,
-  linesOf,
+  splitLines,
   moreHead,
   moreTail,
 } from "../blocks.ts";
@@ -19,25 +19,26 @@ const ERR = 8; // a failed call shows fewer
 
 /** Bash: the command (`$ cmd`), then Output (its end), then what a known CLI's output says; the foot has the time, the
  *  state, and a note on how it ended. */
-export default function Bash({ b }: { b: Block }) {
+export default function Bash({ b }: { b: ToolBlock }) {
   const args = argsOfBlock(b);
-  const r = inp(b.result);
+  const r = traceInput(b.result);
   const { open, expand } = useExpand(b.key);
   useClock(b.state === "running");
   const failed = b.state === "failed";
   const desc = typeof args.description === "string" ? args.description : "";
-  const cmd = linesOf(String(args.command ?? b.use?.text ?? ""));
-  const cmdShown = open ? cmd : clip(cmd, CMD).shown;
-  const out = linesOf(b.result?.text ?? "");
-  const total = r.total_lines ?? out.length;
-  const outShown = open ? out : clip(out, failed ? ERR : OUT, "tail").shown;
+  const cmd = splitLines(String(args.command ?? b.use?.text ?? ""));
+  const cmdShown = open ? cmd : clipRows(cmd, CMD).shown;
+  const out = splitLines(b.result?.text ?? "");
+  const total = r.totalLines ?? out.length;
+  const outShown = open ? out : clipRows(out, failed ? ERR : OUT, "tail").shown;
   const timeout = typeof args.timeout === "number" ? args.timeout : undefined;
   const took =
-    r.duration_ms ?? (b.state === "running" && b.at ? Date.now() - b.at * 1000 : undefined);
+    r.durationMs ?? (b.state === "running" && b.at ? Date.now() - b.at * 1000 : undefined);
   const foot: ReactNode[] = [];
-  if (took !== undefined) foot.push(`t: ${fmtDur(took)}${timeout ? `/${fmtDur(timeout)}` : ""}`);
+  if (took !== undefined)
+    foot.push(`t: ${formatDuration(took)}${timeout ? `/${formatDuration(timeout)}` : ""}`);
   if (b.result) {
-    const note = r.exit_note ?? (r.exit_code !== undefined ? `exit ${r.exit_code}` : "");
+    const note = r.exitNote ?? (r.exitCode !== undefined ? `exit ${r.exitCode}` : "");
     foot.push(
       <>
         <Glyph state={b.state} />
@@ -45,9 +46,9 @@ export default function Bash({ b }: { b: Block }) {
       </>,
     );
     if (r.interrupted) foot.push("interrupted");
-    if (typeof r.timed_out_ms === "number") foot.push("timed out");
+    if (typeof r.timedOutMs === "number") foot.push("timed out");
   }
-  if (r.background_id) foot.push(`background ${r.background_id}`);
+  if (r.backgroundId) foot.push(`background ${r.backgroundId}`);
   else if (args.run_in_background) foot.push("background");
   return (
     <Frame

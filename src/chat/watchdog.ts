@@ -8,7 +8,7 @@
 import { type Verdict, WatchdogAgent } from "../agents/lobby_agents.ts";
 import { type Brain, billed, clipText } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
-import { type AgentTask, newAgentTask, type TraceEvent } from "../core/domain.ts";
+import { type AgentAssignment, newAgentTask, type TraceEvent } from "../core/domain.ts";
 import type { Settings } from "../core/settings.ts";
 import type { WatchSeverity } from "../core/wire.ts";
 import { type Handle, isAbort } from "../std/aio.ts";
@@ -39,20 +39,20 @@ export interface WatchHost {
 export const steerText = (severity: WatchSeverity, note: string): string =>
   `[watchdog, ${severity}] ${note}`;
 
-const cut = (text: string, clip: "head" | "tail", lines: number, bytes: number): string =>
+const clip = (text: string, clip: "head" | "tail", lines: number, bytes: number): string =>
   clipText(text, clip, lines, bytes).text;
 
 /** One top-level trace step as a line of the transcript a look reads; null: not worth showing. */
 function lineOf(ev: TraceEvent): string | null {
   switch (ev.kind) {
     case "text":
-      return ev.input?.thinking ? null : `developer: ${cut(ev.text, "head", 12, 1500)}`;
+      return ev.input?.thinking ? null : `developer: ${clip(ev.text, "head", 12, 1500)}`;
     case "tool_use":
-      return `call ${ev.tool ?? "tool"}: ${cut(ev.text, "head", 3, 300)}`;
+      return `call ${ev.tool ?? "tool"}: ${clip(ev.text, "head", 3, 300)}`;
     case "tool_result":
-      return `result${ev.input?.is_error ? " (failed)" : ""}: ${cut(ev.text, "tail", 8, 600)}`;
+      return `result${ev.input?.isError ? " (failed)" : ""}: ${clip(ev.text, "tail", 8, 600)}`;
     case "diff":
-      return `diff of ${String(ev.input?.file ?? "a file")}:\n${cut(ev.text, "head", 60, 4000)}`;
+      return `diff of ${String(ev.input?.file ?? "a file")}:\n${clip(ev.text, "head", 60, 4000)}`;
     default:
       return null;
   }
@@ -81,7 +81,7 @@ export class Watchdog {
    * The watch of `task`'s turn (`seat`: whose it is when not the owner's), or null while the
    * watchdog is off. `end` it when the turn is over.
    */
-  watch(task: AgentTask, seat: string | null, host: WatchHost): Watch | null {
+  watch(task: AgentAssignment, seat: string | null, host: WatchHost): Watch | null {
     const model = this.settings.watchdog();
     if (model === null) return null;
     const agent = new WatchdogAgent(this.brain, this.sessions, seat === null ? {} : { seat });
@@ -93,7 +93,7 @@ export class Watchdog {
 export class Watch {
   private readonly agent: WatchdogAgent;
   private readonly background: Background;
-  private readonly task: AgentTask;
+  private readonly task: AgentAssignment;
   private readonly model: string;
   private readonly host: WatchHost;
   /** the transcript since the last look */
@@ -115,7 +115,7 @@ export class Watch {
   constructor(
     agent: WatchdogAgent,
     background: Background,
-    task: AgentTask,
+    task: AgentAssignment,
     model: string,
     host: WatchHost,
   ) {
@@ -197,7 +197,7 @@ export class Watch {
 
   private speak({ severity, note }: Verdict): void {
     if (severity === "none" || note === "") return;
-    const text = cut(note, "head", 6, NOTE_BYTES);
+    const text = clip(note, "head", 6, NOTE_BYTES);
     this.said.push(`${severity}: ${text}`);
     this.host.say(severity, text);
     if (severity === "nit" || !this.host.steer(steerText(severity, text))) return;
@@ -210,10 +210,10 @@ export class Watch {
   /** What a look reads: the human's request, its own notes so far, and the transcript since its last look. */
   private prompt(): string {
     const seen = clipText(this.lines.join("\n"), "tail", SHOWN_LINES, SHOWN_BYTES);
-    const left = seen.total_lines === undefined ? "" : "(earlier steps left out)\n";
+    const left = seen.totalLines === undefined ? "" : "(earlier steps left out)\n";
     return [
       "The human's request of this turn:",
-      cut(this.task.instruction, "head", 40, 3000),
+      clip(this.task.instruction, "head", 40, 3000),
       "",
       "Your notes so far in this turn:",
       this.said.length > 0 ? this.said.map((n) => `- ${n}`).join("\n") : "none",

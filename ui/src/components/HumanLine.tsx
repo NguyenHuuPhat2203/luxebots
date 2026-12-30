@@ -1,10 +1,10 @@
 import { type ReactNode, useState } from "react";
-import type { ChannelMsg } from "../../../src/core/wire.ts";
+import type { ChannelMessage } from "../../../src/core/wire.ts";
 import { useOpenFile } from "../blocks/Frame.tsx";
 import { count } from "../format.ts";
 import Icon from "./Icon.tsx";
 
-type Human = Extract<ChannelMsg, { type: "human" }>;
+type Human = Extract<ChannelMessage, { type: "human" }>;
 
 /** What a chat that can be forked lets its messages do: `fork` opens a new chat from the message at log row `row`
  *  (its words go to the new composer), `resend` forks and sends the edited words there. */

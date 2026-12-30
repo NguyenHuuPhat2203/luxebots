@@ -1,12 +1,12 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type {
-  ChannelMsg,
+  ChannelMessage,
   ColumnSummary,
   ErdBody,
   SummaryBody,
   TableBody,
 } from "../../../src/core/wire.ts";
-import { call } from "../api.ts";
+import { request } from "../api.ts";
 import { askText } from "../ask_text.ts";
 import { Path, useOpenFigure } from "../blocks/Frame.tsx";
 import { Loader, touches } from "../change_view.ts";
@@ -96,7 +96,7 @@ export default function DataTable(p: {
   file: string;
   /** the switch to the file's text; null: it has none */
   views: ReactNode;
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void;
+  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
   onSend: (draft: Draft) => void;
 }) {
   const { chat, file, subscribe } = p;
@@ -124,7 +124,7 @@ export default function DataTable(p: {
           count: String(PAGE),
           sheet,
         });
-        const r = await call<TableBody>(`/api/code/table?${q}`);
+        const r = await request<TableBody>(`/api/code/table?${q}`);
         return r.ok ? r.body : { why: r.error };
       },
       (now) => {
@@ -166,7 +166,7 @@ export default function DataTable(p: {
     const l = new Loader<SummaryBody | { why: string }>(
       async () => {
         const q = new URLSearchParams({ chat, file, sheet });
-        const r = await call<SummaryBody | { why: string }>(`/api/code/summary?${q}`, {
+        const r = await request<SummaryBody | { why: string }>(`/api/code/summary?${q}`, {
           signal: left.signal,
         });
         return r.ok ? r.body : { why: r.error };
@@ -188,7 +188,7 @@ export default function DataTable(p: {
   const [drawing, setDrawing] = useState(false);
   const draw = async () => {
     setDrawing(true);
-    const r = await call<ErdBody>(`/api/code/erd?${new URLSearchParams({ chat, file })}`, {
+    const r = await request<ErdBody>(`/api/code/erd?${new URLSearchParams({ chat, file })}`, {
       method: "POST",
     });
     setDrawing(false);

@@ -20,7 +20,7 @@ import {
   Role,
 } from "../core/domain.ts";
 import type { WatchSeverity } from "../core/wire.ts";
-import { KeyError, pyStr } from "../std/compat.ts";
+import { MissingKeyError, textOf } from "../std/compat.ts";
 import {
   Agent,
   type AgentOptions,
@@ -54,11 +54,11 @@ export const CREW: readonly Subagent[] = [
   }),
 ];
 
-const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SAVED_SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** `str(args.get(key, ""))` for what a model sends. */
-const argStr = (args: Record<string, unknown>, key: string): string =>
-  args[key] === undefined ? "" : pyStr(args[key]);
+const stringArg = (args: Record<string, unknown>, key: string): string =>
+  args[key] === undefined ? "" : textOf(args[key]);
 
 /**
  * `save_skill`: writes `<repo>/.claude/skills/<name>/SKILL.md`. Claude Code asks before
@@ -74,14 +74,16 @@ export function skillWriter(
 ): HarnessTool {
   /** The file a call would write; null when its name is not one. */
   const fileOf = (args: Record<string, unknown>): string | null => {
-    const name = argStr(args, "name");
-    return SKILL_NAME.test(name) ? path.join(repo, ".claude", "skills", name, "SKILL.md") : null;
+    const name = stringArg(args, "name");
+    return SAVED_SKILL_NAME.test(name)
+      ? path.join(repo, ".claude", "skills", name, "SKILL.md")
+      : null;
   };
 
   async function save(args: Record<string, unknown>): Promise<string> {
-    const name = argStr(args, "name");
-    const about = argStr(args, "description").split(/\s+/).filter(Boolean).join(" ");
-    const body = argStr(args, "body").trim();
+    const name = stringArg(args, "name");
+    const about = stringArg(args, "description").split(/\s+/).filter(Boolean).join(" ");
+    const body = stringArg(args, "body").trim();
     const file = fileOf(args);
     if (file === null || !about || !body) {
       return "error: name is lowercase-kebab-case; description and body are not empty";
@@ -221,20 +223,20 @@ export class DepartmentAgent extends TextAgent {
  * whether it starts the gated flow (`flow="start"`) or answers a waiting gate
  * (`flow="decide"`: `feature_id`, `approved`, `reason` = what the human wants changed).
  */
-export interface Route {
+export interface RoutingDecision {
   readonly department: string;
   readonly model: string;
   readonly effort: Effort;
   readonly flow: string;
-  readonly feature_id: string;
+  readonly featureId: string;
   readonly approved: boolean;
   readonly reason: string;
 }
 
-export function newRoute(
-  init: Pick<Route, "department" | "model" | "effort"> & Partial<Route>,
-): Route {
-  return { flow: "none", feature_id: "", approved: false, reason: "", ...init };
+export function newRouterVerdict(
+  init: Pick<RoutingDecision, "department" | "model" | "effort"> & Partial<RoutingDecision>,
+): RoutingDecision {
+  return { flow: "none", featureId: "", approved: false, reason: "", ...init };
 }
 
 /** What the router's schema below makes the model send. */
@@ -243,7 +245,7 @@ interface RouteOut {
   model: string;
   effort: string;
   flow: string;
-  feature_id: string;
+  featureId: string;
   approved: boolean;
   reason: string;
 }
@@ -253,7 +255,7 @@ interface RouteOut {
  * the department and how much model/effort the message deserves, and spots a big
  * feature or an answer to a gate. Says nothing itself.
  */
-export class RouterAgent extends Agent<Route> {
+export class RouterAgent extends Agent<RoutingDecision> {
   // a classifier: no Claude Code prompt, no repo settings
   protected override readonly rules: string; // set from the live lists in the constructor
   protected override readonly claudeCode = false;
@@ -263,7 +265,7 @@ export class RouterAgent extends Agent<Route> {
     model: { type: "string", enum: [...ALIASES].sort() },
     effort: { type: "string", enum: ["low", "medium", "high"] }, // more is a human's pick
     flow: { type: "string", enum: ["none", "start", "decide"] },
-    feature_id: { type: "string" },
+    featureId: { type: "string" },
     approved: { type: "boolean" },
     reason: { type: "string" },
   });
@@ -304,7 +306,7 @@ export class RouterAgent extends Agent<Route> {
       ` Features still open in this chat: ${list(opts.open ?? new Map())}.`;
   }
 
-  parse(result: BrainResult): Route {
+  parse(result: BrainResult): RoutingDecision {
     const d = result.structured as RouteOut;
     let department: string = d.department;
     if (!this.departments.has(department)) {
@@ -314,17 +316,17 @@ export class RouterAgent extends Agent<Route> {
       department = first.value;
     }
     let flow = d.flow;
-    const fid = d.feature_id;
+    const fid = d.featureId;
     if (flow === "decide" && this.waiting.size === 0) flow = "none"; // nothing waits: an ordinary message
     const model = asAlias(d.model);
-    if (model === undefined) throw new KeyError(`'${d.model}'`);
+    if (model === undefined) throw new MissingKeyError(`'${d.model}'`);
     // A misread id stays empty: the lobby asks which gate instead of guessing one.
-    return newRoute({
+    return newRouterVerdict({
       department,
       model,
       effort: asEffort(d.effort) ?? DEFAULT_EFFORT,
       flow,
-      feature_id: flow === "decide" && this.waiting.has(fid) ? fid : "",
+      featureId: flow === "decide" && this.waiting.has(fid) ? fid : "",
       approved: d.approved,
       reason: d.reason,
     });

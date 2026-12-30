@@ -14,7 +14,7 @@ import {
   onScreen,
   open as openPane,
   type PaneId,
-  parse,
+  parseLayout,
   resize,
   type Side,
   WHOLE,
@@ -42,14 +42,14 @@ const AS_WHOLE = {
   key: "layout",
   tools: "tools",
   first: "on",
-  read: (raw: string | null) => parse(raw),
+  read: (raw: string | null) => parseLayout(raw),
 };
 const AS_CHANNEL = {
   offered: CHANNEL,
   key: "channel-layout",
   tools: "channel-tools",
   first: "off",
-  read: (raw: string | null) => parse(raw, CHANNEL),
+  read: (raw: string | null) => parseLayout(raw, CHANNEL),
 };
 
 /** What App holds of the layout: what is drawn, which panes are on screen, and the ways to change it. */
@@ -136,7 +136,7 @@ export function usePanes(isChannel: boolean): PanesApi {
   }, [offered, first, setLayout, setSide]);
   return useMemo(
     () =>
-      apiOf({
+      panesApi({
         ...{
           offered,
           view,
@@ -171,7 +171,7 @@ export function useCtrlKey(key: string, fn: () => void) {
 }
 
 /** What `usePanes` hands out: the named edits over `edit`, which sets the layout and may leave a tab to take the focus. */
-function apiOf(
+function panesApi(
   s: Pick<
     PanesApi,
     | "offered"

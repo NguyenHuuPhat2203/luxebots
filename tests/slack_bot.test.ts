@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  LIMIT,
+  MESSAGE_CHARS,
   SlackError,
   Socket,
   type SocketTiming,
   Web,
   type WebSocketLike,
 } from "../src/integrations/slack_bot.ts";
-import { OSError } from "../src/std/compat.ts";
+import { OperatingSystemError } from "../src/std/compat.ts";
 
 const BOT = "xoxb-SECRET-BOT-TOKEN";
 const APP = "xapp-SECRET-APP-TOKEN";
@@ -115,7 +115,7 @@ test("test_web_posts_json_or_form_with_the_bearer_token_answers_the_response_url
     const form = calls[1].init.headers as Record<string, string>;
     assert.equal(form["Content-Type"], "application/x-www-form-urlencoded");
     assert.equal(calls[1].init.body, "user=U1");
-    assert.equal(LIMIT, 3500);
+    assert.equal(MESSAGE_CHARS, 3500);
   }
   {
     const { fn, calls } = fakeFetch([reply({ ok: true, messages: [] })]);
@@ -143,7 +143,7 @@ test("test_web_posts_json_or_form_with_the_bearer_token_answers_the_response_url
     });
 
     await assert.rejects(web.respond(url, {}), (e: Error) => {
-      assert.ok(e instanceof OSError);
+      assert.ok(e instanceof OperatingSystemError);
       assert.equal(e.message, "Slack answered 400 invalid_payload");
       return true;
     });
@@ -172,7 +172,7 @@ test("test_web_says_slacks_error_code_and_never_the_token_and_waits_retry_after_
     ]);
     const web = new Web(BOT, fn);
     await assert.rejects(web.call("chat.postMessage", {}), (e: Error) => {
-      assert.ok(e instanceof SlackError && e instanceof OSError);
+      assert.ok(e instanceof SlackError && e instanceof OperatingSystemError);
       assert.equal(e.code, "channel_not_found");
       assert.equal(e.message, "Slack answered channel_not_found");
       return true;
@@ -182,10 +182,10 @@ test("test_web_says_slacks_error_code_and_never_the_token_and_waits_retry_after_
       (e: Error) => e.message === "Slack answered invalid_blocks ([ERROR] bad block)",
     );
     await assert.rejects(web.call("chat.update", {}), (e: Error) => {
-      return e instanceof OSError && e.message === "Slack answered 500 fatal_error";
+      return e instanceof OperatingSystemError && e.message === "Slack answered 500 fatal_error";
     });
     await assert.rejects(web.call("chat.update", {}), (e: Error) => {
-      assert.ok(e instanceof OSError && e.message.startsWith("Slack unreachable"));
+      assert.ok(e instanceof OperatingSystemError && e.message.startsWith("Slack unreachable"));
       assert.ok(!e.message.includes(BOT));
       return true;
     });
@@ -222,7 +222,7 @@ test("test_web_download_sends_the_token_only_to_slacks_files_and_stops_reading_p
     assert.equal((calls[0].init.headers as Record<string, string>).Authorization, `Bearer ${BOT}`);
     await assert.rejects(web.download("https://files.slack.com/files-pri/T-F/b.png"), /sign-in/);
     await assert.rejects(web.download("https://evil.example/a.png"), (e: Error) => {
-      assert.ok(e instanceof OSError && !e.message.includes(BOT));
+      assert.ok(e instanceof OperatingSystemError && !e.message.includes(BOT));
       return true;
     });
     assert.equal(calls.length, 2); // the third never left
@@ -245,7 +245,8 @@ test("test_web_download_sends_the_token_only_to_slacks_files_and_stops_reading_p
     await assert.rejects(
       web.download("https://files.slack.com/files-pri/T-F/big.png", undefined, 5),
       (e: Error) =>
-        e instanceof OSError && e.message === "Slack file not downloaded: more than 5 bytes",
+        e instanceof OperatingSystemError &&
+        e.message === "Slack file not downloaded: more than 5 bytes",
     );
     assert.ok(pulls <= 3); // stopped reading before draining the stream
     assert.equal(cancelled, true); // explicitly aborted underlying body

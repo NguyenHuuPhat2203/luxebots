@@ -48,50 +48,64 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 
 ## 4. Clean code
 
-- A function does one thing. A function longer than a screen, with several exits that look alike, is split (already split this way: `ship` and `push`).
-- No duplication: the same shape of logic in two places becomes one function.
-- No second convention. `repo.gitRun` exists for git queries, so it is used; a runner of another kind says why in its JSDoc.
-- Nothing written ahead of a need: no optional parameter that every caller passes, no field that is both `?` and `| null`.
-- A bare boolean argument at a call (`poll(true)`) becomes an object (`poll({ force: true })`): `classify`, `Toolkit`, `Approvals.watch` and `Inbox.agenda` take options objects. The callbacks a caller lends an agent are one `RunHooks` object, spread into the request; a parameter group passed through several layers is an object, not a field copied by hand at each layer.
-- A JSON file the harness keeps is written with `writeJson` (atomic: a temporary file, then a rename), never with a bare `writeFileSync`.
-- What Slack's and Discord's clients share (a JSON call that retries once on a 429, a capped download, the reconnect back-off) is `std/web_call.ts`, not a copy in each.
-- No dead code, and no `catch {}` that swallows an error without saying why it may be ignored.
-- The business layer holds no UI wording: the orchestrator throws or returns data, and `ui/commands` writes the answer.
-- A deliberate simplification with a ceiling is marked `// ponytail: <the ceiling>, <when to raise it>`.
-- A bug is fixed at its root, in the function every caller goes through, not at each caller.
+- [tool] A function does one thing. Its cognitive complexity is at most 15 and it is at most 50 lines long (a React component: 100); longer or more tangled, it is split into functions that each have a name for what they do.
+- [tool] No nested conditional expression (`a ? b : c ? d : e`): an `if`, a small function or a table.
+- [rule] A function takes as few parameters as it needs, and a reader of a call can tell what each one is. More than three, or two of the same type, become one named options object. No bare boolean and no `null` placeholder at a call (`poll(true)` becomes `poll({ force: true })`).
+- [rule] What a function returns says what its parts are: an object with named fields, never a positional tuple, never `true | false | null` standing for three outcomes. A function either changes something or answers a question, not both.
+- [rule] A number or a string that carries a meaning (a limit, a period, a size, a key) is a named constant with its unit in the name (`STOP_TIMEOUT_MS`, `MAX_ATTACHMENTS`).
+- [rule] No duplication: the same shape of logic in two places becomes one function, and one rule has one home in the innermost layer that needs it.
+- [rule] Nothing written ahead of a need: no optional parameter that every caller passes, no field that is both `?` and `| null`, no dead code.
+- [rule] A JSON file the harness keeps is written with `writeJson` (atomic: a temporary file, then a rename) and read with `readJson`, never with a bare `writeFileSync` or `JSON.parse`.
+- [rule] An error is never swallowed: a `catch` handles it, converts it or rethrows it. When ignoring it is right, the function that does so is named for it (`removeIfPresent`).
+- [rule] The business layer holds no wording for people: the orchestrator throws or returns data, and `server/commands` writes the answer.
+- [rule] A bug is fixed at its root, in the function every caller goes through, not at each caller.
+- [rule] Speed is part of correctness. A request, a trace line of a running turn and a frame of the page do work in proportion to what changed, never to the whole history; nothing blocks the event loop with disk or a child process where an answer is waited for; `tests/support/bench.ts` is run before and after a change to such a path, and a slower number is not merged.
 
 ## 5. Naming
 
+A name says what the thing is or does to a reader who has not seen the code around it.
+
 | What | Convention | Example |
 | --- | --- | --- |
-| Server file | `snake_case.ts`, named after what it holds | `git_config.ts`, `turn_checks.ts` |
-| Web file | a component is `PascalCase.tsx`, a pure module `lowercase.ts` | `Sidebar.tsx`, `chats.ts` |
-| Class, type | `PascalCase`, a noun; no `Manager`, `Helper`, `Util` | `Shipping`, `Conductor`, `Place` |
-| Function, variable | `camelCase`, short, says what it is or does | `fence`, `sealed`, `hostingOn()` |
+| File of the server, or a module of the page that is not a component | `snake_case.ts`, named after what it holds | `git_config.ts`, `pdf_words.ts` |
+| React component file | `PascalCase.tsx`, named after the component it exports | `Sidebar.tsx`, `BashBlock.tsx` |
+| Hook file | `useThing.ts`, holding that hook | `useFeed.ts` |
+| Class, interface, type | `PascalCase` noun phrase, one meaning in the whole code base; no `Manager`, `Helper`, `Util`; an error class ends in `Error` | `Shipping`, `ProviderRoute`, `HostDownError` |
+| Function | `camelCase`; a command is a verb phrase, a query is a noun or `xOf`, a yes/no question starts with `is`, `has`, `can` or `should` | `startFeature`, `stageOf`, `isWorktreeReady` |
+| Variable, parameter, field | `camelCase`, a full word of the glossary below; an id says whose (`chatId`, `featureId`) | `project`, `message`, `retryDelayMs` |
+| Boolean | reads as a statement that is true or false | `isRunning`, `hasUnsavedText` |
+| Time and size | a timestamp ends in `At`, a duration or a size carries its unit | `sentAt`, `timeoutMs`, `maxBytes` |
 | Constant | `UPPER_SNAKE` | `WORKTREE_DENIED`, `FEATURE_ID` |
-| Field written to disk or sent over the wire | `snake_case` | `read_root`, `poll_interval_s`, `merged_by` |
-| State, event | an `UPPER_SNAKE` constant with a `snake_case` value | `WAITING_MERGE: "waiting_merge"` |
-| Test | `test_` and one sentence that states one behaviour | `test_a_Lock_is_released_when_its_function_throws` |
+| Field written to disk or sent between server and page | `camelCase`; a name once released is changed only with an entry in `core/field_names_migration.ts` | `costUsd`, `pollIntervalS` |
+| SQL table and column, a key of `checks.toml` | `snake_case` (their languages' custom); a store maps a row to a `camelCase` object at its boundary | `feature_id`, `auto_approve_change` |
+| A field of somebody else's payload (an SDK, GitHub, Slack, OAuth) | as its owner writes it, in a type that is named for that owner | `tool_use_id`, `thread_ts` |
+| State, event, kind | an `UPPER_SNAKE` constant with a `snake_case` value | `WAITING_MERGE: "waiting_merge"` |
+| React props | a named `<Component>Props` type, destructured in the signature | `function Sidebar({ chats, onPick }: SidebarProps)` |
+| CSS class | `kebab-case` full words, starting with its component's block name; state is an attribute or `aria-*`, not a class | `.git-graph-row`, `[aria-current]` |
+| Test | `test_` and one sentence that states one behaviour | `test_a_lock_is_released_when_its_function_throws` |
 | Test file | `<what it tests>.test.ts` | `worktree.test.ts` |
 
-- [habit] One concept, one name. No alias (`type PR = FeaturePR`), and no three words for one thing.
-- [habit] No abbreviation the code base does not already use (`wtLocks`). A boolean's name says what is on (`flowsOn()`, `hostingOn()`), not `on()`.
+- [tool] No name of one or two letters. The exceptions: `i`, `j` for an index, `x`, `y`, `z` for a coordinate, `id`, `ok`, a module named by its package (`fs`, `os`), `_` for what is not used, and the parameter of an arrow function that is one expression (`rows.map((row) => row.id)` is still better).
+- [rule] No abbreviation that is not a word people say: `message` not `msg`, `request` not `req`, `error` not `err` or `e`, `event` not `ev`, `element` not `el`, `database` not `db`, `dependencies` not `deps` or `d`, `options` not `opts` or `o`, `properties` are destructured, never `p`.
+- [rule] One concept, one name; one name, one concept. No alias (`type PR = FeaturePR`), no three words for one thing, no word with two meanings: the glossary of `docs/architecture/core.md` is the list.
 - [rule] Product and feature names never contain "Claude".
-- [habit] A command's answer and an error message: English, lower case, no full stop at the end, saying plainly what happened and what to do (`usage: /cancel <feature> [<why>]`, `checks not run: <why>`).
+- [rule] A command's answer and an error message: English, lower case, no full stop at the end, saying plainly what happened and what to do (`usage: /cancel <feature> [<why>]`, `checks not run: <why>`).
 
-## 6. Comments and JSDoc
+## 6. Types and comments
 
-- [rule] Everything written is English: code, comments, docstrings and docs.
-- [rule] A module opens with a JSDoc that says what the module **is**, in one or two plain sentences. Its line in the map of `CLAUDE.md` comes from that sentence. A header is not a list of features.
-- [habit] A comment says **why**. It does not retell the code or the history of a change.
-- [habit] The JSDoc of a field or a parameter is short and lower case, and says what a special value means (`null: nothing here to trust`).
+- [tool] Every function declares the type of each parameter and of what it returns. Every field of a class and every exported value has a declared type. A local variable has one when its type cannot be read from the line it is made on (`const total: number = sum(rows)` needs none; `const reply = await call(url)` does).
+- [tool] No `any`, no non-null `!`. An `as` cast is for a narrowing the compiler cannot follow, at one place, in a function whose name says what was checked; what comes from outside (a file, a request body, a model's answer, a SQL row) goes through a reader that checks it.
+- [tool] **No comment in any file**: no line comment, no block comment, no JSDoc, in code, styles, configuration or tests. What a comment would say is carried by a name, a type, a named constant, an assertion or a test; a reason, a history or a design decision is written in `docs/architecture/`, where the module is described. `tests/standards.test.ts` fails on a comment.
+- [rule] A lint rule is never silenced at a line. Its cause is fixed, or the rule is set for the file in `biome.json` with the reason in `docs/standards.md`.
+- [rule] Everything written is English: code and docs.
+- [rule] A module is described once, by its line in the map of `CLAUDE.md`; a new module adds its line there and its entry in the layers.
 
 ## 7. Tests
 
 - [rule] `node:test`, with `FakeBrain`, never the network. A temporary git repo and a bare remote on disk are fine.
 - [tool] `tests/support/setup.ts` isolates `LUXEBOTS_HOME`; a test never writes into the real home.
 - [rule] A file is named after what it tests; the server's tests are at the root of `tests/`, the web's pure modules' in `tests/ui/`, shared helpers in `tests/support/`.
-- [habit] Few tests, each deep (2026-12-06; the suite went from 2126 tests to about 590 with no line or branch of `src/` and `ui/src/` left uncovered). A test is one behaviour a user of the module can see, walked as a scenario: one setup (a repo, a server, a fake transport, a feature) and every step of it asserted, with a comment line per step. A pure function gets one test with a table of cases, each assertion naming its case; the table holds the edges (empty, one, the limit and one past it, CRLF, Vietnamese and emoji, duplicates, ties, the error path). A behaviour two modules share (the chat apps' bridge, the CLI brains) is tested once, looped over them. No subtests; no test of wiring, of source text, of an incidental default, or of "does not throw".
+- [habit] Few tests, each deep (2026-12-06; the suite went from 2126 tests to about 590 with no line or branch of `src/` and `ui/src/` left uncovered). A test is one behaviour a user of the module can see, walked as a scenario: one setup (a repo, a server, a fake transport, a feature) and every step of it asserted; a step that needs a word is a function with a name, or an assertion with a message. A pure function gets one test with a table of cases, each assertion naming its case; the table holds the edges (empty, one, the limit and one past it, CRLF, Vietnamese and emoji, duplicates, ties, the error path). A behaviour two modules share (the chat apps' bridge, the CLI brains) is tested once, looped over them. No subtests; no test of wiring, of source text, of an incidental default, or of "does not throw".
 - [habit] A merge or a cut of tests keeps coverage: every line covered before is covered after, and no line gains an uncovered branch (`lcov` of `node --test --experimental-test-coverage`, before and after).
 - [habit] A behaviour the feature's spec names has a test at that layer; the error path and the restart path count too.
 - [habit] When what a function returns changes, the tests of its callers are run.
@@ -163,7 +177,7 @@ These are not this project's own commits. When a feature ships, luxebots commits
 2. A new module is in `LAYERS`, `CLAUDE.md` and `core.md`.
 3. No branch on a variant outside its table; no regex or rule copied into two places.
 4. Names: one concept one name, no new abbreviation, a test is a sentence of one behaviour.
-5. A new file's JSDoc header says what it is; a comment says why.
+5. No comment anywhere; a new module has its line in the map of `CLAUDE.md`.
 6. Every behaviour in the spec has a test, the error path and the restart path included.
 7. The architecture docs, `guide.html` and the diagrams are up to date, and in English.
 8. No secret in the diff, in a log or in an answer.

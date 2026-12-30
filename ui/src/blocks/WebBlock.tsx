@@ -1,13 +1,13 @@
 import {
   argsOfBlock,
-  type Block,
-  clip,
+  type ToolBlock,
+  clipRows,
   domainOf,
-  fmtBytes,
-  fmtDur,
-  inp,
+  formatBytes,
+  formatDuration,
+  traceInput,
   KEPT,
-  linesOf,
+  splitLines,
   moreHead,
   target,
 } from "../blocks.ts";
@@ -19,12 +19,12 @@ const PAGE = 12; // lines of a fetched page before the fold
 
 /** WebSearch: a frame, `web Web Search: query - 5 sources`, and a `Sources` section (`|- title (domain)`); an answer
  *  without sources shows the first lines of its text. */
-export function WebSearch({ b }: { b: Block }) {
+export function WebSearch({ b }: { b: ToolBlock }) {
   const { open, expand } = useExpand(b.key);
-  const sources = (inp(b.result).sources ?? []).slice(0, SOURCES);
+  const sources = (traceInput(b.result).sources ?? []).slice(0, SOURCES);
   const text = b.result?.text ?? "";
-  const lines = linesOf(text);
-  const shown = open ? lines : clip(lines, SNIPPET).shown;
+  const lines = splitLines(text);
+  const shown = open ? lines : clipRows(lines, SNIPPET).shown;
   const query = target("WebSearch", argsOfBlock(b)) || b.use?.text || "";
   const head = dash([
     `Web Search: ${query}`,
@@ -64,18 +64,18 @@ export function WebSearch({ b }: { b: Block }) {
 }
 
 /** WebFetch: a frame, `[+] Fetch url`, the first lines of the page, and in the foot `200 - 12.3 KB - 0.8s`. */
-export function WebFetch({ b }: { b: Block }) {
+export function WebFetch({ b }: { b: ToolBlock }) {
   const { open, expand } = useExpand(b.key);
-  const r = inp(b.result);
+  const r = traceInput(b.result);
   const text = b.result?.text ?? "";
-  const lines = linesOf(text);
-  const shown = open ? lines : clip(lines, PAGE).shown;
-  const lost = open ? (r.total_lines ?? 0) - lines.length : 0;
+  const lines = splitLines(text);
+  const shown = open ? lines : clipRows(lines, PAGE).shown;
+  const lost = open ? (r.totalLines ?? 0) - lines.length : 0;
   const url = target("WebFetch", argsOfBlock(b)) || r.url || b.use?.text || "";
   const foot = [
-    r.http_status !== undefined && String(r.http_status),
-    r.bytes !== undefined && fmtBytes(r.bytes),
-    r.duration_ms !== undefined && fmtDur(r.duration_ms),
+    r.httpStatus !== undefined && String(r.httpStatus),
+    r.bytes !== undefined && formatBytes(r.bytes),
+    r.durationMs !== undefined && formatDuration(r.durationMs),
   ].filter((x): x is string => !!x);
   return (
     <Frame state={b.state} head={`Fetch ${url}`} foot={foot.length ? dash(foot) : undefined}>

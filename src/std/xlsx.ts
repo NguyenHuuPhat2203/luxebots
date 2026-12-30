@@ -18,7 +18,7 @@ interface Entry {
 }
 
 /** Who takes a sheet's rows: one it does not want is only counted (`pass`, with how many columns it reaches), which is ten times as fast. */
-export interface Rows {
+export interface RowSink {
   wants(): boolean;
   add(row: string[]): void;
   pass(wide: number): void;
@@ -27,7 +27,7 @@ export interface Rows {
 /** How a number is shown: as itself, a date, a date with its time, or hours that go past a day. */
 type Kind = "number" | "date" | "time" | "elapsed";
 
-const NOT_ONE = "This file is not an Excel workbook that can be read here.";
+const NOT_A_WORKBOOK = "This file is not an Excel workbook that can be read here.";
 const END = 0x06054b50; // the zip's end record
 const ITEM = 0x02014b50; // one entry of its list
 const LARGEST_PART = 64 * 1024 * 1024; // the largest file of the zip read at once (styles, the list of sheets)
@@ -139,17 +139,16 @@ async function entriesOf(file: FileHandle): Promise<Map<string, Entry>> {
     return b.subarray(0, bytesRead);
   };
   const head = await take(0, 8);
-  if (head.toString("hex") === "d0cf11e0a1b11ae1") {
+  if (head.toString("hex") === "d0cf11e0a1b11ae1")
     throw new XlsxError(
       "This is an old Excel file (.xls) or one with a password. Save it as .xlsx without a password to see it here.",
     );
-  }
   const tail = await take(Math.max(0, size - 65_557), Math.min(size, 65_557)); // a comment may follow the record
   let at = tail.length - 22;
   while (at >= 0 && tail.readUInt32LE(at) !== END) at--;
-  if (at < 0) throw new XlsxError(NOT_ONE);
+  if (at < 0) throw new XlsxError(NOT_A_WORKBOOK);
   const [length, from] = [tail.readUInt32LE(at + 12), tail.readUInt32LE(at + 16)];
-  if (from + length > size) throw new XlsxError(NOT_ONE);
+  if (from + length > size) throw new XlsxError(NOT_A_WORKBOOK);
   const list = await take(from, length);
   const found = new Map<string, Entry>();
   for (let i = 0; i + 46 <= list.length && list.readUInt32LE(i) === ITEM; ) {
@@ -196,7 +195,7 @@ export class Workbook {
   private async list(): Promise<void> {
     const xml = await this.part("xl/workbook.xml");
     const links = await this.part("xl/_rels/workbook.xml.rels");
-    if (xml === null || links === null) throw new XlsxError(NOT_ONE);
+    if (xml === null || links === null) throw new XlsxError(NOT_A_WORKBOOK);
     this.from1904 = /date1904\s*=\s*["'](1|true)/.test(xml);
     const targets = new Map(
       [...links.matchAll(element("Relationship"))].map((m) => [
@@ -219,7 +218,7 @@ export class Workbook {
    * The rows of `sheet`, in order, from the first that holds something: an empty one between two others is a row, those
    * after the last are none.
    */
-  async rows(sheet: string, to: Rows): Promise<void> {
+  async rows(sheet: string, to: RowSink): Promise<void> {
     const part = this.parts.get(sheet);
     if (part === undefined) throw new XlsxError(`This workbook has no sheet ${sheet}.`);
     this.kinds ??= await this.styles();
@@ -301,7 +300,7 @@ export class Workbook {
   private async part(name: string): Promise<string | null> {
     const e = this.entries.get(name);
     if (e === undefined) return null;
-    if (e.packed > LARGEST_PART) throw new XlsxError(NOT_ONE);
+    if (e.packed > LARGEST_PART) throw new XlsxError(NOT_A_WORKBOOK);
     const b = Buffer.alloc(e.packed);
     await this.file.read(b, 0, e.packed, await this.start(e));
     return (e.method === 0 ? b : inflateRawSync(b, { maxOutputLength: LARGEST_PART })).toString(

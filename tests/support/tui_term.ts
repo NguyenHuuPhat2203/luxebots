@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
  * terminal (a char in the last column waits for the next one), CR, LF with scrolling, and the CSI
  * moves and erases (`A B C D G K J`); colours (`m`) and modes (`h l`) are read and ignored.
  */
-export class Term extends Writable {
+export class VirtualTerminal extends Writable {
   readonly isTTY = true;
   columns: number;
   readonly height: number;

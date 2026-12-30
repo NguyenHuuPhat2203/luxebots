@@ -33,7 +33,7 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSy
 import { userInfo } from "node:os";
 import path from "node:path";
 import {
-  byCodePoint,
+  compareCodePoints,
   errorText,
   isFile,
   relativeTo,
@@ -42,7 +42,7 @@ import {
 } from "../std/compat.ts";
 import { isNoteName } from "./notes_journal.ts";
 
-export function home(): string {
+export function homeDir(): string {
   return process.env.LUXEBOTS_HOME || path.resolve(import.meta.dirname, "..", "..", ".luxebots");
 }
 
@@ -74,7 +74,7 @@ function sealWindows(dir: string): void {
  * when it worked, else one sentence on why the home stays readable by other accounts.
  */
 export function sealHome(): string | null {
-  const dir = home();
+  const dir = homeDir();
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     if (process.platform === "win32") sealWindows(dir);
@@ -86,7 +86,7 @@ export function sealHome(): string | null {
   }
 }
 
-export function slug(text: string): string {
+export function slugOf(text: string): string {
   return text.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
@@ -95,7 +95,7 @@ export function slug(text: string): string {
  * folder says whose it is in its `repo.txt` (`buildProject` writes it): a name that finds
  * another's there gets the folder with a short hash of itself. No `repo.txt`: nobody's yet.
  */
-function own(dir: string, ...names: string[]): string {
+function unclaimedDirFor(dir: string, ...names: string[]): string {
   let held: string;
   try {
     held = readFileSync(path.join(dir, "repo.txt"), "utf-8").trim();
@@ -120,22 +120,22 @@ export function projectDir(repo: string): string {
   } catch {
     // a folder that is gone keeps its path as given
   }
-  const all = path.join(home(), "projects");
+  const all = path.join(homeDir(), "projects");
   const inside = relativeTo(resolveReal(all), resolveReal(real));
   const copy = inside === null ? null : /^([^/]+)\/worktrees\/[^/]+$/.exec(inside);
   if (copy) return path.join(all, copy[1]);
   // `repo.txt` holds `resolveReal(repo)`, which differs for a folder that is gone
-  return own(path.join(home(), "projects", slug(real)), real, resolveReal(repo));
+  return unclaimedDirFor(path.join(homeDir(), "projects", slugOf(real)), real, resolveReal(repo));
 }
 
 /** Where `user`'s projects keep their state: a personal install's (user "") or a company server user's. */
 export function projectsOf(user: string): string {
-  return path.join(user === "" ? home() : path.join(home(), "users", user), "projects");
+  return path.join(user === "" ? homeDir() : path.join(homeDir(), "users", user), "projects");
 }
 
 /** Company server: the state folder of `user`'s workspace `ws` (its `cwd/` stays empty). */
 export function userProjectDir(user: string, ws: string): string {
-  return own(path.join(projectsOf(user), slug(ws) || "web"), ws);
+  return unclaimedDirFor(path.join(projectsOf(user), slugOf(ws) || "web"), ws);
 }
 
 /**
@@ -155,7 +155,9 @@ export function memoryFiles(repo: string): string[] {
   } catch {
     return [];
   }
-  names.sort((a, b) => Number(a !== "MEMORY.md") - Number(b !== "MEMORY.md") || byCodePoint(a, b));
+  names.sort(
+    (a, b) => Number(a !== "MEMORY.md") - Number(b !== "MEMORY.md") || compareCodePoints(a, b),
+  );
   return names.map((n) => path.join(dir, n));
 }
 

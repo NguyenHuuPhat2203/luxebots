@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Approval, StatusBody } from "../../src/core/wire.ts";
-import { call, post } from "./api";
+import { request, post } from "./api";
 import { changeSlip } from "./change_view";
 import { OpenChangedFile, OpenFigure, OpenFile, RepoRoot } from "./blocks/Frame";
 import { standings } from "./chat_list";
@@ -32,7 +32,7 @@ import type { Draft } from "./composer";
 import { desktop } from "./desktop";
 import { humanName } from "./format";
 import type { Spot } from "./file_tree";
-import { SIDE, sideWidth } from "./floating_window";
+import { TASK_LIST_WIDTH, sideWidth } from "./floating_window";
 import { chatOnly, type PaneId } from "./pane_layout";
 import { startAddress, storeKey } from "./preview_address";
 import { slipSays } from "./slips";
@@ -44,8 +44,8 @@ import {
   type Mode,
   type ModelPick,
   type Opens,
-  type Place,
-  type Tab,
+  type TaskLocation,
+  type SettingsTab,
 } from "./types";
 import { useChatView } from "./useChatView";
 import { useFeed } from "./useFeed";
@@ -62,7 +62,7 @@ import "./styles/canvas.css";
 import "./styles/dock.css";
 
 /** What the human had picked for `key` before a pick was kept apart from the default. */
-const older = (key: "model" | "effort") => {
+const legacyPick = (key: "model" | "effort") => {
   const had = localStorage.getItem(key);
   return had === null || had === "auto" ? "" : had;
 };
@@ -95,7 +95,7 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
   const side = useSide(panes.narrow);
   const [width, setWidth] = useStored(
     "side-width",
-    (raw) => sideWidth(raw ? +raw : SIDE.start),
+    (raw) => sideWidth(raw ? +raw : TASK_LIST_WIDTH.start),
     String,
   );
   const nav = useNav(show, p.status?.repo ?? "");
@@ -106,13 +106,13 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
   const personal = p.status?.user === "";
   // What the composer picks: kept here, because every line App sends carries it.
   // "auto" under the older keys was the default then, not a pick
-  const [model, setModel] = useStoredText("model-pick", older("model"));
-  const [effort, setEffort] = useStoredText("effort-pick", older("effort"));
+  const [model, setModel] = useStoredText("model-pick", legacyPick("model"));
+  const [effort, setEffort] = useStoredText("effort-pick", legacyPick("effort"));
   const [picked, setMode] = useStoredText("mode", "one");
   const mode: Mode = picked === "team" || picked === "analysis" ? picked : "one";
   const [placed, setPlace] = useStoredText("place", "copy");
   const canCopy = status?.copies ?? false;
-  const place: Place = canCopy && placed !== "folder" ? "copy" : "folder";
+  const place: TaskLocation = canCopy && placed !== "folder" ? "copy" : "folder";
   const pick = useMemo<ModelPick>(() => ({ model, effort }), [model, effort]);
   const setPick = useCallback(
     (to: ModelPick) => {
@@ -249,11 +249,11 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
     showPane("chat");
   };
   // The Settings window: its tab, `null` = shut. A bare /search or /memory pings its popover.
-  const [sheet, setSheet] = useState<Tab | null>(null);
+  const [sheet, setSheet] = useState<SettingsTab | null>(null);
   const [ping, setPing] = useState<{ to: "search" | "memory" } | null>(null);
   const gear = useRef<HTMLButtonElement>(null);
   const askStatus = useCallback(
-    () => void call<StatusBody>("/api/status").then((r) => r.ok && setStatus(r.body)),
+    () => void request<StatusBody>("/api/status").then((r) => r.ok && setStatus(r.body)),
     [],
   );
   const closeSheet = useCallback(() => {
@@ -360,7 +360,7 @@ export default function App(p: { status: StatusBody | null; onProject: () => voi
         onPlace: canCopy ? setPlace : null,
         teamOn: status?.flows ?? true,
         onTurnOn: admin ? () => void turnTeamOn() : null,
-        signedOut: status?.logged_in === false && admin,
+        signedOut: status?.loggedIn === false && admin,
         onSignIn: channel ? null : () => setSheet("account"),
         approval: status?.approval ?? null,
         onApproval: personal && admin && !channel ? pickApproval : null,

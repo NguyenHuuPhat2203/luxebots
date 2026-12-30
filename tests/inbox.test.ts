@@ -20,17 +20,17 @@ import {
   OutlookSource,
 } from "../src/mail/source.ts";
 import { inboxCommand } from "../src/server/commands/inbox.ts";
-import { OSError, ValueError } from "../src/std/compat.ts";
-import { Box, homeWith, tmpDir, tmpSecrets } from "./support/helpers.ts";
+import { InvalidValueError, OperatingSystemError } from "../src/std/compat.ts";
+import { homeWith, ScriptedMailSource, tmpDir, tmpSecrets } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
-  const out = mails.map(([summary, needs_reply, story], i) => ({
+  const out = mails.map(([summary, needsReply, story], i) => ({
     n: i + 1,
     summary,
-    needs_reply,
+    needsReply: needsReply,
     story,
   }));
-  return newBrainResult({ session_id: "s", text: "", structured: { mails: out } });
+  return newBrainResult({ sessionId: "s", text: "", structured: { mails: out } });
 }
 
 function mail(
@@ -59,7 +59,7 @@ const NOTICE = mail("n", "hr", "Holiday", "HR <hr@x>", "2026-11-15T04:00:00Z", "
 
 test("test_a_fetch_sums_up_mail_retries_a_failed_summary_and_the_digest_comes_once_a_day", async () => {
   // a fetch sums up new mail and links a reply to its conversation
-  const box = new Box();
+  const box = new ScriptedMailSource();
   const notes: string[] = [];
   box.inbox = [OFFER, NOTICE];
   box.history = { q: [QUOTE, OFFER, CHASE] };
@@ -74,7 +74,7 @@ test("test_a_fetch_sums_up_mail_retries_a_failed_summary_and_the_digest_comes_on
   assert.equal(await inbox.sync(), 2);
   const asked = brain.requests[0];
   assert.deepEqual(asked?.tools, []);
-  assert.equal(asked?.claude_code, false); // mail is untrusted text
+  assert.equal(asked?.claudeCode, false); // mail is untrusted text
   assert.ok(asked?.instruction.includes('<earlier of="1">'));
   assert.ok(asked?.instruction.includes("285m per server"));
   assert.ok(!asked?.instruction.includes("can you confirm?")); // a later mail is not history
@@ -99,7 +99,7 @@ test("test_a_fetch_sums_up_mail_retries_a_failed_summary_and_the_digest_comes_on
   assert.ok(last.includes("Minh: Minh offers 3% off") && last.includes("Minh: Quote"));
   // a failed summary is retried and the digest comes once a day
   {
-    const box = new Box();
+    const box = new ScriptedMailSource();
     const notes: string[] = [];
     let clock = new Date(2026, 10, 16, 8, 0);
     box.inbox = [NOTICE];
@@ -149,10 +149,10 @@ test("test_the_digest_goes_to_slack_and_a_skipped_sender_is_never_kept", async (
   ) as [string, string];
   const posted: [string, string][] = [];
   const post = async (url: string, text: string): Promise<void> => {
-    if (url === gone) throw new OSError("Slack answered 404 no_service");
+    if (url === gone) throw new OperatingSystemError("Slack answered 404 no_service");
     posted.push([url, text]);
   };
-  const box = new Box();
+  const box = new ScriptedMailSource();
   const notes: string[] = [];
   let clock = new Date(2026, 10, 16, 8, 0);
   box.inbox = [NOTICE];
@@ -167,7 +167,7 @@ test("test_the_digest_goes_to_slack_and_a_skipped_sender_is_never_kept", async (
   });
 
   await assert.rejects(inboxCommand(inbox, "slack https://example.com/hook"), (e) => {
-    assert.ok(e instanceof ValueError);
+    assert.ok(e instanceof InvalidValueError);
     assert.match(e.message, /not a Slack incoming webhook/); // mail summaries: Slack only
     return true;
   });
@@ -198,7 +198,7 @@ test("test_the_digest_goes_to_slack_and_a_skipped_sender_is_never_kept", async (
   assert.equal(Secrets.in(root).get("inbox.slack_webhook"), gone); // a failed post leaves the saved webhook alone
   // a skipped sender is never kept and a mail is forgotten after its days
   {
-    const box = new Box();
+    const box = new ScriptedMailSource();
     const notes: string[] = [];
     let clock = new Date(2026, 10, 16, 8);
     box.inbox = [OFFER, NOTICE];
@@ -262,7 +262,7 @@ test("test_the_mock_stands_in_and_graph_pages_through_the_delta_and_the_meetings
   assert.ok((await inboxCommand(again, "off")).includes("off"));
   const saved = JSON.parse(readFileSync(path.join(root, "inbox.json"), "utf-8"));
   assert.deepEqual(
-    [saved.mailboxes.outlook.client_id, saved.mailboxes.mock, saved.on],
+    [saved.mailboxes.outlook.clientId, saved.mailboxes.mock, saved.on],
     ["client-1", undefined, false],
   );
   // graph source pages through the delta and keeps its cursor
@@ -334,7 +334,7 @@ test("test_the_mock_stands_in_and_graph_pages_through_the_delta_and_the_meetings
         end: "2026-11-16T03:00:00Z",
         subject: "Standup",
         where: "Teams",
-        all_day: false,
+        allDay: false,
       },
     ]);
     assert.ok(
@@ -354,7 +354,7 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_the_digest_opens_with_
   );
   const home = path.join(tmp, "home");
   mkdirSync(home);
-  const outlook = { client_id: "c", tenant_id: "t", owner: MOCK_OWNER };
+  const outlook = { clientId: "c", tenantId: "t", owner: MOCK_OWNER };
   writeFileSync(path.join(home, "inbox.json"), JSON.stringify({ mailboxes: { outlook } }), "utf-8");
   const folder = path.join(home, "inbox-mock");
   const open = () =>
@@ -413,7 +413,7 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_the_digest_opens_with_
   assert.equal(notes.filter((n) => n.includes("the MCP server did not answer")).length, 1);
   // the digest opens with the days meetings
   {
-    class Calendar extends Box {
+    class Calendar extends ScriptedMailSource {
       broken = false;
 
       override async events(start: Date, end: Date): Promise<Meeting[]> {
@@ -426,14 +426,14 @@ test("test_the_inbox_tools_read_through_an_mcp_server_and_the_digest_opens_with_
             end: "2026-11-16T03:00:00Z",
             subject: "Standup",
             where: "Teams",
-            all_day: false,
+            allDay: false,
           },
           {
             start: "2026-11-16T00:00:00Z",
             end: "2026-11-17T00:00:00Z",
             subject: "Company day",
             where: "",
-            all_day: true,
+            allDay: true,
           },
         ];
       }
@@ -570,15 +570,15 @@ const MAIL: Mail = {
   to: "",
 };
 
-function summedWithCost(cost_usd = 0): BrainResult {
-  const mails = [{ n: 1, summary: "A hello", needs_reply: false, story: "" }];
-  return newBrainResult({ session_id: "s", text: "", structured: { mails }, cost_usd });
+function summedWithCost(costUsd = 0): BrainResult {
+  const mails = [{ n: 1, summary: "A hello", needsReply: false, story: "" }];
+  return newBrainResult({ sessionId: "s", text: "", structured: { mails }, costUsd });
 }
 
 /** An inbox set up as inbox.json says (a mailbox chosen), with a clock the test moves. */
 function scheduled(
   settings: object,
-  box: Box,
+  box: ScriptedMailSource,
   brain = new FakeBrain(summedWithCost()),
   kind: MailboxKind | null = "mock",
 ) {
@@ -597,8 +597,8 @@ function scheduled(
 
 test("test_round_runs_once_per_interval_waits_and_says_a_failure_once", async () => {
   // round runs once per interval of the injected clock
-  const box = new Box();
-  const { inbox, after } = scheduled({ interval_s: 60, digest_at: "23:59" }, box);
+  const box = new ScriptedMailSource();
+  const { inbox, after } = scheduled({ intervalS: 60, digestAt: "23:59" }, box);
   await inbox.round();
   assert.equal(box.fetches, 1);
   after(59);
@@ -610,17 +610,17 @@ test("test_round_runs_once_per_interval_waits_and_says_a_failure_once", async ()
   await inbox.round();
   assert.equal(box.fetches, 2); // and the next one counts from that round
   // round waits for a mailbox and for on
-  const none = new Box();
-  await scheduled({ interval_s: 60 }, none, undefined, null).inbox.round();
+  const none = new ScriptedMailSource();
+  await scheduled({ intervalS: 60 }, none, undefined, null).inbox.round();
   assert.equal(none.fetches, 0); // no mailbox chosen
-  const off = new Box();
+  const off = new ScriptedMailSource();
   await scheduled({ on: false }, off).inbox.round();
   assert.equal(off.fetches, 0); // the schedule is off
   // round says a failure once until a round works
   {
-    const box = new Box();
+    const box = new ScriptedMailSource();
     box.fails = "Microsoft is down";
-    const { inbox, notes, after } = scheduled({ interval_s: 60, digest_at: "23:59" }, box);
+    const { inbox, notes, after } = scheduled({ intervalS: 60, digestAt: "23:59" }, box);
     await inbox.round();
     assert.deepEqual(notes, ["inbox: could not fetch mock: Microsoft is down"]);
     after(60);
@@ -656,12 +656,12 @@ test("test_ready_the_cost_line_and_switching_mailboxes", async () => {
   assert.equal(make().ready(), true);
   // the cost line rounds half to even
   {
-    const box = new Box();
+    const box = new ScriptedMailSource();
     box.inbox = [MAIL];
     const { inbox } = scheduled({}, box, new FakeBrain(summedWithCost(0.0625)));
     const reply = await inboxCommand(inbox, "");
     assert.ok(reply.endsWith("(model cost of the inbox so far: $0.062)"), reply); // not 0.063
-    assert.equal(inbox.status().cost_usd, 0.0625);
+    assert.equal(inbox.status().costUsd, 0.0625);
   }
   // switching mailboxes waits for the fetch in flight
   {
@@ -681,7 +681,7 @@ test("test_ready_the_cost_line_and_switching_mailboxes", async () => {
 });
 
 /** A mailbox whose fetch stays in flight until the test lets it finish. */
-class Slow extends Box {
+class Slow extends ScriptedMailSource {
   readonly entered = Promise.withResolvers<void>();
   readonly release = Promise.withResolvers<void>();
 
@@ -714,7 +714,7 @@ function microsoft() {
   };
   const auths: GraphAuth[] = [];
   const signIn = (_kind: "outlook" | "gmail", secrets: Secrets, box: MailboxConfig) => {
-    const auth = new GraphAuth(secrets, box.client_id, box.tenant_id, { http, open });
+    const auth = new GraphAuth(secrets, box.clientId, box.tenantId, { http, open });
     auths.push(auth);
     return auth;
   };

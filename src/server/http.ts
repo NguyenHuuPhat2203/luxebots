@@ -89,14 +89,14 @@ export const COOKIE = "luxebots_key";
 export type RouteHandler = (req: Req, res: ServerResponse) => Promise<void>;
 
 /** One endpoint: the methods it answers, the path it matches (named groups become `req.params`), what it does. */
-export type Route = readonly [methods: string[], pattern: RegExp, handler: RouteHandler];
+export type HttpRoute = readonly [methods: string[], pattern: RegExp, handler: RouteHandler];
 
 /**
  * Company server: every one of `routes` needs a personal key: `Authorization: Bearer`
  * (where VS Code puts the `apiKey` of its model entry) or the web UI's cookie. A personal
  * install (`users` null) lets them all through as the owner.
  */
-export function authed(users: Users | null, routes: readonly Route[]): Route[] {
+export function authed(users: Users | null, routes: readonly HttpRoute[]): HttpRoute[] {
   const guard =
     (handler: RouteHandler): RouteHandler =>
     async (req, res) => {
@@ -120,14 +120,14 @@ export function adminOnly(handler: RouteHandler): RouteHandler {
 }
 
 /** The header a terminal chat names its folder in (percent-encoded: a header holds no other than Latin-1). */
-export const REPO_HEADER = "x-luxebots-repo";
+export const PROJECT_HEADER = "x-luxebots-repo";
 
 /**
  * The first of `routes` whose path and method match runs; a path with the wrong method is
  * a 405 (with `Allow`), a path none matches a 404. A `BadRequest` anywhere is a 400; any
  * other error is logged and answered with a 500.
  */
-export function router(routes: readonly Route[]): Handler {
+export function router(routes: readonly HttpRoute[]): Handler {
   return async (raw, res) => {
     try {
       await dispatch(routes, new Req(raw), res);
@@ -140,8 +140,12 @@ export function router(routes: readonly Route[]): Handler {
   };
 }
 
-async function dispatch(routes: readonly Route[], req: Req, res: ServerResponse): Promise<void> {
-  let partial: Route | null = null;
+async function dispatch(
+  routes: readonly HttpRoute[],
+  req: Req,
+  res: ServerResponse,
+): Promise<void> {
+  let partial: HttpRoute | null = null;
   for (const route of routes) {
     const m = route[1].exec(req.path);
     if (m === null) continue;

@@ -1,9 +1,9 @@
 /** What the page asks of the machine the server is on: which models its Claude Code offers, and what the agents use of it. */
 import type { ModelsBody, UsageBody } from "../../core/wire.ts";
-import { type Route, sendJson } from "../http.ts";
+import { type HttpRoute, sendJson } from "../http.ts";
 import type { Server } from "../projects.ts";
 
-export function machineRoutes(s: Pick<Server, "models" | "usage">): Route[] {
+export function machineRoutes(s: Pick<Server, "models" | "usage">): HttpRoute[] {
   const { usage } = s;
   return [
     [
@@ -26,6 +26,6 @@ export function machineRoutes(s: Pick<Server, "models" | "usage">): Route[] {
               sendJson(res, body);
             },
           ],
-        ] satisfies Route[])),
+        ] satisfies HttpRoute[])),
   ];
 }

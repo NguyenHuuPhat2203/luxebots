@@ -9,7 +9,7 @@ import {
   JsonSessionStore,
 } from "../src/brains/sessions.ts";
 import { Role } from "../src/core/domain.ts";
-import { ValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 test("test_a_session_store_keeps_each_chats_sessions_apart_clears_them_and_reads_the_old_keys_as_todays", () => {
@@ -20,7 +20,7 @@ test("test_a_session_store_keeps_each_chats_sessions_apart_clears_them_and_reads
     writeFileSync(file, "{not json");
     assert.throws(
       () => new JsonSessionStore(file).get("f", Role.TECH_LEAD),
-      (e) => e instanceof ValueError && e.message.startsWith(file),
+      (e) => e instanceof InvalidValueError && e.message.startsWith(file),
     );
   }
 

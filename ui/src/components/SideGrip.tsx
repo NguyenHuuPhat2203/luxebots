@@ -1,5 +1,5 @@
 import { type PointerEvent as ReactPointerEvent, useRef } from "react";
-import { SIDE, sideWidth } from "../floating_window.ts";
+import { TASK_LIST_WIDTH, sideWidth } from "../floating_window.ts";
 
 const STEP = 16;
 
@@ -27,8 +27,8 @@ export default function SideGrip(p: { width: number; onWidth: (px: number) => vo
       aria-orientation="vertical"
       aria-label="Resize the task list"
       aria-valuenow={p.width}
-      aria-valuemin={SIDE.least}
-      aria-valuemax={SIDE.most}
+      aria-valuemin={TASK_LIST_WIDTH.least}
+      aria-valuemax={TASK_LIST_WIDTH.most}
       title="Drag to resize; double click to put it back"
       onPointerDown={(e) => {
         if (e.button !== 0) return;
@@ -39,7 +39,7 @@ export default function SideGrip(p: { width: number; onWidth: (px: number) => vo
       onPointerMove={move}
       onPointerUp={up}
       onPointerCancel={up}
-      onDoubleClick={() => p.onWidth(SIDE.start)}
+      onDoubleClick={() => p.onWidth(TASK_LIST_WIDTH.start)}
       onKeyDown={(e) => {
         const way = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
         if (way === 0) return;

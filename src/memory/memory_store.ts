@@ -5,7 +5,7 @@
  */
 import { existsSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { now as clock } from "./model.ts";
+import { unixSeconds as clock } from "./model.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS entity (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS proposal (n INTEGER PRIMARY KEY, op TEXT NOT NULL, id
 
 type Param = string | number | null;
 
-export class Store {
+export class MemoryStore {
   /** The file is new, so the event log may be replayed into it once (later, what the human deleted must stay deleted). */
   readonly fresh: boolean;
   private readonly db: DatabaseSync;

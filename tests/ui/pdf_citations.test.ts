@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Block, type Inline, parse, plain } from "../../ui/src/markdown.ts";
+import {
+  type Inline,
+  inlineText,
+  type MarkdownBlock,
+  parseMarkdown,
+} from "../../ui/src/markdown.ts";
 import { withPages } from "../../ui/src/pdf_citations.ts";
 
 /** The pages a text names, as [what is clicked, page, the words quoted nearest]. */
@@ -13,7 +18,7 @@ function pages(md: string, last = 15): [string, number, string | undefined][] {
           ? of(n.c)
           : [],
     );
-  const inBlocks = (bs: Block[]): [string, number, string | undefined][] =>
+  const inBlocks = (bs: MarkdownBlock[]): [string, number, string | undefined][] =>
     bs.flatMap((b) =>
       b.t === "p" || b.t === "heading"
         ? of(b.c)
@@ -25,7 +30,7 @@ function pages(md: string, last = 15): [string, number, string | undefined][] {
               ? b.rows.flat().flatMap(of)
               : [],
     );
-  return inBlocks(withPages(parse(md), last));
+  return inBlocks(withPages(parseMarkdown(md), last));
 }
 const named = (md: string) => pages(md).map(([v, n]) => [v, n]);
 
@@ -70,8 +75,8 @@ test("test_the_pages_an_answer_names_can_be_clicked_whatever_way_they_are_writte
     assert.deepEqual(named(other), [], other);
   // the words stay as they were
   const text = "So **page 5**, then pages 6 and 7 end.";
-  const [p] = withPages(parse(text), 15);
-  assert.equal(p.t === "p" && plain(p.c), "So page 5, then pages 6 and 7 end.");
+  const [p] = withPages(parseMarkdown(text), 15);
+  assert.equal(p.t === "p" && inlineText(p.c), "So page 5, then pages 6 and 7 end.");
 });
 
 test("test_a_page_leads_to_the_words_quoted_nearest_to_it", () => {

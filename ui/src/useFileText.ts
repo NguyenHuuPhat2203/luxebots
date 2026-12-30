@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import type { ChannelMsg, CodeFileBody } from "../../src/core/wire.ts";
-import { call } from "./api.ts";
+import type { ChannelMessage, CodeFileBody } from "../../src/core/wire.ts";
+import { request } from "./api.ts";
 import { Loader, touches } from "./change_view.ts";
 
 /** Where the server gives a file of the folder `chat` works in: its text (`what` "file"), or the bytes of a picture or a PDF ("picture"). */
@@ -21,14 +21,14 @@ export async function tagOf(url: string): Promise<string> {
 export function useFileText(
   chat: string,
   file: string,
-  subscribe: (fn: (m: ChannelMsg) => void) => () => void,
+  subscribe: (fn: (m: ChannelMessage) => void) => () => void,
 ): { text: string | null; why: string } {
   const [text, setText] = useState<string | null>(null);
   const [why, setWhy] = useState("");
   useEffect(() => {
     const l = new Loader<CodeFileBody>(
       async () => {
-        const r = await call<CodeFileBody>(fileAt("file", chat, file));
+        const r = await request<CodeFileBody>(fileAt("file", chat, file));
         return r.ok ? r.body : { text: null, why: r.error };
       },
       (now) => {

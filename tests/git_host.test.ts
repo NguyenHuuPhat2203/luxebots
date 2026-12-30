@@ -7,7 +7,7 @@ import {
   GitHostError,
   GitHubHost,
   GitLabHost,
-  HostDown,
+  HostDownError,
   parseRemote,
   prLabel,
   prRef,
@@ -198,8 +198,8 @@ test("test_a_gitlab_host_names_the_account_finds_creates_and_reads_merge_request
 
   const merged = await host.getPR(17);
   assert.equal(merged.state, "merged");
-  assert.equal(merged.merged_by, "owner");
-  assert.equal(merged.merge_commit, "deadbeef1234");
+  assert.equal(merged.mergedBy, "owner");
+  assert.equal(merged.mergeCommit, "deadbeef1234");
 
   // a refused call is a permanent error that holds no token
   await assert.rejects(
@@ -309,7 +309,7 @@ test("test_a_github_host_names_the_account_labels_a_new_pr_tells_closed_from_mer
 
   const closed = await host.getPR(42);
   assert.equal(closed.state, "closed");
-  assert.equal(closed.merged_by, null);
+  assert.equal(closed.mergedBy, null);
 
   // a 5xx is a transient error
   await assert.rejects(
@@ -339,7 +339,7 @@ test("test_a_host_that_gives_no_answer_is_a_transient_error_and_a_redirect_is_no
   };
   await assert.rejects(
     () => new GitHubHost("https://github.com", "acme/web", "ghp_tok", down).getPR(1),
-    (e: unknown) => e instanceof HostDown && e.transient === true,
+    (e: unknown) => e instanceof HostDownError && e.transient === true,
   );
 
   let seen = 0;
@@ -356,7 +356,7 @@ test("test_a_host_that_gives_no_answer_is_a_transient_error_and_a_redirect_is_no
       () => host.getPR(1),
       (e: unknown) =>
         e instanceof GitHostError &&
-        !(e instanceof HostDown) &&
+        !(e instanceof HostDownError) &&
         !e.transient &&
         e.message.includes("answered with a redirect: the project moved, update the repo's remote"),
     );
@@ -419,10 +419,10 @@ const commentBy = (author: string, association: string | null) => ({
   number: 5,
   on: "issue" as const,
   author,
-  author_id: 1,
+  authorId: 1,
   association,
   body: "@luxebots",
-  created_at: SINCE,
+  createdAt: SINCE,
   review: null,
   url: "",
 });
@@ -531,7 +531,7 @@ test("test_github_reads_comments_oldest_first_checks_who_may_write_and_reads_an_
     ],
   );
   assert.equal(found[0].author, "alice");
-  assert.equal(found[0].author_id, 1);
+  assert.equal(found[0].authorId, 1);
   assert.equal(found[0].association, "OWNER");
   // where a line comment was written, and a review that asks for changes with all of its own
   assert.equal(found[1].body, "`src/a.ts:12`: a line comment");
@@ -643,7 +643,7 @@ test("test_gitlab_reads_the_notes_since_the_day_before_checks_developer_access_a
   const found = await host.comments(SINCE, []);
 
   assert.deepEqual(
-    found.map((c) => [c.id, c.on, c.number, c.author, c.author_id, c.association, c.review]),
+    found.map((c) => [c.id, c.on, c.number, c.author, c.authorId, c.association, c.review]),
     [
       ["note:1", "issue", 4, "carol", 7, null, null],
       ["note:2", "pr", 9, "carol", 7, null, null],
@@ -683,7 +683,7 @@ test("test_gitlab_reads_the_notes_since_the_day_before_checks_developer_access_a
       : new Response("{}", { status: 404 });
   };
   const members = new GitLabHost("https://code.corp.local", "team/api", "glpat", access);
-  const by = (author_id: number | null) => ({ ...commentBy("carol", null), author_id });
+  const by = (authorId: number | null) => ({ ...commentBy("carol", null), authorId: authorId });
   assert.equal(await members.canWrite(by(7)), true);
   assert.equal(await members.canWrite(by(10)), true);
   assert.equal(await members.canWrite(by(8)), false);

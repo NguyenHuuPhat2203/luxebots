@@ -10,30 +10,30 @@ import {
   type BrainResult,
   newBrainResult,
   newTraceEvent,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import type { ChangeBody, Chat } from "../src/core/wire.ts";
 import { fork } from "../src/server/project.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, Writer } from "./support/writer.ts";
+import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 /** A developer that keeps what each of its turns was run with. */
-class Seen extends Writer {
+class Seen extends ScriptedWriter {
   readonly runs: BrainRequest[] = [];
 
   override async run(
     request: BrainRequest,
-    trace?: Parameters<Writer["run"]>[1],
+    trace?: Parameters<ScriptedWriter["run"]>[1],
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    if (request.claude_code) this.runs.push(request);
+    if (request.claudeCode) this.runs.push(request);
     return super.run(request, trace, signal);
   }
 }
 
 /** An analyst that prints `printed` and gives `answers` one after the other, and the reader of them, who says `found`. */
-class Answering extends Writer {
+class Answering extends ScriptedWriter {
   printed = "city  total\nHue   40\nHanoi 25";
   answers: string[] = [];
   /** what the reader finds wrong at each look; null: it cannot be asked */
@@ -42,28 +42,28 @@ class Answering extends Writer {
   /** what the analyst read when it wanted to stop */
   readonly sent: (string | null)[] = [];
 
-  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
-    if (request.output_schema?.properties && "wrong" in Object(request.output_schema.properties)) {
+  override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
+    if (request.outputSchema?.properties && "wrong" in Object(request.outputSchema.properties)) {
       this.looks.push(request.instruction);
       const wrong = this.found.shift();
       if (wrong === null) throw new BrainError("no budget is left");
       return newBrainResult({
-        session_id: "s-c",
+        sessionId: "s-c",
         text: "",
         structured: { wrong: wrong ?? "" },
-        cost_usd: 0.01,
+        costUsd: 0.01,
       });
     }
-    if (!request.claude_code) return super.run(request, trace);
+    if (!request.claudeCode) return super.run(request, trace);
     trace?.(newTraceEvent({ kind: "tool_use", text: "python totals.py", tool: "Bash", call: "1" }));
     trace?.(newTraceEvent({ kind: "tool_result", text: this.printed, tool: "Bash", call: "1" }));
     for (const answer of this.answers) {
-      const back = (await request.before_stop?.(false, answer)) ?? null;
+      const back = (await request.beforeStop?.(false, answer)) ?? null;
       this.sent.push(back);
       if (back === null) break;
     }
-    trace?.(newTraceEvent({ kind: "result", text: "", input: { cost_usd: 0.5 } }));
-    return newBrainResult({ session_id: "s-dev", text: "", cost_usd: 0.5 });
+    trace?.(newTraceEvent({ kind: "result", text: "", input: { costUsd: 0.5 } }));
+    return newBrainResult({ sessionId: "s-dev", text: "", costUsd: 0.5 });
   }
 }
 
@@ -231,8 +231,8 @@ test("test_an_analysis_task_works_as_an_analyst_for_good_and_leaves_the_raw_data
       .promise;
     await project.orch.waitIdle();
     const first = brain.runs[0];
-    assert.match(first.system_prompt, /data analyst/);
-    assert.deepEqual([first.subagents, first.after_edits], [[], []]);
+    assert.match(first.systemPrompt, /data analyst/);
+    assert.deepEqual([first.subagents, first.afterEdits], [[], []]);
     assert.ok(first.tools.includes("Bash") && !first.tools.includes("Agent"));
     assert.equal(first.cwd, repo);
     // it writes files of its own, not over the data that was there
@@ -241,8 +241,8 @@ test("test_an_analysis_task_works_as_an_analyst_for_good_and_leaves_the_raw_data
     assert.match(brain.refused.join(), /a data file is not edited/);
 
     const other = await turn("fix it", "web:2", "one");
-    assert.doesNotMatch(other.system_prompt, /data analyst/);
-    assert.deepEqual(other.after_edits, ["review", "test"]);
+    assert.doesNotMatch(other.systemPrompt, /data analyst/);
+    assert.deepEqual(other.afterEdits, ["review", "test"]);
   } finally {
     await server.close();
   }
@@ -251,10 +251,10 @@ test("test_an_analysis_task_works_as_an_analyst_for_good_and_leaves_the_raw_data
   ({ app, project } = personalApp(dir, brain, { repo }));
   server = await startServer(app);
   try {
-    assert.match((await turn("and May?", CHAT)).system_prompt, /data analyst/);
+    assert.match((await turn("and May?", CHAT)).systemPrompt, /data analyst/);
     const row = project.log.load(CHAT).find((m) => m.type === "human")?.id; // before any session: any provider can
     const forked = await fork(project, CHAT, row as number);
-    assert.match((await turn("and June?", forked.channel)).system_prompt, /data analyst/);
+    assert.match((await turn("and June?", forked.channel)).systemPrompt, /data analyst/);
     const chats = (await (await fetch(`${server.url}/api/chats`)).json()) as Chat[];
     assert.equal(chats.find((c) => c.id === CHAT)?.analysis, true);
   } finally {
@@ -321,7 +321,7 @@ test("test_an_analysis_answer_that_contradicts_its_numbers_goes_back_once_and_th
       const paid = c.looks * (c.found?.[0] === null ? 0 : 0.01);
       const cost = project.log
         .load(CHAT)
-        .flatMap((m) => (m.type === "trace" && m.kind === "result" ? [m.input?.cost_usd] : []));
+        .flatMap((m) => (m.type === "trace" && m.kind === "result" ? [m.input?.costUsd] : []));
       assert.deepEqual(cost, [0.5 + paid]);
     }
     if (c.looks === 2)

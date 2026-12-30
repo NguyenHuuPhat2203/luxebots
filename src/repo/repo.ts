@@ -10,7 +10,7 @@ import type { Dirent } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { byCodePoint, which } from "../std/compat.ts";
+import { compareCodePoints, which } from "../std/compat.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -132,7 +132,7 @@ export async function fingerprint(repo: string): Promise<string | null> {
   ];
   const h = createHash("sha256");
   for (const p of parts) h.update(Buffer.concat([p, Buffer.from("\0")]));
-  for (const name of nulList(others).sort(byCodePoint)) {
+  for (const name of nulList(others).sort(compareCodePoints)) {
     h.update(Buffer.concat([Buffer.from(name), Buffer.from("\0")]));
     try {
       h.update(
@@ -157,7 +157,7 @@ async function gitFiles(repo: string): Promise<string[] | null> {
   const without = new Set(nulList(gone ?? Buffer.alloc(0)));
   return nulList(listed)
     .filter((f) => !without.has(f))
-    .sort(byCodePoint);
+    .sort(compareCodePoints);
 }
 
 /**
@@ -189,9 +189,9 @@ export async function files(repo: string): Promise<string[]> {
       }
       (isDir ? dirs : names).push(e.name);
     }
-    for (const n of names.sort(byCodePoint)) found.push(rel === "" ? n : `${rel}/${n}`);
+    for (const n of names.sort(compareCodePoints)) found.push(rel === "" ? n : `${rel}/${n}`);
     if (found.length >= WALK_LIMIT) return false;
-    for (const d of dirs.filter((x) => !SKIP.has(x)).sort(byCodePoint)) {
+    for (const d of dirs.filter((x) => !SKIP.has(x)).sort(compareCodePoints)) {
       if (!(await walk(path.join(dir, d), rel === "" ? d : `${rel}/${d}`))) return false;
     }
     return true;
@@ -296,7 +296,7 @@ export function tree(fileList: string[], lines: number = MAP_LINES): string {
   const walk = (folder: string, level: number): void => {
     const kids = [...(children.get(folder) ?? [])].sort(
       (a, b) =>
-        Number(!children.has(a)) - Number(!children.has(b)) || byCodePoint(name(a), name(b)),
+        Number(!children.has(a)) - Number(!children.has(b)) || compareCodePoints(name(a), name(b)),
     );
     for (const x of kids) {
       const pad = "  ".repeat(level - 1);

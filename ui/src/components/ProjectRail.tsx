@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { ProjectRow } from "../../../src/core/wire.ts";
-import { call, post } from "../api.ts";
+import { request, post } from "../api.ts";
 import { desktop } from "../desktop.ts";
 import { repoName } from "../dock.ts";
 import { initials, tints } from "../project_tile.ts";
@@ -32,7 +32,7 @@ export default function ProjectRail(p: {
   const [rows, setRows] = useState<ProjectRow[]>([]);
   const [refused, setRefused] = useState(""); // why the server kept the project
   const load = useCallback(async () => {
-    const r = await call<ProjectRow[]>("/api/projects");
+    const r = await request<ProjectRow[]>("/api/projects");
     if (r.ok) setRows(r.body);
   }, []);
   useEffect(() => void load(), [load]);

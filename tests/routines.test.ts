@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { costLine, FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
-import { home } from "../src/core/home.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
+import { homeDir } from "../src/core/home.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
@@ -22,22 +22,22 @@ import {
   splitWhen,
 } from "../src/reports/routines.ts";
 import { routineCommand } from "../src/server/commands/inbox.ts";
-import { OSError, ValueError, which } from "../src/std/compat.ts";
+import { InvalidValueError, OperatingSystemError, which } from "../src/std/compat.ts";
 import { lobbyDeps, tmpDir } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 
 function said(isNew: boolean, report = "", ...requests: string[]): BrainResult {
   return newBrainResult({
-    session_id: "s",
+    sessionId: "s",
     text: "",
     structured: { new: isNew, report, requests },
-    cost_usd: 0.01,
+    costUsd: 0.01,
   });
 }
 
@@ -62,7 +62,7 @@ function wiring(
 const declare = (repo: string) => {
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "console.log('ok')"]);
-  writeFileSync(path.join(repo, FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
+  writeFileSync(path.join(repo, CHECKS_FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
 };
 
 test("test_a_routine_is_due_by_the_clock_paused_ones_are_skipped_and_next_run_follows_the_last", async () => {
@@ -79,7 +79,7 @@ test("test_a_routine_is_due_by_the_clock_paused_ones_are_skipped_and_next_run_fo
     "hourly x",
     "daily 08:000",
   ]) {
-    assert.throws(() => splitWhen(bad), ValueError);
+    assert.throws(() => splitWhen(bad), InvalidValueError);
   }
   assert.ok(due("daily 08:00", new Date(2026, 10, 16, 7, 59), mon));
   assert.ok(!due("daily 08:00", new Date(2026, 10, 16, 8, 0), mon)); // already ran today
@@ -102,7 +102,7 @@ test("test_a_routine_is_due_by_the_clock_paused_ones_are_skipped_and_next_run_fo
     `routine ${rid} paused: it runs only with /routine run until /routine resume ${rid}`,
   );
   assert.ok((await routineCommand(rs, "")).includes(" · paused"));
-  assert.equal(rs.status()[0]?.next_run, null);
+  assert.equal(rs.status()[0]?.nextRun, null);
   clock = new Date(2026, 10, 16, 9, 0);
   await rs.tick();
   assert.equal(brain.requests.length, 0);
@@ -111,8 +111,8 @@ test("test_a_routine_is_due_by_the_clock_paused_ones_are_skipped_and_next_run_fo
   assert.equal(new Routines(file, tmp, brain, ...wiring(brain)).status()[0].paused, true);
   assert.equal(await routineCommand(rs, `resume ${rid}`), `routine ${rid} resumed`);
   assert.ok(!(await routineCommand(rs, "")).includes("paused"));
-  assert.equal(rs.status()[0]?.next_run, "2026-11-16T09:05:00");
-  await assert.rejects(routineCommand(rs, "pause nope"), ValueError);
+  assert.equal(rs.status()[0]?.nextRun, "2026-11-16T09:05:00");
+  await assert.rejects(routineCommand(rs, "pause nope"), InvalidValueError);
   // a run that fails is a note, and it is not run again before its next slot
   {
     const notes: string[] = [];
@@ -187,16 +187,16 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
   assert.equal(notes.length, 1); // nothing new: nobody is told
 
   const again = new Routines(file, tmp, brain, ...wiring(brain, (t) => notes.push(t))); // a restart
-  const saved = JSON.parse(readFileSync(file, "utf-8")) as { last_report: string }[];
-  assert.equal(saved[0].last_report, "test_api fails since the rename");
-  assert.ok(Math.abs(again.status()[0].cost_usd - 0.02) < 1e-9);
+  const saved = JSON.parse(readFileSync(file, "utf-8")) as { lastReport: string }[];
+  assert.equal(saved[0].lastReport, "test_api fails since the rename");
+  assert.ok(Math.abs(again.status()[0].costUsd - 0.02) < 1e-9);
   // a report routine is told why git gave it nothing
   {
     if (which("git") === null) return; // the text for a missing git is covered by the same code path
     const tmp = tmpDir(); // a folder outside any repository
     const brain = new FakeBrain(
       newBrainResult({
-        session_id: "s",
+        sessionId: "s",
         text: "",
         structured: { new: false, report: "", requests: [] },
       }),
@@ -225,9 +225,9 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
   {
     const tmp = tmpDir();
     mkdirSync(path.join(tmp, ".luxebots"));
-    writeFileSync(path.join(tmp, FILE), "[checks.tests]\n", "utf-8"); // a check with no `run`
+    writeFileSync(path.join(tmp, CHECKS_FILE), "[checks.tests]\n", "utf-8"); // a check with no `run`
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s", text: "", structured: { new: true, report: "ok" } }),
+      newBrainResult({ sessionId: "s", text: "", structured: { new: true, report: "ok" } }),
     );
     const orch = new Orchestrator(
       new EventStore(),
@@ -254,7 +254,7 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
 test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async () => {
   // a cleanup routine opens gated features a few at a time
   const tmp = tmpDir();
-  const spec = newBrainResult({ session_id: "s-ba", text: "", structured: SPEC });
+  const spec = newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC });
   const brain = new FakeBrain(
     said(true, "4 leftovers", "remove unused foo()", "fix README", "drop dep", "x"),
     spec,
@@ -308,7 +308,7 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
     writeFileSync(path.join(repo, "wip.py"), "y = 2\n", "utf-8"); // not committed yet
     declare(repo);
     const brain = new FakeBrain(
-      newBrainResult({ session_id: "s-ba", text: "", structured: SPEC }),
+      newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC }),
       said(true, "Claude 5 is out"),
       said(true, "CSV"),
     );
@@ -330,7 +330,7 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
       (typeof brain.requests)[number],
     ];
     assert.deepEqual(news.tools, ["WebSearch", "WebFetch"]);
-    assert.equal(news.claude_code, false); // no file, no shell
+    assert.equal(news.claudeCode, false); // no file, no shell
     assert.ok(news.instruction.includes("Look for news on: tin AI cho lập trình"));
     assert.ok(!news.instruction.includes("declared checks")); // the repo is not its business
     assert.deepEqual(report.tools, ["Read", "Glob", "Grep"]);
@@ -360,7 +360,7 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
           id: "ab12",
           when: "daily 08:00",
           prompt: "x",
-          last_run: "2026-11-16T07:00:00",
+          lastRun: "2026-11-16T07:00:00",
           news: true,
           memory: true,
         },
@@ -401,7 +401,7 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
   let down = false; // the channel was deleted since
   const post = async (url: string, text: string): Promise<void> => {
     got.push([url, text]);
-    if (url === gone || down) throw new OSError("Slack answered 404 no_service");
+    if (url === gone || down) throw new OperatingSystemError("Slack answered 404 no_service");
   };
   const brain = new FakeBrain(
     said(true, "<!channel> & co: tests red"),
@@ -419,7 +419,7 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
   await routineCommand(rs, "add daily 08:00 are the tests green?");
   const rid = rs.status()[0].id;
   await assert.rejects(routineCommand(rs, `slack ${rid} https://example.com/hook`), (e) => {
-    assert.ok(e instanceof ValueError); // never another site
+    assert.ok(e instanceof InvalidValueError); // never another site
     assert.match(e.message, /not a Slack incoming webhook/);
     return true;
   });
@@ -447,11 +447,11 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
   );
   // the webhook is in the store under the project and the routine, never in routines.json
   const name = `routines.slack_webhook:${path.basename(tmp)}:${rid}`;
-  assert.equal(Secrets.in(home()).get(name), live);
+  assert.equal(Secrets.in(homeDir()).get(name), live);
   assert.ok(!readFileSync(path.join(tmp, "routines.json"), "utf-8").includes("hooks.slack.com"));
   // another webhook put there by `luxebots secret` is used by the next report, no restart
   const other = "https://hooks.slack.com/services/T/B/other";
-  Secrets.in(home()).set(name, other);
+  Secrets.in(homeDir()).set(name, other);
   down = false;
   await routineCommand(rs, `run ${rid}`);
   assert.equal((got.at(-1) as [string, string])[0], other);
@@ -467,9 +467,9 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
           prompt: "p",
           model: "m",
           cleanup: false,
-          last_run: "2026-11-16T08:00:00",
-          last_report: "",
-          cost_usd: 0.0,
+          lastRun: "2026-11-16T08:00:00",
+          lastReport: "",
+          costUsd: 0.0,
           report: false,
           news: false,
           slack: "",
@@ -483,7 +483,7 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
   );
   const loaded = new Routines(file, tmp, brain, ...wiring(brain));
   assert.equal(loaded.status()[0].when, "every 1h");
-  assert.ok(readFileSync(path.join(tmp, "routines.json"), "utf-8").includes('"last_run"'));
+  assert.ok(readFileSync(path.join(tmp, "routines.json"), "utf-8").includes('"lastRun"'));
   // a removed routine takes its webhook with it
   {
     const tmp = tmpDir();
@@ -504,7 +504,7 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
     await routineCommand(rs, `slack ${rid} https://hooks.slack.com/services/T/B/live`);
     await routineCommand(rs, `rm ${rid}`);
     const name = `routines.slack_webhook:${path.basename(tmp)}:${rid}`;
-    assert.equal(Secrets.in(home()).get(name), null);
+    assert.equal(Secrets.in(homeDir()).get(name), null);
   }
   // status has no slack url and names the kind
   {
@@ -534,7 +534,7 @@ test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prin
   // a routines json with the four kind booleans loads as one kind and is saved with kind
   const tmp = tmpDir();
   const file = path.join(tmp, "routines.json");
-  const old = { when: "every 1h", prompt: "p", last_run: "2026-11-16T08:00:00", cleanup: false };
+  const old = { when: "every 1h", prompt: "p", lastRun: "2026-11-16T08:00:00", cleanup: false };
   Object.assign(old, { report: false, news: false });
   writeFileSync(
     file,
@@ -556,7 +556,7 @@ test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prin
   for (const r of saved) {
     assert.equal(
       Object.keys(r).join(" "),
-      "id when prompt model kind last_run last_report cost_usd paused",
+      "id when prompt model kind lastRun lastReport costUsd paused",
     );
   }
   assert.deepEqual(
@@ -574,8 +574,8 @@ test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prin
           id: "ab12",
           when: "daily 08:00",
           prompt: "x",
-          last_run: "2026-11-16T07:00:00",
-          cost_usd: 0.0625,
+          lastRun: "2026-11-16T07:00:00",
+          costUsd: 0.0625,
         },
       ]),
       "utf-8",
@@ -596,6 +596,6 @@ test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prin
     });
     const cost = (await routineCommand(routines, "")).match(/\$\d+\.\d+/)?.[0];
     assert.equal(cost, "$0.062");
-    assert.ok(costLine({ cost_usd: 0.0625, tokens: 0, duration_ms: 0 }).startsWith(cost as string));
+    assert.ok(costLine({ costUsd: 0.0625, tokens: 0, durationMs: 0 }).startsWith(cost as string));
   }
 });

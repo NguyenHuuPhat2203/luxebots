@@ -6,7 +6,7 @@ import {
   inOrder,
   lettersOf,
   marksOf,
-  type Pick,
+  type PdfPick,
   type Sheet,
   startAt,
   under,
@@ -65,7 +65,7 @@ const sheets = new Map([
   [1, SHEET],
   [2, NEXT],
 ]);
-const words = (pick: Pick | null) => (pick ? choiceOf(sheets, pick)?.text : null);
+const words = (pick: PdfPick | null) => (pick ? choiceOf(sheets, pick)?.text : null);
 
 test("test_the_words_of_a_line_stand_where_their_letters_are_wide", () => {
   const [glyphs, more] = [
@@ -122,7 +122,7 @@ test("test_a_point_takes_a_word_or_its_paragraph_and_a_figure_or_a_formula_whole
   const all = at(12, 14, true);
   assert.equal(words(all), "one two attention all"); // the word cut at the end of a line is one
   assert.deepEqual(
-    marksOf(sheets, all as Pick).map((m) => box(m.box)),
+    marksOf(sheets, all as PdfPick).map((m) => box(m.box)),
     [
       [10, 10, 95, 10],
       [10, 22, 40, 10],

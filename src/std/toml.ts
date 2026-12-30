@@ -8,7 +8,7 @@
  * ponytail: an integer-valued float (`10.0`) reads as the number 10, so it cannot be told from
  * an integer; add a float marker when a caller needs the difference.
  */
-import { ValueError } from "./compat.ts";
+import { InvalidValueError } from "./compat.ts";
 
 type Table = Record<string, unknown>;
 
@@ -55,7 +55,7 @@ class Parser {
     const before = this.s.slice(0, at);
     const line = before.split("\n").length;
     const column = at - before.lastIndexOf("\n");
-    throw new ValueError(`${message} (at line ${line}, column ${column})`);
+    throw new InvalidValueError(`${message} (at line ${line}, column ${column})`);
   }
 
   private blank(): void {

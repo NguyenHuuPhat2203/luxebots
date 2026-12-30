@@ -26,7 +26,7 @@ export interface MailRow {
  * `pending`: arrived and not yet summed up. A mail with no summary and not pending was only
  * looked up as the history of a conversation.
  */
-export class Store {
+export class MailStore {
   private readonly db: DatabaseSync;
 
   constructor(file: string) {

@@ -11,7 +11,7 @@ import { type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { ValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
 import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
 
 function agentDir(root: string, name: string, meta: string | null): void {
@@ -34,7 +34,7 @@ test("test_agents_are_loaded_from_their_folders_in_python_sort_order_and_a_broke
       roster.persona(Role.SOFTWARE_ENGINEER)[1].startsWith("You are the Go backend engineer."),
     );
     for (const bad of ["software-engineer", "nope", "", "developer"]) {
-      assert.throws(() => roster.copyTemplate(bad), ValueError);
+      assert.throws(() => roster.copyTemplate(bad), InvalidValueError);
     }
   }
 
@@ -87,13 +87,13 @@ async function routerRequest(roster: Roster) {
     model: "sonnet",
     effort: "low",
     flow: "none",
-    feature_id: "",
+    featureId: "",
     approved: false,
     reason: "",
   };
   const brain = new FakeBrain(
-    newBrainResult({ session_id: "r", text: "", structured: route }),
-    newBrainResult({ session_id: "d", text: "ok" }),
+    newBrainResult({ sessionId: "r", text: "", structured: route }),
+    newBrainResult({ sessionId: "d", text: "ok" }),
   );
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
@@ -110,8 +110,8 @@ async function routerRequest(roster: Roster) {
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 
@@ -120,13 +120,13 @@ const ROUTE = {
   model: "sonnet",
   effort: "medium",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
 
 const routed = (structured: unknown): BrainResult =>
-  newBrainResult({ session_id: "s-r", text: "", structured });
+  newBrainResult({ sessionId: "s-r", text: "", structured });
 
 test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_agents_come_from_files", async () => {
   {
@@ -135,21 +135,21 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     const copy = roster.copyTemplate(Role.ROUTER);
     writeFileSync(path.join(copy, "SOUL.md"), "You are the custom front desk.", "utf-8");
     const mine = await routerRequest(roster);
-    assert.ok(mine.system_prompt.startsWith("You are the custom front desk."), mine.system_prompt);
+    assert.ok(mine.systemPrompt.startsWith("You are the custom front desk."), mine.systemPrompt);
 
     // the schema and the routing rules are the harness's, whatever the persona says
     const plain = await routerRequest(new Roster(path.join(tmpDir(), "agents")));
-    assert.deepEqual(mine.output_schema, plain.output_schema);
+    assert.deepEqual(mine.outputSchema, plain.outputSchema);
     const rules = (system: string) => system.slice(system.indexOf(" Departments:"));
-    assert.equal(rules(mine.system_prompt), rules(plain.system_prompt));
-    assert.ok(mine.system_prompt.includes(" Departments: it-department:"));
+    assert.equal(rules(mine.systemPrompt), rules(plain.systemPrompt));
+    assert.ok(mine.systemPrompt.includes(" Departments: it-department:"));
   }
 
   {
     // a router without a copy runs on the built in persona
     const request = await routerRequest(new Roster(path.join(tmpDir(), "agents")));
-    assert.ok(request.system_prompt.startsWith(promptFor(Role.ROUTER)));
-    assert.equal(request.claude_code, false);
+    assert.ok(request.systemPrompt.startsWith(promptFor(Role.ROUTER)));
+    assert.equal(request.claudeCode, false);
     assert.deepEqual(request.tools, []);
   }
 
@@ -181,7 +181,7 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     assert.ok(roster.describe().includes("ba-vn") && roster.describe().includes("consultant"));
 
     // the flow uses the persona
-    const brain = new FakeBrain(newBrainResult({ session_id: "s-ba", text: "", structured: SPEC }));
+    const brain = new FakeBrain(newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC }));
     const sessions = new InMemorySessionStore();
     const orch = new Orchestrator(
       new EventStore(),
@@ -197,7 +197,7 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     assert.equal(brain.requests.length, 1);
     const ba = brain.requests[0];
     const [fid] = orch.featureIds();
-    assert.ok(ba.system_prompt.startsWith(prompt) && sessions.get(fid, Role.BUSINESS_ANALYST));
+    assert.ok(ba.systemPrompt.startsWith(prompt) && sessions.get(fid, Role.BUSINESS_ANALYST));
   }
 
   {
@@ -214,13 +214,13 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     assert.deepEqual([...roster.departments().keys()], ["it-department", "hr"]);
     const brain = new FakeBrain(
       routed({ ...ROUTE, model: "opus", effort: "high" }),
-      newBrainResult({ session_id: "s-dev", text: "ok" }),
+      newBrainResult({ sessionId: "s-dev", text: "ok" }),
       routed(ROUTE),
-      newBrainResult({ session_id: "s-dev", text: "ok" }),
+      newBrainResult({ sessionId: "s-dev", text: "ok" }),
       routed({ ...ROUTE, department: "hr" }),
-      newBrainResult({ session_id: "s-hr", text: "3 days left" }),
+      newBrainResult({ sessionId: "s-hr", text: "3 days left" }),
       routed({ ...ROUTE, department: "nope" }),
-      newBrainResult({ session_id: "s-dev", text: "ok" }),
+      newBrainResult({ sessionId: "s-dev", text: "ok" }),
     );
     const sessions = new InMemorySessionStore();
     const human = new FakeChatHumans();
@@ -251,11 +251,11 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     assert.equal(r.length, 8);
     const router = r[0];
     assert.deepEqual([router.model, router.effort, router.tools], ["haiku", "low", []]);
-    assert.ok(router.system_prompt.includes("hr: HR: leave"));
-    assert.equal(router.session_id, null);
+    assert.ok(router.systemPrompt.includes("hr: HR: leave"));
+    assert.equal(router.sessionId, null);
     assert.deepEqual([r[1].model, r[1].effort], ["opus", "high"]); // left to the router
     assert.deepEqual([r[3].model, r[3].effort], ["claude-haiku-5-5", "medium"]); // the human's pick, the default effort
-    assert.ok(r[5].system_prompt.startsWith("You are HR."));
+    assert.ok(r[5].systemPrompt.startsWith("You are HR."));
     assert.deepEqual(r[5].subagents, []);
     assert.ok(r[7].tools.includes("Edit")); // unknown department: IT
     assert.deepEqual([r[7].model, r[7].effort], ["sonnet", "medium"]); // nobody picked: the default

@@ -1,6 +1,6 @@
 // The words of a PDF's pages where they stand, in the order they are read, and what the mouse picks among them: pure, node
 // checks it (tests/ui/pdf_words.test.ts). Boxes are in points, from the top left of their page.
-import { type Box, type Part, type Piece, partAt, type Step, union } from "./pdf_layout.ts";
+import { type Box, type Part, type Piece, partAt, type PdfOperator, union } from "./pdf_layout.ts";
 
 /** How wide each letter of each font is, for letters 1 high. */
 export type Letters = ReadonlyMap<string, ReadonlyMap<string, number>>;
@@ -15,10 +15,10 @@ export type Mark = { page: number; box: Box };
 /** A word: its page and its place in the page's words. */
 export type At = { page: number; i: number };
 /** What the mouse is on or has gone over: words, the first and the last of them, or a part that is taken whole. */
-export type Pick = { from: At; to: At } | { page: number; part: number };
+export type PdfPick = { from: At; to: At } | { page: number; part: number };
 /** What a question is about. `marks`: the lines of its words, null when it is the whole `box`; `around`: what the words stand
  *  in, when that says more; `picture`: what to show of its page. */
-export type Choice = {
+export type PdfQuestionTarget = {
   page: number;
   box: Box;
   marks: Mark[] | null;
@@ -29,7 +29,7 @@ export type Choice = {
 };
 
 /** The widths of the letters a page writes, as pdf.js says them (`getOperatorList`). */
-export function lettersOf(steps: readonly Step[]): Letters {
+export function lettersOf(steps: readonly PdfOperator[]): Letters {
   const all = new Map<string, Map<string, number>>();
   const kept: string[] = [];
   let font = "";
@@ -169,7 +169,7 @@ export function under(
   x: number,
   y: number,
   whole: boolean,
-): Pick | null {
+): PdfPick | null {
   const part = partAt(sheet.parts, x, y);
   if (!part) return null;
   const n = sheet.parts.indexOf(part);
@@ -214,7 +214,7 @@ function* wordsIn(sheets: Sheets, from: At, to: At): Generator<[page: number, wo
 }
 
 /** What to lay over the pages for a pick: a band for each line of its words. A formula is covered whole. */
-export function marksOf(sheets: Sheets, pick: Pick): Mark[] {
+export function marksOf(sheets: Sheets, pick: PdfPick): Mark[] {
   if ("part" in pick) {
     const box = sheets.get(pick.page)?.parts[pick.part];
     return box ? [{ page: pick.page, box }] : [];
@@ -243,7 +243,7 @@ export const bare = (s: string): string =>
     .replace(/[\s\u00ad\u2010-\u2015-]/g, "");
 
 /** Where words said to stand on a page do; of words with a gap ("…") the longest stretch counts. */
-export function whereSaid(sheet: Sheet, page: number, said: string): Pick | null {
+export function whereSaid(sheet: Sheet, page: number, said: string): PdfPick | null {
   const wanted = said
     .split(/…|\.\.\.|\[…\]/)
     .map((s) => bare(s).replace(/^[.,;:]+|[.,;:]+$/g, ""))
@@ -262,7 +262,7 @@ export function whereSaid(sheet: Sheet, page: number, said: string): Pick | null
 }
 
 /** What a question about a pick carries. */
-export function choiceOf(sheets: Sheets, pick: Pick): Choice | null {
+export function choiceOf(sheets: Sheets, pick: PdfPick): PdfQuestionTarget | null {
   if ("part" in pick) {
     const part = sheets.get(pick.page)?.parts[pick.part];
     if (!part) return null;

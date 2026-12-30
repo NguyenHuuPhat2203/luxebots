@@ -1,6 +1,6 @@
 // What the task list and the Team pane list: pure, no React and no DOM, so node checks it (tests/ui/chat_list.test.ts).
-import type { SlipMsg, Chat, FeatureSummary } from "../../src/core/wire.ts";
-import { slipBrief, slipChat, slipId, slipTitle, slipWho } from "./slips.ts";
+import type { SlipMessage, Chat, FeatureSummary } from "../../src/core/wire.ts";
+import { slipBrief, slipChat, slipId, slipTitle, slipRole } from "./slips.ts";
 import { stageOf } from "./feature_stage.ts";
 import { INBOX, ROUTINES } from "./types.ts";
 
@@ -47,15 +47,15 @@ export const exportHref = (chat: string, format: "md" | "html", raw: boolean) =>
 
 /** How a chat stands beside its turn: what waits or goes on in it, whose face it shows, and whether that is a slip for
  *  the human (`waiting`) or a feature at work (`works`). */
-export type Standing = { say: string; who: string; waiting: boolean; works: boolean };
+export type ChatStanding = { say: string; who: string; waiting: boolean; works: boolean };
 
 /** How the chats stand: the latest feature each one owns says it, and a slip that waits there says it first (a tool or
  *  change slip is in the chat it names, a gate in the chat its feature answers to). A chat with neither is not in it. */
 export function standings(
-  slips: readonly SlipMsg[],
+  slips: readonly SlipMessage[],
   features: readonly FeatureSummary[],
-): Map<string, Standing> {
-  const out = new Map<string, Standing>();
+): Map<string, ChatStanding> {
+  const out = new Map<string, ChatStanding>();
   for (const f of features) {
     if (f.chat === null) continue;
     const { say, who, works = false } = stageOf(f);
@@ -65,7 +65,7 @@ export function standings(
   for (const a of slips) {
     const chat = slipChat(a, features);
     if (chat === null || out.get(chat)?.waiting) continue;
-    out.set(chat, { say: slipBrief(a), who: slipWho(a, features), waiting: true, works: false });
+    out.set(chat, { say: slipBrief(a), who: slipRole(a, features), waiting: true, works: false });
   }
   return out;
 }
@@ -109,7 +109,7 @@ export function groupChats(p: {
   selected: string;
   /** the open one is a new task nothing was said in yet: no row for it */
   fresh: boolean;
-  standings: ReadonlyMap<string, Standing>;
+  standings: ReadonlyMap<string, ChatStanding>;
   running: ReadonlySet<string>;
   now: number;
 }): { sections: Section[]; pinned: ChatRow[] } {
@@ -122,7 +122,7 @@ export function groupChats(p: {
             id: p.selected,
             title: "New task",
             updated: p.now,
-            cost_usd: 0,
+            costUsd: 0,
             source: "web",
             running: false,
           },
@@ -190,7 +190,7 @@ export type WaitingSlip = {
 
 /** Every slip waiting in the project, for the Team pane: what it asks, and the chat (or the feature) it is about. */
 export function waitingSlips(
-  slips: readonly SlipMsg[],
+  slips: readonly SlipMessage[],
   features: readonly FeatureSummary[],
   chats: readonly Pick<Chat, "id" | "title">[],
 ): WaitingSlip[] {
@@ -202,7 +202,7 @@ export function waitingSlips(
     return {
       id,
       head: slipTitle(a),
-      who: slipWho(a, features),
+      who: slipRole(a, features),
       sub:
         a.kind === "gate"
           ? f?.title || a.channel

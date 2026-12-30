@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Spec } from "../../ui/src/chart.ts";
+import type { ChartSpec } from "../../ui/src/chart.ts";
 import {
   axisNamed,
   changesOf,
@@ -27,7 +27,7 @@ import {
   unmarked,
 } from "../../ui/src/chart_edits.ts";
 
-const SALES: Spec = {
+const SALES: ChartSpec = {
   data: [
     {
       name: "North",

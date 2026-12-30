@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { StatusBody } from "../../src/core/wire.ts";
 import App from "./App";
-import { call, Latest, quiet } from "./api";
+import { request, Latest, untilRequestsSettle } from "./api";
 import Login from "./components/Login.tsx";
 import { initialTheme, showTheme } from "./shared";
 import "./styles/app.css";
@@ -26,18 +26,18 @@ function Root() {
   } | null>(null);
   const latest = useRef(new Latest());
   useEffect(() => {
-    call<StatusBody>("/api/status").then((r) =>
+    request<StatusBody>("/api/status").then((r) =>
       setStart({ signedIn: r.ok || r.status !== 401, status: r.ok ? r.body : null, n: 0 }),
     );
   }, []);
   const onProject = useCallback(async () => {
     const live = latest.current.start();
-    const r = await call<StatusBody>("/api/status");
+    const r = await request<StatusBody>("/api/status");
     if (!live()) return;
     if (!r.ok) return location.reload(); // whatever is wrong, the page's own start says it
     const swap = () => {
       flushSync(() => setStart((s) => ({ signedIn: true, status: r.body, n: (s?.n ?? 0) + 1 })));
-      return quiet(HOLD_MS);
+      return untilRequestsSettle(HOLD_MS);
     };
     if (!document.startViewTransition) return void swap();
     document.startViewTransition(swap).ready.catch(() => {}); // a hidden window has nothing to animate

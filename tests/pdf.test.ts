@@ -3,12 +3,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import type { BrainRequest, BrainResult } from "../src/core/domain.ts";
-import type { ChannelMsg, PdfSpot, QueueView } from "../src/core/wire.ts";
+import type { ChannelMessage, PdfSpot, QueueView } from "../src/core/wire.ts";
 import { pagesOf, pdfTool } from "../src/repo/pdf.ts";
-import { until } from "./support/hand.ts";
+import { eventually } from "./support/hand.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, Writer } from "./support/writer.ts";
+import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 /** A PDF whose pages say these lines. It has no table of its objects: a reader finds them. */
 function pdfOf(pages: readonly (readonly string[])[]): string {
@@ -71,16 +71,16 @@ test("test_the_pages_an_agent_asks_for", () => {
 });
 
 /** The developer of the chat, whose first turn waits for `go`. */
-class Held extends Writer {
+class Held extends ScriptedWriter {
   readonly runs: BrainRequest[] = [];
   readonly go = Promise.withResolvers<void>();
 
   override async run(
     request: BrainRequest,
-    trace?: Parameters<Writer["run"]>[1],
+    trace?: Parameters<ScriptedWriter["run"]>[1],
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    if (request.claude_code && this.runs.push(request) === 1) await this.go.promise;
+    if (request.claudeCode && this.runs.push(request) === 1) await this.go.promise;
     return super.run(request, trace, signal);
   }
 }
@@ -106,12 +106,12 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
       body: JSON.stringify({ chat: CHAT, model: "sonnet", mode: "one", ...body }),
     });
   const said = () =>
-    (project.log.load(CHAT) as ChannelMsg[]).flatMap((m) =>
+    (project.log.load(CHAT) as ChannelMessage[]).flatMap((m) =>
       m.type === "human" ? [[m.text, m.about?.thread, m.about?.quote]] : [],
     );
   try {
     assert.equal((await send({ text: "Why two?", about: at, id: "q1" })).status, 200);
-    await until(() => brain.runs.length === 1);
+    await eventually(() => brain.runs.length === 1);
     const asked = brain.runs[0].instruction;
     assert.match(asked, /page 3 of the PDF "docs\/a\.pdf"/);
     assert.match(
@@ -131,7 +131,7 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
     >;
     assert.deepEqual(queues[CHAT].cards[0].about, more);
     brain.go.resolve();
-    await until(() => brain.runs.length === 2);
+    await eventually(() => brain.runs.length === 2);
     assert.match(
       brain.runs[1].instruction,
       /the same place as before: "Figure 1"[^>]*\n\nAnd the left\?$/,
@@ -146,7 +146,7 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
       around: "A weighted sum\n\nof the values.",
     };
     assert.equal((await send({ text: "Which?", about: chosen, id: "q3" })).status, 200);
-    await until(() => brain.runs.length === 3);
+    await eventually(() => brain.runs.length === 3);
     const third = brain.runs[2].instruction;
     assert.match(third, /pages 3 to 4 of .* words they chose: "of the values"/);
     assert.match(
@@ -160,7 +160,7 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
     const explain = "Explain this in plain words.";
     for (const [i, id] of ["q4", "q5"].entries()) {
       assert.equal((await send({ text: explain, about: chosen, id })).status, 200);
-      await until(() => brain.runs.length === 4 + i);
+      await eventually(() => brain.runs.length === 4 + i);
       assert.match(brain.runs[3 + i].instruction, /typed before, which was: "Which\?"$/);
     }
 

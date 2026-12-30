@@ -23,7 +23,7 @@ import { personaPrompt, READ_TOOLS, WEB_TOOLS } from "../agents/agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import { newBrainRequest } from "../core/domain.ts";
 import { text as checksText } from "../core/flow.ts";
-import { home } from "../core/home.ts";
+import { homeDir } from "../core/home.ts";
 import { Secrets } from "../core/secrets.ts";
 import type { RoutineKind, RoutineStatus } from "../core/wire.ts";
 import * as slack from "../integrations/slack.ts";
@@ -36,14 +36,14 @@ import { gitRun } from "../repo/repo.ts";
 import { Lock } from "../std/aio.ts";
 import {
   dayMonthTime,
+  decimals,
   errorText,
-  fixed,
   hourMinute,
+  InvalidValueError,
   isoDate,
   isoSeconds,
   type Json,
   readJson,
-  ValueError,
 } from "../std/compat.ts";
 
 export const ROUTINES_CHAT = "web:routines"; // the lobby chat their reports go to
@@ -51,9 +51,9 @@ const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const WHEN = new RegExp(
   `^(?:(?:daily|weekly (?:${DAYS.join("|")})) (?:[01]\\d|2[0-3]):[0-5]\\d|every [1-9]\\d*[mh])`,
 );
-const SHORTEST = 5; // minutes between two runs of an `every` routine: each run is a model call
-const REMEMBER = 2000; // characters of the last report a run is shown
-const OPEN = 3; // features of clean-up routines open at a time
+const MIN_EVERY_MINUTES = 5; // minutes between two runs of an `every` routine: each run is a model call
+const LAST_REPORT_CHARS = 2000; // characters of the last report a run is shown
+const MAX_OPEN_CLEANUP_FEATURES = 3; // features of clean-up routines open at a time
 const CLEANUP_OFF =
   "a clean-up opens gated features and the feature flow is off: /settings flows on turns it on";
 const CLEANUP =
@@ -78,7 +78,7 @@ const PROPOSE =
   " topics` line gives them, the first folded into the second. `text` is the new fact of a" +
   " rewrite, else empty. Your proposals replace the" +
   " earlier ones: list again every proposal from your last report that still holds.";
-const LISTED = 40; // lines of `git status` a report routine is handed
+const STATUS_LINES_SHOWN = 40; // lines of `git status` a report routine is handed
 const SCHEMA = {
   type: "object",
   properties: {
@@ -128,10 +128,10 @@ interface Routine {
   /** what it does: `cleanup`'s `requests` start gated features, `report` covers the work since its last run when it has reported before, else the last day (`Routines.work`), `news` looks `prompt` up on the web, `memory` lints the memory and proposes a clean-up (`/memory apply`) */
   kind: RoutineKind;
   /** local time, ISO: when it last ran, or was added */
-  last_run: string;
+  lastRun: string;
   /** what it last had to say */
-  last_report: string;
-  cost_usd: number;
+  lastReport: string;
+  costUsd: number;
   /** the clock skips it; `/routine run` still runs it */
   paused: boolean;
 }
@@ -144,9 +144,9 @@ function newRoutine(init: Pick<Routine, "id" | "when" | "prompt"> & Partial<Rout
     prompt: init.prompt,
     model: init.model ?? "haiku",
     kind: init.kind ?? "custom",
-    last_run: init.last_run ?? "",
-    last_report: init.last_report ?? "",
-    cost_usd: init.cost_usd ?? 0.0,
+    lastRun: init.lastRun ?? "",
+    lastReport: init.lastReport ?? "",
+    costUsd: init.costUsd ?? 0.0,
     paused: init.paused ?? false,
   };
 }
@@ -171,17 +171,17 @@ function loadRoutine(r: StoredRoutine): Routine {
 }
 
 /** A routine asked for in a way that fits no kind: the command answers with its usage text. */
-export class Misfit extends ValueError {}
+export class RoutineMisfit extends InvalidValueError {}
 
 /** `<when> <rest>` -> [when, rest]. A `Misfit` when `arg` does not start with a time; a ValueError names a time that is too often. */
 export function splitWhen(arg: string): [string, string] {
   const m = WHEN.exec(arg);
   if (m === null || arg.slice(m[0].length, m[0].length + 1).trim() !== "") {
-    throw new Misfit(`not a time: ${arg.slice(0, 20)}`);
+    throw new RoutineMisfit(`not a time: ${arg.slice(0, 20)}`);
   }
   const when = m[0];
-  if (when.startsWith("every") && everyMs(when) < SHORTEST * 60_000) {
-    throw new ValueError(`every: ${SHORTEST}m at least (each run is a model call)`);
+  if (when.startsWith("every") && everyMs(when) < MIN_EVERY_MINUTES * 60_000) {
+    throw new InvalidValueError(`every: ${MIN_EVERY_MINUTES}m at least (each run is a model call)`);
   }
   return [when, arg.slice(m[0].length).trim()];
 }
@@ -195,7 +195,7 @@ function everyMs(when: string): number {
 function fromIso(text: string): Date {
   const d = new Date(text);
   if (text === "" || Number.isNaN(d.getTime())) {
-    throw new ValueError(`Invalid isoformat string: '${text}'`);
+    throw new InvalidValueError(`Invalid isoformat string: '${text}'`);
   }
   return d;
 }
@@ -225,7 +225,7 @@ export function nextRun(when: string, last: Date): Date {
 }
 
 /** What one run of a routine may spend: few calls and little money, whatever its kind. */
-const ROUTINE_RUN = { max_calls: 25, max_budget_usd: 0.5 } as const;
+const ROUTINE_RUN = { maxCalls: 25, maxBudgetUsd: 0.5 } as const;
 
 /** What each kind runs with; `title` is what its notes and the list call it. */
 const KINDS: Record<
@@ -347,7 +347,7 @@ export class Routines {
     this.notify = opts.notify;
     this.now = opts.now ?? (() => new Date());
     this.post = opts.post ?? slack.post;
-    this.secrets = opts.secrets ?? Secrets.in(home());
+    this.secrets = opts.secrets ?? Secrets.in(homeDir());
     this.scope = opts.scope ?? path.basename(path.dirname(file));
     this.items = readJson<StoredRoutine[]>(file, []).map(loadRoutine);
   }
@@ -371,9 +371,9 @@ export class Routines {
       prompt: r.prompt,
       slack: this.secrets.has(this.hook(r)),
       paused: r.paused,
-      last_run: r.last_run,
-      next_run: r.paused ? null : isoSeconds(nextRun(r.when, fromIso(r.last_run))),
-      cost_usd: r.cost_usd,
+      lastRun: r.lastRun,
+      nextRun: r.paused ? null : isoSeconds(nextRun(r.when, fromIso(r.lastRun))),
+      costUsd: r.costUsd,
     }));
   }
 
@@ -383,7 +383,7 @@ export class Routines {
    */
   async tick(): Promise<void> {
     for (const r of [...this.items]) {
-      if (!r.paused && due(r.when, fromIso(r.last_run), this.now())) {
+      if (!r.paused && due(r.when, fromIso(r.lastRun), this.now())) {
         try {
           await this.run(r);
         } catch (e) {
@@ -397,9 +397,9 @@ export class Routines {
   /** One run -> whether it had something new to say (then it is a note). */
   private async run(r: Routine): Promise<boolean> {
     return this.busy.run(async () => {
-      const last = r.last_run;
+      const last = r.lastRun;
       const now = this.now();
-      r.last_run = isoSeconds(now);
+      r.lastRun = isoSeconds(now);
       this.save();
       const kind = r.kind;
       if (KINDS[kind].needsFlow && !this.orch.flowsOn) {
@@ -413,36 +413,36 @@ export class Routines {
       if (k.runsChecks) {
         const declared = checks.loadOrNone(this.repo); // a broken file: no checks, as for the lobby
         if (declared !== null && declared.commands.size > 0) {
-          const results = await checks.run(this.repo, declared);
+          const results = await checks.runChecks(this.repo, declared);
           parts.push(
             `The repo's declared checks, run by the harness just now:\n${checksText(results)}`,
           );
         }
       }
       parts.push(
-        r.last_report !== ""
-          ? `Your last report, from ${last}:\n${r.last_report.slice(0, REMEMBER)}`
+        r.lastReport !== ""
+          ? `Your last report, from ${last}:\n${r.lastReport.slice(0, LAST_REPORT_CHARS)}`
           : "This is your first run: there is no earlier report.",
       );
       const result = await this.brain.run(
         newBrainRequest({
-          system_prompt: personaPrompt(k.persona),
+          systemPrompt: personaPrompt(k.persona),
           instruction: parts.filter((p) => p !== "").join("\n\n"),
           cwd: this.repo,
           model: r.model,
           effort: "low",
           tools: k.tools,
-          output_schema: k.schema,
+          outputSchema: k.schema,
           ...ROUTINE_RUN,
-          claude_code: k.claudeCode,
+          claudeCode: k.claudeCode,
         }),
       );
-      r.cost_usd += result.cost_usd;
+      r.costUsd += result.costUsd;
       this.save();
-      if (result.is_error) throw new Error(result.error || result.text);
+      if (result.isError) throw new Error(result.error || result.text);
       const out = (result.structured ?? {}) as Output; // the model's JSON, read once here
       if (!out.new) return false;
-      r.last_report = out.report;
+      r.lastReport = out.report;
       const lines = [`routine ${r.id} · ${this.title(r)}`, out.report];
       if (graph !== undefined) {
         const shown = graph.cleanup.propose(out.proposals ?? []);
@@ -469,7 +469,7 @@ export class Routines {
       case "report": {
         // The first report covers a day; each next one what came after the last.
         const since =
-          r.last_report !== "" ? fromIso(last) : new Date(now.getTime() - 24 * 3_600_000);
+          r.lastReport !== "" ? fromIso(last) : new Date(now.getTime() - 24 * 3_600_000);
         return {
           parts: [REPORT.replace("{since}", dayMonthTime(since)), r.prompt, await this.work(since)],
         };
@@ -511,7 +511,7 @@ export class Routines {
    * changes, and this project's features whose last event came after it.
    */
   private async work(since: Date): Promise<string> {
-    const log = await show(this.repo, [
+    const log = await gitOutput(this.repo, [
       "log",
       `--since=${isoSeconds(since)}`,
       "-n",
@@ -519,10 +519,13 @@ export class Routines {
       "--date=format:%d/%m %H:%M",
       "--format=%h %ad %an: %s",
     ]);
-    let status = (await show(this.repo, ["status", "--short"])).split(/\r\n|[\n\r]/);
+    let status = (await gitOutput(this.repo, ["status", "--short"])).split(/\r\n|[\n\r]/);
     if (status.length === 1 && status[0] === "") status = [];
-    if (status.length > LISTED) {
-      status = [...status.slice(0, LISTED), `... and ${status.length - LISTED} more`];
+    if (status.length > STATUS_LINES_SHOWN) {
+      status = [
+        ...status.slice(0, STATUS_LINES_SHOWN),
+        `... and ${status.length - STATUS_LINES_SHOWN} more`,
+      ];
     }
     const spans = this.orch.spans();
     const moved = this.orch
@@ -547,20 +550,23 @@ export class Routines {
    */
   private async openFeatures(requests: string[]): Promise<string[]> {
     const mine = this.links.features(ROUTINES_CHAT).map((fid) => this.orch.feature(fid));
-    const room = OPEN - mine.filter(isOpen).length;
+    const room = MAX_OPEN_CLEANUP_FEATURES - mine.filter(isOpen).length;
     const out: string[] = [];
     for (const request of requests.slice(0, Math.max(room, 0))) {
       const fid = await this.orch.startFeature(REQUEST + request, { chat: ROUTINES_CHAT });
       out.push(`→ feature ${fid} opened: ${request.slice(0, 120)}`);
     }
     const left = requests.length - out.length;
-    if (left > 0) out.push(`(${left} more left for a later run: ${OPEN} of its features are open)`);
+    if (left > 0)
+      out.push(
+        `(${left} more left for a later run: ${MAX_OPEN_CLEANUP_FEATURES} of its features are open)`,
+      );
     return out;
   }
 
   private find(rid: string): Routine {
     const r = this.items.find((x) => x.id === rid);
-    if (r === undefined) throw new ValueError(`no routine ${rid}: /routine lists them`);
+    if (r === undefined) throw new InvalidValueError(`no routine ${rid}: /routine lists them`);
     return r;
   }
 
@@ -571,17 +577,17 @@ export class Routines {
    */
   add(kind: RoutineKind, spec: { when: string; model: string; prompt: string }): Routine {
     const k = KINDS[kind];
-    if (k.needsFlow && !this.orch.flowsOn) throw new ValueError(CLEANUP_OFF);
+    if (k.needsFlow && !this.orch.flowsOn) throw new InvalidValueError(CLEANUP_OFF);
     const { when, model, prompt } = spec;
     if ((k.fixed !== null && prompt !== "") || (k.asks && prompt === "")) {
-      throw new Misfit(`${kind}: ${prompt === "" ? "needs" : "takes no"} text`);
+      throw new RoutineMisfit(`${kind}: ${prompt === "" ? "needs" : "takes no"} text`);
     }
     const r = newRoutine({
       id: randomBytes(2).toString("hex"),
       when,
       prompt: k.fixed ?? prompt,
       model: model || "haiku",
-      last_run: isoSeconds(this.now()), // its first run: the next time
+      lastRun: isoSeconds(this.now()), // its first run: the next time
       kind,
     });
     this.items.push(r);
@@ -623,7 +629,7 @@ export class Routines {
 }
 
 /** A read-only git command's output in `repo`, or why there is none. */
-async function show(repo: string, args: string[]): Promise<string> {
+async function gitOutput(repo: string, args: string[]): Promise<string> {
   const r = await gitRun(args, repo);
   return "out" in r ? r.out.toString("utf-8").trim() : r.why;
 }
@@ -639,5 +645,5 @@ function featureLine(f: Feature): string {
         : f.state === State.DECLINED
           ? `declined: ${f.halted}`
           : String(f.state);
-  return `- ${f.id} · ${title(f)} · ${where} · $${fixed(f.cost_usd, 2)}`;
+  return `- ${f.id} · ${title(f)} · ${where} · $${decimals(f.costUsd, 2)}`;
 }

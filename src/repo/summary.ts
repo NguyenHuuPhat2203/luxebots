@@ -1,7 +1,7 @@
 /** What each column of a data file holds, counted over all of its rows by the app itself: no model reads them. */
 import { statSync } from "node:fs";
 import type { ColumnSummary, SummaryBody } from "../core/wire.ts";
-import type { Rows } from "../std/xlsx.ts";
+import type { RowSink } from "../std/xlsx.ts";
 import { readAll } from "./tables.ts";
 
 /** A number as data files write one: `-1.5`, `1e6`, `12,480`, `3%`. `1,5` is not one: it may be 1.5 or 15. */
@@ -84,7 +84,7 @@ class Column {
 }
 
 /** Takes a table's rows one by one, the columns' names first; `signal` ends the reading, from inside it. */
-class Summary implements Rows {
+class Summary implements RowSink {
   private readonly signal: AbortSignal;
   private columns: Column[] | null = null;
   private rows = 0;

@@ -4,10 +4,10 @@ import { asAlias } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
 import type { Inbox } from "../../mail/inbox.ts";
 import { NoMailbox } from "../../mail/inbox.ts";
-import { KINDS, LABEL } from "../../mail/mailboxes.ts";
+import { KINDS, MAILBOX_LABEL } from "../../mail/mailboxes.ts";
 import { InboxError } from "../../mail/source.ts";
-import { Misfit, type Routines, splitWhen } from "../../reports/routines.ts";
-import { fixed, ValueError } from "../../std/compat.ts";
+import { RoutineMisfit, type Routines, splitWhen } from "../../reports/routines.ts";
+import { decimals, InvalidValueError } from "../../std/compat.ts";
 import { type Call, type Part, partition, unavailableCommands, words } from "./part.ts";
 
 const INBOX_USAGE =
@@ -39,7 +39,7 @@ export async function inboxCommand(inbox: Inbox, arg: string): Promise<string> {
     case undefined: {
       try {
         const { digest, spent } = await inbox.fetchNow();
-        return `${digest}\n(model cost of the inbox so far: $${fixed(spent, 3)})`;
+        return `${digest}\n(model cost of the inbox so far: $${decimals(spent, 3)})`;
       } catch (e) {
         if (e instanceof NoMailbox) throw new InboxError(`${e.message}. ${INBOX_USAGE}`);
         throw e;
@@ -66,8 +66,8 @@ export async function inboxCommand(inbox: Inbox, arg: string): Promise<string> {
     case "remove": {
       const kind = KINDS.find((k) => k === rest[0]);
       if (rest.length !== 1 || kind === undefined) return INBOX_USAGE;
-      if (!(await inbox.remove(kind))) return `inbox: no ${LABEL[kind]} mailbox`;
-      return `inbox: ${LABEL[kind]} removed; its mail and sign-in are forgotten.`;
+      if (!(await inbox.remove(kind))) return `inbox: no ${MAILBOX_LABEL[kind]} mailbox`;
+      return `inbox: ${MAILBOX_LABEL[kind]} removed; its mail and sign-in are forgotten.`;
     }
     case "on":
     case "off":
@@ -112,8 +112,8 @@ function skipping(inbox: Inbox): string {
 
 /** `/inbox slack` (where the digest goes), `slack off`, `slack <webhook url>`. */
 async function slackCommand(inbox: Inbox, rest: string[]): Promise<string> {
-  const { digest_at, slack } = inbox.status();
-  const when = `daily digest (${digest_at})`;
+  const { digestAt, slack } = inbox.status();
+  const when = `daily digest (${digestAt})`;
   if (rest.length === 0) {
     return `inbox: the ${when} goes to ${slack ? "a Slack channel too" : "the Inbox chat only"}`;
   }
@@ -131,7 +131,7 @@ async function slackCommand(inbox: Inbox, rest: string[]): Promise<string> {
  * has a button, VS Code and the chat apps only the command. Only what left a mailbox ready to
  * fetch gets it: `mock`, and a `login` that signed in.
  */
-function hint(apps: readonly string[], arg: string, call: Call, reply: string) {
+function withFetchHint(apps: readonly string[], arg: string, call: Call, reply: string) {
   const [head, ...rest] = words(arg);
   const chose =
     (head === "mock" && rest.length === 0) ||
@@ -145,7 +145,8 @@ function hint(apps: readonly string[], arg: string, call: Call, reply: string) {
 export function inboxCommands(inbox: Inbox | null, apps: readonly string[]): Part {
   if (inbox === null) return unavailableCommands(["/inbox"]);
   return {
-    "/inbox": async (arg, call) => call.say(hint(apps, arg, call, await inboxCommand(inbox, arg))),
+    "/inbox": async (arg, call) =>
+      call.say(withFetchHint(apps, arg, call, await inboxCommand(inbox, arg))),
   };
 }
 
@@ -163,7 +164,7 @@ export async function routineCommand(routines: Routines, arg: string): Promise<s
   try {
     return await routineReply(routines, arg);
   } catch (e) {
-    if (e instanceof Misfit) throw new ValueError(ROUTINE_USAGE);
+    if (e instanceof RoutineMisfit) throw new InvalidValueError(ROUTINE_USAGE);
     throw e;
   }
 }
@@ -180,7 +181,7 @@ async function routineReply(routines: Routines, arg: string): Promise<string> {
         .map(
           (r) =>
             `${r.id} · ${r.when} · ${r.model}${r.slack ? " · slack" : ""}${r.paused ? " · paused" : ""}` +
-            ` · last run ${r.last_run.slice(0, 16).replace("T", " ")} · $${fixed(r.cost_usd, 3)}` +
+            ` · last run ${r.lastRun.slice(0, 16).replace("T", " ")} · $${decimals(r.costUsd, 3)}` +
             ` · ${routines.title(r)}`,
         )
         .join("\n");

@@ -37,7 +37,7 @@ function textOf(said: unknown): string {
  * `plan`'s calls at once and waits for every answer, then, with `hear`, reads the next message
  * the human types, and runs its Stop hook.
  */
-export class Hand extends FakeBrain {
+export class ScriptedToolCaller extends FakeBrain {
   plan: Call[] = [];
   writes: Record<string, string> = {};
   hear = false;
@@ -54,13 +54,13 @@ export class Hand extends FakeBrain {
   }
 
   override async run(request: BrainRequest, _trace?: unknown, signal?: AbortSignal) {
-    if (!request.claude_code) {
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    if (!request.claudeCode) {
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     }
     this.asked.push(request.instruction);
     for (const [rel, text] of Object.entries(this.writes)) {
       const file = path.join(this.repo, rel);
-      request.before_write?.(file);
+      request.beforeWrite?.(file);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, text);
     }
@@ -68,21 +68,21 @@ export class Hand extends FakeBrain {
     const own = signal ?? new AbortController().signal;
     const calls = this.plan
       .splice(0)
-      .map(([tool, input]) => request.can_use_tool?.(tool, input, own) ?? Promise.resolve(null));
+      .map(([tool, input]) => request.canUseTool?.(tool, input, own) ?? Promise.resolve(null));
     this.reached.resolve();
     this.told.push(...(await Promise.all(calls)));
     if (this.hear) this.heard.push(textOf(await request.steers?.(own)));
-    await request.before_stop?.(true);
-    return newBrainResult({ session_id: "s-dev", text: "done" });
+    await request.beforeStop?.(true);
+    return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }
 
 /** A personal app over a `Hand` in a repo of its own, the approval mode set to `mode`. */
-export function handApp(mode: Approval = "yolo") {
+export function toolCallerApp(mode: Approval = "yolo") {
   const dir = realpathSync.native(tmpDir()); // the on-disk spelling, as the editor names a workspace
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
-  const brain = new Hand(repo);
+  const brain = new ScriptedToolCaller(repo);
   const { app, project } = personalApp(dir, brain, { repo });
   if (mode !== "yolo") project.settings.setApproval(mode);
   /** The developer's next turn of `chat`: returns once its calls are made (and its files written). */
@@ -97,13 +97,13 @@ export function handApp(mode: Approval = "yolo") {
 }
 
 /** The slips of `kind` the project waits on, as `[key, text]`. */
-export const waiting = (p: Project, kind: "tool" | "change"): [string, string][] =>
+export const waitingSlips = (p: Project, kind: "tool" | "change"): [string, string][] =>
   lobbySlips(p)
     .filter((a) => a.kind === kind)
     .map((a) => [a.key, a.text]);
 
 /** Wait (two seconds at most) until `done` holds: a turn the lobby started on its own has no handle to wait on. */
-export async function until(done: () => boolean): Promise<void> {
+export async function eventually(done: () => boolean): Promise<void> {
   for (let i = 0; i < 100 && !done(); i++) await sleep(20);
 }
 

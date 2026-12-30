@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  home,
+  homeDir,
   memoryDir,
   memoryFile,
   memoryFiles,
@@ -12,7 +12,7 @@ import {
   projectsOf,
   removeMemoryFile,
   sealHome,
-  slug,
+  slugOf,
   userProjectDir,
 } from "../src/core/home.ts";
 import { Settings } from "../src/core/settings.ts";
@@ -33,22 +33,22 @@ test("test_the_home_and_the_state_folders_under_it_are_named_after_the_path_they
     ["C:\\Users\\tiếng Việt\\app", "C-Users-ti-ng-Vi-t-app"], // a letter outside ASCII is a separator
     ["abc123", "abc123"],
   ];
-  for (const [text, want] of SLUGS) assert.equal(slug(text), want, JSON.stringify(text));
+  for (const [text, want] of SLUGS) assert.equal(slugOf(text), want, JSON.stringify(text));
 
-  assert.equal(home(), process.env.LUXEBOTS_HOME);
+  assert.equal(homeDir(), process.env.LUXEBOTS_HOME);
   await withEnv({ LUXEBOTS_HOME: undefined }, () => {
-    assert.equal(home(), path.resolve(import.meta.dirname, "..", ".luxebots"));
+    assert.equal(homeDir(), path.resolve(import.meta.dirname, "..", ".luxebots"));
   });
   await withEnv({ LUXEBOTS_HOME: "" }, () => {
-    assert.equal(home(), path.resolve(import.meta.dirname, "..", ".luxebots")); // empty counts as unset
+    assert.equal(homeDir(), path.resolve(import.meta.dirname, "..", ".luxebots")); // empty counts as unset
   });
 
   // a user's projects live under the one home
-  assert.equal(projectsOf(""), path.join(home(), "projects"));
-  assert.equal(projectsOf("alice"), path.join(home(), "users", "alice", "projects"));
+  assert.equal(projectsOf(""), path.join(homeDir(), "projects"));
+  assert.equal(projectsOf("alice"), path.join(homeDir(), "users", "alice", "projects"));
   assert.equal(
     userProjectDir("alice", "C:\\Users\\dev\\app"),
-    path.join(home(), "users", "alice", "projects", "C-Users-dev-app"),
+    path.join(homeDir(), "users", "alice", "projects", "C-Users-dev-app"),
   );
   assert.equal(userProjectDir("alice", ""), path.join(projectsOf("alice"), "web"));
   assert.equal(userProjectDir("alice", "///"), path.join(projectsOf("alice"), "web"));
@@ -59,7 +59,7 @@ test("test_the_home_and_the_state_folders_under_it_are_named_after_the_path_they
   assert.equal(projectDir(lower), projectDir(real));
   assert.equal(projectDir(real), projectDir(path.join(real, ".")));
   const gone = path.join(real, "gone", "folder");
-  assert.equal(projectDir(gone), path.join(home(), "projects", slug(gone))); // a path that does not exist stays as given
+  assert.equal(projectDir(gone), path.join(homeDir(), "projects", slugOf(gone))); // a path that does not exist stays as given
 
   // two paths that make one slug do not share a state folder, once the first one marks its own
   const [first, second] = [path.join(real, "a_b"), path.join(real, "a-b")];

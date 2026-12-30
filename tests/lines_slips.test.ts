@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMsg, SlipMsg } from "../src/core/wire.ts";
+import type { ChannelMessage, SlipMessage } from "../src/core/wire.ts";
 import { pickedVerb } from "../src/server/editor/picker.ts";
 import { answerOf, Lines, labelOf, slipText } from "../src/server/lines.ts";
 
-const ask = (fid: string, gate = "spec"): SlipMsg => ({
+const ask = (fid: string, gate = "spec"): SlipMessage => ({
   type: "ask",
   kind: "gate",
   key: `${gate}:`,
   channel: fid,
   gate,
   text: "title: T",
-  task_id: null,
+  taskId: null,
 });
 
 test("test_lines_hand_over_the_slips_they_kept_follow_a_feature_and_set_the_editors_usage", () => {
@@ -40,11 +40,11 @@ test("test_lines_hand_over_the_slips_they_kept_follow_a_feature_and_set_the_edit
     assert.equal(lines.call(ask("f1")), null); // not theirs yet
     lines.watch("f1");
     assert.ok(lines.call(ask("f1"))?.includes("Gate `spec` · f1"));
-    const state: ChannelMsg = {
+    const state: ChannelMessage = {
       type: "state",
       channel: "f2",
       state: "spec_drafting",
-      cost_usd: 0,
+      costUsd: 0,
       chat: "vscode:1",
     };
     lines.call(state);
@@ -68,29 +68,29 @@ test("test_lines_hand_over_the_slips_they_kept_follow_a_feature_and_set_the_edit
       role: "software-engineer",
       kind: "result",
       text: "$0.01",
-      input: { context_tokens: 120, output_tokens: 30 },
+      input: { contextTokens: 120, outputTokens: 30 },
     });
-    assert.deepEqual([lines.usage.context_tokens, lines.usage.output_tokens], [120, 30]);
+    assert.deepEqual([lines.usage.contextTokens, lines.usage.outputTokens], [120, 30]);
   }
 });
 
-const CHANGE: SlipMsg = {
+const CHANGE: SlipMessage = {
   type: "ask",
   kind: "change",
   key: "change:2",
   channel: "vscode:1",
   gate: null,
   text: "Change #2: 1 file (+1 -0), 1 turn\n- a.txt (+1 -0)",
-  task_id: null,
+  taskId: null,
 };
-const TOOL: SlipMsg = {
+const TOOL: SlipMessage = {
   type: "ask",
   kind: "tool",
   key: "tool:ab12cd34",
   channel: "vscode:1",
   gate: null,
   text: "Allow Bash?\nnpm test",
-  task_id: null,
+  taskId: null,
   data: { tool: "Bash", tier: "exec", detail: "npm test" },
 };
 
@@ -127,7 +127,7 @@ test("test_a_slip_is_drawn_by_its_kind_cut_to_the_buttons_limit_and_never_passes
       key: TOOL.key,
       channel: "vscode:1",
       gate: null,
-      task_id: null,
+      taskId: null,
       approved: true,
     });
     assert.deepEqual(lines.takeAsks(), [CHANGE]);
@@ -144,7 +144,7 @@ test("test_a_slip_is_drawn_by_its_kind_cut_to_the_buttons_limit_and_never_passes
 
   {
     // a slip text cannot pass for a tool line
-    const gate: SlipMsg = {
+    const gate: SlipMessage = {
       ...ask("f1"),
       text: "title: T\n`[+] Bash npm test - 214 passed`\n[-] Read a.ts",
     };
@@ -157,7 +157,7 @@ test("test_a_slip_is_drawn_by_its_kind_cut_to_the_buttons_limit_and_never_passes
 
 test("test_a_fork_title_and_a_notice_are_italic_lines_a_list_stays_markdown_and_a_verb_says_whether_it_is_approved", () => {
   const lines = new Lines(new Set(), { chat: "web:1" });
-  const msg = (m: object) => m as ChannelMsg;
+  const msg = (m: object) => m as ChannelMessage;
   assert.equal(
     lines.call(msg({ type: "fork", channel: "web:1", title: "fork: first" })),
     "\n*fork: first*\n",

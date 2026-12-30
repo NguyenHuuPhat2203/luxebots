@@ -8,7 +8,7 @@ import { Changes } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
 import { UiLog } from "../src/core/uilog.ts";
-import { Memory, Who } from "../src/memory/index.ts";
+import { Caller, Memory } from "../src/memory/index.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore, Links } from "../src/orchestrator/store.ts";
@@ -18,9 +18,9 @@ import { routineCommand } from "../src/server/commands/inbox.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { memoryCommands } from "../src/server/commands/memory.ts";
 import { retroCommands } from "../src/server/commands/retro.ts";
-import { lobbyDeps, tmpDir, WEB } from "./support/helpers.ts";
+import { lobbyDeps, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
 
-const DEV = new Who("developer", { chat: "web:1" });
+const DEV = new Caller("developer", { chat: "web:1" });
 const A = "aaaaaaaa";
 
 function graph(tmp: string, notes = false, now?: () => number): Memory {
@@ -35,7 +35,7 @@ function graph(tmp: string, notes = false, now?: () => number): Memory {
 function linted(tmp: string): Memory {
   let t = Date.now() / 1000; // the memory's clock: a fact said 31 days ago is a fact said when it read so
   const g = graph(tmp, true, () => t);
-  const h = new Who("human", { chat: "web:1" });
+  const h = new Caller("human", { chat: "web:1" });
   g.agents.remember(DEV, {
     text: "LIMIT is 10",
     kind: "project",
@@ -53,7 +53,7 @@ function linted(tmp: string): Memory {
   say("Vendor allows ten calls a second", "reference", "vendor"); // 6
   t += 31 * 86400;
   say("Staging is slow on Mondays", "project", "staging"); // 7
-  const who = new Who("software-engineer", { feature: A, task: "api", gated: true });
+  const who = new Caller("software-engineer", { feature: A, task: "api", gated: true });
   g.agents.remember(DEV, {
     text: "Cache lives in Redis",
     kind: "project",
@@ -74,12 +74,12 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
   const store = new EventStore();
   for (const fid of ["f1", "f2"]) {
     store.append(newEvent(fid, EventKind.REQUESTED, { request: "r" }));
-    const spec = { title: "T", user_stories: ["s"], acceptance_criteria: [], questions: [] };
+    const spec = { title: "T", userStories: ["s"], acceptanceCriteria: [], questions: [] };
     store.append(
       newEvent(fid, EventKind.AGENT_FINISHED, {
         role: Role.BUSINESS_ANALYST,
         output: spec,
-        cost_usd: 0,
+        costUsd: 0,
       }),
     );
     store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: "lint drift" }));
@@ -97,7 +97,7 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
   const retro = new Retro(
     orch,
     new FakeBrain(
-      newBrainResult({ session_id: "s", text: "", structured: { patterns: [pattern] } }),
+      newBrainResult({ sessionId: "s", text: "", structured: { patterns: [pattern] } }),
     ),
     tmp,
     changes,
@@ -109,7 +109,7 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
   };
   const say = async (): Promise<void> => {};
   const cmds = new Commands([retroCommands(orch, retro, changes, g, develop)], say);
-  await cmds.run("/retro apply 1", { ...WEB, chat: "web:1" });
+  await cmds.run("/retro apply 1", { ...WEB_OWNER_CALL, chat: "web:1" });
   assert.ok(asked.length > 0);
   const out = g.agents.recall(DEV, "run ruff");
   assert.ok(out.includes("the human chose to add this check: run ruff (problem: lint drift)"));
@@ -139,7 +139,7 @@ function memoryRoutine(tmp: string, brain: FakeBrain, g: Memory) {
 }
 
 const done = (structured: unknown): BrainResult =>
-  newBrainResult({ session_id: "s", text: "", structured, cost_usd: 0.01 });
+  newBrainResult({ sessionId: "s", text: "", structured, costUsd: 0.01 });
 
 test("test_the_memory_routine_proposes_applies_and_asks_nothing_of_a_clean_memory", async () => {
   // the memory routine proposes and apply carries one out
@@ -157,7 +157,7 @@ test("test_the_memory_routine_proposes_applies_and_asks_nothing_of_a_clean_memor
   const [added] = rs.status();
   assert.ok(added.kind === "memory" && added.model);
   assert.ok((await routineCommand(rs, `run ${added.id}`)).includes("routine"));
-  await cmds.run("/memory apply 1", { ...WEB, chat: "web:1" });
+  await cmds.run("/memory apply 1", { ...WEB_OWNER_CALL, chat: "web:1" });
 
   assert.ok(notes[0].includes("2 duplicates") && notes[0].includes("1. retire #1: duplicate"));
   assert.ok(notes[0].endsWith("/memory apply <n> applies one."));
@@ -184,7 +184,7 @@ test("test_the_memory_routine_proposes_applies_and_asks_nothing_of_a_clean_memor
   {
     const tmp = tmpDir();
     const g = graph(tmp);
-    const h = new Who("human", { chat: "web:1" });
+    const h = new Caller("human", { chat: "web:1" });
     const say = (text: string, topic: string) =>
       g.agents.remember(h, { text, kind: "project", about: [topic], source: "inferred" });
     say("PDF is built in a queue", "PDF export");

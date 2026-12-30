@@ -8,13 +8,13 @@ export default function Thumbs(p: { images: readonly Pic[]; remove: (at: number)
       {p.images.map((s, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: the same image may be attached twice, and the list only ever drops one
         <li key={`${s.name}-${i}`}>
-          {s.media_type === PDF ? (
+          {s.mediaType === PDF ? (
             <span title={s.name}>
               <Icon name="file" />
               <b>{s.name}</b>
             </span>
           ) : (
-            <img src={`data:${s.media_type};base64,${s.data}`} alt={s.name} />
+            <img src={`data:${s.mediaType};base64,${s.data}`} alt={s.name} />
           )}
           <button type="button" aria-label={`Remove ${s.name}`} onClick={() => p.remove(i)}>
             <Icon name="x" />

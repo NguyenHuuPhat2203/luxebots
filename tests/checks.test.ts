@@ -6,10 +6,10 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { FILE, Flow, HoldRules, text } from "../src/core/flow.ts";
+import { CHECKS_FILE, Flow, HoldRules, text } from "../src/core/flow.ts";
 import * as checks from "../src/repo/checks.ts";
 import { isAbort } from "../src/std/aio.ts";
-import { ValueError } from "../src/std/compat.ts";
+import { InvalidValueError } from "../src/std/compat.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
@@ -18,7 +18,7 @@ function toml(repo: string, code: string, auto = false): void {
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   const argv = JSON.stringify([NODE, "-e", code]);
   const text = `auto_approve_change = ${auto}\n[checks.tests]\nrun = ${argv}\n`;
-  writeFileSync(path.join(repo, FILE), text, "utf-8");
+  writeFileSync(path.join(repo, CHECKS_FILE), text, "utf-8");
 }
 
 /** A free port of this machine: nothing listens on it once this returns. */
@@ -60,12 +60,12 @@ test("test_declared_checks_run_from_the_repo_report_how_they_ended_and_a_passed_
     const dir = tmpDir();
     assert.equal(checks.load(dir).commands.size, 0); // nothing declared: nothing runs
     toml(dir, "console.log(require('fs').existsSync('.luxebots')); process.exit(3)");
-    const [failed] = await checks.run(dir);
+    const [failed] = await checks.runChecks(dir);
     assert.deepEqual(failed, { name: "tests", ok: false, output: "true" }); // cwd = the repo
     const gone = checks.newChecks({
       commands: new Map([["lint", [["no-such-program-xyz"], 5]]]),
     });
-    const [missing] = await checks.run(dir, gone);
+    const [missing] = await checks.runChecks(dir, gone);
     assert.ok(missing.ok === null && missing.output.includes("not found"));
   }
   {
@@ -79,7 +79,7 @@ test("test_declared_checks_run_from_the_repo_report_how_they_ended_and_a_passed_
       toml(d, code);
     }
     execFileSync("git", ["init", "-q", repo]);
-    const run = async (where: string) => (await checks.run(where))[0];
+    const run = async (where: string) => (await checks.runChecks(where))[0];
 
     assert.ok(!("reused" in (await run(repo))));
     assert.equal((await run(repo)).reused, true);
@@ -99,7 +99,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
   {
     const dir = tmpDir();
     mkdirSync(path.join(dir, ".luxebots"));
-    const file = path.join(dir, FILE);
+    const file = path.join(dir, CHECKS_FILE);
     writeFileSync(file, FLOW, "utf-8");
     const flow = checks.load(dir).flows.get("docs");
     assert.ok(flow);
@@ -112,33 +112,33 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
       writeFileSync(file, `[flows.x]\n${bad}\n`, "utf-8");
       assert.throws(
         () => checks.load(dir),
-        (e) => e instanceof ValueError && /flow x/.test(e.message),
+        (e) => e instanceof InvalidValueError && /flow x/.test(e.message),
       );
     }
   }
   {
     const dir = tmpDir();
     mkdirSync(path.join(dir, ".luxebots"));
-    writeFileSync(path.join(dir, FILE), '[checks.u]\nrun = ["x"]\ntimeout = 5\n');
+    writeFileSync(path.join(dir, CHECKS_FILE), '[checks.u]\nrun = ["x"]\ntimeout = 5\n');
     assert.deepEqual([...checks.load(dir).commands.keys()], ["u"]);
   }
   {
     const dir = tmpDir();
     mkdirSync(path.join(dir, ".luxebots"));
-    const file = path.join(dir, FILE);
+    const file = path.join(dir, CHECKS_FILE);
     writeFileSync(
       file,
       `auto_approve_change = true\n[staging]\nrun = "npm run dev"\nurl = "http://127.0.0.1:5173"\nenv = { A = 1 }\n[change_gate]\npaths = ["auth/"]\nmax_files = 2\n`,
     );
     const c = checks.load(dir);
-    assert.equal(c.auto_approve_change, true);
+    assert.equal(c.autoApproveChange, true);
     assert.deepEqual(c.staging, {
       argv: ["npm", "run", "dev"],
       url: "http://127.0.0.1:5173",
       env: { A: "1" },
       timeout: 60,
     });
-    assert.deepEqual(c.hold_rules.held(["auth/x.py", "a", "b"]), [
+    assert.deepEqual(c.holdRules.held(["auth/x.py", "a", "b"]), [
       "touches auth/x.py (auth/)",
       "changes 3 files (more than 2)",
     ]);
@@ -159,7 +159,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
       writeFileSync(file, bad);
       assert.throws(
         () => checks.load(dir),
-        (e) => e instanceof ValueError && e.message.includes(msg),
+        (e) => e instanceof InvalidValueError && e.message.includes(msg),
         bad,
       );
     }
@@ -187,7 +187,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
   {
     const dir = tmpDir();
     mkdirSync(path.join(dir, ".luxebots"));
-    const file = path.join(dir, FILE);
+    const file = path.join(dir, CHECKS_FILE);
     const argv = (run: string) => {
       writeFileSync(file, `[checks.t]\nrun = ${JSON.stringify(run)}\n`);
       return checks.load(dir).commands.get("t")?.[0];
@@ -195,13 +195,13 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     assert.deepEqual(argv('a "b c" \'d e\' f\\ g ""'), ["a", "b c", "d e", "f g", ""]);
     assert.throws(
       () => argv('a "b'),
-      (e) => e instanceof ValueError && /No closing quotation/.test(e.message),
+      (e) => e instanceof InvalidValueError && /No closing quotation/.test(e.message),
     );
   }
   {
     const dir = tmpDir();
     mkdirSync(path.join(dir, ".luxebots"));
-    const file = path.join(dir, FILE);
+    const file = path.join(dir, CHECKS_FILE);
     for (const [bad, msg] of [
       ["[checks.tests]\ntimeout = 5\n", "checks.tests: no run"],
       ['[staging]\nurl = "http://x"\n', "staging: no run"],
@@ -218,7 +218,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
       writeFileSync(file, bad);
       assert.throws(
         () => checks.load(dir),
-        (e) => e instanceof ValueError && e.message === `${FILE}: ${msg}`,
+        (e) => e instanceof InvalidValueError && e.message === `${CHECKS_FILE}: ${msg}`,
         bad,
       );
     }
@@ -226,11 +226,12 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
   {
     const dir = tmpDir();
     mkdirSync(path.join(dir, ".luxebots"));
-    writeFileSync(path.join(dir, FILE), '[change_gate]\npaths = ["[z-a].py"]\n', "utf-8");
+    writeFileSync(path.join(dir, CHECKS_FILE), '[change_gate]\npaths = ["[z-a].py"]\n', "utf-8");
     assert.throws(
       () => checks.load(dir),
       (e) =>
-        e instanceof ValueError && e.message.includes("change_gate.paths: bad pattern '[z-a].py'"),
+        e instanceof InvalidValueError &&
+        e.message.includes("change_gate.paths: bad pattern '[z-a].py'"),
     );
   }
   {
@@ -238,7 +239,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     assert.equal(checks.load(dir).git, null);
 
     mkdirSync(path.join(dir, ".luxebots"));
-    const file = path.join(dir, FILE);
+    const file = path.join(dir, CHECKS_FILE);
 
     // Full [git] section
     writeFileSync(
@@ -252,7 +253,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
       draft: true,
       labels: ["luxebots", "auto"],
       setup: ["npm", "ci"],
-      setup_timeout: 120,
+      setupTimeout: 120,
     });
 
     // Partial [git] section uses defaults
@@ -263,7 +264,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
       draft: false,
       labels: [],
       setup: null,
-      setup_timeout: 300,
+      setupTimeout: 300,
     });
 
     // Invalid values throw ValueError naming .luxebots/checks.toml: git.<field>
@@ -282,7 +283,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
       writeFileSync(file, bad, "utf-8");
       assert.throws(
         () => checks.load(dir),
-        (e) => e instanceof ValueError && e.message.includes(msg),
+        (e) => e instanceof InvalidValueError && e.message.includes(msg),
         bad,
       );
     }
@@ -297,7 +298,7 @@ test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer_and_an_abor
     const script = `require('http').createServer((q, r) => r.end('hi')).listen(${port}, '127.0.0.1')`;
     mkdirSync(path.join(dir, ".luxebots"));
     writeFileSync(
-      path.join(dir, FILE),
+      path.join(dir, CHECKS_FILE),
       `[staging]\nrun = ${JSON.stringify([NODE, "-e", script])}\nurl = "${free}"\nenv = { MODE = "test" }\n`,
     );
     const stage = checks.load(dir).staging;

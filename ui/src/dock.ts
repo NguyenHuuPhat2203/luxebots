@@ -3,10 +3,10 @@
 // tab's steers), the sent lines, the agent's checklist and the context numbers. (What runs now, the jobs panel's rows,
 // is `jobrows.ts`.)
 import type {
-  ChannelMsg,
+  ChannelMessage,
   Chat,
   QueueCard,
-  QueuedMsg,
+  QueuedMessage,
   QueuePause,
   QueueView,
 } from "../../src/core/wire.ts";
@@ -14,7 +14,7 @@ import { type Todo, todosOf } from "./blocks.ts";
 import type { Pic } from "./composer.ts";
 import { resultInput } from "./feed.ts";
 import { tokens } from "./format.ts";
-import type { Trace } from "./types.ts";
+import type { TraceMessage } from "./types.ts";
 
 // ---- which chats run -------------------------------------------------------------------------------------------
 
@@ -22,15 +22,15 @@ export type Ended = "done" | "stopped" | "failed" | "unseen";
 /** `running`: the chats with a turn at work or waiting in line. `known`: the chats the stream has spoken of (its word
  *  beats a later `GET /api/chats`, which may be older). `ended`: how each chat's last turn ended (`unseen`: the stream
  *  dropped meanwhile, see `resync`); `n` counts the ends, so a reader tells a new end from one it has handled. */
-export type Turns = {
+export type ChatTurnStates = {
   running: ReadonlySet<string>;
   known: ReadonlySet<string>;
   ended: Readonly<Record<string, { ended: Ended; n: number }>>;
 };
-export const NO_TURNS: Turns = { running: new Set(), known: new Set(), ended: {} };
+export const NO_TURNS: ChatTurnStates = { running: new Set(), known: new Set(), ended: {} };
 
 /** `turn` messages applied in order; anything else in the batch is ignored. */
-export function applyTurns(t: Turns, batch: readonly ChannelMsg[]): Turns {
+export function applyTurns(t: ChatTurnStates, batch: readonly ChannelMessage[]): ChatTurnStates {
   let out = t;
   for (const m of batch) {
     if (m.type !== "turn") continue;
@@ -47,21 +47,21 @@ export function applyTurns(t: Turns, batch: readonly ChannelMsg[]): Turns {
 }
 
 /** `chat` runs a turn from now on, before the server says so: the line just sent starts one. */
-export const begin = (t: Turns, chat: string): Turns => ({
+export const begin = (t: ChatTurnStates, chat: string): ChatTurnStates => ({
   ...t,
   running: new Set(t.running).add(chat),
   known: new Set(t.known).add(chat),
 });
 
 /** The server refused what `begin` assumed: `chat` is idle again (no end to report). */
-export function abort(t: Turns, chat: string): Turns {
+export function abort(t: ChatTurnStates, chat: string): ChatTurnStates {
   const running = new Set(t.running);
   running.delete(chat);
   return { ...t, running };
 }
 
 /** `GET /api/chats` at load or on a poll: it says which chats run, for the chats the stream has not spoken of yet. */
-export function seed(t: Turns, chats: readonly Chat[]): Turns {
+export function seed(t: ChatTurnStates, chats: readonly Chat[]): ChatTurnStates {
   const running = new Set(t.running);
   for (const c of chats) {
     if (t.known.has(c.id)) continue;
@@ -75,7 +75,7 @@ export function seed(t: Turns, chats: readonly Chat[]): Turns {
 /** The stream dropped and came back: what it said meanwhile is lost, so the server's list is the truth. A chat that ran
  *  and does not any more ended in a way nobody saw: `unseen` (it may have been done as well as failed). It counts as an
  *  end, so a steer still on its way goes (`endSteers`), but it raises no alert. */
-export function resync(t: Turns, chats: readonly Chat[]): Turns {
+export function resync(t: ChatTurnStates, chats: readonly Chat[]): ChatTurnStates {
   const running = new Set(chats.filter((c) => c.running).map((c) => c.id));
   const ended = { ...t.ended };
   for (const c of t.running) {
@@ -131,14 +131,14 @@ export function mergeQueues(
 /** A `queue` message of the stream: it replaces that chat's view; a queue with no card and no pause is none. */
 export function applyQueue(
   views: Readonly<Record<string, QueueView>>,
-  m: Extract<ChannelMsg, { type: "queue" }>,
+  m: Extract<ChannelMessage, { type: "queue" }>,
 ): Record<string, QueueView> {
   const { [m.channel]: _old, ...rest } = views;
   return m.cards.length ? { ...rest, [m.channel]: { cards: m.cards, paused: m.paused } } : rest;
 }
 
 /** A follow-up the server gave back whole, as a message for the composer (an image keeps no name on the wire, a PDF does). */
-export const queuedOf = (m: QueuedMsg): Queued => ({
+export const queuedOf = (m: QueuedMessage): Queued => ({
   id: m.id,
   text: m.text,
   images: m.images.map((i) => ({ ...i, name: i.name ?? "image" })),
@@ -203,8 +203,8 @@ export function lastQueued(
 export function giveBack(
   q: Queue,
   snap: Queue,
-  back: readonly QueuedMsg[],
-  follow: readonly QueuedMsg[],
+  back: readonly QueuedMessage[],
+  follow: readonly QueuedMessage[],
 ): { queue: Queue; drafts: Queued[] } {
   const drafts: Queued[] = [
     ...back.map((b) => {
@@ -243,7 +243,7 @@ export function dropOldQueues(store: Pick<Storage, "length" | "key" | "removeIte
 // ---- what the chat shows ---------------------------------------------------------------------------------------
 
 /** The lines the human sent in `chat`, oldest first (Up and Down in the composer): a line repeated back to back is one. */
-export function sentLines(msgs: readonly ChannelMsg[], chat: string, max = 100): string[] {
+export function sentLines(msgs: readonly ChannelMessage[], chat: string, max = 100): string[] {
   const out: string[] = [];
   for (const m of msgs) {
     if (m.type === "human" && m.channel === chat && m.text && out.at(-1) !== m.text) {
@@ -254,9 +254,9 @@ export function sentLines(msgs: readonly ChannelMsg[], chat: string, max = 100):
 }
 
 /** The checklist of the chat's latest top-level `TodoWrite` call; null when the agent wrote none. */
-export function latestTodos(msgs: readonly ChannelMsg[], chat: string): Todo[] | null {
+export function latestTodos(msgs: readonly ChannelMessage[], chat: string): Todo[] | null {
   const call = msgs.findLast(
-    (m): m is Trace =>
+    (m): m is TraceMessage =>
       m.type === "trace" &&
       m.channel === chat &&
       m.kind === "tool_use" &&
@@ -285,19 +285,19 @@ export const clock = (secs: number) => {
 /** The context the developer's latest run used (`context_tokens`), of the model's `window` when the server knew it. */
 export type Context = { used: number; window?: number };
 
-export function contextOf(msgs: readonly ChannelMsg[], chat: string): Context | null {
+export function contextOf(msgs: readonly ChannelMessage[], chat: string): Context | null {
   const r = msgs.findLast(
-    (m): m is Trace =>
+    (m): m is TraceMessage =>
       m.type === "trace" &&
       m.channel === chat &&
       m.kind === "result" &&
       m.role === "software-engineer" &&
       !m.parent &&
-      typeof resultInput(m).context_tokens === "number",
+      typeof resultInput(m).contextTokens === "number",
   );
-  const used = resultInput(r).context_tokens;
+  const used = resultInput(r).contextTokens;
   if (used === undefined) return null;
-  const window = resultInput(r).context_window;
+  const window = resultInput(r).contextWindow;
   return { used, window: window && window > 0 ? window : undefined };
 }
 

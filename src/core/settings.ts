@@ -6,7 +6,7 @@
  *
  * Precedence when a role is spawned: this file > the feature's (or lobby's) picked model.
  */
-import { fixed, readJson, writeJson } from "../std/compat.ts";
+import { decimals, readJson, writeJson } from "../std/compat.ts";
 import {
   type Alias,
   type Approval,
@@ -24,7 +24,7 @@ export const WATCHDOG_MODEL: Alias = "haiku";
 export const ANSWER_CHECK_MODEL: Alias = "haiku";
 
 /** How many agents work at once on a personal install unless `/settings parallel` says otherwise. */
-export const PARALLEL = 4;
+export const DEFAULT_PARALLEL = 4;
 
 /** What an approval mode means, as `/settings` says it. */
 export const APPROVAL_NOTE: Record<Approval, string> = {
@@ -224,9 +224,9 @@ export class Settings {
       ...(data.watchdog
         ? [`watchdog: reviews the developer's turns on ${data.watchdog.model}`]
         : []),
-      ...(data.cost ? [`cost: a feature halts over ${fixed(data.cost.usd, 2)} USD`] : []),
+      ...(data.cost ? [`cost: a feature halts over ${decimals(data.cost.usd, 2)} USD`] : []),
       ...(data.daily
-        ? [`daily: all agents together may cost ${fixed(data.daily.usd, 2)} USD a day`]
+        ? [`daily: all agents together may cost ${decimals(data.daily.usd, 2)} USD a day`]
         : []),
       ...(data.parallel
         ? [`parallel: at most ${data.parallel.agents} of the agents work at once`]

@@ -13,7 +13,7 @@ import type { ForkBody } from "../core/wire.ts";
 import type { Humans } from "../orchestrator/ports.ts";
 import { isAbort } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-import { errorText, fixed } from "../std/compat.ts";
+import { decimals, errorText } from "../std/compat.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Rewinds } from "./rewinds.ts";
 
@@ -123,18 +123,18 @@ export class Context {
 
   private async compactOne(channel: string, role: string): Promise<void> {
     const req = newBrainRequest({
-      system_prompt: "",
+      systemPrompt: "",
       instruction: "/compact",
       cwd: this.where(channel),
-      max_calls: 1,
-      session_id: this.sessions.get(channel, role),
+      maxCalls: 1,
+      sessionId: this.sessions.get(channel, role),
     });
     try {
       const result = await this.brain.run(req);
-      this.sessions.set(channel, role, result.session_id);
+      this.sessions.set(channel, role, result.sessionId);
       await this.human.notify(
         channel,
-        `${role}: context compacted ($${fixed(result.cost_usd, 3)})`,
+        `${role}: context compacted ($${decimals(result.costUsd, 3)})`,
       );
     } catch (e) {
       if (isAbort(e)) throw e;

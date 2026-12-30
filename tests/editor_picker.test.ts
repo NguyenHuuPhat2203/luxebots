@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SlipMsg } from "../src/core/wire.ts";
+import type { SlipMessage } from "../src/core/wire.ts";
 import { answered, asPicked, slipQuestion } from "../src/server/editor/picker.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
-const SPEC_SLIP: SlipMsg = {
+const SPEC_SLIP: SlipMessage = {
   type: "ask",
   kind: "gate",
   key: "gate:spec:",
   channel: "f1",
   gate: "spec",
   text: "slip",
-  task_id: null,
+  taskId: null,
   data: {
     title: "t",
     questions: [

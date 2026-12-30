@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMsg, Figure } from "../../src/core/wire.ts";
+import type { ChannelMessage, FigureVersion } from "../../src/core/wire.ts";
 import { entries, folded } from "../../ui/src/blocks.ts";
 import {
   type Look,
@@ -17,7 +17,7 @@ import {
 } from "../../ui/src/canvas_view.ts";
 import type { Item } from "../../ui/src/feed.ts";
 
-const fig = (id: number, chat: string | null, of: string): Figure => ({
+const fig = (id: number, chat: string | null, of: string): FigureVersion => ({
   id,
   chat,
   of,
@@ -150,9 +150,9 @@ test("test_the_notes_say_where_they_stand_and_a_shown_figure_stands_alone_in_the
   assert.deepEqual(drawn([...read, ...show(ok), ...reads("3")]), ["steps", "block", "steps"]);
   assert.deepEqual(drawn([...read, ...show("error: title is empty")]), ["steps"]); // refused: a step like any other
 
-  const says = (m: ChannelMsg) => touchesCanvas(m);
-  assert.equal(says(show(ok)[1] as ChannelMsg), true);
-  assert.equal(says(read[1] as ChannelMsg), false);
+  const says = (m: ChannelMessage) => touchesCanvas(m);
+  assert.equal(says(show(ok)[1] as ChannelMessage), true);
+  assert.equal(says(read[1] as ChannelMessage), false);
   assert.equal(says({ type: "turn", channel: "web:1", running: false, ended: "done" }), true);
   assert.equal(says({ type: "turn", channel: "web:1", running: true }), false);
 });

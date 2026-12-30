@@ -1,4 +1,4 @@
-import { argsOfBlock, type Block, moreHead, todoRows, todosOf } from "../blocks.ts";
+import { argsOfBlock, type ToolBlock, moreHead, todoRows, todosOf } from "../blocks.ts";
 import { Body, Err, Frame, More, TreeLine, useExpand } from "./Frame";
 
 const FOLD = 8; // tasks before the fold
@@ -6,7 +6,7 @@ const MARK = { completed: "[x]", in_progress: "[~]", pending: "[ ]" } as const;
 
 /** TodoWrite: a frame, `[x] Todo 4 tasks - 2/4 done`, and the list as a tree: a done task struck through and dim, the one
  *  in progress in the main colour. Folded: the last one done, those in progress, then those waiting. */
-export default function Todo({ b }: { b: Block }) {
+export default function Todo({ b }: { b: ToolBlock }) {
   const { open, expand } = useExpand(b.key);
   const todos = todosOf(argsOfBlock(b));
   const done = todos.filter((t) => t.status === "completed").length;

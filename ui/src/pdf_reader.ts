@@ -8,7 +8,7 @@ import {
   partsOf,
   type Piece,
   piecesOf,
-  type Run,
+  type PdfTextRun,
 } from "./pdf_layout.ts";
 import { lettersOf, type Word, wordsOf } from "./pdf_words.ts";
 
@@ -83,7 +83,7 @@ async function read(doc: Doc, n: number): Promise<Reading> {
   const names = Object.fromEntries(Object.entries(lib.OPS).map(([name, op]) => [op, name]));
   const all = { x: 0, y: 0, w: view.width, h: view.height };
   const pieces = piecesOf(
-    words.items.filter((i): i is typeof i & Run => "str" in i),
+    words.items.filter((i): i is typeof i & PdfTextRun => "str" in i),
     view.transform,
   );
   const drawn = steps.fnArray.map((op, i) => ({
@@ -196,5 +196,5 @@ export async function pictureOf(doc: Doc, n: number, box: Box, name: string): Pr
   const pic = draw(page, { x, y, w, h }, Math.min(3, SIDE / Math.max(w, h)));
   await pic.done;
   const url = pic.canvas.toDataURL("image/jpeg", 0.9);
-  return { media_type: "image/jpeg", data: url.slice(url.indexOf(",") + 1), name };
+  return { mediaType: "image/jpeg", data: url.slice(url.indexOf(",") + 1), name };
 }

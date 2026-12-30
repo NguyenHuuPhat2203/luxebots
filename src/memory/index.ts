@@ -16,7 +16,7 @@ import { Entities } from "./entities.ts";
 import { Facts } from "./facts.ts";
 import { HarnessMemory } from "./harness.ts";
 import { HumanMemory } from "./human.ts";
-import { Store } from "./memory_store.ts";
+import { MemoryStore } from "./memory_store.ts";
 import { Notes } from "./notes.ts";
 
 export type { AgentMemory } from "./agent.ts";
@@ -25,16 +25,16 @@ export type { HarnessMemory } from "./harness.ts";
 export type { HumanMemory, VaultEntity } from "./human.ts";
 export {
   BRIEF_HEAD,
-  day,
+  Caller,
+  FACT_SOURCES,
+  isoDay,
   KINDS,
   MAX_ABOUT,
-  NOTHING,
-  norm,
-  type Outcome,
+  NOTHING_RECALLED,
+  normalizeName,
   PENDING_HEAD,
-  parts,
-  SOURCES,
-  Who,
+  splitId,
+  type WriteOutcome,
 } from "./model.ts";
 
 /** What `Memory` takes besides its places. */
@@ -63,7 +63,7 @@ export class Memory {
     notes: string | null = null,
     { now, secrets = () => ({}) }: MemoryOptions = {},
   ) {
-    const store = new Store(file, now);
+    const store = new MemoryStore(file, now);
     const entities = new Entities(store, repo);
     const folder = new Notes(store, entities, notes);
     const facts = new Facts(store, entities);

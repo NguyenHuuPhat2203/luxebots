@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChannelMsg, RateLimit, StatusBody } from "../../src/core/wire.ts";
+import type { ChannelMessage, RateLimit, StatusBody } from "../../src/core/wire.ts";
 import { useFeedStream } from "./feedStream";
-import { isNote, loadHistory, withHistory } from "./feed";
+import { isBellItem, loadHistory, withHistory } from "./feed";
 import { FEEDS, type Me } from "./types";
 import {
   useChats,
@@ -28,8 +28,8 @@ import {
  *  per chat that has cards (the stream's `queue` messages, no line of any transcript; `GET /api/queues` at the start and
  *  again after the stream reconnects). `onProject` (stable): the server shows another project now, which this feed is not of. */
 export function useFeed(status: StatusBody | null, onProject: () => void) {
-  const [msgs, setMsgs] = useState<ChannelMsg[]>([]);
-  const [rate, setRate] = useState<RateLimit | null>(status?.rate_limit ?? null);
+  const [msgs, setMsgs] = useState<ChannelMessage[]>([]);
+  const [rate, setRate] = useState<RateLimit | null>(status?.rateLimit ?? null);
   const [me] = useState<Me | null>(
     status && { repo: status.repo, repos: status.repos, user: status.user },
   );
@@ -51,9 +51,9 @@ export function useFeed(status: StatusBody | null, onProject: () => void) {
   const latest = useRef(msgs);
   latest.current = msgs;
   const loaded = useRef(new Set<string>());
-  const listeners = useRef(new Set<(m: ChannelMsg) => void>());
+  const listeners = useRef(new Set<(m: ChannelMessage) => void>());
 
-  const subscribe = useCallback((fn: (m: ChannelMsg) => void) => {
+  const subscribe = useCallback((fn: (m: ChannelMessage) => void) => {
     listeners.current.add(fn);
     return () => void listeners.current.delete(fn);
   }, []);
@@ -66,12 +66,12 @@ export function useFeed(status: StatusBody | null, onProject: () => void) {
   const notify = useCallback((channel: string, text: string) => {
     // no row of the log: a place of its own after the last line the page has
     const last = latest.current.reduce((n, x) => Math.max(n, x.id ?? 0), 0);
-    const m: ChannelMsg = { type: "notify", channel, text, id: last + 1e-6 };
+    const m: ChannelMessage = { type: "notify", channel, text, id: last + 1e-6 };
     for (const fn of listeners.current) fn(m);
     setMsgs((p) => [...p, m]);
   }, []);
   useEffect(() => FEEDS.forEach(load), [load]);
-  const notes = useMemo(() => msgs.filter(isNote).sort((a, b) => a.at - b.at), [msgs]);
+  const notes = useMemo(() => msgs.filter(isBellItem).sort((a, b) => a.at - b.at), [msgs]);
 
   const { seed: seedJobs, resync: resyncJobs, apply: applyJob } = jobs;
   const { refresh: refreshQueues, apply: applyQueue } = queueViews;

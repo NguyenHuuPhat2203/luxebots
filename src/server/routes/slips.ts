@@ -2,14 +2,14 @@
 import type { ServerResponse } from "node:http";
 import type { CopyTo, SlipsBody } from "../../core/wire.ts";
 import type { Json } from "../../std/compat.ts";
-import { adminOnly, BadRequest, field, type Req, type Route, sendJson } from "../http.ts";
+import { adminOnly, BadRequest, field, type HttpRoute, type Req, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 import { answer, dropCopy, listSlips, takeCopy } from "../slips.ts";
 
 const isTo = (x: unknown): x is CopyTo => x === "folder" || x === "pr" || x === "mix";
 
-export function slipRoutes(s: Pick<Server, "projects">): Route[] {
+export function slipRoutes(s: Pick<Server, "projects">): HttpRoute[] {
   const cur = (req: Req): Project => s.projects.of(req);
 
   async function waiting(req: Req, res: ServerResponse): Promise<void> {

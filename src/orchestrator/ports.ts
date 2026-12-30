@@ -17,10 +17,10 @@ import type { Gate } from "./state.ts";
 export abstract class Humans {
   /** Present a decision to the right human; the answer arrives later as an event. */
   abstract ask(
-    feature_id: string,
+    featureId: string,
     gate: Gate,
     text: string,
-    task_id: string | null,
+    taskId: string | null,
     data?: Json | null,
   ): Promise<void>;
 
@@ -38,13 +38,13 @@ export class FakeHumans extends Humans {
   readonly texts: string[] = [];
 
   override async ask(
-    feature_id: string,
+    featureId: string,
     gate: Gate,
     text: string,
-    task_id: string | null,
+    taskId: string | null,
     _data: Json | null = null,
   ): Promise<void> {
-    this.asked.push([feature_id, gate, task_id]);
+    this.asked.push([featureId, gate, taskId]);
     this.texts.push(text);
   }
 

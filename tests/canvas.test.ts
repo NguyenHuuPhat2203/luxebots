@@ -8,22 +8,22 @@ import type { BrainRequest, BrainResult, HarnessTool } from "../src/core/domain.
 import type { CanvasBody, FigureEdit, FigureEdited } from "../src/core/wire.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, Writer } from "./support/writer.ts";
+import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 const SVG = '<svg viewBox="0 0 4 3"><path d="M0 0h4"/></svg>';
 
 /** A developer that keeps the tools it was lent, and shows `shows` in its next turn. */
-class Artist extends Writer {
+class Artist extends ScriptedWriter {
   tools: string[] = [];
   shows: Record<string, string>[] = [];
   answers: string[] = [];
 
   override async run(
     request: BrainRequest,
-    trace?: Parameters<Writer["run"]>[1],
+    trace?: Parameters<ScriptedWriter["run"]>[1],
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    if (request.claude_code) {
+    if (request.claudeCode) {
       this.tools = request.functions.map((f) => f.name);
       const show = request.functions.find((f) => f.name === "show_figure");
       for (const a of this.shows.splice(0))
@@ -151,7 +151,7 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
     [{ title: "x", file: "settings.json" }, /settings\.json is not a Plotly figure/],
     [{ title: "x", chart: '{"data": [NaN]}' }, /not a Plotly figure/],
     [{ title: "x", chart: { data: [] }, script: "gone.py" }, /no such file: gone\.py/],
-    [{ title: "x", chart: { data: [] }, data_files: ["gone.csv"] }, /no such file: gone\.csv/],
+    [{ title: "x", chart: { data: [] }, dataFiles: ["gone.csv"] }, /no such file: gone\.csv/],
   ];
   for (const [args, why] of refused)
     assert.match(await tool.handler(args), why, JSON.stringify(args));
@@ -160,7 +160,7 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
     /"Report", version 1 \([0-9a-f]+\.pdf\)$/,
   );
   // a chart is its values, and knows its script and its data, in the repo or outside it
-  const made = { script: "plot.py", data_files: ["../raw.csv", path.join(repo, "notes.txt")] };
+  const made = { script: "plot.py", dataFiles: ["../raw.csv", path.join(repo, "notes.txt")] };
   const loss = { title: "Loss", chart: { data: [{ y: [3, 1] }], layout: {} } };
   assert.match(await tool.handler({ ...loss, ...made }), /version 1 \([0-9a-f]+\.json\)$/);
   const chart = () => canvas.list().filter((f) => f.title === "Loss");
@@ -239,7 +239,7 @@ test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_t
     await project.orch.waitIdle();
   };
   const png = (s: string) => ({
-    media_type: "image/png" as const,
+    mediaType: "image/png" as const,
     data: Buffer.from(s).toString("base64"),
   });
   const chart = (title: string) => JSON.stringify({ data: [{ y: [1, 2] }], layout: { title } });
@@ -313,7 +313,7 @@ test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_t
       [more.id, { marks: [mark] }, 400, /picture is missing/],
       [
         more.id,
-        { marks: [mark], picture: { media_type: "text/html", data: "" } },
+        { marks: [mark], picture: { mediaType: "text/html", data: "" } },
         400,
         /picture is missing/,
       ],

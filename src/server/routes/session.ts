@@ -4,9 +4,9 @@
  */
 import type { ServerResponse } from "node:http";
 import type { Users } from "../../core/users.ts";
-import { COOKIE, field, type Req, type Route, sendJson } from "../http.ts";
+import { COOKIE, field, type HttpRoute, type Req, sendJson } from "../http.ts";
 
-export function sessionRoutes(users: Users | null): Route[] {
+export function sessionRoutes(users: Users | null): HttpRoute[] {
   async function signIn(req: Req, res: ServerResponse): Promise<void> {
     const k = field(await req.json(), "key").trim();
     if (users && users.who(k) === null) return sendJson(res, { error: "unknown key" }, 401);

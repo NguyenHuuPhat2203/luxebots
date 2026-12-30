@@ -1,14 +1,14 @@
 // What the Canvas pane shows and how a figure is zoomed: pure, no React and no DOM, so node checks it (tests/ui/canvas_view.test.ts).
-import type { ChannelMsg, Figure } from "../../src/core/wire.ts";
+import type { ChannelMessage, FigureVersion } from "../../src/core/wire.ts";
 import { askText, type Intent } from "./ask_text.ts";
 import type { Picked } from "./chart.ts";
 
 /** The versions of one figure, the oldest first. */
-export type Stack = { key: string; versions: Figure[]; last: Figure };
+export type Stack = { key: string; versions: FigureVersion[]; last: FigureVersion };
 
 /** The figures (newest first, as the server lists them) as stacks, the one that changed last first. `chat` null: every
  *  chat's; a figure of no chat (its feature has none) is shown in each. */
-export function stacks(figures: readonly Figure[], chat: string | null): Stack[] {
+export function stacks(figures: readonly FigureVersion[], chat: string | null): Stack[] {
   const out = new Map<string, Stack>();
   for (const f of figures) {
     if (chat !== null && (f.chat ?? chat) !== chat) continue;
@@ -22,7 +22,7 @@ export function stacks(figures: readonly Figure[], chat: string | null): Stack[]
 
 /** Whether `m` may have put a figure on the Canvas: a turn ended (its pictures are taken then), a feature moved on, or a tool
  *  showed one or took a screenshot. */
-export const touchesCanvas = (m: ChannelMsg): boolean =>
+export const touchesCanvas = (m: ChannelMessage): boolean =>
   (m.type === "turn" && !m.running) ||
   m.type === "state" ||
   (m.type === "trace" &&
@@ -100,16 +100,16 @@ export function zoomed(
 }
 
 /** What the human wrote on a figure: at a point of the picture, on what they picked in a chart, or (neither) about the whole of it. */
-export type Note = { id: string; at: Spot | null; pick?: Picked; text: string };
+export type FigureNote = { id: string; at: Spot | null; pick?: Picked; text: string };
 
 const percent = (n: number) => `${Math.round(n * 100)}%`;
 
 /** What the notes on `f` ask, as a message to its agent, with what the figure was made from; the marked picture goes with it,
  *  a number where each note stands. `version` null: a picture or a PDF of the project, opened as a file. */
 export function notesText(
-  f: Figure,
+  f: FigureVersion,
   version: number | null,
-  notes: readonly Note[],
+  notes: readonly FigureNote[],
   intent: Intent = "change",
 ): string {
   const marks = notes.map((n) => ({

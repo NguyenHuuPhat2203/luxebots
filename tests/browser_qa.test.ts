@@ -6,8 +6,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
-import { newBrainResult, Role, type Spec } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
+import { type FeatureSpec, newBrainResult, Role } from "../src/core/domain.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
@@ -24,10 +24,10 @@ import { EventStore } from "../src/orchestrator/store.ts";
 import { Browser, BrowserError } from "../src/repo/browser.ts";
 import { lobbyDeps, tmpDir } from "./support/helpers.ts";
 
-const SPEC: Spec = {
+const SPEC: FeatureSpec = {
   title: "Bell",
-  user_stories: ["s"],
-  acceptance_criteria: [
+  userStories: ["s"],
+  acceptanceCriteria: [
     { text: "the code has a Bell component", verify: "read" },
     { text: "clicking the bell lists three tabs", verify: "run" },
     { text: "the bell looks like a bell", verify: "human" },
@@ -44,7 +44,7 @@ function atQa(): Feature {
 }
 
 function reviewed(role: Role, report: Record<string, unknown> = {}) {
-  const payload = { role, task_id: null, output: { ...PASS, ...report }, cost_usd: 0.0 };
+  const payload = { role, taskId: null, output: { ...PASS, ...report }, costUsd: 0.0 };
   return newEvent("F1", EventKind.AGENT_FINISHED, payload);
 }
 
@@ -97,9 +97,8 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
     const claim = { ...PASS_VERIFIED, verified: [{ criterion: 2, shot: "tabs.png" }] };
 
     async function flow(repo: string): Promise<[Feature, FakeBrain, FakeHumans]> {
-      const task = { id: "ui", role: "ui-engineer", instruction: "i", depends_on: [], files: [] };
-      const res = (structured: unknown) =>
-        newBrainResult({ session_id: "s", text: "", structured });
+      const task = { id: "ui", role: "ui-engineer", instruction: "i", dependsOn: [], files: [] };
+      const res = (structured: unknown) => newBrainResult({ sessionId: "s", text: "", structured });
       const brain = new FakeBrain(
         res(SPEC),
         res({ tasks: [task] }),
@@ -135,7 +134,7 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
 
     mkdirSync(path.join(tmp, ".luxebots"));
     writeFileSync(
-      path.join(tmp, FILE),
+      path.join(tmp, CHECKS_FILE),
       '[staging]\nrun = "no-such-program-xyz"\nurl = "http://127.0.0.1:9"\n',
       "utf-8",
     );

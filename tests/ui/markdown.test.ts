@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Block, type Inline, inline, linkHost, parse } from "../../ui/src/markdown.ts";
+import {
+  type Inline,
+  inline,
+  linkHost,
+  type MarkdownBlock,
+  parseMarkdown,
+} from "../../ui/src/markdown.ts";
 
-const p = (md: string) => parse(md);
+const p = (md: string) => parseMarkdown(md);
 const inl = (md: string): Inline[] => {
-  const b = parse(md)[0];
+  const b = parseMarkdown(md)[0];
   assert.equal(b.t, "p");
-  return (b as Extract<Block, { t: "p" }>).c;
+  return (b as Extract<MarkdownBlock, { t: "p" }>).c;
 };
 const text = (v: string): Inline => ({ t: "text", v });
 
@@ -146,17 +152,17 @@ test("test_lists_task_boxes_and_quotes_nest_blocks", () => {
   {
     const [l] = p("- a\n  - b\n  - c\n- d\n\n3. x\n4. y");
     assert.equal(l.t, "list");
-    const list = l as Extract<Block, { t: "list" }>;
+    const list = l as Extract<MarkdownBlock, { t: "list" }>;
     assert.equal(list.ordered, false);
     assert.equal(list.items.length, 2);
     assert.deepEqual(list.items[0].c, [text("a")]);
-    const nested = list.items[0].blocks[0] as Extract<Block, { t: "list" }>;
+    const nested = list.items[0].blocks[0] as Extract<MarkdownBlock, { t: "list" }>;
     assert.equal(nested.t, "list");
     assert.deepEqual(
       nested.items.map((i) => i.c),
       [[text("b")], [text("c")]],
     );
-    const num = p("- a\n\n3. x\n4. y")[1] as Extract<Block, { t: "list" }>;
+    const num = p("- a\n\n3. x\n4. y")[1] as Extract<MarkdownBlock, { t: "list" }>;
     assert.equal(num.ordered, true);
     assert.equal(num.start, 3);
     assert.equal(num.items.length, 2);
@@ -165,7 +171,7 @@ test("test_lists_task_boxes_and_quotes_nest_blocks", () => {
   }
   // task boxes are checked or not
   {
-    const l = p("- [ ] todo\n- [x] done\n- plain")[0] as Extract<Block, { t: "list" }>;
+    const l = p("- [ ] todo\n- [x] done\n- plain")[0] as Extract<MarkdownBlock, { t: "list" }>;
     assert.deepEqual(
       l.items.map((i) => i.check),
       [false, true, null],
@@ -175,7 +181,7 @@ test("test_lists_task_boxes_and_quotes_nest_blocks", () => {
   // a list item may hold code and a second paragraph
   {
     const l = p("1. run:\n\n   ```sh\n   npm test\n   ```\n\n   then wait\n2. next")[0] as Extract<
-      Block,
+      MarkdownBlock,
       { t: "list" }
     >;
     assert.equal(l.items.length, 2);

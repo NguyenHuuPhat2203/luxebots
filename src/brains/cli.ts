@@ -17,34 +17,34 @@ import {
   newBrainRequest,
   newBrainResult,
   PDF,
-  type Trace,
+  type TraceListener,
   type Usage,
   writesOrRuns,
 } from "../core/domain.ts";
-import { abortable, abortError } from "../std/aio.ts";
+import { abortError, untilAborted } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
-import { launch, stop } from "../std/proc.ts";
-import { Brain, BrainError, resultEvent, runCost, Unsupported } from "./brain.ts";
+import { launch, stopProcessTree } from "../std/proc.ts";
+import { Brain, BrainError, resultEvent, runCost, UnsupportedRequestError } from "./brain.ts";
 
 const TAIL = 800;
 
 export const NO_USAGE: Usage = {
   input: 0,
-  cache_read: 0,
-  cache_write: 0,
-  cache_write_1h: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  cacheWrite1h: 0,
   output: 0,
   context: 0,
 };
 
 /** What a request without any special ask looks like: the baseline for "was this field set". */
-export const PLAIN = newBrainRequest({ system_prompt: "", instruction: "", cwd: "" });
+export const PLAIN = newBrainRequest({ systemPrompt: "", instruction: "", cwd: "" });
 
 /** The note a request field earns in the prompt when the caller set it; null: the engine honours the field, or it needs none. */
-export type Note = ((request: BrainRequest) => string | null) | null;
+export type FieldNote = ((request: BrainRequest) => string | null) | null;
 
 /** One note or null for every `BrainRequest` field: a new field does not compile until each engine says what it does with it. */
-export type Notes = Readonly<Record<keyof BrainRequest, Note>>;
+export type Notes = Readonly<Record<keyof BrainRequest, FieldNote>>;
 
 export const named = (name: string, set: boolean): string | null => (set ? name : null);
 
@@ -64,37 +64,37 @@ export const READ_ONLY_NOTES = {
     r.functions.length > 0 ? `tools ${r.functions.map((f) => f.name).join(", ")}` : null,
   subagents: (r) =>
     r.subagents.length > 0 ? `subagents ${r.subagents.map((s) => s.name).join(", ")}` : null,
-  after_edits: (r) => named("after_edits", r.after_edits.length > 0),
-  max_calls: (r) => named("max_calls", r.max_calls !== PLAIN.max_calls),
-  max_budget_usd: (r) => named("max_budget_usd", r.max_budget_usd !== PLAIN.max_budget_usd),
+  afterEdits: (r) => named("afterEdits", r.afterEdits.length > 0),
+  maxCalls: (r) => named("maxCalls", r.maxCalls !== PLAIN.maxCalls),
+  maxBudgetUsd: (r) => named("maxBudgetUsd", r.maxBudgetUsd !== PLAIN.maxBudgetUsd),
   sandbox: (r) => named("sandbox", JSON.stringify(r.sandbox) !== JSON.stringify(PLAIN.sandbox)),
-  cache_ttl: (r) => named("cache_ttl", r.cache_ttl !== null),
+  cacheTtl: (r) => named("cacheTtl", r.cacheTtl !== null),
   steers: (r) => named("steers", r.steers !== null),
-  on_delivered: null, // named with `steers`: the engine reads no message typed meanwhile, so a steer waits for the next turn
-  on_control: null, // named with `subagents`: it has none to stop
-  before_write: (r) => named("before_write", r.before_write !== null),
-  read_root: null, // refused in `refuse`: the engine reads the whole machine, so it cannot honour it
+  onDelivered: null, // named with `steers`: the engine reads no message typed meanwhile, so a steer waits for the next turn
+  onControl: null, // named with `subagents`: it has none to stop
+  beforeWrite: (r) => named("beforeWrite", r.beforeWrite !== null),
+  readRoot: null, // refused in `refuse`: the engine reads the whole machine, so it cannot honour it
   web: null, // no web tool here
-  watch_shell: null, // it only reads: none of its commands changes a file
-  before_stop: (r) => named("before_stop", r.before_stop !== null),
+  watchShell: null, // it only reads: none of its commands changes a file
+  beforeStop: (r) => named("beforeStop", r.beforeStop !== null),
   approval: (r) => named("approval", r.approval !== PLAIN.approval),
-  can_use_tool: null,
+  canUseTool: null,
   mcp: null, // the owner's MCP servers are for Claude's agents only (`/mcp` says so)
-  system_prompt: null,
+  systemPrompt: null,
   instruction: null,
   cwd: null,
   model: null,
   effort: null,
-  session_id: null,
+  sessionId: null,
   fork: null, // only Claude Code copies a session; a Claude session id sent here is dropped by `ByModel`
   tools: null,
-  output_schema: null,
+  outputSchema: null,
   images: (r) =>
     named(
       "PDFs",
-      r.images.some((i) => i.media_type === PDF),
+      r.images.some((i) => i.mediaType === PDF),
     ),
-  claude_code: null,
+  claudeCode: null,
   trusted: null, // refused in `refuse` when false: the engine reads the repo's rules and files
 } satisfies Notes;
 
@@ -112,7 +112,7 @@ export interface Engine {
 }
 
 /** What `plan` hands the template: the process to start and the fold of its lines. */
-export interface Plan {
+export interface ProcessPlan {
   readonly argv: string[];
   readonly env: NodeJS.ProcessEnv;
   /** what goes to its stdin, then it is closed */
@@ -134,7 +134,7 @@ export interface Launch {
   readonly resume: string | null;
   readonly prompt: string;
   readonly tmp: string;
-  readonly trace: Trace | undefined;
+  readonly trace: TraceListener | undefined;
 }
 
 /** `text` with `key` replaced; unchanged when the run has no key. */
@@ -156,30 +156,30 @@ export function parseEvent<T extends object>(line: string): T | null {
 
 /** What a finished run has to say, before it becomes a result. */
 export interface Outcome {
-  readonly trace: Trace;
-  readonly session_id: string;
+  readonly trace: TraceListener;
+  readonly sessionId: string;
   readonly text: string;
   readonly structured: unknown;
   readonly error: string | null;
   /** null: no turn completed */
   readonly usage: Usage | null;
-  readonly cost_usd: number;
+  readonly costUsd: number;
   readonly ms: number;
 }
 
 /** The last step of every fold: the cost and the `result` line, then the result. */
 export function conclude(o: Outcome): BrainResult {
-  const cost = runCost(o.usage ?? NO_USAGE, o.cost_usd, o.ms, o.error !== null);
+  const cost = runCost(o.usage ?? NO_USAGE, o.costUsd, o.ms, o.error !== null);
   let shown: string | null = null;
   if (o.error) shown = o.error;
   else if (o.structured !== null) shown = describe(o.structured);
   o.trace(resultEvent(cost, shown));
   return newBrainResult({
-    session_id: o.session_id,
+    sessionId: o.sessionId,
     text: o.text,
     structured: o.structured,
-    cost_usd: cost.cost_usd,
-    is_error: o.error !== null,
+    costUsd: cost.costUsd,
+    isError: o.error !== null,
     error: o.error,
     usage: o.usage ?? {},
   });
@@ -196,18 +196,18 @@ export abstract class CliBrain extends Brain {
   }
 
   /** The process and the fold for this request; reads its credential here, at the point of use. */
-  protected abstract plan(launch: Launch): Plan;
+  protected abstract plan(launch: Launch): ProcessPlan;
 
   override async run(
     request: BrainRequest,
-    trace?: Trace,
+    trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     this.refuse(request);
-    const sid = request.session_id ?? "";
+    const sid = request.sessionId ?? "";
     const resume = sid.startsWith(this.engine.prefix) ? sid.slice(this.engine.prefix.length) : null;
     let prompt = request.instruction;
-    if (resume === null) prompt = `${request.system_prompt}\n\n${prompt}`;
+    if (resume === null) prompt = `${request.systemPrompt}\n\n${prompt}`;
     const missing = Object.values(this.engine.notes).flatMap((note) =>
       note === null ? [] : (note(request) ?? []),
     );
@@ -228,25 +228,25 @@ export abstract class CliBrain extends Brain {
   /** Throws `Unsupported` for what these engines never serve: they only read, inside a trusted repo. */
   private refuse(request: BrainRequest): void {
     const { name, untrusted, notInstalled } = this.engine;
-    if (this.command[0] === "") throw new Unsupported("not_installed", notInstalled);
+    if (this.command[0] === "") throw new UnsupportedRequestError("not_installed", notInstalled);
     const writing = request.tools.filter(writesOrRuns).sort();
     if (writing.length > 0) {
-      throw new Unsupported(
+      throw new UnsupportedRequestError(
         "writes",
         `${name} runs read-only roles here; the role needs ${writing.join(", ")}`,
       );
     }
-    if (request.read_root !== null) {
-      throw new Unsupported(
+    if (request.readRoot !== null) {
+      throw new UnsupportedRequestError(
         "read_root",
         `${name} cannot keep its reads inside the repo, as this chat needs`,
       );
     }
-    if (!request.trusted) throw new Unsupported("untrusted", untrusted);
+    if (!request.trusted) throw new UnsupportedRequestError("untrusted", untrusted);
   }
 
   private async exec(
-    plan: Plan,
+    plan: ProcessPlan,
     request: BrainRequest,
     tmp: string,
     signal: AbortSignal | undefined,
@@ -275,7 +275,7 @@ export abstract class CliBrain extends Brain {
       stdin.on("error", () => undefined); // it ended before reading all of it: its exit says why
       stdin.end(plan.stdin, "utf8");
       const lines = createInterface({ input: out, crlfDelay: Number.POSITIVE_INFINITY });
-      await abortable(
+      await untilAborted(
         (async () => {
           for await (const line of lines) plan.run.feed(line);
           if (proc.exitCode === null && proc.signalCode === null) {
@@ -286,7 +286,7 @@ export abstract class CliBrain extends Brain {
       );
     } catch (e) {
       // the human pressed Stop (or we are being torn down)
-      await stop(proc);
+      await stopProcessTree(proc);
       throw e;
     }
     const tail = plan.scrub(readFileSync(saidFile, "utf8").trim().slice(-TAIL));

@@ -7,7 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Secrets } from "../core/secrets.ts";
-import { errorText, OSError } from "../std/compat.ts";
+import { errorText, OperatingSystemError } from "../std/compat.ts";
 import { openBrowser } from "../std/proc.ts";
 import { CALL_TIMEOUT_MS } from "../std/web_call.ts";
 
@@ -56,7 +56,7 @@ export async function bearerGet(
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
   } catch (e) {
-    throw new OSError(`<urlopen error ${errorText(e)}>`);
+    throw new OperatingSystemError(`<urlopen error ${errorText(e)}>`);
   }
 }
 
@@ -138,7 +138,7 @@ export abstract class OAuth {
         signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
     } catch (e) {
-      throw new OSError(`<urlopen error ${errorText(e)}>`);
+      throw new OperatingSystemError(`<urlopen error ${errorText(e)}>`);
     }
     try {
       return (await res.json()) as TokenReply;

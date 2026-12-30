@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { GitAct, GitRef } from "../../../src/core/wire.ts";
 import { count } from "../format.ts";
 import { branchLists, branchName } from "../commit_graph.ts";
-import { ago } from "../shared.tsx";
+import { timeAgo } from "../shared.tsx";
 import type { Git } from "../useGit.ts";
 import Icon from "./Icon.tsx";
 
@@ -174,7 +174,7 @@ function Branch(p: {
     p.title !== undefined ? `task: ${p.title}` : apart ? `open in ${r.elsewhere}` : "",
     ahead ? `${count(ahead, "commit")} to push` : "",
     behind ? `${count(behind, "commit")} to pull` : "",
-    ago(r.at) === "now" ? "just now" : `${ago(r.at)} ago`,
+    timeAgo(r.at) === "now" ? "just now" : `${timeAgo(r.at)} ago`,
   ].filter(Boolean);
   return (
     <li className={on ? "on" : undefined}>

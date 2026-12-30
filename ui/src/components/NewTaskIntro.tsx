@@ -1,7 +1,7 @@
 import Avatar from "./Avatar.tsx";
 import { DEVELOPER } from "../chat_list.ts";
 import type { Approval } from "../../../src/core/wire.ts";
-import { APPROVALS, type Mode, type Place, TEAM } from "../types.ts";
+import { APPROVALS, type Mode, type TaskLocation, TEAM } from "../types.ts";
 
 /** Over the composer of a new task: the team, and the question. The ones who will not work on it are greyed. */
 export function Hello(p: { name: string; mode: Mode }) {
@@ -27,7 +27,7 @@ const ANALYSIS =
   "One agent reads your data, computes and draws charts you can click. It works in your folder and leaves the raw data as it is.";
 
 /** Where one agent works, in words, and the button that picks the other place. */
-const WHERE: Record<Place, { how: string; other: string }> = {
+const WHERE: Record<TaskLocation, { how: string; other: string }> = {
   copy: {
     how: "The software engineer works in its own copy of the code. Your folder changes only when you say so.",
     other: "Work in my folder",
@@ -44,8 +44,8 @@ const WHERE: Record<Place, { how: string; other: string }> = {
  *  (`onApproval` null: not changed from here). */
 export function How(p: {
   mode: Mode;
-  place: Place;
-  onPlace: ((place: Place) => void) | null;
+  place: TaskLocation;
+  onPlace: ((place: TaskLocation) => void) | null;
   teamOn: boolean;
   onTurnOn: (() => void) | null;
   signedOut: boolean;

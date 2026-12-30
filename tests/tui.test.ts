@@ -15,10 +15,10 @@ import {
   type BrainRequest,
   newBrainResult,
   newTraceEvent,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { Users } from "../src/core/users.ts";
-import type { SlipMsg, StatusBody } from "../src/core/wire.ts";
+import type { SlipMessage, StatusBody } from "../src/core/wire.ts";
 import { State } from "../src/orchestrator/state.ts";
 import type { Project } from "../src/server/project.ts";
 import type { Projects } from "../src/server/projects.ts";
@@ -27,11 +27,11 @@ import { Client, parseServer } from "../src/server/tui/client.ts";
 import { Screen } from "../src/server/tui/screen.ts";
 import { width } from "../src/server/tui/style.ts";
 import { runChat } from "../src/server/tui/terminal_chat.ts";
-import { abortable, Event } from "../src/std/aio.ts";
+import { Latch, untilAborted } from "../src/std/aio.ts";
 import { resolveReal } from "../src/std/compat.ts";
 import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./support/helpers.ts";
-import { escapes, Keyboard, sgrCodes, Term } from "./support/tui_term.ts";
-import { Writer } from "./support/writer.ts";
+import { escapes, Keyboard, sgrCodes, VirtualTerminal } from "./support/tui_term.ts";
+import { ScriptedWriter } from "./support/writer.ts";
 
 // readline draws a terminal only when TERM says there is one; this shell may say `dumb`
 process.env.TERM = "xterm";
@@ -59,9 +59,9 @@ class Dev extends FakeBrain {
     return this.requests.map((r) => r.instruction);
   }
 
-  override async run(request: BrainRequest, trace?: Trace, signal?: AbortSignal) {
-    if (!request.claude_code)
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+  override async run(request: BrainRequest, trace?: TraceListener, signal?: AbortSignal) {
+    if (!request.claudeCode)
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     this.requests.push(request);
     let streamed = "";
     const say: Say = (text) => {
@@ -79,18 +79,18 @@ class Dev extends FakeBrain {
     const said = await act(request, say, signal);
     // a provider says its words once more as one block, which is what the log keeps
     if (streamed !== "") trace?.(newTraceEvent({ kind: "text", text: streamed }));
-    return newBrainResult({ session_id: "s-dev", text: said });
+    return newBrainResult({ sessionId: "s-dev", text: said });
   }
 
   /** A turn that reads one steer, says it back, and ends. */
-  listen(instruction: string, began = new Event()): Event {
+  listen(instruction: string, began = new Latch()): Latch {
     this.acts.set(instruction, async (r, say, signal) => {
       say("working\n");
       began.set();
       const steer = await r.steers?.(signal);
       if (steer) {
         this.heard.push(steer.text);
-        r.on_delivered?.(steer.id);
+        r.onDelivered?.(steer.id);
         say(`heard ${steer.text}\n`);
       }
       return "ok";
@@ -99,11 +99,11 @@ class Dev extends FakeBrain {
   }
 
   /** A turn that waits for a stop. */
-  hang(instruction: string, began = new Event()): Event {
+  hang(instruction: string, began = new Latch()): Latch {
     this.acts.set(instruction, async (_r, say, signal) => {
       say("working\n");
       began.set();
-      return abortable(new Promise<string>(() => {}), signal);
+      return untilAborted(new Promise<string>(() => {}), signal);
     });
     return began;
   }
@@ -112,7 +112,7 @@ class Dev extends FakeBrain {
   asking(instruction: string, before?: Promise<void>): void {
     this.acts.set(instruction, async (r, say, signal) => {
       await before;
-      const denied = await r.can_use_tool?.("Bash", { command: "npm test" }, signal as AbortSignal);
+      const denied = await r.canUseTool?.("Bash", { command: "npm test" }, signal as AbortSignal);
       const text = denied === null ? "ran npm test" : `denied: ${denied}`;
       say(`${text}\n`);
       return text;
@@ -121,7 +121,7 @@ class Dev extends FakeBrain {
 }
 
 interface Rig {
-  out: Term;
+  out: VirtualTerminal;
   kb: Keyboard;
   project: Project;
   brain: Brain;
@@ -173,7 +173,7 @@ async function open(
   brain: Brain,
   o: { columns?: number; resume?: boolean; env?: Record<string, string>; client?: Client } = {},
 ): Promise<Rig> {
-  const out = new Term(o.columns ?? 60, 30);
+  const out = new VirtualTerminal(o.columns ?? 60, 30);
   const kb = new Keyboard();
   const client = o.client ?? new Client(server.url, server.repo, 20);
   const done = runChat({
@@ -312,7 +312,7 @@ async function printed(brain: Brain, text: string, approval?: "exec") {
 }
 
 function screenOf(columns: number, color = false) {
-  const out = new Term(columns, 12);
+  const out = new VirtualTerminal(columns, 12);
   const kb = new Keyboard();
   const screen = new Screen(kb, out, { live: true, color });
   screen.status("status");
@@ -354,16 +354,16 @@ async function until(cond: () => boolean): Promise<void> {
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 
 /** The chat's developer, and a business analyst whose spec puts a feature at its first gate. */
 class Both extends Dev {
-  override async run(request: BrainRequest, trace?: Trace, signal?: AbortSignal) {
-    if (request.claude_code && request.output_schema !== null) {
-      return newBrainResult({ session_id: "s-ba", text: "", structured: SPEC });
+  override async run(request: BrainRequest, trace?: TraceListener, signal?: AbortSignal) {
+    if (request.claudeCode && request.outputSchema !== null) {
+      return newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC });
     }
     return super.run(request, trace, signal);
   }
@@ -386,8 +386,8 @@ function assertNoHostileBytes(raw: string): void {
 class Evil extends Dev {
   hold = Promise.withResolvers<void>();
 
-  override async run(request: BrainRequest, trace?: Trace, signal?: AbortSignal) {
-    if (!request.claude_code || request.instruction !== "evil") {
+  override async run(request: BrainRequest, trace?: TraceListener, signal?: AbortSignal) {
+    if (!request.claudeCode || request.instruction !== "evil") {
       return super.run(request, trace, signal);
     }
     this.requests.push(request);
@@ -410,17 +410,17 @@ class Evil extends Dev {
         tool: "Bash",
         call: "c1",
         text: `${HOSTILE}boom: it failed`,
-        input: { is_error: true },
+        input: { isError: true },
       }),
     );
-    return newBrainResult({ session_id: "s-dev", text: "ok" });
+    return newBrainResult({ sessionId: "s-dev", text: "ok" });
   }
 }
 
 test("test_a_turn_shows_whole_lines_and_enter_steers_alt_or_ctrl_enter_queues_a_follow_up_and_esc_stops_it", async () => {
   {
     const brain = new Dev();
-    const began = new Event();
+    const began = new Latch();
     const step = Promise.withResolvers<void>();
     brain.acts.set("hello", async (_r, say) => {
       say("Hello wor");
@@ -475,7 +475,7 @@ test("test_a_turn_shows_whole_lines_and_enter_steers_alt_or_ctrl_enter_queues_a_
     process.env.LUXEBOTS_HOME = tmpDir(); // each case of the old tests had a home of its own
     const brain = new Dev();
     const release = Promise.withResolvers<void>();
-    const began = new Event();
+    const began = new Latch();
     brain.acts.set("work", async (_r, say) => {
       say("working\n");
       began.set();
@@ -528,7 +528,7 @@ test("test_a_turn_shows_whole_lines_and_enter_steers_alt_or_ctrl_enter_queues_a_
     process.env.LUXEBOTS_HOME = tmpDir(); // each case of the old tests had a home of its own
     const brain = new Dev();
     const release = Promise.withResolvers<void>();
-    const began = new Event();
+    const began = new Latch();
     brain.acts.set("work", async (_r, say) => {
       say("working\n");
       began.set();
@@ -668,7 +668,7 @@ test("test_a_reply_that_starts_with_y_n_or_a_digit_is_a_reply_and_text_while_a_t
     process.env.LUXEBOTS_HOME = tmpDir(); // each case of the old tests had a home of its own
     const brain = new Dev();
     brain.acts.set("run it", async (r, say, signal) => {
-      const denied = await r.can_use_tool?.("Bash", { command: "npm test" }, signal as AbortSignal);
+      const denied = await r.canUseTool?.("Bash", { command: "npm test" }, signal as AbortSignal);
       say(`${denied}\n`);
       const steer = await r.steers?.(signal);
       if (steer) brain.heard.push(steer.text);
@@ -693,8 +693,8 @@ test("test_a_reply_that_starts_with_y_n_or_a_digit_is_a_reply_and_text_while_a_t
 
 test("test_a_change_slip_is_approved_by_key_or_rejected_with_a_reason_at_its_own_prompt_that_esc_cancels", async () => {
   {
-    let brain!: Writer;
-    const server = await serverOf((repo) => (brain = new Writer(repo)));
+    let brain!: ScriptedWriter;
+    const server = await serverOf((repo) => (brain = new ScriptedWriter(repo)));
     const { project } = server;
     const t = await open(server, brain);
     try {
@@ -722,8 +722,8 @@ test("test_a_change_slip_is_approved_by_key_or_rejected_with_a_reason_at_its_own
   }
   {
     process.env.LUXEBOTS_HOME = tmpDir(); // each case of the old tests had a home of its own
-    let brain!: Writer;
-    const server = await serverOf((repo) => (brain = new Writer(repo)));
+    let brain!: ScriptedWriter;
+    const server = await serverOf((repo) => (brain = new ScriptedWriter(repo)));
     const { project } = server;
     const t = await open(server, brain);
     try {
@@ -1082,7 +1082,7 @@ test("test_the_chat_works_in_its_folder_and_chats_fork_continue_and_the_paused_q
     process.env.LUXEBOTS_HOME = tmpDir(); // each case of the old tests had a home of its own
     const brain = new Dev();
     const release = Promise.withResolvers<void>();
-    const began = new Event();
+    const began = new Latch();
     brain.acts.set("boom", async (_r, say) => {
       say("working\n");
       began.set();
@@ -1160,7 +1160,7 @@ test("test_a_dropped_stream_comes_back_with_the_slip_the_turn_end_and_the_featur
     process.env.LUXEBOTS_HOME = tmpDir(); // each case of the old tests had a home of its own
     const brain = new Dev();
     const release = Promise.withResolvers<void>();
-    const began = new Event();
+    const began = new Latch();
     brain.acts.set("work", async (_r, say) => {
       say("working\n");
       began.set();
@@ -1372,7 +1372,7 @@ test("test_the_header_names_the_folder_and_the_client_streams_slips_and_fails_wi
     brain.asking("run it");
     const server = await serverOf(brain, "exec");
     const client = new Client(server.url, server.repo, 20);
-    const heard: SlipMsg[] = [];
+    const heard: SlipMessage[] = [];
     const stream = client.stream(
       (m) => {
         if (m.type === "ask") heard.push(m);
@@ -1401,7 +1401,7 @@ test("test_the_header_names_the_folder_and_the_client_streams_slips_and_fails_wi
     process.env.LUXEBOTS_HOME = tmpDir(); // each case of the old tests had a home of its own
     const { server, fail } = await flaky(new Dev());
     fail("/api/chats", 500);
-    const out = new Term(60, 12);
+    const out = new VirtualTerminal(60, 12);
     const kb = new Keyboard();
     try {
       const code = await runChat({
@@ -1428,7 +1428,7 @@ test("test_the_header_names_the_folder_and_the_client_streams_slips_and_fails_wi
       const r = await printVia(server, "hello");
       assert.equal(r.code, 1);
       assert.match(r.stderr, /error: refused with 403/);
-      const out = new Term(60, 12);
+      const out = new VirtualTerminal(60, 12);
       const code = await runChat({
         client: new Client(server.url, server.repo, 20),
         input: new Keyboard(),
@@ -1520,7 +1520,7 @@ test("test_print_mode_prints_the_turn_without_colour_or_echo_and_exits_0_or_1_wi
     const dir = tmpDir();
     const repo = path.join(dir, "repo");
     mkdirSync(repo, { recursive: true });
-    const brain = new Writer(repo);
+    const brain = new ScriptedWriter(repo);
     brain.script = { "a.txt": "x\n" };
     const { app, project } = personalApp(dir, brain, { repo });
     const server = await startServer(app);
@@ -1626,7 +1626,7 @@ test("test_print_mode_that_loses_the_stream_reconnects_fails_with_a_reason_or_st
   {
     const brain = new Dev();
     const release = Promise.withResolvers<void>();
-    const began = new Event();
+    const began = new Latch();
     brain.acts.set("work", async (_r, say) => {
       say("working\n");
       began.set();
@@ -1661,7 +1661,7 @@ test("test_print_mode_that_loses_the_stream_reconnects_fails_with_a_reason_or_st
     process.env.LUXEBOTS_HOME = tmpDir(); // each case of the old tests had a home of its own
     const brain = new Dev();
     const release = Promise.withResolvers<void>();
-    const began = new Event();
+    const began = new Latch();
     brain.acts.set("work", async (_r, say) => {
       say("working\n");
       began.set();
@@ -1687,7 +1687,7 @@ test("test_print_mode_that_loses_the_stream_reconnects_fails_with_a_reason_or_st
     process.env.LUXEBOTS_HOME = tmpDir(); // each case of the old tests had a home of its own
     const brain = new Both();
     const release = Promise.withResolvers<void>();
-    const began = new Event();
+    const began = new Latch();
     brain.acts.set("work", async (_r, say) => {
       say("working\n");
       began.set();
@@ -1765,7 +1765,7 @@ test("test_colour_is_gold_for_the_human_only_and_no_control_character_of_the_ser
       assertNoHostileBytes(t.out.raw);
 
       brain.acts.set("ask", async (r, say, signal) => {
-        await r.can_use_tool?.("Bash", { command: `echo ${HOSTILE}hi` }, signal as AbortSignal);
+        await r.canUseTool?.("Bash", { command: `echo ${HOSTILE}hi` }, signal as AbortSignal);
         say("done\n");
         return "ok";
       });

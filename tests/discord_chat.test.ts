@@ -9,9 +9,9 @@ import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { DiscordChat } from "../src/server/chat_apps/discord_chat.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
-import type { Out } from "../src/server/chat_apps/outbox.ts";
+import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
 import { sleep, spawn } from "../src/std/aio.ts";
-import { OSError } from "../src/std/compat.ts";
+import { OperatingSystemError } from "../src/std/compat.ts";
 import {
   BOT,
   bridge,
@@ -21,6 +21,7 @@ import {
   dm,
   FakeGateway,
   FakeRest,
+  type FakeSession,
   type Json,
   lending,
   ME,
@@ -32,14 +33,13 @@ import {
   repoProject,
   restarted,
   result,
-  type Session,
   SPEC,
   said,
   settle,
   slipsOf,
   text,
 } from "./support/discord_kit.ts";
-import { handApp, until, waiting } from "./support/hand.ts";
+import { eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 /** A bare Discord bridge over a fake REST, with no project behind it. */
@@ -136,7 +136,7 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use_and_every_intera
 
     // the stop button cancels the running turn of an allowed user; Stop stays with any allowed user
     let aborted = 0;
-    dc.box(CHAT).turn = { done: false, abort: () => aborted++ } as unknown as Out["turn"];
+    dc.box(CHAT).turn = { done: false, abort: () => aborted++ } as unknown as ChatOutbox["turn"];
     const stop = { ...base, id: "i2", data: { custom_id: "stop" } };
     await dc.interact(stop);
     assert.equal(aborted, 1);
@@ -203,9 +203,9 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
   assert.equal(dev.instruction, "u999: how does X work?");
   assert.ok(!dev.tools.some((t) => ["Edit", "Write", "Bash"].includes(t)), dev.tools.join());
   assert.ok(dev.tools.includes("WebSearch") && !dev.tools.includes("WebFetch")); // a search, no page opened from here
-  assert.equal(dev.read_root, dev.cwd); // it reads only inside the repo
-  assert.ok(dev.sandbox.denied_commands.includes("Read(**/.env)"));
-  assert.ok(dev.system_prompt.includes("read-only"));
+  assert.equal(dev.readRoot, dev.cwd); // it reads only inside the repo
+  assert.ok(dev.sandbox.deniedCommands.includes("Read(**/.env)"));
+  assert.ok(dev.systemPrompt.includes("read-only"));
 
   // in its thread, anyone goes on without a mention
   await dc.event("MESSAGE_CREATE", said(rest.threadId, "998", "and Y?"));
@@ -249,7 +249,9 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
   const call = rest.call.bind(rest);
   rest.call = async (method, path, body) => {
     if (path.endsWith("/threads"))
-      throw new OSError("Discord answered 400 Cannot execute action on this channel type");
+      throw new OperatingSystemError(
+        "Discord answered 400 Cannot execute action on this channel type",
+      );
     return call(method, path, body);
   };
   await dc.event(
@@ -270,7 +272,7 @@ test("test_a_portal_without_the_message_content_intent_leaves_mentions_working_a
   gateway.once = true;
   const stop = new AbortController();
   const server = dc.run(stop.signal);
-  await until(() => gateway.made === 2);
+  await eventually(() => gateway.made === 2);
   assert.equal(gateway.intents[0] & MESSAGE_CONTENT, MESSAGE_CONTENT);
   assert.equal(gateway.intents[1] & MESSAGE_CONTENT, 0);
   assert.equal(gateway.intents[1] & GUILD_MESSAGES, GUILD_MESSAGES);
@@ -306,7 +308,7 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
     ["Edit", "Write", "Bash", "WebSearch", "WebFetch"].every((t) => dev.tools.includes(t)),
     dev.tools.join(),
   );
-  assert.equal(dev.read_root, dev.cwd); // a member reads only inside the repo too (lobby: `confined: seat !== null`)
+  assert.equal(dev.readRoot, dev.cwd); // a member reads only inside the repo too (lobby: `confined: seat !== null`)
 
   // in the work thread a stranger is not heard, even without a mention
   await dc.event("MESSAGE_CREATE", said(rest.threadId, "999", "do this instead"));
@@ -519,7 +521,7 @@ test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_second
   const call = rest.call.bind(rest);
   let failing = true;
   rest.call = async (method, path, body) => {
-    if (method === "PATCH" && failing) throw new OSError("Discord unreachable: down");
+    if (method === "PATCH" && failing) throw new OperatingSystemError("Discord unreachable: down");
     return call(method, path, body);
   };
   next.text = "ab";
@@ -675,9 +677,9 @@ test("test_a_slip_whose_answer_failed_stays_for_a_second_click_and_the_answered_
     channel: "f1",
     gate: "spec",
     text: "t",
-    task_id: null,
+    taskId: null,
   };
-  const out = Object.assign(dc.box(CHAT), { slips: [[p, ask]] as Out["slips"] });
+  const out = Object.assign(dc.box(CHAT), { slips: [[p, ask]] as ChatOutbox["slips"] });
   await dc.flush(CHAT, out);
   const approve = (rest.posts().at(-1) as Json).components[0].components[0].custom_id;
   const click = { id: "i5", token: "tok", type: 3, channel_id: CHANNEL, user: { id: ME } };
@@ -685,7 +687,8 @@ test("test_a_slip_whose_answer_failed_stays_for_a_second_click_and_the_answered_
   const call = rest.call.bind(rest);
   let failing = true;
   rest.call = async (method, path, body) => {
-    if (failing && path.includes("/callback")) throw new OSError("Discord unreachable: late");
+    if (failing && path.includes("/callback"))
+      throw new OperatingSystemError("Discord unreachable: late");
     return call(method, path, body);
   };
   await dc.interact({ ...click, data: { custom_id: approve } });
@@ -701,7 +704,7 @@ test("test_a_slip_whose_answer_failed_stays_for_a_second_click_and_the_answered_
 });
 
 test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not_dropped", async () => {
-  const { dir, repo, project: p, brain, turn } = handApp();
+  const { dir, repo, project: p, brain, turn } = toolCallerApp();
   writeFileSync(path.join(repo, "a.txt"), "old");
   const [dc, rest] = bridge(dir, p, [ME]);
   dc.startPumps();
@@ -730,7 +733,7 @@ test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not
       flags: 64,
     },
   });
-  assert.equal(waiting(p, "change").length, 1);
+  assert.equal(waitingSlips(p, "change").length, 1);
   assert.equal(brain.asked.length, 2); // the reason did not send the developer back
   assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "new");
 });
@@ -832,7 +835,7 @@ test("test_a_token_changed_in_the_store_reconnects_the_gateway_and_a_dropped_one
     assert.equal(gateway.made, 1); // not before the clock looks
     secrets.refresh();
     await dc.adopted();
-    await until(() => gateway.made >= 2);
+    await eventually(() => gateway.made >= 2);
     assert.deepEqual([gateway.made, gateway.closed], [2, 1]); // the old session ended, a new one opened
     assert.equal(dc.status().name, "crewbot");
     assert.equal(dc.status().connected, true);
@@ -840,7 +843,7 @@ test("test_a_token_changed_in_the_store_reconnects_the_gateway_and_a_dropped_one
     Secrets.in(dir).drop("discord.token");
     secrets.refresh();
     await dc.adopted();
-    await until(() => gateway.closed >= 2);
+    await eventually(() => gateway.closed >= 2);
     assert.deepEqual([dc.status().connected, dc.status().on, gateway.closed], [false, false, 2]);
     assert.equal(gateway.made, 2); // nothing opened for it
   } finally {
@@ -859,27 +862,27 @@ test("test_the_gateway_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_s
   await sleep(20);
   assert.equal(gateway.made, 1);
   await gateway.feed?.("MESSAGE_CREATE", dm(ME, "sửa lỗi đăng nhập"));
-  await until(() => JSON.stringify(rest.calls).includes("xong")); // the outbox is sent once a second
+  await eventually(() => JSON.stringify(rest.calls).includes("xong")); // the outbox is sent once a second
   assert.ok(JSON.stringify(rest.calls).includes("xong"), dc.error);
 
   // a new token: the old session ends and a new one opens
   await dc.command("token 123.good");
-  await until(() => gateway.made >= 2);
+  await eventually(() => gateway.made >= 2);
   assert.equal(gateway.made, 2);
   assert.equal(gateway.closed, 1);
 
   // a gateway drop shows in the command and clears when connected again
-  (gateway.last as Session).error = "closed 1006, reconnecting";
+  (gateway.last as FakeSession).error = "closed 1006, reconnecting";
   await sleep(650);
   assert.ok((await dc.command("")).includes("gateway: closed 1006, reconnecting"));
-  (gateway.last as Session).error = ""; // connected again
+  (gateway.last as FakeSession).error = ""; // connected again
   await sleep(650);
   assert.ok(!(await dc.command("")).includes("gateway"));
 
   // a token change while a drop is being retried: the new session opens (not a fatal stop)
-  (gateway.last as Session).error = "unreachable, reconnecting";
+  (gateway.last as FakeSession).error = "unreachable, reconnecting";
   await dc.command("token 456.good");
-  await until(() => gateway.made >= 3);
+  await eventually(() => gateway.made >= 3);
   assert.equal(gateway.made, 3);
   assert.ok(!dc.error.startsWith("gateway: unreachable"));
 
@@ -892,10 +895,10 @@ test("test_the_gateway_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_s
   rest.failPosts = true;
   await dc.command("allow 999"); // the "you're in" message cannot be sent
   assert.ok(dc.error.startsWith("send: "), dc.error);
-  (gateway.last as Session).error = "closed 1006, reconnecting";
+  (gateway.last as FakeSession).error = "closed 1006, reconnecting";
   await sleep(650); // the watch looks at the Gateway
   assert.ok(dc.error.startsWith("send: "), dc.error);
-  (gateway.last as Session).error = ""; // connected again
+  (gateway.last as FakeSession).error = ""; // connected again
   await sleep(650);
   assert.ok(dc.error.startsWith("send: "), dc.error);
 

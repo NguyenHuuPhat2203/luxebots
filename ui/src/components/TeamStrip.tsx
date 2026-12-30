@@ -2,7 +2,7 @@ import { memo } from "react";
 import Avatar from "./Avatar";
 import type { Activity } from "../feed";
 import Icon from "./Icon";
-import { CREW } from "../types";
+import { CREW_NAMES } from "../types";
 
 /** Lobby header: the developer, its crew, and any custom agent seen this session;
  *  lit while a subagent run is in flight. */
@@ -19,7 +19,7 @@ function TeamStrip(p: { activity: Activity; leadBusy: boolean }) {
       )}
     </span>
   );
-  const others = [...CREW, ...Object.keys(p.activity).filter((n) => !CREW.includes(n))];
+  const others = [...CREW_NAMES, ...Object.keys(p.activity).filter((n) => !CREW_NAMES.includes(n))];
   return (
     <div className="team">
       {chip("software-engineer", p.leadBusy ? "running" : "idle")}

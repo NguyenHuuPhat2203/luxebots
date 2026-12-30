@@ -3,7 +3,7 @@
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { isFile } from "../../std/compat.ts";
-import { type Req, type Route, sendFile, sendPlain } from "../http.ts";
+import { type HttpRoute, type Req, sendFile, sendPlain } from "../http.ts";
 
 const DIST = path.resolve(import.meta.dirname, "..", "..", "..", "ui", "dist");
 
@@ -18,7 +18,7 @@ async function assets(req: Req, res: ServerResponse): Promise<void> {
   sendFile(res, file);
 }
 
-export function staticRoutes(): Route[] {
+export function staticRoutes(): HttpRoute[] {
   return [
     [["GET"], /^\/$/, index],
     [["GET"], /^\/assets(?:\/.*)?$/s, assets],

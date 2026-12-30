@@ -10,7 +10,7 @@ import {
   room,
   type Scale,
 } from "../commit_graph.ts";
-import { ago } from "../shared.tsx";
+import { timeAgo } from "../shared.tsx";
 import type { Git } from "../useGit.ts";
 import Icon from "./Icon.tsx";
 
@@ -157,7 +157,7 @@ const Row = memo(
           />
           <Chips chips={chips} most={CHIPS} />
           <span className="gt-subject">{c.subject || "(no message)"}</span>
-          <time>{ago(c.at)}</time>
+          <time>{timeAgo(c.at)}</time>
         </button>
       </li>
     );

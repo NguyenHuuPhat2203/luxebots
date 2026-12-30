@@ -1,10 +1,22 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Figure, FigureEdit, FigureEdited, FigureMark } from "../../../src/core/wire.ts";
-import { call, post } from "../api.ts";
+import type {
+  FigureVersion,
+  FigureEdit,
+  FigureEdited,
+  FigureMark,
+} from "../../../src/core/wire.ts";
+import { request, post } from "../api.ts";
 import type { Intent } from "../ask_text.ts";
 import { useOpenFile } from "../blocks/Frame.tsx";
-import { type Look, type Note, notesText, type Spot, type Stack, WHOLE } from "../canvas_view.ts";
-import { type Picked, type Pin, type Spec, selects } from "../chart.ts";
+import {
+  type Look,
+  type FigureNote,
+  notesText,
+  type Spot,
+  type Stack,
+  WHOLE,
+} from "../canvas_view.ts";
+import { type Picked, type Pin, type ChartSpec, selects } from "../chart.ts";
 import { axisTitle, changesOf, markText, nameOf } from "../chart_edits.ts";
 import type { ChartPart, Sides } from "../chart_hit_test.ts";
 import type { Draft, Pic } from "../composer.ts";
@@ -31,10 +43,10 @@ import {
   FlowPartControls,
   MarkControls,
 } from "./PartControls.tsx";
-import Stage, { flatten, STEP, type StageEdit } from "./MarkedPicture.tsx";
+import Stage, { flatten, ZOOM_STEP, type StageEdit } from "./MarkedPicture.tsx";
 
 /** The notes written on each figure and not sent, by its address: kept while the page lives, for the tab picked again. */
-const drafts = new Map<string, Note[]>();
+const drafts = new Map<string, FigureNote[]>();
 
 const NO_MARKS: FigureMark[] = [];
 const PEN_ICONS: Record<Pen, IconName> = {
@@ -116,8 +128,8 @@ export default function FigureView(p: {
   const edits = useEdits<Edited>(f.url, base);
   const { put, dirty } = edits;
   const hands = p.canvas && f.id !== null && f.kind !== "pdf" && f.kind !== "page";
-  const lastSpec = useRef<Spec | null>(null); // stays on the page until the next version is read
-  if (f.kind === "chart" && edits.now) lastSpec.current = edits.now as Spec;
+  const lastSpec = useRef<ChartSpec | null>(null); // stays on the page until the next version is read
+  if (f.kind === "chart" && edits.now) lastSpec.current = edits.now as ChartSpec;
   const spec = f.kind === "chart" ? lastSpec.current : null;
   const words = f.kind === "diagram" ? (edits.now as string | null) : null;
   const drawing = useDrawing(words);
@@ -138,7 +150,7 @@ export default function FigureView(p: {
   const [failed, setFailed] = useState("");
   const [sending, setSending] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const keep = (next: Note[]) => {
+  const keep = (next: FigureNote[]) => {
     drafts.set(noted, next);
     setNotes(next);
   };
@@ -166,7 +178,7 @@ export default function FigureView(p: {
         ...(left.length > 0 ? { picture: await flatten(src ?? f.url, left) } : {}),
       };
     } else if (f.kind === "chart")
-      body = { source: JSON.stringify(now), said: changesOf(base as Spec, now as Spec) };
+      body = { source: JSON.stringify(now), said: changesOf(base as ChartSpec, now as ChartSpec) };
     else body = { source: now as string };
     const r = await post<FigureEdited>(`/api/canvas/${f.id}`, body);
     if (!r.ok) {
@@ -193,7 +205,7 @@ export default function FigureView(p: {
     }
   };
   /** Sends notes to the agent, with the figure as it is on the page: what was changed is saved first, so both see the same. */
-  const send = async (intent: Intent, sent: readonly Note[]) => {
+  const send = async (intent: Intent, sent: readonly FigureNote[]) => {
     setOpen(null);
     setSending(true);
     setFailed("");
@@ -220,7 +232,7 @@ export default function FigureView(p: {
   };
   const remove = async () => {
     if (!confirm("Take this version off the Canvas? The project's own file stays.")) return;
-    const r = await call(`/api/canvas/${f.id}`, { method: "DELETE" });
+    const r = await request(`/api/canvas/${f.id}`, { method: "DELETE" });
     if (!r.ok) return setFailed(r.error);
     edits.drop();
     p.onOpen((versions[at - 1] ?? versions[at + 1])?.url ?? "");
@@ -383,7 +395,7 @@ export default function FigureView(p: {
   };
   const onAsk = (o: Open) => (text: string, now: boolean) => {
     const { at: spot, ...what } = picked(o);
-    const note: Note = { id: crypto.randomUUID(), at: spot, pick: what, text };
+    const note: FigureNote = { id: crypto.randomUUID(), at: spot, pick: what, text };
     setOpen(null);
     if (now) void send("change", [note]);
     else keep([...notes, note]);
@@ -460,7 +472,7 @@ export default function FigureView(p: {
               title="Zoom out"
               aria-label="Zoom out"
               disabled={look.zoom <= 1}
-              onClick={zoom(1 / STEP)}
+              onClick={zoom(1 / ZOOM_STEP)}
             >
               <Icon name="minus" />
             </button>
@@ -477,7 +489,7 @@ export default function FigureView(p: {
               className="ib"
               title="Zoom in"
               aria-label="Zoom in"
-              onClick={zoom(STEP)}
+              onClick={zoom(ZOOM_STEP)}
             >
               <Icon name="plus" />
             </button>
@@ -726,7 +738,7 @@ export default function FigureView(p: {
   );
 }
 
-function hintFor(tool: Tool | null, f: Figure, hands: boolean, flow: boolean): string {
+function hintFor(tool: Tool | null, f: FigureVersion, hands: boolean, flow: boolean): string {
   if (tool) return HINTS[tool];
   if (f.kind === "chart")
     return hands
@@ -766,7 +778,7 @@ function spotOf(root: Element | null, at: Sides): Spot | null {
 }
 
 /** The figure to compare with. */
-function Beside(p: { f: Figure; look: Look; setLook: (fn: (l: Look) => Look) => void }) {
+function Beside(p: { f: FigureVersion; look: Look; setLook: (fn: (l: Look) => Look) => void }) {
   const { f } = p;
   const chart = useSpec(f.kind === "chart" ? f.url : null, true);
   const diagram = useDrawn(f.kind === "diagram" ? f.url : null);
@@ -787,8 +799,8 @@ function Beside(p: { f: Figure; look: Look; setLook: (fn: (l: Look) => Look) => 
 
 /** A chart in its box, or why it is not there. */
 function ChartStage(p: {
-  f: Figure;
-  spec: Spec | null;
+  f: FigureVersion;
+  spec: ChartSpec | null;
   why: string;
   tool: "zoom" | "select";
   pins?: readonly (Pin | null)[];
@@ -811,7 +823,7 @@ function ChartStage(p: {
 const SIDE = 1600; // the longest side of the marked picture, in pixels
 
 /** The picture of `f`, which is at `src`, with a numbered dot where each note stands, as the message carries it. */
-async function marked(f: Figure, src: string, notes: readonly Note[]): Promise<Pic> {
+async function marked(f: FigureVersion, src: string, notes: readonly FigureNote[]): Promise<Pic> {
   const img = new Image();
   img.src = src;
   await img.decode();
@@ -847,15 +859,19 @@ async function marked(f: Figure, src: string, notes: readonly Note[]): Promise<P
     g.fillText(String(i + 1), x, y);
   });
   const url = c.toDataURL("image/jpeg", 0.92);
-  return { media_type: "image/jpeg", data: url.slice(url.indexOf(",") + 1), name: f.title };
+  return { mediaType: "image/jpeg", data: url.slice(url.indexOf(",") + 1), name: f.title };
 }
 
 /** The chart of `f` as a picture with the notes' numbers on it, as the message carries it. */
-async function drawn(f: Figure, spec: Spec, notes: readonly Note[]): Promise<Pic> {
+async function drawn(
+  f: FigureVersion,
+  spec: ChartSpec,
+  notes: readonly FigureNote[],
+): Promise<Pic> {
   const url = await pictureOf(
     spec,
     "jpeg",
     notes.map((n) => n.pick?.pin ?? null),
   );
-  return { media_type: "image/jpeg", data: url.slice(url.indexOf(",") + 1), name: f.title };
+  return { mediaType: "image/jpeg", data: url.slice(url.indexOf(",") + 1), name: f.title };
 }

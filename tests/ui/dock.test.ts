@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMsg, Chat, QueueCard, QueueView } from "../../src/core/wire.ts";
+import type { ChannelMessage, Chat, QueueCard, QueueView } from "../../src/core/wire.ts";
 import {
   abort,
   applyQueue,
@@ -36,7 +36,7 @@ import {
   taking,
 } from "../../ui/src/dock.ts";
 import { money, tokens } from "../../ui/src/format.ts";
-import type { Trace } from "../../ui/src/types.ts";
+import type { TraceMessage } from "../../ui/src/types.ts";
 
 const card = (id: string, text = id, images: Queued["images"] = []): Queued => ({
   id,
@@ -49,7 +49,7 @@ const turn = (
   chat: string,
   running: boolean,
   ended?: "done" | "stopped" | "failed",
-): ChannelMsg => ({
+): ChannelMessage => ({
   type: "turn",
   channel: chat,
   running,
@@ -59,12 +59,19 @@ const chat = (id: string, running: boolean): Chat => ({
   id,
   title: id,
   updated: 0,
-  cost_usd: 0,
+  costUsd: 0,
   source: null,
   running,
 });
-const trace = (kind: Trace["kind"], extra: Record<string, unknown> = {}): Trace =>
-  ({ type: "trace", channel: "", role: "software-engineer", kind, text: "", ...extra }) as Trace;
+const trace = (kind: TraceMessage["kind"], extra: Record<string, unknown> = {}): TraceMessage =>
+  ({
+    type: "trace",
+    channel: "",
+    role: "software-engineer",
+    kind,
+    text: "",
+    ...extra,
+  }) as TraceMessage;
 
 test("test_turn_messages_mark_chats_running_and_a_reconnect_or_an_unseen_end_settles_them", () => {
   // turn messages mark a chat running and keep how its last turn ended
@@ -152,7 +159,7 @@ test("test_the_servers_queue_views_are_merged_replaced_and_shown_with_this_tabs_
         channel: chat,
         cards: ids.map((i) => cardOf(i)),
         paused,
-      }) as Extract<ChannelMsg, { type: "queue" }>;
+      }) as Extract<ChannelMessage, { type: "queue" }>;
     let views = applyQueue({}, msg("a", ["x", "y"], "stopped"));
     views = applyQueue(views, msg("b", ["z"]));
     assert.deepEqual(Object.keys(views).sort(), ["a", "b"]);
@@ -239,7 +246,7 @@ test("test_the_servers_queue_views_are_merged_replaced_and_shown_with_this_tabs_
 test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_numbers", () => {
   // the lines sent in a chat oldest first without a line twice in a row
   {
-    const h = (channel: string, text: string): ChannelMsg => ({ type: "human", channel, text });
+    const h = (channel: string, text: string): ChannelMessage => ({ type: "human", channel, text });
     const msgs = [
       h("a", "one"),
       h("b", "other"),
@@ -250,7 +257,7 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
     ];
     assert.deepEqual(sentLines(msgs, "a"), ["one", "two", "one"]);
     assert.deepEqual(sentLines(msgs, "a", 2), ["two", "one"]);
-    const pics: ChannelMsg[] = [
+    const pics: ChannelMessage[] = [
       h("a", "one"),
       { type: "human", channel: "a", text: "", images: 2 },
       h("a", "two"),
@@ -264,7 +271,7 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
     });
     const use = (input: unknown, extra: Record<string, unknown> = {}) =>
       trace("tool_use", { tool: "TodoWrite", input, ...extra });
-    const msgs: ChannelMsg[] = [
+    const msgs: ChannelMessage[] = [
       use(list("pending")),
       use(list("completed", "in_progress", "pending", "weird")),
       use(list("completed"), { parent: "agent" }), // a subagent's: not the chat's
@@ -294,19 +301,19 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
   {
     const res = (input: object, extra: Record<string, unknown> = {}) =>
       trace("result", { input, ...extra });
-    const msgs: ChannelMsg[] = [
-      res({ context_tokens: 1000, context_window: 200_000 }),
-      res({ context_tokens: 84_200, context_window: 200_000 }),
-      res({ context_tokens: 5 }, { role: "quality-assurance" }),
-      res({ context_tokens: 7 }, { parent: "x" }),
-      res({ context_tokens: 9 }, { channel: "other" }),
-      res({ cost_usd: 1 }),
+    const msgs: ChannelMessage[] = [
+      res({ contextTokens: 1000, contextWindow: 200_000 }),
+      res({ contextTokens: 84_200, contextWindow: 200_000 }),
+      res({ contextTokens: 5 }, { role: "quality-assurance" }),
+      res({ contextTokens: 7 }, { parent: "x" }),
+      res({ contextTokens: 9 }, { channel: "other" }),
+      res({ costUsd: 1 }),
     ];
     const c = contextOf(msgs, "");
     assert.deepEqual(c, { used: 84_200, window: 200_000 });
     assert.equal(c && contextPct(c), 42);
     assert.equal(c && contextTip(c), "84k of 200k tokens");
-    const bare = contextOf([res({ context_tokens: 84_200 })], "");
+    const bare = contextOf([res({ contextTokens: 84_200 })], "");
     assert.deepEqual(bare, { used: 84_200, window: undefined });
     assert.equal(bare && contextPct(bare), undefined);
     assert.equal(bare && contextTip(bare), "84k tokens");
@@ -329,7 +336,7 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
   assert.equal(repoName("/home/me/repo"), "repo");
   // edges: no line sent, a limit of one, Vietnamese lines, a repeat that is not back to back
   assert.deepEqual(sentLines([], "a"), []);
-  const say = (text: string): ChannelMsg => ({ type: "human", channel: "a", text });
+  const say = (text: string): ChannelMessage => ({ type: "human", channel: "a", text });
   assert.deepEqual(sentLines([say("một"), say("hai"), say("một")], "a", 1), ["một"]);
   assert.deepEqual(sentLines([say("Sửa lỗi")], "a"), ["Sửa lỗi"]);
   assert.deepEqual(sentLines([say("a"), say("b")], "a", 0), ["a", "b"]); // BUG?: a limit of 0 returns every line (slice(-0))
@@ -339,7 +346,7 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
   assert.equal(clock(Number.NaN), "NaN:NaN"); // BUG?: a NaN time reads "NaN:NaN"
   // the window: zero or negative is unknown, and a whole percent rounds
   assert.deepEqual(
-    contextOf([trace("result", { input: { context_tokens: 5, context_window: 0 } })], ""),
+    contextOf([trace("result", { input: { contextTokens: 5, contextWindow: 0 } })], ""),
     {
       used: 5,
       window: undefined,
@@ -459,7 +466,7 @@ test("test_a_steer_shows_until_the_developer_read_it_and_alt_up_takes_back_the_l
 test("test_esc_gives_everything_back_to_the_composer_whole", () => {
   // esc gives back the steers of back with their images then every follow up whole
   {
-    const img = { media_type: "image/png", data: "AAAA", name: "a.png" };
+    const img = { mediaType: "image/png", data: "AAAA", name: "a.png" };
     const snap: Queue = {
       follow: [],
       steer: [
@@ -469,7 +476,7 @@ test("test_esc_gives_everything_back_to_the_composer_whole", () => {
       paused: null,
     };
     // the server gave back only s1 (the developer read s2), and its follow-ups with their images
-    const wire = { media_type: "image/png", data: "AAAA" };
+    const wire = { mediaType: "image/png", data: "AAAA" };
     const follow = [
       { id: "f1", text: "f1", images: [] },
       { id: "f2", text: "later", images: [wire] },
@@ -506,11 +513,11 @@ test("test_esc_gives_everything_back_to_the_composer_whole", () => {
     );
   }
   // a PDF comes back with its name
-  const paper = { media_type: "application/pdf", data: "AA==", name: "paper.pdf" };
+  const paper = { mediaType: "application/pdf", data: "AA==", name: "paper.pdf" };
   assert.deepEqual(queuedOf({ id: "p", text: "", images: [paper] }).images, [paper]);
   // a follow up taken from the server comes whole with its images
   {
-    const wire = { media_type: "image/png", data: "AAAA" };
+    const wire = { mediaType: "image/png", data: "AAAA" };
     assert.deepEqual(queuedOf({ id: "f", text: "later", images: [wire, wire] }), {
       id: "f",
       text: "later",
@@ -527,7 +534,7 @@ test("test_esc_gives_everything_back_to_the_composer_whole", () => {
     text: "Tiếng Việt",
     images: [],
   });
-  const pic = { media_type: "image/png", data: "AAAA" };
+  const pic = { mediaType: "image/png", data: "AAAA" };
   assert.equal(queuedOf({ id: "f", text: "t", images: [pic, pic, pic] }).images.length, 3);
   assert.deepEqual(queuedOf({ id: "f", text: "", images: [] }), { id: "f", text: "", images: [] });
 });

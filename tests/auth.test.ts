@@ -9,7 +9,7 @@ import { Secrets } from "../src/core/secrets.ts";
 import { authCommands } from "../src/server/commands/auth.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { fakeCli } from "./support/fake_cli.ts";
-import { FakeAuth, tmpDir, WEB } from "./support/helpers.ts";
+import { FakeAuth, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
 
 function alive(pid: number): boolean {
   try {
@@ -250,7 +250,7 @@ test("test_a_sign_in_happens_in_claude_codes_own_window_and_ends_when_that_close
     const type = async (c: Commands) => {
       auth.ok = false;
       said.length = 0;
-      await c.run("/login anthropic subscription", WEB);
+      await c.run("/login anthropic subscription", WEB_OWNER_CALL);
       return said;
     };
     assert.match((await type(company)).join("\n"), /in a terminal .*\n.*auth login --claudeai$/);
@@ -278,9 +278,9 @@ test("test_a_sign_in_happens_in_claude_codes_own_window_and_ends_when_that_close
     };
     const c = new Commands([authCommands(new KeyAuth())], say);
 
-    await c.run("/login", WEB);
+    await c.run("/login", WEB_OWNER_CALL);
     assert.ok((said.at(-1) as string).startsWith("usage:"));
-    await c.run("/login anthropic api-key sk-ant-secret", WEB);
+    await c.run("/login anthropic api-key sk-ant-secret", WEB_OWNER_CALL);
 
     assert.deepEqual(keys, ["sk-ant-secret"]);
     assert.ok(said.every((s) => !s.includes("sk-ant-secret")));

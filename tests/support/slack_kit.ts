@@ -8,7 +8,7 @@ import { SlackError } from "../../src/integrations/slack_bot.ts";
 import type { Hub } from "../../src/server/chat_apps/hub.ts";
 import type { Project } from "../../src/server/project.ts";
 import { type Handle, sleep, spawn } from "../../src/std/aio.ts";
-import { OSError } from "../../src/std/compat.ts";
+import { OperatingSystemError } from "../../src/std/compat.ts";
 import { personalApp, tmpDir, writeBotFile } from "./helpers.ts";
 import { SlackProbe } from "./probes.ts";
 
@@ -30,16 +30,16 @@ export const ROUTE = {
 };
 export const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 export const PLAN = {
-  tasks: [{ id: "api", role: "software-engineer", instruction: "i", depends_on: [] }],
+  tasks: [{ id: "api", role: "software-engineer", instruction: "i", dependsOn: [] }],
 };
 
-export const result = (session_id: string, text: string, structured?: Json) =>
-  newBrainResult({ session_id, text, structured: structured ?? null });
+export const result = (sessionId: string, text: string, structured?: Json) =>
+  newBrainResult({ sessionId, text, structured: structured ?? null });
 
 /**
  * Slack's Web API in memory: every call recorded; `auth.test` refuses the bot token "xoxb-bad",
@@ -74,12 +74,13 @@ export class FakeWeb implements WebApi {
   };
 
   async call(method: string, params: Json = {}): Promise<Json> {
-    if (this.failPosts && method.startsWith("chat.")) throw new OSError("Slack answered 500 down");
+    if (this.failPosts && method.startsWith("chat."))
+      throw new OperatingSystemError("Slack answered 500 down");
     if (method === "auth.test" && this.token === "xoxb-bad") {
-      throw new OSError("Slack answered invalid_auth");
+      throw new OperatingSystemError("Slack answered invalid_auth");
     }
     if (method === "apps.connections.open" && this.token === "xapp-bad") {
-      throw new OSError("Slack answered invalid_auth");
+      throw new OperatingSystemError("Slack answered invalid_auth");
     }
     this.calls.push([method, params]);
     switch (method) {
@@ -94,15 +95,15 @@ export class FakeWeb implements WebApi {
       case "apps.connections.open":
         return { ok: true, url: "wss://x" };
       case "bots.info":
-        if (this.noApp) throw new OSError("Slack answered bot_not_found");
+        if (this.noApp) throw new OperatingSystemError("Slack answered bot_not_found");
         return { ok: true, bot: { app_id: "A1" } };
       case "users.info":
-        if (this.failNames) throw new OSError("Slack answered missing_scope");
+        if (this.failNames) throw new OperatingSystemError("Slack answered missing_scope");
         return { ok: true, user: { real_name: `name of ${params.user}` } };
       case "conversations.open":
         return { ok: true, channel: { id: this.dmOf[params.users] ?? this.dmId } };
       case "conversations.replies":
-        if (this.failReplies) throw new OSError("Slack answered channel_not_found");
+        if (this.failReplies) throw new OperatingSystemError("Slack answered channel_not_found");
         return {
           ok: true,
           messages: (this.replies.get(`${params.channel}:${params.ts}`) ?? []).slice(
@@ -203,7 +204,7 @@ export class FakeSocket {
   };
 }
 
-export interface Options {
+export interface SlackBridgeOptions {
   clock?: () => number;
   command?: Hub["command"];
   tokens?: string;
@@ -214,7 +215,7 @@ export function bridge(
   dir: string,
   p: Project,
   allow: string[],
-  opts: Options = {},
+  opts: SlackBridgeOptions = {},
 ): [SlackProbe, FakeWeb, FakeSocket] {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
@@ -348,7 +349,7 @@ export const THREAD = threadOf("2100.1");
 /** A bridge on a project whose brain answers each of `answers` in turn (a route, then a reply). */
 export function guestChannel(
   answers: string[],
-  opts: Options = {},
+  opts: SlackBridgeOptions = {},
 ): [Project, SlackProbe, FakeWeb] {
   const dir = tmpDir();
   const brain = new FakeBrain(

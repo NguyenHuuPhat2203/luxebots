@@ -12,10 +12,10 @@ type Step = {
 };
 
 /** A feature waiting at a gate, as listed by GET /api/features. */
-export type Waiting = { id: string } & NonNullable<FeatureSummary["waiting"]>;
-const slip = (w: Waiting) => [w.id, w.gate, w.task_id].filter(Boolean).join(" · ");
+export type WaitingFeature = { id: string } & NonNullable<FeatureSummary["waiting"]>;
+const slip = (w: WaitingFeature) => [w.id, w.gate, w.taskId].filter(Boolean).join(" · ");
 
-function first(box: Box, features: string[], waiting: Waiting[]): Step {
+function first(box: Box, features: string[], waiting: WaitingFeature[]): Step {
   switch (box) {
     case "/agents":
       return {
@@ -59,7 +59,7 @@ function first(box: Box, features: string[], waiting: Waiting[]): Step {
 export default function CommandBox(p: {
   box: Box;
   features: string[];
-  waiting: Waiting[];
+  waiting: WaitingFeature[];
   run: (text: string) => void;
   close: () => void;
 }) {

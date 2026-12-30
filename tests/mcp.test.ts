@@ -13,7 +13,7 @@ import {
   startServer,
   tmpDir,
   tmpSecrets,
-  WEB,
+  WEB_OWNER_CALL,
 } from "./support/helpers.ts";
 
 const HEADERS = '{"Authorization": "Bearer HEADERVALUE"}';
@@ -30,11 +30,11 @@ function setup() {
 
 async function typed(p: Project, text: string): Promise<string> {
   const out: string[] = [];
-  await p.commands.run(text, { ...WEB, say: async (t) => void out.push(t) });
+  await p.commands.run(text, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
   return out.join("\n");
 }
 
-const LISTED = { role: "software-engineer", read_only: false };
+const LISTED = { role: "software-engineer", readOnly: false };
 
 test("test_the_mcp_command_round_trips_through_its_file_refuses_a_bad_server_writing_nothing_and_stops_at_a_hundred", async () => {
   {
@@ -149,8 +149,8 @@ test("test_a_server_is_for_the_roles_it_lists_its_secrets_reach_only_the_run_and
     mcp.setReads("peek", true);
     mcp.add("off", { type: "http", url: "https://c.example.com" });
     mcp.setOn("off", false);
-    const names = (role: string, read_only: boolean) =>
-      Object.keys(mcp.forRun({ role, read_only })).sort();
+    const names = (role: string, readOnly: boolean) =>
+      Object.keys(mcp.forRun({ role, readOnly })).sort();
     assert.deepEqual(names("software-engineer", false), ["all", "coders"]);
     assert.deepEqual(names("ui-engineer", false), ["all"]); // not listed in `coders`
     assert.deepEqual(names("tech-lead", false), ["all", "peek"]);

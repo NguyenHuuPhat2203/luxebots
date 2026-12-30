@@ -1,6 +1,6 @@
 // A chart changed by its human: every change is a new `Spec`, the old one stays for Undo. Its numbers are never changed here. Pure,
 // no DOM and no Plotly, node checks it (tests/ui/chart_edits.test.ts).
-import type { Spec } from "./chart.ts";
+import type { ChartSpec } from "./chart.ts";
 import { type Pen, RED } from "./picture_marks.ts";
 
 type Obj = Record<string, unknown>;
@@ -17,35 +17,35 @@ const obj = (v: unknown): Obj =>
 const list = (v: unknown): Obj[] => (Array.isArray(v) ? (v as Obj[]) : []);
 const words = (v: unknown): string =>
   String((typeof v === "string" ? v : obj(v).text) ?? "").replace(/<br\s*\/?>/g, "\n");
-const lay = (s: Spec, to: Obj): Spec => ({ ...s, layout: { ...s.layout, ...to } });
+const withLayout = (s: ChartSpec, to: Obj): ChartSpec => ({ ...s, layout: { ...s.layout, ...to } });
 const title = (now: unknown, text: string): Obj => ({
   ...obj(now),
   text: text.replaceAll("\n", "<br>"),
 });
 
-export const titleOf = (s: Spec): string => words(s.layout?.title);
-export const titled = (s: Spec, text: string): Spec =>
-  lay(s, { title: title(s.layout?.title, text) });
+export const titleOf = (s: ChartSpec): string => words(s.layout?.title);
+export const titled = (s: ChartSpec, text: string): ChartSpec =>
+  withLayout(s, { title: title(s.layout?.title, text) });
 
 /** An axis by its name in the layout (`xaxis2`). */
-export const axisOf = (s: Spec, axis: string): Obj => obj(s.layout?.[axis]);
-export const axisTitle = (s: Spec, axis: string): string => words(axisOf(s, axis).title);
-export const axisNamed = (s: Spec, axis: string, text: string): Spec =>
-  lay(s, { [axis]: { ...axisOf(s, axis), title: title(axisOf(s, axis).title, text) } });
+export const axisOf = (s: ChartSpec, axis: string): Obj => obj(s.layout?.[axis]);
+export const axisTitle = (s: ChartSpec, axis: string): string => words(axisOf(s, axis).title);
+export const axisNamed = (s: ChartSpec, axis: string, text: string): ChartSpec =>
+  withLayout(s, { [axis]: { ...axisOf(s, axis), title: title(axisOf(s, axis).title, text) } });
 /** Its ends, in the values themselves (a log scale keeps powers of ten); null: Plotly chooses. */
 export function ranged(
-  s: Spec,
+  s: ChartSpec,
   axis: string,
   ends: readonly [number, number] | null,
   log: boolean,
-): Spec {
+): ChartSpec {
   const { range: _, autorange: __, ...rest } = axisOf(s, axis);
-  if (ends === null) return lay(s, { [axis]: rest });
+  if (ends === null) return withLayout(s, { [axis]: rest });
   const range = log ? ends.map(Math.log10) : [...ends];
-  return lay(s, { [axis]: { ...rest, range, autorange: false } });
+  return withLayout(s, { [axis]: { ...rest, range, autorange: false } });
 }
 /** The words and arrows on the axis stay on their values: on a log scale Plotly wants those as powers of ten. */
-export function scaled(s: Spec, axis: string, type: "linear" | "log"): Spec {
+export function scaled(s: ChartSpec, axis: string, type: "linear" | "log"): ChartSpec {
   const was = axisOf(s, axis).type;
   const now = ranged(s, axis, null, false);
   const [way, ref] = [axis[0], axis.replace("axis", "")];
@@ -60,19 +60,19 @@ export function scaled(s: Spec, axis: string, type: "linear" | "log"): Spec {
     ...((m[`${way}ref`] ?? way) === ref ? { [way]: to(m[way]) } : {}),
     ...(m[`a${way}ref`] === ref ? { [`a${way}`]: to(m[`a${way}`]) } : {}),
   }));
-  return lay(now, {
+  return withLayout(now, {
     [axis]: { ...axisOf(now, axis), type },
     ...(notes.length > 0 ? { annotations: notes } : {}),
   });
 }
 
-const trace = (s: Spec, i: number, to: Obj): Spec => ({
+const trace = (s: ChartSpec, i: number, to: Obj): ChartSpec => ({
   ...s,
   data: s.data.with(i, { ...s.data[i], ...to }),
 });
-export const nameOf = (s: Spec, i: number): string => String(s.data[i]?.name ?? "");
+export const nameOf = (s: ChartSpec, i: number): string => String(s.data[i]?.name ?? "");
 /** Plotly Express writes the name into the words of the pointer too. */
-export function renamedTrace(s: Spec, i: number, name: string): Spec {
+export function renamedTrace(s: ChartSpec, i: number, name: string): ChartSpec {
   const { hovertemplate: hover, name: was } = s.data[i];
   const says = typeof hover === "string" && typeof was === "string" && was !== "";
   return trace(s, i, {
@@ -80,27 +80,27 @@ export function renamedTrace(s: Spec, i: number, name: string): Spec {
     ...(says ? { hovertemplate: hover.replaceAll(`=${was}<`, `=${name}<`) } : {}),
   });
 }
-export const recoloured = (s: Spec, i: number, colour: string): Spec =>
+export const recoloured = (s: ChartSpec, i: number, colour: string): ChartSpec =>
   trace(s, i, {
     marker: { ...obj(s.data[i].marker), color: colour },
     ...(s.data[i].type === "bar" ? {} : { line: { ...obj(s.data[i].line), color: colour } }),
   });
 /** The slice `n` of a pie in another colour. `now`: what each slice has; without it Plotly would deal its colours out again. */
 export function slice(
-  s: Spec,
+  s: ChartSpec,
   i: number,
   n: number,
   colour: string,
   now: readonly (string | null)[],
-): Spec {
+): ChartSpec {
   return trace(s, i, { marker: { ...obj(s.data[i].marker), colors: now.with(n, colour) } });
 }
 
 export const LOOKS = { line: "Line", dash: "Dashed", points: "Points", bar: "Bars" } as const;
-export type TraceLook = keyof typeof LOOKS;
+export type PlotlySeriesStyle = keyof typeof LOOKS;
 const PLAIN = new Set([undefined, "scatter", "scattergl", "bar"]);
 /** How a trace is drawn, when it could be drawn another way; null: it could not. */
-export function lookOf(s: Spec, i: number): TraceLook | null {
+export function lookOf(s: ChartSpec, i: number): PlotlySeriesStyle | null {
   const t = s.data[i];
   if (!PLAIN.has(t.type as string | undefined) || t.y === undefined || t.x === undefined)
     return null;
@@ -111,7 +111,12 @@ export function lookOf(s: Spec, i: number): TraceLook | null {
   return dash === "solid" ? "line" : "dash";
 }
 /** `colour`: what it is drawn with now, which another kind would not keep. */
-export function drawnAs(s: Spec, i: number, look: TraceLook, colour: string | null): Spec {
+export function drawnAs(
+  s: ChartSpec,
+  i: number,
+  look: PlotlySeriesStyle,
+  colour: string | null,
+): ChartSpec {
   const t = s.data[i];
   const now = colour === null ? s : recoloured(s, i, colour);
   if (look === "bar") return trace(now, i, { type: "bar" });
@@ -126,14 +131,14 @@ export function drawnAs(s: Spec, i: number, look: TraceLook, colour: string | nu
     },
   });
 }
-export const isHidden = (s: Spec, i: number): boolean => s.data[i].visible === "legendonly";
-export const hidden = (s: Spec, i: number, on: boolean): Spec =>
+export const isHidden = (s: ChartSpec, i: number): boolean => s.data[i].visible === "legendonly";
+export const hidden = (s: ChartSpec, i: number, on: boolean): ChartSpec =>
   trace(s, i, { visible: on ? "legendonly" : true });
 
 /** The legend with its top left corner at a share of the plot. */
-export const legendAt = (s: Spec, x: number, y: number): Spec => {
+export const legendAt = (s: ChartSpec, x: number, y: number): ChartSpec => {
   const { xref: _, yref: __, ...rest } = obj(s.layout?.legend);
-  return lay(s, { legend: { ...rest, x, y, xanchor: "left", yanchor: "top" } });
+  return withLayout(s, { legend: { ...rest, x, y, xanchor: "left", yanchor: "top" } });
 };
 
 // --- the human's marks: Plotly draws them, so a saved picture and the agent see them too
@@ -141,11 +146,11 @@ export const legendAt = (s: Spec, x: number, y: number): Spec => {
 const NOTE = "note"; // what tells the human's shapes from the agent's
 const lined = (r: Rule, px: number): unknown => (r.log ? 10 ** Number(r.at(px)) : r.at(px)); // a shape has the value itself
 const pxLined = (r: Rule, v: unknown): number => r.px(r.log ? Math.log10(Number(v)) : v);
-const spot = (v: unknown) => String(v).replace(" ", "_"); // a date with its time, inside a path
+const pathSafeValue = (v: unknown) => String(v).replace(" ", "_"); // a date with its time, inside a path
 
 /** The path of a line through `at`. */
 const pathOf = (f: Frame, at: readonly Px[]) =>
-  `M${at.map((p) => `${spot(lined(f.x, p.x))},${spot(lined(f.y, p.y))}`).join("L")}`;
+  `M${at.map((p) => `${pathSafeValue(lined(f.x, p.x))},${pathSafeValue(lined(f.y, p.y))}`).join("L")}`;
 const pointsOf = (f: Frame, path: unknown): Px[] =>
   String(path)
     .slice(1)
@@ -159,17 +164,17 @@ const pointsOf = (f: Frame, path: unknown): Px[] =>
 
 /** `s` with a mark drawn from the first of `at` to the last; `colour` as the picture's marks have. */
 export function marked(
-  s: Spec,
+  s: ChartSpec,
   pen: Pen,
   at: readonly Px[],
   f: Frame,
-): { spec: Spec; mark: MarkAt } {
+): { spec: ChartSpec; mark: MarkAt } {
   const [a, b] = [at[0], at[at.length - 1]];
   const where = { name: NOTE, xref: f.xref, yref: f.yref };
   const add = (to: MarkAt["list"], mark: Obj) => {
     const now = list(s.layout?.[to]);
     return {
-      spec: lay(s, { [to]: [...now, { ...where, ...mark }] }),
+      spec: withLayout(s, { [to]: [...now, { ...where, ...mark }] }),
       mark: { list: to, i: now.length },
     };
   };
@@ -210,27 +215,29 @@ export function marked(
 }
 
 /** The marks that can be taken hold of: every word and arrow, and the lines the human drew. */
-export const marksOf = (s: Spec): MarkAt[] => [
+export const marksOf = (s: ChartSpec): MarkAt[] => [
   ...list(s.layout?.annotations).map((_, i) => ({ list: "annotations" as const, i })),
   ...list(s.layout?.shapes).flatMap((m, i) =>
     m.name === NOTE ? [{ list: "shapes" as const, i }] : [],
   ),
 ];
-export const markAt = (s: Spec, m: MarkAt): Obj => list(s.layout?.[m.list])[m.i] ?? {};
-const remarked = (s: Spec, m: MarkAt, to: Obj | null): Spec => {
+export const markAt = (s: ChartSpec, m: MarkAt): Obj => list(s.layout?.[m.list])[m.i] ?? {};
+const remarked = (s: ChartSpec, m: MarkAt, to: Obj | null): ChartSpec => {
   const now = list(s.layout?.[m.list]);
-  return lay(s, { [m.list]: to ? now.with(m.i, { ...now[m.i], ...to }) : now.toSpliced(m.i, 1) });
+  return withLayout(s, {
+    [m.list]: to ? now.with(m.i, { ...now[m.i], ...to }) : now.toSpliced(m.i, 1),
+  });
 };
-export const unmarked = (s: Spec, m: MarkAt): Spec => remarked(s, m, null);
-export const markText = (s: Spec, m: MarkAt): string => words(markAt(s, m).text);
-export const markWritten = (s: Spec, m: MarkAt, text: string): Spec =>
+export const unmarked = (s: ChartSpec, m: MarkAt): ChartSpec => remarked(s, m, null);
+export const markText = (s: ChartSpec, m: MarkAt): string => words(markAt(s, m).text);
+export const markWritten = (s: ChartSpec, m: MarkAt, text: string): ChartSpec =>
   remarked(s, m, { text: text.replaceAll("\n", "<br>") });
-export const markColour = (s: Spec, m: MarkAt): string | null => {
+export const markColour = (s: ChartSpec, m: MarkAt): string | null => {
   const mark = markAt(s, m);
   const c = m.list === "shapes" ? obj(mark.line).color : (obj(mark.font).color ?? mark.arrowcolor);
   return typeof c === "string" ? c : null;
 };
-export const markColoured = (s: Spec, m: MarkAt, color: string): Spec => {
+export const markColoured = (s: ChartSpec, m: MarkAt, color: string): ChartSpec => {
   const mark = markAt(s, m);
   if (m.list === "shapes") return remarked(s, m, { line: { ...obj(mark.line), color } });
   return remarked(s, m, {
@@ -240,7 +247,7 @@ export const markColoured = (s: Spec, m: MarkAt, color: string): Spec => {
 };
 
 /** The line of a mark in pixels, to know whether the pointer is on it; words have none. */
-export function outline(s: Spec, m: MarkAt, f: Frame): Px[] {
+export function outline(s: ChartSpec, m: MarkAt, f: Frame): Px[] {
   const mark = markAt(s, m);
   if (m.list === "annotations") {
     if (mark.showarrow === false) return [];
@@ -291,7 +298,7 @@ export const farFrom = (p: Px, at: readonly Px[]): number =>
   }, Number.POSITIVE_INFINITY);
 
 /** The mark moved by `d` pixels. */
-export function markMoved(s: Spec, m: MarkAt, d: Px, f: Frame): Spec {
+export function markMoved(s: ChartSpec, m: MarkAt, d: Px, f: Frame): ChartSpec {
   const mark = markAt(s, m);
   const on = (r: Rule, v: unknown, by: number) => r.at(r.px(v) + by);
   if (m.list === "annotations")
@@ -318,7 +325,7 @@ export function markMoved(s: Spec, m: MarkAt, d: Px, f: Frame): Spec {
 }
 
 /** What was changed from `a` to `b`, in words for the agent that may draw the chart again. */
-export function changesOf(a: Spec, b: Spec): string {
+export function changesOf(a: ChartSpec, b: ChartSpec): string {
   const out: string[] = [];
   const said = (what: string, was: unknown, now: unknown) => {
     if (JSON.stringify(was) !== JSON.stringify(now))

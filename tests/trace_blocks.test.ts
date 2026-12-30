@@ -97,7 +97,7 @@ test("test_thinking_and_task_lines_stream_live_with_their_kind_and_end_on_their_
     );
     assert.equal(kept?.kind, "text");
     assert.equal((kept?.text ?? "").length, 8192);
-    assert.deepEqual(kept?.input, { thinking: true, duration_ms: 1500 }); // one clock reading after the start
+    assert.deepEqual(kept?.input, { thinking: true, durationMs: 1500 }); // one clock reading after the start
 
     const [unseen] = s.feed(
       msg({
@@ -145,9 +145,9 @@ test("test_thinking_and_task_lines_stream_live_with_their_kind_and_end_on_their_
     );
     assert.deepEqual(started?.input, {
       status: "running",
-      task_id: "k1",
-      last_tool: null,
-      task_type: "local_bash",
+      taskId: "k1",
+      lastTool: null,
+      taskType: "local_bash",
     });
     assert.equal(started?.text, "run tests");
 
@@ -193,7 +193,7 @@ test("test_thinking_and_task_lines_stream_live_with_their_kind_and_end_on_their_
       system({ subtype: "task_updated", task_id: "k1", patch: { status: "killed" } }),
     );
     for (const line of [progress, updated]) {
-      assert.equal(input(line).task_type, "local_bash");
+      assert.equal(input(line).taskType, "local_bash");
     }
   }
 
@@ -265,12 +265,12 @@ test("test_an_agent_result_and_a_background_launch_carry_the_subagents_totals", 
     assert.equal(r?.text, "all fine");
     assert.deepEqual(
       [
-        input(r).tool_uses,
-        input(r).total_tokens,
-        input(r).duration_ms,
+        input(r).toolUses,
+        input(r).totalTokens,
+        input(r).durationMs,
         input(r).model,
         input(r).requests,
-        input(r).context_tokens,
+        input(r).contextTokens,
       ],
       [4, 5000, 9000, "opus", 2, 2110],
     );
@@ -305,7 +305,7 @@ test("test_an_agent_result_and_a_background_launch_carry_the_subagents_totals", 
       }),
     );
     assert.deepEqual(
-      [input(bg).duration_ms, input(bg).model, input(bg).async],
+      [input(bg).durationMs, input(bg).model, input(bg).async],
       [1500, "opus", true],
     );
   }
@@ -345,11 +345,11 @@ test("test_an_agent_result_and_a_background_launch_carry_the_subagents_totals", 
         usage: { total_tokens: 1, tool_uses: 1, duration_ms: 5 },
       }),
     );
-    assert.deepEqual([input(p).requests, input(p).context_tokens], [2, 355]);
+    assert.deepEqual([input(p).requests, input(p).contextTokens], [2, 355]);
     const [done] = s.feed(
       system({ subtype: "task_updated", task_id: "k1", patch: { status: "completed" } }),
     );
-    assert.deepEqual([input(done).requests, input(done).context_tokens], [2, 355]);
+    assert.deepEqual([input(done).requests, input(done).contextTokens], [2, 355]);
 
     const [other] = s.feed(
       system({ subtype: "task_started", task_id: "k2", tool_use_id: "a9", description: "x" }),
@@ -383,7 +383,7 @@ test("test_a_tool_call_keeps_a_compact_input_and_a_diff_never_the_file", () => {
         ],
       }),
     );
-    assert.deepEqual(input(d), { file: "big.ts", add: 2, del: 1, duration_ms: 1500 });
+    assert.deepEqual(input(d), { file: "big.ts", add: 2, del: 1, durationMs: 1500 });
     assert.ok(JSON.stringify(d).length < 1000);
     assert.ok((d?.text ?? "").includes("@@ -5,3 +5,4 @@"));
 
@@ -415,7 +415,7 @@ test("test_a_tool_call_keeps_a_compact_input_and_a_diff_never_the_file", () => {
     );
     assert.equal((d?.text ?? "").split("\n").length, 200);
     assert.ok((d?.text ?? "").startsWith("--- n.ts\n+++ n.ts\n@@ -0,0 +1,500 @@\n+row 0"));
-    assert.deepEqual([input(d).clip, input(d).total_lines, input(d).add], ["head", 503, 500]); // counts the whole
+    assert.deepEqual([input(d).clip, input(d).totalLines, input(d).add], ["head", 503, 500]); // counts the whole
   }
 
   {
@@ -485,7 +485,7 @@ test("test_a_tool_result_carries_its_call_its_time_and_what_its_kind_keeps_of_it
     s.feed(use("b1", "Bash", { command: "ls" }));
     const [r] = s.feed(result("b1", "ok", { stdout: "ok", stderr: "", interrupted: false }));
     assert.equal(r?.call, "b1");
-    assert.equal(input(r).duration_ms, 1500);
+    assert.equal(input(r).durationMs, 1500);
 
     s.feed(use("e1", "Edit", { file_path: "a.ts" }));
     const [d] = s.feed(
@@ -499,10 +499,10 @@ test("test_a_tool_result_carries_its_call_its_time_and_what_its_kind_keeps_of_it
     );
     assert.equal(d?.kind, "diff");
     assert.equal(d?.call, "e1");
-    assert.equal(input(d).duration_ms, 1500);
+    assert.equal(input(d).durationMs, 1500);
 
     const [unseen] = s.feed(result("never-started", "x"));
-    assert.equal(input(unseen).duration_ms, undefined); // no tool_use seen: no time to claim
+    assert.equal(input(unseen).durationMs, undefined); // no tool_use seen: no time to claim
   }
 
   {
@@ -516,7 +516,7 @@ test("test_a_tool_result_carries_its_call_its_time_and_what_its_kind_keeps_of_it
     assert.equal(kept.length, 40);
     assert.equal(kept[0], "line 61");
     assert.equal(kept.at(-1), "line 100"); // the end is what a failing run says
-    assert.equal(input(r).total_lines, 100);
+    assert.equal(input(r).totalLines, 100);
     assert.equal(input(r).clip, "tail");
 
     s.feed(use("b2", "Bash", { command: "ls" }));
@@ -524,7 +524,7 @@ test("test_a_tool_result_carries_its_call_its_time_and_what_its_kind_keeps_of_it
       result("b2", "a\nb", { stdout: "a\nb", stderr: "", interrupted: false }),
     );
     assert.equal(short?.text, "a\nb");
-    assert.ok(!("total_lines" in input(short)) && !("clip" in input(short)));
+    assert.ok(!("totalLines" in input(short)) && !("clip" in input(short)));
   }
 
   {
@@ -549,10 +549,10 @@ test("test_a_tool_result_carries_its_call_its_time_and_what_its_kind_keeps_of_it
     assert.deepEqual(
       [
         input(r).interrupted,
-        input(r).timed_out_ms,
-        input(r).background_id,
-        input(r).exit_note,
-        input(r).is_error,
+        input(r).timedOutMs,
+        input(r).backgroundId,
+        input(r).exitNote,
+        input(r).isError,
       ],
       [true, 1000, "bg7", "No matches found", true],
     );
@@ -568,11 +568,11 @@ test("test_a_tool_result_carries_its_call_its_time_and_what_its_kind_keeps_of_it
     const [r] = s.feed(result("w1", lines(100)));
     assert.equal((r?.text ?? "").split("\n").length, 40);
     assert.ok((r?.text ?? "").startsWith("line 1\n"));
-    assert.deepEqual([input(r).total_lines, input(r).clip], [100, "head"]);
+    assert.deepEqual([input(r).totalLines, input(r).clip], [100, "head"]);
 
     const [wide] = s.feed(result("w2", "x".repeat(20_000)));
     assert.equal((wide?.text ?? "").length, 8192);
-    assert.equal(input(wide).total_lines, 1);
+    assert.equal(input(wide).totalLines, 1);
   }
 
   {
@@ -596,7 +596,7 @@ test("test_a_tool_result_carries_its_call_its_time_and_what_its_kind_keeps_of_it
     assert.ok((r?.text ?? "").startsWith("code 10\n")); // the content, not the model's numbered text
     assert.equal((r?.text ?? "").split("\n").length, 40);
     assert.deepEqual(
-      [input(r).from_line, input(r).lines, input(r).total, input(r).truncated, input(r).clip],
+      [input(r).fromLine, input(r).lines, input(r).total, input(r).truncated, input(r).clip],
       [10, 100, 500, true, "head"],
     );
 
@@ -666,7 +666,7 @@ test("test_a_tool_result_carries_its_call_its_time_and_what_its_kind_keeps_of_it
       }),
     );
     assert.deepEqual(
-      [input(f).http_status, input(f).bytes, input(f).url],
+      [input(f).httpStatus, input(f).bytes, input(f).url],
       [200, 12_345, "https://x.dev/a"],
     );
 
@@ -712,12 +712,12 @@ test("test_a_tool_result_carries_its_call_its_time_and_what_its_kind_keeps_of_it
     assert.deepEqual(clipText("a\nb\n", "tail"), { text: "a\nb\n" });
     assert.deepEqual(clipText(lines(5), "head", 2), {
       text: "line 1\nline 2",
-      total_lines: 5,
+      totalLines: 5,
       clip: "head",
     });
     assert.deepEqual(clipText(lines(5), "tail", 2), {
       text: "line 4\nline 5",
-      total_lines: 5,
+      totalLines: 5,
       clip: "tail",
     });
     const bytes = clipText(
@@ -727,6 +727,6 @@ test("test_a_tool_result_carries_its_call_its_time_and_what_its_kind_keeps_of_it
       12,
     ); // 4 + 1 + 4 + 1 = 10, a third line does not fit
     assert.equal(bytes.text, "abcd\nabcd");
-    assert.equal(bytes.total_lines, 10);
+    assert.equal(bytes.totalLines, 10);
   }
 });

@@ -1,11 +1,11 @@
 import { memo } from "react";
 import {
   argsOfBlock,
-  type Block,
-  clip,
-  inp,
+  type ToolBlock,
+  clipRows,
+  traceInput,
   KEPT,
-  linesOf,
+  splitLines,
   moreHead,
   rangeLabel,
   readRange,
@@ -26,7 +26,7 @@ export function Code(p: {
   total?: number;
 }) {
   const { open, expand } = useExpand(p.id);
-  const rows = open ? p.lines : clip(p.lines, p.max).shown;
+  const rows = open ? p.lines : clipRows(p.lines, p.max).shown;
   const last = p.from === undefined ? 0 : p.from + rows.length - 1;
   const lost = p.total !== undefined && p.total > p.lines.length ? p.total - p.lines.length : 0;
   return (
@@ -50,13 +50,13 @@ export function Code(p: {
   );
 }
 
-const pathOf = (b: Block) => target("Read", argsOfBlock(b)) || b.use?.text.split("\n")[0] || "";
+const pathOf = (b: ToolBlock) => target("Read", argsOfBlock(b)) || b.use?.text.split("\n")[0] || "";
 
 /** Read, one file: a frame whose bar names the file and the lines, the code with a gutter. */
-export default function Read({ b }: { b: Block }) {
-  const r = inp(b.result);
+export default function Read({ b }: { b: ToolBlock }) {
+  const r = traceInput(b.result);
   const range = rangeLabel(readRange(argsOfBlock(b), r));
-  const lines = linesOf(b.result?.text ?? "");
+  const lines = splitLines(b.result?.text ?? "");
   return (
     <Frame
       state={b.state}
@@ -79,7 +79,7 @@ export default function Read({ b }: { b: Block }) {
       ) : (
         lines.length > 0 && (
           <Body>
-            <Code id={b.key} lines={lines} from={r.from_line} max={FILE} total={r.total_lines} />
+            <Code id={b.key} lines={lines} from={r.fromLine} max={FILE} total={r.totalLines} />
           </Body>
         )
       )}
@@ -88,10 +88,10 @@ export default function Read({ b }: { b: Block }) {
 }
 
 /** A file of a group: its path and lines, a mark while it has not finished; it opens into its first 12 lines. */
-function Row({ b }: { b: Block }) {
+function Row({ b }: { b: ToolBlock }) {
   const { open, expand } = useExpand(b.key);
-  const r = inp(b.result);
-  const lines = linesOf(b.result?.text ?? "");
+  const r = traceInput(b.result);
+  const lines = splitLines(b.result?.text ?? "");
   const cut = b.state !== "done" && b.state !== "warning";
   return (
     <>
@@ -112,9 +112,9 @@ function Row({ b }: { b: Block }) {
           <Code
             id={`${b.key}:all`}
             lines={lines}
-            from={r.from_line}
+            from={r.fromLine}
             max={FILE}
-            total={r.total_lines}
+            total={r.totalLines}
           />
         </div>
       )}
@@ -123,7 +123,7 @@ function Row({ b }: { b: Block }) {
 }
 
 /** Reads in a row: no card, `Read (N)` with the group's dot and a tree of `path:from-to`. */
-function ReadGroup({ blocks }: { blocks: Block[] }) {
+function ReadGroup({ blocks }: { blocks: ToolBlock[] }) {
   const state = blocks.some((b) => b.state === "running")
     ? "running"
     : blocks.some((b) => b.state === "failed")

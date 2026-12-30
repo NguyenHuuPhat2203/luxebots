@@ -8,15 +8,15 @@ import {
   type BrainResult,
   newBrainResult,
   newTraceEvent,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
-import { home } from "../src/core/home.ts";
+import { homeDir } from "../src/core/home.ts";
 import { Users } from "../src/core/users.ts";
 import { FLOWS_OFF } from "../src/orchestrator/orchestrator.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { images } from "../src/server/editor/messages.ts";
 import { ASK_TOOL } from "../src/server/editor/picker.ts";
-import { KeyError } from "../src/std/compat.ts";
+import { MissingKeyError } from "../src/std/compat.ts";
 import { companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
@@ -25,8 +25,8 @@ type Json = Record<string, any>;
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 const ROUTE = {
@@ -39,8 +39,8 @@ const ROUTE = {
   reason: "",
 };
 
-const result = (session_id: string, text: string, structured?: Json, cost_usd = 0) =>
-  newBrainResult({ session_id, text, structured: structured ?? null, cost_usd });
+const result = (sessionId: string, text: string, structured?: Json, costUsd = 0) =>
+  newBrainResult({ sessionId, text, structured: structured ?? null, costUsd });
 
 /** A real directory with its on-disk spelling (what `Path.resolve()` gives). */
 const realDir = (): string => realpathSync.native(tmpDir());
@@ -130,11 +130,11 @@ const said = (chunks: Json[]): string =>
 
 /** Routes to IT; the developer then reads a file through the editor's `read_file`. */
 class EditorBrain extends FakeBrain {
-  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
+  override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
     this.requests.push(request);
     if (request.functions.length === 0) return result("s-route", "", ROUTE);
     const read = request.functions.find((f) => f.name === "read_file");
-    if (read === undefined) throw new KeyError("'read_file'");
+    if (read === undefined) throw new MissingKeyError("'read_file'");
     const got = await read.handler({ filePath: "a.py" });
     trace?.(newTraceEvent({ kind: "result", text: `saw ${got}` }));
     return result("s-dev", `saw ${got}`);
@@ -157,11 +157,11 @@ async function personalServer() {
  * human typed meanwhile.
  */
 class SteeredBrain extends FakeBrain {
-  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
+  override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
     this.requests.push(request);
     if (request.functions.length === 0) return result("s-route", "", ROUTE);
     const read = request.functions.find((f) => f.name === "read_file");
-    if (read === undefined) throw new KeyError("'read_file'");
+    if (read === undefined) throw new MissingKeyError("'read_file'");
     const got = await read.handler({ filePath: "a.py" });
     const { text: heard } = await (request.steers as NonNullable<BrainRequest["steers"]>)();
     trace?.(newTraceEvent({ kind: "result", text: `saw ${got}; heard ${heard}` }));
@@ -276,7 +276,7 @@ test("test_chat_completions_streams_one_lobby_turn_and_an_editor_that_names_its_
     const messages = [
       { role: "user", content: [part("image/bmp"), part("image/png"), part("image/heic")] },
     ];
-    assert.deepEqual(images(messages), [{ media_type: "image/png", data: "AAAA" }]);
+    assert.deepEqual(images(messages), [{ mediaType: "image/png", data: "AAAA" }]);
   }
   {
     // an editor request with tools that is not a list is an ordinary chat
@@ -438,7 +438,7 @@ test("test_a_gate_in_agent_mode_is_answered_in_vscodes_question_picker", async (
     // answers on the spec; Reject asks what should change (skipping that goes back to Approve
     // / Reject) and rejects with it; a skipped picker decides nothing.
     const plan = {
-      tasks: [{ id: "api", role: "software-engineer", instruction: "i", depends_on: [] }],
+      tasks: [{ id: "api", role: "software-engineer", instruction: "i", dependsOn: [] }],
     };
     const spec = {
       ...SPEC,
@@ -592,10 +592,10 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
   // tools with a note on where the workspace is, or no file tool at all; nobody answers
   // another user's tool call; the commands that change the server for all are the admin's.
   const brain = new EditorBrain();
-  const users = new Users(path.join(home(), "users.json"));
+  const users = new Users(path.join(homeDir(), "users.json"));
   const alice = users.add("alice", true);
   const bob = users.add("bob");
-  assert.ok(!readFileSync(path.join(home(), "users.json"), "utf-8").includes("hc_")); // hashes only
+  assert.ok(!readFileSync(path.join(homeDir(), "users.json"), "utf-8").includes("hc_")); // hashes only
   const server = await startServer(companyApp(users, brain).app);
   try {
     const info =
@@ -639,14 +639,14 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
         "show_figure",
       ],
     ); // the editor's tools, then the memory's
-    for (const prompt of [dev.system_prompt, ...dev.subagents.map((s) => s.prompt)]) {
+    for (const prompt of [dev.systemPrompt, ...dev.subagents.map((s) => s.prompt)]) {
       assert.ok(
         prompt.includes("`C:\\Users\\dev\\app`") && prompt.includes("current OS is: Windows"),
       );
     }
     assert.equal(
       dev.cwd,
-      path.join(home(), "users", "alice", "projects", "C-Users-dev-app", "cwd"),
+      path.join(homeDir(), "users", "alice", "projects", "C-Users-dev-app", "cwd"),
     );
     assert.equal(readdirSync(dev.cwd).length, 0);
 
@@ -679,7 +679,7 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
         dev.subagents.map((s) => s.tools),
         [[], []],
       );
-      assert.ok(dev.system_prompt.includes("no tool to reach it"));
+      assert.ok(dev.systemPrompt.includes("no tool to reach it"));
     }
 
     const command = async (k: string, text: string): Promise<string> => {

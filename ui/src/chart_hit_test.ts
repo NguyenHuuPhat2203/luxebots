@@ -1,5 +1,5 @@
 // What of a drawn chart is under the pointer: read off the elements Plotly made.
-import type { Picked, RawPoint, Spec } from "./chart.ts";
+import type { Picked, RawPoint, ChartSpec } from "./chart.ts";
 import {
   farFrom,
   type Frame,
@@ -59,7 +59,7 @@ export type Drawn = HTMLDivElement & {
   calcdata?: { i?: number; color?: string }[][];
 };
 
-const NEAR = 8; // px
+const HIT_RADIUS_PX = 8; // px
 const axisKey = (ref: string) => `${ref[0]}axis${ref.slice(1)}`;
 
 /** One side of a frame: an axis by its short name (`x2`), or the paper; null: a place Plotly alone knows (`x domain`). */
@@ -126,7 +126,7 @@ const holds = (r: DOMRect, e: Px, by = 0) =>
   e.y <= r.bottom + by;
 
 /** The part under `at` (the window's pixels) that is no point of the data: those Plotly names itself. */
-export function partAt(el: Drawn, spec: Spec, at: Px): Hit | null {
+export function partAt(el: Drawn, spec: ChartSpec, at: Px): Hit | null {
   const own = el.getBoundingClientRect();
   const p = { x: at.x - own.left, y: at.y - own.top };
   for (const mark of marksOf(spec).toReversed()) {
@@ -139,7 +139,7 @@ export function partAt(el: Drawn, spec: Spec, at: Px): Hit | null {
     }
     const f = frameOf(el, mark);
     const line = f ? outline(spec, mark, f) : [];
-    if (farFrom(p, line) > NEAR) continue;
+    if (farFrom(p, line) > HIT_RADIUS_PX) continue;
     const [xs, ys] = [line.map((q) => q.x + own.left), line.map((q) => q.y + own.top)];
     const sides = {
       left: Math.min(...xs),

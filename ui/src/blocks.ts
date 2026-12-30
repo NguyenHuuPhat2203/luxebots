@@ -1,12 +1,12 @@
 // What the transcript's tool blocks are made of: pure, no React and no DOM, so node checks it (tests/ui/blocks.test.ts).
 // `entries` turns the chat's items into what Log draws: a tool call, its result, its diff and its progress become one
 // `Block`; the rest of this file is the small readings the renderers share (state, clipping, trees, formatters).
-import type { ChannelMsg, JobView, TraceInput } from "../../src/core/wire.ts";
+import type { ChannelMessage, JobView, TraceInput } from "../../src/core/wire.ts";
 import { shownBy } from "./canvas_view.ts";
 import { diffStat, type Item, latestTool, subagentState } from "./feed.ts";
 import { count } from "./format.ts";
 import { TARGETS, toolInfo } from "./tool_table.ts";
-import type { RunState, Trace } from "./types.ts";
+import type { RunState, TraceMessage } from "./types.ts";
 
 /** A tool call's state: the `RunState`s, and `pending` (its arguments still stream in) and `warning` (done, with a caveat). `stopped`: its turn ended before it did, or the call says it was interrupted. */
 export type BlockState = RunState | "pending" | "warning";
@@ -14,16 +14,16 @@ export type BlockState = RunState | "pending" | "warning";
 /** One tool call: `row` is the first line it showed (the live argument stream, or the `tool_use`), `use` the settled call,
  *  `stream` the arguments still arriving, `result` the `tool_result` or `diff` the call ended in, `task` its progress line
  *  (a shell in the background, a subagent). `call` is the call's id; `at` unix s of the call. */
-export interface Block {
+export interface ToolBlock {
   type: "block";
   key: string;
   call: string;
   tool: string;
-  row: Trace;
-  use?: Trace;
-  stream?: Trace;
-  result?: Trace;
-  task?: Trace;
+  row: TraceMessage;
+  use?: TraceMessage;
+  stream?: TraceMessage;
+  result?: TraceMessage;
+  task?: TraceMessage;
   at?: number;
   parent: null;
   state: BlockState;
@@ -32,56 +32,56 @@ export interface Block {
 export interface ReadGroup {
   type: "reads";
   key: string;
-  blocks: Block[];
+  blocks: ToolBlock[];
 }
 /** `Agent` calls in a row by one agent (a lone call is a group of one). */
 export interface TaskGroup {
   type: "tasks";
   key: string;
-  blocks: Block[];
+  blocks: ToolBlock[];
 }
 /** The model's thinking: `live` while it streams, `ms` how long it took (null: not measured), `redacted` hidden by the provider. */
 export interface Thought {
   type: "thought";
   key: string;
-  row: Trace;
+  row: TraceMessage;
   text: string;
   live: boolean;
   ms: number | null;
   redacted: boolean;
 }
 /** What an agent did between two things it said: its tool calls and thoughts in a row, folded into one line. */
-export interface Steps {
+export interface FoldedCalls {
   type: "steps";
   key: string;
   role: string;
   /** unix s of the first one */
   at?: number;
   row?: number;
-  of: (Block | ReadGroup | Thought)[];
+  of: (ToolBlock | ReadGroup | Thought)[];
 }
 /** What the transcript draws, in order: an item (prose, human, gate, feature run…) or one of the entries made here. */
-export type Entry = Item | Block | ReadGroup | TaskGroup | Thought;
+export type Entry = Item | ToolBlock | ReadGroup | TaskGroup | Thought;
 
 /** The `input` of a trace, read as the shape the server sends (`TraceInput`): the one place that casts it. */
-export const inp = (t?: Trace): TraceInput => (t?.input ?? {}) as TraceInput;
-const argsOf = (t?: Trace) => (t?.input ?? {}) as Record<string, unknown>;
+export const traceInput = (t?: TraceMessage): TraceInput => (t?.input ?? {}) as TraceInput;
+const argsOf = (t?: TraceMessage) => (t?.input ?? {}) as Record<string, unknown>;
 
 /** Lines the live turn's own subagent progress and results already carry (`chatView` keeps them off the items). */
 export interface BlockContext {
-  tasks: ReadonlyMap<string, Trace>;
-  results: ReadonlyMap<string, Trace>;
+  tasks: ReadonlyMap<string, TraceMessage>;
+  results: ReadonlyMap<string, TraceMessage>;
 }
 
 /** How a call stands: failed on `is_error`; with a result done, unless it says it stopped or came back with a
  *  warning (a Grep or Glob without a hit, a cut answer, a timeout); without one pending while its arguments stream in,
  *  running while its turn runs (`running`), else stopped. An `Agent` call stands as its subagent does (`subagentState`). */
 function blockState(
-  b: Pick<Block, "tool" | "use" | "stream" | "result" | "task">,
+  b: Pick<ToolBlock, "tool" | "use" | "stream" | "result" | "task">,
   running: boolean,
 ): BlockState {
-  const r = inp(b.result);
-  if (r.is_error) return "failed";
+  const r = traceInput(b.result);
+  if (r.isError) return "failed";
   if (b.tool === "Agent") {
     const s = subagentState(b.task, b.result);
     return s === "running" ? "running" : s;
@@ -89,7 +89,7 @@ function blockState(
   if (b.result) {
     if (r.interrupted) return "stopped";
     const none = (b.tool === "Grep" && r.matches === 0) || (b.tool === "Glob" && r.files === 0);
-    return none || r.truncated || typeof r.timed_out_ms === "number" ? "warning" : "done";
+    return none || r.truncated || typeof r.timedOutMs === "number" ? "warning" : "done";
   }
   if (b.stream && !b.use) return "pending";
   return running ? "running" : "stopped";
@@ -110,11 +110,11 @@ const SHOWN: Record<string, true> = {
 export function entries(items: readonly Item[], live: boolean, ctx?: BlockContext): Entry[] {
   const lastHuman = items.findLastIndex((m) => !("rows" in m) && m.type === "human");
   const out: Entry[] = [];
-  const blocks = new Map<string, Block>();
-  const made: { b: Block; running: boolean }[] = [];
-  const make = (row: Trace, tool: string, i: number, call: string | null): Block => {
+  const blocks = new Map<string, ToolBlock>();
+  const made: { b: ToolBlock; running: boolean }[] = [];
+  const make = (row: TraceMessage, tool: string, i: number, call: string | null): ToolBlock => {
     const id = call || `o${row.id ?? i}`;
-    const b: Block = {
+    const b: ToolBlock = {
       type: "block",
       key: id,
       call: id,
@@ -141,15 +141,15 @@ export function entries(items: readonly Item[], live: boolean, ctx?: BlockContex
     }
     if (m.parent || m.kind === "rate_limit") return;
     const call = m.call ?? null;
-    if ((m.kind === "text" || m.kind === "delta") && inp(m).thinking) {
+    if ((m.kind === "text" || m.kind === "delta") && traceInput(m).thinking) {
       out.push({
         type: "thought",
         key: `th${m.id ?? `live${i}`}`,
         row: m,
         text: m.text,
         live: m.kind === "delta",
-        ms: inp(m).duration_ms ?? null,
-        redacted: !!inp(m).redacted,
+        ms: traceInput(m).durationMs ?? null,
+        redacted: !!traceInput(m).redacted,
       });
     } else if (m.kind === "tool_use" || (m.kind === "delta" && m.tool)) {
       const b = (call && blocks.get(call)) || make(m, m.tool ?? "", i, call);
@@ -180,8 +180,8 @@ export function entries(items: readonly Item[], live: boolean, ctx?: BlockContex
 
 /** The entries with each stretch of tool calls and thoughts of one agent made one `Steps`. Subagents keep their own card, and
  *  so does a figure once it is shown: it is what the human asked for, not a step on the way. */
-export function folded(es: readonly Entry[]): (Entry | Steps)[] {
-  const out: (Entry | Steps)[] = [];
+export function folded(es: readonly Entry[]): (Entry | FoldedCalls)[] {
+  const out: (Entry | FoldedCalls)[] = [];
   for (const e of es) {
     const step =
       "type" in e &&
@@ -210,7 +210,9 @@ export function folded(es: readonly Entry[]): (Entry | Steps)[] {
 }
 
 /** What a tool call is counted as in the line of a stretch of steps; "": not worth a word (a list kept, a shell looked at). */
-function deed(tool: string): "read" | "search" | "page" | "change" | "command" | "other" | "" {
+function stepKindOf(
+  tool: string,
+): "read" | "search" | "page" | "change" | "command" | "other" | "" {
   const t = toolInfo(tool);
   if (t?.edit || t?.view === "files") return "change";
   if (t?.view === "read") return "read";
@@ -221,11 +223,12 @@ function deed(tool: string): "read" | "search" | "page" | "change" | "command" |
 }
 
 /** A stretch of steps in one line: `Read 6 files, changed 2 files, ran 3 commands`, what failed last; `Thought` when it only thought. */
-export function stepsText(s: Pick<Steps, "of">): string {
+export function stepsText(s: Pick<FoldedCalls, "of">): string {
   const blocks = s.of.flatMap((e) =>
     e.type === "thought" ? [] : e.type === "reads" ? e.blocks : [e],
   );
-  const of = (kind: ReturnType<typeof deed>) => blocks.filter((b) => deed(b.tool) === kind);
+  const of = (kind: ReturnType<typeof stepKindOf>) =>
+    blocks.filter((b) => stepKindOf(b.tool) === kind);
   const files = (kind: "read" | "change") =>
     new Set(of(kind).map((b) => target(b.tool, argsOfBlock(b)) || b.key)).size;
   const parts = [
@@ -243,13 +246,13 @@ export function stepsText(s: Pick<Steps, "of">): string {
 }
 
 /** Two lines of one agent: a role may work on two tasks of a feature at once. */
-const sameAgent = (a: Trace, b: Trace): boolean =>
+const sameAgent = (a: TraceMessage, b: TraceMessage): boolean =>
   a.role === b.role && (a.task ?? null) === (b.task ?? null);
 
 /** Consecutive `Read` blocks, and consecutive `Agent` blocks, of one agent become one group each. */
 function grouped(es: Entry[]): Entry[] {
   const out: Entry[] = [];
-  const same = (a: Entry | undefined, tool: string, b: Block): a is Block =>
+  const same = (a: Entry | undefined, tool: string, b: ToolBlock): a is ToolBlock =>
     !!a && "type" in a && a.type === "block" && a.tool === tool && sameAgent(a.row, b.row);
   for (const e of es) {
     const last = out.at(-1);
@@ -274,32 +277,32 @@ function grouped(es: Entry[]): Entry[] {
 }
 
 /** Whether a block must draw again: only what it shows changed (the traces are the same objects until a line replaces them). */
-export const sameBlock = (a: Block, b: Block) =>
+export const blockLooksSame = (a: ToolBlock, b: ToolBlock) =>
   a.state === b.state &&
   a.use === b.use &&
   a.stream === b.stream &&
   a.result === b.result &&
   a.task === b.task;
 
-const sameBlocks = (a: readonly Block[], b: readonly Block[]) =>
-  a.length === b.length && a.every((x, i) => x.key === b[i].key && sameBlock(x, b[i]));
+const sameBlocks = (a: readonly ToolBlock[], b: readonly ToolBlock[]) =>
+  a.length === b.length && a.every((x, i) => x.key === b[i].key && blockLooksSame(x, b[i]));
 
 /** Whether a thought must draw again: `entries()` makes a new one on every run, so compare what it shows. */
 export const sameThought = (a: Thought, b: Thought) =>
   a.row === b.row && a.live === b.live && a.text.length === b.text.length && a.ms === b.ms;
 
 /** Whether a read group must draw again (its blocks are new arrays on every run). */
-export const sameReads = (a: { blocks: Block[] }, b: { blocks: Block[] }) =>
+export const sameReads = (a: { blocks: ToolBlock[] }, b: { blocks: ToolBlock[] }) =>
   sameBlocks(a.blocks, b.blocks);
 
 /** The same lines in the same order: the step lists are new arrays on every update, but their lines keep their identity. */
-const sameLines = (a: readonly Trace[] = [], b: readonly Trace[] = []) =>
+const sameLines = (a: readonly TraceMessage[] = [], b: readonly TraceMessage[] = []) =>
   a.length === b.length && a.every((m, i) => m === b[i]);
 
 type TaskProps = {
   id: string;
-  blocks: Block[];
-  steps: ReadonlyMap<string, Trace[]>;
+  blocks: ToolBlock[];
+  steps: ReadonlyMap<string, TraceMessage[]>;
   live: boolean;
 };
 
@@ -313,9 +316,11 @@ export const sameTasks = (a: TaskProps, b: TaskProps) =>
 
 /** Every row id inside an entry → the row the entry is drawn at (its `data-row`) and the blocks to open when a search
  *  hit or the jobs panel jumps to it. */
-export function rowIndex(es: readonly Entry[]): Map<number, { at: number; keys: string[] }> {
+export function entryIndexByRowId(
+  es: readonly Entry[],
+): Map<number, { at: number; keys: string[] }> {
   const out = new Map<number, { at: number; keys: string[] }>();
-  const add = (bs: Block[], at: number | undefined) => {
+  const add = (bs: ToolBlock[], at: number | undefined) => {
     if (at === undefined) return;
     const keys = bs.map((b) => b.key);
     for (const b of bs)
@@ -331,7 +336,7 @@ export function rowIndex(es: readonly Entry[]): Map<number, { at: number; keys: 
 }
 
 /** The lines of a text, without the empty one a trailing newline leaves. */
-export function linesOf(text: string): string[] {
+export function splitLines(text: string): string[] {
   const l = text.split(/\r?\n/);
   if (l.length > 0 && l[l.length - 1] === "") l.pop();
   return l;
@@ -339,7 +344,7 @@ export function linesOf(text: string): string[] {
 
 /** What shows of `lines`: at most `max` from the `edge` end (`head` keeps the first, `tail` the last); `hidden` = how many
  *  the clip left out. */
-export function clip<T>(lines: readonly T[], max: number, edge: "head" | "tail" = "head") {
+export function clipRows<T>(lines: readonly T[], max: number, edge: "head" | "tail" = "head") {
   if (lines.length <= max) return { shown: lines.slice(), hidden: 0 };
   return {
     shown: edge === "head" ? lines.slice(0, max) : lines.slice(lines.length - max),
@@ -348,7 +353,7 @@ export function clip<T>(lines: readonly T[], max: number, edge: "head" | "tail" 
 }
 
 /** 184 → `184ms`, 1200 → `1.2s`, 88000 → `1m28s`, 120000 → `2m00s`. */
-export function fmtDur(ms: number): string {
+export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
   if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`;
   const s = Math.round(ms / 1000);
@@ -400,7 +405,7 @@ export function partialInput(json: string): Record<string, unknown> {
 }
 
 /** The arguments of a call: the settled ones, or what has arrived so far. */
-export const argsOfBlock = (b: Block): Record<string, unknown> =>
+export const argsOfBlock = (b: ToolBlock): Record<string, unknown> =>
   b.use ? argsOf(b.use) : partialInput(b.stream?.text ?? "");
 
 /** `key="value", key=3`: a call's arguments on one line (a string in quotes). */
@@ -415,8 +420,8 @@ export function readRange(
   args: Record<string, unknown>,
   r: TraceInput,
 ): { from?: number; to?: number } {
-  if (r.from_line != null && r.lines != null && r.lines > 0)
-    return { from: r.from_line, to: r.from_line + r.lines - 1 };
+  if (r.fromLine != null && r.lines != null && r.lines > 0)
+    return { from: r.fromLine, to: r.fromLine + r.lines - 1 };
   const offset = typeof args.offset === "number" ? args.offset : undefined;
   const limit = typeof args.limit === "number" ? args.limit : undefined;
   if (offset === undefined && limit === undefined) return {};
@@ -433,7 +438,7 @@ export type GrepFile = { file: string; rows: { line: number; text: string }[] };
  *  (the files-only mode). */
 export function grepTree(text: string): GrepFile[] {
   const files = new Map<string, GrepFile>();
-  for (const l of linesOf(text)) {
+  for (const l of splitLines(text)) {
     if (!l.trim() || l === "--") continue;
     const m = /^(.+?):(\d+):(.*)$/.exec(l);
     const name = m ? m[1] : l;
@@ -461,7 +466,7 @@ export function treeRows(
     { gi, file: true, text: g.text, line: undefined as number | undefined },
     ...g.rows.map((r) => ({ gi, file: false, text: r.text, line: r.line })),
   ]);
-  const { shown, hidden } = clip(flat, max);
+  const { shown, hidden } = clipRows(flat, max);
   const last = hidden ? -1 : groups.length - 1;
   const rows: TreeRow[] = shown.map((r) => ({
     lead: r.file ? (r.gi === last ? "'- " : "|- ") : r.gi === last ? "   " : "|  ",
@@ -474,7 +479,7 @@ export function treeRows(
 
 /** Glob's output: one path a line. */
 export const globPaths = (text: string) =>
-  linesOf(text).filter((l) => l.trim() && !/^no files found/i.test(l.trim()));
+  splitLines(text).filter((l) => l.trim() && !/^no files found/i.test(l.trim()));
 
 /** A diff line: what it is, and its text. */
 export type DiffLine = { k: "hunk" | "add" | "del" | "ctx"; t: string };
@@ -482,7 +487,7 @@ export type DiffLine = { k: "hunk" | "add" | "del" | "ctx"; t: string };
 export function diffLines(text: string): DiffLine[] {
   const out: DiffLine[] = [];
   let body = false;
-  for (const l of linesOf(text)) {
+  for (const l of splitLines(text)) {
     if (l.startsWith("@@")) {
       body = true;
       out.push({ k: "hunk", t: l });
@@ -508,8 +513,13 @@ export function clipDiff(lines: readonly DiffLine[], max = 40, hunks = 8) {
 }
 
 /** An edit's file and the lines it adds and removes: what the server said (`file`, `add`, `del`), else read off the diff. */
-export function editStat(b: Block): { file: string; add: number; del: number; create: boolean } {
-  const r = inp(b.result);
+export function editStat(b: ToolBlock): {
+  file: string;
+  add: number;
+  del: number;
+  create: boolean;
+} {
+  const r = traceInput(b.result);
   const args = argsOfBlock(b);
   const read =
     b.result?.kind === "diff" && (r.file === undefined || r.add === undefined)
@@ -547,9 +557,9 @@ export const meterCount = (m: NonNullable<JobView["meter"]>) =>
 
 /** What a screen reader is told of a new message: a note, and the developer's finished words and the turn's result. The
  *  model's thinking is a `text` line too, and is never read out. */
-export function spoken(m: ChannelMsg): string | undefined {
+export function spoken(m: ChannelMessage): string | undefined {
   if (m.type === "notify") return m.text;
-  if (m.type !== "trace" || m.parent || inp(m).thinking) return undefined;
+  if (m.type !== "trace" || m.parent || traceInput(m).thinking) return undefined;
   return m.kind === "text" || m.kind === "result" ? `${m.role}: ${m.text}` : undefined;
 }
 
@@ -574,10 +584,15 @@ const SLOW = 5000; // a tool open this long shows its time
 
 /** A subagent's row, from its `Agent` block and the steps it ran (`parent` = the call). `live`: the chat's turn runs; a
  *  subagent with no progress line and no result of a turn that is over was stopped with it (a background one has a line). */
-export function taskRow(b: Block, steps: readonly Trace[], now: number, live: boolean): TaskRow {
+export function subagentRow(
+  b: ToolBlock,
+  steps: readonly TraceMessage[],
+  now: number,
+  live: boolean,
+): TaskRow {
   const args = argsOfBlock(b);
-  const t = inp(b.task);
-  const r = inp(b.result);
+  const t = traceInput(b.task);
+  const r = traceInput(b.result);
   const sub = subagentState(b.task, b.result);
   const state: RunState =
     sub === "running"
@@ -586,7 +601,7 @@ export function taskRow(b: Block, steps: readonly Trace[], now: number, live: bo
         : "stopped"
       : Object.hasOwn(BY_HAND, t.status ?? "")
         ? "stopped"
-        : sub === "failed" || r.is_error
+        : sub === "failed" || r.isError
           ? "failed"
           : "done";
   const start = b.at ? b.at * 1000 : undefined;
@@ -594,7 +609,7 @@ export function taskRow(b: Block, steps: readonly Trace[], now: number, live: bo
   const ms =
     state === "running"
       ? start && now - start
-      : (t.duration_ms ?? r.duration_ms ?? (start && end ? end * 1000 - start : undefined));
+      : (t.durationMs ?? r.durationMs ?? (start && end ? end * 1000 - start : undefined));
   const open = state === "running" ? latestTool(steps) : undefined;
   const said = b.result && !r.async && b.result.text ? b.result.text : (b.task?.text ?? "");
   return {
@@ -603,9 +618,9 @@ export function taskRow(b: Block, steps: readonly Trace[], now: number, live: bo
     name: typeof args.subagent_type === "string" ? args.subagent_type : "agent",
     desc: typeof args.description === "string" ? args.description : "",
     state,
-    tools: t.tool_uses ?? r.tool_uses ?? steps.filter((s) => s.kind === "tool_use").length,
+    tools: t.toolUses ?? r.toolUses ?? steps.filter((s) => s.kind === "tool_use").length,
     req: t.requests ?? r.requests,
-    tok: t.total_tokens ?? r.total_tokens,
+    tok: t.totalTokens ?? r.totalTokens,
     start,
     ms,
     tool: open && {
@@ -661,7 +676,7 @@ export function taskFooter(rows: readonly TaskRow[], now: number): string {
     [n("stopped"), "stopped"],
     [req, "req"],
   ].flatMap(([k, w]) => (k ? [`${k} ${w}`] : []));
-  if (starts.length) parts.push(fmtDur(last - first));
+  if (starts.length) parts.push(formatDuration(last - first));
   return parts.join(" - ");
 }
 
@@ -701,7 +716,7 @@ export function todoRows(todos: readonly Todo[], max = 8) {
 }
 
 /** 12600 → `12.3 KB`. */
-export const fmtBytes = (n: number) =>
+export const formatBytes = (n: number) =>
   n < 1024
     ? `${n} B`
     : n < 1024 ** 2
@@ -717,6 +732,6 @@ export function domainOf(url: string): string {
 }
 /** How many facts a `recall` found: its lines, none when it said nothing was recorded. */
 export const foundCount = (text: string) =>
-  /^nothing recorded/i.test(text.trim()) ? 0 : linesOf(text).filter((l) => l.trim()).length;
+  /^nothing recorded/i.test(text.trim()) ? 0 : splitLines(text).filter((l) => l.trim()).length;
 /** A line of a tool's answer without its list bullet (`- ` or `* `): the tree draws its own. */
 export const unbullet = (line: string) => line.replace(/^\s*[-*]\s+/, "");

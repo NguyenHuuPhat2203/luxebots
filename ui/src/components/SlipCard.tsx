@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { ChangeData, SlipMsg, SpecData } from "../../../src/core/wire.ts";
+import type { ChangeData, SlipMessage, SpecData } from "../../../src/core/wire.ts";
 import {
   type Answer,
   type Choice,
@@ -27,7 +27,7 @@ const changeNote = (d: ChangeData) =>
   [checksNote(d), ...(d.held.length > 0 ? [`Held for you: ${d.held.join("; ")}.`] : [])].join(" ");
 
 /** What a chat's developer left since the last approval: the files with their lines, the state of the checks. A file opens its diff in the Changes pane, where its lines take notes. */
-function ChangeBody({ slip }: { slip: SlipMsg }) {
+function ChangeBody({ slip }: { slip: SlipMessage }) {
   const d = changeOf(slip);
   const open = useOpenChangedFile();
   if (!d) return null;
@@ -64,7 +64,7 @@ function ChangeBody({ slip }: { slip: SlipMsg }) {
 }
 
 /** What a spec asks for or what a plan gives to whom, in short; the details hold the rest. */
-function PaperBody({ slip }: { slip: SlipMsg }) {
+function PaperBody({ slip }: { slip: SlipMessage }) {
   const tasks = planOf(slip);
   const criteria = criteriaOf(slip);
   if (!tasks.length && !criteria.length) return null;
@@ -84,7 +84,7 @@ function PaperBody({ slip }: { slip: SlipMsg }) {
 }
 
 /** The call a chat's developer waits to make: the tool and the first line of what it would do. */
-function ToolBody({ slip }: { slip: SlipMsg }) {
+function ToolBody({ slip }: { slip: SlipMessage }) {
   const d = toolOf(slip);
   if (!d) return null;
   return (
@@ -106,7 +106,7 @@ function ToolBody({ slip }: { slip: SlipMsg }) {
  *  (`onAnswer` answers the server's reason) the slip shows that reason and the editor stays open as it was, to correct and
  *  send again. In the transcript a gate is a GateRecord. */
 export default function SlipCard(p: {
-  slip: SlipMsg;
+  slip: SlipMessage;
   composerHasText: boolean; // the human has text in the composer
   fid?: string; // the feature the head names (`headFeature`): a gate docked from another chat's feature
   /** Says the card is being answered (`true`) or no longer is: a card being answered keeps the dock (`frontOf`). */

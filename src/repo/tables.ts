@@ -8,7 +8,7 @@ import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from "node:zlib"
 import type { Compressors, ParquetParsers } from "hyparquet";
 import { errorText } from "../std/compat.ts";
 import { CsvReader, separatorOf } from "../std/csv.ts";
-import { type Rows, Workbook, XlsxError } from "../std/xlsx.ts";
+import { type RowSink, Workbook, XlsxError } from "../std/xlsx.ts";
 import { eachRow, readSqlite, SQLITE } from "./sqlite.ts";
 
 /** What can be read as a table. */
@@ -30,7 +30,7 @@ const WIDE = 100;
 const STEP = 50_000;
 
 /** The rows from `from` on, `count` of them, of those handed to `add` one by one; the first is the columns' names. */
-class Page implements Rows {
+class PageCollector implements RowSink {
   readonly rows: string[][] = [];
   private names: string[] | null = null;
   private total = 0;
@@ -82,7 +82,7 @@ export async function readTable(
   count: number,
   sheet = "",
 ): Promise<Table | string> {
-  const page = new Page(from, count);
+  const page = new PageCollector(from, count);
   if (/\.parquet$/i.test(at)) return parquet(at, from, count);
   if (SQLITE.test(at)) return readSqlite(at, sheet, from, count);
   if (!/\.xls[xm]$/i.test(at))
@@ -100,7 +100,7 @@ export async function readTable(
 }
 
 /** Every row of a table goes to `rows`, the columns' names first (`sheet` as `readTable` takes it); a string says why they could not. */
-export async function readAll(at: string, rows: Rows, sheet = ""): Promise<string | null> {
+export async function readAll(at: string, rows: RowSink, sheet = ""): Promise<string | null> {
   if (SQLITE.test(at)) return eachRow(at, sheet, (row) => rows.add(row));
   if (/\.parquet$/i.test(at)) {
     for (let from = 0, total = 1; from < total; from += STEP) {
@@ -125,7 +125,7 @@ export async function readAll(at: string, rows: Rows, sheet = ""): Promise<strin
 }
 
 /** The rows of a CSV or TSV file go to `page`; a string says why they could not. */
-async function csv(at: string, page: Pick<Rows, "add">): Promise<string | null> {
+async function csv(at: string, page: Pick<RowSink, "add">): Promise<string | null> {
   let reader: CsvReader | null = null;
   for await (const chunk of createReadStream(at, { encoding: "utf-8", highWaterMark: 1 << 20 })) {
     let text = chunk as string;

@@ -46,4 +46,4 @@ export function useChatView(feed: Feed, selected: string) {
   return { ...view, fids, turnRuns, rows, agentCount, history, progress, feature, toStart, fresh };
 }
 
-export type ChatView = ReturnType<typeof useChatView>;
+export type ChatPaneView = ReturnType<typeof useChatView>;

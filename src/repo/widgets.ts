@@ -17,7 +17,7 @@ export interface OutputReader {
 }
 
 /** A CLI the module knows: the command that runs it, and what its output says so far. */
-interface Tool {
+interface CliReader {
   /** Prefixes a stat label another tool's stat shares. */
   name: string;
   cmd: RegExp;
@@ -46,7 +46,7 @@ function clean(raw: string): string {
 }
 
 /** `node --test`, `npm test`: the spec reporter's ✔ ✖ ﹣ lines and its `ℹ` summary. */
-function nodeTest(): Tool {
+function nodeTest(): CliReader {
   let pass = 0;
   let fail = 0;
   let skipped = 0;
@@ -54,7 +54,7 @@ function nodeTest(): Tool {
   let seen = false;
   let over = false; // the summary or the failing-tests list came: the lines before it were counted
   const suites: string[] = [];
-  const tool: Tool = {
+  const tool: CliReader = {
     name: "node",
     cmd: /\bnode\b.*--test\b|\bnpm\s+(?:run\s+)?test\b|\bnpm\s+t\b/,
     active: false,
@@ -109,12 +109,12 @@ function nodeTest(): Tool {
 }
 
 /** pytest: `-v` lines (`PASSED`), dot lines, `[ 45%]`, and the `== 3 failed, 120 passed in 4.20s ==` summary. */
-function pytest(): Tool {
+function pytest(): CliReader {
   const n = { passed: 0, failed: 0, skipped: 0, errors: 0 };
   let total: number | null = null;
   let pct: number | null = null;
   let seen = false;
-  const tool: Tool = {
+  const tool: CliReader = {
     name: "pytest",
     cmd: /\bpytest\b/,
     active: false,
@@ -168,10 +168,10 @@ function pytest(): Tool {
 }
 
 /** tsc and `npm run check`: `error TS` lines counted, and `Found N errors in ...` as the final word. */
-function tsc(): Tool {
+function tsc(): CliReader {
   let counted = 0;
   let found: number | null = null;
-  const tool: Tool = {
+  const tool: CliReader = {
     name: "tsc",
     cmd: /\btsc\b|\bnpm\s+run\s+check\b/,
     active: false,
@@ -199,9 +199,9 @@ function tsc(): Tool {
 }
 
 /** biome: `Checked N files`, then `Found N errors.` and `Found N warnings.`. */
-function biome(): Tool {
+function biome(): CliReader {
   const got = new Map<string, string>();
-  const tool: Tool = {
+  const tool: CliReader = {
     name: "biome",
     cmd: /\bbiome\b|\bnpm\s+run\s+lint\b/,
     active: false,
@@ -225,9 +225,9 @@ function biome(): Tool {
 }
 
 /** ruff: `All checks passed!`, or the rule lines and `Found N errors.`. */
-function ruff(): Tool {
+function ruff(): CliReader {
   let errors: number | null = null;
-  const tool: Tool = {
+  const tool: CliReader = {
     name: "ruff",
     cmd: /\bruff\b/,
     active: false,
@@ -248,9 +248,9 @@ function ruff(): Tool {
 }
 
 /** eslint: `✖ N problems (E errors, W warnings)`. */
-function eslint(): Tool {
+function eslint(): CliReader {
   let sum: RegExpExecArray | null = null;
-  const tool: Tool = {
+  const tool: CliReader = {
     name: "eslint",
     cmd: /\beslint\b/,
     active: false,
@@ -274,9 +274,9 @@ function eslint(): Tool {
 }
 
 /** vite build: `✓ N modules transformed.` and `✓ built in 3.41s`. */
-function vite(): Tool {
+function vite(): CliReader {
   let modules: string | null = null;
-  const tool: Tool = {
+  const tool: CliReader = {
     name: "vite",
     cmd: /\bvite\b/,
     active: false,
@@ -295,7 +295,7 @@ function vite(): Tool {
   return tool;
 }
 
-function read(command: string, fallback: boolean): OutputReader {
+function outputReader(command: string, fallback: boolean): OutputReader {
   const [nodeT, pytestT, tscT, biomeT, ruffT, eslintT, viteT] = [
     nodeTest(),
     pytest(),
@@ -307,9 +307,9 @@ function read(command: string, fallback: boolean): OutputReader {
   ];
   const tools = [nodeT, pytestT, tscT, biomeT, ruffT, eslintT, viteT];
   // the tools the command names, in its order; a tool whose output shows up later joins after them
-  const order: Tool[] = tools
+  const order: CliReader[] = tools
     .map((t) => ({ t, at: t.cmd.exec(command)?.index }))
-    .filter((x): x is { t: Tool; at: number } => x.at !== undefined)
+    .filter((x): x is { t: CliReader; at: number } => x.at !== undefined)
     .sort((a, b) => a.at - b.at)
     .map((x) => x.t);
   for (const t of order) t.active = true;
@@ -317,7 +317,7 @@ function read(command: string, fallback: boolean): OutputReader {
   let lines = 0;
   let last = "";
   let stage = "";
-  let linter: Tool | undefined; // the linter whose output a bare `Found N errors.` follows
+  let linter: CliReader | undefined; // the linter whose output a bare `Found N errors.` follows
 
   function take(l: string): void {
     lines++;
@@ -381,12 +381,12 @@ function read(command: string, fallback: boolean): OutputReader {
 
 /** A reader for `command`: the known CLIs it recognises plus the fallback (`lines N`, last line). */
 export function reader(command: string): OutputReader {
-  return read(command, true);
+  return outputReader(command, true);
 }
 
 /** What a finished output says, or null when no known CLI is in it (no fallback for a finished one). */
 export function viewOf(command: string, output: string): JobView | null {
-  const r = read(command, false);
+  const r = outputReader(command, false);
   r.feed(output.endsWith("\n") ? output : `${output}\n`);
   return r.view();
 }

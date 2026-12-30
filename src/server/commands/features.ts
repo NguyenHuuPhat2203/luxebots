@@ -2,7 +2,7 @@
 import type { Context } from "../../chat/context.ts";
 import { ASK_ONLY } from "../../chat/seats.ts";
 import type { Toolkit } from "../../core/domain.ts";
-import { FILE, Flow, gateKey } from "../../core/flow.ts";
+import { CHECKS_FILE, Flow, gateKey } from "../../core/flow.ts";
 import { FLOWS_OFF } from "../../orchestrator/orchestrator.ts";
 import { State, waitingGate } from "../../orchestrator/state.ts";
 import {
@@ -13,10 +13,10 @@ import {
   kindOf,
   type SlipAnswer,
 } from "../slips.ts";
-import { type Asked, type Part, partition, type Say } from "./part.ts";
+import { type CommandCall, type Part, partition, type Say } from "./part.ts";
 
 /** What the funnel says of an answer, as the words of the reply. */
-async function said(done: AnswerResult, say: Say, fid = ""): Promise<void> {
+async function replyWith(done: AnswerResult, say: Say, fid = ""): Promise<void> {
   if ("error" in done) await say(done.error);
   else await say(fid ? `feature ${fid} ${done.note}` : done.note);
 }
@@ -26,11 +26,11 @@ async function said(done: AnswerResult, say: Say, fid = ""): Promise<void> {
  * slip's key in this chat); without one it means the chat's tool call waiting to run, else
  * its change waiting to be decided, else the chat's only waiting gate.
  */
-async function gate(
+async function answerWaitingSlip(
   host: Answering,
   verb: "approve" | "reject",
   arg: string,
-  { chat, kit, say }: Pick<Asked, "chat" | "kit" | "say">,
+  { chat, kit, say }: Pick<CommandCall, "chat" | "kit" | "say">,
 ): Promise<void> {
   const { orch } = host;
   const approved = verb === "approve";
@@ -57,11 +57,11 @@ async function gate(
     !approved && kit?.readonly === true && !orch.remote && kindOf(host, chat, key) === "change";
   if (named && kindOf(host, chat, first) !== null) {
     if (redo(first)) return say(ASK_ONLY);
-    return said(await answer(host, chat, first, reply), say);
+    return replyWith(await answer(host, chat, first, reply), say);
   }
   if (!named && slip !== null) {
     if (redo(slip)) return say(ASK_ONLY);
-    return said(await answer(host, chat, slip, reply), say);
+    return replyWith(await answer(host, chat, slip, reply), say);
   }
   if (named && slip !== null && !orch.featureIds().includes(first)) {
     // `/approve <word>`: no feature, no slip: do not answer a flow question the chat did not ask
@@ -78,7 +78,7 @@ async function gate(
   if (!orch.flowsOn) return say(FLOWS_OFF);
   const at = waitingGate(orch.feature(fid));
   if (at === null) return say(`feature ${fid} is not waiting at a gate`);
-  await said(await answer(host, fid, gateKey(at[0], at[1]), reply), say, fid);
+  await replyWith(await answer(host, fid, gateKey(at[0], at[1]), reply), say, fid);
 }
 
 /** `/flow`: the flows the repo declares. `/flow <name> <request>`: a feature on one. */
@@ -100,7 +100,7 @@ async function flow(
     }
     const lines = [...flows].map(([n, f]) => `- ${n}: ${f}`).join("\n");
     await say(
-      `flows (declared in ${FILE}; \`/flow <name> <request>\` starts a feature` +
+      `flows (declared in ${CHECKS_FILE}; \`/flow <name> <request>\` starts a feature` +
         ` on one):\n${lines}`,
     );
   } else if (kit?.readonly) {
@@ -119,8 +119,8 @@ export function featureCommands(
   reset: (channel: string) => void,
 ): Part {
   return {
-    "/approve": (arg, call) => gate(host, "approve", arg, call),
-    "/reject": (arg, call) => gate(host, "reject", arg, call),
+    "/approve": (arg, call) => answerWaitingSlip(host, "approve", arg, call),
+    "/reject": (arg, call) => answerWaitingSlip(host, "reject", arg, call),
     "/flow": (arg, { chat, kit, say }) => flow(host, arg, chat, kit, say),
     "/retry": async (arg, { chat, say }) => {
       const { orch } = host;

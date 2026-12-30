@@ -1,8 +1,8 @@
 /** The people Slack's bot talks to: the name Slack gives each, the DM each has with the bot, and the images they attach. */
-import { asImageType, type Image } from "../../core/domain.ts";
+import { type Attachment, asImageType } from "../../core/domain.ts";
 import type { WebApi } from "../../integrations/slack_bot.ts";
-import { isOSError, type Json, OSError } from "../../std/compat.ts";
-import { MAX_IMAGE_BYTES, MAX_IMAGES } from "../images.ts";
+import { isOSError, type Json, OperatingSystemError } from "../../std/compat.ts";
+import { MAX_ATTACHMENTS, MAX_IMAGE_BYTES } from "../images.ts";
 import type { SFile } from "./slack_channels.ts";
 
 export class SlackPeople {
@@ -58,17 +58,19 @@ export class SlackPeople {
   }
 
   /** The images among `files`, downloaded (a guest takes `MAX_IMAGES` at most); one too large is refused in words. */
-  async images(files: readonly SFile[], guest: boolean): Promise<Image[]> {
-    const out: Image[] = [];
-    const most = guest ? MAX_IMAGES : Number.POSITIVE_INFINITY;
+  async images(files: readonly SFile[], guest: boolean): Promise<Attachment[]> {
+    const out: Attachment[] = [];
+    const most = guest ? MAX_ATTACHMENTS : Number.POSITIVE_INFINITY;
     for (const f of files) {
       if (out.length >= most) break;
-      const media_type = asImageType(f.mimetype);
-      if (media_type === null || !f.url_private_download) continue;
-      if ((f.size ?? 0) > MAX_IMAGE_BYTES) throw new OSError("an image of 5 MB at most, please");
+      const mediaType = asImageType(f.mimetype);
+      if (mediaType === null || !f.url_private_download) continue;
+      if ((f.size ?? 0) > MAX_IMAGE_BYTES)
+        throw new OperatingSystemError("an image of 5 MB at most, please");
       const raw = await this.api().download(f.url_private_download, undefined, MAX_IMAGE_BYTES);
-      if (raw.byteLength > MAX_IMAGE_BYTES) throw new OSError("an image of 5 MB at most, please");
-      out.push({ media_type, data: Buffer.from(raw).toString("base64") });
+      if (raw.byteLength > MAX_IMAGE_BYTES)
+        throw new OperatingSystemError("an image of 5 MB at most, please");
+      out.push({ mediaType, data: Buffer.from(raw).toString("base64") });
     }
     return out;
   }

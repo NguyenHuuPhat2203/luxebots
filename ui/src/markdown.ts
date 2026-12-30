@@ -12,12 +12,12 @@ export type Inline =
   | { t: "page"; page: number; near: string[]; v: string };
 
 export type Align = "left" | "center" | "right" | null;
-export type Item = { check: boolean | null; c: Inline[]; blocks: Block[] };
-export type Block =
+export type ListItem = { check: boolean | null; c: Inline[]; blocks: MarkdownBlock[] };
+export type MarkdownBlock =
   | { t: "heading"; level: number; c: Inline[] }
   | { t: "p"; c: Inline[] }
-  | { t: "list"; ordered: boolean; start: number; items: Item[] }
-  | { t: "quote"; blocks: Block[] }
+  | { t: "list"; ordered: boolean; start: number; items: ListItem[] }
+  | { t: "quote"; blocks: MarkdownBlock[] }
   | { t: "code"; lang: string; v: string }
   | { t: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
   | { t: "hr" };
@@ -33,7 +33,7 @@ const TARGET = /^\(\s*<?((?:[^\s()<>]|\([^\s()]*\))*)>?(?:\s+"[^"]*")?\s*\)/;
 const indentOf = (l: string) => l.length - l.trimStart().length;
 
 /** The blocks of a Markdown text (CRLF welcome). */
-export function parse(md: string): Block[] {
+export function parseMarkdown(md: string): MarkdownBlock[] {
   return blocks(md.replace(/\r\n?/g, "\n").split("\n"));
 }
 
@@ -53,8 +53,8 @@ const startsBlock = (lines: string[], i: number) =>
   ITEM.test(lines[i]) ||
   isTableStart(lines, i);
 
-function blocks(lines: string[]): Block[] {
-  const out: Block[] = [];
+function blocks(lines: string[]): MarkdownBlock[] {
+  const out: MarkdownBlock[] = [];
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -120,11 +120,11 @@ const closes = (line: string, mark: string) => {
 };
 
 /** One list starting at `lines[i]`; pushes it to `out` and returns the index after it. */
-function list(lines: string[], from: number, out: Block[]): number {
+function list(lines: string[], from: number, out: MarkdownBlock[]): number {
   const first = ITEM.exec(lines[from]) as RegExpExecArray;
   const ind = first[1].length;
   const ordered = /\d/.test(first[2]);
-  const items: Item[] = [];
+  const items: ListItem[] = [];
   let i = from;
   while (i < lines.length) {
     const m = ITEM.exec(lines[i]);
@@ -263,7 +263,7 @@ export function inline(s: string): Inline[] {
         continue;
       }
       flush();
-      out.push({ t: "image", src: m[1], alt: plain(inline(s.slice(i + 2, close))) });
+      out.push({ t: "image", src: m[1], alt: inlineText(inline(s.slice(i + 2, close))) });
       i = close + 1 + m[0].length;
     } else if (c === "[") {
       const close = bracketEnd(s, i);
@@ -291,7 +291,8 @@ export function inline(s: string): Inline[] {
     ) {
       let url = /^\S+/.exec(s.slice(i))?.[0] as string;
       url = url.replace(/[<>*_~]+$|[.,;:!?'"]+$/g, "");
-      for (; url.endsWith(")") && count(url, ")") > count(url, "("); ) url = url.slice(0, -1);
+      for (; url.endsWith(")") && occurrences(url, ")") > occurrences(url, "("); )
+        url = url.slice(0, -1);
       flush();
       out.push({ t: "link", href: url, c: [{ t: "text", v: url }] });
       i += url.length;
@@ -321,10 +322,10 @@ export function inline(s: string): Inline[] {
   return out;
 }
 
-const count = (s: string, ch: string) => s.split(ch).length - 1;
+const occurrences = (s: string, ch: string) => s.split(ch).length - 1;
 
 /** The words of inline nodes, without a link's label. */
-export const plain = (nodes: Inline[]): string =>
+export const inlineText = (nodes: Inline[]): string =>
   nodes
     .map((n) =>
       n.t === "text" || n.t === "code" || n.t === "page"
@@ -333,7 +334,7 @@ export const plain = (nodes: Inline[]): string =>
           ? n.alt
           : n.t === "link"
             ? ""
-            : plain(n.c),
+            : inlineText(n.c),
     )
     .join("");
 
@@ -354,5 +355,5 @@ export function linkHost(href: string, label: Inline[]): string | null {
     return null;
   }
   const names = new RegExp(`(?<![\\w-])${host.replace(/[.[\]]/g, "\\$&")}(?![\\w-]|\\.\\w)`);
-  return names.test(plain(label).toLowerCase()) ? null : host;
+  return names.test(inlineText(label).toLowerCase()) ? null : host;
 }

@@ -13,9 +13,9 @@ import {
   newTraceEvent,
   planFromDict,
   Role,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
-import { FILE, HoldRules } from "../src/core/flow.ts";
+import { CHECKS_FILE, HoldRules } from "../src/core/flow.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import {
   type AskHuman,
@@ -37,21 +37,28 @@ import { Retro } from "../src/reports/retro.ts";
 import { featureCommands } from "../src/server/commands/features.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { retroCommands } from "../src/server/commands/retro.ts";
-import { answeringOf, contextFor, lobbyDeps, newLobby, tmpDir, WEB } from "./support/helpers.ts";
+import {
+  answeringOf,
+  contextFor,
+  lobbyDeps,
+  newLobby,
+  tmpDir,
+  WEB_OWNER_CALL,
+} from "./support/helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
 
 const SPEC = {
   title: "Export",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 const TASK = {
   id: "api",
   role: "software-engineer",
   instruction: "api",
-  depends_on: [],
+  dependsOn: [],
   files: ["api.py"],
 };
 const CHANGE = { status: "changed", summary: "done" };
@@ -61,8 +68,8 @@ const RED = [{ name: "tests", ok: false, output: "1 failed" }];
 const GREEN = [{ name: "tests", ok: true, output: "2 passed" }];
 const FLOW = '[flows.docs]\nabout = "docs only"\nsteps = ["code", "plan"]\ngates = ["done"]\n';
 
-const result = (session_id: string, structured: unknown): BrainResult =>
-  newBrainResult({ session_id, text: "", structured });
+const result = (sessionId: string, structured: unknown): BrainResult =>
+  newBrainResult({ sessionId, text: "", structured });
 
 /**
  * A coder writes its files the way Claude Code's file tools do: the PreToolUse hook
@@ -78,12 +85,12 @@ class Writing extends FakeBrain {
     this.writes = writes;
   }
 
-  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
-    if (request.before_write) {
+  override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
+    if (request.beforeWrite) {
       const files = this.writes.shift() ?? {};
       for (const [i, [name, text]] of Object.entries(files).entries()) {
         const file = path.join(this.repo, name);
-        request.before_write(file);
+        request.beforeWrite(file);
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, text, "utf-8");
         trace?.(
@@ -110,7 +117,7 @@ function changed(
   change: Record<string, unknown> = {},
 ) {
   const out = { ...CHANGE, ...change, files: [...files], checks: results };
-  const payload = { role: Role.SOFTWARE_ENGINEER, task_id: "api", output: out, cost_usd: 0.0 };
+  const payload = { role: Role.SOFTWARE_ENGINEER, taskId: "api", output: out, costUsd: 0.0 };
   return newEvent("F", EventKind.AGENT_FINISHED, { ...payload, auto });
 }
 
@@ -130,10 +137,10 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
     assert.ok(ask.gate === Gate.CHANGE && ask.text.includes("- tests: FAILED\n  1 failed"));
     // The slip names what every run of the task wrote, not only the last one.
     assert.deepEqual(f.changes.get("api")?.files, ["api.py", "test_api.py"]);
-    assert.deepEqual(f.check_failed, ["tests", "tests", "tests"]);
+    assert.deepEqual(f.checkFailed, ["tests", "tests", "tests"]);
 
     // Sent back by the human: nothing waits (an approve now would pass the old change).
-    const rejected = { gate: Gate.CHANGE, task_id: "api", reason: "no" };
+    const rejected = { gate: Gate.CHANGE, taskId: "api", reason: "no" };
     step(f, newEvent("F", EventKind.REJECTED, rejected));
     assert.deepEqual(waitingGates(f), []);
     [ask] = step(f, changed(GREEN)) as AskHuman[]; // green, but the repo did not opt in: the gate stays
@@ -147,7 +154,7 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
     assert.deepEqual(f.decisions, [
       {
         gate: "change",
-        task_id: "api",
+        taskId: "api",
         approved: true,
         reason: "checks passed: tests",
         by: "checks",
@@ -177,7 +184,7 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
     assert.deepEqual(rules.held(["src/auth.py", "api.py"]), []); // auth/ is a folder from the root
     const dir = tmpDir();
     mkdirSync(path.join(dir, ".luxebots"));
-    writeFileSync(path.join(dir, FILE), '[change_gate]\npaths = "auth/"\n', "utf-8");
+    writeFileSync(path.join(dir, CHECKS_FILE), '[change_gate]\npaths = "auth/"\n', "utf-8");
     assert.throws(() => checks.load(dir), /change_gate\.paths/); // not each letter of a string
 
     // Green, and the repo lets green changes through: held all the same, with why.
@@ -214,7 +221,7 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
       newEvent("F", EventKind.REQUESTED, { request: "fix the 500", flow }),
     ) as RunAgent[];
     assert.ok(plan.role === Role.TECH_LEAD && plan.instruction.includes("fix the 500")); // no spec step
-    const planned = { role: Role.TECH_LEAD, output: { tasks: [TASK] }, cost_usd: 0.0 };
+    const planned = { role: Role.TECH_LEAD, output: { tasks: [TASK] }, costUsd: 0.0 };
     const [ask0] = step(f, newEvent("F", EventKind.AGENT_FINISHED, planned)) as AskHuman[];
     assert.equal(ask0.gate, Gate.PLAN);
     step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.PLAN }));
@@ -233,19 +240,17 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
       owner: "software-engineer",
     };
     const found = { findings: [bug], unverified: [], summary: "broken" };
-    const review = { role: Role.QUALITY_ASSURANCE, cost_usd: 0.0 };
+    const review = { role: Role.QUALITY_ASSURANCE, costUsd: 0.0 };
     // No bugs gate either: the fix round starts by itself.
     const [note2, , fix] = step(
       f,
       newEvent("F", EventKind.AGENT_FINISHED, { ...review, output: found }),
     ) as [Notify, DropUndo, RunAgent];
-    assert.ok(
-      note2.text.includes("keeps no bugs gate") && fix.task_id === "fix1-software-engineer",
-    );
+    assert.ok(note2.text.includes("keeps no bugs gate") && fix.taskId === "fix1-software-engineer");
     const fixed = {
       role: Role.SOFTWARE_ENGINEER,
-      task_id: fix.task_id,
-      cost_usd: 0.0,
+      taskId: fix.taskId,
+      costUsd: 0.0,
       output: { ...CHANGE, files: [] },
     };
     const after = step(f, newEvent("F", EventKind.AGENT_FINISHED, fixed));
@@ -281,7 +286,7 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
     step(h, changed([]));
     const [done2] = step(
       h,
-      newEvent("F", EventKind.APPROVED, { gate: Gate.CHANGE, task_id: "api" }),
+      newEvent("F", EventKind.APPROVED, { gate: Gate.CHANGE, taskId: "api" }),
     ) as AskHuman[];
     assert.ok(done2.gate === Gate.DONE && done2.text.includes("The docs flow has no review"));
   }
@@ -291,7 +296,7 @@ function toml(repo: string, code: string, auto = false): void {
   mkdirSync(path.join(repo, ".luxebots"));
   const argv = JSON.stringify([NODE, "-e", code]);
   const text = `auto_approve_change = ${auto}\n[checks.tests]\nrun = ${argv}\n`;
-  writeFileSync(path.join(repo, FILE), text, "utf-8");
+  writeFileSync(path.join(repo, CHECKS_FILE), text, "utf-8");
 }
 
 test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declared_flow_and_holds_a_change_to_a_held_path", async () => {
@@ -302,8 +307,8 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
      */
     const tmp = tmpDir();
     toml(tmp, "console.log('2 passed')", true);
-    const res = (session_id: string, structured: unknown) =>
-      newBrainResult({ session_id, text: "", structured, cost_usd: 0.1 });
+    const res = (sessionId: string, structured: unknown) =>
+      newBrainResult({ sessionId, text: "", structured, costUsd: 0.1 });
     const brain = new FakeBrain(
       res("s-ba", SPEC),
       res("s-plan", { tasks: [TASK] }),
@@ -337,15 +342,15 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
   {
     const tmp = tmpDir();
     mkdirSync(path.join(tmp, ".luxebots"));
-    writeFileSync(path.join(tmp, FILE), FLOW, "utf-8");
+    writeFileSync(path.join(tmp, CHECKS_FILE), FLOW, "utf-8");
     const brain = new FakeBrain(
       newBrainResult({
-        session_id: "s-plan",
+        sessionId: "s-plan",
         text: "",
         structured: { tasks: [TASK] },
-        cost_usd: 0.1,
+        costUsd: 0.1,
       }),
-      newBrainResult({ session_id: "s-se", text: "", structured: CHANGE, cost_usd: 0.1 }),
+      newBrainResult({ sessionId: "s-se", text: "", structured: CHANGE, costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
@@ -382,7 +387,7 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
       ],
       say,
     );
-    const web = { ...WEB, chat: "web:1" };
+    const web = { ...WEB_OWNER_CALL, chat: "web:1" };
 
     await cmds.run("/flow", web);
     await cmds.run("/flow nope fix the README", web);
@@ -411,7 +416,7 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
     const declared =
       `auto_approve_change = true\n[checks.tests]\nrun = ${argv}\n` +
       '[change_gate]\npaths = ["auth/"]\n';
-    writeFileSync(path.join(tmp, FILE), declared, "utf-8");
+    writeFileSync(path.join(tmp, CHECKS_FILE), declared, "utf-8");
     const brain = new Writing(
       tmp,
       [{ "auth/login.py": "token = 1  # noqa: S105\n" }],

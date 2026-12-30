@@ -1,11 +1,11 @@
 // The Inbox card of the Connections tab: the owner's mailboxes, how the digest runs, the senders to skip.
 import type { InboxStatus, MailboxKind } from "../../../src/core/wire.ts";
 import { money } from "../format.ts";
-import { type Run, TabStatus, useCard, useLock, useRun } from "../shared.tsx";
+import { type CardAction, TabStatus, useCard, useLock, useRun } from "../shared.tsx";
 import { MAILBOX_NAMES as NAMES } from "../types.ts";
 import FieldForm from "./FieldForm.tsx";
 
-type Section = { data: InboxStatus; ctl: Run };
+type Section = { data: InboxStatus; ctl: CardAction };
 
 const forget = (q: string) => `${q} Its mail and sign-in are forgotten.`;
 const has = (data: InboxStatus, k: MailboxKind) => data.mailboxes.some((m) => m.kind === k);
@@ -100,14 +100,14 @@ function Digest({ data, ctl, fetchInbox }: Section & { fetchInbox: () => void })
       <dl className="facts">
         <dt>Digest</dt>
         <dd>
-          {data.digest_at}, checked every {Math.round(data.interval_s / 60)} min
+          {data.digestAt}, checked every {Math.round(data.intervalS / 60)} min
         </dd>
         <dt>Keeps mail</dt>
-        <dd>{data.keep_days} days</dd>
+        <dd>{data.keepDays} days</dd>
         <dt>Slack</dt>
         <dd>{data.slack ? "on" : "off"}</dd>
         <dt>Cost</dt>
-        <dd>{money(data.cost_usd, 3)}</dd>
+        <dd>{money(data.costUsd, 3)}</dd>
       </dl>
       <div className="row">
         <button

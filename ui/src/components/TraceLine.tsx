@@ -1,12 +1,12 @@
 import { memo, useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar.tsx";
-import { fmtDur } from "../blocks.ts";
+import { formatDuration } from "../blocks.ts";
 import { resultInput } from "../feed.ts";
 import { money, roleName } from "../format.ts";
 import Face from "./Face.tsx";
 import Icon from "./Icon.tsx";
 import Markdown from "./Markdown.tsx";
-import type { Trace } from "../types.ts";
+import type { TraceMessage } from "../types.ts";
 
 const Role = ({ r }: { r: string }) => <span className={`role r-${r}`}>{r}</span>;
 
@@ -59,7 +59,7 @@ function CopyButton({ text }: { text: string }) {
 
 /** An agent's words: Markdown with no box. `head` puts a small face and the role above it (inside a card; the chat's own
  *  lines have a `Speaker`); hovering it shows a button that copies the Markdown as written. A streaming one has no button. */
-export function Prose({ m, head }: { m: Trace; head: boolean }) {
+export function Prose({ m, head }: { m: TraceMessage; head: boolean }) {
   const live = m.kind === "delta";
   return (
     <div className={live ? "msg live" : "msg"} data-row={m.id}>
@@ -79,7 +79,7 @@ export function Prose({ m, head }: { m: Trace; head: boolean }) {
 
 /** One line that stands alone: a subagent's words inside its card, or the turn's end (cost and time, or why it failed).
  *  Tool calls are blocks (`BlockView`), not lines. */
-function Transcript({ m }: { m: Trace }) {
+function Transcript({ m }: { m: TraceMessage }) {
   switch (m.kind) {
     case "text":
       return (
@@ -97,15 +97,15 @@ function Transcript({ m }: { m: Trace }) {
     case "result": {
       const info = resultInput(m);
       const meta = [
-        info.cost_usd != null && money(info.cost_usd, 3),
-        info.duration_ms != null && fmtDur(info.duration_ms),
+        info.costUsd != null && money(info.costUsd, 3),
+        info.durationMs != null && formatDuration(info.durationMs),
       ]
         .filter(Boolean)
         .join(" · ");
       return (
-        <div className={info.is_error ? "turn-end err" : "turn-end"} data-row={m.id}>
-          {info.is_error && <Icon name="circle-x" />}
-          {info.is_error || !meta ? m.text : meta}
+        <div className={info.isError ? "turn-end err" : "turn-end"} data-row={m.id}>
+          {info.isError && <Icon name="circle-x" />}
+          {info.isError || !meta ? m.text : meta}
         </div>
       );
     }

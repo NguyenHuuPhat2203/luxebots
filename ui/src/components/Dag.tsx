@@ -2,7 +2,7 @@ import { memo } from "react";
 import { agentInput, agentName, resultInput, subagentState, taskInput } from "../feed.ts";
 import type { TaskSummary } from "../../../src/core/wire.ts";
 import { money, tokens } from "../format.ts";
-import type { RunState, Trace } from "../types.ts";
+import type { RunState, TraceMessage } from "../types.ts";
 
 const W = 190,
   H = 34,
@@ -15,7 +15,7 @@ export type Node = {
   role: string;
   label?: string;
   meta?: string;
-  depends_on: string[];
+  dependsOn: string[];
   status: TaskSummary["status"] | RunState;
 };
 
@@ -26,7 +26,7 @@ function layout(nodes: Node[]) {
     const known = col.get(id);
     if (known !== undefined) return known;
     const t = nodes.find((x) => x.id === id);
-    const d = t?.depends_on.length ? 1 + Math.max(...t.depends_on.map(depth)) : 0;
+    const d = t?.dependsOn.length ? 1 + Math.max(...t.dependsOn.map(depth)) : 0;
     col.set(id, d);
     return d;
   };
@@ -67,7 +67,7 @@ function DagView({ nodes }: { nodes: Node[] }) {
         </marker>
       </defs>
       {nodes.flatMap((t) =>
-        t.depends_on.map((d) => {
+        t.dependsOn.map((d) => {
           const a = pos.get(d),
             b = pos.get(t.id);
           if (!a || !b) return null;
@@ -111,10 +111,10 @@ function DagView({ nodes }: { nodes: Node[] }) {
  *  Per-subagent usage comes from the CLI's task messages (tokens, time); USD is the turn's
  *  total split by tokens (≈), since the CLI prices the turn as a whole. */
 export const LeadDag = memo(function LeadDag(p: {
-  calls: Trace[];
-  tasks: Map<string, Trace>;
-  results: Map<string, Trace>;
-  turn?: Trace;
+  calls: TraceMessage[];
+  tasks: Map<string, TraceMessage>;
+  results: Map<string, TraceMessage>;
+  turn?: TraceMessage;
   busy: boolean;
 }) {
   if (!p.calls.length) return null;
@@ -123,7 +123,7 @@ export const LeadDag = memo(function LeadDag(p: {
     {
       id: "developer",
       role: "software-engineer",
-      depends_on: [],
+      dependsOn: [],
       status: p.busy ? "running" : "done",
       meta: p.turn ? p.turn.text : "thinking…",
     },
@@ -135,15 +135,15 @@ export const LeadDag = memo(function LeadDag(p: {
     const u = taskInput(task);
     const state = subagentState(task, p.results.get(c.call));
     const parts: string[] = [];
-    if (u.total_tokens) parts.push(`${tokens(u.total_tokens)} tok`);
-    if (u.duration_ms) parts.push(`${Math.round(u.duration_ms / 1000)}s`);
-    if (u.total_tokens && turnCost.cost_usd && turnCost.tokens)
-      parts.push(`≈${money((turnCost.cost_usd * u.total_tokens) / turnCost.tokens, 3)}`);
+    if (u.totalTokens) parts.push(`${tokens(u.totalTokens)} tok`);
+    if (u.durationMs) parts.push(`${Math.round(u.durationMs / 1000)}s`);
+    if (u.totalTokens && turnCost.costUsd && turnCost.tokens)
+      parts.push(`≈${money((turnCost.costUsd * u.totalTokens) / turnCost.tokens, 3)}`);
     nodes.push({
       id: c.call,
       role: name,
       label: agentInput(c).description ?? name,
-      depends_on: ["developer"],
+      dependsOn: ["developer"],
       status: state,
       meta: parts.join("  ") || state,
     });

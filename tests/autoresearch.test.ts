@@ -9,11 +9,11 @@ import { Approvals } from "../src/chat/approvals.ts";
 import {
   AutoResearch,
   AutoResearchError,
+  type AutoresearchGoal,
   DEFAULT_BUDGET_USD,
   DEFAULT_MAX,
   parseSpec,
   readMetric,
-  type Spec,
   type Started,
 } from "../src/chat/autoresearch.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
@@ -21,10 +21,10 @@ import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core
 import { Settings } from "../src/core/settings.ts";
 import { Trust } from "../src/repo/trust.ts";
 import { autoresearchCommands } from "../src/server/commands/autoresearch.ts";
-import type { Asked } from "../src/server/commands/part.ts";
+import type { CommandCall } from "../src/server/commands/part.ts";
 import { abortError, Slots } from "../src/std/aio.ts";
 import { Background } from "../src/std/background.ts";
-import { tmpDir, unasked } from "./support/helpers.ts";
+import { approveWithoutAsking, tmpDir } from "./support/helpers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" }).trim();
@@ -78,9 +78,9 @@ class Developer extends Brain {
     if (step === undefined) throw new BrainError("no step left");
     step.edit(request.cwd);
     return newBrainResult({
-      session_id: "s1",
+      sessionId: "s1",
       text: `change ${this.requests.length}`,
-      cost_usd: step.cost ?? 0,
+      costUsd: step.cost ?? 0,
     });
   }
 }
@@ -112,7 +112,7 @@ const touch =
   (cwd) =>
     writeFileSync(path.join(cwd, name), "x");
 
-const spec = (over: Partial<Spec> = {}): Spec => ({
+const spec = (over: Partial<AutoresearchGoal> = {}): AutoresearchGoal => ({
   goal: "make the score smaller",
   metric: "node metric.js",
   direction: "lower",
@@ -134,7 +134,7 @@ function rig(brain: Brain, opts: { repo?: string; trusted?: boolean } = {}) {
     slots: new Slots(() => 1),
     brain,
     sessions,
-    settings: unasked(new Settings(path.join(tmpDir(), "settings.json"))),
+    settings: approveWithoutAsking(new Settings(path.join(tmpDir(), "settings.json"))),
     approvals: new Approvals(new FakeChatHumans()),
     trust,
     background: new Background(),
@@ -149,7 +149,7 @@ function rig(brain: Brain, opts: { repo?: string; trusted?: boolean } = {}) {
 /** Run to the end and give the run's names, the chat's lines of this run and the summary. */
 async function finish(
   r: ReturnType<typeof rig>,
-  s: Spec,
+  s: AutoresearchGoal,
 ): Promise<Started & { summary: string; notes: string[] }> {
   const from = r.notices.length;
   const run = await r.research.start("web:t", s);
@@ -184,7 +184,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   assert.match(run.summary, /Nothing is merged or pushed/);
   // the developer works in the worktree, in its own session
   assert.equal(brain.requests[0].cwd, run.dir);
-  assert.equal(brain.requests[0].session_id, null);
+  assert.equal(brain.requests[0].sessionId, null);
   assert.match(brain.requests[0].instruction, /Goal: make the score smaller/);
   assert.match(brain.requests[0].instruction, /node metric\.js/);
   assert.match(brain.requests[0].instruction, /Baseline score=10\. Best so far score=10\./);
@@ -264,7 +264,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   assert.match(run.summary, /ended: the \$1\.00 budget is spent/);
   assert.match(run.summary, /\$1\.20 spent/);
   assert.deepEqual(
-    brain.requests.slice(from).map((q) => q.max_budget_usd),
+    brain.requests.slice(from).map((q) => q.maxBudgetUsd),
     [1, 0.4],
   );
   brain.steps.length = 0;
@@ -278,7 +278,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   assert.ok(run.notes.includes(`#2 score=12 kept: change ${from + 2}`), run.notes.join("\n"));
   assert.match(run.summary, /score 10 -> 12 \(higher is better\); 1 of 2 tries kept/);
   const second = brain.requests[from + 1];
-  assert.equal(second.session_id, "s1");
+  assert.equal(second.sessionId, "s1");
   assert.match(
     second.instruction,
     new RegExp(`\\| 1 \\| change ${from + 1} \\| 7 \\| reverted \\|`),
@@ -339,16 +339,16 @@ test("test_a_repo_its_human_does_not_trust_and_a_folder_that_is_not_a_git_repo_a
 
   const said: string[] = [];
   const part = autoresearchCommands(r.research)["/autoresearch"];
-  const call = (readonly = false): Asked =>
+  const call = (readonly = false): CommandCall =>
     ({
       chat: "web:t",
-      kit: readonly ? ({ readonly: true } as Asked["kit"]) : null,
+      kit: readonly ? ({ readonly: true } as CommandCall["kit"]) : null,
       admin: true,
       via: "web",
       say: async (t: string) => {
         said.push(t);
       },
-    }) satisfies Asked;
+    }) satisfies CommandCall;
   await part("stop", call());
   await part("--metric x", call());
   await part('speed up --metric "node metric.js"', call(true));
@@ -390,7 +390,7 @@ test("test_flags_are_taken_from_anywhere_in_what_was_typed_and_the_last_metric_l
     max: DEFAULT_MAX,
     budget: DEFAULT_BUDGET_USD,
   });
-  assert.equal((parseSpec("go --metric x --budget 0.01") as Spec).budget, 0.01);
+  assert.equal((parseSpec("go --metric x --budget 0.01") as AutoresearchGoal).budget, 0.01);
 
   // what is missing or wrong in the flags is said
   assert.match(String(parseSpec("")), /no goal given/);

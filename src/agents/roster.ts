@@ -17,8 +17,8 @@
 import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { asRole, newSubagent, Role, type Subagent } from "../core/domain.ts";
-import { home } from "../core/home.ts";
-import { byCodePoint, comparePaths, ValueError } from "../std/compat.ts";
+import { homeDir } from "../core/home.ts";
+import { compareCodePoints, comparePaths, InvalidValueError } from "../std/compat.ts";
 import { CONSULTANTS, loadPersona, PERSONAS, promptFor, READ_TOOLS } from "./agents.ts";
 
 export const IT = "it-department";
@@ -46,9 +46,9 @@ interface CustomAgent {
   readonly department: string | null;
 }
 
-const ROLES = Object.values(Role).sort(byCodePoint);
+const ROLES = Object.values(Role).sort(compareCodePoints);
 
-function sub(a: CustomAgent): Subagent {
+function asSubagent(a: CustomAgent): Subagent {
   return newSubagent({
     name: a.name,
     description: a.description,
@@ -85,7 +85,7 @@ function readAgent(dir: string, name: string): CustomAgent | string | null {
       }
       role = meta.role ? asRole(meta.role) : null;
     } catch (e) {
-      if (!(e instanceof SyntaxError || e instanceof ValueError)) throw e;
+      if (!(e instanceof SyntaxError || e instanceof InvalidValueError)) throw e;
       return `agent.json: ${e.message}`;
     }
   }
@@ -103,7 +103,7 @@ export class Roster {
   private readonly path: string;
 
   constructor(dir?: string) {
-    this.path = dir || path.join(home(), "agents");
+    this.path = dir || path.join(homeDir(), "agents");
   }
 
   /** The agents of the folders that load. */
@@ -144,9 +144,9 @@ export class Roster {
     for (const a of custom) if (a.role) byRole.set(a.role, a);
     const team = CONSULTANTS.map((s) => {
       const a = byRole.get(asRole(s.name));
-      return a ? sub(a) : s;
+      return a ? asSubagent(a) : s;
     });
-    return [...team, ...custom.filter((a) => a.role === null && !a.department).map(sub)];
+    return [...team, ...custom.filter((a) => a.role === null && !a.department).map(asSubagent)];
   }
 
   /** name → what to route there. IT (the developer) first, then custom departments. */
@@ -163,12 +163,12 @@ export class Roster {
   /** Duplicate a built-in persona into the roster so the human can edit it. */
   copyTemplate(role: string): string {
     if (!ROLES.some((r) => r === role)) {
-      throw new ValueError(`no template ${role}; templates: ${ROLES.join(", ")}`);
+      throw new InvalidValueError(`no template ${role}; templates: ${ROLES.join(", ")}`);
     }
     const src = path.join(PERSONAS, role);
     const dst = path.join(this.path, role);
     if (existsSync(dst)) {
-      throw new ValueError(`${dst} already exists; edit it or delete it first`);
+      throw new InvalidValueError(`${dst} already exists; edit it or delete it first`);
     }
     cpSync(src, dst, { recursive: true });
     writeFileSync(path.join(dst, "agent.json"), JSON.stringify({ role }, null, 2), "utf-8");

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { type ChatRow, groupChats, type Standing } from "../chat_list.ts";
-import { ago } from "../shared.tsx";
+import { type ChatRow, groupChats, type ChatStanding } from "../chat_list.ts";
+import { timeAgo } from "../shared.tsx";
 import type { Chat } from "../../../src/core/wire.ts";
 import Face from "./Face.tsx";
 import Icon from "./Icon.tsx";
@@ -13,7 +13,7 @@ export default function Sidebar(p: {
   chats: Chat[];
   selected: string;
   fresh: boolean;
-  standings: ReadonlyMap<string, Standing>;
+  standings: ReadonlyMap<string, ChatStanding>;
   running: ReadonlySet<string>;
   onSelect: (id: string) => void;
   /** answers why the task was kept, "" when it is gone */
@@ -53,7 +53,7 @@ export default function Sidebar(p: {
       >
         <Face name={r.who} size={38} state={r.waiting ? "need" : r.running ? "run" : "off"} />
         <span className="task-title">{r.name}</span>
-        {r.at > 0 && <time>{ago(r.at)}</time>}
+        {r.at > 0 && <time>{timeAgo(r.at)}</time>}
         {r.say && <small>{r.say}</small>}
       </button>
       {bin && !r.running && (

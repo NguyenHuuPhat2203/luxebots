@@ -22,7 +22,7 @@ import { newRunTrace, traceMessage } from "../src/brains/claude_trace.ts";
 import { MCP_PREFIX } from "../src/brains/claude_values.ts";
 import type { BrainRequest, HarnessTool, Steer, TraceEvent } from "../src/core/domain.ts";
 import {
-  INSTRUCTION,
+  INSTRUCTION_READ,
   newBrainRequest,
   newBrainResult,
   newHarnessTool,
@@ -181,19 +181,19 @@ test("test_a_run_is_budgeted_crewed_and_charged_for_itself_and_remembers_its_cal
     }, asked);
     const ledger = path.join(tmpDir(), "costs.json");
     const ask = newBrainRequest({
-      system_prompt: "",
+      systemPrompt: "",
       instruction: "hi",
       cwd: tmpDir(),
-      max_budget_usd: 2.0,
+      maxBudgetUsd: 2.0,
     });
     const first = await new ClaudeBrain({ ledger, query }).run(ask);
     const rows: TraceEvent[] = [];
     const restarted = new ClaudeBrain({ ledger, query });
-    const second = await restarted.run({ ...ask, session_id: "s1" }, (e) => rows.push(e));
+    const second = await restarted.run({ ...ask, sessionId: "s1" }, (e) => rows.push(e));
     const close = (a: number, b: number) => Math.abs(a - b) < 1e-9;
-    assert.ok(first.cost_usd === 0.04 && close(second.cost_usd, 0.06));
+    assert.ok(first.costUsd === 0.04 && close(second.costUsd, 0.06));
     const last = rows.at(-1);
-    assert.ok(last?.kind === "result" && close(last.input?.cost_usd as number, 0.06));
+    assert.ok(last?.kind === "result" && close(last.input?.costUsd as number, 0.06));
     assert.ok(close(asked[1]?.maxBudgetUsd as number, 2.04));
   }
 
@@ -210,13 +210,13 @@ test("test_a_run_is_budgeted_crewed_and_charged_for_itself_and_remembers_its_cal
       yield resultMessage({});
     });
     const rows: TraceEvent[] = [];
-    const ask = newBrainRequest({ system_prompt: "", instruction: "hi", cwd: tmpDir() });
+    const ask = newBrainRequest({ systemPrompt: "", instruction: "hi", cwd: tmpDir() });
     await new ClaudeBrain({ query }).run(ask, (e) => rows.push(e));
     const done = rows.find((e) => e.kind === "tool_result");
     assert.equal(done?.call, "b1");
     assert.equal(done?.tool, "Bash"); // a result names its tool, so a reader that missed the tool_use can still say it
     const got = (done?.input ?? {}) as Record<string, unknown>;
-    assert.equal(typeof got.duration_ms, "number");
+    assert.equal(typeof got.durationMs, "number");
     assert.ok(done?.text.endsWith("row 60") && got.clip === "tail"); // Bash: its end
   }
 });
@@ -240,9 +240,9 @@ async function delivering(
   delivered: string[];
   sent: SDKUserMessage[];
   at: string[][];
-  all: (string | typeof INSTRUCTION)[];
+  all: (string | typeof INSTRUCTION_READ)[];
 }> {
-  const all: (string | typeof INSTRUCTION)[] = []; // everything `on_delivered` heard, the instruction's marker too
+  const all: (string | typeof INSTRUCTION_READ)[] = []; // everything `on_delivered` heard, the instruction's marker too
   const at: string[][] = []; // what had been delivered when each frame was handed over
   const sent: SDKUserMessage[] = [];
   const query = fakeQuery(async function* ({ prompt }) {
@@ -263,11 +263,11 @@ async function delivering(
   for (const s of steers) heard.put(s);
   await new ClaudeBrain({ query }).run(
     newBrainRequest({
-      system_prompt: "",
+      systemPrompt: "",
       instruction: "fix the login",
       cwd: tmpDir(),
       steers: (signal) => heard.get(signal),
-      on_delivered: (id) => void all.push(id),
+      onDelivered: (id) => void all.push(id),
     }),
   );
   const delivered = all.filter((id) => typeof id === "string");
@@ -289,7 +289,7 @@ test("test_a_follow_up_streams_in_after_the_instruction_and_is_delivered_at_the_
     const heard = new Queue<Steer>();
     heard.put({ id: "a", text: "use the new endpoint", images: [] });
     const ask = newBrainRequest({
-      system_prompt: "",
+      systemPrompt: "",
       instruction: "fix the login",
       cwd: tmpDir(),
       steers: (signal) => heard.get(signal),
@@ -306,7 +306,7 @@ test("test_a_follow_up_streams_in_after_the_instruction_and_is_delivered_at_the_
 
   {
     // a follow up is delivered when an assistant message lists its uuid
-    const png = { media_type: "image/png" as const, data: "AAAA" };
+    const png = { mediaType: "image/png" as const, data: "AAAA" };
     const { delivered, sent, at } = await delivering(
       [{ id: "note-1", text: "use the new endpoint", images: [png] }],
       ([instruction, steer]) => [
@@ -341,7 +341,7 @@ test("test_a_follow_up_streams_in_after_the_instruction_and_is_delivered_at_the_
     );
     assert.deepEqual(at.slice(0, 4), [[], [], [], ["a", "b"]]); // at m2, in the order they were sent
     assert.deepEqual(delivered, ["a", "b"]); // once each
-    assert.deepEqual(all, [INSTRUCTION, "a", "b"]); // the instruction was read at the first main frame
+    assert.deepEqual(all, [INSTRUCTION_READ, "a", "b"]); // the instruction was read at the first main frame
   }
 
   {
@@ -364,11 +364,11 @@ test("test_a_follow_up_streams_in_after_the_instruction_and_is_delivered_at_the_
     heard.put({ id: "mid", text: "change course", images: [] });
     await new ClaudeBrain({ query }).run(
       newBrainRequest({
-        system_prompt: "",
+        systemPrompt: "",
         instruction: "fix the login",
         cwd: tmpDir(),
         steers: (signal) => heard.get(signal),
-        on_delivered: (id) => void (id !== INSTRUCTION && delivered.push(id)),
+        onDelivered: (id) => void (id !== INSTRUCTION_READ && delivered.push(id)),
       }),
     );
     assert.deepEqual(at, [[], ["mid"]]);
@@ -460,7 +460,7 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", ()
     const [ev, ...rest] = events(msg);
     assert.equal(rest.length, 0);
     assert.ok(ev?.kind === "tool_result");
-    assert.deepEqual(ev.input, { is_error: true });
+    assert.deepEqual(ev.input, { isError: true });
   }
 
   {
@@ -483,7 +483,7 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", ()
       status: "allowed_warning",
       type: "five_hour",
       utilization: 0.8,
-      resets_at: 123,
+      resetsAt: 123,
     });
 
     const task = asMessage({
@@ -504,11 +504,11 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", ()
     assert.equal(t?.call, "call1");
     assert.deepEqual(t?.input, {
       status: "running",
-      task_id: "k", // what a stop names the subagent by
-      last_tool: "Read",
-      total_tokens: 5,
-      tool_uses: 2,
-      duration_ms: 90,
+      taskId: "k", // what a stop names the subagent by
+      lastTool: "Read",
+      totalTokens: 5,
+      toolUses: 2,
+      durationMs: 90,
     });
 
     // Only the notification's summary replaces the description.
@@ -569,7 +569,7 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", ()
     );
     assert.equal(done?.text, "$0.040  1.5k tok  0s");
     assert.equal(
-      costLine({ cost_usd: 0.0625, tokens: 250, duration_ms: 3999 }),
+      costLine({ costUsd: 0.0625, tokens: 250, durationMs: 3999 }),
       "$0.062  0.2k tok  3s",
     );
   }
@@ -593,7 +593,7 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
       handler: async () => "ok",
     });
     const ask: BrainRequest = newBrainRequest({
-      system_prompt: "be brief",
+      systemPrompt: "be brief",
       instruction: "go",
       cwd,
       tools: ["Read"],
@@ -601,9 +601,9 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
       subagents: [
         newSubagent({ name: "review", description: "d", prompt: "p", tools: ["Read", "recall"] }),
       ],
-      max_calls: 30,
-      sandbox: newSandboxPolicy({ allowed_domains: ["example.com"] }),
-      before_write: () => null,
+      maxCalls: 30,
+      sandbox: newSandboxPolicy({ allowedDomains: ["example.com"] }),
+      beforeWrite: () => null,
     });
     await withEnv({ CLAUDECODE: "1", LUXE_PROBE: "p" }, async () => {
       const brain = new ClaudeBrain({
@@ -616,12 +616,12 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
       await brain.run(
         {
           ...ask,
-          claude_code: false,
+          claudeCode: false,
           tools: [],
           functions: [],
           subagents: [],
-          max_calls: 1,
-          output_schema: { type: "object" },
+          maxCalls: 1,
+          outputSchema: { type: "object" },
         },
         () => {},
       );
@@ -676,7 +676,7 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
         name: "add",
         description: "adds",
         schema,
-        read_only: true,
+        readOnly: true,
         handler: async (args) => {
           calls.push(args);
           return `got ${args.n}`;
@@ -734,11 +734,11 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
       typeof args.filePath === "string" ? args.filePath : null;
     await new ClaudeBrain({ disk: false, query }).run(
       newBrainRequest({
-        system_prompt: "s",
+        systemPrompt: "s",
         instruction: "go",
         cwd: tmpDir(),
         functions: [tool("create_file", named), tool("read_file", null)],
-        before_write: (file) => {
+        beforeWrite: (file) => {
           order.push(`kept ${file}`);
           return null;
         },
@@ -817,7 +817,7 @@ test("test_a_run_that_is_aborted_or_has_no_result_ends_in_the_error_that_says_so
       };
       const stop = new AbortController();
       const run = new ClaudeBrain({ query }).run(
-        newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() }),
+        newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() }),
         undefined,
         stop.signal,
       );
@@ -829,7 +829,7 @@ test("test_a_run_that_is_aborted_or_has_no_result_ends_in_the_error_that_says_so
     const gone = AbortSignal.abort();
     await assert.rejects(
       new ClaudeBrain({ query: async function* () {} as unknown as QueryFn }).run(
-        newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() }),
+        newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() }),
         undefined,
         gone,
       ),
@@ -842,13 +842,13 @@ test("test_a_run_that_is_aborted_or_has_no_result_ends_in_the_error_that_says_so
     const query = fakeQuery(async function* () {});
     await assert.rejects(
       new ClaudeBrain({ query }).run(
-        newBrainRequest({ system_prompt: "", instruction: "x", cwd: tmpDir() }),
+        newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() }),
       ),
       new BrainError("claude exited without a ResultMessage"),
     );
-    const fake = new FakeBrain(newBrainResult({ session_id: "s", text: "hi" }));
+    const fake = new FakeBrain(newBrainResult({ sessionId: "s", text: "hi" }));
     const rows: TraceEvent[] = [];
-    const ask = newBrainRequest({ system_prompt: "", instruction: "x", cwd: "." });
+    const ask = newBrainRequest({ systemPrompt: "", instruction: "x", cwd: "." });
     assert.equal((await fake.run(ask, (e) => rows.push(e))).text, "hi");
     assert.deepEqual(
       rows.map((r) => [r.kind, r.text]),

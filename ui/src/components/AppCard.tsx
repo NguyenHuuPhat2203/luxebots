@@ -4,10 +4,10 @@
 import type { ReactNode } from "react";
 import type { BotStatus } from "../../../src/core/wire.ts";
 import {
-  ago,
+  timeAgo,
   CARD_POLL_MS,
   type CardProps,
-  type Run,
+  type CardAction,
   TabStatus,
   useOpen,
   usePoll,
@@ -85,7 +85,7 @@ const GENERIC: App = {
   steps: [<>Make a bot in the app, copy its token and paste it below.</>],
 };
 
-type Kit = { s: BotStatus; ctl: Run };
+type Kit = { s: BotStatus; ctl: CardAction };
 
 /** One chat app: connects a bot (the token goes only to POST /api/connections/<app>; the field clears once the server answered). Every
  *  button runs the same `/<app> <command>` the chat command does, one at a time (`busy` locks them until the answer),
@@ -111,7 +111,7 @@ export default function AppCard({ s, reload }: { s: BotStatus; reload: () => voi
 }
 
 /** An app with no bot yet: how to make one, and the token field. */
-function ConnectApp(p: { s: BotStatus; app: App; ctl: Run; card: CardProps }) {
+function ConnectApp(p: { s: BotStatus; app: App; ctl: CardAction; card: CardProps }) {
   const { s, ctl } = p;
   return (
     <details className="card" {...p.card}>
@@ -193,7 +193,7 @@ function Shell(p: {
           <li key={r.id}>
             <span>{r.name}</span>
             <small>{r.text}</small>
-            <time>{ago(r.at)}</time>
+            <time>{timeAgo(r.at)}</time>
             <div>
               <button type="button" disabled={busy} onClick={() => run(`ignore ${r.id}`)}>
                 Ignore

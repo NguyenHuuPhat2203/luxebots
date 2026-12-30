@@ -18,13 +18,13 @@ import { sdkServer } from "../src/brains/claude_sdk.ts";
 import { Changes, changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { newHarnessTool } from "../src/core/domain.ts";
-import { Shadow } from "../src/repo/shadow.ts";
+import { ShellChangeWatcher } from "../src/repo/shadow.ts";
 import { Undo } from "../src/repo/undo.ts";
 import { Bridge, toolkit } from "../src/server/editor/tools.ts";
 import { sleep } from "../src/std/aio.ts";
 import { tmpDir, withEnv } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, chatEnv } from "./support/writer.ts";
+import { CHAT, writerLobby } from "./support/writer.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] });
@@ -59,7 +59,7 @@ function shadowed(files: Record<string, string>, sub = "") {
   const dir = realpathSync.native(tmpDir());
   const repo = path.join(dir, "repo");
   initRepo(repo, files);
-  return { repo, shadow: new Shadow(path.join(dir, "shadow"), path.join(repo, sub)) };
+  return { repo, shadow: new ShellChangeWatcher(path.join(dir, "shadow"), path.join(repo, sub)) };
 }
 
 const FILES = {
@@ -84,7 +84,7 @@ function repoState(repo: string): Record<string, string> {
 
 /** A lobby over a git repo holding `FILES`; `reject` sends back the chat's open change. */
 function chatRepo() {
-  const e = chatEnv();
+  const e = writerLobby();
   initRepo(e.repo, FILES);
   const reject = () => {
     const [c] = e.changes.all();
@@ -214,7 +214,7 @@ test("test_a_shadow_window_lists_what_a_command_changed_and_leaves_the_repos_git
     // a folder outside git is not watched and asking again is fine
     freshHome();
     const dir = tmpDir();
-    const shadow = new Shadow(path.join(dir, "shadow"), path.join(dir, "plain"));
+    const shadow = new ShellChangeWatcher(path.join(dir, "shadow"), path.join(dir, "plain"));
     mkdirSync(path.join(dir, "plain"));
     assert.equal(await shadow.open("c"), null);
     assert.equal(await shadow.open("c"), null);
@@ -306,7 +306,7 @@ test("test_a_shadow_window_lists_what_a_command_changed_and_leaves_the_repos_git
     const repo = path.join(dir, "repo");
     initRepo(repo, FILES);
     const objects = path.join(dir, "shadow", "objects");
-    const shadow = new Shadow(path.join(dir, "shadow"), repo, 1);
+    const shadow = new ShellChangeWatcher(path.join(dir, "shadow"), repo, 1);
     const background = await shadow.open("c");
     assert.ok(background);
     put(repo, "made.txt", "new\n");
@@ -399,7 +399,7 @@ test("test_a_chats_shell_commands_are_one_change_and_a_reject_puts_them_back_byt
   {
     // a chat outside git keeps no shell changes and says nothing
     freshHome();
-    const e = chatEnv(); // no git repo here
+    const e = writerLobby(); // no git repo here
     put(e.repo, "a.txt", "before\n");
     e.brain.shells = [{ run: () => put(e.repo, "a.txt", "after\n") }];
     await e.turn({});

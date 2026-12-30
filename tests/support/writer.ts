@@ -8,10 +8,10 @@ import { Approvals } from "../../src/chat/approvals.ts";
 import { type ChangeMemory, Changes } from "../../src/chat/changes.ts";
 import { FakeChatHumans } from "../../src/chat/humans.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../../src/core/domain.ts";
-import { FILE } from "../../src/core/flow.ts";
+import { CHECKS_FILE } from "../../src/core/flow.ts";
 import { Orchestrator } from "../../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../../src/orchestrator/store.ts";
-import { abortable } from "../../src/std/aio.ts";
+import { untilAborted } from "../../src/std/aio.ts";
 import { lobbyDeps, newLobby, tmpDir } from "./helpers.ts";
 
 export const CHAT = "web:1";
@@ -24,9 +24,9 @@ const ROUTE = {
   approved: false,
   reason: "",
 };
-export const node = (code: string) =>
+export const nodeCommandJson = (code: string) =>
   JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", code]);
-export const GREEN = `[checks.tests]\nrun = ${node("0")}\n`;
+export const GREEN = `[checks.tests]\nrun = ${nodeCommandJson("0")}\n`;
 export const AUTO = `auto_approve_change = true\n${GREEN}`;
 
 /**
@@ -46,7 +46,7 @@ export interface Shell {
  * once the checks have run). `hang`: it waits to be stopped. `script` null: a scripted
  * `FakeBrain` result, for the agents of a feature.
  */
-export class Writer extends FakeBrain {
+export class ScriptedWriter extends FakeBrain {
   script: Record<string, string> | null = {};
   after: Record<string, string> = {};
   hang = false;
@@ -68,7 +68,7 @@ export class Writer extends FakeBrain {
   private write(request: BrainRequest, files: Record<string, string>): void {
     for (const [rel, text] of Object.entries(files)) {
       const file = path.join(request.cwd, rel);
-      const no = request.before_write?.(file) ?? null;
+      const no = request.beforeWrite?.(file) ?? null;
       if (no !== null) {
         this.refused.push(no);
         continue;
@@ -84,37 +84,37 @@ export class Writer extends FakeBrain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (this.script === null) return super.run(request, trace, signal);
-    if (!request.claude_code) {
-      return newBrainResult({ session_id: "s-r", text: "", structured: ROUTE });
+    if (!request.claudeCode) {
+      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     }
     this.asked.push(request.instruction);
     this.write(request, this.script);
     this.script = {};
     for (const [i, s] of this.shells.splice(0).entries()) {
       const id = `shell-${i}`;
-      await request.watch_shell?.before(id, s.background === true);
+      await request.watchShell?.before(id, s.background === true);
       if (s.denied !== true) s.run?.();
-      await request.watch_shell?.after(id);
+      await request.watchShell?.after(id);
       s.later?.();
     }
     if (this.hang) {
       this.hanging.resolve();
-      await abortable(Promise.withResolvers<never>().promise, signal);
+      await untilAborted(Promise.withResolvers<never>().promise, signal);
     }
-    await request.before_stop?.(true);
+    await request.beforeStop?.(true);
     this.write(request, this.after);
     this.after = {};
-    return newBrainResult({ session_id: "s-dev", text: "done", cost_usd: this.cost });
+    return newBrainResult({ sessionId: "s-dev", text: "done", costUsd: this.cost });
   }
 }
 
 /** A lobby over `Writer` in a repo, with the changes of its developer kept in a database of its own. */
-export function chatEnv(toml = "", memory: ChangeMemory | null = null) {
+export function writerLobby(toml = "", memory: ChangeMemory | null = null) {
   const tmp = tmpDir();
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
-  if (toml) writeFileSync(path.join(repo, FILE), toml, "utf-8");
-  const brain = new Writer(repo);
+  if (toml) writeFileSync(path.join(repo, CHECKS_FILE), toml, "utf-8");
+  const brain = new ScriptedWriter(repo);
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());

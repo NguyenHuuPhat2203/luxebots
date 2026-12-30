@@ -2,15 +2,15 @@
 // missed something, and moved by the stream's own messages meanwhile. `useFeed` wires them to the stream.
 import { useCallback, useMemo, useRef, useState } from "react";
 import type {
-  ChannelMsg,
+  ChannelMessage,
   Chat,
   Connections,
   FeatureSummary,
   JobsBody,
   QueueView,
-  SlipMsg,
+  SlipMessage,
 } from "../../src/core/wire.ts";
-import { call, Latest } from "./api";
+import { request, Latest } from "./api";
 import {
   abort,
   applyQueue,
@@ -20,9 +20,9 @@ import {
   NO_TURNS,
   resync,
   seed,
-  type Turns,
+  type ChatTurnStates,
 } from "./dock";
-import { applyJob, type Checks, replaceJobs, seedJobs } from "./job_rows";
+import { applyJob, type JobsByKey, replaceJobs, seedJobs } from "./job_rows";
 import { applySlips, fetchSlips, touchesSlips } from "./slips";
 import { markBack, markRead, type Marks, NO_MARKS } from "./steer_marks";
 
@@ -30,7 +30,7 @@ import { markBack, markRead, type Marks, NO_MARKS } from "./steer_marks";
 export function useFeatures() {
   const [features, setFeatures] = useState<FeatureSummary[]>([]);
   const refresh = useCallback(async () => {
-    const r = await call<FeatureSummary[]>("/api/features");
+    const r = await request<FeatureSummary[]>("/api/features");
     if (r.ok) setFeatures(r.body);
   }, []);
   return { features, refresh };
@@ -39,7 +39,7 @@ export function useFeatures() {
 /** The slips waiting for the human: the server's list, asked at the start, after the stream came back and whenever a
  *  message may have changed it; the stream's `ask` and `decision` move it meanwhile. An older answer never replaces a newer. */
 export function useSlips() {
-  const [slips, setSlips] = useState<SlipMsg[]>([]);
+  const [slips, setSlips] = useState<SlipMessage[]>([]);
   const latest = useRef(new Latest());
   const refresh = useCallback(async () => {
     const live = latest.current.start();
@@ -48,7 +48,7 @@ export function useSlips() {
   }, []);
   /** A batch of live messages: the slips it moves move at once, and the server's list is asked for what it cannot see. */
   const apply = useCallback(
-    (batch: readonly ChannelMsg[]) => {
+    (batch: readonly ChannelMessage[]) => {
       if (!touchesSlips(batch)) return;
       setSlips((p) => applySlips(p, batch));
       void refresh();
@@ -61,15 +61,18 @@ export function useSlips() {
 /** The harness's own jobs (its checks): the latest `job` message of each. `seed` at load, `resync` after the stream
  *  came back, when what it said meanwhile is lost. A server without the route has none. */
 export function useJobs() {
-  const [checks, setChecks] = useState<Checks>({});
-  const asked = useCallback(async (into: (prev: Checks, list: JobsBody["jobs"]) => Checks) => {
-    const r = await call<JobsBody>("/api/jobs");
-    if (r.ok) setChecks((p) => into(p, r.body.jobs));
-  }, []);
+  const [checks, setChecks] = useState<JobsByKey>({});
+  const asked = useCallback(
+    async (into: (prev: JobsByKey, list: JobsBody["jobs"]) => JobsByKey) => {
+      const r = await request<JobsBody>("/api/jobs");
+      if (r.ok) setChecks((p) => into(p, r.body.jobs));
+    },
+    [],
+  );
   const seedJobList = useCallback(() => asked(seedJobs), [asked]);
   const resyncJobList = useCallback(() => asked((_, list) => replaceJobs(list)), [asked]);
   const apply = useCallback(
-    (m: Extract<ChannelMsg, { type: "job" }>) =>
+    (m: Extract<ChannelMessage, { type: "job" }>) =>
       setChecks((p) => applyJob(p, m, Date.now() / 1000)),
     [],
   );
@@ -88,12 +91,12 @@ export function useQueueViews() {
   const refresh = useCallback(async () => {
     const live = latest.current.start();
     const since = ++clock.current;
-    const r = await call<Record<string, QueueView>>("/api/queues");
+    const r = await request<Record<string, QueueView>>("/api/queues");
     if (!r.ok || !live()) return;
     const newer = new Set([...at.current].filter(([, when]) => when > since).map(([chat]) => chat));
     setQueues((p) => mergeQueues(r.body, p, newer));
   }, []);
-  const apply = useCallback((m: Extract<ChannelMsg, { type: "queue" }>) => {
+  const apply = useCallback((m: Extract<ChannelMessage, { type: "queue" }>) => {
     at.current.set(m.channel, ++clock.current);
     setQueues((p) => applyQueue(p, m));
   }, []);
@@ -102,9 +105,9 @@ export function useQueueViews() {
 
 /** Which chats run a turn and how each one's last turn ended: the stream's `turn` messages, no line of any transcript. */
 export function useTurns() {
-  const ref = useRef<Turns>(NO_TURNS);
-  const [turns, setState] = useState<Turns>(NO_TURNS);
-  const change = useCallback((fn: (t: Turns) => Turns) => {
+  const ref = useRef<ChatTurnStates>(NO_TURNS);
+  const [turns, setState] = useState<ChatTurnStates>(NO_TURNS);
+  const change = useCallback((fn: (t: ChatTurnStates) => ChatTurnStates) => {
     ref.current = fn(ref.current);
     setState(ref.current);
   }, []);
@@ -119,7 +122,7 @@ export function useTurns() {
   );
   const abortStart = useCallback((chat: string) => change((t) => abort(t, chat)), [change]);
   const apply = useCallback(
-    (m: Extract<ChannelMsg, { type: "turn" }>) => change((t) => applyTurns(t, [m])),
+    (m: Extract<ChannelMessage, { type: "turn" }>) => change((t) => applyTurns(t, [m])),
     [change],
   );
   return { turns, change, start, abortStart, apply };
@@ -127,11 +130,11 @@ export function useTurns() {
 
 /** GET /api/chats: the chats, and with them which ones run. `refresh` is for the chats the stream has not spoken of
  *  (at load, when a chat's cost moved); `resync` is after the stream reconnected, when the server's list is the truth. */
-export function useChats(change: (fn: (t: Turns) => Turns) => void) {
+export function useChats(change: (fn: (t: ChatTurnStates) => ChatTurnStates) => void) {
   const [chats, setChats] = useState<Chat[]>([]);
   const asked = useCallback(
-    async (merge: (t: Turns, list: readonly Chat[]) => Turns) => {
-      const r = await call<Chat[]>("/api/chats");
+    async (merge: (t: ChatTurnStates, list: readonly Chat[]) => ChatTurnStates) => {
+      const r = await request<Chat[]>("/api/chats");
       if (!r.ok) return;
       setChats(r.body);
       change((t) => merge(t, r.body));
@@ -147,7 +150,7 @@ export function useChats(change: (fn: (t: Turns) => Turns) => void) {
 export function useConnections() {
   const [conns, setConns] = useState<Connections | null>(null);
   const load = useCallback(async () => {
-    const r = await call<Connections>("/api/connections");
+    const r = await request<Connections>("/api/connections");
     if (r.ok) setConns(r.body);
     else if (r.status === 404) setConns(null); // any other failure (the server down): keep what we have; the next poll or stream message asks again
   }, []);

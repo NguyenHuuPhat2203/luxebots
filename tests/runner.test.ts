@@ -13,9 +13,9 @@ import {
   newTraceEvent,
   planFromDict,
   Role,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
-import { FILE } from "../src/core/flow.ts";
+import { CHECKS_FILE } from "../src/core/flow.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Memory } from "../src/memory/index.ts";
 import { Conductor } from "../src/orchestrator/conductor.ts";
@@ -27,14 +27,14 @@ import { noWait, tmpDir } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
+  userStories: ["s"],
+  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
 const CHANGE = { status: "changed", summary: "done" };
 
-const result = (structured: unknown, cost_usd = 0.1): BrainResult =>
-  newBrainResult({ session_id: "s", text: "", structured, cost_usd });
+const result = (structured: unknown, costUsd = 0.1): BrainResult =>
+  newBrainResult({ sessionId: "s", text: "", structured, costUsd });
 
 /** A runner over a feature built by hand: no event log, no orchestrator, nothing replayed. */
 function runnerOn(brain: Brain, feature = new Feature("F"), deps: Partial<RunnerDeps> = {}) {
@@ -71,13 +71,13 @@ class Flaky extends FakeBrain {
 
   override async run(
     request: BrainRequest,
-    trace?: Trace,
+    trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (!this.failed) {
       this.failed = true;
       this.requests.push(request);
-      return newBrainResult({ session_id: "s", text: "", is_error: true, error: "overloaded" });
+      return newBrainResult({ sessionId: "s", text: "", isError: true, error: "overloaded" });
     }
     return super.run(request, trace, signal);
   }
@@ -93,9 +93,9 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
       signal,
     );
     assert.equal(event.kind, EventKind.AGENT_FINISHED);
-    assert.equal(event.feature_id, "F");
+    assert.equal(event.featureId, "F");
     assert.deepEqual(
-      [event.payload.role, event.payload.task_id, event.payload.output, event.payload.cost_usd],
+      [event.payload.role, event.payload.taskId, event.payload.output, event.payload.costUsd],
       [Role.BUSINESS_ANALYST, null, SPEC, 0.25],
     );
     const run = event.payload.run as { resumed: boolean; model: string; tools: string[] };
@@ -115,7 +115,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     );
     assert.ok(notes[2].endsWith("retry 3/3 in 60s"));
     assert.equal(event.kind, EventKind.AGENT_FAILED);
-    assert.deepEqual(Object.keys(event.payload), ["role", "task_id", "reason", "cost_usd"]);
+    assert.deepEqual(Object.keys(event.payload), ["role", "taskId", "reason", "costUsd"]);
     assert.equal(event.payload.role, Role.BUSINESS_ANALYST);
     assert.equal(brain.requests.length, 4);
   }
@@ -133,10 +133,10 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     const [first, second] = brain.requests;
     assert.ok(!first.instruction.includes("ended early"));
     assert.equal(second.instruction.split("ended early").length - 1, 1);
-    assert.equal(event.payload.task_id, "api");
+    assert.equal(event.payload.taskId, "api");
   }
   {
-    const limits = newLimits({ retry_backoff_s: [0.5] });
+    const limits = newLimits({ retryBackoffS: [0.5] });
     const { runner, signal, slept, notes } = runnerOn(new FakeBrain(), new Feature("F"), {
       limits,
     });
@@ -146,8 +146,8 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     assert.equal(event.kind, EventKind.AGENT_FAILED);
   }
   // an attempt that failed is paid for: its cost goes into the run's event, whether that one ends well or not
-  const failing = (cost_usd: number) => ({ ...result(SPEC, cost_usd), is_error: true, error: "x" });
-  const limits = newLimits({ retry_backoff_s: [0] });
+  const failing = (costUsd: number) => ({ ...result(SPEC, costUsd), isError: true, error: "x" });
+  const limits = newLimits({ retryBackoffS: [0] });
   for (const [last, kind] of [
     [result(SPEC, 0.25), EventKind.AGENT_FINISHED],
     [failing(0.25), EventKind.AGENT_FAILED],
@@ -156,12 +156,12 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     const { runner, signal } = runnerOn(brain, new Feature("F"), { limits });
     const event = await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
     assert.equal(event.kind, kind);
-    assert.equal(event.payload.cost_usd, 0.75, kind);
+    assert.equal(event.payload.costUsd, 0.75, kind);
   }
 
   // a plan that cannot be used says why to the next attempt, once: the last failure only
   const plan = { tasks: [{ id: "a", role: Role.UI_ENGINEER, instruction: "x" }] };
-  const cycle = { tasks: [{ ...plan.tasks[0], depends_on: ["a"] }] };
+  const cycle = { tasks: [{ ...plan.tasks[0], dependsOn: ["a"] }] };
   const lead = new FakeBrain(result({ tasks: [] }), result(cycle), result(plan));
   const planning = runnerOn(lead);
   const planned = await planning.runner.run(
@@ -208,7 +208,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     ["a", 1],
     ["b", 2],
   ]);
-  const said = (session_id: string) => ({ ...result(CHANGE), session_id });
+  const said = (sessionId: string) => ({ ...result(CHANGE), sessionId: sessionId });
   const pair = new FakeBrain(said("s1"), said("s2"), said("s3"), said("s4"));
   const team = runnerOn(pair, new Feature("F", { plan: planFromDict({ tasks }), lanes }));
   const work = (id: string) =>
@@ -217,29 +217,29 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
   await work("b");
   await work("a");
   assert.deepEqual(
-    pair.requests.map((r) => r.session_id),
+    pair.requests.map((r) => r.sessionId),
     [null, null, "s2", "s1"],
   );
 
   // an attempt that takes the feature over its cost limit is the last one
   const costly = new FakeBrain(failing(3), failing(3), failing(3));
-  const near = runnerOn(costly, new Feature("F", { cost_usd: 5, budget: 10 }));
+  const near = runnerOn(costly, new Feature("F", { costUsd: 5, budget: 10 }));
   const stopped = await near.runner.run("F", new RunAgent(Role.TECH_LEAD, "go"), near.signal);
   assert.equal(stopped.kind, EventKind.AGENT_FAILED);
-  assert.deepEqual([costly.requests.length, stopped.payload.cost_usd], [2, 6]);
+  assert.deepEqual([costly.requests.length, stopped.payload.costUsd], [2, 6]);
 });
 
 test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a_journal_that_fails_does_not_fail_the_run", async () => {
   {
-    const resets_at = Date.now() / 1000 + 120;
+    const resetsAt = Date.now() / 1000 + 120;
     class QuotaHit extends FakeBrain {
       override async run(
         request: BrainRequest,
-        trace?: Trace,
+        trace?: TraceListener,
         signal?: AbortSignal,
       ): Promise<BrainResult> {
         while (other.notes.length === 0) await new Promise(setImmediate); // until the other is in line
-        const input = { status: "rejected" as const, type: "five_hour", resets_at };
+        const input = { status: "rejected" as const, type: "five_hour", resetsAt: resetsAt };
         trace?.(newTraceEvent({ kind: "rate_limit", text: "", input }));
         return super.run(request, trace, signal);
       }
@@ -323,7 +323,7 @@ class Writing extends FakeBrain {
 
   override async run(
     request: BrainRequest,
-    trace?: Trace,
+    trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     const input = { file_path: this.file };
@@ -334,14 +334,14 @@ class Writing extends FakeBrain {
 
 test("test_a_change_that_edits_the_checks_file_keeps_its_gate_and_a_said_fact_may_quote_only_what_a_human_wrote", async () => {
   // The repo's own file, and the same path written with backslashes.
-  for (const file of [FILE, FILE.replaceAll("/", "\\")]) {
+  for (const file of [CHECKS_FILE, CHECKS_FILE.replaceAll("/", "\\")]) {
     const brain = new Writing(result(CHANGE));
     brain.file = file;
     const { runner, signal, repo } = runnerOn(brain);
     mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
     const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "0"]);
     const declared = `auto_approve_change = true\n[checks.tests]\nrun = ${argv}\n`;
-    writeFileSync(path.join(repo, FILE), declared, "utf-8");
+    writeFileSync(path.join(repo, CHECKS_FILE), declared, "utf-8");
     const action = new RunAgent(Role.SOFTWARE_ENGINEER, "edit", "api");
     const event = await runner.run("F", action, signal);
     const out = event.payload.output as { checks: { name: string; ok: boolean | null }[] };
@@ -356,9 +356,9 @@ test("test_a_change_that_edits_the_checks_file_keeps_its_gate_and_a_said_fact_ma
     const feature = new Feature("F", {
       request: "Please add Dark  Mode",
       decisions: [
-        { gate: "spec", task_id: null, approved: false, reason: "Use Postgres", by: By.HUMAN },
-        { gate: "change", task_id: "a", approved: true, reason: "checks passed", by: By.CHECKS },
-        { gate: "plan", task_id: null, approved: true, reason: "", by: By.HUMAN },
+        { gate: "spec", taskId: null, approved: false, reason: "Use Postgres", by: By.HUMAN },
+        { gate: "change", taskId: "a", approved: true, reason: "checks passed", by: By.CHECKS },
+        { gate: "plan", taskId: null, approved: true, reason: "", by: By.HUMAN },
       ],
     });
     const brain = new FakeBrain(result(SPEC));

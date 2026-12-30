@@ -1,23 +1,23 @@
 // What the stream does with each message: which of the feed's lists it moves, whether the raw listeners and the transcript
 // hear it, and one update per frame for the lines. No React state is made here; `useFeed` gives it the setters.
 import { type RefObject, useEffect } from "react";
-import type { ChannelMsg, RateLimit } from "../../src/core/wire.ts";
+import type { ChannelMessage, RateLimit } from "../../src/core/wire.ts";
 import { applyBatch, resets } from "./feed";
 import { unsteered } from "./steer_marks";
-import { coalesce, openStream } from "./event_stream";
+import { perFrameBatcher, openStream } from "./event_stream";
 import { FEEDS } from "./types";
 
 /** What a stream message does besides what its type's list does with it: `line` goes on to the raw listeners and into the
  *  transcript, `heard` only to the raw listeners (a `turn`: the office hears it, no line of any transcript), `own` to
  *  neither (the list it moves is all it is for). */
-export type Route = "line" | "heard" | "own";
+export type StreamTarget = "line" | "heard" | "own";
 
 /** What the stream moves: each list's own function, and the quick refresh of the chats' costs. */
 export type Moves = {
   loadConns: () => void | Promise<void>;
-  applyJob: (m: Extract<ChannelMsg, { type: "job" }>) => void;
-  applyQueue: (m: Extract<ChannelMsg, { type: "queue" }>) => void;
-  applyTurn: (m: Extract<ChannelMsg, { type: "turn" }>) => void;
+  applyJob: (m: Extract<ChannelMessage, { type: "job" }>) => void;
+  applyQueue: (m: Extract<ChannelMessage, { type: "queue" }>) => void;
+  applyTurn: (m: Extract<ChannelMessage, { type: "turn" }>) => void;
   markRead: (id: string) => void;
   refreshSoon: () => void;
 };
@@ -25,12 +25,12 @@ export type Moves = {
 /** What each message type does beyond the transcript: the list it moves, and the chats' costs it moves. A new message
  *  type is a compile error until it has a row. */
 export function makeHandlers(d: Moves): {
-  [K in ChannelMsg["type"]]: (m: Extract<ChannelMsg, { type: K }>) => Route;
+  [K in ChannelMessage["type"]]: (m: Extract<ChannelMessage, { type: K }>) => StreamTarget;
 } {
-  const line = (): Route => "line";
+  const line = (): StreamTarget => "line";
   const own =
     <M>(fn: (m: M) => void) =>
-    (m: M): Route => {
+    (m: M): StreamTarget => {
       fn(m);
       return "own";
     };
@@ -74,26 +74,26 @@ export function makeHandlers(d: Moves): {
 }
 
 /** What the stream's lines move: the transcript, the slips the batch touches, the quota and the features. */
-export type Lines = {
+export type StreamSetters = {
   loaded: RefObject<Set<string>>;
-  setMsgs: (fn: (p: ChannelMsg[]) => ChannelMsg[]) => void;
+  setMsgs: (fn: (p: ChannelMessage[]) => ChannelMessage[]) => void;
   setRate: (rate: RateLimit) => void;
-  applySlipBatch: (batch: readonly ChannelMsg[]) => void;
+  applySlipBatch: (batch: readonly ChannelMessage[]) => void;
   refreshFeatures: () => void | Promise<void>;
   /** the server shows another project now (the picker, or an editor's turn) */
   onProject: () => void;
 };
 
 /** One update per frame from a batch of lines. */
-function flushOf(d: Lines) {
-  return (batch: ChannelMsg[]) => {
+function flushOf(d: StreamSetters) {
+  return (batch: ChannelMessage[]) => {
     if (batch.some((m) => m.type === "project")) d.onProject();
     // `reset` (/clear, /delete, a deleted chat): forget that channel's lines; history reloads on next select.
     for (const id of resets(batch)) d.loaded.current.delete(id);
     d.setMsgs((p) => applyBatch(p, batch));
     d.applySlipBatch(batch);
     const rl = batch.findLast(
-      (m): m is Extract<ChannelMsg, { kind: "rate_limit" }> =>
+      (m): m is Extract<ChannelMessage, { kind: "rate_limit" }> =>
         m.type === "trace" && m.kind === "rate_limit",
     );
     if (rl) d.setRate(rl.input);
@@ -113,8 +113,8 @@ export type Resync = {
  *  ones, the transcript gets the `line`s (coalesced per frame). The functions given must be stable. */
 export function useFeedStream(
   d: Omit<Moves, "refreshSoon"> &
-    Lines &
-    Resync & { listeners: RefObject<Set<(m: ChannelMsg) => void>>; refreshChats: () => void },
+    StreamSetters &
+    Resync & { listeners: RefObject<Set<(m: ChannelMessage) => void>>; refreshChats: () => void },
 ) {
   const { listeners, refreshChats, loadConns, applyJob, applyQueue, applyTurn, markRead } = d;
   const { loaded, setMsgs, setRate, applySlipBatch, refreshFeatures, onProject } = d;
@@ -133,12 +133,12 @@ export function useFeedStream(
       markRead,
       refreshSoon,
     });
-    const gathering = coalesce(
+    const gathering = perFrameBatcher(
       flushOf({ loaded, setMsgs, setRate, applySlipBatch, refreshFeatures, onProject }),
     );
     const close = openStream({
       onMessage: (m) => {
-        const route = (handlers[m.type] as (m: ChannelMsg) => Route)(m);
+        const route = (handlers[m.type] as (m: ChannelMessage) => StreamTarget)(m);
         if (route !== "own") for (const fn of listeners.current) fn(m);
         if (route === "line") gathering.push(m);
       },

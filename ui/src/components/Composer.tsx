@@ -18,7 +18,7 @@ import { useHistoryWalk } from "../useHistoryWalk.ts";
 import { useImages } from "../useImages.ts";
 import { usePalette } from "../usePalette.ts";
 import { useRefill, useTextarea } from "../useTextarea.ts";
-import CommandBox, { type Waiting } from "./CommandBox.tsx";
+import CommandBox, { type WaitingFeature } from "./CommandBox.tsx";
 import ComposerBar from "./ComposerBar.tsx";
 import ComposerNotes from "./ComposerNotes.tsx";
 import FilePicker from "./FilePicker.tsx";
@@ -35,7 +35,7 @@ import "../styles/composer.css";
  *  `composerKey` decides what each key does. */
 export default function Composer(p: {
   features: string[];
-  waiting: Waiting[];
+  waiting: WaitingFeature[];
   pick: ModelPick;
   onPick: (pick: ModelPick) => void;
   turnRuns: boolean; // the open chat's turn runs: Stop shows, Enter steers (App decides)

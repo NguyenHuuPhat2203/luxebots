@@ -5,11 +5,11 @@
  */
 
 import { type HarnessTool, newHarnessTool } from "../core/domain.ts";
-import { type Json, pyInt, pyStr, pyType, ValueError } from "../std/compat.ts";
-import { type AgentMemory, KINDS, MAX_ABOUT, SOURCES, type Who } from "./index.ts";
+import { InvalidValueError, type Json, pyType, textOf, toInteger } from "../std/compat.ts";
+import { type AgentMemory, type Caller, FACT_SOURCES, KINDS, MAX_ABOUT } from "./index.ts";
 
 /** What `for x in v` walks over, or a TypeError like Python's. */
-function items(v: unknown): unknown[] {
+function pythonIterable(v: unknown): unknown[] {
   if (v === undefined) return [];
   if (Array.isArray(v)) return v;
   if (typeof v === "string") return [...v];
@@ -18,16 +18,16 @@ function items(v: unknown): unknown[] {
 
 /** The `error: ...` a model's bad argument comes back as; anything else thrown is a bug. */
 function argError(e: unknown): string {
-  if (e instanceof TypeError || e instanceof ValueError) return `error: ${e.message}`;
+  if (e instanceof TypeError || e instanceof InvalidValueError) return `error: ${e.message}`;
   throw e;
 }
 
-type Told = ((line: string) => Promise<void>) | null;
+type TellChat = ((line: string) => Promise<void>) | null;
 
 const STRINGS = { type: "array", items: { type: "string" } };
 
 /** `recall` reads for the model but writes to the memory: it counts what it shows as read and brings the notes up to date. */
-function recallTool(agents: AgentMemory, who: Who): HarnessTool {
+function recallTool(agents: AgentMemory, who: Caller): HarnessTool {
   return newHarnessTool({
     name: "recall",
     description:
@@ -46,14 +46,14 @@ function recallTool(agents: AgentMemory, who: Who): HarnessTool {
       additionalProperties: false,
     },
     handler: async (a: Json): Promise<string> =>
-      agents.recall(who, pyStr(a.query ?? ""), items(a.about ?? []).map(pyStr), {
+      agents.recall(who, textOf(a.query ?? ""), pythonIterable(a.about ?? []).map(textOf), {
         retired: Boolean(a.retired ?? false),
       }),
-    read_only: true,
+    readOnly: true,
   });
 }
 
-function rememberTool(agents: AgentMemory, who: Who, told: Told): HarnessTool {
+function rememberTool(agents: AgentMemory, who: Caller, told: TellChat): HarnessTool {
   return newHarnessTool({
     name: "remember",
     description:
@@ -72,7 +72,7 @@ function rememberTool(agents: AgentMemory, who: Who, told: Told): HarnessTool {
         text: { type: "string" },
         kind: { type: "string", enum: [...KINDS] },
         about: { ...STRINGS, minItems: 1, maxItems: MAX_ABOUT },
-        source: { type: "string", enum: [...SOURCES] },
+        source: { type: "string", enum: [...FACT_SOURCES] },
         quote: { type: "string" },
         replaces: { type: "array", items: { type: "integer" } },
       },
@@ -80,19 +80,19 @@ function rememberTool(agents: AgentMemory, who: Who, told: Told): HarnessTool {
       additionalProperties: false,
     },
     handler: async (a: Json): Promise<string> => {
-      const text = pyStr(a.text ?? "").trim();
+      const text = textOf(a.text ?? "").trim();
       let replaces: number[];
       try {
-        replaces = items(a.replaces ?? []).map(pyInt);
+        replaces = pythonIterable(a.replaces ?? []).map(toInteger);
       } catch (e) {
         return argError(e);
       }
       const out = agents.remember(who, {
         text,
-        kind: pyStr(a.kind ?? ""),
-        about: items(a.about ?? []).map(pyStr),
-        source: pyStr(a.source ?? ""),
-        quote: a.quote == null ? null : pyStr(a.quote),
+        kind: textOf(a.kind ?? ""),
+        about: pythonIterable(a.about ?? []).map(textOf),
+        source: textOf(a.source ?? ""),
+        quote: a.quote == null ? null : textOf(a.quote),
         replaces,
       });
       if (out.done && !who.gated && told) await told(`remembered #${out.id}: ${text}`);
@@ -102,7 +102,7 @@ function rememberTool(agents: AgentMemory, who: Who, told: Told): HarnessTool {
   });
 }
 
-function forgetTool(agents: AgentMemory, who: Who, told: Told): HarnessTool {
+function forgetTool(agents: AgentMemory, who: Caller, told: TellChat): HarnessTool {
   return newHarnessTool({
     name: "forget",
     description:
@@ -114,18 +114,18 @@ function forgetTool(agents: AgentMemory, who: Who, told: Told): HarnessTool {
       properties: {
         id: { type: "integer" },
         why: { type: "string" },
-        replaced_by: { type: "integer" },
+        replacedBy: { type: "integer" },
       },
       required: ["id", "why"],
       additionalProperties: false,
     },
     handler: async (a: Json): Promise<string> => {
-      const why = pyStr(a.why ?? "").trim();
+      const why = textOf(a.why ?? "").trim();
       let id: number;
       let replacedBy: number | null;
       try {
-        id = pyInt(a.id ?? 0);
-        replacedBy = a.replaced_by == null ? null : pyInt(a.replaced_by);
+        id = toInteger(a.id ?? 0);
+        replacedBy = a.replacedBy == null ? null : toInteger(a.replacedBy);
       } catch (e) {
         return argError(e);
       }
@@ -144,9 +144,9 @@ function forgetTool(agents: AgentMemory, who: Who, told: Told): HarnessTool {
  */
 export function memoryTools(
   agents: AgentMemory,
-  who: Who,
+  who: Caller,
   write: boolean,
-  told: Told,
+  told: TellChat,
 ): readonly HarnessTool[] {
   const recall = recallTool(agents, who);
   return write

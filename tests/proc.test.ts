@@ -5,7 +5,7 @@ import path from "node:path";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
 import { isAbort } from "../src/std/aio.ts";
-import { exec, launch, sink, stop } from "../src/std/proc.ts";
+import { launch, outputFile, runToEnd, stopProcessTree } from "../src/std/proc.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 const NODE = process.execPath;
@@ -19,7 +19,7 @@ test("test_stop_kills_a_child_that_ignores_sigterm_once_the_grace_is_over", {
     { stdio: ["ignore", "pipe", "ignore"] },
   );
   await once(proc.stdout as Readable, "data"); // the handler is set
-  await stop(proc, 200);
+  await stopProcessTree(proc, 200);
   assert.equal(proc.signalCode, "SIGKILL");
 });
 
@@ -33,9 +33,9 @@ test("test_exec_hands_over_new_output_in_order_and_never_twice_and_a_throwing_li
   const slowSeen: string[] = [];
   const silentSeen: string[] = [];
   const [slowDone, silentDone, broken] = await Promise.all([
-    exec(NODE, ["-e", slow], { ms: 10_000, onOutput: (text) => slowSeen.push(text) }),
-    exec(NODE, ["-e", silent], { ms: 10_000, onOutput: (text) => silentSeen.push(text) }),
-    exec(NODE, ["-e", forever], {
+    runToEnd(NODE, ["-e", slow], { ms: 10_000, onOutput: (text) => slowSeen.push(text) }),
+    runToEnd(NODE, ["-e", silent], { ms: 10_000, onOutput: (text) => silentSeen.push(text) }),
+    runToEnd(NODE, ["-e", forever], {
       ms: 1500,
       onOutput: () => {
         throw new Error("listener broke");
@@ -58,7 +58,7 @@ test("test_exec_hands_over_new_output_in_order_and_never_twice_and_a_throwing_li
 });
 
 test("test_exec_answers_the_exit_code_and_both_streams_in_order_and_refuses_what_cannot_run", async () => {
-  const failing = await exec(
+  const failing = await runToEnd(
     NODE,
     ["-e", "console.log('out'); console.error('err'); process.exit(3)"],
     { ms: 10_000 },
@@ -66,7 +66,7 @@ test("test_exec_answers_the_exit_code_and_both_streams_in_order_and_refuses_what
   assert.equal(failing.code, 3);
   assert.equal(failing.output, "out\nerr\n"); // stdout and stderr together, as written
   const where = tmpDir();
-  const place = await exec(
+  const place = await runToEnd(
     NODE,
     ["-e", "console.log(process.cwd() + '|' + process.env.LX_PROBE)"],
     {
@@ -77,18 +77,20 @@ test("test_exec_answers_the_exit_code_and_both_streams_in_order_and_refuses_what
   );
   assert.ok(place.output.trim().endsWith("|tiếng Việt"));
   assert.equal(path.basename(place.output.split("|")[0]), path.basename(where));
-  assert.equal((await exec(NODE, ["-e", ""], { ms: 10_000 })).output, ""); // no output, a clean end
+  assert.equal((await runToEnd(NODE, ["-e", ""], { ms: 10_000 })).output, ""); // no output, a clean end
   assert.equal(
-    (await exec(NODE, ["-e", "process.kill(process.pid, 'SIGKILL')"], { ms: 10_000 })).code,
+    (await runToEnd(NODE, ["-e", "process.kill(process.pid, 'SIGKILL')"], { ms: 10_000 })).code,
     process.platform === "win32" ? 1 : null, // by a signal: no code (Windows has no such thing)
   );
 
-  await assert.rejects(exec("no-such-program-luxebots", [], { ms: 10_000 }), { code: "ENOENT" });
-  await assert.rejects(exec(NODE, ["-e", "setTimeout(() => {}, 30000)"], { ms: 200 }), {
+  await assert.rejects(runToEnd("no-such-program-luxebots", [], { ms: 10_000 }), {
+    code: "ENOENT",
+  });
+  await assert.rejects(runToEnd(NODE, ["-e", "setTimeout(() => {}, 30000)"], { ms: 200 }), {
     name: "TimeoutError",
   });
   const ac = new AbortController();
-  const aborted = exec(NODE, ["-e", "setTimeout(() => {}, 30000)"], {
+  const aborted = runToEnd(NODE, ["-e", "setTimeout(() => {}, 30000)"], {
     ms: 60_000,
     signal: ac.signal,
   });
@@ -99,14 +101,14 @@ test("test_exec_answers_the_exit_code_and_both_streams_in_order_and_refuses_what
     // a .cmd is run through cmd.exe, its arguments quoted
     const script = path.join(tmpDir(), "echo it.cmd");
     writeFileSync(script, "@echo off\r\necho got %~1\r\n");
-    const batch = await exec(script, ["a b"], { ms: 10_000 });
+    const batch = await runToEnd(script, ["a b"], { ms: 10_000 });
     assert.equal(batch.code, 0);
     assert.equal(batch.output.trim(), "got a b");
   }
 });
 
 test("test_a_sink_keeps_what_was_written_and_hands_a_character_cut_by_a_read_over_once_it_is_whole", () => {
-  const out = sink();
+  const out = outputFile();
   try {
     assert.equal(out.fresh(), "");
     writeSync(out.fd, "abc ");

@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import type { ChatView } from "../useChatView";
+import type { ChatPaneView } from "../useChatView";
 import type { Feed } from "../useFeed";
 import { LeadDag } from "./Dag";
 import TeamStrip from "./TeamStrip";
@@ -9,7 +9,10 @@ const Office = lazy(() => import("../office/Office")); // three.js loads as its 
 /** The Office pane: the 3D office, and over it the team strip, the lead's fan-out of the turn and the quota notice. */
 export default function OfficePane(p: {
   feed: Pick<Feed, "subscribe" | "rate">;
-  view: Pick<ChatView, "activity" | "leadBusy" | "turnCalls" | "tasks" | "results" | "turnResult">;
+  view: Pick<
+    ChatPaneView,
+    "activity" | "leadBusy" | "turnCalls" | "tasks" | "results" | "turnResult"
+  >;
 }) {
   const { subscribe, rate } = p.feed;
   const { activity, leadBusy, turnCalls, tasks, results, turnResult } = p.view;

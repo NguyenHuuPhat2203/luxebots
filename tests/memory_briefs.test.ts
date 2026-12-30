@@ -3,12 +3,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { Memory, Who } from "../src/memory/index.ts";
+import { Caller, Memory } from "../src/memory/index.ts";
 import { tmpDir } from "./support/helpers.ts";
 
 const A = "aaaaaaaa";
 const B = "bbbbbbbb";
-const DEV = new Who("developer", { chat: "web:1" });
+const DEV = new Caller("developer", { chat: "web:1" });
 
 function graph(tmp: string): Memory {
   const repo = path.join(tmp, "repo");
@@ -39,7 +39,7 @@ test("test_a_chats_answers_are_briefed_to_the_next_agent_only_with_a_reason", ()
   const reason = "no retry loop in the route, use callJson";
   g.harness.chatAnswered("web:1", 12, false, reason, ["src/api.py", "../outside.py"]);
   g.harness.chatAnswered("web:1", 12, false, reason, ["src/api.py"]); // the same change again
-  const brief = g.agents.briefFiles(new Who("developer", { chat: "web:2" }), ["src/api.py"]);
+  const brief = g.agents.briefFiles(new Caller("developer", { chat: "web:2" }), ["src/api.py"]);
   assert.equal(brief.split("\n").length, 2, brief); // the head and one fact
   assert.ok(brief.includes(`chat change #12: rejected: ${reason}`), brief);
   assert.ok(brief.includes("human") && brief.includes("decided"), brief);
@@ -56,7 +56,7 @@ test("test_briefed_facts_count_one_verdict_per_answer_and_a_rejected_one_is_lint
   // a chat that was briefed counts one verdict per brief answered
   const g = graph(tmpDir());
   limit(g);
-  const dev = new Who("developer", { chat: "web:2" });
+  const dev = new Caller("developer", { chat: "web:2" });
   g.agents.briefFiles(dev, ["src/api.py"]);
   g.agents.briefFiles(dev, ["src/api.py"]); // two briefs, one answer
   g.harness.chatAnswered("web:2", 1, false, "", []);
@@ -67,7 +67,7 @@ test("test_briefed_facts_count_one_verdict_per_answer_and_a_rejected_one_is_lint
   g.harness.chatAnswered("web:2", 3, true, "", []);
   assert.deepEqual(counts(g, 1), [3, 1, 1]);
   assert.match(g.human.show("#1"), /briefed 3 · passed 1 · rejected 1/);
-  const other = new Who("developer", { chat: "web:9" });
+  const other = new Caller("developer", { chat: "web:9" });
   g.agents.briefFiles(other, ["src/api.py"]);
   g.harness.chatAnswered("web:2", 4, false, "", []); // another chat's answer
   assert.deepEqual(counts(g, 1), [4, 1, 1]);
@@ -75,7 +75,7 @@ test("test_briefed_facts_count_one_verdict_per_answer_and_a_rejected_one_is_lint
   {
     const g = graph(tmpDir());
     limit(g);
-    const coder = new Who("software-engineer", { feature: B, task: "t1" });
+    const coder = new Caller("software-engineer", { feature: B, task: "t1" });
     g.agents.briefFiles(coder, ["src/api.py"]);
     g.harness.settle(B, "t2", { approved: false, human: true }); // another task's gate
     assert.deepEqual(counts(g, 1), [1, 0, 0]);
@@ -83,7 +83,7 @@ test("test_briefed_facts_count_one_verdict_per_answer_and_a_rejected_one_is_lint
     assert.deepEqual(counts(g, 1), [1, 1, 0]);
     g.harness.settle(B, "t1", { approved: false, human: true });
     assert.deepEqual(counts(g, 1), [1, 1, 0]); // the brief counted once
-    const planner = new Who("tech-lead", { feature: B });
+    const planner = new Caller("tech-lead", { feature: B });
     g.agents.briefRequest(planner, "what is the LIMIT");
     g.harness.settle(B, null, { approved: false, human: true });
     assert.deepEqual(counts(g, 1), [2, 1, 1]);
@@ -92,7 +92,7 @@ test("test_briefed_facts_count_one_verdict_per_answer_and_a_rejected_one_is_lint
   {
     const g = graph(tmpDir());
     limit(g);
-    const coder = new Who("software-engineer", { feature: B, task: "t1" });
+    const coder = new Caller("software-engineer", { feature: B, task: "t1" });
     const round = (approved: boolean) => {
       g.agents.briefFiles(coder, ["src/api.py"]);
       g.harness.settle(B, "t1", { approved, human: true });
@@ -133,7 +133,7 @@ test("test_a_request_brief_ranks_decisions_and_a_check_retires_the_decisions_it_
   db.close();
   assert.deepEqual(order, ["fact:1", "fact:2"]); // the guess matches best
   const brief = g.agents.briefRequest(
-    new Who("tech-lead", { feature: B }),
+    new Caller("tech-lead", { feature: B }),
     "login session cookies",
   );
   const lines = brief.split("\n");
@@ -159,7 +159,7 @@ test("test_a_request_brief_ranks_decisions_and_a_check_retires_the_decisions_it_
     );
     assert.equal(retired, 2);
     assert.equal(g.harness.enforced([`decision:${A}:0`], "again", by), 0); // already retired
-    const brief = g.agents.briefFiles(new Who("developer", { chat: "web:2" }), ["src/api.py"]);
+    const brief = g.agents.briefFiles(new Caller("developer", { chat: "web:2" }), ["src/api.py"]);
     assert.ok(!brief.includes("#1 ") && !brief.includes("#2 "), brief);
     assert.ok(brief.includes("unrelated") && brief.includes("no-console"), brief);
     const old = g.agents.recall(DEV, "", ["src/api.py"], { retired: true });

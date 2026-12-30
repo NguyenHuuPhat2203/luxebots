@@ -3,12 +3,12 @@ import { post } from "../api";
 import { chatName, forkable, sourceLabel } from "../chat_list";
 import { contextOf, lastQueued, repoName } from "../dock";
 import { headFeature, slipId } from "../slips";
-import type { Mode, ModelPick, Opens, Place } from "../types";
-import type { ChatView } from "../useChatView";
+import type { Mode, ModelPick, Opens, TaskLocation } from "../types";
+import type { ChatPaneView } from "../useChatView";
 import type { Feed } from "../useFeed";
 import type { Nav } from "../useNav";
 import type { SlipDock } from "../useSlipDock";
-import type { Sending } from "../useSending";
+import type { MessageActions } from "../useSending";
 import type { PanesApi } from "../usePanes";
 import ChatHead from "./ChatHead";
 import Composer from "./Composer";
@@ -19,7 +19,7 @@ import SlipCard from "./SlipCard";
 import { Hello, How } from "./NewTaskIntro";
 import StatusLine from "./StatusLine";
 import TodoPanel from "./TodoPanel";
-import { LowMemory, useUsage } from "./Usage.tsx";
+import { LowMemoryWarning, useUsage } from "./Usage.tsx";
 import Way from "./FeatureSteps";
 
 /** The Chat pane: the chat's head with the way of its feature, the transcript, the slip in front, the dock (what runs, the
@@ -43,7 +43,7 @@ export default function ChatPane(p: {
   nav: Pick<Nav, "selected" | "jump" | "clearJump" | "jumpTo">;
   panes: Pick<PanesApi, "offered" | "visible" | "show">;
   view: Pick<
-    ChatView,
+    ChatPaneView,
     | "fids"
     | "items"
     | "steps"
@@ -60,7 +60,7 @@ export default function ChatPane(p: {
     | "toStart"
   >;
   dock: Pick<SlipDock, "slip" | "reportAnswering" | "answer" | "composerSlip" | "approve">;
-  sending: Sending;
+  sending: MessageActions;
   admin: boolean;
   composer: {
     pick: ModelPick;
@@ -73,8 +73,8 @@ export default function ChatPane(p: {
   start: {
     name: string;
     mode: Mode;
-    place: Place;
-    onPlace: ((place: Place) => void) | null; // null: a task has no copy of this project to work in
+    place: TaskLocation;
+    onPlace: ((place: TaskLocation) => void) | null; // null: a task has no copy of this project to work in
     onMode: ((mode: Mode) => void) | null; // null: this server has no choice (a company server's web chat only reads)
     teamOn: boolean;
     onTurnOn: (() => void) | null;
@@ -189,7 +189,7 @@ export default function ChatPane(p: {
           turnRuns={view.turnRuns}
         />
       </div>
-      <LowMemory key={selected} usage={usage} />
+      <LowMemoryWarning key={selected} usage={usage} />
       <Composer
         features={feed.features.map((f) => f.id)}
         waiting={waiting}
@@ -227,7 +227,7 @@ export default function ChatPane(p: {
       ) : (
         <StatusLine
           context={contextOf(feed.msgs, selected)}
-          cost={chat?.cost_usd ?? 0}
+          cost={chat?.costUsd ?? 0}
           agents={view.agentCount}
           usage={usage}
           onAgents={onAgents}
