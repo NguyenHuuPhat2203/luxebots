@@ -1,168 +1,203 @@
-/** The HTTP plumbing the server and the editor endpoint share: the request, replies, files, SSE. */
-import { readFileSync } from "node:fs";
+import { once } from "node:events";
+import { createReadStream, statSync } from "node:fs";
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
+import { pipeline } from "node:stream";
 import { LOCAL, type User, type Users } from "../core/users.ts";
 import { isAbort } from "../std/aio.ts";
 import type { Json } from "../std/compat.ts";
+import { MAX_ATTACHMENTS, MAX_PDF_BYTES } from "./images.ts";
 
-type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+type Handler = (request: IncomingMessage, response: ServerResponse) => void | Promise<void>;
 
-/** The request's body is not what the route reads: the server answers 400 with the message. */
 export class BadRequest extends Error {}
 
-/** The host (and port) a URL names: `urlsplit(url).netloc`. */
+class BodyTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`the body is larger than ${maxBytes} bytes`);
+  }
+}
+
+const MEBIBYTE_BYTES: number = 1024 * 1024;
+const BASE64_GROWTH: number = 4 / 3;
+const DEFAULT_BODY_MAX_BYTES: number = MEBIBYTE_BYTES;
+const MESSAGE_BODY_MAX_BYTES: number =
+  Math.ceil(MAX_ATTACHMENTS * MAX_PDF_BYTES * BASE64_GROWTH) + DEFAULT_BODY_MAX_BYTES;
+
+interface BodyLimit {
+  readonly path: RegExp;
+  readonly maxBytes: number;
+}
+
+const BODY_LIMITS: readonly BodyLimit[] = [
+  { path: /^\/api\/lobby$/, maxBytes: MESSAGE_BODY_MAX_BYTES },
+  { path: /^\/v1\/chat\/completions$/, maxBytes: 256 * MEBIBYTE_BYTES },
+  { path: /^\/api\/canvas\/[0-9]+$/, maxBytes: 32 * MEBIBYTE_BYTES },
+  { path: /^\/api\/code\/file$/, maxBytes: 8 * MEBIBYTE_BYTES },
+];
+
+function bodyMaxBytesOf(requestPath: string): number {
+  return (
+    BODY_LIMITS.find((limit) => limit.path.test(requestPath))?.maxBytes ?? DEFAULT_BODY_MAX_BYTES
+  );
+}
+
+export function decodedOrAsSent(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
 function netloc(url: string): string {
   return /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?\/\/([^/?#]*)/.exec(url)?.[1] ?? "";
 }
 
 export function sendJson(
-  res: ServerResponse,
+  response: ServerResponse,
   body: unknown,
-  status = 200,
+  status: number = 200,
   headers: Json = {},
 ): void {
-  const data = Buffer.from(JSON.stringify(body));
-  res.writeHead(status, {
+  const data: Buffer = Buffer.from(JSON.stringify(body));
+  response.writeHead(status, {
     "content-type": "application/json",
     "content-length": data.length,
     ...headers,
   });
-  res.end(data);
+  response.end(data);
 }
 
 export function sendPlain(
-  res: ServerResponse,
+  response: ServerResponse,
   status: number,
   body: string,
   headers: Json = {},
 ): void {
-  res.writeHead(status, { "content-type": "text/plain; charset=utf-8", ...headers });
-  res.end(body);
+  response.writeHead(status, { "content-type": "text/plain; charset=utf-8", ...headers });
+  response.end(body);
 }
 
-/**
- * Refuses a write that a page of another site sends from the user's browser (the
- * server listens on this machine, where any open tab can reach it): a browser names the
- * sending page in `Origin`, and here that must be the host the request was sent to.
- * Editors and scripts send no `Origin` and pass.
- */
+const READ_METHODS: readonly string[] = ["GET", "HEAD", "OPTIONS"];
+
+function isCrossOrigin(request: IncomingMessage): boolean {
+  if (READ_METHODS.includes(request.method ?? "GET")) return false;
+  const origin: string | undefined = request.headers.origin;
+  return origin !== undefined && netloc(origin) !== request.headers.host;
+}
+
 export function SameOrigin(next: Handler): Handler {
-  return (req, res) => {
-    if (!["GET", "HEAD", "OPTIONS"].includes(req.method ?? "GET")) {
-      const origin = req.headers.origin;
-      if (origin !== undefined && netloc(origin) !== req.headers.host) {
-        return sendJson(res, { error: "cross-origin request refused" }, 403);
-      }
+  return (request: IncomingMessage, response: ServerResponse): void | Promise<void> => {
+    if (isCrossOrigin(request)) {
+      return sendJson(response, { error: "cross-origin request refused" }, 403);
     }
-    return next(req, res);
+    return next(request, response);
   };
 }
 
-const OWN_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
+const OWN_HOST: RegExp = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
 
-/**
- * Personal install: answers only a request sent to this machine's own address. A page of
- * another site whose DNS name is switched to 127.0.0.1 (DNS rebinding) is same-origin with
- * itself and would reach every route as the owner, so any request, a GET too, whose `Host`
- * names anything else (or is missing) is refused.
- */
 export function OwnHostOnly(next: Handler): Handler {
-  return (req, res) => {
-    const host = req.headers.host;
+  return (request: IncomingMessage, response: ServerResponse): void | Promise<void> => {
+    const host: string | undefined = request.headers.host;
     if (host === undefined || !OWN_HOST.test(host)) {
-      return sendJson(res, { error: "this server answers only its own address" }, 403);
+      return sendJson(response, { error: "this server answers only its own address" }, 403);
     }
-    return next(req, res);
+    return next(request, response);
   };
 }
 
-/** A string field of a request body; "" when it is missing or anything else. */
 export function field(body: Json, name: string): string {
-  const v = body[name];
-  return typeof v === "string" ? v : "";
+  const value: unknown = body[name];
+  return typeof value === "string" ? value : "";
 }
 
-/** The cookie that carries the web UI's personal key (company server). */
-export const COOKIE = "luxebots_key";
+export const COOKIE: string = "luxebots_key";
 
-export type RouteHandler = (req: Req, res: ServerResponse) => Promise<void>;
+export type RouteHandler = (request: Req, response: ServerResponse) => Promise<void>;
 
-/** One endpoint: the methods it answers, the path it matches (named groups become `req.params`), what it does. */
 export type HttpRoute = readonly [methods: string[], pattern: RegExp, handler: RouteHandler];
 
-/**
- * Company server: every one of `routes` needs a personal key: `Authorization: Bearer`
- * (where VS Code puts the `apiKey` of its model entry) or the web UI's cookie. A personal
- * install (`users` null) lets them all through as the owner.
- */
+const BEARER: string = "Bearer ";
+
+function sentKey(request: Req): string {
+  const header: string = request.header("authorization");
+  const bearer: string = header.startsWith(BEARER) ? header.slice(BEARER.length) : header;
+  return bearer.trim() || request.cookie(COOKIE);
+}
+
 export function authed(users: Users | null, routes: readonly HttpRoute[]): HttpRoute[] {
   const guard =
     (handler: RouteHandler): RouteHandler =>
-    async (req, res) => {
-      const header = req.header("authorization");
-      const sent = (header.startsWith("Bearer ") ? header.slice(7) : header).trim();
-      const key = sent || req.cookie(COOKIE);
-      const user = users ? users.who(key) : LOCAL;
-      if (user === null) return sendJson(res, { error: "luxebots: unknown key" }, 401);
-      req.user = user;
-      return handler(req, res);
+    async (request: Req, response: ServerResponse): Promise<void> => {
+      const user: User | null = users ? users.who(sentKey(request)) : LOCAL;
+      if (user === null) return sendJson(response, { error: "luxebots: unknown key" }, 401);
+      request.user = user;
+      return handler(request, response);
     };
-  return routes.map(([methods, pattern, handler]) => [methods, pattern, guard(handler)]);
+  return routes.map(
+    ([methods, pattern, handler]: HttpRoute): HttpRoute => [methods, pattern, guard(handler)],
+  );
 }
 
-/** A route for the server's admin alone (on a personal install the owner is one): any other user gets a 403. */
 export function adminOnly(handler: RouteHandler): RouteHandler {
-  return async (req, res) => {
-    if (req.user.admin) return handler(req, res);
-    sendJson(res, { error: "this is for the server's admin" }, 403);
+  return async (request: Req, response: ServerResponse): Promise<void> => {
+    if (request.user.admin) return handler(request, response);
+    sendJson(response, { error: "this is for the server's admin" }, 403);
   };
 }
 
-/** The header a terminal chat names its folder in (percent-encoded: a header holds no other than Latin-1). */
-export const PROJECT_HEADER = "x-luxebots-repo";
+export const PROJECT_HEADER: string = "x-luxebots-repo";
 
-/**
- * The first of `routes` whose path and method match runs; a path with the wrong method is
- * a 405 (with `Allow`), a path none matches a 404. A `BadRequest` anywhere is a 400; any
- * other error is logged and answered with a 500.
- */
+function sendFailure(response: ServerResponse, error: unknown): void {
+  if (error instanceof BadRequest) sendJson(response, { error: error.message }, 400);
+  else if (error instanceof BodyTooLargeError) sendJson(response, { error: error.message }, 413);
+  else {
+    console.error(error);
+    if (response.headersSent) response.end();
+    else sendPlain(response, 500, "Internal Server Error");
+  }
+}
+
 export function router(routes: readonly HttpRoute[]): Handler {
-  return async (raw, res) => {
+  return async (raw: IncomingMessage, response: ServerResponse): Promise<void> => {
     try {
-      await dispatch(routes, new Req(raw), res);
-    } catch (e) {
-      if (e instanceof BadRequest) return sendJson(res, { error: e.message }, 400);
-      console.error(e);
-      if (res.headersSent) res.end();
-      else sendPlain(res, 500, "Internal Server Error");
+      await dispatch(routes, new Req(raw), response);
+    } catch (error) {
+      sendFailure(response, error);
     }
   };
+}
+
+function allows(methods: readonly string[], method: string): boolean {
+  return methods.includes(method) || (method === "HEAD" && methods.includes("GET"));
 }
 
 async function dispatch(
   routes: readonly HttpRoute[],
-  req: Req,
-  res: ServerResponse,
+  request: Req,
+  response: ServerResponse,
 ): Promise<void> {
-  let partial: HttpRoute | null = null;
-  for (const route of routes) {
-    const m = route[1].exec(req.path);
-    if (m === null) continue;
-    if (route[0].includes(req.method) || (req.method === "HEAD" && route[0].includes("GET"))) {
-      req.params = { ...m.groups };
-      return route[2](req, res);
+  let allowedElsewhere: string[] | null = null;
+  for (const [methods, pattern, handler] of routes) {
+    const match: RegExpExecArray | null = pattern.exec(request.path);
+    if (match === null) continue;
+    if (allows(methods, request.method)) {
+      request.params = { ...match.groups };
+      return handler(request, response);
     }
-    partial ??= route;
+    allowedElsewhere ??= methods;
   }
-  if (partial) {
-    const allow = partial[0].includes("GET") ? [...partial[0], "HEAD"] : partial[0];
-    return sendPlain(res, 405, "Method Not Allowed", { allow: allow.join(", ") });
-  }
-  sendPlain(res, 404, "Not Found");
+  if (allowedElsewhere === null) return sendPlain(response, 404, "Not Found");
+  const allow: string[] = allowedElsewhere.includes("GET")
+    ? [...allowedElsewhere, "HEAD"]
+    : allowedElsewhere;
+  sendPlain(response, 405, "Method Not Allowed", { allow: allow.join(", ") });
 }
 
-/** The request as a handler sees it. */
+const LOOPBACK_ADDRESSES: readonly string[] = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+
 export class Req {
   readonly raw: IncomingMessage;
   readonly method: string;
@@ -174,15 +209,10 @@ export class Req {
   constructor(raw: IncomingMessage) {
     this.raw = raw;
     this.method = raw.method ?? "GET";
-    const url = raw.url ?? "/";
-    const q = url.indexOf("?");
-    const p = q < 0 ? url : url.slice(0, q);
-    this.query = new URLSearchParams(q < 0 ? "" : url.slice(q + 1));
-    try {
-      this.path = decodeURIComponent(p);
-    } catch {
-      this.path = p;
-    }
+    const url: string = raw.url ?? "/";
+    const queryStart: number = url.indexOf("?");
+    this.path = decodedOrAsSent(queryStart < 0 ? url : url.slice(0, queryStart));
+    this.query = new URLSearchParams(queryStart < 0 ? "" : url.slice(queryStart + 1));
   }
 
   get headers(): IncomingHttpHeaders {
@@ -190,38 +220,45 @@ export class Req {
   }
 
   header(name: string): string {
-    const v = this.raw.headers[name];
-    return (Array.isArray(v) ? v[0] : v) ?? "";
+    const value: string | string[] | undefined = this.raw.headers[name];
+    return (Array.isArray(value) ? value[0] : value) ?? "";
   }
 
   cookie(name: string): string {
     for (const part of this.header("cookie").split(";")) {
-      const i = part.indexOf("=");
-      if (i >= 0 && part.slice(0, i).trim() === name) {
-        const v = part.slice(i + 1).trim();
-        return v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : v;
+      const equals: number = part.indexOf("=");
+      if (equals >= 0 && part.slice(0, equals).trim() === name) {
+        const value: string = part.slice(equals + 1).trim();
+        return value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
       }
     }
     return "";
   }
 
-  /** `http` or `https`; a proxy on this machine says which in `X-Forwarded-Proto`. */
   get scheme(): string {
     if ("encrypted" in this.raw.socket && this.raw.socket.encrypted) return "https";
-    const peer = this.raw.socket.remoteAddress ?? "";
-    const forwarded = this.header("x-forwarded-proto").split(",")[0].trim();
-    return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(peer) && forwarded
-      ? forwarded
-      : "http";
+    const peer: string = this.raw.socket.remoteAddress ?? "";
+    const forwarded: string = this.header("x-forwarded-proto").split(",")[0].trim();
+    return LOOPBACK_ADDRESSES.includes(peer) && forwarded ? forwarded : "http";
   }
 
-  /** The body as a JSON object; anything else is a `BadRequest`. */
-  async json(): Promise<Json> {
+  private async body(maxBytes: number): Promise<Buffer> {
     const chunks: Buffer[] = [];
-    for await (const c of this.raw) chunks.push(c as Buffer);
+    let size: number = 0;
+    for await (const chunk of this.raw as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size <= maxBytes) chunks.push(chunk);
+      else chunks.length = 0;
+    }
+    if (size > maxBytes) throw new BodyTooLargeError(maxBytes);
+    return Buffer.concat(chunks);
+  }
+
+  async json(): Promise<Json> {
+    const bytes: Buffer = await this.body(bodyMaxBytesOf(this.path));
     let body: unknown;
     try {
-      body = JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+      body = JSON.parse(bytes.toString("utf-8"));
     } catch {
       throw new BadRequest("the body is not valid JSON");
     }
@@ -232,7 +269,7 @@ export class Req {
   }
 }
 
-const TYPES: Record<string, string> = {
+const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
@@ -253,50 +290,56 @@ const TYPES: Record<string, string> = {
   ".pdf": "application/pdf",
 };
 
+function reportBrokenSend(error: NodeJS.ErrnoException | null): void {
+  if (error && error.code !== "ERR_STREAM_PREMATURE_CLOSE") console.error(error);
+}
+
 export function sendFile(
-  res: ServerResponse,
+  response: ServerResponse,
   file: string,
   headers: Record<string, string> = {},
 ): void {
-  const data = readFileSync(file);
-  res.writeHead(200, {
+  const size: number = statSync(file).size;
+  response.writeHead(200, {
     ...headers,
-    "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream",
-    "content-length": data.length,
+    "content-type": CONTENT_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream",
+    "content-length": size,
   });
-  res.end(data);
+  pipeline(createReadStream(file), response, reportBrokenSend);
 }
 
-/**
- * A server-sent-events response. `gen(signal)` yields the `data:` payloads; `signal` aborts
- * when the client goes away (Stop), so a generator waiting on something ends at once.
- */
+const SSE_PING_MS: number = 15_000;
+
 export async function sse(
-  res: ServerResponse,
-  gen: (signal: AbortSignal) => AsyncGenerator<string, void, undefined>,
-  sep = "\r\n",
+  response: ServerResponse,
+  generate: (signal: AbortSignal) => AsyncGenerator<string, void, undefined>,
+  separator: string = "\r\n",
 ): Promise<void> {
-  const gone = new AbortController();
-  res.on("close", () => gone.abort());
-  res.writeHead(200, {
+  const gone: AbortController = new AbortController();
+  response.on("close", () => gone.abort());
+  response.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-store",
     connection: "keep-alive",
     "x-accel-buffering": "no",
   });
-  res.flushHeaders();
-  const ping = setInterval(() => res.write(`: ping${sep}${sep}`), 15000);
+  response.flushHeaders();
+  const ping: NodeJS.Timeout = setInterval(
+    () => response.write(`: ping${separator}${separator}`),
+    SSE_PING_MS,
+  );
   ping.unref();
   try {
-    // ponytail: no backpressure on a slow reader; wait for `drain` if a client ever lags
-    for await (const data of gen(gone.signal)) {
+    for await (const data of generate(gone.signal)) {
       if (gone.signal.aborted) break;
-      res.write(`data: ${data}${sep}${sep}`);
+      if (!response.write(`data: ${data}${separator}${separator}`)) {
+        await once(response, "drain", { signal: gone.signal });
+      }
     }
-  } catch (e) {
-    if (!isAbort(e)) throw e;
+  } catch (error) {
+    if (!isAbort(error)) throw error;
   } finally {
     clearInterval(ping);
-    res.end();
+    response.end();
   }
 }

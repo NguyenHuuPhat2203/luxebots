@@ -1,9 +1,3 @@
-/**
- * A channel's log as one file a human can keep or send on: Markdown, or one self-contained HTML
- * page (inline CSS, no script, no address that loads). The transcript is read once into blocks
- * and drawn in the format asked for; every string of it goes through the `Redactor` first, in
- * the order it is read, so a value is one placeholder in the whole file.
- */
 import { clipText } from "../brains/brain.ts";
 import type { ChannelMessage } from "../core/wire.ts";
 import { decimals, isoDate, isoSeconds } from "../std/compat.ts";
@@ -12,56 +6,68 @@ import type { Counts, Redactor } from "../std/redact.ts";
 export const FORMATS = ["md", "html"] as const;
 export type Format = (typeof FORMATS)[number];
 
-/** `format` as a `Format`, or null. */
 export function asFormat(format: string): Format | null {
-  return FORMATS.find((f) => f === format) ?? null;
+  return FORMATS.find((known) => known === format) ?? null;
 }
 
-/** The file an export is: its name, its content type and its text. */
 export interface Exported {
   name: string;
   type: string;
   body: string;
 }
 
-/** What an export is made of besides the log. `redactor` null: nothing is taken out (`raw`). */
 export interface ExportOpts {
   format: Format;
-  /** the chat or the feature the log is of */
   channel: string;
-  /** the project's folder */
   repo: string;
   now: Date;
   redactor: Redactor | null;
 }
 
-/** The lines of a tool's output an export keeps, and the characters. */
-const OUTPUT_LINES = 30;
-const OUTPUT_CHARS = 3000;
+const MAX_OUTPUT_LINES: number = 30;
+const MAX_OUTPUT_CHARS: number = 3000;
+const MAX_TITLE_CHARS: number = 120;
+const MAX_SLUG_CHARS: number = 40;
 
-/** What the header says of the redaction: it lowers the risk and is no guarantee. */
-const CAVEAT =
+const CAVEAT: string =
   "Redaction lowers the risk of a leak and is no guarantee: a name the machine does not know, a postal address and anything said in free words stay. Read the file before you share it.";
 
-const RAW_CAVEAT =
+const RAW_CAVEAT: string =
   "This file is not redacted: it may hold secrets and personal data. Keep it to yourself.";
 
 type Block =
-  | { t: "human"; text: string; at: string; note: string }
-  | { t: "reply"; role: string; text: string; sub: boolean }
-  | { t: "tool"; tool: string; summary: string; output: string | null; failed: boolean }
-  | { t: "diff"; file: string; stat: string; text: string }
-  | { t: "slip"; kind: string; text: string }
-  | { t: "answer"; text: string }
-  | { t: "note"; text: string; at: string }
-  | { t: "result"; role: string; text: string };
+  | { kind: "human"; text: string; at: string; note: string }
+  | { kind: "reply"; role: string; text: string; isSubagent: boolean }
+  | { kind: "tool"; tool: string; summary: string; output: string | null; hasFailed: boolean }
+  | { kind: "diff"; file: string; stat: string; text: string }
+  | { kind: "slip"; slip: string; text: string }
+  | { kind: "answer"; text: string }
+  | { kind: "note"; text: string; at: string }
+  | { kind: "result"; role: string; text: string };
 
-/** Everything the transcript says of itself that the header sums up. */
+type BlockOf<Kind extends Block["kind"]> = Extract<Block, { kind: Kind }>;
+type ToolBlock = BlockOf<"tool">;
+
+type Renderers<Shown> = {
+  readonly [Kind in Block["kind"]]: (block: BlockOf<Kind>) => Shown;
+};
+
+function rendered<Shown>(renderers: Renderers<Shown>, block: Block): Shown {
+  const render = renderers[block.kind] as (shown: Block) => Shown;
+  return render(block);
+}
+
 interface Facts {
   roles: Set<string>;
   models: Set<string>;
-  cost: number;
+  costUsd: number;
 }
+
+type Scrub = (text: string) => string;
+
+type Trace = Extract<ChannelMessage, { type: "trace" }>;
+type StepTrace = Exclude<Trace, { kind: "rate_limit" }>;
+type MessageOf<Type extends ChannelMessage["type"]> = Extract<ChannelMessage, { type: Type }>;
 
 const stamp = (at: number | undefined): string =>
   at === undefined
@@ -70,151 +76,139 @@ const stamp = (at: number | undefined): string =>
         .replace("T", " ")
         .slice(0, 16);
 
-/** The blocks of a log, every string redacted as it is read. */
-function read(
-  msgs: readonly ChannelMessage[],
-  scrub: (s: string) => string,
-  facts: Facts,
-): Block[] {
-  const blocks: Block[] = [];
-  const calls = new Map<string, Extract<Block, { t: "tool" }>>();
-  for (const m of msgs) {
-    if (m.type === "human") {
-      const how = [
-        m.told ? "steered" : "",
-        m.seat ?? "",
-        m.images ? `${m.images} image(s)` : "",
-        ...(m.pdfs ?? []).map(scrub),
-      ];
-      blocks.push({
-        t: "human",
-        text: scrub(m.text ?? ""),
-        at: stamp(m.at),
-        note: how.filter(Boolean).join(", "),
-      });
-    } else if (m.type === "notify") {
-      blocks.push({ t: "note", text: scrub(m.text), at: stamp(m.at) });
-    } else if (m.type === "ask") {
-      blocks.push({
-        t: "slip",
-        kind: m.gate ? `${m.kind}: ${scrub(m.gate)}` : m.kind,
-        text: scrub(m.text),
-      });
-    } else if (m.type === "decision") {
-      const word = m.withdrawn ? "withdrawn" : m.approved ? "approved" : "rejected";
-      blocks.push({ t: "answer", text: `${m.kind} slip ${word}` });
-    } else if (m.type === "trace") {
-      traced(m, blocks, calls, scrub, facts);
-    }
-  }
-  return blocks;
+function answerWord(decision: MessageOf<"decision">): string {
+  if (decision.withdrawn) return "withdrawn";
+  return decision.approved ? "approved" : "rejected";
 }
 
-function traced(
-  m: Extract<ChannelMessage, { type: "trace" }>,
-  blocks: Block[],
-  calls: Map<string, Extract<Block, { t: "tool" }>>,
-  scrub: (s: string) => string,
-  facts: Facts,
-): void {
-  if (m.kind === "rate_limit") return;
-  const input = m.input as { thinking?: boolean; model?: string; costUsd?: number } | null;
-  if (m.role !== "") facts.roles.add(scrub(m.role));
-  if (typeof input?.model === "string") facts.models.add(scrub(input.model));
-  const role = scrub(m.role);
-  if (m.kind === "text" && !input?.thinking && m.text.trim() !== "") {
-    blocks.push({ t: "reply", role, text: scrub(m.text), sub: Boolean(m.parent) });
-  } else if (m.kind === "tool_use") {
-    const block: Extract<Block, { t: "tool" }> = {
-      t: "tool",
-      tool: scrub(m.tool ?? "tool"),
-      summary: scrub(m.text),
-      output: null,
-      failed: false,
-    };
-    blocks.push(block);
-    if (m.call) calls.set(m.call, block);
-  } else if (m.kind === "tool_result") {
-    let block = m.call ? calls.get(m.call) : undefined;
-    if (block === undefined) {
-      block = {
-        t: "tool",
-        tool: scrub(m.tool ?? "tool"),
-        summary: "",
-        output: null,
-        failed: false,
-      };
-      blocks.push(block);
-    }
-    const out = scrub(m.text);
-    const kept = clipText(out, "head", OUTPUT_LINES, OUTPUT_CHARS);
-    const more = kept.totalLines ? `\n… ${kept.totalLines} lines, the rest is left out` : "";
-    block.output = out === "" ? "" : kept.text + more;
-    block.failed = Boolean((m.input as { isError?: boolean } | null)?.isError);
-  } else if (m.kind === "diff") {
-    const d = m.input as { file?: string; add?: number; del?: number } | null;
-    blocks.push({
-      t: "diff",
-      file: scrub(d?.file ?? ""),
-      stat: `+${d?.add ?? 0} -${d?.del ?? 0}`,
-      text: scrub(m.text),
+class TranscriptReader {
+  readonly blocks: Block[] = [];
+  readonly facts: Facts = { roles: new Set(), models: new Set(), costUsd: 0 };
+  private readonly calls = new Map<string, ToolBlock>();
+  private readonly scrub: Scrub;
+
+  constructor(scrub: Scrub) {
+    this.scrub = scrub;
+  }
+
+  read(message: ChannelMessage): void {
+    if (message.type === "human") this.human(message);
+    else if (message.type === "notify") {
+      this.blocks.push({ kind: "note", text: this.scrub(message.text), at: stamp(message.at) });
+    } else if (message.type === "ask") {
+      const slip: string = message.gate
+        ? `${message.kind}: ${this.scrub(message.gate)}`
+        : message.kind;
+      this.blocks.push({ kind: "slip", slip, text: this.scrub(message.text) });
+    } else if (message.type === "decision") {
+      this.blocks.push({ kind: "answer", text: `${message.kind} slip ${answerWord(message)}` });
+    } else if (message.type === "trace" && message.kind !== "rate_limit") this.step(message);
+  }
+
+  private human(message: MessageOf<"human">): void {
+    const how: string[] = [
+      message.told ? "steered" : "",
+      message.seat ?? "",
+      message.images ? `${message.images} image(s)` : "",
+      ...(message.pdfs ?? []).map(this.scrub),
+    ];
+    this.blocks.push({
+      kind: "human",
+      text: this.scrub(message.text ?? ""),
+      at: stamp(message.at),
+      note: how.filter(Boolean).join(", "),
     });
-  } else if (m.kind === "result") {
-    if (m.role !== "router") facts.cost += input?.costUsd ?? 0;
-    if (m.text.trim() !== "") blocks.push({ t: "result", role, text: scrub(m.text) });
+  }
+
+  private step(message: StepTrace): void {
+    const role: string = this.scrub(message.role);
+    if (message.role !== "") this.facts.roles.add(role);
+    const model: unknown = message.input?.model;
+    if (typeof model === "string") this.facts.models.add(this.scrub(model));
+    if (message.kind === "text") this.reply(message, role);
+    else if (message.kind === "tool_use") this.toolUse(message);
+    else if (message.kind === "tool_result") this.toolResult(message);
+    else if (message.kind === "diff") this.diff(message);
+    else if (message.kind === "result") this.result(message, role);
+  }
+
+  private reply(message: StepTrace, role: string): void {
+    if (message.input?.thinking || message.text.trim() === "") return;
+    this.blocks.push({
+      kind: "reply",
+      role,
+      text: this.scrub(message.text),
+      isSubagent: Boolean(message.parent),
+    });
+  }
+
+  private newTool(message: StepTrace, summary: string): ToolBlock {
+    const block: ToolBlock = {
+      kind: "tool",
+      tool: this.scrub(message.tool ?? "tool"),
+      summary,
+      output: null,
+      hasFailed: false,
+    };
+    this.blocks.push(block);
+    return block;
+  }
+
+  private toolUse(message: StepTrace): void {
+    const block: ToolBlock = this.newTool(message, "");
+    block.summary = this.scrub(message.text);
+    if (message.call) this.calls.set(message.call, block);
+  }
+
+  private toolResult(message: StepTrace): void {
+    const started: ToolBlock | undefined = message.call ? this.calls.get(message.call) : undefined;
+    const block: ToolBlock = started ?? this.newTool(message, "");
+    const output: string = this.scrub(message.text);
+    const kept = clipText(output, "head", MAX_OUTPUT_LINES, MAX_OUTPUT_CHARS);
+    const more: string = kept.totalLines
+      ? `\n… ${kept.totalLines} lines, the rest is left out`
+      : "";
+    block.output = output === "" ? "" : kept.text + more;
+    block.hasFailed = Boolean(message.input?.isError);
+  }
+
+  private diff(message: StepTrace): void {
+    this.blocks.push({
+      kind: "diff",
+      file: this.scrub(message.input?.file ?? ""),
+      stat: `+${message.input?.add ?? 0} -${message.input?.del ?? 0}`,
+      text: this.scrub(message.text),
+    });
+  }
+
+  private result(message: StepTrace, role: string): void {
+    if (message.role !== "router") this.facts.costUsd += message.input?.costUsd ?? 0;
+    if (message.text.trim() !== "") {
+      this.blocks.push({ kind: "result", role, text: this.scrub(message.text) });
+    }
   }
 }
 
-/** The first line of `text`, as a title: spaces for line breaks, at most 120 characters. */
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim().slice(0, 120);
+const oneLine = (text: string): string =>
+  text.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_CHARS);
 
-/** What the file is named by: letters, digits and dashes of the title, at most 40. */
 function slug(title: string): string {
-  const plain = title
+  const plain: string = title
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .replaceAll("đ", "d")
     .replaceAll("Đ", "D")
     .replace(/[^A-Za-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
+    .slice(0, MAX_SLUG_CHARS)
     .replace(/-+$/, "");
   return plain === "" ? "chat" : plain;
 }
 
-function countsLine(counts: Counts, raw: boolean): string {
-  if (raw) return "off";
-  const parts = Object.entries(counts).map(([kind, n]) => `${kind}=${n}`);
+function countsLine(counts: Counts, options: { isRaw: boolean }): string {
+  if (options.isRaw) return "off";
+  const parts: string[] = Object.entries(counts).map(([kind, count]) => `${kind}=${count}`);
   return parts.length === 0 ? "nothing found" : parts.join(" ");
-}
-
-/**
- * The export of `msgs`: the log of one channel, in the order it was said. Everything in it
- * passes `opts.redactor` (title, folder and file name too), except what the harness itself
- * wrote (the header's words).
- */
-export function exportLog(msgs: readonly ChannelMessage[], opts: ExportOpts): Exported {
-  const scrub = (s: string): string => (opts.redactor ? opts.redactor.redact(s) : s);
-  const first = msgs.find((m) => m.type === "human");
-  const named = first?.type === "human" ? oneLine(first.text ?? "") : "";
-  const title = scrub(named || opts.channel || "chat");
-  const repo = scrub(opts.repo);
-  const facts: Facts = { roles: new Set(), models: new Set(), cost: 0 };
-  const blocks = read(msgs, scrub, facts);
-  const head = {
-    title,
-    repo,
-    when: `${isoDate(opts.now)} ${isoSeconds(opts.now).slice(11, 16)}`,
-    roles: [...facts.roles].join(", ") || "none",
-    models: [...facts.models].join(", ") || "none",
-    cost: `$${decimals(facts.cost, 2)}`,
-    redacted: countsLine(opts.redactor?.counts ?? {}, opts.redactor === null),
-    caveat: opts.redactor === null ? RAW_CAVEAT : CAVEAT,
-  };
-  const name = `luxebots-${slug(title)}-${isoDate(opts.now)}.${opts.format}`;
-  return opts.format === "md"
-    ? { name, type: "text/markdown; charset=utf-8", body: markdown(head, blocks) }
-    : { name, type: "text/html; charset=utf-8", body: html(head, blocks) };
 }
 
 interface Head {
@@ -228,78 +222,105 @@ interface Head {
   caveat: string;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Markdown
+export function exportLog(messages: readonly ChannelMessage[], options: ExportOpts): Exported {
+  const { redactor, now, format } = options;
+  const scrub: Scrub = (text: string): string => (redactor ? redactor.redact(text) : text);
+  const first = messages.find((message) => message.type === "human");
+  const named: string = first?.type === "human" ? oneLine(first.text ?? "") : "";
+  const title: string = scrub(named || options.channel || "chat");
+  const repo: string = scrub(options.repo);
+  const reader: TranscriptReader = new TranscriptReader(scrub);
+  for (const message of messages) reader.read(message);
+  const { facts, blocks } = reader;
+  const head: Head = {
+    title,
+    repo,
+    when: `${isoDate(now)} ${isoSeconds(now).slice(11, 16)}`,
+    roles: [...facts.roles].join(", ") || "none",
+    models: [...facts.models].join(", ") || "none",
+    cost: `$${decimals(facts.costUsd, 2)}`,
+    redacted: countsLine(redactor?.counts ?? {}, { isRaw: redactor === null }),
+    caveat: redactor === null ? RAW_CAVEAT : CAVEAT,
+  };
+  const name: string = `luxebots-${slug(title)}-${isoDate(now)}.${format}`;
+  return format === "md"
+    ? { name, type: "text/markdown; charset=utf-8", body: markdown(head, blocks) }
+    : { name, type: "text/html; charset=utf-8", body: html(head, blocks) };
+}
 
-/** A fence longer than any run of backticks in `text`, so that the text cannot close it. */
-function fence(text: string, info = ""): string {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((r) => r.length));
-  const ticks = "`".repeat(Math.max(3, longest + 1));
+function longestBacktickRun(text: string): number {
+  return Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+}
+
+function fence(text: string, info: string): string {
+  const ticks: string = "`".repeat(Math.max(3, longestBacktickRun(text) + 1));
   return `${ticks}${info}\n${text}\n${ticks}`;
 }
 
-/** `text` as an inline code span, whatever backticks it holds (a line break is a space). */
 function span(text: string): string {
-  const flat = text.replace(/\s+/g, " ");
-  const longest = Math.max(0, ...(flat.match(/`+/g) ?? []).map((r) => r.length));
-  const ticks = "`".repeat(longest + 1);
-  const pad = flat.startsWith("`") || flat.endsWith("`") ? " " : "";
+  const flat: string = text.replace(/\s+/g, " ");
+  const ticks: string = "`".repeat(longestBacktickRun(flat) + 1);
+  const pad: string = flat.startsWith("`") || flat.endsWith("`") ? " " : "";
   return `${ticks}${pad}${flat}${pad}${ticks}`;
 }
 
 const quote = (text: string): string =>
   text
     .split("\n")
-    .map((l) => `> ${l}`.trimEnd())
+    .map((line) => `> ${line}`.trimEnd())
     .join("\n");
 
-function markdown(h: Head, blocks: readonly Block[]): string {
-  const out: string[] = [
-    `# ${h.title.replace(/^#+\s*/, "")}`,
+function outputMarkdown(output: string, options: { hasFailed: boolean }): string {
+  if (output === "") return "_no output_";
+  return fence(output, options.hasFailed ? "text error" : "text");
+}
+
+const MARKDOWN: Renderers<string[]> = {
+  human: (block: BlockOf<"human">): string[] => {
+    const how: string = [block.at, block.note].filter(Boolean).join(", ");
+    return [`### You${how ? ` (${how})` : ""}`, "", block.text];
+  },
+  reply: (block: BlockOf<"reply">): string[] => [
+    `### ${block.role}${block.isSubagent ? " (subagent)" : ""}`,
     "",
-    `- Project: ${span(h.repo)}`,
-    `- Exported: ${h.when}`,
-    `- Roles: ${h.roles}`,
-    `- Models: ${h.models}`,
-    `- Cost: ${h.cost}`,
-    `- Redacted: ${h.redacted}`,
+    block.text,
+  ],
+  tool: (block: ToolBlock): string[] => {
+    const head: string = `**${block.tool}** ${span(block.summary)}`;
+    if (block.output === null) return [head];
+    return [head, "", outputMarkdown(block.output, { hasFailed: block.hasFailed })];
+  },
+  diff: (block: BlockOf<"diff">): string[] => [
+    `**${block.file}** (${block.stat})`,
     "",
-    quote(h.caveat),
+    fence(block.text, "diff"),
+  ],
+  slip: (block: BlockOf<"slip">): string[] => [`### Slip (${block.slip})`, "", block.text],
+  answer: (block: BlockOf<"answer">): string[] => [`**Answer:** ${block.text}`],
+  note: (block: BlockOf<"note">): string[] => [
+    quote(`${block.at ? `${block.at} ` : ""}${block.text}`),
+  ],
+  result: (block: BlockOf<"result">): string[] => [`**${block.role}:** ${block.text}`],
+};
+
+function markdown(head: Head, blocks: readonly Block[]): string {
+  const lines: string[] = [
+    `# ${head.title.replace(/^#+\s*/, "")}`,
+    "",
+    `- Project: ${span(head.repo)}`,
+    `- Exported: ${head.when}`,
+    `- Roles: ${head.roles}`,
+    `- Models: ${head.models}`,
+    `- Cost: ${head.cost}`,
+    `- Redacted: ${head.redacted}`,
+    "",
+    quote(head.caveat),
     "",
     "---",
   ];
-  for (const b of blocks) {
-    out.push("");
-    if (b.t === "human") {
-      const how = [b.at, b.note].filter(Boolean).join(", ");
-      out.push(`### You${how ? ` (${how})` : ""}`, "", b.text);
-    } else if (b.t === "reply") {
-      out.push(`### ${b.role}${b.sub ? " (subagent)" : ""}`, "", b.text);
-    } else if (b.t === "tool") {
-      out.push(`**${b.tool}** ${span(b.summary)}`);
-      if (b.output !== null) {
-        out.push(
-          "",
-          b.output === "" ? "_no output_" : fence(b.output, b.failed ? "text error" : "text"),
-        );
-      }
-    } else if (b.t === "diff") {
-      out.push(`**${b.file}** (${b.stat})`, "", fence(b.text, "diff"));
-    } else if (b.t === "slip") {
-      out.push(`### Slip (${b.kind})`, "", b.text);
-    } else if (b.t === "answer") {
-      out.push(`**Answer:** ${b.text}`);
-    } else if (b.t === "note") {
-      out.push(quote(`${b.at ? `${b.at} ` : ""}${b.text}`));
-    } else {
-      out.push(`**${b.role}:** ${b.text}`);
-    }
-  }
-  return `${out.join("\n")}\n`;
+  for (const block of blocks) lines.push("", ...rendered(MARKDOWN, block));
+  return `${lines.join("\n")}\n`;
 }
-
-// ---------------------------------------------------------------------------------------------
-// HTML
 
 const ESCAPES: Record<string, string> = {
   "&": "&amp;",
@@ -309,78 +330,81 @@ const ESCAPES: Record<string, string> = {
   "'": "&#39;",
 };
 
-/** `text` as HTML text or attribute content: the only way a string of the transcript gets into the page. */
-export const esc = (text: string): string => text.replace(/[&<>"']/g, (c) => ESCAPES[c] ?? c);
+export const esc = (text: string): string =>
+  text.replace(/[&<>"']/g, (character) => ESCAPES[character] ?? character);
 
-/** A reply as HTML: its fenced code in `pre`, the rest as text with its line breaks. */
+const OPENING_FENCE: RegExp = /^\s*```/;
+const CLOSING_FENCE: RegExp = /^\s*```\s*$/;
+
 function prose(text: string): string {
   const parts: string[] = [];
   let code: string[] | null = null;
-  let text_: string[] = [];
+  let plain: string[] = [];
   const flush = (): void => {
-    if (text_.length > 0) parts.push(`<div class="text">${esc(text_.join("\n"))}</div>`);
-    text_ = [];
+    if (plain.length > 0) parts.push(`<div class="text">${esc(plain.join("\n"))}</div>`);
+    plain = [];
   };
   for (const line of text.split("\n")) {
-    if (code === null && /^\s*```/.test(line)) {
+    if (code === null && OPENING_FENCE.test(line)) {
       flush();
       code = [];
-    } else if (code !== null && /^\s*```\s*$/.test(line)) {
+    } else if (code !== null && CLOSING_FENCE.test(line)) {
       parts.push(`<pre>${esc(code.join("\n"))}</pre>`);
       code = null;
-    } else (code ?? text_).push(line);
+    } else (code ?? plain).push(line);
   }
   if (code !== null) parts.push(`<pre>${esc(code.join("\n"))}</pre>`);
   flush();
   return parts.join("");
 }
 
-/** The lines of a diff, each in its own colour class. */
+const DIFF_CLASSES: readonly { prefix: string; name: string }[] = [
+  { prefix: "+", name: "add" },
+  { prefix: "-", name: "del" },
+  { prefix: "@@", name: "hunk" },
+];
+
 function diffLines(text: string): string {
   return text
     .split("\n")
-    .map((l) => {
-      const cls = l.startsWith("+")
-        ? "add"
-        : l.startsWith("-")
-          ? "del"
-          : l.startsWith("@@")
-            ? "hunk"
-            : "";
-      return `<span class="${cls}">${esc(l)}</span>`;
+    .map((line) => {
+      const found = DIFF_CLASSES.find((entry) => line.startsWith(entry.prefix));
+      return `<span class="${found?.name ?? ""}">${esc(line)}</span>`;
     })
     .join("");
 }
 
-function section(b: Block): string {
-  if (b.t === "human") {
-    const how = [b.at, b.note].filter(Boolean).join(", ");
-    return `<section class="human"><h3>You${how ? ` <small>${esc(how)}</small>` : ""}</h3>${prose(b.text)}</section>`;
-  }
-  if (b.t === "reply") {
-    return `<section class="reply"><h3>${esc(b.role)}${b.sub ? " <small>subagent</small>" : ""}</h3>${prose(b.text)}</section>`;
-  }
-  if (b.t === "tool") {
-    const head = `<p class="tool"><b>${esc(b.tool)}</b> <code>${esc(b.summary)}</code></p>`;
-    if (b.output === null) return head;
-    const lines = b.output === "" ? 0 : b.output.split("\n").length;
-    const label = b.failed ? `error output (${lines} lines)` : `output (${lines} lines)`;
-    return `${head}<details${b.failed ? ' class="error"' : ""}><summary>${label}</summary><pre>${esc(b.output)}</pre></details>`;
-  }
-  if (b.t === "diff") {
-    return `<p class="tool"><b>${esc(b.file)}</b> <small>${esc(b.stat)}</small></p><pre class="diff">${diffLines(b.text)}</pre>`;
-  }
-  if (b.t === "slip") {
-    return `<section class="slip"><h3>Slip <small>${esc(b.kind)}</small></h3>${prose(b.text)}</section>`;
-  }
-  if (b.t === "answer") return `<p class="answer"><b>Answer:</b> ${esc(b.text)}</p>`;
-  if (b.t === "note") {
-    return `<p class="note">${b.at ? `<small>${esc(b.at)}</small> ` : ""}${esc(b.text)}</p>`;
-  }
-  return `<p class="result"><b>${esc(b.role)}:</b> ${esc(b.text)}</p>`;
+function toolHtml(block: ToolBlock): string {
+  const head: string = `<p class="tool"><b>${esc(block.tool)}</b> <code>${esc(block.summary)}</code></p>`;
+  if (block.output === null) return head;
+  const lines: number = block.output === "" ? 0 : block.output.split("\n").length;
+  const label: string = block.hasFailed
+    ? `error output (${lines} lines)`
+    : `output (${lines} lines)`;
+  return `${head}<details${block.hasFailed ? ' class="error"' : ""}><summary>${label}</summary><pre>${esc(block.output)}</pre></details>`;
 }
 
-const STYLE = `
+const HTML: Renderers<string> = {
+  human: (block: BlockOf<"human">): string => {
+    const how: string = [block.at, block.note].filter(Boolean).join(", ");
+    return `<section class="human"><h3>You${how ? ` <small>${esc(how)}</small>` : ""}</h3>${prose(block.text)}</section>`;
+  },
+  reply: (block: BlockOf<"reply">): string =>
+    `<section class="reply"><h3>${esc(block.role)}${block.isSubagent ? " <small>subagent</small>" : ""}</h3>${prose(block.text)}</section>`,
+  tool: toolHtml,
+  diff: (block: BlockOf<"diff">): string =>
+    `<p class="tool"><b>${esc(block.file)}</b> <small>${esc(block.stat)}</small></p><pre class="diff">${diffLines(block.text)}</pre>`,
+  slip: (block: BlockOf<"slip">): string =>
+    `<section class="slip"><h3>Slip <small>${esc(block.slip)}</small></h3>${prose(block.text)}</section>`,
+  answer: (block: BlockOf<"answer">): string =>
+    `<p class="answer"><b>Answer:</b> ${esc(block.text)}</p>`,
+  note: (block: BlockOf<"note">): string =>
+    `<p class="note">${block.at ? `<small>${esc(block.at)}</small> ` : ""}${esc(block.text)}</p>`,
+  result: (block: BlockOf<"result">): string =>
+    `<p class="result"><b>${esc(block.role)}:</b> ${esc(block.text)}</p>`,
+};
+
+const STYLE: string = `
 :root{color-scheme:light dark;--bg:#fbfaf7;--fg:#1d1b17;--muted:#6f6a5f;--line:#ddd8cc;--card:#f2efe7;--accent:#9a7410;--add:#e3f3e1;--del:#f7e2e0}
 @media (prefers-color-scheme:dark){:root{--bg:#16150f;--fg:#ece8dc;--muted:#9b9584;--line:#33302a;--card:#1f1d16;--accent:#d4a72c;--add:#17301a;--del:#3a1b19}}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif}
@@ -402,31 +426,31 @@ details.error summary{color:var(--accent)}
 .diff span{display:block;min-height:1.45em}.diff .add{background:var(--add)}.diff .del{background:var(--del)}.diff .hunk{color:var(--muted)}
 `;
 
-function html(h: Head, blocks: readonly Block[]): string {
-  const rows: [string, string][] = [
-    ["Project", h.repo],
-    ["Exported", h.when],
-    ["Roles", h.roles],
-    ["Models", h.models],
-    ["Cost", h.cost],
-    ["Redacted", h.redacted],
+function html(head: Head, blocks: readonly Block[]): string {
+  const rows: readonly { label: string; value: string }[] = [
+    { label: "Project", value: head.repo },
+    { label: "Exported", value: head.when },
+    { label: "Roles", value: head.roles },
+    { label: "Models", value: head.models },
+    { label: "Cost", value: head.cost },
+    { label: "Redacted", value: head.redacted },
   ];
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(h.title)}</title>
+<title>${esc(head.title)}</title>
 <style>${STYLE}</style>
 </head>
 <body>
 <main>
 <header>
-<h1>${esc(h.title)}</h1>
-<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
-<p class="caveat">${esc(h.caveat)}</p>
+<h1>${esc(head.title)}</h1>
+<dl>${rows.map(({ label, value }) => `<dt>${label}</dt><dd>${esc(value)}</dd>`).join("")}</dl>
+<p class="caveat">${esc(head.caveat)}</p>
 </header>
-${blocks.map(section).join("\n")}
+${blocks.map((block) => rendered(HTML, block)).join("\n")}
 </main>
 </body>
 </html>
