@@ -3,12 +3,11 @@ import { fileTab, type ColumnTab, tabsKey } from "../middle_tabs";
 import type { PaneId } from "../pane_layout";
 import { unsaved } from "../unsaved_text";
 import type { AppModel } from "../useAppModel";
-import CanvasPane from "./CanvasPane.tsx";
-import ChangesPane from "./ChangesPane.tsx";
 import ChatPane from "./ChatPane.tsx";
 import { chatSlot } from "./chat_slot.ts";
-import FilesPane from "./FilesPane.tsx";
-import GitPane, { type UncommittedChanges } from "./GitPane.tsx";
+import { CanvasPane, ChangesPane, FilesPane, GitPane } from "./deferred_views.ts";
+import type { UncommittedChanges } from "./GitPane.tsx";
+import Later from "./Later.tsx";
 import Middle from "./Middle.tsx";
 import { middleTabBody } from "./middle_tab_body.tsx";
 import WorkPane from "./TeamPane.tsx";
@@ -36,17 +35,19 @@ function changesBody(app: AppModel, rest: UncommittedChanges | null): ReactNode 
   const { workspace, conversation, git, tasks } = app;
   const { selected } = workspace.nav;
   return (
-    <ChangesPane
-      chat={selected}
-      notesKey={tabsKey(workspace.repo, selected)}
-      subscribe={workspace.feed.subscribe}
-      slips={workspace.feed.slips}
-      onOpenSlip={tasks.openSlip}
-      file={git.changedFile}
-      onFile={git.setChangedFile}
-      onSend={conversation.sendNotes}
-      uncommitted={rest}
-    />
+    <Later>
+      <ChangesPane
+        chat={selected}
+        notesKey={tabsKey(workspace.repo, selected)}
+        subscribe={workspace.feed.subscribe}
+        slips={workspace.feed.slips}
+        onOpenSlip={tasks.openSlip}
+        file={git.changedFile}
+        onFile={git.setChangedFile}
+        onSend={conversation.sendNotes}
+        uncommitted={rest}
+      />
+    </Later>
   );
 }
 
@@ -58,39 +59,43 @@ function filesBody(app: AppModel): ReactNode {
     "",
   );
   return (
-    <FilesPane
-      key={nav.selected}
-      chat={nav.selected}
-      subscribe={feed.subscribe}
-      openFile={openPath}
-      onOpen={(file: string, { keepTab }: FileOpenOptions): void =>
-        middle.openFile({ file }, !keepTab)
-      }
-      hasUnsaved={(file: string): boolean => unsaved.has(tabs.buffer(file))}
-      onRenamed={tabs.renamed}
-      onDeleted={(file: string): void => tabs.close(fileTab(file))}
-      shouldFocusFind={middle.isFinding}
-      onFound={middle.found}
-    />
+    <Later>
+      <FilesPane
+        key={nav.selected}
+        chat={nav.selected}
+        subscribe={feed.subscribe}
+        openFile={openPath}
+        onOpen={(file: string, { keepTab }: FileOpenOptions): void =>
+          middle.openFile({ file }, !keepTab)
+        }
+        hasUnsaved={(file: string): boolean => unsaved.has(tabs.buffer(file))}
+        onRenamed={tabs.renamed}
+        onDeleted={(file: string): void => tabs.close(fileTab(file))}
+        shouldFocusFind={middle.isFinding}
+        onFound={middle.found}
+      />
+    </Later>
   );
 }
 
 function gitBody(app: AppModel): ReactNode {
   const { workspace, git } = app;
   return (
-    <GitPane
-      key={workspace.feed.me?.project ?? ""}
-      folder={workspace.hasFiles}
-      subscribe={workspace.feed.subscribe}
-      titles={app.titles}
-      onTask={workspace.nav.setSelected}
-      tab={git.gitTab}
-      onTab={git.setGitTab}
-      asked={git.asked}
-      setAsked={git.setAsked}
-      onGraph={git.openGraph}
-      changes={(rest: UncommittedChanges | null): ReactNode => changesBody(app, rest)}
-    />
+    <Later box="git">
+      <GitPane
+        key={workspace.feed.me?.project ?? ""}
+        folder={workspace.hasFiles}
+        subscribe={workspace.feed.subscribe}
+        titles={app.titles}
+        onTask={workspace.nav.setSelected}
+        tab={git.gitTab}
+        onTab={git.setGitTab}
+        asked={git.asked}
+        setAsked={git.setAsked}
+        onGraph={git.openGraph}
+        changes={(rest: UncommittedChanges | null): ReactNode => changesBody(app, rest)}
+      />
+    </Later>
   );
 }
 
@@ -102,14 +107,16 @@ function canvasBody(app: AppModel): ReactNode {
     "",
   );
   return (
-    <CanvasPane
-      chat={nav.selected}
-      titles={app.titles}
-      list={app.figures}
-      open={openUrl}
-      onOpen={middle.openFigure}
-      onSend={conversation.sendNotes}
-    />
+    <Later box="canvas">
+      <CanvasPane
+        chat={nav.selected}
+        titles={app.titles}
+        list={app.figures}
+        open={openUrl}
+        onOpen={middle.openFigure}
+        onSend={conversation.sendNotes}
+      />
+    </Later>
   );
 }
 

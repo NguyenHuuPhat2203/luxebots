@@ -6,6 +6,7 @@ import type {
 } from "react";
 import { type PaneContext, panelElementId, tabElementId } from "../pane_dom.ts";
 import { type Group, type PaneId, PANES } from "../pane_layout.ts";
+import { preloadPane } from "./deferred_views.ts";
 import Icon, { type IconName } from "./Icon.tsx";
 import { type TabMenuAt, tabMenuAt } from "./PaneTabMenu.tsx";
 
@@ -47,6 +48,8 @@ export default function PaneTab({ pane, group, context, onMenu }: PaneTabProps):
         tabIndex={isActive ? 0 : -1}
         draggable={!api.narrow}
         onClick={choose}
+        onPointerEnter={(): void => preloadPane(pane)}
+        onFocus={(): void => preloadPane(pane)}
         onKeyDown={(event: ReactKeyboardEvent): void => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();

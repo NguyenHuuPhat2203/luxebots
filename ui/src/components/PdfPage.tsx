@@ -125,7 +125,7 @@ function PdfPage(props: PdfPageProps): ReactNode {
   useEffect(() => {
     if (!picture.current || !layer.current) return;
     const drawing = drawPage(pdf, pageNumber, scale, picture.current, layer.current);
-    return drawing.stop;
+    return (): void => drawing.stop();
   }, [pdf, pageNumber, scale]);
   const reading = useReading(pdf, pageNumber);
   const found = useMemo(

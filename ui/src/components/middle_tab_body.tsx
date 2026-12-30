@@ -3,12 +3,10 @@ import { linesOf } from "../feed";
 import { CHAT, FIGURE, type ColumnTab } from "../middle_tabs";
 import { storeKey } from "../preview_address";
 import type { AppModel } from "../useAppModel";
-import BrowserPane from "./BrowserPane.tsx";
-import { FigureTab } from "./CanvasPane.tsx";
+import { BrowserPane, FigureTab, GitGraph, PreviewPane } from "./deferred_views.ts";
 import FileView from "./FileView.tsx";
-import GitGraph from "./GitGraph.tsx";
+import Later from "./Later.tsx";
 import OfficePane from "./OfficePane.tsx";
-import PreviewPane from "./PreviewPane.tsx";
 import { desktop } from "../desktop";
 
 type PdfChat = ComponentProps<typeof FileView>["talk"];
@@ -33,12 +31,14 @@ function viewTab(tab: OfTab<"view">, app: AppModel): ReactNode {
   const { workspace, conversation, git } = app;
   if (tab.id === "office") return <OfficePane feed={workspace.feed} view={conversation.view} />;
   return (
-    <GitGraph
-      subscribe={workspace.feed.subscribe}
-      commit={git.commit}
-      onCommit={git.setCommit}
-      onBranch={git.branchFrom}
-    />
+    <Later box="file-tab">
+      <GitGraph
+        subscribe={workspace.feed.subscribe}
+        commit={git.commit}
+        onCommit={git.setCommit}
+        onBranch={git.branchFrom}
+      />
+    </Later>
   );
 }
 
@@ -64,16 +64,18 @@ function fileView(tab: OfTab<"file">, app: AppModel): ReactNode {
 function figureTab(tab: OfTab<"figure">, app: AppModel): ReactNode {
   const { workspace, conversation, middle } = app;
   return (
-    <FigureTab
-      chat={workspace.nav.selected}
-      titles={app.titles}
-      list={app.figures}
-      open={tab.url}
-      onOpen={(url: string, title: string): void =>
-        url === "" ? workspace.tabs.close(FIGURE) : middle.openFigure(url, title)
-      }
-      onSend={conversation.sendFigure}
-    />
+    <Later box="canvas">
+      <FigureTab
+        chat={workspace.nav.selected}
+        titles={app.titles}
+        list={app.figures}
+        open={tab.url}
+        onOpen={(url: string, title: string): void =>
+          url === "" ? workspace.tabs.close(FIGURE) : middle.openFigure(url, title)
+        }
+        onSend={conversation.sendFigure}
+      />
+    </Later>
   );
 }
 
@@ -82,10 +84,14 @@ function webTab(tab: OfTab<"web">, { workspace, conversation }: AppModel): React
     if (target.url) localStorage.setItem(storeKey(workspace.repo), target.url);
     workspace.tabs.moved(tab.id, target);
   };
-  return desktop ? (
-    <BrowserPane id={tab.id} url={tab.url} onMoved={onMoved} onSend={conversation.sendNotes} />
-  ) : (
-    <PreviewPane url={tab.url} onMoved={onMoved} />
+  return (
+    <Later box="file-tab">
+      {desktop ? (
+        <BrowserPane id={tab.id} url={tab.url} onMoved={onMoved} onSend={conversation.sendNotes} />
+      ) : (
+        <PreviewPane url={tab.url} onMoved={onMoved} />
+      )}
+    </Later>
   );
 }
 

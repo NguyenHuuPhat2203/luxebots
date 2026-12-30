@@ -1,19 +1,31 @@
+import "./styles/data.css";
+import "./styles/changes.css";
+import "./styles/composer.css";
+import "./styles/blocks.css";
+import "./styles/transcript.css";
+import "./styles/files.css";
+import "./styles/git.css";
+import "./styles/middle.css";
+import "./styles/preview.css";
+import "./styles/pdf.css";
+import "./styles/panes.css";
+import "./styles/shell.css";
+import "./styles/canvas.css";
+import "./styles/dock.css";
 import type { CSSProperties, ReactNode } from "react";
 import type { StatusBody } from "../../src/core/wire.ts";
 import { changeSlip } from "./change_view";
 import AppBar from "./components/AppBar.tsx";
 import AppContexts from "./components/AppContexts.tsx";
 import AppRail from "./components/AppRail.tsx";
-import AppSettings from "./components/AppSettings.tsx";
+import { AppSettings } from "./components/deferred_views.ts";
+import Later from "./components/Later.tsx";
 import { paneBodies } from "./components/pane_bodies.tsx";
 import PaneArea from "./components/PaneArea.tsx";
 import SideGrip from "./components/SideGrip.tsx";
 import type { PaneId } from "./pane_layout";
 import { slipSays } from "./slips";
 import { type AppModel, useAppModel } from "./useAppModel";
-import "./styles/shell.css";
-import "./styles/canvas.css";
-import "./styles/dock.css";
 
 type AppProps = { status: StatusBody | null; onProject: (project: string) => void };
 
@@ -47,7 +59,11 @@ export default function App({ status, onProject }: AppProps): ReactNode {
         <AppRail app={app} />
         {side.open && !panes.narrow && <SideGrip width={width} onWidth={setWidth} />}
         <PaneArea api={app.layout.screen} body={paneBodies(app)} waits={waitingPane(app)}>
-          {sheet && <AppSettings app={app} sheet={sheet} />}
+          {sheet && (
+            <Later isSilent>
+              <AppSettings app={app} sheet={sheet} />
+            </Later>
+          )}
         </PaneArea>
       </div>
     </AppContexts>
