@@ -6,8 +6,7 @@ import { Canvas } from "../src/chat/canvas.ts";
 import { SEATS } from "../src/chat/seats.ts";
 import type { BrainRequest, BrainResult, HarnessTool } from "../src/core/domain.ts";
 import type { CanvasBody, FigureEdit, FigureEdited, FigureVersion } from "../src/core/wire.ts";
-import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 const SVG = '<svg viewBox="0 0 4 3"><path d="M0 0h4"/></svg>';

@@ -15,8 +15,9 @@ import type { Project } from "../src/server/project.ts";
 import { sleep, startTask } from "../src/std/aio.ts";
 import { SystemFailureError } from "../src/std/errors.ts";
 import type { Json } from "../src/std/values.ts";
-import { BASH, EDIT, eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
-import { NullBridge, temporaryFolder } from "./support/helpers.ts";
+import { BASH, EDIT, toolCallerApp, waitingSlips } from "./support/hand.ts";
+import { eventually, NullBridge, temporaryFolder } from "./support/helpers.ts";
+import { PLAN, result, SPEC } from "./support/scripts.ts";
 import * as slack from "./support/slack_kit.ts";
 import { CHATS, WINDOWS } from "./support/window_kit.ts";
 
@@ -47,15 +48,15 @@ function botFile(): BotFileFixture {
 const saved = (file: string): Record<string, unknown> => JSON.parse(readFileSync(file, "utf-8"));
 
 test("test_a_failure_shows_as_kind_colon_text_is_cleared_only_by_its_own_kind_and_a_note_never_hides_another", () => {
-  const bridge = new NullBridge(temporaryFolder(), hub());
+  const bridge = new NullBridge({ root: temporaryFolder(), hub: hub() });
   assert.equal(bridge.error, "");
   bridge.reportFailure("send", "down");
   assert.equal(bridge.error, "send: down");
-  bridge.clearing("gateway");
+  bridge.clearFailure("gateway");
   assert.equal(bridge.error, "send: down");
   bridge.reportFailure("poll", "offline");
   assert.equal(bridge.status().error, "poll: offline");
-  bridge.clearing("poll");
+  bridge.clearFailure("poll");
   assert.equal(bridge.error, "");
 
   bridge.reportNote("gateway", "closed 1006");
@@ -69,12 +70,16 @@ test("test_a_failure_shows_as_kind_colon_text_is_cleared_only_by_its_own_kind_an
   bridge.reportFailure("send", "down");
   bridge.reportNote("gateway", "closed 1006");
   assert.equal(bridge.error, "send: down");
-  bridge.clearing("send");
+  bridge.clearFailure("send");
   assert.equal(bridge.error, "", "the note made while a failure showed was not kept");
 });
 
 test("test_the_bridge_commands_say_the_steps_the_owner_the_one_token_word_and_the_company_mapping", async () => {
-  const steps = new NullBridge(temporaryFolder(), hub(), "fake", "STEPS: join a server");
+  const steps = new NullBridge({
+    root: temporaryFolder(),
+    hub: hub(),
+    reachText: "STEPS: join a server",
+  });
   assert.equal(
     await steps.command("token abc"),
     "connected as @bot. STEPS: join a server",
@@ -84,14 +89,17 @@ test("test_the_bridge_commands_say_the_steps_the_owner_the_one_token_word_and_th
   await steps.command("allow 7");
   assert.ok(!(await steps.command("")).includes("To reach it"));
 
-  const one = new NullBridge(temporaryFolder(), hub(), "fake");
+  const one = new NullBridge({ root: temporaryFolder(), hub: hub() });
   for (const arg of ["token a b", "token a b c", "token"]) {
     assert.ok((await one.command(arg)).startsWith("usage: /fake"), arg);
   }
   assert.ok((await one.command("token a")).startsWith("connected as"));
 
   const told = { n: 0 };
-  const bridge = new NullBridge(temporaryFolder(), { ...hub(), changed: () => told.n++ });
+  const bridge = new NullBridge({
+    root: temporaryFolder(),
+    hub: { ...hub(), changed: () => told.n++ },
+  });
   assert.equal(
     bridge.status().owner,
     "",
@@ -136,9 +144,12 @@ test("test_the_bridge_commands_say_the_steps_the_owner_the_one_token_word_and_th
     assert.ok((await bridge.command(arg)).startsWith("usage: /fake"), arg);
   }
 
-  const company = new NullBridge(temporaryFolder(), {
-    ...hub(),
-    serverUser: (name: string) => (name === "alice" ? { name, admin: false } : null),
+  const company = new NullBridge({
+    root: temporaryFolder(),
+    hub: {
+      ...hub(),
+      serverUser: (name: string) => (name === "alice" ? { name, admin: false } : null),
+    },
   });
   await company.command("map 7 alice");
   assert.deepEqual(
@@ -448,11 +459,14 @@ test("test_a_failed_telegram_update_is_kept_in_error_and_a_name_without_a_link_s
 
 test("test_a_message_to_a_bridge_not_logged_in_is_told_to_log_in_in_the_web_ui", async () => {
   const project = slack.repoProject(temporaryFolder(), new FakeBrain());
-  const bridge = new NullBridge(temporaryFolder(), {
-    ...hub(),
-    currentProject: () => project,
-    projects: () => [project],
-    loggedIn: async () => false,
+  const bridge = new NullBridge({
+    root: temporaryFolder(),
+    hub: {
+      ...hub(),
+      currentProject: () => project,
+      projects: () => [project],
+      loggedIn: async () => false,
+    },
   });
   await bridge.command("allow 7");
   const subscription = project.channels.subscribe();
@@ -471,15 +485,15 @@ test("test_a_message_to_a_bridge_not_logged_in_is_told_to_log_in_in_the_web_ui",
 
 test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_does_not_reset_it", () => {
   class Peek extends NullBridge {
-    outOf(chat: string, root?: string): ChatOutbox {
-      return this.outboxOf(chat, root);
+    override outboxOf(chat: string, root?: string): ChatOutbox {
+      return super.outboxOf(chat, root);
     }
   }
-  const bridge = new Peek(temporaryFolder(), hub());
+  const bridge = new Peek({ root: temporaryFolder(), hub: hub() });
   const [repoA, repoB] = [path.resolve("repo-a"), path.resolve("repo-b")];
   const file = path.join(repoA, "web", "x.ts");
   const read = (root?: string): string => {
-    const lines = bridge.outOf("c", root).lines;
+    const lines = bridge.outboxOf("c", root).lines;
     const traceMessage = (fields: Json): ChannelMessage =>
       ({ type: "trace", channel: "c", role: "software-engineer", ...fields }) as ChannelMessage;
     lines.textOf(
@@ -504,7 +518,7 @@ test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_do
     "`/repo` switched the project: the file is outside it",
   );
 
-  const lines = bridge.outOf("c").lines;
+  const lines = bridge.outboxOf("c").lines;
   const said = (message: Json): string | null =>
     lines.textOf({ channel: "c", ...message } as ChannelMessage);
   assert.equal(
@@ -526,8 +540,8 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
     protected override readonly maxMessageChars = 10;
     readonly sent: string[] = [];
     meanwhile = "";
-    box(chat: string): ChatOutbox {
-      return this.outboxOf(chat);
+    override outboxOf(chat: string): ChatOutbox {
+      return super.outboxOf(chat);
     }
     override async flush(chat: string, out: ChatOutbox): Promise<void> {
       await super.flush(chat, out);
@@ -538,8 +552,8 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
       this.sent.push(text);
     }
   }
-  const slow = new Slow(temporaryFolder(), hub());
-  const slowOut = Object.assign(slow.box("c"), { text: "0123456789abc", live: true });
+  const slow = new Slow({ root: temporaryFolder(), hub: hub() });
+  const slowOut = Object.assign(slow.outboxOf("c"), { text: "0123456789abc", live: true });
   slow.meanwhile = "def";
   await slow.flush("c", slowOut);
   slowOut.live = false;
@@ -548,8 +562,8 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
 
   class Sent extends NullBridge {
     readonly sent: string[] = [];
-    box(chat: string): ChatOutbox {
-      return this.outboxOf(chat);
+    override outboxOf(chat: string): ChatOutbox {
+      return super.outboxOf(chat);
     }
     override async flush(chat: string, out: ChatOutbox): Promise<void> {
       await super.flush(chat, out);
@@ -558,8 +572,8 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
       this.sent.push(text);
     }
   }
-  const bridge = new Sent(temporaryFolder(), hub());
-  const out = Object.assign(bridge.box("c"), {
+  const bridge = new Sent({ root: temporaryFolder(), hub: hub() });
+  const out = Object.assign(bridge.outboxOf("c"), {
     text: "look [https://github.com/a/b](https://evil",
     live: true,
   });
@@ -573,8 +587,8 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
 
   class Whole extends NullBridge {
     readonly slipped: unknown[] = [];
-    box(chat: string): ChatOutbox {
-      return this.outboxOf(chat);
+    override outboxOf(chat: string): ChatOutbox {
+      return super.outboxOf(chat);
     }
     override async flush(chat: string, out: ChatOutbox): Promise<void> {
       await super.flush(chat, out);
@@ -587,7 +601,7 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
     }
   }
   const project = slack.repoProject(temporaryFolder(), new FakeBrain());
-  const whole = new Whole(temporaryFolder(), hub());
+  const whole = new Whole({ root: temporaryFolder(), hub: hub() });
   const ask = {
     type: "ask" as const,
     kind: "gate" as const,
@@ -597,7 +611,7 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
     text: "the spec",
     taskId: null,
   };
-  const withSlip = Object.assign(whole.box("c"), {
+  const withSlip = Object.assign(whole.outboxOf("c"), {
     slips: [{ project, ask: ask }] as ChatOutbox["slips"],
   });
   await whole.flush("c", withSlip);
@@ -785,7 +799,7 @@ async function rejectWithAReasonSendsTheDeveloperBackTheNextChangeIsApprovedWith
   );
   await chatWindow.reject(change.buttons[1].id, "keep the old one");
   assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "old", name);
-  await eventually(() => brain.asked.length === 2);
+  await eventually("the developer is sent back with the reason", () => brain.asked.length === 2);
   assert.ok(brain.asked[1]?.includes("keep the old one"), `${name}: ${brain.asked.join("\n")}`);
   await chatWindow.settle();
   assert.ok(
@@ -848,7 +862,7 @@ async function aMembersDMIsAMembersTheDeveloperIsAskedWithTheMemberSeatCommandsA
 ): Promise<void> {
   const project = slack.repoProject(
     temporaryFolder(),
-    new FakeBrain(slack.result("s-b1", "side answer one"), slack.result("s-b2", "side answer two")),
+    new FakeBrain(result("s-b1", "side answer one"), result("s-b2", "side answer two")),
   );
   const long = startTask((signal) => sleep(60_000, signal));
   context.after(() => long.abort());
@@ -894,10 +908,7 @@ async function onlyTheOwnerAnswersAGateSlipAMemberIsToldSoPrivatelyAndTheSlipSta
   open: (typeof WINDOWS)[number][1],
   name: (typeof WINDOWS)[number][0],
 ): Promise<void> {
-  const brain = new FakeBrain(
-    slack.result("s-ba", "", slack.SPEC),
-    slack.result("s-plan", "", slack.PLAN),
-  );
+  const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
   const folder = temporaryFolder();
   const project = slack.repoProject(folder, brain);
   const chatWindow = open(folder, project, { member: true });

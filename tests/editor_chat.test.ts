@@ -6,7 +6,6 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import {
   type BrainRequest,
   type BrainResult,
-  newBrainResult,
   newTraceEvent,
   type RequestLive,
   type TraceListener,
@@ -20,8 +19,14 @@ import { images } from "../src/server/editor/messages.ts";
 import { ASK_TOOL } from "../src/server/editor/picker.ts";
 import type { Project } from "../src/server/project.ts";
 import type { Json } from "../src/std/values.ts";
-import { companyApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import {
+  companyApp,
+  freshHome,
+  personalApp,
+  startServer,
+  temporaryFolder,
+} from "./support/helpers.ts";
+import { ROUTE, result, SPEC } from "./support/scripts.ts";
 
 type ToolCall = { id: string; function: { name: string; arguments: string } };
 type Delta = { content?: string; tool_calls?: ToolCall[] };
@@ -58,25 +63,6 @@ interface PersonalServer {
   project: Project;
   server: Awaited<ReturnType<typeof startServer>>;
 }
-
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
-const ROUTE = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "medium",
-  flow: "none",
-  feature_id: "",
-  approved: false,
-  reason: "",
-};
-
-const result = (sessionId: string, text: string, structured?: Json, costUsd = 0): BrainResult =>
-  newBrainResult({ sessionId, text, structured: structured ?? null, costUsd });
 
 const realDir = (): string => realpathSync.native(temporaryFolder());
 
@@ -200,10 +186,10 @@ class SteeredBrain extends FakeBrain {
 async function chatCompletionsStreamsOneLobbyTurn(): Promise<void> {
   freshHome();
   const folder = realDir();
-  const brain = new FakeBrain(
-    result("s-route", "", ROUTE),
-    result("s-dev", "Chào!", undefined, 0.001),
-  );
+  const brain = new FakeBrain(result("s-route", "", ROUTE), {
+    ...result("s-dev", "Chào!", undefined),
+    costUsd: 0.001,
+  });
   const { app } = personalApp(folder, brain, { repo: folder });
   const server = await startServer(app);
   try {
@@ -254,7 +240,10 @@ async function chatCompletionsStreamsOneLobbyTurn(): Promise<void> {
       assert.equal((await post(server.url, complete, command)).status, 400);
     }
     const other = realDir();
-    brain.queue(result("s-route", "", ROUTE), result("s-dev2", "Chào!", undefined, 0.001));
+    brain.queue(result("s-route", "", ROUTE), {
+      ...result("s-dev2", "Chào!", undefined),
+      costUsd: 0.001,
+    });
     const environment = `<environment_context>\n* Current working directory: ${other}\n`;
     const conversation = [
       { role: "system", content: environment },
@@ -489,9 +478,9 @@ async function aGateInAgentModeIsAnsweredInVscodesQuestionPicker(): Promise<void
   };
   const brain = new FakeBrain(
     result("s-route", "", { ...ROUTE, flow: "start" }),
-    result("s-ba", "", spec, 0.1),
-    result("s-plan", "", plan, 0.1),
-    result("s-plan2", "", plan, 0.1),
+    { ...result("s-ba", "", spec), costUsd: 0.1 },
+    { ...result("s-plan", "", plan), costUsd: 0.1 },
+    { ...result("s-plan2", "", plan), costUsd: 0.1 },
   );
   const folder = realDir();
   const { app, project } = personalApp(folder, brain, { repo: folder });
@@ -609,10 +598,10 @@ async function aGateInAgentModeIsAnsweredInVscodesQuestionPicker(): Promise<void
 
 async function aPickerAnswerWhileTheFlowIsOffSaysOnlyThatItIsOff(): Promise<void> {
   freshHome();
-  const brain = new FakeBrain(
-    result("s-route", "", { ...ROUTE, flow: "start" }),
-    result("s-ba", "", SPEC, 0.1),
-  );
+  const brain = new FakeBrain(result("s-route", "", { ...ROUTE, flow: "start" }), {
+    ...result("s-ba", "", SPEC),
+    costUsd: 0.1,
+  });
   const folder = realDir();
   const { app, project } = personalApp(folder, brain, { repo: folder });
   const server = await startServer(app);

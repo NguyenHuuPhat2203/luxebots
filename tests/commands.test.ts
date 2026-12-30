@@ -31,6 +31,7 @@ import { sleep } from "../src/std/aio.ts";
 import {
   companyApp,
   FakeAuth,
+  freshHome,
   offlineChatParts,
   personalApp,
   startServer,
@@ -39,8 +40,8 @@ import {
   withEnv,
   writeBotFile,
 } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
 import { TelegramProbe } from "./support/probes.ts";
+import { ROUTE } from "./support/scripts.ts";
 
 const SLACK = "https://hooks.slack.com/services/T000/B000/SECRETSECRET";
 
@@ -99,16 +100,6 @@ async function typed(project: Project, text: string): Promise<string> {
   });
   return out.join("\n");
 }
-
-const ROUTE = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "medium",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
 
 async function secretRefusalNamesEverySecretAndLetsTheRestThrough(): Promise<void> {
   freshHome();

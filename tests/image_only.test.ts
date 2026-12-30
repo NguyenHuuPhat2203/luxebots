@@ -9,8 +9,7 @@ import { type Attachment, newBrainRequest, newBrainResult } from "../src/core/do
 import { UiLog } from "../src/core/uilog.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
 
 const PNG: Attachment = {
   mediaType: "image/png",

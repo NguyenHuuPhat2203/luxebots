@@ -8,12 +8,7 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
-import {
-  type BrainRequest,
-  type BrainResult,
-  newBrainResult,
-  type TraceListener,
-} from "../src/core/domain.ts";
+import type { BrainRequest, BrainResult, FeatureSpec, TraceListener } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
 import { Settings } from "../src/core/settings.ts";
 import { type ChatHold, Conductor, chatHolder, taskHolder } from "../src/orchestrator/conductor.ts";
@@ -23,17 +18,11 @@ import { EventKind, Feature, Gate, newEvent, newLimits } from "../src/orchestrat
 import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";
 import { sleep } from "../src/std/aio.ts";
-import { lobbyDependencies, noWait, temporaryFolder } from "./support/helpers.ts";
+import { eventually, lobbyDependencies, noWait, temporaryFolder } from "./support/helpers.ts";
+import { result, SPEC } from "./support/scripts.ts";
 import { CHAT, writerLobby } from "./support/writer.ts";
 
 const signal: AbortSignal = new AbortController().signal;
-
-async function until(ok: () => boolean): Promise<void> {
-  for (let i = 0; !ok(); i++) {
-    assert.ok(i < 500, "it never happened");
-    await sleep(10);
-  }
-}
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], {
@@ -141,7 +130,7 @@ test("test_a_task_waits_for_a_held_file_or_a_coupled_one_being_written_and_quiet
       .then(() => {
         started = true;
       });
-    await until(() => said.length > 0);
+    await eventually("the developer says something", () => said.length > 0);
     assert.deepEqual(said, [
       "task t1 of feature F waits: a.ts is held by change #3 of chat web:1 until that change is approved or rejected",
     ]);
@@ -181,7 +170,7 @@ test("test_a_task_waits_for_a_held_file_or_a_coupled_one_being_written_and_quiet
         said.push(text);
       },
     );
-    await until(() => said.length > 0);
+    await eventually("the developer says something", () => said.length > 0);
     assert.equal(
       said[0],
       "task t1 of feature F waits: a.ts goes with b.ts (changed together in 3 of 3 commits), and chat web:1 is writing now",
@@ -254,14 +243,7 @@ class Writing extends FakeBrain {
   }
 }
 
-const result = (sessionId: string, structured: unknown): BrainResult =>
-  newBrainResult({ sessionId, text: "", structured });
-const SPEC = {
-  title: "Export",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
+const EXPORT_SPEC: FeatureSpec = { ...SPEC, title: "Export" };
 const PLAN = {
   tasks: [
     { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
@@ -275,9 +257,9 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
     const brain = new Writing(
       repo,
       [{ "api.py": "new\n", "extra.py": "x\n" }],
-      result("s-ba", SPEC),
-      result("s-plan", PLAN),
-      result("s-se", CHANGE),
+      result("s-ba", "", EXPORT_SPEC),
+      result("s-plan", "", PLAN),
+      result("s-se", "", CHANGE),
     );
     const human = new FakeChatHumans();
     const store = new EventStore();
@@ -310,9 +292,9 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
     const brain = new Writing(
       repo,
       [{ "api.py": "new\n" }],
-      result("s-ba", SPEC),
-      result("s-plan", PLAN),
-      result("s-se", CHANGE),
+      result("s-ba", "", EXPORT_SPEC),
+      result("s-plan", "", PLAN),
+      result("s-se", "", CHANGE),
     );
     const human = new FakeChatHumans();
     const orch = new Orchestrator(
@@ -328,7 +310,9 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
     await orch.handle(newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }));
     const waits =
       "task api of feature F waits: api.py is held by change #1 of chat web:1 until that change is approved or rejected";
-    await until(() => human.notices.some((n) => n.text === waits));
+    await eventually("the waiting task is announced", () =>
+      human.notices.some((n) => n.text === waits),
+    );
     const asked = brain.requests.length;
     await sleep(20);
     assert.equal(brain.requests.length, asked);
@@ -406,7 +390,7 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_
     const other = conductor.running(chatHolder("web:2"), repo, () => writing.promise);
     conductor.wrote(chatHolder("web:2"));
     const ran = runner.runChecks(repo, declared, { holder: t1, say });
-    await until(() => said.length > 0);
+    await eventually("the developer says something", () => said.length > 0);
     assert.deepEqual(said, [
       "checks red while chat web:2 was writing: not counted, they run again once it has stopped",
     ]);

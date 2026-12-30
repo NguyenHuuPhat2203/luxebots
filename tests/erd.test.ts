@@ -6,8 +6,7 @@ import { test } from "node:test";
 import type { CanvasBody, ErdBody } from "../src/core/wire.ts";
 import { erd } from "../src/repo/erd.ts";
 import { shapeOf } from "../src/repo/sqlite.ts";
-import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 async function drawn(sql: string): Promise<{ lines: string[]; keysOnly: boolean }> {

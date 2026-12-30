@@ -30,18 +30,15 @@ import {
 import { FeatureChats } from "../src/orchestrator/store.ts";
 import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { Slots } from "../src/std/aio.ts";
-import { noWait, temporaryFolder } from "./support/helpers.ts";
+import { eventually, noWait, temporaryFolder } from "./support/helpers.ts";
+import { result, SPEC } from "./support/scripts.ts";
 
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
 const CHANGE = { status: "changed", summary: "done" };
 
-const result = (structured: unknown, costUsd = 0.1): BrainResult =>
-  newBrainResult({ sessionId: "s", text: "", structured, costUsd });
+const pricedResult = (structured: unknown, costUsd = 0.1): BrainResult => ({
+  ...result("s", "", structured),
+  costUsd,
+});
 
 interface RunnerUnderTest {
   runner: AgentRunner;
@@ -103,7 +100,7 @@ class Flaky extends FakeBrain {
 
 test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_back_off_the_limits_give_and_then_fails", async () => {
   {
-    const brain = new FakeBrain(result(SPEC, 0.25));
+    const brain = new FakeBrain(pricedResult(SPEC, 0.25));
     const { runner, signal, notes } = runnerOn(brain);
     const event = await runner.run(
       "F",
@@ -142,7 +139,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     assert.equal(brain.requests.length, 4);
   }
   {
-    const brain = new Flaky(result(CHANGE));
+    const brain = new Flaky(pricedResult(CHANGE));
     const { runner, signal, notes, slept } = runnerOn(brain);
     const event = await runner.run(
       "F",
@@ -172,13 +169,13 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     assert.equal(event.kind, EventKind.AGENT_FAILED);
   }
   const failing = (costUsd: number): BrainResult => ({
-    ...result(SPEC, costUsd),
+    ...pricedResult(SPEC, costUsd),
     isError: true,
     error: "x",
   });
   const limits = newLimits({ retryDelaysS: [0] });
   for (const [last, kind] of [
-    [result(SPEC, 0.25), EventKind.AGENT_FINISHED],
+    [pricedResult(SPEC, 0.25), EventKind.AGENT_FINISHED],
     [failing(0.25), EventKind.AGENT_FAILED],
   ] as const) {
     const brain = new FakeBrain(failing(0.5), last);
@@ -194,7 +191,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
 
   const plan = { tasks: [{ id: "a", role: Role.UI_ENGINEER, instruction: "x" }] };
   const cycle = { tasks: [{ ...plan.tasks[0], dependsOn: ["a"] }] };
-  const lead = new FakeBrain(result({ tasks: [] }), result(cycle), result(plan));
+  const lead = new FakeBrain(pricedResult({ tasks: [] }), pricedResult(cycle), pricedResult(plan));
   const planning = runnerOn(lead);
   const planned = await planning.runner.run(
     "F",
@@ -216,7 +213,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     { id: "a", role: Role.UI_ENGINEER, instruction: "x", model: "haiku" },
     { id: "b", role: Role.UI_ENGINEER, instruction: "y" },
   ];
-  const both = new FakeBrain(result(CHANGE), result(CHANGE), result(CHANGE));
+  const both = new FakeBrain(pricedResult(CHANGE), pricedResult(CHANGE), pricedResult(CHANGE));
   const settings = new Settings(path.join(temporaryFolder(), "settings.json"));
   const picked = runnerOn(
     both,
@@ -242,7 +239,10 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     ["a", 1],
     ["b", 2],
   ]);
-  const said = (sessionId: string): BrainResult => ({ ...result(CHANGE), sessionId: sessionId });
+  const said = (sessionId: string): BrainResult => ({
+    ...pricedResult(CHANGE),
+    sessionId: sessionId,
+  });
   const pair = new FakeBrain(said("s1"), said("s2"), said("s3"), said("s4"));
   const team = runnerOn(pair, new Feature("F", { plan: parsePlan({ tasks }), lanes }));
   const work = (id: string): Promise<unknown> =>
@@ -281,7 +281,7 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a
         signal?: AbortSignal,
       ): Promise<BrainResult> {
         entered.resolve();
-        while (other.notes.length === 0) await new Promise(setImmediate);
+        await eventually("the other agent has noted", () => other.notes.length > 0);
         const input = { status: "rejected" as const, type: "five_hour", resetsAt: resetsAt };
         trace?.(newTraceEvent({ kind: "rate_limit", text: "", input }));
         return super.run(request, trace, signal);
@@ -289,7 +289,7 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a
     }
     const meter = new Meter();
     const slots = new Slots(() => 1);
-    const brain = new QuotaHit(result(SPEC), result(SPEC));
+    const brain = new QuotaHit(pricedResult(SPEC), pricedResult(SPEC));
     const one = runnerOn(new Metered(brain, meter), new Feature("F"), { meter, slots });
     const other = runnerOn(new Metered(brain, meter), new Feature("F"), { meter, slots });
     assert.equal(meter.quota(), null);
@@ -318,7 +318,7 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a
     let most = 0.05;
     let looks = 0;
     const meter = new Meter({ daily: () => most });
-    const brain = new FakeBrain(result(SPEC), result(SPEC), result(SPEC));
+    const brain = new FakeBrain(pricedResult(SPEC), pricedResult(SPEC), pricedResult(SPEC));
     const metered = new Metered(brain, meter);
     const { runner, signal, notes } = runnerOn(metered, new Feature("F"), {
       meter,
@@ -351,9 +351,13 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a
         if (syncedBy.length === 2) throw new Error("disk full");
       },
     };
-    const { runner, signal, notes } = runnerOn(new FakeBrain(result(SPEC)), new Feature("F"), {
-      journal,
-    });
+    const { runner, signal, notes } = runnerOn(
+      new FakeBrain(pricedResult(SPEC)),
+      new Feature("F"),
+      {
+        journal,
+      },
+    );
     const runSpec = (): ReturnType<AgentRunner["run"]> =>
       runner.run("F", new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "go" }), signal);
     assert.equal((await runSpec()).kind, EventKind.AGENT_FINISHED);
@@ -382,7 +386,7 @@ class Writing extends FakeBrain {
 
 test("test_a_change_that_edits_the_checks_file_keeps_its_gate_and_a_said_fact_may_quote_only_what_a_human_wrote", async () => {
   for (const file of [CHECKS_FILE, CHECKS_FILE.replaceAll("/", "\\")]) {
-    const brain = new Writing(result(CHANGE));
+    const brain = new Writing(pricedResult(CHANGE));
     brain.file = file;
     const { runner, signal, repo } = runnerOn(brain);
     mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
@@ -424,7 +428,7 @@ test("test_a_change_that_edits_the_checks_file_keeps_its_gate_and_a_said_fact_ma
         { gate: "plan", taskId: null, approved: true, reason: "", passedBy: DecisionSource.HUMAN },
       ],
     });
-    const brain = new FakeBrain(result(SPEC));
+    const brain = new FakeBrain(pricedResult(SPEC));
     const memory = new Memory(path.join(temporaryFolder(), "memory.db"), null);
     const { runner, signal } = runnerOn(brain, feature, { memory });
     await runner.run("F", new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "go" }), signal);

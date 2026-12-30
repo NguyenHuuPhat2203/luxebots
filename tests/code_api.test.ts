@@ -15,8 +15,7 @@ import type { CodeBody, CodeFileBody, TableBody } from "../src/core/wire.ts";
 import { deleteFile, endedAs } from "../src/repo/files.ts";
 import { searchFiles } from "../src/repo/repo.ts";
 import { SystemFailureError } from "../src/std/errors.ts";
-import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 const git = (cwd: string, ...args: string[]): Buffer =>

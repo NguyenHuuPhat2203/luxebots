@@ -11,19 +11,15 @@ import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, type HarnessTool, newBrainResult } from "../src/core/domain.ts";
 import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { EditorCallRelay, type EditorTools, toolkitFor } from "../src/server/editor/tools.ts";
-import { sleep } from "../src/std/aio.ts";
-import { personalApp, startServer, temporaryFolder, withEnv } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
-
-const ROUTE: Record<string, string | boolean> = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "medium",
-  flow: "none",
-  feature_id: "",
-  approved: false,
-  reason: "",
-};
+import {
+  eventually,
+  freshHome,
+  personalApp,
+  startServer,
+  temporaryFolder,
+  withEnv,
+} from "./support/helpers.ts";
+import { ROUTE } from "./support/scripts.ts";
 
 interface OfferedTool {
   type: string;
@@ -250,10 +246,10 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
       arguments: { file_path: file, old_string: "old", new_string: "new" },
     });
     let sent = bridge.takeSettled(0);
-    for (let i = 0; sent.length === 0 && i < 400; i++) {
-      await sleep(5);
+    await eventually("the editor tool call is sent", () => {
       sent = bridge.takeSettled(0);
-    }
+      return sent.length > 0;
+    });
     assert.equal(sent.length, 1);
     writeFileSync(file, "new\n");
     bridge.resolve({ [sent[0].id]: "edited" });

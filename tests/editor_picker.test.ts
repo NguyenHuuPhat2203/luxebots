@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SlipMessage, SpecData } from "../src/core/wire.ts";
 import { answered, asPicked, slipQuestion } from "../src/server/editor/picker.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome } from "./support/helpers.ts";
 
 const SPEC_SLIP: SlipMessage = {
   type: "ask",

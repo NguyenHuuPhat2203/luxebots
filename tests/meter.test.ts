@@ -11,7 +11,7 @@ import {
   newBrainResult,
 } from "../src/core/domain.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { personalApp, temporaryFolder } from "./support/helpers.ts";
+import { eventually, personalApp, temporaryFolder } from "./support/helpers.ts";
 
 const request = newBrainRequest({ systemPrompt: "", instruction: "go", cwd: "." });
 
@@ -82,24 +82,20 @@ test("test_a_chat_takes_a_place_the_features_wait_for_but_none_while_it_waits_fo
   const { orch, lobby, approvals, settings, log } = project;
   settings.setParallel(1);
   settings.setApproval("exec");
-  const until = async (what: string, ok: () => boolean): Promise<void> => {
-    for (let i = 0; i < 500 && !ok(); i++) await new Promise((done) => setTimeout(done, 10));
-    assert.ok(ok(), what);
-  };
   const waits = (featureId: string): boolean =>
     log.load(featureId).some((m) => m.type === "notify" && /waits its turn/.test(m.text));
   const slips = (): string[] => approvals.slips().map((a) => a.key);
 
   const turn = lobby.develop("run them", { chat: "" });
-  await until("two calls wait", () => slips().length === 2);
+  await eventually("two calls wait", () => slips().length === 2);
   const one = await orch.startFeature("while the human is asked");
-  await until("its spec is written", () => orch.feature(one).state === State.SPEC_GATE);
+  await eventually("its spec is written", () => orch.feature(one).state === State.SPEC_GATE);
   assert.equal(waits(one), false);
 
   for (const key of slips()) approvals.answer("", key, { approved: true });
-  await until("the developer goes on", () => answers.length === 2);
+  await eventually("the developer goes on", () => answers.length === 2);
   const two = await orch.startFeature("while the developer works");
-  await until("it waits", () => waits(two));
+  await eventually("it waits", () => waits(two));
   assert.equal(orch.feature(two).state, State.SPEC_DRAFTING);
   release.resolve();
   await turn.promise;

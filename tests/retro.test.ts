@@ -28,6 +28,7 @@ import { Commands } from "../src/server/commands/index.ts";
 import { retroCommands } from "../src/server/commands/retro.ts";
 import { ASK_MODE_TOOLKIT } from "../src/server/editor/tools.ts";
 import { lobbyDependencies, newLobby, temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
+import { SPEC } from "./support/scripts.ts";
 import { CHAT, nodeCommandJson, writerLobby } from "./support/writer.ts";
 
 const finding = (title: string, priority: number): Finding => ({
@@ -177,13 +178,6 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
   }
 });
 
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
-
 test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_are_read_and_counted", async () => {
   const tmp = temporaryFolder();
   const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "ok" }));
@@ -276,7 +270,9 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
 });
 
 async function twoChanges(): Promise<ReturnType<typeof writerLobby>> {
-  const written = writerLobby(`[checks.tests]\nrun = ${nodeCommandJson("process.exit(1)")}\n`);
+  const written = writerLobby({
+    toml: `[checks.tests]\nrun = ${nodeCommandJson("process.exit(1)")}\n`,
+  });
   await written.turn({ "a.txt": "one\n" }, 0.5);
   const [first] = written.changes.all();
   written.changes.answer(CHAT, changeKey(first.id), false, "too big");

@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { RoutingDecision } from "../src/agents/lobby_agents.ts";
-import { newRouterVerdict } from "../src/agents/lobby_agents.ts";
+import { newRouterVerdict, type RoutingDecision } from "../src/agents/lobby_agents.ts";
 import { IT_DEPARTMENT, Roster } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
@@ -31,21 +30,11 @@ import { DESK } from "../src/mail/inbox.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Latch } from "../src/std/aio.ts";
-import { lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
+import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
 
 const route = (department: string, flow: RoutingDecision["flow"] = "none"): RoutingDecision =>
   newRouterVerdict({ department, flow, model: "sonnet", effort: "low" });
-
-const ROUTE: Readonly<Record<string, string | boolean>> = {
-  department: IT_DEPARTMENT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
 
 class Developer extends FakeBrain {
   stop: RequestHooks["beforeStop"] = null;
@@ -54,7 +43,7 @@ class Developer extends FakeBrain {
 
   override async run(request: BrainRequest, _trace?: TraceListener): Promise<BrainResult> {
     if (!request.claudeCode) {
-      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
     }
     this.stop = request.hooks.beforeStop;
     this.atStop?.();
@@ -387,7 +376,7 @@ class Counting extends FakeBrain {
   override async run(request: BrainRequest, _trace?: TraceListener): Promise<BrainResult> {
     if (!request.claudeCode) {
       this.routerCalls++;
-      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
     }
     this.developed.push(request);
     this.beforeFirstAnswer?.();

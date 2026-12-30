@@ -1,4 +1,5 @@
 import type { Project } from "../../src/server/project.ts";
+import type { Json } from "../../src/std/values.ts";
 import * as discord from "./discord_kit.ts";
 import * as slack from "./slack_kit.ts";
 import * as telegram from "./telegram_kit.ts";
@@ -43,16 +44,18 @@ export type OpenChatWindow = (dir: string, project: Project, options?: WindowOpt
 const PRIVATE_REPLY: number = 4;
 const MESSAGE_UPDATE: number = 7;
 
+const isStripped = (body: Json): boolean =>
+  Array.isArray(body.components) && body.components.length === 0;
 const addedSince = <T>(all: T[], before: number): T[] => all.slice(before);
 
 function slackWindow(dir: string, project: Project, options: WindowOptions = {}): ChatWindow {
-  const { ME: ownerId, MEMBER, MEMBER_DM, CHANNEL } = slack;
-  const [slackBridge, slackWeb] = slack.bridge(
+  const { OWNER_ID: ownerId, MEMBER, MEMBER_DM, CHANNEL } = slack;
+  const { bridge: slackBridge, web: slackWeb } = slack.slackBridge({
     dir,
     project,
-    options.member ? [ownerId, MEMBER] : [ownerId],
-    { owner: options.ownerless ? null : ownerId },
-  );
+    allow: options.member ? [ownerId, MEMBER] : [ownerId],
+    owner: options.ownerless ? null : ownerId,
+  });
   slackWeb.dmOf[ownerId] = CHANNEL;
   slackWeb.dmOf[MEMBER] = MEMBER_DM;
   const user = (who: Who): string => (who === "owner" ? ownerId : MEMBER);
@@ -67,7 +70,7 @@ function slackWindow(dir: string, project: Project, options: WindowOptions = {})
     );
     return { told, stripped };
   };
-  const luxCommand = (text: string, who: Who): slack.Json => ({
+  const luxCommand = (text: string, who: Who): Json => ({
     command: "/lux",
     text,
     channel_id: channel(who),
@@ -85,7 +88,7 @@ function slackWindow(dir: string, project: Project, options: WindowOptions = {})
       await slack.feed(
         slackBridge,
         "events_api",
-        slack.dm(user(who), text, { channel: channel(who) }),
+        slack.directMessage(user(who), text, { channel: channel(who) }),
       );
     },
     command: async (text: string, who: Who = "owner"): Promise<void> => {
@@ -110,22 +113,21 @@ function slackWindow(dir: string, project: Project, options: WindowOptions = {})
     turn: (who: Who): ReturnType<ChatWindow["turn"]> =>
       slackBridge.outboxIfAny(`slack:${channel(who)}`)?.turn,
     calls: (): number => slackWeb.calls.length,
-    recipients: (): string[] => slackWeb.to("conversations.open").map((c) => String(c.users)),
+    recipients: (): string[] => slackWeb.callsTo("conversations.open").map((c) => String(c.users)),
   };
 }
 
 function discordWindow(dir: string, project: Project, options: WindowOptions = {}): ChatWindow {
-  const { ME: ownerId, MEMBER, CHANNEL } = discord;
-  const [discordBridge, discordRest] = discord.bridge(
+  const { OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER: ownerId, MEMBER, CHANNEL } = discord;
+  const { bridge: discordBridge, rest: discordRest } = discord.discordBridge({
     dir,
     project,
-    options.member ? [ownerId, MEMBER] : [ownerId],
-    undefined,
-    options.ownerless ? null : ownerId,
-  );
+    allow: options.member ? [ownerId, MEMBER] : [ownerId],
+    owner: options.ownerless ? null : ownerId,
+  });
   const user = (who: Who): string => (who === "owner" ? ownerId : MEMBER);
   const channel = (who: Who): string => (who === "owner" ? CHANNEL : "dm-m");
-  const click = (who: Who, type: number, data: discord.Json): discord.Json => ({
+  const click = (who: Who, type: number, data: Json): Json => ({
     id: "i1",
     token: "tok",
     type,
@@ -141,9 +143,9 @@ function discordWindow(dir: string, project: Project, options: WindowOptions = {
     const answers = addedSince(discordRest.answers(), answersBefore);
     const patched = addedSince(discordRest.calls, callsBefore).some(
       ([method, path, body]) =>
-        method === "PATCH" && path.includes("/messages/7") && body.components?.length === 0,
+        method === "PATCH" && path.includes("/messages/7") && isStripped(body),
     );
-    const told = answers.find((answer) => answer.type === PRIVATE_REPLY)?.data.content ?? null;
+    const told = answers.find((answer) => answer.type === PRIVATE_REPLY)?.data?.content ?? null;
     const updated = answers.some((answer) => answer.type === MESSAGE_UPDATE);
     return { told, stripped: patched || updated };
   };
@@ -157,13 +159,13 @@ function discordWindow(dir: string, project: Project, options: WindowOptions = {
     say: async (text: string, who: Who = "owner"): Promise<void> => {
       await discordBridge.event(
         "MESSAGE_CREATE",
-        discord.dm(user(who), text, { channel_id: channel(who) }),
+        discord.directMessage(user(who), text, { channel_id: channel(who) }),
       );
     },
     command: async (text: string, who: Who = "owner"): Promise<void> => {
       await discordBridge.event(
         "MESSAGE_CREATE",
-        discord.dm(user(who), `/${text}`, { channel_id: channel(who) }),
+        discord.directMessage(user(who), `/${text}`, { channel_id: channel(who) }),
       );
     },
     slips: (): Slip[] => discord.slipsOf(discordRest),
@@ -177,23 +179,23 @@ function discordWindow(dir: string, project: Project, options: WindowOptions = {
       };
       return outcome(() => discordBridge.interact(click(who, 5, data)));
     },
-    said: (): string => discord.text(discordRest),
+    said: (): string => discord.sentText(discordRest),
     turn: (who: Who): ReturnType<ChatWindow["turn"]> =>
       discordBridge.outboxIfAny(`discord:${channel(who)}`)?.turn,
     calls: (): number => discordRest.calls.length,
     recipients: (): string[] =>
-      discordRest.to("POST", "/users/@me/channels").map((c) => String(c.recipient_id)),
+      discordRest.callsTo("POST", "/users/@me/channels").map((c) => String(c.recipient_id)),
   };
 }
 
 function telegramWindow(dir: string, project: Project, options: WindowOptions = {}): ChatWindow {
-  const { ME: ownerId, MEMBER } = telegram;
-  const [telegramBridge, bot] = telegram.bridge(
+  const { OWNER_ID: ownerId, MEMBER } = telegram;
+  const { bridge: telegramBridge, bot } = telegram.telegramBridge({
     dir,
     project,
-    options.member ? [ownerId, MEMBER] : [ownerId],
-    options.ownerless ? null : ownerId,
-  );
+    allow: options.member ? [ownerId, MEMBER] : [ownerId],
+    owner: options.ownerless ? null : ownerId,
+  });
   const user = (who: Who): number => (who === "owner" ? ownerId : MEMBER);
   const outcome = async (act: () => Promise<unknown>): Promise<Outcome> => {
     const callsBefore = bot.calls.length;
@@ -202,12 +204,13 @@ function telegramWindow(dir: string, project: Project, options: WindowOptions = 
     const answered = fresh.find(
       ([method, params]) => method === "answerCallbackQuery" && params.text,
     )?.[1].text;
+    const toldByButton = answered === undefined ? null : String(answered);
     const sent = fresh
       .filter(([method]) => method === "sendMessage")
       .map(([, params]) => String(params.text));
     const sentTogether = sent.length ? sent.join("\n") : null;
     return {
-      told: answered ?? sentTogether,
+      told: toldByButton ?? sentTogether,
       stripped: fresh.some(([method]) => method === "editMessageReplyMarkup"),
     };
   };

@@ -7,7 +7,6 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { mock, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { chat, chatApp, editorToolsOf, main, runSecret, shutdown } from "../src/cli.ts";
 import {
@@ -31,12 +30,14 @@ import { untilAborted } from "../src/std/aio.ts";
 import { resolveReal } from "../src/std/files.ts";
 import {
   companyApp,
+  eventually,
+  freshHome,
   personalApp,
   startServer,
   temporaryFolder,
   withEnv,
 } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
 import { Keyboard, VirtualTerminal } from "./support/tui_term.ts";
 
 interface CommandOutcome {
@@ -62,16 +63,6 @@ async function run(...argv: string[]): Promise<CommandOutcome> {
     error.mock.restore();
   }
 }
-
-const ROUTE: Record<string, string | boolean> = {
-  department: IT_DEPARTMENT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
 
 async function unusedPort(): Promise<number> {
   const probe = createServer();
@@ -118,7 +109,7 @@ async function printChat({ port, build, fallbackPort }: PrintChat): Promise<Prin
 
 const reply = (text: string): FakeBrain =>
   new FakeBrain(
-    newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE }),
+    newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE }),
     newBrainResult({ sessionId: "s-dev", text }),
   );
 
@@ -138,7 +129,7 @@ class Blocking extends FakeBrain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (!request.claudeCode) {
-      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
     }
     this.requests.push(request);
     this.began.resolve(signal);
@@ -148,19 +139,10 @@ class Blocking extends FakeBrain {
   }
 }
 
-const WELCOME_POLL_MS = 10;
 const WELCOME_TIMEOUT_MS = 15_000;
 const ABORTED_RUN_SETTLE_MS = 50;
 const PICK_UP_TIMEOUT_MS = 3000;
 const NO_SUCH_PID = 2_000_000;
-
-async function untilWelcomed(terminal: VirtualTerminal): Promise<void> {
-  const deadline = Date.now() + WELCOME_TIMEOUT_MS;
-  while (!terminal.lines().join("\n").includes("/quit leaves")) {
-    if (Date.now() > deadline) assert.fail("the chat never showed its welcome");
-    await sleep(WELCOME_POLL_MS);
-  }
-}
 
 interface SecretCli {
   secrets: Secrets;
@@ -552,7 +534,11 @@ async function checkAChatRecordsItselfWhileItRuns(): Promise<void> {
       },
     },
   );
-  await untilWelcomed(out);
+  await eventually(
+    "the welcome",
+    () => out.lines().join("\n").includes("/quit leaves"),
+    WELCOME_TIMEOUT_MS,
+  );
   assert.deepEqual(readRecord(), { pid: process.pid, port: own, kind: "chat" });
   const second = await printChat({ build: () => assert.fail("it builds nothing") });
   assert.equal(second.code, 0);
@@ -586,7 +572,11 @@ async function checkLeavingAChatAbortsTheRunItStarted(): Promise<void> {
       build: () => app,
     },
   );
-  await untilWelcomed(out);
+  await eventually(
+    "the welcome",
+    () => out.lines().join("\n").includes("/quit leaves"),
+    WELCOME_TIMEOUT_MS,
+  );
   await keyboard.type("go\r");
   const signal = await brain.began.promise;
   await keyboard.type("/quit\r");

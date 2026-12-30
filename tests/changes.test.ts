@@ -6,8 +6,7 @@ import { Changes, changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { CHECKS_FILE, type CheckResult, selfPass } from "../src/core/flow.ts";
 import { NEVER_REFUSED } from "../src/repo/checks.ts";
-import { eventually } from "./support/hand.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { eventually, freshHome } from "./support/helpers.ts";
 import {
   AUTO_APPROVE_TOML,
   CHAT,
@@ -83,7 +82,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   })();
   await (async function aGreenChangePassesOnItsOwnWhenTheRepoOptedIn(): Promise<void> {
     freshHome();
-    const kit = writerLobby(AUTO_APPROVE_TOML);
+    const kit = writerLobby({ toml: AUTO_APPROVE_TOML });
     await kit.turn({ "a.txt": "x\n" });
     const [change] = kit.changes.all();
     assert.equal(change.state, "auto");
@@ -104,7 +103,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   })();
   for (const [why, toml, files, before] of WAITS) {
     freshHome();
-    const kit = writerLobby(toml);
+    const kit = writerLobby({ toml });
     before(kit);
     await kit.turn(files);
     const [change] = kit.changes.all();
@@ -115,10 +114,10 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   }
   await (async function aChangeAMemberAskedForWaitsForTheOwnerEvenWhenTheRepoOptedIn(): Promise<void> {
     freshHome();
-    const kit = writerLobby(AUTO_APPROVE_TOML);
+    const kit = writerLobby({ toml: AUTO_APPROVE_TOML });
     kit.brain.script = { "a.txt": "x\n" };
     const turn = kit.lobby.say("u1: do it", { chat: CHAT, seat: "member" });
-    await eventually(() => kit.human.slips.length === 1);
+    await eventually("the change slip reaches the human", () => kit.human.slips.length === 1);
     const [, kind, key] = kit.human.slips[0];
     assert.equal(kind, "tool", "the checks run what the turn wrote: they wait for the owner too");
     kit.approvals.answer(CHAT, key, { approved: true });
@@ -130,7 +129,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   })();
   await (async function aSlipNamesWhatIsHeldAndTheChecks(): Promise<void> {
     freshHome();
-    const kit = writerLobby(`${AUTO_APPROVE_TOML}[change_gate]\npaths = ["secret/"]\n`);
+    const kit = writerLobby({ toml: `${AUTO_APPROVE_TOML}[change_gate]\npaths = ["secret/"]\n` });
     await kit.turn({ "secret/k.txt": "x\n" });
     const [ask] = kit.changes.slips();
     assert.equal(ask.kind, "change");
@@ -149,7 +148,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   })();
   await (async function checksThatRanBeforeTheLastWriteDoNotLetAChangePass(): Promise<void> {
     freshHome();
-    const kit = writerLobby(AUTO_APPROVE_TOML);
+    const kit = writerLobby({ toml: AUTO_APPROVE_TOML });
     kit.brain.after = { "late.txt": "written after the checks\n" };
     await kit.turn({ "a.txt": "x\n" });
     const [change] = kit.changes.all();
@@ -159,7 +158,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   })();
   await (async function aChangeThatEditsTheChecksFileRunsNoCheckUntilAHumanApprovesIt(): Promise<void> {
     freshHome();
-    const kit = writerLobby(PASSING_CHECKS_TOML);
+    const kit = writerLobby({ toml: PASSING_CHECKS_TOML });
     const ran = (): boolean => existsSync(path.join(kit.repo, "ran.txt"));
     const said = (): string[] => kit.human.notices.map(({ text }) => text);
     const own = `[checks.tests]\nrun = ${nodeCommandJson("require('fs').writeFileSync('ran.txt', 'x')")}\n`;
@@ -179,7 +178,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   })();
   await (async function aChecksFileThatDoesNotLoadIsSaidInTheChatAndTheChangeWaits(): Promise<void> {
     freshHome();
-    const kit = writerLobby("[checks.tests]\ntimeout = 5\n");
+    const kit = writerLobby({ toml: "[checks.tests]\ntimeout = 5\n" });
     await kit.turn({ "a.txt": "x\n" });
     const said = kit.human.notices.map(({ text }) => text);
     assert.ok(
@@ -225,7 +224,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
 test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_memory", async () => {
   await (async function aStoppedTurnStillLeavesItsChangeToBeDecided(): Promise<void> {
     freshHome();
-    const kit = writerLobby(AUTO_APPROVE_TOML);
+    const kit = writerLobby({ toml: AUTO_APPROVE_TOML });
     kit.brain.hang = true;
     kit.brain.script = { "a.txt": "x\n" };
     const turn = kit.lobby.say("go", { chat: CHAT });
@@ -328,7 +327,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
   await (async function aHumansAnswerToAChangeReachesTheMemoryWithTheFilesTheChangeWrote(): Promise<void> {
     freshHome();
     const told: unknown[][] = [];
-    const kit = writerLobby("", { chatAnswered: (...args) => void told.push(args) });
+    const kit = writerLobby({ memory: { chatAnswered: (...args) => void told.push(args) } });
     await kit.turn({ "a.txt": "x\n", "b.txt": "y\n" });
     const [change] = kit.changes.all();
     kit.lobby.answerSlip(CHAT, changeKey(change.id), {
@@ -416,7 +415,7 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
   })();
   await (async function aRoundThatWasStaleBeforeARestartDoesNotLetTheChangePassAfterIt(): Promise<void> {
     freshHome();
-    const kit = writerLobby(AUTO_APPROVE_TOML);
+    const kit = writerLobby({ toml: AUTO_APPROVE_TOML });
     kit.brain.after = { "late.txt": "written after the checks\n" };
     await kit.turn({ "a.txt": "x\n" });
     assert.equal(kit.changes.all()[0].state, "open", "the green round is older than late.txt");

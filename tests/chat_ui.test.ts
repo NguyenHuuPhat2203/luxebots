@@ -27,14 +27,17 @@ import { Channels } from "../src/server/project.ts";
 import { Latch } from "../src/std/aio.ts";
 import {
   FakeAuth,
+  freshHome,
   lobbyDependencies,
   newLobby,
   type PersonalApp,
   personalApp,
+  postJson,
   startServer,
+  type TestServer,
   temporaryFolder,
 } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { ROUTE } from "./support/scripts.ts";
 
 interface ChatRow {
   id: string;
@@ -63,16 +66,6 @@ interface StopReply {
 async function jsonOf<Body>(response: Response): Promise<Body> {
   return (await response.json()) as Body;
 }
-
-const ROUTE: Record<string, string | boolean> = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "medium",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
 
 class Hanging extends FakeBrain {
   began = new Latch();
@@ -137,9 +130,9 @@ const REPORT = {
 };
 
 interface ServedProject {
-  server: Awaited<ReturnType<typeof startServer>>;
+  server: TestServer;
   project: PersonalApp["project"];
-  post(route: string, body: unknown): Promise<Response>;
+  post(route: string, body: object): Promise<Response>;
   get(route: string): Promise<Response>;
 }
 
@@ -149,12 +142,7 @@ async function served(brain: Hanging): Promise<ServedProject> {
   return {
     server,
     project,
-    post: (route: string, body: unknown): Promise<Response> =>
-      fetch(server.url + route, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }),
+    post: (route: string, body: object): Promise<Response> => postJson(server.url + route, body),
     get: (route: string): Promise<Response> => fetch(server.url + route),
   };
 }

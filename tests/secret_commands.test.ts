@@ -5,8 +5,7 @@ import { authCommands } from "../src/server/commands/auth.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { secretCommands } from "../src/server/commands/secrets.ts";
 import { secretRefusal } from "../src/server/commands/table.ts";
-import { FakeAuth, tmpSecrets, WEB_OWNER_CALL } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { FakeAuth, freshHome, tmpSecrets, WEB_OWNER_CALL } from "./support/helpers.ts";
 
 interface Terminal {
   readonly said: string[];

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
+import type { RoutingDecision } from "../src/agents/lobby_agents.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
@@ -21,29 +22,17 @@ import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
 import { InvalidValueError } from "../src/std/errors.ts";
 import {
+  eventually,
   lobbyDependencies,
   personalApp,
   startServer,
   temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
+import { ROUTE, SPEC } from "./support/scripts.ts";
 
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
 const spec = (): BrainResult => newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC });
-const ROUTE = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "low",
-  flow: "start",
-  feature_id: "",
-  approved: false,
-  reason: "",
-};
+const START_ROUTE: RoutingDecision = { ...ROUTE, effort: "low", flow: "start" };
 
 async function typed(project: Project, text: string): Promise<string> {
   const out: string[] = [];
@@ -95,7 +84,7 @@ test("test_while_the_flow_is_off_the_router_start_feature_decide_and_the_flow_co
   {
     const brain = new FakeBrain(
       newBrainResult({ sessionId: "s-dev", text: "done" }),
-      newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE }),
+      newBrainResult({ sessionId: "s-r", text: "", structured: START_ROUTE }),
       spec(),
     );
     const project = personalApp(temporaryFolder(), brain).project;
@@ -317,12 +306,6 @@ const PARALLEL = {
   ],
 };
 
-async function until(what: string, ok: () => boolean): Promise<void> {
-  const end = Date.now() + 20_000;
-  while (!ok() && Date.now() < end) await sleep(10);
-  assert.ok(ok(), what);
-}
-
 interface FrozenRun {
   orch: Orchestrator;
   human: FakeHumans;
@@ -347,10 +330,10 @@ async function frozenWhileRunning(brain: Parallel, red: boolean): Promise<Frozen
   const seen = (mark: string): boolean => brain.requests.some((r) => r.instruction.includes(mark));
   try {
     await orch.handle(newEvent("F1", EventKind.REQUESTED, req));
-    await until("both tasks run", () => seen("DO-API") && seen("DO-MODEL"));
+    await eventually("both tasks run", () => seen("DO-API") && seen("DO-MODEL"), 20_000);
     deps.settings.setFlows(false);
     brain.api.resolve();
-    await until("api handled", () => orch.feature("F1").touched.has("api"));
+    await eventually("api handled", () => orch.feature("F1").touched.has("api"), 20_000);
     await sleep(30);
   } catch (error) {
     brain.release();
@@ -367,7 +350,7 @@ test("test_work_and_slips_dropped_while_off_run_and_are_raised_when_on_even_if_a
       assert.ok(!seen("The repo's checks failed"), "the rework was dropped, not started");
       settings.setFlows(true);
       assert.ok((await orch.resume()) >= 1, "model still runs, yet the dropped rework goes on");
-      await until("api rerun", () => seen("The repo's checks failed"));
+      await eventually("api rerun", () => seen("The repo's checks failed"), 20_000);
     } finally {
       brain.release();
     }

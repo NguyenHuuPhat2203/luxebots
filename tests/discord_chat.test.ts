@@ -13,35 +13,38 @@ import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep, startTask, type TaskHandle } from "../src/std/aio.ts";
 import { SystemFailureError } from "../src/std/errors.ts";
+import type { Json } from "../src/std/values.ts";
 import {
   BOT,
-  bridge,
   CHANNEL,
   CHAT,
   clicking,
-  dm,
+  type DiscordBody,
+  directMessage,
+  discordBridge,
   FakeGateway,
   FakeRest,
-  type FakeSession,
-  type Json,
   lending,
-  ME,
   MEMBER,
   mentioned,
-  PLAN,
+  OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER,
   png,
-  ROUTE,
   repoProject,
   restarted,
-  result,
-  SPEC,
   said,
+  sentText,
   settle,
+  slipButtons,
   slipsOf,
-  text,
+  watched,
 } from "./support/discord_kit.ts";
-import { eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
-import { temporaryFolder } from "./support/helpers.ts";
+import { toolCallerApp, waitingSlips } from "./support/hand.ts";
+import { eventually, present, temporaryFolder } from "./support/helpers.ts";
+import { PLAN, ROUTE, result, SPEC } from "./support/scripts.ts";
+
+const WATCH_EVERY_MS = 5;
+const RETRY_DELAY_MS = 5;
+const SEVERAL_RETRIES_MS: number = 10 * RETRY_DELAY_MS;
 
 function bare(folder: string, discordRest: FakeRest, secrets?: Secrets): DiscordChat {
   const hub: Hub = {
@@ -65,15 +68,25 @@ function bare(folder: string, discordRest: FakeRest, secrets?: Secrets): Discord
 async function everyInteractionGetsOneAnswerAServersButtonAnIdWeNeverMadeAModalWeNeverOpened(): Promise<void> {
   const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
-  const [discordBridge, discordRest] = bridge(folder, project, [ME, MEMBER]);
-  const base = { id: "i3", token: "tok", type: 3, channel_id: CHANNEL, user: { id: ME } };
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, MEMBER],
+  });
+  const base = {
+    id: "i3",
+    token: "tok",
+    type: 3,
+    channel_id: CHANNEL,
+    user: { id: OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER },
+  };
   const events: Json[] = [
     { ...base, type: 3, guild_id: "1", data: { custom_id: "stop" } },
     { ...base, type: 3, data: { custom_id: "zzz" } },
     { ...base, type: 5, data: { custom_id: "other", components: [] } },
     { ...base, type: 2, data: {} },
   ];
-  for (const event of events) await discordBridge.interact(event);
+  for (const event of events) await discord.interact(event);
   assert.deepEqual(
     discordRest.answers().map((a) => a.type),
     [6, 6, 6, 6],
@@ -81,32 +94,35 @@ async function everyInteractionGetsOneAnswerAServersButtonAnIdWeNeverMadeAModalW
   assert.equal(discordRest.calls.length, 4, "and nothing else ran");
 
   let aborted = 0;
-  discordBridge.box(CHAT).turn = {
+  discord.outboxOf(CHAT).turn = {
     done: false,
     abort: () => aborted++,
   } as unknown as ChatOutbox["turn"];
   const stop = { ...base, id: "i2", data: { custom_id: "stop" } };
-  await discordBridge.interact(stop);
+  await discord.interact(stop);
   assert.equal(
     aborted,
     1,
     "the stop button cancels the running turn of an allowed user; Stop stays with any allowed user",
   );
   assert.equal(discordRest.answers().at(-1)?.type, 6);
-  await discordBridge.interact({ ...stop, user: { id: MEMBER } });
+  await discord.interact({ ...stop, user: { id: MEMBER } });
   assert.equal(aborted, 2);
   assert.deepEqual(discordRest.answers().at(-1), { type: 6, data: undefined });
 
   const release = Promise.withResolvers<Uint8Array>();
   discordRest.download = (): Promise<Uint8Array> => release.promise;
   const image = { url: "https://cdn/a.png", content_type: "image/png" };
-  const message = discordBridge.event("MESSAGE_CREATE", dm(ME, "", { attachments: [image] }));
+  const message = discord.event(
+    "MESSAGE_CREATE",
+    directMessage(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "", { attachments: [image] }),
+  );
   let handled = false;
   message.then(() => {
     handled = true;
   });
   const answers = discordRest.answers().length;
-  await discordBridge.event("INTERACTION_CREATE", {
+  await discord.event("INTERACTION_CREATE", {
     ...base,
     id: "i9",
     type: 3,
@@ -133,37 +149,58 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use_and_every_intera
       result("s-dev", "**Chào** @everyone"),
     );
     const project = repoProject(folder, brain);
-    const [discordBridge, discordRest] = bridge(folder, project, [ME]);
+    const { bridge: discord, rest: discordRest } = discordBridge({
+      dir: folder,
+      project,
+      allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+    });
 
-    await discordBridge.event("MESSAGE_CREATE", dm("999", "hi"));
-    await discordBridge.event("MESSAGE_CREATE", dm("999", "again"));
+    await discord.event("MESSAGE_CREATE", directMessage("999", "hi"));
+    await discord.event("MESSAGE_CREATE", directMessage("999", "again"));
     assert.equal(discordRest.posts().length, 1, "told its id once");
     assert.ok(brain.requests.length === 0);
     assert.ok(discordRest.posts()[0].content.startsWith("luxebots: I asked the owner of this bot"));
 
-    await discordBridge.event("MESSAGE_CREATE", dm(ME, "hi", { author: { id: ME, bot: true } }));
-    await discordBridge.event("MESSAGE_CREATE", dm(ME, "hi", { guild_id: "1" }));
+    await discord.event(
+      "MESSAGE_CREATE",
+      directMessage(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "hi", {
+        author: { id: OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, bot: true },
+      }),
+    );
+    await discord.event(
+      "MESSAGE_CREATE",
+      directMessage(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "hi", { guild_id: "1" }),
+    );
     assert.equal(
-      discordBridge.outboxIfAny(CHAT),
+      discord.outboxIfAny(CHAT),
       undefined,
       "a bot's message and a server message are not for us",
     );
 
-    await discordBridge.event("MESSAGE_CREATE", dm(ME, "/login api sk-ant-secret"));
-    await discordBridge.event("MESSAGE_CREATE", dm(ME, "/discord token abc"));
-    await discordBridge.event("MESSAGE_CREATE", dm(ME, "xin chào"));
-    const out = discordBridge.outboxIfAny(CHAT);
+    await discord.event(
+      "MESSAGE_CREATE",
+      directMessage(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "/login api sk-ant-secret"),
+    );
+    await discord.event(
+      "MESSAGE_CREATE",
+      directMessage(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "/discord token abc"),
+    );
+    await discord.event(
+      "MESSAGE_CREATE",
+      directMessage(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "xin chào"),
+    );
+    const out = discord.outboxIfAny(CHAT);
     assert.ok(out?.turn);
-    await discordBridge.flush(CHAT, out);
-    const live = discordRest.posts().at(-1) as Json;
-    assert.equal(live.components[0].components[0].custom_id, "stop");
+    await discord.flush(CHAT, out);
+    const live = present(discordRest.posts().at(-1));
+    assert.equal(live.components?.[0]?.components?.[0]?.custom_id, "stop");
     assert.deepEqual(live.allowed_mentions, { parse: [] });
     assert.ok(!live.content.includes("sk-ant-secret"));
     await out.turn?.promise;
-    await settle(discordBridge);
+    await settle(discord);
 
-    const edit = discordRest.to("PATCH", `/channels/${CHANNEL}/messages/m2`).at(-1) as Json;
-    assert.ok(edit.content.includes("**Chào** @everyone"), JSON.stringify(discordRest.calls));
+    const edit = present(discordRest.callsTo("PATCH", `/channels/${CHANNEL}/messages/m2`).at(-1));
+    assert.ok(edit.content?.includes("**Chào** @everyone"), JSON.stringify(discordRest.calls));
     assert.deepEqual(edit.components, []);
     assert.equal(discordRest.posts().filter((m) => m.content.includes("Chào")).length, 0);
     assert.ok(discordRest.posts().some((m) => m.content.includes("go in the web UI")));
@@ -172,9 +209,9 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use_and_every_intera
     const human = log.find((m) => m.type === "human");
     assert.equal(human?.type === "human" ? human.text : null, "xin chào");
 
-    await discordBridge.event(
+    await discord.event(
       "MESSAGE_CREATE",
-      dm(ME, "", {
+      directMessage(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "", {
         attachments: [
           { url: "https://cdn/a.png", content_type: "image/png" },
           { url: "https://cdn/b.txt", content_type: "text/plain" },
@@ -198,18 +235,22 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
   );
   const project = repoProject(folder, brain);
   const stopSubagent = mock.method(project.subagents, "stop");
-  const [discordBridge, discordRest] = bridge(folder, project, [ME, MEMBER]);
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, MEMBER],
+  });
   const thread = `discord:${discordRest.threadId}`;
 
-  await discordBridge.event(
+  await discord.event(
     "MESSAGE_CREATE",
     said("600", "999", `<@${BOT}> how does X work?`, { mentions: [{ id: BOT }] }),
   );
-  assert.deepEqual(discordRest.to("POST", "/channels/600/messages/"), [
+  assert.deepEqual(discordRest.callsTo("POST", "/channels/600/messages/"), [
     { name: "how does X work?", auto_archive_duration: 1440 },
   ]);
   assert.ok(!discordRest.posts().some((m) => m.content.includes("I asked the owner")));
-  await discordBridge.outboxIfAny(thread)?.turn?.promise;
+  await discord.outboxIfAny(thread)?.turn?.promise;
   const developerRun = brain.requests[1];
   assert.equal(developerRun.instruction, "u999: how does X work?");
   assert.ok(
@@ -225,54 +266,51 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
   assert.ok(developerRun.access.sandbox.deniedCommands.includes("Read(**/.env)"));
   assert.ok(developerRun.systemPrompt.includes("read-only"));
 
-  await discordBridge.event("MESSAGE_CREATE", said(discordRest.threadId, "998", "and Y?"));
-  await discordBridge.outboxIfAny(thread)?.turn?.promise;
+  await discord.event("MESSAGE_CREATE", said(discordRest.threadId, "998", "and Y?"));
+  await discord.outboxIfAny(thread)?.turn?.promise;
   assert.equal(
     brain.requests[3].instruction,
     "u998: and Y?",
     "in its thread, anyone goes on without a mention",
   );
 
-  await discordBridge.event(
-    "MESSAGE_CREATE",
-    said(discordRest.threadId, "998", "/discord allow 998"),
-  );
-  await settle(discordBridge);
+  await discord.event("MESSAGE_CREATE", said(discordRest.threadId, "998", "/discord allow 998"));
+  await settle(discord);
   assert.ok(
     discordRest.posts().some((m) => m.content.includes("commands go in a DM")),
     "a command is not taken from a server, and nothing else there is for the bot",
   );
-  assert.ok(!(await discordBridge.command("")).includes("998"));
-  await discordBridge.event("MESSAGE_CREATE", said("600", "998", "lunch?"));
-  await discordBridge.event("MESSAGE_CREATE", said("600", "998", "", { type: 18 }));
-  assert.equal(discordBridge.outboxIfAny("discord:600"), undefined);
+  assert.ok(!(await discord.command("")).includes("998"));
+  await discord.event("MESSAGE_CREATE", said("600", "998", "lunch?"));
+  await discord.event("MESSAGE_CREATE", said("600", "998", "", { type: 18 }));
+  assert.equal(discord.outboxIfAny("discord:600"), undefined);
   assert.equal(brain.requests.length, 4);
 
-  const count = (needle: string): number => text(discordRest).split(needle).length - 1;
+  const count = (needle: string): number => sentText(discordRest).split(needle).length - 1;
   const [owners, guests] = [
     count("commands are for the owner of this bot"),
     count("commands go in a DM"),
   ];
   for (const verb of ["stop t1", "steer t1 hurry", "revive t1 again"]) {
-    await discordBridge.event(
+    await discord.event(
       "MESSAGE_CREATE",
-      dm(MEMBER, `/subagent ${verb}`, { channel_id: "dm-m" }),
+      directMessage(MEMBER, `/subagent ${verb}`, { channel_id: "dm-m" }),
     );
-    await discordBridge.event(
-      "MESSAGE_CREATE",
-      said(discordRest.threadId, "998", `/subagent ${verb}`),
-    );
+    await discord.event("MESSAGE_CREATE", said(discordRest.threadId, "998", `/subagent ${verb}`));
   }
-  await discordBridge.event("MESSAGE_CREATE", dm(ME, "/subagent stop t1"));
-  await settle(discordBridge);
+  await discord.event(
+    "MESSAGE_CREATE",
+    directMessage(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "/subagent stop t1"),
+  );
+  await settle(discord);
   assert.equal(count("commands are for the owner of this bot") - owners, 3, "the member");
   assert.equal(count("commands go in a DM") - guests, 3, "the guest");
   assert.equal(count("ran /subagent"), 1, "the owner alone");
   assert.equal(stopSubagent.mock.callCount(), 0, "nothing reached the subagents");
 
   const refused = count("commands are for the owner of this bot");
-  await discordBridge.event("MESSAGE_CREATE", dm(MEMBER, "/start", { channel_id: "dm-m" }));
-  await settle(discordBridge);
+  await discord.event("MESSAGE_CREATE", directMessage(MEMBER, "/start", { channel_id: "dm-m" }));
+  await settle(discord);
   assert.equal(
     count("commands are for the owner of this bot") - refused,
     1,
@@ -287,11 +325,11 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
       );
     return call(method, path, body);
   };
-  await discordBridge.event(
+  await discord.event(
     "MESSAGE_CREATE",
     said("650", "999", "why?", { type: 19, referenced_message: { author: { id: BOT } } }),
   );
-  const out = discordBridge.outboxIfAny("discord:650");
+  const out = discord.outboxIfAny("discord:650");
   assert.ok(out?.turn);
   await out.turn.promise;
   assert.equal(brain.requests[5].instruction, "u999: why?");
@@ -300,16 +338,25 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
 test("test_a_portal_without_the_message_content_intent_leaves_mentions_working_and_says_so", async () => {
   const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
-  const [discordBridge, , gateway] = bridge(folder, project, [ME]);
+  const { bridge: discord, gateway } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+    watchEveryMs: WATCH_EVERY_MS,
+    retryDelayMs: RETRY_DELAY_MS,
+  });
   gateway.failWith = "Discord closed the connection with 4014";
   gateway.once = true;
   const stop = new AbortController();
-  const server = discordBridge.run(stop.signal);
-  await eventually(() => gateway.made === 2);
+  const server = discord.run(stop.signal);
+  await eventually(
+    "the gateway is opened again without the refused intent",
+    () => gateway.made === 2,
+  );
   assert.equal(gateway.intents[0] & MESSAGE_CONTENT, MESSAGE_CONTENT);
   assert.equal(gateway.intents[1] & MESSAGE_CONTENT, 0);
   assert.equal(gateway.intents[1] & GUILD_MESSAGES, GUILD_MESSAGES);
-  assert.ok(discordBridge.error.startsWith("no Message Content intent"), discordBridge.error);
+  assert.ok(discord.error.startsWith("no Message Content intent"), discord.error);
   stop.abort();
   await server;
 });
@@ -323,22 +370,32 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
     result("s-dev", "fixed too"),
   );
   const project = repoProject(folder, brain);
-  const [discordBridge, discordRest] = bridge(folder, project, [ME]);
-  assert.ok((await discordBridge.command("channel add 700")).includes("700"));
-  assert.ok((await discordBridge.command("")).includes("work channels"));
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+  });
+  assert.ok((await discord.command("channel add 700")).includes("700"));
+  assert.ok((await discord.command("")).includes("work channels"));
   const mention = { mentions: [{ id: BOT }] };
 
-  await discordBridge.event("MESSAGE_CREATE", said("700", "999", `<@${BOT}> fix it`, mention));
+  await discord.event("MESSAGE_CREATE", said("700", "999", `<@${BOT}> fix it`, mention));
   assert.ok(
     discordRest.posts().at(-1)?.content.includes("only with the people the owner allowed"),
     "someone the owner did not allow is told once, in the channel, and nothing runs",
   );
-  assert.equal(discordRest.to("POST", "/channels/700/messages/").length, 0);
+  assert.equal(discordRest.callsTo("POST", "/channels/700/messages/").length, 0);
 
-  await discordBridge.event("MESSAGE_CREATE", said("700", ME, `<@${BOT}> fix the bug`, mention));
-  await discordBridge.outboxIfAny(`discord:${discordRest.threadId}`)?.turn?.promise;
+  await discord.event(
+    "MESSAGE_CREATE",
+    said("700", OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, `<@${BOT}> fix the bug`, mention),
+  );
+  await discord.outboxIfAny(`discord:${discordRest.threadId}`)?.turn?.promise;
   const developerRun = brain.requests[1];
-  assert.equal(developerRun.instruction.split("\n")[0], `u${ME}: fix the bug`);
+  assert.equal(
+    developerRun.instruction.split("\n")[0],
+    `u${OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER}: fix the bug`,
+  );
   assert.ok(
     ["Edit", "Write", "Bash", "WebSearch", "WebFetch"].every((t) =>
       developerRun.access.tools.includes(t),
@@ -351,7 +408,7 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
     "a member reads only inside the repo too (lobby: `confined: seat !== null`)",
   );
 
-  await discordBridge.event("MESSAGE_CREATE", said(discordRest.threadId, "999", "do this instead"));
+  await discord.event("MESSAGE_CREATE", said(discordRest.threadId, "999", "do this instead"));
   assert.equal(
     brain.requests.length,
     2,
@@ -359,20 +416,23 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
   );
 
   discordRest.threads.set("888", { owner_id: BOT, parent_id: "700" });
-  await discordBridge.event("MESSAGE_CREATE", said("888", ME, "and the other one"));
-  await discordBridge.outboxIfAny("discord:888")?.turn?.promise;
+  await discord.event(
+    "MESSAGE_CREATE",
+    said("888", OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "and the other one"),
+  );
+  await discord.outboxIfAny("discord:888")?.turn?.promise;
   assert.ok(
     ["Edit", "Write", "Bash"].every((t) => brain.requests[3].access.tools.includes(t)),
     "a thread of the work channel the bot opened before a restart is still a work thread",
   );
 
-  await discordBridge.interact({
+  await discord.interact({
     id: "i9",
     token: "tok",
     type: 3,
     channel_id: discordRest.threadId,
     guild_id: "g1",
-    member: { user: { id: ME } },
+    member: { user: { id: OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER } },
     data: { custom_id: "aabcd1234" },
   });
   assert.deepEqual(discordRest.answers().at(-1), {
@@ -380,20 +440,20 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
     data: { content: "only the owner of this bot answers this, in the web UI", flags: 64 },
   });
 
-  await settle(discordBridge);
+  await settle(discord);
   const told = (): number =>
-    text(discordRest).split("only with the people the owner allowed").length - 1;
+    sentText(discordRest).split("only with the people the owner allowed").length - 1;
   const [posts, lookups, was] = [
     discordRest.posts().length,
     discordRest.calls.filter(([m, path]) => m === "GET" && path === "/channels/710").length,
     told(),
   ];
   assert.ok(
-    (await discordBridge.command("channel add 710")).includes("710"),
+    (await discord.command("channel add 710")).includes("710"),
     "a work channel's threads need a lookup",
   );
   discordRest.failChannel = true;
-  await discordBridge.event("MESSAGE_CREATE", mentioned("710", "g1"));
+  await discord.event("MESSAGE_CREATE", mentioned("710", "g1"));
   assert.deepEqual(
     discordRest
       .posts()
@@ -402,9 +462,9 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
     [],
     "no thread, no answer",
   );
-  assert.ok(discordBridge.error.startsWith("event:"), discordBridge.error);
+  assert.ok(discord.error.startsWith("event:"), discord.error);
   discordRest.failChannel = false;
-  await discordBridge.event("MESSAGE_CREATE", mentioned("710", "g1"));
+  await discord.event("MESSAGE_CREATE", mentioned("710", "g1"));
   assert.equal(
     discordRest.calls.filter(([m, path]) => m === "GET" && path === "/channels/710").length -
       lookups,
@@ -412,8 +472,8 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
   );
   assert.equal(told() - was, 1);
 
-  assert.ok((await discordBridge.command("channel remove 700")).includes("710"));
-  assert.ok((await discordBridge.command("channel remove 710")).includes("no work channel"));
+  assert.ok((await discord.command("channel remove 700")).includes("710"));
+  assert.ok((await discord.command("channel remove 710")).includes("no work channel"));
 });
 
 async function oneThreadWithARunningTurnPerGuestAndThreeGuestsAtOnce(
@@ -421,11 +481,15 @@ async function oneThreadWithARunningTurnPerGuestAndThreeGuestsAtOnce(
   turns: TaskHandle<void>[],
 ): Promise<void> {
   const { asked } = lending(project, [...turns]);
-  const [discordBridge, discordRest] = bridge(temporaryFolder(), project, []);
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: temporaryFolder(),
+    project,
+    allow: [],
+  });
   const ask = async (thread: string, user: string): Promise<string> => {
     discordRest.threadId = thread;
     const before = discordRest.posts().length;
-    await discordBridge.event("MESSAGE_CREATE", mentioned("600", user));
+    await discord.event("MESSAGE_CREATE", mentioned("600", user));
     return discordRest
       .posts()
       .slice(before)
@@ -448,10 +512,10 @@ async function oneThreadWithARunningTurnPerGuestAndThreeGuestsAtOnce(
   assert.equal(asked(), 3);
 
   mock.method(project.steering, "tell", () => true);
-  await discordBridge.event("MESSAGE_CREATE", said("701", "g1", "and more"));
+  await discord.event("MESSAGE_CREATE", said("701", "g1", "and more"));
   assert.equal(asked(), 3, "a message in the thread of its own running turn goes on");
   assert.equal(
-    text(discordRest).split("one question at a time").length - 1,
+    sentText(discordRest).split("one question at a time").length - 1,
     1,
     "nothing more was said",
   );
@@ -465,9 +529,9 @@ async function oneThreadWithARunningTurnPerGuestAndThreeGuestsAtOnce(
     member: { user: { id: "g1" } },
     data: { custom_id },
   });
-  await discordBridge.interact(serverPress("701", "zzz"));
+  await discord.interact(serverPress("701", "zzz"));
   assert.equal(discordRest.answers().at(-1)?.type, 6);
-  await discordBridge.interact(serverPress("701", "stop"));
+  await discord.interact(serverPress("701", "stop"));
   assert.equal(discordRest.answers().at(-1)?.type, 6);
   await turns[0].promise.catch(() => {});
   assert.equal(await ask("706", "g1"), "");
@@ -477,11 +541,17 @@ async function anImageOverFiveMegabytesIsNotFetchedAndAGuestMessageCarriesFour(
   project: Project,
 ): Promise<void> {
   lending(project, []);
-  const [discordBridge, discordRest] = bridge(temporaryFolder(), project, [ME]);
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: temporaryFolder(),
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+  });
   const MAX = 5 * 1024 * 1024;
-  await discordBridge.event(
+  await discord.event(
     "MESSAGE_CREATE",
-    dm(ME, "look", { attachments: [png("big", MAX + 1), png("fits", MAX), png("unsized")] }),
+    directMessage(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "look", {
+      attachments: [png("big", MAX + 1), png("fits", MAX), png("unsized")],
+    }),
   );
   assert.deepEqual(discordRest.downloads, ["fits", "unsized"]);
   assert.deepEqual(
@@ -493,7 +563,7 @@ async function anImageOverFiveMegabytesIsNotFetchedAndAGuestMessageCarriesFour(
   discordRest.downloads.length = 0;
   discordRest.threads.set("777", { owner_id: BOT, parent_id: "600" });
   const six = ["a", "b", "c", "d", "e", "f"].map((u) => png(u, 10));
-  await discordBridge.event("MESSAGE_CREATE", said("777", "g1", "look", { attachments: six }));
+  await discord.event("MESSAGE_CREATE", said("777", "g1", "look", { attachments: six }));
   assert.deepEqual(discordRest.downloads, ["a", "b", "c", "d"]);
 }
 
@@ -504,10 +574,14 @@ async function twentyMessagesADayForAGuestTwoHundredForAllGuestsThenANewDay(
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 3, 12) });
   context.after(() => mock.timers.reset());
   lending(project, []);
-  const [discordBridge, discordRest] = bridge(temporaryFolder(), project, []);
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: temporaryFolder(),
+    project,
+    allow: [],
+  });
   discordRest.threads.set("777", { owner_id: BOT, parent_id: "600" });
   const ask = (user: string): Promise<void> =>
-    discordBridge.event("MESSAGE_CREATE", said("777", user, "hi"));
+    discord.event("MESSAGE_CREATE", said("777", user, "hi"));
   const told = (): number =>
     discordRest.posts().filter((m) => m.content.includes("that is all for today")).length;
 
@@ -552,29 +626,34 @@ test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_second
   const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   let now = 0;
-  const [discordBridge, discordRest] = bridge(folder, project, [ME], () => now);
-  const out = Object.assign(discordBridge.box(CHAT), { text: "a", live: true });
-  const edits = (): Json[] => discordRest.to("PATCH", "/channels");
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+    clock: () => now,
+  });
+  const out = Object.assign(discord.outboxOf(CHAT), { text: "a", live: true });
+  const edits = (): DiscordBody[] => discordRest.callsTo("PATCH", "/channels");
 
-  await discordBridge.flush(CHAT, out);
+  await discord.flush(CHAT, out);
   assert.equal(discordRest.posts().length, 1);
   out.text = "ab";
   now = 1000;
-  await discordBridge.flush(CHAT, out);
+  await discord.flush(CHAT, out);
   assert.equal(edits().length, 0, "too soon");
   now = 1600;
-  await discordBridge.flush(CHAT, out);
+  await discord.flush(CHAT, out);
   assert.equal(edits().length, 1);
   assert.equal(edits()[0].content, "ab");
-  assert.equal(edits()[0].components[0].components[0].custom_id, "stop");
+  assert.equal(edits()[0].components?.[0]?.components?.[0]?.custom_id, "stop");
   out.text = "abc";
   now = 2000;
-  await discordBridge.flush(CHAT, out);
+  await discord.flush(CHAT, out);
   assert.equal(edits().length, 1);
 
   out.live = false;
   out.text = "";
-  await discordBridge.flush(CHAT, out);
+  await discord.flush(CHAT, out);
   assert.equal(
     edits().length,
     2,
@@ -582,12 +661,12 @@ test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_second
   );
   assert.equal(edits()[1].content, "ab");
   assert.deepEqual(edits()[1].components, []);
-  await discordBridge.flush(CHAT, out);
+  await discord.flush(CHAT, out);
   assert.equal(edits().length, 2, "forgotten");
   assert.equal(discordRest.posts().length, 1);
 
-  const next = Object.assign(discordBridge.box(CHAT), { text: "a", live: true });
-  await discordBridge.flush(CHAT, next);
+  const next = Object.assign(discord.outboxOf(CHAT), { text: "a", live: true });
+  await discord.flush(CHAT, next);
   const before = edits().length;
   const call = discordRest.call.bind(discordRest);
   let failing = true;
@@ -597,11 +676,11 @@ test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_second
   };
   next.text = "ab";
   now = 4000;
-  await discordBridge.flush(CHAT, next);
+  await discord.flush(CHAT, next);
   assert.equal(edits().length, before);
   failing = false;
   now = 4100;
-  await discordBridge.flush(CHAT, next);
+  await discord.flush(CHAT, next);
   assert.equal(edits().at(-1)?.content, "ab");
 });
 
@@ -615,24 +694,22 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_waiting_slip_i
     result("s-plan3", "", PLAN),
   );
   const project = repoProject(folder, brain);
-  const [discordBridge, discordRest] = bridge(folder, project, [ME]);
-  discordBridge.startPumps();
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+  });
+  discord.startPumps();
   const featureId = await project.orch.startFeature("build a login API", { chat: CHAT });
   await project.orch.waitIdle();
-  await settle(discordBridge);
+  await settle(discord);
 
-  const slip = (): Json[] => {
-    const slipMessage = [...discordRest.posts()]
-      .reverse()
-      .find((b) => b.components?.[0]?.components?.[0]?.custom_id?.startsWith("a"));
-    return (slipMessage as Json).components[0].components;
-  };
   const press = (custom_id: string, extra: Json = {}): Json => ({
     id: "i1",
     token: "tok",
     type: 3,
     channel_id: CHANNEL,
-    user: { id: ME },
+    user: { id: OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER },
     message: { id: "7", content: "slip" },
     data: { custom_id },
     ...extra,
@@ -644,11 +721,11 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_waiting_slip_i
       .join("\n");
 
   assert.ok(discordRest.posts().at(-1)?.content.includes(`Gate \`spec\` · ${featureId}`));
-  const [approve, reject] = slip();
+  const [approve, reject] = slipButtons(discordRest);
   assert.equal(approve.style, 3);
   assert.equal(reject.style, 4);
 
-  await discordBridge.interact(press(approve.custom_id, { user: { id: "999" } }));
+  await discord.interact(press(approve.custom_id, { user: { id: "999" } }));
   assert.deepEqual(
     discordRest.answers().at(-1),
     {
@@ -666,17 +743,17 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_waiting_slip_i
       data: { custom_id: `why${key}`, components: [{ components: [{ value }] }] },
     });
   const requests = brain.requests.length;
-  await discordBridge.interact(modalOf(specKey, "use sk-ant-secret-key please"));
-  const answer = discordRest.answers().at(-1) as Json;
+  await discord.interact(modalOf(specKey, "use sk-ant-secret-key please"));
+  const answer = present(discordRest.answers().at(-1));
   assert.equal(answer.type, 4);
-  assert.equal(answer.data.flags, 64);
+  assert.equal(answer.data?.flags, 64);
   assert.equal(
-    answer.data.content,
+    answer.data?.content,
     "luxebots: /login and keys go in the web UI, not Discord: it would keep it on its servers.",
   );
   assert.equal(project.orch.feature(featureId).state, State.SPEC_GATE);
   await project.orch.waitIdle();
-  await settle(discordBridge);
+  await settle(discord);
   assert.equal(brain.requests.length, requests);
   const seen = JSON.stringify([
     brain.requests,
@@ -686,58 +763,58 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_waiting_slip_i
   ]);
   assert.ok(!seen.includes("sk-ant-secret"));
 
-  await discordBridge.interact(press(approve.custom_id));
+  await discord.interact(press(approve.custom_id));
   assert.deepEqual(discordRest.answers().at(-1), { type: 7, data: { components: [] } });
-  await discordBridge.interact(press(approve.custom_id));
+  await discord.interact(press(approve.custom_id));
   assert.deepEqual(discordRest.answers().at(-1), { type: 7, data: { components: [] } });
   await project.orch.waitIdle();
-  await settle(discordBridge);
+  await settle(discord);
   assert.equal(project.orch.feature(featureId).state, State.PLAN_GATE);
   assert.ok(posted().includes("spec approved"));
   assert.ok(discordRest.posts().at(-1)?.content.includes(`Gate \`plan\` · ${featureId}`));
 
-  const [, reject2] = slip();
+  const [, reject2] = slipButtons(discordRest);
   const key = reject2.custom_id.slice(1);
-  await discordBridge.interact(press(reject2.custom_id));
-  const modal = discordRest.answers().at(-1) as Json;
+  await discord.interact(press(reject2.custom_id));
+  const modal = present(discordRest.answers().at(-1));
   assert.equal(modal.type, 9, "Reject opens a modal; a closed modal leaves the buttons working");
-  assert.equal(modal.data.custom_id, `why${key}`);
-  const input = modal.data.components[0].components[0];
-  assert.equal(input.style, 2);
-  assert.equal(input.label, "What should change?");
-  await discordBridge.interact(press(reject2.custom_id));
+  assert.equal(modal.data?.custom_id, `why${key}`);
+  const input = modal.data?.components?.[0]?.components?.[0];
+  assert.equal(input?.style, 2);
+  assert.equal(input?.label, "What should change?");
+  await discord.interact(press(reject2.custom_id));
   assert.equal(discordRest.answers().at(-1)?.type, 9);
   assert.equal(project.orch.feature(featureId).state, State.PLAN_GATE);
 
-  await discordBridge.interact(modalOf(key, "add logout"));
+  await discord.interact(modalOf(key, "add logout"));
   assert.deepEqual(discordRest.answers().at(-1), { type: 7, data: { components: [] } });
   await project.orch.waitIdle();
-  await settle(discordBridge);
+  await settle(discord);
   assert.ok(
     brain.requests.at(-1)?.instruction.includes("add logout"),
     "the tech-lead replans with it",
   );
   assert.ok(posted().includes("plan rejected: add logout"));
 
-  await discordBridge.interact(press(`a${"0".repeat(8)}`));
-  const old = discordRest.answers().at(-1) as Json;
+  await discord.interact(press(`a${"0".repeat(8)}`));
+  const old = present(discordRest.answers().at(-1));
   assert.equal(
     old.type,
     4,
     "a slip from before a restart: told so, only to the user, and its buttons go",
   );
-  assert.equal(old.data.flags, 64);
-  assert.ok(old.data.content.startsWith("This slip is from before a restart"));
+  assert.equal(old.data?.flags, 64);
+  assert.ok(old.data?.content?.startsWith("This slip is from before a restart"));
   assert.deepEqual(
-    discordRest.to("PATCH", `/channels/${CHANNEL}/messages/7`).at(-1)?.components,
+    discordRest.callsTo("PATCH", `/channels/${CHANNEL}/messages/7`).at(-1)?.components,
     [],
   );
 
   const kept = await project.orch.startFeature("kept across a restart", { chat: "discord:556" });
   await project.orch.waitIdle();
-  await settle(discordBridge);
-  const [keep] = slip();
-  const [again, restartedRest] = restarted(folder, project);
+  await settle(discord);
+  const [keep] = slipButtons(discordRest);
+  const { bridge: again, rest: restartedRest } = restarted(folder, project);
   again.startPumps();
   await settle(again);
   assert.equal(restartedRest.posts().length, 0);
@@ -754,7 +831,11 @@ test("test_a_slip_whose_answer_failed_stays_for_a_second_click_and_the_answered_
     decided.push([featureId, approved]);
     return { gate: "spec", taskId: null, approved };
   }) as typeof project.orch.decide;
-  const [discordBridge, discordRest] = bridge(folder, project, [ME]);
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+  });
   const ask = {
     type: "ask" as const,
     kind: "gate" as const,
@@ -764,12 +845,18 @@ test("test_a_slip_whose_answer_failed_stays_for_a_second_click_and_the_answered_
     text: "t",
     taskId: null,
   };
-  const out = Object.assign(discordBridge.box(CHAT), {
+  const out = Object.assign(discord.outboxOf(CHAT), {
     slips: [{ project, ask: ask }] as ChatOutbox["slips"],
   });
-  await discordBridge.flush(CHAT, out);
-  const approve = (discordRest.posts().at(-1) as Json).components[0].components[0].custom_id;
-  const click = { id: "i5", token: "tok", type: 3, channel_id: CHANNEL, user: { id: ME } };
+  await discord.flush(CHAT, out);
+  const approve = present(discordRest.posts().at(-1)?.components?.[0]?.components?.[0]?.custom_id);
+  const click = {
+    id: "i5",
+    token: "tok",
+    type: 3,
+    channel_id: CHANNEL,
+    user: { id: OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER },
+  };
 
   const call = discordRest.call.bind(discordRest);
   let failing = true;
@@ -778,41 +865,45 @@ test("test_a_slip_whose_answer_failed_stays_for_a_second_click_and_the_answered_
       throw new SystemFailureError("Discord unreachable: late");
     return call(method, path, body);
   };
-  await discordBridge.interact({ ...click, data: { custom_id: approve } });
+  await discord.interact({ ...click, data: { custom_id: approve } });
   assert.equal(decided.length, 0, "not answered: not decided, and the key is not burned");
-  assert.ok(discordBridge.error.startsWith("event:"));
+  assert.ok(discord.error.startsWith("event:"));
   failing = false;
   const again = { ...click, data: { custom_id: approve } };
-  await Promise.all([discordBridge.interact(again), discordBridge.interact(again)]);
+  await Promise.all([discord.interact(again), discord.interact(again)]);
   assert.deepEqual(decided, [["f1", true]]);
 
-  for (let i = 0; i < 250; i++) discordBridge.markAnswered(`k${i}`);
-  assert.equal(discordBridge.remembered(), 200);
+  for (let i = 0; i < 250; i++) discord.markAnswered(`k${i}`);
+  assert.equal(discord.remembered(), 200);
 });
 
 test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not_dropped", async () => {
   const { dir: folder, repo, project, brain, turn } = toolCallerApp();
   writeFileSync(path.join(repo, "a.txt"), "old");
-  const [discordBridge, discordRest] = bridge(folder, project, [ME]);
-  discordBridge.startPumps();
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+  });
+  discord.startPumps();
   brain.writes = { "a.txt": "new" };
   await (await turn(CHAT)).promise;
-  await settle(discordBridge);
+  await settle(discord);
   const [first] = slipsOf(discordRest);
   const key = first.buttons[1].id.slice(1);
-  await discordBridge.interact(clicking(first.buttons[1].id));
-  const modal = discordRest.answers().at(-1) as Json;
+  await discord.interact(clicking(first.buttons[1].id));
+  const modal = present(discordRest.answers().at(-1));
   assert.equal(modal.type, 9);
-  assert.equal(modal.data.title, "Reject the change");
+  assert.equal(modal.data?.title, "Reject the change");
   brain.writes = { "b.txt": "b" };
   await (await turn(CHAT)).promise;
-  await settle(discordBridge);
+  await settle(discord);
   const submit = {
     ...clicking(`why${key}`),
     type: 5,
     data: { custom_id: `why${key}`, components: [{ components: [{ value: "keep the old one" }] }] },
   };
-  await discordBridge.interact(submit);
+  await discord.interact(submit);
   assert.deepEqual(discordRest.answers().at(-1), {
     type: 4,
     data: {
@@ -828,47 +919,57 @@ test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not
 test("test_a_report_goes_to_the_dm_of_an_allowed_user_which_is_remembered_until_the_bot_changes", async () => {
   const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
-  const [discordBridge, discordRest] = bridge(folder, project, [ME]);
-  discordBridge.startPumps();
+  const { bridge: discord, rest: discordRest } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+  });
+  discord.startPumps();
   await project.channels.notify(INBOX_CHAT, "daily digest · 3 mails");
-  await settle(discordBridge);
-  assert.deepEqual(discordRest.to("POST", "/users/@me/channels"), [{ recipient_id: ME }]);
+  await settle(discord);
+  assert.deepEqual(discordRest.callsTo("POST", "/users/@me/channels"), [
+    { recipient_id: OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER },
+  ]);
   const call = discordRest.calls.find(([, path]) => path === "/channels/dm9/messages");
-  assert.ok(call?.[2].content.endsWith("daily digest · 3 mails\n"));
+  assert.ok(String(call?.[2]?.content).endsWith("daily digest · 3 mails\n"));
   await project.channels.notify(INBOX_CHAT, "again");
-  await settle(discordBridge);
-  assert.equal(discordRest.to("POST", "/users/@me/channels").length, 1, "the DM is remembered");
+  await settle(discord);
+  assert.equal(
+    discordRest.callsTo("POST", "/users/@me/channels").length,
+    1,
+    "the DM is remembered",
+  );
 
   discordRest.dmId = "dm10";
-  await discordBridge.command("token 123.good");
+  await discord.command("token 123.good");
   await project.channels.notify(INBOX_CHAT, "second");
-  await settle(discordBridge);
+  await settle(discord);
   assert.equal(
-    discordRest.to("POST", "/users/@me/channels").length,
+    discordRest.callsTo("POST", "/users/@me/channels").length,
     2,
     "a token change makes the next report open a DM of the new bot",
   );
   assert.ok(discordRest.calls.some(([, path]) => path === "/channels/dm10/messages"));
 
   discordRest.dmId = "dm11";
-  await discordBridge.command("disconnect");
-  await discordBridge.command("token 456.good");
+  await discord.command("disconnect");
+  await discord.command("token 456.good");
   await project.channels.notify(INBOX_CHAT, "third");
-  await settle(discordBridge);
+  await settle(discord);
   assert.ok(discordRest.calls.some(([, path]) => path === "/channels/dm11/messages"));
 });
 
 test("test_the_discord_command_checks_the_token_never_echoes_it_and_answers_with_the_invite_link_and_the_steps", async () => {
   const folder = temporaryFolder();
   const discordRest = new FakeRest();
-  const discordBridge = bare(folder, discordRest);
-  const none = await discordBridge.command("");
+  const discord = bare(folder, discordRest);
+  const none = await discord.command("");
   assert.ok(none.includes("developer portal"));
   assert.ok(none.includes("Message Content") && none.includes("send it a message"));
-  const refused = await discordBridge.command("token bad");
+  const refused = await discord.command("token bad");
   assert.ok(refused.includes("refused") && refused.includes("Unauthorized"));
-  assert.ok(!refused.includes("token bad") && !discordBridge.status().connected);
-  const said = await discordBridge.command("token 123.good");
+  assert.ok(!refused.includes("token bad") && !discord.status().connected);
+  const said = await discord.command("token 123.good");
   assert.ok(said.startsWith("connected as @crewbot."));
   assert.ok(said.includes("@crewbot") && !said.includes("123.good"));
   assert.ok(
@@ -877,19 +978,19 @@ test("test_the_discord_command_checks_the_token_never_echoes_it_and_answers_with
     ),
   );
   assert.ok(said.includes("send it a message") && said.includes("/discord allow <id>"));
-  assert.ok((await discordBridge.command("")).includes("To reach it"));
-  await discordBridge.command(`allow ${ME}`);
-  await discordBridge.command("allow 7");
-  await discordBridge.command("deny 7");
-  await discordBridge.command("allow 12abc");
+  assert.ok((await discord.command("")).includes("To reach it"));
+  await discord.command(`allow ${OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER}`);
+  await discord.command("allow 7");
+  await discord.command("deny 7");
+  await discord.command("allow 12abc");
   const saved = JSON.parse(readFileSync(path.join(folder, "discord.json"), "utf-8"));
   assert.ok(!("token" in saved), "the token is in the store, not in the bot's file");
   assert.equal(Secrets.inHome(folder).get("discord.token"), "123.good");
-  assert.deepEqual(saved.allow, [ME], "a string, whole");
-  assert.ok(!(await discordBridge.command("")).includes("123.good"));
+  assert.deepEqual(saved.allow, [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER], "a string, whole");
+  assert.ok(!(await discord.command("")).includes("123.good"));
 
   discordRest.noApp = true;
-  const bareSteps = await discordBridge.command("token 456.good");
+  const bareSteps = await discord.command("token 456.good");
   assert.ok(
     !bareSteps.includes("oauth2") && bareSteps.includes("send it a message"),
     "the application call fails: the token is kept, the steps come without the link",
@@ -915,16 +1016,16 @@ test("test_a_token_changed_in_the_store_reconnects_the_gateway_and_a_dropped_one
     loggedIn: async () => true,
     changed: () => {},
   };
-  const discordBridge = new DiscordChat(folder, hub, {
+  const discord = new DiscordChat(folder, hub, {
     rest: discordRest.make,
     gateway: gateway.make,
     secrets,
   });
   const stop = new AbortController();
-  const server = discordBridge.run(stop.signal);
+  const server = discord.run(stop.signal);
   try {
-    await sleep(20);
-    assert.deepEqual([gateway.made, discordBridge.status().connected], [1, true]);
+    await eventually("the gateway session opens", () => gateway.made === 1);
+    assert.deepEqual([gateway.made, discord.status().connected], [1, true]);
 
     Secrets.inHome(folder).set("discord.token", "123.good");
     assert.equal(
@@ -933,22 +1034,22 @@ test("test_a_token_changed_in_the_store_reconnects_the_gateway_and_a_dropped_one
       "`luxebots secret set discord.token` in another process, seen by the server's clock; not before the clock looks",
     );
     secrets.refresh();
-    await discordBridge.adopted();
-    await eventually(() => gateway.made >= 2);
+    await discord.adopted();
+    await eventually("a new session opens for the new token", () => gateway.made >= 2);
     assert.deepEqual(
       [gateway.made, gateway.closed],
       [2, 1],
       "the old session ended, a new one opened",
     );
-    assert.equal(discordBridge.status().name, "crewbot");
-    assert.equal(discordBridge.status().connected, true);
+    assert.equal(discord.status().name, "crewbot");
+    assert.equal(discord.status().connected, true);
 
     Secrets.inHome(folder).drop("discord.token");
     secrets.refresh();
-    await discordBridge.adopted();
-    await eventually(() => gateway.closed >= 2);
+    await discord.adopted();
+    await eventually("the session of the dropped token closes", () => gateway.closed >= 2);
     assert.deepEqual(
-      [discordBridge.status().connected, discordBridge.status().on, gateway.closed],
+      [discord.status().connected, discord.status().on, gateway.closed],
       [false, false, 2],
     );
     assert.equal(gateway.made, 2, "nothing opened for it");
@@ -962,54 +1063,69 @@ test("test_the_gateway_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_s
   const folder = temporaryFolder();
   const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "xong"));
   const project = repoProject(folder, brain);
-  const [discordBridge, discordRest, gateway] = bridge(folder, project, [ME]);
+  const {
+    bridge: discord,
+    rest: discordRest,
+    gateway,
+  } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+    watchEveryMs: WATCH_EVERY_MS,
+    retryDelayMs: RETRY_DELAY_MS,
+  });
   const stop = new AbortController();
-  const server = discordBridge.run(stop.signal);
-  await sleep(20);
+  const server = discord.run(stop.signal);
+  await eventually("the gateway session opens", () => gateway.made === 1);
   assert.equal(gateway.made, 1);
-  await gateway.feed?.("MESSAGE_CREATE", dm(ME, "sửa lỗi đăng nhập"));
-  await eventually(() => JSON.stringify(discordRest.calls).includes("xong"));
-  assert.ok(JSON.stringify(discordRest.calls).includes("xong"), discordBridge.error);
+  await gateway.feed?.(
+    "MESSAGE_CREATE",
+    directMessage(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER, "sửa lỗi đăng nhập"),
+  );
+  await eventually("the developer's answer reaches Discord", () =>
+    JSON.stringify(discordRest.calls).includes("xong"),
+  );
+  assert.ok(JSON.stringify(discordRest.calls).includes("xong"), discord.error);
 
-  await discordBridge.command("token 123.good");
-  await eventually(() => gateway.made >= 2);
+  await discord.command("token 123.good");
+  await eventually("a new session opens for the new token", () => gateway.made >= 2);
   assert.equal(gateway.made, 2, "a new token: the old session ends and a new one opens");
   assert.equal(gateway.closed, 1);
 
-  (gateway.last as FakeSession).error = "closed 1006, reconnecting";
-  await sleep(650);
+  present(gateway.last).error = "closed 1006, reconnecting";
+  await watched(gateway.last);
   assert.ok(
-    (await discordBridge.command("")).includes("gateway: closed 1006, reconnecting"),
+    (await discord.command("")).includes("gateway: closed 1006, reconnecting"),
     "a gateway drop shows in the command and clears when connected again",
   );
-  (gateway.last as FakeSession).error = "";
-  await sleep(650);
-  assert.ok(!(await discordBridge.command("")).includes("gateway"));
+  present(gateway.last).error = "";
+  await watched(gateway.last);
+  assert.ok(!(await discord.command("")).includes("gateway"));
 
-  (gateway.last as FakeSession).error = "unreachable, reconnecting";
-  await discordBridge.command("token 456.good");
-  await eventually(() => gateway.made >= 3);
+  present(gateway.last).error = "unreachable, reconnecting";
+  await discord.command("token 456.good");
+  await eventually("a new session opens after the drop", () => gateway.made >= 3);
   assert.equal(
     gateway.made,
     3,
     "a token change while a drop is being retried: the new session opens (not a fatal stop)",
   );
-  assert.ok(!discordBridge.error.startsWith("gateway: unreachable"));
+  assert.ok(!discord.error.startsWith("gateway: unreachable"));
 
-  await discordBridge.event("MESSAGE_CREATE", {
+  await discord.event("MESSAGE_CREATE", {
     channel_id: "777",
     author: { id: "999", username: "stranger" },
     content: "let me in",
   });
   discordRest.failPosts = true;
-  await discordBridge.command("allow 999");
-  assert.ok(discordBridge.error.startsWith("send: "), discordBridge.error);
-  (gateway.last as FakeSession).error = "closed 1006, reconnecting";
-  await sleep(650);
-  assert.ok(discordBridge.error.startsWith("send: "), discordBridge.error);
-  (gateway.last as FakeSession).error = "";
-  await sleep(650);
-  assert.ok(discordBridge.error.startsWith("send: "), discordBridge.error);
+  await discord.command("allow 999");
+  assert.ok(discord.error.startsWith("send: "), discord.error);
+  present(gateway.last).error = "closed 1006, reconnecting";
+  await watched(gateway.last);
+  assert.ok(discord.error.startsWith("send: "), discord.error);
+  present(gateway.last).error = "";
+  await watched(gateway.last);
+  assert.ok(discord.error.startsWith("send: "), discord.error);
 
   const stoppedAt = Date.now();
   stop.abort();
@@ -1021,15 +1137,21 @@ test("test_the_gateway_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_s
 test("test_a_wrong_token_is_reported_and_the_gateway_is_not_retried", async () => {
   const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
-  const [discordBridge, , gateway] = bridge(folder, project, [ME]);
+  const { bridge: discord, gateway } = discordBridge({
+    dir: folder,
+    project,
+    allow: [OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER],
+    watchEveryMs: WATCH_EVERY_MS,
+    retryDelayMs: RETRY_DELAY_MS,
+  });
   gateway.failWith = "Discord closed the connection with 4004";
   const stop = new AbortController();
-  const server = discordBridge.run(stop.signal);
-  await sleep(100);
+  const server = discord.run(stop.signal);
+  await eventually("the refusal shows", () => discord.error.startsWith("gateway:"));
   assert.equal(gateway.made, 1);
-  assert.ok(discordBridge.error.startsWith("gateway: Discord closed"));
-  assert.ok((await discordBridge.command("")).includes("last error: gateway:"));
-  await sleep(2300);
+  assert.ok(discord.error.startsWith("gateway: Discord closed"));
+  assert.ok((await discord.command("")).includes("last error: gateway:"));
+  await sleep(SEVERAL_RETRIES_MS);
   assert.equal(gateway.made, 1, "no endless retries");
   const stoppedAt = Date.now();
   stop.abort();

@@ -10,8 +10,13 @@ import { Users } from "../src/core/users.ts";
 import type { ChangeBody, ChangeDiffBody, StatusBody } from "../src/core/wire.ts";
 import { asking } from "../src/server/slips.ts";
 import { diffLines } from "../ui/src/blocks.ts";
-import { companyApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import {
+  companyApp,
+  freshHome,
+  personalApp,
+  startServer,
+  temporaryFolder,
+} from "./support/helpers.ts";
 import { CHAT, nodeCommandJson, PASSING_CHECKS_TOML, ScriptedWriter } from "./support/writer.ts";
 
 class Remover extends ScriptedWriter {

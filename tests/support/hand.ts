@@ -11,12 +11,9 @@ import type { ToolData } from "../../src/core/wire.ts";
 import type { Project } from "../../src/server/project.ts";
 import type { App } from "../../src/server/server.ts";
 import { lobbySlips } from "../../src/server/slips.ts";
-import { sleep, type TaskHandle } from "../../src/std/aio.ts";
+import type { TaskHandle } from "../../src/std/aio.ts";
 import { personalApp, temporaryFolder } from "./helpers.ts";
-import { ROUTE } from "./scripts.ts";
-
-const EVENTUALLY_ROUNDS: number = 100;
-const EVENTUALLY_ROUND_MS: number = 20;
+import { LOW_EFFORT_ROUTE, result } from "./scripts.ts";
 
 export type Call = [tool: string, input: Record<string, unknown>];
 export const BASH: Call = ["Bash", { command: "npm test" }];
@@ -48,8 +45,7 @@ export class ScriptedToolCaller extends FakeBrain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (!request.claudeCode) {
-      const structured = { ...ROUTE, effort: "low" };
-      return newBrainResult({ sessionId: "s-r", text: "", structured });
+      return result("s-r", "", LOW_EFFORT_ROUTE);
     }
     this.asked.push(request.instruction);
     this.writeFiles(request);
@@ -107,12 +103,6 @@ export const waitingSlips = (project: Project, kind: "tool" | "change"): [string
   lobbySlips(project)
     .filter((slip) => slip.kind === kind)
     .map((slip) => [slip.key, slip.text]);
-
-export async function eventually(done: () => boolean): Promise<void> {
-  for (let round = 0; round < EVENTUALLY_ROUNDS && !done(); round++) {
-    await sleep(EVENTUALLY_ROUND_MS);
-  }
-}
 
 export function checksAllowed(project: Project): void {
   const queue = project.channels.subscribe();

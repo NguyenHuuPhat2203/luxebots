@@ -12,7 +12,6 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import {
   commitAndPush,
   createWorktree,
@@ -26,6 +25,7 @@ import {
   WorktreeError,
 } from "../src/repo/worktree.ts";
 import { isAbort } from "../src/std/aio.ts";
+import { eventually } from "./support/helpers.ts";
 
 function gitSync(cwd: string, args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -364,7 +364,7 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
       () => null,
       (error: unknown) => error,
     );
-    for (let i = 0; i < 300 && !existsSync(started); i++) await delay(50);
+    await eventually("the file is held open", () => existsSync(started), 15_000);
     assert.ok(existsSync(started));
     stop.abort();
     assert.ok(isAbort(await settled));

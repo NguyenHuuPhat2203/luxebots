@@ -20,25 +20,20 @@ import { Budget, Crew } from "../src/brains/claude_hooks.ts";
 import { sdkServer } from "../src/brains/claude_sdk.ts";
 import { RunTrace, traceMessage } from "../src/brains/claude_trace.ts";
 import { MCP_PREFIX } from "../src/brains/claude_values.ts";
-import type { BrainRequest, HarnessTool, Steer, TraceEvent } from "../src/core/domain.ts";
 import {
+  type BrainRequest,
+  type HarnessTool,
   INSTRUCTION_READ,
   newBrainRequest,
   newBrainResult,
   newHarnessTool,
   newSandboxPolicy,
   newSubagent,
+  type Steer,
+  type TraceEvent,
 } from "../src/core/domain.ts";
 import { isAbort, Queue } from "../src/std/aio.ts";
-import { temporaryFolder, withEnv } from "./support/helpers.ts";
-
-async function scenario(label: string, steps: () => unknown): Promise<void> {
-  try {
-    await steps();
-  } catch (error) {
-    throw new Error(`scenario failed: ${label}`, { cause: error });
-  }
-}
+import { scenario, temporaryFolder, withEnv } from "./support/helpers.ts";
 
 const asMessage = (message: unknown): SDKMessage => message as SDKMessage;
 

@@ -6,16 +6,11 @@ import { homeDir } from "../src/core/home.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
-import { personalApp, temporaryFolder } from "./support/helpers.ts";
+import { eventually, personalApp, temporaryFolder } from "./support/helpers.ts";
 
 const EMPTY_POLL_MS = 20;
-const CHECK_INTERVAL_MS = 50;
-const MAX_CHECKS = 400;
+const RELOAD_TIMEOUT_MS = 20_000;
 const SERVER_PERIOD_S = 0.05;
-
-async function waitUntil(isDone: () => boolean): Promise<void> {
-  for (let i = 0; i < MAX_CHECKS && !isDone(); i++) await sleep(CHECK_INTERVAL_MS);
-}
 
 test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_reaches_the_bot", async () => {
   const secrets: Secrets = Secrets.inHome(homeDir());
@@ -34,7 +29,7 @@ test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_
   const built: TelegramChat[] = [];
   const { app } = personalApp(temporaryFolder(), new FakeBrain(), {
     secrets,
-    period: SERVER_PERIOD_S,
+    clockPeriodSeconds: SERVER_PERIOD_S,
     bots: (hub: Hub): TelegramChat[] => {
       built.push(new TelegramChat(homeDir(), hub, { bot, secrets }));
       return built;
@@ -43,12 +38,20 @@ test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_
   await app.start();
   try {
     Secrets.inHome(homeDir()).set("telegram.token", "from-the-cli");
-    await waitUntil(() => made.includes("from-the-cli"));
+    await eventually(
+      "the change reaches the bot",
+      () => made.includes("from-the-cli"),
+      RELOAD_TIMEOUT_MS,
+    );
     assert.deepEqual(made, ["from-the-cli"], "set by another object over the same file");
     const [telegram] = built;
     assert.equal(telegram.status().connected, true);
     Secrets.inHome(homeDir()).drop("telegram.token");
-    await waitUntil(() => !telegram.status().connected);
+    await eventually(
+      "the change reaches the bot",
+      () => !telegram.status().connected,
+      RELOAD_TIMEOUT_MS,
+    );
     assert.equal(telegram.status().connected, false, "a dropped token stops the bot");
   } finally {
     await app.stop();

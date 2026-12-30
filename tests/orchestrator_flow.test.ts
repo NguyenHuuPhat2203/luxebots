@@ -3,7 +3,6 @@ import { test } from "node:test";
 import {
   type BrainResult,
   BugKind,
-  type FeatureSpec,
   type Finding,
   newBrainResult,
   Role,
@@ -29,27 +28,9 @@ import {
   step,
   taskOf,
 } from "../src/orchestrator/state.ts";
+import { SPEC, THREE_TASK_PLAN } from "./support/scripts.ts";
 
-const SPEC: FeatureSpec = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
-const PLAN = {
-  tasks: [
-    { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
-    { id: "model", role: "ai-engineer", instruction: "model", dependsOn: [], files: ["model.py"] },
-    {
-      id: "screen",
-      role: "ui-engineer",
-      instruction: "ui",
-      dependsOn: ["api"],
-      files: ["ui.tsx"],
-    },
-  ],
-};
-const API: (typeof PLAN.tasks)[number] = PLAN.tasks[0];
+const API: (typeof THREE_TASK_PLAN.tasks)[number] = THREE_TASK_PLAN.tasks[0];
 const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct" };
 const FINDING = {
@@ -119,7 +100,7 @@ test("test_gated_happy_path_with_dag_parallelism_and_service_fix_loop", () => {
     Role.TECH_LEAD,
   );
   assert.deepEqual(feature.spec, edited);
-  assert.ok(step(feature, finished("F1", Role.TECH_LEAD, PLAN))[0] instanceof AskHuman);
+  assert.ok(step(feature, finished("F1", Role.TECH_LEAD, THREE_TASK_PLAN))[0] instanceof AskHuman);
 
   const actions = step(feature, approved("F1", Gate.PLAN));
   assert.deepEqual(new Set(tasks(actions)), new Set(["api", "model"]));
@@ -313,7 +294,7 @@ test("test_the_state_machine_halts_for_cost_declines_at_the_done_gate_and_refuse
   assert.ok((ignored[0] as { text: string }).text.startsWith("ignored"));
 
   const gated = new Feature("F12", { state: State.PLANNING });
-  assert.ok(step(gated, finished("F12", Role.TECH_LEAD, PLAN))[0] instanceof AskHuman);
+  assert.ok(step(gated, finished("F12", Role.TECH_LEAD, THREE_TASK_PLAN))[0] instanceof AskHuman);
   assert.equal(gated.state, State.PLAN_GATE);
 
   const declined = new Feature("F7", { state: State.DONE_GATE });

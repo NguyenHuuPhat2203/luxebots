@@ -12,13 +12,8 @@ import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { lobbyDependencies, newLobby, noWait, temporaryFolder } from "./support/helpers.ts";
+import { ROUTE, SPEC } from "./support/scripts.ts";
 
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
 const API = {
   id: "api",
   role: "software-engineer",
@@ -243,16 +238,6 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
     assert.equal(again.memory.agents.recall(DEV, { query: "wrong endpoint" }), NOTHING_RECALLED);
   }
 });
-
-const ROUTE = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "medium",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
 
 test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async () => {
   const brain = new FakeBrain(

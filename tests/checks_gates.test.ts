@@ -9,6 +9,7 @@ import { FakeChatHumans } from "../src/chat/humans.ts";
 import {
   type BrainRequest,
   type BrainResult,
+  type FeatureSpec,
   newBrainResult,
   newTraceEvent,
   parsePlan,
@@ -47,15 +48,11 @@ import {
   temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
+import { result, SPEC } from "./support/scripts.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
 
-const SPEC = {
-  title: "Export",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
+const EXPORT_SPEC: FeatureSpec = { ...SPEC, title: "Export" };
 const TASK = {
   id: "api",
   role: "software-engineer",
@@ -69,9 +66,6 @@ const PASS_VERIFIED = { findings: [], unverified: [], summary: "correct", verifi
 const RED = [{ name: "tests", ok: false, output: "1 failed" }];
 const GREEN = [{ name: "tests", ok: true, output: "2 passed" }];
 const FLOW = '[flows.docs]\nabout = "docs only"\nsteps = ["code", "plan"]\ngates = ["done"]\n';
-
-const result = (sessionId: string, structured: unknown): BrainResult =>
-  newBrainResult({ sessionId, text: "", structured });
 
 class Writing extends FakeBrain {
   private readonly repo: string;
@@ -303,7 +297,7 @@ async function bypassFeatureInARepoThatOptedInTheCodersChangePassesItsChecksSoTh
   const res = (sessionId: string, structured: unknown): BrainResult =>
     newBrainResult({ sessionId, text: "", structured, costUsd: 0.1 });
   const brain = new FakeBrain(
-    res("s-ba", SPEC),
+    res("s-ba", EXPORT_SPEC),
     res("s-plan", { tasks: [TASK] }),
     res("s-se", CHANGE),
     res("s-qa", PASS_VERIFIED),
@@ -433,9 +427,9 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
     const brain = new Writing(
       tmp,
       [{ "auth/login.py": "token = 1  # noqa: S105\n" }],
-      result("s-ba", SPEC),
-      result("s-plan", { tasks: [{ ...TASK, files: ["auth/login.py"] }] }),
-      result("s-se", CHANGE),
+      result("s-ba", "", EXPORT_SPEC),
+      result("s-plan", "", { tasks: [{ ...TASK, files: ["auth/login.py"] }] }),
+      result("s-se", "", CHANGE),
     );
     const human = new FakeChatHumans();
     const orch = new Orchestrator(

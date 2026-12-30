@@ -2,17 +2,25 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { mock } from "node:test";
 import { FakeBrain } from "../../src/brains/brain.ts";
-import type { SocketApi, WebApi } from "../../src/integrations/slack_bot.ts";
-import { SlackError } from "../../src/integrations/slack_bot.ts";
-import { OWNER_ANSWERS } from "../../src/server/chat_apps/chat_bridge.ts";
+import { SlackError, type SocketApi, type WebApi } from "../../src/integrations/slack_bot.ts";
+import type { BridgeTiming } from "../../src/server/chat_apps/chat_bridge.ts";
 import type { Hub } from "../../src/server/chat_apps/hub.ts";
 import type { Project } from "../../src/server/project.ts";
-import { sleep, startTask, type TaskHandle } from "../../src/std/aio.ts";
+import { startTask, type TaskHandle } from "../../src/std/aio.ts";
 import { SystemFailureError } from "../../src/std/errors.ts";
+import type { Json } from "../../src/std/values.ts";
 import {
+  checked,
+  eventually,
   fakeHub,
-  type Json,
+  type Guard,
+  isAnything,
+  isNumber,
+  isText,
+  listOf,
+  optional,
   personalApp,
+  shapeOf,
   temporaryFolder,
   whenAborted,
   writeBotFile,
@@ -20,25 +28,113 @@ import {
 import { SlackProbe } from "./probes.ts";
 import { ROUTE, result } from "./scripts.ts";
 
-export type { Json } from "./helpers.ts";
-export { PLAN, ROUTE, result, SPEC } from "./scripts.ts";
+export interface SlackText {
+  readonly type?: string;
+  readonly text: string;
+}
 
-const OWNER_ID: string = "U0ME12345";
+export interface SlackElement {
+  readonly type?: string;
+  readonly text?: SlackText;
+  readonly action_id?: string;
+  readonly style?: string;
+}
 
-export { OWNER_ID as ME };
+export interface SlackButton extends SlackElement {
+  readonly text: SlackText;
+  readonly action_id: string;
+}
+
+export interface SlackBlock {
+  readonly type: string;
+  readonly text?: unknown;
+  readonly elements?: SlackElement[];
+  readonly block_id?: string;
+  readonly label?: SlackText;
+  readonly element?: unknown;
+}
+
+export interface SlackView {
+  readonly type: string;
+  readonly callback_id: string;
+  readonly private_metadata: string;
+  readonly title: SlackText;
+  readonly blocks: SlackBlock[];
+}
+
+export interface SlackParams {
+  readonly channel?: string;
+  readonly user?: string;
+  readonly users?: string;
+  readonly text?: string;
+  readonly ts?: string;
+  readonly thread_ts?: string;
+  readonly blocks?: SlackBlock[];
+  readonly limit?: number;
+  readonly markdown_text?: string;
+  readonly trigger_id?: string;
+  readonly view?: SlackView;
+}
+
+export interface SlackMessage extends SlackParams {
+  readonly channel: string;
+  readonly text: string;
+}
+
+const isSlackText = shapeOf<SlackText>({ type: optional(isText), text: isText });
+const isElement = shapeOf<SlackElement>({
+  type: optional(isText),
+  text: optional(isSlackText),
+  action_id: optional(isText),
+  style: optional(isText),
+});
+const isButton = shapeOf<SlackButton>({
+  type: optional(isText),
+  text: isSlackText,
+  action_id: isText,
+  style: optional(isText),
+});
+const isBlock = shapeOf<SlackBlock>({
+  type: isText,
+  text: isAnything,
+  elements: optional(listOf(isElement)),
+  block_id: optional(isText),
+  label: optional(isSlackText),
+  element: isAnything,
+});
+const isView = shapeOf<SlackView>({
+  type: isText,
+  callback_id: isText,
+  private_metadata: isText,
+  title: isSlackText,
+  blocks: listOf(isBlock),
+});
+const parameterFields: { [K in keyof SlackParams]-?: Guard<SlackParams[K]> } = {
+  channel: optional(isText),
+  user: optional(isText),
+  users: optional(isText),
+  text: optional(isText),
+  ts: optional(isText),
+  thread_ts: optional(isText),
+  blocks: optional(listOf(isBlock)),
+  limit: optional(isNumber),
+  markdown_text: optional(isText),
+  trigger_id: optional(isText),
+  view: optional(isView),
+};
+const isParams = shapeOf<SlackParams>(parameterFields);
+const isMessage = shapeOf<SlackMessage>({ ...parameterFields, channel: isText, text: isText });
+
+export const OWNER_ID: string = "U0ME12345";
+
 export const CHANNEL: string = "D0555";
 export const CHAT: string = `slack:${CHANNEL}`;
 export const TOKENS: string = "xapp-1-A0APP-good xoxb-1-good";
 export const MEMBER: string = "U0MEMBER1";
 export const MEMBER_DM: string = "D0MEM";
-export const OWNER_ONLY: string = OWNER_ANSWERS;
 export const WORK_CHANNEL: string = "C0CHAN1";
 export const GUEST: string = "U0GUEST9";
 export const MENTION: string = "<@U0BOT> how does auth work?";
-
-const FOLLOWERS_TAKE_MS: number = 50;
-const SLACK_TIMESTAMP_FIELD = "ts";
-const CALLS_TO = "to";
 
 function slackRefusal(code: string): SystemFailureError {
   return new SystemFailureError(`Slack answered ${code}`);
@@ -52,7 +148,7 @@ export class FakeWeb implements WebApi {
   calls: [string, Json][] = [];
   downloads: string[] = [];
   limits: (number | undefined)[] = [];
-  readonly [SLACK_TIMESTAMP_FIELD]: Map<Json, string> = new Map<Json, string>();
+  readonly timestampOfPost: Map<unknown, string> = new Map<unknown, string>();
   token: string = "";
   postedCount: number = 0;
   dmId: string = "D0DM9";
@@ -75,7 +171,7 @@ export class FakeWeb implements WebApi {
     return client;
   };
 
-  private readonly answerers: Record<string, (params: Json) => Json> = {
+  private readonly answerers: Record<string, (params: SlackParams) => Json> = {
     "auth.test": (): Json => ({
       ok: true,
       user: "crewbot",
@@ -88,22 +184,22 @@ export class FakeWeb implements WebApi {
       if (this.noApp) throw slackRefusal("bot_not_found");
       return { ok: true, bot: { app_id: "A1" } };
     },
-    "users.info": (params: Json): Json => {
+    "users.info": (params: SlackParams): Json => {
       if (this.failNames) throw slackRefusal("missing_scope");
       return { ok: true, user: { real_name: `name of ${params.user}` } };
     },
-    "conversations.open": (params: Json): Json => ({
+    "conversations.open": (params: SlackParams): Json => ({
       ok: true,
-      channel: { id: this.dmOf[params.users] ?? this.dmId },
+      channel: { id: this.dmOf[params.users ?? ""] ?? this.dmId },
     }),
-    "conversations.replies": (params: Json): Json => this.threadReplies(params),
+    "conversations.replies": (params: SlackParams): Json => this.threadReplies(params),
   };
 
   async call(method: string, params: Json = {}): Promise<Json> {
     this.refuseIfTold(method);
     this.calls.push([method, params]);
     if (method.startsWith("chat.")) return this.chat(method, params);
-    return this.answerers[method]?.(params) ?? { ok: true };
+    return this.answerers[method]?.(checked(params, isParams)) ?? { ok: true };
   }
 
   private refuseIfTold(method: string): void {
@@ -114,7 +210,7 @@ export class FakeWeb implements WebApi {
     if (badToken) throw slackRefusal("invalid_auth");
   }
 
-  private threadReplies(params: Json): Json {
+  private threadReplies(params: SlackParams): Json {
     if (this.failReplies) throw slackRefusal("channel_not_found");
     const thread = this.replies.get(`${params.channel}:${params.ts}`) ?? [];
     return { ok: true, messages: thread.slice(0, params.limit) };
@@ -124,7 +220,7 @@ export class FakeWeb implements WebApi {
     if (method === "chat.startStream") return this.startStream(params);
     if (method === "chat.postMessage") {
       const timestamp = `t${++this.postedCount}`;
-      this.ts.set(params, timestamp);
+      this.timestampOfPost.set(params, timestamp);
       return { ok: true, ts: timestamp, channel: params.channel };
     }
     if (method === "chat.delete" && this.failDelete) throw codedRefusal("cant_delete_message");
@@ -148,28 +244,37 @@ export class FakeWeb implements WebApi {
     this.responses.push([url, body]);
   }
 
-  [CALLS_TO](method: string): Json[] {
+  callsTo(method: string): SlackParams[] {
+    return this.paramsOf(method).map((params) => checked(params, isParams));
+  }
+
+  private paramsOf(method: string): Json[] {
     return this.calls.filter(([name]) => name === method).map(([, params]) => params);
   }
 
-  posts(): Json[] {
-    return this.to("chat.postMessage");
+  private messagesOf(method: string): SlackMessage[] {
+    return this.paramsOf(method).map((params) => checked(params, isMessage));
   }
-  updates(): Json[] {
-    return this.to("chat.update");
+
+  posts(): SlackMessage[] {
+    return this.messagesOf("chat.postMessage");
   }
-  ephemerals(): Json[] {
-    return this.to("chat.postEphemeral");
+  updates(): SlackMessage[] {
+    return this.messagesOf("chat.update");
+  }
+  ephemerals(): SlackMessage[] {
+    return this.messagesOf("chat.postEphemeral");
   }
   said(): string {
     return this.posts()
-      .map((message) => message.text as string)
+      .map((message) => message.text)
       .join("\n");
   }
 }
 
 export interface FakeSocketSession extends SocketApi {
   error: string;
+  errorReads: number;
 }
 
 export class FakeSocket {
@@ -187,8 +292,16 @@ export class FakeSocket {
     this.made++;
     this.appTokens.push(token);
     this.feed = onEvent;
+    let error = "";
     const session: FakeSocketSession = {
-      error: "",
+      get error(): string {
+        session.errorReads++;
+        return error;
+      },
+      set error(text: string) {
+        error = text;
+      },
+      errorReads: 0,
       run: async (signal: AbortSignal) => {
         if (this.failWith) {
           session.error = this.failWith;
@@ -203,56 +316,66 @@ export class FakeSocket {
   };
 }
 
-export interface SlackBridgeOptions {
-  clock?: () => number;
-  command?: Hub["command"];
-  tokens?: string;
-  owner?: string | null;
+export interface SlackChannelOptions extends BridgeTiming {
+  readonly clock?: () => number;
+  readonly command?: Hub["command"];
+  readonly tokens?: string;
+  readonly owner?: string | null;
 }
 
-function ownerAmong(allow: string[], chosen: string | null | undefined): string | null {
-  if (chosen !== undefined) return chosen;
-  return allow.includes(OWNER_ID) ? OWNER_ID : null;
+export interface SlackBridgeOptions extends SlackChannelOptions {
+  readonly dir: string;
+  readonly project: Project;
+  readonly allow: string[];
 }
 
-export function bridge(
-  dir: string,
-  project: Project,
-  allow: string[],
-  options: SlackBridgeOptions = {},
-): [SlackProbe, FakeWeb, FakeSocket] {
+export interface SlackRig {
+  readonly bridge: SlackProbe;
+  readonly web: FakeWeb;
+  readonly socket: FakeSocket;
+}
+
+export function slackBridge({
+  dir,
+  project,
+  allow,
+  command,
+  tokens = TOKENS,
+  owner = allow.includes(OWNER_ID) ? OWNER_ID : null,
+  ...dependencies
+}: SlackBridgeOptions): SlackRig {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
-  writeBotFile(home, "slack", {
-    token: options.tokens ?? TOKENS,
-    allow,
-    owner: ownerAmong(allow, options.owner),
-  });
+  writeBotFile(home, "slack", { token: tokens, allow, owner });
   const web = new FakeWeb();
   const socket = new FakeSocket();
-  const transports = { web: web.make, socket: socket.make, clock: options.clock };
-  return [new SlackProbe(home, fakeHub(project, options.command), transports), web, socket];
+  const transports = { web: web.make, socket: socket.make, ...dependencies };
+  return { bridge: new SlackProbe(home, fakeHub(project, command), transports), web, socket };
 }
 
-const directMessage = (user: string, text: string, extra: Json = {}): Json => ({
+export async function watched(session: FakeSocketSession | null): Promise<void> {
+  if (session === null) throw new Error("no socket session was opened");
+  const before = session.errorReads;
+  await eventually("the watch looked at the session twice", () => session.errorReads >= before + 2);
+}
+
+export const directMessage = (user: string, text: string, extra: Json = {}): Json => ({
   event: { type: "message", channel_type: "im", channel: CHANNEL, user, text, ...extra },
 });
 
-export { directMessage as dm };
-
 export async function feed(
-  slackBridge: SlackProbe,
+  bridge: SlackProbe,
   type: string,
   payload: Json,
 ): Promise<Json | undefined> {
-  const acknowledgement = slackBridge.event(type, payload);
-  await slackBridge.settled();
+  const acknowledgement = bridge.event(type, payload);
+  await bridge.settled();
   return acknowledgement;
 }
 
-export async function settle(slackBridge: SlackProbe): Promise<void> {
-  await sleep(FOLLOWERS_TAKE_MS);
-  await slackBridge.flushAll();
+export async function settle(bridge: SlackProbe): Promise<void> {
+  await bridge.drained();
+  await bridge.flushAll();
 }
 
 export function repoProject(dir: string, brain: FakeBrain): Project {
@@ -280,11 +403,11 @@ export const submit = (key: string, value: string, user: string = OWNER_ID): Jso
   },
 });
 
-export function slipButtons(web: FakeWeb): Json[] {
+export function slipButtons(web: FakeWeb): SlackButton[] {
   const slip = [...web.posts()]
     .reverse()
     .find((message) => message.blocks?.[1]?.elements?.[0]?.action_id?.startsWith("a"));
-  return (slip as Json).blocks[1].elements;
+  return checked(slip?.blocks?.[1]?.elements, listOf(isButton));
 }
 
 export interface SentSlip {
@@ -293,17 +416,16 @@ export interface SentSlip {
 }
 
 export const slipsOf = (web: FakeWeb): SentSlip[] =>
-  web
-    .posts()
-    .filter((message) => message.blocks?.[1]?.elements?.[0]?.action_id)
-    .map((message) => ({
-      text: message.text as string,
-      buttons: message.blocks[1].elements.map((button: Json) => ({
-        label: button.text.text as string,
-        style: button.style as string | undefined,
-        id: button.action_id as string,
-      })),
+  web.posts().flatMap((message) => {
+    const buttons = message.blocks?.[1]?.elements ?? [];
+    if (!buttons[0]?.action_id) return [];
+    const sent = buttons.map(({ text, style, action_id = "" }) => ({
+      label: text?.text ?? "",
+      style,
+      id: action_id,
     }));
+    return [{ text: message.text, buttons: sent }];
+  });
 
 export function answerSayWith(project: Project, turns: TaskHandle<void>[]): unknown[] {
   const seats: unknown[] = [];
@@ -333,10 +455,13 @@ export const channelSays = (
 export const threadOf = (timestamp: string): string => `slack:${WORK_CHANNEL}:${timestamp}`;
 export const THREAD: string = threadOf("2100.1");
 
-export function guestChannel(
-  answers: string[],
-  options: SlackBridgeOptions = {},
-): [Project, SlackProbe, FakeWeb] {
+export interface GuestChannel {
+  readonly project: Project;
+  readonly bridge: SlackProbe;
+  readonly web: FakeWeb;
+}
+
+export function guestChannel(answers: string[], options: SlackChannelOptions = {}): GuestChannel {
   const dir = temporaryFolder();
   const brain = new FakeBrain(
     ...answers.flatMap((answer, turn) => [
@@ -345,12 +470,12 @@ export function guestChannel(
     ]),
   );
   const project = repoProject(dir, brain);
-  const [slackBridge, web] = bridge(dir, project, [OWNER_ID], options);
-  slackBridge.startPumps();
-  return [project, slackBridge, web];
+  const { bridge, web } = slackBridge({ dir, project, allow: [OWNER_ID], ...options });
+  bridge.startPumps();
+  return { project, bridge, web };
 }
 
-export async function answered(slackBridge: SlackProbe, chat: string): Promise<void> {
-  await slackBridge.outboxIfAny(chat)?.turn?.promise;
-  await settle(slackBridge);
+export async function answered(bridge: SlackProbe, chat: string): Promise<void> {
+  await bridge.outboxIfAny(chat)?.turn?.promise;
+  await settle(bridge);
 }

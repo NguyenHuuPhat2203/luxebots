@@ -5,14 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
-import {
-  type BrainResult,
-  BugKind,
-  type FeatureSpec,
-  type Finding,
-  newBrainResult,
-  Role,
-} from "../src/core/domain.ts";
+import { BugKind, type FeatureSpec, type Finding, Role } from "../src/core/domain.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
@@ -44,27 +37,9 @@ import { EventStore, FeatureChats, type FeatureSpan } from "../src/orchestrator/
 import { scorecard } from "../src/reports/stats.ts";
 import { InvalidValueError } from "../src/std/errors.ts";
 import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
+import { result, SPEC, THREE_TASK_PLAN } from "./support/scripts.ts";
 
-const SPEC: FeatureSpec = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
-const PLAN = {
-  tasks: [
-    { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
-    { id: "model", role: "ai-engineer", instruction: "model", dependsOn: [], files: ["model.py"] },
-    {
-      id: "screen",
-      role: "ui-engineer",
-      instruction: "ui",
-      dependsOn: ["api"],
-      files: ["ui.tsx"],
-    },
-  ],
-};
-const API: (typeof PLAN.tasks)[number] = PLAN.tasks[0];
+const API: (typeof THREE_TASK_PLAN.tasks)[number] = THREE_TASK_PLAN.tasks[0];
 const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct" };
 const RUN = { text: "ac2", verify: "run" };
@@ -78,9 +53,6 @@ function finished(
 ): FeatureEvent {
   return newEvent(fid, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd: cost });
 }
-
-const result = (structured: unknown): BrainResult =>
-  newBrainResult({ sessionId: "s", text: "", structured });
 
 const BUG: Finding = {
   title: "500",
@@ -499,7 +471,7 @@ test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which
   const human = new FakeHumans();
   const orch = new Orchestrator(
     staging,
-    new FakeBrain(result(PASS), result(PASS)),
+    new FakeBrain(result("s", "", PASS), result("s", "", PASS)),
     new InMemorySessionStore(),
     human,
     null,

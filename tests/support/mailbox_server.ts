@@ -3,7 +3,40 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import type { Json } from "./helpers.ts";
+import type { Json } from "../../src/std/values.ts";
+import { checked, isText, listOf, optional, shapeOf } from "./helpers.ts";
+
+interface StoredMail {
+  readonly thread: string;
+  readonly subject: string;
+  readonly received: string;
+  readonly sender: string;
+  readonly body: string;
+  readonly to?: string;
+}
+
+interface StoredMeeting {
+  readonly subject: string;
+  readonly start: string;
+  readonly end: string;
+  readonly where?: string;
+}
+
+const isStoredMail = shapeOf<StoredMail>({
+  thread: isText,
+  subject: isText,
+  received: isText,
+  sender: isText,
+  body: isText,
+  to: optional(isText),
+});
+
+const isStoredMeeting = shapeOf<StoredMeeting>({
+  subject: isText,
+  start: isText,
+  end: isText,
+  where: optional(isText),
+});
 
 const FOLDER: string = process.argv[2] as string;
 const RECIPIENT_FIELDS: Record<string, string> = { to: "toRecipients", cc: "ccRecipients" };
@@ -20,7 +53,7 @@ function addRecipients(graphMessage: Json, recipientLists: string): void {
 }
 
 function graphMessageOf(file: string): Json {
-  const mail = JSON.parse(readFileSync(file, "utf-8")) as Json;
+  const mail = checked(JSON.parse(readFileSync(file, "utf-8")), isStoredMail);
   const sender = /^(.*?)\s*<(.*)>$/s.exec(mail.sender) as RegExpExecArray;
   const graphMessage: Json = {
     id: path.basename(file, ".json"),
@@ -43,7 +76,9 @@ function graphTimeOf(midnight: number, hoursAndMinutes: string): Json {
 function graphEventsFrom(start: string): Json[] {
   const day = path.join(FOLDER, "calendar", "day.json");
   const midnight = new Date(start).getTime();
-  const meetings: Json[] = existsSync(day) ? JSON.parse(readFileSync(day, "utf-8")) : [];
+  const meetings = existsSync(day)
+    ? checked(JSON.parse(readFileSync(day, "utf-8")), listOf(isStoredMeeting))
+    : [];
   return meetings.map((meeting) => ({
     subject: meeting.subject,
     start: graphTimeOf(midnight, meeting.start),

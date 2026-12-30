@@ -41,31 +41,13 @@ import { EventStore } from "../src/orchestrator/store.ts";
 import { scorecard } from "../src/reports/stats.ts";
 import { Latch, sleep } from "../src/std/aio.ts";
 import { flowsOn, lobbyDependencies, noWait, temporaryFolder } from "./support/helpers.ts";
+import { result, SPEC, THREE_TASK_PLAN } from "./support/scripts.ts";
 
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
-const PLAN = {
-  tasks: [
-    { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
-    { id: "model", role: "ai-engineer", instruction: "model", dependsOn: [], files: ["model.py"] },
-    {
-      id: "screen",
-      role: "ui-engineer",
-      instruction: "ui",
-      dependsOn: ["api"],
-      files: ["ui.tsx"],
-    },
-  ],
-};
 const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct", verified: [] };
 
-function result(structured: unknown, init: Partial<BrainResult> = {}): BrainResult {
-  return newBrainResult({ sessionId: "s", text: "", structured, ...init });
+function structuredResult(structured: unknown, changes: Partial<BrainResult> = {}): BrainResult {
+  return { ...result("s", "", structured), ...changes };
 }
 
 function finished(
@@ -103,11 +85,11 @@ class QuotaHit extends FakeBrain {
 test("test_service_runs_agents_and_replays_from_store", async () => {
   const tmp = temporaryFolder();
   const brain = new QuotaHit(
-    result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
-    result({ tasks: [PLAN.tasks[0]] }, { sessionId: "s-plan", costUsd: 0.1 }),
-    result(CHANGE, { sessionId: "s-se", costUsd: 0.1 }),
-    result(PASS, { sessionId: "s-qa", costUsd: 0.1 }),
-    result(PASS, { sessionId: "s-sec", costUsd: 0.1 }),
+    structuredResult(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
+    structuredResult({ tasks: [THREE_TASK_PLAN.tasks[0]] }, { sessionId: "s-plan", costUsd: 0.1 }),
+    structuredResult(CHANGE, { sessionId: "s-se", costUsd: 0.1 }),
+    structuredResult(PASS, { sessionId: "s-qa", costUsd: 0.1 }),
+    structuredResult(PASS, { sessionId: "s-sec", costUsd: 0.1 }),
   );
   const human = new FakeChatHumans();
   const store = new EventStore(path.join(tmp, "events.db"));
@@ -143,10 +125,10 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
 test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_is_started_again", async () => {
   {
     const brain = new FakeBrain(
-      result(null, { sessionId: "s1", isError: true, error: "rate limited" }),
-      result(SPEC, { sessionId: "s2", costUsd: 0.1 }),
-      result(null, { sessionId: "s3", isError: true, error: "down" }),
-      result(null, { sessionId: "s4", isError: true, error: "still down" }),
+      structuredResult(null, { sessionId: "s1", isError: true, error: "rate limited" }),
+      structuredResult(SPEC, { sessionId: "s2", costUsd: 0.1 }),
+      structuredResult(null, { sessionId: "s3", isError: true, error: "down" }),
+      structuredResult(null, { sessionId: "s4", isError: true, error: "still down" }),
     );
     const human = new FakeChatHumans();
     const orch = new Orchestrator(
@@ -177,7 +159,7 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     const events = [
       newEvent("F20", EventKind.REQUESTED, { request: "r", bypass: true }),
       finished("F20", Role.BUSINESS_ANALYST, SPEC),
-      finished("F20", Role.TECH_LEAD, { tasks: PLAN.tasks.slice(0, 2) }),
+      finished("F20", Role.TECH_LEAD, { tasks: THREE_TASK_PLAN.tasks.slice(0, 2) }),
       finished("F20", Role.SOFTWARE_ENGINEER, CHANGE, "api"),
     ];
     const left = (log: typeof events): ReturnType<typeof inFlight> =>
@@ -196,7 +178,7 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     for (const event of events) store.append(event);
     store.append(newEvent("F21", EventKind.REQUESTED, { request: "r" }));
     store.append(finished("F21", Role.BUSINESS_ANALYST, SPEC));
-    const brain = new FakeBrain(result(CHANGE, { sessionId: "s-ai", costUsd: 0.1 }));
+    const brain = new FakeBrain(structuredResult(CHANGE, { sessionId: "s-ai", costUsd: 0.1 }));
     const human = new FakeChatHumans();
     const orch = new Orchestrator(
       store,
@@ -240,7 +222,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
   writeFileSync(path.join(tmp, "app.py"), "x = 1\n", "utf-8");
   const used = usage(0, 900, 1000);
   const brain = new FakeBrain(
-    ...[0, 1].map(() => result(SPEC, { sessionId: "s-ba", usage: used })),
+    ...[0, 1].map(() => structuredResult(SPEC, { sessionId: "s-ba", usage: used })),
   );
   const settings = flowsOn(new Settings(path.join(tmp, "settings.json")));
   settings.setCacheTtl("1h");
@@ -302,7 +284,7 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
         return hung.promise;
       }
     }
-    const brain = new Hanging(result(SPEC, { sessionId: "s-ba" }));
+    const brain = new Hanging(structuredResult(SPEC, { sessionId: "s-ba" }));
     const human = new FakeChatHumans();
     const orch = new Orchestrator(
       new EventStore(),
@@ -409,7 +391,7 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
       costUsd: 0.4,
       fixRound: 1,
       decisions: answers,
-      approvedPlan: parsePlan(PLAN),
+      approvedPlan: parsePlan(THREE_TASK_PLAN),
       checkFailed: ["tests", "tests"],
     });
     const planning = new Feature("b", {

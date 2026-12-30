@@ -4,14 +4,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { clipText } from "../src/brains/brain.ts";
 import { RunTrace, traceMessage } from "../src/brains/claude_trace.ts";
 import type { TraceEvent } from "../src/core/domain.ts";
-
-async function scenario(label: string, steps: () => unknown): Promise<void> {
-  try {
-    await steps();
-  } catch (error) {
-    throw new Error(`scenario failed: ${label}`, { cause: error });
-  }
-}
+import { scenario } from "./support/helpers.ts";
 
 const msg = (message: unknown): SDKMessage => message as SDKMessage;
 const lines = (n: number, of = (i: number): string => `line ${i}`): string =>

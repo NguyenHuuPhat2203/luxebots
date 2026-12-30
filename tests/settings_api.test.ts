@@ -22,13 +22,13 @@ import type {
 import {
   companyApp,
   FakeAuth,
+  freshHome,
   offlineChatParts,
   type PersonalApp,
   personalApp,
   startServer,
   temporaryFolder,
 } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
 
 const SLACK = "https://hooks.slack.com/services/T000/B000/SECRETSECRET";
 const AREAS = ["account", "settings", "inbox", "routines", "scorecard", "secrets"];

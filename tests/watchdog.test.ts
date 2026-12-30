@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { BrainError, FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Approvals } from "../src/chat/approvals.ts";
@@ -18,19 +17,16 @@ import {
 } from "../src/core/domain.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { lobbyDependencies, newLobby, personalApp, temporaryFolder } from "./support/helpers.ts";
+import {
+  eventually,
+  lobbyDependencies,
+  newLobby,
+  personalApp,
+  temporaryFolder,
+} from "./support/helpers.ts";
+import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
 
 const CHAT = "web:wd";
-const ROUTE: Record<string, string | boolean> = {
-  department: IT_DEPARTMENT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  feature_id: "",
-  approved: false,
-  reason: "",
-};
-
 interface Look {
   severity: string;
   note?: string;
@@ -83,7 +79,7 @@ class Scene extends FakeBrain {
   private answered = 0;
 
   async reviewed(wanted: number): Promise<void> {
-    for (let i = 0; i < 500 && this.answered < wanted; i++) await tick();
+    await eventually("the watchdog has answered", () => this.answered >= wanted);
     for (let i = 0; i < 20; i++) await tick();
   }
 
@@ -102,7 +98,7 @@ class Scene extends FakeBrain {
     const properties = request.outputSchema?.properties as Record<string, unknown> | undefined;
     if (properties !== undefined && "severity" in properties) return await this.review(request);
     if (!request.claudeCode) {
-      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
     }
     this.developers += 1;
     await this.script(request, trace ?? ((): void => {}));

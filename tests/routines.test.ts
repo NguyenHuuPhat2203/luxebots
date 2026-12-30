@@ -26,13 +26,7 @@ import { routineCommand } from "../src/server/commands/inbox.ts";
 import { InvalidValueError, SystemFailureError } from "../src/std/errors.ts";
 import { which } from "../src/std/files.ts";
 import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
-
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
+import { SPEC } from "./support/scripts.ts";
 
 function said(isNew: boolean, report = "", ...requests: string[]): BrainResult {
   return newBrainResult({

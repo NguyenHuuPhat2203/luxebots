@@ -4,10 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { chatId } from "../src/server/editor/messages.ts";
 import { ASK_TOOL } from "../src/server/editor/picker.ts";
-import { sleep } from "../src/std/aio.ts";
 import { BASH, toolCallerApp, waitingSlips } from "./support/hand.ts";
-import { startServer } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { eventually, freshHome, startServer } from "./support/helpers.ts";
 
 type Json = Record<string, unknown>;
 
@@ -148,9 +146,9 @@ test("test_a_tool_slip_is_a_picker_with_three_options_and_a_typed_message_denies
       const pending = editorSide.turn([...ASK, ...editorSide.picked(call, skipped)]);
       const notes = (): string[] =>
         project.log.load(chat).map((m) => (m.type === "notify" ? m.text : ""));
-      for (let i = 0; i < 100 && !notes().some((t) => t.includes("still waiting")); i++) {
-        await sleep(20);
-      }
+      await eventually("the note that it still waits", () =>
+        notes().some((t) => t.includes("still waiting")),
+      );
       assert.ok(
         notes().some((t) => t.includes("tool call still waiting")),
         notes().join("\n"),
@@ -227,7 +225,7 @@ test("test_a_change_is_a_picker_and_a_chat_first_followed_is_put_the_slips_that_
       const done = await editorSide.turn([...rejected, ...editorSide.picked(why.call, typed)]);
       assert.ok(done.text.includes("change #1 rejected: keep the old one"), done.text);
       assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "old");
-      for (let i = 0; i < 100 && brain.asked.length < 2; i++) await sleep(20);
+      await eventually("the developer is sent back", () => brain.asked.length >= 2);
       assert.ok(brain.asked[1]?.includes("keep the old one"), brain.asked.join("\n"));
     } finally {
       await server.close();
