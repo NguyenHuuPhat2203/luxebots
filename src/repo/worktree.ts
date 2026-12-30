@@ -14,7 +14,7 @@ import { PROVIDERS, type PushAuth, scrubToken } from "../integrations/git_host.t
 import { isAbort } from "../std/aio.ts";
 import { errorText, isDir, isFile, relativeTo, resolveReal, which } from "../std/compat.ts";
 import { runToEnd } from "../std/proc.ts";
-import { gitOutput, isSafeRef, isSafeRemote } from "./repo.ts";
+import { gitExecutable, gitOutput, isSafeRef, isSafeRemote, SAFE_GIT_FLAGS } from "./repo.ts";
 
 const MAX_BRANCH_CHARS: number = 48;
 const MAX_RUN_TAG_CHARS: number = 8;
@@ -28,18 +28,6 @@ const MANAGED_BRANCH: RegExp = /^luxebots\/[a-z0-9][a-z0-9-]*$/;
 const LOCAL_ONLY_RESEARCH_BRANCH: RegExp = /^autoresearch\/[a-z0-9][a-z0-9-]*$/;
 const OBJECT_ID_LINE: RegExp = /^[0-9a-f]{40,64}$/m;
 const OBJECT_ID: RegExp = /^[0-9a-f]{40,64}$/;
-const NO_HOOKS: string = process.platform === "win32" ? "NUL" : "/dev/null";
-const UNQUOTED_PATHS: string = "core.quotepath=false";
-const SAFE_GIT_FLAGS: readonly string[] = [
-  "-c",
-  "protocol.ext.allow=never",
-  "-c",
-  "core.fsmonitor=false",
-  "-c",
-  `core.hooksPath=${NO_HOOKS}`,
-  "-c",
-  UNQUOTED_PATHS,
-];
 const ALLOWED_PROTOCOLS: string = "https:ssh:file";
 const PROMPTLESS_GIT_ENV: Readonly<Record<string, string>> = {
   GIT_TERMINAL_PROMPT: "0",
@@ -63,8 +51,6 @@ const CONFIG_KEYS_THAT_RUN_OR_REDIRECT: readonly RegExp[] = [
 const TRANSIENT_GIT_FAILURE: RegExp =
   /Could not resolve host|Connection timed out|Connection refused|Failed to connect|The requested URL returned error: 5|RPC failed|timed out|Temporary failure in name resolution|Recv failure|SSL_ERROR_SYSCALL|Remote end hung up/i;
 
-let foundGitProgram: string | null = null;
-
 export class WorktreeError extends Error {
   override name: string = "WorktreeError";
   readonly transient: boolean = false;
@@ -87,6 +73,16 @@ export interface GitWriteOptions {
   readonly signal?: AbortSignal;
   readonly token?: string;
   readonly okExitCodes?: readonly number[];
+}
+
+export interface SandboxedWorktree {
+  readonly worktreesRoot: string;
+  readonly dir: string;
+}
+
+export interface WorktreeRemoval extends SandboxedWorktree {
+  readonly repo: string;
+  readonly branch?: string | null;
 }
 
 interface SandboxedDir {
@@ -262,17 +258,13 @@ export function gitAuthEnv(
   return env;
 }
 
-export function readGit(args: readonly string[], cwd: string): Promise<Buffer | null> {
-  return gitOutput([...SAFE_GIT_FLAGS, ...args], cwd);
-}
-
 async function printedLine(args: readonly string[], cwd: string): Promise<string | null> {
-  const output: Buffer | null = await readGit(args, cwd);
+  const output: Buffer | null = await gitOutput(args, cwd);
   return output === null ? null : output.toString("utf-8").trim();
 }
 
 async function nulSeparated(args: readonly string[], cwd: string): Promise<string[] | null> {
-  const output: Buffer | null = await readGit(args, cwd);
+  const output: Buffer | null = await gitOutput(args, cwd);
   return output === null ? null : output.toString("utf-8").split("\0").filter(Boolean);
 }
 
@@ -284,7 +276,10 @@ export function porcelainStatus(dir: string, args: readonly string[]): Promise<s
 }
 
 export async function assertRepoConfigSafe(cwd: string): Promise<void> {
-  const output: Buffer | null = await readGit(["config", "--local", "--name-only", "--list"], cwd);
+  const output: Buffer | null = await gitOutput(
+    ["config", "--local", "--name-only", "--list"],
+    cwd,
+  );
   if (output === null) throw new WorktreeError(`cannot read the repo's git config in ${cwd}`);
   const risky: string[] = output
     .toString("utf-8")
@@ -345,10 +340,9 @@ function setupProgram(dir: string, name: string): string | null {
 }
 
 function gitProgram(): string {
-  if (foundGitProgram !== null && isFile(foundGitProgram)) return foundGitProgram;
-  foundGitProgram = which("git");
-  if (foundGitProgram === null) throw new WorktreeError("git is not installed");
-  return foundGitProgram;
+  const program: string | null = gitExecutable();
+  if (program === null) throw new WorktreeError("git is not installed");
+  return program;
 }
 
 function failureOf(printed: string, message: string): WorktreeError {
@@ -403,7 +397,7 @@ export async function resolveBaseRef(
   base: string,
 ): Promise<string | null> {
   const ref: string = `refs/remotes/${remote}/${base}`;
-  return (await readGit(["rev-parse", "--verify", "-q", ref], cwd)) !== null ? ref : null;
+  return (await gitOutput(["rev-parse", "--verify", "-q", ref], cwd)) !== null ? ref : null;
 }
 
 async function isAhead({ dir, remote, base }: AheadOfBase): Promise<boolean> {
@@ -413,7 +407,7 @@ async function isAhead({ dir, remote, base }: AheadOfBase): Promise<boolean> {
 }
 
 async function isMerging(cwd: string): Promise<boolean> {
-  return (await readGit(["rev-parse", "--verify", "-q", "MERGE_HEAD"], cwd)) !== null;
+  return (await gitOutput(["rev-parse", "--verify", "-q", "MERGE_HEAD"], cwd)) !== null;
 }
 
 export async function unmergedFiles(cwd: string): Promise<string[]> {
@@ -583,7 +577,7 @@ export async function createWorktree(
 }
 
 export async function isRepoRoot(dir: string): Promise<boolean> {
-  const output: Buffer | null = await readGit(
+  const output: Buffer | null = await gitOutput(
     ["rev-parse", "--is-inside-work-tree", "--show-prefix"],
     dir,
   );
@@ -593,7 +587,7 @@ export async function isRepoRoot(dir: string): Promise<boolean> {
 async function addLocal(request: LocalWorktreeRequest): Promise<void> {
   const { repo, dir, branch, signal } = request;
   await clearHalfMadeWorktree(request);
-  const kept: Buffer | null = await readGit(
+  const kept: Buffer | null = await gitOutput(
     ["rev-parse", "--verify", "-q", `refs/heads/${branch}`],
     repo,
   );
@@ -814,7 +808,7 @@ export async function takeIn(sync: WorktreeSync): Promise<{ from: string; confli
   return { from, conflicts };
 }
 
-export async function restoreWorktree(worktreesRoot: string, dir: string): Promise<void> {
+export async function restoreWorktree({ worktreesRoot, dir }: SandboxedWorktree): Promise<void> {
   assertConfinedWorktreeDir({ worktreesRoot, dir });
   await assertRepoConfigSafe(dir);
   await gitWrite(dir, ["reset", "--hard", "HEAD"]);
@@ -890,15 +884,15 @@ async function removeWorktreeFolder(sandboxed: SandboxedDir & { repo: string }):
 
 async function isBranchLeft(repo: string, branch: string): Promise<boolean> {
   if (await isGitDone(repo, ["branch", "-D", "--", branch])) return false;
-  return (await readGit(["rev-parse", "--verify", "-q", `refs/heads/${branch}`], repo)) !== null;
+  return (await gitOutput(["rev-parse", "--verify", "-q", `refs/heads/${branch}`], repo)) !== null;
 }
 
-export async function removeWorktree(
-  repo: string,
-  worktreesRoot: string,
-  dir: string,
-  branch?: string | null,
-): Promise<{ leftBranch: boolean }> {
+export async function removeWorktree({
+  repo,
+  worktreesRoot,
+  dir,
+  branch,
+}: WorktreeRemoval): Promise<{ leftBranch: boolean }> {
   assertConfinedWorktreeDir({ worktreesRoot, dir, repo });
   const marker: string = readyMarkerOf(dir);
   assertConfinedWorktreeDir({ worktreesRoot, dir: marker });

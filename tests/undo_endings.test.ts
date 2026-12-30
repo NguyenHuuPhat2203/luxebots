@@ -28,7 +28,7 @@ function rewrite(before: string, after: string): Rewrite {
   const file = path.join(repo, "a.txt");
   writeFileSync(file, before);
   const undo = new TaskUndo(path.join(tmp, "undo"), repo);
-  undo.keep(file);
+  undo.keepContent(file);
   writeFileSync(file, after);
   const [change] = undo.diffs();
   return { undo, repo, file, change, patch: undo.patch("a.txt") };
@@ -44,9 +44,9 @@ test("test_edited_names_what_a_reject_leaves", () => {
       const file = path.join(repo, "a.txt");
       writeFileSync(file, "was here\n");
       const undo = new TaskUndo(path.join(tmp, "undo"), repo);
-      undo.keep(file);
+      undo.keepContent(file);
       rmSync(file);
-      undo.seal();
+      undo.recordAfterRun();
       human(file);
       return undo;
     };
@@ -71,7 +71,7 @@ test("test_edited_names_what_a_reject_leaves", () => {
       ["a.txt"],
       "not sealed: what the run left is not known, so a Reject would leave it",
     );
-    undo.seal();
+    undo.recordAfterRun();
     assert.deepEqual(undo.edited(), [], "as the run left it");
     writeFileSync(file, "human\n");
     assert.deepEqual(undo.edited(), ["a.txt"]);

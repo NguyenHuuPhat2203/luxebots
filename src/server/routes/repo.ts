@@ -140,7 +140,7 @@ function gitActHandler(git: AppContext["git"]): ProjectHandler {
       sendJson(response, { ok: true, note: await runGitAction(project.repo, act, git) });
     } catch (error) {
       if (error instanceof UnmergedBranchError)
-        return sendJson(response, { ok: false, only: error.count });
+        return sendJson(response, { ok: false, only: error.onlyHereCount });
       sendJson(response, { error: errorText(error) }, 409);
     }
   };

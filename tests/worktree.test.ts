@@ -225,11 +225,16 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
     await createWorktree(f5);
     assert.ok(existsSync(f5.dir));
     assert.ok(readdirSync(worktreesRoot).includes("f5.ready"));
-    await removeWorktree(repo, worktreesRoot, f5.dir, f5.branch);
+    await removeWorktree({ repo, worktreesRoot, dir: f5.dir, branch: f5.branch });
     assert.ok(!existsSync(f5.dir));
     assert.equal(gitSync(repo, ["branch", "--list", f5.branch]), "");
     assert.ok(!readdirSync(worktreesRoot).some((n) => n.startsWith("f5")));
-    const removedAgain = await removeWorktree(repo, worktreesRoot, f5.dir, f5.branch);
+    const removedAgain = await removeWorktree({
+      repo,
+      worktreesRoot,
+      dir: f5.dir,
+      branch: f5.branch,
+    });
     assert.deepEqual(removedAgain, { leftBranch: false }, "removing it again does nothing");
 
     const outside = path.join(root, "precious");
@@ -249,7 +254,7 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
       );
     }
     await assert.rejects(
-      () => removeWorktree(repo, worktreesRoot, outside, "luxebots/f6-aaaa"),
+      () => removeWorktree({ repo, worktreesRoot, dir: outside, branch: "luxebots/f6-aaaa" }),
       WorktreeError,
     );
     assert.ok(existsSync(path.join(outside, "keep.txt")));
@@ -263,7 +268,8 @@ test("test_a_worktree_is_isolated_from_the_main_repo_ships_idempotently_and_refu
       const removesTheDirectoryOnly = branch === "";
       if (!removesTheDirectoryOnly) {
         await assert.rejects(
-          () => removeWorktree(repo, worktreesRoot, path.join(worktreesRoot, "f6"), branch),
+          () =>
+            removeWorktree({ repo, worktreesRoot, dir: path.join(worktreesRoot, "f6"), branch }),
           (error: unknown) => error instanceof WorktreeError && unmanaged.test(error.message),
           `remove ${branch}`,
         );

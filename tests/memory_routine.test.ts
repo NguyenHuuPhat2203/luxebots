@@ -12,6 +12,7 @@ import { Caller, Memory } from "../src/memory/index.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { Retro } from "../src/reports/retro.ts";
 import { Routines } from "../src/reports/routines.ts";
 import { routineCommand } from "../src/server/commands/inbox.ts";
@@ -144,6 +145,7 @@ function memoryRoutine(tmp: string, brain: FakeBrain, memory: Memory): RoutineRi
     {
       memory,
       links: new FeatureChats(),
+      refusal: NEVER_REFUSED,
       notify: (text: string): number => notes.push(text),
     },
   );

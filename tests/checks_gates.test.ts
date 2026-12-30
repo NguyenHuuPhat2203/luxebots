@@ -184,7 +184,7 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
     const dir = temporaryFolder();
     mkdirSync(path.join(dir, ".luxebots"));
     writeFileSync(path.join(dir, CHECKS_FILE), '[change_gate]\npaths = "auth/"\n', "utf-8");
-    assert.throws(() => checks.load(dir), /change_gate\.paths/);
+    assert.throws(() => checks.load(dir, { refusal: checks.NEVER_REFUSED }), /change_gate\.paths/);
 
     let feature = executing();
     const marks = {

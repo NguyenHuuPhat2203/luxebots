@@ -49,11 +49,11 @@ test("test_the_cochange_graph_couples_files_changed_together_often_enough_drops_
   assert.ok(!isCoupled(graph.pair("x.ts", "y.ts")), "together every time, but twice is chance");
   assert.ok(!isCoupled(graph.pair("src/a.ts", "c.ts")));
   assert.deepEqual(
-    graph.files("src").sort(),
+    graph.knownFiles("src").sort(),
     ["src/a.ts", "src/b.ts"],
     "a folder: what the history knows in it",
   );
-  assert.deepEqual(graph.files("src/a.ts"), ["src/a.ts"]);
+  assert.deepEqual(graph.knownFiles("src/a.ts"), ["src/a.ts"]);
 
   assert.equal(await cochange(repo), graph, "read again only once HEAD moves");
   commit(repo, ["src/a.ts", "src/b.ts"], 5);
@@ -77,7 +77,7 @@ test("test_the_cochange_graph_couples_files_changed_together_often_enough_drops_
     { shared: 3, union: 4 },
     "the rename is a commit of new.ts too",
   );
-  assert.deepEqual(renamedGraph.files("gen"), []);
+  assert.deepEqual(renamedGraph.knownFiles("gen"), []);
 
   assert.equal(await cochange(temporaryFolder()), null, "outside git there is no graph");
 });

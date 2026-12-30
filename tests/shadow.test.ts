@@ -282,12 +282,12 @@ test("test_a_shadow_window_lists_what_a_command_changed_and_leaves_the_repos_git
     mkdirSync(repo);
     put(repo, "sub/was.txt", "now\n");
     const undo = new TaskUndo(path.join(dir, "undo"), repo);
-    undo.keep("sub/was.txt", Buffer.from("before\r\n"));
-    undo.keep("made.txt", null);
+    undo.keepContent("sub/was.txt", Buffer.from("before\r\n"));
+    undo.keepContent("made.txt", null);
     put(repo, "made.txt", "made by the command\n");
-    undo.seal();
+    undo.recordAfterRun();
     rmSync(path.join(repo, "sub"), { recursive: true });
-    undo.seal();
+    undo.recordAfterRun();
     const { put: back } = undo.restore();
     assert.deepEqual(
       back.sort(),

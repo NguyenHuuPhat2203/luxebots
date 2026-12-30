@@ -55,17 +55,24 @@ function alive(pid: number): boolean {
   }
 }
 
+const declaredIn = (folder: string): checks.Checks =>
+  checks.load(folder, { refusal: checks.NEVER_REFUSED });
+
 test("test_declared_checks_run_from_the_repo_report_how_they_ended_and_a_passed_one_is_not_run_again_on_the_same_files", async () => {
   {
     const dir = temporaryFolder();
-    assert.equal(checks.load(dir).commands.size, 0, "nothing declared: nothing runs");
+    assert.equal(
+      checks.load(dir, { refusal: checks.NEVER_REFUSED }).commands.size,
+      0,
+      "nothing declared: nothing runs",
+    );
     toml(dir, "console.log(require('fs').existsSync('.luxebots')); process.exit(3)");
-    const [failed] = await checks.runChecks(dir);
+    const [failed] = await checks.runChecks(dir, { declared: declaredIn(dir) });
     assert.deepEqual(failed, { name: "tests", ok: false, output: "true" }, "cwd = the repo");
     const gone = checks.newChecks({
-      commands: new Map([["lint", [["no-such-program-xyz"], 5]]]),
+      commands: new Map([["lint", { argv: ["no-such-program-xyz"], timeoutS: 5 }]]),
     });
-    const [missing] = await checks.runChecks(dir, gone);
+    const [missing] = await checks.runChecks(dir, { declared: gone });
     assert.ok(missing.ok === null && missing.output.includes("not found"));
   }
   {
@@ -79,7 +86,8 @@ test("test_declared_checks_run_from_the_repo_report_how_they_ended_and_a_passed_
       toml(folder, code);
     }
     execFileSync("git", ["init", "-q", repo]);
-    const run = async (where: string): Promise<CheckResult> => (await checks.runChecks(where))[0];
+    const run = async (where: string): Promise<CheckResult> =>
+      (await checks.runChecks(where, { declared: declaredIn(where) }))[0];
 
     assert.ok(!("reused" in (await run(repo))));
     assert.equal((await run(repo)).reused, true);
@@ -87,7 +95,10 @@ test("test_declared_checks_run_from_the_repo_report_how_they_ended_and_a_passed_
     assert.ok(!("reused" in (await run(repo))), "the files changed: it runs again");
     assert.equal(readFileSync(runs, "utf-8"), "xx");
     const before = await fingerprint(repo);
-    const [given] = await checks.runChecks(repo, undefined, undefined, undefined, { before });
+    const [given] = await checks.runChecks(repo, {
+      declared: declaredIn(repo),
+      before: { value: before, takenAtMs: performance.now() },
+    });
     assert.equal(given.reused, true, "the caller's fingerprint finds the earlier pass");
     assert.ok(
       !("reused" in (await run(plain))) && !("reused" in (await run(plain))),
@@ -106,7 +117,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     mkdirSync(path.join(dir, ".luxebots"));
     const file = path.join(dir, CHECKS_FILE);
     writeFileSync(file, FLOW, "utf-8");
-    const flow = checks.load(dir).flows.get("docs");
+    const flow = checks.load(dir, { refusal: checks.NEVER_REFUSED }).flows.get("docs");
     assert.ok(flow);
     assert.deepEqual(
       [flow.steps, flow.gates],
@@ -120,7 +131,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     ]) {
       writeFileSync(file, `[flows.x]\n${bad}\n`, "utf-8");
       assert.throws(
-        () => checks.load(dir),
+        () => checks.load(dir, { refusal: checks.NEVER_REFUSED }),
         (e) => e instanceof InvalidValueError && /flow x/.test(e.message),
       );
     }
@@ -129,7 +140,10 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     const dir = temporaryFolder();
     mkdirSync(path.join(dir, ".luxebots"));
     writeFileSync(path.join(dir, CHECKS_FILE), '[checks.u]\nrun = ["x"]\ntimeout = 5\n');
-    assert.deepEqual([...checks.load(dir).commands.keys()], ["u"]);
+    assert.deepEqual(
+      [...checks.load(dir, { refusal: checks.NEVER_REFUSED }).commands.keys()],
+      ["u"],
+    );
   }
   {
     const dir = temporaryFolder();
@@ -139,7 +153,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
       file,
       `auto_approve_change = true\n[staging]\nrun = "npm run dev"\nurl = "http://127.0.0.1:5173"\nenv = { A = 1 }\n[change_gate]\npaths = ["auth/"]\nmax_files = 2\n`,
     );
-    const declared = checks.load(dir);
+    const declared = checks.load(dir, { refusal: checks.NEVER_REFUSED });
     assert.equal(declared.autoApproveChange, true);
     assert.deepEqual(declared.staging, {
       argv: ["npm", "run", "dev"],
@@ -167,7 +181,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     ] as const) {
       writeFileSync(file, bad);
       assert.throws(
-        () => checks.load(dir),
+        () => checks.load(dir, { refusal: checks.NEVER_REFUSED }),
         (e) => e instanceof InvalidValueError && e.message.includes(msg),
         bad,
       );
@@ -199,7 +213,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     const file = path.join(dir, CHECKS_FILE);
     const argv = (run: string): string[] | undefined => {
       writeFileSync(file, `[checks.t]\nrun = ${JSON.stringify(run)}\n`);
-      return checks.load(dir).commands.get("t")?.[0];
+      return checks.load(dir, { refusal: checks.NEVER_REFUSED }).commands.get("t")?.argv;
     };
     assert.deepEqual(argv('a "b c" \'d e\' f\\ g ""'), ["a", "b c", "d e", "f g", ""]);
     assert.throws(
@@ -226,7 +240,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     ] as const) {
       writeFileSync(file, bad);
       assert.throws(
-        () => checks.load(dir),
+        () => checks.load(dir, { refusal: checks.NEVER_REFUSED }),
         (e) => e instanceof InvalidValueError && e.message === `${CHECKS_FILE}: ${msg}`,
         bad,
       );
@@ -237,7 +251,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     mkdirSync(path.join(dir, ".luxebots"));
     writeFileSync(path.join(dir, CHECKS_FILE), '[change_gate]\npaths = ["[z-a].py"]\n', "utf-8");
     assert.throws(
-      () => checks.load(dir),
+      () => checks.load(dir, { refusal: checks.NEVER_REFUSED }),
       (e) =>
         e instanceof InvalidValueError &&
         e.message.includes("change_gate.paths: bad pattern '[z-a].py'"),
@@ -245,7 +259,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
   }
   {
     const dir = temporaryFolder();
-    assert.equal(checks.load(dir).git, null);
+    assert.equal(checks.load(dir, { refusal: checks.NEVER_REFUSED }).git, null);
 
     mkdirSync(path.join(dir, ".luxebots"));
     const file = path.join(dir, CHECKS_FILE);
@@ -256,7 +270,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
       "utf-8",
     );
     assert.deepEqual(
-      checks.load(dir).git,
+      checks.load(dir, { refusal: checks.NEVER_REFUSED }).git,
       {
         base: "develop",
         remote: "upstream",
@@ -270,7 +284,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
 
     writeFileSync(file, `[git]\nbase = "main"\n`, "utf-8");
     assert.deepEqual(
-      checks.load(dir).git,
+      checks.load(dir, { refusal: checks.NEVER_REFUSED }).git,
       {
         base: "main",
         remote: "origin",
@@ -296,7 +310,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     ] as const) {
       writeFileSync(file, bad, "utf-8");
       assert.throws(
-        () => checks.load(dir),
+        () => checks.load(dir, { refusal: checks.NEVER_REFUSED }),
         (e) => e instanceof InvalidValueError && e.message.includes(msg),
         bad,
       );
@@ -315,7 +329,7 @@ test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer_and_an_abor
       path.join(dir, CHECKS_FILE),
       `[staging]\nrun = ${JSON.stringify([NODE, "-e", script])}\nurl = "${free}"\nenv = { MODE = "test" }\n`,
     );
-    const stage = checks.load(dir).staging;
+    const stage = checks.load(dir, { refusal: checks.NEVER_REFUSED }).staging;
     assert.ok(stage && stage.env.MODE === "test" && Object.keys(stage.env).length === 1);
     assert.equal(stage.timeoutS, 60);
 
@@ -350,7 +364,7 @@ test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer_and_an_abor
       timeoutS: 60,
     };
     const controller = new AbortController();
-    const served = checks.serve(dir, stage, async () => {}, controller.signal);
+    const served = checks.serve(dir, stage, async () => {}, { signal: controller.signal });
     const verdict = served.then(
       () => "resolved",
       (e) => (isAbort(e) ? "aborted" : `rejected: ${e}`),

@@ -95,6 +95,7 @@ export class Changes {
   private readonly memory: ChangeMemory | null;
   private readonly places: Places | null;
   private readonly data: DataFiles | null;
+  private readonly refusal: checks.ChecksRefusal;
   private readonly open = new Map<string, OpenChange>();
   private readonly runningTurns = new Map<string, RunningTurn>();
   private readonly shellWindows: ShellWindows;
@@ -108,6 +109,7 @@ export class Changes {
     memory: ChangeMemory | null = null,
     places: Places | null = null,
     data: DataFiles | null = null,
+    refusal: checks.ChecksRefusal = checks.NEVER_REFUSED,
   ) {
     this.stateDir = stateDir;
     this.repoDir = repoDir;
@@ -115,6 +117,7 @@ export class Changes {
     this.memory = memory;
     this.places = places;
     this.data = data;
+    this.refusal = refusal;
     this.store = new ChangeStore(databaseFile);
     this.shellWindows = new ShellWindows(stateDir, repoDir, {
       folderOf: (chat: string): string => this.folderOf(chat),
@@ -217,7 +220,7 @@ export class Changes {
   }
 
   original(chat: string, file: string, before: Buffer): string | null {
-    const stampBefore: string = this.open.get(chat)?.undo.stamp() ?? "";
+    const stampBefore: string = this.open.get(chat)?.undo.changedContentKey() ?? "";
     this.keepFiles(chat, [{ file, before }], stampBefore);
     return this.open.get(chat)?.undo.kept(file) ?? null;
   }
@@ -257,7 +260,7 @@ export class Changes {
       output: result.output.slice(-CHECK_OUTPUT_TAIL_CHARS),
     }));
     change.record.rounds.push({ at: unixNow(), results: tails });
-    change.checkedStamp = change.undo.stamp();
+    change.checkedStamp = change.undo.changedContentKey();
     this.store.save(change.record);
   }
 
@@ -335,6 +338,10 @@ export class Changes {
     }
   }
 
+  private declaredFor(chat: string): checks.Checks | null {
+    return checks.loadOrNone(this.folderOf(chat), { refusal: this.refusal });
+  }
+
   private folderOf(chat: string): string {
     return this.places?.where(chat) ?? this.repoDir;
   }
@@ -342,13 +349,14 @@ export class Changes {
   private stampBeforeFirstWrite(chat: string): string | undefined {
     const turn = this.runningTurns.get(chat);
     if (turn === undefined || turn.hasWritten) return undefined;
-    return this.open.get(chat)?.undo.stamp() ?? "";
+    return this.open.get(chat)?.undo.changedContentKey() ?? "";
   }
 
   private keepFiles(chat: string, files: readonly KeptFile[], stampBefore?: string): string[] {
     const change: OpenChange = this.open.get(chat) ?? this.openChange(chat);
     const added: string[] = files.flatMap(
-      (kept) => change.undo.keep(kept.file, kept.before, kept.replace) ?? [],
+      (kept) =>
+        change.undo.keepContent(kept.file, kept.before, { replaceKept: kept.replace }) ?? [],
     );
     if (change.isSealed) {
       change.isSealed = false;
@@ -357,7 +365,7 @@ export class Changes {
     const turn = this.runningTurns.get(chat);
     if (turn !== undefined && !turn.hasWritten) {
       turn.hasWritten = true;
-      turn.stampBeforeWrite = stampBefore ?? change.undo.stamp();
+      turn.stampBeforeWrite = stampBefore ?? change.undo.changedContentKey();
       change.record.turns += 1;
       this.store.save(change.record);
     }
@@ -385,9 +393,10 @@ export class Changes {
 
   private async decide(change: OpenChange, turn: RunningTurn, ended: TurnEnd): Promise<void> {
     const record: ChatChange = change.record;
-    if (turn.hasWritten && change.undo.stamp() === turn.stampBeforeWrite) record.turns -= 1;
+    if (turn.hasWritten && change.undo.changedContentKey() === turn.stampBeforeWrite)
+      record.turns -= 1;
     if (!change.isSealed) this.seal(change);
-    const declared = checks.loadOrNone(this.folderOf(record.chat));
+    const declared = this.declaredFor(record.chat);
     if (this.refreshSummary(change, declared) === 0) {
       this.forget(change);
       return;
@@ -425,14 +434,14 @@ export class Changes {
   }
 
   private seal(change: OpenChange): void {
-    change.undo.seal();
+    change.undo.recordAfterRun();
     change.isSealed = true;
     this.store.setSealed(change.record.id, true);
   }
 
   private summarize(
     change: OpenChange,
-    declared: checks.Checks | null = checks.loadOrNone(this.folderOf(change.record.chat)),
+    declared: checks.Checks | null = this.declaredFor(change.record.chat),
   ): ChangeSummary {
     const sources: SummarySources = {
       declared,

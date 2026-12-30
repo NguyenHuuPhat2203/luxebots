@@ -1,6 +1,6 @@
 import type { ChangeDiffBody, GitBody, GitCommit, GitCommitBody, GitRef } from "../core/wire.ts";
-import { isSafeRef } from "./repo.ts";
-import { gitWrite, porcelainStatus, readGit } from "./worktree.ts";
+import { gitOutput, isSafeRef } from "./repo.ts";
+import { gitWrite, porcelainStatus } from "./worktree.ts";
 
 const MAX_LISTED_FILES: number = 500;
 const MAX_DIFF_LINES: number = 2000;
@@ -82,7 +82,7 @@ function refOfLine(line: string): FolderRef | null {
 }
 
 export async function listRefs(repo: string): Promise<FolderRef[]> {
-  const output: Buffer | null = await readGit(
+  const output: Buffer | null = await gitOutput(
     [
       "for-each-ref",
       "--sort=-creatordate",
@@ -115,7 +115,7 @@ export async function listCommits(
     options.ref !== null
       ? [options.ref]
       : ["--branches", "--remotes", "--tags", ...(options.head ? ["HEAD"] : [])];
-  const output: Buffer | null = await readGit(
+  const output: Buffer | null = await gitOutput(
     [
       "log",
       "--date-order",
@@ -180,11 +180,11 @@ export function parseCommitFiles(output: string): CommitFile[] {
 export async function readCommit(repo: string, id: string): Promise<GitCommitBody | null> {
   if (!isId(id)) return null;
   const [message, changed] = await Promise.all([
-    readGit(
+    gitOutput(
       ["log", "-1", "--no-show-signature", `--format=${COMMIT_FORMAT}%x00%ae%x00%b`, id, "--"],
       repo,
     ),
-    readGit(["log", ...FIRST_PARENT_DIFF_ARGS, "--raw", "--numstat", "-z", id, "--"], repo),
+    gitOutput(["log", ...FIRST_PARENT_DIFF_ARGS, "--raw", "--numstat", "-z", id, "--"], repo),
   ]);
   if (message === null || changed === null) return null;
   const chunk: string = message.toString("utf-8").slice(1);
@@ -227,7 +227,7 @@ export async function uncommittedDiff(repo: string, file: string): Promise<Chang
           okExitCodes: [0, DIFF_DIFFERS_EXIT],
         })
       : ((
-          await readGit(
+          await gitOutput(
             ["--literal-pathspecs", "diff", ...PLAIN_DIFF_ARGS, "HEAD", "--", file],
             repo,
           )
@@ -253,7 +253,7 @@ async function listedCommitFile(
   file: string,
 ): Promise<CommitFile | undefined> {
   if (!isId(id)) return undefined;
-  const changed: Buffer | null = await readGit(
+  const changed: Buffer | null = await gitOutput(
     ["log", ...FIRST_PARENT_DIFF_ARGS, "--raw", "-z", id, "--"],
     repo,
   );
@@ -270,7 +270,7 @@ export async function commitDiff(
   const found: CommitFile | undefined = await listedCommitFile(repo, id, file);
   if (found === undefined) return null;
   const names: string[] = found.was === undefined ? [file] : [found.was, file];
-  const output: Buffer | null = await readGit(
+  const output: Buffer | null = await gitOutput(
     [
       "--literal-pathspecs",
       "log",

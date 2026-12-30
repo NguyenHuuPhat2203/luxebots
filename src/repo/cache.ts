@@ -18,6 +18,37 @@ export function setBounded<Value>(
   }
 }
 
+const MTIME_SETTLE_MS = 2000;
+
+export function isSettled(stats: Stats): boolean {
+  return Date.now() - stats.mtimeMs > MTIME_SETTLE_MS;
+}
+
+export interface Stamped<Value> {
+  readonly stamp: string;
+  readonly value: Value;
+}
+
+interface StampedRead<Value> {
+  readonly file: string;
+  readonly read: () => Value;
+  readonly maxEntries: number;
+}
+
+export function readOnceSettled<Value>(
+  cache: Map<string, Stamped<Value>>,
+  { file, read, maxEntries }: StampedRead<Value>,
+): Value {
+  const stats = statSync(file);
+  const stamp = stampOf(stats);
+  const known = cache.get(file);
+  if (known?.stamp === stamp) return known.value;
+  const value = read();
+  if (isSettled(stats)) setBounded(cache, { key: file, value: { stamp, value } }, maxEntries);
+  else cache.delete(file);
+  return value;
+}
+
 export class CachedJsonFile<Value> {
   private readonly file: string;
   private cached: { stamp: string; value: Value } | null = null;

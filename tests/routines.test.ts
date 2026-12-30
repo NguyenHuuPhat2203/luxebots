@@ -13,6 +13,7 @@ import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import {
   due,
   nextRun,
@@ -55,7 +56,7 @@ function wiring(
     {},
     { ...lobbyDependencies(), links },
   );
-  return [orch, { memory: null, links, notify, ...extra }];
+  return [orch, { memory: null, links, refusal: NEVER_REFUSED, notify, ...extra }];
 }
 
 const declare = (repo: string): void => {
@@ -209,6 +210,7 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
     const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
       memory: null,
       links,
+      refusal: NEVER_REFUSED,
       notify: () => {},
     });
     await routineCommand(routines, "report daily 17:30 write it");
@@ -236,6 +238,7 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
     const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
       memory: null,
       links: new FeatureChats(),
+      refusal: NEVER_REFUSED,
       notify: (text: string) => notes.push(text),
     });
     await routineCommand(routines, "add daily 08:00 look");
@@ -372,6 +375,7 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
     const routines = new Routines(file, tmp, brain, orch, {
       memory: null,
       links: new FeatureChats(),
+      refusal: NEVER_REFUSED,
       notify: (text: string) => notes.push(text),
     });
     const [listed] = routines.status();
@@ -580,6 +584,7 @@ test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prin
     const routines = new Routines(file, tmp, brain, orch, {
       memory: null,
       links: new FeatureChats(),
+      refusal: NEVER_REFUSED,
       notify: () => undefined,
     });
     const cost = (await routineCommand(routines, "")).match(/\$\d+\.\d+/)?.[0];

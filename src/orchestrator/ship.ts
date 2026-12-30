@@ -163,7 +163,8 @@ export class Shipping {
 
   private declared(): checks.GitDecl | null {
     const { repo } = this.dependencies;
-    return repo ? (checks.loadOrNone(repo)?.git ?? null) : null;
+    const refusal = this.dependencies.trust?.refusal ?? checks.NEVER_REFUSED;
+    return repo ? (checks.loadOrNone(repo, { refusal })?.git ?? null) : null;
   }
 
   async remoteUrl(): Promise<string | null> {
@@ -195,10 +196,8 @@ export class Shipping {
 
   async worktree(featureId: string, signal?: AbortSignal): Promise<string> {
     const { git } = this.dependencies.feature(featureId);
-    const { repo, trust } = this.dependencies;
+    const { repo } = this.dependencies;
     if (!git || !repo) return repo ?? process.cwd();
-    const folder = this.dir(featureId);
-    trust?.guardCheckout(folder);
     let lock = this.making.get(featureId);
     if (lock === undefined) {
       lock = new Lock();
@@ -244,7 +243,15 @@ export class Shipping {
     this.making.delete(feature.id);
     const { repo } = this.dependencies;
     if (!feature.git || !repo) return;
-    await removeWorktree(repo, this.root(), this.dir(feature.id), feature.git.branch);
+    const { branch } = feature.git;
+    const removal = { repo, worktreesRoot: this.root(), dir: this.dir(feature.id), branch };
+    const { leftBranch } = await removeWorktree(removal);
+    if (leftBranch) {
+      await this.dependencies.notify(
+        feature.id,
+        `git would not delete the branch ${branch}: delete it yourself`,
+      );
+    }
   }
 
   async ship(featureId: string, signal: AbortSignal): Promise<FeatureEvent> {

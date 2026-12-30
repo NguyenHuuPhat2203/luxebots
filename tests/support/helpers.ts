@@ -267,7 +267,7 @@ export function personalApp(
     { period: options.period },
   );
   const project = projects.projectOf("", "");
-  project.trust.set(true);
+  project.trust.grant();
   approveWithoutAsking(project.settings);
   return { app, projects, project, repo };
 }

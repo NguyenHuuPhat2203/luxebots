@@ -20,7 +20,7 @@ import {
   resolveReal,
 } from "../std/compat.ts";
 import { recycle } from "../std/proc.ts";
-import { ignoredData, listRepoFiles } from "./repo.ts";
+import { forgetFileList, ignoredData, listRepoFiles } from "./repo.ts";
 
 const MAX_TEXT_FILE_BYTES: number = 1_000_000;
 const MAX_RICH_FILE_BYTES: number = 20_000_000;
@@ -88,12 +88,19 @@ export async function readSource(root: string, file: string): Promise<CodeFileBo
   return real === null ? null : sourceAt(real, file);
 }
 
-export async function saveSource(
-  root: string,
-  file: string,
-  text: string,
-  base: string,
-): Promise<{ hash: string } | "stale" | "none"> {
+export interface SourceEdit {
+  readonly root: string;
+  readonly file: string;
+  readonly text: string;
+  readonly base: string;
+}
+
+export async function saveSource({
+  root,
+  file,
+  text,
+  base,
+}: SourceEdit): Promise<{ hash: string } | "stale" | "none"> {
   const real: string | null = await locate(root, file);
   if (real === null) return "none";
   const source: CodeFileBody = sourceAt(real, file);
@@ -101,6 +108,7 @@ export async function saveSource(
   if (source.hash !== base) return "stale";
   const bytes: Buffer = Buffer.from(endedAs(source.text, text));
   writeFileSync(real, bytes);
+  forgetFileList(root);
   return { hash: hashOf(bytes) };
 }
 
@@ -159,6 +167,7 @@ async function placeListed({ root, file, put, undo }: Placement): Promise<FileOu
     removeMade();
     throw error;
   }
+  forgetFileList(root);
   if ((await shownFiles(root)).includes(file)) return { file };
   undo(target);
   removeMade();
@@ -209,7 +218,10 @@ export async function deleteFile(
   bin: (target: string) => Promise<void> = recycle,
 ): Promise<FileOutcome | null> {
   if ((await locate(root, file)) === null) return null;
-  return bin(path.join(root, file)).then(() => ({ file }), diskRefusal);
+  return bin(path.join(root, file)).then(() => {
+    forgetFileList(root);
+    return { file };
+  }, diskRefusal);
 }
 
 const linesWithEndings = (text: string): string[] => text.split(/(?<=\n)/);

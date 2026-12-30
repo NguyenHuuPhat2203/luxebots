@@ -5,7 +5,7 @@ import type { GitConfig, Resolved } from "../core/git_config.ts";
 import type { GitAct } from "../core/wire.ts";
 import { errorText } from "../std/compat.ts";
 import { isId, isRef, uncommittedFiles } from "./history.ts";
-import { isSafeRef, isSafeRemote } from "./repo.ts";
+import { gitOutput, isSafeRef, isSafeRemote } from "./repo.ts";
 import {
   assertRepoConfigSafe,
   assertSafeRemoteUrl,
@@ -15,7 +15,6 @@ import {
   gitWrite,
   headOf,
   identityFlags,
-  readGit,
   remoteUrl,
   unmergedFiles,
   WorktreeError,
@@ -58,13 +57,13 @@ const shortRefName = (ref: string): string => ref.replace(/^refs\/(heads|remotes
 const commitCount = (count: string): string => `${count} commit${count === "1" ? "" : "s"}`;
 
 export class UnmergedBranchError extends WorktreeError {
-  readonly count: number;
+  readonly onlyHereCount: number;
 
   constructor(name: string, count: number) {
     super(
       `${commitCount(String(count))} of ${name} ${count === 1 ? "is" : "are"} on no other branch`,
     );
-    this.count = count;
+    this.onlyHereCount = count;
   }
 }
 
@@ -108,12 +107,12 @@ class FolderGit {
   }
 
   private async lines(args: readonly string[]): Promise<string[]> {
-    const output: Buffer | null = await readGit(args, this.dir);
+    const output: Buffer | null = await gitOutput(args, this.dir);
     return (output?.toString("utf-8") ?? "").split(/\r?\n/).filter(Boolean);
   }
 
   private async hasRef(ref: string): Promise<boolean> {
-    return (await readGit(["show-ref", "--verify", "--quiet", ref], this.dir)) !== null;
+    return (await gitOutput(["show-ref", "--verify", "--quiet", ref], this.dir)) !== null;
   }
 
   private async assertRefExists(ref: string): Promise<void> {

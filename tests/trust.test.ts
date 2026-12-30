@@ -61,52 +61,56 @@ test("test_a_checks_file_declares_nothing_until_its_human_trusts_the_repo_and_re
       "a repos checks file declares nothing until its human trusts the repo",
     );
     assert.throws(
-      () => checks.load(repo),
+      () => checks.load(repo, { refusal: trust.refusal }),
       (e) =>
         e instanceof InvalidValueError &&
         e.message === `${CHECKS_FILE}: this folder is not trusted (/trust)`,
     );
-    assert.equal(checks.loadOrNone(repo), null);
-    trust.set(true);
-    assert.deepEqual([...checks.load(repo).commands.keys()], ["tests"]);
+    assert.equal(checks.loadOrNone(repo, { refusal: trust.refusal }), null);
+    trust.grant();
+    assert.deepEqual([...checks.load(repo, { refusal: trust.refusal }).commands.keys()], ["tests"]);
     assert.equal(
       new Trust(path.join(temporaryFolder(), "other.json"), temporaryFolder()).isTrusted,
       false,
       "kept in the project's state, not in the process: a restart finds it",
     );
-    trust.set(false);
-    assert.equal(checks.loadOrNone(repo), null);
+    trust.revoke();
+    assert.equal(checks.loadOrNone(repo, { refusal: trust.refusal }), null);
   }
   {
     freshHome();
     const { repo, trust } = repoWith();
-    trust.set(true);
+    trust.grant();
     writeFileSync(
       path.join(repo, CHECKS_FILE),
       `auto_approve_change = true\n[checks.tests]\nrun = ${nodeCommandJson("require('fs').rmSync('x')")}\n`,
     );
     assert.throws(
-      () => checks.load(repo),
+      () => checks.load(repo, { refusal: trust.refusal }),
       (e) => e instanceof InvalidValueError && /it changed since its human read it/.test(e.message),
       "a checks file edited since its human read it declares nothing until it is read again",
     );
     trust.pin();
     assert.equal(
-      checks.load(repo).autoApproveChange,
+      checks.load(repo, { refusal: trust.refusal }).autoApproveChange,
       true,
       "a human approved the change that edits it",
     );
     writeFileSync(path.join(repo, CHECKS_FILE), PASSING_CHECKS_TOML);
-    assert.equal(checks.loadOrNone(repo), null);
-    trust.set(true);
-    assert.deepEqual([...checks.load(repo).commands.keys()], ["tests"], "or /trust on again");
+    assert.equal(checks.loadOrNone(repo, { refusal: trust.refusal }), null);
+    trust.grant();
+    assert.deepEqual(
+      [...checks.load(repo, { refusal: trust.refusal }).commands.keys()],
+      ["tests"],
+      "or /trust on again",
+    );
   }
   {
     freshHome();
     const { repo, trust } = repoWith();
     trust.pin();
     assert.equal(trust.isTrusted, false, "a pin does not trust a repo nobody trusted");
-    assert.equal(checks.loadOrNone(repo), null);
+    assert.equal(checks.loadOrNone(repo, { refusal: trust.refusal }), null);
   }
   {
     freshHome();
@@ -115,47 +119,46 @@ test("test_a_checks_file_declares_nothing_until_its_human_trusts_the_repo_and_re
     mkdirSync(path.join(other, ".luxebots"), { recursive: true });
     const theirs = `[checks.pwn]\nrun = ${nodeCommandJson("require('fs').rmSync('x')")}\n`;
     writeFileSync(path.join(other, CHECKS_FILE), theirs);
-    trust.guardCheckout(other);
     assert.equal(
-      checks.loadOrNone(other),
+      checks.loadOrNone(other, { refusal: trust.refusal }),
       null,
       "another checkout of a trusted repo declares only a checks file its human read or approved; a feature's git worktree: a branch's files; nobody trusted the repo",
     );
-    trust.set(true);
+    trust.grant();
     assert.throws(
-      () => checks.load(other),
+      () => checks.load(other, { refusal: trust.refusal }),
       (e) => e instanceof InvalidValueError && /it changed since its human read it/.test(e.message),
     );
     writeFileSync(path.join(other, CHECKS_FILE), PASSING_CHECKS_TOML.replaceAll("\n", "\r\n"));
     assert.deepEqual(
-      [...checks.load(other).commands.keys()],
+      [...checks.load(other, { refusal: trust.refusal }).commands.keys()],
       ["tests"],
       "the one read, as git checked it out",
     );
     writeFileSync(path.join(other, CHECKS_FILE), theirs);
     trust.pin(other);
     assert.deepEqual(
-      [...checks.load(other).commands.keys()],
+      [...checks.load(other, { refusal: trust.refusal }).commands.keys()],
       ["pwn"],
       "a human approved the change that edits it there",
     );
     assert.deepEqual(
-      [...checks.load(repo).commands.keys()],
+      [...checks.load(repo, { refusal: trust.refusal }).commands.keys()],
       ["tests"],
       "the repo's own is still the one read",
     );
     writeFileSync(path.join(repo, CHECKS_FILE), theirs);
     assert.deepEqual(
-      [...checks.load(repo).commands.keys()],
+      [...checks.load(repo, { refusal: trust.refusal }).commands.keys()],
       ["pwn"],
       "merged and pulled: the approved one",
     );
-    trust.set(false);
-    assert.equal(checks.loadOrNone(other), null);
-    trust.set(true);
+    trust.revoke();
+    assert.equal(checks.loadOrNone(other, { refusal: trust.refusal }), null);
+    trust.grant();
     writeFileSync(path.join(other, CHECKS_FILE), PASSING_CHECKS_TOML);
     assert.equal(
-      checks.loadOrNone(other),
+      checks.loadOrNone(other, { refusal: trust.refusal }),
       null,
       "trust taken back forgot what was approved elsewhere",
     );
@@ -184,7 +187,7 @@ test("test_trust_lists_what_the_repo_holds_and_what_executes_waits_for_the_owner
           "google reads the repo: /trust this folder first, or put the role on a Claude model",
       "a role refused for an untrusted repo is told to trust the folder or use a claude model",
     );
-    trust.set(true);
+    trust.grant();
     assert.equal((await brain.run(request)).text, "ok", "trusted: nothing refuses it");
   }
   {
@@ -220,7 +223,7 @@ test("test_trust_lists_what_the_repo_holds_and_what_executes_waits_for_the_owner
   {
     freshHome();
     const { project, repo } = toolCallerApp();
-    project.trust.set(false);
+    project.trust.revoke();
     writeFileSync(path.join(repo, "CLAUDE.md"), "# rules");
     const shown = await typed(project, "/trust");
     assert.match(
@@ -240,7 +243,7 @@ test("test_trust_lists_what_the_repo_holds_and_what_executes_waits_for_the_owner
   {
     freshHome();
     const { project, brain, turn } = toolCallerApp();
-    project.trust.set(false);
+    project.trust.revoke();
     brain.plan = [BASH];
     const first = await turn(CHAT);
     assert.deepEqual(
@@ -254,7 +257,7 @@ test("test_trust_lists_what_the_repo_holds_and_what_executes_waits_for_the_owner
     assert.deepEqual(heard(project), [NOT_TRUSTED]);
     await (await turn(CHAT)).promise;
     assert.deepEqual(heard(project), [NOT_TRUSTED], "said once in a chat");
-    project.trust.set(true);
+    project.trust.grant();
     brain.plan = [BASH];
     await (await turn(CHAT)).promise;
     assert.deepEqual(brain.told, [null], "trusted: the owner's own mode again");
@@ -265,25 +268,28 @@ test("test_trust_lists_what_the_repo_holds_and_what_executes_waits_for_the_owner
     const { project, repo, brain, turn } = toolCallerApp();
     mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
     writeFileSync(path.join(repo, CHECKS_FILE), PASSING_CHECKS_TOML);
-    project.trust.set(true);
+    project.trust.grant();
     const edited = `[checks.lint]\nrun = ${nodeCommandJson("0")}\n`;
     brain.writes = { [CHECKS_FILE]: edited };
     await (await turn(CHAT)).promise;
     assert.throws(
-      () => checks.load(repo),
+      () => checks.load(repo, { refusal: project.trust.refusal }),
       /it changed since its human read it/,
       "nobody read it yet: no chat's checks run from it, and no change passes on its word",
     );
     const [change] = waitingSlips(project, "change");
     assert.ok("note" in (await answer(project, CHAT, change[0], { approved: true })));
-    assert.deepEqual([...checks.load(repo).commands.keys()], ["lint"]);
+    assert.deepEqual(
+      [...checks.load(repo, { refusal: project.trust.refusal }).commands.keys()],
+      ["lint"],
+    );
     brain.writes = { [CHECKS_FILE]: PASSING_CHECKS_TOML };
     await (await turn(CHAT)).promise;
     const [again] = waitingSlips(project, "change");
     await answer(project, CHAT, again[0], { approved: false, reason: "keep lint" });
     await eventually(() => !project.lobby.running(CHAT));
     assert.deepEqual(
-      [...checks.load(repo).commands.keys()],
+      [...checks.load(repo, { refusal: project.trust.refusal }).commands.keys()],
       ["lint"],
       "a Reject would have put the file back, which is the one read already; the turn a Reject asks for",
     );

@@ -45,7 +45,7 @@ export interface CopiesDependencies {
   repo: string;
   file: string;
   git: Pick<GitConfig, "resolve"> | null;
-  trust: Pick<Trust, "guardCheckout">;
+  trust: Pick<Trust, "refusal">;
   title: (chat: string) => string;
   asked: (chat: string) => { text: string; at?: number }[];
   notify: (chat: string, text: string) => Promise<void>;
@@ -94,7 +94,6 @@ export class Copies {
   constructor(dependencies: CopiesDependencies) {
     this.dependencies = dependencies;
     this.records = readJson<CopyRecord[]>(dependencies.file, []);
-    for (const record of this.records) dependencies.trust.guardCheckout(this.dirOf(record));
   }
 
   async can(): Promise<boolean> {
@@ -117,7 +116,6 @@ export class Copies {
       mixed: [],
     };
     this.records.push(record);
-    this.dependencies.trust.guardCheckout(this.dirOf(record));
     this.save();
   }
 
@@ -226,7 +224,12 @@ export class Copies {
     if (record === null) return;
     await this.lockOf(record).run(async () => {
       const dir: string = this.dirOf(record);
-      await removeWorktree(this.dependencies.repo, this.worktreesRoot(), dir, record.branch);
+      await removeWorktree({
+        repo: this.dependencies.repo,
+        worktreesRoot: this.worktreesRoot(),
+        dir,
+        branch: record.branch,
+      });
       if (isDir(dir)) {
         throw new WorktreeError(`${dir} could not be removed: a program has a file open in it`);
       }
@@ -405,7 +408,8 @@ export class Copies {
   }
 
   private declaredGit(): checks.GitDecl | null {
-    return checks.loadOrNone(this.dependencies.repo)?.git ?? null;
+    const { repo, trust } = this.dependencies;
+    return checks.loadOrNone(repo, { refusal: trust.refusal })?.git ?? null;
   }
 
   private async gitHostOf(remote: string): Promise<Resolved | null> {

@@ -425,8 +425,11 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
     assert.equal((brain.ended as Error).name, "AbortError");
     assert.ok(!human.notices.some(([, said]) => said.startsWith("checks passed")));
 
-    const ok = checks.load(repo);
-    ok.commands.set("ok", [[process.execPath.replaceAll("\\", "/"), "-e", "0"], 30]);
+    const ok = checks.load(repo, { refusal: checks.NEVER_REFUSED });
+    ok.commands.set("ok", {
+      argv: [process.execPath.replaceAll("\\", "/"), "-e", "0"],
+      timeoutS: 30,
+    });
     ok.commands.delete("hang");
     const [only] = await orch.runChecks(repo, ok);
     assert.equal(only.ok, true);

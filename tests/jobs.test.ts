@@ -29,7 +29,7 @@ import {
 
 const NODE = process.execPath.replaceAll("\\", "/");
 
-type Update = Parameters<NonNullable<Parameters<typeof checks.runChecks>[3]>>[0];
+type Update = checks.JobUpdate;
 
 class Jobs extends FakeChatHumans {
   jobs: [string, Update][] = [];
@@ -40,7 +40,9 @@ class Jobs extends FakeChatHumans {
 }
 
 const declare = (code: string, limit = 30): checks.Checks =>
-  checks.newChecks({ commands: new Map([["tests", [[NODE, "-e", code], limit]]]) });
+  checks.newChecks({
+    commands: new Map([["tests", { argv: [NODE, "-e", code], timeoutS: limit }]]),
+  });
 
 const SLOW =
   "let i = 0; const t = setInterval(() => { console.log('step ' + ++i); if (i === 12) clearInterval(t); }, 250);";
@@ -49,9 +51,12 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
   {
     const seen: Update[] = [];
     const reportTimes: number[] = [];
-    const out = await checks.runChecks(temporaryFolder(), declare(SLOW), undefined, (j) => {
-      seen.push(j);
-      reportTimes.push(performance.now());
+    const out = await checks.runChecks(temporaryFolder(), {
+      declared: declare(SLOW),
+      report: (j: Update) => {
+        seen.push(j);
+        reportTimes.push(performance.now());
+      },
     });
     assert.equal(out[0].ok, true);
     assert.equal(new Set(seen.map((j) => j.job)).size, 1, "one job");
@@ -73,7 +78,10 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
     const code =
       "console.log('one'); setTimeout(() => console.log('two'), 100); setTimeout(() => {}, 2000);";
     const seen: Update[] = [];
-    await checks.runChecks(temporaryFolder(), declare(code), undefined, (j) => seen.push(j));
+    await checks.runChecks(temporaryFolder(), {
+      declared: declare(code),
+      report: (j: Update) => seen.push(j),
+    });
     const both = seen.findIndex((j) => j.status === "running" && j.view?.stage === "two");
     assert.ok(both >= 0, "a running message showed both lines");
     assert.equal(seen[both].view?.glance, "lines 2");
@@ -82,32 +90,34 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
   {
     const code = "/* npm test */ process.stdout.write('✔ a (1ms)\\nℹ tests 1');";
     const seen: Update[] = [];
-    await checks.runChecks(temporaryFolder(), declare(code), undefined, (j) => seen.push(j));
+    await checks.runChecks(temporaryFolder(), {
+      declared: declare(code),
+      report: (j: Update) => seen.push(j),
+    });
     assert.deepEqual(seen.at(-1)?.view?.meter, { label: "tests passed", done: 1, total: 1 });
   }
   {
     const repo = temporaryFolder();
     const seen: Update[] = [];
     const report = (j: Update): number => seen.push(j);
-    await checks.runChecks(repo, declare("process.exit(3)"), undefined, report);
+    await checks.runChecks(repo, { declared: declare("process.exit(3)"), report });
     assert.equal(seen.at(-1)?.status, "failed");
 
     seen.length = 0;
     const gone = checks.newChecks({
-      commands: new Map([["lint", [["no-such-program-luxebots"], 5]]]),
+      commands: new Map([["lint", { argv: ["no-such-program-luxebots"], timeoutS: 5 }]]),
     });
-    await checks.runChecks(repo, gone, undefined, report);
+    await checks.runChecks(repo, { declared: gone, report });
     assert.equal(seen.at(-1)?.status, "failed");
     assert.match(seen.at(-1)?.view?.stage ?? "", /could not run: .*no-such-program-luxebots/);
 
     seen.length = 0;
     const stop = new AbortController();
-    const stopped = checks.runChecks(
-      repo,
-      declare("setInterval(() => {}, 1000)"),
-      stop.signal,
+    const stopped = checks.runChecks(repo, {
+      declared: declare("setInterval(() => {}, 1000)"),
+      signal: stop.signal,
       report,
-    );
+    });
     while (seen.length === 0) await sleep(10);
     stop.abort();
     await assert.rejects(stopped, { name: "AbortError" });
@@ -118,9 +128,9 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
     execFileSync("git", ["init", "-q"], { cwd: repo });
     const seen: Update[] = [];
     const report = (j: Update): number => seen.push(j);
-    await checks.runChecks(repo, declare("console.log('ok')"), undefined, report);
+    await checks.runChecks(repo, { declared: declare("console.log('ok')"), report });
     seen.length = 0;
-    await checks.runChecks(repo, declare("console.log('ok')"), undefined, report);
+    await checks.runChecks(repo, { declared: declare("console.log('ok')"), report });
     assert.deepEqual(
       seen.map((j) => [j.status, j.view?.stage]),
       [["done", "not run again"]],

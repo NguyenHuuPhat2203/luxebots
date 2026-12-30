@@ -217,6 +217,7 @@ export class Orchestrator {
   private createRunner(): AgentRunner {
     const { human, repos, links, memory, onTrace, journal, sleep, ...rest } = this.dependencies;
     return new AgentRunner({
+      refusal: rest.trust?.refusal ?? checks.NEVER_REFUSED,
       brain: rest.brain,
       sessions: rest.sessions,
       roster: rest.roster,
@@ -328,7 +329,8 @@ export class Orchestrator {
 
   declaredFlows(): Map<string, Flow> {
     const repo = this.dependencies.repos[Role.TECH_LEAD];
-    return repo ? checks.load(repo).flows : new Map();
+    const refusal = this.dependencies.trust?.refusal ?? checks.NEVER_REFUSED;
+    return repo ? checks.load(repo, { refusal }).flows : new Map();
   }
 
   async resume(): Promise<number> {
@@ -520,7 +522,7 @@ export class Orchestrator {
       if (!isUndecided || !CODER_ROLES.has(task.role)) continue;
       const { cwd, state } = this.workplace(feature, task.role);
       const kept = new TaskUndo(path.join(state, "undo", feature.id, task.id), cwd);
-      if (!feature.changes.has(task.id)) kept.seal();
+      if (!feature.changes.has(task.id)) kept.recordAfterRun();
       const undone = kept.restore();
       put.push(...undone.put);
       left.push(...undone.left);

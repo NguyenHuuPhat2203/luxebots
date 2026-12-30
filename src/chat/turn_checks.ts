@@ -18,7 +18,12 @@ const NOISE = new RegExp(
 export interface Host {
   notify(text: string): Promise<void>;
   allowed(declared: checks.Checks, signal?: AbortSignal): Promise<string | null>;
-  run(declared: checks.Checks, signal?: AbortSignal): Promise<CheckResult[]>;
+  run(
+    declared: checks.Checks,
+    before: checks.TakenFingerprint,
+    signal?: AbortSignal,
+  ): Promise<CheckResult[]>;
+  readonly refusal: checks.ChecksRefusal;
   files(): readonly string[];
   checked(results: CheckResult[]): void;
 }
@@ -44,6 +49,7 @@ class TurnChecks {
 
   async beforeStop(edited: boolean): Promise<string | null> {
     const now: string | null = await fingerprint(this.cwd);
+    const taken: checks.TakenFingerprint = { value: now, takenAtMs: performance.now() };
     const isChanged: boolean =
       now !== null ? now !== this.lastPassedFingerprint : edited && !this.hasPassed;
     if (!isChanged) return null;
@@ -52,7 +58,7 @@ class TurnChecks {
     if ("skipReason" in declared) return this.skip(declared.skipReason);
     const refused: string | null = await this.host.allowed(declared.checks, this.signal);
     if (refused !== null) return this.skip(refused);
-    const results: CheckResult[] = await this.host.run(declared.checks, this.signal);
+    const results: CheckResult[] = await this.host.run(declared.checks, taken, this.signal);
     this.host.checked(results);
     if (results.some((result) => result.ok === false)) return this.sendBack(results);
     this.lastPassedFingerprint = now;
@@ -69,7 +75,7 @@ class TurnChecks {
       };
     }
     try {
-      const declared: checks.Checks = checks.load(this.cwd);
+      const declared: checks.Checks = checks.load(this.cwd, { refusal: this.host.refusal });
       return declared.commands.size === 0 ? null : { checks: declared };
     } catch (error) {
       if (!(error instanceof InvalidValueError)) throw error;

@@ -4,8 +4,14 @@ import { createReadStream, type Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { compareCodePoints, which } from "../std/compat.ts";
+import { compareCodePoints, isFile, which } from "../std/compat.ts";
 import { setBounded } from "./cache.ts";
+import {
+  endingIn,
+  NOTEBOOK_EXTENSIONS,
+  TABLE_EXTENSIONS,
+  UNREADABLE_DATA_EXTENSIONS,
+} from "./file_kinds.ts";
 
 const execFileAsync: typeof execFile.__promisify__ = promisify(execFile);
 
@@ -30,15 +36,8 @@ const INSTALLED_PACKAGES_DIR = "site-packages";
 const MAX_WALKED_FILES = 20_000;
 const MAX_MAP_LINES = 150;
 const TABLE_AND_NOTEBOOK_EXTENSIONS: readonly string[] = [
-  "csv",
-  "tsv",
-  "xlsx",
-  "xlsm",
-  "parquet",
-  "sqlite",
-  "sqlite3",
-  "db",
-  "ipynb",
+  ...TABLE_EXTENSIONS,
+  ...NOTEBOOK_EXTENSIONS,
 ];
 const DOCUMENT_AND_PICTURE_EXTENSIONS: readonly string[] = [
   "pdf",
@@ -50,19 +49,8 @@ const DOCUMENT_AND_PICTURE_EXTENSIONS: readonly string[] = [
   "svg",
 ];
 const MAX_IGNORED_DATA_FILES = 500;
-const RAW_DATA_EXTENSIONS: readonly string[] = [
-  "csv",
-  "tsv",
-  "xls",
-  "xlsx",
-  "xlsm",
-  "parquet",
-  "feather",
-  "sqlite",
-  "sqlite3",
-  "db",
-];
-export const DATA_FILE_NAME: RegExp = new RegExp(`\\.(${RAW_DATA_EXTENSIONS.join("|")})$`, "i");
+const RAW_DATA_EXTENSIONS: readonly string[] = [...TABLE_EXTENSIONS, ...UNREADABLE_DATA_EXTENSIONS];
+export const DATA_FILE_NAME: RegExp = endingIn(RAW_DATA_EXTENSIONS);
 const EXCEL_LOCK_PREFIX = "~$";
 const MAX_SEARCH_HITS = 30;
 const SEARCH_LISTING_KEPT_MS = 2000;
@@ -86,11 +74,11 @@ export const SAFE_GIT_FLAGS: readonly string[] = [
   UNQUOTED_PATHS,
 ];
 
-let gitLookup: { readonly executable: string | null } | undefined;
+let foundGit: string | null = null;
 
 export function gitExecutable(): string | null {
-  gitLookup ??= { executable: which("git") };
-  return gitLookup.executable;
+  if (foundGit === null || !isFile(foundGit)) foundGit = which("git");
+  return foundGit;
 }
 
 type GitResult = { out: Buffer } | { why: string };
@@ -110,7 +98,7 @@ function gitFailure(error: unknown): string {
     .slice(0, MAX_GIT_ERROR_CHARS)})`;
 }
 
-export async function gitRead(args: string[], cwd: string): Promise<GitResult> {
+export async function gitRead(args: readonly string[], cwd: string): Promise<GitResult> {
   const executable = gitExecutable();
   if (executable === null) return { why: "(git is not installed)" };
   try {
@@ -126,7 +114,7 @@ export async function gitRead(args: string[], cwd: string): Promise<GitResult> {
   }
 }
 
-export async function gitOutput(args: string[], cwd: string): Promise<Buffer | null> {
+export async function gitOutput(args: readonly string[], cwd: string): Promise<Buffer | null> {
   const result = await gitRead(args, cwd);
   return "out" in result ? result.out : null;
 }

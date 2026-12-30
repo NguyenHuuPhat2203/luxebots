@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { makeFile } from "../src/repo/files.ts";
 import {
   fileTreeText,
   fingerprint,
@@ -11,6 +12,7 @@ import {
   gitRead,
   isSafeRef,
   isSafeRemote,
+  listRepoFiles,
   repoMap,
   searchFiles,
 } from "../src/repo/repo.ts";
@@ -219,4 +221,29 @@ test("test_the_fingerprint_map_and_at_list_of_a_folder_outside_git_and_in_one_fo
   await fingerprint(repo);
   await searchFiles(repo, "");
   assert.ok(!existsSync(path.join(repo, "fsmonitor-ran")), "a repo's own fsmonitor never runs");
+});
+
+test("test_a_listing_and_a_fingerprint_run_no_program_the_repo_config_names_as_its_fsmonitor", async () => {
+  const repo = temporaryFolder();
+  gitIn(repo, "init", "-q");
+  put(repo, "a.txt");
+  gitIn(repo, "add", "a.txt");
+  gitIn(repo, "config", "core.fsmonitor", "touch fsmonitor-ran #");
+  const marker = path.join(repo, "fsmonitor-ran");
+  gitIn(repo, "status");
+  assert.ok(existsSync(marker), "plain git runs the program, so the check below means something");
+  rmSync(marker);
+  await listRepoFiles(repo);
+  await fingerprint(repo);
+  await searchFiles(repo, "a");
+  assert.ok(!existsSync(marker));
+});
+
+test("test_a_file_made_in_the_files_pane_shows_in_the_search_at_once", async () => {
+  const repo = temporaryFolder();
+  gitIn(repo, "init", "-q");
+  put(repo, "note.md");
+  assert.deepEqual(await searchFiles(repo, "n"), ["note.md"]);
+  await makeFile(repo, "new-note.md");
+  assert.deepEqual(await searchFiles(repo, "no"), ["new-note.md", "note.md"]);
 });

@@ -345,7 +345,9 @@ async function status(
     isDesktopApp: app,
     admin: request.user.admin,
     hasRoutines: project.routines !== null,
-    preview: projects.remote ? null : (loadOrNone(project.repo)?.staging?.url ?? null),
+    preview: projects.remote
+      ? null
+      : (loadOrNone(project.repo, { refusal: project.trust.refusal })?.staging?.url ?? null),
     setup: claude.problem,
     hasUpdates: request.user.admin && (claude.newer !== null || luxebots().newer !== null),
     email: request.user.admin ? auth.email() : "",
