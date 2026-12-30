@@ -1,18 +1,3 @@
-/**
- * Claude Code identity for the harness, isolated from the host user's ~/.claude.
- *
- * The program is the Claude Code installed on this machine (`ClaudeCli`); the sign-in is our own:
- * `CLAUDE_CONFIG_DIR` makes it keep credentials, settings and session transcripts under
- * `configDir`, so the host's own Claude Code login is never read or touched.
- * Exactly one of two credentials exists at a time:
- * - subscription: the human signs in to Claude Code itself, in its own window (`signIn`);
- *   the harness sees neither the code nor the token.
- * - Anthropic API key: kept as `anthropic.api_key` in the home's `Secrets` and passed as
- *   `ANTHROPIC_API_KEY`; the env follows the store whoever changes it (this process, or
- *   `luxebots secret` once the server's clock has looked).
- * Switching to one removes the other (`claude auth logout` on the isolated dir, or dropping
- * the key), and credential env vars the host may have set are blanked for the binary.
- */
 import type { ChildProcess } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -21,19 +6,19 @@ import { errorText } from "../std/compat.ts";
 import { openConsole, runToEnd, stopProcessTree, whenExited } from "../std/proc.ts";
 import { ClaudeCli } from "./claude_cli.ts";
 
-/** What `claude` is asked for a sign-in with a plan. */
-const LOGIN = ["auth", "login", "--claudeai"];
-export const KEY_ENV = "ANTHROPIC_API_KEY";
-/** The store's name for the API key. */
-const KEY_NAME = "anthropic.api_key";
-// Host env vars that could hand the binary a second credential: blanked (empty = unset).
-const CREDENTIAL_ENV = [KEY_ENV, "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
-/** A one-shot `claude` call (status, logout) that has not ended by then is stopped. */
+const LOGIN_ARGUMENTS: readonly string[] = ["auth", "login", "--claudeai"];
+export const KEY_ENV: string = "ANTHROPIC_API_KEY";
+const API_KEY_SECRET = "anthropic.api_key";
+const CREDENTIAL_ENV: readonly string[] = [
+  KEY_ENV,
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+];
 const CLI_TIMEOUT_MS = 30_000;
-/** `loggedIn` keeps its answer this long: every chat message asks, and each ask runs the binary. */
 const LOGGED_IN_TTL_MS = 30_000;
+const LOGOUT_ERROR_CHARS = 300;
+const STATUS_ERROR_CHARS = 200;
 
-/** What `claude auth status --json` says: the fields read here, anything else it adds kept as is. */
 interface AuthStatus {
   loggedIn?: boolean;
   email?: string;
@@ -42,152 +27,164 @@ interface AuthStatus {
   [key: string]: unknown;
 }
 
+interface ClaudeAuthOptions {
+  cliTimeoutMs?: number;
+  cli?: ClaudeCli;
+  fetchFn?: typeof fetch;
+  openWindow?: typeof openConsole;
+  secrets?: Secrets;
+  env?: Record<string, string>;
+  now?: () => number;
+}
+
+interface LoginCache {
+  readonly isLoggedIn: boolean;
+  readonly email: string;
+  readonly checkedAt: number;
+}
+
+function keepStaleAnswer(): void {}
+
+function statusFrom(output: string): AuthStatus {
+  const unreadable: AuthStatus = {
+    loggedIn: false,
+    error: output.trim().slice(0, STATUS_ERROR_CHARS),
+  };
+  try {
+    const parsed: unknown = JSON.parse(output);
+    return typeof parsed === "object" && parsed !== null ? { ...parsed } : unreadable;
+  } catch {
+    return unreadable;
+  }
+}
+
 export class ClaudeAuth {
   readonly configDir: string;
-  /** the machine's Claude Code, which every sign-in and every run goes through */
   readonly cli: ClaudeCli;
-  /**
-   * What every `claude` process gets whatever the login: the config dir, the host's credentials
-   * blanked, and no update of itself behind the owner's back. The API key is not here: `runEnv`
-   * reads it from the store at each use, so switching method at runtime applies to the next turn
-   * without a restart and no field holds the key.
-   */
   private readonly env: Record<string, string>;
-  /** the sign-in window that is open */
   private window: ChildProcess | null = null;
   private readonly openWindow: typeof openConsole;
   private readonly cliTimeoutMs: number;
   private readonly fetchFn: typeof fetch;
+  private readonly now: () => number;
   protected readonly secrets: Secrets;
-  /** `setApiKey` is writing the key: it has signed the subscription out itself */
-  private writing = false;
-  private seen: { loggedIn: boolean; email: string; at: number } | null = null;
-  private generation = 0; // bumped by every credential change
+  private isSettingKey: boolean = false;
+  private loginCache: LoginCache | null = null;
+  private pendingLogin: Promise<boolean> | null = null;
+  private credentialGeneration: number = 0;
 
-  /**
-   * `cli` is the Claude Code to run (default: the machine's); `cliTimeoutMs` stops one that hangs;
-   * `fetchFn` makes the one HTTP call (the key check); `openWindow` opens the sign-in's window.
-   * `secrets`: the home's store (default: the one beside `configDir`). Tests pass all of them.
-   */
-  constructor(
-    configDir: string,
-    opts: {
-      cliTimeoutMs?: number;
-      cli?: ClaudeCli;
-      fetchFn?: typeof fetch;
-      openWindow?: typeof openConsole;
-      secrets?: Secrets;
-      /** more for every `claude` process (a test points it at a fake CLI) */
-      env?: Record<string, string>;
-    } = {},
-  ) {
+  constructor(configDir: string, options: ClaudeAuthOptions = {}) {
     this.configDir = configDir;
-    this.cliTimeoutMs = opts.cliTimeoutMs ?? CLI_TIMEOUT_MS;
-    this.fetchFn = opts.fetchFn ?? fetch;
-    this.openWindow = opts.openWindow ?? openConsole;
-    this.secrets = opts.secrets ?? Secrets.in(path.dirname(configDir));
-    this.env = { ...opts.env, CLAUDE_CONFIG_DIR: configDir, DISABLE_AUTOUPDATER: "1" };
-    for (const k of CREDENTIAL_ENV) this.env[k] = "";
-    this.cli = opts.cli ?? new ClaudeCli({ env: () => this.env });
-    this.secrets.on(KEY_NAME, (_name, key) => this.follow(key));
+    this.cliTimeoutMs = options.cliTimeoutMs ?? CLI_TIMEOUT_MS;
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.openWindow = options.openWindow ?? openConsole;
+    this.now = options.now ?? ((): number => performance.now());
+    this.secrets = options.secrets ?? Secrets.in(path.dirname(configDir));
+    this.env = { ...options.env, CLAUDE_CONFIG_DIR: configDir, DISABLE_AUTOUPDATER: "1" };
+    for (const name of CREDENTIAL_ENV) this.env[name] = "";
+    this.cli = options.cli ?? new ClaudeCli({ env: (): Record<string, string> => this.env });
+    this.secrets.on(API_KEY_SECRET, (_name, key): void => this.follow(key));
   }
 
-  /** The environment of a `claude` process: `env`, and the kept API key when there is one (read now). */
   runEnv(): Record<string, string> {
-    return { ...this.env, [KEY_ENV]: this.secrets.get(KEY_NAME) ?? "" };
+    return { ...this.env, [KEY_ENV]: this.secrets.get(API_KEY_SECRET) ?? "" };
   }
 
-  /**
-   * The key in the store changed (set or dropped here, or by `luxebots secret`): the next turn
-   * uses it. A key that someone else set puts the subscription away too, since the two are never
-   * both in use (best effort: the key wins in the binary's env whatever this says).
-   */
   private follow(key: string | null): void {
     this.forgetLogin();
-    if (key !== null && !this.writing) void this.run("auth", "logout").catch(() => {});
+    if (key !== null && !this.isSettingKey) void this.run("auth", "logout").catch((): void => {});
   }
 
-  /** Check the key, drop the subscription login, then use the key. */
   async setApiKey(key: string): Promise<void> {
-    key = key.trim();
-    await this.secrets.validate(KEY_NAME, key, this.fetchFn);
-    const out = await this.run("auth", "logout"); // the isolated dir only, never the host's
-    if (out.code !== 0) {
-      // the subscription is still there: do not keep both credentials
+    const trimmed: string = key.trim();
+    await this.secrets.validate(API_KEY_SECRET, trimmed, this.fetchFn);
+    const { code, output } = await this.run("auth", "logout");
+    if (code !== 0) {
       throw new Error(
-        `claude auth logout exited with code ${out.code}: ${out.output.trim().slice(0, 300)}`,
+        `claude auth logout exited with code ${code}: ${output.trim().slice(0, LOGOUT_ERROR_CHARS)}`,
       );
     }
-    this.writing = true;
+    this.isSettingKey = true;
     try {
-      this.secrets.set(KEY_NAME, key, { verified: true });
+      this.secrets.set(API_KEY_SECRET, trimmed, { verified: true });
     } finally {
-      this.writing = false;
+      this.isSettingKey = false;
     }
   }
 
-  /** Drop the key (before a subscription login). Returns whether one was set. */
   dropApiKey(): boolean {
-    const had = this.secrets.drop(KEY_NAME);
-    this.forgetLogin(); // also when there was no key: the caller is about to look at the subscription
-    return had;
+    const wasSet: boolean = this.secrets.drop(API_KEY_SECRET);
+    this.forgetLogin();
+    return wasSet;
   }
 
   usingApiKey(): boolean {
-    return this.secrets.has(KEY_NAME);
+    return this.secrets.has(API_KEY_SECRET);
   }
 
   async status(): Promise<AuthStatus> {
     try {
       this.cli.bin();
-    } catch (e) {
-      return { loggedIn: false, error: errorText(e) }; // no Claude Code here: nobody is signed in to it
+    } catch (error) {
+      return { loggedIn: false, error: errorText(error) };
     }
     const { output } = await this.run("auth", "status", "--json");
-    try {
-      return JSON.parse(output);
-    } catch {
-      return { loggedIn: false, error: output.trim().slice(0, 200) };
-    }
+    return statusFrom(output);
   }
 
-  /** Whether a login exists; the answer is kept for `LOGGED_IN_TTL_MS` unless the credentials change. */
   async loggedIn(): Promise<boolean> {
-    if (this.seen && performance.now() - this.seen.at < LOGGED_IN_TTL_MS) return this.seen.loggedIn;
-    const generation = this.generation;
-    const { loggedIn: signed, email } = await this.status();
-    const loggedIn = Boolean(signed);
-    // a credential change while the cli ran made this answer stale: give it, do not keep it
-    if (generation === this.generation)
-      this.seen = {
-        loggedIn,
-        email: typeof email === "string" ? email : "",
-        at: performance.now(),
-      };
-    return loggedIn;
+    const cached: LoginCache | null = this.loginCache;
+    if (cached === null) return await this.checkLogin();
+    if (this.now() - cached.checkedAt >= LOGGED_IN_TTL_MS) {
+      void this.checkLogin().catch(keepStaleAnswer);
+    }
+    return cached.isLoggedIn;
   }
 
-  /** The address of the signed-in subscription as the last `loggedIn` found it; "" when it found none. */
   email(): string {
-    return this.seen?.email ?? "";
+    return this.loginCache?.email ?? "";
   }
 
-  /** The credentials changed: the kept `loggedIn` answer, and any still being fetched, no longer holds. */
+  private checkLogin(): Promise<boolean> {
+    if (this.pendingLogin !== null) return this.pendingLogin;
+    const check: Promise<boolean> = this.askLogin();
+    const settled = (): void => {
+      if (this.pendingLogin === check) this.pendingLogin = null;
+    };
+    this.pendingLogin = check;
+    void check.then(settled, settled);
+    return check;
+  }
+
+  private async askLogin(): Promise<boolean> {
+    const generation: number = this.credentialGeneration;
+    const { loggedIn, email } = await this.status();
+    const isLoggedIn: boolean = Boolean(loggedIn);
+    if (generation === this.credentialGeneration) {
+      this.loginCache = {
+        isLoggedIn,
+        email: typeof email === "string" ? email : "",
+        checkedAt: this.now(),
+      };
+    }
+    return isLoggedIn;
+  }
+
   private forgetLogin(): void {
-    this.seen = null;
-    this.generation++;
+    this.loginCache = null;
+    this.pendingLogin = null;
+    this.credentialGeneration++;
   }
 
-  /**
-   * Claude Code's own sign-in, in a window of its own: the human signs in to it there, and nothing of that sign-in passes
-   * through luxebots. Resolves with who is signed in once the window is closed; a second call closes the first one's.
-   */
   async signIn(): Promise<AuthStatus> {
-    const bin = this.cli.bin();
+    const bin: string = this.cli.bin();
     if (this.window) await stopProcessTree(this.window);
     mkdirSync(this.configDir, { recursive: true });
-    const env = { ...process.env, ...this.runEnv() };
-    const child = await this.openWindow(bin, LOGIN, { title: "Sign in to Claude Code", env });
+    const env: NodeJS.ProcessEnv = { ...process.env, ...this.runEnv() };
+    const child: ChildProcess = await this.openWindow(bin, [...LOGIN_ARGUMENTS], {
+      title: "Sign in to Claude Code",
+      env,
+    });
     this.window = child;
     await whenExited(child);
     if (this.window === child) this.window = null;
@@ -195,15 +192,14 @@ export class ClaudeAuth {
     return await this.status();
   }
 
-  /** The same sign-in as a line to type in a terminal, where luxebots cannot open a window for its human. */
   signInLine(): string {
-    const bin = this.cli.bin();
+    const bin: string = this.cli.bin();
+    const login: string = LOGIN_ARGUMENTS.join(" ");
     return process.platform === "win32"
-      ? `$env:CLAUDE_CONFIG_DIR = '${this.configDir}'; & '${bin}' ${LOGIN.join(" ")}`
-      : `CLAUDE_CONFIG_DIR='${this.configDir}' '${bin}' ${LOGIN.join(" ")}`;
+      ? `$env:CLAUDE_CONFIG_DIR = '${this.configDir}'; & '${bin}' ${login}`
+      : `CLAUDE_CONFIG_DIR='${this.configDir}' '${bin}' ${login}`;
   }
 
-  /** Sign out of whichever method is in use. */
   async logout(): Promise<string> {
     if (this.dropApiKey()) return "API key removed";
     const { output } = await this.run("auth", "logout");
@@ -211,10 +207,6 @@ export class ClaudeAuth {
     return output.trim() || "logged out";
   }
 
-  /**
-   * `claude <args>` to its end: its exit code and its output. Stopped after `cliTimeoutMs`.
-   * Async, so a missing program rejects like any failed run (`follow` catches it) instead of throwing.
-   */
   private async run(...args: string[]): Promise<{ code: number | null; output: string }> {
     return await runToEnd(this.cli.bin(), args, {
       env: { ...process.env, ...this.runEnv() },

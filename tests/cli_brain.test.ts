@@ -17,34 +17,23 @@ import {
 import { isAbort } from "../src/std/aio.ts";
 import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
 
-/**
- * What `CliBrain` does for every engine, once, over both of them: one fake program per engine
- * that logs what it was given and prints the events its script holds.
- */
-type Ev = Record<string, unknown>;
+type EngineLine = Record<string, unknown>;
 
 interface Engine {
   name: string;
   model: string;
   prefix: string;
-  /** the environment variable the engine's key travels in */
   keyEnv: string;
   keyName: string;
-  /** what its "not installed" refusal says */
   missing: RegExp;
-  /** the argv flag that carries the schema file */
   schemaFlag: string;
-  /** an engine that names these in its note too (the codex table says nothing of them) */
   webAndImages: boolean;
   make(dir: string, key: string | null, command?: string[]): Brain;
-  /** the prompt as the program received it on stdin */
   promptOf(stdin: string): string;
-  /** a conversation that started and ended with `text` as its answer */
-  answer(text: string): Ev[];
-  /** a conversation that started and then went quiet: no result */
-  quiet: Ev[];
-  /** a conversation that failed with `message` */
-  failed(message: string): Ev[];
+  answer(text: string): EngineLine[];
+  quiet: EngineLine[];
+  toolOutput(output: string): EngineLine[];
+  failed(message: string): EngineLine[];
 }
 
 const ENGINES: Engine[] = [
@@ -57,16 +46,28 @@ const ENGINES: Engine[] = [
     keyName: OPENAI_KEY,
     schemaFlag: "--output-schema",
     webAndImages: false,
-    promptOf: (stdin) => stdin,
-    make: (_dir, key, command) =>
+    promptOf: (stdin: string): string => stdin,
+    make: (_dir: string, key: string | null, command?: string[]): Brain =>
       new CodexBrain(tmpSecrets(key === null ? {} : { [OPENAI_KEY]: key }), command),
-    answer: (text) => [
+    answer: (text: string): EngineLine[] => [
       { type: "thread.started", thread_id: "T1" },
       { type: "item.completed", item: { id: "i1", type: "agent_message", text } },
       { type: "turn.completed", usage: {} },
     ],
     quiet: [{ type: "thread.started", thread_id: "T1" }],
-    failed: (message) => [
+    toolOutput: (output: string): EngineLine[] => [
+      { type: "thread.started", thread_id: "T1" },
+      {
+        type: "item.completed",
+        item: { type: "command_execution", command: "env", aggregated_output: output },
+      },
+      {
+        type: "item.completed",
+        item: { type: "mcp_tool_call", result: { content: [{ text: output }] } },
+      },
+      { type: "turn.completed", usage: {} },
+    ],
+    failed: (message: string): EngineLine[] => [
       { type: "thread.started", thread_id: "T1" },
       { type: "turn.failed", error: { message } },
     ],
@@ -80,17 +81,17 @@ const ENGINES: Engine[] = [
     keyName: GOOGLE_KEY,
     schemaFlag: "--json-schema",
     webAndImages: true,
-    promptOf: (stdin) => {
+    promptOf: (stdin: string): string => {
       assert.ok(stdin.endsWith("\n") && stdin.indexOf("\n") === stdin.length - 1, "one line");
       return JSON.parse(stdin).message.content;
     },
-    make: (dir, key, command) =>
+    make: (dir: string, key: string | null, command?: string[]): Brain =>
       new AntigravityBrain(
         path.join(dir, "home"),
         tmpSecrets(key === null ? {} : { [GOOGLE_KEY]: key }),
         command,
       ),
-    answer: (text) => [
+    answer: (text: string): EngineLine[] => [
       { event: "init", conversation_id: "C" },
       {
         event: "result",
@@ -98,14 +99,21 @@ const ENGINES: Engine[] = [
       },
     ],
     quiet: [{ event: "init", conversation_id: "C" }],
-    failed: (message) => [
+    toolOutput: (output: string): EngineLine[] => [
+      { event: "init", conversation_id: "C" },
+      {
+        event: "step_update",
+        step_update: { step_type: "tool", state: "DONE", tool_info: { output } },
+      },
+      { event: "result", result: { conversation_id: "C", status: "SUCCESS", usage: {} } },
+    ],
+    failed: (message: string): EngineLine[] => [
       { event: "init", conversation_id: "C" },
       { event: "result", result: { conversation_id: "C", status: "ERROR", error: message } },
     ],
   },
 ];
 
-/** A fake engine program: logs argv, stdin, cwd, its key and its schema file, then prints the events. */
 const FAKE = `
 const fs = require("node:fs");
 const stdin = fs.readFileSync(0, "utf8");
@@ -122,10 +130,9 @@ for (const line of fs.readFileSync(process.env.FAKE_EVENTS, "utf8").split("\\n")
 process.exit(Number(process.env.FAKE_EXIT ?? "0"));
 `;
 
-interface Log {
+interface ProgramLog {
   argv: string[];
   stdin: string;
-  /** the prompt inside it */
   prompt: string;
   cwd: string;
   key: string | null;
@@ -133,34 +140,30 @@ interface Log {
   schemaText: string | null;
 }
 
-interface Run {
-  brain: Brain;
-  dir: string;
-  log: () => Log;
-  ran: () => boolean;
-  /** the events the program prints from now on, raw lines allowed */
-  prints: (events: (Ev | string)[]) => void;
-  /** runs `request` with the environment of the fake program set */
-  go: (
-    request: Partial<BrainRequest>,
-    opts?: {
-      exit?: number;
-      stderr?: string;
-      trace?: (e: TraceEvent) => void;
-      signal?: AbortSignal;
-    },
-  ) => Promise<BrainResult>;
+interface RunOptions {
+  exit?: number;
+  stderr?: string;
+  trace?: (event: TraceEvent) => void;
+  signal?: AbortSignal;
 }
 
-/** An engine's brain over the fake program, with a key kept or none. */
-function rig(engine: Engine, key: string | null): Run {
+interface Rig {
+  brain: Brain;
+  dir: string;
+  log: () => ProgramLog;
+  ran: () => boolean;
+  prints: (events: (EngineLine | string)[]) => void;
+  start: (overrides: Partial<BrainRequest>, options?: RunOptions) => Promise<BrainResult>;
+}
+
+function rig(engine: Engine, key: string | null): Rig {
   const dir = tmpDir();
   const script = path.join(dir, "fake.js");
   const logFile = path.join(dir, "log.json");
   const eventsFile = path.join(dir, "events.jsonl");
   writeFileSync(script, FAKE, "utf8");
   const brain = engine.make(dir, key, [process.execPath, script]);
-  const request = (kw: Partial<BrainRequest>) =>
+  const request = (overrides: Partial<BrainRequest>): BrainRequest =>
     newBrainRequest({
       systemPrompt: "SYS",
       instruction: "INS",
@@ -168,89 +171,92 @@ function rig(engine: Engine, key: string | null): Run {
       model: engine.model,
       tools: ["Read"],
       claudeCode: false,
-      ...kw,
+      ...overrides,
     });
   return {
     brain,
     dir,
-    log: () => {
-      const raw = JSON.parse(readFileSync(logFile, "utf8")) as Log;
+    log: (): ProgramLog => {
+      const raw = JSON.parse(readFileSync(logFile, "utf8")) as ProgramLog;
       return { ...raw, prompt: engine.promptOf(raw.stdin) };
     },
-    ran: () => existsSync(logFile),
-    prints: (events) =>
+    ran: (): boolean => existsSync(logFile),
+    prints: (events: (EngineLine | string)[]): void =>
       writeFileSync(
         eventsFile,
-        events.map((e) => (typeof e === "string" ? e : JSON.stringify(e))).join("\n"),
+        events
+          .map((event) => (typeof event === "string" ? event : JSON.stringify(event)))
+          .join("\n"),
         "utf8",
       ),
-    go: (kw, opts = {}) =>
+    start: (overrides: Partial<BrainRequest>, options: RunOptions = {}): Promise<BrainResult> =>
       withEnv(
         {
           FAKE_LOG: logFile,
           FAKE_EVENTS: eventsFile,
           FAKE_SCHEMA_FLAG: engine.schemaFlag,
           FAKE_KEY_ENV: engine.keyEnv,
-          FAKE_EXIT: String(opts.exit ?? 0),
-          FAKE_STDERR: opts.stderr,
+          FAKE_EXIT: String(options.exit ?? 0),
+          FAKE_STDERR: options.stderr,
           [engine.keyEnv]: "ambient-key",
         },
-        () => brain.run(request(kw), opts.trace, opts.signal),
+        () => brain.run(request(overrides), options.trace, options.signal),
       ),
   };
 }
 
 const NOTE = /\(Unavailable on this engine: ([^)]*)\.\)/;
-const noteOf = (stdin: string) => stdin.match(NOTE)?.[1] ?? null;
+const noteOf = (stdin: string): string | null => stdin.match(NOTE)?.[1] ?? null;
 
 const recall = newHarnessTool({
   name: "recall",
   description: "d",
   schema: {},
-  handler: async () => "",
+  handler: async (): Promise<string> => "",
 });
 
 test("test_a_request_a_read_only_cli_engine_cannot_serve_is_refused_before_anything_runs", async () => {
   for (const engine of ENGINES) {
-    const r = rig(engine, null);
-    r.prints(engine.answer("x"));
+    const rigged = rig(engine, null);
+    rigged.prints(engine.answer("x"));
     const refused: [Partial<BrainRequest>, UnsupportedRequestError["reason"], RegExp][] = [
       [{ tools: ["Edit"] }, "writes", /read-only roles here; the role needs Edit/],
       [{ tools: ["Bash"] }, "writes", /needs Bash/],
       [{ tools: ["PowerShell"] }, "writes", /needs PowerShell/],
       [{ tools: ["Read", "Write"] }, "writes", /needs Write/],
-      [{ tools: ["Write", "Edit", "Read"] }, "writes", /needs Edit, Write/], // sorted
-      [{ readRoot: r.dir }, "read_root", /inside the repo/],
+      [{ tools: ["Write", "Edit", "Read"] }, "writes", /needs Edit, Write/],
+      [{ readRoot: rigged.dir }, "read_root", /inside the repo/],
       [{ trusted: false }, "untrusted", /reads/],
     ];
-    for (const [kw, reason, message] of refused) {
+    for (const [overrides, reason, message] of refused) {
       await assert.rejects(
-        r.go(kw),
-        (e) => {
+        rigged.start(overrides),
+        (error) => {
           assert.ok(
-            e instanceof UnsupportedRequestError && !(e instanceof BrainError),
+            error instanceof UnsupportedRequestError && !(error instanceof BrainError),
             engine.name,
           );
-          assert.equal(e.reason, reason, `${engine.name} ${JSON.stringify(kw)}`);
-          assert.ok(message.test(e.message), `${engine.name}: ${e.message}`);
-          assert.ok(e.message.includes(engine.name));
+          assert.equal(error.reason, reason, `${engine.name} ${JSON.stringify(overrides)}`);
+          assert.ok(message.test(error.message), `${engine.name}: ${error.message}`);
+          assert.ok(error.message.includes(engine.name));
           return true;
         },
-        `${engine.name} ${JSON.stringify(kw)}`,
+        `${engine.name} ${JSON.stringify(overrides)}`,
       );
     }
-    assert.ok(!r.ran(), `${engine.name} never ran`);
-    // a read-only tool set, and no tools at all, are served
+    assert.ok(!rigged.ran(), `${engine.name} never ran`);
     for (const tools of [["Read", "Grep", "Glob"], []]) {
-      assert.equal((await r.go({ tools })).isError, false, engine.name);
+      assert.equal((await rigged.start({ tools })).isError, false, engine.name);
     }
-    // its program is not on PATH: not retryable either
     await assert.rejects(
-      engine
-        .make(r.dir, null, [""])
-        .run(
-          newBrainRequest({ systemPrompt: "", instruction: "x", cwd: r.dir, model: engine.model }),
-        ),
+      engine.make(rigged.dir, null, [""]).run(
+        newBrainRequest({
+          systemPrompt: "",
+          instruction: "x",
+          cwd: rigged.dir,
+          model: engine.model,
+        }),
+      ),
       (e) =>
         e instanceof UnsupportedRequestError &&
         e.reason === "not_installed" &&
@@ -262,30 +268,31 @@ test("test_a_request_a_read_only_cli_engine_cannot_serve_is_refused_before_anyth
 
 test("test_the_system_prompt_goes_in_once_and_a_session_of_another_provider_is_no_resume", async () => {
   for (const engine of ENGINES) {
-    const r = rig(engine, null);
-    r.prints(engine.answer("x"));
-    await r.go({});
-    assert.ok(r.log().prompt.includes("SYS\n\nINS"), engine.name);
-    await r.go({ sessionId: `${engine.prefix}T9` });
-    // the thread holds the system prompt already: only the instruction goes in
-    assert.ok(!r.log().prompt.includes("SYS"), engine.name);
-    assert.ok(r.log().prompt.includes("INS"), engine.name);
-    assert.ok(r.log().argv.includes("T9") || r.log().argv.includes("--conversation"), engine.name);
-    for (const sid of ["claude-abc", "", "codex:T9", "openai", "google"]) {
-      await r.go({ sessionId: sid === "" ? null : sid });
-      assert.ok(r.log().prompt.includes("SYS\n\nINS"), `${engine.name} ${sid}`);
-      assert.ok(!r.log().argv.includes("T9"), `${engine.name} ${sid}`);
+    const rigged = rig(engine, null);
+    rigged.prints(engine.answer("x"));
+    await rigged.start({});
+    assert.ok(rigged.log().prompt.includes("SYS\n\nINS"), engine.name);
+    await rigged.start({ sessionId: `${engine.prefix}T9` });
+    assert.ok(!rigged.log().prompt.includes("SYS"), engine.name);
+    assert.ok(rigged.log().prompt.includes("INS"), engine.name);
+    assert.ok(
+      rigged.log().argv.includes("T9") || rigged.log().argv.includes("--conversation"),
+      engine.name,
+    );
+    for (const sessionId of ["claude-abc", "", "codex:T9", "openai", "google"]) {
+      await rigged.start({ sessionId: sessionId === "" ? null : sessionId });
+      assert.ok(rigged.log().prompt.includes("SYS\n\nINS"), `${engine.name} ${sessionId}`);
+      assert.ok(!rigged.log().argv.includes("T9"), `${engine.name} ${sessionId}`);
     }
-    // the folder of the run is the request's, and the program saw no key of the environment's
-    assert.equal(path.resolve(r.log().cwd), path.resolve(r.dir));
+    assert.equal(path.resolve(rigged.log().cwd), path.resolve(rigged.dir));
   }
 });
 
 test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_note", async () => {
-  const asks = async () => null;
+  const asks = async (): Promise<null> => null;
   const plain: Partial<BrainRequest>[] = [
     {},
-    { canUseTool: asks }, // yolo asks nothing
+    { canUseTool: asks },
     { model: "x", effort: "low", outputSchema: null, claudeCode: true, trusted: true },
   ];
   const named: [Partial<BrainRequest>, string][] = [
@@ -294,7 +301,12 @@ test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_no
       {
         functions: [
           recall,
-          newHarnessTool({ name: "lookup", description: "d", schema: {}, handler: async () => "" }),
+          newHarnessTool({
+            name: "lookup",
+            description: "d",
+            schema: {},
+            handler: async (): Promise<string> => "",
+          }),
         ],
       },
       "tools recall, lookup",
@@ -308,9 +320,9 @@ test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_no
     [{ maxBudgetUsd: 1 }, "maxBudgetUsd"],
     [{ sandbox: newSandboxPolicy({ allowedDomains: ["example.com"] }) }, "sandbox"],
     [{ cacheTtl: "1h" }, "cacheTtl"],
-    [{ steers: async () => null as never }, "steers"],
-    [{ beforeWrite: () => null }, "beforeWrite"],
-    [{ beforeStop: async () => null }, "beforeStop"],
+    [{ steers: async (): Promise<never> => null as never }, "steers"],
+    [{ beforeWrite: (): null => null }, "beforeWrite"],
+    [{ beforeStop: async (): Promise<null> => null }, "beforeStop"],
     [{ approval: "exec", canUseTool: asks }, "approval"],
     [
       {
@@ -321,9 +333,9 @@ test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_no
         maxBudgetUsd: 1,
         sandbox: newSandboxPolicy({ allowedDomains: ["example.com"] }),
         cacheTtl: "1h",
-        steers: async () => null as never,
-        beforeWrite: () => null,
-        beforeStop: async () => null,
+        steers: async (): Promise<never> => null as never,
+        beforeWrite: (): null => null,
+        beforeStop: async (): Promise<null> => null,
         approval: "exec",
       },
       "tools recall; subagents review; afterEdits; maxCalls; maxBudgetUsd; sandbox; cacheTtl; steers; beforeWrite; beforeStop; approval",
@@ -335,30 +347,32 @@ test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_no
   ];
   const pdf: Partial<BrainRequest> = { images: [{ mediaType: "application/pdf", data: "AA==" }] };
   for (const engine of ENGINES) {
-    const r = rig(engine, null);
-    r.prints(engine.answer("x"));
-    for (const kw of plain) {
-      await r.go(kw);
-      assert.equal(r.log().prompt, "SYS\n\nINS", `${engine.name} ${JSON.stringify(kw)}`);
-    }
-    for (const [kw, want] of named) {
-      await r.go(kw);
-      assert.equal(noteOf(r.log().prompt), want, `${engine.name} ${Object.keys(kw)}`);
-    }
-    await r.go(pdf);
-    assert.match(noteOf(r.log().prompt) ?? "", /^(PDFs|images)$/, engine.name); // none of them reads one
-    for (const [kw, want] of extra) {
-      await r.go(kw);
-      // an engine that has a web tool or takes images says so; the other says nothing of it
+    const rigged = rig(engine, null);
+    rigged.prints(engine.answer("x"));
+    for (const overrides of plain) {
+      await rigged.start(overrides);
       assert.equal(
-        noteOf(r.log().prompt),
+        rigged.log().prompt,
+        "SYS\n\nINS",
+        `${engine.name} ${JSON.stringify(overrides)}`,
+      );
+    }
+    for (const [overrides, want] of named) {
+      await rigged.start(overrides);
+      assert.equal(noteOf(rigged.log().prompt), want, `${engine.name} ${Object.keys(overrides)}`);
+    }
+    await rigged.start(pdf);
+    assert.match(noteOf(rigged.log().prompt) ?? "", /^(PDFs|images)$/, engine.name);
+    for (const [overrides, want] of extra) {
+      await rigged.start(overrides);
+      assert.equal(
+        noteOf(rigged.log().prompt),
         engine.webAndImages ? want : null,
         `${engine.name} ${want}`,
       );
     }
-    // a resumed turn names them too
-    await r.go({ maxCalls: 12, sessionId: `${engine.prefix}T9` });
-    assert.equal(noteOf(r.log().prompt), "maxCalls", engine.name);
+    await rigged.start({ maxCalls: 12, sessionId: `${engine.prefix}T9` });
+    assert.equal(noteOf(rigged.log().prompt), "maxCalls", engine.name);
   }
 });
 
@@ -366,26 +380,45 @@ test("test_a_kept_key_reaches_the_program_and_never_the_ambient_one_nor_any_text
   for (const engine of ENGINES) {
     const none = rig(engine, null);
     none.prints(engine.answer("x"));
-    await none.go({});
+    await none.start({});
     assert.equal(none.log().key, null, `${engine.name}: the ambient key is not passed on`);
 
     const kept = rig(engine, "k-secret");
     kept.prints(engine.answer("x"));
-    await kept.go({});
+    await kept.start({});
     assert.equal(kept.log().key, "k-secret", engine.name);
 
-    // a failed turn that quotes it shows it scrubbed, in the error and in the trace's result line
     kept.prints(engine.failed("bad key k-secret, k-secret"));
     const seen: TraceEvent[] = [];
-    const r = await kept.go({}, { trace: (e) => seen.push(e) });
-    assert.ok(r.isError);
-    assert.equal(r.error, "bad key [key], [key]", engine.name);
+    const rigged = await kept.start(
+      {},
+      {
+        trace: (event: TraceEvent): void => {
+          seen.push(event);
+        },
+      },
+    );
+    assert.ok(rigged.isError);
+    assert.equal(rigged.error, "bad key [key], [key]", engine.name);
     assert.equal(seen.at(-1)?.text, "bad key [key], [key]", engine.name);
 
-    // so does a program that quotes it and never starts a conversation
+    kept.prints(engine.toolOutput("KEY=k-secret"));
+    const traced: TraceEvent[] = [];
+    await kept.start(
+      {},
+      {
+        trace: (event: TraceEvent): void => {
+          traced.push(event);
+        },
+      },
+    );
+    const outputs = traced.filter((event) => event.kind === "tool_result");
+    assert.ok(outputs.length > 0, engine.name);
+    for (const event of outputs) assert.equal(event.text, "KEY=[key]", engine.name);
+
     kept.prints([]);
     await assert.rejects(
-      kept.go({}, { exit: 3, stderr: "no k-secret" }),
+      kept.start({}, { exit: 3, stderr: "no k-secret" }),
       (e) =>
         e instanceof BrainError &&
         e.message === `${engine.name} failed to start (exit 3): no [key]`,
@@ -396,37 +429,31 @@ test("test_a_kept_key_reaches_the_program_and_never_the_ambient_one_nor_any_text
 
 test("test_a_run_ends_in_a_result_an_error_result_or_a_brain_error_by_what_the_program_printed", async () => {
   for (const engine of ENGINES) {
-    const r = rig(engine, null);
-    // log lines among the events (not JSON, JSON that is no object) are skipped
-    r.prints(["starting...", "[1,2]", '"text"', "null", "", ...engine.answer("fine")]);
-    const ok = await r.go({});
+    const rigged = rig(engine, null);
+    rigged.prints(["starting...", "[1,2]", '"text"', "null", "", ...engine.answer("fine")]);
+    const ok = await rigged.start({});
     assert.deepEqual([ok.text, ok.isError, ok.error], ["fine", false, null], engine.name);
     assert.ok(ok.sessionId.startsWith(engine.prefix), engine.name);
-    // no trace given: still fine
-    // a conversation with no result: the stderr tail is the error, whatever the exit code
-    r.prints(engine.quiet);
-    const quiet = await r.go({}, { exit: 3, stderr: "boom" });
+    rigged.prints(engine.quiet);
+    const quiet = await rigged.start({}, { exit: 3, stderr: "boom" });
     assert.ok(quiet.isError, engine.name);
     assert.equal(quiet.error, "boom", engine.name);
-    // only the end of a long stderr is kept (800 characters), trimmed
-    const long = await r.go({}, { stderr: `${"a".repeat(1000)}END  \n` });
+    const long = await rigged.start({}, { stderr: `${"a".repeat(1000)}END  \n` });
     assert.equal(long.error?.length, 800, engine.name);
     assert.ok(long.error?.endsWith("END"), engine.name);
-    // nothing said at all and an exit: the program never started
-    r.prints([]);
+    rigged.prints([]);
     await assert.rejects(
-      r.go({}, { exit: 2 }),
+      rigged.start({}, { exit: 2 }),
       (e) => e instanceof BrainError && /failed to start \(exit 2\)/.test(e.message),
       engine.name,
     );
-    // a program that cannot be launched at all
-    const gone = engine.make(r.dir, null, [path.join(r.dir, "no-such-program")]);
+    const gone = engine.make(rigged.dir, null, [path.join(rigged.dir, "no-such-program")]);
     await assert.rejects(
       gone.run(
         newBrainRequest({
           systemPrompt: "",
           instruction: "x",
-          cwd: r.dir,
+          cwd: rigged.dir,
           model: engine.model,
           claudeCode: false,
         }),
@@ -443,18 +470,24 @@ test("test_a_run_ends_in_a_result_an_error_result_or_a_brain_error_by_what_the_p
 test("test_a_schema_run_hands_the_schema_over_in_a_file_that_is_gone_after_and_parses_the_answer", async () => {
   const schema = { type: "object", properties: { verdict: { type: "string" } } };
   for (const engine of ENGINES) {
-    const r = rig(engine, null);
+    const rigged = rig(engine, null);
     const out = { verdict: "ok", notes: ["a", "é Việt"] };
-    r.prints(engine.answer(JSON.stringify(out)));
+    rigged.prints(engine.answer(JSON.stringify(out)));
     const seen: TraceEvent[] = [];
-    const ok = await r.go({ outputSchema: schema }, { trace: (e) => seen.push(e) });
+    const ok = await rigged.start(
+      { outputSchema: schema },
+      {
+        trace: (event: TraceEvent): void => {
+          seen.push(event);
+        },
+      },
+    );
     assert.deepEqual(ok.structured, out, engine.name);
-    assert.equal(r.log().schemaText, JSON.stringify(schema), engine.name);
+    assert.equal(rigged.log().schemaText, JSON.stringify(schema), engine.name);
     assert.ok(
-      r.log().schema && !existsSync(r.log().schema as string),
+      rigged.log().schema && !existsSync(rigged.log().schema as string),
       `${engine.name}: tmp removed`,
     );
-    // the answer is not traced as text, the result line shows the structure
     assert.deepEqual(
       seen.map((e) => e.kind),
       ["result"],
@@ -462,17 +495,15 @@ test("test_a_schema_run_hands_the_schema_over_in_a_file_that_is_gone_after_and_p
     );
     assert.ok(seen[0].text.includes("verdict: ok"), engine.name);
 
-    // not JSON: an error naming the engine, with the start of the text only
     const prose = "prose ".repeat(100);
-    r.prints(engine.answer(prose));
-    const bad = await r.go({ outputSchema: schema });
+    rigged.prints(engine.answer(prose));
+    const bad = await rigged.start({ outputSchema: schema });
     assert.ok(bad.isError, engine.name);
     assert.ok(bad.error?.startsWith(`${engine.name} returned no JSON: prose prose`), engine.name);
     assert.ok((bad.error?.length ?? 0) < prose.length, engine.name);
 
-    // no schema asked: the text is plain and nothing is parsed
-    r.prints(engine.answer("{}"));
-    const plain = await r.go({});
+    rigged.prints(engine.answer("{}"));
+    const plain = await rigged.start({});
     assert.deepEqual([plain.structured, plain.text], [null, "{}"], engine.name);
   }
 });
@@ -494,16 +525,14 @@ test("test_an_abort_before_or_during_a_run_rejects_with_an_abort_error_and_the_p
       model: engine.model,
       claudeCode: false,
     });
-    // already aborted: never started
     await assert.rejects(
       brain.run(request, undefined, AbortSignal.abort()),
       (e) => isAbort(e),
       engine.name,
     );
-    // aborted while the program is quiet
-    const ac = new AbortController();
-    const run = brain.run(request, undefined, ac.signal);
-    setTimeout(() => ac.abort(), 300);
+    const controller = new AbortController();
+    const run = brain.run(request, undefined, controller.signal);
+    setTimeout(() => controller.abort(), 300);
     await assert.rejects(run, (e) => isAbort(e), engine.name);
   }
 });

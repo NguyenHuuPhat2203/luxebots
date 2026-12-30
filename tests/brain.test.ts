@@ -13,6 +13,8 @@ import {
 } from "../src/brains/brain.ts";
 import { openaiRoute } from "../src/brains/codex.ts";
 import {
+  type BrainRequest,
+  type BrainResult,
   newBrainRequest,
   newBrainResult,
   type RunCost,
@@ -22,16 +24,14 @@ import { isAbort } from "../src/std/aio.ts";
 
 test("test_a_fake_brain_answers_in_order_traces_each_result_records_requests_and_stops_for_an_abort_or_when_dry", async () => {
   {
-    // a fake brain given an aborted signal rejects and records nothing
     const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "hi" }));
     const ask = newBrainRequest({ systemPrompt: "", instruction: "x", cwd: "." });
     await assert.rejects(brain.run(ask, undefined, AbortSignal.abort()), (e) => isAbort(e));
     assert.deepEqual(brain.requests, []);
-    assert.equal((await brain.run(ask)).text, "hi"); // the scripted result was not spent
+    assert.equal((await brain.run(ask)).text, "hi");
   }
 
   {
-    // a fake brain answers in order traces each result and says when it ran dry
     const brain = new FakeBrain(
       newBrainResult({ sessionId: "1", text: "first" }),
       newBrainResult({ sessionId: "2", text: "", structured: { a: 1 } }),
@@ -39,7 +39,7 @@ test("test_a_fake_brain_answers_in_order_traces_each_result_records_requests_and
     brain.queue(newBrainResult({ sessionId: "3", text: "late" }));
     const ask = newBrainRequest({ systemPrompt: "", instruction: "x", cwd: "." });
     const seen: TraceEvent[] = [];
-    const got = [];
+    const got: BrainResult[] = [];
     for (let i = 0; i < 3; i++)
       got.push(await brain.run({ ...ask, instruction: `q${i}` }, (e) => seen.push(e)));
     assert.deepEqual(
@@ -50,7 +50,7 @@ test("test_a_fake_brain_answers_in_order_traces_each_result_records_requests_and
       seen.map((e) => [e.kind, e.text]),
       [
         ["result", "first"],
-        ["result", "{'a': 1}"], // no text: the structure, as Python shows it
+        ["result", "{'a': 1}"],
         ["result", "late"],
       ],
     );
@@ -62,23 +62,20 @@ test("test_a_fake_brain_answers_in_order_traces_each_result_records_requests_and
       brain.run(ask),
       (e) => e instanceof BrainError && /no scripted result/.test(e.message),
     );
-    assert.equal(brain.requests.length, 4); // the one nobody answered is logged too
+    assert.equal(brain.requests.length, 4);
   }
 });
 
 test("test_a_run_cost_is_counted_rounded_and_worded_as_python_would", () => {
   {
-    // cost line rounds like python where a tie goes to the even digit
-    const line = (tokens: number, costUsd = 0.04) =>
+    const line = (tokens: number, costUsd: number = 0.04): string =>
       costLine({ costUsd, tokens, durationMs: 3999 });
     assert.equal(line(1200), "$0.040  1.2k tok  3s");
-    // exact binary ties: Python's round() takes the even digit, toFixed the upper one
     assert.equal(line(1250), "$0.040  1.2k tok  3s");
     assert.equal(line(2250), "$0.040  2.2k tok  3s");
     assert.equal(line(750), "$0.040  0.8k tok  3s");
     assert.equal(line(1750), "$0.040  1.8k tok  3s");
     assert.equal(line(0, 0.0625), "$0.062  0.0k tok  3s");
-    // not ties in binary: the digit after is what the double really holds
     assert.equal(line(1150), "$0.040  1.1k tok  3s");
     assert.equal(line(1350), "$0.040  1.4k tok  3s");
     assert.equal(line(0, 0.0025), "$0.003  0.0k tok  3s");
@@ -87,7 +84,6 @@ test("test_a_run_cost_is_counted_rounded_and_worded_as_python_would", () => {
   }
 
   {
-    // the result event shows what a run has to say else its cost line
     const cost: RunCost = {
       costUsd: 0.5,
       tokens: 2000,
@@ -104,7 +100,6 @@ test("test_a_run_cost_is_counted_rounded_and_worded_as_python_would", () => {
   }
 
   {
-    // the run cost counts every kind of token and keeps a window only when given
     const usage = {
       input: 1,
       cacheRead: 20,
@@ -115,7 +110,7 @@ test("test_a_run_cost_is_counted_rounded_and_worded_as_python_would", () => {
     };
     assert.deepEqual(runCost(usage, 0.25, 900, true), {
       costUsd: 0.25,
-      tokens: 50321, // the 1 h write is a part of cache_write: not counted twice
+      tokens: 50321,
       durationMs: 900,
       contextTokens: 7,
       outputTokens: 50000,
@@ -128,17 +123,17 @@ test("test_a_run_cost_is_counted_rounded_and_worded_as_python_would", () => {
 
 test("test_by_model_sends_a_request_to_the_provider_its_model_names_and_never_across_sessions", async () => {
   const dir = ".";
-  const ask = (model: string, sessionId: string | null) =>
+  const ask = (model: string, sessionId: string | null): BrainRequest =>
     newBrainRequest({ systemPrompt: "", instruction: "x", cwd: dir, model, sessionId });
   const ok = newBrainResult({ sessionId: "s", text: "" });
   const main = new FakeBrain(ok, ok, ok, ok);
-  const cx = new FakeBrain(ok, ok);
-  const gm = new FakeBrain(ok, ok);
-  const brain = new ByModel(main, [openaiRoute(cx), googleRoute(gm)]);
+  const codex = new FakeBrain(ok, ok);
+  const google = new FakeBrain(ok, ok);
+  const brain = new ByModel(main, [openaiRoute(codex), googleRoute(google)]);
   for (const [model, session] of [
-    ["opus", "openai:T1"], // another provider's thread: dropped
-    ["opus", "claude-1"], // its own: kept
-    ["opus", ""], // none: stays none
+    ["opus", "openai:T1"],
+    ["opus", "claude-1"],
+    ["opus", ""],
     ["openai", "claude-1"],
     ["openai/m", "openai:T1"],
     ["google", "openai:T1"],
@@ -152,19 +147,18 @@ test("test_by_model_sends_a_request_to_the_provider_its_model_names_and_never_ac
     [null, "claude-1", null, null],
   );
   assert.deepEqual(
-    cx.requests.map((r) => r.sessionId),
+    codex.requests.map((r) => r.sessionId),
     [null, "openai:T1"],
   );
   assert.deepEqual(
-    gm.requests.map((r) => r.sessionId),
+    google.requests.map((r) => r.sessionId),
     [null, "google:G1"],
   );
   assert.deepEqual(
-    cx.requests.map((r) => r.model),
+    codex.requests.map((r) => r.model),
     ["openai", "openai/m"],
   );
 
-  // a provider that is not on this server: a refusal no retry can change
   for (const [route, name] of [
     [openaiRoute(null), "OpenAI"],
     [googleRoute(null), "Google"],
@@ -179,9 +173,8 @@ test("test_by_model_sends_a_request_to_the_provider_its_model_names_and_never_ac
         e.message === `${name} is not available on this server`,
     );
   }
-  // a trace and an abort go through to the provider
   const seen: TraceEvent[] = [];
-  gm.queue(ok);
+  google.queue(ok);
   await brain.run(ask("google", null), (e) => seen.push(e));
   assert.deepEqual(
     seen.map((e) => e.kind),
@@ -216,12 +209,11 @@ test("test_a_shaped_brain_reshapes_every_request_and_words_the_refusals_it_gets"
       e.reason === "not_served" &&
       e.message === "project: OpenAI is not available on this server",
   );
-  // any other failure passes through as it is
   const boom = new Shaped(
     new FakeBrain(),
     (r) => r,
     (u) => u,
-  ); // nothing scripted: a BrainError
+  );
   await assert.rejects(
     boom.run(newBrainRequest({ systemPrompt: "", instruction: "x", cwd: "." })),
     (e) => e instanceof BrainError && !(e instanceof UnsupportedRequestError),

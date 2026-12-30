@@ -1,11 +1,3 @@
-/**
- * The `openai` provider: OpenAI's models through the Codex CLI, `codex exec --json`, one process
- * per request. Read-only roles only (it reviews, Claude writes): it runs in Codex's read-only
- * sandbox and refuses a request that needs to write files or run commands. Signed in one of two
- * ways: `openai.api_key` in the home's `Secrets` (`/login openai api-key <key>`), handed to the
- * child as `CODEX_API_KEY`; without one, the ChatGPT subscription the Codex CLI itself signed
- * in (`~/.codex`), which luxebots never reads.
- */
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -22,51 +14,53 @@ import { which } from "../std/compat.ts";
 import {
   type Brain,
   BrainError,
+  type ClippedText,
   clipText,
   type ProviderRoute,
   TRACE_SNIPPET_CHARS,
+  toolResultInput,
 } from "./brain.ts";
 import {
   CliBrain,
+  cliRoute,
   conclude,
   type Engine,
   type Fold,
+  isFamilyModel,
+  keyScrubber,
   type Launch,
+  namedModel,
+  type ProcessEnd,
   type ProcessPlan,
   parseEvent,
   READ_ONLY_NOTES,
-  scrubbing,
 } from "./cli.ts";
 
-/** Its sessions' prefix (`openai:<thread>`) and its models' (`openai/<name>`). */
-const PREFIX = "openai:";
-const MODEL = "openai/";
-/** The store's name for the key. */
-export const OPENAI_KEY = "openai.api_key";
+const SESSION_PREFIX = "openai:";
+export const OPENAI_KEY: string = "openai.api_key";
+const PROMPT_FROM_STDIN = "-";
 
-/** `openai` = Codex's default model; `openai/<name>` picks the model `<name>`. */
 export function isOpenAI(model: string): boolean {
-  return model === "openai" || model.startsWith(MODEL);
+  return isFamilyModel("openai", model);
 }
 
-/** An MCP call's arguments (an object, or JSON text of one) as the `input` of its `tool_use`; null when they are neither. */
-function argsOf(arguments_: unknown): Record<string, unknown> | null {
-  let a = arguments_;
-  if (typeof a === "string") {
+function mcpArgumentsOf(rawArguments: unknown): Record<string, unknown> | null {
+  let parsed: unknown = rawArguments;
+  if (typeof parsed === "string") {
     try {
-      a = JSON.parse(a);
+      parsed = JSON.parse(parsed);
     } catch {
       return null;
     }
   }
-  return a !== null && typeof a === "object" && !Array.isArray(a)
-    ? (a as Record<string, unknown>)
+  return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+    ? { ...parsed }
     : null;
 }
 
 const ENGINE: Engine = {
   name: "codex",
-  prefix: PREFIX,
+  prefix: SESSION_PREFIX,
   notInstalled: "codex: the codex CLI is not installed (not on PATH)",
   untrusted: "codex reads the whole machine and does what a repo's files say",
   notes: READ_ONLY_NOTES,
@@ -75,56 +69,60 @@ const ENGINE: Engine = {
 export class CodexBrain extends CliBrain {
   private readonly secrets: Secrets;
 
-  /** `secrets`: where `openai.api_key` is kept (none kept: the Codex CLI's own sign-in). */
   constructor(secrets: Secrets, command?: string[]) {
     super(ENGINE, command ?? [which("codex") ?? ""]);
     this.secrets = secrets;
   }
 
-  protected override plan({ request, resume, prompt, tmp, trace }: Launch): ProcessPlan {
-    // the key, when one is kept, wins over the CLI's own sign-in; without one, never a stray env key
-    const { CODEX_API_KEY: _, ...env } = process.env;
-    const key = this.secrets.get(OPENAI_KEY);
-    const scrub = scrubbing(key);
+  protected override plan(launch: Launch): ProcessPlan {
+    const { CODEX_API_KEY: _ambientKey, ...env } = process.env;
+    const key: string | null = this.secrets.get(OPENAI_KEY);
     return {
-      argv: this.argv(request, resume, tmp),
+      argv: this.argv(launch),
       env: key === null ? env : { ...env, CODEX_API_KEY: key },
-      stdin: prompt,
-      scrub,
-      run: new CodexFold(request.outputSchema !== null, trace, scrub),
+      stdin: launch.prompt,
+      scrub: keyScrubber(key),
+      fold: new CodexFold(launch.request.outputSchema !== null, launch.trace),
     };
   }
 
-  private argv(request: BrainRequest, resume: string | null, tmp: string): string[] {
-    const argv = [...this.command, "exec"];
-    if (resume) argv.push("resume"); // resume takes no -s / -C: sandbox by -c, directory by cwd
-    // Never the user's own config.toml (its MCP servers, its sandbox): login stays theirs.
+  private argv({ request, resumeId, scratchDirectory }: Launch): string[] {
+    const argv: string[] = [...this.command, "exec"];
+    if (resumeId) argv.push("resume");
     argv.push("--json", "--skip-git-repo-check", "--ignore-user-config");
-    argv.push(...(resume ? ["-c", 'sandbox_mode="read-only"'] : ["-s", "read-only"]));
-    if (!resume) argv.push("-C", request.cwd);
-    if (request.model.startsWith(MODEL)) argv.push("-m", request.model.slice(MODEL.length));
-    argv.push(
-      "-c",
-      `model_reasoning_effort="${request.effort === "max" ? "xhigh" : request.effort}"`,
-    );
-    if (request.outputSchema !== null) {
-      const schema = path.join(tmp, "schema.json");
-      writeFileSync(schema, JSON.stringify(request.outputSchema), "utf8");
-      argv.push("--output-schema", schema);
-    }
-    const pictures = request.images.filter((i) => i.mediaType !== PDF); // `notes` says that a PDF is not read
-    pictures.forEach((img, i) => {
-      const ext = img.mediaType.slice(img.mediaType.lastIndexOf("/") + 1) || "png";
-      const file = path.join(tmp, `image${i}.${ext}`);
-      writeFileSync(file, Buffer.from(img.data, "base64"));
-      argv.push("-i", file);
-    });
-    if (resume) argv.push(resume);
-    return [...argv, "-"]; // the prompt on stdin: argv is short on Windows
+    argv.push(...(resumeId ? ["-c", 'sandbox_mode="read-only"'] : ["-s", "read-only"]));
+    if (!resumeId) argv.push("-C", request.cwd);
+    const model: string | null = namedModel("openai", request.model);
+    if (model !== null) argv.push("-m", model);
+    const effort: string = request.effort === "max" ? "xhigh" : request.effort;
+    argv.push("-c", `model_reasoning_effort="${effort}"`);
+    argv.push(...schemaArguments(request, scratchDirectory));
+    argv.push(...imageArguments(request, scratchDirectory));
+    if (resumeId) argv.push(resumeId);
+    return [...argv, PROMPT_FROM_STDIN];
   }
 }
 
-/** The JSONL events of `codex exec --json`, as far as a run reads them. */
+function schemaArguments(request: BrainRequest, scratchDirectory: string): string[] {
+  if (request.outputSchema === null) return [];
+  const schema: string = path.join(scratchDirectory, "schema.json");
+  writeFileSync(schema, JSON.stringify(request.outputSchema), "utf8");
+  return ["--output-schema", schema];
+}
+
+function imageArguments(request: BrainRequest, scratchDirectory: string): string[] {
+  const pictures: BrainRequest["images"] = request.images.filter(
+    (attachment) => attachment.mediaType !== PDF,
+  );
+  return pictures.flatMap((picture, index) => {
+    const extension: string =
+      picture.mediaType.slice(picture.mediaType.lastIndexOf("/") + 1) || "png";
+    const file: string = path.join(scratchDirectory, `image${index}.${extension}`);
+    writeFileSync(file, Buffer.from(picture.data, "base64"));
+    return ["-i", file];
+  });
+}
+
 interface CodexEvent {
   type?: string;
   thread_id?: string;
@@ -151,107 +149,118 @@ interface CodexItem {
 }
 
 type Phase = "started" | "completed";
-type Took = () => { durationMs?: number };
-/** What an item of one kind shows in one phase: `took` is how long since it started (once). */
-type Show = (item: CodexItem, call: string | null, took: Took) => void;
 
-/** Folds the JSONL events of one run into a result, tracing the visible ones. */
+interface ItemSeen {
+  readonly item: CodexItem;
+  readonly call: string | null;
+  readonly durationMs: number | undefined;
+}
+
+type Show = (seen: ItemSeen) => void;
+
+interface ToolUse {
+  readonly tool: string;
+  readonly call: string | null;
+  readonly text: string;
+  readonly input: Record<string, unknown> | null;
+}
+
+function usageOf(usage: NonNullable<CodexEvent["usage"]>): Usage {
+  const cached: number = usage.cached_input_tokens || 0;
+  return {
+    input: (usage.input_tokens || 0) - cached,
+    cacheRead: cached,
+    cacheWrite: 0,
+    cacheWrite1h: 0,
+    output: usage.output_tokens || 0,
+    context: 0,
+  };
+}
+
 class CodexFold implements Fold {
   private thread: string | null = null;
-  private text = "";
+  private text: string = "";
   private failed: string | null = null;
-  private lastError = "";
-  private done = false;
-  private usage: Usage | null = null; // null: no turn completed
+  private lastTransientError: string = "";
+  private isTurnCompleted: boolean = false;
+  private usage: Usage | null = null;
   private readonly trace: TraceListener;
-  private readonly began = new Map<string, number>(); // call -> when its item started (no clock in the item)
-  private readonly structured: boolean;
-  private readonly scrub: (text: string) => string;
+  private readonly startedAt: Map<string, number> = new Map();
+  private readonly isStructured: boolean;
 
-  constructor(
-    structured: boolean,
-    trace: TraceListener | undefined,
-    scrub: (text: string) => string,
-  ) {
-    this.structured = structured;
-    this.trace = trace ?? (() => undefined);
-    this.scrub = scrub;
+  constructor(isStructured: boolean, trace: TraceListener | undefined) {
+    this.isStructured = isStructured;
+    this.trace = trace ?? ((): void => {});
   }
 
   feed(line: string): void {
-    const e = parseEvent<CodexEvent>(line);
-    if (e === null) return; // a log line among the events
-    const kind = e.type;
+    const event: CodexEvent | null = parseEvent<CodexEvent>(line);
+    if (event === null) return;
+    const kind: string | undefined = event.type;
     if (kind === "thread.started") {
-      this.thread = e.thread_id ?? null;
+      this.thread = event.thread_id ?? null;
     } else if (kind === "error") {
-      this.lastError = this.scrub(e.message || ""); // "Reconnecting..." is not a failure
+      this.lastTransientError = event.message || "";
     } else if (kind === "turn.failed") {
-      this.failed = this.scrub(e.error?.message || "") || this.lastError || "failed";
+      this.failed = event.error?.message || this.lastTransientError || "failed";
     } else if (kind === "turn.completed") {
-      this.done = true;
-      const u = e.usage ?? {};
-      const cached = u.cached_input_tokens || 0;
-      this.usage = {
-        input: (u.input_tokens || 0) - cached,
-        cacheRead: cached,
-        cacheWrite: 0,
-        cacheWrite1h: 0,
-        output: u.output_tokens || 0,
-        context: 0,
-      };
-    } else if (kind === "item.started" || kind === "item.completed") {
-      this.item(kind === "item.completed", e.item ?? {});
+      this.isTurnCompleted = true;
+      this.usage = usageOf(event.usage ?? {});
+    } else if (kind === "item.started") {
+      this.showItem("started", event.item ?? {});
+    } else if (kind === "item.completed") {
+      this.showItem("completed", event.item ?? {});
     }
   }
 
-  /** What each kind of item shows when it starts and when it completes; a kind or a phase not here shows nothing. */
-  private readonly items: Readonly<Record<string, Partial<Record<Phase, Show>>>> = {
-    agent_message: { completed: (item) => this.say(item) },
-    reasoning: { completed: (item) => this.think(item) },
+  private readonly shows: Readonly<Record<string, Partial<Record<Phase, Show>>>> = {
+    agent_message: { completed: ({ item }: ItemSeen): void => this.say(item) },
+    reasoning: { completed: ({ item }: ItemSeen): void => this.think(item) },
     command_execution: {
-      started: (item, call) => this.commandStarted(item, call),
-      completed: (item, call, took) => this.commandDone(item, call, took),
+      started: ({ item, call }: ItemSeen): void => this.commandStarted(item, call),
+      completed: (seen: ItemSeen): void => this.commandDone(seen),
     },
     mcp_tool_call: {
-      started: (item, call) =>
-        this.use(`${item.server}.${item.tool}`, call, {
+      started: ({ item, call }: ItemSeen): void =>
+        this.use({
+          tool: `${item.server}.${item.tool}`,
+          call,
           text: String(item.arguments || "").slice(0, TRACE_SNIPPET_CHARS),
-          input: argsOf(item.arguments),
+          input: mcpArgumentsOf(item.arguments),
         }),
-      completed: (item, call, took) => this.mcpDone(item, call, took),
+      completed: (seen: ItemSeen): void => this.mcpDone(seen),
     },
     web_search: {
-      started: (item, call) =>
-        this.use("WebSearch", call, {
-          text: item.query || "",
-          input: { query: item.query || "" },
-        }),
-      completed: (_item, call, took) => this.resulted("WebSearch", call, took),
+      started: ({ item, call }: ItemSeen): void => {
+        const query: string = item.query || "";
+        this.use({ tool: "WebSearch", call, text: query, input: { query } });
+      },
+      completed: (seen: ItemSeen): void => this.finished("WebSearch", seen),
     },
     file_change: {
-      started: (item, call) => {
-        const files = (item.changes ?? []).map((c) => c.path ?? "").join(", ");
-        this.use("FileChange", call, { text: files, input: { path: files } });
+      started: ({ item, call }: ItemSeen): void => {
+        const files: string = (item.changes ?? []).map((change) => change.path ?? "").join(", ");
+        this.use({ tool: "FileChange", call, text: files, input: { path: files } });
       },
-      completed: (_item, call, took) => this.resulted("FileChange", call, took),
+      completed: (seen: ItemSeen): void => this.finished("FileChange", seen),
     },
   };
 
-  private item(completed: boolean, item: CodexItem): void {
-    const call = item.id ?? null;
-    const took = (): { durationMs?: number } => {
-      const t0 = call === null ? undefined : this.began.get(call);
-      if (call !== null) this.began.delete(call);
-      return t0 === undefined ? {} : { durationMs: Math.round(performance.now() - t0) };
-    };
-    if (!completed && call !== null) this.began.set(call, performance.now());
-    this.items[item.type ?? ""]?.[completed ? "completed" : "started"]?.(item, call, took);
+  private showItem(phase: Phase, item: CodexItem): void {
+    const call: string | null = item.id ?? null;
+    let durationMs: number | undefined;
+    if (call !== null && phase === "started") this.startedAt.set(call, performance.now());
+    if (call !== null && phase === "completed") {
+      const started: number | undefined = this.startedAt.get(call);
+      this.startedAt.delete(call);
+      if (started !== undefined) durationMs = Math.round(performance.now() - started);
+    }
+    this.shows[item.type ?? ""]?.[phase]?.({ item, call, durationMs });
   }
 
   private say(item: CodexItem): void {
     this.text = item.text || "";
-    if (!this.structured && this.text.trim() !== "") {
+    if (!this.isStructured && this.text.trim() !== "") {
       this.trace(newTraceEvent({ kind: "text", text: this.text }));
     }
   }
@@ -261,36 +270,32 @@ class CodexFold implements Fold {
     this.trace(newTraceEvent({ kind: "text", text: item.text || "", input: { thinking: true } }));
   }
 
-  /** A `tool_use` line for `tool`. */
-  private use(
-    tool: string,
-    call: string | null,
-    shown: { text: string; input: Record<string, unknown> | null },
-  ): void {
-    this.trace(newTraceEvent({ kind: "tool_use", tool, call, ...shown }));
+  private use(toolUse: ToolUse): void {
+    this.trace(newTraceEvent({ kind: "tool_use", ...toolUse }));
   }
 
-  /** The `tool_result` line of a tool with nothing to show but how long it took. */
-  private resulted(tool: string, call: string | null, took: Took): void {
-    this.trace(newTraceEvent({ kind: "tool_result", text: "", input: took(), call, tool }));
+  private finished(tool: string, { call, durationMs }: ItemSeen): void {
+    const input: Record<string, unknown> = durationMs === undefined ? {} : { durationMs };
+    this.trace(newTraceEvent({ kind: "tool_result", text: "", input, call, tool }));
   }
 
   private commandStarted(item: CodexItem, call: string | null): void {
-    this.use("Bash", call, {
-      text: item.command || "",
-      input: { command: item.command || "" },
-    });
+    const command: string = item.command || "";
+    this.use({ tool: "Bash", call, text: command, input: { command } });
   }
 
-  private commandDone(item: CodexItem, call: string | null, took: Took): void {
-    const whole = String(item.aggregated_output || "").trim();
-    const { text, ...clip } = clipText(whole, "tail");
-    const view = viewOf(item.command || "", whole);
-    const input = {
-      ...(item.exit_code != null && item.exit_code !== 0 ? { isError: true } : {}),
-      ...(item.exit_code != null ? { exitCode: item.exit_code } : {}),
-      ...took(),
-      ...clip,
+  private commandDone({ item, call, durationMs }: ItemSeen): void {
+    const whole: string = String(item.aggregated_output || "").trim();
+    const { text, ...clipped }: ClippedText = clipText(whole, "tail");
+    const view: ReturnType<typeof viewOf> = viewOf(item.command || "", whole);
+    const exitCode: number | null = item.exit_code ?? null;
+    const input: Record<string, unknown> = {
+      ...toolResultInput({
+        isFailed: exitCode !== null && exitCode !== 0,
+        durationMs,
+        clipped,
+      }),
+      ...(exitCode === null ? {} : { exitCode }),
       ...(view === null ? {} : { view }),
     };
     this.trace(
@@ -304,53 +309,54 @@ class CodexFold implements Fold {
     );
   }
 
-  private mcpDone(item: CodexItem, call: string | null, took: Took): void {
-    const said = (item.result?.content ?? [])
-      .map((p) => p.text ?? "")
+  private mcpDone({ item, call, durationMs }: ItemSeen): void {
+    const said: string = (item.result?.content ?? [])
+      .map((part) => part.text ?? "")
       .filter(Boolean)
       .join("\n");
-    const failed = item.error != null;
-    const { text, ...clip } = clipText(failed ? (item.error?.message ?? "") : said, "head");
-    const input = { ...(failed ? { isError: true } : {}), ...took(), ...clip };
-    const tool = `${item.server}.${item.tool}`;
+    const isFailed: boolean = item.error != null;
+    const { text, ...clipped }: ClippedText = clipText(
+      isFailed ? (item.error?.message ?? "") : said,
+      "head",
+    );
+    const input: Record<string, unknown> = toolResultInput({ isFailed, durationMs, clipped });
+    const tool: string = `${item.server}.${item.tool}`;
     this.trace(newTraceEvent({ kind: "tool_result", text, input, call, tool }));
   }
 
-  finish(code: number | null, tail: string, ms: number): BrainResult {
+  finish({ exitCode, stderrTail, durationMs }: ProcessEnd): BrainResult {
     if (this.thread === null) {
-      throw new BrainError(`codex failed to start (exit ${code}): ${this.lastError || tail}`);
+      throw new BrainError(
+        `codex failed to start (exit ${exitCode}): ${this.lastTransientError || stderrTail}`,
+      );
     }
-    let error = this.failed;
-    if (error === null && !this.done) {
-      error = this.lastError || tail || `codex exited with code ${code} without a result`;
+    let error: string | null = this.failed;
+    if (error === null && !this.isTurnCompleted) {
+      error =
+        this.lastTransientError ||
+        stderrTail ||
+        `codex exited with code ${exitCode} without a result`;
     }
     let structured: unknown = null;
-    if (error === null && this.structured) {
+    if (error === null && this.isStructured) {
       try {
         structured = JSON.parse(this.text);
       } catch {
         error = `codex returned no JSON: ${this.text.slice(0, TRACE_SNIPPET_CHARS)}`;
       }
     }
-    // a ChatGPT plan reports no price. ponytail: an API key's run is not priced either; a price
-    // table per model (as `antigravity.ts` has) once the key is used for more than a review
     return conclude({
       trace: this.trace,
-      sessionId: PREFIX + this.thread,
+      sessionId: SESSION_PREFIX + this.thread,
       text: this.text,
       structured,
       error,
       usage: this.usage,
       costUsd: 0.0,
-      ms,
+      durationMs,
     });
   }
 }
 
-/** OpenAI as `ByModel` routes to it: `openai[/<model>]`, its sessions `openai:<thread>`; null: not on this server. */
-export const openaiRoute = (brain: Brain | null): ProviderRoute => ({
-  name: "OpenAI",
-  owns: isOpenAI,
-  prefix: PREFIX,
-  brain,
-});
+export const openaiRoute = (brain: Brain | null): ProviderRoute =>
+  cliRoute({ name: "OpenAI", family: "openai", brain });

@@ -1,4 +1,3 @@
-/** The models a human picks from, as the machine's Claude Code names them. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
@@ -6,7 +5,12 @@ import { ClaudeModels, choicesOf } from "../src/brains/claude_models.ts";
 import { FakeAuth } from "./support/helpers.ts";
 
 const LEVELS: ModelInfo["supportedEffortLevels"] = ["low", "medium", "high", "xhigh", "max"];
-const info = (value: string, resolvedModel: string, displayName: string, description: string) =>
+const info = (
+  value: string,
+  resolvedModel: string,
+  displayName: string,
+  description: string,
+): ModelInfo =>
   ({
     value,
     resolvedModel,
@@ -33,10 +37,9 @@ test("test_claude_codes_list_becomes_the_newest_of_each_name_then_the_older_vers
     [
       ["claude-opus-9-1", "opus", "Opus 9.1", "For complex work", 5],
       ["claude-opus-9", "", "Opus 9", "For complex work", 5],
-      ["claude-haiku-4", "", "Haiku 4", "Fast", 0], // it takes no effort
+      ["claude-haiku-4", "", "Haiku 4", "Fast", 0],
     ],
   );
-  // signed out the version stands in the description, and the price after it
   const [out] = choicesOf([
     info("sonnet", "claude-sonnet-9", "Sonnet", "Sonnet 9 · For simpler tasks · $2/$10 per Mtok"),
   ]);
@@ -57,7 +60,7 @@ test("test_the_list_is_asked_again_after_an_hour_a_sign_in_or_on_demand_and_a_fa
     },
   });
   const [one, two] = await Promise.all([models.view(), models.view()]);
-  assert.equal(asked, 1); // two pages at once are one question
+  assert.equal(asked, 1);
   assert.deepEqual(
     [one.models[0].name, two.models[0].name, one.at],
     ["Sonnet 9", "Sonnet 9", 1000],
@@ -85,5 +88,5 @@ test("test_the_list_is_asked_again_after_an_hour_a_sign_in_or_on_demand_and_a_fa
     ],
   );
   fails = false;
-  assert.equal((await models.view()).why, ""); // a failure is not kept for the hour
+  assert.equal((await models.view()).why, "");
 });
