@@ -1,77 +1,115 @@
-/**
- * Who may use a company server (`luxebots serve`): one personal key per person, issued by
- * the admin (`luxebots user add <name>`), shown once and kept only as a SHA-256 hash. The key
- * is random (256 bits), so a plain hash is enough: there is no password to guess.
- */
-import { randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { compareCodePoints, InvalidValueError, sha256Hex, writeJson } from "../std/compat.ts";
+import { randomBytes } from "node:crypto";
+import { statSync } from "node:fs";
+import {
+  compareCodePoints,
+  InvalidValueError,
+  readJson,
+  sha256Hex,
+  writeJson,
+} from "../std/compat.ts";
 
-const NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/; // also a folder name: <home>/users/<name>
+const USER_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+const KEY_PREFIX = "hc_";
+const KEY_BYTES = 32;
 
 export interface User {
   readonly name: string;
   readonly admin: boolean;
 }
 
-export const LOCAL: User = { name: "", admin: true }; // the one person at a personal install: no key, every command
+export const LOCAL: User = { name: "", admin: true };
 
-type Data = Record<string, { hash: string; admin: boolean }>;
+interface StoredUser {
+  readonly hash: string;
+  readonly admin: boolean;
+}
+
+type UsersFile = Record<string, StoredUser>;
+
+interface LoadedUsers {
+  readonly stamp: string | null;
+  readonly users: UsersFile;
+  readonly byHash: ReadonlyMap<string, User>;
+}
+
+function fileStamp(file: string): string | null {
+  const stats = statSync(file, { bigint: true, throwIfNoEntry: false });
+  return stats === undefined ? null : `${stats.mtimeNs}:${stats.size}:${stats.ino}`;
+}
+
+function storedUsers(file: string): UsersFile {
+  const parsed: unknown = readJson<unknown>(file, {});
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new InvalidValueError(`${file}: not an object of users`);
+  }
+  return Object.fromEntries(
+    Object.entries(parsed).map(([name, entry]) => [name, storedUser(file, entry)]),
+  );
+}
+
+function storedUser(file: string, entry: unknown): StoredUser {
+  if (typeof entry !== "object" || entry === null || !("hash" in entry)) {
+    throw new InvalidValueError(`${file}: a user without a hash`);
+  }
+  const { hash } = entry;
+  if (typeof hash !== "string") {
+    throw new InvalidValueError(`${file}: a user without a hash`);
+  }
+  return { hash, admin: "admin" in entry && Boolean(entry.admin) };
+}
 
 export class Users {
   private readonly path: string;
+  private loaded: LoadedUsers | null = null;
 
   constructor(file: string) {
     this.path = file;
   }
 
-  // ponytail: read on every request, so `user add/remove` needs no restart; cache on
-  // mtime if it ever shows up in a profile.
-  private load(): Data {
-    return existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf-8")) : {};
+  private load(): LoadedUsers {
+    const stamp: string | null = fileStamp(this.path);
+    if (this.loaded === null || this.loaded.stamp !== stamp) {
+      const users: UsersFile = storedUsers(this.path);
+      const byHash = new Map<string, User>(
+        Object.entries(users).map(([name, { hash, admin }]) => [hash, { name, admin }]),
+      );
+      this.loaded = { stamp, users, byHash };
+    }
+    return this.loaded;
   }
 
-  private save(data: Data): void {
-    writeJson(this.path, data);
+  private save(users: UsersFile): void {
+    writeJson(this.path, users);
+    this.loaded = null;
   }
 
-  /**
-   * A new key for `name` (an existing name gets a fresh one: the old key stops
-   * working). Returns the key: the only time it exists in the clear.
-   */
   add(name: string, admin = false): string {
-    if (!NAME.test(name)) {
+    if (!USER_NAME_PATTERN.test(name)) {
       throw new InvalidValueError(
         "name: lowercase letters, digits, . _ - (max 32, no leading symbol)",
       );
     }
-    const key = `hc_${randomBytes(32).toString("base64url")}`;
-    this.save({ ...this.load(), [name]: { hash: sha256Hex(key), admin } });
+    const key = `${KEY_PREFIX}${randomBytes(KEY_BYTES).toString("base64url")}`;
+    this.save({ ...this.load().users, [name]: { hash: sha256Hex(key), admin } });
     return key;
   }
 
   remove(name: string): boolean {
-    const data = this.load();
-    const found = Object.hasOwn(data, name);
-    delete data[name];
-    this.save(data);
-    return found;
+    const users: UsersFile = { ...this.load().users };
+    const isKnown: boolean = Object.hasOwn(users, name);
+    delete users[name];
+    this.save(users);
+    return isKnown;
   }
 
   who(key: string): User | null {
-    const h = Buffer.from(sha256Hex(key));
-    for (const [name, u] of Object.entries(this.load())) {
-      const stored = Buffer.from(u.hash);
-      if (stored.length === h.length && timingSafeEqual(stored, h)) {
-        return { name, admin: Boolean(u.admin) };
-      }
-    }
-    return null;
+    const user: User | undefined = this.load().byHash.get(sha256Hex(key));
+    return user === undefined ? null : { ...user };
   }
 
   all(): User[] {
-    return Object.entries(this.load())
-      .sort(([a], [b]) => compareCodePoints(a, b))
-      .map(([name, u]) => ({ name, admin: Boolean(u.admin) }));
+    return Object.entries(this.load().users)
+      .sort(([first], [second]) => compareCodePoints(first, second))
+      .map(([name, { admin }]) => ({ name, admin }));
   }
 }

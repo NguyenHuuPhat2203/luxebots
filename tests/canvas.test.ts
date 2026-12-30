@@ -5,14 +5,16 @@ import { test } from "node:test";
 import { Canvas } from "../src/chat/canvas.ts";
 import { SEATS } from "../src/chat/seats.ts";
 import type { BrainRequest, BrainResult, HarnessTool } from "../src/core/domain.ts";
-import type { CanvasBody, FigureEdit, FigureEdited } from "../src/core/wire.ts";
+import type { CanvasBody, FigureEdit, FigureEdited, FigureVersion } from "../src/core/wire.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 const SVG = '<svg viewBox="0 0 4 3"><path d="M0 0h4"/></svg>';
 
-/** A developer that keeps the tools it was lent, and shows `shows` in its next turn. */
+type CanvasReply = { status: number; body: FigureEdited & { error?: string } };
+type PngPicture = { mediaType: "image/png"; data: string };
+
 class Artist extends ScriptedWriter {
   tools: string[] = [];
   shows: Record<string, string>[] = [];
@@ -26,8 +28,8 @@ class Artist extends ScriptedWriter {
     if (request.claudeCode) {
       this.tools = request.functions.map((f) => f.name);
       const show = request.functions.find((f) => f.name === "show_figure");
-      for (const a of this.shows.splice(0))
-        this.answers.push((await show?.handler(a)) ?? "no tool");
+      for (const shown of this.shows.splice(0))
+        this.answers.push((await show?.handler(shown)) ?? "no tool");
     }
     return super.run(request, trace, signal);
   }
@@ -41,9 +43,9 @@ test("test_what_the_developer_shows_or_leaves_in_its_change_is_on_the_canvas_ver
   const brain = new Artist(repo);
   const { app, project } = personalApp(dir, brain, { repo });
   const server = await startServer(app);
-  const list = async () =>
+  const list = async (): Promise<FigureVersion[]> =>
     ((await (await fetch(`${server.url}/api/canvas`)).json()) as CanvasBody).figures;
-  const say = async (opts: { seat?: "guest" } = {}) => {
+  const say = async (opts: { seat?: "guest" } = {}): Promise<void> => {
     await project.lobby.say("draw", { chat: CHAT, ...opts }).promise;
     await project.orch.waitIdle();
   };
@@ -57,7 +59,7 @@ test("test_what_the_developer_shows_or_leaves_in_its_change_is_on_the_canvas_ver
       first.map((f) => [f.title, f.file, f.kind, f.chat]).sort(),
       [
         ["The flow", null, "image", CHAT],
-        ["loss.png", "out/loss.png", "image", CHAT], // taken from the change; the app's own page is not
+        ["loss.png", "out/loss.png", "image", CHAT],
       ].sort(),
     );
 
@@ -71,14 +73,14 @@ test("test_what_the_developer_shows_or_leaves_in_its_change_is_on_the_canvas_ver
     assert.match(
       await got.text(),
       /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="4" height="3" viewBox/,
-    ); // a browser needs it
+      "a browser needs it",
+    );
     const png = first.find((f) => f.file !== null);
     assert.equal(
       (await fetch(`${server.url}${png?.url}`)).headers.get("content-security-policy"),
       null,
     );
 
-    // the picture written again is version 2, the untouched one is not kept twice, and version 1 keeps its bytes
     brain.script = { "out/loss.png": "two" };
     brain.shows = [
       { title: "Loss by epoch", file: "out/loss.png" },
@@ -97,12 +99,10 @@ test("test_what_the_developer_shows_or_leaves_in_its_change_is_on_the_canvas_ver
     );
     assert.deepEqual(bytes, ["two", "one"]);
 
-    // a guest is lent no such tool
     await say({ seat: "guest" });
     assert.ok(!brain.tools.includes("show_figure"));
     assert.ok(SEATS.guest.kit);
 
-    // a version taken off is gone, the file it came from is not; an address that is no figure's is refused
     const gone = await fetch(`${server.url}/api/canvas/${loss[0].id}`, { method: "DELETE" });
     assert.equal(gone.status, 200);
     assert.equal(
@@ -132,8 +132,12 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
   writeFileSync(path.join(repo, "settings.json"), '{"data": 1}');
   writeFileSync(path.join(repo, "plot.py"), "x");
   writeFileSync(path.join(dir, "raw.csv"), "a\n1\n");
-  const make = () =>
-    new Canvas({ dir: path.join(dir, "canvas"), shots, chatOf: (f) => (f === "f1" ? CHAT : null) });
+  const make = (): Canvas =>
+    new Canvas({
+      dir: path.join(dir, "canvas"),
+      shots,
+      chatOf: (featureId: string): string | null => (featureId === "f1" ? CHAT : null),
+    });
   const canvas = make();
   const tool: HarnessTool = canvas.tool("f1", repo);
   const refused: [Record<string, unknown>, RegExp][] = [
@@ -159,21 +163,19 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
     await tool.handler({ title: "Report", file: "report.pdf" }),
     /"Report", version 1 \([0-9a-f]+\.pdf\)$/,
   );
-  // a chart is its values, and knows its script and its data, in the repo or outside it
   const made = { script: "plot.py", dataFiles: ["../raw.csv", path.join(repo, "notes.txt")] };
   const loss = { title: "Loss", chart: { data: [{ y: [3, 1] }], layout: {} } };
   assert.match(await tool.handler({ ...loss, ...made }), /version 1 \([0-9a-f]+\.json\)$/);
-  const chart = () => canvas.list().filter((f) => f.title === "Loss");
+  const chart = (): FigureVersion[] => canvas.list().filter((f) => f.title === "Loss");
   const outside = realpathSync(path.join(dir, "raw.csv")).replaceAll("\\", "/");
   assert.deepEqual(
     [chart()[0].kind, chart()[0].script, chart()[0].data],
     ["chart", "plot.py", [outside, "notes.txt"]],
   );
-  const next = { title: "Loss", chart: JSON.stringify({ data: [{ y: [3, 2] }] }) }; // a model may send it as text
+  const next = { title: "Loss", chart: JSON.stringify({ data: [{ y: [3, 2] }] }) };
   assert.match(await tool.handler(next), /version 2/);
-  assert.deepEqual(chart()[0].script, "plot.py"); // nothing said: made as the version before
-  for (const f of chart()) canvas.remove(f.id ?? 0);
-  // of a change's JSON only a file named as a chart is one, and only when it is
+  assert.deepEqual(chart()[0].script, "plot.py", "nothing said: made as the version before");
+  for (const figure of chart()) canvas.remove(figure.id ?? 0);
   writeFileSync(path.join(repo, "a.plotly.json"), '{"data": []}');
   writeFileSync(path.join(repo, "b.plotly.json"), "{}");
   const change = ["a.plotly.json", "b.plotly.json", "settings.json", "bad.mmd", "flow.mmd"];
@@ -182,20 +184,28 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
     canvas.list().flatMap((f) => (f.kind === "chart" ? [f.file] : [])),
     ["a.plotly.json"],
   );
-  const diagrams = () => canvas.list().filter((f) => f.kind === "diagram");
+  const diagrams = (): FigureVersion[] => canvas.list().filter((f) => f.kind === "diagram");
   assert.deepEqual(
     diagrams().map((f) => f.file),
     ["flow.mmd"],
   );
   const classes = { title: "Classes", diagram: "classDiagram\n  A <|-- B" };
   assert.match(await tool.handler(classes), /version 1 \([0-9a-f]+\.mmd\)$/);
-  for (const f of [...diagrams(), ...chart(), ...canvas.list().filter((f) => f.kind === "chart")])
-    canvas.remove(f.id ?? 0);
+  for (const figure of [
+    ...diagrams(),
+    ...chart(),
+    ...canvas.list().filter((figure) => figure.kind === "chart"),
+  ])
+    canvas.remove(figure.id ?? 0);
   assert.match(await tool.handler({ title: "Board", html: "<h1>1</h1>" }), /version 1/);
   assert.match(await tool.handler({ title: "Board", html: "<h1>2</h1>" }), /version 2/);
-  assert.match(await tool.handler({ title: "Board", html: "<h1>2</h1>" }), /version 2/); // the same again
+  assert.match(
+    await tool.handler({ title: "Board", html: "<h1>2</h1>" }),
+    /version 2/,
+    "the same again",
+  );
 
-  const after = make(); // a restart
+  const after = make();
   assert.deepEqual(
     after
       .list()
@@ -205,10 +215,10 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
       ["Board", "page", CHAT, true],
       ["Board", "page", CHAT, true],
       ["Report", "pdf", CHAT, true],
-      ["bell open", "image", CHAT, false], // it stays with its feature
+      ["bell open", "image", CHAT, false],
     ],
   );
-  after.collect(CHAT, repo, ["deleted.png"]); // a change may delete a picture
+  after.collect(CHAT, repo, ["deleted.png"]);
   assert.equal(after.list().length, 4);
   rmSync(shots, { recursive: true });
   assert.equal(after.list().length, 3);
@@ -222,33 +232,36 @@ test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_t
   const brain = new Artist(repo);
   const { app, project } = personalApp(dir, brain, { repo });
   const server = await startServer(app);
-  const list = async (of: string) =>
+  const list = async (of: string): Promise<FigureVersion[]> =>
     ((await (await fetch(`${server.url}/api/canvas`)).json()) as CanvasBody).figures.filter(
       (f) => f.of === of,
     );
-  const read = async (url: string) => (await fetch(`${server.url}${url}`)).text();
-  const change = async (id: number | null, body: FigureEdit) => {
-    const r = await fetch(`${server.url}/api/canvas/${id}`, {
+  const read = async (url: string): Promise<string> => (await fetch(`${server.url}${url}`)).text();
+  const change = async (id: number | null, body: FigureEdit): Promise<CanvasReply> => {
+    const reply = await fetch(`${server.url}/api/canvas/${id}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
-    return { status: r.status, body: (await r.json()) as FigureEdited & { error?: string } };
+    return {
+      status: reply.status,
+      body: (await reply.json()) as FigureEdited & { error?: string },
+    };
   };
-  const say = async () => {
+  const say = async (): Promise<void> => {
     await project.lobby.say("draw", { chat: CHAT }).promise;
     await project.orch.waitIdle();
   };
-  const png = (s: string) => ({
+  const png = (s: string): PngPicture => ({
     mediaType: "image/png" as const,
     data: Buffer.from(s).toString("base64"),
   });
-  const chart = (title: string) => JSON.stringify({ data: [{ y: [1, 2] }], layout: { title } });
+  const chart = (title: string): string =>
+    JSON.stringify({ data: [{ y: [1, 2] }], layout: { title } });
   try {
     brain.script = { "sales.plotly.json": chart("Sales"), "shot.png": "bytes" };
     brain.shows = [{ title: "Flow", diagram: "flowchart TD\n A --> B" }];
     await say();
 
-    // a chart: twice by hand; the file of the repo stays, and what an agent leaves again is no new version
     const [sales] = await list("sales.plotly.json");
     const second = await change(sales.id, { source: chart("Revenue"), said: '- title: "Revenue"' });
     assert.deepEqual(
@@ -266,7 +279,6 @@ test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_t
     assert.equal((await list("sales.plotly.json")).length, 3);
     assert.equal(await read((await list("sales.plotly.json"))[0].url), chart("Revenue, 2026"));
 
-    // the agent that draws it again without the changes hears of them; one more time it does not
     brain.shows = [
       { title: "Sales", file: "sales.plotly.json" },
       { title: "Flow", diagram: "flowchart TD\n A --> B" },
@@ -287,7 +299,6 @@ test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_t
     assert.match(next, /^The human had changed .*version 3 /s);
     assert.match(last, /^on the Canvas: "Flow", version 4 /);
 
-    // a picture: the marks stay marks, over the picture without them
     const [shot] = await list("shot.png");
     const mark = { k: "rect" as const, c: "#c23a2c", x: 0.1, y: 0.1, x2: 0.5, y2: 0.5 };
     const drawn = (await change(shot.id, { marks: [mark], picture: png("marked") })).body.figure;
@@ -298,7 +309,7 @@ test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_t
       .figure;
     assert.equal(more.drawn?.under, shot.url);
     await fetch(`${server.url}/api/canvas/${shot.id}`, { method: "DELETE" });
-    assert.equal(await read(shot.url), "bytes"); // the marked ones still need it
+    assert.equal(await read(shot.url), "bytes", "the marked ones still need it");
     const clean = await change(more.id, { marks: [] });
     assert.deepEqual(
       [clean.body.figure.url, clean.body.figure.drawn, clean.body.version],
@@ -327,9 +338,9 @@ test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_t
       ],
     ];
     for (const [id, body, status, why] of refused) {
-      const r = await change(id, body);
-      assert.equal(r.status, status, JSON.stringify(body));
-      assert.match(r.body.error ?? "", why);
+      const reply = await change(id, body);
+      assert.equal(reply.status, status, JSON.stringify(body));
+      assert.match(reply.body.error ?? "", why);
     }
   } finally {
     await server.close();

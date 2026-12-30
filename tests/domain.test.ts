@@ -11,6 +11,7 @@ import {
   needsApproval,
   newPlanTask,
   Plan,
+  type PlanTask,
   planFromDict,
   planToDict,
   tierOf,
@@ -19,7 +20,7 @@ import { InvalidValueError } from "../src/std/compat.ts";
 
 const TASK = { id: "a", role: "software-engineer", instruction: "do it" };
 
-const refused = (d: Record<string, unknown>, message: RegExp, why: string) =>
+const refused = (d: Record<string, unknown>, message: RegExp, why: string): void =>
   assert.throws(
     () => planFromDict(d),
     (e) => e instanceof InvalidValueError && message.test(e.message),
@@ -91,12 +92,12 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
     ],
     [
       { tasks: [{ ...TASK, dependsOn: ["zz"] }] },
-      /a: unknown dependency \['zz'\]/,
+      /a: unknown dependency \["zz"\]/,
       "an unknown dependency",
     ],
     [
       { tasks: [{ ...TASK, dependsOn: ["zz", "yy", "zz"] }] },
-      /unknown dependency \['yy', 'zz'\]/,
+      /unknown dependency \["yy", "zz"\]/,
       "unknown ones sorted and listed once",
     ],
     [
@@ -111,9 +112,8 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
     "a model that is none of ours",
   );
   refused({ tasks: [] }, /a plan needs at least one task/, "no task: nothing would ever end it");
-  for (const [d, message, why] of BAD) refused(d, message, why);
+  for (const [plan, message, why] of BAD) refused(plan, message, why);
 
-  // no files, no dependencies, null ones: empty lists
   const bare = planFromDict({ tasks: [{ ...TASK, dependsOn: null }] });
   assert.deepEqual(bare.tasks[0]?.files, []);
   assert.deepEqual(bare.tasks[0]?.dependsOn, []);
@@ -138,7 +138,7 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
   ];
   const plan = planFromDict({
     tasks: [
-      { ...tasks[0], dependsOn: undefined, model: "default" }, // the feature's own: not kept
+      { ...tasks[0], dependsOn: undefined, model: "default" },
       { id: "b", role: "ui-engineer", model: "haiku", instruction: "show it", dependsOn: ["a"] },
       tasks[2],
     ],
@@ -151,13 +151,13 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
     "dependsOn",
     "files",
   ]);
-  assert.deepEqual(planToDict(plan), { tasks }); // the machine form reads back as itself
+  assert.deepEqual(planToDict(plan), { tasks }, "the machine form reads back as itself");
   assert.deepEqual(planFromDict(planToDict(plan)).tasks, tasks);
 
-  // what runs next: tasks whose dependencies are done, in plan order
   assert.deepEqual(
     plan.ready(new Set()).map((t) => t.id),
     ["a"],
+    "what runs next: tasks whose dependencies are done, in plan order",
   );
   assert.deepEqual(
     plan.ready(new Set(["a"])).map((t) => t.id),
@@ -179,37 +179,37 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
 });
 
 test("test_two_tasks_run_side_by_side_only_when_both_name_files_and_share_none", () => {
-  const task = (files: string[]) =>
+  const task = (files: string[]): PlanTask =>
     newPlanTask({ id: "t", role: "software-engineer", instruction: "", files });
   const CASES: [string[], string[], boolean][] = [
     [["a.ts"], ["b.ts"], true],
     [["src/a.ts"], ["src/b.ts"], true],
     [["a.ts"], ["a.ts"], false],
-    [["src/a.ts"], ["A.TS"], false], // a bare name matches the end of a path, whatever its case
-    [["src"], ["src/a.ts"], false], // one inside the other
+    [["src/a.ts"], ["A.TS"], false],
+    [["src"], ["src/a.ts"], false],
     [["src/a.ts"], ["src"], false],
-    [["src/"], ["src/a.ts"], false], // a trailing slash is dropped
-    [["./src/a.ts"], ["src/a.ts"], false], // written relative, one with ./
-    [["C:\\repo\\src\\a.ts"], ["src\\a.ts"], false], // one absolute, one relative, backslashes
+    [["src/"], ["src/a.ts"], false],
+    [["./src/a.ts"], ["src/a.ts"], false],
+    [["C:\\repo\\src\\a.ts"], ["src\\a.ts"], false],
     [["/repo/src/a.ts"], ["src/a.ts"], false],
-    [["src/a.ts"], ["SRC/A.ts"], false], // the case does not tell two files apart
-    [["src"], ["srcx/a.ts"], true], // a prefix of the name is not a folder of it
-    [[], ["a.ts"], false], // no files named: not known to be disjoint
+    [["src/a.ts"], ["SRC/A.ts"], false],
+    [["src"], ["srcx/a.ts"], true],
+    [[], ["a.ts"], false],
     [["a.ts"], [], false],
     [[], [], false],
-    [["a.ts", "b.ts"], ["c.ts", "b.ts"], false], // one shared among several
+    [["a.ts", "b.ts"], ["c.ts", "b.ts"], false],
     [["a.ts", "b.ts"], ["c.ts", "d.ts"], true],
   ];
-  for (const [a, b, want] of CASES) {
+  for (const [first, second, want] of CASES) {
     assert.equal(
-      filesDisjoint(task(a), task(b)),
+      filesDisjoint(task(first), task(second)),
       want,
-      `${JSON.stringify(a)} ${JSON.stringify(b)}`,
+      `${JSON.stringify(first)} ${JSON.stringify(second)}`,
     );
     assert.equal(
-      filesDisjoint(task(b), task(a)),
+      filesDisjoint(task(second), task(first)),
       want,
-      `${JSON.stringify(b)} ${JSON.stringify(a)}`,
+      `${JSON.stringify(second)} ${JSON.stringify(first)}`,
     );
   }
 });
@@ -226,19 +226,18 @@ test("test_tools_have_a_tier_and_a_mode_asks_a_human_by_it", () => {
     ["NotebookEdit", "write"],
     ["Read", "read"],
     ["Grep", "read"],
-    ["mcp__wiki__search", "exec"], // the owner's server runs somebody else's code
-    ["mcp__luxebots__recall", "read"], // the harness's own server is never put to a human
-    ["mcp__luxebots", "exec"], // no tool name after it: not the harness's server
+    ["mcp__wiki__search", "exec"],
+    ["mcp__luxebots__recall", "read"],
+    ["mcp__luxebots", "exec"],
     ["mcp_wiki", "read"],
     ["", "read"],
-    ["bash", "read"], // names are case-sensitive
+    ["bash", "read"],
   ];
   for (const [tool, want] of TIERS) assert.equal(tierOf(tool), want, tool);
   assert.equal(isOwnerMcp("mcp__a__b"), true);
   assert.equal(isOwnerMcp("mcp__luxebots__x"), false);
   assert.equal(isOwnerMcp("Bash"), false);
 
-  // mode x tier: exec asks in every mode but yolo, write only when it always asks
   const ASK: [string, string, boolean][] = [
     ["yolo", "exec", false],
     ["yolo", "write", false],
@@ -253,15 +252,15 @@ test("test_tools_have_a_tier_and_a_mode_asks_a_human_by_it", () => {
   for (const [mode, tier, want] of ASK) {
     assert.equal(needsApproval(mode as "yolo", "x", tier as "exec"), want, `${mode} ${tier}`);
   }
-  assert.equal(needsApproval("exec", "Bash"), true); // the tier from its name
+  assert.equal(needsApproval("exec", "Bash"), true, "the tier from its name");
   assert.equal(needsApproval("always-ask", "Edit"), true);
   assert.equal(needsApproval("exec", "Edit"), false);
 });
 
 test("test_aliases_ttls_and_image_types_are_what_they_name_and_nothing_else", () => {
-  for (const a of ALIASES) assert.equal(asAlias(a), a);
+  for (const alias of ALIASES) assert.equal(asAlias(alias), alias);
   for (const not of ["claude-haiku-5-5", "toString", "constructor", "__proto__", "Haiku", ""]) {
-    assert.equal(asAlias(not), undefined, not); // an Object.prototype name is no alias
+    assert.equal(asAlias(not), undefined, not);
   }
   assert.equal(asTtl("5m"), "5m");
   assert.equal(asTtl("1h"), "1h");
@@ -294,12 +293,12 @@ test("test_describe_renders_nested_output_as_plain_text", () => {
     [[true, null, 2], "- True\n- \n- 2"],
     [[["a", "b"], "c"], "- - a\n  - b\n- c"],
     [{ a: { b: { c: 1 } } }, "a:\n  b:\n    c: 1"],
-    [{ a: {} }, "a: "], // an empty object has no lines
+    [{ a: {} }, "a: "],
     [{ list: ["tiếng Việt", "é"] }, "list:\n  - tiếng Việt\n  - é"],
     [null, ""],
     [undefined, ""],
     ["plain", "plain"],
     [7, "7"],
   ];
-  for (const [v, want] of CASES) assert.equal(describe(v), want, JSON.stringify(v));
+  for (const [value, want] of CASES) assert.equal(describe(value), want, JSON.stringify(value));
 });
