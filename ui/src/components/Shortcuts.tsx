@@ -42,7 +42,7 @@ export default function Shortcuts(): ReactNode {
     if (isOpen) sheet.current?.focus();
   }, [isOpen]);
   return (
-    <div className="pop shortcuts" ref={box}>
+    <div className="popover shortcuts" ref={box}>
       <button
         type="button"
         ref={button}
@@ -56,7 +56,7 @@ export default function Shortcuts(): ReactNode {
       </button>
       {isOpen && (
         <div
-          className="pop-panel keys"
+          className="popover-panel keys"
           role="dialog"
           aria-label="Keyboard shortcuts"
           tabIndex={-1}
@@ -79,7 +79,7 @@ function KeyList(): ReactNode {
               {chords.map(
                 (chord, i): ReactNode => (
                   <span key={chord.join("+")} className="chord">
-                    {i > 0 && <span className="sr-only">or</span>}
+                    {i > 0 && <span className="screen-reader-only">or</span>}
                     {chord.map(
                       (cap): ReactNode => (
                         <kbd key={cap}>{cap}</kbd>

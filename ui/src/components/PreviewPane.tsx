@@ -30,7 +30,7 @@ function AddressBar(props: AddressBarProps): ReactNode {
     onReload();
   };
   return (
-    <form className="pv-bar" onSubmit={load}>
+    <form className="preview-bar" onSubmit={load}>
       <input
         type="text"
         aria-label="Address of the app"
@@ -47,7 +47,7 @@ function AddressBar(props: AddressBarProps): ReactNode {
         Reload
       </button>
       {url !== "" && (
-        <a className="pv-open" href={url} target="_blank" rel="noopener noreferrer">
+        <a className="preview-open" href={url} target="_blank" rel="noopener noreferrer">
           Open in a tab
         </a>
       )}
@@ -68,12 +68,12 @@ export default function PreviewPane({ url, onMoved }: PreviewPaneProps): ReactNo
         onReload={(): void => setReloadCount((count: number): number => count + 1)}
       />
       {addressError !== "" && (
-        <p id="pv-why" className="pv-why" role="alert">
+        <p id="pv-why" className="preview-why" role="alert">
           {addressError}
         </p>
       )}
       {url === "" ? (
-        <p className="work-none pv-none">
+        <p className="work-none preview-none">
           Start the app and type its address above, or set <code>url</code> under{" "}
           <code>[staging]</code> in <code>.luxebots/checks.toml</code> to open it here every time.
         </p>

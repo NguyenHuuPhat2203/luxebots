@@ -22,7 +22,7 @@ function Pager({ from, total, onGo }: PagerProps): ReactNode {
       </label>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="The rows before"
         aria-label="The rows before"
         disabled={from === 0}
@@ -32,7 +32,7 @@ function Pager({ from, total, onGo }: PagerProps): ReactNode {
       </button>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="The rows after"
         aria-label="The rows after"
         disabled={from + ROWS_PER_PAGE >= total}
@@ -50,7 +50,7 @@ export function TableFooter({ table, from, onGo }: TableFooterProps): ReactNode 
   const { total } = table;
   const range = `Rows ${formatCount(table.from + 1)} to ${formatCount(table.from + table.rows.length)} of ${formatCount(total)}`;
   return (
-    <div className="dt-foot">
+    <div className="data-table-foot">
       <span>
         {total === 0 ? "No rows" : range}
         {`, ${formatCount(table.columns.length)} columns`}

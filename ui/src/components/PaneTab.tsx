@@ -36,7 +36,7 @@ export default function PaneTab({ pane, group, context, onMenu }: PaneTabProps):
   const { title } = PANES[pane];
   const isWaiting = context.waits === pane;
   return (
-    <div className="ptab" role="presentation" data-active={isActive || undefined}>
+    <div className="pane-tab" role="presentation" data-active={isActive || undefined}>
       <div
         role="tab"
         id={tabElementId(pane)}
@@ -65,7 +65,7 @@ export default function PaneTab({ pane, group, context, onMenu }: PaneTabProps):
         onDragEnd={(): void => context.setDraggedPane(null)}
       >
         {pane === "chat" ? title : <Icon name={TAB_ICONS[pane]} />}
-        {isWaiting && <span className="mdot waits" />}
+        {isWaiting && <span className="tab-dot waits" />}
       </div>
     </div>
   );

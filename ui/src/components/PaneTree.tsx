@@ -19,7 +19,7 @@ function PaneSplit({ split, path, context }: PaneSplitProps): ReactNode {
   const host = useRef<HTMLDivElement>(null);
   const cells: RefObject<(HTMLDivElement | null)[]> = useRef([]);
   return (
-    <div className="psplit" data-dir={split.dir} ref={host}>
+    <div className="pane-split" data-dir={split.dir} ref={host}>
       {split.kids.map((child, i) => (
         <Fragment key={paneIds(child)[0]}>
           {i > 0 && (
@@ -33,7 +33,7 @@ function PaneSplit({ split, path, context }: PaneSplitProps): ReactNode {
             />
           )}
           <div
-            className="pcell"
+            className="pane-cell"
             style={{ flexGrow: split.sizes[i] }}
             ref={(cell: HTMLDivElement | null): void => {
               cells.current[i] = cell;

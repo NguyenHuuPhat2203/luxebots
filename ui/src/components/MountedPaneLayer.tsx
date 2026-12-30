@@ -52,7 +52,7 @@ export default function MountedPaneLayer({
     onFocus: (event: ReactFocusEvent<HTMLDivElement>): void => passOverOnTab(event, slot.current),
   };
   return (
-    <div className="pkeep" id={MOUNTED_PANE_ELEMENT_ID} ref={layer} {...focusHandlers}>
+    <div className="pane-mounted-layer" id={MOUNTED_PANE_ELEMENT_ID} ref={layer} {...focusHandlers}>
       {children}
     </div>
   );

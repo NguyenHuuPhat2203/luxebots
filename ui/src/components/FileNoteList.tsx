@@ -15,11 +15,11 @@ type NoteItemProps = NoteActions & { note: LineNote; number: number; file: strin
 function NoteItem({ note, number, file, onOpen, write, drop, send }: NoteItemProps): ReactNode {
   return (
     <li>
-      <b className="cv-pin">{number}</b>
+      <b className="canvas-pin">{number}</b>
       <div>
         <button
           type="button"
-          className="fl-spot"
+          className="file-spot"
           disabled={note.gone}
           title={note.quote.trim()}
           onClick={(): void => onOpen({ file: note.file, line: note.n })}
@@ -45,7 +45,7 @@ function NoteItem({ note, number, file, onOpen, write, drop, send }: NoteItemPro
       </div>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title={`Delete note ${number}`}
         aria-label={`Delete note ${number}`}
         onClick={(): void => drop(note.id)}
@@ -69,13 +69,13 @@ export function FileNoteList({
   ...actions
 }: FileNoteListProps): ReactNode {
   return (
-    <div className="cv-notes fl-notes">
+    <div className="canvas-notes file-notes">
       <ol>
         {notes.map((note: LineNote, index: number) => (
           <NoteItem key={note.id} note={note} number={index + 1} file={file} {...actions} />
         ))}
       </ol>
-      <div className="cv-send">
+      <div className="canvas-send">
         <button
           type="button"
           className="primary"

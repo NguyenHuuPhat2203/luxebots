@@ -22,7 +22,7 @@ function PasswordForm({ locked }: { locked: PdfLock }): ReactNode {
 
 export default function PdfLoading({ why, locked }: PdfLoadingProps): ReactNode {
   return (
-    <div className="work-none fl-none" role="status">
+    <div className="work-none file-none" role="status">
       {why || (locked ? <PasswordForm locked={locked} /> : "Loading…")}
     </div>
   );

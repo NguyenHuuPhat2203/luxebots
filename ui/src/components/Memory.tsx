@@ -37,10 +37,10 @@ export default function Memory({ ping }: MemoryProps): ReactNode {
   };
   const error = refused || memory.error;
   return (
-    <div className="pop" ref={box}>
+    <div className="popover" ref={box}>
       <button
         type="button"
-        className="ib named"
+        className="icon-button named"
         title="What the agents remember"
         aria-label="Agent memory"
         aria-expanded={isOpen}
@@ -50,13 +50,13 @@ export default function Memory({ ping }: MemoryProps): ReactNode {
         <span>Memory</span>
       </button>
       {isOpen && (
-        <div className="pop-panel memory">
-          <p className="pop-note">
+        <div className="popover-panel memory">
+          <p className="popover-note">
             What the team remembers of this project: facts the agents and the gates recorded, and
             the auto memory's files.
           </p>
           {error && (
-            <p className="pop-note" role="alert">
+            <p className="popover-note" role="alert">
               {error}
             </p>
           )}

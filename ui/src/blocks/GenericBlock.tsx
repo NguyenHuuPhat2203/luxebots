@@ -23,9 +23,9 @@ export default function Generic({ b: block }: { b: ToolBlock }): ReactNode {
       {params && (
         <TreeLine lead="'- " dim>
           {isOpen ? (
-            <span className="params open">{params}</span>
+            <span className="parameters open">{params}</span>
           ) : (
-            <button type="button" className="row-toggle params" onClick={expand}>
+            <button type="button" className="row-toggle parameters" onClick={expand}>
               {params}
             </button>
           )}
@@ -35,7 +35,7 @@ export default function Generic({ b: block }: { b: ToolBlock }): ReactNode {
         <ErrorLines id={block.key} text={text} />
       ) : (
         <>
-          <TextLines lines={shown} lineClass="ln out" />
+          <TextLines lines={shown} lineClass="code-line out" />
           {hidden > 0 && <ExpandButton text={moreHead(hidden)} onOpen={expand} />}
           <KeptHead lost={lost} />
         </>

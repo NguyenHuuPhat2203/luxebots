@@ -36,7 +36,7 @@ export default function PdfFindBar({ search, query }: PdfFindBarProps): ReactNod
       <span role="status">{statusOf(query, search)}</span>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="The one before (Shift+Enter)"
         aria-label="The one before"
         disabled={hasNoHit}
@@ -46,7 +46,7 @@ export default function PdfFindBar({ search, query }: PdfFindBarProps): ReactNod
       </button>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="The next one (Enter)"
         aria-label="The next one"
         disabled={hasNoHit}
@@ -56,7 +56,7 @@ export default function PdfFindBar({ search, query }: PdfFindBarProps): ReactNod
       </button>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Close (Esc)"
         aria-label="Close the search"
         onClick={(): void => search.setQuery(null)}

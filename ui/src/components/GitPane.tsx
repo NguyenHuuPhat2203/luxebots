@@ -62,7 +62,7 @@ function FolderGitPane(props: GitPaneProps): ReactNode {
       {tab === "changes" && props.changes(uncommittedOf(read))}
       {git && tab === "history" && (
         <>
-          <div className="gt-whose">
+          <div className="git-whose">
             <HistoryBranchSelect read={{ ...read, git }} />
           </div>
           <History git={git} onOpen={onGraph} onMore={read.more} />
@@ -92,8 +92,8 @@ type GitTabsProps = {
 
 function GitTabs({ tab, onTab, onGraph }: GitTabsProps): ReactNode {
   return (
-    <div className="gt-tabs">
-      <fieldset className="seg" aria-label="What to show">
+    <div className="git-tabs">
+      <fieldset className="segmented" aria-label="What to show">
         {(Object.keys(GIT_TAB_LABELS) as GitTab[]).map(
           (entry: GitTab): ReactNode => (
             <label key={entry}>
@@ -111,7 +111,7 @@ function GitTabs({ tab, onTab, onGraph }: GitTabsProps): ReactNode {
       {onGraph && (
         <button
           type="button"
-          className="ib"
+          className="icon-button"
           title="Open the Git graph"
           aria-label="Open the Git graph"
           onClick={(): void => onGraph("")}
@@ -135,7 +135,7 @@ function RemoteBar({ read, git }: { read: GitRead; git: Git }): ReactNode {
     (ref: GitRef): boolean => ref.kind === "branch" && ref.name === branch,
   );
   return (
-    <header className="gt-bar">
+    <header className="git-bar">
       <h2 title="The branch your folder is on">
         <Icon name="git-branch" />
         <span>{branch ?? (git.head ? "on no branch" : "no commit yet")}</span>
@@ -210,7 +210,7 @@ function RemoteButton(props: RemoteButtonProps): ReactNode {
   return (
     <button
       type="button"
-      className={commits ? "ib named" : "ib"}
+      className={commits ? "icon-button named" : "icon-button"}
       disabled={isLocked || isOff}
       title={`${label}: ${about}`}
       aria-label={commits ? `${label} ${commits}` : label}
@@ -253,25 +253,25 @@ export function GitNotice({ read, busy }: { read: GitRead; busy: boolean }): Rea
   const { git, why, said } = read;
   if (!git)
     return (
-      <p className="work-none fl-none" role="status">
+      <p className="work-none file-none" role="status">
         {noticeOfNoRepository(read)}
       </p>
     );
   return (
     <>
       {busy && git.busy && (
-        <p className="gt-say">
+        <p className="git-say">
           An agent is working in your folder, or left a change that waits for your answer. Until
           then its branch cannot be changed.
         </p>
       )}
       {(said || why) && (
         <p
-          className={said?.bad || why ? "gt-say bad" : "gt-say"}
+          className={said?.bad || why ? "git-say bad" : "git-say"}
           role={said?.bad ? "alert" : "status"}
         >
           <span>{said?.text ?? why}</span>
-          <button type="button" className="ib" aria-label="Dismiss" onClick={read.dismiss}>
+          <button type="button" className="icon-button" aria-label="Dismiss" onClick={read.dismiss}>
             <Icon name="x" />
           </button>
         </p>

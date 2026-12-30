@@ -236,7 +236,7 @@ function MessageBox({ props, field, filesId, paste }: MessageBoxProps): ReactNod
   const isListOpen = palette.hits.length > 0 || files.hits.length > 0;
   return (
     <textarea
-      className="req"
+      className="request"
       rows={props.start ? 2 : 1}
       role="combobox"
       aria-label="Message"

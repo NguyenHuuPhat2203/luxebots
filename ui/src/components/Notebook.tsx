@@ -109,7 +109,7 @@ export default function Notebook(props: NotebookProps): ReactNode {
   const noteIndexByCell = new Map(cellNotes.notes.map((note, i) => [note.cell, i]));
   return (
     <section className="file-tab" aria-label={file}>
-      <div className="fl-bar">
+      <div className="file-bar">
         <p title={file}>
           <bdi>
             <Path path={file} />
@@ -118,12 +118,12 @@ export default function Notebook(props: NotebookProps): ReactNode {
         {views}
       </div>
       {cells === null ? (
-        <p className="work-none fl-none" role="status">
+        <p className="work-none file-none" role="status">
           {why || (text === null ? "Loading…" : "This file is not a notebook luxebots can read.")}
         </p>
       ) : (
         <>
-          <div className="nb">
+          <div className="notebook">
             {cells.map((cell, index) => {
               const cellNumber = index + 1;
               return (
@@ -156,11 +156,11 @@ function CellCard(props: CellViewProps): ReactNode {
   const { cell, cellNumber, noteIndex, onMark } = props;
   return (
     <article
-      className="nb-cell"
+      className="notebook-cell"
       aria-label={`Cell ${cellNumber}`}
       data-marked={noteIndex >= 0 || undefined}
     >
-      <div className="nb-side">
+      <div className="notebook-side">
         <span title={cell.run === null ? undefined : `Run number ${cell.run}`}>{cellNumber}</span>
         <button
           type="button"
@@ -170,7 +170,7 @@ function CellCard(props: CellViewProps): ReactNode {
           Ask
         </button>
       </div>
-      <div className="nb-body">
+      <div className="notebook-body">
         {cell.kind === "markdown" ? <Markdown text={cell.source} /> : <pre>{cell.source}</pre>}
         {cell.outputs.map((output, index) => {
           const outputKey = `output ${index}`;
@@ -193,5 +193,9 @@ function OutputView({ output, cellNumber }: OutputViewProps): ReactNode {
         <Chart title={`The chart of cell ${cellNumber}`} spec={output.spec} />
       </div>
     );
-  return <pre className={output.failed ? "nb-out failed" : "nb-out"}>{output.text}</pre>;
+  return (
+    <pre className={output.failed ? "notebook-output failed" : "notebook-output"}>
+      {output.text}
+    </pre>
+  );
 }

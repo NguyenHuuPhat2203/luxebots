@@ -19,7 +19,7 @@ export function FigureSources({ script, data }: FigureSourcesProps): ReactNode {
       <span key={file}>{file}</span>
     );
   return (
-    <p className="cv-made">
+    <p className="canvas-made">
       {script && <>Made by {source(script)}</>}
       {data.length > 0 && <>{script ? " from " : "Made from "}</>}
       {data.flatMap((file, index) => (index === 0 ? [source(file)] : [", ", source(file)]))}

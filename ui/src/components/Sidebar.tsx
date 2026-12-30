@@ -31,7 +31,7 @@ type TaskRowProps = {
 
 function TaskRow({ row, isDeletable, onSelect, onRemove }: TaskRowProps): ReactNode {
   return (
-    <li className={isDeletable && !row.running ? "has-do" : undefined}>
+    <li className={isDeletable && !row.running ? "has-row-action" : undefined}>
       <button
         type="button"
         className={row.waiting ? "task need" : "task"}
@@ -51,7 +51,7 @@ function TaskRow({ row, isDeletable, onSelect, onRemove }: TaskRowProps): ReactN
       {isDeletable && !row.running && (
         <button
           type="button"
-          className="row-do"
+          className="row-action"
           tabIndex={-1}
           title="Delete this task (Del)"
           aria-label={`Delete the task ${row.name}`}

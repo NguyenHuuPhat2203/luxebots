@@ -87,7 +87,7 @@ export function ToolBody({ slip }: { slip: SlipMessage }): ReactNode {
   return (
     <div className="ask-body">
       <div className="ask-call" title={call.detail}>
-        <span className="ask-sub">{call.tool}</span> {oneLine(call.detail).line}
+        <span className="ask-detail">{call.tool}</span> {oneLine(call.detail).line}
       </div>
     </div>
   );

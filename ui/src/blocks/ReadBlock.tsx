@@ -30,7 +30,7 @@ export function Code({ id, lines, from, max, total }: CodeProps): ReactNode {
       {shown.map((line: string, index: number) => (
         <div key={keyOfPlace(index)} className="code-row">
           {from !== undefined && (
-            <span className="gut" style={{ minWidth: `${String(last).length}ch` }}>
+            <span className="code-gutter" style={{ minWidth: `${String(last).length}ch` }}>
               {from + index}
             </span>
           )}
@@ -61,7 +61,7 @@ function FileBody({ block }: { block: ToolBlock }): ReactNode {
   if (facts.image) {
     return (
       <BlockBody>
-        <div className="ln blk-dim">(image)</div>
+        <div className="code-line block-dim">(image)</div>
       </BlockBody>
     );
   }
@@ -139,7 +139,7 @@ function groupState(blocks: readonly ToolBlock[]): BlockState {
 
 function ReadGroup({ blocks }: { blocks: ToolBlock[] }): ReactNode {
   return (
-    <div className="blk plain group">
+    <div className="block plain group">
       <div className="plain-head">
         <Glyph state={groupState(blocks)} /> Read ({blocks.length})
       </div>

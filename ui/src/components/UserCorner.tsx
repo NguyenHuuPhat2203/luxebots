@@ -36,7 +36,7 @@ export default function UserCorner({
   const settingsText = hasUpdate ? "Settings: an update is out" : "Settings";
   if (isCollapsed && isChannel) return null;
   return (
-    <div className={isCollapsed ? "me small" : "me"}>
+    <div className={isCollapsed ? "user-corner small" : "user-corner"}>
       {!isCollapsed && (
         <>
           <Identity name={name} quota={quotaLeft(rate)} isChannel={isChannel} />
@@ -47,7 +47,7 @@ export default function UserCorner({
       {!isChannel && (
         <button
           type="button"
-          className="ib"
+          className="icon-button"
           ref={gear}
           title={settingsText}
           aria-label={settingsText}
@@ -70,7 +70,7 @@ function Identity({ name, quota, isChannel }: IdentityProps): ReactNode {
       <span className="who" aria-hidden>
         {[...(name || "You")][0].toUpperCase()}
       </span>
-      <span className="me-name">
+      <span className="user-corner-name">
         <b>{name || "You"}</b>
         {quota && <small>{quota}</small>}
         {isChannel && <small>Settings are in the luxebots app</small>}
@@ -83,7 +83,7 @@ function SignOutButton(): ReactNode {
   return (
     <button
       type="button"
-      className="ib"
+      className="icon-button"
       title="Sign out"
       aria-label="Sign out"
       onClick={(): void =>
@@ -99,7 +99,7 @@ function ConnectionsButton({ apps }: { apps: ChatAppsBadge }): ReactNode {
   return (
     <button
       type="button"
-      className="ib"
+      className="icon-button"
       title="Connect the chat apps and the inbox"
       aria-label={apps.waiting ? `Connections, ${apps.waiting} waiting` : "Connections"}
       aria-expanded={apps.open}

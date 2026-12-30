@@ -23,7 +23,7 @@ export type NoteGutterArguments = {
   keep: (next: (notes: LineNote[]) => LineNote[]) => void;
   add: (
     file: string,
-    row: { kind: "ctx"; text: string; side: "now"; n: number },
+    row: { kind: "context"; text: string; side: "now"; n: number },
     position: number,
   ) => void;
   onChange: () => void;
@@ -109,7 +109,7 @@ export function useNoteGutter({
       const model = monaco?.editor.getModel();
       if (!model || line > model.getLineCount()) return;
       const text = ` ${model.getLineContent(line)}`;
-      add(file, { kind: "ctx", text, side: "now", n: line }, line - 1);
+      add(file, { kind: "context", text, side: "now", n: line }, line - 1);
     },
     [monaco, add, file],
   );

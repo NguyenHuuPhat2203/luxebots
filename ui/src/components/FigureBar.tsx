@@ -33,7 +33,7 @@ function ZoomButtons({ zoom, setLook, root }: ZoomButtonsProps): ReactNode {
     <>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Zoom out"
         aria-label="Zoom out"
         disabled={zoom <= 1}
@@ -51,7 +51,7 @@ function ZoomButtons({ zoom, setLook, root }: ZoomButtonsProps): ReactNode {
       </button>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Zoom in"
         aria-label="Zoom in"
         onClick={zoomBy(ZOOM_STEP)}
@@ -83,7 +83,7 @@ function Download({ figure, isCanvas, spec, src }: DownloadProps): ReactNode {
     return (
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Save as a picture"
         aria-label="Save as a picture"
         disabled={!spec}
@@ -96,7 +96,7 @@ function Download({ figure, isCanvas, spec, src }: DownloadProps): ReactNode {
     );
   return (
     <a
-      className="ib"
+      className="icon-button"
       href={figure.kind === "diagram" ? (src ?? figure.url) : figure.url}
       download={downloadNameOf(figure, isCanvas)}
       title="Save the file"
@@ -115,7 +115,7 @@ export function FigureBar(props: FigureBarProps): ReactNode {
   const { figure, versionCount, isDirty, isSaveBlocked, onSave, onFit, onRemove, views } = props;
   const isPicture = figure.kind === "image" || figure.kind === "diagram";
   return (
-    <div className="cv-bar">
+    <div className="canvas-bar">
       <h2 title={figure.file ?? figure.title}>{figure.title}</h2>
       {isDirty && (
         <button
@@ -136,7 +136,7 @@ export function FigureBar(props: FigureBarProps): ReactNode {
       )}
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Full screen (Esc leaves it)"
         aria-label="Full screen"
         onClick={(): void => toggleFullScreen(props.root)}
@@ -147,7 +147,7 @@ export function FigureBar(props: FigureBarProps): ReactNode {
       {figure.id !== null && (
         <button
           type="button"
-          className="ib"
+          className="icon-button"
           title="Take it off the Canvas"
           aria-label="Take it off the Canvas"
           onClick={onRemove}

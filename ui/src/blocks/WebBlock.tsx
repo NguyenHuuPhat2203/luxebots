@@ -36,7 +36,7 @@ function Sources({ sources }: { sources: readonly Source[] }): ReactNode {
       <BlockBody>
         {sources.map((source: Source, index: number) => (
           <TreeLine key={source.url} lead={index === sources.length - 1 ? "'- " : "|- "}>
-            {source.title || source.url} <span className="blk-dim">({domainOf(source.url)})</span>
+            {source.title || source.url} <span className="block-dim">({domainOf(source.url)})</span>
           </TreeLine>
         ))}
       </BlockBody>
@@ -104,7 +104,7 @@ export function WebFetch({ b: block }: { b: ToolBlock }): ReactNode {
       ) : (
         lines.length > 0 && (
           <BlockBody>
-            <TextLines lines={shown} lineClass="ln muted" />
+            <TextLines lines={shown} lineClass="code-line muted" />
             {hidden > 0 && <ExpandButton text={moreHead(hidden)} onOpen={expand} />}
             <KeptHead lost={lost} />
           </BlockBody>

@@ -27,7 +27,7 @@ export default function FilePicker({
           id={`${id}-${index}`}
           {...optionProps(index === chosen)}
           tabIndex={-1}
-          className={index === chosen ? "cur" : ""}
+          className={index === chosen ? "active" : ""}
           onMouseDown={(event: MouseEvent): void => {
             event.preventDefault();
             onPick(file);

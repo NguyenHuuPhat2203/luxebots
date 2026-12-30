@@ -62,7 +62,7 @@ export function ChoiceList({
             id={`${id}-${i}`}
             role="option"
             aria-selected={i === focused}
-            className={i === focused ? "cur" : undefined}
+            className={i === focused ? "active" : undefined}
             data-main={i === 0 ? "" : undefined}
             onMouseEnter={(): void => onFocus(i)}
             onMouseDown={(event: MouseEvent): void => {

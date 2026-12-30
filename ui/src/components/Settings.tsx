@@ -74,7 +74,13 @@ export default function Settings({
             ),
           )}
         </div>
-        <button type="button" className="ib" title="Close" aria-label="Close" onClick={close}>
+        <button
+          type="button"
+          className="icon-button"
+          title="Close"
+          aria-label="Close"
+          onClick={close}
+        >
           <Icon name="x" />
         </button>
       </header>

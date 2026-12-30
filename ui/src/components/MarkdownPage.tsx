@@ -68,7 +68,7 @@ export default function MarkdownPage({
   );
   return (
     <section className="file-tab" aria-label={file}>
-      <div className="fl-bar">
+      <div className="file-bar">
         <p title={file}>
           <bdi>
             <Path path={file} />
@@ -86,12 +86,12 @@ export default function MarkdownPage({
         {views}
       </div>
       {failure && (
-        <p className="fl-why" role="alert">
+        <p className="file-why" role="alert">
           {failure}
         </p>
       )}
       {text === null ? (
-        <p className="work-none fl-none" role="status">
+        <p className="work-none file-none" role="status">
           {why || "Loading…"}
         </p>
       ) : (

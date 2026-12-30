@@ -85,17 +85,17 @@ export default function BrowserPane({ id, url, onMoved, onSend }: BrowserPanePro
     <div className="preview" ref={pane}>
       <NavigationBar url={url} addressBar={addressBar} webview={webview} pointing={pointing} />
       {addressBar.refusal !== "" && (
-        <p id="pv-why" className="pv-why" role="alert">
+        <p id="pv-why" className="preview-why" role="alert">
           {addressBar.refusal}
         </p>
       )}
       {url === "" ? (
-        <p className="work-none pv-none">
+        <p className="work-none preview-none">
           Start the app and type its address above, or set <code>url</code> under{" "}
           <code>[staging]</code> in <code>.luxebots/checks.toml</code> to open it here every time.
         </p>
       ) : (
-        <div className="pv-page">
+        <div className="preview-page">
           <webview
             ref={webview.attach}
             src={addressBar.initialSrc || url}
@@ -103,7 +103,7 @@ export default function BrowserPane({ id, url, onMoved, onSend }: BrowserPanePro
             allowpopups={WEBVIEW_ALLOW_POPUPS}
           />
           {webview.loadError !== "" && (
-            <p className="work-none pv-none" role="alert">
+            <p className="work-none preview-none" role="alert">
               {webview.loadError} Is the app running? Start it, then press Reload.
             </p>
           )}
@@ -125,7 +125,7 @@ function NavigationBar({ url, addressBar, webview, pointing }: NavigationBarProp
   const { text, setText, refusal, submit } = addressBar;
   const { element, canGo, loadError } = webview;
   return (
-    <form className="pv-bar" onSubmit={submit}>
+    <form className="preview-bar" onSubmit={submit}>
       <NavigationButton
         icon="chevron-left"
         name="Back"
@@ -159,7 +159,7 @@ function NavigationBar({ url, addressBar, webview, pointing }: NavigationBarProp
       />
       <button
         type="button"
-        className="pv-point"
+        className="preview-point"
         aria-pressed={pointing.isPointing}
         disabled={url === "" || loadError !== ""}
         title="Click parts of the page and write what should change"
@@ -183,7 +183,7 @@ function NavigationButton({ icon, name, disabled, onPress }: NavigationButtonPro
   return (
     <button
       type="button"
-      className="ib"
+      className="icon-button"
       title={name}
       aria-label={name}
       disabled={disabled}
@@ -197,7 +197,7 @@ function NavigationButton({ icon, name, disabled, onPress }: NavigationButtonPro
 function PointedNotes({ pointing }: { pointing: PagePointing }): ReactNode {
   const { notes, write, remove, send } = pointing;
   return (
-    <div className="cv-notes">
+    <div className="canvas-notes">
       {notes.length === 0 ? (
         <p>Click the part of the page you want to talk about. Esc stops.</p>
       ) : (
@@ -214,7 +214,7 @@ function PointedNotes({ pointing }: { pointing: PagePointing }): ReactNode {
         </ol>
       )}
       {notes.length > 0 && (
-        <div className="cv-send">
+        <div className="canvas-send">
           <button
             type="button"
             className="primary"
@@ -244,7 +244,7 @@ function NoteItem({ note, onText, onDrop, onSend }: NoteItemProps): ReactNode {
   }, []);
   return (
     <li>
-      <b className="cv-pin">{note.n}</b>
+      <b className="canvas-pin">{note.n}</b>
       <div>
         <small title={note.selector}>{note.what}</small>
         <textarea
@@ -261,7 +261,7 @@ function NoteItem({ note, onText, onDrop, onSend }: NoteItemProps): ReactNode {
       </div>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title={`Delete note ${note.n}`}
         aria-label={`Delete note ${note.n}`}
         onClick={onDrop}

@@ -154,7 +154,7 @@ export default function ModelPill({ pick, onPick }: ModelPillProps): ReactNode {
       </button>
       {isOpen && (
         <div
-          className="pill-pop"
+          className="pill-popover"
           role="dialog"
           aria-label="Model and effort"
           style={{ "--room": `${room}px` } as CSSProperties}
@@ -242,7 +242,7 @@ function ModelsSource({ body, load }: ModelsSourceProps): ReactNode {
       </span>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Ask again"
         aria-label="Ask Claude Code again"
         disabled={isAsking}

@@ -20,7 +20,7 @@ export default function MemoryList({
   onOpen,
 }: MemoryListProps): ReactNode {
   return (
-    <ul className="pop-list">
+    <ul className="popover-list">
       {facts.length > 0 && <li className="none">Facts</li>}
       {facts.map(
         (fact: FactRow): ReactNode => (
@@ -73,7 +73,7 @@ function FactEntry({ fact, onForget, onDrop }: FactActions & { fact: FactRow }):
           title="the briefs it was in, and how the gate answered the work after each"
         >
           <span className="chip">briefed {fact.briefed}</span>
-          {fact.passed > 0 && <span className="chip ok">passed {fact.passed}</span>}
+          {fact.passed > 0 && <span className="chip passed">passed {fact.passed}</span>}
           {fact.rejected > 0 && <span className="chip bad">rejected {fact.rejected}</span>}
         </small>
       )}

@@ -71,9 +71,9 @@ type SlipProblemsProps = { isInvalid: boolean; refusal: string };
 function SlipProblems({ isInvalid, refusal }: SlipProblemsProps): ReactNode {
   return (
     <>
-      {isInvalid && <div className="ask-err">Not valid JSON. Fix it or discard the edits.</div>}
+      {isInvalid && <div className="ask-error">Not valid JSON. Fix it or discard the edits.</div>}
       {refusal && (
-        <div className="ask-err" role="alert">
+        <div className="ask-error" role="alert">
           {refusal}
         </div>
       )}
@@ -200,7 +200,7 @@ export default function SlipCard({
       )}
       {(change || isPending) && (
         <div className="ask-foot">
-          {change && !isRejecting && <p className="ask-sub">{changeNote(change)}</p>}
+          {change && !isRejecting && <p className="ask-detail">{changeNote(change)}</p>}
           {isPending && (
             <SlipVerdict slip={slip} answering={answering} onBack={backToChoices}>
               <ChoiceList

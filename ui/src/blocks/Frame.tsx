@@ -28,28 +28,28 @@ const TREE_GLYPHS: Record<string, string> = {
 };
 
 export const Glyph = ({ state }: { state: BlockState | "info" }): ReactNode => (
-  <span className={`gl ${state}`} role="img" aria-label={state} title={state} />
+  <span className={`block-glyph ${state}`} role="img" aria-label={state} title={state} />
 );
 
 export const SectionLabel = ({ children }: { children: ReactNode }): ReactNode => (
-  <div className="blk-sec">{children}</div>
+  <div className="block-section">{children}</div>
 );
 
 export const BlockBody = ({ children }: { children: ReactNode }): ReactNode => (
-  <div className="blk-body">{children}</div>
+  <div className="block-body">{children}</div>
 );
 
 type FrameProps = { state: BlockState; head: ReactNode; foot?: ReactNode; children?: ReactNode };
 
 export function Frame({ state, head, foot, children }: FrameProps): ReactNode {
   return (
-    <div className={`blk st-${state}`}>
-      <div className="blk-head">
+    <div className={`block block-${state}`}>
+      <div className="block-head">
         <Glyph state={state} />
-        <span className="blk-head-label">{head}</span>
+        <span className="block-head-label">{head}</span>
       </div>
       {children}
-      {foot ? <div className="blk-foot">{foot}</div> : null}
+      {foot ? <div className="block-foot">{foot}</div> : null}
     </div>
   );
 }
@@ -63,7 +63,7 @@ type PlainProps = {
 
 export function Plain({ state, glyph = state, head, children }: PlainProps): ReactNode {
   return (
-    <div className={`blk plain st-${state}`}>
+    <div className={`block plain block-${state}`}>
       <div className="plain-head">
         <Glyph state={glyph} /> {head}
       </div>
@@ -78,7 +78,7 @@ type TreeLineProps = { lead: string; children: ReactNode; dim?: boolean };
 
 export function TreeLine({ lead: treeLead, children, dim: isDim }: TreeLineProps): ReactNode {
   return (
-    <div className={isDim ? "tree blk-dim" : "tree"}>
+    <div className={isDim ? "tree block-dim" : "tree"}>
       <span className="lead" aria-hidden>
         {lead(treeLead)}
       </span>
@@ -96,12 +96,12 @@ export function ExpandButton({ text, onOpen }: { text: string; onOpen: () => voi
 }
 
 export function KeptHead({ lost }: { lost: number }): ReactNode {
-  return lost > 0 ? <div className="ln blk-dim">{KEPT.head(lost)}</div> : null;
+  return lost > 0 ? <div className="code-line block-dim">{KEPT.head(lost)}</div> : null;
 }
 
 type TextLinesProps = { lines: readonly string[]; lineClass?: string };
 
-export function TextLines({ lines, lineClass = "ln" }: TextLinesProps): ReactNode {
+export function TextLines({ lines, lineClass = "code-line" }: TextLinesProps): ReactNode {
   return (
     <>
       {lines.map((line: string, index: number) => (
@@ -123,8 +123,8 @@ export function ErrorLines({
 }: ErrorLinesProps): ReactNode {
   const { shown, hidden, expand } = useFold(id, splitLines(text), max);
   return (
-    <div className={isIndented ? "err indent" : "err"}>
-      <TextLines lines={shown} lineClass="ln err" />
+    <div className={isIndented ? "error indent" : "error"}>
+      <TextLines lines={shown} lineClass="code-line error" />
       {hidden > 0 && <ExpandButton text={moreHead(hidden)} onOpen={expand} />}
     </div>
   );

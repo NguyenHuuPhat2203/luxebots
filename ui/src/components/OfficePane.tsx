@@ -32,7 +32,7 @@ export default function OfficePane({ feed, view }: OfficePaneProps): ReactNode {
       <Suspense fallback={null}>
         <Office subscribe={subscribe} rateLimit={rate} />
       </Suspense>
-      <div className="hud">
+      <div className="office-overlay">
         <TeamStrip activity={activity} leadBusy={leadBusy} />
         {turnCalls.length > 0 && (
           <LeadDag

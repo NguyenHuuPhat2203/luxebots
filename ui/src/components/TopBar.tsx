@@ -12,7 +12,7 @@ function HistoryButton({ title, icon, onGo }: HistoryButtonProps): ReactNode {
   return (
     <button
       type="button"
-      className="ib"
+      className="icon-button"
       title={title}
       aria-label={title}
       disabled={onGo === null}
@@ -51,7 +51,7 @@ export default function TopBar({
       <div className="bar-left">
         <button
           type="button"
-          className="ib"
+          className="icon-button"
           title={isTaskListShown ? "Hide the task list (Ctrl+B)" : "Show the task list (Ctrl+B)"}
           aria-label="Task list"
           aria-pressed={isTaskListShown}
@@ -67,7 +67,7 @@ export default function TopBar({
         {office && (
           <button
             type="button"
-            className="ib named office-button"
+            className="icon-button named office-button"
             title="Office: the agents at their desks"
             aria-label="Office"
             aria-pressed={office.on}
@@ -81,7 +81,7 @@ export default function TopBar({
         <ViewMenu panes={panes} />
         <button
           type="button"
-          className="ib"
+          className="icon-button"
           title={tools?.on ? "Hide the tools (Ctrl+\\)" : "Show the tools (Ctrl+\\)"}
           aria-label="Tools at the right"
           aria-pressed={tools?.on ?? false}
@@ -106,10 +106,10 @@ function ViewMenu({ panes }: { panes: PanesApi }): ReactNode {
   useDismiss(isOpen, box, shut);
   const menuKeys = useMenuKeys(isOpen, shut);
   return (
-    <div className="pop view-menu" ref={box}>
+    <div className="popover view-menu" ref={box}>
       <button
         type="button"
-        className="ib named"
+        className="icon-button named"
         ref={button}
         title="View"
         aria-label="View"
@@ -121,7 +121,7 @@ function ViewMenu({ panes }: { panes: PanesApi }): ReactNode {
         <span>View</span>
       </button>
       {isOpen && (
-        <div className="pop-panel menu" role="menu" aria-label="View" {...menuKeys}>
+        <div className="popover-panel menu" role="menu" aria-label="View" {...menuKeys}>
           <ViewMenuItems panes={panes} onDone={shut} />
         </div>
       )}

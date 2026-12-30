@@ -380,7 +380,7 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
     ];
     const nine = Array.from({ length: 9 }, (_, i) => hunk(i)).flat();
     assert.deepEqual(clipDiff(nine), { shown: nine.slice(0, 16), hidden: 2 });
-    const long = Array.from({ length: 60 }, () => ({ kind: "ctx" as const, text: " y" }));
+    const long = Array.from({ length: 60 }, () => ({ kind: "context" as const, text: " y" }));
     assert.equal(clipDiff(long).shown.length, 40);
     assert.equal(clipDiff(long).hidden, 20);
   }
@@ -391,7 +391,7 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
     );
     assert.deepEqual(
       lines.map((x) => x.kind),
-      ["hunk", "ctx", "del", "add", "del"],
+      ["hunk", "context", "removed", "add", "removed"],
     );
   }
   difflinesDropsTheHeaderAndClassesEachLine();
@@ -492,14 +492,14 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
   ]);
   assert.deepEqual(
     diffLines("--- a/f\r\n+++ b/f\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n").map((x) => x.kind),
-    ["hunk", "del", "add"],
+    ["hunk", "removed", "add"],
     "a diff over CRLF, an empty diff, a header with no hunk, and a note that git adds after the last line",
   );
   assert.deepEqual(diffLines(""), []);
   assert.deepEqual(diffLines("--- a/f\n+++ b/f\n"), []);
   assert.deepEqual(
     diffLines("@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file\n").map((x) => x.kind),
-    ["hunk", "del", "add", "ctx"],
+    ["hunk", "removed", "add", "context"],
   );
   assert.deepEqual(
     clipRows([1, 2, 3], 0),

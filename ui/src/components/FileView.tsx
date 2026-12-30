@@ -49,7 +49,7 @@ type ViewSwitchProps = {
 
 function ViewSwitch({ id, label, isText, onPick }: ViewSwitchProps): ReactNode {
   return (
-    <fieldset className="seg" aria-label="Show it as">
+    <fieldset className="segmented" aria-label="Show it as">
       {[false, true].map((asTextChoice: boolean) => (
         <label key={String(asTextChoice)}>
           <input

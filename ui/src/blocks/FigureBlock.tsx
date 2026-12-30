@@ -35,14 +35,14 @@ export default function Figure({ b: block }: { b: ToolBlock }): ReactNode {
   );
   if (!openFigure)
     return (
-      <a className="fig" href={url} target="_blank" rel="noreferrer">
+      <a className="figure-block" href={url} target="_blank" rel="noreferrer">
         {face}
       </a>
     );
   return (
     <button
       type="button"
-      className="fig"
+      className="figure-block"
       title="Open it"
       onClick={(): void => openFigure(url, title)}
     >

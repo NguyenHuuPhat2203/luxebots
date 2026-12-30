@@ -78,7 +78,7 @@ function ResendField({ text, onText, onCancel, onSend }: ResendFieldProps): Reac
         onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => onText(event.target.value)}
         onKeyDown={onKeyDown}
       />
-      <div className="acts shown">
+      <div className="actions shown">
         <button type="button" className="ghost" onClick={onCancel}>
           Cancel
         </button>
@@ -94,7 +94,7 @@ type ForkActionsProps = { onFork: () => void; onEdit: () => void };
 
 function ForkActions({ onFork, onEdit }: ForkActionsProps): ReactNode {
   return (
-    <div className="acts">
+    <div className="actions">
       <button
         type="button"
         className="ghost"

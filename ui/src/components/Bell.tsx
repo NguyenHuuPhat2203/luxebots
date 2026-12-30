@@ -148,10 +148,10 @@ function Bell({
   const unread = rows.need.length + rows.info.length;
 
   return (
-    <div className="pop" ref={box}>
+    <div className="popover" ref={box}>
       <button
         type="button"
-        className="ib named"
+        className="icon-button named"
         title="Notifications"
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
         aria-expanded={panel.isOpen}
@@ -195,7 +195,7 @@ function BellPanel({ rows, panel, alerts, onPick }: BellPanelProps): ReactNode {
   const tabList = useTablist(TAB_IDS, tab, setTab, tabId);
   const { blockedReason, isOn, toggle } = alerts;
   return (
-    <div className="pop-panel">
+    <div className="popover-panel">
       <div className="bell-tabs" role="tablist" {...tabList}>
         {TABS.map(({ id, label }) => (
           <button
@@ -214,7 +214,7 @@ function BellPanel({ rows, panel, alerts, onPick }: BellPanelProps): ReactNode {
         ))}
       </div>
       <div id={`${ids}-panel`} role="tabpanel" aria-labelledby={tabId(tab)}>
-        <ul className="pop-list">
+        <ul className="popover-list">
           {rows[tab].length === 0 && <li className="none">{EMPTY_TEXT[tab]}</li>}
           {rows[tab].map((row) => (
             <li key={row.key} className={row.fresh ? "new" : undefined}>
@@ -227,7 +227,7 @@ function BellPanel({ rows, panel, alerts, onPick }: BellPanelProps): ReactNode {
           ))}
         </ul>
       </div>
-      <div className="pop-foot">
+      <div className="popover-foot">
         <button
           type="button"
           aria-pressed={isOn}

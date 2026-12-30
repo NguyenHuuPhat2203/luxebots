@@ -83,7 +83,7 @@ function PageLinks({ reading, scale, onLink }: PageLinksProps): ReactNode {
         target="_blank"
         rel="noreferrer noopener"
       >
-        <span className="sr-only">{link.url}</span>
+        <span className="screen-reader-only">{link.url}</span>
       </a>
     ) : (
       <button
@@ -107,7 +107,7 @@ function PagePins({ placed, onPin }: PagePinsProps): ReactNode {
     <button
       key={pin.thread}
       type="button"
-      className={pin.works ? "cv-pin works" : "cv-pin"}
+      className={pin.works ? "canvas-pin works" : "canvas-pin"}
       style={{ left: x, top: y }}
       title={`${pin.label}: what was asked`}
       aria-label={`Question ${pin.questionNumber}, on ${pin.label}`}

@@ -35,7 +35,7 @@ export function GraphCell({ row, head, merge, scale, width }: GraphCellProps): R
   const centre = { cx: laneAt(row.lane, scale), cy: scale.row / 2 };
   return (
     <svg
-      className="gt-cell"
+      className="git-cell"
       width={width}
       height={scale.row}
       viewBox={`0 0 ${width} ${scale.row}`}
@@ -78,7 +78,7 @@ const CHIP_ICONS: Record<Chip["ref"]["kind"], IconName> = {
 export function RefChip({ chip }: { chip: Chip }): ReactNode {
   const { ref, here, same } = chip;
   return (
-    <span className={`gt-chip ${ref.kind}${here ? " here" : ""}`} title={chipTitle(chip)}>
+    <span className={`git-chip ${ref.kind}${here ? " here" : ""}`} title={chipTitle(chip)}>
       <Icon name={CHIP_ICONS[ref.kind]} />
       <b>{ref.name}</b>
       {same && <Icon name="globe" />}
@@ -97,7 +97,7 @@ export function Chips({ chips, most }: { chips: readonly Chip[]; most: number })
       )}
       {hidden.length > 0 && (
         <span
-          className="gt-chip"
+          className="git-chip"
           title={hidden.map((chip: Chip): string => chip.ref.name).join("\n")}
         >
           +{hidden.length}
@@ -113,8 +113,8 @@ export default function History({ git, onOpen, onMore }: HistoryProps): ReactNod
   const { rows, chips } = useGraph(git);
   const lanes = useMemo((): number[] => room(rows), [rows]);
   return (
-    <nav className="gt-list gt-small" aria-label="History">
-      {git.commits.length === 0 && <p className="work-none fl-none">No commit yet.</p>}
+    <nav className="git-list git-small" aria-label="History">
+      {git.commits.length === 0 && <p className="work-none file-none">No commit yet.</p>}
       <ol>
         {git.commits.map(
           (commit: GitCommit, index: number): ReactNode => (
@@ -131,7 +131,7 @@ export default function History({ git, onOpen, onMore }: HistoryProps): ReactNod
         )}
       </ol>
       {git.more && (
-        <button type="button" className="gt-more" onClick={onMore}>
+        <button type="button" className="git-more" onClick={onMore}>
           Show older commits
         </button>
       )}
@@ -153,7 +153,7 @@ function SmallCommitRow({ commit, row, width, chips, head, onOpen }: CommitRowPr
     <li>
       <button
         type="button"
-        className="gt-row"
+        className="git-row"
         title={`${commit.subject}\n${commit.author}, ${new Date(commit.at * 1000).toLocaleString()}`}
         onClick={(): void => onOpen(commit.id)}
       >
@@ -165,7 +165,7 @@ function SmallCommitRow({ commit, row, width, chips, head, onOpen }: CommitRowPr
           width={width}
         />
         <Chips chips={chips ?? []} most={MAX_CHIPS} />
-        <span className="gt-subject">{commit.subject || "(no message)"}</span>
+        <span className="git-subject">{commit.subject || "(no message)"}</span>
         <time>{timeAgo(commit.at)}</time>
       </button>
     </li>

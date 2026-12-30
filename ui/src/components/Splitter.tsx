@@ -46,7 +46,7 @@ export default function Splitter(props: SplitterProps): ReactNode {
   };
   return (
     <div
-      className="psep"
+      className="pane-splitter"
       {...separatorProps}
       data-held={drag.isHeld || undefined}
       title="Drag to resize; double click to even out"

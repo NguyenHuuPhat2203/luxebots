@@ -35,7 +35,7 @@ export function NameForm({ label, start, submitLabel, submit, onClose }: NameFor
   };
   return (
     <form
-      className="fl-name"
+      className="file-name-form"
       onSubmit={(event: FormEvent): void => {
         event.preventDefault();
         void send();
@@ -59,7 +59,7 @@ export function NameForm({ label, start, submitLabel, submit, onClose }: NameFor
         />
       </label>
       {refusal && (
-        <p className="fl-failed" role="alert">
+        <p className="file-failed" role="alert">
           {refusal}
         </p>
       )}

@@ -40,7 +40,7 @@ export default function App({ status, onProject }: AppProps): ReactNode {
         data-side={side.open || undefined}
         style={{ "--side": `${width}px` } as CSSProperties}
       >
-        <p className="sr-only" role="status">
+        <p className="screen-reader-only" role="status">
           {slipAnnouncement(app)}
         </p>
         <AppBar app={app} />

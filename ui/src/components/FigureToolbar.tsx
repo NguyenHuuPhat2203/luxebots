@@ -40,7 +40,7 @@ function ToolButton({ icon, title, isPressed, onPress }: ToolButtonProps): React
   return (
     <button
       type="button"
-      className="ib"
+      className="icon-button"
       title={title}
       aria-label={title}
       aria-pressed={isPressed}
@@ -62,7 +62,7 @@ function HistoryButton({ icon, title, step, closePart }: HistoryButtonProps): Re
   return (
     <button
       type="button"
-      className="ib"
+      className="icon-button"
       title={title}
       aria-label={title}
       disabled={step === null}
@@ -91,7 +91,7 @@ function Tools({ figure, content, tools }: ToolsProps): ReactNode {
   );
   const closePart = (): void => tools.setOpenPart(null);
   return (
-    <div className="cv-tools" role="toolbar" aria-label="Tools">
+    <div className="canvas-tools" role="toolbar" aria-label="Tools">
       {isEditable &&
         figure.kind !== "diagram" &&
         (Object.keys(PENS) as Pen[]).map((pen) => toolButton(pen, PEN_ICONS[pen], PENS[pen]))}
@@ -133,7 +133,7 @@ type VersionsProps = Pick<FigureToolbarProps, "figure" | "stack" | "onOpen">;
 
 function Versions({ figure, stack, onOpen }: VersionsProps): ReactNode {
   return (
-    <fieldset className="seg" aria-label="Version">
+    <fieldset className="segmented" aria-label="Version">
       {stack.versions.map((version, index) => (
         <label
           key={version.url + version.id}
@@ -194,7 +194,7 @@ export function FigureToolbar(props: FigureToolbarProps): ReactNode {
   const { figure, stack, others, content, tools, onOpen } = props;
   const { isEditable, spec } = content;
   return (
-    <div className="cv-bar">
+    <div className="canvas-bar">
       {(isEditable || (spec && selects(spec))) && (
         <Tools figure={figure} content={content} tools={tools} />
       )}

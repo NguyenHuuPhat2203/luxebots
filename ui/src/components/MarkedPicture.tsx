@@ -110,7 +110,7 @@ export default function FigureStage(props: FigureStageProps): ReactNode {
   const isPicture = figure.kind === "image" || figure.kind === "diagram";
   if (!isPicture || source === null)
     return (
-      <div className="cv-stage" ref={host}>
+      <div className="canvas-stage" ref={host}>
         <Undrawn figure={figure} why={why} onFix={onFix} />
       </div>
     );
@@ -128,7 +128,7 @@ export default function FigureStage(props: FigureStageProps): ReactNode {
   return (
     <div
       {...keyboardGroup}
-      className={onSpot ? "cv-stage noting" : "cv-stage"}
+      className={onSpot ? "canvas-stage noting" : "canvas-stage"}
       ref={host}
       data-pen={edit?.pen ?? undefined}
     >
@@ -167,7 +167,7 @@ function Undrawn({ figure, why, onFix }: UndrawnProps): ReactNode {
     );
   if (!why) return <p role="status">Drawing…</p>;
   return (
-    <div className="cv-broken" role="alert">
+    <div className="canvas-broken" role="alert">
       This diagram could not be drawn.
       <pre>{why}</pre>
       {onFix && (
@@ -186,7 +186,7 @@ function NotePins({ notes, view }: { notes: readonly FigureNote[]; view: View })
         <button
           key={note.id}
           type="button"
-          className="cv-pin"
+          className="canvas-pin"
           style={placeOf(note.at, view)}
           aria-label={`Go to note ${index + 1}`}
           onClick={(): void => document.getElementById(`${NOTE_ID_PREFIX}${note.id}`)?.focus()}
@@ -215,7 +215,7 @@ type MarkLayerProps = {
 function MarkLayer({ edit, preview, picture, style }: MarkLayerProps): ReactNode {
   return (
     <svg
-      className="cv-over"
+      className="canvas-overlay"
       viewBox={`0 0 ${picture.width} ${picture.height}`}
       style={style}
       aria-hidden="true"

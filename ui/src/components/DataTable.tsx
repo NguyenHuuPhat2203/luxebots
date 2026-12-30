@@ -185,12 +185,12 @@ export default function DataTable({
         views={views}
       />
       {refusal && table && (
-        <p className="fl-why" role="alert">
+        <p className="file-why" role="alert">
           {refusal}
         </p>
       )}
       {!table ? (
-        <p className="work-none fl-none" role="status">
+        <p className="work-none file-none" role="status">
           {refusal || "Loading…"}
         </p>
       ) : (

@@ -49,8 +49,8 @@ export default function CanvasPane({
     );
   return (
     <div className="canvas">
-      <div className="cv-bar">
-        <fieldset className="seg" aria-label="Whose figures">
+      <div className="canvas-bar">
+        <fieldset className="segmented" aria-label="Whose figures">
           {FIGURE_SCOPES.map((scope) => (
             <label key={scope}>
               <input
@@ -67,7 +67,7 @@ export default function CanvasPane({
         {!showsAllTasks && figureStacks.length > 0 && (
           <button
             type="button"
-            className="cv-report"
+            className="canvas-report"
             title="The agent writes what this task found, with its figures, as one file"
             onClick={(): void => onSend({ text: REPORT_REQUEST, images: [] })}
           >
@@ -76,14 +76,14 @@ export default function CanvasPane({
         )}
       </div>
       {figureStacks.length === 0 ? (
-        <p className="cv-none">
+        <p className="canvas-none">
           <Icon name="image" />
           <b>No figures yet</b>
           Ask for a chart, a diagram or a mockup, and the agent puts it here for you to look at
           closely, change and write notes on.
         </p>
       ) : (
-        <ul className="cv-tiles">
+        <ul className="canvas-tiles">
           {figureStacks.map((stack) => (
             <Tile
               key={stack.key}
@@ -109,7 +109,7 @@ function TilePreview({ figure }: { figure: FigureVersion }): ReactNode {
       return <DiagramPicture url={figure.url} />;
     default:
       return (
-        <i className="cv-kind">
+        <i className="canvas-kind">
           <Icon name={figure.kind === "pdf" ? "file" : "globe"} />
         </i>
       );

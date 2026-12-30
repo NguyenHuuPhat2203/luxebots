@@ -77,14 +77,14 @@ function NestedEntry({ entry, live: isLive }: { entry: Entry; live: boolean }): 
   if (entry.type === "thought") return <ThoughtView t={entry} />;
   if (entry.type === "reads") {
     return (
-      <div className="blk-wrap">
+      <div className="block-wrap">
         <ReadGroupView blocks={entry.blocks} />
       </div>
     );
   }
   if (entry.type !== "tasks") return null;
   return (
-    <div className="blk-wrap">
+    <div className="block-wrap">
       <Tasks id={entry.key} blocks={entry.blocks} steps={NO_STEPS} live={isLive} />
     </div>
   );
@@ -92,7 +92,7 @@ function NestedEntry({ entry, live: isLive }: { entry: Entry; live: boolean }): 
 
 const AgentName = ({ name }: { name: string }): ReactNode =>
   (ROLES as readonly string[]).includes(name) ? (
-    <span className={`r-${name}`}>{name}</span>
+    <span className={`role-${name}`}>{name}</span>
   ) : (
     <span style={{ color: colorOf(name) }}>{name}</span>
   );
@@ -125,7 +125,7 @@ function CurrentTool({ row, steps }: CurrentToolProps): ReactNode {
   if (!row.tool) return null;
   const startedAt = openStepOf(steps)?.at;
   return (
-    <div className="ln blk-dim trow-sub">
+    <div className="code-line block-dim task-row-detail">
       {lead("'- ")}
       {row.tool.name}
       {row.tool.target && `: ${rel(row.tool.target)}`}
@@ -141,8 +141,11 @@ function RowOutput({ row }: { row: TaskRow }): ReactNode {
   const { shown, hidden } = clipRows(lines, open ? RESULT_LINES.open : foldedMax);
   if (shown.length === 0) return null;
   return (
-    <div className="trow-out">
-      <TextLines lines={shown} lineClass={row.state === "failed" ? "ln err" : "ln"} />
+    <div className="task-row-output">
+      <TextLines
+        lines={shown}
+        lineClass={row.state === "failed" ? "code-line error" : "code-line"}
+      />
       {hidden > 0 && <ExpandButton text={`… +${hidden} more lines`} onOpen={expand} />}
     </div>
   );
@@ -153,8 +156,8 @@ type SubagentRowProps = { row: TaskRow; steps: readonly TraceMessage[]; live: bo
 function SubagentRowView({ row, steps, live: isLive }: SubagentRowProps): ReactNode {
   const [stepsOpen, setStepsOpen] = useState(false);
   return (
-    <div className="trow">
-      <div className="ln">
+    <div className="task-row">
+      <div className="code-line">
         <Glyph state={row.state} />{" "}
         <button
           type="button"
@@ -165,7 +168,7 @@ function SubagentRowView({ row, steps, live: isLive }: SubagentRowProps): ReactN
           <AgentName name={row.name} />
         </button>
         {row.description && <span className="muted">: {row.description}</span>}
-        <span className="blk-dim">
+        <span className="block-dim">
           {STATE_SUFFIX[row.state]} - {joinWithDashes(rowFacts(row))}
         </span>
       </div>

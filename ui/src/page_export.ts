@@ -41,7 +41,7 @@ async function inlinePictures(page: HTMLElement): Promise<void> {
 }
 
 function removeControls(page: HTMLElement): void {
-  for (const bar of Array.from(page.querySelectorAll(".md-code-bar"))) bar.remove();
+  for (const bar of Array.from(page.querySelectorAll(".markdown-code-bar"))) bar.remove();
   for (const button of Array.from(page.querySelectorAll("button")))
     button.replaceWith(...Array.from(button.childNodes));
 }

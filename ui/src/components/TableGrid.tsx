@@ -41,21 +41,24 @@ function TableRowView({
 }: TableRowProps): ReactNode {
   return (
     <tr>
-      <th className="dt-n" scope="row">
+      <th className="data-table-row-number" scope="row">
         {formatCount(row)}
       </th>
       {columnNames.map((column: string, index: number) => {
         const value = values[index] ?? "";
         const pin = pins?.get(column);
         return (
-          <td key={keyOfPlace(index)} className={isRightAligned[index] ? "dt-r" : undefined}>
+          <td
+            key={keyOfPlace(index)}
+            className={isRightAligned[index] ? "data-table-right" : undefined}
+          >
             <button
               type="button"
               title={value.length > LONG_CELL_CHARS ? value : undefined}
               aria-pressed={pin !== undefined}
               onClick={(): void => onMark(row, column, value)}
             >
-              {pin !== undefined && <b className="cv-pin">{pin + 1}</b>}
+              {pin !== undefined && <b className="canvas-pin">{pin + 1}</b>}
               {value === "" ? <i>empty</i> : value}
             </button>
           </td>
@@ -71,10 +74,10 @@ type SummaryRowProps = { columns: readonly string[]; summary: Summary | null };
 
 function SummaryRow({ columns, summary }: SummaryRowProps): ReactNode {
   return (
-    <tbody className="dt-sum">
+    <tbody className="data-table-summary">
       <tr>
-        <th className="dt-n" scope="row">
-          <span className="sr-only">Summary</span>
+        <th className="data-table-row-number" scope="row">
+          <span className="screen-reader-only">Summary</span>
         </th>
         {summary && "columns" in summary ? (
           columns.map((_, index: number) => (
@@ -104,14 +107,14 @@ function HeaderRow({
   return (
     <thead>
       <tr>
-        <th className="dt-n" scope="col">
-          <span className="sr-only">Row</span>
+        <th className="data-table-row-number" scope="col">
+          <span className="screen-reader-only">Row</span>
         </th>
         {columns.map((column: string, index: number) => (
           <th
             key={keyOfPlace(index)}
             scope="col"
-            className={isRightAligned[index] ? "dt-r" : undefined}
+            className={isRightAligned[index] ? "data-table-right" : undefined}
           >
             {column}
           </th>
@@ -145,8 +148,8 @@ export function TableGrid({
   onMark,
 }: TableGridProps): ReactNode {
   return (
-    <div className="dt-box" ref={boxRef}>
-      <table className="dt">
+    <div className="data-table-box" ref={boxRef}>
+      <table className="data-table">
         <HeaderRow columns={columns} isRightAligned={isRightAligned} />
         {summary && <SummaryRow columns={columns} summary={summary.body} />}
         <tbody>

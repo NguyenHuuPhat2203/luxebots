@@ -64,7 +64,7 @@ export function searchFiles(files: readonly string[], query: string): string[] {
 export const rowsOf = (text: string): Row[] =>
   splitLines(text).map(
     (line: string, index: number): Row => ({
-      kind: "ctx",
+      kind: "context",
       text: ` ${line}`,
       side: "now",
       n: index + 1,

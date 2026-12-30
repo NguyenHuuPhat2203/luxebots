@@ -10,7 +10,7 @@ import { ChartPartControls, FlowPartControls, MarkControls } from "./PartControl
 const clampShare = (value: number): number => Math.min(1, Math.max(0, value));
 
 function spotOf(root: Element | null, sides: Sides): Spot | null {
-  const bounds = root?.querySelector(".cv-stage > img")?.getBoundingClientRect();
+  const bounds = root?.querySelector(".canvas-stage > img")?.getBoundingClientRect();
   if (!bounds || bounds.width === 0) return null;
   return {
     x: clampShare(((sides.left + sides.right) / 2 - bounds.left) / bounds.width),

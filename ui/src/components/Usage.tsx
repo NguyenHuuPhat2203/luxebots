@@ -30,7 +30,7 @@ function UsagePanel({ usage }: { usage: UsageBody }): ReactNode {
   const agentsBytes = Math.min(usage.ramBytes, usedBytes);
   const widthOf = (bytes: number): string => `${Math.min(100, (bytes / usage.totalBytes) * 100)}%`;
   return (
-    <div className="pop-panel" role="dialog" aria-label="What the agents use">
+    <div className="popover-panel" role="dialog" aria-label="What the agents use">
       <UsageTable usage={usage} />
       <p>
         This computer: {memory(usedBytes)} of {memory(usage.totalBytes)} in use

@@ -101,7 +101,7 @@ type FileTabBarProps = { file: string; editor: FileEditor; views: ReactNode };
 function FileTabBar({ file, editor, views }: FileTabBarProps): ReactNode {
   const { monaco, disk, buffer, saving, writeNote } = editor;
   return (
-    <div className="fl-bar">
+    <div className="file-bar">
       <p title={file}>
         <bdi>
           <Path path={file} />
@@ -136,12 +136,12 @@ function FileAlerts({ editor }: { editor: FileEditor }): ReactNode {
   return (
     <>
       {(saving.failed || (disk.refusal && disk.disk)) && (
-        <p className="fl-why" role="alert">
+        <p className="file-why" role="alert">
           {saving.failed || disk.refusal}
         </p>
       )}
       {theirs && (
-        <div className="fl-why" role="alert">
+        <div className="file-why" role="alert">
           <p>This file was changed while you were editing it.</p>
           <button type="button" onClick={saving.showTheirs}>
             Show the new one
@@ -172,10 +172,10 @@ export default function FileTab(props: FileTabProps): ReactNode {
     >
       <FileTabBar file={file} editor={editor} views={views} />
       <FileAlerts editor={editor} />
-      <div className="fl-editor">
+      <div className="file-editor">
         <div ref={host} />
         {!(monaco && disk.disk) && (
-          <p className="work-none fl-none" role="status">
+          <p className="work-none file-none" role="status">
             {disk.refusal || "Loading…"}
           </p>
         )}

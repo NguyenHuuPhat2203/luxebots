@@ -172,7 +172,13 @@ function PdfTalkHeader({ spot, onClose }: Pick<PdfTalkProps, "spot" | "onClose">
         <b title={spot.label}>{spot.label}</b>
       )}
       <small>Page {spot.page}</small>
-      <button type="button" className="ib" title="Close (Esc)" aria-label="Close" onClick={onClose}>
+      <button
+        type="button"
+        className="icon-button"
+        title="Close (Esc)"
+        aria-label="Close"
+        onClick={onClose}
+      >
         <Icon name="x" />
       </button>
     </header>

@@ -24,7 +24,7 @@ function LostNotes({ where, notes, onDrop }: LostNotesProps): ReactNode {
               </span>
               <button
                 type="button"
-                className="ib"
+                className="icon-button"
                 title="Delete this note"
                 aria-label={`Delete the note on line ${note.n} of ${note.file}`}
                 onClick={(): void => onDrop(note.id)}
@@ -60,9 +60,9 @@ export default function UnsentNotes({
     if (written === 0 || confirm("Throw these notes away?")) onDiscard();
   };
   return (
-    <div className="ch-unsent">
+    <div className="changes-unsent">
       {lost.length > 0 && <LostNotes where={where} notes={lost} onDrop={onDrop} />}
-      <div className="cv-send">
+      <div className="canvas-send">
         <b>{written === 1 ? "1 note to send" : `${written} notes to send`}</b>
         <button type="button" onClick={discard}>
           Discard

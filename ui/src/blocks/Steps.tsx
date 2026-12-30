@@ -17,7 +17,7 @@ function StepView({ step }: { step: Step }): ReactNode {
   if (step.type === "block") return <BlockView b={step} />;
   if (step.type === "thought") return <ThoughtView t={step} />;
   return (
-    <div className="blk-wrap" data-row={step.blocks[0].row.id}>
+    <div className="block-wrap" data-row={step.blocks[0].row.id}>
       <ReadGroupView blocks={step.blocks} />
     </div>
   );
@@ -38,7 +38,7 @@ function StepsView({ steps, live: isLive }: StepsViewProps): ReactNode {
         <Icon name="chevron-right" />
       </button>
       {shown.length > 0 && (
-        <div className="steps-of">
+        <div className="steps-detail">
           {shown.map((step: Step) => (
             <StepView key={step.key} step={step} />
           ))}

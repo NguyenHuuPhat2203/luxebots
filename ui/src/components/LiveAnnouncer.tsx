@@ -22,7 +22,7 @@ export default function LiveAnnouncer({ chat, subscribe }: LiveAnnouncerProps): 
     [subscribe, chat],
   );
   return (
-    <p className="sr-only" role="status">
+    <p className="screen-reader-only" role="status">
       {announcement.text}
       {announcement.arrivals % 2 === 0 ? "" : "\u200b"}
     </p>

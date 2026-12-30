@@ -60,8 +60,8 @@ export function numbered(lines: readonly DiffLine[]): Row[] {
       newNumber = Number(head?.[2] ?? 0);
       return { ...line, side: "now", n: 0 };
     }
-    if (line.kind === "del") return { ...line, side: "old", n: oldNumber++ };
-    if (line.kind === "ctx") oldNumber++;
+    if (line.kind === "removed") return { ...line, side: "old", n: oldNumber++ };
+    if (line.kind === "context") oldNumber++;
     return { ...line, side: "now", n: newNumber++ };
   });
 }

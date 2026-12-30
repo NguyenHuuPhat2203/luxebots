@@ -176,7 +176,7 @@ export default function CommandBox(props: CommandBoxProps): ReactNode {
   }, [step]);
   return (
     <div
-      className="cmdbox"
+      className="command-box"
       role="dialog"
       aria-label={props.box}
       tabIndex={-1}
@@ -241,7 +241,7 @@ function ChoiceList({ picker, list }: StepBodyProps): ReactNode {
           id={`${id}-${i}`}
           role="option"
           aria-selected={i === activeIndex}
-          className={i === activeIndex ? "cur" : ""}
+          className={i === activeIndex ? "active" : ""}
           onMouseEnter={(): void => setActiveIndex(i)}
           onMouseDown={(event: MouseEvent): void => {
             event.preventDefault();

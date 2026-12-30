@@ -53,7 +53,7 @@ function NoticeView({ notice }: { notice: Notice }): ReactNode {
   const isBad = FAILURE_TEXT.test(notice.text) || notice.watchdog === "blocker";
   const mail = FEEDS.includes(notice.channel) ? " mail" : "";
   return (
-    <div className={`line sys${mail}${isBad ? " err" : ""}`} data-row={notice.id}>
+    <div className={`line system${mail}${isBad ? " error" : ""}`} data-row={notice.id}>
       <Icon name={isBad ? "triangle-alert" : "circle-dot"} />
       <span>{linkify(notice.text)}</span>
     </div>
@@ -64,7 +64,7 @@ const NoticeRow: NamedExoticComponent<{ notice: Notice }> = memo(NoticeView);
 
 function ForkView({ fork }: { fork: Fork }): ReactNode {
   return (
-    <div className="line sys" data-row={fork.id}>
+    <div className="line system" data-row={fork.id}>
       <Icon name="git-branch" />
       <span>{fork.title}</span>
     </div>
@@ -98,7 +98,7 @@ export default function TranscriptRow({ line, isLast, context }: TranscriptRowPr
       return <StepsView steps={line} live={context.isLive && isLast} />;
     case "tasks":
       return (
-        <div className="blk-wrap" data-row={line.blocks[0].row.id}>
+        <div className="block-wrap" data-row={line.blocks[0].row.id}>
           <TaskView
             id={line.key}
             blocks={line.blocks}
