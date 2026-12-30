@@ -272,7 +272,7 @@ test("test_search_answers_through_the_endpoint_and_the_chat_commands", async () 
       const link = listed.split("\n").at(-1) ?? "";
       assert.ok(link.startsWith("- [topic.md](file:///") && link.endsWith("/memory/topic.md)"));
       assert.ok(
-        refused.startsWith("no memory file '../topic.md'") && deleted === "deleted topic.md",
+        refused.startsWith('no memory file "../topic.md"') && deleted === "deleted topic.md",
       );
       assert.ok(
         empty.startsWith("memory: nothing recorded yet"),
