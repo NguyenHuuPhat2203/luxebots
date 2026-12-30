@@ -4,43 +4,52 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { homeDir } from "../src/core/home.ts";
 import { Secrets } from "../src/core/secrets.ts";
+import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
 import { personalApp, tmpDir } from "./support/helpers.ts";
 
+const EMPTY_POLL_MS = 20;
+const CHECK_INTERVAL_MS = 50;
+const MAX_CHECKS = 400;
+const SERVER_PERIOD_S = 0.05;
+
+async function waitUntil(isDone: () => boolean): Promise<void> {
+  for (let i = 0; i < MAX_CHECKS && !isDone(); i++) await sleep(CHECK_INTERVAL_MS);
+}
+
 test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_reaches_the_bot", async () => {
-  const secrets = Secrets.in(homeDir());
+  const secrets: Secrets = Secrets.in(homeDir());
   const made: string[] = [];
   const bot = (token: string): BotApi => {
     made.push(token);
     return {
-      call: async (method) => {
+      call: async (method: string): Promise<unknown> => {
         if (method === "getMe") return { username: `bot_${token}` };
-        await sleep(20); // a long poll that comes back empty
+        await sleep(EMPTY_POLL_MS);
         return [];
       },
-      download: async () => new Uint8Array(),
+      download: async (): Promise<Uint8Array> => new Uint8Array(),
     };
   };
   const built: TelegramChat[] = [];
   const { app } = personalApp(tmpDir(), new FakeBrain(), {
     secrets,
-    period: 0.05,
-    bots: (hub) => {
+    period: SERVER_PERIOD_S,
+    bots: (hub: Hub): TelegramChat[] => {
       built.push(new TelegramChat(homeDir(), hub, { bot, secrets }));
       return built;
     },
   });
   await app.start();
   try {
-    // `luxebots secret set telegram.token` in another process: a new object over the same file
     Secrets.in(homeDir()).set("telegram.token", "from-the-cli");
-    for (let i = 0; i < 400 && !made.includes("from-the-cli"); i++) await sleep(50);
-    assert.deepEqual(made, ["from-the-cli"]);
+    await waitUntil(() => made.includes("from-the-cli"));
+    assert.deepEqual(made, ["from-the-cli"], "set by another object over the same file");
     const [telegram] = built;
     assert.equal(telegram.status().connected, true);
     Secrets.in(homeDir()).drop("telegram.token");
-    for (let i = 0; i < 400 && telegram.status().connected; i++) await sleep(50);
-    assert.equal(telegram.status().connected, false); // dropped: the bot stops
+    await waitUntil(() => !telegram.status().connected);
+    assert.equal(telegram.status().connected, false, "a dropped token stops the bot");
   } finally {
     await app.stop();
   }

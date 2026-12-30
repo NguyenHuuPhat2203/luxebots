@@ -1,10 +1,6 @@
-/**
- * Slack as a chat window, like Discord's: a DM with the bot is a lobby chat, and a channel thread
- * where the bot is mentioned is a lobby chat of its own; everything comes over Socket Mode.
- */
-
 import type { Seat } from "../../chat/seats.ts";
 import { Secrets } from "../../core/secrets.ts";
+import type { SlipMessage } from "../../core/wire.ts";
 import {
   MESSAGE_CHARS,
   Socket,
@@ -12,34 +8,48 @@ import {
   Web,
   type WebApi,
 } from "../../integrations/slack_bot.ts";
-import { sleep } from "../../std/aio.ts";
-import { errorText, isOSError, type Json, OperatingSystemError } from "../../std/compat.ts";
-import { rejectTarget } from "../lines.ts";
+import { errorText, type Json, OperatingSystemError } from "../../std/compat.ts";
+import { rejectTarget, type Verb } from "../lines.ts";
 import type { SavedSlip } from "./bot_file.ts";
 import {
+  type BridgeTiming,
   ChatBridge,
   OWNER_ANSWERS,
-  RESTART as RESTARTED,
+  REJECT_QUESTION,
+  rejectModalId,
+  rejectModalKeyOf,
+  restartNotice,
   type SlipButton,
-  STALE_NOTICE,
+  staleNotice,
   verbOfButton,
 } from "./chat_bridge.ts";
 import type { Hub } from "./hub.ts";
-import { type SFile, SlackChannels, type SMessage } from "./slack_channels.ts";
-import { SlackOut, text } from "./slack_out.ts";
+import { STOP_BUTTON_ID } from "./live_message.ts";
+import type { TailPreview } from "./outbox.ts";
+import {
+  isDirectChannel,
+  type Routed,
+  SlackChannels,
+  type SlackFile,
+  type SlackMessage,
+} from "./slack_channels.ts";
+import { plainText, SlackOut } from "./slack_out.ts";
 import { SlackPeople } from "./slack_people.ts";
+import type { Verdict } from "./slip_book.ts";
 
-interface Parts {
+interface SlackChatDependencies extends BridgeTiming {
   web?: (token: string) => WebApi;
   socket?: (token: string, onEvent: (type: string, payload: Json) => Json | undefined) => SocketApi;
-  /** Milliseconds, for the edit rate; tests move it. */
   clock?: () => number;
-  /** where the tokens are kept; default: the store of the home the bridge is built over */
   secrets?: Secrets;
 }
 
-// What is read of Slack's payloads. Aliases, not interfaces: `Json` payloads cast to them.
-type Slash = { channel_id?: string; user_id?: string; text?: string; response_url?: string };
+type SlashCommand = {
+  channel_id?: string;
+  user_id?: string;
+  text?: string;
+  response_url?: string;
+};
 type Interactive = {
   type?: string;
   trigger_id?: string;
@@ -54,55 +64,99 @@ type Interactive = {
     state?: { values?: Record<string, Record<string, { value?: string | null }>> };
   };
 };
+type AuthTest = { user: string; user_id?: string; bot_id?: string; team_id?: string };
 
-const CHANNEL_ID = /^[CG][A-Z0-9]+$/;
-
-/** Where a slip's message is and what it says: Approve and Reject edit it to take the buttons off. */
-interface Posted {
+interface SlipMessagePlace {
   channel: string;
   ts: string;
   text: string;
 }
 
-// Slack keeps a message that starts with `/` for itself: the commands of the notice go through /lux
-const RESTART = RESTARTED.replace("/approve", "/lux approve").replace("/reject", "/lux reject");
-const STALE_HERE = STALE_NOTICE.replace("/approve", "/lux approve").replace(
-  "/reject",
-  "/lux reject",
-);
+interface Click {
+  readonly payload: Interactive;
+  readonly user: string;
+  readonly channel: string;
+  readonly threadTs: string | undefined;
+  readonly chat: string;
+  readonly buttonId: string;
+}
+
+interface SlackTokens {
+  readonly app: string;
+  readonly bot: string;
+}
+
+const APP_TOKEN_PREFIX = "xapp-";
+const BOT_TOKEN_PREFIX = "xoxb-";
+const CHANNEL_ID = /^[CG][A-Z0-9]+$/;
+const MEMBER_ID = /^[UW][A-Z0-9]+$/;
+const MODAL_TITLE_MAX_CHARS = 24;
+const COMMAND_PREFIX = "/lux ";
 const NOT_A_DM = "use /lux in a direct message with the bot";
-/** The tokens in a `token` word list, whatever the order: the app-level and the bot's. */
-function pair(words: string): { app: string; bot: string } | null {
-  const w = words.split(/\s+/);
-  const app = w.find((x) => x.startsWith("xapp-"));
-  const bot = w.find((x) => x.startsWith("xoxb-"));
+const NOT_ALLOWED = "not allowed";
+const BUTTON_STYLE_OF_VERB: Record<Verb, string | undefined> = {
+  approve: "primary",
+  chat: undefined,
+  reject: "danger",
+  deny: "danger",
+};
+
+function slackTokens(typed: string): Partial<SlackTokens> {
+  const words: string[] = typed.split(/\s+/);
+  return {
+    app: words.find((word) => word.startsWith(APP_TOKEN_PREFIX)),
+    bot: words.find((word) => word.startsWith(BOT_TOKEN_PREFIX)),
+  };
+}
+
+function completeTokens(typed: string): SlackTokens | null {
+  const { app, bot } = slackTokens(typed);
   return app && bot ? { app, bot } : null;
 }
 
-/** What a person typed, as Slack escaped it: `&lt;`, `<https://x|label>`, `<@U1>`, `<!here>`. */
-function typed(t: string): string {
-  return t
-    .replace(/<([^<>|]+)(?:\|([^<>]*))?>/g, (_, target: string, label?: string) =>
-      target[0] === "#" && label ? `#${label}` : target[0] === "!" ? `@${target.slice(1)}` : target,
-    )
+function missingTokensError(typed: string): OperatingSystemError {
+  const { app, bot } = slackTokens(typed);
+  const missing: string[] = [];
+  if (!app) missing.push("the app-level token (xapp-…)");
+  if (!bot) missing.push("the bot token (xoxb-…)");
+  return new OperatingSystemError(`missing ${missing.join(" and ")}: both tokens are needed`);
+}
+
+function unescapeSlack(text: string): string {
+  return text
+    .replace(/<([^<>|]+)(?:\|([^<>]*))?>/g, (_, target: string, label?: string): string => {
+      if (target[0] === "#" && label) return `#${label}`;
+      return target[0] === "!" ? `@${target.slice(1)}` : target;
+    })
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
+}
+
+async function withTokenNamed<Result>(
+  tokenName: string,
+  work: () => Promise<Result>,
+): Promise<Result> {
+  try {
+    return await work();
+  } catch (error) {
+    throw new OperatingSystemError(`${tokenName}: ${errorText(error)}`);
+  }
 }
 
 export class SlackChat extends ChatBridge<string> {
   private web: WebApi | null;
   private readonly clock: () => number;
   private readonly channels: SlackChannels;
-  private readonly sender: SlackOut;
+  private readonly slackOut: SlackOut;
   protected override readonly tokenWords = 2;
 
   protected override tokenValues(token: string): Record<string, string> {
-    const tokens = pair(token);
+    const tokens: SlackTokens | null = completeTokens(token);
     return tokens ? { "slack.app_token": tokens.app, "slack.bot_token": tokens.bot } : {};
   }
 
-  protected readonly noBot =
+  protected readonly noBot: string =
     "Slack: no bot yet. Make a Slack app from docs/slack-app-manifest.json (api.slack.com/apps," +
     " Create New App, From a manifest), install it to your workspace and make an app-level token" +
     " with the connections:write scope. Then paste both tokens (xapp-… and xoxb-…) under" +
@@ -110,61 +164,68 @@ export class SlackChat extends ChatBridge<string> {
     " link to the bot.";
   protected readonly hello = null;
 
-  /** The link to the bot (when known) and the steps: a new token's reply and the status carry them. */
   protected override get reach(): string {
-    const link = this.file.link;
-    const base =
-      `${link ? `Open ${link}, or find the bot under Apps in Slack, and` : "Find the bot under Apps in Slack and"}` +
-      " send it a message in its Messages tab: it waits under Connections in the web UI until you" +
+    const { link } = this.botFile;
+    const opening: string = link
+      ? `Open ${link}, or find the bot under Apps in Slack, and`
+      : "Find the bot under Apps in Slack and";
+    const steps =
+      `${opening} send it a message in its Messages tab: it waits under Connections in the web UI until you` +
       " Allow it (or /slack allow <member id>, from More in your Slack profile). Commands go through" +
       " /lux (/lux help).";
     return this.company
-      ? `${base} Map each Slack member to a server user with /slack map <member id> <user>.`
-      : `${base} In a channel, anyone may @mention it (read-only thread); in a channel opened with /slack channel add <channel id>, allowed users have code written.`;
+      ? `${steps} Map each Slack member to a server user with /slack map <member id> <user>.`
+      : `${steps} In a channel, anyone may @mention it (read-only thread); in a channel opened with /slack channel add <channel id>, allowed users have code written.`;
   }
 
   private readonly makeWeb: (token: string) => WebApi;
-  private readonly makeSocket: NonNullable<Parts["socket"]>;
+  private readonly makeSocket: NonNullable<SlackChatDependencies["socket"]>;
   private token: string;
   private readonly people: SlackPeople;
-  protected readonly posted = new Map<string, Posted>(); // slip key -> its message, until it is decided
-  /** The work an envelope started (the ack goes out first, Slack waits 3 s): tests wait for it. */
+  protected readonly posted = new Map<string, SlipMessagePlace>();
   protected readonly pending = new Set<Promise<void>>();
-  private tail: Promise<void> = Promise.resolve(); // messages and commands run one at a time, in order
+  private tail: Promise<void> = Promise.resolve();
 
-  constructor(root: string, hub: Hub, parts: Parts = {}) {
-    super(root, hub, "slack", parts.secrets ?? Secrets.in(root), [
-      "slack.app_token",
-      "slack.bot_token",
-    ]);
-    this.makeWeb = parts.web ?? ((t) => new Web(t));
-    this.makeSocket = parts.socket ?? ((t, on) => new Socket(t, on));
-    this.clock = parts.clock ?? (() => performance.now());
-    this.token = this.start();
-    const tokens = pair(this.token);
+  constructor(root: string, hub: Hub, dependencies: SlackChatDependencies = {}) {
+    super(
+      root,
+      hub,
+      "slack",
+      dependencies.secrets ?? Secrets.in(root),
+      ["slack.app_token", "slack.bot_token"],
+      dependencies,
+    );
+    this.makeWeb = dependencies.web ?? ((token: string): WebApi => new Web(token));
+    this.makeSocket =
+      dependencies.socket ??
+      ((token: string, onEvent: (type: string, payload: Json) => Json | undefined): SocketApi =>
+        new Socket(token, onEvent));
+    this.clock = dependencies.clock ?? ((): number => performance.now());
+    this.token = this.adoptStoredTokens();
+    const tokens: SlackTokens | null = completeTokens(this.token);
     this.web = tokens ? this.makeWeb(tokens.bot) : null;
-    this.people = new SlackPeople(this.prefix, () => this.api());
+    this.people = new SlackPeople(this.prefix, (): WebApi => this.api());
     this.channels = new SlackChannels({
       prefix: this.prefix,
-      api: () => this.api(),
-      clock: () => this.clock(),
-      company: () => this.company,
-      allowed: (user) => this.allowed(user),
-      workChannels: () => this.file.channels,
-      post: (chat, said) => this.sender.post(chat, said),
-      running: (chat) => this.running(chat),
-      fail: (kind, said) => this.fail(kind, said),
+      api: (): WebApi => this.api(),
+      clock: (): number => this.clock(),
+      company: (): boolean => this.company,
+      allowed: (user: string): boolean => this.allowed(user),
+      workChannels: (): readonly string[] => this.botFile.channels,
+      post: (chat: string, text: string): Promise<unknown> => this.slackOut.post(chat, text),
+      running: (chat: string): boolean => this.running(chat),
+      fail: (kind: "event", text: string): void => this.fail(kind, text),
     });
-    this.sender = new SlackOut({
+    this.slackOut = new SlackOut({
       prefix: this.prefix,
-      api: () => this.api(),
-      clock: () => this.clock(),
-      team: () => this.channels.team(),
-      fail: (kind, said) => this.fail(kind, said),
+      api: (): WebApi => this.api(),
+      clock: (): number => this.clock(),
+      team: (): Promise<string> => this.channels.team(),
+      fail: (kind: "send", text: string): void => this.fail(kind, text),
     });
-    this.channels.botId = this.file.bot; // the same tokens pasted after a restart keep the slips of the bot
-    for (const s of this.file.slips) {
-      if (s.posted) this.posted.set(s.key, { ...s.posted });
+    this.channels.botId = this.botFile.bot;
+    for (const saved of this.botFile.slips) {
+      if (saved.posted) this.posted.set(saved.key, { ...saved.posted });
     }
   }
 
@@ -177,306 +238,278 @@ export class SlackChat extends ChatBridge<string> {
     return this.web !== null;
   }
 
-  // -- in -------------------------------------------------------------------------------
-
-  /** One Socket Mode session per token pair, until the token changes, the bot is off or `signal` aborts. */
-  protected async serve(signal: AbortSignal): Promise<void> {
-    while (!signal.aborted) {
-      const web = this.web;
-      const tokens = pair(this.token);
-      if (!(web && tokens && this.file.on)) {
-        await sleep(2000, signal);
-        continue;
-      }
-      this.clear("gateway");
-      const end = new AbortController();
-      const abort = () => end.abort();
-      signal.addEventListener("abort", abort);
-      const socket = this.makeSocket(tokens.app, (type, payload) => this.event(type, payload));
-      const watch = setInterval(() => {
-        if (this.web !== web || !this.file.on) end.abort();
-        // a drop it is retrying shows in /slack while it lasts, unless a send failed meanwhile
-        if (socket.error) this.note("gateway", socket.error);
-        else this.clear("gateway");
-      }, 500);
-      try {
-        await socket.run(end.signal);
-      } finally {
-        clearInterval(watch);
-        signal.removeEventListener("abort", abort);
-        this.clear("gateway");
-      }
-      if (signal.aborted) return;
-      // the run ends for good only on abort or a refused token, which retrying cannot help
-      if (socket.error && !end.signal.aborted) {
-        this.fail("gateway", socket.error);
-        while (this.web === web) await sleep(2000, signal);
-      }
-    }
+  protected serve(signal: AbortSignal): Promise<void> {
+    return this.holdSessions(signal, {
+      client: (): WebApi | null => (completeTokens(this.token) ? this.web : null),
+      open: (): SocketApi =>
+        this.makeSocket(
+          slackTokens(this.token).app ?? "",
+          (type: string, payload: Json): Json | undefined => this.event(type, payload),
+        ),
+    });
   }
 
-  /** The slip's message is forgotten with it. */
   protected override slipGone(key: string): void {
     this.posted.delete(key);
   }
 
-  /**
-   * One envelope of Socket Mode, answered at once: the return value rides in the ack (a slash
-   * command's private reply, a modal's field errors). The work starts here and is not waited
-   * for, since Slack wants the ack within 3 s: messages and commands queue in order, a click
-   * runs now (its `trigger_id` is good for 3 s too).
-   */
   event(type: string, payload: Json): Json | undefined {
     try {
       if (type === "events_api") {
-        this.ordered(() => this.message((payload.event ?? {}) as SMessage));
+        this.runInOrder(() => this.message((payload.event ?? {}) as SlackMessage));
       } else if (type === "slash_commands") {
-        return this.lux(payload as Slash);
+        return this.luxCommand(payload as SlashCommand);
       } else if (type === "interactive") {
         return this.interactive(payload as Interactive);
       }
-    } catch (e) {
-      this.fail("event", errorText(e)); // shows in /slack; Slack still gets its ack
+    } catch (error) {
+      this.fail("event", errorText(error));
     }
     return undefined;
   }
 
-  private ordered(work: () => Promise<void>): void {
-    const run = this.tail.then(work);
-    this.tail = run.catch(() => {});
-    this.track(run);
+  private runInOrder(work: () => Promise<void>): void {
+    const run: Promise<void> = this.tail.then(work);
+    this.tail = run.catch((): void => {});
+    this.trackWork(run);
   }
 
-  private now(work: () => Promise<void>): void {
-    this.track(work());
+  private runNow(work: () => Promise<unknown>): void {
+    this.trackWork(work());
   }
 
-  /** A click's failure is recorded, never thrown. */
-  private track(run: Promise<void>): void {
-    const done = run.catch((e) => this.fail("event", errorText(e)));
+  private trackWork(run: Promise<unknown>): void {
+    const done: Promise<void> = run.then(
+      (): void => {},
+      (error: unknown): void => this.fail("event", errorText(error)),
+    );
     this.pending.add(done);
     done.then(() => this.pending.delete(done));
   }
 
-  /** A DM message, or a channel mention/thread message; what is not for the bot is left. */
-  private async message(m: SMessage): Promise<void> {
-    const to = await this.channels.route(m);
-    if (to === null) return;
-    if (to.dm) this.people.inDm(m.user as string, to.chat);
-    await this.hear(m.user as string, to.chat, to.text, m.files ?? [], to.seat);
+  private async message(message: SlackMessage): Promise<void> {
+    const routed: Routed | null = await this.channels.route(message);
+    if (routed === null) return;
+    if (routed.dm) this.people.inDm(routed.user, routed.chat);
+    await this.receiveFrom(routed, message.files ?? []);
   }
 
-  /**
-   * `/lux <command>`: the command as typed in the user's DM with the bot. Slack sends it from any
-   * channel and any DM, even one between two people the bot is not in: outside a DM the ack says
-   * so; a DM that is not the bot's is answered through `response_url` once it is known not to be
-   * (the user's DM with the bot is the one `reportChat` knows). Nothing runs in either case.
-   */
-  private lux(s: Slash): Json | undefined {
-    const channel = s.channel_id ?? "";
-    const user = s.user_id;
-    if (!channel.startsWith("D") || !user) return { response_type: "ephemeral", text: NOT_A_DM };
-    const said = (s.text ?? "").trim().replace(/^\/+/, ""); // `hear` unescapes it, once
-    this.ordered(async () => {
-      try {
-        if ((await this.reportChat(user)) !== this.prefix + channel) {
-          await this.api().respond(s.response_url ?? "", {
-            response_type: "ephemeral",
-            text: NOT_A_DM,
-          });
-          return;
-        }
-      } catch (e) {
-        this.fail("event", errorText(e)); // the command is not run on a DM that cannot be checked
-        return;
-      }
-      await this.hear(user, this.prefix + channel, said ? `/${said}` : "/help", []);
-    });
+  private luxCommand(command: SlashCommand): Json | undefined {
+    const channel: string = command.channel_id ?? "";
+    const user: string | undefined = command.user_id;
+    if (!isDirectChannel(channel) || !user) {
+      return { response_type: "ephemeral", text: NOT_A_DM };
+    }
+    const typed: string = (command.text ?? "").trim().replace(/^\/+/, "");
+    this.runInOrder(() => this.runInOwnDm(user, this.prefix + channel, typed, command));
     return undefined;
   }
 
-  private async hear(
+  private async runInOwnDm(
     user: string,
     chat: string,
-    said: string,
-    files: SFile[],
-    seat?: Seat,
+    typed: string,
+    command: SlashCommand,
   ): Promise<void> {
-    this.sender.spoke(chat, user);
+    try {
+      if ((await this.reportChat(user)) !== chat) {
+        await this.api().respond(command.response_url ?? "", {
+          response_type: "ephemeral",
+          text: NOT_A_DM,
+        });
+        return;
+      }
+    } catch (error) {
+      this.fail("event", errorText(error));
+      return;
+    }
+    await this.receiveFrom({ user, chat, text: typed ? `/${typed}` : "/help" }, []);
+  }
+
+  private async receiveFrom(
+    { user, chat, text, seat }: { user: string; chat: string; text: string; seat?: Seat },
+    files: SlackFile[],
+  ): Promise<void> {
+    this.slackOut.spoke(chat, user);
+    const post = async (notice: string): Promise<void> => {
+      await this.slackOut.post(chat, notice);
+    };
     try {
       await this.receive({
         user,
         who: await this.people.name(user),
         chat,
-        text: typed(said),
+        text: unescapeSlack(text),
         seat,
         images: () => this.people.images(files, seat === "guest"),
-        reply: async (t) => {
-          await this.sender.post(chat, t);
-        },
+        reply: post,
       });
-    } catch (e) {
-      await this.failed(e, async () => {
-        await this.sender.post(chat, `failed: ${errorText(e)}`);
-      });
+    } catch (error) {
+      await this.reportEventFailure(error, post);
     }
   }
 
-  /** The one place a click or a submit is read: a user who may not press gets a private "not allowed". */
-  private interactive(p: Interactive): Json | undefined {
-    const user = p.user?.id ?? "";
-    if (p.type === "view_submission") return this.submitted(p, user);
-    if (p.type === "block_actions") this.now(() => this.click(p, user));
-    return undefined; // view_closed and what we never made
+  private interactive(payload: Interactive): Json | undefined {
+    const user: string = payload.user?.id ?? "";
+    if (payload.type === "view_submission") return this.rejectReasonSubmitted(payload, user);
+    if (payload.type === "block_actions") this.runNow(() => this.click(payload, user));
+    return undefined;
   }
 
-  /** The text of the message `p` came from, with the buttons off. */
-  private unbutton(p: Interactive, channel: string): Promise<unknown> {
-    const ts = p.message?.ts ?? p.container?.message_ts;
-    const said = p.message?.text;
-    return ts && said ? this.sender.edit(channel, ts, said, []) : Promise.resolve();
+  private removeButtonsOf(payload: Interactive, channel: string): Promise<unknown> {
+    const messageTs: string | undefined = payload.message?.ts ?? payload.container?.message_ts;
+    const text: string | undefined = payload.message?.text;
+    return messageTs && text ? this.slackOut.edit(channel, messageTs, text, []) : Promise.resolve();
   }
 
-  /**
-   * True when the slip `key` is no longer there, after what says so: nothing but the buttons
-   * going if the key was answered already, a private restart notice too if it never was.
-   */
-  private async stale(
-    p: Interactive,
-    channel: string,
-    user: string,
-    key: string,
-  ): Promise<boolean> {
-    const verdict = this.book.press(key);
+  private async answerIfSlipGone({ payload, channel, user }: Click, key: string): Promise<boolean> {
+    const verdict: Verdict = this.book.verdictOf(key);
     if (verdict === "live") return false;
-    if (verdict === "unknown") await this.sender.ephemeral(channel, user, RESTART);
-    await this.unbutton(p, channel);
+    if (verdict === "unknown") {
+      await this.slackOut.ephemeral(channel, user, restartNotice(COMMAND_PREFIX));
+    }
+    await this.removeButtonsOf(payload, channel);
     return true;
   }
 
-  /** A button: Stop, Approve, or Reject (opens the modal that asks why). */
-  private async click(p: Interactive, user: string): Promise<void> {
-    const channel = p.channel?.id ?? p.container?.channel_id ?? "";
-    const threadTs = p.message?.thread_ts ?? p.container?.thread_ts;
-    const isChannel = channel !== "" && !channel.startsWith("D");
-    const chat =
+  private async click(payload: Interactive, user: string): Promise<void> {
+    const channel: string = payload.channel?.id ?? payload.container?.channel_id ?? "";
+    const threadTs: string | undefined = payload.message?.thread_ts ?? payload.container?.thread_ts;
+    const isChannel: boolean = channel !== "" && !isDirectChannel(channel);
+    const chat: string =
       isChannel && threadTs ? `${this.prefix}${channel}:${threadTs}` : this.prefix + channel;
-    const id = p.actions?.[0]?.action_id ?? "";
-    const key = id.slice(1);
-    const verb = key ? verbOfButton(id) : null;
-    if (isChannel) {
-      if (id === "stop") {
-        if (!this.running(chat)) return;
-        const work = this.file.channels.includes(channel);
-        if (!work || this.allowed(user)) this.stop(chat);
-        return;
-      }
-      if (verb !== null) await this.sender.ephemeral(channel, user, OWNER_ANSWERS, threadTs);
+    const buttonId: string = payload.actions?.[0]?.action_id ?? "";
+    const click: Click = { payload, user, channel, threadTs, chat, buttonId };
+    if (isChannel) await this.clickInChannel(click);
+    else await this.clickInDm(click);
+  }
+
+  private verbOfClick(buttonId: string): Verb | null {
+    return buttonId.length > 1 ? verbOfButton(buttonId) : null;
+  }
+
+  private async clickInChannel({ channel, user, threadTs, chat, buttonId }: Click): Promise<void> {
+    if (buttonId === STOP_BUTTON_ID) {
+      if (this.running(chat)) this.stopFromThread(chat, channel, user);
       return;
     }
-    if (!this.allowed(user) || (this.company && this.mappedUser(user) === null)) {
-      await this.sender.ephemeral(channel, user, "not allowed");
+    if (this.verbOfClick(buttonId) !== null) {
+      await this.slackOut.ephemeral(channel, user, OWNER_ANSWERS, threadTs);
+    }
+  }
+
+  private async clickInDm(click: Click): Promise<void> {
+    const { channel, user, chat, buttonId } = click;
+    if (!this.allowed(user) || this.isUnmapped(user)) {
+      await this.slackOut.ephemeral(channel, user, NOT_ALLOWED);
       return;
     }
-    if (id === "stop") {
+    if (buttonId === STOP_BUTTON_ID) {
       this.stop(chat);
       return;
     }
+    const verb: Verb | null = this.verbOfClick(buttonId);
     if (verb === null) return;
-    if (!this.canAnswerSlip(user)) {
-      await this.sender.ephemeral(channel, user, OWNER_ANSWERS); // the slip stays
+    if (this.pressRightOf(user) !== "answerer") {
+      await this.slackOut.ephemeral(channel, user, OWNER_ANSWERS);
       return;
     }
-    if (await this.stale(p, channel, user, key)) return;
-    if (this.foreign(user, key)) {
-      await this.sender.ephemeral(channel, user, OWNER_ANSWERS);
+    await this.answerFromClick(click, buttonId.slice(1), verb);
+  }
+
+  private async answerFromClick(click: Click, key: string, verb: Verb): Promise<void> {
+    const { channel, user, payload } = click;
+    if (await this.answerIfSlipGone(click, key)) return;
+    if (this.isOtherUsersSlip(user, key)) {
+      await this.slackOut.ephemeral(channel, user, OWNER_ANSWERS);
       return;
     }
-    if (verb !== "reject") {
-      await this.unslip(key); // a failed edit leaves the slip to try again
-      await this.settle(key, verb); // false: another click decided it meanwhile
-    } else {
-      const ask = this.book.peek(key)?.[2];
-      await this.api().call("views.open", {
-        trigger_id: p.trigger_id,
-        view: {
-          type: "modal",
-          callback_id: `why${key}`,
-          private_metadata: channel,
-          title: text(`Reject ${rejectTarget(ask)}`.slice(0, 24)),
-          submit: text("Reject"),
-          close: text("Cancel"),
-          blocks: [
-            {
-              type: "input",
-              block_id: "why",
-              label: text("What should change?"),
-              element: { type: "plain_text_input", action_id: "why", multiline: true },
-            },
-          ],
-        },
-      });
+    if (verb === "reject") {
+      await this.openRejectModal(payload.trigger_id, channel, key);
+      return;
     }
+    await this.removeSlipButtons(key);
+    await this.answerHeldSlip(key, { verb });
   }
 
-  /** The slip's message without its buttons, as it was sent. */
-  private async unslip(key: string): Promise<void> {
-    const at = this.posted.get(key);
-    if (at !== undefined) await this.sender.edit(at.channel, at.ts, at.text, []);
+  private async openRejectModal(
+    triggerId: string | undefined,
+    channel: string,
+    key: string,
+  ): Promise<void> {
+    const ask: SlipMessage | undefined = this.book.peek(key)?.ask;
+    await this.api().call("views.open", {
+      trigger_id: triggerId,
+      view: {
+        type: "modal",
+        callback_id: rejectModalId(key),
+        private_metadata: channel,
+        title: plainText(`Reject ${rejectTarget(ask)}`.slice(0, MODAL_TITLE_MAX_CHARS)),
+        submit: plainText("Reject"),
+        close: plainText("Cancel"),
+        blocks: [
+          {
+            type: "input",
+            block_id: "why",
+            label: plainText(REJECT_QUESTION),
+            element: { type: "plain_text_input", action_id: "why", multiline: true },
+          },
+        ],
+      },
+    });
   }
 
-  /**
-   * The modal's submit: Slack waits for the answer, so what can be said at once is (a secret in
-   * the reason: the field's error, the modal stays and nothing is decided); the rest is done
-   * after the ack.
-   */
-  private submitted(p: Interactive, user: string): Json | undefined {
-    const id = p.view?.callback_id ?? "";
-    if (!id.startsWith("why")) return undefined;
-    const key = id.slice(3);
-    const channel = p.view?.private_metadata ?? "";
-    if (!(this.allowed(user) && this.canAnswerSlip(user))) {
-      const said = this.allowed(user) ? OWNER_ANSWERS : "not allowed";
-      this.now(async () => void (await this.sender.ephemeral(channel, user, said)));
+  private async removeSlipButtons(key: string): Promise<void> {
+    const place: SlipMessagePlace | undefined = this.posted.get(key);
+    if (place !== undefined) await this.slackOut.edit(place.channel, place.ts, place.text, []);
+  }
+
+  private tellPrivately(channel: string, user: string, text: string): void {
+    this.runNow(() => this.slackOut.ephemeral(channel, user, text));
+  }
+
+  private rejectReasonSubmitted(payload: Interactive, user: string): Json | undefined {
+    const key: string | null = rejectModalKeyOf(payload.view?.callback_id ?? "");
+    if (key === null) return undefined;
+    const channel: string = payload.view?.private_metadata ?? "";
+    const right: "stranger" | "member" | "answerer" = this.pressRightOf(user);
+    if (right !== "answerer") {
+      this.tellPrivately(channel, user, right === "stranger" ? NOT_ALLOWED : OWNER_ANSWERS);
       return undefined;
     }
-    const verdict = this.book.press(key);
-    if (verdict !== "live") {
-      // answered or withdrawn meanwhile: the field says so and keeps what was typed, not a silent close
-      if (verdict === "answered") return { response_action: "errors", errors: { why: STALE_HERE } };
-      this.now(async () => void (await this.sender.ephemeral(channel, user, RESTART)));
+    const verdict: Verdict = this.book.verdictOf(key);
+    if (verdict === "answered") {
+      return { response_action: "errors", errors: { why: staleNotice(COMMAND_PREFIX) } };
+    }
+    if (verdict === "unknown") {
+      this.tellPrivately(channel, user, restartNotice(COMMAND_PREFIX));
       return undefined;
     }
-    if (this.foreign(user, key)) {
-      this.now(async () => void (await this.sender.ephemeral(channel, user, OWNER_ANSWERS)));
+    if (this.isOtherUsersSlip(user, key)) {
+      this.tellPrivately(channel, user, OWNER_ANSWERS);
       return undefined;
     }
-    const reason = p.view?.state?.values?.why?.why?.value ?? "";
-    const refused = this.refused(reason); // a key must not reach the log or the coder's prompt
-    if (refused) return { response_action: "errors", errors: { why: refused } };
-    this.now(async () => {
-      await this.unslip(key); // a failed edit leaves the slip to try again
-      await this.settle(key, "reject", reason); // false: another submit decided it meanwhile
+    return this.rejectWith(key, payload.view?.state?.values?.why?.why?.value ?? "");
+  }
+
+  private rejectWith(key: string, reason: string): Json | undefined {
+    const refusal: string | null = this.secretRefusalFor(reason);
+    if (refusal) return { response_action: "errors", errors: { why: refusal } };
+    this.runNow(async () => {
+      await this.removeSlipButtons(key);
+      await this.answerHeldSlip(key, { verb: "reject", reason });
     });
     return undefined;
   }
 
-  // -- out ------------------------------------------------------------------------------
+  protected readonly limit: number = MESSAGE_CHARS;
 
-  protected readonly limit = MESSAGE_CHARS;
-
-  /** The text finalizes the live message (closing the stream or editing without the Stop button). */
-  protected sendText(chat: string, raw: string): Promise<void> {
-    return this.sender.finish(chat, raw);
+  protected sendText(chat: string, text: string): Promise<void> {
+    return this.slackOut.finish(chat, text);
   }
 
-  protected writing(
-    chat: string,
-    _slipNext: boolean,
-    raw: string,
-    running: boolean,
-  ): Promise<void> {
-    return this.sender.show(chat, raw, running);
+  protected writing(chat: string, { tail, isRunning }: TailPreview): Promise<void> {
+    return this.slackOut.show(chat, tail, isRunning);
   }
 
   protected async sendSlip(
@@ -485,100 +518,90 @@ export class SlackChat extends ChatBridge<string> {
     key: string,
     choices: SlipButton[],
   ): Promise<void> {
-    const style = { approve: "primary", chat: undefined, reject: "danger", deny: "danger" };
     const buttons = [
       {
         type: "actions",
-        elements: choices.map((c) => ({
-          type: "button",
-          ...(style[c.verb] ? { style: style[c.verb] } : {}),
-          text: text(c.label),
-          action_id: c.id,
-        })),
+        elements: choices.map((choice: SlipButton): Json => {
+          const style: string | undefined = BUTTON_STYLE_OF_VERB[choice.verb];
+          return {
+            type: "button",
+            ...(style ? { style } : {}),
+            text: plainText(choice.label),
+            action_id: choice.id,
+          };
+        }),
       },
     ];
-    const { channel } = this.sender.targetOf(chat);
-    const last = parts.pop() as string;
-    for (const part of parts) await this.sender.post(chat, part);
-    const m = await this.sender.post(chat, last, buttons);
-    this.posted.set(key, { channel, ts: m.ts, text: last });
+    const { channel } = this.slackOut.targetOf(chat);
+    const last: string = await this.sendLeadingParts(
+      parts,
+      (part: string): Promise<unknown> => this.slackOut.post(chat, part),
+    );
+    const message: { ts: string } = await this.slackOut.post(chat, last, buttons);
+    this.posted.set(key, { channel, ts: message.ts, text: last });
   }
 
   protected override slipMeta(key: string): SavedSlip["posted"] {
     return this.posted.get(key);
   }
 
-  /** A DM is opened once, then remembered. */
   protected reportChat(user: string): Promise<string> {
-    return this.people.dm(user);
+    return this.people.directMessageOf(user);
   }
 
-  // -- /slack ---------------------------------------------------------------------------
-
-  /** `/slack channel add|remove <channel id>` (the base's `command`) opens a channel for work or closes it. */
   protected override readonly workChannels = {
     valid: CHANNEL_ID,
     refusal: "a Slack channel id starts with C or G (from View channel details)",
     unopened: "in a channel, the bot only reads",
   };
 
-  protected parseUser(said: string): string | null {
-    return /^[UW][A-Z0-9]+$/.test(said) ? said : null; // a member id
+  protected parseUser(text: string): string | null {
+    return MEMBER_ID.test(text) ? text : null;
+  }
+
+  private forgetSlips(): void {
+    this.posted.clear();
+    this.book.forget();
+  }
+
+  private forgetClientState(): void {
+    this.slackOut.reset();
+    this.people.clear();
   }
 
   protected async connect(token: string): Promise<{ name: string; link: string }> {
-    const tokens = pair(token);
-    if (tokens === null) {
-      const need = [
-        !token.split(/\s+/).some((x) => x.startsWith("xapp-")) && "the app-level token (xapp-…)",
-        !token.split(/\s+/).some((x) => x.startsWith("xoxb-")) && "the bot token (xoxb-…)",
-      ].filter(Boolean);
-      throw new OperatingSystemError(`missing ${need.join(" and ")}: both tokens are needed`);
-    }
-    const web = this.makeWeb(tokens.bot);
-    let me: { user: string; user_id?: string; bot_id?: string; team_id?: string };
-    try {
-      me = (await web.call("auth.test")) as typeof me;
-    } catch (e) {
-      throw new OperatingSystemError(`bot token: ${errorText(e)}`);
-    }
-    try {
-      await this.makeWeb(tokens.app).call("apps.connections.open"); // Socket Mode is on and the token may open it
-    } catch (e) {
-      throw new OperatingSystemError(`app-level token: ${errorText(e)}`);
-    }
+    const tokens: SlackTokens | null = completeTokens(token);
+    if (tokens === null) throw missingTokensError(token);
+    const web: WebApi = this.makeWeb(tokens.bot);
+    const identity: AuthTest = await withTokenNamed(
+      "bot token",
+      async () => (await web.call("auth.test")) as AuthTest,
+    );
+    await withTokenNamed("app-level token", () =>
+      this.makeWeb(tokens.app).call("apps.connections.open"),
+    );
     this.web = web;
-    if (!me.bot_id || me.bot_id !== this.channels.botId) {
-      // another bot: the slips of the old one cannot be answered here (the same bot, whether
-      // its tokens were pasted again or the app-level one rotated, keeps its open slips)
-      this.posted.clear();
-      this.book.forget();
-    }
-    this.channels.adopt(me);
-    this.file.setBot(this.channels.botId);
-    this.sender.reset();
-    this.people.clear(); // a DM channel belongs to one bot: the new token opens its own
+    if (!identity.bot_id || identity.bot_id !== this.channels.botId) this.forgetSlips();
+    this.channels.adopt(identity);
+    this.botFile.setBot(this.channels.botId);
+    this.forgetClientState();
     this.token = token;
-    let link = ""; // the tokens are good: the steps come without the link when this fails
-    try {
-      const bot = (await web.call("bots.info", { bot: me.bot_id ?? "" })) as {
-        bot?: { app_id?: string };
-      };
-      if (bot.bot?.app_id) {
-        link = `https://slack.com/app_redirect?app=${bot.bot.app_id}&team=${me.team_id}`;
-      }
-    } catch (e) {
-      if (!isOSError(e)) throw e;
-    }
-    return { name: me.user, link };
+    const link: string = await this.linkOrEmpty(() => this.appLink(web, identity));
+    return { name: identity.user, link };
+  }
+
+  private async appLink(web: WebApi, identity: AuthTest): Promise<string> {
+    const reply = (await web.call("bots.info", { bot: identity.bot_id ?? "" })) as {
+      bot?: { app_id?: string };
+    };
+    if (!reply.bot?.app_id) return "";
+    return `https://slack.com/app_redirect?app=${reply.bot.app_id}&team=${identity.team_id}`;
   }
 
   protected drop(): void {
     this.web = null;
-    this.posted.clear();
-    this.book.forget();
-    this.sender.reset();
-    this.people.clear();
+    this.forgetSlips();
+    this.forgetClientState();
     this.channels.clear();
     this.token = "";
   }

@@ -1,58 +1,74 @@
-/** The rate limits of the read-only guests of a chat app's server channels. */
-
 const ONE_AT_A_TIME = "luxebots: one question at a time: wait for my answer in your other thread";
 const BUSY = "luxebots: busy with other questions: ask again in a minute";
 const ALL_TODAY = "luxebots: that is all for today here; the owner of this bot can do more";
-const GUEST_DAY = 20; // messages a guest may send a day
-const GUESTS_DAY = 200; // messages all guests may send a day
-const GUEST_TURNS = 3; // guest turns that run at once
+const MAX_MESSAGES_PER_GUEST_PER_DAY = 20;
+const MAX_MESSAGES_ALL_GUESTS_PER_DAY = 200;
+const MAX_GUEST_TURNS_AT_ONCE = 3;
+const MS_PER_DAY = 86_400_000;
 
-/**
- * Per-guest and workspace-wide rate limits for read-only guest threads in Discord and Slack:
- * 20 messages/day per guest, 200/day total (UTC), one running thread per guest, 3 at once.
- */
+export interface GuestMessage {
+  readonly user: string;
+  readonly chat: string;
+  readonly running: (chat: string) => boolean;
+  readonly post: (notice: string) => Promise<unknown>;
+}
+
 export class GuestLimiter {
-  // ponytail: in memory, so a restart gives the guests a new day; a file if it matters
   private day = 0;
-  private readonly spent = new Map<string, number>();
-  private spentAll = 0;
-  private readonly told = new Set<string>();
-  private readonly active = new Map<string, string>(); // chat -> guest user id
+  private readonly messagesByGuest = new Map<string, number>();
+  private messagesAllGuests = 0;
+  private readonly guestsToldLimit = new Set<string>();
+  private readonly guestByRunningChat = new Map<string, string>();
   private readonly now: () => number;
 
-  constructor(now: () => number = () => Date.now()) {
+  constructor(now: () => number = (): number => Date.now()) {
     this.now = now;
   }
 
-  /** Null when the message may go on; "" to ignore silently; a notice to post otherwise. */
-  check(user: string, chat: string, running: (chat: string) => boolean): string | null {
-    const day = Math.floor(this.now() / 86_400_000);
-    if (day !== this.day) {
-      this.day = day;
-      this.spent.clear();
-      this.spentAll = 0;
-      this.told.clear();
-    }
-    const mine = this.spent.get(user) ?? 0;
-    if (mine >= GUEST_DAY || this.spentAll >= GUESTS_DAY) {
-      if (this.told.has(user)) return "";
-      this.told.add(user);
+  async admit({ user, chat, running, post }: GuestMessage): Promise<boolean> {
+    const refusal: string | null = this.refusalFor(user, chat, running);
+    if (refusal === null) return true;
+    if (refusal) await post(refusal);
+    return false;
+  }
+
+  private refusalFor(user: string, chat: string, running: GuestMessage["running"]): string | null {
+    this.startNewDay();
+    const sent: number = this.messagesByGuest.get(user) ?? 0;
+    if (
+      sent >= MAX_MESSAGES_PER_GUEST_PER_DAY ||
+      this.messagesAllGuests >= MAX_MESSAGES_ALL_GUESTS_PER_DAY
+    ) {
+      if (this.guestsToldLimit.has(user)) return "";
+      this.guestsToldLimit.add(user);
       return ALL_TODAY;
     }
-    this.spent.set(user, mine + 1);
-    this.spentAll++;
-    if (running(chat)) return null;
+    this.messagesByGuest.set(user, sent + 1);
+    this.messagesAllGuests++;
+    return running(chat) ? null : this.startTurn(user, chat, running);
+  }
+
+  private startNewDay(): void {
+    const day: number = Math.floor(this.now() / MS_PER_DAY);
+    if (day === this.day) return;
+    this.day = day;
+    this.messagesByGuest.clear();
+    this.messagesAllGuests = 0;
+    this.guestsToldLimit.clear();
+  }
+
+  private startTurn(user: string, chat: string, running: GuestMessage["running"]): string | null {
     let turns = 0;
-    for (const [other, who] of [...this.active]) {
+    for (const [other, guest] of this.guestByRunningChat) {
       if (!running(other)) {
-        this.active.delete(other);
+        this.guestByRunningChat.delete(other);
         continue;
       }
       turns++;
-      if (who === user) return ONE_AT_A_TIME;
+      if (guest === user) return ONE_AT_A_TIME;
     }
-    if (turns >= GUEST_TURNS) return BUSY;
-    this.active.set(chat, user);
+    if (turns >= MAX_GUEST_TURNS_AT_ONCE) return BUSY;
+    this.guestByRunningChat.set(chat, user);
     return null;
   }
 }
