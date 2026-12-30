@@ -1,26 +1,24 @@
-/**
- * The editor endpoint: OpenAI Chat Completions shape for editors (VS Code BYOK "Custom
- * Endpoint"). The last user message is one lobby turn; every visible line of that turn is
- * the reply. History and system prompt are the editor's, not ours: sessions live here, one
- * chat per editor conversation. The turn runs in the workspace the editor names (else the
- * default project). In Agent mode the agents work with the editor's tools: a call ends the
- * response with `tool_calls`, the next request brings the result and the same turn goes on;
- * a slip is put to the editor's question picker the same way. Closing the response (Stop)
- * cancels the turn.
- */
-import { randomBytes } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { asEffort, Toolkit } from "../../core/domain.ts";
-import type { User } from "../../core/users.ts";
-import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
-import { isAbort, type Queue, sleep, spawn, untilAborted } from "../../std/aio.ts";
-import { type Json, unixNow } from "../../std/compat.ts";
+import type { ChannelMessage, SlipMessage, SpecData } from "../../core/wire.ts";
+import { type Queue, spawn, untilAborted } from "../../std/aio.ts";
+import { trim } from "../chat_apps/bounded.ts";
 import { secretRefusal } from "../commands/table.ts";
 import { type Req, sendJson, sse } from "../http.ts";
-import { answerOf, Calls, Lines, SLIP, verbs } from "../lines.ts";
+import { answerOf, Calls, Lines, SLIP, type Verb, verbs } from "../lines.ts";
 import { type Project, steer } from "../project.ts";
 import type { Projects } from "../projects.ts";
 import { answer, chatSlips, outcomeText } from "../slips.ts";
+import {
+  type Completion,
+  chunkJson,
+  completionOf,
+  replyBody,
+  toolCallDelta,
+  toolResults,
+  trailingToolResults,
+  usageJson,
+} from "./completion.ts";
 import {
   chatId,
   type EditorMessage,
@@ -29,601 +27,409 @@ import {
   environment,
   images,
   lastUserText,
-  text,
 } from "./messages.ts";
-import { ASK_TOOL, answered, asPicked, pickedVerb, slipQuestion } from "./picker.ts";
+import { ASK_TOOL, answered, asPicked, type Picked, pickedVerb } from "./picker.ts";
 import {
   ASK,
   Bridge,
+  EDITOR_CALL_WAIT_MS,
   type EditorTools,
   NO_TOOLS,
   type OutCall,
   remoteNote,
   type ToolDef,
   toolkit,
-  WAIT,
 } from "./tools.ts";
+import { allOf, EditorTurn, type TurnJob, type TurnStep } from "./turn.ts";
 
-/** Ends every refusal of a secret on the editor path. */
-const LEAKED =
+const LEAKED_SECRET_WARNING =
   "In a chat's first message Copilot may already have sent it to GitHub to title the chat: replace it.";
+const NOT_RUN =
+  "no result came back: the human sent a new message instead (the call may not have run)";
+const ABANDON_TURN_AFTER_MS: number = EDITOR_CALL_WAIT_MS + 60_000;
+const COPILOT_SSE_SEPARATOR = "\n";
 
-/** What the endpoint needs of the server around it: the projects and the login. */
 interface EditorHost {
   readonly projects: Projects;
-  /** What agents get when no editor lends tools. */
   readonly nothing: Toolkit | null;
   loggedIn(): Promise<boolean>;
 }
 
-/** `tools`: what an editor lends the agents, read once by the CLI. */
 interface EditorOptions {
   readonly tools: EditorTools;
 }
 
-const WORD = /\s*\S+|\s+/g; // a word with its leading space; keeps newlines intact
-
-/**
- * What one editor chat lends, kept across its requests: the bridge its tool calls go
- * out through (the developer's and every feature agent's it set off; any open response
- * of the chat that offers tools carries them), the tools its last Agent-mode request
- * offered, and (company server) the `Toolkit.note` that goes with them.
- */
 class EditorConversation {
-  readonly bridge = new Bridge();
-  readonly calls = new Calls(); // the calls under way, kept from one request to the next
+  readonly bridge: Bridge = new Bridge();
+  readonly calls: Calls = new Calls();
   private tools: ToolDef[] = [];
-  private about = "";
+  private toolNote: string = "";
 
   get offered(): readonly ToolDef[] {
     return this.tools;
   }
 
   get note(): string {
-    return this.about;
+    return this.toolNote;
   }
 
-  /** A request offered `tools` (with `note`): they stand until the next one that offers any. */
   offer(tools: ToolDef[], note: string): void {
     this.tools = tools;
-    this.about = note;
+    this.toolNote = note;
   }
 }
 
-type Step = string | OutCall[];
-
-/** A pending job the server can watch and stop: `Handle` (`asyncio.Task`) or several of them. */
-interface Job {
-  readonly promise: Promise<unknown>;
-  readonly done: boolean;
-  abort(): void;
+interface TurnStart {
+  project: Project;
+  chat: string;
+  said: string;
+  kit: Toolkit | null;
+  stalled: EditorTurn[];
 }
 
-/** A turn's several jobs as one (`asyncio.gather`). */
-function together(jobs: Job[]): Job {
-  if (jobs.length === 1) return jobs[0];
-  return {
-    promise: Promise.allSettled(jobs.map((j) => j.promise)),
-    get done() {
-      return jobs.every((j) => j.done);
-    },
-    abort: () => {
-      for (const j of jobs) j.abort();
-    },
-  };
+interface StartedJobs {
+  queue: Queue<ChannelMessage>;
+  jobs: TurnJob[];
 }
 
-/**
- * What a call waiting on the editor gets when its result never comes: the human sent a new
- * message instead (VS Code cancels a call it was asking about, or the whole request).
- */
-const NOT_RUN =
-  "no result came back: the human sent a new message instead (the call may not have run)";
-
-/**
- * One editor turn across requests: its lines, tool bridge, running agent task, the calls it
- * waits on the editor for, and the slips it put to the editor's question picker (call
- * id -> ask).
- */
-class EditorTurn {
-  readonly it: AsyncGenerator<Step, void, undefined>;
-  readonly bridge: Bridge;
-  readonly lines: Lines;
-  readonly task: Job;
-  readonly project: Project;
-  readonly chat: string;
-  readonly slips = new Map<string, SlipMessage>();
-  /** The ids of the calls its last response ended with: the editor answers them in its next request. */
-  private calls = new Set<string>();
-  /** Aborted by `stop`: ends the turn's `it` at its next wait. */
-  private readonly stopped = new AbortController();
-  private readonly queue: Queue<ChannelMessage>;
-  private readonly tools: boolean;
-
-  /** `queue` = the project channel's, subscribed before the turn's jobs started. */
-  constructor(
-    bridge: Bridge,
-    lines: Lines,
-    task: Job,
-    project: Project,
-    chat: string,
-    queue: Queue<ChannelMessage>,
-    tools: boolean,
-  ) {
-    this.bridge = bridge;
-    this.lines = lines;
-    this.task = task;
-    this.project = project;
-    this.chat = chat;
-    this.tools = tools;
-    this.queue = queue;
-    this.it = this.watch();
-  }
-
-  /**
-   * Stop: cancel the agent (the claude process ends, its session keeps the last turn)
-   * and close the turn's stream.
-   */
-  stop(): void {
-    this.task.abort();
-    this.stopped.abort();
-    this.it.return(undefined).catch(() => {});
-  }
-
-  /** The response ended with calls `ids`: the editor runs them and answers in its next request. */
-  wait(ids: string[]): void {
-    this.calls = new Set(ids);
-  }
-
-  /** Whether it waits on any of the calls `ids`. */
-  waitsOn(ids: Iterable<string>): boolean {
-    return [...ids].some((i) => this.calls.has(i));
-  }
-
-  /** It stops waiting on the editor; the call ids it waited on. */
-  release(): string[] {
-    const ids = [...this.calls];
-    this.calls = new Set();
-    return ids;
-  }
-
-  /** The turn's lines, and the editor calls it is waiting on (a list). */
-  private async *watch(): AsyncGenerator<Step, void, undefined> {
-    const { lines, queue: q, project: p, tools } = this;
-    const orch = p.orch;
-    let deadline = performance.now() / 1000 + 900; // ponytail: a coder run can outlast this
-    const busy = () => [...lines.fids].some((f) => orch.running(f));
-
-    try {
-      while (lines.asks.length > 0 || !(this.task.done && q.empty() && !busy())) {
-        if (performance.now() / 1000 > deadline) {
-          yield "\n*still running; send a message here to pick it up again*\n";
-          break;
-        }
-        let msg: ChannelMessage | null = null;
-        const tick = new AbortController();
-        const timer = setTimeout(() => tick.abort(), tools ? 100 : 500);
-        try {
-          msg = await q.get(AbortSignal.any([tick.signal, this.stopped.signal]));
-        } catch (e) {
-          if (!isAbort(e)) throw e;
-          if (this.stopped.signal.aborted) return;
-        } finally {
-          clearTimeout(timer);
-        }
-        const line = msg === null ? null : lines.call(msg);
-        if (line !== null) yield line;
-        const calls = tools ? this.bridge.take() : []; // this chat's calls, any agent
-        for (const ask of lines.takeAsks()) {
-          // a slip -> the editor's question picker
-          const cid = `slip_${randomBytes(8).toString("hex")}`;
-          this.slips.set(cid, ask);
-          calls.push({ id: cid, name: ASK_TOOL, arguments: JSON.stringify(slipQuestion(ask)) });
-        }
-        if (calls.length > 0) {
-          yield calls;
-          deadline = performance.now() / 1000 + 900; // the human's review isn't ours
-        }
-      }
-    } finally {
-      p.channels.unsubscribe(q);
-    }
-  }
+function followedFeatures(completion: Completion, start: TurnStart): Set<string> {
+  const { project, chat, stalled } = start;
+  const running: string[] =
+    completion.tools.length > 0
+      ? project.links
+          .features(chat)
+          .filter((featureId: string): boolean => project.orch.running(featureId))
+      : [];
+  return new Set([
+    ...running,
+    ...stalled.flatMap((turn: EditorTurn): string[] => [...turn.lines.fids]),
+  ]);
 }
 
-/** What a request of the editor says that is read here; the rest of its JSON is not. */
-interface ChatBody {
-  messages?: EditorMessage[];
-  tools?: ToolDef[];
-  stream?: unknown;
-  stream_options?: { include_usage?: unknown };
-  reasoning_effort?: unknown;
-}
-
-/** One request's own: what its response says about itself. */
-interface Completion {
-  readonly res: ServerResponse;
-  readonly body: ChatBody;
-  readonly messages: EditorMessage[];
-  readonly tools: ToolDef[];
-  readonly rid: string;
-  readonly created: number;
-  readonly user: User;
-}
-
-function chunk(c: Completion, delta: Json, finish: string | null = null): Json {
-  return {
-    id: c.rid,
-    object: "chat.completion.chunk",
-    created: c.created,
-    model: "luxebots",
-    choices: [{ index: 0, delta, finish_reason: finish }],
-  };
-}
-
-/**
- * The features a turn's response follows: with tools on offer, the chat's features still
- * running (their agents' tool calls need an open response of this chat to go out through),
- * and the ones the settled turns followed.
- */
-function watched(p: Project, chat: string, tools: ToolDef[], stalled: EditorTurn[]): Set<string> {
-  const running = tools.length > 0 ? p.links.features(chat).filter((f) => p.orch.running(f)) : [];
-  return new Set([...running, ...stalled.flatMap((t) => [...t.lines.fids])]);
-}
-
-/**
- * Starts what the last user message asks: the human's line in the log (a command is not
- * logged: the web UI does the same), then the command, or the chat's developer, unless the
- * words went to one already at work (`told`). Returns the project channel's queue, subscribed
- * before the jobs start so nothing they say is missed, and the jobs the turn waits on.
- */
-function startJobs(
-  c: Completion,
-  p: Project,
-  chat: string,
-  said: string,
-  kit: Toolkit | null,
-  stalled: EditorTurn[],
-): { queue: Queue<ChannelMessage>; jobs: Job[] } {
-  const command = said.startsWith("/");
-  const queue = p.channels.subscribe(); // before the jobs start, so nothing they say is missed
-  const jobs: Job[] = stalled.map((t) => t.task);
-  if (command) {
-    // its answer is a note in `chat`; the response stays open for a turn it asks of the developer
+function startJobs(completion: Completion, start: TurnStart): StartedJobs {
+  const { project, chat, said, kit } = start;
+  const queue: Queue<ChannelMessage> = project.channels.subscribe();
+  const jobs: TurnJob[] = start.stalled.map((turn: EditorTurn): TurnJob => turn.task);
+  if (said.startsWith("/")) {
+    const admin: boolean = completion.user.admin;
     jobs.push(
-      spawn((signal) =>
-        p.commands.run(said, { chat, kit, admin: c.user.admin, via: "editor", signal }),
+      spawn((signal: AbortSignal) =>
+        project.commands.run(said, { chat, kit, admin, via: "editor", signal }),
       ),
     );
     return { queue, jobs };
   }
-  const sent = steer(p, chat, said, {
-    effort: asEffort(c.body.reasoning_effort),
+  const sent = steer(project, chat, said, {
+    effort: asEffort(completion.reasoningEffort),
     kit,
-    editorContext: editorContext(c.messages),
-    images: images(c.messages),
-    at: c.created,
+    editorContext: editorContext(completion.messages),
+    images: images(completion.messages),
+    at: completion.created,
   });
   if (!sent.told) jobs.push(sent.turn);
   return { queue, jobs };
 }
 
+interface SlipDecision {
+  turn: EditorTurn;
+  ask: SlipMessage;
+  verb: Verb;
+  picked: Picked | null;
+}
+
 export class EditorEndpoint {
   private readonly host: EditorHost;
   private readonly mode: EditorTools;
-  private readonly editors = new Map<string, EditorConversation>(); // in memory: a restart drops calls in flight
-  /** Turns waiting on the editor to run their calls (see ui/editor/tools.ts). */
-  private readonly waiting = new Set<EditorTurn>();
+  private readonly conversations: Map<string, EditorConversation> = new Map();
+  private readonly waiting: Set<EditorTurn> = new Set();
 
-  constructor(host: EditorHost, opts: EditorOptions) {
+  constructor(host: EditorHost, options: EditorOptions) {
     this.host = host;
-    this.mode = opts.tools;
+    this.mode = options.tools;
   }
 
-  /**
-   * What an editor request offering `tools` lends: the editor's tools (Agent mode),
-   * read-only (Ask mode, nothing offered), or null (`native` mode). A company server
-   * lends the editor's tools or none at all, never a built-in.
-   */
-  private lend(e: EditorConversation, tools: readonly ToolDef[]): Toolkit | null {
-    if (!this.host.projects.remote) return toolkit(e.bridge, tools, this.mode);
-    const kit = toolkit(e.bridge, tools, "mcp");
+  private lend(conversation: EditorConversation, tools: readonly ToolDef[]): Toolkit | null {
+    const { bridge, note } = conversation;
+    if (!this.host.projects.remote) return toolkit(bridge, tools, this.mode);
+    const kit: Toolkit | null = toolkit(bridge, tools, "mcp");
     if (kit === null || kit === ASK) return NO_TOOLS;
-    return new Toolkit(kit.functions, kit.swap, { readonly: kit.readonly, note: e.note });
+    return new Toolkit(kit.functions, kit.swap, { readonly: kit.readonly, note });
   }
 
-  /** The chat's lent tools; a chat this run never saw has none to lend. */
   kit(chat: string): Toolkit | null {
-    const e = this.editors.get(chat);
-    return e ? this.lend(e, e.offered) : this.host.nothing;
+    const conversation: EditorConversation | undefined = this.conversations.get(chat);
+    return conversation ? this.lend(conversation, conversation.offered) : this.host.nothing;
   }
 
-  /** The turn that waits on one of these calls, if any. */
-  private turnOf(ids: Iterable<string>, user: string): EditorTurn | undefined {
-    return [...this.waiting].find((t) => t.project.user === user && t.waitsOn(ids));
+  private turnOf(callIds: Iterable<string>, user: string): EditorTurn | undefined {
+    return [...this.waiting].find(
+      (turn: EditorTurn): boolean => turn.project.user === user && turn.waitsOn(callIds),
+    );
   }
 
-  /** The turn stops waiting on the editor; the call ids it waited on. */
-  private release(t: EditorTurn): string[] {
-    this.waiting.delete(t);
-    return t.release();
+  private release(turn: EditorTurn): string[] {
+    this.waiting.delete(turn);
+    return turn.release();
   }
 
-  /**
-   * The editor's question picker came back for a slip. A picked Approve decides it, with the
-   * human's answers to the spec's questions; a tool call also has Approve for the chat, and
-   * Deny; a picked Reject puts one more picker to the editor (what should change): its text
-   * rejects, its skip goes back to the slip's options (Esc on the web card). Anything else
-   * (skipped, auto-reply) leaves it waiting. The answer goes through the funnel, by the slip's
-   * key.
-   */
-  private async answerSlip(t: EditorTurn, ask: SlipMessage, said: string): Promise<void> {
-    const picked = asPicked(said, ask);
-    const { choice, why } = picked ?? { choice: null, why: "" };
-    const verb = ask.rejecting ? "reject" : pickedVerb(ask, choice);
-    if (verb === null) {
-      // a tool call waiting when the human typed instead is denied by that message, not told to wait
-      if (!verbs(ask).includes("deny") || said !== NOT_RUN)
-        await t.project.channels.notify(t.chat, SLIP[ask.kind].still(ask));
+  private async sayStillWaiting(turn: EditorTurn, ask: SlipMessage, said: string): Promise<void> {
+    if (verbs(ask).includes("deny") && said === NOT_RUN) return;
+    await turn.project.channels.notify(turn.chat, SLIP[ask.kind].still(ask));
+  }
+
+  private async answerSlip(turn: EditorTurn, ask: SlipMessage, said: string): Promise<void> {
+    const picked: Picked | null = asPicked(said, ask);
+    const verb: Verb | null = ask.rejecting ? "reject" : pickedVerb(ask, picked?.choice ?? null);
+    if (verb === null) return this.sayStillWaiting(turn, ask, said);
+    const asksWhy: boolean = !ask.rejecting && verb === "reject";
+    const isWhySkipped: boolean = ask.rejecting === true && !picked?.why;
+    if (asksWhy || isWhySkipped) {
+      turn.lines.requeue({ ...ask, rejecting: asksWhy });
       return;
     }
-    if (ask.rejecting) {
-      if (!why) {
-        t.lines.requeue({ ...ask, rejecting: false });
-        return;
-      }
-    } else if (verb === "reject") {
-      t.lines.requeue({ ...ask, rejecting: true });
-      return;
-    }
-    const output = picked && !ask.rejecting ? answered(ask, picked) : null;
-    const kit = this.kit(t.chat);
-    const done = await answer(t.project, ask.channel, ask.key, {
+    await this.decide({ turn, ask, verb, picked });
+  }
+
+  private async decide({ turn, ask, verb, picked }: SlipDecision): Promise<void> {
+    const output: SpecData | null = picked && !ask.rejecting ? answered(ask, picked) : null;
+    const kit: Toolkit | null = this.kit(turn.chat);
+    const done = await answer(turn.project, ask.channel, ask.key, {
       ...answerOf(verb),
-      reason: why,
+      reason: picked?.why ?? "",
       ...(output ? { output } : {}),
-      chat: t.chat,
+      chat: turn.chat,
       ...(kit ? { kit } : {}),
     });
-    await t.project.channels.notify(t.chat, outcomeText(ask, done));
+    await turn.project.channels.notify(turn.chat, outcomeText(ask, done));
   }
 
-  /**
-   * One request of a chat: the last user message is one lobby turn, or, when the editor
-   * brings the results of the calls a turn waits on, that turn goes on.
-   */
-  async completions(req: Req, res: ServerResponse): Promise<void> {
-    const body = (await req.json()) as ChatBody; // the editor's JSON, narrowed here once
-    const c: Completion = {
-      res,
-      body,
-      messages: body.messages ?? [],
-      tools: Array.isArray(body.tools) ? body.tools : [],
-      rid: `chatcmpl-${randomBytes(8).toString("hex")}`,
-      created: unixNow(),
-      user: req.user,
-    };
-    const results = new Map<string, string>(); // trailing `role: tool` messages = the editor's answers to our calls
-    for (const m of [...c.messages].reverse()) {
-      if (m.role !== "tool") break;
-      results.set(String(m.tool_call_id ?? ""), text(m));
-    }
-    if (results.size > 0) return this.resumeTurn(c, results);
-    return this.newTurn(c);
+  async completions(request: Req, response: ServerResponse): Promise<void> {
+    const body: unknown = await request.json();
+    const completion: Completion = completionOf({ body, response, user: request.user });
+    const results: Map<string, string> = trailingToolResults(completion.messages);
+    if (results.size > 0) return this.resumeTurn(completion, results);
+    return this.newTurn(completion);
   }
 
-  /** The turn's last request ended: the human never came back, so end the turn. */
-  private abandon(t: EditorTurn, ids: string[]): void {
-    if (!t.waitsOn(ids)) return;
-    this.release(t);
-    t.stop();
+  private abandon(turn: EditorTurn, callIds: string[]): void {
+    if (!turn.waitsOn(callIds)) return;
+    this.release(turn);
+    turn.stop();
   }
 
-  /** The response of one turn: its lines as they come, ending at a call the editor must run or at the turn's end. */
-  private respond(c: Completion, t: EditorTurn): Promise<void> {
-    // \r\n: Copilot logs each "\r" as bad JSON
-    return sse(c.res, (signal) => this.stream(c, t, signal), "\n");
+  private respond(completion: Completion, turn: EditorTurn): Promise<void> {
+    return sse(
+      completion.response,
+      (signal: AbortSignal) => this.stream(completion, turn, signal),
+      COPILOT_SSE_SEPARATOR,
+    );
+  }
+
+  private handOver(turn: EditorTurn, calls: OutCall[]): Record<string, unknown> {
+    const callIds: string[] = calls.map((call: OutCall): string => call.id);
+    turn.awaitCalls(callIds);
+    this.waiting.add(turn);
+    setTimeout((): void => this.abandon(turn, callIds), ABANDON_TURN_AFTER_MS).unref();
+    return toolCallDelta(calls);
   }
 
   private async *stream(
-    c: Completion,
-    t: EditorTurn,
+    completion: Completion,
+    turn: EditorTurn,
     signal: AbortSignal,
   ): AsyncGenerator<string, void, undefined> {
-    const withUsage = Boolean(c.body.stream_options?.include_usage);
-    yield JSON.stringify(chunk(c, { role: "assistant", content: "" }));
-    let finish = "stop";
-    let over = false;
+    yield chunkJson(completion, { delta: { role: "assistant", content: "" } });
+    let finishReason: string = "stop";
+    let isOver: boolean = false;
     try {
-      // Not `for await`: leaving that loop would close `t.it`, and the turn goes on
-      // in the editor's next request.
       for (;;) {
-        const r = await untilAborted(t.it.next(), signal);
-        if (r.done) break;
-        const s = r.value;
-        if (typeof s !== "string") {
-          // the editor runs these, then calls us again
-          const calls = s.map((call, i) => ({
-            index: i,
-            id: call.id,
-            type: "function",
-            function: { name: call.name, arguments: call.arguments },
-          }));
-          const ids = s.map((call) => call.id);
-          t.wait(ids);
-          this.waiting.add(t);
-          setTimeout(() => this.abandon(t, ids), (WAIT + 60) * 1000).unref();
-          finish = "tool_calls";
-          yield JSON.stringify(chunk(c, { tool_calls: calls }));
+        const next: IteratorResult<TurnStep, void> = await untilAborted(turn.steps.next(), signal);
+        if (next.done) break;
+        const step: TurnStep = next.value;
+        if (typeof step !== "string") {
+          finishReason = "tool_calls";
+          yield chunkJson(completion, { delta: this.handOver(turn, step) });
           break;
         }
-        for (const word of s.match(WORD) ?? []) {
-          // Copilot paints a big delta in one go
-          yield JSON.stringify(chunk(c, { content: word }));
-          await sleep(10, signal);
-        }
+        if (step !== "") yield chunkJson(completion, { delta: { content: step } });
       }
-      over = true;
+      isOver = true;
     } finally {
-      if (!over) t.stop(); // the editor closed the response mid-turn: Stop
+      if (!isOver) turn.stop();
     }
-    yield JSON.stringify(chunk(c, {}, finish));
-    const u = t.lines.usage;
-    if (withUsage && finish === "stop" && Object.keys(u).length > 0) {
-      const p_ = u.contextTokens ?? 0;
-      const c_ = u.outputTokens ?? 0;
-      const usage = { prompt_tokens: p_, completion_tokens: c_, total_tokens: p_ + c_ };
-      yield JSON.stringify({ ...chunk(c, {}), choices: [], usage });
+    yield chunkJson(completion, { delta: {}, finishReason });
+    const usage = turn.lines.usage;
+    if (completion.includesUsage && finishReason === "stop" && Object.keys(usage).length > 0) {
+      yield usageJson(completion, {
+        promptTokens: usage.contextTokens ?? 0,
+        completionTokens: usage.outputTokens ?? 0,
+      });
     }
     yield "[DONE]";
   }
 
-  /** The editor brought the results of the calls a turn waits on: answer its slips, hand the rest to its agents, go on. */
-  private async resumeTurn(c: Completion, results: Map<string, string>): Promise<void> {
-    const hit = this.turnOf(results.keys(), c.user.name);
-    if (hit === undefined) {
+  private async resumeTurn(completion: Completion, results: Map<string, string>): Promise<void> {
+    const turn: EditorTurn | undefined = this.turnOf(results.keys(), completion.user.name);
+    if (turn === undefined) {
       return sendJson(
-        c.res,
+        completion.response,
         { error: "luxebots: this turn is gone (server restarted?); ask again" },
         410,
       );
     }
-    this.release(hit);
-    await this.answerSlips(hit, results);
-    hit.bridge.resolve(Object.fromEntries(results));
-    return this.respond(c, hit);
+    this.release(turn);
+    await this.answerSlips(turn, results);
+    turn.bridge.resolve(Object.fromEntries(results));
+    return this.respond(completion, turn);
   }
 
-  /** Each result that answers a slip the turn put to the question picker is that slip's answer. */
-  private async answerSlips(t: EditorTurn, results: Map<string, string>): Promise<void> {
-    for (const [i, answer] of results) {
-      const ask = t.slips.get(i);
-      t.slips.delete(i);
-      if (ask) await this.answerSlip(t, ask, answer);
+  private async answerSlips(turn: EditorTurn, results: Map<string, string>): Promise<void> {
+    for (const [callId, said] of results) {
+      const ask: SlipMessage | undefined = turn.slips.get(callId);
+      turn.slips.delete(callId);
+      if (ask) await this.answerSlip(turn, ask, said);
     }
   }
 
-  /**
-   * Sent while this chat's turn waits on the editor: VS Code's "Steer with message" runs
-   * the calls, ends its request and sends the text in a new one whose history carries
-   * their results ("Stop and send", or a steer while a call waits for the human's OK,
-   * cancels the call: no result). Each call gets its own and this response carries those
-   * turns on; the chat's developer at work reads the text after its current step.
-   */
   private async settleStalled(
     chat: string,
-    p: Project,
+    project: Project,
     messages: EditorMessage[],
   ): Promise<EditorTurn[]> {
-    const stalled = [...this.waiting].filter((t) => t.chat === chat && t.project === p);
-    const ran = new Map(
-      messages
-        .filter((m) => m.role === "tool")
-        .map((m) => [String(m.tool_call_id ?? ""), text(m)] as const),
+    const stalled: EditorTurn[] = [...this.waiting].filter(
+      (turn: EditorTurn): boolean => turn.chat === chat && turn.project === project,
     );
-    for (const t of stalled) {
-      const got = new Map(this.release(t).map((i) => [i, ran.get(i) ?? NOT_RUN] as const));
-      await this.answerSlips(t, got);
-      t.bridge.resolve(Object.fromEntries(got));
-      t.it.return(undefined).catch(() => {});
+    const ran: Map<string, string> = toolResults(messages);
+    for (const turn of stalled) {
+      const got: Map<string, string> = new Map(
+        this.release(turn).map((callId: string): [string, string] => [
+          callId,
+          ran.get(callId) ?? NOT_RUN,
+        ]),
+      );
+      await this.answerSlips(turn, got);
+      turn.bridge.resolve(Object.fromEntries(got));
+      turn.close();
     }
     return stalled;
   }
 
-  /** The last user message when the request may be served; else the refusal is sent and this is null. */
-  private async admit(c: Completion): Promise<string | null> {
-    const said = lastUserText(c.messages);
+  private async admit(completion: Completion): Promise<string | null> {
+    const { response } = completion;
+    const said: string = lastUserText(completion.messages);
     if (!said) {
-      sendJson(c.res, { error: "no user message" }, 400);
+      sendJson(response, { error: "no user message" }, 400);
       return null;
     }
-    const refused = secretRefusal(said, "editor");
-    if (refused) {
-      sendJson(c.res, { error: `luxebots: ${refused}, not the editor. ${LEAKED}` }, 400);
+    const refusal: string | null = secretRefusal(said, "editor");
+    if (refusal) {
+      const error: string = `luxebots: ${refusal}, not the editor. ${LEAKED_SECRET_WARNING}`;
+      sendJson(response, { error }, 400);
       return null;
     }
     if (!(await this.host.loggedIn())) {
-      sendJson(c.res, { error: "luxebots: not logged in" }, 409);
+      sendJson(response, { error: "luxebots: not logged in" }, 409);
       return null;
     }
     return said;
   }
 
-  /** What the chat lends, made the first time and told what its latest request offers. */
-  private chatOf(chat: string, p: Project, c: Completion): EditorConversation {
-    let editor = this.editors.get(chat);
-    if (editor === undefined) {
-      editor = new EditorConversation();
-      this.editors.set(chat, editor);
-    }
-    if (c.tools.length > 0) {
-      // an Ask-mode request in this chat keeps its features on the Agent tools
-      const note = this.host.projects.remote
-        ? remoteNote(p.workspace, environment(c.messages))
+  private conversationOf(
+    chat: string,
+    project: Project,
+    completion: Completion,
+  ): EditorConversation {
+    const conversation: EditorConversation =
+      this.conversations.get(chat) ?? new EditorConversation();
+    this.conversations.delete(chat);
+    this.conversations.set(chat, conversation);
+    trim(this.conversations);
+    if (completion.tools.length > 0) {
+      const note: string = this.host.projects.remote
+        ? remoteNote({
+            workspace: project.workspace,
+            environment: environment(completion.messages),
+          })
         : "";
-      editor.offer(c.tools, note);
+      conversation.offer(completion.tools, note);
     }
-    return editor;
+    return conversation;
   }
 
-  /** The response of a turn that is not streamed: its lines, joined. */
-  private async reply(c: Completion, t: EditorTurn): Promise<void> {
-    if (c.body.stream) return this.respond(c, t);
-    let content = "";
-    for (let r = await t.it.next(); !r.done; r = await t.it.next()) {
-      if (typeof r.value === "string") content += r.value;
+  private async reply(completion: Completion, turn: EditorTurn): Promise<void> {
+    if (completion.isStreamed) return this.respond(completion, turn);
+    let content: string = "";
+    for (let next = await turn.steps.next(); !next.done; next = await turn.steps.next()) {
+      if (typeof next.value === "string") content += next.value;
     }
-    return sendJson(c.res, {
-      id: c.rid,
-      object: "chat.completion",
-      created: c.created,
-      model: "luxebots",
-      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content } }],
-    });
+    return sendJson(completion.response, replyBody(completion, content));
   }
 
-  /** The last user message is one lobby turn (or a command) in the workspace the editor names. */
-  private async newTurn(c: Completion): Promise<void> {
-    const said = await this.admit(c);
-    if (said === null) return;
+  private projectFor(completion: Completion): Project {
     const { projects } = this.host;
-    const ws = editorCwd(c.messages, projects.known(c.user.name), projects.remote);
-    // No workspace named: the default project; on a company server, where they last worked.
-    const p =
-      projects.remote && ws === null
-        ? projects.current(c.user.name)
-        : projects.for(c.user.name, ws);
-    projects.use(p); // the web UI follows the editor's workspace
-    const chat = chatId(c.messages, p.repo);
-    const fresh = !this.editors.has(chat);
-    const editor = this.chatOf(chat, p, c);
-    const stream = Boolean(c.body.stream);
-    const kit = stream ? this.lend(editor, c.tools) : this.host.nothing; // this turn's
-    const box = stream && c.tools.some((t) => t.function?.name === ASK_TOOL);
-    const stalled = await this.settleStalled(chat, p, c.messages);
-    const { queue, jobs } = startJobs(c, p, chat, said, kit, stalled);
-    const drawn = new Set(kit ? kit.functions.map((f) => f.name) : []);
-    const lines = new Lines(watched(p, chat, c.tools, stalled), {
+    const user: string = completion.user.name;
+    const workspace: string | null = editorCwd(
+      completion.messages,
+      projects.known(user),
+      projects.remote,
+    );
+    const project: Project =
+      projects.remote && workspace === null
+        ? projects.current(user)
+        : projects.for(user, workspace);
+    projects.use(project);
+    return project;
+  }
+
+  private linesFor(
+    completion: Completion,
+    conversation: EditorConversation,
+    start: TurnStart,
+  ): Lines {
+    const { project, chat, kit, stalled } = start;
+    const hasPicker: boolean =
+      completion.isStreamed &&
+      completion.tools.some((tool: ToolDef): boolean => tool.function?.name === ASK_TOOL);
+    const drawn: Set<string> = new Set(kit?.functions.map((lent): string => lent.name));
+    const lines: Lines = new Lines(followedFeatures(completion, start), {
       chat,
-      box,
+      box: hasPicker,
       drawn,
-      root: p.repo,
-      calls: editor.calls,
+      root: project.repo,
+      calls: conversation.calls,
     });
-    for (const ask of stalled.flatMap((t) => t.lines.asks)) lines.requeue(ask); // not yet put to the editor
-    if (fresh && box) {
-      // a chat this run never saw: what already waits in it was pushed to nobody, so it goes to the picker now
-      for (const ask of chatSlips(p, chat)) lines.requeue(ask);
+    for (const ask of stalled.flatMap((turn: EditorTurn): SlipMessage[] => [...turn.lines.asks])) {
+      lines.requeue(ask);
     }
-    const t = new EditorTurn(
-      editor.bridge,
+    return lines;
+  }
+
+  private async newTurn(completion: Completion): Promise<void> {
+    const said: string | null = await this.admit(completion);
+    if (said === null) return;
+    const project: Project = this.projectFor(completion);
+    const chat: string = chatId(completion.messages, project.repo);
+    const isFirstSeen: boolean = !this.conversations.has(chat);
+    const conversation: EditorConversation = this.conversationOf(chat, project, completion);
+    const kit: Toolkit | null = completion.isStreamed
+      ? this.lend(conversation, completion.tools)
+      : this.host.nothing;
+    const stalled: EditorTurn[] = await this.settleStalled(chat, project, completion.messages);
+    const start: TurnStart = { project, chat, said, kit, stalled };
+    const { queue, jobs } = startJobs(completion, start);
+    const lines: Lines = this.linesFor(completion, conversation, start);
+    if (isFirstSeen && lines.box) {
+      for (const ask of chatSlips(project, chat)) lines.requeue(ask);
+    }
+    const turn: EditorTurn = new EditorTurn({
+      bridge: conversation.bridge,
       lines,
-      together(jobs),
-      p,
+      task: allOf(jobs),
+      project,
       chat,
       queue,
-      c.tools.length > 0,
-    );
-    return this.reply(c, t);
+      offersTools: completion.tools.length > 0,
+    });
+    return this.reply(completion, turn);
   }
 }
