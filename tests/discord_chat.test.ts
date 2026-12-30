@@ -10,7 +10,8 @@ import { State } from "../src/orchestrator/state.ts";
 import { DiscordChat } from "../src/server/chat_apps/discord_chat.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
-import { sleep, spawn } from "../src/std/aio.ts";
+import type { Project } from "../src/server/project.ts";
+import { type Handle, sleep, spawn } from "../src/std/aio.ts";
 import { OperatingSystemError } from "../src/std/compat.ts";
 import {
   BOT,
@@ -61,7 +62,70 @@ function bare(folder: string, discordRest: FakeRest, secrets?: Secrets): Discord
   });
 }
 
-test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use_and_every_interaction_gets_one_answer", async (context: TestContext) => {
+async function everyInteractionGetsOneAnswerAServersButtonAnIdWeNeverMadeAModalWeNeverOpened(): Promise<void> {
+  const folder = tmpDir();
+  const project = repoProject(folder, new FakeBrain());
+  const [discordBridge, discordRest] = bridge(folder, project, [ME, MEMBER]);
+  const base = { id: "i3", token: "tok", type: 3, channel_id: CHANNEL, user: { id: ME } };
+  const events: Json[] = [
+    { ...base, type: 3, guild_id: "1", data: { custom_id: "stop" } },
+    { ...base, type: 3, data: { custom_id: "zzz" } },
+    { ...base, type: 5, data: { custom_id: "other", components: [] } },
+    { ...base, type: 2, data: {} },
+  ];
+  for (const event of events) await discordBridge.interact(event);
+  assert.deepEqual(
+    discordRest.answers().map((a) => a.type),
+    [6, 6, 6, 6],
+  );
+  assert.equal(discordRest.calls.length, 4, "and nothing else ran");
+
+  let aborted = 0;
+  discordBridge.box(CHAT).turn = {
+    done: false,
+    abort: () => aborted++,
+  } as unknown as ChatOutbox["turn"];
+  const stop = { ...base, id: "i2", data: { custom_id: "stop" } };
+  await discordBridge.interact(stop);
+  assert.equal(
+    aborted,
+    1,
+    "the stop button cancels the running turn of an allowed user; Stop stays with any allowed user",
+  );
+  assert.equal(discordRest.answers().at(-1)?.type, 6);
+  await discordBridge.interact({ ...stop, user: { id: MEMBER } });
+  assert.equal(aborted, 2);
+  assert.deepEqual(discordRest.answers().at(-1), { type: 6, data: undefined });
+
+  const release = Promise.withResolvers<Uint8Array>();
+  discordRest.download = (): Promise<Uint8Array> => release.promise;
+  const image = { url: "https://cdn/a.png", content_type: "image/png" };
+  const message = discordBridge.event("MESSAGE_CREATE", dm(ME, "", { attachments: [image] }));
+  let handled = false;
+  message.then(() => {
+    handled = true;
+  });
+  const answers = discordRest.answers().length;
+  await discordBridge.event("INTERACTION_CREATE", {
+    ...base,
+    id: "i9",
+    type: 3,
+    data: { custom_id: "stop" },
+  });
+  await sleep(20);
+  assert.equal(handled, false, "the message is still waiting");
+  assert.deepEqual(
+    discordRest
+      .answers()
+      .slice(answers)
+      .map((a) => a.type),
+    [6],
+  );
+  release.resolve(new Uint8Array([1]));
+  await message;
+}
+
+test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use_and_every_interaction_gets_one_answer", async () => {
   {
     const folder = tmpDir();
     const brain = new FakeBrain(
@@ -119,71 +183,7 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use_and_every_intera
     );
     assert.deepEqual(discordRest.downloads, ["https://cdn/a.png"]);
   }
-  await context.test(
-    "every interaction gets one answer; a server's button, an id we never made, a modal we never opened",
-    async () => {
-      const folder = tmpDir();
-      const project = repoProject(folder, new FakeBrain());
-      const [discordBridge, discordRest] = bridge(folder, project, [ME, MEMBER]);
-      const base = { id: "i3", token: "tok", type: 3, channel_id: CHANNEL, user: { id: ME } };
-      const events: Json[] = [
-        { ...base, type: 3, guild_id: "1", data: { custom_id: "stop" } },
-        { ...base, type: 3, data: { custom_id: "zzz" } },
-        { ...base, type: 5, data: { custom_id: "other", components: [] } },
-        { ...base, type: 2, data: {} },
-      ];
-      for (const event of events) await discordBridge.interact(event);
-      assert.deepEqual(
-        discordRest.answers().map((a) => a.type),
-        [6, 6, 6, 6],
-      );
-      assert.equal(discordRest.calls.length, 4, "and nothing else ran");
-
-      let aborted = 0;
-      discordBridge.box(CHAT).turn = {
-        done: false,
-        abort: () => aborted++,
-      } as unknown as ChatOutbox["turn"];
-      const stop = { ...base, id: "i2", data: { custom_id: "stop" } };
-      await discordBridge.interact(stop);
-      assert.equal(
-        aborted,
-        1,
-        "the stop button cancels the running turn of an allowed user; Stop stays with any allowed user",
-      );
-      assert.equal(discordRest.answers().at(-1)?.type, 6);
-      await discordBridge.interact({ ...stop, user: { id: MEMBER } });
-      assert.equal(aborted, 2);
-      assert.deepEqual(discordRest.answers().at(-1), { type: 6, data: undefined });
-
-      const release = Promise.withResolvers<Uint8Array>();
-      discordRest.download = (): Promise<Uint8Array> => release.promise;
-      const image = { url: "https://cdn/a.png", content_type: "image/png" };
-      const message = discordBridge.event("MESSAGE_CREATE", dm(ME, "", { attachments: [image] }));
-      let handled = false;
-      message.then(() => {
-        handled = true;
-      });
-      const answers = discordRest.answers().length;
-      await discordBridge.event("INTERACTION_CREATE", {
-        ...base,
-        id: "i9",
-        type: 3,
-        data: { custom_id: "stop" },
-      });
-      await sleep(20);
-      assert.equal(handled, false, "the message is still waiting");
-      assert.deepEqual(
-        discordRest
-          .answers()
-          .slice(answers)
-          .map((a) => a.type),
-        [6],
-      );
-      release.resolve(new Uint8Array([1]));
-      await message;
-    },
-  );
+  await everyInteractionGetsOneAnswerAServersButtonAnIdWeNeverMadeAModalWeNeverOpened();
 });
 
 test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_only_reads_and_subagents_stay_with_the_owner", async () => {
@@ -413,131 +413,136 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
   assert.ok((await discordBridge.command("channel remove 710")).includes("no work channel"));
 });
 
+async function oneThreadWithARunningTurnPerGuestAndThreeGuestsAtOnce(
+  project: Project,
+  turns: Handle<void>[],
+): Promise<void> {
+  const { asked } = lending(project, [...turns]);
+  const [discordBridge, discordRest] = bridge(tmpDir(), project, []);
+  const ask = async (thread: string, user: string): Promise<string> => {
+    discordRest.threadId = thread;
+    const before = discordRest.posts().length;
+    await discordBridge.event("MESSAGE_CREATE", mentioned("600", user));
+    return discordRest
+      .posts()
+      .slice(before)
+      .map((m) => m.content)
+      .join("|");
+  };
+
+  assert.equal(await ask("701", "g1"), "", "a turn runs in 701");
+  assert.equal(
+    await ask("702", "g1"),
+    "luxebots: one question at a time: wait for my answer in your other thread",
+  );
+  assert.equal(asked(), 1);
+  assert.equal(await ask("703", "g2"), "");
+  assert.equal(await ask("704", "g3"), "");
+  assert.equal(
+    await ask("705", "g4"),
+    "luxebots: busy with other questions: ask again in a minute",
+  );
+  assert.equal(asked(), 3);
+
+  mock.method(project.steering, "tell", () => true);
+  await discordBridge.event("MESSAGE_CREATE", said("701", "g1", "and more"));
+  assert.equal(asked(), 3, "a message in the thread of its own running turn goes on");
+  assert.equal(
+    text(discordRest).split("one question at a time").length - 1,
+    1,
+    "nothing more was said",
+  );
+
+  const serverPress = (channel: string, custom_id: string): Json => ({
+    id: "i7",
+    token: "tok",
+    type: 3,
+    channel_id: channel,
+    guild_id: "g1",
+    member: { user: { id: "g1" } },
+    data: { custom_id },
+  });
+  await discordBridge.interact(serverPress("701", "zzz"));
+  assert.equal(discordRest.answers().at(-1)?.type, 6);
+  await discordBridge.interact(serverPress("701", "stop"));
+  assert.equal(discordRest.answers().at(-1)?.type, 6);
+  await turns[0].promise.catch(() => {});
+  assert.equal(await ask("706", "g1"), "");
+}
+
+async function anImageOverFiveMegabytesIsNotFetchedAndAGuestMessageCarriesFour(
+  project: Project,
+): Promise<void> {
+  lending(project, []);
+  const [discordBridge, discordRest] = bridge(tmpDir(), project, [ME]);
+  const MAX = 5 * 1024 * 1024;
+  await discordBridge.event(
+    "MESSAGE_CREATE",
+    dm(ME, "look", { attachments: [png("big", MAX + 1), png("fits", MAX), png("unsized")] }),
+  );
+  assert.deepEqual(discordRest.downloads, ["fits", "unsized"]);
+  assert.deepEqual(
+    discordRest.limits,
+    [MAX, MAX],
+    "what the download may read, whatever `size` said",
+  );
+
+  discordRest.downloads.length = 0;
+  discordRest.threads.set("777", { owner_id: BOT, parent_id: "600" });
+  const six = ["a", "b", "c", "d", "e", "f"].map((u) => png(u, 10));
+  await discordBridge.event("MESSAGE_CREATE", said("777", "g1", "look", { attachments: six }));
+  assert.deepEqual(discordRest.downloads, ["a", "b", "c", "d"]);
+}
+
+async function twentyMessagesADayForAGuestTwoHundredForAllGuestsThenANewDay(
+  context: TestContext,
+  project: Project,
+): Promise<void> {
+  mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 3, 12) });
+  context.after(() => mock.timers.reset());
+  lending(project, []);
+  const [discordBridge, discordRest] = bridge(tmpDir(), project, []);
+  discordRest.threads.set("777", { owner_id: BOT, parent_id: "600" });
+  const ask = (user: string): Promise<void> =>
+    discordBridge.event("MESSAGE_CREATE", said("777", user, "hi"));
+  const told = (): number =>
+    discordRest.posts().filter((m) => m.content.includes("that is all for today")).length;
+
+  for (let i = 0; i < 20; i++) await ask("g0");
+  assert.equal(told(), 0);
+  await ask("g0");
+  assert.equal(told(), 1);
+  assert.equal(
+    discordRest.posts().at(-1)?.content,
+    "luxebots: that is all for today here; the owner of this bot can do more",
+  );
+  await ask("g0");
+  assert.equal(told(), 1);
+
+  for (let guestNumber = 1; guestNumber < 10; guestNumber++)
+    for (let i = 0; i < 20; i++) await ask(`guestNumber${guestNumber}`);
+  assert.equal(told(), 1);
+  await ask("g10");
+  assert.equal(told(), 2);
+  await ask("g10");
+  assert.equal(told(), 2);
+
+  mock.timers.tick(24 * 60 * 60 * 1000);
+  await ask("g0");
+  await ask("g10");
+  assert.equal(told(), 2);
+  mock.timers.reset();
+}
+
 test("test_a_guest_has_one_running_thread_three_guests_run_at_once_a_day_has_limits_and_images_are_capped", async (context: TestContext) => {
   const project = repoProject(tmpDir(), new FakeBrain());
   const turns = [1, 2, 3].map(() => spawn((signal) => sleep(60_000, signal)));
   context.after(() => {
     for (const turn of turns) turn.abort();
   });
-  await context.test(
-    "one thread with a running turn per guest, and three guests at once",
-    async () => {
-      const { asked } = lending(project, [...turns]);
-      const [discordBridge, discordRest] = bridge(tmpDir(), project, []);
-      const ask = async (thread: string, user: string): Promise<string> => {
-        discordRest.threadId = thread;
-        const before = discordRest.posts().length;
-        await discordBridge.event("MESSAGE_CREATE", mentioned("600", user));
-        return discordRest
-          .posts()
-          .slice(before)
-          .map((m) => m.content)
-          .join("|");
-      };
-
-      assert.equal(await ask("701", "g1"), "", "a turn runs in 701");
-      assert.equal(
-        await ask("702", "g1"),
-        "luxebots: one question at a time: wait for my answer in your other thread",
-      );
-      assert.equal(asked(), 1);
-      assert.equal(await ask("703", "g2"), "");
-      assert.equal(await ask("704", "g3"), "");
-      assert.equal(
-        await ask("705", "g4"),
-        "luxebots: busy with other questions: ask again in a minute",
-      );
-      assert.equal(asked(), 3);
-
-      mock.method(project.steering, "tell", () => true);
-      await discordBridge.event("MESSAGE_CREATE", said("701", "g1", "and more"));
-      assert.equal(asked(), 3, "a message in the thread of its own running turn goes on");
-      assert.equal(
-        text(discordRest).split("one question at a time").length - 1,
-        1,
-        "nothing more was said",
-      );
-
-      const serverPress = (channel: string, custom_id: string): Json => ({
-        id: "i7",
-        token: "tok",
-        type: 3,
-        channel_id: channel,
-        guild_id: "g1",
-        member: { user: { id: "g1" } },
-        data: { custom_id },
-      });
-      await discordBridge.interact(serverPress("701", "zzz"));
-      assert.equal(discordRest.answers().at(-1)?.type, 6);
-      await discordBridge.interact(serverPress("701", "stop"));
-      assert.equal(discordRest.answers().at(-1)?.type, 6);
-      await turns[0].promise.catch(() => {});
-      assert.equal(await ask("706", "g1"), "");
-    },
-  );
-  await context.test(
-    "an image over five megabytes is not fetched and a guest message carries four",
-    async () => {
-      lending(project, []);
-      const [discordBridge, discordRest] = bridge(tmpDir(), project, [ME]);
-      const MAX = 5 * 1024 * 1024;
-      await discordBridge.event(
-        "MESSAGE_CREATE",
-        dm(ME, "look", { attachments: [png("big", MAX + 1), png("fits", MAX), png("unsized")] }),
-      );
-      assert.deepEqual(discordRest.downloads, ["fits", "unsized"]);
-      assert.deepEqual(
-        discordRest.limits,
-        [MAX, MAX],
-        "what the download may read, whatever `size` said",
-      );
-
-      discordRest.downloads.length = 0;
-      discordRest.threads.set("777", { owner_id: BOT, parent_id: "600" });
-      const six = ["a", "b", "c", "d", "e", "f"].map((u) => png(u, 10));
-      await discordBridge.event("MESSAGE_CREATE", said("777", "g1", "look", { attachments: six }));
-      assert.deepEqual(discordRest.downloads, ["a", "b", "c", "d"]);
-    },
-  );
-  await context.test(
-    "twenty messages a day for a guest, two hundred for all guests, then a new day",
-    async () => {
-      mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 3, 12) });
-      context.after(() => mock.timers.reset());
-      lending(project, []);
-      const [discordBridge, discordRest] = bridge(tmpDir(), project, []);
-      discordRest.threads.set("777", { owner_id: BOT, parent_id: "600" });
-      const ask = (user: string): Promise<void> =>
-        discordBridge.event("MESSAGE_CREATE", said("777", user, "hi"));
-      const told = (): number =>
-        discordRest.posts().filter((m) => m.content.includes("that is all for today")).length;
-
-      for (let i = 0; i < 20; i++) await ask("g0");
-      assert.equal(told(), 0);
-      await ask("g0");
-      assert.equal(told(), 1);
-      assert.equal(
-        discordRest.posts().at(-1)?.content,
-        "luxebots: that is all for today here; the owner of this bot can do more",
-      );
-      await ask("g0");
-      assert.equal(told(), 1);
-
-      for (let guestNumber = 1; guestNumber < 10; guestNumber++)
-        for (let i = 0; i < 20; i++) await ask(`guestNumber${guestNumber}`);
-      assert.equal(told(), 1);
-      await ask("g10");
-      assert.equal(told(), 2);
-      await ask("g10");
-      assert.equal(told(), 2);
-
-      mock.timers.tick(24 * 60 * 60 * 1000);
-      await ask("g0");
-      await ask("g10");
-      assert.equal(told(), 2);
-      mock.timers.reset();
-    },
-  );
+  await oneThreadWithARunningTurnPerGuestAndThreeGuestsAtOnce(project, turns);
+  await anImageOverFiveMegabytesIsNotFetchedAndAGuestMessageCarriesFour(project);
+  await twentyMessagesADayForAGuestTwoHundredForAllGuestsThenANewDay(context, project);
 });
 
 test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_seconds_closed_and_a_failed_edit_is_tried_again", async () => {

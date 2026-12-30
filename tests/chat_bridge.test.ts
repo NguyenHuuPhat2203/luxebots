@@ -643,311 +643,314 @@ test("test_a_link_whose_label_is_not_its_url_is_written_with_its_target", () => 
   }
 });
 
-test("test_the_tool_slips_of_every_window_have_three_buttons_steer_a_typed_message_and_reach_a_late_bridge", async (context: TestContext) => {
-  for (const [name, open] of WINDOWS) {
-    await context.test(
-      `${name}: three buttons, each answering its call; the chat's approval covers the next call`,
-      async () => {
-        const { dir: folder, project, brain, turn } = toolCallerApp("always-ask");
-        const chatWindow = open(folder, project);
-        chatWindow.start();
-        brain.plan = [BASH, ["Bash", { command: "ls" }], EDIT];
-        const done = await turn(chatWindow.chat);
-        await chatWindow.settle();
-        const [bash, listCall, edit] = chatWindow.slips();
-        assert.ok(bash.text.includes("Allow Bash?") && bash.text.includes("npm test"), name);
-        assert.ok(edit.text.includes("Allow Edit?"), name);
-        assert.ok(!bash.text.includes("Gate"), name);
-        assert.deepEqual(
-          bash.buttons.map((b) => [b.label, b.style]),
-          [
-            ["Approve", chatWindow.toolStyles[0]],
-            ["Approve Bash for this chat", chatWindow.toolStyles[1]],
-            ["Deny", chatWindow.toolStyles[2]],
-          ],
-          name,
-        );
-        assert.deepEqual(
-          bash.buttons.map((b) => b.id[0]),
-          ["a", "c", "d"],
-          name,
-        );
-        assert.deepEqual(
-          await chatWindow.press(bash.buttons[1].id),
-          { told: null, stripped: true },
-          name,
-        );
-        assert.deepEqual(
-          await chatWindow.press(edit.buttons[2].id),
-          { told: null, stripped: true },
-          name,
-        );
-        await done.promise;
-        assert.deepEqual(brain.told, [null, null, "the human denied it"], name);
-        await chatWindow.settle();
-        assert.ok(
-          chatWindow.said().includes("approved Bash for this chat"),
-          `${name}: ${chatWindow.said()}`,
-        );
-        assert.ok(chatWindow.said().includes("denied Edit"), `${name}: ${chatWindow.said()}`);
-        brain.plan = [BASH];
-        await (await turn(chatWindow.chat)).promise;
-        assert.deepEqual(brain.told, [null], name);
-        assert.equal(chatWindow.slips().length, 3, name);
-        const stale = await chatWindow.press(listCall.buttons[0].id);
-        assert.equal(
-          stale.told,
-          name === "telegram"
-            ? "that slip is not waiting any more; /approve or /reject answers what waits now"
-            : null,
-          name,
-        );
-        assert.equal(stale.stripped, true, name);
-      },
-    );
-    await context.test(
-      `${name}: a message typed while a tool call waits denies it and steers`,
-      async () => {
-        const { dir: folder, project, brain, turn } = toolCallerApp("always-ask");
-        const chatWindow = open(folder, project);
-        brain.plan = [BASH];
-        brain.hear = true;
-        const done = await turn(chatWindow.chat);
-        assert.equal(waitingSlips(project, "tool").length, 1, name);
-        await chatWindow.say("use lint instead");
-        await done.promise;
-        assert.deepEqual(brain.told, ["the human sent a message instead: use lint instead"], name);
-        assert.deepEqual(brain.heard, ["use lint instead"], name);
-      },
-    );
-    await context.test(
-      `${name}: a bridge that first follows a project is put the slips already waiting; a change left later too`,
-      async () => {
-        const { dir: folder, repo, project, brain, turn } = toolCallerApp("always-ask");
-        writeFileSync(path.join(repo, "a.txt"), "old");
-        brain.writes = { "a.txt": "new" };
-        brain.plan = [BASH];
-        const done = await turn(CHATS[name]);
-        const chatWindow = open(folder, project);
-        chatWindow.start();
-        await chatWindow.settle();
-        const [call] = chatWindow.slips();
-        assert.ok(call.text.includes("Allow Bash?"), `${name}: ${call.text}`);
-        assert.equal(call.buttons.length, 3, name);
-        await chatWindow.press(call.buttons[0].id);
-        await done.promise;
-        assert.deepEqual(brain.told, [null], name);
+async function threeButtonsEachAnsweringItsCallTheChatsApprovalCoversTheNextCall(
+  open: (typeof WINDOWS)[number][1],
+  name: (typeof WINDOWS)[number][0],
+): Promise<void> {
+  const { dir: folder, project, brain, turn } = toolCallerApp("always-ask");
+  const chatWindow = open(folder, project);
+  chatWindow.start();
+  brain.plan = [BASH, ["Bash", { command: "ls" }], EDIT];
+  const done = await turn(chatWindow.chat);
+  await chatWindow.settle();
+  const [bash, listCall, edit] = chatWindow.slips();
+  assert.ok(bash.text.includes("Allow Bash?") && bash.text.includes("npm test"), name);
+  assert.ok(edit.text.includes("Allow Edit?"), name);
+  assert.ok(!bash.text.includes("Gate"), name);
+  assert.deepEqual(
+    bash.buttons.map((b) => [b.label, b.style]),
+    [
+      ["Approve", chatWindow.toolStyles[0]],
+      ["Approve Bash for this chat", chatWindow.toolStyles[1]],
+      ["Deny", chatWindow.toolStyles[2]],
+    ],
+    name,
+  );
+  assert.deepEqual(
+    bash.buttons.map((b) => b.id[0]),
+    ["a", "c", "d"],
+    name,
+  );
+  assert.deepEqual(
+    await chatWindow.press(bash.buttons[1].id),
+    { told: null, stripped: true },
+    name,
+  );
+  assert.deepEqual(
+    await chatWindow.press(edit.buttons[2].id),
+    { told: null, stripped: true },
+    name,
+  );
+  await done.promise;
+  assert.deepEqual(brain.told, [null, null, "the human denied it"], name);
+  await chatWindow.settle();
+  assert.ok(
+    chatWindow.said().includes("approved Bash for this chat"),
+    `${name}: ${chatWindow.said()}`,
+  );
+  assert.ok(chatWindow.said().includes("denied Edit"), `${name}: ${chatWindow.said()}`);
+  brain.plan = [BASH];
+  await (await turn(chatWindow.chat)).promise;
+  assert.deepEqual(brain.told, [null], name);
+  assert.equal(chatWindow.slips().length, 3, name);
+  const stale = await chatWindow.press(listCall.buttons[0].id);
+  assert.equal(
+    stale.told,
+    name === "telegram"
+      ? "that slip is not waiting any more; /approve or /reject answers what waits now"
+      : null,
+    name,
+  );
+  assert.equal(stale.stripped, true, name);
+}
 
-        const late = open(folder, project);
-        late.start();
-        await late.settle();
-        const [change] = late.slips();
-        assert.ok(change.text.includes("Change #1: 1 file"), `${name}: ${late.said()}`);
-        assert.deepEqual(
-          change.buttons.map((b) => b.label),
-          ["Approve", "Reject"],
-          name,
-        );
-      },
-    );
+async function aMessageTypedWhileAToolCallWaitsDeniesItAndSteers(
+  open: (typeof WINDOWS)[number][1],
+  name: (typeof WINDOWS)[number][0],
+): Promise<void> {
+  const { dir: folder, project, brain, turn } = toolCallerApp("always-ask");
+  const chatWindow = open(folder, project);
+  brain.plan = [BASH];
+  brain.hear = true;
+  const done = await turn(chatWindow.chat);
+  assert.equal(waitingSlips(project, "tool").length, 1, name);
+  await chatWindow.say("use lint instead");
+  await done.promise;
+  assert.deepEqual(brain.told, ["the human sent a message instead: use lint instead"], name);
+  assert.deepEqual(brain.heard, ["use lint instead"], name);
+}
+
+async function aBridgeThatFirstFollowsAProjectIsPutTheSlipsAlreadyWaitingAChangeLeftLaterToo(
+  name: (typeof WINDOWS)[number][0],
+  open: (typeof WINDOWS)[number][1],
+): Promise<void> {
+  const { dir: folder, repo, project, brain, turn } = toolCallerApp("always-ask");
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  brain.writes = { "a.txt": "new" };
+  brain.plan = [BASH];
+  const done = await turn(CHATS[name]);
+  const chatWindow = open(folder, project);
+  chatWindow.start();
+  await chatWindow.settle();
+  const [call] = chatWindow.slips();
+  assert.ok(call.text.includes("Allow Bash?"), `${name}: ${call.text}`);
+  assert.equal(call.buttons.length, 3, name);
+  await chatWindow.press(call.buttons[0].id);
+  await done.promise;
+  assert.deepEqual(brain.told, [null], name);
+
+  const late = open(folder, project);
+  late.start();
+  await late.settle();
+  const [change] = late.slips();
+  assert.ok(change.text.includes("Change #1: 1 file"), `${name}: ${late.said()}`);
+  assert.deepEqual(
+    change.buttons.map((b) => b.label),
+    ["Approve", "Reject"],
+    name,
+  );
+}
+
+test("test_the_tool_slips_of_every_window_have_three_buttons_steer_a_typed_message_and_reach_a_late_bridge", async () => {
+  for (const [name, open] of WINDOWS) {
+    await threeButtonsEachAnsweringItsCallTheChatsApprovalCoversTheNextCall(open, name);
+    await aMessageTypedWhileAToolCallWaitsDeniesItAndSteers(open, name);
+    await aBridgeThatFirstFollowsAProjectIsPutTheSlipsAlreadyWaitingAChangeLeftLaterToo(name, open);
   }
 });
 
-test("test_a_change_slip_of_every_window_is_rejected_with_a_reason_approved_and_its_withdrawn_buttons_decide_nothing", async (context: TestContext) => {
+async function rejectWithAReasonSendsTheDeveloperBackTheNextChangeIsApprovedWithItsButton(
+  open: (typeof WINDOWS)[number][1],
+  name: (typeof WINDOWS)[number][0],
+): Promise<void> {
+  const { dir: folder, repo, project, brain, turn } = toolCallerApp();
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  const chatWindow = open(folder, project);
+  chatWindow.start();
+  brain.writes = { "a.txt": "new" };
+  await (await turn(chatWindow.chat)).promise;
+  await chatWindow.settle();
+  const [change] = chatWindow.slips();
+  assert.ok(change.text.includes("Change #1: 1 file"), `${name}: ${change.text}`);
+  assert.ok(!change.text.includes("Gate"), name);
+  assert.deepEqual(
+    change.buttons.map((b) => b.label),
+    ["Approve", "Reject"],
+    name,
+  );
+  await chatWindow.reject(change.buttons[1].id, "keep the old one");
+  assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "old", name);
+  await eventually(() => brain.asked.length === 2);
+  assert.ok(brain.asked[1]?.includes("keep the old one"), `${name}: ${brain.asked.join("\n")}`);
+  await chatWindow.settle();
+  assert.ok(
+    chatWindow.said().includes("change #1 rejected: keep the old one"),
+    `${name}: ${chatWindow.said()}`,
+  );
+
+  brain.writes = { "b.txt": "b" };
+  await (await turn(chatWindow.chat)).promise;
+  await chatWindow.settle();
+  await chatWindow.press(chatWindow.slips().at(-1)?.buttons[0].id ?? "");
+  await chatWindow.settle();
+  assert.ok(chatWindow.said().includes("change #2 approved"), `${name}: ${chatWindow.said()}`);
+  assert.deepEqual(waitingSlips(project, "change"), [], name);
+}
+
+async function theButtonsOfAWithdrawnChangeSlipDoNotApproveTheBiggerChangePutUpAgain(
+  open: (typeof WINDOWS)[number][1],
+  name: (typeof WINDOWS)[number][0],
+): Promise<void> {
+  const { dir: folder, repo, project, brain, turn } = toolCallerApp();
+  writeFileSync(path.join(repo, "a.txt"), "old");
+  const chatWindow = open(folder, project);
+  chatWindow.start();
+  brain.writes = { "a.txt": "new" };
+  await (await turn(chatWindow.chat)).promise;
+  await chatWindow.settle();
+  const [first] = chatWindow.slips();
+  brain.writes = { "b.txt": "b" };
+  await (await turn(chatWindow.chat)).promise;
+  await chatWindow.settle();
+  assert.ok(
+    chatWindow.slips().at(-1)?.text.includes("Change #1: 2 files"),
+    `${name}: ${chatWindow.said()}`,
+  );
+  const old = await chatWindow.press(first.buttons[0].id);
+  assert.equal(old.stripped, true, name);
+  assert.ok(!old.told?.includes("restart"), name);
+  assert.equal(waitingSlips(project, "change").length, 1, name);
+  await chatWindow.press(chatWindow.slips().at(-1)?.buttons[0].id ?? "");
+  await chatWindow.settle();
+  assert.ok(chatWindow.said().includes("change #1 approved"), `${name}: ${chatWindow.said()}`);
+
+  const unseen = await chatWindow.press(`a${"0".repeat(8)}`);
+  assert.ok(unseen.told?.startsWith("This slip is from before a restart"), name);
+  assert.equal(unseen.stripped, true, name);
+}
+
+test("test_a_change_slip_of_every_window_is_rejected_with_a_reason_approved_and_its_withdrawn_buttons_decide_nothing", async () => {
   for (const [name, open] of WINDOWS) {
-    await context.test(
-      `${name}: Reject with a reason sends the developer back; the next change is approved with its button`,
-      async () => {
-        const { dir: folder, repo, project, brain, turn } = toolCallerApp();
-        writeFileSync(path.join(repo, "a.txt"), "old");
-        const chatWindow = open(folder, project);
-        chatWindow.start();
-        brain.writes = { "a.txt": "new" };
-        await (await turn(chatWindow.chat)).promise;
-        await chatWindow.settle();
-        const [change] = chatWindow.slips();
-        assert.ok(change.text.includes("Change #1: 1 file"), `${name}: ${change.text}`);
-        assert.ok(!change.text.includes("Gate"), name);
-        assert.deepEqual(
-          change.buttons.map((b) => b.label),
-          ["Approve", "Reject"],
-          name,
-        );
-        await chatWindow.reject(change.buttons[1].id, "keep the old one");
-        assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "old", name);
-        await eventually(() => brain.asked.length === 2);
-        assert.ok(
-          brain.asked[1]?.includes("keep the old one"),
-          `${name}: ${brain.asked.join("\n")}`,
-        );
-        await chatWindow.settle();
-        assert.ok(
-          chatWindow.said().includes("change #1 rejected: keep the old one"),
-          `${name}: ${chatWindow.said()}`,
-        );
-
-        brain.writes = { "b.txt": "b" };
-        await (await turn(chatWindow.chat)).promise;
-        await chatWindow.settle();
-        await chatWindow.press(chatWindow.slips().at(-1)?.buttons[0].id ?? "");
-        await chatWindow.settle();
-        assert.ok(
-          chatWindow.said().includes("change #2 approved"),
-          `${name}: ${chatWindow.said()}`,
-        );
-        assert.deepEqual(waitingSlips(project, "change"), [], name);
-      },
-    );
-    await context.test(
-      `${name}: the buttons of a withdrawn change slip do not approve the bigger change put up again`,
-      async () => {
-        const { dir: folder, repo, project, brain, turn } = toolCallerApp();
-        writeFileSync(path.join(repo, "a.txt"), "old");
-        const chatWindow = open(folder, project);
-        chatWindow.start();
-        brain.writes = { "a.txt": "new" };
-        await (await turn(chatWindow.chat)).promise;
-        await chatWindow.settle();
-        const [first] = chatWindow.slips();
-        brain.writes = { "b.txt": "b" };
-        await (await turn(chatWindow.chat)).promise;
-        await chatWindow.settle();
-        assert.ok(
-          chatWindow.slips().at(-1)?.text.includes("Change #1: 2 files"),
-          `${name}: ${chatWindow.said()}`,
-        );
-        const old = await chatWindow.press(first.buttons[0].id);
-        assert.equal(old.stripped, true, name);
-        assert.ok(!old.told?.includes("restart"), name);
-        assert.equal(waitingSlips(project, "change").length, 1, name);
-        await chatWindow.press(chatWindow.slips().at(-1)?.buttons[0].id ?? "");
-        await chatWindow.settle();
-        assert.ok(
-          chatWindow.said().includes("change #1 approved"),
-          `${name}: ${chatWindow.said()}`,
-        );
-
-        const unseen = await chatWindow.press(`a${"0".repeat(8)}`);
-        assert.ok(unseen.told?.startsWith("This slip is from before a restart"), name);
-        assert.equal(unseen.stripped, true, name);
-      },
-    );
+    await rejectWithAReasonSendsTheDeveloperBackTheNextChangeIsApprovedWithItsButton(open, name);
+    await theButtonsOfAWithdrawnChangeSlipDoNotApproveTheBiggerChangePutUpAgain(open, name);
   }
 });
+
+async function aMembersDMIsAMembersTheDeveloperIsAskedWithTheMemberSeatCommandsAreTheOwners(
+  context: TestContext,
+  open: (typeof WINDOWS)[number][1],
+  name: (typeof WINDOWS)[number][0],
+): Promise<void> {
+  const project = slack.repoProject(
+    tmpDir(),
+    new FakeBrain(slack.result("s-b1", "side answer one"), slack.result("s-b2", "side answer two")),
+  );
+  const long = spawn((signal) => sleep(60_000, signal));
+  context.after(() => long.abort());
+  const seats = slack.lending(project, [spawn(async () => {}), spawn(async () => {}), long]);
+  const chatWindow = open(tmpDir(), project, { member: true });
+  chatWindow.start();
+  await chatWindow.say("add a button", "member");
+  await chatWindow.say("and a link");
+  assert.deepEqual(seats, ["member", null], name);
+
+  await chatWindow.cmd("settings", "member");
+  await chatWindow.cmd("repo", "member");
+  await chatWindow.cmd("settings");
+  await chatWindow.settle();
+  const said = chatWindow.said();
+  assert.equal(said.split("commands are for the owner of this bot").length - 1, 2, name);
+  assert.equal(said.split("ran /").length - 1, 1, name);
+  assert.ok(said.includes("ran /settings"), name);
+
+  await chatWindow.cmd("repo");
+  await chatWindow.cmd("repo 9");
+  await chatWindow.cmd("repo 1");
+  await chatWindow.cmd("btw what is this");
+  await chatWindow.cmd("btw and this?", "member");
+  await chatWindow.settle();
+  const more = chatWindow.said();
+  assert.ok(more.includes("projects (") && more.includes("1. ") && more.includes("(now)"), name);
+  assert.ok(more.includes("usage: /repo ") && more.includes("now in "), name);
+  assert.equal(more.split("side answer").length - 1, 2, name);
+  assert.equal(more.split("commands are for the owner of this bot").length - 1, 2, name);
+
+  await chatWindow.say("keep going", "member");
+  const running = chatWindow.turn("member");
+  await chatWindow.cmd("stop", "member");
+  assert.ok(running?.signal.aborted, name);
+}
+
+async function onlyTheOwnerAnswersAGateSlipAMemberIsToldSoPrivatelyAndTheSlipStays(
+  open: (typeof WINDOWS)[number][1],
+  name: (typeof WINDOWS)[number][0],
+): Promise<void> {
+  const brain = new FakeBrain(
+    slack.result("s-ba", "", slack.SPEC),
+    slack.result("s-plan", "", slack.PLAN),
+  );
+  const folder = tmpDir();
+  const project = slack.repoProject(folder, brain);
+  const chatWindow = open(folder, project, { member: true });
+  chatWindow.start();
+  const featureId = await project.orch.startFeature("build a login API", {
+    chat: chatWindow.chat,
+  });
+  await project.orch.waitIdle();
+  await chatWindow.settle();
+  const [approve, reject] = chatWindow.slips().at(-1)?.buttons ?? [];
+  const refused = "only the owner of this bot answers this, in the web UI";
+
+  assert.deepEqual(
+    await chatWindow.press(approve.id, "member"),
+    { told: refused, stripped: false },
+    name,
+  );
+  if (name !== "telegram") {
+    assert.deepEqual(
+      await chatWindow.reject(reject.id, "x", "member"),
+      { told: refused, stripped: false },
+      name,
+    );
+  }
+  await project.orch.waitIdle();
+  assert.equal(project.orch.feature(featureId).state, State.SPEC_GATE, name);
+
+  const decided = await chatWindow.press(approve.id);
+  assert.equal(decided.told, null, name);
+  await project.orch.waitIdle();
+  assert.equal(project.orch.feature(featureId).state, State.PLAN_GATE, name);
+}
+
+async function aReportGoesToTheOwnersDMOnlyAndNowhereWithoutAnOwner(
+  open: (typeof WINDOWS)[number][1],
+  name: (typeof WINDOWS)[number][0],
+): Promise<void> {
+  const project = slack.repoProject(tmpDir(), new FakeBrain());
+  const chatWindow = open(tmpDir(), project, { member: true });
+  chatWindow.start();
+  await project.channels.notify(INBOX_CHAT, "daily digest");
+  await chatWindow.settle();
+  assert.deepEqual(chatWindow.recipients(), [chatWindow.owner], name);
+  await project.channels.notify(chatWindow.chat, "a list\n- one\n- two");
+  await chatWindow.settle();
+  assert.ok(chatWindow.said().includes("a list\n- one\n- two"), `${name}: ${chatWindow.said()}`);
+
+  const none = open(tmpDir(), project, { member: true, ownerless: true });
+  none.start();
+  await project.channels.notify(INBOX_CHAT, "another digest");
+  await none.settle();
+  assert.equal(none.calls(), 0, name);
+}
 
 test("test_a_member_of_every_window_takes_only_stop_a_slip_stays_with_the_owner_and_a_report_goes_to_the_owner_alone", async (context: TestContext) => {
   for (const [name, open] of WINDOWS) {
-    await context.test(
-      `${name}: a member's DM is a member's: the developer is asked with the member seat, commands are the owner's`,
-      async () => {
-        const project = slack.repoProject(
-          tmpDir(),
-          new FakeBrain(
-            slack.result("s-b1", "side answer one"),
-            slack.result("s-b2", "side answer two"),
-          ),
-        );
-        const long = spawn((signal) => sleep(60_000, signal));
-        context.after(() => long.abort());
-        const seats = slack.lending(project, [spawn(async () => {}), spawn(async () => {}), long]);
-        const chatWindow = open(tmpDir(), project, { member: true });
-        chatWindow.start();
-        await chatWindow.say("add a button", "member");
-        await chatWindow.say("and a link");
-        assert.deepEqual(seats, ["member", null], name);
-
-        await chatWindow.cmd("settings", "member");
-        await chatWindow.cmd("repo", "member");
-        await chatWindow.cmd("settings");
-        await chatWindow.settle();
-        const said = chatWindow.said();
-        assert.equal(said.split("commands are for the owner of this bot").length - 1, 2, name);
-        assert.equal(said.split("ran /").length - 1, 1, name);
-        assert.ok(said.includes("ran /settings"), name);
-
-        await chatWindow.cmd("repo");
-        await chatWindow.cmd("repo 9");
-        await chatWindow.cmd("repo 1");
-        await chatWindow.cmd("btw what is this");
-        await chatWindow.cmd("btw and this?", "member");
-        await chatWindow.settle();
-        const more = chatWindow.said();
-        assert.ok(
-          more.includes("projects (") && more.includes("1. ") && more.includes("(now)"),
-          name,
-        );
-        assert.ok(more.includes("usage: /repo ") && more.includes("now in "), name);
-        assert.equal(more.split("side answer").length - 1, 2, name);
-        assert.equal(more.split("commands are for the owner of this bot").length - 1, 2, name);
-
-        await chatWindow.say("keep going", "member");
-        const running = chatWindow.turn("member");
-        await chatWindow.cmd("stop", "member");
-        assert.ok(running?.signal.aborted, name);
-      },
+    await aMembersDMIsAMembersTheDeveloperIsAskedWithTheMemberSeatCommandsAreTheOwners(
+      context,
+      open,
+      name,
     );
-    await context.test(
-      `${name}: only the owner answers a gate slip: a member is told so, privately, and the slip stays`,
-      async () => {
-        const brain = new FakeBrain(
-          slack.result("s-ba", "", slack.SPEC),
-          slack.result("s-plan", "", slack.PLAN),
-        );
-        const folder = tmpDir();
-        const project = slack.repoProject(folder, brain);
-        const chatWindow = open(folder, project, { member: true });
-        chatWindow.start();
-        const featureId = await project.orch.startFeature("build a login API", {
-          chat: chatWindow.chat,
-        });
-        await project.orch.waitIdle();
-        await chatWindow.settle();
-        const [approve, reject] = chatWindow.slips().at(-1)?.buttons ?? [];
-        const refused = "only the owner of this bot answers this, in the web UI";
-
-        assert.deepEqual(
-          await chatWindow.press(approve.id, "member"),
-          { told: refused, stripped: false },
-          name,
-        );
-        if (name !== "telegram") {
-          assert.deepEqual(
-            await chatWindow.reject(reject.id, "x", "member"),
-            { told: refused, stripped: false },
-            name,
-          );
-        }
-        await project.orch.waitIdle();
-        assert.equal(project.orch.feature(featureId).state, State.SPEC_GATE, name);
-
-        const decided = await chatWindow.press(approve.id);
-        assert.equal(decided.told, null, name);
-        await project.orch.waitIdle();
-        assert.equal(project.orch.feature(featureId).state, State.PLAN_GATE, name);
-      },
-    );
-    await context.test(
-      `${name}: a report goes to the owner's DM only, and nowhere without an owner`,
-      async () => {
-        const project = slack.repoProject(tmpDir(), new FakeBrain());
-        const chatWindow = open(tmpDir(), project, { member: true });
-        chatWindow.start();
-        await project.channels.notify(INBOX_CHAT, "daily digest");
-        await chatWindow.settle();
-        assert.deepEqual(chatWindow.recipients(), [chatWindow.owner], name);
-        await project.channels.notify(chatWindow.chat, "a list\n- one\n- two");
-        await chatWindow.settle();
-        assert.ok(
-          chatWindow.said().includes("a list\n- one\n- two"),
-          `${name}: ${chatWindow.said()}`,
-        );
-
-        const none = open(tmpDir(), project, { member: true, ownerless: true });
-        none.start();
-        await project.channels.notify(INBOX_CHAT, "another digest");
-        await none.settle();
-        assert.equal(none.calls(), 0, name);
-      },
-    );
+    await onlyTheOwnerAnswersAGateSlipAMemberIsToldSoPrivatelyAndTheSlipStays(open, name);
+    await aReportGoesToTheOwnersDMOnlyAndNowhereWithoutAnOwner(open, name);
   }
 });

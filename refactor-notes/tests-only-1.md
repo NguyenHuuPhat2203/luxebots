@@ -1,12 +1,12 @@
 # tests-only-1
 
 ## Done
-- `tests/server_routes.test.ts`: no comment, no `any` (typed row shapes, `StatusBody`), declared types, named steps as subtests, each screenshot case carries its reason.
+- `tests/server_routes.test.ts`: no comment, no `any` (typed row shapes, `StatusBody`), declared types, named step functions, each screenshot case carries its reason.
 - `tests/connections_api.test.ts`: typed bodies (`Connections`, `AreaReply<BotStatus>`), `Company`, `AliceGate`, `SlackWeb` interfaces instead of inferred shapes, no abbreviations in locals.
-- `tests/editor_chat.test.ts`: the editor's OpenAI-style payloads typed (`Chunk`, `Message`, `Question`, ...), `turn`/`picker` return named objects instead of tuples, steps as subtests.
-- `tests/chat_bridge.test.ts`: typed fixtures (`BotFileFixture`, `TelegramFixture`), declared stub types, steps as subtests.
-- `tests/discord_chat.test.ts`, `tests/slack_chat.test.ts`: `dc`/`rest`/`p` -> `discordBridge`/`discordRest`/`slackBridge`/`slackWeb`/`project`; `bare` and `streamedTurn` return named objects; steps as subtests.
-- Comments that named a step became the subtest's name or the assertion's message. No assertion removed or loosened.
+- `tests/editor_chat.test.ts`: the editor's OpenAI-style payloads typed (`Chunk`, `Message`, `Question`, ...), `turn`/`picker` return named objects instead of tuples, steps as named functions.
+- `tests/chat_bridge.test.ts`: typed fixtures (`BotFileFixture`, `TelegramFixture`), declared stub types, steps as named functions.
+- `tests/discord_chat.test.ts`, `tests/slack_chat.test.ts`: `dc`/`rest`/`p` -> `discordBridge`/`discordRest`/`slackBridge`/`slackWeb`/`project`; `bare` and `streamedTurn` return named objects; steps as named functions.
+- Comments that named a step became a step function's name or the assertion's message. No assertion removed or loosened.
 
 ## For the architecture docs
 - editor endpoint: VS Code BYOK sends its own history; only the last user message is the turn; the stream carries the developer's lines and ends with `[DONE]`.
@@ -46,4 +46,4 @@ None.
 - `npx tsc --noEmit -p .`: no error in the six files.
 - `npx biome check --write <six files>`, `npx biome lint <six files>`: nothing.
 - `node tests/support/standards.ts <six files>`: 0 comments, 0 short names.
-- `node --test --test-timeout=60000 --import ./tests/support/setup.ts <file>`: server_routes 17/17, connections_api 6/6, editor_chat 11/11, chat_bridge 38/38, discord_chat 18/18, slack_chat 36/36.
+- `node --test --test-timeout=60000 --import ./tests/support/setup.ts <file>`: server_routes 6/6, connections_api 6/6, editor_chat 4/4, chat_bridge 14/14, discord_chat 14/14, slack_chat 19/19.
