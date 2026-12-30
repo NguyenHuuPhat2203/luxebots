@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CodeFileBody } from "../../src/core/wire.ts";
-import { request } from "./api.ts";
+import { projectUrl, request } from "./api.ts";
 import { Loader, touches } from "./change_view.ts";
 import type { Subscribe } from "./shared.tsx";
 
 export const fileAt = (what: "file" | "picture", chat: string, file: string): string =>
-  `/api/code/${what}?chat=${encodeURIComponent(chat)}&file=${encodeURIComponent(file)}`;
+  projectUrl(`/api/code/${what}?chat=${encodeURIComponent(chat)}&file=${encodeURIComponent(file)}`);
 
 export async function tagOf(url: string): Promise<string> {
   const stop = new AbortController();

@@ -1,5 +1,6 @@
 import { memo, type ReactNode, useState } from "react";
 import type { Shots, SlipKind } from "../../../src/core/wire.ts";
+import { projectUrl } from "../api.ts";
 import { slipBrief } from "../slips.ts";
 import Icon from "./Icon.tsx";
 
@@ -13,7 +14,7 @@ export function GateShots({ seen }: { seen: Shots }): ReactNode {
   return (
     <div className="ask-shots">
       {seen.shots.map((shot: Shots["shots"][number]): ReactNode => {
-        const source = `/api/features/${seen.feature}/shots/${shot.name}`;
+        const source = projectUrl(`/api/features/${seen.feature}/shots/${shot.name}`);
         return (
           <a
             key={shot.name}

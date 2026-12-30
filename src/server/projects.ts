@@ -12,7 +12,7 @@ import type { Brain } from "../brains/brain.ts";
 import { projectDir, projectsOf, userProjectDir } from "../core/home.ts";
 import type { ProjectRow } from "../core/wire.ts";
 import { errorText, isDir, isFile, resolveReal } from "../std/compat.ts";
-import { BadRequest, decodedOrAsSent, PROJECT_HEADER, type Req } from "./http.ts";
+import { BadRequest, isReadMethod, projectNamedBy, type Req } from "./http.ts";
 import { buildProject, type Project, type Shared, STATE_DB } from "./project.ts";
 import { listSlips } from "./slips.ts";
 
@@ -23,6 +23,9 @@ export function folderRefusal(dir: string): string | null {
   if (!isPathThatNamesItsFolderAnywhere(dir)) return `not a full path: ${dir}`;
   return isDir(dir) ? null : `not a directory: ${dir}`;
 }
+
+const NO_PROJECT_NAMED: string =
+  "the request names no project: reload the page, or send the x-luxebots-repo header";
 
 const REMOVED_MARKER: string = "removed";
 const WORKSPACE_MARKER: string = "repo.txt";
@@ -129,30 +132,45 @@ export class Projects {
   }
 
   forRequest(request: Req): Project {
-    const sent: string = this.remote ? "" : request.header(PROJECT_HEADER);
-    if (sent === "") return this.shownTo(request.user.name);
-    const dir: string = decodedOrAsSent(sent);
-    const why: string | null = folderRefusal(dir);
+    const user: string = request.user.name;
+    const named: string = projectNamedBy(request);
+    if (this.remote) return this.workspaceOrShown(user, named);
+    if (named === "") {
+      if (!isReadMethod(request.method)) throw new BadRequest(NO_PROJECT_NAMED);
+      return this.shownTo(user);
+    }
+    const why: string | null = folderRefusal(named);
     if (why !== null) throw new BadRequest(why);
-    return this.projectOf(request.user.name, resolveReal(dir));
+    return this.projectOf(user, resolveReal(named));
   }
 
-  showInWebUi(project: Project): void {
+  private workspaceOrShown(user: string, named: string): Project {
+    const isOwnWorkspace: boolean =
+      named !== "" &&
+      (this.built.has(Projects.key(user, named)) || this.workspacesOf(user).includes(named));
+    return isOwnWorkspace ? this.projectOf(user, named) : this.shownTo(user);
+  }
+
+  builtFor(request: Req): Project | undefined {
+    return this.built.get(Projects.key(request.user.name, projectNamedBy(request)));
+  }
+
+  private announceSwitch(leftBehind: Project, project: Project): void {
+    leftBehind.channels.publish({ type: "project", channel: "", repo: this.label(project) });
+  }
+
+  showInWebUi(project: Project, askedFrom?: Project): void {
     const previous: Project = this.shownTo(project.user);
-    if (project !== previous) {
-      previous.channels.publish({ type: "project", channel: "", repo: this.label(project) });
-      this.shownByUser.set(project.user, project);
+    for (const leftBehind of new Set([previous, askedFrom ?? previous])) {
+      if (leftBehind !== project) this.announceSwitch(leftBehind, project);
     }
+    this.shownByUser.set(project.user, project);
   }
 
   connectionsChanged(isAdmin: (user: string) => boolean): void {
     const message = { type: "connections", channel: "" } as const;
-    if (!this.remote) {
-      this.shownTo("").channels.publish(message);
-      return;
-    }
-    for (const project of this.all()) {
-      if (isAdmin(project.user)) project.channels.publish(message);
+    for (const project of this.builtProjects()) {
+      if (!this.remote || isAdmin(project.user)) project.channels.publish(message);
     }
   }
 
@@ -181,19 +199,21 @@ export class Projects {
     if (listSlips(project).length > 0) {
       return "something waits for you in this project: answer it first";
     }
-    if (this.shownTo("") === project) this.showInWebUi(this.projectOf("", null));
+    const startProject: Project = this.projectOf("", null);
+    if (this.shownTo("") === project) this.showInWebUi(startProject);
+    else this.announceSwitch(project, startProject);
     writeFileSync(path.join(projectDir(repo), REMOVED_MARKER), "");
     this.built.delete(key);
     return null;
   }
 
-  all(): Project[] {
+  builtProjects(): Project[] {
     return [...this.built.values()];
   }
 
   async openKnown(): Promise<void> {
     if (this.remote) return;
-    const builtFolders = new Set(this.all().map((project) => projectDir(project.repo)));
+    const builtFolders = new Set(this.builtProjects().map((project) => projectDir(project.repo)));
     for (const workspace of this.workspacesOf("")) {
       const stateFolder: string = projectDir(workspace);
       const isNeeded: boolean =
@@ -204,7 +224,7 @@ export class Projects {
   }
 
   async resumeAll(): Promise<void> {
-    for (const project of this.all()) {
+    for (const project of this.builtProjects()) {
       try {
         project.changes.resume();
         await project.orch.resume();
@@ -215,6 +235,6 @@ export class Projects {
   }
 
   async stop(): Promise<void> {
-    await Promise.allSettled(this.all().map((project) => project.background.stop()));
+    await Promise.allSettled(this.builtProjects().map((project) => project.background.stop()));
   }
 }

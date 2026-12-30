@@ -156,7 +156,7 @@ function useFirstLoad({ lists, resync, seedJobs }: ListSources): boolean {
   return ready;
 }
 
-export function useFeed(status: StatusBody | null, onProject: () => void): Feed {
+export function useFeed(status: StatusBody | null, onProject: (project: string) => void): Feed {
   const [rate, setRate] = useState<RateLimit | null>(status?.rateLimit ?? null);
   const [identity] = useState<Me | null>(
     status && { project: status.project, projects: status.projects, user: status.user },

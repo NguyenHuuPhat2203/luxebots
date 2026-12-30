@@ -1,3 +1,4 @@
+import { projectUrl } from "./api.ts";
 import type { ChannelMessage, FigureVersion } from "../../src/core/wire.ts";
 import { askText, type Intent, type MarkedSpot } from "./ask_text.ts";
 import type { Picked } from "./chart.ts";
@@ -25,7 +26,7 @@ export const touchesCanvas = (message: ChannelMessage): boolean =>
 
 export function shownBy(answer: string): string | null {
   const name: string | undefined = /\(([0-9a-f]+\.[a-z]+)\)$/.exec(answer.trim())?.[1];
-  return name ? `/api/canvas/${name}` : null;
+  return name ? projectUrl(`/api/canvas/${name}`) : null;
 }
 
 export type Size = { width: number; height: number };

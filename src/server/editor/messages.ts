@@ -105,10 +105,14 @@ function workspaceOfMentionedFile(messages: EditorMessage[], known: string[]): s
   return null;
 }
 
+export interface EditorCwdOptions {
+  readonly known?: string[];
+  readonly remote?: boolean;
+}
+
 export function editorCwd(
   messages: EditorMessage[],
-  known: string[] = [],
-  remote: boolean = false,
+  { known = [], remote = false }: EditorCwdOptions = {},
 ): string | null {
   const workspace: string | null = namedWorkspace(messages);
   if (workspace === null) return workspaceOfMentionedFile(messages, known);

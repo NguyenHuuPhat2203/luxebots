@@ -52,7 +52,7 @@ type Job = () => Promise<unknown>;
 function dueJobs(context: AppContext, signal: AbortSignal): Job[] {
   const inbox: AppContext["inbox"] = context.inbox;
   const jobs: Job[] = inbox ? [(): Promise<unknown> => inbox.round()] : [];
-  for (const project of context.projects.all()) {
+  for (const project of context.projects.builtProjects()) {
     const routines = project.routines;
     if (routines) jobs.push((): Promise<unknown> => routines.tick());
     if (context.git) jobs.push((): Promise<unknown> => project.orch.pollPRs({ signal }));

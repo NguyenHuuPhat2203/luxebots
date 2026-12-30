@@ -40,6 +40,7 @@ import type {
   LuxebotsView,
   PdfSpot,
   SlipMessage,
+  SlipOutcome,
   WatchSeverity,
 } from "../core/wire.ts";
 import type { Inbox } from "../mail/inbox.ts";
@@ -121,6 +122,10 @@ class JobBoard {
   }
 }
 
+interface PublishOptions {
+  readonly isKept?: boolean;
+}
+
 interface HumanOptions {
   told?: boolean;
   at?: number;
@@ -160,11 +165,20 @@ export class Channels extends Humans {
     this.log = log;
   }
 
-  publish(message: ChannelMessage, keep: boolean = true): void {
-    if (this.log && keep && isLogged(message)) {
-      message.id = this.log.append(message.channel, message);
-    }
+  publish(message: ChannelMessage, { isKept = true }: PublishOptions = {}): void {
+    if (this.log && isKept && isLogged(message)) this.keep(this.log, message);
     for (const subscriber of this.subscribers) subscriber.put(message);
+  }
+
+  private keep(log: UiLog, message: ChannelMessage): void {
+    const json: string = JSON.stringify(message);
+    const id: number = log.append(message.channel, message, json);
+    message.id = id;
+    serializedMessages.set(message, `{"id":${id},${json.slice(1)}`);
+  }
+
+  get subscriptions(): ReadonlySet<Queue<ChannelMessage>> {
+    return this.subscribers;
   }
 
   subscribe(): Queue<ChannelMessage> {
@@ -250,7 +264,7 @@ export class Channels extends Humans {
       taskId: null,
       data,
     };
-    this.publish(ask, !this.isLastLogged(ask));
+    this.publish(ask, { isKept: !this.isLastLogged(ask) });
   }
 
   private isLastLogged(ask: SlipMessage): boolean {
@@ -263,7 +277,7 @@ export class Channels extends Humans {
     );
   }
 
-  slipClosed(chat: string, kind: ChatSlipKind, key: string, approved: boolean | null): void {
+  slipClosed(chat: string, kind: ChatSlipKind, key: string, outcome: SlipOutcome): void {
     this.publish({
       type: "decision",
       kind,
@@ -271,8 +285,8 @@ export class Channels extends Humans {
       channel: chat,
       gate: null,
       taskId: null,
-      approved: approved === true,
-      ...(approved === null ? { withdrawn: true as const } : {}),
+      approved: outcome === "approved",
+      ...(outcome === "withdrawn" ? { withdrawn: true as const } : {}),
     });
   }
 
@@ -295,13 +309,12 @@ export class Channels extends Humans {
     });
   }
 
-  turn(chat: string, running: boolean, ended?: TurnEnding): void {
-    this.publish({
-      type: "turn",
-      channel: chat,
-      running,
-      ...(ended === undefined ? {} : { ended }),
-    });
+  turnStarted(chat: string): void {
+    this.publish({ type: "turn", channel: chat, running: true });
+  }
+
+  turnEnded(chat: string, ended: TurnEnding): void {
+    this.publish({ type: "turn", channel: chat, running: false, ended });
   }
 
   delivered(chat: string, id: string): void {
@@ -717,8 +730,9 @@ function lobbyOf(base: Base, orch: Orchestrator, shared: Shared, parts: LobbyPar
       channels.trace(featureId, role, event),
     fleet,
     onTurn: (chat: string, running: boolean, ended?: TurnEnding) => {
-      channels.turn(chat, running, ended);
-      if (ended !== undefined) onEnded(chat, ended);
+      if (running || ended === undefined) return channels.turnStarted(chat);
+      channels.turnEnded(chat, ended);
+      onEnded(chat, ended);
     },
     said: (chat: string) => log.said(chat),
     recent: (chat: string) => log.recent(chat),

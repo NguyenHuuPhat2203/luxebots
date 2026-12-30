@@ -74,7 +74,9 @@ export function slipRoutes({ projects }: Pick<AppContext, "projects">): HttpRout
     }
     const project = projects.forRequest(request);
     const outcome =
-      target === "discard" ? await dropCopy(project, chat) : await takeCopy(project, chat, target);
+      target === "discard"
+        ? await dropCopy(project, chat)
+        : await takeCopy(project, chat, { to: target });
     if ("error" in outcome) return sendJson(response, { error: outcome.error }, outcome.status);
     sendJson(response, { note: outcome.note });
   }

@@ -48,8 +48,9 @@ interface AdmittedMessage<Id extends string | number> {
 }
 
 export interface BridgeTiming {
-  readonly watchIntervalMs?: number;
-  readonly offRetryMs?: number;
+  readonly watchEveryMs?: number;
+  readonly retryDelayMs?: number;
+  readonly flushEveryMs?: number;
 }
 
 export interface BotSession {
@@ -133,8 +134,8 @@ export abstract class ChatBridge<Id extends string | number> {
   private readonly admin: BotAdmin<Id>;
   private readonly commands: ChatCommands;
   private readonly tokenNames: readonly string[];
-  private readonly watchIntervalMs: number;
-  protected readonly offRetryMs: number;
+  private readonly watchEveryMs: number;
+  protected readonly retryDelayMs: number;
   readonly name: string;
   readonly label: string;
   protected readonly prefix: string;
@@ -152,15 +153,17 @@ export abstract class ChatBridge<Id extends string | number> {
   ) {
     this.hub = hub;
     this.tokenNames = tokenNames;
-    this.watchIntervalMs = timing.watchIntervalMs ?? SESSION_WATCH_INTERVAL_MS;
-    this.offRetryMs = timing.offRetryMs ?? OFF_RETRY_MS;
+    this.watchEveryMs = timing.watchEveryMs ?? SESSION_WATCH_INTERVAL_MS;
+    this.retryDelayMs = timing.retryDelayMs ?? OFF_RETRY_MS;
     this.name = name;
     this.label = name[0].toUpperCase() + name.slice(1);
     this.prefix = `${name}:`;
     this.botFile = new BotFile(path.join(root, `${name}.json`), (): void => hub.changed());
     this.access = new BotAccess(this.botFile, hub);
     this.slipBook = new SlipBook(this.botFile, hub, (key: string): void => this.slipGone(key));
-    this.outbox = new Outbox(this.routing(), this.sendSide());
+    this.outbox = new Outbox(this.routing(), this.sendSide(), {
+      flushEveryMs: timing.flushEveryMs,
+    });
     this.commands = new ChatCommands(hub, {
       hello: (): string | null => this.startGreeting,
       stop: (chat: string): boolean => this.stop(chat),
@@ -376,7 +379,7 @@ export abstract class ChatBridge<Id extends string | number> {
       const client: object | null = source.client();
       if (client === null || !this.botFile.isOn) {
         source.onOff?.();
-        await sleep(this.offRetryMs, signal);
+        await sleep(this.retryDelayMs, signal);
         continue;
       }
       const { session, wasEnded } = await this.runSession(signal, client, source);
@@ -384,7 +387,7 @@ export abstract class ChatBridge<Id extends string | number> {
       if (source.retriesAtOnce?.(session)) continue;
       if (session.error && !wasEnded) {
         this.fail("gateway", session.error);
-        while (source.client() === client) await sleep(this.offRetryMs, signal);
+        while (source.client() === client) await sleep(this.retryDelayMs, signal);
       }
     }
   }
@@ -403,7 +406,7 @@ export abstract class ChatBridge<Id extends string | number> {
       if (source.client() !== client || !this.botFile.isOn) end.abort();
       if (session.error) this.recordRetryFailure("gateway", session.error);
       else this.clearFailure("gateway");
-    }, this.watchIntervalMs);
+    }, this.watchEveryMs);
     try {
       await session.run(end.signal);
     } finally {
@@ -564,6 +567,10 @@ export abstract class ChatBridge<Id extends string | number> {
 
   protected flush(chat: string, out: ChatOutbox): Promise<void> {
     return this.outbox.flush(chat, out);
+  }
+
+  drained(): Promise<void> {
+    return this.outbox.drained();
   }
 
   command(arg: string): Promise<string> {

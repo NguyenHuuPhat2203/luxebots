@@ -1,32 +1,11 @@
 import { readFile, stat } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
-import { type HttpRoute, type Req, sendPlain } from "../http.ts";
+import { CONTENT_TYPES, type HttpRoute, type Req, sendPlain } from "../http.ts";
 
 const BUILT_PAGE: string = path.resolve(import.meta.dirname, "..", "..", "..", "ui", "dist");
 const HASHED_ASSET_CACHE_CONTROL: string = "public, max-age=31536000, immutable";
 const PAGE_CACHE_CONTROL: string = "no-cache";
-
-const CONTENT_TYPES: Readonly<Record<string, string>> = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json",
-  ".map": "application/json",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".ico": "image/x-icon",
-  ".webp": "image/webp",
-  ".woff": "font/woff",
-  ".woff2": "font/woff2",
-  ".ttf": "font/ttf",
-  ".txt": "text/plain; charset=utf-8",
-  ".pdf": "application/pdf",
-};
 
 interface KeptFile {
   readonly modifiedMs: number;

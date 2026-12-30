@@ -3,6 +3,7 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { CORE_STOP_MS, DEFAULT_PORT } from "./core/defaults.ts";
 import { AUTO, asEffort, EFFORTS } from "./core/domain.ts";
 import { migrateFieldNames } from "./core/field_names_migration.ts";
 import { homeDir, sealHome } from "./core/home.ts";
@@ -62,8 +63,6 @@ const OPTIONS = {
   help: { type: "boolean", short: "h", default: false },
 } as const;
 
-const DEFAULT_PORT: number = 8765;
-const SHUTDOWN_TIMEOUT_MS: number = 5000;
 const RIVAL_WAIT_MS: number = 3000;
 const RIVAL_POLL_MS: number = 100;
 const INTERRUPTED_EXIT_CODE: number = 130;
@@ -601,6 +600,7 @@ async function serve(build: () => Parts, options: ServeOptions): Promise<number>
   }
   parts.luxebots?.();
   void parts.auth.cli.view();
+  void parts.auth.loggedIn().catch((error: unknown) => console.error(error));
   if (isPageOpened) openBrowser(`http://127.0.0.1:${port}`);
   return 0;
 }
@@ -704,7 +704,7 @@ function reportStopFailure(error: unknown): void {
 export async function shutdown(
   server: Server,
   stop: () => Promise<void>,
-  timeoutMs: number = SHUTDOWN_TIMEOUT_MS,
+  timeoutMs: number = CORE_STOP_MS,
 ): Promise<void> {
   server.close();
   server.closeAllConnections();

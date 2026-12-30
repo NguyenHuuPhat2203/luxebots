@@ -102,7 +102,7 @@ function followedFeatures(completion: Completion, start: TurnStart): Set<string>
       : [];
   return new Set([
     ...running,
-    ...stalled.flatMap((turn: EditorTurn): string[] => [...turn.lines.fids]),
+    ...stalled.flatMap((turn: EditorTurn): string[] => [...turn.lines.featureIds]),
   ]);
 }
 
@@ -150,8 +150,9 @@ export class EditorEndpoint {
 
   private lend(conversation: EditorConversation, tools: readonly ToolDef[]): Toolkit | null {
     const { bridge, note } = conversation;
-    if (!this.host.projects.remote) return toolkitFor(bridge, tools, this.mode);
-    const kit: Toolkit | null = toolkitFor(bridge, tools, "mcp");
+    if (!this.host.projects.remote)
+      return toolkitFor({ relay: bridge, tools: tools, mode: this.mode });
+    const kit: Toolkit | null = toolkitFor({ relay: bridge, tools: tools, mode: "mcp" });
     if (kit === null || kit === ASK_MODE_TOOLKIT) return NO_TOOLS;
     return new Toolkit(kit.functions, kit.replacements, { readonly: kit.lendsNoWriters, note });
   }
@@ -368,11 +369,10 @@ export class EditorEndpoint {
   private projectFor(completion: Completion): Project {
     const { projects } = this.host;
     const user: string = completion.user.name;
-    const workspace: string | null = editorCwd(
-      completion.messages,
-      projects.workspacesOf(user),
-      projects.remote,
-    );
+    const workspace: string | null = editorCwd(completion.messages, {
+      known: projects.workspacesOf(user),
+      remote: projects.remote,
+    });
     const project: Project =
       projects.remote && workspace === null
         ? projects.shownTo(user)

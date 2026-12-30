@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type RequestListener } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type RequestListener,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -38,6 +43,7 @@ import type { Hub } from "../../src/server/chat_apps/hub.ts";
 import { type BotApi, TelegramChat } from "../../src/server/chat_apps/telegram_chat.ts";
 import type { Call } from "../../src/server/commands/part.ts";
 import type { EditorTools } from "../../src/server/editor/tools.ts";
+import { isReadMethod, PROJECT_HEADER } from "../../src/server/http.ts";
 import type { Project } from "../../src/server/project.ts";
 import type { Projects } from "../../src/server/projects.ts";
 import type { App } from "../../src/server/server.ts";
@@ -240,6 +246,7 @@ export function personalApp(
     editorTools?: EditorTools;
     app?: boolean;
     models?: ModelInfo[];
+    sendsRequestsAsWritten?: boolean;
   } = {},
 ): PersonalApp {
   const auth = options.auth ?? new FakeAuth();
@@ -269,7 +276,18 @@ export function personalApp(
   const project = projects.projectOf("", "");
   project.trust.set(true);
   approveWithoutAsking(project.settings);
-  return { app, projects, project, repo };
+  const served: App = options.sendsRequestsAsWritten ? app : behindAPage(app, projects);
+  return { app: served, projects, project, repo };
+}
+
+function behindAPage(app: App, projects: Projects): App {
+  const handler = (request: IncomingMessage, response: ServerResponse): void => {
+    if (!isReadMethod(request.method ?? "GET")) {
+      request.headers[PROJECT_HEADER] ??= encodeURIComponent(projects.label(projects.shownTo("")));
+    }
+    app.handler(request, response);
+  };
+  return { ...app, handler };
 }
 
 export const WEB_OWNER_CALL: Call = { chat: "", kit: null, admin: true, via: "web" };

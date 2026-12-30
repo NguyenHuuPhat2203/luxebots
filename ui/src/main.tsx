@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { StatusBody } from "../../src/core/wire.ts";
 import App from "./App";
-import { Latest, request, untilRequestsSettle } from "./api";
+import { askingFor, Latest, request, showProject, untilRequestsSettle } from "./api";
 import Login from "./components/Login.tsx";
 import { initialTheme, showTheme } from "./shared";
 import { restoreFigureEdits } from "./useEdits";
@@ -17,12 +17,14 @@ const HTTP_UNAUTHORIZED = 401;
 
 type Start = { signedIn: boolean; status: StatusBody | null; generation: number };
 
-const askStatus = (): ReturnType<typeof request<StatusBody>> => request<StatusBody>("/api/status");
+const askStatus = (init?: RequestInit): ReturnType<typeof request<StatusBody>> =>
+  request<StatusBody>("/api/status", init);
 
 function ignoreHiddenWindowTransition(): void {}
 
 function replaceShownProject(status: StatusBody, setStart: (next: StartUpdate) => void): void {
   const swap = (): Promise<void> => {
+    showProject(status.project);
     flushSync(() =>
       setStart((previous) => ({
         signedIn: true,
@@ -42,17 +44,18 @@ function Root(): ReactNode {
   const [start, setStart] = useState<Start | null>(null);
   const latest = useRef(new Latest());
   useEffect(() => {
-    void askStatus().then((reply) =>
+    void askStatus().then((reply) => {
+      if (reply.ok) showProject(reply.body.project);
       setStart({
         signedIn: reply.ok || reply.status !== HTTP_UNAUTHORIZED,
         status: reply.ok ? reply.body : null,
         generation: 0,
-      }),
-    );
+      });
+    });
   }, []);
-  const onProject = useCallback(async (): Promise<void> => {
+  const onProject = useCallback(async (project: string): Promise<void> => {
     const isLatest = latest.current.start();
-    const reply = await askStatus();
+    const reply = await askStatus(askingFor(project));
     if (!isLatest()) return;
     if (!reply.ok) return location.reload();
     replaceShownProject(reply.body, setStart);

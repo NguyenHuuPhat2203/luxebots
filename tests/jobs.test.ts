@@ -157,7 +157,7 @@ test("test_a_job_is_live_the_list_keeps_running_ones_and_those_done_within_a_min
       status: "running",
       started: 5,
     });
-    assert.equal(new ChatTranscriber([], { chat: "web:1" }).call(msg), null);
+    assert.equal(new ChatTranscriber([], { chat: "web:1" }).textOf(msg), null);
   }
   {
     const channels = new Channels();

@@ -4,6 +4,7 @@ import { ForkRefused } from "../../chat/context.ts";
 import { type Attachment, AUTO, asEffort, asImageType, PDF } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
 import type {
+  ChannelMessage,
   Chat,
   JobsBody,
   PdfSpot,
@@ -26,7 +27,7 @@ import {
   sse,
 } from "../http.ts";
 import { MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_PDF_BYTES } from "../images.ts";
-import { deleteChat, fork, type Project, steer } from "../project.ts";
+import { deleteChat, fork, type Project, serializedMessage, steer } from "../project.ts";
 import { type AppContext, folderRefusal } from "../projects.ts";
 import type { Answer } from "../subagents.ts";
 
@@ -390,7 +391,7 @@ async function switchProject(
   const picked = workspaceIn(projects, user, asked);
   if ("error" in picked) return sendJson(response, { error: picked.error }, 400);
   const project = projects.projectOf(user, picked.workspace);
-  projects.showInWebUi(project);
+  projects.showInWebUi(project, projects.builtFor(request));
   sendJson(response, { ok: true, repo: projects.label(project) });
 }
 
@@ -435,12 +436,19 @@ async function jobs(project: Project, _request: Req, response: ServerResponse): 
   sendJson(response, body);
 }
 
-async function stream(project: Project, _request: Req, response: ServerResponse): Promise<void> {
+async function stream(
+  { projects }: ChatDependencies,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const project = projects.forRequest(request);
   const { channels } = project;
+  const opening: ChannelMessage = { type: "project", channel: "", repo: projects.label(project) };
   const subscription = channels.subscribe();
   await sse(response, async function* (signal: AbortSignal) {
     try {
-      for (;;) yield JSON.stringify(await subscription.get(signal));
+      yield serializedMessage(opening);
+      for (;;) yield serializedMessage(await subscription.get(signal));
     } finally {
       channels.unsubscribe(subscription);
     }
@@ -593,6 +601,6 @@ export function chatRoutes(dependencies: ChatDependencies): HttpRoute[] {
     [["POST"], /^\/api\/agents\/steer$/, agent("steer")],
     [["POST"], /^\/api\/agents\/revive$/, agent("revive")],
     [["GET"], /^\/api\/search$/, inProject(search)],
-    [["GET"], /^\/api\/stream$/, inProject(stream)],
+    [["GET"], /^\/api\/stream$/, using(stream)],
   ];
 }

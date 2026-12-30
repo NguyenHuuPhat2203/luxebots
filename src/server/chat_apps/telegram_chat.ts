@@ -141,7 +141,7 @@ export class TelegramChat extends ChatBridge<number> {
   protected async serve(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       if (!(this.client && this.botFile.isOn)) {
-        await sleep(this.offRetryMs, signal);
+        await sleep(this.retryDelayMs, signal);
         continue;
       }
       await this.poll(signal);

@@ -1,4 +1,5 @@
 import type { ChannelMessage } from "../../src/core/wire.ts";
+import { projectUrl, shownProject } from "./api.ts";
 
 export type StreamListeners = {
   onMessage: (message: ChannelMessage) => void;
@@ -18,13 +19,20 @@ function channelMessageOf(data: string): ChannelMessage {
 }
 
 export function openStream({ onMessage, onReopen }: StreamListeners): () => void {
-  const source = new EventSource("/api/stream");
+  const source = new EventSource(projectUrl("/api/stream"));
   let hasOpened = false;
   source.onopen = (): void => {
     if (hasOpened) onReopen();
     hasOpened = true;
   };
-  source.onmessage = (event: MessageEvent<string>): void => onMessage(channelMessageOf(event.data));
+  source.onmessage = (event: MessageEvent<string>): void => {
+    const message = channelMessageOf(event.data);
+    if (message.type === "project") {
+      if (message.repo === shownProject()) return;
+      source.close();
+    }
+    onMessage(message);
+  };
   return (): void => source.close();
 }
 

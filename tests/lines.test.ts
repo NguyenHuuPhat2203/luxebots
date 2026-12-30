@@ -29,7 +29,7 @@ const traceLine = (fields: LooseMessage): Channel =>
 
 function show(lines: ChatTranscriber, messages: Channel[]): string {
   return messages
-    .map((message) => lines.call(message))
+    .map((message) => lines.textOf(message))
     .filter((shown) => shown !== null)
     .join("");
 }
@@ -46,11 +46,11 @@ function checkAFeatureAgentShowsAsStartFinishAndGate(): void {
     state: "spec_drafting",
     costUsd: 0,
   };
-  assert.equal(lines.call({ ...state, channel: "0ther000", chat: "web:9" }), null);
-  assert.ok(lines.call({ ...state, chat: "" }) === null);
-  assert.deepEqual(lines.fids, new Set(["e7b1dd97"]));
+  assert.equal(lines.textOf({ ...state, channel: "0ther000", chat: "web:9" }), null);
+  assert.ok(lines.textOf({ ...state, chat: "" }) === null);
+  assert.deepEqual(lines.featureIds, new Set(["e7b1dd97"]));
   assert.equal(
-    lines.call({ ...analystLine({ kind: "text", text: "no" }), channel: "0ther000" }),
+    lines.textOf({ ...analystLine({ kind: "text", text: "no" }), channel: "0ther000" }),
     null,
   );
   const ask = {
@@ -85,7 +85,7 @@ function checkAFeatureAgentShowsAsStartFinishAndGate(): void {
   );
   assert.ok(out.includes("/approve e7b1dd97") && lines.asks.length === 0);
   const boxed = new ChatTranscriber(new Set(["e7b1dd97"]), { box: true });
-  assert.ok(!(boxed.call(ask) as string).includes("/approve"));
+  assert.ok(!(boxed.textOf(ask) as string).includes("/approve"));
   assert.deepEqual(boxed.asks, [ask]);
 }
 
@@ -166,14 +166,14 @@ function checkARateLimitDoesNotEndAStreamedBlock(): void {
   const asLine = new ChatTranscriber(new Set());
   const routerLine = (fields: LooseMessage): Channel =>
     traceLine({ role: "conversationalist", ...fields });
-  asLine.call(routerLine({ kind: "delta", text: "→ it-department", input: { start: true } }));
+  asLine.textOf(routerLine({ kind: "delta", text: "→ it-department", input: { start: true } }));
   assert.equal(
-    asLine.call(routerLine({ kind: "delta", text: "→ it-department" })),
+    asLine.textOf(routerLine({ kind: "delta", text: "→ it-department" })),
     "→ it-department",
   );
-  assert.equal(asLine.call(routerLine({ kind: "rate_limit", text: "allowed", input: {} })), null);
+  assert.equal(asLine.textOf(routerLine({ kind: "rate_limit", text: "allowed", input: {} })), null);
   assert.equal(
-    asLine.call(routerLine({ kind: "text", text: "→ it-department · haiku-5-5/low" })),
+    asLine.textOf(routerLine({ kind: "text", text: "→ it-department · haiku-5-5/low" })),
     null,
   );
   const lead: Channel = {
@@ -184,7 +184,7 @@ function checkARateLimitDoesNotEndAStreamedBlock(): void {
     input: { start: true },
     text: "",
   };
-  assert.equal(asLine.call(lead), "\n");
+  assert.equal(asLine.textOf(lead), "\n");
 }
 
 function checkALateToolUseDoesNotLeakTheNextCallsJson(): void {
@@ -244,7 +244,7 @@ function checkAgentModeWorkspaceIsInTheFirstUserMessage(): void {
   ];
   assert.equal(editorCwd(chatMessages), dir);
   const there = [{ role: "user", content: info.replace(dir, "/home/dev/app") }];
-  assert.ok(editorCwd(there) === null && editorCwd(there, [], true) === "/home/dev/app");
+  assert.ok(editorCwd(there) === null && editorCwd(there, { remote: true }) === "/home/dev/app");
 }
 
 function checkOneChatPerCopilotConversation(): void {
@@ -322,8 +322,8 @@ function checkAskModeWordsAndWorkspace(): void {
     { role: "user", content: `${attachment}\n<prompt>\nxoá hàm này\n</prompt>` },
   ];
   assert.equal(lastUserText(chatMessages), "xoá hàm này");
-  assert.equal(editorCwd(chatMessages, [other, repo]), repo);
-  assert.equal(editorCwd(chatMessages, [other]), null);
+  assert.equal(editorCwd(chatMessages, { known: [other, repo] }), repo);
+  assert.equal(editorCwd(chatMessages, { known: [other] }), null);
 }
 
 test("test_an_editor_conversation_is_one_chat_whose_agent_mode_and_ask_mode_words_are_read_apart", (): void => {

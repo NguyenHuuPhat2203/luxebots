@@ -101,9 +101,16 @@ interface HubDependencies {
 }
 
 function hubOf({ projects, install, auth }: HubDependencies): Hub {
+  const chosenByUser = new Map<string, string>();
+  const currentProject = (user: string = ""): Project => {
+    if (projects.remote) return projects.shownTo(user);
+    const chosen: string | undefined = chosenByUser.get(user);
+    const isListed: boolean = chosen !== undefined && projects.workspacesOf(user).includes(chosen);
+    return projects.projectOf(user, isListed ? (chosen ?? null) : null);
+  };
   return {
-    currentProject: (user: string = ""): Project => projects.shownTo(user),
-    projects: (): Project[] => projects.all(),
+    currentProject,
+    projects: (): Project[] => projects.builtProjects(),
     command: async (
       project: Project,
       text: string,
@@ -118,8 +125,10 @@ function hubOf({ projects, install, auth }: HubDependencies): Hub {
       });
     },
     knownRepos: (user: string = ""): string[] => projects.workspacesOf(user),
-    switchRepo: (workspace: string, user: string = ""): void =>
-      projects.showInWebUi(projects.projectOf(user, workspace)),
+    switchRepo: (workspace: string, user: string = ""): void => {
+      chosenByUser.set(user, workspace);
+      projects.showInWebUi(projects.projectOf(user, workspace));
+    },
     loggedIn: () => auth.loggedIn(),
     changed: () => projects.connectionsChanged(install.isAdmin),
     ...install.hubAccess,

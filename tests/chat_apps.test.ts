@@ -274,7 +274,7 @@ test("test_an_outbox_follows_no_project_while_disconnected_and_forgets_a_chat_th
     sendSlip: async (): Promise<void> => {},
     slipMeta: (): undefined => undefined,
   };
-  const outbox = new Outbox(routing, sending, (): number => now);
+  const outbox = new Outbox(routing, sending, { now: (): number => now });
   outbox.out("fake:quiet");
   const stop = new AbortController();
   const flushing: Promise<void> = outbox.flushing(stop.signal);
@@ -286,6 +286,9 @@ test("test_an_outbox_follows_no_project_while_disconnected_and_forgets_a_chat_th
   assert.equal(outbox.get("fake:quiet"), undefined);
   assert.ok(outbox.get("fake:recent"), "a chat used just now is kept");
   assert.equal(subscribe.mock.callCount(), 1);
+  await project.channels.notify("fake:recent", "a line just published");
+  await outbox.drained();
+  assert.match(outbox.get("fake:recent")?.text ?? "", /a line just published/);
   stop.abort();
   outbox.stopPumps();
   await flushing;

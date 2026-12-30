@@ -4,6 +4,34 @@ import type { Mode, TaskLocation } from "./types.ts";
 
 const SETTLE_POLL_MS = 20;
 const CALM_POLLS_WHEN_SETTLED = 2;
+const PROJECT_HEADER = "x-luxebots-repo";
+const PROJECT_QUERY = "repo";
+
+let projectOnScreen = "";
+
+export const shownProject = (): string => projectOnScreen;
+
+export function showProject(project: string): void {
+  projectOnScreen = project;
+}
+
+export function projectUrl(url: string): string {
+  if (projectOnScreen === "") return url;
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}${PROJECT_QUERY}=${encodeURIComponent(projectOnScreen)}`;
+}
+
+export const askingFor = (project: string): RequestInit => ({
+  headers: { [PROJECT_HEADER]: encodeURIComponent(project) },
+});
+
+function namingProject(init: RequestInit | undefined): RequestInit | undefined {
+  if (projectOnScreen === "") return init;
+  const headers = new Headers(init?.headers);
+  if (!headers.has(PROJECT_HEADER))
+    headers.set(PROJECT_HEADER, encodeURIComponent(projectOnScreen));
+  return { ...init, headers };
+}
 
 export const jsonInit = (method: string, body: unknown): RequestInit => ({
   method,
@@ -36,7 +64,7 @@ export async function request<T = Record<string, unknown>>(
 ): Promise<CallResult<T>> {
   requestsInFlight++;
   try {
-    const response = await fetchFn(url, init);
+    const response = await fetchFn(url, namingProject(init));
     const body: unknown = await response.json().catch(() => undefined);
     if (response.ok && body !== undefined) return { ok: true, body: body as T };
     return { ok: false, error: refusalReason(body, response.status), status: response.status };

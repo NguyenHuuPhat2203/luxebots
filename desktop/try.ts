@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { ORIGIN, PORT } from "./identity.ts";
+import { DEFAULT_PORT } from "../src/core/defaults.ts";
+import { ORIGIN } from "./identity.ts";
 
 const DEVTOOLS_PORT: number = 9333;
 const DEVTOOLS_ORIGIN: string = `http://127.0.0.1:${DEVTOOLS_PORT}`;
@@ -109,7 +110,7 @@ const [program, picture] = process.argv.slice(2);
 if (!program || !picture) throw new Error("usage: node try.ts <program> <picture.png>");
 
 if (await fetchJsonOrNull(`${ORIGIN}/api/status`)) {
-  throw new Error(`another luxebots runs on port ${PORT}`);
+  throw new Error(`another luxebots runs on port ${DEFAULT_PORT}`);
 }
 const debugging = `--remote-debugging-port=${DEVTOOLS_PORT}`;
 spawn(program, [debugging], { stdio: "inherit", detached: true }).unref();

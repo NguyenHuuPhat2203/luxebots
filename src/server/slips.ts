@@ -114,12 +114,16 @@ async function deliverCopy(
   return { said: "the agent puts your changes and its own together", mixRequest };
 }
 
+export interface CopyRequest {
+  readonly to: CopyTo;
+  readonly key?: string | null;
+  readonly kit?: Toolkit;
+}
+
 export async function takeCopy(
   project: Answering,
   chat: string,
-  destination: CopyTo,
-  key: string | null = project.changes.slipKeyOf(chat),
-  kit?: Toolkit,
+  { to: destination, key = project.changes.slipKeyOf(chat), kit }: CopyRequest,
 ): Promise<AnswerResult> {
   const { lobby, changes } = project;
   const copies: Copies | null = copiesOf(project, chat);
@@ -219,7 +223,7 @@ export async function answer(
     return answerGate(project, { channel, key, gateName, taskId }, reply);
   }
   if (approved && project.copies?.view(channel) && kindOf(project, channel, key) === "change") {
-    return takeCopy(project, channel, destination, key, kit);
+    return takeCopy(project, channel, { to: destination, key, kit });
   }
   const note: string | null = project.lobby.answerSlip(channel, key, {
     approved,

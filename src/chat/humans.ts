@@ -1,4 +1,4 @@
-import type { SlipKind, WatchSeverity } from "../core/wire.ts";
+import type { SlipKind, SlipOutcome, WatchSeverity } from "../core/wire.ts";
 import { FakeHumans, type Humans } from "../orchestrator/ports.ts";
 import type { ToolSlipSink } from "./approvals.ts";
 import type { ChangeSlipSink as ChangeSlips } from "./changes.ts";
@@ -18,7 +18,7 @@ export type ChatHumans = Humans &
 
 export class FakeChatHumans extends FakeHumans {
   readonly slips: [string, ChatSlipKind, string][] = [];
-  readonly settled: [string, ChatSlipKind, string, boolean | null][] = [];
+  readonly settled: [string, ChatSlipKind, string, SlipOutcome][] = [];
   readonly read: [string, string][] = [];
   readonly watchdogs: [string, WatchSeverity, string][] = [];
 
@@ -31,8 +31,8 @@ export class FakeChatHumans extends FakeHumans {
     this.texts.push(text);
   }
 
-  slipClosed(chat: string, kind: ChatSlipKind, key: string, approved: boolean | null): void {
-    this.settled.push([chat, kind, key, approved]);
+  slipClosed(chat: string, kind: ChatSlipKind, key: string, outcome: SlipOutcome): void {
+    this.settled.push([chat, kind, key, outcome]);
   }
 
   delivered(chat: string, id: string): void {

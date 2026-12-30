@@ -103,11 +103,11 @@ async function terminal(background: boolean): Promise<{ repo: string; changes: C
     new FakeChatHumans(),
   );
   const bridge = new EditorCallRelay();
-  const kit = toolkitFor(
-    bridge,
-    [{ function: { name: "run_in_terminal", parameters: {} } }],
-    "mcp",
-  );
+  const kit = toolkitFor({
+    relay: bridge,
+    tools: [{ function: { name: "run_in_terminal", parameters: {} } }],
+    mode: "mcp",
+  });
   const server = sdkServer(kit?.functions ?? [], null, changes.shellWatch("vscode:1"));
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "1" });
@@ -117,10 +117,10 @@ async function terminal(background: boolean): Promise<{ repo: string; changes: C
     name: "run_in_terminal",
     arguments: { command: "make", isBackground: background },
   });
-  let sent = bridge.take(0);
+  let sent = bridge.takeSettled(0);
   for (let i = 0; sent.length === 0 && i < 1000; i++) {
     await sleep(5);
-    sent = bridge.take(0);
+    sent = bridge.takeSettled(0);
   }
   assert.equal(sent.length, 1);
   put(repo, "a.txt", "by the terminal\r\n");

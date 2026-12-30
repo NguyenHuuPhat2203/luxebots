@@ -19,7 +19,8 @@ import {
   utilityProcess,
   type WebContents,
 } from "electron";
-import { APP_ID, CHECKOUT_APP_ID, CORE_LISTENING, CORE_STOP_MS, ORIGIN, PORT } from "./identity.ts";
+import { CORE_STOP_MS, DEFAULT_PORT } from "../src/core/defaults.ts";
+import { APP_ID, CHECKOUT_APP_ID, CORE_LISTENING, ORIGIN } from "./identity.ts";
 
 const APP_USER_MODEL_ID: string = app.isPackaged ? APP_ID : CHECKOUT_APP_ID;
 const IS_MAC: boolean = process.platform === "darwin";
@@ -146,7 +147,7 @@ function startCore({ keepLog }: { keepLog: boolean }): void {
   let errorTail = "";
   const child = utilityProcess.fork(
     path.join(import.meta.dirname, "core.ts"),
-    ["--port", String(PORT), "--app"],
+    ["--port", String(DEFAULT_PORT), "--app"],
     { cwd: DATA_DIR, env: coreEnvironment(), stdio: "pipe", serviceName: "luxebots core" },
   );
   core = child;
@@ -198,7 +199,9 @@ function fenceBrowser(): void {
   const web = session.fromPartition(BROWSER_PARTITION);
   web.setPermissionRequestHandler((_page, _permission, answer) => answer(false));
   web.setPermissionCheckHandler(() => false);
-  const urls = ["127.0.0.1", "localhost", "[::1]"].map((host) => `http://${host}:${PORT}/*`);
+  const urls = ["127.0.0.1", "localhost", "[::1]"].map(
+    (host) => `http://${host}:${DEFAULT_PORT}/*`,
+  );
   web.webRequest.onBeforeRequest({ urls }, (_request, answer) => answer({ cancel: true }));
 }
 

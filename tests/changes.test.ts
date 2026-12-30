@@ -76,7 +76,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
     );
     assert.deepEqual(
       kit.human.settled,
-      [[CHAT, "change", changeKey(change.id), null]],
+      [[CHAT, "change", changeKey(change.id), "withdrawn"]],
       "withdrawn while the turn ran",
     );
   })();
@@ -249,7 +249,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
     assert.equal(after.by, "human");
     assert.equal(after.reason, "looks right");
     assert.notEqual(after.closedAt, null);
-    assert.deepEqual(kit.human.settled.at(-1), [CHAT, "change", key, true]);
+    assert.deepEqual(kit.human.settled.at(-1), [CHAT, "change", key, "approved"]);
     assert.equal(kit.read("a.txt"), "x\n", "kept");
     assert.equal(kit.changes.answer(CHAT, key, true, ""), null);
     assert.equal(kit.changes.answer(CHAT, key, false, "late"), null);
@@ -284,7 +284,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
     const [after] = kit.changes.all();
     assert.equal(after.state, "rejected");
     assert.equal(after.reason, "too big");
-    assert.deepEqual(kit.human.settled.at(-1), [CHAT, "change", changeKey(change.id), false]);
+    assert.deepEqual(kit.human.settled.at(-1), [CHAT, "change", changeKey(change.id), "rejected"]);
     await kit.orchestrator.waitIdle();
     const redo = kit.brain.asked.at(-1) ?? "";
     assert.match(redo, /sent your change back: too big\./);

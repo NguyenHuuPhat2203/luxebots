@@ -724,7 +724,7 @@ async function aFailedEditLeavesTheSlipAndASecondClickDecidesOnce(
 ): Promise<void> {
   const [slackBridge, slackWeb] = bridge(folder, project, [ME]);
   const out = Object.assign(slackBridge.box(CHAT), {
-    slips: [[project, ask("f1")]] as ChatOutbox["slips"],
+    slips: [{ project, ask: ask("f1") }],
   });
   await slackBridge.flush(CHAT, out);
   const approve = slipButtons(slackWeb)[0].action_id;
@@ -753,14 +753,14 @@ async function aDecidedSlipIsForgottenAndANewTokenClearsWhatIsKept(
   const home = temporaryFolder();
   const [slackBridge, slackWeb] = bridge(home, project, [ME]);
   const out = Object.assign(slackBridge.box(CHAT), {
-    slips: [[project, ask("f1")]] as ChatOutbox["slips"],
+    slips: [{ project, ask: ask("f1") }],
   });
   await slackBridge.flush(CHAT, out);
   assert.deepEqual(slackBridge.held(), [1, 0], "its message is kept while it waits");
   await feed(slackBridge, "interactive", buttonClick(slipButtons(slackWeb)[0].action_id));
   assert.deepEqual(slackBridge.held(), [0, 1], "decided: the message goes, the key stays");
 
-  out.slips.push([project, ask("f3")]);
+  out.slips.push({ project, ask: ask("f3") });
   await slackBridge.flush(CHAT, out);
   const slipsFile = (): unknown[] =>
     JSON.parse(readFileSync(path.join(home, "home", "slack.json"), "utf-8")).slips;
@@ -790,12 +790,12 @@ async function theSameBotReconnectedKeepsItsOpenSlipsAndTheirMessages(
   const [slackBridge, slackWeb] = bridge(temporaryFolder(), project, [ME]);
   await slackBridge.command("token xapp-1-good xoxb-1-good");
   const out = Object.assign(slackBridge.box(CHAT), {
-    slips: [[project, ask("f1")]] as ChatOutbox["slips"],
+    slips: [{ project, ask: ask("f1") }],
   });
   await slackBridge.flush(CHAT, out);
   const first = slipButtons(slackWeb)[0].action_id;
   await feed(slackBridge, "interactive", buttonClick(first));
-  out.slips.push(...([[project, ask("f2")]] as ChatOutbox["slips"]));
+  out.slips.push({ project, ask: ask("f2") });
   await slackBridge.flush(CHAT, out);
   const open = slipButtons(slackWeb)[0].action_id;
   assert.deepEqual(slackBridge.held(), [1, 1]);

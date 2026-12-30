@@ -127,7 +127,8 @@ export class BotAdmin<Id extends string | number> {
     try {
       const bot: { name: string; link: string } = await this.tokens.connect(token);
       this.tokens.clearFailure();
-      this.file.connected(bot.name, bot.link, this.tokensInUse !== "");
+      if (this.tokensInUse === "") this.file.connected(bot.name, bot.link);
+      else this.file.reconnected(bot.name, bot.link);
       this.tokensInUse = token;
     } catch (error) {
       this.people.fail("token", `token refused: ${errorText(error)}`);
@@ -196,7 +197,7 @@ export class BotAdmin<Id extends string | number> {
     const toggle = (on: boolean): Subcommand => ({
       argCount: NO_ARGS,
       run: (): string => {
-        this.file.set("on", on);
+        this.file.turn("on", { isOn: on });
         return `${this.label} ${on ? "on" : "off"}`;
       },
     });
@@ -218,7 +219,7 @@ export class BotAdmin<Id extends string | number> {
 
   private setReports(how: string): string | null {
     if (how !== "on" && how !== "off") return null;
-    this.file.set("reports", how === "on");
+    this.file.turn("reports", { isOn: how === "on" });
     return `inbox digest and routine reports in ${this.label}: ${how}`;
   }
 

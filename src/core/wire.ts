@@ -32,6 +32,8 @@ export interface FeatureSummary {
 
 export type Approval = "yolo" | "exec" | "always-ask";
 
+export type SlipOutcome = "approved" | "rejected" | "withdrawn";
+
 export interface StatusBody {
   loggedIn: boolean;
   rateLimit: RateLimit | null;
