@@ -19,11 +19,10 @@ const row = (key: string, head = key): BellRow => ({
   fresh: true,
   open: { kind: "slip", id: key, chat: "c1" },
 });
-const end = (ended: Ended, n: number) => ({ ended, n });
+const end = (ended: Ended, n: number): { ended: Ended; n: number } => ({ ended, n });
 const titles = { c1: "Fix login", c2: "Add search" };
 
 test("test_a_row_or_a_turn_end_is_alerted_once_and_the_first_look_only_remembers", () => {
-  // the first look only remembers, and so does the second look at the same things
   const first = newAlerts([row("a")], { c1: end("done", 3) }, titles, null);
   assert.deepEqual(first.raise, []);
   assert.deepEqual(newAlerts([row("a")], { c1: end("done", 3) }, titles, first.seen).raise, []);
@@ -32,7 +31,6 @@ test("test_a_row_or_a_turn_end_is_alerted_once_and_the_first_look_only_remembers
     seen: { rows: new Set(), turns: {} },
   });
 
-  // a new row is alerted once, in the order the list gives, and the others stay quiet
   let seen: Seen = newAlerts([row("a")], {}, titles, null).seen;
   const fresh = newAlerts([row("a"), row("b", "Gate B"), row("c")], {}, titles, seen);
   assert.deepEqual(fresh.raise, [
@@ -40,18 +38,16 @@ test("test_a_row_or_a_turn_end_is_alerted_once_and_the_first_look_only_remembers
     { tag: "c", head: "c", body: "sub c", open: { kind: "slip", id: "c", chat: "c1" } },
   ]);
   assert.deepEqual(newAlerts([row("a"), row("b"), row("c")], {}, titles, fresh.seen).raise, []);
-  // a row that left and came back is new again
   seen = newAlerts([], {}, titles, seen).seen;
   assert.deepEqual(
-    newAlerts([row("a")], {}, titles, seen).raise.map((a) => a.tag),
+    newAlerts([row("a")], {}, titles, seen).raise.map((alert) => alert.tag),
     ["a"],
   );
 
-  // a turn end is alerted once per count, with the chat's title or else its id
-  const s1 = newAlerts([], { c1: end("done", 1) }, titles, null).seen;
+  const seenOnce = newAlerts([], { c1: end("done", 1) }, titles, null).seen;
   const next: EndedTurns = { c1: end("done", 2), c2: end("failed", 1), c9: end("done", 1) };
-  const r = newAlerts([], next, titles, s1);
-  assert.deepEqual(r.raise, [
+  const second = newAlerts([], next, titles, seenOnce);
+  assert.deepEqual(second.raise, [
     {
       tag: "turn:c1",
       head: "The developer is done",
@@ -71,24 +67,20 @@ test("test_a_row_or_a_turn_end_is_alerted_once_and_the_first_look_only_remembers
       open: { kind: "chat", chat: "c9" },
     },
   ]);
-  assert.deepEqual(newAlerts([], next, titles, r.seen).raise, []);
-  // a count that did not grow (or went back down after a reload) raises nothing
-  assert.deepEqual(newAlerts([], { c1: end("done", 1) }, titles, r.seen).raise, []);
+  assert.deepEqual(newAlerts([], next, titles, second.seen).raise, []);
+  assert.deepEqual(newAlerts([], { c1: end("done", 1) }, titles, second.seen).raise, []);
 
-  // no turn ended at all, and nothing else new: nothing is raised
-  assert.deepEqual(newAlerts([], {}, titles, s1).raise, []);
+  assert.deepEqual(newAlerts([], {}, titles, seenOnce).raise, []);
 
-  // a row and a turn end together: the rows first
-  const both = newAlerts([row("z")], { c1: end("failed", 5) }, titles, s1);
+  const both = newAlerts([row("z")], { c1: end("failed", 5) }, titles, seenOnce);
   assert.deepEqual(
-    both.raise.map((a) => a.tag),
+    both.raise.map((alert) => alert.tag),
     ["z", "turn:c1"],
   );
 
-  // a stopped or unseen end raises nothing, and the next real end does
-  const s2 = newAlerts([], {}, titles, null).seen;
+  const seenNothing = newAlerts([], {}, titles, null).seen;
   for (const how of ["stopped", "unseen"] as const) {
-    const quiet = newAlerts([], { c1: end(how, 1) }, titles, s2);
+    const quiet = newAlerts([], { c1: end(how, 1) }, titles, seenNothing);
     assert.deepEqual(quiet.raise, [], how);
     assert.deepEqual(
       newAlerts([], { c1: end("failed", 2) }, titles, quiet.seen).raise.map((a) => a.head),
@@ -115,7 +107,6 @@ test("test_alerts_say_why_they_cannot_be_turned_on_and_read_on_only_when_granted
     whyAlertsUnavailable(env({ broke: true })) ?? "",
     /cannot show notifications from a page/,
   );
-  // when several things are wrong, the reason that cannot be fixed on the page comes first
   assert.match(
     whyAlertsUnavailable(env({ permission: null, secure: false, broke: true })) ?? "",
     /no notifications/,

@@ -1,273 +1,363 @@
-// A chart changed by its human: every change is a new `Spec`, the old one stays for Undo. Its numbers are never changed here. Pure,
-// no DOM and no Plotly, node checks it (tests/ui/chart_edits.test.ts).
 import type { ChartSpec } from "./chart.ts";
 import { type Pen, RED } from "./picture_marks.ts";
 
-type Obj = Record<string, unknown>;
-export type Px = { x: number; y: number };
-/** One axis as a mark is placed on it: a pixel as its value and back. `log`: the value of a label there is a power of ten. */
-export type Rule = { at: (px: number) => unknown; px: (v: unknown) => number; log: boolean };
-/** Where a mark is placed: on the axes under it, or on the paper beside them. */
+type PlotlyObject = Record<string, unknown>;
+type PixelPoint = { x: number; y: number };
+export type { PixelPoint as Px };
+export type Rule = {
+  at: (pixel: number) => unknown;
+  px: (value: unknown) => number;
+  log: boolean;
+};
 export type Frame = { xref: string; yref: string; x: Rule; y: Rule };
-/** A mark of a chart: Plotly keeps words and arrows apart from lines. */
 export type MarkAt = { list: "annotations" | "shapes"; i: number };
+type Placed = { spec: ChartSpec; mark: MarkAt };
 
-const obj = (v: unknown): Obj =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Obj) : {};
-const list = (v: unknown): Obj[] => (Array.isArray(v) ? (v as Obj[]) : []);
-const words = (v: unknown): string =>
-  String((typeof v === "string" ? v : obj(v).text) ?? "").replace(/<br\s*\/?>/g, "\n");
-const withLayout = (s: ChartSpec, to: Obj): ChartSpec => ({ ...s, layout: { ...s.layout, ...to } });
-const title = (now: unknown, text: string): Obj => ({
-  ...obj(now),
+const objectOf = (value: unknown): PlotlyObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as PlotlyObject)
+    : {};
+const objectsOf = (value: unknown): PlotlyObject[] =>
+  Array.isArray(value) ? (value as PlotlyObject[]) : [];
+const wordsOf = (value: unknown): string =>
+  String((typeof value === "string" ? value : objectOf(value).text) ?? "").replace(
+    /<br\s*\/?>/g,
+    "\n",
+  );
+const withLayout = (spec: ChartSpec, changes: PlotlyObject): ChartSpec => ({
+  ...spec,
+  layout: { ...spec.layout, ...changes },
+});
+const titleWith = (current: unknown, text: string): PlotlyObject => ({
+  ...objectOf(current),
   text: text.replaceAll("\n", "<br>"),
 });
 
-export const titleOf = (s: ChartSpec): string => words(s.layout?.title);
-export const titled = (s: ChartSpec, text: string): ChartSpec =>
-  withLayout(s, { title: title(s.layout?.title, text) });
+export const titleOf = (spec: ChartSpec): string => wordsOf(spec.layout?.title);
+export const titled = (spec: ChartSpec, text: string): ChartSpec =>
+  withLayout(spec, { title: titleWith(spec.layout?.title, text) });
 
-/** An axis by its name in the layout (`xaxis2`). */
-export const axisOf = (s: ChartSpec, axis: string): Obj => obj(s.layout?.[axis]);
-export const axisTitle = (s: ChartSpec, axis: string): string => words(axisOf(s, axis).title);
-export const axisNamed = (s: ChartSpec, axis: string, text: string): ChartSpec =>
-  withLayout(s, { [axis]: { ...axisOf(s, axis), title: title(axisOf(s, axis).title, text) } });
-/** Its ends, in the values themselves (a log scale keeps powers of ten); null: Plotly chooses. */
+export const axisOf = (spec: ChartSpec, axis: string): PlotlyObject =>
+  objectOf(spec.layout?.[axis]);
+export const axisTitle = (spec: ChartSpec, axis: string): string =>
+  wordsOf(axisOf(spec, axis).title);
+export const axisNamed = (spec: ChartSpec, axis: string, text: string): ChartSpec =>
+  withLayout(spec, {
+    [axis]: { ...axisOf(spec, axis), title: titleWith(axisOf(spec, axis).title, text) },
+  });
+
 export function ranged(
-  s: ChartSpec,
+  spec: ChartSpec,
   axis: string,
   ends: readonly [number, number] | null,
   log: boolean,
 ): ChartSpec {
-  const { range: _, autorange: __, ...rest } = axisOf(s, axis);
-  if (ends === null) return withLayout(s, { [axis]: rest });
-  const range = log ? ends.map(Math.log10) : [...ends];
-  return withLayout(s, { [axis]: { ...rest, range, autorange: false } });
+  const { range, autorange, ...rest } = axisOf(spec, axis);
+  if (ends === null) return withLayout(spec, { [axis]: rest });
+  const nextRange: number[] = log ? ends.map(Math.log10) : [...ends];
+  return withLayout(spec, { [axis]: { ...rest, range: nextRange, autorange: false } });
 }
-/** The words and arrows on the axis stay on their values: on a log scale Plotly wants those as powers of ten. */
-export function scaled(s: ChartSpec, axis: string, type: "linear" | "log"): ChartSpec {
-  const was = axisOf(s, axis).type;
-  const now = ranged(s, axis, null, false);
-  const [way, ref] = [axis[0], axis.replace("axis", "")];
-  const to = (v: unknown) =>
-    typeof v !== "number" || (was === "log") === (type === "log")
-      ? v
-      : type === "log"
-        ? Math.log10(v)
-        : 10 ** v;
-  const notes = list(s.layout?.annotations).map((m) => ({
-    ...m,
-    ...((m[`${way}ref`] ?? way) === ref ? { [way]: to(m[way]) } : {}),
-    ...(m[`a${way}ref`] === ref ? { [`a${way}`]: to(m[`a${way}`]) } : {}),
-  }));
-  return withLayout(now, {
-    [axis]: { ...axisOf(now, axis), type },
+
+function rescaledNotes(spec: ChartSpec, axis: string, type: "linear" | "log"): PlotlyObject[] {
+  const wasLog: boolean = axisOf(spec, axis).type === "log";
+  const letter: string = axis[0];
+  const reference: string = axis.replace("axis", "");
+  const convert = (value: unknown): unknown => {
+    if (typeof value !== "number" || wasLog === (type === "log")) return value;
+    return type === "log" ? Math.log10(value) : 10 ** value;
+  };
+  return objectsOf(spec.layout?.annotations).map(
+    (note: PlotlyObject): PlotlyObject => ({
+      ...note,
+      ...((note[`${letter}ref`] ?? letter) === reference
+        ? { [letter]: convert(note[letter]) }
+        : {}),
+      ...(note[`a${letter}ref`] === reference
+        ? { [`a${letter}`]: convert(note[`a${letter}`]) }
+        : {}),
+    }),
+  );
+}
+
+export function scaled(spec: ChartSpec, axis: string, type: "linear" | "log"): ChartSpec {
+  const unranged: ChartSpec = ranged(spec, axis, null, false);
+  const notes: PlotlyObject[] = rescaledNotes(spec, axis, type);
+  return withLayout(unranged, {
+    [axis]: { ...axisOf(unranged, axis), type },
     ...(notes.length > 0 ? { annotations: notes } : {}),
   });
 }
 
-const trace = (s: ChartSpec, i: number, to: Obj): ChartSpec => ({
-  ...s,
-  data: s.data.with(i, { ...s.data[i], ...to }),
+const withTrace = (spec: ChartSpec, index: number, changes: PlotlyObject): ChartSpec => ({
+  ...spec,
+  data: spec.data.with(index, { ...spec.data[index], ...changes }),
 });
-export const nameOf = (s: ChartSpec, i: number): string => String(s.data[i]?.name ?? "");
-/** Plotly Express writes the name into the words of the pointer too. */
-export function renamedTrace(s: ChartSpec, i: number, name: string): ChartSpec {
-  const { hovertemplate: hover, name: was } = s.data[i];
-  const says = typeof hover === "string" && typeof was === "string" && was !== "";
-  return trace(s, i, {
+export const nameOf = (spec: ChartSpec, index: number): string =>
+  String(spec.data[index]?.name ?? "");
+export function renamedTrace(spec: ChartSpec, index: number, name: string): ChartSpec {
+  const { hovertemplate: hover, name: previous } = spec.data[index];
+  const mentionsName: boolean =
+    typeof hover === "string" && typeof previous === "string" && previous !== "";
+  return withTrace(spec, index, {
     name,
-    ...(says ? { hovertemplate: hover.replaceAll(`=${was}<`, `=${name}<`) } : {}),
+    ...(mentionsName
+      ? { hovertemplate: (hover as string).replaceAll(`=${previous}<`, `=${name}<`) }
+      : {}),
   });
 }
-export const recoloured = (s: ChartSpec, i: number, colour: string): ChartSpec =>
-  trace(s, i, {
-    marker: { ...obj(s.data[i].marker), color: colour },
-    ...(s.data[i].type === "bar" ? {} : { line: { ...obj(s.data[i].line), color: colour } }),
+export const recoloured = (spec: ChartSpec, index: number, colour: string): ChartSpec => {
+  const trace: PlotlyObject = spec.data[index];
+  return withTrace(spec, index, {
+    marker: { ...objectOf(trace.marker), color: colour },
+    ...(trace.type === "bar" ? {} : { line: { ...objectOf(trace.line), color: colour } }),
   });
-/** The slice `n` of a pie in another colour. `now`: what each slice has; without it Plotly would deal its colours out again. */
+};
 export function slice(
-  s: ChartSpec,
-  i: number,
-  n: number,
+  spec: ChartSpec,
+  index: number,
+  sliceIndex: number,
   colour: string,
-  now: readonly (string | null)[],
+  current: readonly (string | null)[],
 ): ChartSpec {
-  return trace(s, i, { marker: { ...obj(s.data[i].marker), colors: now.with(n, colour) } });
+  return withTrace(spec, index, {
+    marker: { ...objectOf(spec.data[index].marker), colors: current.with(sliceIndex, colour) },
+  });
 }
 
-export const LOOKS = { line: "Line", dash: "Dashed", points: "Points", bar: "Bars" } as const;
+export const LOOKS: {
+  readonly line: "Line";
+  readonly dash: "Dashed";
+  readonly points: "Points";
+  readonly bar: "Bars";
+} = { line: "Line", dash: "Dashed", points: "Points", bar: "Bars" } as const;
 export type PlotlySeriesStyle = keyof typeof LOOKS;
-const PLAIN = new Set([undefined, "scatter", "scattergl", "bar"]);
-/** How a trace is drawn, when it could be drawn another way; null: it could not. */
-export function lookOf(s: ChartSpec, i: number): PlotlySeriesStyle | null {
-  const t = s.data[i];
-  if (!PLAIN.has(t.type as string | undefined) || t.y === undefined || t.x === undefined)
-    return null;
-  if ((t.fill !== undefined && t.fill !== "none") || t.stackgroup) return null;
-  if (t.type === "bar") return "bar";
-  if (typeof t.mode === "string" && !t.mode.includes("lines")) return "points";
-  const { dash = "solid" } = obj(t.line);
+const RESTYLABLE_TYPES: ReadonlySet<unknown> = new Set([undefined, "scatter", "scattergl", "bar"]);
+
+function canRestyle(trace: PlotlyObject): boolean {
+  if (!RESTYLABLE_TYPES.has(trace.type) || trace.y === undefined || trace.x === undefined)
+    return false;
+  const isFilled: boolean = trace.fill !== undefined && trace.fill !== "none";
+  return !(isFilled || trace.stackgroup);
+}
+
+export function lookOf(spec: ChartSpec, index: number): PlotlySeriesStyle | null {
+  const trace: PlotlyObject = spec.data[index];
+  if (!canRestyle(trace)) return null;
+  if (trace.type === "bar") return "bar";
+  if (typeof trace.mode === "string" && !trace.mode.includes("lines")) return "points";
+  const { dash = "solid" } = objectOf(trace.line);
   return dash === "solid" ? "line" : "dash";
 }
-/** `colour`: what it is drawn with now, which another kind would not keep. */
+
 export function drawnAs(
-  s: ChartSpec,
-  i: number,
+  spec: ChartSpec,
+  index: number,
   look: PlotlySeriesStyle,
   colour: string | null,
 ): ChartSpec {
-  const t = s.data[i];
-  const now = colour === null ? s : recoloured(s, i, colour);
-  if (look === "bar") return trace(now, i, { type: "bar" });
-  const mode = typeof t.mode === "string" && t.mode.includes("lines") ? t.mode : "lines+markers";
-  return trace(now, i, {
-    type: t.type === "bar" || t.type === undefined ? "scatter" : t.type,
-    mode: look === "points" ? "markers" : mode,
+  const trace: PlotlyObject = spec.data[index];
+  const coloured: ChartSpec = colour === null ? spec : recoloured(spec, index, colour);
+  if (look === "bar") return withTrace(coloured, index, { type: "bar" });
+  const lineMode: string =
+    typeof trace.mode === "string" && trace.mode.includes("lines") ? trace.mode : "lines+markers";
+  return withTrace(coloured, index, {
+    type: trace.type === "bar" || trace.type === undefined ? "scatter" : trace.type,
+    mode: look === "points" ? "markers" : lineMode,
     line: {
-      ...obj(now.data[i].line),
+      ...objectOf(coloured.data[index].line),
       ...(colour ? { color: colour } : {}),
       dash: look === "dash" ? "dash" : "solid",
     },
   });
 }
-export const isHidden = (s: ChartSpec, i: number): boolean => s.data[i].visible === "legendonly";
-export const hidden = (s: ChartSpec, i: number, on: boolean): ChartSpec =>
-  trace(s, i, { visible: on ? "legendonly" : true });
+export const isHidden = (spec: ChartSpec, index: number): boolean =>
+  spec.data[index].visible === "legendonly";
+export const hidden = (spec: ChartSpec, index: number, isOff: boolean): ChartSpec =>
+  withTrace(spec, index, { visible: isOff ? "legendonly" : true });
 
-/** The legend with its top left corner at a share of the plot. */
-export const legendAt = (s: ChartSpec, x: number, y: number): ChartSpec => {
-  const { xref: _, yref: __, ...rest } = obj(s.layout?.legend);
-  return withLayout(s, { legend: { ...rest, x, y, xanchor: "left", yanchor: "top" } });
+export const legendAt = (spec: ChartSpec, x: number, y: number): ChartSpec => {
+  const { xref, yref, ...rest } = objectOf(spec.layout?.legend);
+  return withLayout(spec, { legend: { ...rest, x, y, xanchor: "left", yanchor: "top" } });
 };
 
-// --- the human's marks: Plotly draws them, so a saved picture and the agent see them too
+const HUMAN_SHAPE_NAME: string = "note";
+const shapeValue = (rule: Rule, pixel: number): unknown =>
+  rule.log ? 10 ** Number(rule.at(pixel)) : rule.at(pixel);
+const shapePixel = (rule: Rule, value: unknown): number =>
+  rule.px(rule.log ? Math.log10(Number(value)) : value);
+const pathSafeValue = (value: unknown): string => String(value).replace(" ", "_");
 
-const NOTE = "note"; // what tells the human's shapes from the agent's
-const lined = (r: Rule, px: number): unknown => (r.log ? 10 ** Number(r.at(px)) : r.at(px)); // a shape has the value itself
-const pxLined = (r: Rule, v: unknown): number => r.px(r.log ? Math.log10(Number(v)) : v);
-const pathSafeValue = (v: unknown) => String(v).replace(" ", "_"); // a date with its time, inside a path
+const pathOf = (frame: Frame, points: readonly PixelPoint[]): string =>
+  `M${points
+    .map(
+      (point: PixelPoint): string =>
+        `${pathSafeValue(shapeValue(frame.x, point.x))},${pathSafeValue(shapeValue(frame.y, point.y))}`,
+    )
+    .join("L")}`;
 
-/** The path of a line through `at`. */
-const pathOf = (f: Frame, at: readonly Px[]) =>
-  `M${at.map((p) => `${pathSafeValue(lined(f.x, p.x))},${pathSafeValue(lined(f.y, p.y))}`).join("L")}`;
-const pointsOf = (f: Frame, path: unknown): Px[] =>
+const pathValue = (text: string): number | string =>
+  /^-?[\d.]+(e[-+]?\d+)?$/i.test(text) ? Number(text) : text.replace("_", " ");
+
+const pointsOf = (frame: Frame, path: unknown): PixelPoint[] =>
   String(path)
     .slice(1)
     .split("L")
-    .map((p) => {
-      const [x, y] = p
-        .split(",")
-        .map((v) => (/^-?[\d.]+(e[-+]?\d+)?$/i.test(v) ? Number(v) : v.replace("_", " ")));
-      return { x: pxLined(f.x, x), y: pxLined(f.y, y) };
+    .map((pair: string): PixelPoint => {
+      const [x, y] = pair.split(",").map(pathValue);
+      return { x: shapePixel(frame.x, x), y: shapePixel(frame.y, y) };
     });
 
-/** `s` with a mark drawn from the first of `at` to the last; `colour` as the picture's marks have. */
-export function marked(
-  s: ChartSpec,
-  pen: Pen,
-  at: readonly Px[],
-  f: Frame,
-): { spec: ChartSpec; mark: MarkAt } {
-  const [a, b] = [at[0], at[at.length - 1]];
-  const where = { name: NOTE, xref: f.xref, yref: f.yref };
-  const add = (to: MarkAt["list"], mark: Obj) => {
-    const now = list(s.layout?.[to]);
-    return {
-      spec: withLayout(s, { [to]: [...now, { ...where, ...mark }] }),
-      mark: { list: to, i: now.length },
-    };
+function appended(spec: ChartSpec, list: MarkAt["list"], mark: PlotlyObject): Placed {
+  const current: PlotlyObject[] = objectsOf(spec.layout?.[list]);
+  return {
+    spec: withLayout(spec, { [list]: [...current, mark] }),
+    mark: { list, i: current.length },
   };
-  if (pen === "text")
-    return add("annotations", {
-      x: f.x.at(a.x),
-      y: f.y.at(a.y),
-      text: "Note",
-      showarrow: false,
-      xanchor: "left",
-      bgcolor: "rgba(255,255,255,.85)", // to be read over bars too
-      font: { color: RED, size: 16 },
-    });
-  if (pen === "arrow") {
-    const paper = f.xref === "paper"; // there Plotly knows the tail by its distance only
-    return add("annotations", {
-      x: f.x.at(b.x),
-      y: f.y.at(b.y),
-      ...(paper
-        ? { ax: a.x - b.x, ay: a.y - b.y }
-        : { axref: f.xref, ayref: f.yref, ax: f.x.at(a.x), ay: f.y.at(a.y) }),
-      text: "",
-      showarrow: true,
-      arrowhead: 2,
-      arrowwidth: 2.5,
-      arrowcolor: RED,
-    });
-  }
-  const line = { color: RED, width: 3 };
-  if (pen === "pen") return add("shapes", { type: "path", path: pathOf(f, at), line });
-  const box = {
-    x0: lined(f.x, a.x),
-    y0: lined(f.y, a.y),
-    x1: lined(f.x, b.x),
-    y1: lined(f.y, b.y),
-  };
-  return add("shapes", { type: pen === "oval" ? "circle" : "rect", ...box, line });
 }
 
-/** The marks that can be taken hold of: every word and arrow, and the lines the human drew. */
-export const marksOf = (s: ChartSpec): MarkAt[] => [
-  ...list(s.layout?.annotations).map((_, i) => ({ list: "annotations" as const, i })),
-  ...list(s.layout?.shapes).flatMap((m, i) =>
-    m.name === NOTE ? [{ list: "shapes" as const, i }] : [],
+type Stroke = { points: readonly PixelPoint[]; frame: Frame };
+type Ends = { start: PixelPoint; end: PixelPoint };
+
+function textMark(frame: Frame, { start }: Ends): PlotlyObject {
+  return {
+    x: frame.x.at(start.x),
+    y: frame.y.at(start.y),
+    text: "Note",
+    showarrow: false,
+    xanchor: "left",
+    bgcolor: "rgba(255,255,255,.85)",
+    font: { color: RED, size: 16 },
+  };
+}
+
+function arrowMark(frame: Frame, { start, end }: Ends): PlotlyObject {
+  const onPaper: boolean = frame.xref === "paper";
+  const tail: PlotlyObject = onPaper
+    ? { ax: start.x - end.x, ay: start.y - end.y }
+    : {
+        axref: frame.xref,
+        ayref: frame.yref,
+        ax: frame.x.at(start.x),
+        ay: frame.y.at(start.y),
+      };
+  return {
+    x: frame.x.at(end.x),
+    y: frame.y.at(end.y),
+    ...tail,
+    text: "",
+    showarrow: true,
+    arrowhead: 2,
+    arrowwidth: 2.5,
+    arrowcolor: RED,
+  };
+}
+
+function shapeMark(pen: Pen, { points, frame }: Stroke, { start, end }: Ends): PlotlyObject {
+  const line: PlotlyObject = { color: RED, width: 3 };
+  if (pen === "pen") return { type: "path", path: pathOf(frame, points), line };
+  return {
+    type: pen === "oval" ? "circle" : "rect",
+    x0: shapeValue(frame.x, start.x),
+    y0: shapeValue(frame.y, start.y),
+    x1: shapeValue(frame.x, end.x),
+    y1: shapeValue(frame.y, end.y),
+    line,
+  };
+}
+
+export function marked(
+  spec: ChartSpec,
+  pen: Pen,
+  points: readonly PixelPoint[],
+  frame: Frame,
+): Placed {
+  const ends: Ends = { start: points[0], end: points[points.length - 1] };
+  const anchor: PlotlyObject = { name: HUMAN_SHAPE_NAME, xref: frame.xref, yref: frame.yref };
+  if (pen === "text") return appended(spec, "annotations", { ...anchor, ...textMark(frame, ends) });
+  if (pen === "arrow")
+    return appended(spec, "annotations", { ...anchor, ...arrowMark(frame, ends) });
+  return appended(spec, "shapes", { ...anchor, ...shapeMark(pen, { points, frame }, ends) });
+}
+
+export const marksOf = (spec: ChartSpec): MarkAt[] => [
+  ...objectsOf(spec.layout?.annotations).map(
+    (_, index: number): MarkAt => ({ list: "annotations", i: index }),
+  ),
+  ...objectsOf(spec.layout?.shapes).flatMap((shape: PlotlyObject, index: number): MarkAt[] =>
+    shape.name === HUMAN_SHAPE_NAME ? [{ list: "shapes", i: index }] : [],
   ),
 ];
-export const markAt = (s: ChartSpec, m: MarkAt): Obj => list(s.layout?.[m.list])[m.i] ?? {};
-const remarked = (s: ChartSpec, m: MarkAt, to: Obj | null): ChartSpec => {
-  const now = list(s.layout?.[m.list]);
-  return withLayout(s, {
-    [m.list]: to ? now.with(m.i, { ...now[m.i], ...to }) : now.toSpliced(m.i, 1),
+export const markAt = (spec: ChartSpec, handle: MarkAt): PlotlyObject =>
+  objectsOf(spec.layout?.[handle.list])[handle.i] ?? {};
+const remarked = (spec: ChartSpec, handle: MarkAt, changes: PlotlyObject | null): ChartSpec => {
+  const current: PlotlyObject[] = objectsOf(spec.layout?.[handle.list]);
+  return withLayout(spec, {
+    [handle.list]: changes
+      ? current.with(handle.i, { ...current[handle.i], ...changes })
+      : current.toSpliced(handle.i, 1),
   });
 };
-export const unmarked = (s: ChartSpec, m: MarkAt): ChartSpec => remarked(s, m, null);
-export const markText = (s: ChartSpec, m: MarkAt): string => words(markAt(s, m).text);
-export const markWritten = (s: ChartSpec, m: MarkAt, text: string): ChartSpec =>
-  remarked(s, m, { text: text.replaceAll("\n", "<br>") });
-export const markColour = (s: ChartSpec, m: MarkAt): string | null => {
-  const mark = markAt(s, m);
-  const c = m.list === "shapes" ? obj(mark.line).color : (obj(mark.font).color ?? mark.arrowcolor);
-  return typeof c === "string" ? c : null;
+export const unmarked = (spec: ChartSpec, handle: MarkAt): ChartSpec =>
+  remarked(spec, handle, null);
+export const markText = (spec: ChartSpec, handle: MarkAt): string =>
+  wordsOf(markAt(spec, handle).text);
+export const markWritten = (spec: ChartSpec, handle: MarkAt, text: string): ChartSpec =>
+  remarked(spec, handle, { text: text.replaceAll("\n", "<br>") });
+export const markColour = (spec: ChartSpec, handle: MarkAt): string | null => {
+  const mark: PlotlyObject = markAt(spec, handle);
+  const colour: unknown =
+    handle.list === "shapes"
+      ? objectOf(mark.line).color
+      : (objectOf(mark.font).color ?? mark.arrowcolor);
+  return typeof colour === "string" ? colour : null;
 };
-export const markColoured = (s: ChartSpec, m: MarkAt, color: string): ChartSpec => {
-  const mark = markAt(s, m);
-  if (m.list === "shapes") return remarked(s, m, { line: { ...obj(mark.line), color } });
-  return remarked(s, m, {
-    font: { ...obj(mark.font), color },
+export const markColoured = (spec: ChartSpec, handle: MarkAt, color: string): ChartSpec => {
+  const mark: PlotlyObject = markAt(spec, handle);
+  if (handle.list === "shapes")
+    return remarked(spec, handle, { line: { ...objectOf(mark.line), color } });
+  return remarked(spec, handle, {
+    font: { ...objectOf(mark.font), color },
     ...(mark.showarrow === false ? {} : { arrowcolor: color }),
   });
 };
 
-/** The line of a mark in pixels, to know whether the pointer is on it; words have none. */
-export function outline(s: ChartSpec, m: MarkAt, f: Frame): Px[] {
-  const mark = markAt(s, m);
-  if (m.list === "annotations") {
-    if (mark.showarrow === false) return [];
-    const to = {
-      x: f.x.px(mark.x) + Number(mark.xshift ?? 0),
-      y: f.y.px(mark.y) - Number(mark.yshift ?? 0),
-    };
-    const tail = (ref: unknown, v: unknown, r: Rule, end: number, usual: number) =>
-      ref === undefined || ref === "pixel" ? end + Number(v ?? usual) : r.px(v);
-    return [
-      {
-        x: tail(mark.axref, mark.ax, f.x, to.x, -10),
-        y: tail(mark.ayref, mark.ay, f.y, to.y, -30),
-      },
-      to,
-    ];
-  }
-  if (mark.type === "path") return pointsOf(f, mark.path);
-  const [x0, x1] = [pxLined(f.x, mark.x0), pxLined(f.x, mark.x1)];
-  const [y0, y1] = [pxLined(f.y, mark.y0), pxLined(f.y, mark.y1)];
+type TailAxis = { reference: unknown; value: unknown; rule: Rule; head: number; usual: number };
+
+const tailPixel = ({ reference, value, rule, head, usual }: TailAxis): number =>
+  reference === undefined || reference === "pixel" ? head + Number(value ?? usual) : rule.px(value);
+
+function annotationOutline(mark: PlotlyObject, frame: Frame): PixelPoint[] {
+  if (mark.showarrow === false) return [];
+  const head: PixelPoint = {
+    x: frame.x.px(mark.x) + Number(mark.xshift ?? 0),
+    y: frame.y.px(mark.y) - Number(mark.yshift ?? 0),
+  };
+  const tail: PixelPoint = {
+    x: tailPixel({
+      reference: mark.axref,
+      value: mark.ax,
+      rule: frame.x,
+      head: head.x,
+      usual: -10,
+    }),
+    y: tailPixel({
+      reference: mark.ayref,
+      value: mark.ay,
+      rule: frame.y,
+      head: head.y,
+      usual: -30,
+    }),
+  };
+  return [tail, head];
+}
+
+const OVAL_SEGMENTS: number = 32;
+
+function boxOutline(mark: PlotlyObject, frame: Frame): PixelPoint[] {
+  const x0: number = shapePixel(frame.x, mark.x0);
+  const x1: number = shapePixel(frame.x, mark.x1);
+  const y0: number = shapePixel(frame.y, mark.y0);
+  const y1: number = shapePixel(frame.y, mark.y1);
   if (mark.type !== "circle")
     return [
       { x: x0, y: y0 },
@@ -276,96 +366,156 @@ export function outline(s: ChartSpec, m: MarkAt, f: Frame): Px[] {
       { x: x0, y: y1 },
       { x: x0, y: y0 },
     ];
-  return Array.from({ length: 33 }, (_, i) => {
-    const t = (i / 32) * 2 * Math.PI;
+  return Array.from({ length: OVAL_SEGMENTS + 1 }, (_, index: number): PixelPoint => {
+    const angle: number = (index / OVAL_SEGMENTS) * 2 * Math.PI;
     return {
-      x: (x0 + x1) / 2 + ((x1 - x0) / 2) * Math.cos(t),
-      y: (y0 + y1) / 2 + ((y1 - y0) / 2) * Math.sin(t),
+      x: (x0 + x1) / 2 + ((x1 - x0) / 2) * Math.cos(angle),
+      y: (y0 + y1) / 2 + ((y1 - y0) / 2) * Math.sin(angle),
     };
   });
 }
 
-/** How far `p` is from the line through `at`. */
-export const farFrom = (p: Px, at: readonly Px[]): number =>
-  at.slice(1).reduce((far, b, i) => {
-    const a = at[i];
-    const [dx, dy] = [b.x - a.x, b.y - a.y];
-    const t = Math.min(
-      1,
-      Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)),
+export function outline(spec: ChartSpec, handle: MarkAt, frame: Frame): PixelPoint[] {
+  const mark: PlotlyObject = markAt(spec, handle);
+  if (handle.list === "annotations") return annotationOutline(mark, frame);
+  if (mark.type === "path") return pointsOf(frame, mark.path);
+  return boxOutline(mark, frame);
+}
+
+function segmentDistance(point: PixelPoint, start: PixelPoint, end: PixelPoint): number {
+  const stepX: number = end.x - start.x;
+  const stepY: number = end.y - start.y;
+  const projection: number =
+    ((point.x - start.x) * stepX + (point.y - start.y) * stepY) /
+    (stepX * stepX + stepY * stepY || 1);
+  const share: number = Math.min(1, Math.max(0, projection));
+  return Math.hypot(point.x - start.x - share * stepX, point.y - start.y - share * stepY);
+}
+
+export const farFrom = (point: PixelPoint, line: readonly PixelPoint[]): number =>
+  line
+    .slice(1)
+    .reduce(
+      (nearest: number, end: PixelPoint, index: number): number =>
+        Math.min(nearest, segmentDistance(point, line[index], end)),
+      Number.POSITIVE_INFINITY,
     );
-    return Math.min(far, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
-  }, Number.POSITIVE_INFINITY);
 
-/** The mark moved by `d` pixels. */
-export function markMoved(s: ChartSpec, m: MarkAt, d: Px, f: Frame): ChartSpec {
-  const mark = markAt(s, m);
-  const on = (r: Rule, v: unknown, by: number) => r.at(r.px(v) + by);
-  if (m.list === "annotations")
-    return remarked(s, m, {
-      x: on(f.x, mark.x, d.x),
-      y: on(f.y, mark.y, d.y),
-      ...(mark.axref && mark.axref !== "pixel" ? { ax: on(f.x, mark.ax, d.x) } : {}),
-      ...(mark.ayref && mark.ayref !== "pixel" ? { ay: on(f.y, mark.ay, d.y) } : {}),
-    });
-  if (mark.type === "path")
-    return remarked(s, m, {
-      path: pathOf(
-        f,
-        pointsOf(f, mark.path).map((p) => ({ x: p.x + d.x, y: p.y + d.y })),
-      ),
-    });
-  const by = (r: Rule, v: unknown, n: number) => lined(r, pxLined(r, v) + n);
-  return remarked(s, m, {
-    x0: by(f.x, mark.x0, d.x),
-    x1: by(f.x, mark.x1, d.x),
-    y0: by(f.y, mark.y0, d.y),
-    y1: by(f.y, mark.y1, d.y),
-  });
+function movedAnnotation(mark: PlotlyObject, drag: PixelPoint, frame: Frame): PlotlyObject {
+  const shifted = (rule: Rule, value: unknown, by: number): unknown => rule.at(rule.px(value) + by);
+  return {
+    x: shifted(frame.x, mark.x, drag.x),
+    y: shifted(frame.y, mark.y, drag.y),
+    ...(mark.axref && mark.axref !== "pixel" ? { ax: shifted(frame.x, mark.ax, drag.x) } : {}),
+    ...(mark.ayref && mark.ayref !== "pixel" ? { ay: shifted(frame.y, mark.ay, drag.y) } : {}),
+  };
 }
 
-/** What was changed from `a` to `b`, in words for the agent that may draw the chart again. */
-export function changesOf(a: ChartSpec, b: ChartSpec): string {
-  const out: string[] = [];
-  const said = (what: string, was: unknown, now: unknown) => {
-    if (JSON.stringify(was) !== JSON.stringify(now))
-      out.push(`- ${what}: ${now === undefined ? "as Plotly chooses" : JSON.stringify(now)}`);
+function movedShape(mark: PlotlyObject, drag: PixelPoint, frame: Frame): PlotlyObject {
+  if (mark.type === "path") {
+    const moved: PixelPoint[] = pointsOf(frame, mark.path).map(
+      (point: PixelPoint): PixelPoint => ({ x: point.x + drag.x, y: point.y + drag.y }),
+    );
+    return { path: pathOf(frame, moved) };
+  }
+  const shifted = (rule: Rule, value: unknown, by: number): unknown =>
+    shapeValue(rule, shapePixel(rule, value) + by);
+  return {
+    x0: shifted(frame.x, mark.x0, drag.x),
+    x1: shifted(frame.x, mark.x1, drag.x),
+    y0: shifted(frame.y, mark.y0, drag.y),
+    y1: shifted(frame.y, mark.y1, drag.y),
   };
-  said("title", titleOf(a), titleOf(b));
-  for (const key of Object.keys(b.layout ?? {}).filter((k) => /^[xy]axis\d*$/.test(k))) {
-    const [was, now] = [axisOf(a, key), axisOf(b, key)];
-    said(`layout.${key}.title`, axisTitle(a, key), axisTitle(b, key));
-    said(`layout.${key}.range`, was.range, now.range);
-    if (now.type !== undefined) said(`layout.${key}.type`, was.type, now.type);
+}
+
+export function markMoved(
+  spec: ChartSpec,
+  handle: MarkAt,
+  drag: PixelPoint,
+  frame: Frame,
+): ChartSpec {
+  const mark: PlotlyObject = markAt(spec, handle);
+  const move: typeof movedShape = handle.list === "annotations" ? movedAnnotation : movedShape;
+  return remarked(spec, handle, move(mark, drag, frame));
+}
+
+type Report = string[];
+
+function reportIfChanged(report: Report, what: string, was: unknown, current: unknown): void {
+  if (JSON.stringify(was) === JSON.stringify(current)) return;
+  const said: string = current === undefined ? "as Plotly chooses" : JSON.stringify(current);
+  report.push(`- ${what}: ${said}`);
+}
+
+type Versions = { before: ChartSpec; after: ChartSpec };
+
+function reportAxes(report: Report, { before, after }: Versions): void {
+  for (const key of Object.keys(after.layout ?? {}).filter((name) => /^[xy]axis\d*$/.test(name))) {
+    const was: PlotlyObject = axisOf(before, key);
+    const current: PlotlyObject = axisOf(after, key);
+    reportIfChanged(report, `layout.${key}.title`, axisTitle(before, key), axisTitle(after, key));
+    reportIfChanged(report, `layout.${key}.range`, was.range, current.range);
+    if (current.type !== undefined)
+      reportIfChanged(report, `layout.${key}.type`, was.type, current.type);
   }
-  b.data.forEach((now, i) => {
-    const was = a.data[i] ?? {};
-    const who = `trace "${was.name ?? i}"`;
-    said(`${who} name`, was.name, now.name);
-    said(`${who} colour`, obj(was.marker).color, obj(now.marker).color);
-    if (obj(now.marker).colors)
-      said(`${who} slice colours`, obj(was.marker).colors, obj(now.marker).colors);
-    if (lookOf(a, i) !== lookOf(b, i))
-      out.push(`- ${who}: drawn as ${LOOKS[lookOf(b, i) ?? "line"].toLowerCase()}`);
-    if (isHidden(a, i) !== isHidden(b, i))
-      out.push(`- ${who}: ${isHidden(b, i) ? "hidden (visible: legendonly)" : "shown"}`);
-  });
-  const { x, y } = obj(b.layout?.legend);
-  const from = obj(a.layout?.legend);
-  if (x !== from.x || y !== from.y)
-    out.push(`- layout.legend: moved to x ${Number(x).toFixed(2)}, y ${Number(y).toFixed(2)}`);
+}
+
+function reportTrace(report: Report, { before, after }: Versions, index: number): void {
+  const current: PlotlyObject = after.data[index];
+  const was: PlotlyObject = before.data[index] ?? {};
+  const who: string = `trace "${was.name ?? index}"`;
+  reportIfChanged(report, `${who} name`, was.name, current.name);
+  reportIfChanged(
+    report,
+    `${who} colour`,
+    objectOf(was.marker).color,
+    objectOf(current.marker).color,
+  );
+  if (objectOf(current.marker).colors)
+    reportIfChanged(
+      report,
+      `${who} slice colours`,
+      objectOf(was.marker).colors,
+      objectOf(current.marker).colors,
+    );
+  if (lookOf(before, index) !== lookOf(after, index))
+    report.push(`- ${who}: drawn as ${LOOKS[lookOf(after, index) ?? "line"].toLowerCase()}`);
+  if (isHidden(before, index) !== isHidden(after, index))
+    report.push(`- ${who}: ${isHidden(after, index) ? "hidden (visible: legendonly)" : "shown"}`);
+}
+
+function reportLegend(report: Report, { before, after }: Versions): void {
+  const { x, y } = objectOf(after.layout?.legend);
+  const previous: PlotlyObject = objectOf(before.layout?.legend);
+  if (x !== previous.x || y !== previous.y)
+    report.push(`- layout.legend: moved to x ${Number(x).toFixed(2)}, y ${Number(y).toFixed(2)}`);
+}
+
+function newIn(marks: PlotlyObject[], others: PlotlyObject[]): string[] {
+  const known: Set<string> = new Set(others.map((mark) => JSON.stringify(mark)));
+  return marks
+    .map((mark) => JSON.stringify(mark))
+    .filter((text: string): boolean => !known.has(text) && !text.includes('"type":"path"'));
+}
+
+function reportMarks(report: Report, { before, after }: Versions): void {
   for (const key of ["annotations", "shapes"]) {
-    const [was, now] = [list(a.layout?.[key]), list(b.layout?.[key])];
-    const news = (of: Obj[], than: Obj[]) => {
-      const old = new Set(than.map((m) => JSON.stringify(m)));
-      // a line drawn by hand is seen in the picture; as numbers it is only long
-      return of
-        .map((m) => JSON.stringify(m))
-        .filter((m) => !old.has(m) && !m.includes('"type":"path"'));
-    };
-    const [added, gone] = [news(now, was), news(was, now)];
-    if (added.length > 0) out.push(`- layout.${key}, with these: [${added.join(",")}]`);
-    if (gone.length > 0) out.push(`- layout.${key}, without: [${gone.join(",")}]`);
+    const was: PlotlyObject[] = objectsOf(before.layout?.[key]);
+    const current: PlotlyObject[] = objectsOf(after.layout?.[key]);
+    const added: string[] = newIn(current, was);
+    const gone: string[] = newIn(was, current);
+    if (added.length > 0) report.push(`- layout.${key}, with these: [${added.join(",")}]`);
+    if (gone.length > 0) report.push(`- layout.${key}, without: [${gone.join(",")}]`);
   }
-  return out.join("\n");
+}
+
+export function changesOf(before: ChartSpec, after: ChartSpec): string {
+  const report: Report = [];
+  const versions: Versions = { before, after };
+  reportIfChanged(report, "title", titleOf(before), titleOf(after));
+  reportAxes(report, versions);
+  for (const index of after.data.keys()) reportTrace(report, versions, index);
+  reportLegend(report, versions);
+  reportMarks(report, versions);
+  return report.join("\n");
 }

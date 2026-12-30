@@ -1,14 +1,9 @@
-// A small pure Markdown reader for the agents' prose: text in, a tree out; Markdown.tsx draws the tree as React
-// elements (never innerHTML). It reads what chat answers use: headings, paragraphs, **bold**, *italic*, ~~strike~~,
-// `code`, links, bare URLs, nested lists with task boxes, quotes, fenced code, GFM tables and rules. Raw HTML is text.
-
 export type Inline =
   | { t: "text"; v: string }
   | { t: "code"; v: string }
   | { t: "strong" | "em" | "del"; c: Inline[] }
   | { t: "link"; href: string; c: Inline[] }
   | { t: "image"; src: string; alt: string }
-  /** a page of the PDF asked about, put in by `cites.ts`; `near`: the words quoted near it */
   | { t: "page"; page: number; near: string[]; v: string };
 
 export type Align = "left" | "center" | "right" | null;
@@ -22,338 +17,440 @@ export type MarkdownBlock =
   | { t: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
   | { t: "hr" };
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/;
-const HR = /^ {0,3}([-*_])( *\1){2,} *$/;
-const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
-const ITEM = /^( *)([-*+]|\d{1,9}[.)])\s+(.*)$/;
-const DELIM_ROW = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
-export const SAFE_HREF = /^(https?:|mailto:)/i;
-/** What a link's or a picture's label is followed by: `(address "title")`. */
-const TARGET = /^\(\s*<?((?:[^\s()<>]|\([^\s()]*\))*)>?(?:\s+"[^"]*")?\s*\)/;
-const indentOf = (l: string) => l.length - l.trimStart().length;
+const FENCE: RegExp = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/;
+const RULE_LINE: RegExp = /^ {0,3}([-*_])( *\1){2,} *$/;
+const HEADING: RegExp = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
+const ITEM: RegExp = /^( *)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const DELIMITER_ROW: RegExp = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+const QUOTE: RegExp = /^ {0,3}>/;
+export const SAFE_HREF: RegExp = /^(https?:|mailto:)/i;
+const TARGET: RegExp = /^\(\s*<?((?:[^\s()<>]|\([^\s()]*\))*)>?(?:\s+"[^"]*")?\s*\)/;
+const indentOf = (line: string): number => line.length - line.trimStart().length;
 
-/** The blocks of a Markdown text (CRLF welcome). */
-export function parseMarkdown(md: string): MarkdownBlock[] {
-  return blocks(md.replace(/\r\n?/g, "\n").split("\n"));
-}
+const MAX_CACHED_TEXTS: number = 500;
+const parsed: Map<string, MarkdownBlock[]> = new Map<string, MarkdownBlock[]>();
 
-const isTableStart = (lines: string[], i: number) =>
-  lines[i].includes("|") &&
-  i + 1 < lines.length &&
-  lines[i + 1].includes("-") &&
-  DELIM_ROW.test(lines[i + 1]) &&
-  cells(lines[i + 1]).length === cells(lines[i]).length;
-
-/** Does this line begin a block of its own (so a paragraph ends before it)? */
-const startsBlock = (lines: string[], i: number) =>
-  FENCE.test(lines[i]) ||
-  HR.test(lines[i]) ||
-  HEADING.test(lines[i]) ||
-  /^ {0,3}>/.test(lines[i]) ||
-  ITEM.test(lines[i]) ||
-  isTableStart(lines, i);
-
-function blocks(lines: string[]): MarkdownBlock[] {
-  const out: MarkdownBlock[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
-    const fence = FENCE.exec(line);
-    if (fence) {
-      const mark = fence[1];
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !closes(lines[i], mark)) body.push(lines[i++]);
-      i++; // the closing fence (an unclosed one runs to the end)
-      out.push({ t: "code", lang: fence[2], v: body.join("\n") });
-      continue;
-    }
-    if (HR.test(line)) {
-      out.push({ t: "hr" });
-      i++;
-      continue;
-    }
-    const head = HEADING.exec(line);
-    if (head) {
-      out.push({ t: "heading", level: head[1].length, c: inline(head[2] ?? "") });
-      i++;
-      continue;
-    }
-    if (/^ {0,3}>/.test(line)) {
-      const body: string[] = [];
-      while (i < lines.length && /^ {0,3}>/.test(lines[i]))
-        body.push(lines[i++].replace(/^ {0,3}> ?/, ""));
-      out.push({ t: "quote", blocks: blocks(body) });
-      continue;
-    }
-    if (isTableStart(lines, i)) {
-      const align = cells(lines[i + 1]).map(alignOf);
-      const head = cells(lines[i]).map(inline);
-      const rows: Inline[][][] = [];
-      i += 2;
-      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
-        const row = cells(lines[i++]);
-        rows.push(align.map((_, k) => inline(row[k] ?? "")));
-      }
-      out.push({ t: "table", align, head, rows });
-      continue;
-    }
-    if (ITEM.test(line)) {
-      i = list(lines, i, out);
-      continue;
-    }
-    const para = [line];
-    i++;
-    while (i < lines.length && lines[i].trim() && !startsBlock(lines, i)) para.push(lines[i++]);
-    out.push({ t: "p", c: inline(para.map((l) => l.trim()).join("\n")) });
+export function parseMarkdown(markdown: string): MarkdownBlock[] {
+  const known: MarkdownBlock[] | undefined = parsed.get(markdown);
+  if (known) {
+    parsed.delete(markdown);
+    parsed.set(markdown, known);
+    return known;
   }
-  return out;
+  const tree: MarkdownBlock[] = blocksOf(markdown.replace(/\r\n?/g, "\n").split("\n"));
+  parsed.set(markdown, tree);
+  if (parsed.size > MAX_CACHED_TEXTS) parsed.delete(parsed.keys().next().value ?? markdown);
+  return tree;
 }
 
-const closes = (line: string, mark: string) => {
-  const t = line.trim();
-  return t.length >= mark.length && t === mark[0].repeat(t.length) && /^ {0,3}\S/.test(line);
+const isTableStart = (lines: string[], position: number): boolean =>
+  lines[position].includes("|") &&
+  position + 1 < lines.length &&
+  lines[position + 1].includes("-") &&
+  DELIMITER_ROW.test(lines[position + 1]) &&
+  cellsOf(lines[position + 1]).length === cellsOf(lines[position]).length;
+
+const startsBlock = (lines: string[], position: number): boolean =>
+  [FENCE, RULE_LINE, HEADING, QUOTE, ITEM].some((pattern) => pattern.test(lines[position])) ||
+  isTableStart(lines, position);
+
+type BlockRead = { block: MarkdownBlock; next: number };
+type BlockReader = (lines: string[], position: number) => BlockRead | null;
+
+const closesFence = (line: string, mark: string): boolean => {
+  const trimmed: string = line.trim();
+  return (
+    trimmed.length >= mark.length &&
+    trimmed === mark[0].repeat(trimmed.length) &&
+    /^ {0,3}\S/.test(line)
+  );
 };
 
-/** One list starting at `lines[i]`; pushes it to `out` and returns the index after it. */
-function list(lines: string[], from: number, out: MarkdownBlock[]): number {
-  const first = ITEM.exec(lines[from]) as RegExpExecArray;
-  const ind = first[1].length;
-  const ordered = /\d/.test(first[2]);
-  const items: ListItem[] = [];
-  let i = from;
-  while (i < lines.length) {
-    const m = ITEM.exec(lines[i]);
-    if (!m || m[1].length !== ind || /\d/.test(m[2]) !== ordered) break;
-    const body = [m[3]];
-    i++;
-    // what belongs to the item: lines indented deeper, also past blank lines when an indented line follows
-    for (;;) {
-      let j = i;
-      while (j < lines.length && !lines[j].trim()) j++;
-      if (j >= lines.length || indentOf(lines[j]) <= ind) break;
-      while (i < j) body.push(lines[i++]);
-      body.push(lines[i++]);
-    }
-    const dedent = Math.min(
-      ...body
-        .slice(1)
-        .filter((l) => l.trim())
-        .map(indentOf),
-      Infinity,
-    );
-    const rest = body.slice(1).map((l) => (l.trim() ? l.slice(dedent) : ""));
-    const task = /^\[( |x|X)\]\s+(.*)$/.exec(body[0]);
-    const inner = blocks([task ? task[2] : body[0], ...rest]);
-    // the item's own first paragraph is its text; what follows (nested lists, code) stays blocks
-    const top = inner[0];
-    const lead = top?.t === "p" ? top.c : [];
-    if (top?.t === "p") inner.shift();
-    items.push({ check: task ? task[1] !== " " : null, c: lead, blocks: inner });
-    // a blank line between items belongs to the list; anything else ends it
-    let j = i;
-    while (j < lines.length && !lines[j].trim()) j++;
-    const next = j < lines.length ? ITEM.exec(lines[j]) : null;
-    if (next && next[1].length === ind && /\d/.test(next[2]) === ordered) i = j;
-  }
-  out.push({ t: "list", ordered, start: ordered ? Number.parseInt(first[2], 10) : 1, items });
-  return i;
-}
+const readFence: BlockReader = (lines: string[], position: number): BlockRead | null => {
+  const fence: RegExpExecArray | null = FENCE.exec(lines[position]);
+  if (!fence) return null;
+  let end: number = position + 1;
+  while (end < lines.length && !closesFence(lines[end], fence[1])) end++;
+  const body: string = lines.slice(position + 1, end).join("\n");
+  return { block: { t: "code", lang: fence[2], v: body }, next: end + 1 };
+};
 
-/** The cells of a table row: split on the pipes that are not escaped, without the edge pipes. */
-function cells(line: string): string[] {
-  let t = line.trim();
-  if (t.startsWith("|")) t = t.slice(1);
-  if (t.endsWith("|") && !t.endsWith("\\|")) t = t.slice(0, -1);
-  return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
-}
+const readRule: BlockReader = (lines: string[], position: number): BlockRead | null =>
+  RULE_LINE.test(lines[position]) ? { block: { t: "hr" }, next: position + 1 } : null;
 
-function alignOf(c: string): Align {
-  const l = c.startsWith(":");
-  const r = c.endsWith(":");
-  return l && r ? "center" : r ? "right" : l ? "left" : null;
-}
-
-// ---- inline ----
-
-const PUNCT = /[!-/:-@[-`{-~]/;
-const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
-const isSpace = (c: string | undefined) => c === undefined || /\s/.test(c);
-
-/** Where the code span that opens at `i` closes (a backtick run of the same length), or -1. */
-function codeEnd(s: string, i: number, n: number): number {
-  for (let j = s.indexOf("`", i + n); j !== -1; ) {
-    let k = j;
-    while (s[k] === "`") k++;
-    if (k - j === n) return j;
-    j = s.indexOf("`", k);
-  }
-  return -1;
-}
-
-/** The closing `delim` of an emphasis opened before `from`: skips code spans, escapes and longer runs. */
-function closeOf(s: string, from: number, delim: string): number {
-  const ch = delim[0];
-  for (let j = from; j < s.length; j++) {
-    if (s[j] === "\\") j++;
-    else if (s[j] === "`") {
-      let n = 1;
-      while (s[j + n] === "`") n++;
-      const end = codeEnd(s, j, n);
-      j = end === -1 ? j + n - 1 : end + n - 1;
-    } else if (s[j] === ch) {
-      let n = 1;
-      while (s[j + n] === ch) n++;
-      const ok =
-        n === delim.length && j > from && !isSpace(s[j - 1]) && (ch !== "_" || !isWord(s[j + n]));
-      if (ok) return j;
-      j += n - 1;
-    }
-  }
-  return -1;
-}
-
-/** The `]` that closes the `[` at `i`, or -1. */
-function bracketEnd(s: string, i: number): number {
-  for (let depth = 0, j = i; j < s.length; j++) {
-    if (s[j] === "\\") j++;
-    else if (s[j] === "[") depth++;
-    else if (s[j] === "]" && --depth === 0) return j;
-  }
-  return -1;
-}
-
-/** The inline nodes of a line of text. */
-export function inline(s: string): Inline[] {
-  const out: Inline[] = [];
-  let buf = "";
-  const flush = () => {
-    if (buf) out.push({ t: "text", v: buf });
-    buf = "";
+const readHeading: BlockReader = (lines: string[], position: number): BlockRead | null => {
+  const heading: RegExpExecArray | null = HEADING.exec(lines[position]);
+  if (!heading) return null;
+  const block: MarkdownBlock = {
+    t: "heading",
+    level: heading[1].length,
+    c: inline(heading[2] ?? ""),
   };
-  for (let i = 0; i < s.length; ) {
-    const c = s[i];
-    if (c === "\\" && i + 1 < s.length && PUNCT.test(s[i + 1])) {
-      buf += s[i + 1];
-      i += 2;
-    } else if (c === "`") {
-      let n = 1;
-      while (s[i + n] === "`") n++;
-      const end = codeEnd(s, i, n);
-      if (end === -1) {
-        buf += "`".repeat(n);
-        i += n;
-        continue;
-      }
-      let v = s.slice(i + n, end);
-      if (v.length > 2 && v.startsWith(" ") && v.endsWith(" ")) v = v.slice(1, -1);
-      flush();
-      out.push({ t: "code", v });
-      i = end + n;
-    } else if (c === "!" && s[i + 1] === "[") {
-      const close = bracketEnd(s, i + 1);
-      const m = close === -1 ? null : TARGET.exec(s.slice(close + 1));
-      if (close === -1 || !m) {
-        buf += c;
-        i++;
-        continue;
-      }
-      flush();
-      out.push({ t: "image", src: m[1], alt: inlineText(inline(s.slice(i + 2, close))) });
-      i = close + 1 + m[0].length;
-    } else if (c === "[") {
-      const close = bracketEnd(s, i);
-      const m = close === -1 ? null : TARGET.exec(s.slice(close + 1));
-      if (close === -1 || !m) {
-        buf += c;
-        i++;
-        continue;
-      }
-      flush();
-      const c2 = inline(s.slice(i + 1, close));
-      // a link nobody should follow (javascript:, data:, a relative path) is just its label
-      if (SAFE_HREF.test(m[1])) out.push({ t: "link", href: m[1], c: c2 });
-      else out.push(...c2);
-      i = close + 1 + m[0].length;
-    } else if (c === "<" && /^<https?:\/\/[^\s<>]+>/i.test(s.slice(i))) {
-      const url = (/^<([^>]+)>/.exec(s.slice(i)) as RegExpExecArray)[1];
-      flush();
-      out.push({ t: "link", href: url, c: [{ t: "text", v: url }] });
-      i += url.length + 2;
-    } else if (
-      (c === "h" || c === "H") &&
-      /^https?:\/\//i.test(s.slice(i, i + 8)) &&
-      !isWord(s[i - 1])
-    ) {
-      let url = /^\S+/.exec(s.slice(i))?.[0] as string;
-      url = url.replace(/[<>*_~]+$|[.,;:!?'"]+$/g, "");
-      for (; url.endsWith(")") && occurrences(url, ")") > occurrences(url, "("); )
-        url = url.slice(0, -1);
-      flush();
-      out.push({ t: "link", href: url, c: [{ t: "text", v: url }] });
-      i += url.length;
-    } else if (c === "*" || c === "_" || c === "~") {
-      let n = 1;
-      while (s[i + n] === c) n++;
-      const delim = c === "~" ? (n >= 2 ? "~~" : "") : c.repeat(Math.min(n, 3));
-      const start = i + delim.length;
-      const end = delim ? closeOf(s, start, delim) : -1;
-      const opens = !isSpace(s[start]) && (c !== "_" || !isWord(s[i - 1]));
-      if (!delim || !opens || end === -1) {
-        buf += c.repeat(n);
-        i += n;
-        continue;
-      }
-      flush();
-      const kids = inline(s.slice(start, end));
-      if (delim === "***") out.push({ t: "strong", c: [{ t: "em", c: kids }] });
-      else out.push({ t: delim === "~~" ? "del" : delim.length === 2 ? "strong" : "em", c: kids });
-      i = end + delim.length;
-    } else {
-      buf += c;
-      i++;
+  return { block, next: position + 1 };
+};
+
+const readQuote: BlockReader = (lines: string[], position: number): BlockRead | null => {
+  if (!QUOTE.test(lines[position])) return null;
+  const body: string[] = [];
+  let next: number = position;
+  while (next < lines.length && QUOTE.test(lines[next]))
+    body.push(lines[next++].replace(/^ {0,3}> ?/, ""));
+  return { block: { t: "quote", blocks: blocksOf(body) }, next };
+};
+
+const readTable: BlockReader = (lines: string[], position: number): BlockRead | null => {
+  if (!isTableStart(lines, position)) return null;
+  const align: Align[] = cellsOf(lines[position + 1]).map(alignOf);
+  const head: Inline[][] = cellsOf(lines[position]).map(inline);
+  const rows: Inline[][][] = [];
+  let next: number = position + 2;
+  while (next < lines.length && lines[next].trim() && lines[next].includes("|")) {
+    const row: string[] = cellsOf(lines[next++]);
+    rows.push(align.map((_, column) => inline(row[column] ?? "")));
+  }
+  return { block: { t: "table", align, head, rows }, next };
+};
+
+const readList: BlockReader = (lines: string[], position: number): BlockRead | null =>
+  ITEM.test(lines[position]) ? listAt(lines, position) : null;
+
+const readParagraph = (lines: string[], position: number): BlockRead => {
+  const paragraph: string[] = [lines[position]];
+  let next: number = position + 1;
+  while (next < lines.length && lines[next].trim() && !startsBlock(lines, next))
+    paragraph.push(lines[next++]);
+  const text: string = paragraph.map((line) => line.trim()).join("\n");
+  return { block: { t: "p", c: inline(text) }, next };
+};
+
+const BLOCK_READERS: readonly BlockReader[] = [
+  readFence,
+  readRule,
+  readHeading,
+  readQuote,
+  readTable,
+  readList,
+];
+
+function readBlock(lines: string[], position: number): BlockRead {
+  for (const reader of BLOCK_READERS) {
+    const read: BlockRead | null = reader(lines, position);
+    if (read) return read;
+  }
+  return readParagraph(lines, position);
+}
+
+function blocksOf(lines: string[]): MarkdownBlock[] {
+  const blocks: MarkdownBlock[] = [];
+  let position: number = 0;
+  while (position < lines.length) {
+    if (!lines[position].trim()) {
+      position++;
+      continue;
     }
+    const { block, next } = readBlock(lines, position);
+    blocks.push(block);
+    position = next;
+  }
+  return blocks;
+}
+
+type ListShape = { indent: number; ordered: boolean };
+
+function nextFilled(lines: string[], from: number): number {
+  let position: number = from;
+  while (position < lines.length && !lines[position].trim()) position++;
+  return position;
+}
+
+function itemMarker(line: string, { indent, ordered }: ListShape): RegExpExecArray | null {
+  const marker: RegExpExecArray | null = ITEM.exec(line);
+  const isSibling: boolean =
+    !!marker && marker[1].length === indent && /\d/.test(marker[2]) === ordered;
+  return isSibling ? marker : null;
+}
+
+type ItemBody = { body: string[]; next: number };
+
+function itemBody(lines: string[], position: number, first: string, indent: number): ItemBody {
+  const body: string[] = [first];
+  let next: number = position + 1;
+  for (;;) {
+    const filled: number = nextFilled(lines, next);
+    if (filled >= lines.length || indentOf(lines[filled]) <= indent) break;
+    while (next <= filled) body.push(lines[next++]);
+  }
+  return { body, next };
+}
+
+function listItem(body: readonly string[]): ListItem {
+  const tail: string[] = body.slice(1);
+  const dedent: number = Math.min(
+    ...tail.filter((line) => line.trim()).map(indentOf),
+    Number.POSITIVE_INFINITY,
+  );
+  const rest: string[] = tail.map((line) => (line.trim() ? line.slice(dedent) : ""));
+  const task: RegExpExecArray | null = /^\[( |x|X)\]\s+(.*)$/.exec(body[0]);
+  const inner: MarkdownBlock[] = blocksOf([task ? task[2] : body[0], ...rest]);
+  const top: MarkdownBlock | undefined = inner[0];
+  const lead: Inline[] = top?.t === "p" ? top.c : [];
+  if (top?.t === "p") inner.shift();
+  return { check: task ? task[1] !== " " : null, c: lead, blocks: inner };
+}
+
+function listAt(lines: string[], from: number): BlockRead {
+  const first: RegExpExecArray = ITEM.exec(lines[from]) as RegExpExecArray;
+  const shape: ListShape = { indent: first[1].length, ordered: /\d/.test(first[2]) };
+  const items: ListItem[] = [];
+  let position: number = from;
+  while (position < lines.length) {
+    const marker: RegExpExecArray | null = itemMarker(lines[position], shape);
+    if (!marker) break;
+    const { body, next } = itemBody(lines, position, marker[3], shape.indent);
+    items.push(listItem(body));
+    const filled: number = nextFilled(lines, next);
+    const hasSibling: boolean = filled < lines.length && !!itemMarker(lines[filled], shape);
+    position = hasSibling ? filled : next;
+  }
+  const start: number = shape.ordered ? Number.parseInt(first[2], 10) : 1;
+  return { block: { t: "list", ordered: shape.ordered, start, items }, next: position };
+}
+
+function cellsOf(line: string): string[] {
+  let text: string = line.trim();
+  if (text.startsWith("|")) text = text.slice(1);
+  if (text.endsWith("|") && !text.endsWith("\\|")) text = text.slice(0, -1);
+  return text.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+}
+
+function alignOf(cell: string): Align {
+  const left: boolean = cell.startsWith(":");
+  const right: boolean = cell.endsWith(":");
+  if (left && right) return "center";
+  if (right) return "right";
+  return left ? "left" : null;
+}
+
+const PUNCTUATION: RegExp = /[!-/:-@[-`{-~]/;
+const isWord = (char: string | undefined): boolean =>
+  char !== undefined && /[\p{L}\p{N}]/u.test(char);
+const isSpace = (char: string | undefined): boolean => char === undefined || /\s/.test(char);
+
+function runLength(text: string, position: number): number {
+  let end: number = position + 1;
+  while (text[end] === text[position]) end++;
+  return end - position;
+}
+
+function codeEnd(text: string, position: number, ticks: number): number {
+  for (let found: number = text.indexOf("`", position + ticks); found !== -1; ) {
+    const length: number = runLength(text, found);
+    if (length === ticks) return found;
+    found = text.indexOf("`", found + length);
+  }
+  return -1;
+}
+
+type Delimiter = { from: number; mark: string };
+
+function closesAt(
+  text: string,
+  position: number,
+  length: number,
+  { from, mark }: Delimiter,
+): boolean {
+  if (length !== mark.length || position <= from || isSpace(text[position - 1])) return false;
+  return mark[0] !== "_" || !isWord(text[position + length]);
+}
+
+function skipCode(text: string, position: number): number {
+  const ticks: number = runLength(text, position);
+  const end: number = codeEnd(text, position, ticks);
+  return (end === -1 ? position : end) + ticks - 1;
+}
+
+function closeOf(text: string, delimiter: Delimiter): number {
+  const char: string = delimiter.mark[0];
+  for (let position: number = delimiter.from; position < text.length; position++) {
+    if (text[position] === "\\") position++;
+    else if (text[position] === "`") position = skipCode(text, position);
+    else if (text[position] === char) {
+      const length: number = runLength(text, position);
+      if (closesAt(text, position, length, delimiter)) return position;
+      position += length - 1;
+    }
+  }
+  return -1;
+}
+
+function bracketEnd(text: string, open: number): number {
+  for (let depth: number = 0, position: number = open; position < text.length; position++) {
+    if (text[position] === "\\") position++;
+    else if (text[position] === "[") depth++;
+    else if (text[position] === "]" && --depth === 0) return position;
+  }
+  return -1;
+}
+
+type Step = { end: number; nodes?: Inline[]; literal?: string };
+type InlineReader = (text: string, position: number) => Step | null;
+
+const readEscape: InlineReader = (text: string, position: number): Step | null =>
+  position + 1 < text.length && PUNCTUATION.test(text[position + 1])
+    ? { end: position + 2, literal: text[position + 1] }
+    : null;
+
+const readCodeSpan: InlineReader = (text: string, position: number): Step | null => {
+  const ticks: number = runLength(text, position);
+  const end: number = codeEnd(text, position, ticks);
+  if (end === -1) return { end: position + ticks, literal: "`".repeat(ticks) };
+  let code: string = text.slice(position + ticks, end);
+  if (code.length > 2 && code.startsWith(" ") && code.endsWith(" ")) code = code.slice(1, -1);
+  return { end: end + ticks, nodes: [{ t: "code", v: code }] };
+};
+
+type Labelled = { label: string; address: string; end: number };
+
+function labelledAt(text: string, open: number): Labelled | null {
+  const close: number = bracketEnd(text, open);
+  const target: RegExpExecArray | null = close === -1 ? null : TARGET.exec(text.slice(close + 1));
+  if (!target) return null;
+  return {
+    label: text.slice(open + 1, close),
+    address: target[1],
+    end: close + 1 + target[0].length,
+  };
+}
+
+const readImage: InlineReader = (text: string, position: number): Step | null => {
+  const image: Labelled | null = text[position + 1] === "[" ? labelledAt(text, position + 1) : null;
+  if (!image) return null;
+  const alt: string = inlineText(inline(image.label));
+  return { end: image.end, nodes: [{ t: "image", src: image.address, alt }] };
+};
+
+const readLink: InlineReader = (text: string, position: number): Step | null => {
+  const link: Labelled | null = labelledAt(text, position);
+  if (!link) return null;
+  const label: Inline[] = inline(link.label);
+  const nodes: Inline[] = SAFE_HREF.test(link.address)
+    ? [{ t: "link", href: link.address, c: label }]
+    : label;
+  return { end: link.end, nodes };
+};
+
+const linkTo = (url: string): Inline => ({ t: "link", href: url, c: [{ t: "text", v: url }] });
+
+const ANGLE_URL: RegExp = /<(https?:\/\/[^\s<>]+)>/iy;
+const BARE_URL_START: RegExp = /https?:\/\//iy;
+const BARE_URL: RegExp = /\S+/y;
+
+const readAngleUrl: InlineReader = (text: string, position: number): Step | null => {
+  ANGLE_URL.lastIndex = position;
+  const match: RegExpExecArray | null = ANGLE_URL.exec(text);
+  return match ? { end: ANGLE_URL.lastIndex, nodes: [linkTo(match[1])] } : null;
+};
+
+const occurrences = (text: string, char: string): number => text.split(char).length - 1;
+
+const readBareUrl: InlineReader = (text: string, position: number): Step | null => {
+  BARE_URL_START.lastIndex = position;
+  if (!BARE_URL_START.test(text) || isWord(text[position - 1])) return null;
+  BARE_URL.lastIndex = position;
+  let url: string = (BARE_URL.exec(text)?.[0] ?? "").replace(/[<>*_~]+$|[.,;:!?'"]+$/g, "");
+  while (url.endsWith(")") && occurrences(url, ")") > occurrences(url, "(")) url = url.slice(0, -1);
+  return { end: position + url.length, nodes: [linkTo(url)] };
+};
+
+const MAX_EMPHASIS_RUN: number = 3;
+
+function emphasisMark(char: string, length: number): string {
+  if (char !== "~") return char.repeat(Math.min(length, MAX_EMPHASIS_RUN));
+  return length >= 2 ? "~~" : "";
+}
+
+function emphasis(mark: string, children: Inline[]): Inline {
+  if (mark === "***") return { t: "strong", c: [{ t: "em", c: children }] };
+  if (mark === "~~") return { t: "del", c: children };
+  return { t: mark.length === 2 ? "strong" : "em", c: children };
+}
+
+const readEmphasis: InlineReader = (text: string, position: number): Step | null => {
+  const char: string = text[position];
+  const length: number = runLength(text, position);
+  const literal: Step = { end: position + length, literal: char.repeat(length) };
+  const mark: string = emphasisMark(char, length);
+  const start: number = position + mark.length;
+  const opens: boolean = !isSpace(text[start]) && (char !== "_" || !isWord(text[position - 1]));
+  if (!mark || !opens) return literal;
+  const end: number = closeOf(text, { from: start, mark });
+  if (end === -1) return literal;
+  return { end: end + mark.length, nodes: [emphasis(mark, inline(text.slice(start, end)))] };
+};
+
+const INLINE_READERS: Record<string, InlineReader> = {
+  "\\": readEscape,
+  "`": readCodeSpan,
+  "!": readImage,
+  "[": readLink,
+  "<": readAngleUrl,
+  h: readBareUrl,
+  H: readBareUrl,
+  "*": readEmphasis,
+  _: readEmphasis,
+  "~": readEmphasis,
+};
+
+export function inline(text: string): Inline[] {
+  const nodes: Inline[] = [];
+  let pending: string = "";
+  const flush = (): void => {
+    if (pending) nodes.push({ t: "text", v: pending });
+    pending = "";
+  };
+  for (let position: number = 0; position < text.length; ) {
+    const char: string = text[position];
+    const step: Step | null = Object.hasOwn(INLINE_READERS, char)
+      ? INLINE_READERS[char](text, position)
+      : null;
+    if (step?.nodes) {
+      flush();
+      nodes.push(...step.nodes);
+    } else pending += step?.literal ?? char;
+    position = step?.end ?? position + 1;
   }
   flush();
-  return out;
+  return nodes;
 }
 
-const occurrences = (s: string, ch: string) => s.split(ch).length - 1;
+function inlineWords(node: Inline): string {
+  switch (node.t) {
+    case "text":
+    case "code":
+    case "page":
+      return node.v;
+    case "image":
+      return node.alt;
+    case "link":
+      return "";
+    default:
+      return inlineText(node.c);
+  }
+}
 
-/** The words of inline nodes, without a link's label. */
-export const inlineText = (nodes: Inline[]): string =>
-  nodes
-    .map((n) =>
-      n.t === "text" || n.t === "code" || n.t === "page"
-        ? n.v
-        : n.t === "image"
-          ? n.alt
-          : n.t === "link"
-            ? ""
-            : inlineText(n.c),
-    )
-    .join("");
+export const inlineText = (nodes: Inline[]): string => nodes.map(inlineWords).join("");
 
-/**
- * Where a link goes, when its words do not say: the host of `href` unless the label names it (a
- * bare address does, being its own label), so `[github.com/acme](https://evil.example)` shows
- * `evil.example` after it and `[the PR](https://github.com/acme/pull/1)` shows `github.com`.
- * A label counts as naming a host only as a whole name (`notgithub.com` and
- * `github.com.evil.example` do not name `github.com`). A `mailto:` has no host: nothing.
- */
 export function linkHost(href: string, label: Inline[]): string | null {
   let host: string;
   try {
-    const url = new URL(href);
+    const url: URL = new URL(href);
     if (!/^https?:$/.test(url.protocol)) return null;
     host = url.hostname.replace(/\.$/, "").toLowerCase();
   } catch {
     return null;
   }
-  const names = new RegExp(`(?<![\\w-])${host.replace(/[.[\]]/g, "\\$&")}(?![\\w-]|\\.\\w)`);
+  const names: RegExp = new RegExp(
+    `(?<![\\w-])${host.replace(/[.[\]]/g, "\\$&")}(?![\\w-]|\\.\\w)`,
+  );
   return names.test(inlineText(label).toLowerCase()) ? null : host;
 }

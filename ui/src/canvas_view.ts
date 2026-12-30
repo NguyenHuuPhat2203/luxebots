@@ -1,138 +1,134 @@
-// What the Canvas pane shows and how a figure is zoomed: pure, no React and no DOM, so node checks it (tests/ui/canvas_view.test.ts).
 import type { ChannelMessage, FigureVersion } from "../../src/core/wire.ts";
-import { askText, type Intent } from "./ask_text.ts";
+import { askText, type Intent, type MarkedSpot } from "./ask_text.ts";
 import type { Picked } from "./chart.ts";
 
-/** The versions of one figure, the oldest first. */
 export type Stack = { key: string; versions: FigureVersion[]; last: FigureVersion };
 
-/** The figures (newest first, as the server lists them) as stacks, the one that changed last first. `chat` null: every
- *  chat's; a figure of no chat (its feature has none) is shown in each. */
 export function stacks(figures: readonly FigureVersion[], chat: string | null): Stack[] {
-  const out = new Map<string, Stack>();
-  for (const f of figures) {
-    if (chat !== null && (f.chat ?? chat) !== chat) continue;
-    const key = `${f.chat ?? ""}|${f.of}`;
-    const s = out.get(key);
-    if (s) s.versions.unshift(f);
-    else out.set(key, { key, versions: [f], last: f });
+  const byKey: Map<string, Stack> = new Map<string, Stack>();
+  for (const figure of figures) {
+    if (chat !== null && (figure.chat ?? chat) !== chat) continue;
+    const key: string = `${figure.chat ?? ""}|${figure.of}`;
+    const stack: Stack | undefined = byKey.get(key);
+    if (stack) stack.versions.unshift(figure);
+    else byKey.set(key, { key, versions: [figure], last: figure });
   }
-  return [...out.values()];
+  return [...byKey.values()];
 }
 
-/** Whether `m` may have put a figure on the Canvas: a turn ended (its pictures are taken then), a feature moved on, or a tool
- *  showed one or took a screenshot. */
-export const touchesCanvas = (m: ChannelMessage): boolean =>
-  (m.type === "turn" && !m.running) ||
-  m.type === "state" ||
-  (m.type === "trace" &&
-    m.kind === "tool_result" &&
-    (m.tool === "show_figure" || m.tool === "browser_shot"));
+export const touchesCanvas = (message: ChannelMessage): boolean =>
+  (message.type === "turn" && !message.running) ||
+  message.type === "state" ||
+  (message.type === "trace" &&
+    message.kind === "tool_result" &&
+    (message.tool === "show_figure" || message.tool === "browser_shot"));
 
-/** The address of the figure a `show_figure` call answered with, or null: it was refused, or its answer is of another build. */
 export function shownBy(answer: string): string | null {
-  const name = /\(([0-9a-f]+\.[a-z]+)\)$/.exec(answer.trim())?.[1];
+  const name: string | undefined = /\(([0-9a-f]+\.[a-z]+)\)$/.exec(answer.trim())?.[1];
   return name ? `/api/canvas/${name}` : null;
 }
 
 export type Size = { w: number; h: number };
-/** A point of a picture, as shares of its width and height, so it stands at the same place at every zoom and in every size. */
 export type Spot = { x: number; y: number };
-/** What of a picture is seen: `zoom` over the size that fits its box, and the point in the middle of the box. Two pictures
- *  with one view show the same part, whatever their sizes. */
 export type Look = { zoom: number; at: Spot };
 
 export const WHOLE: Look = { zoom: 1, at: { x: 0.5, y: 0.5 } };
-const MAX_ZOOM = 40;
-const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const MAX_ZOOM: number = 40;
+const FIT_SHARE_OF_BOX: number = 0.94;
+const clamp = (value: number, lowest: number, highest: number): number =>
+  Math.min(highest, Math.max(lowest, value));
 
-/** Screen pixels per pixel of the picture: `zoom` 1 is the whole picture inside the box, with a margin. */
-export const scaleOf = (pic: Size, box: Size, zoom: number) =>
-  Math.min((box.w * 0.94) / pic.w, (box.h * 0.94) / pic.h) * zoom;
+export const scaleOf = (picture: Size, box: Size, zoom: number): number =>
+  Math.min((box.w * FIT_SHARE_OF_BOX) / picture.w, (box.h * FIT_SHARE_OF_BOX) / picture.h) * zoom;
 
-/** Where the point `s` of the picture is in the box, in pixels. */
-export function toBox(s: Spot, look: Look, pic: Size, box: Size): { x: number; y: number } {
-  const k = scaleOf(pic, box, look.zoom);
+export function toBox(spot: Spot, look: Look, picture: Size, box: Size): { x: number; y: number } {
+  const scale: number = scaleOf(picture, box, look.zoom);
   return {
-    x: box.w / 2 + (s.x - look.at.x) * pic.w * k,
-    y: box.h / 2 + (s.y - look.at.y) * pic.h * k,
+    x: box.w / 2 + (spot.x - look.at.x) * picture.w * scale,
+    y: box.h / 2 + (spot.y - look.at.y) * picture.h * scale,
   };
 }
 
-/** The point of the picture under the pixel `p` of the box; null: beside the picture. */
-export function toSpot(p: { x: number; y: number }, look: Look, pic: Size, box: Size): Spot | null {
-  const k = scaleOf(pic, box, look.zoom);
-  const x = look.at.x + (p.x - box.w / 2) / (pic.w * k);
-  const y = look.at.y + (p.y - box.h / 2) / (pic.h * k);
+export function toSpot(
+  pixel: { x: number; y: number },
+  look: Look,
+  picture: Size,
+  box: Size,
+): Spot | null {
+  const scale: number = scaleOf(picture, box, look.zoom);
+  const x: number = look.at.x + (pixel.x - box.w / 2) / (picture.w * scale);
+  const y: number = look.at.y + (pixel.y - box.h / 2) / (picture.h * scale);
   return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
 }
 
-/** `look` moved so the picture follows a drag of `d` pixels; its middle never leaves the picture. */
-export function panned(look: Look, d: { x: number; y: number }, pic: Size, box: Size): Look {
-  const k = scaleOf(pic, box, look.zoom);
+export function panned(look: Look, drag: { x: number; y: number }, picture: Size, box: Size): Look {
+  const scale: number = scaleOf(picture, box, look.zoom);
   return {
     zoom: look.zoom,
     at: {
-      x: clamp(look.at.x - d.x / (pic.w * k), 0, 1),
-      y: clamp(look.at.y - d.y / (pic.h * k), 0, 1),
+      x: clamp(look.at.x - drag.x / (picture.w * scale), 0, 1),
+      y: clamp(look.at.y - drag.y / (picture.h * scale), 0, 1),
     },
   };
 }
 
-/** `look` zoomed by `by`, the point of the picture under the pixel `p` staying there (none: the middle). */
 export function zoomed(
   look: Look,
-  by: number,
-  pic: Size,
+  factor: number,
+  picture: Size,
   box: Size,
-  p = { x: box.w / 2, y: box.h / 2 },
+  pixel: { x: number; y: number } = { x: box.w / 2, y: box.h / 2 },
 ): Look {
-  const zoom = clamp(look.zoom * by, 1, MAX_ZOOM);
-  const k = scaleOf(pic, box, look.zoom);
-  const part = 1 - look.zoom / zoom; // how far the middle moves towards the point
+  const zoom: number = clamp(look.zoom * factor, 1, MAX_ZOOM);
+  const scale: number = scaleOf(picture, box, look.zoom);
+  const shiftShare: number = 1 - look.zoom / zoom;
   return {
     zoom,
     at: {
-      x: clamp(look.at.x + ((p.x - box.w / 2) / (pic.w * k)) * part, 0, 1),
-      y: clamp(look.at.y + ((p.y - box.h / 2) / (pic.h * k)) * part, 0, 1),
+      x: clamp(look.at.x + ((pixel.x - box.w / 2) / (picture.w * scale)) * shiftShare, 0, 1),
+      y: clamp(look.at.y + ((pixel.y - box.h / 2) / (picture.h * scale)) * shiftShare, 0, 1),
     },
   };
 }
 
-/** What the human wrote on a figure: at a point of the picture, on what they picked in a chart, or (neither) about the whole of it. */
 export type FigureNote = { id: string; at: Spot | null; pick?: Picked; text: string };
 
-const percent = (n: number) => `${Math.round(n * 100)}%`;
+const percent = (share: number): string => `${Math.round(share * 100)}%`;
 
-/** What the notes on `f` ask, as a message to its agent, with what the figure was made from; the marked picture goes with it,
- *  a number where each note stands. `version` null: a picture or a PDF of the project, opened as a file. */
+function whereOf(note: FigureNote): string {
+  if (note.pick) return note.pick.words;
+  if (!note.at) return "";
+  return `${percent(note.at.x)} from the left, ${percent(note.at.y)} from the top`;
+}
+
+function subjectOf(figure: FigureVersion, version: number | null): string {
+  if (version === null) return `the ${figure.kind === "pdf" ? "PDF" : "picture"} ${figure.file}`;
+  return `the figure ${figure.file ?? `"${figure.title}"`}, version ${version}`;
+}
+
+function originOf(figure: FigureVersion): string {
+  const made: string = [
+    figure.script && `by ${figure.script}`,
+    figure.data.length > 0 && `from ${figure.data.join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return [
+    made && `The figure was made ${made}.`,
+    figure.hand !== null && "I changed this version by hand: keep my changes.",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export function notesText(
-  f: FigureVersion,
+  figure: FigureVersion,
   version: number | null,
   notes: readonly FigureNote[],
   intent: Intent = "change",
 ): string {
-  const marks = notes.map((n) => ({
-    where:
-      n.pick?.words ??
-      (n.at ? `${percent(n.at.x)} from the left, ${percent(n.at.y)} from the top` : ""),
-    text: n.text,
-  }));
-  const made = [f.script && `by ${f.script}`, f.data.length > 0 && `from ${f.data.join(", ")}`]
-    .filter(Boolean)
-    .join(" ");
-  return askText(
-    intent,
-    version === null
-      ? `the ${f.kind === "pdf" ? "PDF" : "picture"} ${f.file}`
-      : `the figure ${f.file ?? `"${f.title}"`}, version ${version}`,
-    marks,
-    [
-      made && `The figure was made ${made}.`,
-      // what it was is told by show_figure, when the agent draws over it
-      f.hand !== null && "I changed this version by hand: keep my changes.",
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
+  const marks: MarkedSpot[] = notes.map(
+    (note: FigureNote): MarkedSpot => ({ where: whereOf(note), text: note.text }),
   );
+  return askText(intent, subjectOf(figure, version), marks, originOf(figure));
 }
