@@ -4,7 +4,7 @@ import { request } from "node:http";
 import path from "node:path";
 import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
+import { type BrainRequest, newBrainResult, Role } from "../src/core/domain.ts";
 import { homeDir } from "../src/core/home.ts";
 import { Users } from "../src/core/users.ts";
 import type { StatusBody } from "../src/core/wire.ts";
@@ -12,25 +12,16 @@ import { Inbox } from "../src/mail/inbox.ts";
 import type { ChatBridge } from "../src/server/chat_apps/chat_bridge.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
-import type { Json } from "../src/std/values.ts";
 import {
   companyApp,
+  eventually,
   FakeAuth,
+  freshHome,
   personalApp,
   startServer,
   temporaryFolder,
 } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
-
-const ROUTE = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "medium",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
+import { ROUTE, result, SPEC } from "./support/scripts.ts";
 
 interface LogRow {
   type: string;
@@ -50,18 +41,9 @@ interface PersonalServer {
   server: Awaited<ReturnType<typeof startServer>>;
 }
 
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
 const TASK = { id: "api", role: "software-engineer", instruction: "i", dependsOn: [] };
 const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct", verified: [] };
-
-const result = (sessionId: string, text: string, structured?: Json, costUsd = 0): BrainResult =>
-  newBrainResult({ sessionId, text, structured: structured ?? null, costUsd });
 
 const realDir = (): string => realpathSync.native(temporaryFolder());
 
@@ -285,7 +267,7 @@ async function aJobOfTheClockThatThrowsDoesNotStopTheClock(): Promise<void> {
   freshHome();
   const brain = new FakeBrain();
   let ticks = 0;
-  const { app, project } = personalApp(realDir(), brain, { period: 0.02 });
+  const { app, project } = personalApp(realDir(), brain, { clockPeriodSeconds: 0.02 });
   assert.ok(project.routines);
   mock.method(project.routines, "tick", async () => {
     ticks++;
@@ -293,7 +275,7 @@ async function aJobOfTheClockThatThrowsDoesNotStopTheClock(): Promise<void> {
   });
   await app.start();
   try {
-    for (let i = 0; i < 100 && ticks < 3; i++) await sleep(20);
+    await eventually("three rounds of the clock", () => ticks >= 3);
     assert.ok(ticks >= 3, `the clock ran ${ticks} rounds after a job threw`);
   } finally {
     await app.stop();
@@ -441,11 +423,11 @@ test("test_ui_flow", async () => {
   const brain = new FakeBrain(
     result("s-route", "", ROUTE),
     result("s-dev", "sure"),
-    result("s-ba", "", SPEC, 0.1),
-    result("s-plan", "", { tasks: [TASK] }, 0.1),
-    result("s-se", "", CHANGE, 0.1),
-    result("s-qa", "", PASS, 0.1),
-    result("s-sec", "", PASS, 0.1),
+    { ...result("s-ba", "", SPEC), costUsd: 0.1 },
+    { ...result("s-plan", "", { tasks: [TASK] }), costUsd: 0.1 },
+    { ...result("s-se", "", CHANGE), costUsd: 0.1 },
+    { ...result("s-qa", "", PASS), costUsd: 0.1 },
+    { ...result("s-sec", "", PASS), costUsd: 0.1 },
   );
   const auth = new FakeAuth();
   const { app, project } = personalApp(folder, brain, { repo: folder, auth });
@@ -521,7 +503,10 @@ test("test_a_new_task_goes_to_who_the_human_picked_and_its_project_says_how_many
   const folder = realDir();
   const gone = path.join(folder, "gone");
   mkdirSync(gone);
-  const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-ba", "", SPEC, 0.1));
+  const brain = new FakeBrain(result("s-route", "", ROUTE), {
+    ...result("s-ba", "", SPEC),
+    costUsd: 0.1,
+  });
   const { app, project, projects } = personalApp(folder, brain, { repo: folder });
   projects.projectOf("", gone);
   const server = await startServer(app);

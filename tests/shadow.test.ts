@@ -23,8 +23,7 @@ import { ShellChangeWatcher } from "../src/repo/shadow.ts";
 import { TaskUndo } from "../src/repo/undo.ts";
 import { EditorCallRelay, toolkitFor } from "../src/server/editor/tools.ts";
 import { sleep } from "../src/std/aio.ts";
-import { temporaryFolder, withEnv } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { eventually, freshHome, temporaryFolder, withEnv } from "./support/helpers.ts";
 import { CHAT, writerLobby } from "./support/writer.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
@@ -120,10 +119,10 @@ async function terminal(background: boolean): Promise<{ repo: string; changes: C
     arguments: { command: "make", isBackground: background },
   });
   let sent = bridge.takeSettled(0);
-  for (let i = 0; sent.length === 0 && i < 1000; i++) {
-    await sleep(5);
+  await eventually("the editor tool call is sent", () => {
     sent = bridge.takeSettled(0);
-  }
+    return sent.length > 0;
+  });
   assert.equal(sent.length, 1);
   put(repo, "a.txt", "by the terminal\r\n");
   put(repo, "made/new.txt", "new\n");
@@ -170,7 +169,7 @@ async function leavesOutALockedFile(): Promise<void> {
     ` New-Item '${flag}' | Out-Null; Start-Sleep 60`;
   const holder = spawn("powershell", ["-NoProfile", "-Command", script], { stdio: "ignore" });
   try {
-    for (let i = 0; !existsSync(flag) && i < 400; i++) await sleep(25);
+    await eventually("the file is locked", () => existsSync(flag), 10_000);
     assert.ok(existsSync(flag));
     const win = await shadow.open("c");
     assert.ok(win);

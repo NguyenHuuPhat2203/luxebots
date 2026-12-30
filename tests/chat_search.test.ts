@@ -9,8 +9,7 @@ import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core
 import { UiLog } from "../src/core/uilog.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
 
 const NOW = Date.UTC(2026, 11, 6, 12) / 1000;
 const DAY = 86400;

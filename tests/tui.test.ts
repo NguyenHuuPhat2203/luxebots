@@ -7,7 +7,6 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { type Brain, BrainError, FakeBrain } from "../src/brains/brain.ts";
 import {
   type BrainRequest,
@@ -30,26 +29,18 @@ import { Latch, untilAborted } from "../src/std/aio.ts";
 import { resolveReal } from "../src/std/files.ts";
 import {
   companyApp,
+  eventually,
   FakeAuth,
+  freshHome,
   personalApp,
   startServer,
   temporaryFolder,
 } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { LOW_EFFORT_ROUTE, SPEC } from "./support/scripts.ts";
 import { escapes, Keyboard, sgrCodes, VirtualTerminal } from "./support/tui_term.ts";
 import { ScriptedWriter } from "./support/writer.ts";
 
 process.env.TERM = "xterm";
-
-const ROUTE: Record<string, string | boolean> = {
-  department: IT_DEPARTMENT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  feature_id: "",
-  approved: false,
-  reason: "",
-};
 
 type Say = (text: string) => void;
 type Act = (request: BrainRequest, say: Say, signal?: AbortSignal) => Promise<string>;
@@ -67,7 +58,7 @@ class Dev extends FakeBrain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (!request.claudeCode)
-      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
     this.requests.push(request);
     let streamed = "";
     const say: Say = (text: string): void => {
@@ -196,16 +187,12 @@ async function open(
     brain,
     screen,
     chat: () => server.project.log.chats([]).find((c) => c.source === "tui")?.id ?? "",
-    async until(
+    until(
       what: string,
       cond: () => boolean | Promise<boolean>,
       timeoutMs: number = 20_000,
     ): Promise<void> {
-      const end: number = Date.now() + timeoutMs;
-      while (!(await cond())) {
-        if (Date.now() > end) assert.fail(`${what}: not on the screen\n${screen()}`);
-        await sleep(10);
-      }
+      return eventually(() => `${what}: not on the screen\n${screen()}`, cond, timeoutMs);
     },
     async idle(): Promise<void> {
       await rig.until(
@@ -375,18 +362,6 @@ async function printVia(server: Server, text: string): Promise<Printed> {
   });
   return { code, stdout, stderr };
 }
-
-async function until(cond: () => boolean): Promise<void> {
-  for (let i = 0; i < 2000 && !cond(); i++) await sleep(10);
-  assert.ok(cond());
-}
-
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
 
 class Both extends Dev {
   override async run(
@@ -1477,7 +1452,7 @@ test("test_the_header_names_the_folder_and_the_client_streams_slips_and_fails_wi
     try {
       await stream.ready;
       await client.say("tui:aaaabbbb", "run it", { id: "x1", kind: "steer" });
-      for (let i = 0; i < 1500 && heard.length === 0; i++) await sleep(10);
+      await eventually("the steer is heard", () => heard.length > 0, 15_000);
       assert.equal(heard.length, 1);
       assert.equal(heard[0].kind, "tool");
       assert.equal(heard[0].channel, "tui:aaaabbbb");
@@ -1740,10 +1715,14 @@ test("test_print_mode_that_loses_the_stream_reconnects_fails_with_a_reason_or_st
       const old = subscribers();
       drop();
       heal();
-      await until(() => {
-        const now = subscribers();
-        return now.length > 0 && !now.some((q) => old.includes(q));
-      });
+      await eventually(
+        "the client subscribes again",
+        () => {
+          const now = subscribers();
+          return now.length > 0 && !now.some((q) => old.includes(q));
+        },
+        20_000,
+      );
       release.resolve();
       const result = await run;
       assert.equal(result.code, 0);
@@ -1769,7 +1748,11 @@ test("test_print_mode_that_loses_the_stream_reconnects_fails_with_a_reason_or_st
       await began.wait();
       drop();
       release.resolve();
-      await until(() => !server.project.lobby.running(server.project.log.chats([])[0].id));
+      await eventually(
+        "the turn ends",
+        () => !server.project.lobby.running(server.project.log.chats([])[0].id),
+        20_000,
+      );
       heal();
       const result = await run;
       assert.equal(result.code, 1);
@@ -1799,12 +1782,20 @@ test("test_print_mode_that_loses_the_stream_reconnects_fails_with_a_reason_or_st
       const fid = await server.project.orch.startFeature("build it", {
         chat: server.project.log.chats([])[0].id,
       });
-      await until(() => server.project.orch.feature(fid).state === State.SPEC_GATE);
+      await eventually(
+        "the feature reaches its spec gate",
+        () => server.project.orch.feature(fid).state === State.SPEC_GATE,
+        20_000,
+      );
       heal();
-      await until(() => {
-        const now = subscribers();
-        return now.length > 0 && !now.some((q) => old.includes(q));
-      });
+      await eventually(
+        "the client subscribes again",
+        () => {
+          const now = subscribers();
+          return now.length > 0 && !now.some((q) => old.includes(q));
+        },
+        20_000,
+      );
       release.resolve();
       const result = await run;
       assert.equal(result.code, 1);

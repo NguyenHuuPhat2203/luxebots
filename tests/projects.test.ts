@@ -14,15 +14,14 @@ import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { BadRequest, PROJECT_HEADER, Req } from "../src/server/http.ts";
 import type { Project } from "../src/server/project.ts";
 import { resolveReal } from "../src/std/files.ts";
-import { companyApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
-
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
+import {
+  companyApp,
+  freshHome,
+  personalApp,
+  startServer,
+  temporaryFolder,
+} from "./support/helpers.ts";
+import { SPEC } from "./support/scripts.ts";
 
 interface TwoProjects {
   readonly server: Awaited<ReturnType<typeof startServer>>;

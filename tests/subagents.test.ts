@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Fleet } from "../src/chat/fleet.ts";
@@ -27,20 +26,13 @@ import {
   lobbyDependencies,
   type PersonalApp,
   personalApp,
+  postJson,
   startServer,
+  type TestServer,
   temporaryFolder,
 } from "./support/helpers.ts";
+import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
 import { CHAT } from "./support/writer.ts";
-
-const ROUTE: Record<string, string | boolean> = {
-  department: IT_DEPARTMENT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
 
 const HALT_TIMEOUT_MS = 2000;
 const HALT_POLL_MS = 10;
@@ -67,7 +59,7 @@ class Crew extends FakeBrain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (!request.claudeCode) {
-      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
     }
     this.requests.push(request);
     this.turns.push(request.instruction);
@@ -105,17 +97,11 @@ interface AgentReply {
 interface CrewRig {
   brain: Crew;
   project: PersonalApp["project"];
-  server: Awaited<ReturnType<typeof startServer>>;
+  server: TestServer;
   agent(verb: string, id: string, text?: string): Promise<AgentReply>;
   send(text: string): Promise<Response>;
   humans(): Promise<HumanMessage[]>;
   idle(): Promise<void>;
-}
-
-function postJson(url: string, body: Record<string, unknown>, key?: string): Promise<Response> {
-  const headers: Record<string, string> = { "content-type": "application/json" };
-  if (key !== undefined) headers.authorization = `Bearer ${key}`;
-  return fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
 }
 
 async function humanMessages(url: string): Promise<HumanMessage[]> {

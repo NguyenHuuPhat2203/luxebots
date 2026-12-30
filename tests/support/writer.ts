@@ -13,7 +13,7 @@ import { EventStore } from "../../src/orchestrator/store.ts";
 import { NEVER_REFUSED } from "../../src/repo/checks.ts";
 import { untilAborted } from "../../src/std/aio.ts";
 import { lobbyDependencies, newLobby, temporaryFolder } from "./helpers.ts";
-import { ROUTE } from "./scripts.ts";
+import { LOW_EFFORT_ROUTE, result } from "./scripts.ts";
 
 export const CHAT: string = "web:1";
 export const nodeCommandJson = (code: string): string =>
@@ -74,8 +74,7 @@ export class ScriptedWriter extends FakeBrain {
   ): Promise<BrainResult> {
     if (this.script === null) return super.run(request, trace, signal);
     if (!request.claudeCode) {
-      const structured = { ...ROUTE, effort: "low" };
-      return newBrainResult({ sessionId: "s-r", text: "", structured });
+      return result("s-r", "", LOW_EFFORT_ROUTE);
     }
     this.asked.push(request.instruction);
     this.write(request, this.script);
@@ -107,7 +106,12 @@ export interface WriterLobby {
   state: string;
 }
 
-export function writerLobby(toml: string = "", memory: ChangeMemory | null = null): WriterLobby {
+export interface WriterLobbyOptions {
+  readonly toml?: string;
+  readonly memory?: ChangeMemory | null;
+}
+
+export function writerLobby({ toml = "", memory = null }: WriterLobbyOptions = {}): WriterLobby {
   const temporary = temporaryFolder();
   const repo = path.join(temporary, "repo");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
@@ -160,14 +164,14 @@ export function writerLobby(toml: string = "", memory: ChangeMemory | null = nul
     repo,
     brain,
     human,
-    orchestrator: orchestrator,
+    orchestrator,
     changes,
     approvals,
     lobby,
     turn,
     put,
     read,
-    database: database,
+    database,
     state,
   };
 }

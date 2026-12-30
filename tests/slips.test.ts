@@ -7,26 +7,20 @@ import { UiLog } from "../src/core/uilog.ts";
 import type { ChannelMessage, SlipsBody } from "../src/core/wire.ts";
 import { FLOWS_OFF } from "../src/orchestrator/orchestrator.ts";
 import { State } from "../src/orchestrator/state.ts";
-import type { Project } from "../src/server/project.ts";
-import { Channels } from "../src/server/project.ts";
+import { Channels, type Project } from "../src/server/project.ts";
 import { answer, asking, listSlips } from "../src/server/slips.ts";
 import type { Queue } from "../src/std/aio.ts";
 import {
+  freshHome,
   type PersonalApp,
   personalApp,
   startServer,
   temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { SPEC } from "./support/scripts.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
 const spec = (): BrainResult => newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC });
 
 interface Waiting extends Pick<PersonalApp, "app" | "project" | "repo"> {

@@ -17,6 +17,7 @@ import {
   ScriptedMailSource,
   temporaryFolder,
 } from "./support/helpers.ts";
+import { ROUTE } from "./support/scripts.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
   const out = mails.map(([summary, needsReply, story], i) => ({
@@ -37,8 +38,6 @@ const OFFER: Mail = {
   body: "3% off if you confirm",
   recipients: "",
 };
-
-const ROUTE = { department: "it-department", model: "sonnet", effort: "medium", flow: "none" };
 
 const routed = (structured: unknown): BrainResult =>
   newBrainResult({ sessionId: "s-r", text: "", structured });

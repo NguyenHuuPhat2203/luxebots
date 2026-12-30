@@ -32,6 +32,7 @@ import { Latch, sleep } from "../src/std/aio.ts";
 import {
   answeringOf,
   contextFor,
+  eventually,
   flowsOn,
   lobbyDependencies,
   newLobby,
@@ -39,36 +40,9 @@ import {
   temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
+import { ROUTE, result, SPEC, THREE_TASK_PLAN } from "./support/scripts.ts";
 
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
-const PLAN = {
-  tasks: [
-    { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
-    { id: "model", role: "ai-engineer", instruction: "model", dependsOn: [], files: ["model.py"] },
-    {
-      id: "screen",
-      role: "ui-engineer",
-      instruction: "ui",
-      dependsOn: ["api"],
-      files: ["ui.tsx"],
-    },
-  ],
-};
 const CHANGE = { status: "changed", summary: "done" };
-const ROUTE = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "medium",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
 const PLAN_TASK = {
   id: "api",
   role: "software-engineer",
@@ -77,14 +51,14 @@ const PLAN_TASK = {
   files: ["api.py"],
 };
 
-function result(structured: unknown, init: Partial<BrainResult> = {}): BrainResult {
-  return newBrainResult({ sessionId: "s", text: "", structured, ...init });
+function structuredResult(structured: unknown, changes: Partial<BrainResult> = {}): BrainResult {
+  return { ...result("s", "", structured), ...changes };
 }
 
 test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_the_pick_and_ask_mode_answers_but_never_starts_a_feature", async () => {
   {
     const brain = new FakeBrain(
-      result(ROUTE, { sessionId: "s-r" }),
+      structuredResult(ROUTE, { sessionId: "s-r" }),
       newBrainResult({ sessionId: "s-dev", text: "done" }),
     );
     const human = new FakeChatHumans();
@@ -130,9 +104,9 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
     settings.setRoleModel("business-analyst", { model: "opus", effort: "high" });
     settings.setRoleModel("software-engineer", { model: "haiku" });
     const brain = new FakeBrain(
-      result(ROUTE, { sessionId: "s-r" }),
+      structuredResult(ROUTE, { sessionId: "s-r" }),
       newBrainResult({ sessionId: "s-dev", text: "hi" }),
-      result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
+      structuredResult(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
     );
     const sessions = new InMemorySessionStore();
     const human = new FakeChatHumans();
@@ -162,7 +136,9 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
     assert.equal(analyst.effort, "high");
   }
   {
-    const brain = new FakeBrain(result({ ...ROUTE, flow: "start" }, { sessionId: "s-r" }));
+    const brain = new FakeBrain(
+      structuredResult({ ...ROUTE, flow: "start" }, { sessionId: "s-r" }),
+    );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
     const orch = new Orchestrator(
@@ -212,7 +188,7 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
     }
 
     const turn = [
-      result(ROUTE, { sessionId: "s-r" }),
+      structuredResult(ROUTE, { sessionId: "s-r" }),
       newBrainResult({ sessionId: "s-dev", text: "done" }),
     ];
     const brain = new Slow(...turn, ...turn, ...turn);
@@ -258,7 +234,7 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
     }
 
     const turn = [
-      result(ROUTE, { sessionId: "s-r" }),
+      structuredResult(ROUTE, { sessionId: "s-r" }),
       newBrainResult({ sessionId: "s-dev", text: "done" }),
     ];
     const brain = new Listening(...turn, ...turn, ...turn, ...turn);
@@ -340,7 +316,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
     async function turn(tries: string[]): Promise<[string[], string]> {
       const brain = new Fixing(
         tries,
-        result(ROUTE, { sessionId: "s-r" }),
+        structuredResult(ROUTE, { sessionId: "s-r" }),
         newBrainResult({ sessionId: "s-dev", text: "done" }),
       );
       const human = new FakeChatHumans();
@@ -401,7 +377,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
       }
     }
 
-    const brain = new Checking(result(ROUTE, { sessionId: "s-r" }));
+    const brain = new Checking(structuredResult(ROUTE, { sessionId: "s-r" }));
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
     const orch = new Orchestrator(
@@ -418,7 +394,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
     });
 
     const turn = lobby.say("fix it", { chat: "web:1" });
-    while (!existsSync(path.join(repo, "started.txt"))) await sleep(20);
+    await eventually("the check starts", () => existsSync(path.join(repo, "started.txt")), 20_000);
     turn.abort();
     await assert.rejects(turn.promise, { name: "AbortError" });
     await orch.waitIdle();
@@ -439,8 +415,8 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
 test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_on_a_guess_and_a_members_gates_are_the_owners", async () => {
   {
     const brain = new FakeBrain(
-      result({ ...ROUTE, flow: "start" }, { sessionId: "s-r1" }),
-      result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
+      structuredResult({ ...ROUTE, flow: "start" }, { sessionId: "s-r1" }),
+      structuredResult(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -459,13 +435,16 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     const [fid] = orch.featureIds();
     assert.equal(orch.featureIds().length, 1);
     brain.queue(
-      result(
+      structuredResult(
         { ...ROUTE, flow: "decide", featureId: fid, approved: false, reason: "add a logout too" },
         { sessionId: "s-r2" },
       ),
-      result(SPEC, { sessionId: "s-ba2", costUsd: 0.1 }),
-      result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r3" }),
-      result(PLAN, { sessionId: "s-plan", costUsd: 0.1 }),
+      structuredResult(SPEC, { sessionId: "s-ba2", costUsd: 0.1 }),
+      structuredResult(
+        { ...ROUTE, flow: "decide", featureId: fid, approved: true },
+        { sessionId: "s-r3" },
+      ),
+      structuredResult(THREE_TASK_PLAN, { sessionId: "s-plan", costUsd: 0.1 }),
     );
     await lobby.say("no, add a logout too", { chat: "vscode:1" }).promise;
     await orch.waitIdle();
@@ -492,10 +471,10 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     const start = { ...ROUTE, flow: "start" };
     const plan = { tasks: [PLAN_TASK] };
     const brain = new FakeBrain(
-      result(start, { sessionId: "s-r1" }),
-      result(SPEC, { sessionId: "s-ba1", costUsd: 0.1 }),
-      result(start, { sessionId: "s-r2" }),
-      result(SPEC, { sessionId: "s-ba2", costUsd: 0.1 }),
+      structuredResult(start, { sessionId: "s-r1" }),
+      structuredResult(SPEC, { sessionId: "s-ba1", costUsd: 0.1 }),
+      structuredResult(start, { sessionId: "s-r2" }),
+      structuredResult(SPEC, { sessionId: "s-ba2", costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -517,7 +496,7 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     }
     const [logout, login] = links.featuresOf("web:1");
     const ok = { ...ROUTE, flow: "decide", approved: true };
-    brain.queue(result({ ...ok, featureId: logout }, { sessionId: "s-r3" }));
+    brain.queue(structuredResult({ ...ok, featureId: logout }, { sessionId: "s-r3" }));
     await lobby.say("ok", { chat: "web:1" }).promise;
     await orch.waitIdle();
     assert.deepEqual(
@@ -526,9 +505,9 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     );
     assert.ok(human.notices.at(-1)?.text.startsWith("Which gate?"));
     brain.queue(
-      result({ ...ok, featureId: login }, { sessionId: "s-r4" }),
-      result(plan, { sessionId: "s-plan", costUsd: 0.1 }),
-      result(plan, { sessionId: "s-plan2", costUsd: 0.1 }),
+      structuredResult({ ...ok, featureId: login }, { sessionId: "s-r4" }),
+      structuredResult(plan, { sessionId: "s-plan", costUsd: 0.1 }),
+      structuredResult(plan, { sessionId: "s-plan2", costUsd: 0.1 }),
     );
     await lobby.say(`ok ${login}`, { chat: "web:1" }).promise;
     await orch.waitIdle();
@@ -549,8 +528,8 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
   }
   {
     const brain = new FakeBrain(
-      result({ ...ROUTE, flow: "start" }, { sessionId: "s-r1" }),
-      result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
+      structuredResult({ ...ROUTE, flow: "start" }, { sessionId: "s-r1" }),
+      structuredResult(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -565,7 +544,10 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     const [fid] = links.featuresOf("discord:7");
     assert.equal(orch.feature(fid).state, State.SPEC_GATE);
     brain.queue(
-      result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r2" }),
+      structuredResult(
+        { ...ROUTE, flow: "decide", featureId: fid, approved: true },
+        { sessionId: "s-r2" },
+      ),
     );
     await lobby.say("u1: ok", { chat: "discord:7", seat: "member" }).promise;
     await orch.waitIdle();
@@ -594,11 +576,11 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
       Edit: ["replace_string_in_file"],
       Write: [],
     });
-    const oneTask = { tasks: [PLAN.tasks[0]] };
+    const oneTask = { tasks: [THREE_TASK_PLAN.tasks[0]] };
     const brain = new FakeBrain(
-      result({ ...ROUTE, flow: "start" }, { sessionId: "s-r" }),
-      result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
-      result(oneTask, { sessionId: "s-plan", costUsd: 0.1 }),
+      structuredResult({ ...ROUTE, flow: "start" }, { sessionId: "s-r" }),
+      structuredResult(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
+      structuredResult(oneTask, { sessionId: "s-plan", costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -618,8 +600,11 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
     );
     await orch.waitIdle();
     brain.queue(
-      result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r2" }),
-      result(CHANGE, { sessionId: "s-se", costUsd: 0.1 }),
+      structuredResult(
+        { ...ROUTE, flow: "decide", featureId: fid, approved: true },
+        { sessionId: "s-r2" },
+      ),
+      structuredResult(CHANGE, { sessionId: "s-se", costUsd: 0.1 }),
     );
     await lobby.say("ok", { chat: "vscode:1", kit }).promise;
     await orch.waitIdle();
@@ -645,9 +630,9 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
       { Read: ["read_file"], Glob: [], Grep: [], Edit: [], Write: [] },
     );
     const brain = new FakeBrain(
-      result({ ...ROUTE, flow: "start" }, { sessionId: "s-r" }),
-      result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
-      result({ tasks: [PLAN_TASK] }, { sessionId: "s-plan", costUsd: 0.1 }),
+      structuredResult({ ...ROUTE, flow: "start" }, { sessionId: "s-r" }),
+      structuredResult(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
+      structuredResult({ tasks: [PLAN_TASK] }, { sessionId: "s-plan", costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
@@ -668,9 +653,12 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
     );
     await orch.waitIdle();
     brain.queue(
-      result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r2" }),
-      result(CHANGE, { sessionId: "s-se", costUsd: 0.1 }),
-      result({ ...ROUTE, flow: "start" }, { sessionId: "s-r3" }),
+      structuredResult(
+        { ...ROUTE, flow: "decide", featureId: fid, approved: true },
+        { sessionId: "s-r2" },
+      ),
+      structuredResult(CHANGE, { sessionId: "s-se", costUsd: 0.1 }),
+      structuredResult({ ...ROUTE, flow: "start" }, { sessionId: "s-r3" }),
     );
     await lobby.say("ok", { chat: "vscode:1", kit: NO_TOOLS }).promise;
     await orch.waitIdle();

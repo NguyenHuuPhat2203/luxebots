@@ -1,59 +1,78 @@
-import type { ChatBridge } from "../../src/server/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "../../src/server/chat_apps/discord_chat.ts";
 import type { ChatOutbox } from "../../src/server/chat_apps/outbox.ts";
 import { SlackChat } from "../../src/server/chat_apps/slack_chat.ts";
 import { TelegramChat } from "../../src/server/chat_apps/telegram_chat.ts";
 
-type MixinArguments = ReturnType<typeof JSON.parse>[];
-
-type Bridge = abstract new (...args: MixinArguments) => ChatBridge<string | number>;
-
-export interface BridgeProbe {
-  outboxIfAny(chat: string): ChatOutbox | undefined;
-  box(chat: string): ChatOutbox;
-  flushAll(): Promise<void>;
-  markAnswered(key: string): void;
-  startPumps(): void;
-  flush(chat: string, out: ChatOutbox): Promise<void>;
+export interface HeldCounts {
+  readonly slipMessages: number;
+  readonly answeredKeys: number;
 }
 
-function probing<B extends Bridge>(
-  Base: B,
-): B & (abstract new (...args: MixinArguments) => BridgeProbe) {
-  abstract class Probe extends Base {
-    outboxIfAny(chat: string): ChatOutbox | undefined {
-      return this.outbox.get(chat);
-    }
-    box(chat: string): ChatOutbox {
-      return this.outboxOf(chat);
-    }
-    async flushAll(): Promise<void> {
-      for (const [chat, out] of this.outbox.all()) await this.flush(chat, out);
-    }
-    markAnswered(key: string): void {
-      this.slipBook.markAnswered(key);
-    }
-    override startPumps(): void {
-      super.startPumps();
-    }
-    override async flush(chat: string, out: ChatOutbox): Promise<void> {
-      await super.flush(chat, out);
-    }
+export class TelegramProbe extends TelegramChat {
+  outboxIfAny(chat: string): ChatOutbox | undefined {
+    return this.outbox.get(chat);
   }
-  return Probe;
+  override outboxOf(chat: string): ChatOutbox {
+    return super.outboxOf(chat);
+  }
+  async flushAll(): Promise<void> {
+    for (const [chat, out] of this.outbox.all()) await this.flush(chat, out);
+  }
+  override startPumps(): void {
+    super.startPumps();
+  }
+  override async flush(chat: string, out: ChatOutbox): Promise<void> {
+    await super.flush(chat, out);
+  }
 }
 
-export class TelegramProbe extends probing(TelegramChat) {}
-export class DiscordProbe extends probing(DiscordChat) {
+export class DiscordProbe extends DiscordChat {
+  outboxIfAny(chat: string): ChatOutbox | undefined {
+    return this.outbox.get(chat);
+  }
+  override outboxOf(chat: string): ChatOutbox {
+    return super.outboxOf(chat);
+  }
+  async flushAll(): Promise<void> {
+    for (const [chat, out] of this.outbox.all()) await this.flush(chat, out);
+  }
+  markAnswered(key: string): void {
+    this.slipBook.markAnswered(key);
+  }
+  override startPumps(): void {
+    super.startPumps();
+  }
+  override async flush(chat: string, out: ChatOutbox): Promise<void> {
+    await super.flush(chat, out);
+  }
   remembered(): number {
     return this.slipBook.answered;
   }
 }
-export class SlackProbe extends probing(SlackChat) {
+
+export class SlackProbe extends SlackChat {
+  outboxIfAny(chat: string): ChatOutbox | undefined {
+    return this.outbox.get(chat);
+  }
+  override outboxOf(chat: string): ChatOutbox {
+    return super.outboxOf(chat);
+  }
+  async flushAll(): Promise<void> {
+    for (const [chat, out] of this.outbox.all()) await this.flush(chat, out);
+  }
+  markAnswered(key: string): void {
+    this.slipBook.markAnswered(key);
+  }
+  override startPumps(): void {
+    super.startPumps();
+  }
+  override async flush(chat: string, out: ChatOutbox): Promise<void> {
+    await super.flush(chat, out);
+  }
   async settled(): Promise<void> {
     while (this.pending.size > 0) await Promise.allSettled([...this.pending]);
   }
-  held(): [number, number] {
-    return [this.posted.size, this.slipBook.answered];
+  heldCounts(): HeldCounts {
+    return { slipMessages: this.posted.size, answeredKeys: this.slipBook.answered };
   }
 }

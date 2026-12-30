@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
@@ -19,6 +18,7 @@ import { ChatTranscriber, LIVE } from "../src/server/lines.ts";
 import { Channels } from "../src/server/project.ts";
 import { unixNow } from "../src/std/dates.ts";
 import {
+  eventually,
   FakeAuth,
   lobbyDependencies,
   newLobby,
@@ -118,7 +118,7 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
       signal: stop.signal,
       report,
     });
-    while (seen.length === 0) await sleep(10);
+    await eventually("the job reports", () => seen.length > 0);
     stop.abort();
     await assert.rejects(stopped, { name: "AbortError" });
     assert.equal(seen.at(-1)?.status, "cancelled");
@@ -209,7 +209,7 @@ test("test_a_job_is_live_the_list_keeps_running_ones_and_those_done_within_a_min
       const ran = project.orch.runChecks(repo, declare(SLOW), {
         report: (update: Update): void => project.channels.job("web:1", update),
       });
-      while ((await jobs()).length === 0) await sleep(10);
+      await eventually("the job is listed", async () => (await jobs()).length > 0);
       const [running] = await jobs();
       assert.deepEqual(
         [running.type, running.channel, running.status],

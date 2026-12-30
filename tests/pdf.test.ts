@@ -5,9 +5,13 @@ import { test } from "node:test";
 import type { BrainRequest, BrainResult } from "../src/core/domain.ts";
 import type { ChannelMessage, PdfSpot, QueueView } from "../src/core/wire.ts";
 import { pagesOf, pdfTool } from "../src/repo/pdf.ts";
-import { eventually } from "./support/hand.ts";
-import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import {
+  eventually,
+  freshHome,
+  personalApp,
+  startServer,
+  temporaryFolder,
+} from "./support/helpers.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 function pdfWithoutObjectTable(pages: readonly (readonly string[])[]): string {
@@ -114,7 +118,7 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
     );
   try {
     assert.equal((await send({ text: "Why two?", about: spot, id: "q1" })).status, 200);
-    await eventually(() => brain.runs.length === 1);
+    await eventually("the first run starts", () => brain.runs.length === 1);
     const asked = brain.runs[0].instruction;
     assert.match(asked, /page 3 of the PDF "docs\/a\.pdf"/);
     assert.match(
@@ -134,7 +138,7 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
     >;
     assert.deepEqual(queues[CHAT].cards[0].about, more, "the queue says where it belongs");
     brain.release.resolve();
-    await eventually(() => brain.runs.length === 2);
+    await eventually("the second run starts", () => brain.runs.length === 2);
     assert.match(
       brain.runs[1].instruction,
       /the same place as before: "Figure 1"[^>]*\n\nAnd the left\?$/,
@@ -148,7 +152,7 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
       around: "A weighted sum\n\nof the values.",
     };
     assert.equal((await send({ text: "Which?", about: chosen, id: "q3" })).status, 200);
-    await eventually(() => brain.runs.length === 3);
+    await eventually("the third run starts", () => brain.runs.length === 3);
     const third = brain.runs[2].instruction;
     assert.match(third, /pages 3 to 4 of .* words they chose: "of the values"/);
     assert.match(
@@ -161,7 +165,7 @@ test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_cha
     const explain = "Explain this in plain words.";
     for (const [i, id] of ["q4", "q5"].entries()) {
       assert.equal((await send({ text: explain, about: chosen, id })).status, 200);
-      await eventually(() => brain.runs.length === 4 + i);
+      await eventually("the next run starts", () => brain.runs.length === 4 + i);
       assert.match(
         brain.runs[3 + i].instruction,
         /typed before, which was: "Which\?"$/,

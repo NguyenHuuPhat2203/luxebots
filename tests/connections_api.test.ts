@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { Users } from "../src/core/users.ts";
 import type { AreaReply, BotStatus, Connections } from "../src/core/wire.ts";
@@ -12,17 +11,18 @@ import { State } from "../src/orchestrator/state.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { ChatTranscriber } from "../src/server/lines.ts";
 import type { Project } from "../src/server/project.ts";
-import { sleep } from "../src/std/aio.ts";
 import type { Json } from "../src/std/values.ts";
-import { eventually } from "./support/hand.ts";
 import {
   companyApp,
+  eventually,
   offlineChatParts,
   personalApp,
   startServer,
+  type TestServer,
   temporaryFolder,
 } from "./support/helpers.ts";
 import { SlackProbe } from "./support/probes.ts";
+import { PLAN, ROUTE, result, SPEC } from "./support/scripts.ts";
 
 type ErrorBody = { error: string };
 type CommandReply = AreaReply<BotStatus>;
@@ -31,7 +31,7 @@ type SlackMessage = { channel: string; text: string; blocks: { elements: SlackBu
 
 interface PersonalServer {
   project: Project;
-  server: Awaited<ReturnType<typeof startServer>>;
+  server: TestServer;
 }
 
 interface SlackWeb {
@@ -168,30 +168,9 @@ test("test_a_company_server_has_no_connections", async () => {
   }
 });
 
-const ROUTE = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "medium",
-  flow: "none",
-  feature_id: "",
-  approved: false,
-  reason: "",
-};
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
-const PLAN = {
-  tasks: [{ id: "api", role: "software-engineer", instruction: "i", dependsOn: [] }],
-};
 const ALICE_CHAT = "slack:D0ALICE";
 const GENERAL_THREAD = "slack:C0GENERAL:1700000000.000100";
 const OWNER_ANSWERS = "only the owner of this bot answers this, in the web UI";
-
-const result = (sessionId: string, text: string, structured: Json | null = null): BrainResult =>
-  newBrainResult({ sessionId, text, structured });
 
 const talk = (): FakeBrain => new FakeBrain(result("r1", "", ROUTE), result("d1", "Hello"));
 
@@ -239,7 +218,7 @@ interface Company {
   projects: ReturnType<typeof companyApp>["projects"];
   slack: SlackProbe;
   hub: Hub;
-  server: Awaited<ReturnType<typeof startServer>>;
+  server: TestServer;
   web: SlackWeb;
   adminHeaders: Record<string, string>;
   bobHeaders: Record<string, string>;
@@ -358,7 +337,7 @@ async function submit(
 }
 
 async function settle(slack: SlackProbe): Promise<void> {
-  await sleep(50);
+  await slack.drained();
   await slack.flushAll();
 }
 
@@ -540,7 +519,10 @@ test("test_a_server_user_cannot_make_the_bot_post_into_a_slack_channel_thread_or
         });
         assert.equal(sent.status, 200);
         turns += 2;
-        await eventually(() => company.brain.requests.length >= turns);
+        await eventually(
+          "the developer's requests arrive",
+          () => company.brain.requests.length >= turns,
+        );
         await settle(company.slack);
       }
       assert.ok(!company.web.posted.some((message) => message.channel === "C0GENERAL"));

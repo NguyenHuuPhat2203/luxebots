@@ -50,6 +50,7 @@ import type { Projects } from "../../src/server/projects.ts";
 import type { App } from "../../src/server/server.ts";
 import type { Answering } from "../../src/server/slips.ts";
 import { Slots, sleep, untilAborted } from "../../src/std/aio.ts";
+import { isRecord } from "../../src/std/values.ts";
 
 const EMPTY_LONG_POLL_MS: number = 10;
 const EVENTUALLY_TIMEOUT_MS: number = 5_000;
@@ -68,13 +69,15 @@ function removeUnlessHeldOpen(dir: string): void {
 process.on("exit", () => temporaryDirs.forEach(removeUnlessHeldOpen));
 
 export async function eventually(
-  what: string,
+  what: string | (() => string),
   condition: () => boolean | Promise<boolean>,
   timeoutMs: number = EVENTUALLY_TIMEOUT_MS,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!(await condition())) {
-    if (Date.now() >= deadline) assert.fail(`${what}: not within ${timeoutMs} ms`);
+    if (Date.now() >= deadline) {
+      assert.fail(`${typeof what === "string" ? what : what()}: not within ${timeoutMs} ms`);
+    }
     await sleep(EVENTUALLY_POLL_MS);
   }
 }
@@ -156,7 +159,12 @@ function listeningPort(address: AddressInfo | string | null): number {
   return address.port;
 }
 
-export async function startServer(app: Servable): Promise<{ url: string; close(): Promise<void> }> {
+export interface TestServer {
+  readonly url: string;
+  close(): Promise<void>;
+}
+
+export async function startServer(app: Servable): Promise<TestServer> {
   const server = createServer(app.handler);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = listeningPort(server.address());
@@ -168,6 +176,54 @@ export async function startServer(app: Servable): Promise<{ url: string; close()
       await new Promise((resolve) => server.close(resolve));
     },
   };
+}
+
+export function postJson(url: string, body: object, key?: string): Promise<Response> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (key !== undefined) headers.authorization = `Bearer ${key}`;
+  return fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+}
+
+export async function scenario(label: string, steps: () => unknown): Promise<void> {
+  try {
+    await steps();
+  } catch (error) {
+    throw new Error(`scenario failed: ${label}`, { cause: error });
+  }
+}
+
+export function freshHome(): void {
+  process.env.LUXEBOTS_HOME = temporaryFolder();
+}
+
+export type Guard<T> = (value: unknown) => value is T;
+
+export const isText = (value: unknown): value is string => typeof value === "string";
+export const isNumber = (value: unknown): value is number => typeof value === "number";
+export const isAnything = (_value: unknown): _value is unknown => true;
+
+export function optional<T>(guard: Guard<T>): Guard<T | undefined> {
+  return (value: unknown): value is T | undefined => value === undefined || guard(value);
+}
+
+export function listOf<T>(guard: Guard<T>): Guard<T[]> {
+  return (value: unknown): value is T[] => Array.isArray(value) && value.every(guard);
+}
+
+export function shapeOf<T extends object>(fields: { [K in keyof T]-?: Guard<T[K]> }): Guard<T> {
+  const entries = Object.entries<Guard<unknown>>(fields);
+  return (value: unknown): value is T =>
+    isRecord(value) && entries.every(([name, guard]) => guard(value[name]));
+}
+
+export function present<T>(value: T | undefined | null): T {
+  assert.ok(value !== undefined && value !== null, "nothing where a value was expected");
+  return value;
+}
+
+export function checked<T>(value: unknown, guard: Guard<T>): T {
+  assert.ok(guard(value), `not the expected shape: ${JSON.stringify(value)}`);
+  return value;
 }
 
 class OfflineClaudeCli extends ClaudeCli {
@@ -243,7 +299,7 @@ export function personalApp(
     auth?: ClaudeAuth;
     secrets?: Secrets;
     repo?: string;
-    period?: number;
+    clockPeriodSeconds?: number;
     editorTools?: EditorTools;
     app?: boolean;
     models?: ModelInfo[];
@@ -272,7 +328,7 @@ export function personalApp(
       app: options.app,
       models: new ClaudeModels(auth, { ask: async () => options.models ?? [] }),
     },
-    { period: options.period },
+    { period: options.clockPeriodSeconds },
   );
   const project = projects.projectOf("", "");
   project.trust.grant();
@@ -429,20 +485,22 @@ export class ScriptedMailSource extends MailSource {
 
 type FailKind = "poll" | "gateway" | "event" | "send" | "pump";
 
+export interface NullBridgeOptions {
+  readonly root: string;
+  readonly hub: Hub;
+  readonly name?: string;
+  readonly reachText?: string;
+  readonly secrets?: Secrets;
+}
+
 export class NullBridge extends ChatBridge<string> {
   protected readonly noBotHelp = "no bot";
   protected readonly startGreeting = null;
   protected readonly maxMessageChars: number = 4000;
   private readonly reachText: string;
 
-  constructor(
-    root: string,
-    hub: Hub,
-    name = "fake",
-    reachText = "",
-    secrets = Secrets.inHome(root),
-  ) {
-    super(root, hub, name, secrets, ["telegram.token"]);
+  constructor({ root, hub, name = "fake", reachText = "", secrets }: NullBridgeOptions) {
+    super(root, hub, name, secrets ?? Secrets.inHome(root), ["telegram.token"]);
     this.reachText = reachText;
   }
   protected override get reachSteps(): string {
@@ -468,8 +526,8 @@ export class NullBridge extends ChatBridge<string> {
   reportFailure(kind: FailKind, text: string): void {
     this.fail(kind, text);
   }
-  clearing(kind: FailKind): void {
-    this.clearFailure(kind);
+  override clearFailure(kind: FailKind): void {
+    super.clearFailure(kind);
   }
   reportNote(kind: FailKind, text: string): void {
     this.recordRetryFailure(kind, text);
@@ -505,5 +563,3 @@ export function whenAborted(signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => signal.addEventListener("abort", () => resolve()));
 }
-
-export type Json = Record<string, ReturnType<typeof JSON.parse>>;

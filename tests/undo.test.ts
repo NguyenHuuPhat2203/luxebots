@@ -7,7 +7,7 @@ import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import {
   type BrainRequest,
   type BrainResult,
-  newBrainResult,
+  type FeatureSpec,
   newTraceEvent,
   type TraceListener,
 } from "../src/core/domain.ts";
@@ -19,18 +19,13 @@ import { EventStore } from "../src/orchestrator/store.ts";
 import { TaskUndo } from "../src/repo/undo.ts";
 import type { FileDiff } from "../src/std/difflib.ts";
 import { InvalidValueError } from "../src/std/errors.ts";
-import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
+import { result, SPEC } from "./support/scripts.ts";
 
 const write = (file: string, text: string): void => writeFileSync(file, text, "utf-8");
 const read = (file: string): string => readFileSync(file, "utf-8");
 
-const SPEC = {
-  title: "Export",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
+const EXPORT_SPEC: FeatureSpec = { ...SPEC, title: "Export" };
 const TASK = {
   id: "api",
   role: "software-engineer",
@@ -39,9 +34,6 @@ const TASK = {
   files: ["api.py"],
 };
 const CHANGE = { status: "changed", summary: "done" };
-
-const result = (sessionId: string, structured: unknown): BrainResult =>
-  newBrainResult({ sessionId, text: "", structured });
 
 test("test_a_long_table_written_again_is_compared_without_matching_every_line", () => {
   const dir = temporaryFolder();
@@ -246,10 +238,10 @@ test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () =>
   const brain = new Writing(
     tmp,
     [{ "api.py": "first\n", "new.py": "x\n" }, { "api.py": "second\n" }],
-    result("s-ba", SPEC),
-    result("s-plan", { tasks: [TASK] }),
-    result("s-se", CHANGE),
-    result("s-se", CHANGE),
+    result("s-ba", "", EXPORT_SPEC),
+    result("s-plan", "", { tasks: [TASK] }),
+    result("s-se", "", CHANGE),
+    result("s-se", "", CHANGE),
   );
   const human = new FakeHumans();
   const orch = new Orchestrator(

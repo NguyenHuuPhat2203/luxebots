@@ -10,11 +10,13 @@ import { ClaudeBrain, type QueryFunction } from "../src/brains/claude.ts";
 import { MCP_PREFIX } from "../src/brains/claude_values.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Approvals, type ToolSlipSink } from "../src/chat/approvals.ts";
-import type { BrainRequestFields, BrainResult, HarnessTool } from "../src/core/domain.ts";
 import {
   APPROVALS,
   type Approval,
   type BrainRequest,
+  type BrainRequestFields,
+  type BrainResult,
+  type HarnessTool,
   needsApproval,
   newAgentTask,
   newBrainRequest,
@@ -26,8 +28,7 @@ import {
 import { Settings } from "../src/core/settings.ts";
 import type { SlipOutcome, ToolData } from "../src/core/wire.ts";
 import { sleep } from "../src/std/aio.ts";
-import { temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, temporaryFolder } from "./support/helpers.ts";
 
 const TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent"];
 

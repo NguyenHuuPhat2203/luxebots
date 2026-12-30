@@ -14,8 +14,7 @@ import {
 } from "../src/core/domain.ts";
 import type { ChangeBody, ChatListing } from "../src/core/wire.ts";
 import { fork } from "../src/server/project.ts";
-import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 class Seen extends ScriptedWriter {

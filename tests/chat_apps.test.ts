@@ -17,17 +17,42 @@ import { SlipBook } from "../src/server/chat_apps/slip_book.ts";
 import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
 import { secretRefusal } from "../src/server/commands/table.ts";
 import type { Project } from "../src/server/project.ts";
-import { eventually } from "./support/hand.ts";
+import { isRecord } from "../src/std/values.ts";
 import {
+  checked,
+  eventually,
   FakeAuth,
+  isText,
+  listOf,
   NullBridge,
   offlineChatParts,
   personalApp,
+  shapeOf,
   startServer,
   temporaryFolder,
 } from "./support/helpers.ts";
 
-type Json = ReturnType<typeof JSON.parse>;
+interface PersonCard {
+  readonly id: string;
+}
+
+interface AppCard {
+  readonly app: string;
+  readonly label: string;
+  readonly allow: PersonCard[];
+}
+
+type AppCards = Record<string, AppCard>;
+
+const isPerson = shapeOf<PersonCard>({ id: isText });
+const isCard = shapeOf<AppCard>({ app: isText, label: isText, allow: listOf(isPerson) });
+const isCards = (value: unknown): value is AppCards =>
+  isRecord(value) && Object.values(value).every(isCard);
+const isStatusReply = shapeOf<{ status: AppCard }>({ status: isCard });
+const isRefusal = shapeOf<{ error: string }>({ error: isText });
+
+const cardsAt = async (url: string): Promise<AppCards> =>
+  checked(await (await fetch(`${url}/api/connections`)).json(), isCards);
 
 const LOGOUT = "logged out (fake)";
 
@@ -58,7 +83,7 @@ async function appsWithThree(): Promise<ThreeApps> {
   const builtIn = offlineChatParts(brain);
   let apps: ReadonlyMap<string, ChatBridge<string | number>> = new Map();
   const bots = (hub: Hub): ChatBridge<string | number>[] => {
-    const made = [...builtIn.bots(hub), new NullBridge(homeDir(), hub, "matrix")];
+    const made = [...builtIn.bots(hub), new NullBridge({ root: homeDir(), hub, name: "matrix" })];
     apps = new Map(made.map((bridge) => [bridge.name, bridge]));
     return made;
   };
@@ -80,7 +105,7 @@ async function appsWithThree(): Promise<ThreeApps> {
       await act();
       const notices: string[] = [];
       while (queue.size > 0) {
-        const message = (await queue.get()) as Json;
+        const message = await queue.get();
         if (message.type === "notify" && message.channel === chat) notices.push(message.text);
       }
       return notices;
@@ -100,10 +125,10 @@ test("test_a_third_app_is_listed_answers_where_it_was_typed_refuses_what_takes_a
       body: JSON.stringify({ stream: false, messages: [{ role: "user", content }] }),
     });
   try {
-    const got = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
+    const got = await cardsAt(server.url);
     assert.deepEqual(Object.keys(got), ["telegram", "discord", "matrix"]);
     assert.deepEqual(
-      Object.values<Json>(got).map((s) => [s.app, s.label]),
+      Object.values(got).map((s) => [s.app, s.label]),
       [
         ["telegram", "Telegram"],
         ["discord", "Discord"],
@@ -116,7 +141,7 @@ test("test_a_third_app_is_listed_answers_where_it_was_typed_refuses_what_takes_a
       body: JSON.stringify({ command: "allow 7" }),
     });
     assert.deepEqual(
-      ((await reply.json()) as Json).status.allow.map((person: Json) => person.id),
+      checked(await reply.json(), isStatusReply).status.allow.map((person) => person.id),
       ["7"],
     );
     const rows = (await (await fetch(`${server.url}/api/commands`)).json()) as string[][];
@@ -146,10 +171,10 @@ test("test_a_third_app_is_listed_answers_where_it_was_typed_refuses_what_takes_a
       await said("matrix:9", () => matrix.hear("/telegram allow 1")),
       refused("/telegram", "Matrix"),
     );
-    const after = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
+    const after = await cardsAt(server.url);
     assert.deepEqual(after.discord.allow, []);
     assert.deepEqual(
-      after.telegram.allow.map((person: Json) => person.id),
+      after.telegram.allow.map((person) => person.id),
       ["42"],
     );
 
@@ -157,9 +182,9 @@ test("test_a_third_app_is_listed_answers_where_it_was_typed_refuses_what_takes_a
       `anthropic: ${LOGOUT}`,
     ]);
     await lobby("/discord allow 42", "telegram:123");
-    const ran = (await (await fetch(`${server.url}/api/connections`)).json()) as Json;
+    const ran = await cardsAt(server.url);
     assert.deepEqual(
-      ran.discord.allow.map((person: Json) => person.id),
+      ran.discord.allow.map((person) => person.id),
       ["42"],
     );
     const web = await said("", () => lobby("/matrix"));
@@ -168,7 +193,7 @@ test("test_a_third_app_is_listed_answers_where_it_was_typed_refuses_what_takes_a
     const bad = await editor("/matrix token 123:abc");
     assert.equal(bad.status, 400);
     assert.ok(
-      ((await bad.json()) as Json).error.startsWith(
+      checked(await bad.json(), isRefusal).error.startsWith(
         "luxebots: bot tokens go in the web UI (Connections), not the editor.",
       ),
     );
@@ -282,7 +307,10 @@ test("test_an_outbox_follows_no_project_while_disconnected_and_forgets_a_chat_th
   now = OUTBOX_IDLE_MS;
   outbox.out("fake:recent");
   isConnected = true;
-  await eventually((): boolean => outbox.get("fake:quiet") === undefined);
+  await eventually(
+    "the quiet chat's outbox is dropped",
+    (): boolean => outbox.get("fake:quiet") === undefined,
+  );
   assert.equal(outbox.get("fake:quiet"), undefined);
   assert.ok(outbox.get("fake:recent"), "a chat used just now is kept");
   assert.equal(subscribe.mock.callCount(), 1);

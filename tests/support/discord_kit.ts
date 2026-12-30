@@ -3,27 +3,107 @@ import path from "node:path";
 import { mock } from "node:test";
 import type { FakeBrain } from "../../src/brains/brain.ts";
 import type { GatewayApi, RestApi } from "../../src/integrations/discord.ts";
+import type { BridgeTiming } from "../../src/server/chat_apps/chat_bridge.ts";
 import type { Project } from "../../src/server/project.ts";
-import { sleep, startTask, type TaskHandle } from "../../src/std/aio.ts";
+import { startTask, type TaskHandle } from "../../src/std/aio.ts";
 import { SystemFailureError } from "../../src/std/errors.ts";
-import { fakeHub, type Json, personalApp, whenAborted, writeBotFile } from "./helpers.ts";
+import type { Json } from "../../src/std/values.ts";
+import {
+  checked,
+  eventually,
+  fakeHub,
+  type Guard,
+  isAnything,
+  isNumber,
+  isText,
+  listOf,
+  optional,
+  personalApp,
+  shapeOf,
+  whenAborted,
+  writeBotFile,
+} from "./helpers.ts";
 import { DiscordProbe } from "./probes.ts";
 
-export type { Json } from "./helpers.ts";
-export { PLAN, ROUTE, result, SPEC } from "./scripts.ts";
+export interface DiscordComponent {
+  readonly type?: number;
+  readonly custom_id?: string;
+  readonly label?: string;
+  readonly style?: number;
+  readonly value?: string;
+  readonly components?: DiscordComponent[];
+}
 
-const OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER: string = "1234567890123456789";
+export interface DiscordButton extends DiscordComponent {
+  readonly custom_id: string;
+}
 
-export { OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER as ME };
+export interface DiscordBody {
+  readonly content?: string;
+  readonly components?: DiscordComponent[];
+  readonly allowed_mentions?: unknown;
+  readonly type?: number;
+  readonly data?: DiscordData;
+  readonly recipient_id?: string;
+}
+
+export interface DiscordData {
+  readonly content?: string;
+  readonly flags?: number;
+  readonly custom_id?: string;
+  readonly title?: string;
+  readonly components?: DiscordComponent[];
+}
+
+export interface DiscordMessage extends DiscordBody {
+  readonly content: string;
+}
+
+export interface DiscordAnswer extends DiscordBody {
+  readonly type: number;
+}
+
+const isComponent: (value: unknown) => value is DiscordComponent = shapeOf<DiscordComponent>({
+  type: optional(isNumber),
+  custom_id: optional(isText),
+  label: optional(isText),
+  style: optional(isNumber),
+  value: optional(isText),
+  components: optional((value: unknown): value is DiscordComponent[] => listOf(isComponent)(value)),
+});
+
+const isButton = (value: unknown): value is DiscordButton =>
+  isComponent(value) && value.custom_id !== undefined;
+
+const isData = shapeOf<DiscordData>({
+  content: optional(isText),
+  flags: optional(isNumber),
+  custom_id: optional(isText),
+  title: optional(isText),
+  components: optional(listOf(isComponent)),
+});
+
+const bodyFields: { [K in keyof DiscordBody]-?: Guard<DiscordBody[K]> } = {
+  content: optional(isText),
+  components: optional(listOf(isComponent)),
+  allowed_mentions: isAnything,
+  type: optional(isNumber),
+  data: optional(isData),
+  recipient_id: optional(isText),
+};
+const isBody = shapeOf<DiscordBody>(bodyFields);
+const isMessage = shapeOf<DiscordMessage>({ ...bodyFields, content: isText });
+const isAnswer = shapeOf<DiscordAnswer>({ ...bodyFields, type: isNumber });
+
+export const OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER: string = "1234567890123456789";
+
 export const BOT: string = "4040";
 export const CHANNEL: string = "555";
 export const CHAT: string = `discord:${CHANNEL}`;
 export const MEMBER: string = "999000";
 
-const FOLLOWERS_TAKE_MS: number = 50;
 const THREAD_CHANNEL_TYPE: number = 11;
 const TEXT_CHANNEL_TYPE: number = 0;
-const CALLS_TO = "to";
 
 export class FakeRest implements RestApi {
   calls: [string, string, Json][] = [];
@@ -82,28 +162,31 @@ export class FakeRest implements RestApi {
     return new Uint8Array([1, 2, 3]);
   }
 
-  [CALLS_TO](method: string, prefix: string): Json[] {
+  callsTo(method: string, prefix: string): DiscordBody[] {
     return this.calls
       .filter(([name, path]) => name === method && path.startsWith(prefix))
-      .map(([, , body]) => body);
+      .map(([, , body]) => checked(body, isBody));
   }
 
-  posts(): Json[] {
+  posts(): DiscordMessage[] {
     return this.calls
       .filter(
         ([method, path]) =>
           method === "POST" && path.includes("/messages") && !path.endsWith("/threads"),
       )
-      .map(([, , body]) => body);
+      .map(([, , body]) => checked(body, isMessage));
   }
 
-  answers(): Json[] {
-    return this.calls.filter(([, path]) => path.includes("/callback")).map(([, , body]) => body);
+  answers(): DiscordAnswer[] {
+    return this.calls
+      .filter(([, path]) => path.includes("/callback"))
+      .map(([, , body]) => checked(body, isAnswer));
   }
 }
 
 export interface FakeSession extends GatewayApi {
   error: string;
+  errorReads: number;
 }
 
 export class FakeGateway {
@@ -123,8 +206,16 @@ export class FakeGateway {
     this.made++;
     this.feed = onEvent;
     this.intents.push(intents);
+    let error = "";
     const session: FakeSession = {
-      error: "",
+      get error(): string {
+        session.errorReads++;
+        return error;
+      },
+      set error(text: string) {
+        error = text;
+      },
+      errorReads: 0,
       run: async (signal: AbortSignal) => {
         if (this.failWith) {
           session.error = this.failWith;
@@ -140,34 +231,58 @@ export class FakeGateway {
   };
 }
 
-export function bridge(
-  dir: string,
-  project: Project,
-  allow: string[],
-  clock?: () => number,
-  owner: string | null = allow.includes(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER)
+export interface DiscordBridgeOptions extends BridgeTiming {
+  readonly dir: string;
+  readonly project: Project;
+  readonly allow: string[];
+  readonly clock?: () => number;
+  readonly owner?: string | null;
+}
+
+export interface DiscordRig {
+  readonly bridge: DiscordProbe;
+  readonly rest: FakeRest;
+  readonly gateway: FakeGateway;
+}
+
+function ownerAmong(allow: string[]): string | null {
+  return allow.includes(OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER)
     ? OWNER_SNOWFLAKE_BEYOND_SAFE_INTEGER
-    : null,
-): [DiscordProbe, FakeRest, FakeGateway] {
+    : null;
+}
+
+export function discordBridge({
+  dir,
+  project,
+  allow,
+  owner = ownerAmong(allow),
+  ...dependencies
+}: DiscordBridgeOptions): DiscordRig {
   const home = path.join(dir, "home");
   mkdirSync(home, { recursive: true });
   writeBotFile(home, "discord", { token: "t0k3n", allow, owner });
   const rest = new FakeRest();
   const gateway = new FakeGateway();
-  const transports = { rest: rest.make, gateway: gateway.make, clock };
-  return [new DiscordProbe(home, fakeHub(project), transports), rest, gateway];
+  const transports = { rest: rest.make, gateway: gateway.make, ...dependencies };
+  return { bridge: new DiscordProbe(home, fakeHub(project), transports), rest, gateway };
 }
 
-export function restarted(dir: string, project: Project): [DiscordProbe, FakeRest] {
+export function restarted(dir: string, project: Project): Pick<DiscordRig, "bridge" | "rest"> {
   const rest = new FakeRest();
-  const restartedBridge = new DiscordProbe(path.join(dir, "home"), fakeHub(project), {
+  const bridge = new DiscordProbe(path.join(dir, "home"), fakeHub(project), {
     rest: rest.make,
     gateway: new FakeGateway().make,
   });
-  return [restartedBridge, rest];
+  return { bridge, rest };
 }
 
-const directMessage = (user: string, content: string, extra: Json = {}): Json => ({
+export async function watched(session: FakeSession | null): Promise<void> {
+  if (session === null) throw new Error("no gateway session was opened");
+  const before = session.errorReads;
+  await eventually("the watch looked at the session twice", () => session.errorReads >= before + 2);
+}
+
+export const directMessage = (user: string, content: string, extra: Json = {}): Json => ({
   id: "msg",
   channel_id: CHANNEL,
   author: { id: user },
@@ -175,11 +290,9 @@ const directMessage = (user: string, content: string, extra: Json = {}): Json =>
   ...extra,
 });
 
-export { directMessage as dm };
-
-export async function settle(discordBridge: DiscordProbe): Promise<void> {
-  await sleep(FOLLOWERS_TAKE_MS);
-  await discordBridge.flushAll();
+export async function settle(bridge: DiscordProbe): Promise<void> {
+  await bridge.drained();
+  await bridge.flushAll();
 }
 
 export function repoProject(dir: string, brain: FakeBrain): Project {
@@ -200,18 +313,24 @@ export interface SentSlip {
   buttons: { label: string; style: number; id: string }[];
 }
 
+export function slipButtons(rest: FakeRest): DiscordButton[] {
+  const slip = [...rest.posts()]
+    .reverse()
+    .find((message) => message.components?.[0]?.components?.[0]?.custom_id?.startsWith("a"));
+  return checked(slip?.components?.[0]?.components, listOf(isButton));
+}
+
 export const slipsOf = (rest: FakeRest): SentSlip[] =>
-  rest
-    .posts()
-    .filter((message) => message.components?.[0]?.components?.[0]?.custom_id)
-    .map((message) => ({
-      text: message.content as string,
-      buttons: message.components[0].components.map((button: Json) => ({
-        label: button.label as string,
-        style: button.style as number,
-        id: button.custom_id as string,
-      })),
+  rest.posts().flatMap((message) => {
+    const buttons = message.components?.[0]?.components ?? [];
+    if (!buttons[0]?.custom_id) return [];
+    const sent = buttons.map(({ label = "", style = 0, custom_id = "" }) => ({
+      label,
+      style,
+      id: custom_id,
     }));
+    return [{ text: message.content, buttons: sent }];
+  });
 
 export const clicking = (custom_id: string): Json => ({
   id: "i1",
@@ -223,13 +342,11 @@ export const clicking = (custom_id: string): Json => ({
   data: { custom_id },
 });
 
-const sentText = (rest: FakeRest): string =>
+export const sentText = (rest: FakeRest): string =>
   rest
     .posts()
-    .map((message) => message.content as string)
+    .map((message) => message.content)
     .join("\n");
-
-export { sentText as text };
 
 export interface LentTurns {
   seats: unknown[];

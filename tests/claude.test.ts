@@ -33,21 +33,12 @@ import {
 } from "../src/core/domain.ts";
 import { homeDir, memoryDir } from "../src/core/home.ts";
 import { McpConfig } from "../src/core/mcp.ts";
-import { sleep } from "../src/std/aio.ts";
 import { InvalidValueError } from "../src/std/errors.ts";
 import { readJson, writeJson } from "../src/std/files.ts";
-import { temporaryFolder, tmpSecrets, withEnv } from "./support/helpers.ts";
+import { eventually, scenario, temporaryFolder, tmpSecrets, withEnv } from "./support/helpers.ts";
 
 function failingStream(error: Error): AsyncIterable<SDKMessage> {
   return { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(error) }) };
-}
-
-async function scenario(label: string, steps: () => unknown): Promise<void> {
-  try {
-    await steps();
-  } catch (error) {
-    throw new Error(`scenario failed: ${label}`, { cause: error });
-  }
 }
 
 type QueryParams = Parameters<QueryFunction>[0];
@@ -750,7 +741,7 @@ test("test_a_live_request_lends_its_control_to_stop_a_subagent_and_its_task_line
     ask({ onControl: (control: RunControl | null): number => controls.push(control) }),
     (error) => lines.push(error),
   );
-  while (lines.length === 0) await sleep(5);
+  await eventually("the first task line", () => lines.length > 0);
   assert.equal((lines[0].input as Record<string, unknown>).taskId, "t1");
   await controls[0]?.stopTask("t1");
   assert.deepEqual(stopped, ["t1"]);

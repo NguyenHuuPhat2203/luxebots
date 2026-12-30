@@ -13,6 +13,7 @@ import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InvalidValueError } from "../src/std/errors.ts";
 import { lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
+import { ROUTE, SPEC } from "./support/scripts.ts";
 
 function agentDir(root: string, name: string, meta: string | null): void {
   const dir = path.join(root, name);
@@ -106,23 +107,6 @@ async function routerRequest(roster: Roster): Promise<BrainRequest> {
   await lobby.say("hi", { chat: "web:1" }).promise;
   return brain.requests[0];
 }
-
-const SPEC = {
-  title: "T",
-  userStories: ["s"],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
-
-const ROUTE = {
-  department: "it-department",
-  model: "sonnet",
-  effort: "medium",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
 
 const routed = (structured: unknown): BrainResult =>
   newBrainResult({ sessionId: "s-r", text: "", structured });

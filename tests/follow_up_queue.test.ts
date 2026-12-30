@@ -2,27 +2,22 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { FollowUpQueue, type QueueItem } from "../src/chat/follow_up_queue.ts";
-import type { BrainResult } from "../src/core/domain.ts";
-import { type BrainRequest, newBrainResult } from "../src/core/domain.ts";
+import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import type { ChannelMessage, QueueView } from "../src/core/wire.ts";
 import type { Project } from "../src/server/project.ts";
-import { Latch, sleep, untilAborted } from "../src/std/aio.ts";
-import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { Latch, untilAborted } from "../src/std/aio.ts";
+import {
+  eventually,
+  freshHome,
+  personalApp,
+  startServer,
+  temporaryFolder,
+} from "./support/helpers.ts";
+import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
 import { CHAT } from "./support/writer.ts";
 
-const ROUTE: Readonly<Record<string, string | boolean>> = {
-  department: IT_DEPARTMENT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  feature_id: "",
-  approved: false,
-  reason: "",
-};
 const PNG = { mediaType: "image/png" as const, data: Buffer.from("png bytes").toString("base64") };
 
 const item = (id: string, over: Partial<QueueItem> = {}): QueueItem => ({
@@ -62,7 +57,7 @@ class Dev extends FakeBrain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (!request.claudeCode)
-      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
     this.requests.push(request);
     this.turns.push(request.instruction);
     if (request.instruction === "work") {
@@ -99,11 +94,6 @@ async function listen(url: string): Promise<{ seen: ChannelMessage[]; close: () 
 type QueueMsg = Extract<ChannelMessage, { type: "queue" }>;
 const queuesOf = (seen: ChannelMessage[]): QueueMsg[] =>
   seen.filter((m): m is QueueMsg => m.type === "queue");
-
-async function until(ok: () => boolean, what: string): Promise<void> {
-  for (let i = 0; i < 500 && !ok(); i++) await sleep(10);
-  assert.ok(ok(), `timed out: ${what}`);
-}
 
 function endOf(project: Project): Promise<ChannelMessage> {
   const messages = project.channels.subscribe();
@@ -302,9 +292,9 @@ test("test_the_server_keeps_one_queue_for_every_client_sends_one_card_for_each_e
         (await send({ text: "two", kind: "follow_up", id: "f2", images: [PNG] })).status,
         200,
       );
-      await until(
-        () => queuesOf(firstTab.seen).length === 2 && queuesOf(secondTab.seen).length === 2,
+      await eventually(
         "both clients heard it",
+        () => queuesOf(firstTab.seen).length === 2 && queuesOf(secondTab.seen).length === 2,
       );
       const last = (seen: ChannelMessage[]): QueueMsg | undefined => queuesOf(seen).at(-1);
       const cards = [
@@ -321,7 +311,7 @@ test("test_the_server_keeps_one_queue_for_every_client_sends_one_card_for_each_e
       );
 
       brain.release.resolve();
-      await until(() => brain.turns.includes("one"), "the server sent the first card");
+      await eventually("the server sent the first card", () => brain.turns.includes("one"));
       assert.deepEqual(
         brain.turns,
         ["work", "one"],
@@ -385,7 +375,7 @@ test("test_the_server_keeps_one_queue_for_every_client_sends_one_card_for_each_e
     const { brain, server, send, queues, idle } = await env(temporaryFolder(), dev);
     try {
       await send({ text: "boom" });
-      await until(() => brain.turns.includes("boom"), "the failing turn began");
+      await eventually("the failing turn began", () => brain.turns.includes("boom"));
       await send({ text: "later", kind: "follow_up", id: "f1" });
       boom.resolve();
       await idle();

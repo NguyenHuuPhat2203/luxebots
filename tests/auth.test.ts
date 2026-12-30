@@ -9,7 +9,7 @@ import { Secrets } from "../src/core/secrets.ts";
 import { authCommands } from "../src/server/commands/auth.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { fakeCli } from "./support/fake_cli.ts";
-import { FakeAuth, temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
+import { eventually, FakeAuth, temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
 
 function alive(pid: number): boolean {
   try {
@@ -17,14 +17,6 @@ function alive(pid: number): boolean {
     return true;
   } catch {
     return false;
-  }
-}
-
-async function until(ready: () => boolean, what: string, timeoutMs = 10_000): Promise<void> {
-  const end = Date.now() + timeoutMs;
-  while (!ready()) {
-    assert.ok(Date.now() < end, `${what} did not happen within ${timeoutMs} ms`);
-    await delay(25);
   }
 }
 
@@ -92,7 +84,7 @@ else {
 }`;
   const claudeAuth = fakeCli({ js: script }).auth(path.join(dir, "claude"));
   const stale = claudeAuth.loggedIn();
-  await until(() => existsSync(started), "the first ask's start");
+  await eventually("the first ask's start", () => existsSync(started), 10_000);
   claudeAuth.dropApiKey();
   writeFileSync(release, "1");
   assert.equal(await stale, true, "its own answer, from before the change");
@@ -178,9 +170,10 @@ async function theApiKeyEnvFollowsTheStoreWhoeverChangesIt(): Promise<void> {
   secrets.set("anthropic.api_key", "sk-ant-set");
   assert.equal(claudeAuth.runEnv()[KEY_ENV], "sk-ant-set");
   assert.ok(claudeAuth.usingApiKey());
-  await until(
-    () => cli.calls().some((commands) => commands.join(" ") === "auth logout"),
+  await eventually(
     "the subscription's logout",
+    () => cli.calls().some((commands) => commands.join(" ") === "auth logout"),
+    10_000,
   );
 
   Secrets.inHome(tmp).set("anthropic.api_key", "sk-ant-other");
@@ -231,9 +224,9 @@ async function itIsAskedForInLuxebotsOwnConfigFolderAndASecondOneClosesTheFirstO
     },
   });
   const first = claudeAuth.signIn();
-  await until(() => opened.length === 1, "the first window");
+  await eventually("the first window", () => opened.length === 1, 10_000);
   const second = claudeAuth.signIn();
-  await until(() => opened.length === 2, "the second window");
+  await eventually("the second window", () => opened.length === 2, 10_000);
   assert.equal((await first).loggedIn, true, "its window was closed");
   assert.ok(!alive(opened[0].child.pid as number));
   assert.ok(alive(opened[1].child.pid as number));

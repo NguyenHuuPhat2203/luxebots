@@ -7,6 +7,7 @@ import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import {
   type BrainRequest,
   type BrainResult,
+  type FeatureSpec,
   newBrainResult,
   Role,
   type TraceListener,
@@ -28,8 +29,9 @@ import {
   step,
 } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { Latch as Signal, sleep } from "../src/std/aio.ts";
+import { Latch as Signal } from "../src/std/aio.ts";
 import {
+  eventually,
   lobbyDependencies,
   noWait,
   personalApp,
@@ -37,13 +39,9 @@ import {
   temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
+import { SPEC } from "./support/scripts.ts";
 
-const SPEC = {
-  title: "Export",
-  userStories: [],
-  acceptanceCriteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
+const EXPORT_SPEC: FeatureSpec = { ...SPEC, title: "Export", userStories: [] };
 const PASS = { findings: [], unverified: [], summary: "fine", verified: [] };
 interface ScriptedTask {
   id: string;
@@ -105,7 +103,7 @@ const run = (actions: Action[], taskId: string | null = null): RunAgent =>
 
 const PLANNED: FeatureEvent[] = [
   START,
-  done(Role.BUSINESS_ANALYST, SPEC),
+  done(Role.BUSINESS_ANALYST, EXPORT_SPEC),
   done(Role.TECH_LEAD, { tasks: [API, UI_TASK] }),
 ];
 
@@ -153,10 +151,10 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
   const told = "\n\nThe human says, before you go on: use the old API";
   assert.equal(run(walk([...halted, say]).last, "api").instruction, `do api${RETRIED}${told}`);
   assert.equal(run(walk([...halted, say]).last, "ui").instruction, `do ui${RETRIED}${told}`);
-  const costly = [START, done(Role.BUSINESS_ANALYST, SPEC, null, 99), say];
+  const costly = [START, done(Role.BUSINESS_ANALYST, EXPORT_SPEC, null, 99), say];
   assert.ok(run(walk(costly).last).instruction.endsWith(told));
   const gated = newEvent(FEATURE_ID, EventKind.REQUESTED, { request: "export" });
-  const asked = walk([gated, done(Role.BUSINESS_ANALYST, SPEC, null, 99), say]);
+  const asked = walk([gated, done(Role.BUSINESS_ANALYST, EXPORT_SPEC, null, 99), say]);
   assert.deepEqual(asked.did, ["notify", "ask spec -", "notify"]);
 
   assert.deepEqual(
@@ -168,7 +166,7 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
 
   const broken = Feature.replay(FEATURE_ID, [
     START,
-    done(Role.BUSINESS_ANALYST, SPEC),
+    done(Role.BUSINESS_ANALYST, EXPORT_SPEC),
     done(Role.TECH_LEAD, { tasks: 1 }),
   ]);
   assert.equal(broken.state, State.HALTED);
@@ -179,9 +177,9 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
 
 test("test_a_retry_over_the_cost_limit_keeps_the_paid_work_and_allows_that_much_again", () => {
   const limits = newLimits({ maxCostUsd: 10 });
-  const atLimit = walk([START, done(Role.BUSINESS_ANALYST, SPEC, null, 10)], limits);
+  const atLimit = walk([START, done(Role.BUSINESS_ANALYST, EXPORT_SPEC, null, 10)], limits);
   assert.equal(atLimit.feature.state, State.PLANNING);
-  const over = [START, done(Role.BUSINESS_ANALYST, SPEC, null, 10.01)];
+  const over = [START, done(Role.BUSINESS_ANALYST, EXPORT_SPEC, null, 10.01)];
   assert.equal(walk(over, limits).feature.stopReason, "cost 10.01 USD over limit 10.00");
   const back = walk([...over, RETRY], limits);
   assert.equal(back.feature.state, State.PLANNING, "the spec is not written again");
@@ -197,7 +195,7 @@ test("test_a_retry_over_the_cost_limit_keeps_the_paid_work_and_allows_that_much_
     bypass: true,
     budget: 2,
   });
-  const small = [named, done(Role.BUSINESS_ANALYST, SPEC, null, 3)];
+  const small = [named, done(Role.BUSINESS_ANALYST, EXPORT_SPEC, null, 3)];
   assert.equal(walk(small, limits).feature.stopReason, "cost 3.00 USD over limit 2.00");
   const more = newEvent(FEATURE_ID, EventKind.RETRY, { budget: 4 });
   assert.equal(walk([...small, more], limits).feature.budget, 7);
@@ -210,7 +208,11 @@ test("test_a_retry_over_the_cost_limit_keeps_the_paid_work_and_allows_that_much_
 });
 
 test("test_a_no_at_the_done_gate_that_says_what_to_change_starts_a_fix_round_whose_tasks_are_new_ones", () => {
-  const only = [START, done(Role.BUSINESS_ANALYST, SPEC), done(Role.TECH_LEAD, { tasks: [API] })];
+  const only = [
+    START,
+    done(Role.BUSINESS_ANALYST, EXPORT_SPEC),
+    done(Role.TECH_LEAD, { tasks: [API] }),
+  ];
   const red = done(Role.SOFTWARE_ENGINEER, changed(["api.txt"], false), "api");
   const reviewed = [
     newEvent(FEATURE_ID, EventKind.STAGING_READY),
@@ -312,11 +314,6 @@ class Coders extends FakeBrain {
   }
 }
 
-const until = async (what: string, ok: () => boolean): Promise<void> => {
-  for (let attempt = 0; attempt < 500 && !ok(); attempt++) await sleep(10);
-  assert.ok(ok(), what);
-};
-
 interface Service {
   repo: string;
   brain: Coders;
@@ -329,7 +326,7 @@ interface Service {
 
 function service(...answers: unknown[]): Service {
   const repo = temporaryFolder();
-  const brain = new Coders(repo, SPEC, ...answers);
+  const brain = new Coders(repo, EXPORT_SPEC, ...answers);
   const human = new FakeHumans();
   const store = new EventStore(path.join(temporaryFolder(), "events.db"));
   const deps = { ...lobbyDependencies(), sleep: noWait, limits: newLimits({ retryDelaysS: [] }) };
@@ -348,11 +345,11 @@ test("test_a_retry_runs_only_what_is_not_running_and_a_cancel_stops_the_agents_a
   const release = new Signal();
   brain.hold.set("ui", release);
   const fid = await orch.startFeature("export", { bypass: true });
-  await until("api failed", () => orch.feature(fid).state === State.HALTED);
+  await eventually("api failed", () => orch.feature(fid).state === State.HALTED);
   assert.ok(orch.feature(fid).costUsd > 0.39, "spec, plan and the failed run");
 
   await orch.retry(fid);
-  await until("api at its gate", () => orch.feature(fid).changes.has("api"));
+  await eventually("api at its gate", () => orch.feature(fid).changes.has("api"));
   assert.deepEqual(
     brain.began.filter((x) => x === "ui"),
     ["ui"],
@@ -475,11 +472,11 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
 
     const halt = async (): Promise<string> => {
       const fid = await project.orch.startFeature("export", { chat: "" });
-      await until("halted", () => project.orch.feature(fid).state === State.HALTED);
+      await eventually("halted", () => project.orch.feature(fid).state === State.HALTED);
       return fid;
     };
     const fid = await halt();
-    brain.queue(newBrainResult({ sessionId: "s", text: "", structured: SPEC }));
+    brain.queue(newBrainResult({ sessionId: "s", text: "", structured: EXPORT_SPEC }));
     assert.equal(await say("/retry"), `feature ${fid} goes on`);
     await project.orch.waitIdle();
     assert.equal(project.orch.feature(fid).state, State.SPEC_GATE);
@@ -516,7 +513,7 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
     const twice = await halt();
     await say("/settings cost default");
     assert.equal(project.orch.feature(twice).budget, 3);
-    brain.queue(newBrainResult({ sessionId: "s", text: "", structured: SPEC }));
+    brain.queue(newBrainResult({ sessionId: "s", text: "", structured: EXPORT_SPEC }));
     assert.equal(await say(`/retry ${twice} keep it small`), `feature ${twice} goes on`);
     await project.orch.waitIdle();
     assert.match(brain.requests.at(-1)?.instruction ?? "", /before you go on: keep it small/);
@@ -548,7 +545,7 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
       } finally {
         atWork -= 1;
       }
-      return newBrainResult({ sessionId: "s", text: "", structured: SPEC });
+      return newBrainResult({ sessionId: "s", text: "", structured: EXPORT_SPEC });
     }
   }
   const brain = new Holding();
@@ -560,7 +557,7 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
     const other = projects.projectOf("", elsewhere);
     project.settings.setParallel(1);
     const one = await project.orch.startFeature("first");
-    await until("the first agent is at work", () => brain.requests.length === 1);
+    await eventually("the first agent is at work", () => brain.requests.length === 1);
     const two = await other.orch.startFeature("second");
     const late = await project.orch.startFeature("late");
     const three = await other.orch.startFeature("third");
@@ -568,7 +565,7 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
       other.log
         .load(fid)
         .some((m) => m.type === "notify" && /waits its turn: at most 1 of/.test(m.text));
-    await until("both say that they wait", () => said(two) && said(three));
+    await eventually("both say that they wait", () => said(two) && said(three));
     await other.orch.urgent(three, true);
     assert.equal(brain.requests.length, 1);
 
@@ -577,11 +574,11 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
       true,
       "one that waits is stopped: it never starts, and the next in line does",
     );
-    await until("stopped", () => other.orch.feature(two).state === State.HALTED);
+    await eventually("stopped", () => other.orch.feature(two).state === State.HALTED);
     const first = gate;
     gate = new Signal();
     first.set();
-    await until("the third is at work", () => brain.requests.length === 2);
+    await eventually("the third is at work", () => brain.requests.length === 2);
     assert.match(brain.requests[1]?.instruction ?? "", /^third/);
     assert.equal(project.orch.feature(one).state, State.SPEC_GATE);
     gate.set();
@@ -596,7 +593,7 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
 });
 
 test("test_a_chat_is_offered_only_the_features_it_started_and_keeps_one_that_is_started_anew", async () => {
-  const { orch } = service(SPEC);
+  const { orch } = service(EXPORT_SPEC);
   const ids = (chat: string): string[] => orch.chatFeatures(chat).map((feature) => feature.id);
   const fid = await orch.startFeature("export", { chat: "web:1" });
   await orch.waitIdle();

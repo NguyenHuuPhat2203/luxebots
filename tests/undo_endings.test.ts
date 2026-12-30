@@ -4,8 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { endingLines, endingsText, type FileChange, TaskUndo } from "../src/repo/undo.ts";
 import { SequenceMatcher } from "../src/std/difflib.ts";
-import { temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, temporaryFolder } from "./support/helpers.ts";
 
 function parity(undo: TaskUndo, expected: string[]): void {
   const named = undo.edited();

@@ -5,8 +5,13 @@ import path from "node:path";
 import { test } from "node:test";
 import type { ChangeDiffBody, GitAct, GitBody, GitCommitBody, GitRef } from "../src/core/wire.ts";
 import { parseCommitFiles } from "../src/repo/history.ts";
-import { type PersonalApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import {
+  freshHome,
+  type PersonalApp,
+  personalApp,
+  startServer,
+  temporaryFolder,
+} from "./support/helpers.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 const git = (cwd: string, ...args: string[]): string =>

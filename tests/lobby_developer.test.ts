@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
@@ -24,6 +23,7 @@ import { answer, lobbySlips } from "../src/server/slips.ts";
 import { Latch, untilAborted } from "../src/std/aio.ts";
 import { BASH, checksAllowed, toolCallerApp, waitingSlips } from "./support/hand.ts";
 import {
+  freshHome,
   lobbyDependencies,
   newLobby,
   personalApp,
@@ -31,24 +31,16 @@ import {
   temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
 import { TelegramProbe } from "./support/probes.ts";
+import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
 import { AUTO_APPROVE_TOML, CHAT, PASSING_CHECKS_TOML } from "./support/writer.ts";
 
 interface CompletionChunk {
   choices: { delta?: { content?: string } }[];
 }
 
-const ROUTE: Record<string, string | boolean> = {
-  department: IT_DEPARTMENT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
-const route = (): BrainResult => newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+const route = (): BrainResult =>
+  newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
 type Trace = Parameters<FakeBrain["run"]>[1];
 
 async function typed(

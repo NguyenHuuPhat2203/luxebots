@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
-import type { BrainResult } from "../src/core/domain.ts";
 import {
   type BrainRequest,
+  type BrainResult,
   INSTRUCTION_READ,
   newBrainResult,
   type Steer,
@@ -13,19 +12,9 @@ import type { ChannelMessage } from "../src/core/wire.ts";
 import type { Project } from "../src/server/project.ts";
 import { lobbySlips } from "../src/server/slips.ts";
 import { Latch, untilAborted } from "../src/std/aio.ts";
-import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
+import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
 import { CHAT } from "./support/writer.ts";
-
-const ROUTE: Readonly<Record<string, string | boolean>> = {
-  department: IT_DEPARTMENT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
 
 const PNG = { mediaType: "image/png", data: Buffer.from("png bytes").toString("base64") };
 
@@ -58,7 +47,7 @@ class Listener extends FakeBrain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (!request.claudeCode)
-      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
     this.requests.push(request);
     this.turns.push(request.instruction);
     if (request.instruction === this.failOn) throw new Error("provider down");

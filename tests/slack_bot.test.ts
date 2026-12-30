@@ -9,6 +9,7 @@ import {
   type WebSocketLike,
 } from "../src/integrations/slack_bot.ts";
 import { SystemFailureError } from "../src/std/errors.ts";
+import { eventually } from "./support/helpers.ts";
 
 const BOT = "xoxb-SECRET-BOT-TOKEN";
 const APP = "xapp-SECRET-APP-TOKEN";
@@ -59,14 +60,6 @@ class FakeSocket implements WebSocketLike {
   }
   receive(payload: unknown): void {
     this.emit("message", { data: JSON.stringify(payload) });
-  }
-}
-
-async function until(isDone: () => boolean, what: string): Promise<void> {
-  const end: number = Date.now() + 5000;
-  while (!isDone()) {
-    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 1));
   }
 }
 
@@ -295,7 +288,7 @@ test("test_the_socket_opens_with_the_app_token_acks_each_envelope_before_its_slo
         ? { text: "private", response_type: "ephemeral" }
         : { never: 1 };
     });
-    await until(() => sockets.length === 1, "the first socket");
+    await eventually("the first socket", () => sockets.length === 1);
     assert.equal(calls[0].url, "https://slack.com/api/apps.connections.open");
     assert.equal((calls[0].init.headers as Record<string, string>).Authorization, `Bearer ${APP}`);
     const connection = sockets[0];
@@ -334,7 +327,7 @@ test("test_the_socket_opens_with_the_app_token_acks_each_envelope_before_its_slo
       ["events_api", "slash_commands", "interactive"],
     );
     assert.deepEqual(seen[0][1], { event: { type: "message" } });
-    await until(() => log.includes("slow work"), "the slow work");
+    await eventually("the slow work", () => log.includes("slow work"));
     controller.abort();
     await done;
     assert.ok(connection.closed);
@@ -343,7 +336,7 @@ test("test_the_socket_opens_with_the_app_token_acks_each_envelope_before_its_slo
     const { sockets, controller, done, failures } = startSocket(() => {
       throw new Error("boom");
     });
-    await until(() => sockets.length === 1, "a socket");
+    await eventually("a socket", () => sockets.length === 1);
     sockets[0].receive({ type: "hello" });
     sockets[0].receive({ envelope_id: "e1", type: "events_api", payload: {} });
     assert.deepEqual(sockets[0].sent, [{ envelope_id: "e1" }]);
@@ -357,10 +350,10 @@ test("test_the_socket_opens_with_the_app_token_acks_each_envelope_before_its_slo
 test("test_a_disconnect_or_a_close_reconnects_a_frame_that_is_not_json_does_too_and_aborting_closes_the_socket", async () => {
   {
     const { socket, sockets, calls, controller, done } = startSocket();
-    await until(() => sockets.length === 1, "the first socket");
+    await eventually("the first socket", () => sockets.length === 1);
     sockets[0].receive({ type: "hello" });
     sockets[0].receive({ type: "disconnect", reason: "refresh_requested" });
-    await until(() => sockets.length === 2, "a second socket");
+    await eventually("a second socket", () => sockets.length === 2);
     assert.ok(sockets[0].closed);
     assert.equal(sockets[1].url, "wss://s2");
     assert.equal(calls.length, 2);
@@ -368,29 +361,29 @@ test("test_a_disconnect_or_a_close_reconnects_a_frame_that_is_not_json_does_too_
 
     sockets[1].receive({ type: "hello" });
     sockets[1].emit("close", { code: 1006 });
-    await until(() => socket.error === "closed 1006, reconnecting", "the drop to show");
-    await until(() => sockets.length === 3, "a third socket");
+    await eventually("the drop to show", () => socket.error === "closed 1006, reconnecting");
+    await eventually("a third socket", () => sockets.length === 3);
     sockets[2].receive({ type: "hello" });
     assert.equal(socket.error, "");
 
     sockets[2].receive({ type: "disconnect", reason: "warning" });
-    await until(() => sockets.length === 4, "a fourth socket");
+    await eventually("a fourth socket", () => sockets.length === 4);
     controller.abort();
     await done;
     assert.ok(sockets[3].closed);
   }
   {
     const { sockets, controller, done } = startSocket();
-    await until(() => sockets.length === 1, "a socket");
+    await eventually("a socket", () => sockets.length === 1);
     sockets[0].emit("message", { data: "not json{" });
     assert.ok(sockets[0].closed);
-    await until(() => sockets.length === 2, "a reconnect");
+    await eventually("a reconnect", () => sockets.length === 2);
     controller.abort();
     await done;
   }
   {
     const { sockets, controller, done } = startSocket();
-    await until(() => sockets.length === 1, "a socket");
+    await eventually("a socket", () => sockets.length === 1);
     sockets[0].receive({ type: "hello" });
     const startedAt = Date.now();
     controller.abort();
@@ -404,9 +397,9 @@ test("test_a_disconnect_or_a_close_reconnects_a_frame_that_is_not_json_does_too_
 test("test_a_refused_app_token_or_a_disabled_link_stops_the_socket_for_good_and_a_network_error_is_retried", async () => {
   {
     const retry = startSocket(undefined, [new Error("offline"), opened(1)]);
-    await until(() => retry.socket.error.startsWith("Slack unreachable"), "the failure");
+    await eventually("the failure", () => retry.socket.error.startsWith("Slack unreachable"));
     assert.ok(retry.socket.error.endsWith("retrying"));
-    await until(() => retry.sockets.length === 1, "a socket after the retry");
+    await eventually("a socket after the retry", () => retry.sockets.length === 1);
     retry.sockets[0].receive({ type: "hello" });
     assert.equal(retry.socket.error, "");
     retry.controller.abort();
@@ -423,7 +416,7 @@ test("test_a_refused_app_token_or_a_disabled_link_stops_the_socket_for_good_and_
   }
   {
     const { socket, sockets, calls, done } = startSocket();
-    await until(() => sockets.length === 1, "a socket");
+    await eventually("a socket", () => sockets.length === 1);
     sockets[0].receive({ type: "hello" });
     sockets[0].receive({ type: "disconnect", reason: "link_disabled" });
     await done;

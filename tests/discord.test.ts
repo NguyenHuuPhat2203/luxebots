@@ -10,6 +10,7 @@ import {
 } from "../src/integrations/discord.ts";
 import { SystemFailureError } from "../src/std/errors.ts";
 import { splitForMessages } from "../src/std/text.ts";
+import { eventually } from "./support/helpers.ts";
 
 const TOKEN = "SECRET-TOKEN-123";
 
@@ -43,14 +44,6 @@ class FakeSocket implements WebSocketLike {
 }
 
 Math.random = (): number => 0.5;
-
-async function until(isDone: () => boolean, what: string): Promise<void> {
-  const end: number = Date.now() + 5000;
-  while (!isDone()) {
-    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
-}
 
 const flush = (): Promise<unknown> => new Promise((resolve) => setImmediate(resolve));
 
@@ -108,22 +101,22 @@ test("test_gateway_identifies_heartbeats_resumes_shows_a_drop_and_stops", async 
       d: { session_id: "S", resume_gateway_url: "wss://r" },
     });
     first.receive({ op: 0, s: 2, t: "MESSAGE_CREATE", d: {} });
-    await until(() => heartbeatsOf(first).length >= 3, "three heartbeats");
+    await eventually("three heartbeats", () => heartbeatsOf(first).length >= 3);
     assert.ok(heartbeatsOf(first).every((message) => message.d === 2));
-    await until(() => seen.length === 2, "both events");
+    await eventually("both events", () => seen.length === 2);
     assert.deepEqual(seen, ["READY", "MESSAGE_CREATE"]);
-    await until(() => failures.length === 2, "each handler failure reported");
+    await eventually("each handler failure reported", () => failures.length === 2);
     assert.ok(!first.closed);
 
     first.emit("close", { code: 1006 });
-    await until(() => sockets.length >= 2, "a second socket");
+    await eventually("a second socket", () => sockets.length >= 2);
     const second = sockets[1];
     assert.equal(second.url, "wss://r/?v=10&encoding=json");
     second.receive({ op: 10, d: { heartbeat_interval: 10 } });
     assert.deepEqual(second.sent[0], { op: 6, d: { token: TOKEN, session_id: "S", seq: 2 } });
 
     second.receive({ op: 9, d: false });
-    await until(() => sockets.length >= 3, "a third socket");
+    await eventually("a third socket", () => sockets.length >= 3);
     const third = sockets[2];
     third.receive({ op: 10, d: { heartbeat_interval: 10 } });
     assert.equal(third.sent[0].op, 2);
@@ -147,7 +140,7 @@ test("test_gateway_identifies_heartbeats_resumes_shows_a_drop_and_stops", async 
     });
     assert.equal(gateway.error, "");
     first.emit("close", { code: 1006 });
-    await until(() => sockets.length >= 2, "a second socket");
+    await eventually("a second socket", () => sockets.length >= 2);
     assert.equal(gateway.error, "closed 1006, reconnecting");
     const second = sockets[1];
     second.receive({ op: 10, d: { heartbeat_interval: 10 } });
@@ -162,7 +155,7 @@ test("test_gateway_reconnects_without_ack_or_on_a_garbage_frame_and_abort_closes
   {
     const { sockets, controller, done } = startGateway(undefined, false);
     sockets[0].receive({ op: 10, d: { heartbeat_interval: 10 } });
-    await until(() => sockets.length > 1, "a reconnect after two beats without ACK");
+    await eventually("a reconnect after two beats without ACK", () => sockets.length > 1);
     assert.ok(sockets[0].closed);
     assert.equal(heartbeatsOf(sockets[0]).length, 1);
     controller.abort();
@@ -173,7 +166,7 @@ test("test_gateway_reconnects_without_ack_or_on_a_garbage_frame_and_abort_closes
     const { sockets, controller, done } = startGateway();
     sockets[0].emit("message", { data: "not json{" });
     assert.ok(sockets[0].closed);
-    await until(() => sockets.length === 2, "a reconnect");
+    await eventually("a reconnect", () => sockets.length === 2);
     controller.abort();
     await done;
   }
@@ -191,7 +184,7 @@ test("test_gateway_reconnects_without_ack_or_on_a_garbage_frame_and_abort_closes
     assert.deepEqual(first.sent.at(-1), { op: 1, d: 3 });
     first.receive({ op: 7 });
     assert.ok(first.closed);
-    await until(() => sockets.length === 2, "a reconnect");
+    await eventually("a reconnect", () => sockets.length === 2);
     controller.abort();
     await done;
   }
@@ -209,13 +202,13 @@ test("test_gateway_events_run_in_order_one_at_a_time", async () => {
     sockets[0].receive({ op: 10, d: { heartbeat_interval: 10 } });
     sockets[0].receive({ op: 0, s: 1, t: "A", d: {} });
     sockets[0].receive({ op: 0, s: 2, t: "B", d: {} });
-    await until(() => log.length > 0, "the first handler");
-    await until(() => heartbeatsOf(sockets[0]).length >= 2, "heartbeats while it is busy");
+    await eventually("the first handler", () => log.length > 0);
+    await eventually("heartbeats while it is busy", () => heartbeatsOf(sockets[0]).length >= 2);
     await flush();
     assert.deepEqual(log, ["start A"]);
     assert.ok(!sockets[0].closed);
     release();
-    await until(() => log.length === 4, "both handlers");
+    await eventually("both handlers", () => log.length === 4);
     assert.deepEqual(log, ["start A", "end A", "start B", "end B"]);
     controller.abort();
     await done;

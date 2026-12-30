@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import {
   type Approval,
@@ -16,24 +15,15 @@ import type { Project } from "../src/server/project.ts";
 import { answer, asking, kindOf, lobbySlips } from "../src/server/slips.ts";
 import type { TaskHandle } from "../src/std/aio.ts";
 import {
+  freshHome,
   type PersonalApp,
   personalApp,
   startServer,
   temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
 import { CHAT } from "./support/writer.ts";
-
-const ROUTE: Record<string, string | boolean> = {
-  department: IT_DEPARTMENT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  featureId: "",
-  approved: false,
-  reason: "",
-};
 
 type Call = [tool: string, input: Record<string, unknown>];
 
@@ -51,7 +41,7 @@ class Asker extends FakeBrain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (!request.claudeCode)
-      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
     this.requests.push(request);
     const own = signal ?? new AbortController().signal;
     const calls = this.plan

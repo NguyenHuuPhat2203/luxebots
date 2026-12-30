@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { ForkRefused } from "../src/chat/context.ts";
 import type { Seat } from "../src/chat/seats.ts";
@@ -16,18 +15,15 @@ import {
 import type { ChannelMessage } from "../src/core/wire.ts";
 import { fork, type Project, steer } from "../src/server/project.ts";
 import { untilAborted } from "../src/std/aio.ts";
-import { eventually } from "./support/hand.ts";
-import { personalApp, startServer, temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
+import {
+  eventually,
+  personalApp,
+  startServer,
+  temporaryFolder,
+  WEB_OWNER_CALL,
+} from "./support/helpers.ts";
+import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
 
-const ROUTE: Readonly<Record<string, string | boolean>> = {
-  department: IT_DEPARTMENT,
-  model: "sonnet",
-  effort: "low",
-  flow: "none",
-  feature_id: "",
-  approved: false,
-  reason: "",
-};
 const CHAT = "web:aaaaaaaa";
 
 interface ReplyBody {
@@ -52,7 +48,7 @@ class Dev extends FakeBrain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (!request.claudeCode)
-      return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
+      return newBrainResult({ sessionId: "s-r", text: "", structured: LOW_EFFORT_ROUTE });
     if (request.systemPrompt.includes("side question")) {
       this.side.push(request);
       return newBrainResult({ sessionId: "s-side", text: "side answer", costUsd: 0.01 });
@@ -105,7 +101,7 @@ async function aMessageWithNoKeptPointCannotBeForked(): Promise<void> {
   await type(project, CHAT, "first");
   brain.hold = Promise.withResolvers<void>().promise;
   const running = steer(project, CHAT, "second");
-  await eventually(() => brain.dev.length === 2);
+  await eventually("the developer starts its second turn", () => brain.dev.length === 2);
   const told = steer(project, CHAT, "told meanwhile");
   assert.equal(told.told, true, "read inside the turn that was running: it begins nothing");
   project.lobby.stop(CHAT);
@@ -129,7 +125,7 @@ async function aStoppedTurnLeavesTheNextMessageUnforkableUntilATurnFinishes(): P
   await type(project, CHAT, "one");
   brain.hold = Promise.withResolvers<void>().promise;
   const cut = steer(project, CHAT, "two");
-  await eventually(() => brain.dev.length === 2);
+  await eventually("the developer starts its second turn", () => brain.dev.length === 2);
   project.lobby.stop(CHAT);
   if (!cut.told) await cut.turn.promise.catch(() => undefined);
   brain.hold = null;
@@ -395,7 +391,7 @@ async function aSideQuestionDoesNotWaitForTheRunningTurnAndLeavesTheSessionAlone
   const held = Promise.withResolvers<void>();
   brain.hold = held.promise;
   const turn = steer(project, CHAT, "two");
-  await eventually(() => brain.dev.length === 2);
+  await eventually("the developer starts its second turn", () => brain.dev.length === 2);
 
   await project.lobby.aside(CHAT, "what does two do?").promise;
   assert.ok(project.lobby.running(CHAT));

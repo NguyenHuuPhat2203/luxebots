@@ -15,9 +15,8 @@ import { NOT_TRUSTED, Trust } from "../src/repo/trust.ts";
 import { type Project, shapedBy } from "../src/server/project.ts";
 import { answer } from "../src/server/slips.ts";
 import { InvalidValueError } from "../src/std/errors.ts";
-import { BASH, eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
-import { temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { BASH, toolCallerApp, waitingSlips } from "./support/hand.ts";
+import { eventually, freshHome, temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
 import { CHAT, nodeCommandJson, PASSING_CHECKS_TOML } from "./support/writer.ts";
 
 function repoWith(toml = PASSING_CHECKS_TOML): { repo: string; trust: Trust } {
@@ -287,7 +286,7 @@ test("test_trust_lists_what_the_repo_holds_and_what_executes_waits_for_the_owner
     await (await turn(CHAT)).promise;
     const [again] = waitingSlips(project, "change");
     await answer(project, CHAT, again[0], { approved: false, reason: "keep lint" });
-    await eventually(() => !project.lobby.running(CHAT));
+    await eventually("the chat's turn ends", () => !project.lobby.running(CHAT));
     assert.deepEqual(
       [...checks.load(repo, { refusal: project.trust.refusal }).commands.keys()],
       ["lint"],

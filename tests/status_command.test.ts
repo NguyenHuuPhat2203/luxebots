@@ -21,8 +21,7 @@ import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { Retro } from "../src/reports/retro.ts";
 import { computeScorecard, renderScorecard, scorecard } from "../src/reports/stats.ts";
 import { fakeCli } from "./support/fake_cli.ts";
-import { temporaryFolder } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { freshHome, temporaryFolder } from "./support/helpers.ts";
 
 const dec = (gate: Gate, approved: boolean, by: DecisionSource = "human"): Decision => ({
   gate,
