@@ -1,31 +1,39 @@
-/**
- * What the harness writes to the memory as a feature goes through its gates: the feature, its
- * plan, what it changed, what a human decided (at a gate, or on a chat's change), what the
- * human steered, a skill that was saved, and what a gate does to the facts its run wrote and
- * to the facts its briefs held (`settle`, `chatAnswered`). Plain values only: this part never
- * sees a Feature.
- */
 import type { Entities } from "./entities.ts";
 import type { Facts } from "./facts.ts";
 import type { MemoryStore } from "./memory_store.ts";
 import {
   type EntityKind,
   entityId,
-  type FactRec,
-  type Kind,
+  type FactKind,
+  gateDecisionText,
   MAX_TEXT,
   PENDING_HEAD,
   splitId,
   type Verdict,
 } from "./model.ts";
+import { numberAt, textAt } from "./rows.ts";
 
-/** A human's call at a gate. */
 export interface Decision {
   gate: string;
   task: string | null;
   approved: boolean;
   by: string;
   reason: string;
+}
+
+interface AboutEntity {
+  readonly entity: string;
+  readonly kind: EntityKind;
+  readonly name: string;
+}
+
+interface StoodBehindFact {
+  readonly text: string;
+  readonly kind: FactKind;
+  readonly role: string;
+  readonly entity: string;
+  readonly entityKind: EntityKind;
+  readonly chat?: string;
 }
 
 export class HarnessMemory {
@@ -39,10 +47,9 @@ export class HarnessMemory {
     this.facts = facts;
   }
 
-  /** Record a feature; its request is searchable, and is only overwritten by a new one. */
-  feature(fid: string, name: string, request = ""): void {
-    const feature = entityId("feature", fid);
-    this.store.tx(() => {
+  feature(featureId: string, name: string, request: string = ""): void {
+    const feature: string = entityId("feature", featureId);
+    this.store.transaction(() => {
       this.store.run(
         "INSERT INTO entity(id, kind, name, body) VALUES (?, 'feature', ?, ?) " +
           "ON CONFLICT(id) DO UPDATE SET name = excluded.name, " +
@@ -51,84 +58,90 @@ export class HarnessMemory {
         name,
         request,
       );
-      this.entities.indexEntity(feature);
+      this.entities.search.indexEntity(feature);
     });
   }
 
-  /** The plan's tasks and the files each says it touches (files may not exist yet). */
-  planned(fid: string, tasks: readonly (readonly [string, string, readonly string[]])[]): void {
-    this.store.tx(() => {
-      for (const [tid, role, files] of tasks) {
-        const task = entityId("task", `${fid}/${tid}`);
+  planned(
+    featureId: string,
+    tasks: readonly (readonly [string, string, readonly string[]])[],
+  ): void {
+    this.store.transaction(() => {
+      for (const [taskId, role, files] of tasks) {
+        const task: string = entityId("task", `${featureId}/${taskId}`);
         this.store.run(
           "INSERT INTO entity(id, kind, name) VALUES (?, 'task', ?) " +
             "ON CONFLICT(id) DO UPDATE SET name = excluded.name",
           task,
-          `${tid} · ${role}`,
+          `${taskId} · ${role}`,
         );
-        this.entities.indexEntity(task);
-        this.entities.link(entityId("feature", fid), "plans", task);
-        this.entities.files(task, "touches", files);
+        this.entities.search.indexEntity(task);
+        this.entities.link(entityId("feature", featureId), "plans", task);
+        this.entities.linkFiles(task, "touches", files);
       }
     });
   }
 
-  /** The files a task wrote. */
-  changed(fid: string, task: string, files: readonly string[]): void {
-    this.store.tx(() => {
-      const entity = entityId("task", `${fid}/${task}`);
+  changed(featureId: string, task: string, files: readonly string[]): void {
+    this.store.transaction(() => {
+      const entity: string = entityId("task", `${featureId}/${task}`);
       this.entities.ensure(entity, "task", task);
-      this.entities.files(entity, "changed", files);
+      this.entities.linkFiles(entity, "changed", files);
     });
   }
 
-  /**
-   * A human's call at a gate that says something: a rejection, or an approval with a reason.
-   * Bare approvals and automatic passes are not worth remembering. `n` numbers the feature's
-   * decisions, so the same one is never written twice.
-   */
-  decided(fid: string, n: number, d: Decision, files: readonly string[]): void {
-    const why = d.reason.trim();
-    if (d.by !== "human" || (d.approved && why === "")) return;
-    const verdict: Verdict = d.approved ? "approved" : "rejected";
-    let text = `${d.gate} gate${d.task ? ` (task ${d.task})` : ""}`;
-    text += `: ${verdict}`;
-    text += why ? `: ${why}` : "";
-    this.store.tx(() => {
-      const about: [string, EntityKind, string][] = [[entityId("feature", fid), "feature", fid]];
-      if (d.task) about.push([entityId("task", `${fid}/${d.task}`), "task", d.task]);
-      for (const f of files) {
-        const p = this.entities.tryPath(f);
-        if (p !== null) about.push([entityId("file", p), "file", p]);
-      }
-      const fact = this.facts.add(
+  decided(
+    featureId: string,
+    decisionNumber: number,
+    decision: Decision,
+    files: readonly string[],
+  ): void {
+    const why: string = decision.reason.trim();
+    if (decision.by !== "human" || (decision.approved && why === "")) return;
+    const { gate, task } = decision;
+    const verdict: Verdict = decision.approved ? "approved" : "rejected";
+    this.store.transaction(() => {
+      const about: AboutEntity[] = this.decisionSubjects(featureId, task, files);
+      for (const { entity, kind, name } of about) this.entities.ensure(entity, kind, name);
+      this.facts.add(
         {
-          key: `decision:${fid}:${n}`,
-          text,
+          key: `decision:${featureId}:${decisionNumber}`,
+          text: gateDecisionText({ gate, task, verdict, why }),
           kind: "decision",
           source: "decided",
           role: "human",
-          feature: fid,
-          task: d.task,
+          feature: featureId,
+          task,
           at: this.store.now(),
           state: "kept",
           verdict,
           confirmed: true,
         },
-        new Map(about.map(([entity]) => [entity, null])),
+        new Map(about.map(({ entity }) => [entity, null])),
       );
-      if (fact === null) return;
-      for (const [entity, kind, name] of about) this.entities.ensure(entity, kind, name);
     });
   }
 
-  /**
-   * A human answered a chat's change. A reason worth keeping (a bare approval or a bare Reject
-   * says nothing) becomes a kept, confirmed `decided` fact about the files of the change, so
-   * the next agent that edits one of them is handed it; `change` numbers the chat's changes,
-   * so the same one is never written twice. Either way the answer counts for the facts the
-   * chat was briefed with since the last one (`Facts.answered`).
-   */
+  private decisionSubjects(
+    featureId: string,
+    task: string | null,
+    files: readonly string[],
+  ): AboutEntity[] {
+    const about: AboutEntity[] = [
+      { entity: entityId("feature", featureId), kind: "feature", name: featureId },
+    ];
+    if (task) {
+      about.push({ entity: entityId("task", `${featureId}/${task}`), kind: "task", name: task });
+    }
+    for (const file of files) {
+      const relative: string | null = this.entities.tryRepoPath(file);
+      if (relative !== null) {
+        about.push({ entity: entityId("file", relative), kind: "file", name: relative });
+      }
+    }
+    return about;
+  }
+
   chatAnswered(
     chat: string,
     change: number,
@@ -136,19 +149,14 @@ export class HarnessMemory {
     reason: string,
     files: readonly string[],
   ): void {
-    const why = reason.trim();
-    this.store.tx(() => {
-      this.facts.answered(entityId("chat", chat), approved);
+    const why: string = reason.trim();
+    const verdict: Verdict = approved ? "approved" : "rejected";
+    this.store.transaction(() => {
+      this.facts.countAnswer(entityId("chat", chat), verdict);
       if (why === "") return;
-      const about = new Map<string, number | null>();
-      for (const f of files) {
-        const p = this.entities.tryPath(f);
-        if (p === null) continue;
-        this.entities.ensure(entityId("file", p), "file", p);
-        about.set(entityId("file", p), null);
-      }
-      if (about.size === 0) return; // a decision about nothing could not be found again
-      const verdict: Verdict = approved ? "approved" : "rejected";
+      const about: Map<string, null> = this.changedFiles(files);
+      const canBeRecalled: boolean = about.size > 0;
+      if (!canBeRecalled) return;
       this.facts.add(
         {
           key: `chat-decision:${change}`,
@@ -167,81 +175,58 @@ export class HarnessMemory {
     });
   }
 
-  /**
-   * The human applied a `/retro` proposal: a rule for `path` or a check in it. Why the file
-   * changed is worth recalling next to the file; the harness records it, so it is the human's
-   * decision and needs no gate.
-   */
-  steered(kind: string, problem: string, proposal: string, file: string): number {
-    const text = `the human chose to add this ${kind}: ${proposal} (problem: ${problem})`;
-    const [rel] = this.entities.path(file);
-    return this.decisionFact(
-      text.slice(0, MAX_TEXT),
-      "decision",
-      "human",
-      entityId("file", rel),
-      "file",
-    );
+  private changedFiles(files: readonly string[]): Map<string, null> {
+    const about: Map<string, null> = new Map();
+    for (const file of files) {
+      const relative: string | null = this.entities.tryRepoPath(file);
+      if (relative === null) continue;
+      this.entities.ensure(entityId("file", relative), "file", relative);
+      about.set(entityId("file", relative), null);
+    }
+    return about;
   }
 
-  /**
-   * A `/retro` check is in the repo: the decisions it came from (`keys`, as `decided` and
-   * `chatAnswered` keyed them) need no place in a brief any more. The kept ones among them are
-   * retired with `why`, replaced by `by` (the fact `steered` wrote); the rows stay as history.
-   * Returns how many were retired.
-   */
-  enforced(keys: readonly string[], why: string, by: number | null): number {
-    return this.store.tx(() => {
-      let retired = 0;
+  steered(kind: string, problem: string, proposal: string, file: string): number {
+    const text: string = `the human chose to add this ${kind}: ${proposal} (problem: ${problem})`;
+    return this.addStoodBehind({
+      text: text.slice(0, MAX_TEXT),
+      kind: "decision",
+      role: "human",
+      entity: entityId("file", this.entities.repoPath(file).path),
+      entityKind: "file",
+    });
+  }
+
+  enforced(keys: readonly string[], why: string, replacedBy: number | null): number {
+    return this.store.transaction(() => {
+      let retired: number = 0;
       for (const key of keys) {
-        const row = this.store.get<Pick<FactRec, "id">>(
-          "SELECT id FROM fact WHERE key = ? AND state = 'kept'",
-          key,
-        );
+        const row = this.store.get("SELECT id FROM fact WHERE key = ? AND state = 'kept'", key);
         if (row === undefined) continue;
-        this.facts.retire(row.id, why, by);
+        this.facts.retire({ fact: numberAt(row, "id"), why, replacedBy });
         retired += 1;
       }
       return retired;
     });
   }
 
-  /** A skill was saved after the human confirmed its draft: the skill, and the chat it was learned in, become part of the memory. */
   skillSaved(name: string, description: string, chat: string): void {
-    this.decisionFact(
-      `skill ${name}: ${description}`.slice(0, MAX_TEXT),
-      "reference",
-      "developer",
-      entityId("skill", name),
-      "skill",
+    this.addStoodBehind({
+      text: `skill ${name}: ${description}`.slice(0, MAX_TEXT),
+      kind: "reference",
+      role: "developer",
+      entity: entityId("skill", name),
+      entityKind: "skill",
       chat,
-    );
+    });
   }
 
-  /** A kept, confirmed fact the human already stood behind, about one entity; a chat it came from becomes that entity's `learned_from`. */
-  private decisionFact(
-    text: string,
-    kind: Kind,
-    role: string,
-    entity: string,
-    entityKind: EntityKind,
-    chat = "",
-  ): number {
-    return this.store.tx(() => {
+  private addStoodBehind(stated: StoodBehindFact): number {
+    const { text, kind, role, entity, entityKind, chat = "" } = stated;
+    return this.store.transaction(() => {
       this.entities.ensure(entity, entityKind, splitId(entity).rest);
-      // saved again: the new text replaces what it said before. Looked up before the new fact
-      // is written, so the new one is not among them.
-      const older =
-        entityKind === "skill"
-          ? this.store.all<Pick<FactRec, "id">>(
-              "SELECT id FROM fact WHERE kind = 'reference' " +
-                "AND source = 'decided' AND role = 'developer' AND state = 'kept' " +
-                "AND text LIKE ? AND id IN (SELECT fact FROM about WHERE entity = ?)",
-              `skill ${splitId(entity).rest}: %`,
-              entity,
-            )
-          : [];
-      const fact = this.facts.add(
+      const older: number[] = entityKind === "skill" ? this.earlierSkillFacts(entity) : [];
+      const fact: number = this.facts.add(
         {
           text,
           kind,
@@ -254,7 +239,9 @@ export class HarnessMemory {
         },
         new Map([[entity, null]]),
       );
-      for (const { id } of older) this.facts.retire(id, "skill saved again", fact);
+      for (const id of older) {
+        this.facts.retire({ fact: id, why: "skill saved again", replacedBy: fact });
+      }
       if (chat) {
         this.entities.ensure(entityId("chat", chat), "chat", chat);
         this.entities.link(entity, "learned_from", entityId("chat", chat));
@@ -263,64 +250,72 @@ export class HarnessMemory {
     });
   }
 
-  /** Forget what a discarded feature left: its decisions, its unapproved facts, the retirements it asked for, and its tasks. */
-  dropFeature(fid: string): void {
-    this.store.tx(() => {
-      const gone = this.store.all<Pick<FactRec, "id">>(
+  private earlierSkillFacts(entity: string): number[] {
+    return this.store
+      .all(
+        "SELECT id FROM fact WHERE kind = 'reference' " +
+          "AND source = 'decided' AND role = 'developer' AND state = 'kept' " +
+          "AND text LIKE ? AND id IN (SELECT fact FROM about WHERE entity = ?)",
+        `skill ${splitId(entity).rest}: %`,
+        entity,
+      )
+      .map((row) => numberAt(row, "id"));
+  }
+
+  dropFeature(featureId: string): void {
+    const tasks: string = entityId("task", `${featureId}/%`);
+    this.store.transaction(() => {
+      const gone = this.store.all(
         "SELECT id FROM fact WHERE key LIKE ? OR (state = 'pending' AND feature = ?)",
-        `decision:${fid}:%`,
-        fid,
+        `decision:${featureId}:%`,
+        featureId,
       );
-      for (const { id } of gone) this.facts.erase(id);
-      this.facts.clearRequests(fid);
+      for (const row of gone) this.facts.erase(numberAt(row, "id"));
+      this.facts.clearRequests(featureId);
       this.store.run(
         "DELETE FROM edge WHERE src = ? OR src LIKE ?",
-        entityId("feature", fid),
-        entityId("task", `${fid}/%`),
+        entityId("feature", featureId),
+        tasks,
       );
-      for (const { id } of this.store.all<{ id: string }>(
-        "SELECT id FROM entity WHERE id LIKE ?",
-        entityId("task", `${fid}/%`),
-      )) {
-        this.entities.drop(id);
+      for (const row of this.store.all("SELECT id FROM entity WHERE id LIKE ?", tasks)) {
+        this.entities.drop(textAt(row, "id"));
       }
     });
   }
 
-  /** What a gate slip shows besides the work: the facts this feature's task wrote and the retirements it asked for, which Approve keeps and Reject drops. */
-  pendingText(fid: string, task: string | null): string {
+  pendingText(featureId: string, task: string | null): string {
     const lines: string[] = [];
-    for (const f of this.facts.pending(fid, task)) {
-      const names = this.entities.names(f.id).join(", ");
-      lines.push(`+ #${f.id} ${f.kind}: ${f.text} (about ${names}; ${f.source})`);
+    for (const fact of this.facts.pending(featureId, task)) {
+      const names: string = this.entities.labelsOf(fact.id).join(", ");
+      lines.push(`+ #${fact.id} ${fact.kind}: ${fact.text} (about ${names}; ${fact.source})`);
     }
-    for (const { fact, text, request } of this.facts.retireRequests(fid, task)) {
+    for (const { fact, text, request } of this.facts.retireRequests(featureId, task)) {
       lines.push(`- #${fact} "${text}": ${request.why}`);
     }
     return lines.length > 0 ? `${PENDING_HEAD}\n${lines.join("\n")}` : "";
   }
 
-  /**
-   * A gate was answered: Approve keeps the task's pending facts (a human's word also confirms
-   * them), Reject drops them. A retirement is carried out only on a human's approval; a gate
-   * that passed on its own leaves it waiting for a human.
-   */
-  settle(fid: string, task: string | null, answer: { approved: boolean; human: boolean }): void {
+  settle(
+    featureId: string,
+    task: string | null,
+    answer: { approved: boolean; human: boolean },
+  ): void {
     const { approved, human } = answer;
-    this.store.tx(() => {
-      this.facts.answered(
-        task ? entityId("task", `${fid}/${task}`) : entityId("feature", fid),
-        approved,
+    this.store.transaction(() => {
+      this.facts.countAnswer(
+        task ? entityId("task", `${featureId}/${task}`) : entityId("feature", featureId),
+        approved ? "approved" : "rejected",
       );
-      if (approved) this.facts.keepPending(fid, task, { confirmed: human });
-      else this.facts.dropPending(fid, task);
-      for (const waiting of this.facts.retireRequests(fid, task)) {
+      if (approved) this.facts.keepPending(featureId, task, { confirmed: human });
+      else this.facts.dropPending(featureId, task);
+      for (const waiting of this.facts.retireRequests(featureId, task)) {
+        const { why, replacedBy } = waiting.request;
         if (approved && human) {
-          this.facts.retireByHuman(waiting.fact, waiting.request.why, waiting.request.replacedBy);
+          this.facts.retireByHuman({ fact: waiting.fact, why, replacedBy });
         } else if (approved) {
           this.facts.releaseRequest(waiting);
         } else {
-          this.facts.keep(waiting.fact);
+          this.facts.declineRetirement(waiting.fact);
         }
       }
     });
