@@ -1,19 +1,24 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ModelsBody } from "../../src/core/wire.ts";
 import { request } from "./api.ts";
 
-/** What the server said last: shown at once by the next one who asks. */
 let cachedModels: ModelsBody | null = null;
+const NO_MODELS: ModelsBody["models"] = [];
 
-/** The models Claude Code offers (null: not known yet). `load(true)` has it asked again; else the server says what it knows. */
-export function useModels() {
+export type Models = {
+  body: ModelsBody | null;
+  models: ModelsBody["models"];
+  load: (again?: boolean) => Promise<void>;
+};
+
+export function useModels(): Models {
   const [body, setBody] = useState(cachedModels);
-  const load = useCallback(async (again = false) => {
-    const r = await request<ModelsBody>(`/api/models${again ? "?again=1" : ""}`);
-    if (!r.ok) return;
-    cachedModels = r.body;
-    setBody(r.body);
+  const load = useCallback(async (again = false): Promise<void> => {
+    const reply = await request<ModelsBody>(`/api/models${again ? "?again=1" : ""}`);
+    if (!reply.ok) return;
+    cachedModels = reply.body;
+    setBody(reply.body);
   }, []);
   useEffect(() => void load(), [load]);
-  return { body, models: body?.models ?? [], load };
+  return useMemo(() => ({ body, models: body?.models ?? NO_MODELS, load }), [body, load]);
 }
