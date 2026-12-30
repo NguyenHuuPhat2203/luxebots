@@ -27,9 +27,8 @@ import { sleep } from "../src/std/aio.ts";
 import { lobbyDeps, noWait, tmpDir } from "./support/helpers.ts";
 import { CHAT, writerLobby } from "./support/writer.ts";
 
-const signal = new AbortController().signal;
+const signal: AbortSignal = new AbortController().signal;
 
-/** Waits (a little at a time) until `ok` holds. */
 async function until(ok: () => boolean): Promise<void> {
   for (let i = 0; !ok(); i++) {
     assert.ok(i < 500, "it never happened");
@@ -47,65 +46,74 @@ const git = (cwd: string, ...args: string[]): string =>
 test("test_a_task_or_a_chat_holds_the_files_of_its_open_change_in_its_own_tree_and_never_blocks_itself", async () => {
   {
     const repo = tmpDir();
-    const c = new Conductor();
+    const conductor = new Conductor();
     const t1 = taskHolder("F", "t1");
-    c.hold(t1, ["src/auth.ts", "lib/"], repo);
+    conductor.hold(t1, ["src/auth.ts", "lib/"], repo);
     const web2 = chatHolder("web:2");
     const held = "is held by task t1 of feature F until that change is approved or rejected";
     assert.ok(
-      c.refuse(web2, path.join(repo, "src", "auth.ts"), repo)?.startsWith(`src/auth.ts ${held}`),
+      conductor
+        .refuse(web2, path.join(repo, "src", "auth.ts"), repo)
+        ?.startsWith(`src/auth.ts ${held}`),
     );
-    assert.ok(c.refuse(web2, "lib/deep/x.ts", repo)?.startsWith(`lib/deep/x.ts ${held}`)); // a declared folder holds what is in it
-    assert.equal(c.refuse(t1, "src/auth.ts", repo), null); // its own
-    assert.equal(c.refuse(web2, path.join(tmpDir(), "elsewhere.ts"), repo), null); // outside the repo: nobody's
-    c.settle("F", new Set(["t1"])); // its change still waits
-    assert.notEqual(c.refuse(web2, "src/auth.ts", repo), null);
-    c.settle("F", new Set()); // decided
-    assert.equal(c.refuse(web2, "src/auth.ts", repo), null);
+    assert.ok(
+      conductor.refuse(web2, "lib/deep/x.ts", repo)?.startsWith(`lib/deep/x.ts ${held}`),
+      "a declared folder holds what is in it",
+    );
+    assert.equal(conductor.refuse(t1, "src/auth.ts", repo), null);
+    assert.equal(conductor.refusal(web2, "free.ts", repo), null);
+    conductor.claim(t1, "free.ts", repo);
+    assert.notEqual(conductor.refusal(web2, "free.ts", repo), null, "a claim holds the file");
+    assert.equal(conductor.refuse(web2, path.join(tmpDir(), "elsewhere.ts"), repo), null);
+    conductor.settle("F", new Set(["t1"]));
+    assert.notEqual(conductor.refuse(web2, "src/auth.ts", repo), null);
+    conductor.settle("F", new Set());
+    assert.equal(conductor.refuse(web2, "src/auth.ts", repo), null);
   }
   {
     const repo = tmpDir();
-    const c = new Conductor();
-    c.watch(() => [{ chat: "web:1", id: 3, cwd: repo, files: ["a.ts"] }]);
-    assert.equal(c.refuse(chatHolder("web:1"), "a.ts", repo), null);
-    const said = c.refuse(chatHolder("web:2"), path.join(repo, "a.ts"), repo) ?? "";
+    const conductor = new Conductor();
+    conductor.watch(() => [{ chat: "web:1", id: 3, cwd: repo, files: ["a.ts"] }]);
+    assert.equal(conductor.refuse(chatHolder("web:1"), "a.ts", repo), null);
+    const said = conductor.refuse(chatHolder("web:2"), path.join(repo, "a.ts"), repo) ?? "";
     assert.ok(
       said.startsWith(
         "a.ts is held by change #3 of chat web:1 until that change is approved or rejected",
       ),
     );
-    assert.notEqual(c.refuse(taskHolder("F", "t1"), "a.ts", repo), null);
-    assert.equal(c.refuse(chatHolder("web:2"), "b.ts", repo), null);
+    assert.notEqual(conductor.refuse(taskHolder("F", "t1"), "a.ts", repo), null);
+    assert.equal(conductor.refuse(chatHolder("web:2"), "b.ts", repo), null);
   }
   {
     const repo = tmpDir();
-    const tree = tmpDir(); // a feature's own worktree
-    const c = new Conductor({ quietMs: 2000 });
+    const tree = tmpDir();
+    const conductor = new Conductor({ quietMs: 2000 });
     const t1 = taskHolder("F", "t1");
     const web1 = chatHolder("web:1");
-    c.hold(t1, ["src/auth.ts", "lib/"], tree);
-    assert.equal(c.refuse(web1, "src/auth.ts", repo), null); // the worktree's copy is not the repo's
-    c.watch(() => [{ chat: "web:1", id: 1, cwd: repo, files: ["src/auth.ts", "src/other.ts"] }]);
+    conductor.hold(t1, ["src/auth.ts", "lib/"], tree);
+    assert.equal(conductor.refuse(web1, "src/auth.ts", repo), null);
+    conductor.watch(() => [
+      { chat: "web:1", id: 1, cwd: repo, files: ["src/auth.ts", "src/other.ts"] },
+    ]);
     const mine = ["src/auth.ts", "src/other.ts", "lib/x.ts"];
-    assert.deepEqual(c.elsewhere(web1, mine, repo), [
+    assert.deepEqual(conductor.elsewhere(web1, mine, repo), [
       "src/auth.ts (task t1 of feature F)",
       "lib/x.ts (task t1 of feature F)",
     ]);
-    assert.deepEqual(c.elsewhere(t1, ["src/auth.ts"], tree), [
+    assert.deepEqual(conductor.elsewhere(t1, ["src/auth.ts"], tree), [
       "src/auth.ts (change #1 of chat web:1)",
     ]);
-    // web:1's change is in web:2's tree: that one holds (`refuse`), it is no note
-    assert.deepEqual(c.elsewhere(chatHolder("web:2"), ["src/auth.ts"], repo), [
+    assert.deepEqual(conductor.elsewhere(chatHolder("web:2"), ["src/auth.ts"], repo), [
       "src/auth.ts (task t1 of feature F)",
     ]);
     const writing = Promise.withResolvers<void>();
-    const run = c.running(t1, tree, () => writing.promise);
-    c.wrote(t1);
-    assert.deepEqual(c.busy(web1, 0, repo), []); // it writes in its own tree
-    assert.deepEqual(c.busy(chatHolder("web:2"), 0, tree), ["task t1 of feature F"]);
-    const t0 = Date.now();
-    await c.quiet(web1, repo);
-    assert.ok(Date.now() - t0 < 1000); // nothing half done in the repo's tree
+    const run = conductor.running(t1, tree, () => writing.promise);
+    conductor.wrote(t1);
+    assert.deepEqual(conductor.busy(web1, 0, repo), []);
+    assert.deepEqual(conductor.busy(chatHolder("web:2"), 0, tree), ["task t1 of feature F"]);
+    const startedMs = Date.now();
+    await conductor.quiet(web1, repo);
+    assert.ok(Date.now() - startedMs < 1000, "nothing is half done in the repo's tree");
     writing.resolve();
     await run;
   }
@@ -114,14 +122,20 @@ test("test_a_task_or_a_chat_holds_the_files_of_its_open_change_in_its_own_tree_a
 test("test_a_task_waits_for_a_held_file_or_a_coupled_one_being_written_and_quiet_waits_not_for_ever", async () => {
   {
     const repo = tmpDir();
-    const c = new Conductor();
+    const conductor = new Conductor();
     let open: ChatHold[] = [{ chat: "web:1", id: 3, cwd: repo, files: ["a.ts"] }];
-    c.watch(() => open);
+    conductor.watch(() => open);
     const said: string[] = [];
     const t1 = taskHolder("F", "t1");
     let started = false;
-    const admitted = c
-      .admit(t1, ["a.ts"], repo, signal, async (text) => void said.push(text))
+    const admitted = conductor
+      .admit(
+        t1,
+        ["a.ts"],
+        repo,
+        signal,
+        async (text: string): Promise<void> => void said.push(text),
+      )
       .then(() => {
         started = true;
       });
@@ -129,81 +143,86 @@ test("test_a_task_waits_for_a_held_file_or_a_coupled_one_being_written_and_quiet
     assert.deepEqual(said, [
       "task t1 of feature F waits: a.ts is held by change #3 of chat web:1 until that change is approved or rejected",
     ]);
-    c.wake(); // something else moved: it looks again, and still waits
+    conductor.wake();
     await sleep(20);
     assert.equal(started, false);
     open = [];
-    c.wake();
+    conductor.wake();
     await admitted;
     assert.equal(said.at(-1), "task t1 of feature F starts");
     assert.ok(
-      c.refuse(chatHolder("web:1"), "a.ts", repo)?.includes("held by task t1 of feature F"),
-    ); // it holds what it declared
+      conductor.refuse(chatHolder("web:1"), "a.ts", repo)?.includes("held by task t1 of feature F"),
+    );
   }
   {
     const repo = tmpDir();
     git(repo, "init", "-q");
-    for (let n = 0; n < 3; n++) {
-      writeFileSync(path.join(repo, "a.ts"), `${n}\n`);
-      writeFileSync(path.join(repo, "b.ts"), `${n}\n`);
+    for (let i = 0; i < 3; i++) {
+      writeFileSync(path.join(repo, "a.ts"), `${i}\n`);
+      writeFileSync(path.join(repo, "b.ts"), `${i}\n`);
       git(repo, "add", "-A");
-      git(repo, "commit", "-q", "-m", `c${n}`);
+      git(repo, "commit", "-q", "-m", `c${i}`);
     }
-    const c = new Conductor();
-    c.watch(() => [{ chat: "web:1", id: 1, cwd: repo, files: ["b.ts"] }]);
+    const conductor = new Conductor();
+    conductor.watch(() => [{ chat: "web:1", id: 1, cwd: repo, files: ["b.ts"] }]);
     const writing = Promise.withResolvers<void>();
-    const run = c.running(chatHolder("web:1"), repo, () => writing.promise);
+    const run = conductor.running(chatHolder("web:1"), repo, () => writing.promise);
     const said: string[] = [];
-    const admitted = c.admit(taskHolder("F", "t1"), ["a.ts"], repo, signal, async (t) => {
-      said.push(t);
-    });
+    const admitted = conductor.admit(
+      taskHolder("F", "t1"),
+      ["a.ts"],
+      repo,
+      signal,
+      async (text: string): Promise<void> => {
+        said.push(text);
+      },
+    );
     await until(() => said.length > 0);
     assert.equal(
       said[0],
       "task t1 of feature F waits: a.ts goes with b.ts (changed together in 3 of 3 commits), and chat web:1 is writing now",
     );
-    writing.resolve(); // the chat's turn is over: its change still holds b.ts, not a.ts
+    writing.resolve();
     await run;
     await admitted;
     assert.equal(said.at(-1), "task t1 of feature F starts");
   }
   {
     const repo = tmpDir();
-    const c = new Conductor({ quietMs: 60 });
-    const me = chatHolder("web:1");
+    const conductor = new Conductor({ quietMs: 60 });
+    const asker = chatHolder("web:1");
     const web2 = chatHolder("web:2");
     const other = Promise.withResolvers<void>();
-    const run = c.running(web2, repo, () => other.promise);
-    const later = () => Date.now() + 1; // no write since: only work half done counts
-    assert.deepEqual(c.busy(me, later(), repo), []); // it runs, but has written nothing yet
-    c.wrote(web2);
-    assert.deepEqual(c.busy(me, later(), repo), ["chat web:2"]);
-    await c.checking(web2, async () => {
-      assert.deepEqual(c.busy(me, later(), repo), []); // in its checks it is not writing
+    const run = conductor.running(web2, repo, () => other.promise);
+    const later = (): number => Date.now() + 1;
+    assert.deepEqual(conductor.busy(asker, later(), repo), []);
+    conductor.wrote(web2);
+    assert.deepEqual(conductor.busy(asker, later(), repo), ["chat web:2"]);
+    await conductor.checking(web2, async () => {
+      assert.deepEqual(conductor.busy(asker, later(), repo), []);
     });
     let quiet = false;
-    const q = c.quiet(me, repo).then(() => {
+    const waiting = conductor.quiet(asker, repo).then(() => {
       quiet = true;
     });
     await sleep(10);
     assert.equal(quiet, false);
     other.resolve();
     await run;
-    await q;
+    await waiting;
     assert.equal(quiet, true);
     const never = Promise.withResolvers<void>();
     const web3 = chatHolder("web:3");
-    const stuck = c.running(web3, repo, () => never.promise);
-    c.wrote(web3);
-    const t0 = Date.now();
-    await c.quiet(me, repo); // gives up after its limit
-    assert.ok(Date.now() - t0 >= 50);
+    const stuck = conductor.running(web3, repo, () => never.promise);
+    conductor.wrote(web3);
+    const startedMs = Date.now();
+    await conductor.quiet(asker, repo);
+    assert.ok(Date.now() - startedMs >= 50);
     never.resolve();
     await stuck;
   }
 });
 
-/** A coder that writes through the PreToolUse hook (`before_write`) first, as Claude Code does; a refused write is not made. */
 class Writing extends FakeBrain {
   private readonly repo: string;
   private readonly writes: Record<string, string>[];
@@ -219,9 +238,9 @@ class Writing extends FakeBrain {
     if (request.beforeWrite) {
       for (const [name, text] of Object.entries(this.writes.shift() ?? {})) {
         const file = path.join(this.repo, name);
-        const no = request.beforeWrite(file);
-        if (no !== null) {
-          this.refused.push(no);
+        const refusal = request.beforeWrite(file);
+        if (refusal !== null) {
+          this.refused.push(refusal);
           continue;
         }
         writeFileSync(file, text, "utf-8");
@@ -245,7 +264,8 @@ const PLAN = {
   ],
 };
 const CHANGE = { status: "changed", summary: "done" };
-const everyRole = (dir: string) => Object.fromEntries(Object.values(Role).map((r) => [r, dir]));
+const everyRole = (dir: string): Record<string, string> =>
+  Object.fromEntries(Object.values(Role).map((r) => [r, dir]));
 
 test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and_its_task_waits_for_a_chats_file", async () => {
   {
@@ -275,18 +295,17 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
     await orch.waitIdle();
     assert.deepEqual(human.asked.at(-1), ["F", Gate.CHANGE, "api"]);
     const chat = chatHolder("web:1");
-    const held = (c: Conductor) =>
-      ["api.py", "extra.py"].map((f) => c.refuse(chat, f, repo) !== null);
-    assert.deepEqual(held(orch.conductor), [true, true]); // what it declared, and what it wrote besides
+    const held = (asked: Conductor): boolean[] =>
+      ["api.py", "extra.py"].map((file) => asked.refuse(chat, file, repo) !== null);
+    assert.deepEqual(held(orch.conductor), [true, true]);
 
-    // the process stops while the change waits: a new one holds the same files once it resumes
     const again = new Orchestrator(
       store,
       brain,
       new InMemorySessionStore(),
       human,
       everyRole(repo),
-      { ...lobbyDeps(), sleep: noWait }, // the QA run after the approval has no script: it halts at once
+      { ...lobbyDeps(), sleep: noWait },
     );
     assert.deepEqual(held(again.conductor), [false, false]);
     await again.resume();
@@ -320,7 +339,7 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
     const waits =
       "task api of feature F waits: api.py is held by change #1 of chat web:1 until that change is approved or rejected";
     await until(() => human.notices.some((n) => n[1] === waits));
-    const asked = brain.requests.length; // the analyst and the tech lead, not the coder
+    const asked = brain.requests.length;
     await sleep(20);
     assert.equal(brain.requests.length, asked);
     open = [];
@@ -334,7 +353,7 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
 
 test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_while_another_job_writes_run_again", async () => {
   {
-    const env = writerLobby(); // no checks: every change waits for a human
+    const env = writerLobby();
     env.put("x.ts", "old\n");
     await env.turn({ "x.ts": "from web:1\n" });
     env.brain.script = { "x.ts": "from web:2\n", "y.ts": "y\n" };
@@ -378,7 +397,7 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_
       conductor,
       limits: newLimits(),
       shots: null,
-      remote: false,
+      isCompanyServer: false,
       notify: async () => {},
       feature: () => new Feature("F"),
       onTrace: null,
@@ -387,13 +406,11 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_
     const declared = checks.load(repo);
     const t1 = taskHolder("F", "t1");
 
-    // nobody else writes: a red run is the answer
     const said: string[] = [];
-    const say = async (t: string) => void said.push(t);
+    const say = async (text: string): Promise<void> => void said.push(text);
     const [alone] = await runner.runChecks(repo, declared, { holder: t1, say });
     assert.deepEqual([alone.ok, said], [false, []]);
 
-    // another job has work half done (what it writes is what the check is missing): red, not counted
     const writing = Promise.withResolvers<void>();
     const other = conductor.running(chatHolder("web:2"), repo, () => writing.promise);
     conductor.wrote(chatHolder("web:2"));
