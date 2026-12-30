@@ -1,4 +1,3 @@
-/** What a human does to a feature beside its gates: retry what failed, cancel it, send finished work back. */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -46,7 +45,15 @@ const SPEC = {
   questions: [],
 };
 const PASS = { findings: [], unverified: [], summary: "fine", verified: [] };
-const task = (id: string, role: Role, file: string, dependsOn: string[] = []) => ({
+interface ScriptedTask {
+  id: string;
+  role: Role;
+  instruction: string;
+  dependsOn: string[];
+  files: string[];
+}
+
+const task = (id: string, role: Role, file: string, dependsOn: string[] = []): ScriptedTask => ({
   id,
   role,
   instruction: `do ${id}`,
@@ -54,78 +61,73 @@ const task = (id: string, role: Role, file: string, dependsOn: string[] = []) =>
   files: [file],
 });
 const API = task("api", Role.SOFTWARE_ENGINEER, "api.txt");
-const UI = task("ui", Role.UI_ENGINEER, "ui.txt");
-const changed = (files: string[], ok: boolean | null = null) => ({
+const UI_TASK = task("ui", Role.UI_ENGINEER, "ui.txt");
+const changed = (files: string[], ok: boolean | null = null): Record<string, unknown> => ({
   status: "changed",
   summary: `wrote ${files.join(", ")}`,
   files,
   ...(ok !== null && { checks: [{ name: "test", ok, output: "out" }] }),
 });
 
-const F = "F";
+const FEATURE_ID = "F";
 const done = (role: Role, output: unknown, taskId: string | null = null, costUsd = 1): Event =>
-  newEvent(F, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd });
+  newEvent(FEATURE_ID, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd });
 const failed = (role: Role, taskId: string | null = null, costUsd = 0): Event =>
-  newEvent(F, EventKind.AGENT_FAILED, { role, taskId, reason: "boom", costUsd });
+  newEvent(FEATURE_ID, EventKind.AGENT_FAILED, { role, taskId, reason: "boom", costUsd });
 const approve = (gate: Gate, taskId: string | null = null): Event =>
-  newEvent(F, EventKind.APPROVED, { gate, taskId });
-const RETRY = newEvent(F, EventKind.RETRY);
-const START = newEvent(F, EventKind.REQUESTED, { request: "export", bypass: true });
+  newEvent(FEATURE_ID, EventKind.APPROVED, { gate, taskId });
+const RETRY = newEvent(FEATURE_ID, EventKind.RETRY);
+const START = newEvent(FEATURE_ID, EventKind.REQUESTED, { request: "export", bypass: true });
 
-/** Steps every event -> the feature and the last event's actions, as `kind role/gate task`. */
 function walk(
   events: Event[],
   limits = newLimits(),
-): { f: Feature; last: Action[]; did: string[] } {
-  const f = new Feature(F);
+): { feature: Feature; last: Action[]; did: string[] } {
+  const feature = new Feature(FEATURE_ID);
   let last: Action[] = [];
-  for (const e of events) last = step(f, e, limits);
-  return { f, last, did: names(last) };
+  for (const event of events) last = step(feature, event, limits);
+  return { feature, last, did: names(last) };
 }
 const names = (actions: Action[]): string[] =>
-  actions.map((a) => {
-    if (a.kind === "run_agent") return `run ${a.role} ${a.taskId ?? "-"}`;
-    return a.kind === "ask_human" ? `ask ${a.gate} ${a.taskId ?? "-"}` : a.kind;
+  actions.map((action) => {
+    if (action.kind === "run_agent") return `run ${action.role} ${action.taskId ?? "-"}`;
+    return action.kind === "ask_human" ? `ask ${action.gate} ${action.taskId ?? "-"}` : action.kind;
   });
 const run = (actions: Action[], taskId: string | null = null): RunAgent =>
   actions.find(
     (a) => a.kind === "run_agent" && (taskId === null || a.taskId === taskId),
   ) as RunAgent;
 
-const PLANNED = [
+const PLANNED: Event[] = [
   START,
   done(Role.BUSINESS_ANALYST, SPEC),
-  done(Role.TECH_LEAD, { tasks: [API, UI] }),
+  done(Role.TECH_LEAD, { tasks: [API, UI_TASK] }),
 ];
 
 test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_after_the_halt", () => {
-  // one of two coders fails: the feature halts, nothing is in flight, and the failed run is kept for a retry
   const halted = [...PLANNED, failed(Role.SOFTWARE_ENGINEER, "api", 0.5)];
   const one = walk(halted);
-  assert.equal(one.f.state, State.HALTED);
-  assert.equal(one.f.halted, "software-engineer failed: boom");
-  assert.equal(one.f.costUsd, 2.5); // a failed run is paid for
-  assert.deepEqual(inFlight(one.f), []);
+  assert.equal(one.feature.state, State.HALTED);
+  assert.equal(one.feature.halted, "software-engineer failed: boom");
+  assert.equal(one.feature.costUsd, 2.5, "a failed run is paid for");
+  assert.deepEqual(inFlight(one.feature), []);
 
-  // the other coder ends after the halt: its change is not lost, the retry puts it to the human and runs only the failed one
   const late = [...halted, done(Role.UI_ENGINEER, changed(["ui.txt"]), "ui")];
   assert.match((walk(late).last[0] as { text: string }).text, /kept for \/retry F/);
   const back = walk([...late, RETRY]);
-  assert.equal(back.f.state, State.EXECUTING);
-  assert.equal(back.f.halted, "");
+  assert.equal(back.feature.state, State.EXECUTING);
+  assert.equal(back.feature.halted, "");
   assert.deepEqual(back.did, ["ask change ui", "run software-engineer api"]);
-  assert.equal(back.f.costUsd, 3.5); // counted once
+  assert.equal(back.feature.costUsd, 3.5, "counted once");
   assert.equal(run(back.last).instruction, `do api${RETRIED}`);
-  assert.deepEqual(names(inFlight(back.f)), ["run software-engineer api"]);
+  assert.deepEqual(names(inFlight(back.feature)), ["run software-engineer api"]);
 
-  // both are started again when neither ended, and a second failure and retry does not say it twice
   const both = walk([...halted, RETRY]);
   assert.deepEqual(both.did, ["run software-engineer api", "run ui-engineer ui"]);
   const twice = walk([...halted, RETRY, failed(Role.SOFTWARE_ENGINEER, "api"), RETRY]);
   assert.equal(run(twice.last).instruction, `do api${RETRIED}`);
 
-  // a rework that failed runs again without the undo of the rejected change (it would undo its own writes)
-  const reject = newEvent(F, EventKind.REJECTED, {
+  const reject = newEvent(FEATURE_ID, EventKind.REJECTED, {
     gate: Gate.CHANGE,
     taskId: "api",
     reason: "no",
@@ -136,28 +138,30 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
   assert.equal(redo.undo, false);
   assert.ok(redo.instruction.startsWith("Rework. Lead feedback: no"));
 
-  // a run with no task (the spec, the plan) is retried too
-  assert.deepEqual(walk([START, failed(Role.BUSINESS_ANALYST), RETRY]).did, [
-    "run business-analyst -",
-  ]);
+  assert.deepEqual(
+    walk([START, failed(Role.BUSINESS_ANALYST), RETRY]).did,
+    ["run business-analyst -"],
+    "a run with no task (the spec, the plan) is retried too",
+  );
 
-  // what the human says goes to every agent that starts, also one the kept work leads to; with none, it is not lost in silence
-  const say = newEvent(F, EventKind.RETRY, { reason: "use the old API" });
+  const say = newEvent(FEATURE_ID, EventKind.RETRY, { reason: "use the old API" });
   const told = "\n\nThe human says, before you go on: use the old API";
   assert.equal(run(walk([...halted, say]).last, "api").instruction, `do api${RETRIED}${told}`);
   assert.equal(run(walk([...halted, say]).last, "ui").instruction, `do ui${RETRIED}${told}`);
   const costly = [START, done(Role.BUSINESS_ANALYST, SPEC, null, 99), say];
   assert.ok(run(walk(costly).last).instruction.endsWith(told));
-  const gated = newEvent(F, EventKind.REQUESTED, { request: "export" });
+  const gated = newEvent(FEATURE_ID, EventKind.REQUESTED, { request: "export" });
   const asked = walk([gated, done(Role.BUSINESS_ANALYST, SPEC, null, 99), say]);
   assert.deepEqual(asked.did, ["notify", "ask spec -", "notify"]);
 
-  // a retry of a feature that did not halt changes nothing
-  assert.deepEqual(walk([...PLANNED, RETRY]).did, ["notify"]);
-  assert.equal(walk([...PLANNED, RETRY]).f.state, State.EXECUTING);
+  assert.deepEqual(
+    walk([...PLANNED, RETRY]).did,
+    ["notify"],
+    "a retry of a feature that did not halt changes nothing",
+  );
+  assert.equal(walk([...PLANNED, RETRY]).feature.state, State.EXECUTING);
 
-  // a log that cannot be replayed cannot go on
-  const broken = Feature.replay(F, [
+  const broken = Feature.replay(FEATURE_ID, [
     START,
     done(Role.BUSINESS_ANALYST, SPEC),
     done(Role.TECH_LEAD, { tasks: 1 }),
@@ -170,70 +174,71 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
 
 test("test_a_retry_over_the_cost_limit_keeps_the_paid_work_and_allows_that_much_again", () => {
   const limits = newLimits({ maxCostUsd: 10 });
-  // exactly at the limit goes on; a cent past it halts, and the output that was paid for is kept
-  const at = walk([START, done(Role.BUSINESS_ANALYST, SPEC, null, 10)], limits);
-  assert.equal(at.f.state, State.PLANNING);
+  const atLimit = walk([START, done(Role.BUSINESS_ANALYST, SPEC, null, 10)], limits);
+  assert.equal(atLimit.feature.state, State.PLANNING);
   const over = [START, done(Role.BUSINESS_ANALYST, SPEC, null, 10.01)];
-  assert.equal(walk(over, limits).f.halted, "cost 10.01 USD over limit 10.00");
+  assert.equal(walk(over, limits).feature.halted, "cost 10.01 USD over limit 10.00");
   const back = walk([...over, RETRY], limits);
-  assert.equal(back.f.state, State.PLANNING); // the spec is not written again
+  assert.equal(back.feature.state, State.PLANNING, "the spec is not written again");
   assert.deepEqual(back.did, ["notify", "run tech-lead -"]);
-  assert.equal(back.f.budget?.toFixed(2), "20.01");
+  assert.equal(back.feature.budget?.toFixed(2), "20.01");
 
-  // the new limit holds, and another retry raises it again
   const again = [...over, RETRY, done(Role.TECH_LEAD, { tasks: [API] }, null, 10.5)];
-  assert.equal(walk(again, limits).f.halted, "cost 20.51 USD over limit 20.01");
+  assert.equal(walk(again, limits).feature.halted, "cost 20.51 USD over limit 20.01");
   assert.deepEqual(walk([...again, RETRY], limits).did, ["notify", "run software-engineer api"]);
 
-  // a limit the settings named is the feature's own, whatever the default is when its log is read again
-  const named = newEvent(F, EventKind.REQUESTED, { request: "export", bypass: true, budget: 2 });
+  const named = newEvent(FEATURE_ID, EventKind.REQUESTED, {
+    request: "export",
+    bypass: true,
+    budget: 2,
+  });
   const small = [named, done(Role.BUSINESS_ANALYST, SPEC, null, 3)];
-  assert.equal(walk(small, limits).f.halted, "cost 3.00 USD over limit 2.00");
-  const more = newEvent(F, EventKind.RETRY, { budget: 4 });
-  assert.equal(walk([...small, more], limits).f.budget, 7);
+  assert.equal(walk(small, limits).feature.halted, "cost 3.00 USD over limit 2.00");
+  const more = newEvent(FEATURE_ID, EventKind.RETRY, { budget: 4 });
+  assert.equal(walk([...small, more], limits).feature.budget, 7);
 
-  // a retry below the limit does not raise it
-  assert.equal(walk([START, failed(Role.BUSINESS_ANALYST, null, 1), RETRY], limits).f.budget, null);
+  assert.equal(
+    walk([START, failed(Role.BUSINESS_ANALYST, null, 1), RETRY], limits).feature.budget,
+    null,
+    "a retry below the limit does not raise it",
+  );
 });
 
 test("test_a_no_at_the_done_gate_that_says_what_to_change_starts_a_fix_round_whose_tasks_are_new_ones", () => {
   const only = [START, done(Role.BUSINESS_ANALYST, SPEC), done(Role.TECH_LEAD, { tasks: [API] })];
   const red = done(Role.SOFTWARE_ENGINEER, changed(["api.txt"], false), "api");
   const reviewed = [
-    newEvent(F, EventKind.STAGING_READY),
+    newEvent(FEATURE_ID, EventKind.STAGING_READY),
     done(Role.QUALITY_ASSURANCE, PASS),
     done(Role.DEVOPS_ENGINEER, PASS),
   ];
   const atDone = [
     ...only,
     red,
-    red, // both check rounds used
+    red,
     done(Role.SOFTWARE_ENGINEER, changed(["api.txt"]), "api"),
     approve(Gate.CHANGE, "api"),
     ...reviewed,
   ];
-  assert.equal(walk(atDone).f.state, State.DONE_GATE);
-  const no = (reason: string, redo?: boolean) =>
-    newEvent(F, EventKind.REJECTED, { gate: Gate.DONE, reason, ...(redo && { redo }) });
+  assert.equal(walk(atDone).feature.state, State.DONE_GATE);
+  const rejection = (reason: string, redo?: boolean): Event =>
+    newEvent(FEATURE_ID, EventKind.REJECTED, { gate: Gate.DONE, reason, ...(redo && { redo }) });
 
-  // no word of what to change, and a log written before `redo`: the feature ends
-  for (const e of [no("not today"), no("", true)]) {
-    const { f, did } = walk([...atDone, e]);
-    assert.equal(f.state, State.DECLINED);
+  for (const answer of [rejection("not today"), rejection("", true)]) {
+    const { feature, did } = walk([...atDone, answer]);
+    assert.equal(feature.state, State.DECLINED);
     assert.deepEqual(did, ["notify", "drop_undo", "drop_worktree"]);
   }
 
-  // with it the tech lead plans the fix and the worktree stays
-  const sent = walk([...atDone, no("make the button blue", true)]);
-  assert.equal(sent.f.state, State.PLANNING);
-  assert.equal(sent.f.fixRound, 1);
+  const sent = walk([...atDone, rejection("make the button blue", true)]);
+  assert.equal(sent.feature.state, State.PLANNING);
+  assert.equal(sent.feature.fixRound, 1);
   assert.deepEqual(sent.did, ["run tech-lead -"]);
   assert.ok(run(sent.last).instruction.endsWith(":\nmake the button blue"));
 
-  // the fix plan names its task as the first round did: its undo, files and check rounds start anew
   const fix = [
     ...atDone,
-    no("make the button blue", true),
+    rejection("make the button blue", true),
     done(Role.TECH_LEAD, { tasks: [{ ...API, files: ["b.txt"] }] }),
   ];
   assert.deepEqual(walk(fix).did, ["drop_undo", "run software-engineer api"]);
@@ -244,22 +249,25 @@ test("test_a_no_at_the_done_gate_that_says_what_to_change_starts_a_fix_round_who
     done(Role.SOFTWARE_ENGINEER, changed(["b.txt"]), "api"),
     approve(Gate.CHANGE, "api"),
   ];
-  const { f } = walk(fixed);
+  const { feature } = walk(fixed);
   assert.deepEqual(
-    [...f.shipped].map(([id, c]) => [id, c.files]),
+    [...feature.shipped].map(([id, c]) => [id, c.files]),
     [
       ["api", ["api.txt"]],
       ["api (fix 1)", ["b.txt"]],
     ],
   );
 
-  // QA is told what the human asked and is not told these are security findings
-  const qa = run(walk([...fixed, reviewed[0]]).last).instruction;
-  assert.ok(qa.includes("make the button blue") && qa.includes("ac1") && qa.includes("b.txt"), qa);
-  assert.ok(!qa.includes("security"), qa);
+  const qaInstruction = run(walk([...fixed, reviewed[0]]).last).instruction;
+  assert.ok(
+    qaInstruction.includes("make the button blue") &&
+      qaInstruction.includes("ac1") &&
+      qaInstruction.includes("b.txt"),
+    qaInstruction,
+  );
+  assert.ok(!qaInstruction.includes("security"), qaInstruction);
 });
 
-/** Coders that write `<task>.txt`; `fail` names the ones whose next run fails, `hold` the ones that wait to be let go. */
 class Coders extends FakeBrain {
   readonly fail = new Set<string>();
   readonly hold = new Map<string, Signal>();
@@ -274,17 +282,17 @@ class Coders extends FakeBrain {
   }
 
   override async run(
-    r: BrainRequest,
-    _t?: TraceListener,
+    request: BrainRequest,
+    _listener?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    const id = /^do (\w+)/.exec(r.instruction)?.[1];
+    const id = /^do (\w+)/.exec(request.instruction)?.[1];
     if (id === undefined) {
       const structured = this.answers.shift();
       return newBrainResult({ sessionId: "s", text: "", structured, costUsd: 0.1 });
     }
     const file = path.join(this.repo, `${id}.txt`);
-    r.beforeWrite?.(file);
+    request.beforeWrite?.(file);
     writeFileSync(file, `${id} by the coder\n`, "utf-8");
     this.began.push(id);
     await this.hold.get(id)?.wait(signal);
@@ -299,13 +307,22 @@ class Coders extends FakeBrain {
   }
 }
 
-const until = async (what: string, ok: () => boolean) => {
-  for (let n = 0; n < 500 && !ok(); n++) await sleep(10);
+const until = async (what: string, ok: () => boolean): Promise<void> => {
+  for (let attempt = 0; attempt < 500 && !ok(); attempt++) await sleep(10);
   assert.ok(ok(), what);
 };
 
-/** `answers`: what the roles that do not code answer after the spec, in order. */
-function service(...answers: unknown[]) {
+interface Service {
+  repo: string;
+  brain: Coders;
+  human: FakeHumans;
+  store: EventStore;
+  orch: Orchestrator;
+  text: (name: string) => string | null;
+  settings: ReturnType<typeof lobbyDeps>["settings"];
+}
+
+function service(...answers: unknown[]): Service {
   const repo = tmpDir();
   const brain = new Coders(repo, SPEC, ...answers);
   const human = new FakeHumans();
@@ -313,24 +330,23 @@ function service(...answers: unknown[]) {
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, repo]));
   const deps = { ...lobbyDeps(), sleep: noWait, limits: newLimits({ retryBackoffS: [] }) };
   const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, repos, deps);
-  const text = (name: string) => {
-    const p = path.join(repo, `${name}.txt`);
-    return existsSync(p) ? readFileSync(p, "utf-8") : null;
+  const text = (name: string): string | null => {
+    const file = path.join(repo, `${name}.txt`);
+    return existsSync(file) ? readFileSync(file, "utf-8") : null;
   };
   return { repo, brain, human, store, orch, text, settings: deps.settings };
 }
 
 test("test_a_retry_runs_only_what_is_not_running_and_a_cancel_stops_the_agents_and_puts_back_what_no_one_approved", async () => {
-  const { repo, brain, human, orch, text, settings } = service({ tasks: [API, UI] });
+  const { repo, brain, human, orch, text, settings } = service({ tasks: [API, UI_TASK] });
   writeFileSync(path.join(repo, "ui.txt"), "ui before\n", "utf-8");
   brain.fail.add("api");
   const release = new Signal();
   brain.hold.set("ui", release);
   const fid = await orch.startFeature("export", { bypass: true });
   await until("api failed", () => orch.feature(fid).state === State.HALTED);
-  assert.ok(orch.feature(fid).costUsd > 0.39); // spec, plan and the failed run
+  assert.ok(orch.feature(fid).costUsd > 0.39, "spec, plan and the failed run");
 
-  // ui is still at work: the retry starts api alone
   await orch.retry(fid);
   await until("api at its gate", () => orch.feature(fid).changes.has("api"));
   assert.deepEqual(
@@ -346,19 +362,17 @@ test("test_a_retry_runs_only_what_is_not_running_and_a_cancel_stops_the_agents_a
     message: `feature ${fid} is executing: nothing of it failed`,
   });
 
-  // api is approved, ui is cut off mid-run: the cancel keeps the one and puts the other back
   await orch.decide(fid, true, { at: [Gate.CHANGE, "api"] });
   assert.equal(text("ui"), "ui by the coder\n");
   await orch.cancel(fid, "changed my mind");
   assert.equal(orch.running(fid), false);
-  const f = orch.feature(fid);
-  assert.equal(f.state, State.DECLINED);
-  assert.equal(f.halted, "cancelled: changed my mind");
+  const feature = orch.feature(fid);
+  assert.equal(feature.state, State.DECLINED);
+  assert.equal(feature.halted, "cancelled: changed my mind");
   assert.equal(text("api"), "api by the coder\n");
   assert.equal(text("ui"), "ui before\n");
   assert.ok(human.notices.some(([, t]) => t === "undecided work: ui.txt put back as before"));
 
-  // it is over: neither a retry nor another cancel, and a restart starts nothing
   await assert.rejects(orch.cancel(fid), { message: `feature ${fid} is declined already` });
   await assert.rejects(orch.retry(fid), {
     message: `feature ${fid} is declined: nothing of it failed`,
@@ -373,14 +387,14 @@ test("test_a_retry_runs_only_what_is_not_running_and_a_cancel_stops_the_agents_a
 
 test("test_a_change_at_its_gate_is_put_back_by_a_cancel_unless_someone_edited_it_and_a_halted_feature_can_be_cancelled", async () => {
   {
-    const { repo, brain, human, orch, text } = service({ tasks: [API, UI] });
+    const { repo, brain, human, orch, text } = service({ tasks: [API, UI_TASK] });
     const fid = await orch.startFeature("export", { bypass: true });
     await orch.waitIdle();
     assert.equal(orch.feature(fid).changes.size, 2);
-    writeFileSync(path.join(repo, "ui.txt"), "mine\n", "utf-8"); // the human edited it since
+    writeFileSync(path.join(repo, "ui.txt"), "mine\n", "utf-8");
     await orch.cancel(fid);
     assert.equal(orch.feature(fid).halted, "cancelled by the human");
-    assert.equal(text("api"), null); // it did not exist before
+    assert.equal(text("api"), null, "it did not exist before");
     assert.equal(text("ui"), "mine\n");
     const said =
       "undecided work: api.txt put back as before; ui.txt left as is (changed after the coder's run)";
@@ -403,14 +417,13 @@ test("test_a_change_at_its_gate_is_put_back_by_a_cancel_unless_someone_edited_it
 });
 
 test("test_a_reject_in_a_fix_round_puts_back_that_round_and_not_the_work_approved_before_under_the_same_task", async () => {
-  // both rounds have a task `api` that writes api.txt
   const { repo, orch, text } = service({ tasks: [API] }, PASS, PASS, { tasks: [API] });
   const fid = await orch.startFeature("export", { bypass: true });
   await orch.waitIdle();
   await orch.decide(fid, true);
   await orch.waitIdle();
   assert.equal(orch.feature(fid).state, State.DONE_GATE);
-  writeFileSync(path.join(repo, "api.txt"), "approved\n", "utf-8"); // what round 1 left, told apart
+  writeFileSync(path.join(repo, "api.txt"), "approved\n", "utf-8");
   await orch.decide(fid, false, { reason: "shorter" });
   await orch.waitIdle();
   assert.equal(orch.feature(fid).fixRound, 1);
@@ -425,7 +438,10 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
   const { app, project } = personalApp(dir, brain);
   const say = async (line: string): Promise<string> => {
     const out: string[] = [];
-    await project.commands.run(line, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
+    await project.commands.run(line, {
+      ...WEB_OWNER_CALL,
+      say: async (reply: string): Promise<void> => void out.push(reply),
+    });
     return out.join("\n");
   };
   const srv = await startServer(app);
@@ -437,7 +453,6 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
     assert.equal(await say("/cancel"), "usage: /cancel <feature> [<why>]");
     assert.match(await say("/retry deadbeef"), /no feature deadbeef/);
 
-    // the spec run fails: the only stopped feature of the chat needs no id
     const halt = async (): Promise<string> => {
       const fid = await project.orch.startFeature("export", { chat: "" });
       await until("halted", () => project.orch.feature(fid).state === State.HALTED);
@@ -449,19 +464,18 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
     await project.orch.waitIdle();
     assert.equal(project.orch.feature(fid).state, State.SPEC_GATE);
 
-    const post = async (what: string, reason = "", on = false): Promise<[number, unknown]> => {
-      const r = await fetch(`${srv.url}/api/features/${what}`, {
+    const post = async (what: string, reason = "", urgent = false): Promise<[number, unknown]> => {
+      const response = await fetch(`${srv.url}/api/features/${what}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reason, on }),
+        body: JSON.stringify({ reason, on: urgent }),
       });
-      return [r.status, await r.json()];
+      return [response.status, await response.json()];
     };
     assert.deepEqual(await post(`${fid}/retry`), [
       409,
       { error: `feature ${fid} is spec_gate: nothing of it failed` },
     ]);
-    // urgent: from a command or the Work pane, kept in its log, and only for a feature that goes on
     for (const line of ["/urgent", `/urgent ${fid} now`]) {
       assert.equal(await say(line), "usage: /urgent <feature> [off]");
     }
@@ -477,7 +491,6 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
     assert.equal(project.orch.feature(fid).halted, "cancelled: not needed");
     assert.deepEqual(await post("nope/cancel"), [409, { error: "no feature nope" }]);
 
-    // the settings' limits: a feature keeps the cost limit it started with
     await say("/settings cost 3");
     brain.queue(newBrainResult({ sessionId: "s", text: "", structured: null }));
     const twice = await halt();
@@ -488,7 +501,6 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
     await project.orch.waitIdle();
     assert.match(brain.requests.at(-1)?.instruction ?? "", /before you go on: keep it small/);
 
-    // the reason may be several words on the command line too
     const other = await project.orch.startFeature("again", { chat: "" });
     assert.equal(await say(`/cancel ${other} no longer wanted`), `feature ${other} cancelled`);
     assert.equal(project.orch.feature(other).halted, "cancelled: no longer wanted");
@@ -504,11 +516,11 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
   let most = 0;
   class Holding extends FakeBrain {
     override async run(
-      r: BrainRequest,
-      _t?: TraceListener,
+      request: BrainRequest,
+      _listener?: TraceListener,
       signal?: AbortSignal,
     ): Promise<BrainResult> {
-      this.requests.push(r);
+      this.requests.push(request);
       atWork += 1;
       most = Math.max(most, atWork);
       try {
@@ -532,16 +544,19 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
     const two = await other.orch.startFeature("second");
     const late = await project.orch.startFeature("late");
     const three = await other.orch.startFeature("third");
-    const said = (fid: string) =>
+    const said = (fid: string): boolean =>
       other.log
         .load(fid)
         .some((m) => m.type === "notify" && /waits its turn: at most 1 of/.test(m.text));
     await until("both say that they wait", () => said(two) && said(three));
-    await other.orch.urgent(three, true); // ahead of the one that came before it, in another project
+    await other.orch.urgent(three, true);
     assert.equal(brain.requests.length, 1);
 
-    // one that waits is stopped: it never starts, and the next in line does
-    assert.equal(other.orch.stopRun(two, Role.BUSINESS_ANALYST), true);
+    assert.equal(
+      other.orch.stopRun(two, Role.BUSINESS_ANALYST),
+      true,
+      "one that waits is stopped: it never starts, and the next in line does",
+    );
     await until("stopped", () => other.orch.feature(two).state === State.HALTED);
     const first = gate;
     gate = new Signal();

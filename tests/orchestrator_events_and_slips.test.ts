@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -17,17 +17,24 @@ import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
 import { inAppInstruction } from "../src/orchestrator/runner.ts";
-import { criterionLine, doneText, dump, leftOpen, specText } from "../src/orchestrator/slips.ts";
 import {
-  type Action,
+  criterionLine,
+  doneText,
+  leftOpen,
+  promptJson,
+  specText,
+} from "../src/orchestrator/slips.ts";
+import {
   BringUpStaging,
   By,
   DEFAULT_LIMITS,
+  type Event,
   EventKind,
   Feature,
   Gate,
   isOpen,
   newEvent,
+  type Review,
   RunAgent,
   State,
   step,
@@ -38,12 +45,12 @@ import { scorecard } from "../src/reports/stats.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
 import { lobbyDeps, tmpDir } from "./support/helpers.ts";
 
-const SPEC = {
+const SPEC: FeatureSpec = {
   title: "T",
   userStories: ["s"],
   acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
-} satisfies FeatureSpec;
+};
 const PLAN = {
   tasks: [
     { id: "api", role: "software-engineer", instruction: "api", dependsOn: [], files: ["api.py"] },
@@ -57,19 +64,9 @@ const PLAN = {
     },
   ],
 };
-const API = PLAN.tasks[0];
+const API: (typeof PLAN.tasks)[number] = PLAN.tasks[0];
 const CHANGE = { status: "changed", summary: "done" };
 const PASS = { findings: [], unverified: [], summary: "correct" };
-const FINDING = {
-  title: "500",
-  body: "x",
-  priority: 1,
-  confidence: 0.9,
-  location: "api.py:3",
-  kind: "service",
-  owner: "software-engineer",
-};
-const _SERVICE_BUG = { findings: [FINDING], unverified: [], summary: "broken" };
 const RUN = { text: "ac2", verify: "run" };
 
 function finished(
@@ -78,21 +75,9 @@ function finished(
   output: Record<string, unknown>,
   taskId: string | null = null,
   cost = 1.0,
-) {
+): Event {
   return newEvent(fid, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd: cost });
 }
-
-function _approved(
-  fid: string,
-  gate: Gate,
-  taskId: string | null = null,
-  output: Record<string, unknown> | null = null,
-) {
-  const payload = { gate, taskId, ...(output ? { output } : {}) };
-  return newEvent(fid, EventKind.APPROVED, payload);
-}
-
-const _tasks = (xs: Action[]) => xs.map((a) => (a as RunAgent).taskId);
 
 const result = (structured: unknown): BrainResult =>
   newBrainResult({ sessionId: "s", text: "", structured });
@@ -108,12 +93,11 @@ const BUG: Finding = {
 };
 
 test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_after_a_security_fix_round_and_the_done_slip_leads_with_the_findings_left_open", () => {
-  // rejecting the bugs gate sends the findings back to the reviewer that filed them
   for (const [reviewer, state] of [
     [Role.QUALITY_ASSURANCE, State.QA],
     [Role.DEVOPS_ENGINEER, State.SECURITY],
   ] as const) {
-    const f = new Feature("F", {
+    const feature = new Feature("F", {
       state: State.BUGS_GATE,
       findings: [BUG],
       findingsBy: reviewer,
@@ -123,44 +107,47 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
       taskId: null,
       reason: "works for me",
     });
-    assert.deepEqual(step(f, reject), [
+    assert.deepEqual(step(feature, reject), [
       new RunAgent(
         reviewer,
-        `Review again. The human disagrees with these findings: works for me\n${dump([BUG])}`,
+        `Review again. The human disagrees with these findings: works for me\n${promptJson([BUG])}`,
       ),
     ]);
-    assert.equal(f.state, state);
-    assert.deepEqual(f.decisions, [
+    assert.equal(feature.state, state);
+    assert.deepEqual(feature.decisions, [
       { gate: Gate.BUGS, taskId: null, approved: false, reason: "works for me", by: By.HUMAN },
     ]);
   }
 
-  // QA looks again after a security fix round and security then checks its findings
-  const f = new Feature("F", { state: State.STAGING, spec: SPEC });
-  const [qa] = step(f, newEvent("F", EventKind.STAGING_READY)) as RunAgent[];
-  assert.equal(qa.role, Role.QUALITY_ASSURANCE);
-  step(f, finished("F", Role.QUALITY_ASSURANCE, PASS));
-  assert.equal(f.state, State.SECURITY);
-  step(f, finished("F", Role.DEVOPS_ENGINEER, { ...PASS, findings: [BUG], summary: "leaks" }));
-  assert.equal(f.state, State.BUGS_GATE);
-  step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.BUGS, taskId: null }));
+  const feature = new Feature("F", { state: State.STAGING, spec: SPEC });
+  const [qualityRun] = step(feature, newEvent("F", EventKind.STAGING_READY)) as RunAgent[];
+  assert.equal(qualityRun.role, Role.QUALITY_ASSURANCE);
+  step(feature, finished("F", Role.QUALITY_ASSURANCE, PASS));
+  assert.equal(feature.state, State.SECURITY);
+  step(
+    feature,
+    finished("F", Role.DEVOPS_ENGINEER, { ...PASS, findings: [BUG], summary: "leaks" }),
+  );
+  assert.equal(feature.state, State.BUGS_GATE);
+  step(feature, newEvent("F", EventKind.APPROVED, { gate: Gate.BUGS, taskId: null }));
   const fix = "fix1-software-engineer";
-  step(f, finished("F", Role.SOFTWARE_ENGINEER, CHANGE, fix));
-  const [staging] = step(f, newEvent("F", EventKind.APPROVED, { gate: Gate.CHANGE, taskId: fix }));
+  step(feature, finished("F", Role.SOFTWARE_ENGINEER, CHANGE, fix));
+  const [staging] = step(
+    feature,
+    newEvent("F", EventKind.APPROVED, { gate: Gate.CHANGE, taskId: fix }),
+  );
   assert.ok(staging instanceof BringUpStaging);
-  // the fix answers a security finding, so QA only checks that it breaks no criterion
-  const [qaAgain] = step(f, newEvent("F", EventKind.STAGING_READY)) as RunAgent[];
+  const [qaAgain] = step(feature, newEvent("F", EventKind.STAGING_READY)) as RunAgent[];
   assert.equal(qaAgain.role, Role.QUALITY_ASSURANCE);
   assert.equal(
     qaAgain.instruction,
     "This fix answers security findings. Check it breaks none of the acceptance criteria:\n" +
-      `${dump(SPEC.acceptanceCriteria)}\nThe fix:\n${dump(f.changes)}`,
+      `${promptJson(SPEC.acceptanceCriteria)}\nThe fix:\n${promptJson(feature.changes)}`,
   );
-  const [sec] = step(f, finished("F", Role.QUALITY_ASSURANCE, PASS)) as RunAgent[];
+  const [sec] = step(feature, finished("F", Role.QUALITY_ASSURANCE, PASS)) as RunAgent[];
   assert.equal(sec.role, Role.DEVOPS_ENGINEER);
   assert.ok(sec.instruction.startsWith("Re-review after fix round 1."), sec.instruction);
 
-  // left_open gives the findings still open and the done slip leads with them
   const open = new Feature("F", {
     state: State.DONE_GATE,
     spec: SPEC,
@@ -182,8 +169,12 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
     "QA and security passed. Approve to finish? (the deploy is yours to do)\n\nCost $0.00, fix rounds: 0",
   );
 
-  // the slip of the whole work: every round's changes, each reviewer's last word, the cost
-  const said = (summary: string) => ({ findings: [], unverified: [], verified: [], summary });
+  const said = (summary: string): Review => ({
+    findings: [],
+    unverified: [],
+    verified: [],
+    summary,
+  });
   const built = new Feature("F", {
     git: { branch: "luxebots/x", base: "main", remote: "origin" },
     costUsd: 0.349,
@@ -216,29 +207,26 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
 });
 
 test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into_the_slips_the_prompt_and_the_record", () => {
-  const draft = (extra: ReturnType<typeof newEvent>[] = []) =>
+  const draft = (extra: ReturnType<typeof newEvent>[] = []): Feature =>
     Feature.replay("F", [
       newEvent("F", EventKind.REQUESTED, { request: "r" }),
       finished("F", Role.BUSINESS_ANALYST, SPEC),
       ...extra,
     ]);
-  const edit = (output: Record<string, unknown>) =>
+  const edit = (output: Record<string, unknown>): Event =>
     newEvent("F", EventKind.APPROVED, { gate: "spec", taskId: null, output });
 
-  // an empty edit at the spec gate keeps the spec
   const empty = new Feature("F9", { state: State.SPEC_DRAFTING });
   step(empty, finished("F9", Role.BUSINESS_ANALYST, SPEC));
   step(empty, newEvent("F", EventKind.APPROVED, { gate: "spec", taskId: null, output: {} }));
   assert.deepEqual(empty.spec, SPEC);
   assert.equal(empty.state, State.PLANNING);
 
-  // criterion lines are bulleted or numbered the same way everywhere
-  const c = { text: "it works", verify: "run" } as const;
-  assert.equal(criterionLine(c), "- [run] it works");
-  assert.equal(criterionLine(c, "2."), "2. [run] it works");
-  assert.ok(specText({ ...SPEC, acceptanceCriteria: [c] }).includes("\n- [run] it works"));
+  const criterion = { text: "it works", verify: "run" } as const;
+  assert.equal(criterionLine(criterion), "- [run] it works");
+  assert.equal(criterionLine(criterion, "2."), "2. [run] it works");
+  assert.ok(specText({ ...SPEC, acceptanceCriteria: [criterion] }).includes("\n- [run] it works"));
 
-  // a spec of an older log: plain-string criteria and no `questions`
   const legacy = { title: "T", userStories: ["s"], acceptanceCriteria: ["it works", RUN] };
   const old = Feature.replay("F", [
     newEvent("F", EventKind.REQUESTED, { request: "r" }),
@@ -248,13 +236,14 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
   assert.deepEqual(oldSpec.acceptanceCriteria, [RUN]);
   assert.deepEqual(oldSpec.questions, []);
   assert.ok(!specText(oldSpec).includes("undefined"));
-  // the prompt the runner builds for QA in the app
-  assert.ok(inAppInstruction("go", old).endsWith("Acceptance criteria by number:\n1. [run] ac2"));
+  assert.ok(
+    inAppInstruction("go", old).endsWith("Acceptance criteria by number:\n1. [run] ac2"),
+    "the prompt the runner builds for QA in the app",
+  );
   const left = leftOpen(old, DEFAULT_LIMITS).parts.join("\n");
   assert.ok(left.includes("- ac2") && !left.includes("undefined"), left);
   assert.ok(!record(old).includes("undefined"));
 
-  // a malformed edit replays and the bad items are dropped: stored data must never stop a replay
   const malformed = draft([
     edit({
       title: "x",
@@ -274,7 +263,6 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
   });
   assert.equal(malformed.state, State.PLANNING);
 
-  // a hand-edited spec keeps only the fields the type names
   const hand = draft([
     edit({
       title: "x",
@@ -292,7 +280,6 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
     { question: "q2", options: ["a"], recommended: 0 },
   ]);
 
-  // an edit with no criteria or questions reads as empty
   const bare = draft([edit({ title: "x" })]);
   assert.equal(bare.spec?.title, "x");
   assert.deepEqual([bare.spec?.acceptanceCriteria, bare.spec?.questions], [[], []]);
@@ -300,7 +287,6 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
   assert.ok(inAppInstruction("go", bare).endsWith("Acceptance criteria by number:\n"));
   assert.ok(!record(bare).includes("undefined"));
 
-  // an edit at the gate is cleaned the same way as a drafted spec
   const gate = new Feature("F", { state: State.SPEC_GATE, spec: SPEC });
   step(gate, edit({ title: "T2", userStories: ["s"], acceptanceCriteria: ["old", RUN] }));
   assert.deepEqual(gate.spec?.acceptanceCriteria, [RUN]);
@@ -314,8 +300,8 @@ test("test_a_feature_is_called_by_its_spec_title_or_request_on_one_line_and_depl
   assert.equal(title(new Feature("F9", { request: " \n " })), "F9");
   assert.equal(title(new Feature("F9", { request: "add  a\nbutton" })), "add a button");
   assert.equal(title(new Feature("F9", { request: "thêm  nút\nđăng nhập" })), "thêm nút đăng nhập");
-  const f = new Feature("F9", { spec: { ...SPEC, title: " Export  PDF\n\nreports " } });
-  assert.equal(title(f), "Export PDF reports");
+  const feature = new Feature("F9", { spec: { ...SPEC, title: " Export  PDF\n\nreports " } });
+  assert.equal(title(feature), "Export PDF reports");
   assert.equal(title(new Feature("F9", { spec: { ...SPEC, title: "x".repeat(90) } })).length, 80);
   assert.equal(
     title(new Feature("F9", { request: "add it", spec: { ...SPEC, title: " " } })),
@@ -337,8 +323,6 @@ test("test_a_feature_is_called_by_its_spec_title_or_request_on_one_line_and_depl
   );
 });
 
-// A log as the code before this clean-up wrote it: Python's separators, no `role` on any
-// decision, the first runs without a `run` record, a fix round whose task is `fix1-<role>`.
 const OLD_LOG: [string, string][] = [
   [EventKind.REQUESTED, '{"request": "add X", "bypass": true, "model": null, "effort": null}'],
   [
@@ -375,7 +359,6 @@ const OLD_LOG: [string, string][] = [
 ];
 
 test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_refuses_halts_only_the_feature_it_cannot_replay_and_counts_its_events", async () => {
-  // a log written by older code replays and names the coder of each change
   const dir = tmpDir();
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "events.db");
@@ -391,10 +374,10 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
   const old = Feature.replay("F", new EventStore(file).load("F"));
   assert.equal(old.state, State.STAGING);
   assert.equal(old.fixRound, 1);
-  // its record has the plan of the fix round after the one it was approved with
   assert.match(
     record(old),
     /## Plan\n- `api` .*\n\n### Fix round 1\n- `fix1-software-engineer` · software-engineer · /,
+    "its record has the plan of the fix round after the one it was approved with",
   );
   assert.ok(Math.abs(old.costUsd - 0.6) < 1e-9);
   assert.deepEqual(
@@ -424,7 +407,6 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
   assert.ok(card.includes("- change · software-engineer: 1/1 (100%)"), card);
   assert.ok(card.includes("- bugs: 1/1 (100%)"), card);
 
-  // an event the state machine refuses is not written to the log
   const store = new EventStore();
   store.append(newEvent("F", EventKind.REQUESTED, { request: "r" }));
   store.append(finished("F", Role.BUSINESS_ANALYST, SPEC));
@@ -439,14 +421,13 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
   );
   assert.equal(orch.feature("F").state, State.PLANNING);
   await assert.rejects(
-    orch.handle(finished("F", Role.TECH_LEAD, { tasks: "x" })), // a plan `planFromDict` refuses
+    orch.handle(finished("F", Role.TECH_LEAD, { tasks: "x" })),
     (e) => e instanceof InvalidValueError,
   );
-  assert.equal(store.load("F").length, 3); // nothing was appended
+  assert.equal(store.load("F").length, 3, "nothing was appended");
   assert.equal(orch.feature("F").state, State.PLANNING);
-  assert.equal(Feature.replay("F", store.load("F")).state, State.PLANNING); // and it still replays
+  assert.equal(Feature.replay("F", store.load("F")).state, State.PLANNING, "and it still replays");
 
-  // a log that cannot be replayed halts its own feature, not the project
   const mixed = new EventStore();
   mixed.append(newEvent("G", EventKind.REQUESTED, { request: "good" }));
   mixed.append(newEvent("G", EventKind.AGENT_FINISHED, { role: "business-analyst", output: SPEC }));
@@ -472,10 +453,9 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
   assert.equal(good.state, State.SPEC_GATE);
   assert.equal(bad.state, State.HALTED);
   assert.ok(bad.halted.startsWith("its event log cannot be replayed: "), bad.halted);
-  assert.equal(bad.request, "bad"); // what replayed before the refusal is kept
-  assert.equal(await both.resume(), 0); // neither feature has work in flight; nothing throws
+  assert.equal(bad.request, "bad", "what replayed before the refusal is kept");
+  assert.equal(await both.resume(), 0, "neither feature has work in flight; nothing throws");
 
-  // the store's mark counts a feature's events and names its last
   const marks = new EventStore();
   assert.deepEqual(marks.mark("F"), [0, 0]);
   marks.append(newEvent("F", EventKind.STAGING_READY));
@@ -487,21 +467,21 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
 });
 
 test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which_chat_a_feature_answers_to_survives_a_restart", async () => {
-  const log = (upTo: number) =>
+  const log = (upTo: number): Event[] =>
     [
       newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }),
       finished("F", Role.BUSINESS_ANALYST, SPEC),
       finished("F", Role.TECH_LEAD, { tasks: [API] }),
       finished("F", Role.SOFTWARE_ENGINEER, CHANGE, "api"),
-      newEvent("F", EventKind.APPROVED, { gate: "change", taskId: "api" }), // staging never came up
+      newEvent("F", EventKind.APPROVED, { gate: "change", taskId: "api" }),
       newEvent("F", EventKind.STAGING_READY),
       finished("F", Role.QUALITY_ASSURANCE, PASS),
       finished("F", Role.DEVOPS_ENGINEER, PASS),
-      newEvent("F", EventKind.APPROVED, { gate: "done", taskId: null }), // the deploy never ran
+      newEvent("F", EventKind.APPROVED, { gate: "done", taskId: null }),
     ].slice(0, upTo);
 
   const staging = new EventStore();
-  for (const e of log(5)) staging.append(e);
+  for (const event of log(5)) staging.append(event);
   const human = new FakeHumans();
   const orch = new Orchestrator(
     staging,
@@ -514,11 +494,11 @@ test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which
   assert.equal(await orch.resume(), 1);
   await orch.waitIdle();
   const kinds = staging.load("F").map((e) => e.kind);
-  assert.equal(kinds[5], EventKind.STAGING_READY); // right after the approval that cut it off
+  assert.equal(kinds[5], EventKind.STAGING_READY, "right after the approval that cut it off");
   assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: staging"));
 
   const deploy = new EventStore();
-  for (const e of log(9)) deploy.append(e);
+  for (const event of log(9)) deploy.append(event);
   const humans = new FakeHumans();
   const later = new Orchestrator(
     deploy,
@@ -535,16 +515,17 @@ test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which
   assert.equal(later.feature("F").state, State.DEPLOYED);
   assert.ok(humans.notices.some((n) => n[1] === "picking up after a restart: deploy"));
 
-  // links live on disk: after a restart a chat's "ok" still means its own features' gates, and a
-  // feature started in an editor still borrows that editor's tools
   const linksFile = path.join(tmpDir(), "links.json");
   const links = new Links(linksFile);
   links.touch("vscode:1", "aaaa0000", true);
   links.touch("web:1", "bbbb0000", false);
   links.touch("vscode:1", "cccc0000", true);
-  links.web("cccc0000"); // decided on the web card: built-ins next
+  links.web("cccc0000");
   const again = new Links(linksFile);
   assert.deepEqual(again.features("vscode:1"), ["cccc0000", "aaaa0000"]);
   assert.deepEqual([again.editor("aaaa0000"), again.editor("cccc0000")], ["vscode:1", null]);
   assert.ok(again.chat("cccc0000") === "vscode:1" && again.features("web:2").length === 0);
+
+  writeFileSync(linksFile, '{"order": [', "utf-8");
+  assert.throws(() => new Links(linksFile), /links\.json/, "a torn file is named");
 });
