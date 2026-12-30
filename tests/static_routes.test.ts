@@ -6,12 +6,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { router } from "../src/server/http.ts";
 import { staticRoutes } from "../src/server/routes/static.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const LATER_S: number = 60;
 
 test("test_the_built_page_is_kept_until_its_file_changes_and_only_its_hashed_assets_are_cached_by_the_browser", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const page = path.join(folder, "index.html");
   mkdirSync(path.join(folder, "assets"));
   writeFileSync(page, "first");

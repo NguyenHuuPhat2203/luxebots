@@ -4,10 +4,10 @@ import type { Changes } from "./changes.ts";
 import type { GuardedData } from "./data_guard.ts";
 import type { DeveloperMemory } from "./developer_memory.ts";
 import type { Seat } from "./seats.ts";
-import type { Ended } from "./turns.ts";
+import type { TurnEnding } from "./turns.ts";
 
 export interface TurnAftermathDependencies {
-  readonly changes: Pick<Changes, "end" | "files"> | null;
+  readonly changes: Pick<Changes, "turnEnded" | "files"> | null;
   readonly canvas: Pick<Canvas, "collect"> | null;
   readonly conductor: Pick<Conductor, "wake" | "shared" | "elsewhere">;
   readonly memory: Pick<DeveloperMemory, "journalNotes">;
@@ -18,7 +18,7 @@ export interface FinishedTurn {
   readonly chat: string;
   readonly cwd: string;
   readonly seat: Seat | null;
-  readonly ended: Ended;
+  readonly ended: TurnEnding;
   readonly data: Pick<GuardedData, "end"> | null;
 }
 
@@ -34,7 +34,7 @@ export class TurnAftermath {
     const { changes, canvas, conductor, memory } = this.dependencies;
     await data?.end();
     if (changes) canvas?.collect(chat, cwd, changes.files(chat));
-    await changes?.end(chat, ended);
+    await changes?.turnEnded(chat, ended);
     await memory.journalNotes(chat, seat);
     conductor.wake();
     await this.reportOverlaps(chat, cwd);

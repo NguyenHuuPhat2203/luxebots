@@ -6,7 +6,7 @@ import { type SettingsTab, TAB_NAMES, TABS } from "../types.ts";
 import { useFloat } from "../useFloat.ts";
 import Icon from "./Icon.tsx";
 
-const FLOAT_SIZE: Room = { w: 620, h: 560 };
+const FLOAT_SIZE: Room = { width: 620, height: 560 };
 
 function tabDomId(tab: SettingsTab): string {
   return `tab-${tab}`;
@@ -26,8 +26,8 @@ type SettingsProps = {
   tab: SettingsTab;
   setTab: (tab: SettingsTab) => void;
   close: () => void;
-  conns: Connections | null;
-  gone: readonly SettingsTab[];
+  connections: Connections | null;
+  hiddenTabs: readonly SettingsTab[];
   narrow: boolean;
   children: (tab: SettingsTab) => ReactNode;
 };
@@ -36,8 +36,8 @@ export default function Settings({
   tab: chosenTab,
   setTab,
   close,
-  conns: connections,
-  gone: hiddenTabs,
+  connections,
+  hiddenTabs,
   narrow,
   children,
 }: SettingsProps): ReactNode {

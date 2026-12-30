@@ -6,7 +6,7 @@ const SEARCH_DELAY_MS = 120;
 
 export type FilePicker = {
   hits: string[];
-  cur: number;
+  selectedIndex: number;
   close: () => void;
   key: (event: KeyboardEvent, choose: (path: string) => void) => boolean;
   reopen: () => void;
@@ -54,5 +54,11 @@ export function useFilePicker(word: AtWord | null): FilePicker {
     }
     return false;
   };
-  return { hits, cur, close: () => setClosedAt(start), key, reopen: () => setClosedAt(null) };
+  return {
+    hits,
+    selectedIndex: cur,
+    close: () => setClosedAt(start),
+    key,
+    reopen: () => setClosedAt(null),
+  };
 }

@@ -15,7 +15,7 @@ import {
   SameOrigin,
   sendJson,
 } from "../src/server/http.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const ok: HttpRoute[2] = async (_request: Req, response: ServerResponse): Promise<void> =>
@@ -130,7 +130,7 @@ async function authedLetsAPersonalInstallThroughAndACompanyServerOnlyWithAKnownK
     await open.close();
   }
 
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   const key = users.add("alice");
   const closed = await startServer({ handler: router(authed(users, routes)) });
   try {
@@ -251,7 +251,7 @@ test("test_the_router_answers_404_405_head_400_and_500_and_authed_checks_the_key
 
 async function anAnswerNamingAGateThatDoesNotExistIsA409NotA500(): Promise<void> {
   freshHome();
-  const { app } = personalApp(tmpDir(), new FakeBrain());
+  const { app } = personalApp(temporaryFolder(), new FakeBrain());
   const logged = mock.method(console, "error", () => {});
   const server = await startServer(app);
   try {
@@ -273,7 +273,7 @@ async function anAnswerNamingAGateThatDoesNotExistIsA409NotA500(): Promise<void>
 
 async function aPlanTheHumanEditedWronglyIsA400WithTheReason(): Promise<void> {
   freshHome();
-  const { app } = personalApp(tmpDir(), new FakeBrain());
+  const { app } = personalApp(temporaryFolder(), new FakeBrain());
   const server = await startServer(app);
   try {
     const answered = await fetch(`${server.url}/api/slips/answer`, {

@@ -4,9 +4,9 @@ import { PROVIDERS } from "../integrations/git_host.ts";
 import { isAbort, Lock } from "../std/aio.ts";
 import { errorText, readJson, writeJson } from "../std/compat.ts";
 import {
-  type Event,
   EventKind,
   type Feature,
+  type FeatureEvent,
   type IssueRef,
   isOpen,
   newEvent,
@@ -108,7 +108,7 @@ export interface RepoBotDependencies {
   feature: (featureId: string) => Readonly<Feature>;
   features: () => Readonly<Feature>[];
   start: (request: string, issue: IssueRef) => Promise<string>;
-  handle: (event: Event) => Promise<void>;
+  handle: (event: FeatureEvent) => Promise<void>;
   notify: (featureId: string, text: string) => Promise<void>;
   now?: () => number;
 }
@@ -128,7 +128,7 @@ export class RepoBot {
     this.state = dependencies.file === null ? offBot() : storedState(dependencies.file);
   }
 
-  on(): boolean {
+  isOn(): boolean {
     return this.state.on;
   }
 
@@ -205,7 +205,7 @@ export class RepoBot {
     const sinceMs = Date.parse(this.state.since);
     const found = await connection.host.comments(
       this.state.since,
-      waiting.flatMap((feature) => (feature.pr ? [feature.pr.number] : [])),
+      waiting.flatMap((feature) => (feature.mergeRequest ? [feature.mergeRequest.number] : [])),
     );
     const seen = new Set(this.state.seen);
     return found.filter(
@@ -218,7 +218,8 @@ export class RepoBot {
       .features()
       .filter(
         (feature) =>
-          feature.state === State.WAITING_MERGE && feature.pr?.provider === connection.ref.provider,
+          feature.state === State.WAITING_MERGE &&
+          feature.mergeRequest?.provider === connection.ref.provider,
       );
     const fresh = await this.freshComments(connection, waiting);
     const round: Round = { connection, waiting, feedback: new Map() };
@@ -232,7 +233,7 @@ export class RepoBot {
       this.save();
     }
     for (const [number, reviews] of round.feedback) {
-      const feature = waiting.find((candidate) => candidate.pr?.number === number);
+      const feature = waiting.find((candidate) => candidate.mergeRequest?.number === number);
       if (feature) acted += await this.startFixRound(feature, reviews, connection);
     }
     return acted;
@@ -244,9 +245,10 @@ export class RepoBot {
     waiting: readonly Readonly<Feature>[],
   ): boolean {
     const isMentioned = MENTION.test(text);
-    if (comment.on === "issue") return isMentioned;
+    if (comment.target === "issue") return isMentioned;
     const isOfOurRequest =
-      comment.on === "pr" && waiting.some((feature) => feature.pr?.number === comment.number);
+      comment.target === "pr" &&
+      waiting.some((feature) => feature.mergeRequest?.number === comment.number);
     return isOfOurRequest && (isMentioned || comment.review === "changes_requested");
   }
 
@@ -260,7 +262,7 @@ export class RepoBot {
       this.remember(comment);
       return 0;
     }
-    if (comment.on === "pr") {
+    if (comment.target === "pr") {
       this.remember(comment);
       round.feedback.set(comment.number, [...(round.feedback.get(comment.number) ?? []), comment]);
       return 0;
@@ -335,9 +337,9 @@ export class RepoBot {
       return 0;
     }
     const current = this.dependencies.feature(feature.id);
-    if (current.fixRound <= roundBefore || feature.pr === null) return 0;
+    if (current.fixRound <= roundBefore || feature.mergeRequest === null) return 0;
     await this.reply(connection, {
-      number: feature.pr.number,
+      number: feature.mergeRequest.number,
       subject: "pr",
       text: `Fix round ${current.fixRound} started for this review; its gates wait for a human in luxebots.`,
       featureId: feature.id,
@@ -346,13 +348,18 @@ export class RepoBot {
   }
 
   async pushed(feature: Readonly<Feature>): Promise<void> {
-    if (!this.state.on || feature.fixRound === 0 || feature.pr === null || feature.git === null) {
+    if (
+      !this.state.on ||
+      feature.fixRound === 0 ||
+      feature.mergeRequest === null ||
+      feature.git === null
+    ) {
       return;
     }
     const connection = await this.dependencies.resolve();
     if (!connection) return;
     await this.reply(connection, {
-      number: feature.pr.number,
+      number: feature.mergeRequest.number,
       subject: "pr",
       text: `Pushed fix round ${feature.fixRound} to \`${feature.git.branch}\`.`,
       featureId: feature.id,

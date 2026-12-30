@@ -5,7 +5,7 @@ import type { GitConfig, Resolved } from "../core/git_config.ts";
 import type { GitAct } from "../core/wire.ts";
 import { errorText } from "../std/compat.ts";
 import { isId, isRef, uncommittedFiles } from "./history.ts";
-import { safeRef, safeRemote } from "./repo.ts";
+import { isSafeRef, isSafeRemote } from "./repo.ts";
 import {
   assertRepoConfigSafe,
   assertSafeRemoteUrl,
@@ -57,7 +57,7 @@ const namedFiles = (files: readonly string[]): string =>
 const shortRefName = (ref: string): string => ref.replace(/^refs\/(heads|remotes|tags)\//, "");
 const commitCount = (count: string): string => `${count} commit${count === "1" ? "" : "s"}`;
 
-export class OnlyHere extends WorktreeError {
+export class UnmergedBranchError extends WorktreeError {
   readonly count: number;
 
   constructor(name: string, count: number) {
@@ -129,7 +129,7 @@ class FolderGit {
   }
 
   private async remotes(): Promise<string[]> {
-    return (await this.lines(["remote"])).filter(safeRemote);
+    return (await this.lines(["remote"])).filter(isSafeRemote);
   }
 
   private async configuredUpstream(branch: string): Promise<Upstream | null> {
@@ -145,7 +145,8 @@ class FolderGit {
     };
     const remote: string | undefined = settingOf("remote");
     const merge: string | undefined = settingOf("merge");
-    if (!remote || remote === "." || !safeRemote(remote) || !merge?.startsWith(HEADS)) return null;
+    if (!remote || remote === "." || !isSafeRemote(remote) || !merge?.startsWith(HEADS))
+      return null;
     return { remote, name: merge.slice(HEADS.length), follows: true };
   }
 
@@ -250,7 +251,7 @@ class FolderGit {
     from: string;
     switchTo: boolean;
   }): Promise<string> {
-    if (!safeRef(name) || name === "HEAD" || name.startsWith("refs/")) {
+    if (!isSafeRef(name) || name === "HEAD" || name.startsWith("refs/")) {
       throw new WorktreeError(`${name || "an empty name"} cannot be a branch's name`);
     }
     if (!isId(from)) await this.assertRefExists(from);
@@ -270,7 +271,7 @@ class FolderGit {
     const name: string = shortRefName(ref);
     const others: string[] = ["--not", `--exclude=${name}`, "--branches", "--remotes", "--tags"];
     const [onlyHere] = await this.lines(["rev-list", "--count", ref, ...others]);
-    if (onlyHere !== "0" && !evenIfUnmerged) throw new OnlyHere(name, Number(onlyHere));
+    if (onlyHere !== "0" && !evenIfUnmerged) throw new UnmergedBranchError(name, Number(onlyHere));
     const [id] = await this.lines(["rev-parse", "--short", ref]);
     await this.run(["branch", "-D", name]);
     return `deleted ${name} (it was at ${id})`;

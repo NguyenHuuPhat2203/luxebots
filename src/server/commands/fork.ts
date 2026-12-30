@@ -7,7 +7,7 @@ const FORK_USAGE: string =
   "/fork [<n>]: fork this chat from your n-th message back (the last, by default)";
 const MAX_CLIPPED_LENGTH: number = 60;
 
-export type ForkFn = (chat: string, row: number) => Promise<ForkBody>;
+export type ForkChat = (chat: string, row: number) => Promise<ForkBody>;
 
 export type Aside = (chat: string, question: string, signal?: AbortSignal) => Promise<void>;
 
@@ -18,7 +18,7 @@ function clip(text: string): string {
 
 async function runFork(
   log: Pick<UiLog, "load">,
-  fork: ForkFn,
+  fork: ForkChat,
   argument: string,
   { chat, say }: CommandCall,
 ): Promise<boolean> {
@@ -41,7 +41,7 @@ async function runFork(
   }
 }
 
-export function forkCommands(log: Pick<UiLog, "load">, fork: ForkFn, aside: Aside): Part {
+export function forkCommands(log: Pick<UiLog, "load">, fork: ForkChat, aside: Aside): Part {
   return {
     "/fork": (argument: string, call: CommandCall): Promise<boolean> =>
       runFork(log, fork, argument, call),

@@ -1,13 +1,13 @@
 import { type KeyboardEvent, useId, useState } from "react";
 import type { CommandRow } from "../../src/core/wire.ts";
-import { type Box, COMMAND_BOXES, OPENS, type Opens } from "./types.ts";
+import { type CommandBoxName, COMMAND_BOXES, OPENS, type Opens } from "./types.ts";
 
-export const isBox = (command: string): command is Box =>
+export const isBox = (command: string): command is CommandBoxName =>
   (COMMAND_BOXES as readonly string[]).includes(command);
 
 type PaletteActions = {
   onOpen: (panel: Opens, text: string) => void;
-  openBox: (box: Box) => void;
+  openBox: (box: CommandBoxName) => void;
   setText: (text: string) => void;
 };
 
@@ -15,7 +15,7 @@ export type Palette = {
   id: string;
   word: string | null;
   hits: readonly CommandRow[];
-  cur: number;
+  selectedIndex: number;
   reset: () => void;
   choose: (command: string) => void;
   key: (event: KeyboardEvent) => boolean;
@@ -71,5 +71,5 @@ export function usePalette(
     action();
     return true;
   };
-  return { id, word, hits, cur, reset: () => setCur(0), choose, key };
+  return { id, word, hits, selectedIndex: cur, reset: () => setCur(0), choose, key };
 }

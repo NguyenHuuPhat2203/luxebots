@@ -4,10 +4,10 @@ import {
   type Alias,
   type Approval,
   asApproval,
+  asCacheTtl,
   asEffort,
-  asTtl,
+  type CacheTtl,
   type Effort,
-  type Ttl,
 } from "./domain.ts";
 
 export const WATCHDOG_MODEL: Alias = "haiku";
@@ -164,18 +164,18 @@ export class Settings {
     return { model: saved?.model ?? null, effort: asEffort(saved?.effort) };
   }
 
-  set(name: string, model: string | null, effort: Effort | null = null): void {
+  setRoleModel(name: string, model: string | null, effort: Effort | null = null): void {
     const roles: Record<string, SavedRole> = { ...this.load().roles };
     if (model === null && effort === null) delete roles[name];
     else roles[name] = { model, effort };
     this.save({ roles });
   }
 
-  cacheTtl(): Ttl | null {
-    return asTtl(this.load().cache?.ttl);
+  cacheTtl(): CacheTtl | null {
+    return asCacheTtl(this.load().cache?.ttl);
   }
 
-  setCacheTtl(ttl: Ttl | null): void {
+  setCacheTtl(ttl: CacheTtl | null): void {
     this.save({ cache: ttl === null ? undefined : { ttl } });
   }
 

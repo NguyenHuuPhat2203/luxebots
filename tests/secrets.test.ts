@@ -10,19 +10,19 @@ import {
 import path from "node:path";
 import { test } from "node:test";
 import { SecretError, Secrets } from "../src/core/secrets.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const NAME = "discord.token";
 
 function store(): { secrets: Secrets; file: string; dir: string } {
-  const dir = tmpDir();
-  const secrets = Secrets.in(dir);
+  const dir = temporaryFolder();
+  const secrets = Secrets.inHome(dir);
   return { secrets, file: secrets.file, dir };
 }
 
 function heard(secrets: Secrets): [string, string | null][] {
   const told: [string, string | null][] = [];
-  secrets.on("*", (name, value) => void told.push([name, value]));
+  secrets.onChange("*", (name, value) => void told.push([name, value]));
   return told;
 }
 
@@ -45,7 +45,7 @@ test("test_a_secret_is_kept_in_the_documented_json_listed_without_its_value_and_
   secrets.set(NAME, "tok-1", { verified: true });
   secrets.set("telegram.token", "tok-2");
   assert.equal(secrets.get(NAME), "tok-1");
-  assert.equal(Secrets.in(dir).get(NAME), "tok-1");
+  assert.equal(Secrets.inHome(dir).get(NAME), "tok-1");
   const body = JSON.parse(readFileSync(file, "utf-8"));
   assert.equal(body.version, 1);
   assert.equal(body.secrets[NAME].value, "tok-1");
@@ -55,7 +55,7 @@ test("test_a_secret_is_kept_in_the_documented_json_listed_without_its_value_and_
   if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
 
   secrets.set("github.token", " tok tiếng Việt\n2 ");
-  assert.equal(Secrets.in(dir).get("github.token"), " tok tiếng Việt\n2 ");
+  assert.equal(Secrets.inHome(dir).get("github.token"), " tok tiếng Việt\n2 ");
 
   secrets.set(
     "routines.slack_webhook:proj:ab12",
@@ -100,8 +100,8 @@ test("test_a_name_that_is_not_known_or_a_value_that_is_empty_is_refused_and_list
 
   const told = heard(secrets);
   const named: (string | null)[] = [];
-  secrets.on(NAME, (_name, value) => void named.push(value));
-  const off = secrets.on("telegram.token", () => {
+  secrets.onChange(NAME, (_name, value) => void named.push(value));
+  const off = secrets.onChange("telegram.token", () => {
     throw new Error("a listener that is gone must not be called");
   });
   off();
@@ -169,10 +169,10 @@ test("test_an_edit_of_the_file_by_another_process_is_read_told_once_per_changed_
     ],
   );
 
-  const broken = path.join(tmpDir(), "secrets.json");
+  const broken = path.join(temporaryFolder(), "secrets.json");
   writeFileSync(broken, "{ not json");
   assert.throws(
-    () => Secrets.in(path.dirname(broken)),
+    () => Secrets.inHome(path.dirname(broken)),
     (error) => error instanceof SecretError && error.message.includes(broken),
   );
   assert.equal(readFileSync(broken, "utf-8"), "{ not json");
@@ -183,7 +183,7 @@ test("test_a_value_marked_unreadable_shows_so_until_set_and_put_runs_the_check_o
   const { secrets } = store();
   secrets.markUnreadable("google.api_key");
   assert.equal(secrets.list().find((listed) => listed.name === "google.api_key")?.needsReset, true);
-  assert.equal(Secrets.in(path.dirname(secrets.file)).needsReset("google.api_key"), true);
+  assert.equal(Secrets.inHome(path.dirname(secrets.file)).needsReset("google.api_key"), true);
   assert.equal(secrets.needsReset("anthropic.api_key"), false);
   secrets.set("google.api_key", "AIza-new");
   assert.equal(secrets.needsReset("google.api_key"), false);

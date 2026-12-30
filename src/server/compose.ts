@@ -64,7 +64,7 @@ interface Install {
   readonly nothing: Toolkit | null;
   readonly defaultParallel: number;
   readonly usage: MachineUsage | null;
-  readonly hubAccess: Pick<Hub, "user" | "nothing">;
+  readonly hubAccess: Pick<Hub, "serverUser" | "noToolsKit">;
   readonly isAdmin: (name: string) => boolean;
   readonly appAccess: Pick<AppOptions, "users">;
 }
@@ -75,8 +75,8 @@ function companyInstall(users: Users): Install {
     defaultParallel: Number.POSITIVE_INFINITY,
     usage: null,
     hubAccess: {
-      user: (name: string) => users.all().find((user) => user.name === name) ?? null,
-      nothing: NO_TOOLS,
+      serverUser: (name: string) => users.all().find((user) => user.name === name) ?? null,
+      noToolsKit: NO_TOOLS,
     },
     isAdmin: (name: string) => users.all().some((user) => user.name === name && user.admin),
     appAccess: { users },
@@ -102,7 +102,7 @@ interface HubDependencies {
 
 function hubOf({ projects, install, auth }: HubDependencies): Hub {
   return {
-    current: (user: string = ""): Project => projects.current(user),
+    currentProject: (user: string = ""): Project => projects.shownTo(user),
     projects: (): Project[] => projects.all(),
     command: async (
       project: Project,
@@ -117,9 +117,9 @@ function hubOf({ projects, install, auth }: HubDependencies): Hub {
         via: "app",
       });
     },
-    known: (user: string = ""): string[] => projects.known(user),
-    switch: (workspace: string, user: string = ""): void =>
-      projects.use(projects.for(user, workspace)),
+    knownRepos: (user: string = ""): string[] => projects.workspacesOf(user),
+    switchRepo: (workspace: string, user: string = ""): void =>
+      projects.showInWebUi(projects.projectOf(user, workspace)),
     loggedIn: () => auth.loggedIn(),
     changed: () => projects.connectionsChanged(install.isAdmin),
     ...install.hubAccess,
@@ -136,7 +136,7 @@ export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
   });
   const brain: Brain = new Metered(parts.brain, meter);
   const inbox: Inbox | null =
-    personal?.inbox?.((text) => projects.current("").channels.alert(INBOX_CHAT, text), brain) ??
+    personal?.inbox?.((text) => projects.shownTo("").channels.alert(INBOX_CHAT, text), brain) ??
     null;
   const apps = new Map<string, Bridge>();
   const luxebots: () => LuxebotsView = parts.luxebots ?? ((): LuxebotsView => luxebotsView());
@@ -145,10 +145,10 @@ export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
     inbox,
     git: personal?.git ?? null,
     mcp: personal?.mcp ?? null,
-    secrets: parts.secrets ?? Secrets.in(homeDir()),
+    secrets: parts.secrets ?? Secrets.inHome(homeDir()),
     apps,
     nothing: install.nothing,
-    editorKit: (chat: string) => editor.kit(chat),
+    editorKit: (chat: string) => editor.toolkitOf(chat),
     slots: new Slots(() => settings.parallel() ?? install.defaultParallel),
     meter,
     models: parts.models ?? new ClaudeModels(auth),
@@ -164,7 +164,7 @@ export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
     { projects, loggedIn: () => auth.loggedIn(), nothing: install.nothing },
     { tools: editorTools ?? "mcp" },
   );
-  if (personal) projects.for("", "");
+  if (personal) projects.projectOf("", "");
   const context = { ...shared, projects, app: parts.app ?? false };
   return { app: createApp(context, editor, { ...install.appAccess, ...options }), projects };
 }

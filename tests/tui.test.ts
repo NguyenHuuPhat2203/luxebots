@@ -28,7 +28,13 @@ import { textWidth } from "../src/server/tui/style.ts";
 import { runChat } from "../src/server/tui/terminal_chat.ts";
 import { Latch, untilAborted } from "../src/std/aio.ts";
 import { resolveReal } from "../src/std/compat.ts";
-import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import {
+  companyApp,
+  FakeAuth,
+  personalApp,
+  startServer,
+  temporaryFolder,
+} from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { escapes, Keyboard, sgrCodes, VirtualTerminal } from "./support/tui_term.ts";
 import { ScriptedWriter } from "./support/writer.ts";
@@ -147,7 +153,7 @@ async function serverOf(
   make: Brain | ((repo: string) => Brain),
   approval?: "exec" | "always-ask",
 ): Promise<Server> {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const { app, project, projects } = personalApp(
@@ -264,7 +270,7 @@ interface OwnScreen {
 }
 
 async function flaky(brain: Brain): Promise<FlakyServer> {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const { app, project, projects } = personalApp(dir, brain, { repo });
@@ -328,7 +334,7 @@ async function printed(
     client: new Client(server.url, server.repo, { retryMs: 20 }),
     input: new PassThrough(),
     output: out,
-    err,
+    errorOutput: err,
     env: { TERM: "xterm" },
     resume: false,
     print: text,
@@ -362,7 +368,7 @@ async function printVia(server: Server, text: string): Promise<Printed> {
     client: new Client(server.url, server.repo, { retryMs: 20 }),
     input: new PassThrough(),
     output: out,
-    err,
+    errorOutput: err,
     env: {},
     resume: false,
     print: text,
@@ -1025,7 +1031,7 @@ test("test_the_chat_works_in_its_folder_and_chats_fork_continue_and_the_paused_q
   {
     const brain = new Dev();
     const server = await serverOf(brain);
-    const elsewhere = path.join(tmpDir(), "elsewhere");
+    const elsewhere = path.join(temporaryFolder(), "elsewhere");
     mkdirSync(elsewhere);
     const folder = resolveReal(elsewhere);
     const terminal = await open(server, brain, {
@@ -1035,13 +1041,13 @@ test("test_the_chat_works_in_its_folder_and_chats_fork_continue_and_the_paused_q
       assert.match(terminal.screen(), /elsewhere · sonnet medium · \/keys/);
       await terminal.say("hello");
       await terminal.until("a turn", () => terminal.screen().includes("Hello world"));
-      const there = server.projects.for("", folder);
+      const there = server.projects.projectOf("", folder);
       assert.deepEqual(
         there.log.chats([]).map((c) => c.source),
         ["tui"],
       );
       assert.deepEqual(server.project.log.chats([]), []);
-      assert.equal(server.projects.current(""), server.project);
+      assert.equal(server.projects.shownTo(""), server.project);
     } finally {
       await terminal.close();
       await server.close();
@@ -1360,18 +1366,18 @@ test("test_a_dropped_stream_comes_back_with_the_slip_the_turn_end_and_the_featur
 
 test("test_the_header_names_the_folder_and_the_client_streams_slips_and_fails_with_the_servers_reason", async () => {
   {
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const { app, project, projects, repo } = personalApp(dir, new Dev());
     const [folderA, folderB] = [path.join(dir, "a"), path.join(dir, "b")];
     mkdirSync(folderA);
     mkdirSync(folderB);
     const server = await startServer(app);
     try {
-      assert.equal((await statusOf(server.url)).repo, resolveReal(repo));
-      assert.equal((await statusOf(server.url, folderA)).repo, resolveReal(folderA));
-      assert.equal((await statusOf(server.url, folderB)).repo, resolveReal(folderB));
-      assert.equal(projects.current(""), project);
-      assert.equal((await statusOf(server.url)).repo, resolveReal(repo));
+      assert.equal((await statusOf(server.url)).project, resolveReal(repo));
+      assert.equal((await statusOf(server.url, folderA)).project, resolveReal(folderA));
+      assert.equal((await statusOf(server.url, folderB)).project, resolveReal(folderB));
+      assert.equal(projects.shownTo(""), project);
+      assert.equal((await statusOf(server.url)).project, resolveReal(repo));
 
       const say = (folder: string, text: string): Promise<Response> =>
         fetch(`${server.url}/api/lobby`, {
@@ -1383,7 +1389,7 @@ test("test_the_header_names_the_folder_and_the_client_streams_slips_and_fails_wi
           body: JSON.stringify({ text, chat: "tui:0123abcd" }),
         });
       assert.equal((await say(folderA, "in a")).status, 200);
-      await projects.for("", resolveReal(folderA)).orch.waitIdle();
+      await projects.projectOf("", resolveReal(folderA)).orch.waitIdle();
       const chatsOf = async (folder: string): Promise<{ id: string; source: string }[]> =>
         (await (
           await fetch(`${server.url}/api/chats`, {
@@ -1402,7 +1408,7 @@ test("test_the_header_names_the_folder_and_the_client_streams_slips_and_fails_wi
   }
   {
     freshHome();
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const { app } = personalApp(dir, new Dev());
     const server = await startServer(app);
     try {
@@ -1418,14 +1424,14 @@ test("test_the_header_names_the_folder_and_the_client_streams_slips_and_fails_wi
       const odd = path.join(dir, "thư mục 100%");
       mkdirSync(odd);
       const client = new Client(server.url, odd);
-      assert.equal((await client.status()).repo, resolveReal(odd));
+      assert.equal((await client.status()).project, resolveReal(odd));
     } finally {
       await server.close();
     }
   }
   {
     freshHome();
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const users = new Users(path.join(dir, "users.json"));
     const key = users.add("alice");
     const { app, projects } = companyApp(users);
@@ -1438,7 +1444,7 @@ test("test_the_header_names_the_folder_and_the_client_streams_slips_and_fails_wi
       });
       const body = (await res.json()) as StatusBody;
       assert.equal(res.status, 200);
-      assert.equal(body.repo, "");
+      assert.equal(body.project, "");
       assert.ok(
         !projects.all().some((p) => p.workspace === resolveReal(folder) || p.workspace === folder),
       );
@@ -1607,7 +1613,7 @@ test("test_print_mode_prints_the_turn_without_colour_or_echo_and_exits_0_or_1_wi
   }
   {
     freshHome();
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const repo = path.join(dir, "repo");
     mkdirSync(repo, { recursive: true });
     const brain = new ScriptedWriter(repo);
@@ -1622,7 +1628,7 @@ test("test_print_mode_prints_the_turn_without_colour_or_echo_and_exits_0_or_1_wi
         client: new Client(server.url, resolveReal(repo), { retryMs: 20 }),
         input: new PassThrough(),
         output: out,
-        err: new PassThrough(),
+        errorOutput: new PassThrough(),
         env: {},
         resume: false,
         print: "go",
@@ -1652,7 +1658,7 @@ test("test_print_mode_without_a_login_or_a_terminal_exits_1_and_never_prints_a_c
   {
     const auth = new FakeAuth();
     auth.ok = false;
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const { app, project } = personalApp(dir, new Dev(), { auth });
     const server = await startServer(app);
     try {
@@ -1663,7 +1669,7 @@ test("test_print_mode_without_a_login_or_a_terminal_exits_1_and_never_prints_a_c
         client: new Client(server.url, resolveReal(project.repo), { retryMs: 20 }),
         input: new PassThrough(),
         output: new PassThrough(),
-        err,
+        errorOutput: err,
         env: {},
         resume: false,
         print: "hello",
@@ -1685,7 +1691,7 @@ test("test_print_mode_without_a_login_or_a_terminal_exits_1_and_never_prints_a_c
         client: new Client(server.url, server.repo, { retryMs: 20 }),
         input: new PassThrough(),
         output: new PassThrough(),
-        err,
+        errorOutput: err,
         env: {},
         resume: false,
       });

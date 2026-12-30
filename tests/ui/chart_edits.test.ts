@@ -7,24 +7,24 @@ import {
   drawnAs,
   type Frame,
   farFrom,
-  hidden,
   legendAt,
   lookOf,
   markAt,
   markColoured,
-  marked,
   markMoved,
   marksOf,
   markWritten,
   outline,
-  ranged,
   recoloured,
   renamedTrace,
-  scaled,
   slice,
   titled,
   titleOf,
   unmarked,
+  withAxisRange,
+  withAxisScale,
+  withMark,
+  withTraceHidden,
 } from "../../ui/src/chart_edits.ts";
 
 const SALES: ChartSpec = {
@@ -50,12 +50,12 @@ const FRAME: Frame = {
   yref: "y",
   x: {
     at: (pixel: number): number => pixel / 10,
-    px: (value: unknown): number => Number(value) * 10,
+    toPixel: (value: unknown): number => Number(value) * 10,
     log: false,
   },
   y: {
     at: (pixel: number): number => (500 - pixel) / 10,
-    px: (value: unknown): number => 500 - Number(value) * 10,
+    toPixel: (value: unknown): number => 500 - Number(value) * 10,
     log: false,
   },
 };
@@ -78,7 +78,7 @@ test("test_a_chart_is_changed_as_a_new_one_and_its_numbers_stay", () => {
     [changed.data[0].marker, changed.data[0].line],
     [{ color: "#1b7f42" }, { color: "#1b7f42" }],
   );
-  changed = hidden(changed, 1, true);
+  changed = withTraceHidden(changed, 1, true);
   assert.equal(changed.data[1].visible, "legendonly");
   changed = legendAt(changed, 0.1, 0.9);
   assert.deepEqual(SALES, before, "Undo has the old one");
@@ -102,7 +102,7 @@ test("test_a_chart_is_changed_as_a_new_one_and_its_numbers_stay", () => {
     { x: 1, y: 1 },
     { x: 5, y: 5 },
   ];
-  const drawn = marked(marked(SALES, "pen", stroke, FRAME).spec, "text", stroke, FRAME).spec;
+  const drawn = withMark(withMark(SALES, "pen", stroke, FRAME).spec, "text", stroke, FRAME).spec;
   const said = changesOf(SALES, unmarked(drawn, { list: "annotations", i: 0 }));
   assert.match(
     said,
@@ -111,25 +111,25 @@ test("test_a_chart_is_changed_as_a_new_one_and_its_numbers_stay", () => {
 });
 
 test("test_an_axis_has_its_ends_and_its_scale", () => {
-  const limited = ranged(SALES, "yaxis", [10, 100], false);
+  const limited = withAxisRange(SALES, "yaxis", [10, 100], false);
   assert.deepEqual(limited.layout?.yaxis, { range: [10, 100], autorange: false });
-  assert.deepEqual(ranged(limited, "yaxis", [10, 100], true).layout?.yaxis, {
+  assert.deepEqual(withAxisRange(limited, "yaxis", [10, 100], true).layout?.yaxis, {
     range: [1, 2],
     autorange: false,
   });
   assert.deepEqual(
-    scaled(limited, "yaxis", "log").layout?.yaxis,
+    withAxisScale(limited, "yaxis", "log").layout?.yaxis,
     { type: "log" },
     "the old ends mean something else there",
   );
-  assert.deepEqual(ranged(limited, "yaxis", null, false).layout?.yaxis, {});
+  assert.deepEqual(withAxisRange(limited, "yaxis", null, false).layout?.yaxis, {});
   const notes = [
     { text: "a", x: 1, y: 100, ax: 10, ay: 1000, axref: "x", ayref: "y" },
     { text: "b", x: 1, y: 100, ay: -30 },
     { text: "c", yref: "paper", y: 0.5 },
     { text: "d", yref: "y2", y: 100 },
   ];
-  const log = scaled({ data: [], layout: { annotations: notes } }, "yaxis", "log");
+  const log = withAxisScale({ data: [], layout: { annotations: notes } }, "yaxis", "log");
   assert.deepEqual(
     (log.layout as { annotations: Record<string, unknown>[] }).annotations.map((note) => [
       note.x,
@@ -144,7 +144,7 @@ test("test_an_axis_has_its_ends_and_its_scale", () => {
       [undefined, 100, undefined, undefined],
     ],
   );
-  assert.deepEqual(scaled(log, "yaxis", "linear").layout?.annotations, notes);
+  assert.deepEqual(withAxisScale(log, "yaxis", "linear").layout?.annotations, notes);
 });
 
 test("test_a_series_is_drawn_another_way_when_it_can_be", () => {
@@ -184,7 +184,7 @@ test("test_marks_stand_on_the_values_and_move_with_the_mouse", () => {
       JSON.stringify([actual, wanted]),
     );
   for (const pen of ["arrow", "rect", "oval", "pen"] as const) {
-    const { spec, mark } = marked(SALES, pen, [start, end], FRAME);
+    const { spec, mark } = withMark(SALES, pen, [start, end], FRAME);
     const line = outline(spec, mark, FRAME);
     assert.ok(farFrom(pen === "oval" ? { x: 150, y: 200 } : start, line) < 1, pen);
     assert.ok(farFrom({ x: 400, y: 400 }, line) > 200, pen);
@@ -194,7 +194,7 @@ test("test_marks_stand_on_the_values_and_move_with_the_mouse", () => {
     });
     assert.deepEqual(marksOf(unmarked(spec, mark)), marksOf(SALES));
   }
-  const arrow = marked(SALES, "arrow", [start, end], FRAME);
+  const arrow = withMark(SALES, "arrow", [start, end], FRAME);
   assert.deepEqual(arrow.mark, { list: "annotations", i: 1 }, "after the chart's own");
   const { x, y, ax: tailX, ay: tailY, axref } = markAt(arrow.spec, arrow.mark);
   assert.deepEqual(
@@ -202,14 +202,14 @@ test("test_marks_stand_on_the_values_and_move_with_the_mouse", () => {
     [20, 40, 10, 30, "x"],
     "its tail stays on the values too",
   );
-  const paper = marked(SALES, "arrow", [start, end], { ...FRAME, xref: "paper", yref: "paper" });
+  const paper = withMark(SALES, "arrow", [start, end], { ...FRAME, xref: "paper", yref: "paper" });
   assert.deepEqual(
     [markAt(paper.spec, paper.mark).ax, markAt(paper.spec, paper.mark).ay],
     [-100, 100],
   );
   near(outline(paper.spec, paper.mark, FRAME)[0], start);
 
-  const { spec, mark } = marked(SALES, "text", [start], FRAME);
+  const { spec, mark } = withMark(SALES, "text", [start], FRAME);
   const said = markColoured(markWritten(spec, mark, "a\nb"), mark, "#1b7f42");
   assert.deepEqual(
     [markAt(said, mark).text, markAt(said, mark).font],
@@ -227,7 +227,7 @@ test("test_a_mark_on_a_log_scale_or_a_time_axis_comes_back_where_it_was", () => 
     x: {
       at: (pixel: number): string =>
         new Date(pixel * 6e4).toISOString().slice(0, 19).replace("T", " "),
-      px: (value: unknown): number => Date.parse(`${String(value).replace(" ", "T")}Z`) / 6e4,
+      toPixel: (value: unknown): number => Date.parse(`${String(value).replace(" ", "T")}Z`) / 6e4,
       log: false,
     },
   };
@@ -238,7 +238,7 @@ test("test_a_mark_on_a_log_scale_or_a_time_axis_comes_back_where_it_was", () => 
         { x: 140, y: 470 },
         { x: 200, y: 460 },
       ];
-      const { spec, mark } = marked(SALES, pen, stroke, frame);
+      const { spec, mark } = withMark(SALES, pen, stroke, frame);
       const line = outline(markMoved(spec, mark, { x: 5, y: 5 }, frame), mark, frame);
       assert.ok(
         farFrom({ x: 205, y: 465 }, line) < 0.01,

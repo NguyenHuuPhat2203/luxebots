@@ -5,7 +5,7 @@ import type {
   RefObject,
 } from "react";
 import { MOUNTED_PANE_ELEMENT_ID, tabbableElements, tabDirection } from "../pane_dom.ts";
-import { beyond, type Layout } from "../pane_layout.ts";
+import { nextOutsidePane, type Layout } from "../pane_layout.ts";
 import { useSlotOverlay } from "../useSlotOverlay.ts";
 
 type MountedPaneLayerProps = {
@@ -19,7 +19,7 @@ function leaveOnTab(event: ReactKeyboardEvent<HTMLDivElement>, slot: HTMLElement
   const inside = tabbableElements(event.currentTarget);
   if (document.activeElement !== (event.shiftKey ? inside[0] : inside.at(-1))) return;
   const step = event.shiftKey ? -1 : 1;
-  const target = beyond(tabbableElements(document), slot, new Set(inside), step);
+  const target = nextOutsidePane(tabbableElements(document), slot, new Set(inside), step);
   if (!target) return;
   event.preventDefault();
   target.focus();
@@ -36,7 +36,7 @@ function passOverOnTab(event: ReactFocusEvent<HTMLDivElement>, slot: HTMLElement
   if (!anchor) return;
   const order = tabbableElements(document);
   const mounted = new Set(inside);
-  const next = beyond(order, anchor, mounted, isBackward ? -1 : 1);
+  const next = nextOutsidePane(order, anchor, mounted, isBackward ? -1 : 1);
   const wrapped = (): HTMLElement | undefined => order.find((element) => !mounted.has(element));
   (next ?? (isBackward ? undefined : wrapped()))?.focus();
 }

@@ -1,4 +1,4 @@
-import { planFromDict, type Toolkit } from "../core/domain.ts";
+import { parsePlan, type Toolkit } from "../core/domain.ts";
 import { gateKey, gateOfKey } from "../core/flow.ts";
 import type { CopyTo, SlipMessage } from "../core/wire.ts";
 import { FLOWS_OFF } from "../orchestrator/orchestrator.ts";
@@ -23,7 +23,7 @@ export type AnswerResult = { note: string } | { error: string; status: 400 | 409
 
 export function refusal(gate: Gate, output: Json): string | null {
   try {
-    if (gate === Gate.PLAN) planFromDict(output);
+    if (gate === Gate.PLAN) parsePlan(output);
     if (gate === Gate.SPEC) specFromDict(output);
   } catch (error) {
     if (!(error instanceof InvalidValueError)) throw error;
@@ -65,14 +65,14 @@ export function kindOf(
   key: string,
 ): "change" | "tool" | null {
   if (key.startsWith("tool:")) return "tool";
-  return project.changes.asking(chat) === key ? "change" : null;
+  return project.changes.slipKeyOf(chat) === key ? "change" : null;
 }
 
 export function asking(
   project: Pick<Project, "changes" | "approvals">,
   chat: string,
 ): { tool: string | null; change: string | null } {
-  return { tool: project.approvals.asking(chat), change: project.changes.asking(chat) };
+  return { tool: project.approvals.asking(chat), change: project.changes.slipKeyOf(chat) };
 }
 
 export function chatOf(project: Pick<Project, "links">, channel: string): string {
@@ -118,7 +118,7 @@ export async function takeCopy(
   project: Answering,
   chat: string,
   destination: CopyTo,
-  key: string | null = project.changes.asking(chat),
+  key: string | null = project.changes.slipKeyOf(chat),
   kit?: Toolkit,
 ): Promise<AnswerResult> {
   const { lobby, changes } = project;

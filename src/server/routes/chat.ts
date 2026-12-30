@@ -27,11 +27,11 @@ import {
 } from "../http.ts";
 import { MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_PDF_BYTES } from "../images.ts";
 import { deleteChat, fork, type Project, steer } from "../project.ts";
-import { folderRefusal, type Server } from "../projects.ts";
+import { type AppContext, folderRefusal } from "../projects.ts";
 import type { Answer } from "../subagents.ts";
 
 type ChatDependencies = Pick<
-  Server,
+  AppContext,
   "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots" | "app"
 >;
 
@@ -312,7 +312,7 @@ async function postLobbyMessage(
   request: Req,
   response: ServerResponse,
 ): Promise<void> {
-  const project = dependencies.projects.of(request);
+  const project = dependencies.projects.forRequest(request);
   const message = parseLobbyMessage(dependencies.apps, await request.json());
   if ("error" in message) return sendRefusal(response, message);
   if (message.text.startsWith("/"))
@@ -330,7 +330,7 @@ async function status(
   request: Req,
   response: ServerResponse,
 ): Promise<void> {
-  const project = projects.of(request);
+  const project = projects.forRequest(request);
   const [claude, loggedIn, copies] = await Promise.all([
     auth.cli.view(),
     auth.loggedIn(),
@@ -339,19 +339,19 @@ async function status(
   const body: StatusBody = {
     loggedIn,
     rateLimit: meter.quota(),
-    repo: projects.label(project),
-    repos: projects.known(project.user),
+    project: projects.label(project),
+    projects: projects.workspacesOf(project.user),
     user: request.user.name,
-    app,
+    isDesktopApp: app,
     admin: request.user.admin,
-    routines: project.routines !== null,
+    hasRoutines: project.routines !== null,
     preview: projects.remote ? null : (loadOrNone(project.repo)?.staging?.url ?? null),
     setup: claude.problem,
-    updates: request.user.admin && (claude.newer !== null || luxebots().newer !== null),
+    hasUpdates: request.user.admin && (claude.newer !== null || luxebots().newer !== null),
     email: request.user.admin ? auth.email() : "",
-    flows: project.orch.flowsOn,
+    isTeamEnabled: project.orch.flowsOn,
     approval: project.settings.approval(),
-    copies,
+    canUseCopies: copies,
   };
   sendJson(response, body);
 }
@@ -370,7 +370,7 @@ function workspaceIn(
   asked: string,
 ): { workspace: string } | { error: string } {
   if (projects.remote) {
-    return projects.known(user).includes(asked)
+    return projects.workspacesOf(user).includes(asked)
       ? { workspace: asked }
       : { error: `unknown workspace: ${asked}` };
   }
@@ -389,8 +389,8 @@ async function switchProject(
     .replace(/^"(.*)"$/, "$1");
   const picked = workspaceIn(projects, user, asked);
   if ("error" in picked) return sendJson(response, { error: picked.error }, 400);
-  const project = projects.for(user, picked.workspace);
-  projects.use(project);
+  const project = projects.projectOf(user, picked.workspace);
+  projects.showInWebUi(project);
   sendJson(response, { ok: true, repo: projects.label(project) });
 }
 
@@ -415,7 +415,7 @@ async function chatList(
   request: Req,
   response: ServerResponse,
 ): Promise<void> {
-  const project = projects.of(request);
+  const project = projects.forRequest(request);
   const rows: Chat[] = project.log.chats(apps.keys()).map((chat) => ({
     ...chat,
     running: project.lobby.running(chat.id),
@@ -452,7 +452,7 @@ async function stop(
   request: Req,
   response: ServerResponse,
 ): Promise<void> {
-  const { lobby, queue, steering } = projects.of(request);
+  const { lobby, queue, steering } = projects.forRequest(request);
   const chat = chatOf(apps, await request.json());
   const unreadSteers = steering.unread(chat);
   const followUps: QueuedMessage[] = queue
@@ -471,7 +471,7 @@ async function queueNext(
   request: Req,
   response: ServerResponse,
 ): Promise<void> {
-  projects.of(request).queue.next(chatOf(apps, await request.json()));
+  projects.forRequest(request).queue.next(chatOf(apps, await request.json()));
   sendJson(response, { ok: true });
 }
 
@@ -481,7 +481,7 @@ async function queueTake(
   response: ServerResponse,
 ): Promise<void> {
   const body = await request.json();
-  const item = projects.of(request).queue.take(chatOf(apps, body), field(body, "id"));
+  const item = projects.forRequest(request).queue.take(chatOf(apps, body), field(body, "id"));
   sendJson(response, { item: item && { id: item.id, text: item.text, images: item.images } });
 }
 
@@ -491,7 +491,7 @@ async function withdraw(
   response: ServerResponse,
 ): Promise<void> {
   const body = await request.json();
-  const { steering } = projects.of(request);
+  const { steering } = projects.forRequest(request);
   sendJson(response, { removed: steering.withdraw(chatOf(apps, body), field(body, "id")) });
 }
 
@@ -516,7 +516,7 @@ function agentHandler(verb: AgentVerb): DependencyHandler {
     const text = field(body, "text").trim();
     if (id === "") throw new BadRequest("id must be a non-empty string");
     if (verb !== "stop" && text === "") throw new BadRequest("text must be a non-empty string");
-    const project = projects.of(request);
+    const project = projects.forRequest(request);
     const isChat = chatSource(channel, apps.keys()) !== null;
     if (!isChat && verb !== "stop") {
       const error = "a feature's task takes no words: stop it, or reject at its gate";
@@ -553,7 +553,7 @@ async function removeChat(
   if (typeof chat !== "string" || chatSource(chat, apps.keys()) === null) {
     throw new BadRequest(`no task: ${chat}`);
   }
-  sendDone(response, await deleteChat(projects.of(request), chat));
+  sendDone(response, await deleteChat(projects.forRequest(request), chat));
 }
 
 async function files(project: Project, request: Req, response: ServerResponse): Promise<void> {
@@ -569,7 +569,7 @@ export function chatRoutes(dependencies: ChatDependencies): HttpRoute[] {
   const inProject =
     (handler: ProjectHandler): RouteHandler =>
     (request: Req, response: ServerResponse): Promise<void> =>
-      handler(dependencies.projects.of(request), request, response);
+      handler(dependencies.projects.forRequest(request), request, response);
   const agent = (verb: AgentVerb): RouteHandler => adminOnly(using(agentHandler(verb)));
 
   return [

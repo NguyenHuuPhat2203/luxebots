@@ -3,7 +3,13 @@ import type { Usage } from "../core/domain.ts";
 import { GATES } from "../core/flow.ts";
 import type { CacheNumbers, ChangeNumbers, Scorecard } from "../core/wire.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
-import { By, type Feature, type FinishedRun, isOpen, State } from "../orchestrator/state.ts";
+import {
+  DecisionSource,
+  type Feature,
+  type FinishedRun,
+  isOpen,
+  State,
+} from "../orchestrator/state.ts";
 import { compareCodePoints, decimals, isoDate } from "../std/compat.ts";
 
 const AUTHOR_OF_GATE: Record<string, string> = { spec: "business-analyst", plan: "tech-lead" };
@@ -61,7 +67,7 @@ function firstAnswers(feature: Feature): FirstAnswer[] {
   const answers: FirstAnswer[] = [];
   for (const decision of feature.decisions) {
     const key = JSON.stringify([decision.gate, decision.taskId]);
-    if (decision.by !== By.HUMAN || seen.has(key)) continue;
+    if (decision.passedBy !== DecisionSource.HUMAN || seen.has(key)) continue;
     seen.add(key);
     const who = AUTHOR_OF_GATE[decision.gate] || decision.role || "";
     answers.push({ gate: decision.gate, who, approved: decision.approved });
@@ -377,8 +383,8 @@ function coderChangeNumbers(
 function gatesWithoutHuman(features: Feature[]): Scorecard["withoutHuman"] {
   const passers = features
     .flatMap((feature) => feature.decisions)
-    .filter((decision) => decision.by !== By.HUMAN)
-    .map((decision) => decision.by);
+    .filter((decision) => decision.passedBy !== DecisionSource.HUMAN)
+    .map((decision) => decision.passedBy);
   return mostCommon(countsOf(passers)).map(({ name, count }) => ({ by: name, count }));
 }
 
@@ -396,7 +402,7 @@ function statesOf(
   };
 }
 
-export function compute(
+export function computeScorecard(
   features: Feature[],
   spans: Spans,
   made: readonly ChatChange[] = [],
@@ -474,7 +480,7 @@ function featureWeekLine(week: Scorecard["weeks"][number]): string {
   );
 }
 
-export function render(scores: Scorecard | null): string {
+export function renderScorecard(scores: Scorecard | null): string {
   if (!scores) return "stats: no feature yet";
   const weeks =
     scores.weeks.length > 0
@@ -495,15 +501,15 @@ export function scorecard(
   spans: Spans,
   made: readonly ChatChange[] = [],
 ): string {
-  return render(compute(features, spans, made));
+  return renderScorecard(computeScorecard(features, spans, made));
 }
 
 type History = Pick<Orchestrator, "features" | "spans">;
 
-export function card(orchestrator: History, changes: Changes): Scorecard | null {
-  return compute(orchestrator.features(), orchestrator.spans(), changes.all());
+export function scorecardOf(orchestrator: History, changes: Changes): Scorecard | null {
+  return computeScorecard(orchestrator.features(), orchestrator.spans(), changes.all());
 }
 
-export function report(orchestrator: History, changes: Changes): string {
+export function scorecardText(orchestrator: History, changes: Changes): string {
   return scorecard(orchestrator.features(), orchestrator.spans(), changes.all());
 }

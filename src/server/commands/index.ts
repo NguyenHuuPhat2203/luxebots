@@ -6,10 +6,10 @@ import {
   type Call,
   type CommandHandler,
   type Part,
-  partition,
   type Say,
+  splitFirstWord,
 } from "./part.ts";
-import { ADMIN, appBarred, HELP, ROUTE } from "./table.ts";
+import { ADMIN_COMMANDS, appBarred, HELP, TYPE_IN_WEB_UI } from "./table.ts";
 
 export class Commands {
   private readonly handlers: Map<string, CommandHandler> = new Map();
@@ -36,7 +36,7 @@ export class Commands {
   }
 
   async run(text: string, call: Call): Promise<boolean> {
-    const [name, argument] = partition(text.trim());
+    const [name, argument] = splitFirstWord(text.trim());
     const say: Say =
       call.say ?? ((answer: string): Promise<void> => this.notify(call.chat, answer));
     try {
@@ -57,8 +57,8 @@ export class Commands {
     const origin = call.via === "app" && source !== null ? this.apps.get(source) : undefined;
     const handler = this.handlers.get(name);
     if (origin && appBarred(name, this.apps.keys())) {
-      await call.say(`${name}: ${ROUTE} (keys stay off ${origin.label})`);
-    } else if (ADMIN.includes(name) && !call.admin) {
+      await call.say(`${name}: ${TYPE_IN_WEB_UI} (keys stay off ${origin.label})`);
+    } else if (ADMIN_COMMANDS.includes(name) && !call.admin) {
       await call.say(`${name} is for this server's admin`);
     } else if (handler) {
       return handler(argument, call);

@@ -2,9 +2,9 @@ import { randomInt } from "node:crypto";
 import type { Attachment } from "../../core/domain.ts";
 import { Secrets } from "../../core/secrets.ts";
 import type { SlipMessage } from "../../core/wire.ts";
-import { LIMIT, markdownToTelegramHtml, TelegramBot } from "../../integrations/telegram.ts";
+import { MESSAGE_CHARS, markdownToTelegramHtml, TelegramBot } from "../../integrations/telegram.ts";
 import { isAbort, sleep, untilAborted } from "../../std/aio.ts";
-import { errorText, isOSError, type Json } from "../../std/compat.ts";
+import { errorText, isSystemFailure, type Json } from "../../std/compat.ts";
 import { MAX_IMAGE_BYTES } from "../images.ts";
 import { rejectWhat, type Verb } from "../lines.ts";
 import type { Project } from "../project.ts";
@@ -88,10 +88,10 @@ function displayName(user: TelegramUser | undefined): string {
 export class TelegramChat extends ChatBridge<number> {
   private client: BotApi | null;
 
-  protected readonly noBot: string =
+  protected readonly noBotHelp: string =
     "Telegram: no bot yet. Make one with @BotFather, then paste its token under Connections in the" +
     " web UI (or type /telegram token <it> there)";
-  protected readonly hello: string =
+  protected readonly startGreeting: string =
     "luxebots: write what you need, as in the web UI or VS Code. What I change waits for the" +
     " owner of this bot to approve it. /stop stops a turn; the owner's /help lists the other" +
     " commands.";
@@ -107,7 +107,7 @@ export class TelegramChat extends ChatBridge<number> {
       root,
       hub,
       "telegram",
-      dependencies.secrets ?? Secrets.in(root),
+      dependencies.secrets ?? Secrets.inHome(root),
       ["telegram.token"],
       dependencies,
     );
@@ -140,7 +140,7 @@ export class TelegramChat extends ChatBridge<number> {
 
   protected async serve(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
-      if (!(this.client && this.botFile.on)) {
+      if (!(this.client && this.botFile.isOn)) {
         await sleep(this.offRetryMs, signal);
         continue;
       }
@@ -159,7 +159,7 @@ export class TelegramChat extends ChatBridge<number> {
         ),
         signal,
       );
-      this.clear("poll");
+      this.clearFailure("poll");
     } catch (error) {
       if (isAbort(error)) throw error;
       this.fail("poll", errorText(error));
@@ -204,7 +204,7 @@ export class TelegramChat extends ChatBridge<number> {
       : undefined;
     await this.receive({
       user: sender.id,
-      who: displayName(sender),
+      senderName: displayName(sender),
       chat: this.chatKey(message.chat.id, topicId),
       text: message.text || message.caption || "",
       images: (): Promise<Attachment[]> => this.photoOf(message),
@@ -230,8 +230,8 @@ export class TelegramChat extends ChatBridge<number> {
     });
     if (verb === null || right !== "answerer") return;
     const key: string = data.slice(1);
-    const verdict: Verdict = this.book.verdictOf(key);
-    const held: HeldSlip | undefined = this.book.take(key);
+    const verdict: Verdict = this.slipBook.verdictOf(key);
+    const held: HeldSlip | undefined = this.slipBook.take(key);
     if (callback.message?.chat) await this.removeButtons(callback.message);
     if (held === undefined) {
       if (callback.message?.chat) {
@@ -255,7 +255,7 @@ export class TelegramChat extends ChatBridge<number> {
         reply_markup: { inline_keyboard: [] },
       });
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
     }
   }
 
@@ -270,9 +270,9 @@ export class TelegramChat extends ChatBridge<number> {
     });
   }
 
-  protected readonly limit: number = LIMIT;
+  protected readonly maxMessageChars: number = MESSAGE_CHARS;
 
-  protected async writing(
+  protected async showRunningTail(
     chat: string,
     { tail, isRunning, isSlipNext }: TailPreview,
   ): Promise<void> {
@@ -306,7 +306,7 @@ export class TelegramChat extends ChatBridge<number> {
         ...(topicId ? { message_thread_id: topicId } : {}),
       });
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
     }
   }
 
@@ -345,7 +345,7 @@ export class TelegramChat extends ChatBridge<number> {
         ...params,
       });
     } catch (error) {
-      if (!isOSError(error) || !errorText(error).includes("parse entities")) throw error;
+      if (!isSystemFailure(error) || !errorText(error).includes("parse entities")) throw error;
       await this.call("sendMessage", { text, ...params });
     }
   }
@@ -375,7 +375,7 @@ export class TelegramChat extends ChatBridge<number> {
     return { name: account.username, link: `https://t.me/${account.username}` };
   }
 
-  protected drop(): void {
+  protected forgetClient(): void {
     this.client = null;
     this.nextUpdateId = 0;
   }

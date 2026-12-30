@@ -1,7 +1,7 @@
 import { type ComponentProps, type ReactNode, useState } from "react";
 import { clipDiff, moreHead } from "../blocks.ts";
 import type { OpenDiff } from "../useChangeDiff.ts";
-import NotedLines, { notedPast } from "./NotedLines.tsx";
+import NotedLines, { hasNoteBeyondFold } from "./NotedLines.tsx";
 
 const DIFF_FOLD_LINES = 40;
 
@@ -18,7 +18,7 @@ export default function ChangeDiff({ diff, ...notedLines }: ChangeDiffProps): Re
   const endings = body.endings && <p className="work-none">{body.endings}</p>;
   if (rows.length === 0) return endings || <p className="work-none">No line of text changed.</p>;
   const fold = clipDiff(rows, DIFF_FOLD_LINES).shown.length;
-  const showsAll = isUnfolded || notedPast(fold, rows, notedLines.notes, file);
+  const showsAll = isUnfolded || hasNoteBeyondFold(fold, rows, notedLines.notes, file);
   const lines = showsAll ? rows : rows.slice(0, fold);
   return (
     <div className="cdiff">

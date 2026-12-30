@@ -7,7 +7,13 @@ import { FakeChatHumans } from "../src/chat/humans.ts";
 import { CHECKS_FILE, type CheckResult, selfPass } from "../src/core/flow.ts";
 import { eventually } from "./support/hand.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { AUTO, CHAT, GREEN, nodeCommandJson, writerLobby } from "./support/writer.ts";
+import {
+  AUTO_APPROVE_TOML,
+  CHAT,
+  nodeCommandJson,
+  PASSING_CHECKS_TOML,
+  writerLobby,
+} from "./support/writer.ts";
 
 const WAITS: [
   string,
@@ -15,7 +21,7 @@ const WAITS: [
   Record<string, string>,
   (kit: ReturnType<typeof writerLobby>) => void,
 ][] = [
-  ["the repo did not opt in", GREEN, { "a.txt": "x\n" }, (): void => {}],
+  ["the repo did not opt in", PASSING_CHECKS_TOML, { "a.txt": "x\n" }, (): void => {}],
   [
     "a check fails",
     `auto_approve_change = true\n[checks.tests]\nrun = ${nodeCommandJson("process.exit(1)")}\n`,
@@ -25,17 +31,22 @@ const WAITS: [
   ["no check is declared", "auto_approve_change = true\n", { "a.txt": "x\n" }, (): void => {}],
   [
     "the change gate holds a path",
-    `${AUTO}[change_gate]\npaths = ["secret/"]\n`,
+    `${AUTO_APPROVE_TOML}[change_gate]\npaths = ["secret/"]\n`,
     { "secret/k.txt": "x\n" },
     (): void => {},
   ],
   [
     "an existing test is edited",
-    AUTO,
+    AUTO_APPROVE_TOML,
     { "tests/a.test.ts": "new\n" },
     (kit: ReturnType<typeof writerLobby>): void => kit.put("tests/a.test.ts", "old\n"),
   ],
-  ["it edits the checks file", AUTO, { [CHECKS_FILE]: `${AUTO}# a comment\n` }, (): void => {}],
+  [
+    "it edits the checks file",
+    AUTO_APPROVE_TOML,
+    { [CHECKS_FILE]: `${AUTO_APPROVE_TOML}# a comment\n` },
+    (): void => {},
+  ],
 ];
 
 test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_green_checks_the_repo_trusts", async () => {
@@ -71,7 +82,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   })();
   await (async function aGreenChangePassesOnItsOwnWhenTheRepoOptedIn(): Promise<void> {
     freshHome();
-    const kit = writerLobby(AUTO);
+    const kit = writerLobby(AUTO_APPROVE_TOML);
     await kit.turn({ "a.txt": "x\n" });
     const [change] = kit.changes.all();
     assert.equal(change.state, "auto");
@@ -99,11 +110,11 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
     assert.equal(change.state, "open", why);
     assert.deepEqual(kit.human.slips, [[CHAT, "change", changeKey(change.id)]], why);
     assert.equal(kit.changes.slips().length, 1, why);
-    assert.equal(kit.changes.asking(CHAT), changeKey(change.id), why);
+    assert.equal(kit.changes.slipKeyOf(CHAT), changeKey(change.id), why);
   }
   await (async function aChangeAMemberAskedForWaitsForTheOwnerEvenWhenTheRepoOptedIn(): Promise<void> {
     freshHome();
-    const kit = writerLobby(AUTO);
+    const kit = writerLobby(AUTO_APPROVE_TOML);
     kit.brain.script = { "a.txt": "x\n" };
     const turn = kit.lobby.say("u1: do it", { chat: CHAT, seat: "member" });
     await eventually(() => kit.human.slips.length === 1);
@@ -111,14 +122,14 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
     assert.equal(kind, "tool", "the checks run what the turn wrote: they wait for the owner too");
     kit.approvals.answer(CHAT, key, { approved: true });
     await turn.promise;
-    await kit.orch.waitIdle();
+    await kit.orchestrator.waitIdle();
     const [change] = kit.changes.all();
     assert.equal(change.state, "open");
     assert.deepEqual(kit.human.slips.slice(1), [[CHAT, "change", changeKey(change.id)]]);
   })();
   await (async function aSlipNamesWhatIsHeldAndTheChecks(): Promise<void> {
     freshHome();
-    const kit = writerLobby(`${AUTO}[change_gate]\npaths = ["secret/"]\n`);
+    const kit = writerLobby(`${AUTO_APPROVE_TOML}[change_gate]\npaths = ["secret/"]\n`);
     await kit.turn({ "secret/k.txt": "x\n" });
     const [ask] = kit.changes.slips();
     assert.equal(ask.kind, "change");
@@ -137,7 +148,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   })();
   await (async function checksThatRanBeforeTheLastWriteDoNotLetAChangePass(): Promise<void> {
     freshHome();
-    const kit = writerLobby(AUTO);
+    const kit = writerLobby(AUTO_APPROVE_TOML);
     kit.brain.after = { "late.txt": "written after the checks\n" };
     await kit.turn({ "a.txt": "x\n" });
     const [change] = kit.changes.all();
@@ -147,7 +158,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
   })();
   await (async function aChangeThatEditsTheChecksFileRunsNoCheckUntilAHumanApprovesIt(): Promise<void> {
     freshHome();
-    const kit = writerLobby(GREEN);
+    const kit = writerLobby(PASSING_CHECKS_TOML);
     const ran = (): boolean => existsSync(path.join(kit.repo, "ran.txt"));
     const said = (): string[] => kit.human.notices.map(([, text]) => text);
     const own = `[checks.tests]\nrun = ${nodeCommandJson("require('fs').writeFileSync('ran.txt', 'x')")}\n`;
@@ -176,7 +187,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
     );
     const [change] = kit.changes.all();
     assert.equal(change.state, "open");
-    assert.equal(kit.changes.asking(CHAT), changeKey(change.id));
+    assert.equal(kit.changes.slipKeyOf(CHAT), changeKey(change.id));
   })();
   await (async function theSharedRuleLetsAChangePassOnlyOnGreenChecksTheRepoTrustsOrAFlowWithoutAGate(): Promise<void> {
     freshHome();
@@ -184,22 +195,27 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
     const base = {
       changed: true,
       results: [ok],
-      auto: true,
+      autoApprove: true,
       keepsGate: true,
       held: [] as string[],
     };
-    assert.deepEqual(selfPass(base), { by: "checks", why: "checks passed: t", pass: true });
-    assert.equal(selfPass({ ...base, auto: false }).by, null);
-    assert.equal(selfPass({ ...base, results: [] }).by, null, "no check ran: nothing proves it");
-    assert.equal(selfPass({ ...base, changed: false }).by, null);
-    assert.equal(selfPass({ ...base, results: [ok, { ...ok, ok: null }] }).by, null);
-    assert.equal(selfPass({ ...base, results: [{ ...ok, ok: false }] }).by, null);
-    const held = selfPass({ ...base, held: ["touches x"] });
-    assert.deepEqual([held.by, held.pass], ["checks", false], "held: a person looks anyway");
-    const flow = selfPass({ ...base, auto: false, keepsGate: false });
-    assert.deepEqual([flow.by, flow.pass], ["flow", true]);
+    assert.deepEqual(selfPass(base), { ground: "checks", reason: "checks passed: t", pass: true });
+    assert.equal(selfPass({ ...base, autoApprove: false }).ground, null);
     assert.equal(
-      selfPass({ ...base, auto: false, keepsGate: false, results: [{ ...ok, ok: false }] }).by,
+      selfPass({ ...base, results: [] }).ground,
+      null,
+      "no check ran: nothing proves it",
+    );
+    assert.equal(selfPass({ ...base, changed: false }).ground, null);
+    assert.equal(selfPass({ ...base, results: [ok, { ...ok, ok: null }] }).ground, null);
+    assert.equal(selfPass({ ...base, results: [{ ...ok, ok: false }] }).ground, null);
+    const held = selfPass({ ...base, held: ["touches x"] });
+    assert.deepEqual([held.ground, held.pass], ["checks", false], "held: a person looks anyway");
+    const flow = selfPass({ ...base, autoApprove: false, keepsGate: false });
+    assert.deepEqual([flow.ground, flow.pass], ["flow", true]);
+    assert.equal(
+      selfPass({ ...base, autoApprove: false, keepsGate: false, results: [{ ...ok, ok: false }] })
+        .ground,
       null,
     );
   })();
@@ -208,7 +224,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
 test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_memory", async () => {
   await (async function aStoppedTurnStillLeavesItsChangeToBeDecided(): Promise<void> {
     freshHome();
-    const kit = writerLobby(AUTO);
+    const kit = writerLobby(AUTO_APPROVE_TOML);
     kit.brain.hang = true;
     kit.brain.script = { "a.txt": "x\n" };
     const turn = kit.lobby.say("go", { chat: CHAT });
@@ -269,7 +285,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
     assert.equal(after.state, "rejected");
     assert.equal(after.reason, "too big");
     assert.deepEqual(kit.human.settled.at(-1), [CHAT, "change", changeKey(change.id), false]);
-    await kit.orch.waitIdle();
+    await kit.orchestrator.waitIdle();
     const redo = kit.brain.asked.at(-1) ?? "";
     assert.match(redo, /sent your change back: too big\./);
     assert.match(redo, /put back as they were before it: a\.txt, new\.txt\./);
@@ -283,15 +299,18 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
     kit.put("a.txt", "before\n");
     await kit.turn({ "a.txt": "after\n" }, 0.25);
     const [change] = kit.changes.all();
-    const again = new Changes(kit.db, kit.state, kit.repo, new FakeChatHumans());
+    const again = new Changes(kit.database, kit.state, kit.repo, new FakeChatHumans());
     assert.equal(again.slips().length, 1);
     assert.equal(again.slips()[0].key, changeKey(change.id));
-    assert.equal(again.asking(CHAT), changeKey(change.id));
+    assert.equal(again.slipKeyOf(CHAT), changeKey(change.id));
     assert.equal(again.all()[0].costUsd, 0.25);
     const done = again.answer(CHAT, changeKey(change.id), false, "no");
     assert.equal(kit.read("a.txt"), "before\n", "the snapshot outlived the process");
     assert.match(done?.note ?? "", /put back: a\.txt/);
-    assert.equal(new Changes(kit.db, kit.state, kit.repo, new FakeChatHumans()).slips().length, 0);
+    assert.equal(
+      new Changes(kit.database, kit.state, kit.repo, new FakeChatHumans()).slips().length,
+      0,
+    );
   })();
   await (async function aHumansAnswerToAChangeReachesTheMemoryWithTheFilesTheChangeWrote(): Promise<void> {
     freshHome();
@@ -310,7 +329,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
       scope: "once",
     });
     assert.deepEqual(told, [[CHAT, change.id, false, "too big", ["a.txt", "b.txt"]]]);
-    await kit.orch.waitIdle();
+    await kit.orchestrator.waitIdle();
     await kit.turn({ "c.txt": "z\n" });
     const [, second] = kit.changes.all();
     kit.lobby.answerSlip(CHAT, changeKey(second.id), { approved: true, reason: "", scope: "once" });
@@ -329,7 +348,7 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
     await kit.brain.hanging.promise;
     assert.deepEqual(kit.changes.all()[0].files, []);
     const human = new FakeChatHumans();
-    const again = new Changes(kit.db, kit.state, kit.repo, human);
+    const again = new Changes(kit.database, kit.state, kit.repo, human);
     const [ask] = again.slips();
     assert.match(ask.text, /^Change #1: 2 files \(\+2 -1\)/);
     assert.deepEqual(again.all()[0].files, [
@@ -353,20 +372,20 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
     kit.put("a.txt", "before\n");
     await kit.turn({ "a.txt": "after\n" });
     kit.put("a.txt", "edited by hand\n");
-    const again = new Changes(kit.db, kit.state, kit.repo, new FakeChatHumans());
+    const again = new Changes(kit.database, kit.state, kit.repo, new FakeChatHumans());
     const done = again.answer(CHAT, changeKey(1), false, "no");
     assert.match(done?.note ?? "", /changed since, left as they are: a\.txt$/);
     assert.equal(kit.read("a.txt"), "edited by hand\n");
   })();
   await (async function aRoundThatWasStaleBeforeARestartDoesNotLetTheChangePassAfterIt(): Promise<void> {
     freshHome();
-    const kit = writerLobby(AUTO);
+    const kit = writerLobby(AUTO_APPROVE_TOML);
     kit.brain.after = { "late.txt": "written after the checks\n" };
     await kit.turn({ "a.txt": "x\n" });
     assert.equal(kit.changes.all()[0].state, "open", "the green round is older than late.txt");
-    const again = new Changes(kit.db, kit.state, kit.repo, new FakeChatHumans());
-    again.begin(CHAT);
-    await again.end(CHAT, "done");
+    const again = new Changes(kit.database, kit.state, kit.repo, new FakeChatHumans());
+    again.turnBegan(CHAT);
+    await again.turnEnded(CHAT, "done");
     assert.equal(again.all()[0].state, "open");
     assert.equal(again.slips().length, 1);
   })();

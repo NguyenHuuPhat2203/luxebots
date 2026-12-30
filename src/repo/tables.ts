@@ -4,7 +4,7 @@ import type { Compressors, ParquetParsers } from "hyparquet";
 import { errorText } from "../std/compat.ts";
 import { CsvReader, separatorOf } from "../std/csv.ts";
 import { type RowSink, Workbook, XlsxError } from "../std/xlsx.ts";
-import { eachRow, readSqlite, SQLITE } from "./sqlite.ts";
+import { eachRow, readSqlite, SQLITE_FILE } from "./sqlite.ts";
 
 export interface Table {
   columns: string[];
@@ -45,7 +45,7 @@ class PageCollector implements RowSink {
     this.span = span;
   }
 
-  wants(): boolean {
+  isWanted(): boolean {
     const { from, count } = this.span;
     return this.names === null || (this.total >= from && this.total < from + count);
   }
@@ -53,12 +53,12 @@ class PageCollector implements RowSink {
   add(row: string[]): void {
     const { names } = this;
     if (names === null) this.names = row;
-    else if (this.wants()) this.rows.push(row);
+    else if (this.isWanted()) this.rows.push(row);
     this.widest = Math.max(this.widest, row.length);
     if (names !== null) this.total++;
   }
 
-  pass(width: number): void {
+  skip(width: number): void {
     this.widest = Math.max(this.widest, width);
     this.total++;
   }
@@ -101,7 +101,7 @@ const shownSheet = (sheets: readonly string[], sheet: string): string =>
 async function workbookPage(file: string, span: PageSpan): Promise<Table | string> {
   const page: PageCollector = new PageCollector(span);
   try {
-    return await Workbook.with(file, async (book) => {
+    return await Workbook.use(file, async (book) => {
       const { sheets } = book;
       const sheet: string = shownSheet(sheets, span.sheet);
       await book.rows(sheet, page);
@@ -116,7 +116,7 @@ async function workbookPage(file: string, span: PageSpan): Promise<Table | strin
 
 async function readWholeSheet(file: string, rows: RowSink, sheet: string): Promise<string | null> {
   try {
-    await Workbook.with(file, (book) => book.rows(shownSheet(book.sheets, sheet), rows));
+    await Workbook.use(file, (book) => book.rows(shownSheet(book.sheets, sheet), rows));
     return null;
   } catch (error) {
     if (!(error instanceof XlsxError)) throw error;
@@ -226,7 +226,7 @@ const TABLE_KINDS: readonly TableKind[] = [
   { extensions: /\.(xlsx|xlsm)$/i, readPage: workbookPage, readAll: readWholeSheet },
   { extensions: /\.parquet$/i, readPage: parquetPage, readAll: readWholeParquet },
   {
-    extensions: SQLITE,
+    extensions: SQLITE_FILE,
     readPage: (file: string, { sheet, from, count }: PageSpan) =>
       readSqlite(file, sheet, from, count),
     readAll: (file: string, rows: RowSink, sheet: string) =>
@@ -234,7 +234,7 @@ const TABLE_KINDS: readonly TableKind[] = [
   },
 ];
 
-export const TABLE: RegExp = new RegExp(
+export const TABLE_FILE: RegExp = new RegExp(
   TABLE_KINDS.map((kind) => kind.extensions.source).join("|"),
   "i",
 );

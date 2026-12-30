@@ -9,7 +9,7 @@ import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core
 import { UiLog } from "../src/core/uilog.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
+import { lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const NOW = Date.UTC(2026, 11, 6, 12) / 1000;
@@ -168,10 +168,17 @@ test("test_only_the_owners_developer_turn_is_offered_search_chats_and_it_quotes_
     const brain = new Probe(done(), route, done());
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
-    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      sessions,
+      human,
+      {},
+      lobbyDependencies(),
+    );
     const lobby = newLobby(orch, brain, sessions, human, {
-      ...lobbyDeps(),
-      cwd: tmpDir(),
+      ...lobbyDependencies(),
+      cwd: temporaryFolder(),
       chats: new UiLog(),
     });
     await lobby.develop("owner: find it", { chat: "web:1" }).promise;

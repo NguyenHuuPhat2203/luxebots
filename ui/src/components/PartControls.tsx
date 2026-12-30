@@ -5,7 +5,7 @@ import {
   axisNamed,
   axisTitle,
   drawnAs,
-  hidden,
+  withTraceHidden,
   isHidden,
   LOOKS,
   lookOf,
@@ -15,10 +15,10 @@ import {
   markWritten,
   nameOf,
   type PlotlySeriesStyle,
-  ranged,
+  withAxisRange,
   recoloured,
   renamedTrace,
-  scaled,
+  withAxisScale,
   slice,
   titled,
   titleOf,
@@ -90,7 +90,7 @@ function AxisControls({ spec, part, put, onDone }: AxisProps): ReactNode {
             label="Scale"
             options={SCALES}
             chosen={isLog ? "log" : "linear"}
-            onPick={(value: "linear" | "log"): void => put(scaled(spec, axis, value))}
+            onPick={(value: "linear" | "log"): void => put(withAxisScale(spec, axis, value))}
           />
         </>
       )}
@@ -140,7 +140,7 @@ function MarkAtControls({ spec, part, put, onDone }: MarkAtProps): ReactNode {
 function SliceControls({ spec, part, put }: TraceProps): ReactNode {
   const { i: traceIndex } = part;
   if (!part.slice) return null;
-  const { n: sliceIndex, colours } = part.slice;
+  const { slot: sliceIndex, colours } = part.slice;
   const marker = spec.data[traceIndex].marker as { colors?: (string | null)[] } | undefined;
   const current = marker?.colors ?? colours;
   return (
@@ -189,7 +189,9 @@ function TraceControls({ spec, part, put, onDone }: TraceProps): ReactNode {
         <div className="part-row">
           <button
             type="button"
-            onClick={(): void => put(hidden(spec, traceIndex, !isHidden(spec, traceIndex)))}
+            onClick={(): void =>
+              put(withTraceHidden(spec, traceIndex, !isHidden(spec, traceIndex)))
+            }
           >
             {isHidden(spec, traceIndex) ? "Show it" : "Hide it"}
           </button>
@@ -224,7 +226,7 @@ function AxisEnds({ spec, axis, isLog, ends, put }: AxisEndsProps): ReactNode {
           if (!Number.isFinite(value) || value === current[1 - side]) return;
           if (isLog && value <= 0) return;
           const next: [number, number] = side === 0 ? [value, current[1]] : [current[0], value];
-          put(ranged(spec, axis, next, isLog), `${axis} ends`);
+          put(withAxisRange(spec, axis, next, isLog), `${axis} ends`);
         }}
       />
     </label>
@@ -237,7 +239,7 @@ function AxisEnds({ spec, axis, isLog, ends, put }: AxisEndsProps): ReactNode {
         type="button"
         disabled={!own}
         onClick={(): void => {
-          put(ranged(spec, axis, null, isLog));
+          put(withAxisRange(spec, axis, null, isLog));
           setFieldRevision(fieldRevision + 1);
         }}
       >

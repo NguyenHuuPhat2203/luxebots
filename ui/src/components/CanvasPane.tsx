@@ -184,7 +184,7 @@ export function FigureTab({ chat, titles, list, open, onOpen, onSend }: FigureTa
       shown={shownUrl}
       others={everything.filter((other) => other.key !== stack.key)}
       titles={titles}
-      canvas
+      isCanvas
       onOpen={(next: string): void => onOpen(next, stack.last.title)}
       onChanged={reload}
       onSend={(draft: Draft): void => onSend(draft, stack.last.chat ?? chat)}

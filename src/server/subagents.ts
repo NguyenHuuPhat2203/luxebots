@@ -1,14 +1,14 @@
-import type { Fleet, Spawned, Stopped } from "../chat/fleet.ts";
+import type { Fleet, Stopped, SubagentView } from "../chat/fleet.ts";
 import type { Steering } from "../chat/steering.ts";
 import type { Toolkit } from "../core/domain.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
-import type { Handle } from "../std/aio.ts";
+import type { TaskHandle } from "../std/aio.ts";
 import type { SteerResult } from "./project.ts";
 
 export interface Answer {
   readonly ok: boolean;
   readonly note: string;
-  readonly turn?: Handle<void>;
+  readonly turn?: TaskHandle<void>;
 }
 
 export type Tell = (
@@ -56,14 +56,14 @@ export class Subagents {
     return this.dependencies.fleet
       .list(chat)
       .map(
-        (subagent: Spawned) =>
+        (subagent: SubagentView) =>
           `${subagent.id}  ${subagent.standing}  ${subagent.description || "(no description)"}`,
       );
   }
 
   async stop(chat: string, id: string): Promise<Answer> {
     const { fleet, steering } = this.dependencies;
-    const subagent: Spawned | null = fleet.find(chat, id);
+    const subagent: SubagentView | null = fleet.find(chat, id);
     const outcome: Stopped = await fleet.stop(chat, id);
     const label: string = subagent ? subagentLabel(subagent) : id;
     switch (outcome) {
@@ -80,7 +80,7 @@ export class Subagents {
   }
 
   steer(chat: string, id: string, text: string, kit: Toolkit | null): Answer {
-    const subagent: Spawned | null = this.dependencies.fleet.find(chat, id);
+    const subagent: SubagentView | null = this.dependencies.fleet.find(chat, id);
     if (subagent === null) return { ok: false, note: `no subagent ${id} in this chat` };
     if (subagent.standing !== "running") {
       return {
@@ -98,7 +98,7 @@ export class Subagents {
   }
 
   revive(chat: string, id: string, text: string, kit: Toolkit | null): Answer {
-    const subagent: Spawned | null = this.dependencies.fleet.find(chat, id);
+    const subagent: SubagentView | null = this.dependencies.fleet.find(chat, id);
     if (subagent === null) return { ok: false, note: `no subagent ${id} in this chat` };
     if (subagent.standing === "running") {
       return { ok: false, note: `${subagentLabel(subagent)} is running: steer it instead` };

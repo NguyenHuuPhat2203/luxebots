@@ -38,10 +38,10 @@ test("test_only_what_the_server_started_counts_and_each_command_is_one_row", () 
   };
   const used = usageOf(all, 10, before);
   assert.deepEqual(used?.rows, [
-    { name: "python hog.py", cpu: 50, ram: 1500 * MEGABYTE },
-    { name: "Claude Code", cpu: 2.5, ram: 230 * MEGABYTE },
+    { name: "python hog.py", cpu: 50, ramBytes: 1500 * MEGABYTE },
+    { name: "Claude Code", cpu: 2.5, ramBytes: 230 * MEGABYTE },
   ]);
-  assert.deepEqual([used?.more, used?.cpu, used?.ram], [1, 52.5, 1738 * MEGABYTE]);
+  assert.deepEqual([used?.more, used?.cpu, used?.ramBytes], [1, 52.5, 1738 * MEGABYTE]);
   assert.equal(usageOf(all, 10, null)?.cpu, null);
   assert.equal(usageOf(all, 15, before), null);
   assert.equal(
@@ -69,7 +69,7 @@ test("test_a_child_of_this_process_is_seen_on_this_machine", async () => {
   });
   try {
     const used = await new MachineUsage().view();
-    assert.ok(used && used.ram > 0 && used.total > used.free);
+    assert.ok(used && used.ramBytes > 0 && used.totalBytes > used.freeBytes);
   } finally {
     child.kill();
   }

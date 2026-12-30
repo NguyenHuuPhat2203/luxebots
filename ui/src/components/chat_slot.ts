@@ -18,14 +18,14 @@ function composerProps({ workspace, conversation, settings }: AppModel): ChatPro
 
 function startProps({ workspace, conversation, settings }: AppModel): ChatProps["start"] {
   const { status, personal, admin, channel } = workspace;
-  const canCopy = status?.copies ?? false;
+  const canCopy = status?.canUseCopies ?? false;
   return {
     name: humanName(status?.user ?? "", status?.email ?? ""),
     mode: conversation.mode,
     onMode: personal ? conversation.setMode : null,
     place: conversation.place,
     onPlace: canCopy ? conversation.setPlace : null,
-    teamOn: status?.flows ?? true,
+    teamOn: status?.isTeamEnabled ?? true,
     onTurnOn: admin ? () => void conversation.turnTeamOn() : null,
     signedOut: status?.loggedIn === false && admin,
     onSignIn: channel ? null : () => settings.setSheet("account"),

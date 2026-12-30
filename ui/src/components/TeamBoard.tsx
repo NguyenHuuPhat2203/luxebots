@@ -13,7 +13,7 @@ import TodoPanel from "./TodoPanel.tsx";
 const WEB_URL: RegExp = /^https?:\/\//i;
 
 function shipStatusText(feature: FeatureSummary): string {
-  const request = feature.pr;
+  const request = feature.mergeRequest;
   if (feature.state !== "waiting_merge")
     return request?.state === "closed" ? "Closed" : stageOf(feature).say;
   const problems = [
@@ -84,13 +84,13 @@ type ShippedFeatureProps = {
 };
 
 function ShippedFeature({ feature, onRetry, onFix, onCancel }: ShippedFeatureProps): ReactNode {
-  const request = feature.pr;
+  const request = feature.mergeRequest;
   const needsFix = request?.checks === "failed" || request?.conflict;
   return (
     <>
       <span>{feature.title}</span>
       <small>{shipStatusText(feature)}</small>
-      {feature.state === "ship_failed" && feature.halted && <small>{feature.halted}</small>}
+      {feature.state === "ship_failed" && feature.stopReason && <small>{feature.stopReason}</small>}
       <div>
         {request && WEB_URL.test(request.url) && (
           <a href={request.url} target="_blank" rel="noreferrer">
@@ -181,7 +181,7 @@ function FeatureSections({
         {(feature: FeatureSummary): ReactNode => (
           <>
             <span>{feature.title}</span>
-            <small>{feature.halted}</small>
+            <small>{feature.stopReason}</small>
             <div>
               <RetryActions feature={feature} onRetry={onRetry} onCancel={onCancel} />
             </div>

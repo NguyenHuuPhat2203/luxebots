@@ -14,7 +14,7 @@ import {
 } from "../src/core/domain.ts";
 import type { ChangeBody, Chat } from "../src/core/wire.ts";
 import { fork } from "../src/server/project.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
@@ -71,7 +71,7 @@ function command(file: string, text: string): void {
 test("test_a_script_that_writes_over_a_data_file_is_seen_at_once_and_the_file_can_be_put_back", async () => {
   for (const inGit of [true, false]) {
     freshHome();
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const repo = path.join(dir, "repo");
     const repoFile = (f: string): string => path.join(repo, f);
     const read = (f: string): string => readFileSync(repoFile(f), "utf-8");
@@ -135,7 +135,7 @@ test("test_a_script_that_writes_over_a_data_file_is_seen_at_once_and_the_file_ca
       assert.equal(await back("data/shops.csv"), 200);
       assert.deepEqual([read("data/sales.csv"), read("data/shops.csv")], ["a\n1\n", "s\n1\n"]);
       assert.deepEqual(await change(), null, "nothing is left of it, and no slip");
-      assert.equal(project.changes.asking(CHAT), null);
+      assert.equal(project.changes.slipKeyOf(CHAT), null);
 
       writeFileSync(repoFile("data/sales.csv"), "a\n5\n");
       brain.shells = [
@@ -149,7 +149,7 @@ test("test_a_script_that_writes_over_a_data_file_is_seen_at_once_and_the_file_ca
         "put back while no turn ran: the next one is told, once",
       );
       assert.equal(
-        project.steering.owed(CHAT).match(/\[luxebots\]/g)?.length,
+        project.steering.takeOwedNotes(CHAT).match(/\[luxebots\]/g)?.length,
         1,
         "seen as the turn ended",
       );
@@ -167,7 +167,7 @@ test("test_a_script_that_writes_over_a_data_file_is_seen_at_once_and_the_file_ca
 });
 
 test("test_a_data_file_too_large_to_copy_is_named_and_a_change_of_it_is_still_seen", async () => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const root = path.join(dir, "root");
   mkdirSync(root);
   const put = (f: string, text: string): void => writeFileSync(path.join(root, f), text);
@@ -181,12 +181,12 @@ test("test_a_data_file_too_large_to_copy_is_named_and_a_change_of_it_is_still_se
     seen.push([file, was?.toString() ?? null]);
   const one = await data.begin();
   assert.deepEqual(
-    [...one.bare].sort(),
+    [...one.uncopied].sort(),
     ["b.xlsx", "big.csv"],
     "one alone is too large, one with the others",
   );
   const two = await data.begin();
-  assert.deepEqual(two.bare, [], "said once");
+  assert.deepEqual(two.uncopied, [], "said once");
 
   await one.before("1");
   put("a.csv", "changed");
@@ -213,7 +213,7 @@ test("test_a_data_file_too_large_to_copy_is_named_and_a_change_of_it_is_still_se
 
 test("test_an_analysis_task_works_as_an_analyst_for_good_and_leaves_the_raw_data_alone", async () => {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   writeFileSync(path.join(repo, "sales.csv"), "a\n1\n");
@@ -284,7 +284,7 @@ interface AnswerCase {
 
 async function runAnswerCase(testCase: AnswerCase): Promise<void> {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo);
   const brain = new Answering(repo);

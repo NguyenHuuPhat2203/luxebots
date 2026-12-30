@@ -79,11 +79,11 @@ export class ClaudeAuth {
     this.fetchFn = options.fetchFn ?? fetch;
     this.openWindow = options.openWindow ?? openConsole;
     this.now = options.now ?? ((): number => performance.now());
-    this.secrets = options.secrets ?? Secrets.in(path.dirname(configDir));
+    this.secrets = options.secrets ?? Secrets.inHome(path.dirname(configDir));
     this.env = { ...options.env, CLAUDE_CONFIG_DIR: configDir, DISABLE_AUTOUPDATER: "1" };
     for (const name of CREDENTIAL_ENV) this.env[name] = "";
     this.cli = options.cli ?? new ClaudeCli({ env: (): Record<string, string> => this.env });
-    this.secrets.on(API_KEY_SECRET, (_name, key): void => this.follow(key));
+    this.secrets.onChange(API_KEY_SECRET, (_name, key): void => this.follow(key));
   }
 
   runEnv(): Record<string, string> {
@@ -98,10 +98,10 @@ export class ClaudeAuth {
   async setApiKey(key: string): Promise<void> {
     const trimmed: string = key.trim();
     await this.secrets.validate(API_KEY_SECRET, trimmed, this.fetchFn);
-    const { code, output } = await this.run("auth", "logout");
-    if (code !== 0) {
+    const { exitCode, output } = await this.run("auth", "logout");
+    if (exitCode !== 0) {
       throw new Error(
-        `claude auth logout exited with code ${code}: ${output.trim().slice(0, LOGOUT_ERROR_CHARS)}`,
+        `claude auth logout exited with code ${exitCode}: ${output.trim().slice(0, LOGOUT_ERROR_CHARS)}`,
       );
     }
     this.isSettingKey = true;
@@ -124,7 +124,7 @@ export class ClaudeAuth {
 
   async status(): Promise<AuthStatus> {
     try {
-      this.cli.bin();
+      this.cli.programPath();
     } catch (error) {
       return { loggedIn: false, error: errorText(error) };
     }
@@ -177,7 +177,7 @@ export class ClaudeAuth {
   }
 
   async signIn(): Promise<AuthStatus> {
-    const bin: string = this.cli.bin();
+    const bin: string = this.cli.programPath();
     if (this.window) await stopProcessTree(this.window);
     mkdirSync(this.configDir, { recursive: true });
     const env: NodeJS.ProcessEnv = { ...process.env, ...this.runEnv() };
@@ -193,7 +193,7 @@ export class ClaudeAuth {
   }
 
   signInLine(): string {
-    const bin: string = this.cli.bin();
+    const bin: string = this.cli.programPath();
     const login: string = LOGIN_ARGUMENTS.join(" ");
     return process.platform === "win32"
       ? `$env:CLAUDE_CONFIG_DIR = '${this.configDir}'; & '${bin}' ${login}`
@@ -207,10 +207,10 @@ export class ClaudeAuth {
     return output.trim() || "logged out";
   }
 
-  private async run(...args: string[]): Promise<{ code: number | null; output: string }> {
-    return await runToEnd(this.cli.bin(), args, {
+  private async run(...args: string[]): Promise<{ exitCode: number | null; output: string }> {
+    return await runToEnd(this.cli.programPath(), args, {
       env: { ...process.env, ...this.runEnv() },
-      ms: this.cliTimeoutMs,
+      timeoutMs: this.cliTimeoutMs,
     });
   }
 }

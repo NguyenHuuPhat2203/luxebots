@@ -126,7 +126,7 @@ function mergeTrace(lines: ChannelMessage[], message: TraceMessage): boolean {
   return true;
 }
 
-export function merge(prev: ChannelMessage[], batch: ChannelMessage[]): ChannelMessage[] {
+export function mergeLiveBatch(prev: ChannelMessage[], batch: ChannelMessage[]): ChannelMessage[] {
   const merged: ChannelMessage[] = prev.slice();
   for (const message of batch) {
     if (message.type === "trace" && mergeTrace(merged, message)) continue;
@@ -135,14 +135,14 @@ export function merge(prev: ChannelMessage[], batch: ChannelMessage[]): ChannelM
   return merged;
 }
 
-export const resets = (batch: readonly ChannelMessage[]): Set<string> =>
+export const resetChannels = (batch: readonly ChannelMessage[]): Set<string> =>
   new Set(batch.filter((message) => message.type === "reset").map((message) => message.channel));
 
 const isListOnly = (message: ChannelMessage): boolean =>
   message.type === "reset" || message.type === "state" || message.type === "decision";
 
 export function applyBatch(prev: ChannelMessage[], batch: ChannelMessage[]): ChannelMessage[] {
-  const gone: Set<string> = resets(batch);
+  const gone: Set<string> = resetChannels(batch);
   const isRepeatedChangeSlip = (slip: SlipMessage): boolean =>
     slip.kind === "change" &&
     prev.some(
@@ -153,7 +153,7 @@ export function applyBatch(prev: ChannelMessage[], batch: ChannelMessage[]): Cha
     if (message.type !== "ask") return true;
     return message.kind !== "tool" && !isRepeatedChangeSlip(message);
   };
-  return merge(
+  return mergeLiveBatch(
     gone.size ? prev.filter((line) => !gone.has(line.channel)) : prev,
     batch.filter(isTranscriptLine),
   );
@@ -220,7 +220,7 @@ export function subagents(shown: readonly ChannelMessage[]): Subagents {
   return { steps, results, tasks, top, activity: activityOf(index) };
 }
 
-export function latestTool(steps: readonly TraceMessage[]): TraceMessage | undefined {
+export function openStepOf(steps: readonly TraceMessage[]): TraceMessage | undefined {
   const answered: Set<string> = new Set(
     steps.flatMap((step) => (step.kind === "tool_result" && step.call ? [step.call] : [])),
   );
@@ -322,7 +322,7 @@ export const ownedFeatures = (features: readonly FeatureSummary[], chat: string)
 export const PENDING_HEAD: string = "Memory (kept if you approve):";
 
 export type Item = ChannelMessage | RunGroup;
-export interface ChatView {
+export interface TranscriptView {
   items: Item[];
   gateTexts: Set<string>;
   steps: Map<string, TraceMessage[]>;
@@ -382,7 +382,7 @@ function slotIn(
   return items;
 }
 
-type Turn = Pick<ChatView, "turnCalls" | "turnResult">;
+type Turn = Pick<TranscriptView, "turnCalls" | "turnResult">;
 
 function currentTurn(shown: readonly ChannelMessage[]): Turn {
   const turn: ChannelMessage[] = shown.slice(
@@ -411,11 +411,11 @@ function isLeadBusy(shown: readonly ChannelMessage[], activity: Activity): boole
   return isStreaming || Object.values(activity).includes("running");
 }
 
-export function chatView(
+export function readTranscriptView(
   messages: readonly ChannelMessage[],
   features: readonly FeatureSummary[],
   selected: string,
-): ChatView {
+): TranscriptView {
   const owned: Set<string> = new Set(ownedFeatures(features, selected));
   const { shown, featureTraces, asks } = chatLines(messages, selected, owned);
   const { steps, results, tasks, top, activity } = subagents(shown);
@@ -458,14 +458,14 @@ export function readAcked(raw: string | null): string[] {
     : [];
 }
 
-export const ack = (acked: readonly string[], id: string): string[] =>
+export const withAcked = (acked: readonly string[], id: string): string[] =>
   [...acked.filter((other) => other !== id), id].slice(-ACKED_MAX);
 
 type BellSource = {
   features: readonly FeatureSummary[];
   slips: readonly SlipMessage[];
   notes: readonly BellItem[];
-  conns: Connections | null;
+  connections: Connections | null;
   seen: number;
   acked: readonly string[];
 };
@@ -496,7 +496,7 @@ const featureName = (feature: FeatureSummary): string =>
 
 const stoppedRow = (feature: FeatureSummary, fresh: boolean): BellRow => ({
   key: feature.id,
-  head: `Stopped: ${feature.halted}`,
+  head: `Stopped: ${feature.stopReason}`,
   sub: featureName(feature),
   when: "stopped",
   fresh,
@@ -556,7 +556,7 @@ export function bellRows(source: BellSource): Record<BellTab, BellRow[]> {
   return {
     need: [
       ...source.slips.map((slip) => slipRow(slip, features)),
-      ...requestRows(source.conns),
+      ...requestRows(source.connections),
       ...halted.filter((item) => !isAcked(item.id)).map((item) => stoppedRow(item, true)),
       ...blockers.filter((note) => !isAcked(`w${note.id}`)).map((note) => blockerRow(note, true)),
     ],

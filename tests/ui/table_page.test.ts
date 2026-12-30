@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { inline } from "../../ui/src/markdown.ts";
-import { beside, numeric, pageOf } from "../../ui/src/table_page.ts";
+import { numericColumns, pageOf, resolveRelative } from "../../ui/src/table_page.ts";
 
 test("test_a_column_of_numbers_is_told_from_text_and_a_row_from_its_page", () => {
   const rows = [
     ["1", "a", "", "1,200.5", "12%", "2026-01-01"],
     ["-2.5e3", "2", "", ".5", "", "3"],
   ];
-  assert.deepEqual(numeric([..."abcdef"], rows), [true, false, false, true, true, false]);
+  assert.deepEqual(numericColumns([..."abcdef"], rows), [true, false, false, true, true, false]);
   for (const [row, total, first] of [
     [1, 950, 0],
     [100, 950, 0],
@@ -33,7 +33,7 @@ test("test_a_reports_picture_is_a_file_beside_it_and_never_one_of_the_web_or_out
     ["data:image/png;base64,AA", null],
     ["100%.png", "analysis/q1/100%.png"],
   ] as const)
-    assert.equal(beside("analysis/q1/report.md", src), expected, src);
+    assert.equal(resolveRelative("analysis/q1/report.md", src), expected, src);
   assert.deepEqual(inline('See ![Loss *by* epoch](loss.png "t") and ![no'), [
     { t: "text", v: "See " },
     { t: "image", src: "loss.png", alt: "Loss by epoch" },

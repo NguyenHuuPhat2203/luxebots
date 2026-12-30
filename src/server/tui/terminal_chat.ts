@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Writable } from "node:stream";
 import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
 import { errorText } from "../../std/compat.ts";
-import { Lines, verbs } from "../lines.ts";
+import { ChatTranscriber, verbs } from "../lines.ts";
 import { ApiError, type Client, type LiveStream } from "./client.ts";
 import { SlipDock } from "./dock.ts";
 import { type ModelChoice, OwnCommands } from "./own.ts";
@@ -35,7 +35,7 @@ export class TuiChat {
   protected readonly ownCommands: OwnCommands;
   protected readonly slipDock: SlipDock;
   protected chat: string = "";
-  protected lines: Lines;
+  protected lines: ChatTranscriber;
   private readonly transcript: Transcript;
   private readonly status: TurnStatus = new TurnStatus((): void => this.refreshStatus());
   private draft: string[] = [];
@@ -100,9 +100,9 @@ export class TuiChat {
     });
   }
 
-  private newLines(chat: string): Lines {
+  private newLines(chat: string): ChatTranscriber {
     this.chat = chat;
-    return new Lines([], { chat, box: true, root: this.client.repo });
+    return new ChatTranscriber([], { chat, box: true, root: this.client.repo });
   }
 
   protected flush(): void {
@@ -503,7 +503,7 @@ export interface RunOptions extends ModelChoice {
   client: Client;
   input: TerminalInput;
   output: Terminal;
-  err?: Writable;
+  errorOutput?: Writable;
   env: NodeJS.ProcessEnv;
   resume: boolean;
   print?: string;
@@ -514,7 +514,11 @@ export async function runChat(options: RunOptions): Promise<number> {
   const isTerminal: boolean = output.isTTY === true && input.isTTY === true;
   const live: boolean = print === undefined && isTerminal && env.TERM !== "dumb";
   const color: boolean = output.isTTY === true && !env.NO_COLOR;
-  const screen: Screen = new Screen(input, output, { live, color, errorOutput: options.err });
+  const screen: Screen = new Screen(input, output, {
+    live,
+    color,
+    errorOutput: options.errorOutput,
+  });
   const chatOptions: TerminalChatOptions = { client, screen, model, effort };
   try {
     if (print !== undefined) return await new PrintChat(chatOptions).once(print);

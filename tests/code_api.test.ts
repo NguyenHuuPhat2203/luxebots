@@ -14,8 +14,8 @@ import { test } from "node:test";
 import type { CodeBody, CodeFileBody, TableBody } from "../src/core/wire.ts";
 import { deleteFile, endedAs } from "../src/repo/files.ts";
 import { searchFiles } from "../src/repo/repo.ts";
-import { OperatingSystemError } from "../src/std/compat.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { SystemFailureError } from "../src/std/compat.ts";
+import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
@@ -24,7 +24,7 @@ const git = (cwd: string, ...args: string[]): Buffer =>
 
 test("test_the_files_of_the_folder_a_chat_works_in_are_listed_read_and_saved_and_no_other", async () => {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   const put = (name: string, data: string | Buffer): void =>
@@ -132,7 +132,7 @@ test("test_the_files_of_the_folder_a_chat_works_in_are_listed_read_and_saved_and
 
 test("test_a_file_is_made_renamed_and_deleted_only_where_it_is_listed_and_what_is_refused_changes_nothing", async () => {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   const has = (name: string): boolean => existsSync(path.join(repo, name));
@@ -213,7 +213,7 @@ test("test_a_file_is_made_renamed_and_deleted_only_where_it_is_listed_and_what_i
 
     const bin: string[] = [];
     const stuck = async (): Promise<void> => {
-      throw new OperatingSystemError("Another program has this file open.");
+      throw new SystemFailureError("Another program has this file open.");
     };
     assert.deepEqual(await deleteFile(repo, "b.md", stuck), {
       why: "Another program has this file open.",
@@ -238,7 +238,7 @@ test("test_a_file_is_made_renamed_and_deleted_only_where_it_is_listed_and_what_i
 
 test("test_a_table_is_read_by_its_rows_also_one_git_ignores_and_a_report_shows_the_repos_pictures", async () => {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(path.join(repo, "data"), { recursive: true });
   mkdirSync(path.join(repo, ".venv"));

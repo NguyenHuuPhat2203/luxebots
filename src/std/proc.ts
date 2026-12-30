@@ -5,7 +5,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { promisify } from "node:util";
 import { untilAborted, withTimeout } from "./aio.ts";
-import { OperatingSystemError } from "./compat.ts";
+import { SystemFailureError } from "./compat.ts";
 
 interface LaunchOptions {
   cwd?: string;
@@ -53,8 +53,8 @@ const READ_CHUNK_BYTES: number = 64 * 1024;
 
 interface OutputFile {
   readonly fd: number;
-  readonly read: () => string;
-  readonly fresh: () => string;
+  readonly readAll: () => string;
+  readonly readNew: () => string;
   readonly dispose: () => void;
 }
 
@@ -69,8 +69,8 @@ export function outputFile(): OutputFile {
   let isOpen = true;
   return {
     fd: descriptor,
-    read: (): string => readFileSync(file).toString("utf-8"),
-    fresh: (): string => {
+    readAll: (): string => readFileSync(file).toString("utf-8"),
+    readNew: (): string => {
       privateReader ??= openSync(file, "r");
       chunk ??= Buffer.alloc(READ_CHUNK_BYTES);
       let text = "";
@@ -127,15 +127,15 @@ const RECYCLE_REFUSALS: ReadonlyMap<number | null, string> = new Map<number | nu
 
 export async function recycle(file: string): Promise<void> {
   if (process.platform !== "win32")
-    throw new OperatingSystemError("Files are deleted here on Windows only.");
-  const { code, output } = await runToEnd(
+    throw new SystemFailureError("Files are deleted here on Windows only.");
+  const { exitCode, output } = await runToEnd(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", RECYCLE_SCRIPT],
-    { env: { ...process.env, LUXEBOTS_FILE: file }, ms: RECYCLE_TIMEOUT_MS },
+    { env: { ...process.env, LUXEBOTS_FILE: file }, timeoutMs: RECYCLE_TIMEOUT_MS },
   );
-  if (code === 0) return;
-  const refusal = RECYCLE_REFUSALS.get(code) ?? (output.trim() || "Windows did not delete it.");
-  throw new OperatingSystemError(refusal);
+  if (exitCode === 0) return;
+  const refusal = RECYCLE_REFUSALS.get(exitCode) ?? (output.trim() || "Windows did not delete it.");
+  throw new SystemFailureError(refusal);
 }
 
 const BROWSER_OPENERS: Partial<Record<NodeJS.Platform, string>> = {
@@ -207,13 +207,13 @@ const OUTPUT_POLL_MS: number = 500;
 interface RunOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
-  ms: number;
+  timeoutMs: number;
   signal?: AbortSignal;
   onOutput?: (text: string) => void;
 }
 
 interface RunResult {
-  code: number | null;
+  exitCode: number | null;
   output: string;
 }
 
@@ -230,9 +230,9 @@ async function waitReportingOutput(
   file: OutputFile,
   options: RunOptions,
 ): Promise<void> {
-  const { onOutput, ms: timeoutMs, signal } = options;
+  const { onOutput, timeoutMs, signal } = options;
   const handOver = (isFinal: boolean): void => {
-    const text = file.fresh();
+    const text = file.readNew();
     if (onOutput && !(isFinal && text === "")) callIgnoringListenerFailure(onOutput, text);
   };
   const poll = onOutput ? setInterval(() => handOver(false), OUTPUT_POLL_MS) : undefined;
@@ -260,7 +260,7 @@ export async function runToEnd(
       stdio: ["ignore", file.fd, file.fd],
     });
     await waitReportingOutput(child, file, options);
-    return { code: child.exitCode, output: file.read() };
+    return { exitCode: child.exitCode, output: file.readAll() };
   } finally {
     file.dispose();
   }

@@ -14,8 +14,8 @@ import type { Settings } from "../core/settings.ts";
 import type { Memory } from "../memory/index.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
-import { Undo } from "../repo/undo.ts";
-import { type Handle, isAbort, Lock, sleep as realSleep, type Slots } from "../std/aio.ts";
+import { TaskUndo } from "../repo/undo.ts";
+import { isAbort, Lock, sleep as realSleep, type Slots, type TaskHandle } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
 import { errorText, InvalidValueError, type Json, pyRepr } from "../std/compat.ts";
 import { RepoBot } from "./bot.ts";
@@ -35,10 +35,11 @@ import { Shipping } from "./ship.ts";
 import {
   type Action,
   DEFAULT_LIMITS,
-  type Event,
   EventKind,
   Feature,
+  type FeatureEvent,
   FROZEN_WHILE_OFF,
+  featureTitle,
   Gate,
   holding,
   type IssueRef,
@@ -51,10 +52,9 @@ import {
   type RunAgent,
   State,
   step,
-  title,
   waitingGates,
 } from "./state.ts";
-import { type EventStore, Links } from "./store.ts";
+import { type EventStore, FeatureChats } from "./store.ts";
 
 const STOPPED_REASON = "stopped by the human";
 const FEATURE_ID_BYTES = 4;
@@ -79,16 +79,16 @@ interface OrchestratorOptions {
   onTrace?:
     | ((featureId: string, role: Role, event: TraceEvent, taskId: string | null) => void)
     | null;
-  onState?: ((feature: Feature, event: Event) => void) | null;
+  onState?: ((feature: Feature, event: FeatureEvent) => void) | null;
   settings: Settings;
   background?: Background;
   roster: Roster;
-  links?: Links;
+  links?: FeatureChats;
   shots?: string | null;
   memory?: Memory | null;
   canvas?: Pick<Canvas, "tool"> | null;
   journal?: Pick<NotesJournal, "sync"> | null;
-  remote?: boolean;
+  companyServer?: boolean;
   sleep?: Sleep;
   editorKit?: (chat: string) => Toolkit | null;
   trust?: Trust | null;
@@ -121,7 +121,7 @@ interface OrchestratorDependencies extends OrchestratorOptions {
   human: Humans;
   repos: Partial<Record<Role, string>>;
   limits: Limits;
-  links: Links;
+  links: FeatureChats;
   sleep: Sleep;
 }
 
@@ -171,7 +171,7 @@ export class Orchestrator {
   private readonly heldWhileOff = new Map<string, Action[]>();
   private readonly memoryFeed: MemoryFeed | null;
   private readonly finish: Finish;
-  private readonly jobs = new Map<string, Set<Handle<void>>>();
+  private readonly jobs = new Map<string, Set<TaskHandle<void>>>();
   private readonly runStops = new Map<string, Map<string, AbortController>>();
   private readonly cache = new Map<string, CachedFeature>();
   private readonly notify = (featureId: string, text: string): Promise<void> =>
@@ -195,10 +195,10 @@ export class Orchestrator {
       human,
       repos,
       limits: options.limits ?? DEFAULT_LIMITS,
-      links: options.links ?? new Links(),
+      links: options.links ?? new FeatureChats(),
       sleep: options.sleep ?? realSleep,
     };
-    this.companyServer = options.remote ?? false;
+    this.companyServer = options.companyServer ?? false;
     this.background = options.background ?? new Background();
     this.shots = options.shots ?? null;
     this.conductor = new Conductor({ off: this.companyServer, now: options.now });
@@ -275,12 +275,12 @@ export class Orchestrator {
     return new RepoBot({
       git: this.companyServer ? null : (git ?? null),
       file: hasFile ? path.join(projectDir(repo), "bot.json") : null,
-      resolve: (): ReturnType<Shipping["resolved"]> => this.shipping.resolved(),
+      resolve: (): ReturnType<Shipping["resolvedRemote"]> => this.shipping.resolvedRemote(),
       feature: this.readFeature,
       features: this.readFeatures,
       start: (request: string, issue: IssueRef): Promise<string> =>
         this.startFeature(request, { issue }),
-      handle: (event: Event): Promise<void> => this.handle(event),
+      handle: (event: FeatureEvent): Promise<void> => this.handle(event),
       notify: this.notify,
       now,
     });
@@ -379,7 +379,7 @@ export class Orchestrator {
       for (const task of feature.plan?.tasks ?? []) {
         if (!tasks.has(task.id) || !CODER_ROLES.has(task.role)) continue;
         const { cwd, state } = this.workplace(feature, task.role);
-        const kept = new Undo(path.join(state, "undo", feature.id, task.id), cwd).files();
+        const kept = new TaskUndo(path.join(state, "undo", feature.id, task.id), cwd).files();
         const wrote = [...kept, ...(feature.touched.get(task.id) ?? [])];
         if (wrote.length > 0) {
           const holder = taskHolder(feature.id, task.id);
@@ -389,7 +389,7 @@ export class Orchestrator {
     }
   }
 
-  async handle(event: Event): Promise<void> {
+  async handle(event: FeatureEvent): Promise<void> {
     const { featureId } = event;
     let lock = this.locks.get(featureId);
     if (lock === undefined) {
@@ -405,7 +405,7 @@ export class Orchestrator {
     for (const action of actions) await this.execute(feature, action);
   }
 
-  private apply(event: Event): {
+  private apply(event: FeatureEvent): {
     feature: Feature;
     decisionCount: number;
     isPlanFed: boolean;
@@ -415,14 +415,14 @@ export class Orchestrator {
     const { store, limits } = this.dependencies;
     const feature = deepCopy<Feature>(this.feature(event.featureId));
     const decisionCount = feature.decisions.length;
-    const isPlanFed = feature.planned !== null;
-    const titleBefore = title(feature);
+    const isPlanFed = feature.approvedPlan !== null;
+    const titleBefore = featureTitle(feature);
     const requestBefore = feature.request;
     const actions = step(feature, event, limits);
     store.append(event);
     const [eventCount, lastEventId] = store.mark(event.featureId);
     this.cache.set(event.featureId, { eventCount, lastEventId, feature });
-    const isRenamed = title(feature) !== titleBefore || feature.request !== requestBefore;
+    const isRenamed = featureTitle(feature) !== titleBefore || feature.request !== requestBefore;
     return { feature, decisionCount, isPlanFed, isRenamed, actions };
   }
 
@@ -471,7 +471,7 @@ export class Orchestrator {
     }
     if (feature.stopped === null) {
       throw new InvalidValueError(
-        `feature ${featureId} cannot go on (${feature.halted}): /delete starts it anew`,
+        `feature ${featureId} cannot go on (${feature.stopReason}): /delete starts it anew`,
       );
     }
     const payload = { ...(reason && { reason }), ...this.budget() };
@@ -519,7 +519,7 @@ export class Orchestrator {
       const isUndecided = feature.dispatched.has(task.id) && !feature.doneTasks.has(task.id);
       if (!isUndecided || !CODER_ROLES.has(task.role)) continue;
       const { cwd, state } = this.workplace(feature, task.role);
-      const kept = new Undo(path.join(state, "undo", feature.id, task.id), cwd);
+      const kept = new TaskUndo(path.join(state, "undo", feature.id, task.id), cwd);
       if (!feature.changes.has(task.id)) kept.seal();
       const undone = kept.restore();
       put.push(...undone.put);
@@ -541,8 +541,8 @@ export class Orchestrator {
   }
 
   private async autoFixRound(featureId: string, signal?: AbortSignal): Promise<void> {
-    const { pr: request, fixRound } = this.feature(featureId);
-    if (!this.bot.on() || !(request?.checks === "failed" || request?.conflict)) return;
+    const { mergeRequest: request, fixRound } = this.feature(featureId);
+    if (!this.bot.isOn() || !(request?.checks === "failed" || request?.conflict)) return;
     if (fixRound >= this.dependencies.limits.maxFixRounds) return;
     const { human } = this.dependencies;
     await human.notify(featureId, "the repo bot is on: starting a fix round for it");
@@ -556,19 +556,21 @@ export class Orchestrator {
 
   async fix(featureId: string, asked = "", signal?: AbortSignal): Promise<void> {
     const feature = this.commandedFeature(featureId);
-    if (feature.state !== State.WAITING_MERGE || feature.pr === null) {
+    if (feature.state !== State.WAITING_MERGE || feature.mergeRequest === null) {
       throw new InvalidValueError(
         `feature ${featureId} is ${feature.state}: only one with an open MR/PR is fixed`,
       );
     }
-    const wrong = await this.shipping.trouble(feature, signal);
+    const wrong = await this.shipping.requestProblems(feature, signal);
     if (!asked && !wrong) {
-      throw new InvalidValueError(`nothing is wrong with ${feature.pr.ref}: say what to fix`);
+      throw new InvalidValueError(
+        `nothing is wrong with ${feature.mergeRequest.ref}: say what to fix`,
+      );
     }
     const payload = {
       author: asked ? "the human" : "its host",
       text: [asked, wrong].filter(Boolean).join("\n\n"),
-      url: feature.pr.url,
+      url: feature.mergeRequest.url,
     };
     await this.handle(newEvent(featureId, EventKind.PR_FEEDBACK, payload));
   }
@@ -629,7 +631,7 @@ export class Orchestrator {
     gating: Gating,
     approved: boolean,
     options: DecideOptions,
-  ): Event {
+  ): FeatureEvent {
     const { reason = "", output } = options;
     const answer: Payloads["approved"] = { ...gating, reason };
     if (output !== undefined) answer.output = output;
@@ -664,7 +666,7 @@ export class Orchestrator {
     return approved ? `${what} approved` : `${what} rejected: ${reason}`;
   }
 
-  async restart(featureId: string): Promise<boolean> {
+  async startAnew(featureId: string): Promise<boolean> {
     const current = this.hasFeature(featureId) ? this.feature(featureId) : null;
     if (current?.state === State.SHIPPING || current?.state === State.WAITING_MERGE) {
       throw new InvalidValueError(
@@ -693,7 +695,7 @@ export class Orchestrator {
     memory?.harness.dropFeature(featureId);
   }
 
-  private async requestAgain(featureId: string, first: Event): Promise<void> {
+  private async requestAgain(featureId: string, first: FeatureEvent): Promise<void> {
     const request = { ...payloadOf(first, EventKind.REQUESTED) };
     delete request.git;
     delete request.budget;
@@ -708,7 +710,7 @@ export class Orchestrator {
   }
 
   private async stopJobs(featureId: string): Promise<void> {
-    const live = (): Handle<void>[] => [...(this.jobs.get(featureId) ?? [])];
+    const live = (): TaskHandle<void>[] => [...(this.jobs.get(featureId) ?? [])];
     for (let jobs = live(); jobs.length > 0; jobs = live()) {
       for (const job of jobs) job.abort();
       await Promise.allSettled(jobs.map((job) => job.promise));
@@ -720,7 +722,7 @@ export class Orchestrator {
     job: (signal: AbortSignal) => Promise<void>,
     runStop?: RunStop,
   ): void {
-    const handle: Handle<void> = this.background.spawn(async (signal) => {
+    const handle: TaskHandle<void> = this.background.spawn(async (signal) => {
       try {
         await job(signal);
       } finally {
@@ -764,7 +766,7 @@ export class Orchestrator {
       featureId,
       async (signal) => {
         const { role, taskId } = action;
-        let event: Event;
+        let event: FeatureEvent;
         try {
           const either = AbortSignal.any([signal, stopSignal]);
           event = await this.runner.run(featureId, action, either);

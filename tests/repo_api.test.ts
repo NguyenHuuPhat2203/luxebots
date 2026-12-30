@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { ChangeDiffBody, GitAct, GitBody, GitCommitBody, GitRef } from "../src/core/wire.ts";
 import { parseCommitFiles } from "../src/repo/history.ts";
-import { type PersonalApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { type PersonalApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
@@ -33,7 +33,7 @@ interface ProjectWithRemote extends PersonalApp {
 
 async function projectWithRemote(): Promise<ProjectWithRemote> {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   const origin = path.join(dir, "origin.git");
   mkdirSync(repo);
@@ -398,7 +398,7 @@ test("test_the_folder_stays_as_it_is_while_a_change_in_it_waits_and_a_tasks_bran
       await world.act({ do: "create", name: "aside", from: "refs/heads/main", go: false }),
       /made aside/,
     );
-    const key = world.project.changes.asking(CHAT) ?? "";
+    const key = world.project.changes.slipKeyOf(CHAT) ?? "";
     world.project.lobby.answerSlip(CHAT, key, { approved: false, reason: "", scope: "once" });
     assert.equal((await world.view()).busy, false);
     assert.match(await world.act({ do: "switch", ref: "refs/heads/next" }), /on next/);
@@ -408,8 +408,8 @@ test("test_the_folder_stays_as_it_is_while_a_change_in_it_waits_and_a_tasks_bran
     await world.project.orch.waitIdle();
     const withCopy = await world.view();
     assert.equal(withCopy.busy, false, "a task in a copy of its own leaves the folder free");
-    const mine = withCopy.refs.find((r) => r.task !== undefined);
-    assert.equal(mine?.task, "web:copy");
+    const mine = withCopy.refs.find((r) => r.channel !== undefined);
+    assert.equal(mine?.channel, "web:copy");
     assert.match(mine?.ref ?? "", /^refs\/heads\/luxebots\/task-/);
     assert.ok(mine?.elsewhere);
     assert.match(await world.act({ do: "switch", ref: mine?.ref ?? "" }), /^!/);

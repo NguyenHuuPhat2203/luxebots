@@ -1,6 +1,6 @@
 import { formatDuration } from "../blocks.ts";
 import { Chibi } from "./chibi.ts";
-import { colorFor } from "./colors.ts";
+import { colorOf } from "./colors.ts";
 import type { Action, Cue } from "./director.ts";
 import { type OfficeFigure, releaseSteps, type Step, stepsFor } from "./figure_steps.ts";
 import type { DeskSpot, Spot } from "./floor_plan.ts";
@@ -214,7 +214,7 @@ export class OfficeScene {
     const chibi = new Chibi({
       kit: this.world.kit,
       name: role,
-      color: colorFor(role),
+      color: colorOf(role),
       scale: isSubagent ? SUBAGENT_SCALE : 1,
       reducedMotion: this.reducedMotion,
       isSeated: !isSubagent,

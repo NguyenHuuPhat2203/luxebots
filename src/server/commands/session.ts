@@ -5,7 +5,7 @@ import { type CommandCall, type Part, refuse, reply } from "./part.ts";
 const STEER_USAGE: string =
   "/steer <text>: tell the running turn what to do differently, or start a turn with it";
 
-export type SteerFn = (
+export type SteerChat = (
   chat: string,
   text: string,
   kit: Toolkit | null,
@@ -15,7 +15,7 @@ export type SteerFn = (
 export function contextCommands(
   context: Context,
   reset: (channel: string) => void,
-  steer: SteerFn,
+  steer: SteerChat,
 ): Part {
   return {
     "/clear": async (_argument: string, { chat, say }: CommandCall): Promise<boolean> => {

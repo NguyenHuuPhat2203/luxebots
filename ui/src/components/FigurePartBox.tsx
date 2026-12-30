@@ -69,7 +69,7 @@ export function FigurePartBox(props: FigurePartBoxProps): ReactNode {
   return (
     <PartBox
       label={describe().label}
-      at={open.at}
+      partSides={open.at}
       onClose={(): void => setOpenPart(null)}
       onAsk={ask}
     >

@@ -10,27 +10,27 @@ type ChatAppsBadge = { waiting: number; open: boolean; onOpen: () => void };
 
 type UserCornerProps = {
   name: string;
-  user: string;
+  signedInUser: string;
   rate: RateLimit | null;
-  small: boolean;
-  channel: boolean;
+  isCollapsed: boolean;
+  isChannel: boolean;
   apps: ChatAppsBadge | null;
   gear: RefObject<HTMLButtonElement | null>;
-  updates: boolean;
-  sheet: boolean;
+  hasUpdate: boolean;
+  isSheetOpen: boolean;
   onSettings: () => void;
 };
 
 export default function UserCorner({
   name,
-  user: signedInUser,
+  signedInUser,
   rate,
-  small: isCollapsed,
-  channel: isChannel,
+  isCollapsed,
+  isChannel,
   apps,
   gear,
-  updates: hasUpdate,
-  sheet: isSheetOpen,
+  hasUpdate,
+  isSheetOpen,
   onSettings,
 }: UserCornerProps): ReactNode {
   const settingsText = hasUpdate ? "Settings: an update is out" : "Settings";

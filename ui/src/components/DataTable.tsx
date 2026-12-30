@@ -2,7 +2,7 @@ import { type ReactNode, useMemo, useRef } from "react";
 import type { ChannelMessage } from "../../../src/core/wire.ts";
 import { askText, type Intent } from "../ask_text.ts";
 import type { Draft } from "../composer.ts";
-import { numeric, WIDE } from "../table_page.ts";
+import { numericColumns, MAX_COLUMNS } from "../table_page.ts";
 import { type CellNote, type CellNotes, useCellNotes } from "../useCellNotes.ts";
 import { useColumnSummary } from "../useColumnSummary.ts";
 import { useStoredText } from "../useStored.ts";
@@ -16,11 +16,11 @@ import "../styles/data.css";
 type Columns = { shown: string[]; names: string[]; isRightAligned: boolean[] };
 
 function columnsOf(table: ShownTable | null): Columns {
-  const shown = table?.columns.slice(0, WIDE) ?? [];
+  const shown = table?.columns.slice(0, MAX_COLUMNS) ?? [];
   const names = shown.map(
     (column: string, index: number) => column.trim() || `column ${index + 1}`,
   );
-  return { shown, names, isRightAligned: numeric(shown, table?.rows ?? []) };
+  return { shown, names, isRightAligned: numericColumns(shown, table?.rows ?? []) };
 }
 
 function pinsByRowOf(notes: readonly CellNote[]): ReadonlyMap<number, Pins> {
@@ -80,7 +80,7 @@ function CellQuestions({
     <AskNotes
       notes={rows}
       hint="Click a cell to ask about it."
-      whole
+      explainsWithoutNotes
       onText={(id: string, text: string): void =>
         keep(notes.map((note: CellNote) => (note.id === id ? { ...note, text } : note)))
       }

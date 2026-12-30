@@ -31,7 +31,7 @@ export function useLineNotes(store: Map<string, LineNote[]>, chat: string): Line
         document.getElementById(`note-${existing.id}`)?.focus();
         return;
       }
-      const { side, n: lineNumber, t: diffText } = row;
+      const { side, n: lineNumber, text: diffText } = row;
       const fresh = {
         id: crypto.randomUUID(),
         file,

@@ -113,7 +113,7 @@ export function activate(layout: Layout, id: PaneId): Layout {
   return { ...layout, root: mapGroup(layout.root, id, (found) => ({ ...found, active: id })) };
 }
 
-export function move(layout: Layout, id: PaneId, onto: PaneId, zone: Zone): Layout {
+export function movePane(layout: Layout, id: PaneId, onto: PaneId, zone: Zone): Layout {
   const source = groupOf(layout.root, id);
   const target = groupOf(layout.root, onto);
   if (!source || !target || id === onto) return layout;
@@ -138,7 +138,7 @@ export function moveToEdge(layout: Layout, id: PaneId, side: Side): Layout {
   return root ? { ...layout, root } : layout;
 }
 
-export function close(layout: Layout, id: PaneId): Layout {
+export function closePane(layout: Layout, id: PaneId): Layout {
   if (id === "chat" || !isOpen(layout, id)) return layout;
   const root = tidy(strip(layout.root, id));
   return root ? { root, closed: [...layout.closed, id] } : layout;
@@ -149,7 +149,7 @@ const joined = (ids: readonly PaneId[], id: PaneId): PaneId[] => {
   return before < 0 ? [...ids, id] : ids.toSpliced(before + 1, 0, id);
 };
 
-export function open(layout: Layout, id: PaneId, front: boolean = true): Layout {
+export function openPane(layout: Layout, id: PaneId, front: boolean = true): Layout {
   if (isOpen(layout, id)) return activate(layout, id);
   const closed = layout.closed.filter((other) => other !== id);
   const mate = paneIds(layout.root).find((other) => homeOf(other) === homeOf(id));
@@ -194,7 +194,7 @@ export function resize(layout: Layout, path: number[], kidIndex: number, first: 
   return root === layout.root ? layout : { ...layout, root };
 }
 
-export function even(layout: Layout, path: number[]): Layout {
+export function evenSplit(layout: Layout, path: number[]): Layout {
   const root = editSplit(layout.root, path, (split) => ({
     ...split,
     sizes: split.kids.map(() => 1 / split.kids.length),
@@ -219,7 +219,7 @@ export function zoneAt(x: number, y: number): Zone {
   return nearest.distance < EDGE_ZONE_SHARE ? nearest.side : "center";
 }
 
-export function beyond<T>(
+export function nextOutsidePane<T>(
   order: readonly T[],
   slot: T,
   kept: ReadonlySet<T>,
@@ -302,6 +302,6 @@ export function parseLayout(raw: string | null, offered: readonly PaneId[] = WHO
   let layout = raw === null ? null : savedLayout(raw, offered);
   if (!layout) return initial(offered);
   for (const id of offered)
-    if (!isOpen(layout, id) && !layout.closed.includes(id)) layout = open(layout, id, false);
+    if (!isOpen(layout, id) && !layout.closed.includes(id)) layout = openPane(layout, id, false);
   return layout;
 }

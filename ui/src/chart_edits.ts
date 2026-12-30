@@ -6,7 +6,7 @@ type PixelPoint = { x: number; y: number };
 export type { PixelPoint as Px };
 export type Rule = {
   at: (pixel: number) => unknown;
-  px: (value: unknown) => number;
+  toPixel: (value: unknown) => number;
   log: boolean;
 };
 export type Frame = { xref: string; yref: string; x: Rule; y: Rule };
@@ -46,7 +46,7 @@ export const axisNamed = (spec: ChartSpec, axis: string, text: string): ChartSpe
     [axis]: { ...axisOf(spec, axis), title: titleWith(axisOf(spec, axis).title, text) },
   });
 
-export function ranged(
+export function withAxisRange(
   spec: ChartSpec,
   axis: string,
   ends: readonly [number, number] | null,
@@ -79,8 +79,8 @@ function rescaledNotes(spec: ChartSpec, axis: string, type: "linear" | "log"): P
   );
 }
 
-export function scaled(spec: ChartSpec, axis: string, type: "linear" | "log"): ChartSpec {
-  const unranged: ChartSpec = ranged(spec, axis, null, false);
+export function withAxisScale(spec: ChartSpec, axis: string, type: "linear" | "log"): ChartSpec {
+  const unranged: ChartSpec = withAxisRange(spec, axis, null, false);
   const notes: PlotlyObject[] = rescaledNotes(spec, axis, type);
   return withLayout(unranged, {
     [axis]: { ...axisOf(unranged, axis), type },
@@ -172,7 +172,7 @@ export function drawnAs(
 }
 export const isHidden = (spec: ChartSpec, index: number): boolean =>
   spec.data[index].visible === "legendonly";
-export const hidden = (spec: ChartSpec, index: number, isOff: boolean): ChartSpec =>
+export const withTraceHidden = (spec: ChartSpec, index: number, isOff: boolean): ChartSpec =>
   withTrace(spec, index, { visible: isOff ? "legendonly" : true });
 
 export const legendAt = (spec: ChartSpec, x: number, y: number): ChartSpec => {
@@ -184,7 +184,7 @@ const HUMAN_SHAPE_NAME: string = "note";
 const shapeValue = (rule: Rule, pixel: number): unknown =>
   rule.log ? 10 ** Number(rule.at(pixel)) : rule.at(pixel);
 const shapePixel = (rule: Rule, value: unknown): number =>
-  rule.px(rule.log ? Math.log10(Number(value)) : value);
+  rule.toPixel(rule.log ? Math.log10(Number(value)) : value);
 const pathSafeValue = (value: unknown): string => String(value).replace(" ", "_");
 
 const pathOf = (frame: Frame, points: readonly PixelPoint[]): string =>
@@ -265,7 +265,7 @@ function shapeMark(pen: Pen, { points, frame }: Stroke, { start, end }: Ends): P
   };
 }
 
-export function marked(
+export function withMark(
   spec: ChartSpec,
   pen: Pen,
   points: readonly PixelPoint[],
@@ -324,13 +324,15 @@ export const markColoured = (spec: ChartSpec, handle: MarkAt, color: string): Ch
 type TailAxis = { reference: unknown; value: unknown; rule: Rule; head: number; usual: number };
 
 const tailPixel = ({ reference, value, rule, head, usual }: TailAxis): number =>
-  reference === undefined || reference === "pixel" ? head + Number(value ?? usual) : rule.px(value);
+  reference === undefined || reference === "pixel"
+    ? head + Number(value ?? usual)
+    : rule.toPixel(value);
 
 function annotationOutline(mark: PlotlyObject, frame: Frame): PixelPoint[] {
   if (mark.showarrow === false) return [];
   const head: PixelPoint = {
-    x: frame.x.px(mark.x) + Number(mark.xshift ?? 0),
-    y: frame.y.px(mark.y) - Number(mark.yshift ?? 0),
+    x: frame.x.toPixel(mark.x) + Number(mark.xshift ?? 0),
+    y: frame.y.toPixel(mark.y) - Number(mark.yshift ?? 0),
   };
   const tail: PixelPoint = {
     x: tailPixel({
@@ -402,7 +404,8 @@ export const farFrom = (point: PixelPoint, line: readonly PixelPoint[]): number 
     );
 
 function movedAnnotation(mark: PlotlyObject, drag: PixelPoint, frame: Frame): PlotlyObject {
-  const shifted = (rule: Rule, value: unknown, by: number): unknown => rule.at(rule.px(value) + by);
+  const shifted = (rule: Rule, value: unknown, by: number): unknown =>
+    rule.at(rule.toPixel(value) + by);
   return {
     x: shifted(frame.x, mark.x, drag.x),
     y: shifted(frame.y, mark.y, drag.y),

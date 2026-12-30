@@ -7,19 +7,19 @@ type ChangedFileOpener = (file: string) => void;
 type FileOpener = (spot: Spot) => void;
 
 const OpenFigureContext = createContext<FigureOpener | null>(null);
-export const OpenFigure: Provider<FigureOpener | null> = OpenFigureContext.Provider;
+export const OpenFigureProvider: Provider<FigureOpener | null> = OpenFigureContext.Provider;
 export const useOpenFigure = (): FigureOpener | null => useContext(OpenFigureContext);
 
 const OpenChangedFileContext = createContext<ChangedFileOpener>((): void => {});
-export const OpenChangedFile: Provider<ChangedFileOpener> = OpenChangedFileContext.Provider;
+export const OpenChangedFileProvider: Provider<ChangedFileOpener> = OpenChangedFileContext.Provider;
 export const useOpenChangedFile = (): ChangedFileOpener => useContext(OpenChangedFileContext);
 
 const OpenFileContext = createContext<FileOpener | null>(null);
-export const OpenFile: Provider<FileOpener | null> = OpenFileContext.Provider;
+export const OpenFileProvider: Provider<FileOpener | null> = OpenFileContext.Provider;
 export const useOpenFile = (): FileOpener | null => useContext(OpenFileContext);
 
 const RepoRootContext = createContext("");
-export const RepoRoot: Provider<string> = RepoRootContext.Provider;
+export const RepoRootProvider: Provider<string> = RepoRootContext.Provider;
 export const useRepoRoot = (): string => useContext(RepoRootContext);
 
 export const useRel = (): ((path: string) => string) => {

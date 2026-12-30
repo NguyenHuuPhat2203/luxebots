@@ -1,13 +1,13 @@
 import { type Dispatch, type SetStateAction, useCallback, useMemo, useState } from "react";
-import type { Asked } from "./components/Branches.tsx";
+import type { NewBranchRequest } from "./components/Branches.tsx";
 import type { GitTab } from "./components/GitPane.tsx";
 import type { Workspace } from "./useWorkspace";
 
 export type GitPaneState = {
   gitTab: GitTab;
   setGitTab: Dispatch<SetStateAction<GitTab>>;
-  asked: Asked;
-  setAsked: Dispatch<SetStateAction<Asked>>;
+  asked: NewBranchRequest;
+  setAsked: Dispatch<SetStateAction<NewBranchRequest>>;
   commit: string;
   setCommit: Dispatch<SetStateAction<string>>;
   changedFile: string | null | undefined;
@@ -31,7 +31,7 @@ function useChangedFiles(chat: string): ChangedFiles {
 
 export function useGitPaneState({ nav, show, channel, tabs, panes }: Workspace): GitPaneState {
   const [gitTab, setGitTab] = useState<GitTab>("changes");
-  const [asked, setAsked] = useState<Asked>(null);
+  const [asked, setAsked] = useState<NewBranchRequest>(null);
   const [commit, setCommit] = useState("");
   const changed = useChangedFiles(nav.selected);
   const { setChangedFile } = changed;

@@ -240,12 +240,12 @@ export class HumanMemory {
     return this.store.transaction(() => this.facts.humanClose(fact, why));
   }
 
-  keep(fact: number): string {
+  declineRetirement(fact: number): string {
     const kept: boolean = this.store.transaction(() => this.facts.declineRetirement(fact));
     return kept ? `#${fact} stays` : `#${fact} is not waiting to be retired`;
   }
 
-  rm(fact: number): WriteOutcome {
+  deleteFact(fact: number): WriteOutcome {
     return this.store.transaction(() => {
       if (!this.facts.has(fact)) return { id: null, done: false, text: `no fact #${fact}` };
       this.facts.erase(fact);

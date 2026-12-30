@@ -12,9 +12,10 @@ export const memory = (bytes: number): string =>
 export const percent = (value: number): string =>
   value > 0 && value < 1 ? "<1%" : `${Math.round(value)}%`;
 
-export function memoryHog(usage: UsageBody): { name: string; ram: number } | null {
-  if (usage.free >= usage.total / LOW_FREE_SHARE_DIVISOR) return null;
+export function memoryHog(usage: UsageBody): { name: string; ramBytes: number } | null {
+  if (usage.freeBytes >= usage.totalBytes / LOW_FREE_SHARE_DIVISOR) return null;
   return (
-    usage.rows.find((row) => row.name !== "Claude Code" && row.ram >= BYTES_PER_GIGABYTE) ?? null
+    usage.rows.find((row) => row.name !== "Claude Code" && row.ramBytes >= BYTES_PER_GIGABYTE) ??
+    null
   );
 }

@@ -22,8 +22,9 @@ import {
   ALIASES,
   asBugKind,
   asRole,
-  asVerify,
+  asVerifier,
   BugKind,
+  type CacheTtl,
   CODER_ROLES,
   canWriteOrRun,
   DEFAULT_TASK_MODEL,
@@ -32,10 +33,9 @@ import {
   newChangeset,
   newSandboxPolicy,
   newSubagent,
-  planFromDict,
+  parsePlan,
   Role,
   type SandboxPolicy,
-  type Ttl,
   Verifier,
 } from "../core/domain.ts";
 import { sleep, untilAborted } from "../std/aio.ts";
@@ -100,11 +100,11 @@ export function personaPrompt(name: string): string {
 
 export class AgentError extends Error {
   override name = "AgentError";
-  readonly cost: number;
+  readonly costUsd: number;
 
   constructor(who: string, message: string, costUsd = 0) {
     super(`${who}: ${message}`);
-    this.cost = costUsd;
+    this.costUsd = costUsd;
   }
 }
 
@@ -151,12 +151,12 @@ export interface AgentOptions {
   isolated?: boolean;
   denied?: readonly string[];
   web?: BrainRequest["web"];
-  cacheTtl?: Ttl | null;
+  cacheTtl?: CacheTtl | null;
   hooks?: RunHooks;
   copy?: SessionFork | null;
   onSession?: ((session: string, tail: string | null) => void) | null;
-  idleS?: number;
-  runS?: number;
+  idleSeconds?: number;
+  maxRunSeconds?: number;
   now?: () => number;
 }
 
@@ -190,11 +190,14 @@ interface Equipment {
 function lentEquipment(own: Omit<Equipment, "note">, kit: Toolkit | null): Equipment {
   if (kit === null) return { ...own, note: "" };
   const standInsByName = new Map(kit.functions.map((tool) => [tool.name, tool]));
-  const lentTools = kit.lend(own.tools);
+  const lentTools = kit.lentNames(own.tools);
   return {
     tools: lentTools.filter((name) => !standInsByName.has(name)),
     functions: [...lentTools.flatMap((name) => standInsByName.get(name) ?? []), ...own.functions],
-    subagents: own.subagents.map((subagent) => ({ ...subagent, tools: kit.lend(subagent.tools) })),
+    subagents: own.subagents.map((subagent) => ({
+      ...subagent,
+      tools: kit.lentNames(subagent.tools),
+    })),
     note: kit.note,
   };
 }
@@ -246,15 +249,15 @@ function limitsFor(options: AgentOptions): Limits {
   return {
     maxCalls: options.maxCalls ?? SPEND_LIMITS.default.maxCalls,
     maxBudgetUsd: options.maxBudgetUsd ?? SPEND_LIMITS.default.maxBudgetUsd,
-    idleSeconds: options.idleS ?? DEFAULT_IDLE_SECONDS,
-    maxRunSeconds: options.runS ?? DEFAULT_MAX_RUN_SECONDS,
+    idleSeconds: options.idleSeconds ?? DEFAULT_IDLE_SECONDS,
+    maxRunSeconds: options.maxRunSeconds ?? DEFAULT_MAX_RUN_SECONDS,
     now: options.now ?? ((): number => performance.now() / MS_PER_SECOND),
   };
 }
 
 export interface AgentOutcome<T> {
   readonly output: T;
-  readonly cost: number;
+  readonly costUsd: number;
   readonly usage: Partial<Usage>;
 }
 
@@ -350,7 +353,7 @@ export abstract class Agent<T> {
   private readonly limits: Limits;
   private readonly afterEdits: readonly string[];
   private readonly web: BrainRequest["web"];
-  private readonly cacheTtl: Ttl | null;
+  private readonly cacheTtl: CacheTtl | null;
   private readonly hooks: RunHooks;
   private readonly copy: SessionFork | null;
   private readonly onSession: AgentOptions["onSession"];
@@ -408,7 +411,7 @@ export abstract class Agent<T> {
   }
 
   protected done(result: BrainResult, output: T = this.parse(result)): AgentOutcome<T> {
-    return { output, cost: result.costUsd, usage: result.usage };
+    return { output, costUsd: result.costUsd, usage: result.usage };
   }
 
   protected async runOnce(
@@ -535,7 +538,7 @@ const RECORDS =
   " what a human rejected there.";
 
 function criterionOf(record: ModelRecord): FeatureSpec["acceptanceCriteria"][number] {
-  return { text: textAt(record, "text"), verify: asVerify(textAt(record, "verify")) };
+  return { text: textAt(record, "text"), verify: asVerifier(textAt(record, "verify")) };
 }
 
 function questionOf(record: ModelRecord): FeatureSpec["questions"][number] {
@@ -785,7 +788,7 @@ export class TechLeadAgent extends Agent<Plan> {
   parse(result: BrainResult): Plan {
     const plan = recordOf(result.structured, "the plan");
     try {
-      return planFromDict(plan);
+      return parsePlan(plan);
     } catch (error) {
       if (!(error instanceof InvalidValueError)) throw error;
       throw new InvalidValueError(`invalid plan: ${error.message}`);

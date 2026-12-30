@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState, type ChangeEvent } from "react";
-import type { Chat, FeatureSummary, Hit } from "../../../src/core/wire.ts";
+import type { Chat, FeatureSummary, SearchHit } from "../../../src/core/wire.ts";
 import { request } from "../api.ts";
 import { timeAgo, useDismiss } from "../shared.tsx";
 import Icon from "./Icon.tsx";
@@ -19,12 +19,16 @@ function highlightMatch(text: string, query: string): ReactNode {
   );
 }
 
-function hitChat(hit: Hit, features: readonly FeatureSummary[]): string {
+function hitChat(hit: SearchHit, features: readonly FeatureSummary[]): string {
   if (hit.channel === "" || hit.channel.includes(":")) return hit.channel;
   return features.find((feature) => feature.id === hit.channel)?.chat ?? "";
 }
 
-function hitSource(hit: Hit, chats: readonly Chat[], features: readonly FeatureSummary[]): string {
+function hitSource(
+  hit: SearchHit,
+  chats: readonly Chat[],
+  features: readonly FeatureSummary[],
+): string {
   const feature = features.find((candidate) => candidate.id === hit.channel);
   const title = feature
     ? feature.title || feature.id
@@ -32,8 +36,8 @@ function hitSource(hit: Hit, chats: readonly Chat[], features: readonly FeatureS
   return [title, hit.role].filter(Boolean).join(" · ");
 }
 
-function useSearchHits(query: string): Hit[] {
-  const [hits, setHits] = useState<Hit[]>([]);
+function useSearchHits(query: string): SearchHit[] {
+  const [hits, setHits] = useState<SearchHit[]>([]);
   useEffect(() => {
     const text = query.trim();
     if (text.length < MIN_QUERY_CHARS) {
@@ -42,7 +46,7 @@ function useSearchHits(query: string): Hit[] {
     }
     let isStale = false;
     const timer = setTimeout(async (): Promise<void> => {
-      const reply = await request<Hit[]>(`/api/search?q=${encodeURIComponent(text)}`);
+      const reply = await request<SearchHit[]>(`/api/search?q=${encodeURIComponent(text)}`);
       if (reply.ok && !isStale) setHits(reply.body);
     }, SEARCH_DELAY_MS);
     return (): void => {
@@ -57,14 +61,14 @@ type SearchProps = {
   chats: Chat[];
   features: FeatureSummary[];
   open: (chat: string, id: number) => void;
-  ping: object | null;
+  openRequest: object | null;
 };
 
 export default function Search({
   chats,
   features,
   open: openHit,
-  ping: openRequest,
+  openRequest,
 }: SearchProps): ReactNode {
   const [isShown, setShown] = useState(false);
   const [query, setQuery] = useState("");

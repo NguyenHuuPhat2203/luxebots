@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Role } from "../src/core/domain.ts";
 import { type Decision, Feature, State } from "../src/orchestrator/state.ts";
-import { compute, scorecard } from "../src/reports/stats.ts";
+import { computeScorecard, scorecard } from "../src/reports/stats.ts";
 
 const human = (taskId: string, role?: Role): Decision => ({
   gate: "change",
   taskId,
   approved: true,
   reason: "",
-  by: "human",
+  passedBy: "human",
   ...(role && { role }),
 });
 
@@ -19,7 +19,7 @@ test("test_the_median_the_coder_and_the_first_answers_of_a_features_gates", () =
     ["a", [0, 1000]],
     ["b", [0, 2001]],
   ]);
-  assert.equal(compute(features, spans)?.deployedMeans?.medianS, 1500.5);
+  assert.equal(computeScorecard(features, spans)?.deployedMeans?.medianS, 1500.5);
   assert.ok(scorecard(features, spans).includes(" 25 min from request to deploy (median)"));
   {
     const spans = new Map<string, [number, number]>([["a", [0, 60]]]);
@@ -36,7 +36,7 @@ test("test_the_median_the_coder_and_the_first_answers_of_a_features_gates", () =
     const spans = new Map<string, [number, number]>([["a", [0, 60]]]);
     const feature = new Feature("a", { decisions: [decision("zeta"), decision("alpha")] });
     assert.deepEqual(
-      compute([feature], spans)?.firstAnswers.map((a) => a.gate),
+      computeScorecard([feature], spans)?.firstAnswers.map((a) => a.gate),
       ["alpha", "zeta"],
     );
   }

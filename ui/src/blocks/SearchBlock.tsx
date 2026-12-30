@@ -9,8 +9,8 @@ import {
   splitLines,
   type ToolBlock,
   type TreeRow,
-  target,
-  traceInput,
+  targetOf,
+  resultFacts,
   treeRows,
 } from "../blocks.ts";
 import { Path } from "../components/Path.tsx";
@@ -43,10 +43,10 @@ function found(block: ToolBlock): Found {
 }
 
 function headParts(block: ToolBlock, where: string, { groups, matched }: Found): ReactNode[] {
-  const facts = traceInput(block.result);
+  const facts = resultFacts(block.result);
   const isGrep = block.tool === "Grep";
   const args = argsOfBlock(block);
-  const pattern = target(block.tool, args) || block.use?.text.split("\n")[0] || "";
+  const pattern = targetOf(block.tool, args) || block.use?.text.split("\n")[0] || "";
   const files = facts.files ?? groups.length;
   const hits = facts.matches ?? (matched || files);
   const hasStats = block.result && block.state !== "failed";
@@ -86,7 +86,7 @@ export default function Search({ b: block }: { b: ToolBlock }): ReactNode {
   const result = found(block);
   const limits = block.tool === "Grep" ? GREP_ROWS : GLOB_ROWS;
   const { rows, hidden } = treeRows(result.groups, open ? limits.open : limits.fold);
-  const totalLines = traceInput(block.result).totalLines;
+  const totalLines = resultFacts(block.result).totalLines;
   const lost = open && totalLines !== undefined ? totalLines - splitLines(text).length : 0;
   return (
     <Plain state={block.state} head={joinWithDashes(headParts(block, where, result))}>

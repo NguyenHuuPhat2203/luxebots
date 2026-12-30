@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PdfSpot } from "../../src/core/wire.ts";
-import type { PdfChat } from "./components/PdfFile.tsx";
+import type { PdfChatPort } from "./components/PdfFile.tsx";
 import type { Pic } from "./composer.ts";
 import type { Spot } from "./file_tree.ts";
 import type { Box } from "./pdf_layout.ts";
@@ -19,7 +19,7 @@ export type FreshPick = {
 };
 
 export type PdfQuestionsOptions = {
-  readonly talk: PdfChat;
+  readonly talk: PdfChatPort;
   readonly chat: string;
   readonly file: string;
   readonly pdf: Doc | null;
@@ -39,10 +39,10 @@ export type PdfQuestions = {
 
 export function usePdfQuestions(options: PdfQuestionsOptions): PdfQuestions {
   const { talk, chat, file, pdf, sizes, open, setOpen } = options;
-  const { msgs, queue, runs } = talk;
+  const { messages, queue, runs } = talk;
   const threads = useMemo(
-    () => threadsOf(msgs, queue, chat, file, runs),
-    [msgs, queue, chat, file, runs],
+    () => threadsOf(messages, queue, chat, file, runs),
+    [messages, queue, chat, file, runs],
   );
   const current = threads.find((thread) => thread.spot.thread === open?.thread);
   const [fresh, setFresh] = useState<FreshPick | null>(null);

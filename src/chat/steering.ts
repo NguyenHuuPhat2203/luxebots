@@ -136,13 +136,13 @@ export class Steering {
     return true;
   }
 
-  word(chat: string, text: string): void {
+  noteOrOwe(chat: string, text: string): void {
     if (!this.note(chat, text)) {
       this.owedNotes.set(chat, [...(this.owedNotes.get(chat) ?? []), text]);
     }
   }
 
-  owed(chat: string): string {
+  takeOwedNotes(chat: string): string {
     const notes = this.owedNotes.get(chat) ?? [];
     this.owedNotes.delete(chat);
     return notes.join("\n");

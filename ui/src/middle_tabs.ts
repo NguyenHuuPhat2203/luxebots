@@ -15,7 +15,7 @@ export const fileTab = (file: string): string => `file:${file}`;
 
 export function openFile(tabs: readonly Tab[], file: string, loose: boolean): Tab[] {
   const id = fileTab(file);
-  if (tabs.some((tab) => tab.id === id)) return loose ? [...tabs] : keep(tabs, id);
+  if (tabs.some((tab) => tab.id === id)) return loose ? [...tabs] : keepTab(tabs, id);
   const opened: Tab = { kind: "file", id, file, ...(loose ? { loose } : {}) };
   const looseIndex = loose ? tabs.findIndex((tab) => tab.kind === "file" && tab.loose) : -1;
   return looseIndex < 0 ? [...tabs, opened] : tabs.with(looseIndex, opened);
@@ -30,7 +30,7 @@ export function openFigure(tabs: readonly Tab[], url: string, title?: string): T
   return index < 0 ? [...tabs, figure] : tabs.with(index, figure);
 }
 
-export const keep = (tabs: readonly Tab[], id: string): Tab[] =>
+export const keepTab = (tabs: readonly Tab[], id: string): Tab[] =>
   tabs.map((tab) =>
     tab.id === id && tab.kind === "file" && tab.loose ? { ...tab, loose: false } : tab,
   );
@@ -51,7 +51,7 @@ export const renamed = (tabs: readonly Tab[], file: string, newFile: string): Ta
   );
 };
 
-export function after(tabs: readonly Tab[], id: string): string {
+export function tabAfterClosing(tabs: readonly Tab[], id: string): string {
   const index = tabs.findIndex((tab) => tab.id === id);
   return (tabs[index + 1] ?? tabs[index - 1])?.id ?? CHAT;
 }

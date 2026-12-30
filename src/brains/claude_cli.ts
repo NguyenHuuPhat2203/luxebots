@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { hourly, older, versionIn } from "../core/release.ts";
+import { hourlyLookup, isOlderVersion, versionIn } from "../core/release.ts";
 import type { ClaudeCodeView } from "../core/wire.ts";
 import { isFile, which } from "../std/compat.ts";
 import { runToEnd } from "../std/proc.ts";
@@ -75,10 +75,10 @@ export class ClaudeCli {
     this.env = options.env ?? ((): Record<string, string> => ({}));
     this.find = options.find ?? findClaude;
     this.run = options.run ?? runToEnd;
-    this.stable = hourly(STABLE_RELEASE_URL, options.fetchFn);
+    this.stable = hourlyLookup(STABLE_RELEASE_URL, options.fetchFn);
   }
 
-  bin(): string {
+  programPath(): string {
     const program: string | null = this.locate();
     if (program === null) throw new Error(missingMessage());
     return program;
@@ -105,22 +105,22 @@ export class ClaudeCli {
       path: program ?? "",
       version,
       problem: problem?.text ?? null,
-      newer: version !== null && stable !== null && older(version, stable) ? stable : null,
+      newer: version !== null && stable !== null && isOlderVersion(version, stable) ? stable : null,
     };
   }
 
   async update(): Promise<string> {
-    const program: string = this.bin();
+    const program: string = this.programPath();
     if (this.isUpdating) throw new Error("Claude Code is being updated already");
     this.isUpdating = true;
     try {
       const before: string | null = await this.version();
-      const { code, output } = await this.run(program, ["update"], {
+      const { exitCode, output } = await this.run(program, ["update"], {
         env: hostEnv(),
-        ms: UPDATE_TIMEOUT_MS,
+        timeoutMs: UPDATE_TIMEOUT_MS,
       });
       const said: string = output.trim().slice(-UPDATE_OUTPUT_TAIL_CHARS);
-      if (code !== 0) throw new Error(`claude update exited with code ${code}: ${said}`);
+      if (exitCode !== 0) throw new Error(`claude update exited with code ${exitCode}: ${said}`);
       const after: string | null = await this.version();
       return before === after ? said : `Claude Code updated: ${before ?? "?"} → ${after ?? "?"}`;
     } finally {
@@ -152,11 +152,11 @@ export class ClaudeCli {
   private async askVersion(program: string): Promise<string | null> {
     try {
       const env: NodeJS.ProcessEnv = { ...process.env, ...this.env() };
-      const { code, output } = await this.run(program, ["--version"], {
+      const { exitCode, output } = await this.run(program, ["--version"], {
         env,
-        ms: VERSION_TIMEOUT_MS,
+        timeoutMs: VERSION_TIMEOUT_MS,
       });
-      return code === 0 ? versionIn(output) : null;
+      return exitCode === 0 ? versionIn(output) : null;
     } catch {
       return null;
     }
@@ -164,7 +164,7 @@ export class ClaudeCli {
 }
 
 function tooOld(version: string | null): ClaudeProblem | null {
-  if (version === null || !older(version, MIN_CLAUDE)) return null;
+  if (version === null || !isOlderVersion(version, MIN_CLAUDE)) return null;
   return {
     reason: "too_old",
     text: `Claude Code ${version} is too old for this luxebots, which needs ${MIN_CLAUDE} or later: type /update`,

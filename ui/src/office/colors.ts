@@ -1,4 +1,4 @@
-export function hash(name: string): number {
+export function nameHash(name: string): number {
   let value = 0;
   for (const character of name) value = (value * 31 + character.charCodeAt(0)) >>> 0;
   return value;
@@ -33,9 +33,9 @@ const FREE_HUE_COUNT = SKIPPED_HUES_ASCENDING.reduce(
   360,
 );
 
-export function colorFor(name: string): string {
+export function colorOf(name: string): string {
   if (ROLE_COLOR[name]) return ROLE_COLOR[name];
-  let hue = hash(name) % FREE_HUE_COUNT;
+  let hue = nameHash(name) % FREE_HUE_COUNT;
   for (const { start, end } of SKIPPED_HUES_ASCENDING) if (hue >= start) hue += end - start;
   return `hsl(${hue}, 70%, 56%)`;
 }
@@ -66,8 +66,8 @@ const CUSTOM_SKINS = ["#f8d5b9", "#eebd99", "#d49b6d", "#b07850"];
 const CUSTOM_HAIRS = ["#2c2e3a", "#5a4033", "#b5562b", "#e2b04a", "#8a8f99"];
 const CUSTOM_STYLES = ["short", "long", "bun", "curly"] as const;
 
-export function lookFor(name: string): Look {
-  const hashed = hash(name);
+export function lookOf(name: string): Look {
+  const hashed = nameHash(name);
   return (
     ROLE_LOOK[name] ?? {
       skin: CUSTOM_SKINS[hashed % CUSTOM_SKINS.length],
@@ -77,6 +77,6 @@ export function lookFor(name: string): Look {
   );
 }
 
-export function faceFile(name: string): string {
-  return Object.hasOwn(ROLE_LOOK, name) ? name : lookFor(name).style;
+export function faceFileOf(name: string): string {
+  return Object.hasOwn(ROLE_LOOK, name) ? name : lookOf(name).style;
 }

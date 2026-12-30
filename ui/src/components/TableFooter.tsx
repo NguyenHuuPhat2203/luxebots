@@ -1,5 +1,5 @@
 import type { KeyboardEvent, ReactNode } from "react";
-import { PAGE, pageOf, WIDE } from "../table_page.ts";
+import { ROWS_PER_PAGE, pageOf, MAX_COLUMNS } from "../table_page.ts";
 import type { ShownTable } from "../useTablePage.ts";
 import { formatCount } from "./ColumnHolds.tsx";
 import Icon from "./Icon.tsx";
@@ -26,7 +26,7 @@ function Pager({ from, total, onGo }: PagerProps): ReactNode {
         title="The rows before"
         aria-label="The rows before"
         disabled={from === 0}
-        onClick={(): void => onGo(from - PAGE)}
+        onClick={(): void => onGo(from - ROWS_PER_PAGE)}
       >
         <Icon name="chevron-left" />
       </button>
@@ -35,8 +35,8 @@ function Pager({ from, total, onGo }: PagerProps): ReactNode {
         className="ib"
         title="The rows after"
         aria-label="The rows after"
-        disabled={from + PAGE >= total}
-        onClick={(): void => onGo(from + PAGE)}
+        disabled={from + ROWS_PER_PAGE >= total}
+        onClick={(): void => onGo(from + ROWS_PER_PAGE)}
       >
         <Icon name="chevron-right" />
       </button>
@@ -54,9 +54,9 @@ export function TableFooter({ table, from, onGo }: TableFooterProps): ReactNode 
       <span>
         {total === 0 ? "No rows" : range}
         {`, ${formatCount(table.columns.length)} columns`}
-        {table.columns.length > WIDE && `, the first ${WIDE} shown`}
+        {table.columns.length > MAX_COLUMNS && `, the first ${MAX_COLUMNS} shown`}
       </span>
-      {total > PAGE && <Pager from={from} total={total} onGo={onGo} />}
+      {total > ROWS_PER_PAGE && <Pager from={from} total={total} onGo={onGo} />}
     </div>
   );
 }

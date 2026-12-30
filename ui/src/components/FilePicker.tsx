@@ -9,11 +9,16 @@ const optionProps = (isChosen: boolean): AriaAttributes & { role: "option" } => 
 type FilePickerProps = {
   id: string;
   files: string[];
-  cur: number;
-  pick: (path: string) => void;
+  chosenIndex: number;
+  onPick: (path: string) => void;
 };
 
-export default function FilePicker({ id, files, cur: chosen, pick }: FilePickerProps): ReactNode {
+export default function FilePicker({
+  id,
+  files,
+  chosenIndex: chosen,
+  onPick,
+}: FilePickerProps): ReactNode {
   return (
     <ul className="palette files" {...LISTBOX} id={id} aria-label="Files">
       {files.map((file: string, index: number) => (
@@ -25,7 +30,7 @@ export default function FilePicker({ id, files, cur: chosen, pick }: FilePickerP
           className={index === chosen ? "cur" : ""}
           onMouseDown={(event: MouseEvent): void => {
             event.preventDefault();
-            pick(file);
+            onPick(file);
           }}
         >
           <Icon name="file-search" />

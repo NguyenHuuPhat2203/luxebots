@@ -6,18 +6,18 @@ import {
   dropSteer,
   EMPTY_QUEUE,
   giveBack,
+  markSteerReached,
+  markWithdrawFailed,
+  markWithdrawing,
   type Queue,
   type Queued,
-  reached,
-  released,
   sendSteer,
-  taking,
 } from "../../ui/src/dock.ts";
 import {
   deliver,
   dequeue,
   followUp,
-  type Ports,
+  type SendDependencies,
   sendDraft,
   sendNext,
   stop,
@@ -33,17 +33,17 @@ const refused = (error: string): CallResult<never> => ({ ok: false, error, statu
 type Answering = (url: string) => CallResult<unknown> | Promise<CallResult<unknown>>;
 type Post = { url: string; body: Record<string, unknown> };
 type Harness = {
-  ports: Ports;
+  ports: SendDependencies;
   log: string[];
   given: Queued[][];
   posts: Post[];
   queue: () => Queue;
 };
-type QueueUnderTest = { ops: Ports["queue"]; queue: () => Queue };
+type QueueUnderTest = { ops: SendDependencies["queue"]; queue: () => Queue };
 
 function queueUnderTest(): QueueUnderTest {
   let queue: Queue = EMPTY_QUEUE;
-  const ops: Ports["queue"] = {
+  const ops: SendDependencies["queue"] = {
     now: (): Queue => queue,
     steer: (_: string, message: Queued): void => {
       queue = sendSteer(queue, message);
@@ -52,13 +52,13 @@ function queueUnderTest(): QueueUnderTest {
       queue = dropSteer(queue, id);
     },
     reached: (_: string, id: string): void => {
-      queue = reached(queue, id);
+      queue = markSteerReached(queue, id);
     },
     taking: (_: string, id: string): void => {
-      queue = taking(queue, id);
+      queue = markWithdrawing(queue, id);
     },
     released: (_: string, id: string): void => {
-      queue = released(queue, id);
+      queue = markWithdrawFailed(queue, id);
     },
     giveBack: (
       _: string,
@@ -80,7 +80,7 @@ function rig(answer: Answering): Harness {
   const given: Queued[][] = [];
   const posts: Post[] = [];
   let ids = 0;
-  const ports: Ports = {
+  const ports: SendDependencies = {
     post: async (url: string, body: unknown) => {
       posts.push({ url, body: body as Record<string, unknown> });
       log.push(`post ${url}`);

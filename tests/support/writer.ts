@@ -11,14 +11,14 @@ import { CHECKS_FILE } from "../../src/core/flow.ts";
 import { Orchestrator } from "../../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../../src/orchestrator/store.ts";
 import { untilAborted } from "../../src/std/aio.ts";
-import { lobbyDeps, newLobby, tmpDir } from "./helpers.ts";
+import { lobbyDependencies, newLobby, temporaryFolder } from "./helpers.ts";
 import { ROUTE } from "./scripts.ts";
 
 export const CHAT: string = "web:1";
 export const nodeCommandJson = (code: string): string =>
   JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", code]);
-export const GREEN: string = `[checks.tests]\nrun = ${nodeCommandJson("0")}\n`;
-export const AUTO: string = `auto_approve_change = true\n${GREEN}`;
+export const PASSING_CHECKS_TOML: string = `[checks.tests]\nrun = ${nodeCommandJson("0")}\n`;
+export const AUTO_APPROVE_TOML: string = `auto_approve_change = true\n${PASSING_CHECKS_TOML}`;
 
 export interface Shell {
   run?: () => void;
@@ -95,32 +95,39 @@ export interface WriterLobby {
   repo: string;
   brain: ScriptedWriter;
   human: FakeChatHumans;
-  orch: Orchestrator;
+  orchestrator: Orchestrator;
   changes: Changes;
   approvals: Approvals;
   lobby: Lobby;
   turn: (files: Record<string, string>, cost?: number, text?: string) => Promise<void>;
   put: (relativePath: string, text: string) => void;
   read: (relativePath: string) => string;
-  db: string;
+  database: string;
   state: string;
 }
 
 export function writerLobby(toml: string = "", memory: ChangeMemory | null = null): WriterLobby {
-  const temporary = tmpDir();
+  const temporary = temporaryFolder();
   const repo = path.join(temporary, "repo");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   if (toml) writeFileSync(path.join(repo, CHECKS_FILE), toml, "utf-8");
   const brain = new ScriptedWriter(repo);
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const orchestrator = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const orchestrator = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    {},
+    lobbyDependencies(),
+  );
   const database = path.join(temporary, "events.db");
   const state = path.join(temporary, "state");
   const changes = new Changes(database, state, repo, human, memory);
   const approvals = new Approvals(human);
   const lobby = newLobby(orchestrator, brain, sessions, human, {
-    ...lobbyDeps(),
+    ...lobbyDependencies(),
     cwd: repo,
     changes,
     approvals,
@@ -145,14 +152,14 @@ export function writerLobby(toml: string = "", memory: ChangeMemory | null = nul
     repo,
     brain,
     human,
-    orch: orchestrator,
+    orchestrator: orchestrator,
     changes,
     approvals,
     lobby,
     turn,
     put,
     read,
-    db: database,
+    database: database,
     state,
   };
 }

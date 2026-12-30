@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChannelMessage, Chat, QueueCard, QueueView } from "../../src/core/wire.ts";
 import {
-  abort,
+  abortTurn,
   applyQueue,
   applyTurns,
-  begin,
-  clock,
+  beginTurn,
   contextOf,
   contextPct,
   contextTip,
@@ -15,25 +14,26 @@ import {
   dropSteer,
   EMPTY_QUEUE,
   endSteers,
-  gather,
   giveBack,
+  joinDrafts,
   lastQueued,
   latestTodos,
+  markSteerReached,
+  markWithdrawFailed,
+  markWithdrawing,
   mergeQueues,
+  minutesSeconds,
   NO_TURNS,
   type Queue,
   type Queued,
   queuedOf,
-  reached,
-  released,
   repoName,
-  resync,
-  seed,
+  resyncTurns,
+  seedTurns,
   sendSteer,
   sentLines,
   shownQueue,
   showProgress,
-  taking,
 } from "../../ui/src/dock.ts";
 import { money, tokens } from "../../ui/src/format.ts";
 import type { TraceMessage } from "../../ui/src/types.ts";
@@ -57,7 +57,7 @@ const turn = (
 const chat = (id: string, running: boolean): Chat => ({
   id,
   title: id,
-  updated: 0,
+  updatedAt: 0,
   costUsd: 0,
   source: null,
   running,
@@ -88,27 +88,27 @@ test("test_turn_messages_mark_chats_running_and_a_reconnect_or_an_unseen_end_set
   }
   turnMessagesMarkAChatRunningAndKeepHowItsLastTurnEnded();
   function beginAndAbortMakeAChatBusyBeforeTheServerSaysSoAndTakeItBack(): void {
-    const turns = begin(NO_TURNS, "a");
+    const turns = beginTurn(NO_TURNS, "a");
     assert.ok(turns.running.has("a"));
-    const back = abort(turns, "a");
+    const back = abortTurn(turns, "a");
     assert.ok(!back.running.has("a"));
     assert.deepEqual(back.ended, {}, "a refused send is no turn that ended");
     assert.ok(
-      seed(turns, [chat("a", false)]).running.has("a"),
+      seedTurns(turns, [chat("a", false)]).running.has("a"),
       "the stream's word on a begun chat stands: a later chat list that says idle does not undo it",
     );
   }
   beginAndAbortMakeAChatBusyBeforeTheServerSaysSoAndTakeItBack();
   function theChatListSeedsOnlyTheChatsTheStreamHasNotSpokenOf(): void {
     const spoken = applyTurns(NO_TURNS, [turn("a", false, "done")]);
-    const turns = seed(spoken, [chat("a", true), chat("b", true), chat("c", false)]);
+    const turns = seedTurns(spoken, [chat("a", true), chat("b", true), chat("c", false)]);
     assert.deepEqual([...turns.running], ["b"]);
-    assert.equal(seed(turns, [chat("b", true)]), turns, "nothing changed: the same object");
+    assert.equal(seedTurns(turns, [chat("b", true)]), turns, "nothing changed: the same object");
   }
   theChatListSeedsOnlyTheChatsTheStreamHasNotSpokenOf();
   function aReconnectTakesTheServersListAndEndsTheChatsThatStoppedUnseenAsUnseen(): void {
     const turns = applyTurns(NO_TURNS, [turn("a", true), turn("b", true)]);
-    const settled = resync(turns, [chat("b", true), chat("c", true)]);
+    const settled = resyncTurns(turns, [chat("b", true), chat("c", true)]);
     assert.deepEqual([...settled.running].sort(), ["b", "c"]);
     assert.deepEqual(settled.ended.a, { ended: "unseen", n: 1 });
     assert.equal(settled.ended.b, undefined);
@@ -128,9 +128,9 @@ test("test_turn_messages_mark_chats_running_and_a_reconnect_or_an_unseen_end_set
   const lone = applyTurns(NO_TURNS, [turn("z", false, "failed")]);
   assert.deepEqual(lone.ended.z, { ended: "failed", n: 1 });
   assert.equal(lone.known.has("z"), true);
-  assert.equal(seed(NO_TURNS, []), NO_TURNS);
+  assert.equal(seedTurns(NO_TURNS, []), NO_TURNS);
   const busy = applyTurns(NO_TURNS, [turn("a", true), turn("b", false, "done")]);
-  const gone = resync(busy, []);
+  const gone = resyncTurns(busy, []);
   assert.deepEqual(
     [...gone.running],
     [],
@@ -138,13 +138,13 @@ test("test_turn_messages_mark_chats_running_and_a_reconnect_or_an_unseen_end_set
   );
   assert.deepEqual(gone.ended.a, { ended: "unseen", n: 1 });
   assert.deepEqual(gone.ended.b, { ended: "done", n: 1 }, "untouched");
-  assert.deepEqual(resync(gone, []).ended, gone.ended, "nothing ran: no second end");
+  assert.deepEqual(resyncTurns(gone, []).ended, gone.ended, "nothing ran: no second end");
   assert.deepEqual(
-    resync(NO_TURNS, [chat("x", false)]).running.size,
+    resyncTurns(NO_TURNS, [chat("x", false)]).running.size,
     0,
     "nothing ran and nothing runs",
   );
-  const twice = resync(
+  const twice = resyncTurns(
     applyTurns(NO_TURNS, [turn("a", true), turn("a", false), turn("a", true)]),
     [],
   );
@@ -350,10 +350,10 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
     assert.equal(showProgress([], true), false);
   }
   theLatestTopLevelTodoListAndWhenThePanelShows();
-  assert.equal(clock(0), "0:00");
-  assert.equal(clock(42.9), "0:42");
-  assert.equal(clock(125), "2:05");
-  assert.equal(clock(-3), "0:00");
+  assert.equal(minutesSeconds(0), "0:00");
+  assert.equal(minutesSeconds(42.9), "0:42");
+  assert.equal(minutesSeconds(125), "2:05");
+  assert.equal(minutesSeconds(-3), "0:00");
   function contextComesFromTheLatestDeveloperResultWithItsWindow(): void {
     const resultLine = (input: object, extra: Record<string, unknown> = {}): TraceMessage =>
       trace("result", { input, ...extra });
@@ -404,9 +404,9 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
     ["a", "b"],
     "BUG?: a limit of 0 returns every line (slice(-0))",
   );
-  assert.equal(clock(3600), "60:00", "the clock: an hour, a fraction, a missing number");
-  assert.equal(clock(59.99), "0:59");
-  assert.equal(clock(Number.NaN), "NaN:NaN", 'BUG?: a NaN time reads "NaN:NaN"');
+  assert.equal(minutesSeconds(3600), "60:00", "the clock: an hour, a fraction, a missing number");
+  assert.equal(minutesSeconds(59.99), "0:59");
+  assert.equal(minutesSeconds(Number.NaN), "NaN:NaN", 'BUG?: a NaN time reads "NaN:NaN"');
   assert.deepEqual(
     contextOf([trace("result", { input: { contextTokens: 5, contextWindow: 0 } })], ""),
     {
@@ -487,24 +487,28 @@ test("test_a_steer_shows_until_the_developer_read_it_and_alt_up_takes_back_the_l
     assert.deepEqual(lastQueued(queue), { kind: "follow", id: "f2" });
     const rest = { ...queue, follow: [] };
     assert.equal(steerOf(rest), "s2");
-    const reach = reached(rest, "s2");
+    const reach = markSteerReached(rest, "s2");
     assert.equal(
       reach.steer[1].reached,
       true,
       "a withdraw that found s2 with the developer: it stays, shown as reached, and Alt+Up goes to s1",
     );
     assert.equal(steerOf(reach), "s1");
-    assert.equal(lastQueued(reached(reach, "s1")), null);
+    assert.equal(lastQueued(markSteerReached(reach, "s1")), null);
     assert.equal(lastQueued(EMPTY_QUEUE), null);
   }
   altUpTakesTheLastFollowUpFirstThenTheLastSteerThatCanStillBeWithdrawn();
   function aSteerBeingTakenBackIsSkippedByASecondAltUpUntilTheRequestFails(): void {
     const queue = steers("s1", "s2");
-    const taken = taking(queue, "s2");
+    const taken = markWithdrawing(queue, "s2");
     assert.equal(steerOf(taken), "s1", "not s2 again: its withdraw is on its way");
-    assert.equal(lastQueued(taking(taken, "s1")), null);
-    assert.equal(steerOf(released(taken, "s2")), "s2", "no answer: it can be tried again");
-    const found = reached(taken, "s2");
+    assert.equal(lastQueued(markWithdrawing(taken, "s1")), null);
+    assert.equal(
+      steerOf(markWithdrawFailed(taken, "s2")),
+      "s2",
+      "no answer: it can be tried again",
+    );
+    const found = markSteerReached(taken, "s2");
     assert.deepEqual(
       found.steer.map((s) => [s.reached, s.taking]),
       [
@@ -516,17 +520,17 @@ test("test_a_steer_shows_until_the_developer_read_it_and_alt_up_takes_back_the_l
   }
   aSteerBeingTakenBackIsSkippedByASecondAltUpUntilTheRequestFails();
   assert.equal(
-    lastQueued(taking(EMPTY_QUEUE, "x")),
+    lastQueued(markWithdrawing(EMPTY_QUEUE, "x")),
     null,
     "edges: nothing queued, ids that are not there, the same id sent twice, taking and reaching what is not there",
   );
   assert.deepEqual(dropSteer(EMPTY_QUEUE, "x"), EMPTY_QUEUE);
   assert.deepEqual(
-    reached(steers("s1"), "nope").steer.map((s) => s.reached),
+    markSteerReached(steers("s1"), "nope").steer.map((s) => s.reached),
     [false],
   );
   assert.deepEqual(
-    released(steers("s1"), "nope").steer.map((s) => s.taking),
+    markWithdrawFailed(steers("s1"), "nope").steer.map((s) => s.taking),
     [false],
   );
   assert.deepEqual(
@@ -571,7 +575,7 @@ test("test_esc_gives_everything_back_to_the_composer_whole", () => {
       ],
       "the server gave back only s1 (the developer read s2), and its follow-ups with their images",
     );
-    assert.deepEqual(gather(out.drafts), {
+    assert.deepEqual(joinDrafts(out.drafts), {
       text: "one\n\nf1\n\nlater",
       images: [img, { ...wire, name: "image" }],
     });
@@ -616,8 +620,8 @@ test("test_esc_gives_everything_back_to_the_composer_whole", () => {
     { queue: EMPTY_QUEUE, drafts: [] },
     "edges: nothing to give back, a follow-up with several images, drafts with no words, and gathering nothing",
   );
-  assert.deepEqual(gather([]), { text: "", images: [] });
-  assert.deepEqual(gather([card("a", ""), card("b", "Tiếng Việt"), card("c", "")]), {
+  assert.deepEqual(joinDrafts([]), { text: "", images: [] });
+  assert.deepEqual(joinDrafts([card("a", ""), card("b", "Tiếng Việt"), card("c", "")]), {
     text: "Tiếng Việt",
     images: [],
   });

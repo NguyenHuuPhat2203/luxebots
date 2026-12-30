@@ -10,7 +10,9 @@ import type { Feed } from "../useFeed.ts";
 import { LeadDag } from "./Dag.tsx";
 import TeamStrip from "./TeamStrip.tsx";
 
-const Office: LazyExoticComponent<ComponentType<Pick<Feed, "subscribe" | "rate">>> = lazy(
+type OfficeInput = Pick<Feed, "subscribe"> & { rateLimit: Feed["rate"] };
+
+const Office: LazyExoticComponent<ComponentType<OfficeInput>> = lazy(
   () => import("../office/Office.tsx"),
 );
 
@@ -28,7 +30,7 @@ export default function OfficePane({ feed, view }: OfficePaneProps): ReactNode {
   return (
     <section className="stage">
       <Suspense fallback={null}>
-        <Office subscribe={subscribe} rate={rate} />
+        <Office subscribe={subscribe} rateLimit={rate} />
       </Suspense>
       <div className="hud">
         <TeamStrip activity={activity} leadBusy={leadBusy} />

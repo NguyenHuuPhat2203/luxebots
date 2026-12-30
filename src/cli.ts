@@ -136,8 +136,8 @@ function runUser(users: Users, command: UserCommand): string {
 export interface SecretDeps {
   secrets: Secrets;
   input: Readable & Partial<Pick<NodeJS.ReadStream, "isTTY" | "setRawMode">>;
-  out: Writable;
-  err: Writable;
+  output: Writable;
+  errorOutput: Writable;
 }
 
 const CANCEL_KEY: string = "\u0003";
@@ -184,18 +184,18 @@ function secretState(row: SecretRow): string {
   return `set, updated ${row.updatedAt || "-"}, verified ${row.verifiedAt ?? "-"}`;
 }
 
-function listSecrets({ secrets, out }: SecretDeps): number {
+function listSecrets({ secrets, output }: SecretDeps): number {
   const rows: SecretRow[] = secrets.list();
   const width: number = Math.max(...rows.map((row) => row.name.length));
   for (const row of rows) {
-    out.write(`${row.name.padEnd(width)}  ${row.label}: ${secretState(row)}\n`);
+    output.write(`${row.name.padEnd(width)}  ${row.label}: ${secretState(row)}\n`);
   }
   return 0;
 }
 
 function assertKnownSecret(secrets: Secrets, name: string): void {
   try {
-    secrets.known(name);
+    secrets.knownOrThrow(name);
   } catch (error) {
     throw new UsageError(errorText(error));
   }
@@ -206,17 +206,19 @@ async function setSecret(
   options: { isChecked: boolean },
   dependencies: SecretDeps,
 ): Promise<number> {
-  const { secrets, input, out, err } = dependencies;
+  const { secrets, input, output, errorOutput } = dependencies;
   assertKnownSecret(secrets, name);
   try {
-    const value: string = input.isTTY ? await promptHidden(input, err, name) : await readAll(input);
+    const value: string = input.isTTY
+      ? await promptHidden(input, errorOutput, name)
+      : await readAll(input);
     await secrets.put(name, value.trim(), { check: options.isChecked });
   } catch (error) {
-    err.write(`luxebots: ${errorText(error)}\n`);
+    errorOutput.write(`luxebots: ${errorText(error)}\n`);
     return 1;
   }
   const verified = secrets.list().find((row) => row.name === name)?.verifiedAt;
-  out.write(`${name} set${verified ? " (checked)" : ""}\n`);
+  output.write(`${name} set${verified ? " (checked)" : ""}\n`);
   return 0;
 }
 
@@ -230,8 +232,8 @@ export async function runSecret(
   if (command === "list") return listSecrets(dependencies);
   if (!name) throw new UsageError(`secret ${command} needs a name`);
   if (command === "set") return setSecret(name, { isChecked: !noCheck }, dependencies);
-  const { secrets, out } = dependencies;
-  out.write(secrets.drop(name) ? `${name} dropped\n` : `${name} was not set\n`);
+  const { secrets, output } = dependencies;
+  output.write(secrets.drop(name) ? `${name} dropped\n` : `${name} was not set\n`);
   return 0;
 }
 
@@ -317,7 +319,7 @@ async function listen(app: App, port: number): Promise<Server> {
 export interface ChatDeps {
   input: TerminalInput;
   output: Terminal;
-  err: Writable;
+  errorOutput: Writable;
   env: NodeJS.ProcessEnv;
   cwd: string;
   build: () => App;
@@ -341,7 +343,7 @@ async function probeServer(port: number, repo: string): Promise<Probe> {
   const { ApiError: ServerError, Client } = await import("./server/tui/client.ts");
   try {
     const status = await new Client(`http://127.0.0.1:${port}`, repo).status();
-    return typeof status?.repo === "string"
+    return typeof status?.project === "string"
       ? { found: "luxebots" }
       : { found: "other", error: new ServerError(0, "not luxebots") };
   } catch (error) {
@@ -393,19 +395,21 @@ async function startOwnApp(
   target: Target,
 ): Promise<Attempt | null> {
   const { port, repo } = target;
-  const { err } = dependencies;
+  const { errorOutput } = dependencies;
   const elsewhere: ServerRecord | null = args.port === undefined ? null : await liveRecord();
   if (elsewhere !== null && elsewhere.port !== args.port) {
-    err.write(`luxebots chat: this home is served on port ${elsewhere.port}: drop --port\n`);
+    errorOutput.write(
+      `luxebots chat: this home is served on port ${elsewhere.port}: drop --port\n`,
+    );
     return null;
   }
   const sealed: string | null = sealHome();
-  if (sealed) err.write(`luxebots chat: ${sealed}\n`);
+  if (sealed) errorOutput.write(`luxebots chat: ${sealed}\n`);
   await loadComposition();
   const app: App = dependencies.build();
   try {
     const own: OwnApp = { app, server: await bind(app, port, "chat") };
-    err.write(`luxebots chat: nothing answered on port ${port}: the app runs here\n`);
+    errorOutput.write(`luxebots chat: nothing answered on port ${port}: the app runs here\n`);
     return { port, own, probe: { found: "luxebots" } };
   } catch (error) {
     const other: number | null = await rivalPort(
@@ -414,7 +418,7 @@ async function startOwnApp(
       repo,
     );
     if (other === null) {
-      err.write(`luxebots chat: cannot listen on port ${port}: ${errorText(error)}\n`);
+      errorOutput.write(`luxebots chat: cannot listen on port ${port}: ${errorText(error)}\n`);
       return null;
     }
     return { port: other, own: null, probe: await probeServer(other, repo) };
@@ -444,7 +448,7 @@ async function joinApp(
       : { port, own: null, probe };
   if (attempt === null) return null;
   if (attempt.probe.found !== "luxebots") {
-    dependencies.err.write(unreachableLine(attempt.port, attempt.probe));
+    dependencies.errorOutput.write(unreachableLine(attempt.port, attempt.probe));
     return null;
   }
   return attempt;
@@ -469,7 +473,7 @@ export async function chat(args: ChatArgs, dependencies: ChatDeps): Promise<numb
       client: new Client(`http://127.0.0.1:${joined.port}`, repo),
       input: dependencies.input,
       output: dependencies.output,
-      err: dependencies.err,
+      errorOutput: dependencies.errorOutput,
       env: dependencies.env,
       model: args.model,
       effort: args.effort,
@@ -484,7 +488,7 @@ export async function chat(args: ChatArgs, dependencies: ChatDeps): Promise<numb
 
 export function chatApp(cwd: string): Composed {
   const parts: Parts = composition().chatParts({
-    secrets: Secrets.in(homeDir()),
+    secrets: Secrets.inHome(homeDir()),
     repo: cwd,
     editorTools: editorToolsFromEnv(),
   });
@@ -511,7 +515,7 @@ function parse(argv: string[]): ParsedArgs {
 async function migratedSecrets(): Promise<Secrets> {
   const root: string = homeDir();
   migrateFieldNames(root);
-  const secrets: Secrets = Secrets.in(root);
+  const secrets: Secrets = Secrets.inHome(root);
   await migrateSecrets(root, secrets);
   return secrets;
 }
@@ -540,7 +544,7 @@ async function chatCommand({ values, port }: Invocation): Promise<number> {
     {
       input: process.stdin,
       output: process.stdout,
-      err: process.stderr,
+      errorOutput: process.stderr,
       env: process.env,
       cwd: process.cwd(),
       build: () => {
@@ -634,8 +638,8 @@ function secretCommand({ rest, values, secrets }: Invocation): Promise<number> {
   return runSecret(rest[0], rest[1], values["no-check"], {
     secrets,
     input: process.stdin,
-    out: process.stdout,
-    err: process.stderr,
+    output: process.stdout,
+    errorOutput: process.stderr,
   });
 }
 

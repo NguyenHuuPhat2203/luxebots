@@ -19,17 +19,17 @@ export const GATES = ["spec", "plan", "change", "bugs", "done"] as const;
 export class Flow {
   readonly steps: readonly string[];
   readonly gates: readonly string[];
-  readonly about: string;
+  readonly description: string;
 
   constructor(steps: readonly string[] = STEPS, gates: readonly string[] = GATES, about = "") {
     this.steps = steps;
     this.gates = gates;
-    this.about = about;
+    this.description = about;
   }
 
   toString(): string {
     const summary = `${this.steps.join(" → ")}; a human signs at ${this.gates.join(", ")}`;
-    return this.about !== "" ? `${summary} (${this.about})` : summary;
+    return this.description !== "" ? `${summary} (${this.description})` : summary;
   }
 }
 
@@ -108,7 +108,7 @@ export class HoldRules {
     this.maxFiles = maxFiles;
   }
 
-  held(files: string[]): string[] {
+  reasonsToHold(files: string[]): string[] {
     const reasons: string[] = [];
     for (const file of files) {
       const hit: string | undefined = this.paths.find((pattern) => matchesPattern(file, pattern));
@@ -137,7 +137,7 @@ export const checkVerdict = (ok: boolean | null): string => {
   return ok ? "passed" : "FAILED";
 };
 
-export function text(results: CheckResult[]): string {
+export function checksText(results: CheckResult[]): string {
   const lines: string[] = [];
   for (const check of results) {
     lines.push(`- ${check.name}: ${checkVerdict(check.ok)}`);
@@ -263,32 +263,32 @@ export function gateOfKey(key: string): [gate: string, taskId: string | null] | 
 export interface Judged {
   changed: boolean;
   results: readonly CheckResult[];
-  auto: boolean;
+  autoApprove: boolean;
   keepsGate: boolean;
   held: readonly string[];
 }
 
 export interface SelfPass {
-  by: "checks" | "flow" | null;
-  why: string;
+  ground: "checks" | "flow" | null;
+  reason: string;
   pass: boolean;
 }
 
-function passingGround({ changed, results, auto, keepsGate }: Judged): SelfPass["by"] {
+function passingGround({ changed, results, autoApprove, keepsGate }: Judged): SelfPass["ground"] {
   if (!(changed && results.every((check) => check.ok === true))) {
     return null;
   }
-  if (results.length > 0 && auto) {
+  if (results.length > 0 && autoApprove) {
     return "checks";
   }
   return keepsGate ? null : "flow";
 }
 
 export function selfPass(judged: Judged): SelfPass {
-  const ground: SelfPass["by"] = passingGround(judged);
+  const ground: SelfPass["ground"] = passingGround(judged);
   const why: string =
     ground === "checks"
       ? `checks passed: ${judged.results.map((check) => check.name).join(", ")}`
       : "";
-  return { by: ground, why, pass: ground !== null && judged.held.length === 0 };
+  return { ground: ground, reason: why, pass: ground !== null && judged.held.length === 0 };
 }

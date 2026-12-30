@@ -1,6 +1,6 @@
 import { type CheckResult, checksFileIn, signals } from "../core/flow.ts";
 import type { Checks } from "../repo/checks.ts";
-import { endingLines, type FileChange, type Undo } from "../repo/undo.ts";
+import { endingLines, type FileChange, type TaskUndo } from "../repo/undo.ts";
 import type { ChangedFile, ChatChange } from "./change_store.ts";
 
 export type ChangeSummary = Pick<ChatChange, "files" | "held" | "hints">;
@@ -19,14 +19,14 @@ export interface OpenChangeState {
 
 export class OpenChange {
   readonly record: ChatChange;
-  readonly undo: Undo;
+  readonly undo: TaskUndo;
   isAsked: boolean;
   isRaised: boolean;
   isSealed: boolean;
   endNote: string = "";
   checkedStamp: string | null = null;
 
-  constructor(record: ChatChange, undo: Undo, state: OpenChangeState) {
+  constructor(record: ChatChange, undo: TaskUndo, state: OpenChangeState) {
     this.record = record;
     this.undo = undo;
     this.isAsked = state.isAsked;
@@ -55,7 +55,7 @@ export class OpenChange {
     const data: string[] = sources.dataAmong(this.record.chat, files);
     const dataReason: string[] =
       data.length > 0 ? [`changes data that was there before: ${data.join(", ")}`] : [];
-    return [...dataReason, ...(sources.declared?.holdRules.held(files) ?? [])];
+    return [...dataReason, ...(sources.declared?.holdRules.reasonsToHold(files) ?? [])];
   }
 }
 

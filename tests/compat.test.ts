@@ -23,12 +23,11 @@ import {
   InvalidValueError,
   isDir,
   isFile,
-  isOSError,
   isoDate,
   isoSeconds,
+  isSystemFailure,
   MissingKeyError,
   networkFailureText,
-  OperatingSystemError,
   pyDumps,
   pyG,
   pyRepr,
@@ -38,6 +37,7 @@ import {
   readText,
   relativeTo,
   resolveReal,
+  SystemFailureError,
   sha256Hex,
   splitForMessages,
   splitLines,
@@ -46,7 +46,7 @@ import {
   which,
   writeJson,
 } from "../src/std/compat.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 function thrown(action: () => unknown): unknown {
   try {
@@ -63,26 +63,26 @@ test("test_errors_know_a_system_error_from_an_abort_or_a_url_error_and_carry_the
   controller.abort();
   const abort = await pending.catch((error) => error);
   assert.equal((abort as { code?: string }).code, "ABORT_ERR");
-  assert.equal(isOSError(abort), false);
+  assert.equal(isSystemFailure(abort), false);
   const url = thrown(() => new URL("x"));
   assert.equal((url as { code?: string }).code, "ERR_INVALID_URL");
-  assert.equal(isOSError(url), false);
+  assert.equal(isSystemFailure(url), false);
 
-  const enoent = thrown(() => statSync(path.join(tmpDir(), "x")));
+  const enoent = thrown(() => statSync(path.join(temporaryFolder(), "x")));
   assert.equal((enoent as { code?: string }).code, "ENOENT");
-  assert.equal(isOSError(enoent), true);
-  assert.equal(isOSError(new OperatingSystemError("x")), true);
-  assert.equal(isOSError(new Error("x")), false);
-  assert.equal(isOSError("ENOENT"), false);
-  assert.equal(isOSError(null), false);
-  assert.equal(isOSError(undefined), false);
+  assert.equal(isSystemFailure(enoent), true);
+  assert.equal(isSystemFailure(new SystemFailureError("x")), true);
+  assert.equal(isSystemFailure(new Error("x")), false);
+  assert.equal(isSystemFailure("ENOENT"), false);
+  assert.equal(isSystemFailure(null), false);
+  assert.equal(isSystemFailure(undefined), false);
 
   const invalid = new InvalidValueError("bad");
   assert.ok(invalid instanceof Error);
   assert.equal(invalid.name, "ValueError");
   assert.equal(invalid.message, "bad");
   assert.equal(new MissingKeyError("k").name, "KeyError");
-  assert.ok(new OperatingSystemError("x") instanceof Error);
+  assert.ok(new SystemFailureError("x") instanceof Error);
 
   assert.equal(errorText(new Error("boom")), "boom");
   assert.equal(errorText(new InvalidValueError("")), "");
@@ -380,6 +380,6 @@ test("test_file_helpers_resolve_classify_read_and_write_paths_as_python_does", (
 
   assert.notEqual(which("node"), null);
   assert.equal(which("no-such-command-luxebots"), null);
-  assert.equal(which(path.join(tmpDir(), "no-such-file")), null);
+  assert.equal(which(path.join(temporaryFolder(), "no-such-file")), null);
   assert.equal(which(process.execPath), process.execPath);
 });

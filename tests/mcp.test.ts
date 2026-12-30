@@ -12,7 +12,7 @@ import {
   type PersonalApp,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
   tmpSecrets,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
@@ -32,7 +32,7 @@ interface McpRig extends Pick<PersonalApp, "app" | "project"> {
 }
 
 function setup(): McpRig {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const secrets = tmpSecrets();
   const file = path.join(dir, "mcp.json");
   const mcp = new McpConfig(file, secrets);
@@ -248,7 +248,7 @@ test("test_a_server_is_for_the_roles_it_lists_its_secrets_reach_only_the_run_and
 test("test_the_web_ui_lists_and_changes_servers_through_the_mcp_area_and_a_company_server_has_none", async () => {
   const { app } = setup();
   const server = await startServer(app);
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   const admin = { authorization: `Bearer ${users.add("alice", true)}` };
   const company = await startServer(companyApp(users).app);
   try {

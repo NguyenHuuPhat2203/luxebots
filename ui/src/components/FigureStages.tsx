@@ -7,7 +7,7 @@ import type { FigureContent } from "../useFigureContent.ts";
 import type { FigureNotes } from "../useFigureNotes.ts";
 import type { FigureTools } from "../useFigureTools.ts";
 import type { StageEdits } from "../useStageEdit.ts";
-import Chart, { type ChartEdit, useSpec } from "./Chart.tsx";
+import Chart, { type ChartEdit, useChartSpec } from "./Chart.tsx";
 import { FigurePartBox } from "./FigurePartBox.tsx";
 import Stage from "./MarkedPicture.tsx";
 
@@ -56,14 +56,14 @@ type ComparedProps = {
 };
 
 function Compared({ figure, look, setLook }: ComparedProps): ReactNode {
-  const chart = useSpec(figure.kind === "chart" ? figure.url : null, true);
+  const chart = useChartSpec(figure.kind === "chart" ? figure.url : null, true);
   const diagram = useDrawn(figure.kind === "diagram" ? figure.url : null);
   if (figure.kind === "chart")
     return <ChartStage figure={figure} spec={chart.spec} refusal={chart.why} tool="zoom" />;
   return (
     <Stage
-      f={figure}
-      src={figure.kind === "image" ? figure.url : diagram.src}
+      figure={figure}
+      source={figure.kind === "image" ? figure.url : diagram.src}
       why={diagram.why}
       look={look}
       setLook={setLook}
@@ -120,8 +120,8 @@ function MainStage({
   const add = (spot: Spot): void => notes.add(spot);
   return (
     <Stage
-      f={figure}
-      src={content.src}
+      figure={figure}
+      source={content.src}
       why={content.drawing.why || content.sourceRefusal}
       look={look}
       setLook={setLook}

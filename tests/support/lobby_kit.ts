@@ -1,5 +1,5 @@
-import { tmpDir } from "./helpers.ts";
+import { temporaryFolder } from "./helpers.ts";
 
 export function freshHome(): void {
-  process.env.LUXEBOTS_HOME = tmpDir();
+  process.env.LUXEBOTS_HOME = temporaryFolder();
 }

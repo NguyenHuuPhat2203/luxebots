@@ -6,21 +6,21 @@ import Icon from "./Icon.tsx";
 type QueueCardsProps = {
   queue: Queue;
   onPromote: (id: string) => void;
-  onEdit: (id: string) => void;
-  onTakeBack: (id: string) => void;
+  onEditFollowUp: (id: string) => void;
+  onTakeBackSteer: (id: string) => void;
   onDelete: (id: string) => void;
   onNext: () => void;
-  turnRuns: boolean;
+  isTurnRunning: boolean;
 };
 
 export default function QueueCards({
   queue,
   onPromote,
-  onEdit,
-  onTakeBack,
+  onEditFollowUp,
+  onTakeBackSteer,
   onDelete,
   onNext,
-  turnRuns,
+  isTurnRunning,
 }: QueueCardsProps): ReactNode {
   const { follow: followUps, steer: steers, paused } = queue;
   if (!followUps.length && !steers.length) return null;
@@ -32,20 +32,20 @@ export default function QueueCards({
           <button
             type="button"
             title={
-              turnRuns
+              isTurnRunning
                 ? "Run the queue again: the next message goes when this turn ends"
                 : undefined
             }
             onClick={onNext}
           >
-            {turnRuns ? "Resume" : "Send next"}
+            {isTurnRunning ? "Resume" : "Send next"}
           </button>
         </p>
       )}
       <ul>
         {steers.map(
           (steer): ReactNode => (
-            <SteerCard key={steer.id} steer={steer} onTakeBack={onTakeBack} />
+            <SteerCard key={steer.id} steer={steer} onTakeBackSteer={onTakeBackSteer} />
           ),
         )}
         {followUps.map(
@@ -54,7 +54,7 @@ export default function QueueCards({
               key={followUp.id}
               followUp={followUp}
               onPromote={onPromote}
-              onEdit={onEdit}
+              onEditFollowUp={onEditFollowUp}
               onDelete={onDelete}
             />
           ),
@@ -80,9 +80,9 @@ function QueuedBody({ text, imageCount }: QueuedBodyProps): ReactNode {
   );
 }
 
-type SteerCardProps = { steer: Sent; onTakeBack: (id: string) => void };
+type SteerCardProps = { steer: Sent; onTakeBackSteer: (id: string) => void };
 
-function SteerCard({ steer, onTakeBack }: SteerCardProps): ReactNode {
+function SteerCard({ steer, onTakeBackSteer }: SteerCardProps): ReactNode {
   return (
     <li className="steer">
       <QueuedBody text={steer.text} imageCount={steer.images.length} />
@@ -99,7 +99,7 @@ function SteerCard({ steer, onTakeBack }: SteerCardProps): ReactNode {
             : "Take it back into the composer (Alt+Up)"
         }
         disabled={steer.reached || steer.taking}
-        onClick={(): void => onTakeBack(steer.id)}
+        onClick={(): void => onTakeBackSteer(steer.id)}
       >
         <Icon name="pencil" />
       </button>
@@ -110,11 +110,16 @@ function SteerCard({ steer, onTakeBack }: SteerCardProps): ReactNode {
 type FollowUpCardProps = {
   followUp: QueueCard;
   onPromote: (id: string) => void;
-  onEdit: (id: string) => void;
+  onEditFollowUp: (id: string) => void;
   onDelete: (id: string) => void;
 };
 
-function FollowUpCard({ followUp, onPromote, onEdit, onDelete }: FollowUpCardProps): ReactNode {
+function FollowUpCard({
+  followUp,
+  onPromote,
+  onEditFollowUp,
+  onDelete,
+}: FollowUpCardProps): ReactNode {
   return (
     <li>
       <QueuedBody text={followUp.text} imageCount={followUp.images} />
@@ -132,7 +137,7 @@ function FollowUpCard({ followUp, onPromote, onEdit, onDelete }: FollowUpCardPro
         className="ghost"
         aria-label="Edit"
         title="Edit: back to the composer (Alt+Up)"
-        onClick={(): void => onEdit(followUp.id)}
+        onClick={(): void => onEditFollowUp(followUp.id)}
       >
         <Icon name="pencil" />
       </button>

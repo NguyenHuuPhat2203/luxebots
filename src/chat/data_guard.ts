@@ -31,7 +31,7 @@ export interface DataGuardDependencies {
   readonly originals: Pick<Originals, "begin"> | null;
   readonly changes: Pick<Changes, "files" | "original"> | null;
   readonly notify: (chat: string, text: string) => Promise<void>;
-  readonly steering: Pick<Steering, "word">;
+  readonly steering: Pick<Steering, "noteOrOwe">;
 }
 
 export interface GuardedData {
@@ -75,12 +75,12 @@ export class DataGuard {
     const { notify } = this.dependencies;
     try {
       const turn = await originals.begin();
-      if (turn.bare.length > 0) {
-        const hidden = turn.bare.length - UNCOPIED_NAMED;
+      if (turn.uncopied.length > 0) {
+        const hidden = turn.uncopied.length - UNCOPIED_NAMED;
         const more = hidden > 0 ? ` and ${hidden} more` : "";
         await notify(
           chat,
-          `no copy is kept of ${turn.bare.slice(0, UNCOPIED_NAMED).join(", ")}${more} (too large, or in use):` +
+          `no copy is kept of ${turn.uncopied.slice(0, UNCOPIED_NAMED).join(", ")}${more} (too large, or in use):` +
             " a script that writes over one cannot be undone here. Keep a copy yourself.",
         );
       }
@@ -108,7 +108,7 @@ export class DataGuard {
       await notify(chat, `the data files could not be looked at: ${errorText(error)}`);
     }
     for (const { file, kept } of found) {
-      steering.word(chat, changedDataPrompt(file, kept));
+      steering.noteOrOwe(chat, changedDataPrompt(file, kept));
       await notify(chat, changedDataNote(file, kept));
     }
   }

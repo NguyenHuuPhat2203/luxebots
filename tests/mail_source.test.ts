@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { MockSource, OutlookSource } from "../src/mail/source.ts";
 import { MissingKeyError } from "../src/std/compat.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const RECEIVED_AT = "2026-11-16T03:00:00Z";
 
@@ -37,7 +37,7 @@ test("test_a_mail_missing_what_graph_may_leave_out_is_read_with_plain_fallbacks_
       sender: "o@x",
       received: RECEIVED_AT,
       body: "",
-      to: "",
+      recipients: "",
     },
     {
       id: "3",
@@ -46,7 +46,7 @@ test("test_a_mail_missing_what_graph_may_leave_out_is_read_with_plain_fallbacks_
       sender: "Ann <a@x>",
       received: RECEIVED_AT,
       body: "b",
-      to: "cc: c@x, ",
+      recipients: "cc: c@x, ",
     },
   ]);
   await assert.rejects(answering({ value: [] }).changes(null), MissingKeyError);
@@ -65,12 +65,12 @@ test("test_a_conversation_a_meeting_and_the_mock_mailbox_read_without_their_opti
     where: "",
     allDay: true,
   });
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const mail = { thread: "t", subject: "S", sender: "A <a@x>", received: RECEIVED_AT, body: "b" };
   writeFileSync(path.join(folder, "a.json"), JSON.stringify(mail), "utf-8");
   const mock = new MockSource(folder);
   const [mails] = await mock.changes(null);
-  assert.deepEqual(mails, [{ id: "a", ...mail, to: "" }]);
+  assert.deepEqual(mails, [{ id: "a", ...mail, recipients: "" }]);
   assert.deepEqual(await mock.thread("t"), []);
   assert.deepEqual(await mock.events(new Date(RECEIVED_AT), new Date(RECEIVED_AT)), []);
 });

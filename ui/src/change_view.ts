@@ -54,14 +54,14 @@ export function numbered(lines: readonly DiffLine[]): Row[] {
   let oldNumber: number = 0;
   let newNumber: number = 0;
   return lines.map((line: DiffLine): Row => {
-    if (line.k === "hunk") {
-      const head: RegExpExecArray | null = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line.t);
+    if (line.kind === "hunk") {
+      const head: RegExpExecArray | null = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line.text);
       oldNumber = Number(head?.[1] ?? 0);
       newNumber = Number(head?.[2] ?? 0);
       return { ...line, side: "now", n: 0 };
     }
-    if (line.k === "del") return { ...line, side: "old", n: oldNumber++ };
-    if (line.k === "ctx") oldNumber++;
+    if (line.kind === "del") return { ...line, side: "old", n: oldNumber++ };
+    if (line.kind === "ctx") oldNumber++;
     return { ...line, side: "now", n: newNumber++ };
   });
 }
@@ -82,7 +82,7 @@ export const spotOf = (line: Pick<Row, "side" | "n">): string => `${line.side}:$
 function nearestRow(note: LineNote, rows: readonly Row[]): number {
   let best: number = -1;
   for (const [index, row] of rows.entries()) {
-    if (row.n === 0 || row.side !== note.side || row.t.slice(1) !== note.quote) continue;
+    if (row.n === 0 || row.side !== note.side || row.text.slice(1) !== note.quote) continue;
     if (best < 0 || Math.abs(row.n - note.n) < Math.abs(rows[best].n - note.n)) best = index;
   }
   return best;

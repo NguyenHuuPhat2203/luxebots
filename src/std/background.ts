@@ -1,10 +1,10 @@
-import { type Handle, spawn } from "./aio.ts";
+import { startTask, type TaskHandle } from "./aio.ts";
 
 export class Background {
-  private readonly tasks: Set<Handle<unknown>> = new Set<Handle<unknown>>();
+  private readonly tasks: Set<TaskHandle<unknown>> = new Set<TaskHandle<unknown>>();
 
-  spawn<Value>(task: (signal: AbortSignal) => Promise<Value>): Handle<Value> {
-    const handle: Handle<Value> = spawn(async (signal: AbortSignal): Promise<Value> => {
+  spawn<Value>(task: (signal: AbortSignal) => Promise<Value>): TaskHandle<Value> {
+    const handle: TaskHandle<Value> = startTask(async (signal: AbortSignal): Promise<Value> => {
       try {
         return await task(signal);
       } finally {
@@ -31,7 +31,7 @@ export class Background {
     }
   }
 
-  private async settle(handles: readonly Handle<unknown>[]): Promise<void> {
+  private async settle(handles: readonly TaskHandle<unknown>[]): Promise<void> {
     await Promise.allSettled(handles.map((handle) => handle.promise));
   }
 }

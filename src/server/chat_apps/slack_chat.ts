@@ -8,7 +8,7 @@ import {
   Web,
   type WebApi,
 } from "../../integrations/slack_bot.ts";
-import { errorText, type Json, OperatingSystemError } from "../../std/compat.ts";
+import { errorText, type Json, SystemFailureError } from "../../std/compat.ts";
 import { rejectTarget, type Verb } from "../lines.ts";
 import type { SavedSlip } from "./bot_file.ts";
 import {
@@ -114,12 +114,12 @@ function completeTokens(typed: string): SlackTokens | null {
   return app && bot ? { app, bot } : null;
 }
 
-function missingTokensError(typed: string): OperatingSystemError {
+function missingTokensError(typed: string): SystemFailureError {
   const { app, bot } = slackTokens(typed);
   const missing: string[] = [];
   if (!app) missing.push("the app-level token (xapp-…)");
   if (!bot) missing.push("the bot token (xoxb-…)");
-  return new OperatingSystemError(`missing ${missing.join(" and ")}: both tokens are needed`);
+  return new SystemFailureError(`missing ${missing.join(" and ")}: both tokens are needed`);
 }
 
 function unescapeSlack(text: string): string {
@@ -140,7 +140,7 @@ async function withTokenNamed<Result>(
   try {
     return await work();
   } catch (error) {
-    throw new OperatingSystemError(`${tokenName}: ${errorText(error)}`);
+    throw new SystemFailureError(`${tokenName}: ${errorText(error)}`);
   }
 }
 
@@ -156,15 +156,15 @@ export class SlackChat extends ChatBridge<string> {
     return tokens ? { "slack.app_token": tokens.app, "slack.bot_token": tokens.bot } : {};
   }
 
-  protected readonly noBot: string =
+  protected readonly noBotHelp: string =
     "Slack: no bot yet. Make a Slack app from docs/slack-app-manifest.json (api.slack.com/apps," +
     " Create New App, From a manifest), install it to your workspace and make an app-level token" +
     " with the connections:write scope. Then paste both tokens (xapp-… and xoxb-…) under" +
     " Connections in the web UI (or type /slack token <xapp-…> <xoxb-…> there): the reply has the" +
     " link to the bot.";
-  protected readonly hello = null;
+  protected readonly startGreeting = null;
 
-  protected override get reach(): string {
+  protected override get reachSteps(): string {
     const { link } = this.botFile;
     const opening: string = link
       ? `Open ${link}, or find the bot under Apps in Slack, and`
@@ -191,7 +191,7 @@ export class SlackChat extends ChatBridge<string> {
       root,
       hub,
       "slack",
-      dependencies.secrets ?? Secrets.in(root),
+      dependencies.secrets ?? Secrets.inHome(root),
       ["slack.app_token", "slack.bot_token"],
       dependencies,
     );
@@ -337,7 +337,7 @@ export class SlackChat extends ChatBridge<string> {
     try {
       await this.receive({
         user,
-        who: await this.people.name(user),
+        senderName: await this.people.name(user),
         chat,
         text: unescapeSlack(text),
         seat,
@@ -363,7 +363,7 @@ export class SlackChat extends ChatBridge<string> {
   }
 
   private async answerIfSlipGone({ payload, channel, user }: Click, key: string): Promise<boolean> {
-    const verdict: Verdict = this.book.verdictOf(key);
+    const verdict: Verdict = this.slipBook.verdictOf(key);
     if (verdict === "live") return false;
     if (verdict === "unknown") {
       await this.slackOut.ephemeral(channel, user, restartNotice(COMMAND_PREFIX));
@@ -437,7 +437,7 @@ export class SlackChat extends ChatBridge<string> {
     channel: string,
     key: string,
   ): Promise<void> {
-    const ask: SlipMessage | undefined = this.book.peek(key)?.ask;
+    const ask: SlipMessage | undefined = this.slipBook.peek(key)?.ask;
     await this.api().call("views.open", {
       trigger_id: triggerId,
       view: {
@@ -477,7 +477,7 @@ export class SlackChat extends ChatBridge<string> {
       this.tellPrivately(channel, user, right === "stranger" ? NOT_ALLOWED : OWNER_ANSWERS);
       return undefined;
     }
-    const verdict: Verdict = this.book.verdictOf(key);
+    const verdict: Verdict = this.slipBook.verdictOf(key);
     if (verdict === "answered") {
       return { response_action: "errors", errors: { why: staleNotice(COMMAND_PREFIX) } };
     }
@@ -502,13 +502,13 @@ export class SlackChat extends ChatBridge<string> {
     return undefined;
   }
 
-  protected readonly limit: number = MESSAGE_CHARS;
+  protected readonly maxMessageChars: number = MESSAGE_CHARS;
 
   protected sendText(chat: string, text: string): Promise<void> {
     return this.slackOut.finish(chat, text);
   }
 
-  protected writing(chat: string, { tail, isRunning }: TailPreview): Promise<void> {
+  protected showRunningTail(chat: string, { tail, isRunning }: TailPreview): Promise<void> {
     return this.slackOut.show(chat, tail, isRunning);
   }
 
@@ -561,7 +561,7 @@ export class SlackChat extends ChatBridge<string> {
 
   private forgetSlips(): void {
     this.posted.clear();
-    this.book.forget();
+    this.slipBook.forget();
   }
 
   private forgetClientState(): void {
@@ -598,7 +598,7 @@ export class SlackChat extends ChatBridge<string> {
     return `https://slack.com/app_redirect?app=${reply.bot.app_id}&team=${identity.team_id}`;
   }
 
-  protected drop(): void {
+  protected forgetClient(): void {
     this.web = null;
     this.forgetSlips();
     this.forgetClientState();

@@ -16,7 +16,7 @@ import {
   newBrainRequest,
   type TraceEvent,
 } from "../src/core/domain.ts";
-import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
+import { temporaryFolder, tmpSecrets, withEnv } from "./support/helpers.ts";
 
 type AgyLine = Record<string, unknown>;
 type AgySettings = {
@@ -72,7 +72,7 @@ async function played<T>(
   key: string | null,
   use: (played: Played) => Promise<T>,
 ): Promise<T> {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const script = path.join(dir, "fake_agy.js");
   writeFileSync(script, FAKE, "utf8");
   writeFileSync(path.join(dir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n"));

@@ -6,7 +6,7 @@ import type { Memory } from "../../memory/index.ts";
 import type { Orchestrator } from "../../orchestrator/orchestrator.ts";
 import { USAGE as RETRO_USAGE, type Retro } from "../../reports/retro.ts";
 import * as stats from "../../reports/stats.ts";
-import { type CommandCall, type Part, refuse, reply, words } from "./part.ts";
+import { type CommandCall, type Part, refuse, reply, splitWords } from "./part.ts";
 
 export type Develop = (
   chat: string,
@@ -39,7 +39,12 @@ function noteProposal({ retro, memory }: RetroDependencies, number: string): voi
   const proposal = retro.proposal(number);
   if (!memory) return;
   const file = proposal.kind === "rule" ? "CLAUDE.md" : CHECKS_FILE;
-  const author = memory.harness.steered(proposal.kind, proposal.problem, proposal.proposal, file);
+  const author = memory.harness.recordRetroChoice(
+    proposal.kind,
+    proposal.problem,
+    proposal.proposal,
+    file,
+  );
   const decisions = retro.decisions(number);
   if (proposal.kind === "check" && decisions.length > 0) {
     const note = `enforced by check: ${proposal.proposal}`.slice(0, MAX_ENFORCED_NOTE_LENGTH);
@@ -53,10 +58,10 @@ async function runRetro(
   { chat, kit, signal, say }: CommandCall,
 ): Promise<boolean> {
   const { retro, develop } = dependencies;
-  const [verb, ...numbers] = words(argument);
+  const [verb, ...numbers] = splitWords(argument);
   if (!argument) return reply(say, await retro.report());
   if (verb !== "apply") return refuse(say, RETRO_USAGE);
-  if (kit?.readonly) return refuse(say, ASK_ONLY);
+  if (kit?.lendsNoWriters) return refuse(say, ASK_ONLY);
   if (numbers.length !== 1) return refuse(say, RETRO_USAGE);
   const [number] = numbers;
   noteProposal(dependencies, number);
@@ -75,7 +80,7 @@ export function retroCommands(
     "/retro": (argument: string, call: CommandCall): Promise<boolean> =>
       runRetro({ retro, memory, develop }, argument, call),
     "/stats": async (_argument: string, { say }: CommandCall): Promise<boolean> =>
-      reply(say, stats.report(orch, changes)),
+      reply(say, stats.scorecardText(orch, changes)),
     "/learn": async (argument: string, { chat, kit, signal }: CommandCall): Promise<boolean> => {
       const topic = argument !== "" ? `: ${argument}` : "";
       await develop(

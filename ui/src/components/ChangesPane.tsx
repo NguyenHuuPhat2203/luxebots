@@ -21,7 +21,7 @@ import { type ChangeAnswer, useChange } from "../useChange.ts";
 import { type OpenDiff, useChangeDiff } from "../useChangeDiff.ts";
 import { useLineNotes } from "../useLineNotes.ts";
 import ChangeDiff from "./ChangeDiff.tsx";
-import type { Rest } from "./GitPane.tsx";
+import type { UncommittedChanges } from "./GitPane.tsx";
 import Icon from "./Icon.tsx";
 import UnsentNotes from "./UnsentNotes.tsx";
 import "../styles/changes.css";
@@ -31,14 +31,14 @@ const drafts = new BoundedMap<string, LineNote[]>(MAX_DRAFT_CHATS);
 
 type ChangesPaneProps = {
   chat: string;
-  noted: string;
+  notesKey: string;
   subscribe: (listener: (message: ChannelMessage) => void) => () => void;
   slips: readonly SlipMessage[];
   onOpenSlip: (id: string, chat: string) => void;
   file: string | null | undefined;
   onFile: (file: string | null) => void;
   onSend: (draft: Draft) => void;
-  rest: Rest | null;
+  uncommitted: UncommittedChanges | null;
 };
 
 function openFileOf(change: Change | null | undefined, file: string | null | undefined): string {
@@ -57,10 +57,10 @@ function revisionOf(answer: ChangeAnswer | undefined, file: string): string {
 }
 
 export default function ChangesPane(props: ChangesPaneProps): ReactNode {
-  const { chat, noted, subscribe, file, onSend, rest } = props;
+  const { chat, notesKey, subscribe, file, onSend, uncommitted } = props;
   const { answer, loadError, setLoadError, reload } = useChange(chat, subscribe);
   const change = answer?.change;
-  const lineNotes = useLineNotes(drafts, noted);
+  const lineNotes = useLineNotes(drafts, notesKey);
   const { keep, add, write, drop } = lineNotes;
   const open = openFileOf(change, file);
   const diff = useChangeDiff({
@@ -102,7 +102,7 @@ export default function ChangesPane(props: ChangesPaneProps): ReactNode {
   if (!change)
     return (
       <>
-        <NoChange change={change} rest={rest} loadError={loadError} />
+        <NoChange change={change} uncommitted={uncommitted} loadError={loadError} />
         {unsent}
       </>
     );
@@ -125,12 +125,12 @@ export default function ChangesPane(props: ChangesPaneProps): ReactNode {
         <ChangeChecks checks={change.checks} />
         <NoteList id="ch-held" title="Held for a human" lines={change.held} />
         <NoteList id="ch-hints" title="Also worth a look" lines={change.hints} />
-        {rest && (
+        {uncommitted && (
           <details className="ch-left">
             <summary>
-              Not committed in your folder<small>{rest.files}</small>
+              Not committed in your folder<small>{uncommitted.files}</small>
             </summary>
-            {rest.form}
+            {uncommitted.form}
           </details>
         )}
       </div>
@@ -139,18 +139,22 @@ export default function ChangesPane(props: ChangesPaneProps): ReactNode {
   );
 }
 
-type NoChangeProps = { change: null | undefined; rest: Rest | null; loadError: string };
+type NoChangeProps = {
+  change: null | undefined;
+  uncommitted: UncommittedChanges | null;
+  loadError: string;
+};
 
-function NoChange({ change, rest, loadError }: NoChangeProps): ReactNode {
+function NoChange({ change, uncommitted, loadError }: NoChangeProps): ReactNode {
   const status = change === null ? "No changes yet." : loadError || "Loading…";
   return (
     <div className="changes">
-      {change === null && rest ? (
+      {change === null && uncommitted ? (
         <section aria-labelledby="ch-left">
           <h2 id="ch-left">
-            Not committed in your folder<small>{rest.files}</small>
+            Not committed in your folder<small>{uncommitted.files}</small>
           </h2>
-          {rest.form}
+          {uncommitted.form}
         </section>
       ) : (
         <p className="work-none" role="status">

@@ -1,5 +1,5 @@
 import type { SlipMessage } from "../../core/wire.ts";
-import { partition } from "../commands/part.ts";
+import { splitFirstWord } from "../commands/part.ts";
 import { SLIP } from "../lines.ts";
 import type { Project } from "../project.ts";
 import type { Account } from "./bot_file.ts";
@@ -78,7 +78,7 @@ export class ChatCommands {
 
   async run({ project, chat, text, seat, account }: TypedCommand): Promise<void> {
     const say = (notice: string): Promise<void> => project.channels.notify(chat, notice);
-    const [word, rest] = partition(text);
+    const [word, rest] = splitFirstWord(text);
     const arg: string = rest.trim();
     const command: BridgeCommand | undefined = this.table[word];
     const ownCommand: BridgeCommand | null =
@@ -102,8 +102,8 @@ export class ChatCommands {
   }
 
   private switchRepo(arg: string, user?: string): string {
-    const repos: string[] = this.hub.known(user);
-    const current: string = repoKeyOf(this.hub.current(user));
+    const repos: string[] = this.hub.knownRepos(user);
+    const current: string = repoKeyOf(this.hub.currentProject(user));
     if (repos.length === 0) return "no projects yet";
     if (!arg) {
       const rows: string[] = repos.map(
@@ -114,7 +114,7 @@ export class ChatCommands {
     if (!ASCII_DIGITS.test(arg) || Number(arg) < 1 || Number(arg) > repos.length) {
       return `usage: /repo <1..${repos.length}>`;
     }
-    this.hub.switch(repos[Number(arg) - 1], user);
+    this.hub.switchRepo(repos[Number(arg) - 1], user);
     return `now in ${repos[Number(arg) - 1]}`;
   }
 }

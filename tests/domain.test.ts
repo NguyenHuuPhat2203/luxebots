@@ -3,17 +3,17 @@ import { test } from "node:test";
 import {
   ALIASES,
   asAlias,
+  asCacheTtl,
   asImageType,
-  asTtl,
-  describe,
+  describeForHumans,
   filesDisjoint,
   isOwnerMcp,
   needsApproval,
   newPlanTask,
   Plan,
   type PlanTask,
-  planFromDict,
-  planToDict,
+  parsePlan,
+  planToJson,
   tierOf,
 } from "../src/core/domain.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
@@ -22,7 +22,7 @@ const TASK = { id: "a", role: "software-engineer", instruction: "do it" };
 
 const refused = (d: Record<string, unknown>, message: RegExp, why: string): void =>
   assert.throws(
-    () => planFromDict(d),
+    () => parsePlan(d),
     (e) => e instanceof InvalidValueError && message.test(e.message),
     why,
   );
@@ -114,7 +114,7 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
   refused({ tasks: [] }, /a plan needs at least one task/, "no task: nothing would ever end it");
   for (const [plan, message, why] of BAD) refused(plan, message, why);
 
-  const bare = planFromDict({ tasks: [{ ...TASK, dependsOn: null }] });
+  const bare = parsePlan({ tasks: [{ ...TASK, dependsOn: null }] });
   assert.deepEqual(bare.tasks[0]?.files, []);
   assert.deepEqual(bare.tasks[0]?.dependsOn, []);
 
@@ -136,7 +136,7 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
     },
     { id: "c", role: "ai-engineer", instruction: "tiếng Việt", dependsOn: ["a", "b"], files: [] },
   ];
-  const plan = planFromDict({
+  const plan = parsePlan({
     tasks: [
       { ...tasks[0], dependsOn: undefined, model: "default" },
       { id: "b", role: "ui-engineer", model: "haiku", instruction: "show it", dependsOn: ["a"] },
@@ -151,8 +151,8 @@ test("test_a_plan_is_checked_not_trusted_and_a_valid_one_reads_back_the_same_tas
     "dependsOn",
     "files",
   ]);
-  assert.deepEqual(planToDict(plan), { tasks }, "the machine form reads back as itself");
-  assert.deepEqual(planFromDict(planToDict(plan)).tasks, tasks);
+  assert.deepEqual(planToJson(plan), { tasks }, "the machine form reads back as itself");
+  assert.deepEqual(parsePlan(planToJson(plan)).tasks, tasks);
 
   assert.deepEqual(
     plan.ready(new Set()).map((t) => t.id),
@@ -262,10 +262,10 @@ test("test_aliases_ttls_and_image_types_are_what_they_name_and_nothing_else", ()
   for (const not of ["claude-haiku-5-5", "toString", "constructor", "__proto__", "Haiku", ""]) {
     assert.equal(asAlias(not), undefined, not);
   }
-  assert.equal(asTtl("5m"), "5m");
-  assert.equal(asTtl("1h"), "1h");
+  assert.equal(asCacheTtl("5m"), "5m");
+  assert.equal(asCacheTtl("1h"), "1h");
   for (const not of ["1H", "2h", "", null, undefined, 5, {}])
-    assert.equal(asTtl(not), null, String(not));
+    assert.equal(asCacheTtl(not), null, String(not));
   for (const ok of ["image/jpeg", "image/png", "image/gif", "image/webp"])
     assert.equal(asImageType(ok), ok);
   for (const not of ["image/svg+xml", "image/PNG", "png", "", null, undefined, 1]) {
@@ -279,7 +279,7 @@ test("test_describe_renders_nested_output_as_plain_text", () => {
     note: null,
   };
   assert.equal(
-    describe(plan),
+    describeForHumans(plan),
     "tasks:\n  - id: se-fix\n    role: software-engineer\n    instruction: fix add()\n" +
       "    dependsOn: -\nnote: ",
   );
@@ -300,5 +300,6 @@ test("test_describe_renders_nested_output_as_plain_text", () => {
     ["plain", "plain"],
     [7, "7"],
   ];
-  for (const [value, want] of CASES) assert.equal(describe(value), want, JSON.stringify(value));
+  for (const [value, want] of CASES)
+    assert.equal(describeForHumans(value), want, JSON.stringify(value));
 });

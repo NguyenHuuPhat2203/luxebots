@@ -8,7 +8,7 @@ import {
 } from "react";
 import type { SlipMessage } from "../../src/core/wire.ts";
 import { post } from "./api";
-import { type Answer, answerBody, frontOf, keepFront, shown } from "./slips";
+import { type Answer, answerBody, frontOf, keepFront, dockedSlips } from "./slips";
 import type { Feed } from "./useFeed";
 import { type AnswerSlip, type SlipKeyAnswer, useSlipKeys } from "./useSlipKeys";
 
@@ -46,7 +46,7 @@ function useAnswer(feed: DockFeed, selected: string): AnswerSlip {
 
 export function useSlipDock(feed: DockFeed, selected: string): SlipDock {
   const { slips, features } = feed;
-  const docked = useMemo(() => shown(slips, selected, features), [slips, selected, features]);
+  const docked = useMemo(() => dockedSlips(slips, selected, features), [slips, selected, features]);
   const [front, setFront] = useState("");
   const [answering, setAnswering] = useState("");
   const reportAnswering = useCallback(

@@ -21,7 +21,7 @@ type FileTabProps = {
   id: string;
   chat: string;
   file: string;
-  at: Spot | null;
+  openedAt: Spot | null;
   subscribe: (listener: (message: ChannelMessage) => void) => () => void;
   onChange: () => void;
   onOpen: (spot: Spot) => void;
@@ -62,7 +62,7 @@ function useFileEditor({
   id,
   chat,
   file,
-  at: spot,
+  openedAt: spot,
   subscribe,
   onChange,
   onSend,

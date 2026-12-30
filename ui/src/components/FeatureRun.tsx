@@ -1,9 +1,9 @@
 import { memo, type ReactNode, useMemo, useState } from "react";
-import { formatDuration, target } from "../blocks.ts";
+import { formatDuration, targetOf } from "../blocks.ts";
 import { Nested } from "../blocks/TaskBlock.tsx";
 import { Glyph } from "../blocks/Frame.tsx";
 import { useRel } from "../blocks/openers.ts";
-import { latestTool, type RunGroup, resultInput } from "../feed.ts";
+import { openStepOf, type RunGroup, resultInput } from "../feed.ts";
 import { count, money } from "../format.ts";
 import type { RunState, TraceMessage } from "../types.ts";
 import { Elapsed } from "./Elapsed.tsx";
@@ -47,7 +47,7 @@ function runFactsOf(run: RunGroup): RunFacts {
     durationMs: facts.durationMs,
     startedMs: own[0]?.at ? own[0].at * 1000 : undefined,
     stats: stats.join(", "),
-    latest: state === "running" ? latestTool(own) : undefined,
+    latest: state === "running" ? openStepOf(own) : undefined,
     said: own.findLast((row: TraceMessage) => row.kind === "text" && !row.input?.thinking)?.text,
   };
 }
@@ -66,7 +66,7 @@ function useDoing(latest: TraceMessage | undefined): string | undefined {
   const rel = useRel();
   if (!latest) return undefined;
   const input = (latest.input ?? {}) as Record<string, unknown>;
-  const what = target(latest.tool ?? "", input) || latest.text.split("\n")[0];
+  const what = targetOf(latest.tool ?? "", input) || latest.text.split("\n")[0];
   return `${latest.tool}${what ? `: ${rel(what)}` : ""}`;
 }
 

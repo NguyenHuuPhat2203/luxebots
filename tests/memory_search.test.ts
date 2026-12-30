@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { UiLog } from "../src/core/uilog.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 function assertSnippetIsCutAroundTheMatch(): void {
   const log = new UiLog();
@@ -71,7 +71,7 @@ test("test_ui_log_said_returns_the_owners_words_only", () => {
 });
 
 test("test_the_chat_list_follows_lines_appended_forked_and_cleared_as_a_reopened_log_reads_it", () => {
-  const file = path.join(tmpDir(), "events.db");
+  const file = path.join(temporaryFolder(), "events.db");
   const log = new UiLog(file);
   log.append("web:1", { type: "human", text: "one", at: 1 });
   assert.equal(log.chats([]).length, 1);

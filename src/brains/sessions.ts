@@ -10,12 +10,12 @@ export abstract class SessionStore {
 
   protected abstract entries(): ReadonlyMap<string, string>;
 
-  open(channel: string): string[] {
+  openRoles(channel: string): string[] {
     return SessionStore.opened(this.entries(), channel);
   }
 
   clearAll(channel: string): string[] {
-    const open: string[] = this.open(channel);
+    const open: string[] = this.openRoles(channel);
     for (const who of open) this.clear(channel, who);
     return open;
   }

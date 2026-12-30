@@ -18,7 +18,7 @@ import {
   SEATED_LIFT,
   writeTargetLimbs,
 } from "./chibi_poses.ts";
-import { lookFor } from "./colors.ts";
+import { lookOf } from "./colors.ts";
 import type { Icon } from "./director.ts";
 import type { FloorPoint } from "./floor_plan.ts";
 import type { Kit } from "./kit.ts";
@@ -92,7 +92,7 @@ export class Chibi {
     this.reducedMotion = reducedMotion;
     this.isSeated = isSeated;
     this.group.add(this.rig);
-    this.body = buildChibiBody(kit, this.rig, { look: lookFor(name), color });
+    this.body = buildChibiBody(kit, this.rig, { look: lookOf(name), color });
     this.openEyeHeight = this.body.eyes[0].scale.y;
     this.update(0);
   }

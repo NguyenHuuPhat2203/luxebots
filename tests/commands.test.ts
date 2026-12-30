@@ -19,7 +19,13 @@ import { inboxCommand, inboxCommands, routineCommands } from "../src/server/comm
 import { Commands } from "../src/server/commands/index.ts";
 import { memoryCommands } from "../src/server/commands/memory.ts";
 import type { AppCommand, Part } from "../src/server/commands/part.ts";
-import { ADMIN, appBarred, COMMANDS, HELP, secretRefusal } from "../src/server/commands/table.ts";
+import {
+  ADMIN_COMMANDS,
+  appBarred,
+  COMMANDS,
+  HELP,
+  secretRefusal,
+} from "../src/server/commands/table.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
 import {
@@ -28,7 +34,7 @@ import {
   offlineChatParts,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
   WEB_OWNER_CALL,
   withEnv,
   writeBotFile,
@@ -175,18 +181,18 @@ async function aChatAppIsBarredLogoutAndTheAppsCommandsWhenItNamesThem(): Promis
 
 async function aKeyOrSlackUrlTypedInAChatAppIsRefusedAndNeverKept(): Promise<void> {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const brain = new FakeBrain();
   const project = personalApp(dir, brain).project;
   const home = path.join(dir, "tg");
   writeBotFile(home, "telegram", { token: "t0k3n", allow: [OWN_USER_ID] });
   const ran: string[] = [];
   const hub: Hub = {
-    current: () => project,
+    currentProject: () => project,
     projects: () => [project],
     command: async (_project: Project, text: string): Promise<void> => void ran.push(text),
-    known: () => [project.repo],
-    switch: () => {},
+    knownRepos: () => [project.repo],
+    switchRepo: () => {},
     loggedIn: async () => true,
     changed: () => {},
   };
@@ -256,9 +262,9 @@ async function helpIsBuiltFromTheTableAndTheTableIsServed(): Promise<void> {
   for (const [name, , about] of COMMANDS) {
     assert.ok(HELP.includes(name) && about !== "", name);
   }
-  assert.ok(ADMIN.every((cmd) => COMMANDS.some(([n]) => n === cmd)));
+  assert.ok(ADMIN_COMMANDS.every((cmd) => COMMANDS.some(([n]) => n === cmd)));
 
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const brain = new FakeBrain();
   const { app } = personalApp(dir, brain, offlineChatParts(brain));
   const server = await startServer(app);
@@ -267,7 +273,7 @@ async function helpIsBuiltFromTheTableAndTheTableIsServed(): Promise<void> {
   } finally {
     await server.close();
   }
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   users.add("alice", true);
   const company = await startServer(companyApp(users).app);
   try {
@@ -299,11 +305,11 @@ async function oneMessageSaysACommandIsOffInAnAppBuiltWithoutItsPart(): Promise<
 async function theCommandsOfABuiltProjectAreTheCommandsOfTheTableAndNoOther(): Promise<void> {
   freshHome();
   const brain = new FakeBrain();
-  const personal = personalApp(tmpDir(), brain, offlineChatParts(brain)).project;
+  const personal = personalApp(temporaryFolder(), brain, offlineChatParts(brain)).project;
   assert.deepEqual(drift(personal.commands.names()), []);
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   users.add("alice");
-  const company = companyApp(users).projects.for("alice", "/work/app");
+  const company = companyApp(users).projects.projectOf("alice", "/work/app");
   assert.deepEqual(drift(company.commands.names()), [], 'the apps\' rows answer "not available"');
 }
 
@@ -341,7 +347,7 @@ test("test_help_and_the_table_are_one_place_for_the_commands_of_a_project", asyn
 
 async function theInboxStatesFactsAndCommandsAddWhereToFetch(): Promise<void> {
   freshHome();
-  const root = tmpDir();
+  const root = temporaryFolder();
   const make = (): Inbox => new Inbox(root, new FakeBrain(), () => {});
   const bare = await inboxCommand(make(), "mock");
   assert.ok(!bare.includes("Settings") && !bare.includes("VS Code") && !bare.includes("Fetch now"));
@@ -390,7 +396,7 @@ async function aLoginThatSignedInSaysWhereToFetchAndOneThatDidNotDoesNot(): Prom
       login: async (): Promise<string> => "me@gmail.com",
       retire(): void {},
     }) as unknown as OAuth;
-  const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {}, { signIn });
+  const inbox = new Inbox(temporaryFolder(), new FakeBrain(), () => {}, { signIn });
   await inboxCommand(inbox, "gmail client-id GOCSPX-x");
   const said: string[] = [];
   const run = (line: string): Promise<boolean> =>
@@ -426,7 +432,7 @@ async function aCallMayAnswerSomewhereOtherThanTheChat(): Promise<void> {
 
 async function settingsRefusesAnUnknownRoleABadEffortAndOpenaiOnAWriter(): Promise<void> {
   freshHome();
-  const project = personalApp(tmpDir(), new FakeBrain()).project;
+  const project = personalApp(temporaryFolder(), new FakeBrain()).project;
   const readers = Object.values(Role)
     .filter((r) => !CODER_ROLES.has(r))
     .join(", ");
@@ -477,7 +483,7 @@ async function newAndCompactActOnTheOpenSessionsAndDeleteWipesAFeature(): Promis
     newBrainResult({ sessionId: "s-dev", text: "sure" }),
     newBrainResult({ sessionId: "s-dev", text: "compacted" }),
   );
-  const project = personalApp(tmpDir(), brain).project;
+  const project = personalApp(temporaryFolder(), brain).project;
   assert.equal(await typed(project, "/new"), "fresh session for nobody (none open)");
   assert.equal(await typed(project, "/compact"), "no open session");
 
@@ -501,8 +507,8 @@ async function newAndCompactActOnTheOpenSessionsAndDeleteWipesAFeature(): Promis
 async function memoryAnswersByWhatItHoldsAGraphARepoBothOrNeither(): Promise<void> {
   freshHome();
   const log = new UiLog();
-  const repo = path.join(tmpDir(), "repo");
-  const graph = new Memory(path.join(tmpDir(), "memory.db"), null);
+  const repo = path.join(temporaryFolder(), "repo");
+  const graph = new Memory(path.join(temporaryFolder(), "memory.db"), null);
   const ask = async (
     graphMemory: Memory | null,
     where: string | null,
@@ -562,8 +568,8 @@ test("test_commands_answer_elsewhere_refuse_what_is_unknown_and_act_on_sessions_
   await aCallMayAnswerSomewhereOtherThanTheChat();
   await settingsRefusesAnUnknownRoleABadEffortAndOpenaiOnAWriter();
   await newAndCompactActOnTheOpenSessionsAndDeleteWipesAFeature();
-  await withEnv({ LUXEBOTS_HOME: tmpDir() }, async () => {
-    const project = personalApp(tmpDir(), new FakeBrain()).project;
+  await withEnv({ LUXEBOTS_HOME: temporaryFolder() }, async () => {
+    const project = personalApp(temporaryFolder(), new FakeBrain()).project;
     assert.match(
       await typed(project, "/agents copy nobody"),
       /^\/agents failed: no template nobody; templates: /,
@@ -584,7 +590,7 @@ test("test_commands_answer_elsewhere_refuse_what_is_unknown_and_act_on_sessions_
 
 test("test_a_refused_command_answers_false_and_one_that_ran_answers_true", async () => {
   freshHome();
-  const project = personalApp(tmpDir(), new FakeBrain()).project;
+  const project = personalApp(temporaryFolder(), new FakeBrain()).project;
   const said: string[] = [];
   const cases: readonly { line: string; ran: boolean }[] = [
     { line: "/settings", ran: true },

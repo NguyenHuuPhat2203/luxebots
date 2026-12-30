@@ -25,7 +25,7 @@ export function versionIn(text: string): string | null {
   return /\d+\.\d+\.\d+/.exec(text)?.[0] ?? null;
 }
 
-export function older(version: string, than: string): boolean {
+export function isOlderVersion(version: string, than: string): boolean {
   const [parts = [], otherParts = []] = [version, than].map((dotted) =>
     dotted.split(".").map(Number),
   );
@@ -33,7 +33,7 @@ export function older(version: string, than: string): boolean {
   return differsAt !== -1 && Number(parts[differsAt]) < Number(otherParts[differsAt]);
 }
 
-export function hourly(
+export function hourlyLookup(
   url: string,
   fetchFn: typeof fetch = fetch,
   now: () => number = Date.now,
@@ -61,7 +61,7 @@ export function hourly(
 export function luxebotsView(latest: string | null = null): LuxebotsView {
   return {
     version: VERSION,
-    newer: latest !== null && older(VERSION, latest) ? latest : null,
+    newer: latest !== null && isOlderVersion(VERSION, latest) ? latest : null,
     url: RELEASES,
   };
 }
@@ -75,7 +75,7 @@ export function ownRelease(fetchFn: typeof fetch = fetch): () => LuxebotsView {
     const body: unknown = response.ok ? await response.json() : null;
     return new Response(stringField(body, "tag_name") ?? "", { status: response.status });
   };
-  const latest: () => string | null = hourly(
+  const latest: () => string | null = hourlyLookup(
     `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`,
     tagOnly,
   );

@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { cochange, coupled } from "../src/repo/cochange.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { cochange, isCoupled } from "../src/repo/cochange.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], {
@@ -14,7 +14,7 @@ const git = (cwd: string, ...args: string[]): string =>
   });
 
 function repoWith(commits: string[][]): string {
-  const repo = tmpDir();
+  const repo = temporaryFolder();
   git(repo, "init", "-q");
   for (const [index, files] of commits.entries()) commit(repo, files, index);
   return repo;
@@ -45,9 +45,9 @@ test("test_the_cochange_graph_couples_files_changed_together_often_enough_drops_
     { shared: 3, union: 4 },
     "the order of the pair is no matter",
   );
-  assert.ok(coupled(graph.pair("src/a.ts", "src/b.ts")));
-  assert.ok(!coupled(graph.pair("x.ts", "y.ts")), "together every time, but twice is chance");
-  assert.ok(!coupled(graph.pair("src/a.ts", "c.ts")));
+  assert.ok(isCoupled(graph.pair("src/a.ts", "src/b.ts")));
+  assert.ok(!isCoupled(graph.pair("x.ts", "y.ts")), "together every time, but twice is chance");
+  assert.ok(!isCoupled(graph.pair("src/a.ts", "c.ts")));
   assert.deepEqual(
     graph.files("src").sort(),
     ["src/a.ts", "src/b.ts"],
@@ -79,5 +79,5 @@ test("test_the_cochange_graph_couples_files_changed_together_often_enough_drops_
   );
   assert.deepEqual(renamedGraph.files("gen"), []);
 
-  assert.equal(await cochange(tmpDir()), null, "outside git there is no graph");
+  assert.equal(await cochange(temporaryFolder()), null, "outside git there is no graph");
 });

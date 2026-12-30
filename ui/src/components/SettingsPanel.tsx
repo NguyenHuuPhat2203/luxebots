@@ -8,7 +8,7 @@ import Routines from "./Routines.tsx";
 import Scorecard from "./Scorecard.tsx";
 
 type SettingsContentProps = {
-  conns: Connections | null;
+  connections: Connections | null;
   reload: () => void;
   onFlows: () => void;
   fetchInbox: () => void;
@@ -18,8 +18,10 @@ type SettingsContentProps = {
 const TAB_CONTENT: Record<SettingsTab, (props: SettingsContentProps) => ReactNode> = {
   account: (): ReactNode => <Account />,
   models: ({ onFlows }: SettingsContentProps): ReactNode => <Models onFlows={onFlows} />,
-  connections: ({ conns, reload, fetchInbox }: SettingsContentProps): ReactNode =>
-    conns && <ConnectionsTab conns={conns} reload={reload} fetchInbox={fetchInbox} />,
+  connections: ({ connections, reload, fetchInbox }: SettingsContentProps): ReactNode =>
+    connections && (
+      <ConnectionsTab connections={connections} reload={reload} fetchInbox={fetchInbox} />
+    ),
   routines: (): ReactNode => <Routines />,
   scorecard: ({ retroApply }: SettingsContentProps): ReactNode => (
     <Scorecard onApply={retroApply} />

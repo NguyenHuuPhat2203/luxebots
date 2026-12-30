@@ -324,11 +324,11 @@ export class Secrets {
     this.announced = this.values();
   }
 
-  static in(dir: string): Secrets {
+  static inHome(dir: string): Secrets {
     return new Secrets(path.join(dir, SECRETS_FILE));
   }
 
-  known(name: string): KnownSecret {
+  knownOrThrow(name: string): KnownSecret {
     const known: KnownSecret | undefined = KNOWN[unscopedName(name)];
     if (
       !NAME_PATTERN.test(name) ||
@@ -357,7 +357,7 @@ export class Secrets {
 
   setAll(values: Readonly<Record<string, string>>, options: SetOptions = {}): void {
     for (const [name, value] of Object.entries(values)) {
-      this.known(name);
+      this.knownOrThrow(name);
       if (value === "") {
         throw new SecretError(`${name}: an empty value is no secret (drop it instead)`);
       }
@@ -378,7 +378,7 @@ export class Secrets {
   }
 
   async validate(name: string, value: string, fetchFn: typeof fetch = fetch): Promise<boolean> {
-    const { check, remote } = this.known(name);
+    const { check, remote } = this.knownOrThrow(name);
     await check?.(value, fetchFn);
     return check !== undefined && remote === true;
   }
@@ -402,7 +402,7 @@ export class Secrets {
   }
 
   markUnreadable(name: string, markedAt: string = new Date().toISOString()): void {
-    this.known(name);
+    this.knownOrThrow(name);
     this.sync();
     this.data.unreadable.set(name, markedAt);
     this.write();
@@ -414,7 +414,7 @@ export class Secrets {
   }
 
   rename(from: string, newName: string): boolean {
-    this.known(newName);
+    this.knownOrThrow(newName);
     this.sync();
     const entry = this.data.secrets.get(from);
     const markedAt = this.data.unreadable.get(from);
@@ -455,7 +455,7 @@ export class Secrets {
     this.announce();
   }
 
-  on(name: string, listener: Listener): () => void {
+  onChange(name: string, listener: Listener): () => void {
     const registered = this.listeners.get(name) ?? new Set<Listener>();
     registered.add(listener);
     this.listeners.set(name, registered);

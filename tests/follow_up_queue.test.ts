@@ -10,7 +10,7 @@ import { type BrainRequest, newBrainResult } from "../src/core/domain.ts";
 import type { ChannelMessage, QueueView } from "../src/core/wire.ts";
 import type { Project } from "../src/server/project.ts";
 import { Latch, sleep, untilAborted } from "../src/std/aio.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT } from "./support/writer.ts";
 
@@ -40,7 +40,7 @@ interface Unit {
   readonly file: string;
 }
 
-function unit(file = path.join(tmpDir(), "queue.json")): Unit {
+function unit(file = path.join(temporaryFolder(), "queue.json")): Unit {
   const state = { busy: false, sent: [] as string[], changed: 0 };
   const queue = new FollowUpQueue(file, {
     busy: (): boolean => state.busy,
@@ -127,7 +127,7 @@ interface QueueServer {
   idle(): Promise<void>;
 }
 
-async function env(dir: string = tmpDir(), brain: Dev = new Dev()): Promise<QueueServer> {
+async function env(dir: string = temporaryFolder(), brain: Dev = new Dev()): Promise<QueueServer> {
   const { app, project } = personalApp(dir, brain);
   const server = await startServer(app);
   const post = (route: string, body: unknown): Promise<Response> =>
@@ -291,7 +291,7 @@ test("test_the_server_keeps_one_queue_for_every_client_sends_one_card_for_each_e
     freshHome();
     const dev = new Dev();
     dev.hang.set("one", Promise.withResolvers<void>());
-    const { brain, server, send, queues, humans, idle } = await env(tmpDir(), dev);
+    const { brain, server, send, queues, humans, idle } = await env(temporaryFolder(), dev);
     const firstTab = await listen(server.url);
     const secondTab = await listen(server.url);
     try {
@@ -382,7 +382,7 @@ test("test_the_server_keeps_one_queue_for_every_client_sends_one_card_for_each_e
     const dev = new Dev();
     const boom = Promise.withResolvers<void>();
     dev.hang.set("boom", boom);
-    const { brain, server, send, queues, idle } = await env(tmpDir(), dev);
+    const { brain, server, send, queues, idle } = await env(temporaryFolder(), dev);
     try {
       await send({ text: "boom" });
       await until(() => brain.turns.includes("boom"), "the failing turn began");
@@ -450,7 +450,7 @@ test("test_the_server_keeps_one_queue_for_every_client_sends_one_card_for_each_e
   }
   {
     freshHome();
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const first = await env(dir);
     try {
       await first.send({ text: "work" });

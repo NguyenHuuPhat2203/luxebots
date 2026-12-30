@@ -22,11 +22,11 @@ import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Feature, Gate, newEvent, State } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { evidence, Retro } from "../src/reports/retro.ts";
-import { compute, render } from "../src/reports/stats.ts";
+import { computeScorecard, renderScorecard } from "../src/reports/stats.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { retroCommands } from "../src/server/commands/retro.ts";
-import { ASK } from "../src/server/editor/tools.ts";
-import { lobbyDeps, newLobby, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
+import { ASK_MODE_TOOLKIT } from "../src/server/editor/tools.ts";
+import { lobbyDependencies, newLobby, temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
 import { CHAT, nodeCommandJson, writerLobby } from "./support/writer.ts";
 
 const finding = (title: string, priority: number): Finding => ({
@@ -54,7 +54,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     ],
     checkFailed: ["tests", "lint", "tests"],
     state: State.HALTED,
-    halted: "out of budget",
+    stopReason: "out of budget",
   });
   assert.deepEqual(evidence([halted]), [
     "f1 · software-engineer found (P2): No test for export",
@@ -69,9 +69,9 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     new InMemorySessionStore(),
     new FakeChatHumans(),
     {},
-    lobbyDeps(),
+    lobbyDependencies(),
   );
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
   const said = await new Retro(orch, brain, tmp, changes).report();
   assert.equal(
@@ -81,7 +81,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
   );
   assert.equal(brain.requests.length, 0);
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const pattern = {
       problem: "Criteria cannot be tested",
       seen: 2,
@@ -99,7 +99,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       newBrainResult({ sessionId: "s-dev", text: "done" }),
     );
     const settings = new Settings(path.join(tmp, "settings.json"));
-    settings.set("review", "opus");
+    settings.setRoleModel("review", "opus");
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
     const store = new EventStore();
@@ -112,9 +112,16 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       store.append(newEvent(fid, EventKind.AGENT_FINISHED, finished));
       store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: why }));
     }
-    const orch = new Orchestrator(store, brain, sessions, human, {}, { ...lobbyDeps(), settings });
+    const orch = new Orchestrator(
+      store,
+      brain,
+      sessions,
+      human,
+      {},
+      { ...lobbyDependencies(), settings },
+    );
     const lobby = newLobby(orch, brain, sessions, human, {
-      ...lobbyDeps(),
+      ...lobbyDependencies(),
       settings,
       cwd: tmp,
     });
@@ -167,7 +174,7 @@ const SPEC = {
 };
 
 test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_are_read_and_counted", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "ok" }));
   const sessions = new InMemorySessionStore();
   const dev = new DeveloperAgent(brain, sessions, { skillsIn: tmp });
@@ -201,15 +208,15 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
     sessions,
     new FakeChatHumans(),
     {},
-    lobbyDeps(),
+    lobbyDependencies(),
   );
   const lobby = newLobby(orch, asked, sessions, new FakeChatHumans(), {
-    ...lobbyDeps(),
+    ...lobbyDependencies(),
     cwd: tmp,
   });
 
   await lobby.develop("hi").promise;
-  await lobby.develop("hi", { kit: ASK }).promise;
+  await lobby.develop("hi", { kit: ASK_MODE_TOOLKIT }).promise;
   assert.deepEqual(
     asked.requests.map((r) => r.functions.map((f) => f.name)),
     [["save_skill", "read_pdf"], ["read_pdf"]],
@@ -226,14 +233,14 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
     const brain = new FakeBrain(
       newBrainResult({ sessionId: "s", text: "", structured: { patterns: [pattern] } }),
     );
-    const said = await new Retro(sent.orch, brain, sent.repo, sent.changes).report();
+    const said = await new Retro(sent.orchestrator, brain, sent.repo, sent.changes).report();
     assert.ok(said.startsWith("retro: 3 events in 0 features and 2 changes"));
     assert.ok(brain.requests[0].instruction.includes("change #1 · a human sent it back: too big"));
   }
   {
     const sent = await twoChanges();
-    assert.equal(compute([], new Map(), []), null);
-    const card = compute([], new Map(), sent.changes.all());
+    assert.equal(computeScorecard([], new Map(), []), null);
+    const card = computeScorecard([], new Map(), sent.changes.all());
     assert.equal(card?.features, 0);
     assert.deepEqual(
       { ...card?.changes, weeks: undefined },
@@ -249,7 +256,7 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
         weeks: undefined,
       },
     );
-    const text = render(card);
+    const text = renderScorecard(card);
     assert.ok(text.includes("Changes: 2: 0 approved by the checks, 1 by a human, 1 sent back"));
     assert.ok(text.includes("Approved the first time: 1/2 (50%)"));
     assert.ok(text.includes("Cost per approved change: $0.75"));
@@ -269,7 +276,7 @@ async function twoChanges(): Promise<ReturnType<typeof writerLobby>> {
 }
 
 test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const patterns = [
     { problem: "p1", seen: 2, kind: "check", proposal: "run the tests", evidence: [1, 2, 9] },
     { problem: "p2", seen: 2, kind: "rule", proposal: "say why", evidence: [1] },
@@ -291,15 +298,15 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
   }
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(store, brain, sessions, human, {}, lobbyDeps());
-  const lobby = newLobby(orch, brain, sessions, human, { ...lobbyDeps(), cwd: tmp });
+  const orch = new Orchestrator(store, brain, sessions, human, {}, lobbyDependencies());
+  const lobby = newLobby(orch, brain, sessions, human, { ...lobbyDependencies(), cwd: tmp });
   const develop = async (chat: string, text: string, kit: Toolkit | null): Promise<void> => {
     await lobby.develop(text, { chat, kit }).promise;
   };
   const enforced: unknown[][] = [];
   const memory = {
     harness: {
-      steered: () => 7,
+      recordRetroChoice: () => 7,
       enforced: (...args: unknown[]) => void enforced.push(args),
     },
   } as unknown as Memory;
@@ -322,7 +329,7 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
     const brain = new FakeBrain(
       newBrainResult({ sessionId: "s", text: "", structured: { patterns: [pattern] } }),
     );
-    const retro = new Retro(sent.orch, brain, sent.repo, sent.changes);
+    const retro = new Retro(sent.orchestrator, brain, sent.repo, sent.changes);
     await retro.report();
     assert.deepEqual(retro.decisions("1"), ["chat-decision:1"]);
   }

@@ -10,16 +10,16 @@ import {
 import {
   CHANNEL,
   chatOnly,
-  close as closePane,
-  even,
+  closePane,
+  evenSplit,
   flatten,
   initial,
   isOpen,
   type Layout,
-  move,
+  movePane,
   moveToEdge,
   onScreen,
-  open as openPane,
+  openPane,
   type PaneId,
   parseLayout,
   resize,
@@ -174,9 +174,9 @@ function layoutEdits(
   return {
     resize: (path: number[], position: number, first: number) =>
       edit((layout) => resize(layout, path, position, first)),
-    even: (path: number[]) => edit((layout) => even(layout, path)),
+    even: (path: number[]) => edit((layout) => evenSplit(layout, path)),
     moveTab: (id: PaneId, onto: PaneId, zone: Zone) =>
-      edit((layout) => move(layout, id, onto, zone), id),
+      edit((layout) => movePane(layout, id, onto, zone), id),
     moveToEdge: (id: PaneId, side: Side) => edit((layout) => moveToEdge(layout, id, side), id),
     closeTab: (id: PaneId) => edit((layout) => closePane(layout, id), "chat"),
     takeFocus: () => {

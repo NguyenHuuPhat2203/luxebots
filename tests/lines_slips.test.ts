@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChannelMessage, SlipMessage } from "../src/core/wire.ts";
 import { pickedVerb } from "../src/server/editor/picker.ts";
-import { answerOf, Lines, labelOf, slipText } from "../src/server/lines.ts";
+import { answerOf, ChatTranscriber, labelOf, slipText } from "../src/server/lines.ts";
 
 const ask = (fid: string, gate = "spec"): SlipMessage => ({
   type: "ask",
@@ -16,7 +16,7 @@ const ask = (fid: string, gate = "spec"): SlipMessage => ({
 
 test("test_lines_hand_over_the_slips_they_kept_follow_a_feature_and_set_the_editors_usage", () => {
   {
-    const lines = new Lines(["f1"], { box: true });
+    const lines = new ChatTranscriber(["f1"], { box: true });
     lines.call(ask("f1"));
     lines.call(ask("f1", "plan"));
     assert.deepEqual(
@@ -34,7 +34,7 @@ test("test_lines_hand_over_the_slips_they_kept_follow_a_feature_and_set_the_edit
   }
 
   {
-    const lines = new Lines([], { chat: "vscode:1" });
+    const lines = new ChatTranscriber([], { chat: "vscode:1" });
     assert.equal(lines.call(ask("f1")), null);
     lines.watch("f1");
     assert.ok(lines.call(ask("f1"))?.includes("Gate `spec` · f1"));
@@ -51,13 +51,13 @@ test("test_lines_hand_over_the_slips_they_kept_follow_a_feature_and_set_the_edit
 
   {
     const given = new Set(["f1"]);
-    const lines = new Lines(given, { chat: "vscode:1" });
+    const lines = new ChatTranscriber(given, { chat: "vscode:1" });
     lines.watch("f2");
     assert.deepEqual([...given], ["f1"]);
   }
 
   {
-    const lines = new Lines([], { chat: "vscode:1" });
+    const lines = new ChatTranscriber([], { chat: "vscode:1" });
     lines.call({
       type: "trace",
       channel: "vscode:1",
@@ -92,7 +92,7 @@ const TOOL: SlipMessage = {
 
 test("test_a_slip_is_drawn_by_its_kind_cut_to_the_buttons_limit_and_never_passes_for_a_tool_line", () => {
   {
-    const lines = new Lines([], { chat: "vscode:1" });
+    const lines = new ChatTranscriber([], { chat: "vscode:1" });
     const change = lines.call(CHANGE) ?? "";
     assert.ok(change.includes("**Change #2: 1 file (+1 -0), 1 turn**\n- a.txt (+1 -0)"), change);
     assert.ok(
@@ -106,13 +106,13 @@ test("test_a_slip_is_drawn_by_its_kind_cut_to_the_buttons_limit_and_never_passes
       assert.ok(!text.includes("/approve vscode:1"), text);
       assert.ok(!text.includes("Reply here"), text);
     }
-    const boxed = new Lines([], { chat: "vscode:1", box: true });
+    const boxed = new ChatTranscriber([], { chat: "vscode:1", box: true });
     assert.ok(!(boxed.call(TOOL) as string).includes("/approve"));
     assert.deepEqual(boxed.asks, [TOOL]);
   }
 
   {
-    const lines = new Lines([], { chat: "vscode:1", box: true });
+    const lines = new ChatTranscriber([], { chat: "vscode:1", box: true });
     lines.call(TOOL);
     lines.call(CHANGE);
     lines.call({
@@ -148,7 +148,7 @@ test("test_a_slip_is_drawn_by_its_kind_cut_to_the_buttons_limit_and_never_passes
 });
 
 test("test_a_fork_title_and_a_notice_are_italic_lines_a_list_stays_markdown_and_a_verb_says_whether_it_is_approved", () => {
-  const lines = new Lines(new Set(), { chat: "web:1" });
+  const lines = new ChatTranscriber(new Set(), { chat: "web:1" });
   const message = (fields: object): ChannelMessage => fields as ChannelMessage;
   assert.equal(
     lines.call(message({ type: "fork", channel: "web:1", title: "fork: first" })),

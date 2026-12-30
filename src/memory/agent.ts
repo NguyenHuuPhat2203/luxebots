@@ -113,7 +113,7 @@ function assertQuoted(who: Caller, quote: string): void {
   if (quote.trim() === "") {
     throw new InvalidValueError("said needs quote: the human's exact words");
   }
-  const heard: string = casefold(oneLine(who.heard ? who.heard() : ""));
+  const heard: string = casefold(oneLine(who.humanWords ? who.humanWords() : ""));
   if (!heard.includes(casefold(oneLine(quote)))) {
     throw new InvalidValueError(
       "that quote is not in what the human wrote here; " +
@@ -223,7 +223,7 @@ export class AgentMemory {
         task: who.task,
         chat: who.chat,
         at: writtenAt,
-        state: who.gated ? "pending" : "kept",
+        state: who.writesWaitForGate ? "pending" : "kept",
         confirmed: source === "said",
       },
       targets,
@@ -231,7 +231,9 @@ export class AgentMemory {
     for (const fact of replaced) {
       this.facts.close(who, { fact, why: `replaced by #${id}`, replacedBy: id, at: writtenAt });
     }
-    const waiting: string = who.gated ? " (waiting for the human at the next gate)" : "";
+    const waiting: string = who.writesWaitForGate
+      ? " (waiting for the human at the next gate)"
+      : "";
     const similar: string[] = this.similar(who, { id, text, targets, replaced });
     const hint: string =
       similar.length > 0

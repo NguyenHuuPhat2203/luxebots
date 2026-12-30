@@ -107,7 +107,7 @@ function checkLines(feature: Feature): EvidenceLine[] {
 
 function haltLines(feature: Feature): EvidenceLine[] {
   if (feature.state !== State.HALTED) return [];
-  return [{ line: `${feature.id} · halted: ${feature.halted}`, key: null }];
+  return [{ line: `${feature.id} · halted: ${feature.stopReason}`, key: null }];
 }
 
 function changeEvidence(change: ChatChange): EvidenceLine[] {
@@ -255,7 +255,7 @@ export class Retro {
 
   status(): ProposalRow[] {
     return this.proposals.map((proposal, index) => ({
-      n: index + 1,
+      number: index + 1,
       kind: proposal.kind,
       problem: proposal.problem,
       seen: proposal.seen,

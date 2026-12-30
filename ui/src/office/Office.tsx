@@ -5,7 +5,7 @@ import { ROLE_COLOR } from "./colors.ts";
 import { Director } from "./director.ts";
 import { OfficeScene } from "./office_scene.ts";
 
-type OfficeProps = { subscribe: Subscribe; rate: RateLimit | null };
+type OfficeProps = { subscribe: Subscribe; rateLimit: RateLimit | null };
 
 type OpenOffice = { readonly scene: OfficeScene; readonly close: () => void };
 
@@ -40,7 +40,7 @@ function openOffice(container: HTMLElement, subscribe: Subscribe): OpenOffice {
   return { scene, close };
 }
 
-export default function Office({ subscribe, rate }: OfficeProps): ReactNode {
+export default function Office({ subscribe, rateLimit }: OfficeProps): ReactNode {
   const mount = useRef<HTMLDivElement>(null);
   const scene = useRef<OfficeScene | null>(null);
 
@@ -55,7 +55,7 @@ export default function Office({ subscribe, rate }: OfficeProps): ReactNode {
     };
   }, [subscribe]);
 
-  useEffect(() => scene.current?.setQuotaHit(rate?.status === "rejected"), [rate]);
+  useEffect(() => scene.current?.setQuotaHit(rateLimit?.status === "rejected"), [rateLimit]);
 
   return <div className="office-canvas" ref={mount} />;
 }

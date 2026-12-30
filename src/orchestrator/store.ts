@@ -1,6 +1,6 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { pyDumps, readJson, writeJson } from "../std/compat.ts";
-import { asEventKind, type Event } from "./state.ts";
+import { asEventKind, type FeatureEvent } from "./state.ts";
 
 interface Link {
   chat: string;
@@ -26,7 +26,7 @@ function readLinks(file: string): LinksFile {
   return value;
 }
 
-export class Links {
+export class FeatureChats {
   private readonly path: string | null;
   private readonly byFeature: Map<string, Link> = new Map();
 
@@ -137,14 +137,14 @@ export class EventStore {
     );
   }
 
-  append(event: Event): void {
+  append(event: FeatureEvent): void {
     const { featureId, kind, payload } = event;
     const { lastInsertRowid } = this.statements.append.run(featureId, kind, pyDumps(payload));
     const count = (this.versions.get(featureId)?.count ?? 0) + 1;
     this.versions.set(featureId, { count, lastId: Number(lastInsertRowid) });
   }
 
-  load(featureId: string): Event[] {
+  load(featureId: string): FeatureEvent[] {
     return this.statements.load.all(featureId).map((row) => ({
       featureId,
       kind: asEventKind(row.kind),

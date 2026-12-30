@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { isDir, isFile, isOSError, splitLines } from "../std/compat.ts";
+import { isDir, isFile, isSystemFailure, splitLines } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
 import type { MemoryStore } from "./memory_store.ts";
 import { entityId, unique } from "./model.ts";
@@ -44,7 +44,7 @@ function noteFiles(folder: string): Map<string, string> {
       files.set(name, path.join(folder, name));
     }
   } catch (error) {
-    if (!isOSError(error)) throw error;
+    if (!isSystemFailure(error)) throw error;
   }
   return files;
 }
@@ -55,7 +55,7 @@ function readChanged(file: string, knownAt: number | null | undefined): NoteCont
     if (knownAt === modifiedAt) return null;
     return { modifiedAt, body: readFileSync(file, "utf-8") };
   } catch (error) {
-    if (isOSError(error)) return null;
+    if (isSystemFailure(error)) return null;
     throw error;
   }
 }

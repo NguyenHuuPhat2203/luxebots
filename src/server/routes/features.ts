@@ -3,12 +3,12 @@ import path from "node:path";
 import { Role } from "../../core/domain.ts";
 import type { FeatureSummary, TaskSummary } from "../../core/wire.ts";
 import { GitHostError } from "../../integrations/git_host.ts";
-import { type Feature, taskStatus, title, waitingGate } from "../../orchestrator/state.ts";
+import { type Feature, featureTitle, taskStatus, waitingGate } from "../../orchestrator/state.ts";
 import { WorktreeError } from "../../repo/worktree.ts";
 import { errorText, InvalidValueError, isFile } from "../../std/compat.ts";
 import { field, type HttpRoute, type Req, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
-import type { Server } from "../projects.ts";
+import type { AppContext } from "../projects.ts";
 
 interface FeatureActRequest {
   readonly project: Project;
@@ -57,9 +57,9 @@ function summary(project: Project, featureId: string): FeatureSummary {
   const waiting = waitingGate(feature);
   return {
     id: featureId,
-    title: title(feature),
+    title: featureTitle(feature),
     state: String(feature.state),
-    halted: feature.halted,
+    stopReason: feature.stopReason,
     waiting: waiting ? { gate: String(waiting[0]), taskId: waiting[1] } : null,
     chat: project.links.chat(featureId),
     costUsd: feature.costUsd,
@@ -70,7 +70,7 @@ function summary(project: Project, featureId: string): FeatureSummary {
     tasks: taskSummaries(feature),
     sessions: sessionsOf(project, featureId),
     branch: feature.git?.branch ?? null,
-    pr: feature.pr,
+    mergeRequest: feature.mergeRequest,
   };
 }
 
@@ -78,9 +78,9 @@ function isToldToTheHuman(error: unknown): boolean {
   return ERRORS_TOLD_TO_THE_HUMAN.some((kind) => error instanceof kind);
 }
 
-export function featureRoutes({ projects }: Pick<Server, "projects">): HttpRoute[] {
+export function featureRoutes({ projects }: Pick<AppContext, "projects">): HttpRoute[] {
   async function features(request: Req, response: ServerResponse): Promise<void> {
-    const project = projects.of(request);
+    const project = projects.forRequest(request);
     const { orch } = project;
     const summaries = orch.flowsOn
       ? orch.featureIds().map((featureId) => summary(project, featureId))
@@ -89,7 +89,7 @@ export function featureRoutes({ projects }: Pick<Server, "projects">): HttpRoute
   }
 
   async function screenshot(request: Req, response: ServerResponse): Promise<void> {
-    const folder = projects.of(request).orch.shots;
+    const folder = projects.forRequest(request).orch.shots;
     const { id: featureId, name } = request.params;
     const isName = /^[0-9a-f]+$/.test(featureId) && /^[a-z0-9-]+\.png$/.test(name);
     if (!folder || !isName || !isFile(path.join(folder, featureId, name))) {
@@ -103,7 +103,7 @@ export function featureRoutes({ projects }: Pick<Server, "projects">): HttpRoute
     async (request: Req, response: ServerResponse): Promise<void> => {
       const body = await request.json();
       const reason = field(body, "reason").trim();
-      const project = projects.of(request);
+      const project = projects.forRequest(request);
       try {
         await run({ project, featureId: request.params.id, reason, on: body.on === true });
       } catch (error) {

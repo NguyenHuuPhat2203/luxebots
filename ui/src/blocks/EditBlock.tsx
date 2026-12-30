@@ -9,7 +9,7 @@ import {
   moreHead,
   splitLines,
   type ToolBlock,
-  traceInput,
+  resultFacts,
 } from "../blocks.ts";
 import { Path } from "../components/Path.tsx";
 import { useExpand } from "./expansion.tsx";
@@ -23,12 +23,12 @@ function Diff({ block }: { block: ToolBlock }): ReactNode {
   const text = block.result?.text ?? "";
   const lines = diffLines(text);
   const shown = open ? lines : clipDiff(lines).shown;
-  const lost = open ? (traceInput(block.result).totalLines ?? 0) - splitLines(text).length : 0;
+  const lost = open ? (resultFacts(block.result).totalLines ?? 0) - splitLines(text).length : 0;
   return (
     <>
       {shown.map((line: DiffLine, index: number) => (
-        <div key={keyOfPlace(index)} className={`ln d-${line.k}`}>
-          {line.t || " "}
+        <div key={keyOfPlace(index)} className={`ln d-${line.kind}`}>
+          {line.text || " "}
         </div>
       ))}
       {shown.length < lines.length && (

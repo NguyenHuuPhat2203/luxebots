@@ -23,7 +23,7 @@ import {
   inOrder,
   type Mark,
   marksOf,
-  type PdfPick,
+  type PdfSelection,
   type PdfQuestionTarget,
   type Sheet,
   startAt,
@@ -43,7 +43,7 @@ type Press = {
   drags: boolean;
 };
 
-export type Hover = { pick: PdfPick; marks: Mark[]; words: boolean };
+export type Hover = { pick: PdfSelection; marks: Mark[]; words: boolean };
 
 export type PdfPointerOptions = {
   readonly layout: PageLayout;
@@ -76,7 +76,7 @@ function pointAt(pointer: PointerPoint, options: PdfPointerOptions): PagePoint {
   return pointOnPage(pointer, corner, options.layout);
 }
 
-function underPointer(event: ReactPointerEvent, options: PdfPointerOptions): PdfPick | null {
+function underPointer(event: ReactPointerEvent, options: PdfPointerOptions): PdfSelection | null {
   const { page, x, y, isOnPage } = pointAt(event, options);
   const sheet = isOnPage && !isOnControl(event) ? options.sheets.current.get(page) : undefined;
   return sheet ? under(sheet, page, x, y, options.takesParagraphs) : null;

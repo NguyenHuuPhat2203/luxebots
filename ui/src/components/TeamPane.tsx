@@ -12,7 +12,9 @@ const RESTED_STATES: readonly string[] = ["halted", "deployed", "declined"];
 
 function isShipping(feature: FeatureSummary): boolean {
   if (feature.state === "halted") return false;
-  return feature.pr != null || feature.state === "shipping" || feature.state === "ship_failed";
+  return (
+    feature.mergeRequest != null || feature.state === "shipping" || feature.state === "ship_failed"
+  );
 }
 
 type FeatureGroups = {

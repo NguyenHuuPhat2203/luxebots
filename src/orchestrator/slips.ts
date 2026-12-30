@@ -1,5 +1,11 @@
-import { type Criterion, describe, type FeatureSpec, type Finding, Role } from "../core/domain.ts";
-import { text as checksText, checkVerdict, redactTokens } from "../core/flow.ts";
+import {
+  type Criterion,
+  describeForHumans,
+  type FeatureSpec,
+  type Finding,
+  Role,
+} from "../core/domain.ts";
+import { checksText, checkVerdict, redactTokens } from "../core/flow.ts";
 import type { Shots } from "../core/wire.ts";
 import { decimals, pyDumps, splitLines } from "../std/compat.ts";
 import { type Feature, type Limits, oneLine, type Review, type TaskChange } from "./state.ts";
@@ -113,7 +119,8 @@ function leftToCheck(feature: Feature, latest: readonly Review[]): Set<string> {
 
 function doneQuestion(feature: Feature): string {
   if (feature.git === null) return "Approve to finish? (the deploy is yours to do)";
-  if (feature.pr?.state === "open") return `Approve to push the fix to ${feature.pr.ref}?`;
+  if (feature.mergeRequest?.state === "open")
+    return `Approve to push the fix to ${feature.mergeRequest.ref}?`;
   return `Approve to push it and open its request to merge into ${feature.git.base}?`;
 }
 
@@ -174,7 +181,7 @@ const bullets = (items: readonly string[]): string => items.map((item) => `- ${i
 
 export function changeText(change: TaskChange, would: string = ""): string {
   const { checks, held, hints, ...reported } = change;
-  let body = describe(reported);
+  let body = describeForHumans(reported);
   if (checks && checks.length > 0) body += `\n\nChecks:\n${checksText(checks)}`;
   if (held && held.length > 0) {
     const passed = would ? ` (it would have passed on its own: ${would})` : "";
@@ -218,9 +225,9 @@ export function reviewText(feature: Feature, role: Role): string {
   if (role !== Role.QUALITY_ASSURANCE) {
     return `Security-review the change, by task:\n${promptJson(feature.shipped)}`;
   }
-  if (feature.asked) {
+  if (feature.humanFixRequest) {
     return (
-      `A human asked for this change to the finished work:\n${feature.asked}\nCheck that the fix` +
+      `A human asked for this change to the finished work:\n${feature.humanFixRequest}\nCheck that the fix` +
       ` does it, and that it breaks none of the acceptance criteria:\n${criteria}\n` +
       `The fix:\n${promptJson(feature.changes)}`
     );

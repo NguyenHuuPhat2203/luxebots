@@ -11,7 +11,12 @@ import { Inbox } from "../src/mail/inbox.ts";
 import type { Mail } from "../src/mail/source.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { lobbyDeps, newLobby, ScriptedMailSource, tmpDir } from "./support/helpers.ts";
+import {
+  lobbyDependencies,
+  newLobby,
+  ScriptedMailSource,
+  temporaryFolder,
+} from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean, string][]): BrainResult {
   const out = mails.map(([summary, needsReply, story], i) => ({
@@ -30,7 +35,7 @@ const OFFER: Mail = {
   sender: "Minh <m@x>",
   received: "2026-11-15T03:00:00Z",
   body: "3% off if you confirm",
-  to: "",
+  recipients: "",
 };
 
 const ROUTE = { department: "it-department", model: "sonnet", effort: "medium", flow: "none" };
@@ -50,7 +55,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
     routed({ ...ROUTE, department: "inbox", model: "haiku" }),
     newBrainResult({ sessionId: "s-desk2", text: "one mail" }),
   );
-  const root = tmpDir();
+  const root = temporaryFolder();
   const inboxOf = (): Inbox =>
     new Inbox(root, brain, (t) => notes.push(t), {
       sources: { mock: box },
@@ -58,9 +63,9 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
     });
   const sessions = new InMemorySessionStore();
   const human = new FakeChatHumans();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
   const lobbyOf = (inbox: Inbox): Lobby =>
-    newLobby(orch, brain, sessions, human, { ...lobbyDeps(), desk: inbox.desk });
+    newLobby(orch, brain, sessions, human, { ...lobbyDependencies(), desk: inbox.desk });
   const first = inboxOf();
   let lobby = lobbyOf(first);
 
@@ -104,7 +109,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
     "its own session in the chat",
   );
   assert.ok(
-    sessions.open("vscode:1").includes("department:inbox"),
+    sessions.openRoles("vscode:1").includes("department:inbox"),
     "so /new and /compact reach it",
   );
   assert.deepEqual(orch.featureIds(), []);
@@ -120,7 +125,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
       named,
       answer,
     );
-    const root = tmpDir();
+    const root = temporaryFolder();
     const mock = { clientId: "", tenantId: "", client_secret: "", owner: "" };
     writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes: { mock } }));
     const inbox = new Inbox(root, brain, () => {}, { sources: { mock: box } });
@@ -131,9 +136,16 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
     );
     const sessions = new InMemorySessionStore();
     const human = new FakeChatHumans();
-    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      sessions,
+      human,
+      {},
+      lobbyDependencies(),
+    );
     const lobby = newLobby(orch, brain, sessions, human, {
-      ...lobbyDeps(),
+      ...lobbyDependencies(),
       desk: inbox.desk,
     });
     for (const seat of ["guest", "member"] as const) {

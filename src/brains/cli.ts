@@ -7,7 +7,7 @@ import { createInterface, type Interface } from "node:readline";
 import {
   type BrainRequest,
   type BrainResult,
-  describe,
+  describeForHumans,
   newBrainRequest,
   newBrainResult,
   PDF,
@@ -198,7 +198,7 @@ export function conclude(outcome: Outcome): BrainResult {
   );
   let shown: string | null = null;
   if (error) shown = error;
-  else if (structured !== null) shown = describe(structured);
+  else if (structured !== null) shown = describeForHumans(structured);
   outcome.trace(resultEvent(cost, shown));
   return newBrainResult({
     sessionId: outcome.sessionId,

@@ -8,7 +8,7 @@ import {
   moreTail,
   splitLines,
   type ToolBlock,
-  traceInput,
+  resultFacts,
 } from "../blocks.ts";
 import { Elapsed } from "../components/Elapsed.tsx";
 import JobView from "../components/JobView.tsx";
@@ -32,7 +32,7 @@ type Args = Record<string, unknown>;
 function durationPart(block: ToolBlock, args: Args): ReactNode {
   const timeout = typeof args.timeout === "number" ? args.timeout : undefined;
   const limit = timeout ? `/${formatDuration(timeout)}` : "";
-  const durationMs = traceInput(block.result).durationMs;
+  const durationMs = resultFacts(block.result).durationMs;
   if (durationMs !== undefined) return `t: ${formatDuration(durationMs)}${limit}`;
   if (block.state !== "running" || !block.at) return null;
   return (
@@ -45,7 +45,7 @@ function durationPart(block: ToolBlock, args: Args): ReactNode {
 
 function resultParts(block: ToolBlock): ReactNode[] {
   if (!block.result) return [];
-  const facts = traceInput(block.result);
+  const facts = resultFacts(block.result);
   const exit = facts.exitCode !== undefined ? `exit ${facts.exitCode}` : "";
   const note = facts.exitNote ?? exit;
   const parts: ReactNode[] = [
@@ -60,7 +60,7 @@ function resultParts(block: ToolBlock): ReactNode[] {
 }
 
 function footParts(block: ToolBlock, args: Args): ReactNode[] {
-  const facts = traceInput(block.result);
+  const facts = resultFacts(block.result);
   const duration = durationPart(block, args);
   const parts = [...(duration === null ? [] : [duration]), ...resultParts(block)];
   if (facts.backgroundId) parts.push(`background ${facts.backgroundId}`);
@@ -87,7 +87,7 @@ function Command({ lines, fold }: { lines: readonly string[]; fold: Fold<string>
 type OutputProps = { block: ToolBlock; lines: readonly string[]; fold: Fold<string> };
 
 function Output({ block, lines, fold }: OutputProps): ReactNode {
-  const facts = traceInput(block.result);
+  const facts = resultFacts(block.result);
   const total = facts.totalLines ?? lines.length;
   const isTailCut = fold.isOpen && facts.clip === "tail" && total > lines.length;
   return (
@@ -124,7 +124,7 @@ export default function Bash({ b: block }: { b: ToolBlock }): ReactNode {
       foot={parts.length ? joinWithDashes(parts) : undefined}
     >
       {command.length > 0 && <Command lines={command} fold={commandFold} />}
-      {(output.length > 0 || traceInput(block.result).view) && (
+      {(output.length > 0 || resultFacts(block.result).view) && (
         <Output block={block} lines={output} fold={outputFold} />
       )}
       {block.task && output.length === 0 && (

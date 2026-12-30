@@ -17,13 +17,13 @@ export class MissingKeyError extends Error {
   override name = "KeyError";
 }
 
-export class OperatingSystemError extends Error {
+export class SystemFailureError extends Error {
   override name = "OSError";
 }
 
-export function isOSError(error: unknown): boolean {
+export function isSystemFailure(error: unknown): boolean {
   return (
-    error instanceof OperatingSystemError ||
+    error instanceof SystemFailureError ||
     (error instanceof Error && "errno" in error && typeof error.errno === "number")
   );
 }

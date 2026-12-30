@@ -31,12 +31,12 @@ const LOCAL_LINE_ID_STEP = 1e-6;
 
 export type Feed = {
   features: FeatureSummary[];
-  msgs: ChannelMessage[];
+  messages: ChannelMessage[];
   notes: (ChannelMessage & BellItem)[];
   rate: RateLimit | null;
   me: Me | null;
   chats: Chat[];
-  conns: Connections | null;
+  connections: Connections | null;
   checkJobs: JobsByKey[string][];
   queues: Record<string, QueueView>;
   turns: ChatTurnStates;
@@ -56,16 +56,16 @@ export type Feed = {
 };
 
 type Transcript = {
-  msgs: ChannelMessage[];
+  messages: ChannelMessage[];
   setMsgs: (update: (previous: ChannelMessage[]) => ChannelMessage[]) => void;
   loaded: { current: Set<string> };
   listeners: { current: Set<(message: ChannelMessage) => void> };
 } & Pick<Feed, "notes" | "subscribe" | "load" | "notify">;
 
 function useTranscript(): Transcript {
-  const [msgs, setMsgs] = useState<ChannelMessage[]>([]);
-  const latestMessages = useRef(msgs);
-  latestMessages.current = msgs;
+  const [messages, setMsgs] = useState<ChannelMessage[]>([]);
+  const latestMessages = useRef(messages);
+  latestMessages.current = messages;
   const loaded = useRef(new Set<string>());
   const listeners = useRef(new Set<(message: ChannelMessage) => void>());
 
@@ -91,14 +91,17 @@ function useTranscript(): Transcript {
   }, []);
   useEffect(() => FEEDS.forEach(load), [load]);
   const notes = useStableList(
-    useMemo(() => msgs.filter(isBellItem).sort((first, second) => first.at - second.at), [msgs]),
+    useMemo(
+      () => messages.filter(isBellItem).sort((first, second) => first.at - second.at),
+      [messages],
+    ),
   );
-  return { msgs, setMsgs, loaded, listeners, notes, subscribe, load, notify };
+  return { messages, setMsgs, loaded, listeners, notes, subscribe, load, notify };
 }
 
 type ServerLists = Omit<
   Feed,
-  "msgs" | "notes" | "subscribe" | "load" | "notify" | "rate" | "me" | "ready"
+  "messages" | "notes" | "subscribe" | "load" | "notify" | "rate" | "me" | "ready"
 >;
 
 type ListSources = {
@@ -116,7 +119,7 @@ function useServerLists(): ListSources {
   const { queues, refresh: refreshQueues, apply: applyQueue } = useQueueViews();
   const { turns, update, start: startTurn, abortStart: abortTurn, apply: applyTurn } = useTurns();
   const { chats, refresh: refreshChats, resync: resyncChats } = useChats(update);
-  const { conns, load: loadConns } = useConnections();
+  const { connections, load: loadConns } = useConnections();
   const { marks, back: markBack, read: markRead } = useMarks();
   const actions = useMemo(
     () => ({
@@ -131,8 +134,8 @@ function useServerLists(): ListSources {
     [startTurn, abortTurn, loadConns, refreshSlips, refreshFeatures, refreshChats, markBack],
   );
   const lists = useMemo(
-    () => ({ ...actions, features, chats, conns, checkJobs, queues, turns, slips, marks }),
-    [actions, features, chats, conns, checkJobs, queues, turns, slips, marks],
+    () => ({ ...actions, features, chats, connections, checkJobs, queues, turns, slips, marks }),
+    [actions, features, chats, connections, checkJobs, queues, turns, slips, marks],
   );
   const resync = { resyncJobs, refreshSlips, refreshQueues, resyncChats };
   const moves = { loadConns, applyJob, applyQueue, applyTurn, markRead };
@@ -156,11 +159,11 @@ function useFirstLoad({ lists, resync, seedJobs }: ListSources): boolean {
 export function useFeed(status: StatusBody | null, onProject: () => void): Feed {
   const [rate, setRate] = useState<RateLimit | null>(status?.rateLimit ?? null);
   const [identity] = useState<Me | null>(
-    status && { repo: status.repo, repos: status.repos, user: status.user },
+    status && { project: status.project, projects: status.projects, user: status.user },
   );
   const sources = useServerLists();
   const { lists, resync, moves, applySlipBatch } = sources;
-  const { msgs, setMsgs, loaded, listeners, notes, subscribe, load, notify } = useTranscript();
+  const { messages, setMsgs, loaded, listeners, notes, subscribe, load, notify } = useTranscript();
   const ready = useFirstLoad(sources);
   const { refreshFeatures, refreshChats } = lists;
   useFeedStream({
@@ -171,7 +174,7 @@ export function useFeed(status: StatusBody | null, onProject: () => void): Feed 
     resync,
   });
   return useMemo(
-    () => ({ ...lists, me: identity, subscribe, load, notify, msgs, notes, rate, ready }),
-    [lists, identity, subscribe, load, notify, msgs, notes, rate, ready],
+    () => ({ ...lists, me: identity, subscribe, load, notify, messages, notes, rate, ready }),
+    [lists, identity, subscribe, load, notify, messages, notes, rate, ready],
   );
 }

@@ -7,8 +7,8 @@ import {
   lettersOf,
   type Mark,
   marksOf,
-  type PdfPick,
   type PdfQuestionTarget,
+  type PdfSelection,
   type Sheet,
   startAt,
   under,
@@ -65,7 +65,7 @@ const sheets = new Map([
   [1, SHEET],
   [2, NEXT],
 ]);
-const words = (pick: PdfPick | null): string | null | undefined =>
+const words = (pick: PdfSelection | null): string | null | undefined =>
   pick ? choiceOf(sheets, pick)?.text : null;
 
 test("test_the_words_of_a_line_stand_where_their_letters_are_wide", () => {
@@ -120,14 +120,14 @@ test("test_the_words_of_a_line_stand_where_their_letters_are_wide", () => {
 });
 
 test("test_a_point_takes_a_word_or_its_paragraph_and_a_figure_or_a_formula_whole", () => {
-  const pickAt = (x: number, y: number, whole = false): PdfPick | null =>
+  const pickAt = (x: number, y: number, whole = false): PdfSelection | null =>
     under(SHEET, 1, x, y, whole);
   assert.equal(words(pickAt(12, 14)), "one");
   assert.equal(words(pickAt(12, 21)), "one", "between two lines");
   const all = pickAt(12, 14, true);
   assert.equal(words(all), "one two attention all", "the word cut at the end of a line is one");
   assert.deepEqual(
-    marksOf(sheets, all as PdfPick).map((mark: Mark) => box(mark.box)),
+    marksOf(sheets, all as PdfSelection).map((mark: Mark) => box(mark.box)),
     [
       [10, 10, 95, 10],
       [10, 22, 40, 10],

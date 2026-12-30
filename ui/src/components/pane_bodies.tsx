@@ -8,7 +8,7 @@ import ChangesPane from "./ChangesPane.tsx";
 import ChatPane from "./ChatPane.tsx";
 import { chatSlot } from "./chat_slot.ts";
 import FilesPane from "./FilesPane.tsx";
-import GitPane, { type Rest } from "./GitPane.tsx";
+import GitPane, { type UncommittedChanges } from "./GitPane.tsx";
 import Middle from "./Middle.tsx";
 import { middleTabBody } from "./middle_tab_body.tsx";
 import WorkPane from "./TeamPane.tsx";
@@ -31,20 +31,20 @@ function chatBody(app: AppModel): ReactNode {
   );
 }
 
-function changesBody(app: AppModel, rest: Rest | null): ReactNode {
+function changesBody(app: AppModel, rest: UncommittedChanges | null): ReactNode {
   const { workspace, conversation, git, tasks } = app;
   const { selected } = workspace.nav;
   return (
     <ChangesPane
       chat={selected}
-      noted={tabsKey(workspace.repo, selected)}
+      notesKey={tabsKey(workspace.repo, selected)}
       subscribe={workspace.feed.subscribe}
       slips={workspace.feed.slips}
       onOpenSlip={tasks.openSlip}
       file={git.changedFile}
       onFile={git.setChangedFile}
       onSend={conversation.sendNotes}
-      rest={rest}
+      uncommitted={rest}
     />
   );
 }
@@ -61,12 +61,12 @@ function filesBody(app: AppModel): ReactNode {
       key={nav.selected}
       chat={nav.selected}
       subscribe={feed.subscribe}
-      open={openPath}
+      openFile={openPath}
       onOpen={(file: string, loose: boolean): void => middle.openFile({ file }, loose)}
-      typed={(file: string): boolean => unsaved.get(tabs.buffer(file)) !== undefined}
+      hasUnsaved={(file: string): boolean => unsaved.get(tabs.buffer(file)) !== undefined}
       onRenamed={tabs.renamed}
       onDeleted={(file: string): void => tabs.close(fileTab(file))}
-      find={middle.isFinding}
+      shouldFocusFind={middle.isFinding}
       onFound={middle.found}
     />
   );
@@ -76,7 +76,7 @@ function gitBody(app: AppModel): ReactNode {
   const { workspace, git } = app;
   return (
     <GitPane
-      key={workspace.feed.me?.repo ?? ""}
+      key={workspace.feed.me?.project ?? ""}
       folder={workspace.hasFiles}
       subscribe={workspace.feed.subscribe}
       titles={app.titles}
@@ -86,7 +86,7 @@ function gitBody(app: AppModel): ReactNode {
       asked={git.asked}
       setAsked={git.setAsked}
       onGraph={git.openGraph}
-      changes={(rest: Rest | null): ReactNode => changesBody(app, rest)}
+      changes={(rest: UncommittedChanges | null): ReactNode => changesBody(app, rest)}
     />
   );
 }

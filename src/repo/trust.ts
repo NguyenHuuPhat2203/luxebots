@@ -64,11 +64,11 @@ export class Trust {
   constructor(file: string | null, repo: string) {
     this.recordFile = file === null ? null : new CachedJsonFile(file);
     this.repo = repo;
-    this.covers(repo);
+    this.guardCheckout(repo);
   }
 
-  covers(dir: string): void {
-    if (this.recordFile !== null) checks.guard(dir, () => this.why(dir));
+  guardCheckout(dir: string): void {
+    if (this.recordFile !== null) checks.guard(dir, () => this.refusal(dir));
   }
 
   private saved(): Saved {
@@ -84,11 +84,11 @@ export class Trust {
     return isFile(file) ? sha256Hex(readFileSync(file, "utf-8").replaceAll("\r\n", "\n")) : "";
   }
 
-  get on(): boolean {
+  get isTrusted(): boolean {
     return this.recordFile === null || this.saved().on;
   }
 
-  why(dir: string = this.repo): string | null {
+  refusal(dir: string = this.repo): string | null {
     if (this.recordFile === null) return null;
     const record = this.saved();
     if (!record.on) return "this folder is not trusted (/trust)";
@@ -130,7 +130,7 @@ export class Trust {
     });
   }
 
-  holds(): string[] {
+  whatTrustTurnsOn(): string[] {
     const lines = [
       ...INSTRUCTION_FILES.filter((name) => isFile(this.inRepo(name))).map(
         (name) => `${name}: instructions every agent reads`,

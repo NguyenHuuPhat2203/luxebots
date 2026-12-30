@@ -192,7 +192,7 @@ export class OwnCommands {
     const mark: string = chat.id === this.host.chat() ? "*" : " ";
     const number: string = String(index + 1).padStart(2);
     const running: string = chat.running ? " · running" : "";
-    return `${mark} ${number}  ${chat.title}  · ${relativeTime(chat.updated)}${running}`;
+    return `${mark} ${number}  ${chat.title}  · ${relativeTime(chat.updatedAt)}${running}`;
   }
 
   private async chats(argument: string | undefined): Promise<void> {

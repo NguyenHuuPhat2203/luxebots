@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import type { ChannelMessage, RateLimit } from "../../src/core/wire.ts";
-import { applyBatch, resets } from "./feed";
+import { applyBatch, resetChannels } from "./feed";
 import { unsteered } from "./steer_marks";
 import { FEEDS } from "./types";
 
@@ -95,7 +95,7 @@ const isRateLimitTrace = (message: ChannelMessage): message is RateLimitTrace =>
 
 function applyLines(setters: StreamSetters, lines: ChannelMessage[]): void {
   if (lines.some((message) => message.type === "project")) setters.onProject();
-  for (const channel of resets(lines)) setters.loaded.current.delete(channel);
+  for (const channel of resetChannels(lines)) setters.loaded.current.delete(channel);
   setters.setMsgs((previous) => applyBatch(previous, lines));
   setters.applySlipBatch(lines);
   const rateLimitLine = lines.findLast(isRateLimitTrace);

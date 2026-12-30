@@ -1,5 +1,5 @@
 import { sleep } from "./aio.ts";
-import { type Json, networkFailureText, OperatingSystemError } from "./compat.ts";
+import { type Json, networkFailureText, SystemFailureError } from "./compat.ts";
 
 export const CALL_TIMEOUT_MS: number = 30_000;
 const BACKOFF_MAX_MS: number = 30_000;
@@ -23,7 +23,7 @@ export interface JsonCall {
 }
 
 interface JsonReply {
-  res: Response;
+  response: Response;
   text: string;
   json: Json;
 }
@@ -35,7 +35,7 @@ async function send(call: JsonCall): Promise<Response> {
       signal: call.signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
   } catch (error) {
-    throw new OperatingSystemError(`${call.service} unreachable: ${networkFailureText(error)}`);
+    throw new SystemFailureError(`${call.service} unreachable: ${networkFailureText(error)}`);
   }
 }
 
@@ -58,7 +58,8 @@ export async function jsonCall(call: JsonCall): Promise<JsonReply> {
     const response = await send(call);
     const text = await response.text().catch(() => "");
     const json = jsonOrEmpty(text);
-    if (response.status !== TOO_MANY_REQUESTS || attempt > 0) return { res: response, text, json };
+    if (response.status !== TOO_MANY_REQUESTS || attempt > 0)
+      return { response: response, text, json };
     await sleep(call.retryAfter(response, json) * 1000, call.signal);
   }
 }

@@ -14,7 +14,7 @@ import { PROVIDERS, type PushAuth, scrubToken } from "../integrations/git_host.t
 import { isAbort } from "../std/aio.ts";
 import { errorText, isDir, isFile, relativeTo, resolveReal, which } from "../std/compat.ts";
 import { runToEnd } from "../std/proc.ts";
-import { git, safeRef, safeRemote } from "./repo.ts";
+import { gitOutput, isSafeRef, isSafeRemote } from "./repo.ts";
 
 const MAX_BRANCH_CHARS: number = 48;
 const MAX_RUN_TAG_CHARS: number = 8;
@@ -175,11 +175,11 @@ function assertLocalBranch(branch: string): void {
 }
 
 function assertSafeRemote(remote: string): void {
-  if (!safeRemote(remote)) throw new WorktreeError(`refusing unsafe git remote name: ${remote}`);
+  if (!isSafeRemote(remote)) throw new WorktreeError(`refusing unsafe git remote name: ${remote}`);
 }
 
 function assertSafeRefName(ref: string, label: string): void {
-  if (!safeRef(ref)) throw new WorktreeError(`refusing unsafe git ${label}: ${ref}`);
+  if (!isSafeRef(ref)) throw new WorktreeError(`refusing unsafe git ${label}: ${ref}`);
 }
 
 export function assertSafeRemoteUrl(url: string): void {
@@ -263,7 +263,7 @@ export function gitAuthEnv(
 }
 
 export function readGit(args: readonly string[], cwd: string): Promise<Buffer | null> {
-  return git([...SAFE_GIT_FLAGS, ...args], cwd);
+  return gitOutput([...SAFE_GIT_FLAGS, ...args], cwd);
 }
 
 async function printedLine(args: readonly string[], cwd: string): Promise<string | null> {
@@ -301,12 +301,12 @@ export async function assertRepoConfigSafe(cwd: string): Promise<void> {
 }
 
 export async function remoteUrl(repo: string, remote: string = "origin"): Promise<string | null> {
-  if (!safeRemote(remote)) return null;
+  if (!isSafeRemote(remote)) return null;
   return (await printedLine(["config", "--get", `remote.${remote}.url`], repo)) || null;
 }
 
 async function remoteHeadBranch(repo: string, remote: string): Promise<string | null> {
-  if (!safeRemote(remote)) return null;
+  if (!isSafeRemote(remote)) return null;
   const prefix: string = `refs/remotes/${remote}/`;
   const ref: string | null = await printedLine(["symbolic-ref", "--quiet", `${prefix}HEAD`], repo);
   return ref?.startsWith(prefix) && ref.length > prefix.length ? ref.slice(prefix.length) : null;
@@ -376,22 +376,25 @@ export async function gitWrite(
   const command: string =
     args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "-c") ?? "";
   const token: string = options.token ?? "";
-  let result: { readonly code: number | null; readonly output: string };
+  let result: { readonly exitCode: number | null; readonly output: string };
   try {
     result = await runToEnd(program, ["-C", cwd, ...SAFE_GIT_FLAGS, ...args], {
       env: withPromptlessGit(options.env ?? process.env),
-      ms: options.timeoutMs ?? GIT_TIMEOUT_MS,
+      timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
       signal: options.signal,
     });
   } catch (error) {
     throw spawnFailure(error, command, token);
   }
-  if (result.code !== null && (options.okExitCodes ?? [0]).includes(result.code)) {
+  if (result.exitCode !== null && (options.okExitCodes ?? [0]).includes(result.exitCode)) {
     return result.output;
   }
   const cleaned: string = scrubToken(result.output.trim(), token);
   const tail: string = cleaned.slice(-GIT_ERROR_TAIL_CHARS);
-  throw failureOf(cleaned, `git ${command} failed${tail ? `: ${tail}` : ` (exit ${result.code})`}`);
+  throw failureOf(
+    cleaned,
+    `git ${command} failed${tail ? `: ${tail}` : ` (exit ${result.exitCode})`}`,
+  );
 }
 
 export async function resolveBaseRef(
@@ -497,13 +500,13 @@ async function runSetup(request: LocalWorktreeRequest): Promise<void> {
     const done = await runToEnd(program, args, {
       cwd: request.dir,
       env: setupEnv(),
-      ms: (request.setupTimeoutS ?? DEFAULT_SETUP_TIMEOUT_S) * 1000,
+      timeoutMs: (request.setupTimeoutS ?? DEFAULT_SETUP_TIMEOUT_S) * 1000,
       signal: request.signal,
     });
-    if (done.code !== 0) {
+    if (done.exitCode !== 0) {
       const tail: string = done.output.trim().slice(-SETUP_ERROR_TAIL_CHARS);
       throw new WorktreeError(
-        `worktree setup failed (exit ${done.code})${tail ? `: ${tail}` : ""}`,
+        `worktree setup failed (exit ${done.exitCode})${tail ? `: ${tail}` : ""}`,
       );
     }
   } catch (error) {
@@ -629,7 +632,7 @@ export function branchOf(dir: string): Promise<string | null> {
   return printedLine(["symbolic-ref", "--short", "-q", "HEAD"], dir);
 }
 
-export async function uncommitted(dir: string): Promise<number> {
+export async function uncommittedCount(dir: string): Promise<number> {
   return (await porcelainStatus(dir, []))?.length ?? 0;
 }
 

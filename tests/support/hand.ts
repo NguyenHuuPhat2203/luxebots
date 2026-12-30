@@ -11,8 +11,8 @@ import type { ToolData } from "../../src/core/wire.ts";
 import type { Project } from "../../src/server/project.ts";
 import type { App } from "../../src/server/server.ts";
 import { lobbySlips } from "../../src/server/slips.ts";
-import { type Handle, sleep } from "../../src/std/aio.ts";
-import { personalApp, tmpDir } from "./helpers.ts";
+import { sleep, type TaskHandle } from "../../src/std/aio.ts";
+import { personalApp, temporaryFolder } from "./helpers.ts";
 import { ROUTE } from "./scripts.ts";
 
 const EVENTUALLY_ROUNDS: number = 100;
@@ -81,17 +81,17 @@ export interface ToolCallerApp {
   app: App;
   project: Project;
   brain: ScriptedToolCaller;
-  turn: (chat: string, text?: string) => Promise<Handle<void>>;
+  turn: (chat: string, text?: string) => Promise<TaskHandle<void>>;
 }
 
 export function toolCallerApp(mode: Approval = "yolo"): ToolCallerApp {
-  const onDiskSpelling = realpathSync.native(tmpDir());
+  const onDiskSpelling = realpathSync.native(temporaryFolder());
   const repo = path.join(onDiskSpelling, "repo");
   mkdirSync(repo, { recursive: true });
   const brain = new ScriptedToolCaller(repo);
   const { app, project } = personalApp(onDiskSpelling, brain, { repo });
   if (mode !== "yolo") project.settings.setApproval(mode);
-  const turn = async (chat: string, text: string = "go"): Promise<Handle<void>> => {
+  const turn = async (chat: string, text: string = "go"): Promise<TaskHandle<void>> => {
     brain.reached = Promise.withResolvers<void>();
     brain.told = [];
     const handle = project.lobby.say(text, { chat });

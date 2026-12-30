@@ -2,7 +2,7 @@ import { type RefObject, useCallback } from "react";
 import type { FigureMark, FigureVersion } from "../../src/core/wire.ts";
 import type { ChartPart, Sides } from "./chart_hit_test.ts";
 import type { ChartEdit } from "./components/Chart.tsx";
-import type { StageEdit } from "./components/MarkedPicture.tsx";
+import type { MarkEdit } from "./components/MarkedPicture.tsx";
 import {
   boxName,
   edgeOfArrow,
@@ -29,7 +29,7 @@ type StageArguments = {
 
 export type StageEdits = {
   chartEdit: ChartEdit | undefined;
-  stageEdit: StageEdit | undefined;
+  stageEdit: MarkEdit | undefined;
   putFlow: (next: Flow, group?: string) => void;
 };
 
@@ -91,7 +91,7 @@ function selectedNameOf({ content, tools }: StageArguments): string | null {
   return flowPartName(openPart.part, content.flow, content.drawing.drawn?.arrows);
 }
 
-function stageEditOf(wiring: Wiring): StageEdit | undefined {
+function stageEditOf(wiring: Wiring): MarkEdit | undefined {
   const { figure, content, tools, root, newBox } = wiring;
   const { isEditable, marks, flow, drawing, words, edits } = content;
   const { tool, setTool } = tools;

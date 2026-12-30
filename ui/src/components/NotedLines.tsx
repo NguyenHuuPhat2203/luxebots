@@ -8,7 +8,7 @@ import {
 import { type LineNote, type Row, spotOf } from "../change_view.ts";
 import Icon from "./Icon.tsx";
 
-export const notedPast = (
+export const hasNoteBeyondFold = (
   fold: number,
   rows: readonly Row[],
   notes: readonly LineNote[],
@@ -128,14 +128,14 @@ function walkLines(event: ReactKeyboardEvent<HTMLButtonElement>): void {
 }
 
 function NumberedLine({ row, rowIndex, first, noteNumber, onNote }: LineProps): ReactNode {
-  if (row.n === 0) return <div className="ln d-hunk">{row.t}</div>;
+  if (row.n === 0) return <div className="ln d-hunk">{row.text}</div>;
   const rowHandlers = {
     onClick: (): void => {
       if (getSelection()?.isCollapsed !== false) onNote(row, rowIndex);
     },
   };
   return (
-    <div className={`ln d-${row.k}`} {...rowHandlers}>
+    <div className={`ln d-${row.kind}`} {...rowHandlers}>
       <button
         type="button"
         className={noteNumber ? "lno pin" : "lno"}
@@ -146,7 +146,7 @@ function NumberedLine({ row, rowIndex, first, noteNumber, onNote }: LineProps): 
       >
         {noteNumber || row.n}
       </button>
-      {row.t}
+      {row.text}
     </div>
   );
 }

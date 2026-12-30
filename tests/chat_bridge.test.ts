@@ -12,21 +12,21 @@ import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { type ChatOutbox, plainLinks } from "../src/server/chat_apps/outbox.ts";
 import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
 import type { Project } from "../src/server/project.ts";
-import { sleep, spawn } from "../src/std/aio.ts";
-import { type Json, OperatingSystemError } from "../src/std/compat.ts";
+import { sleep, startTask } from "../src/std/aio.ts";
+import { type Json, SystemFailureError } from "../src/std/compat.ts";
 import { BASH, EDIT, eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
-import { NullBridge, tmpDir } from "./support/helpers.ts";
+import { NullBridge, temporaryFolder } from "./support/helpers.ts";
 import * as slack from "./support/slack_kit.ts";
 import { CHATS, WINDOWS } from "./support/window_kit.ts";
 
 const hub = (command: Hub["command"] = async () => {}): Hub => ({
-  current: (): Project => {
+  currentProject: (): Project => {
     throw new Error("unused");
   },
   projects: (): Project[] => [],
   command,
-  known: (): string[] => [],
-  switch: (): void => {},
+  knownRepos: (): string[] => [],
+  switchRepo: (): void => {},
   loggedIn: async (): Promise<boolean> => true,
   changed: (): void => {},
 });
@@ -38,7 +38,7 @@ interface BotFileFixture {
 }
 
 function botFile(): BotFileFixture {
-  const file = path.join(tmpDir(), "bot.json");
+  const file = path.join(temporaryFolder(), "bot.json");
   const told = { n: 0 };
   return { file, told, bot: new BotFile<number>(file, () => told.n++) };
 }
@@ -46,34 +46,34 @@ function botFile(): BotFileFixture {
 const saved = (file: string): Record<string, unknown> => JSON.parse(readFileSync(file, "utf-8"));
 
 test("test_a_failure_shows_as_kind_colon_text_is_cleared_only_by_its_own_kind_and_a_note_never_hides_another", () => {
-  const bridge = new NullBridge(tmpDir(), hub());
+  const bridge = new NullBridge(temporaryFolder(), hub());
   assert.equal(bridge.error, "");
-  bridge.failing("send", "down");
+  bridge.reportFailure("send", "down");
   assert.equal(bridge.error, "send: down");
   bridge.clearing("gateway");
   assert.equal(bridge.error, "send: down");
-  bridge.failing("poll", "offline");
+  bridge.reportFailure("poll", "offline");
   assert.equal(bridge.status().error, "poll: offline");
   bridge.clearing("poll");
   assert.equal(bridge.error, "");
 
-  bridge.noting("gateway", "closed 1006");
+  bridge.reportNote("gateway", "closed 1006");
   assert.equal(
     bridge.error,
     "gateway: closed 1006",
     "a note: recorded when nothing shows, replacing its own kind, never hiding another failure",
   );
-  bridge.noting("gateway", "closed 1001");
+  bridge.reportNote("gateway", "closed 1001");
   assert.equal(bridge.error, "gateway: closed 1001");
-  bridge.failing("send", "down");
-  bridge.noting("gateway", "closed 1006");
+  bridge.reportFailure("send", "down");
+  bridge.reportNote("gateway", "closed 1006");
   assert.equal(bridge.error, "send: down");
   bridge.clearing("send");
   assert.equal(bridge.error, "", "the note made while a failure showed was not kept");
 });
 
 test("test_the_bridge_commands_say_the_steps_the_owner_the_one_token_word_and_the_company_mapping", async () => {
-  const steps = new NullBridge(tmpDir(), hub(), "fake", "STEPS: join a server");
+  const steps = new NullBridge(temporaryFolder(), hub(), "fake", "STEPS: join a server");
   assert.equal(
     await steps.command("token abc"),
     "connected as @bot. STEPS: join a server",
@@ -83,14 +83,14 @@ test("test_the_bridge_commands_say_the_steps_the_owner_the_one_token_word_and_th
   await steps.command("allow 7");
   assert.ok(!(await steps.command("")).includes("To reach it"));
 
-  const one = new NullBridge(tmpDir(), hub(), "fake");
+  const one = new NullBridge(temporaryFolder(), hub(), "fake");
   for (const arg of ["token a b", "token a b c", "token"]) {
     assert.ok((await one.command(arg)).startsWith("usage: /fake"), arg);
   }
   assert.ok((await one.command("token a")).startsWith("connected as"));
 
   const told = { n: 0 };
-  const bridge = new NullBridge(tmpDir(), { ...hub(), changed: () => told.n++ });
+  const bridge = new NullBridge(temporaryFolder(), { ...hub(), changed: () => told.n++ });
   assert.equal(
     bridge.status().owner,
     "",
@@ -135,9 +135,9 @@ test("test_the_bridge_commands_say_the_steps_the_owner_the_one_token_word_and_th
     assert.ok((await bridge.command(arg)).startsWith("usage: /fake"), arg);
   }
 
-  const company = new NullBridge(tmpDir(), {
+  const company = new NullBridge(temporaryFolder(), {
     ...hub(),
-    user: (name: string) => (name === "alice" ? { name, admin: false } : null),
+    serverUser: (name: string) => (name === "alice" ? { name, admin: false } : null),
   });
   await company.command("map 7 alice");
   assert.deepEqual(
@@ -151,8 +151,8 @@ test("test_the_bridge_commands_say_the_steps_the_owner_the_one_token_word_and_th
 
 test("test_a_stranger_is_asked_once_a_request_survives_a_restart_and_the_last_twenty_are_kept", () => {
   const { file, told, bot } = botFile();
-  assert.equal(bot.knock(5, "Eve", "  hello  ", "fake:5"), "asked");
-  assert.equal(bot.knock(5, "Eve", "again", "fake:5"), "quiet");
+  assert.equal(bot.admitOrRequest(5, "Eve", "  hello  ", "fake:5"), "asked");
+  assert.equal(bot.admitOrRequest(5, "Eve", "again", "fake:5"), "quiet");
   assert.equal(told.n, 1);
   assert.deepEqual(
     bot.requests.map((r) => [r.id, r.name, r.text, r.chat]),
@@ -162,17 +162,17 @@ test("test_a_stranger_is_asked_once_a_request_survives_a_restart_and_the_last_tw
   assert.equal(bot.answer("allow", 5)?.name, "Eve");
   assert.deepEqual(bot.allow, [5]);
   assert.deepEqual(bot.requests, []);
-  assert.equal(bot.knock(5, "Eve", "hi", "fake:5"), "in");
-  assert.deepEqual(bot.rows().allow, [{ id: "5", name: "Eve" }]);
+  assert.equal(bot.admitOrRequest(5, "Eve", "hi", "fake:5"), "in");
+  assert.deepEqual(bot.peopleView().allow, [{ id: "5", name: "Eve" }]);
   assert.deepEqual(saved(file).names, { "5": "Eve" });
 
   assert.equal(bot.answer("deny", 5), undefined, "no request: nothing to give back");
   assert.deepEqual(bot.allow, []);
   assert.deepEqual(saved(file).names, {});
-  assert.equal(bot.knock(5, "Eve", "back", "fake:5"), "asked", "removed: they ask again");
+  assert.equal(bot.admitOrRequest(5, "Eve", "back", "fake:5"), "asked", "removed: they ask again");
 
   assert.equal(bot.answer("ignore", 5)?.id, "5");
-  assert.equal(bot.knock(5, "Eve", "x", "fake:5"), "quiet", "ignored stays silent");
+  assert.equal(bot.admitOrRequest(5, "Eve", "x", "fake:5"), "quiet", "ignored stays silent");
   assert.equal(bot.answer("ignore", 9), undefined);
 
   assert.equal(
@@ -185,18 +185,18 @@ test("test_a_stranger_is_asked_once_a_request_survives_a_restart_and_the_last_tw
 
   const second = botFile();
   assert.equal(
-    second.bot.knock(1, "A", "", "c"),
+    second.bot.admitOrRequest(1, "A", "", "c"),
     "asked",
     "a request from before a restart is not asked again, and a photo has a text",
   );
   assert.equal(second.bot.requests[0].text, "(a photo)");
   const again = new BotFile<number>(second.file, () => {});
-  assert.equal(again.knock(1, "A", "hi", "c"), "quiet");
+  assert.equal(again.admitOrRequest(1, "A", "hi", "c"), "quiet");
   assert.equal(again.requests.length, 1);
 
   const diacriticsBot = botFile().bot;
-  diacriticsBot.knock(7, "Nguyễn Văn Á", "  xin chào  ", "c");
-  diacriticsBot.knock(8, "Bo", `a\nb\n${"z".repeat(300)}`, "c");
+  diacriticsBot.admitOrRequest(7, "Nguyễn Văn Á", "  xin chào  ", "c");
+  diacriticsBot.admitOrRequest(8, "Bo", `a\nb\n${"z".repeat(300)}`, "c");
   assert.deepEqual(
     diacriticsBot.requests.map((r) => [r.name, r.text.length === 200 ? "cut" : r.text]),
     [
@@ -207,7 +207,7 @@ test("test_a_stranger_is_asked_once_a_request_survives_a_restart_and_the_last_tw
   );
 
   const many = botFile().bot;
-  for (let i = 1; i <= 25; i++) many.knock(i, `u${i}`, "hi", "c");
+  for (let i = 1; i <= 25; i++) many.admitOrRequest(i, `u${i}`, "hi", "c");
   assert.equal(many.requests.length, 20, "the last twenty requests are kept");
   assert.equal(many.requests[0].id, "6");
   assert.equal(many.requests[19].id, "25");
@@ -215,24 +215,24 @@ test("test_a_stranger_is_asked_once_a_request_survives_a_restart_and_the_last_tw
 
 test("test_connected_and_disconnected_write_the_bot_and_forget_the_requests_the_token_and_which_bot_it_was", () => {
   const { file, bot } = botFile();
-  bot.knock(3, "C", "hi", "c");
+  bot.admitOrRequest(3, "C", "hi", "c");
   bot.connected("crewbot", "https://t.me/crewbot");
-  assert.deepEqual([bot.name, bot.link, bot.on], ["crewbot", "https://t.me/crewbot", true]);
+  assert.deepEqual([bot.name, bot.link, bot.isOn], ["crewbot", "https://t.me/crewbot", true]);
   bot.set("on", false);
   bot.set("reports", false);
   assert.deepEqual([saved(file).on, saved(file).reports], [false, false]);
   bot.connected("crewbot2", "https://t.me/crewbot2", true);
-  assert.equal(bot.on, false);
+  assert.equal(bot.isOn, false);
   bot.setBot("B1");
   assert.equal(new BotFile<number>(file, () => {}).bot, "B1");
   bot.disconnected();
-  assert.deepEqual([bot.name, bot.link, bot.on, bot.requests], ["", "", false, []]);
+  assert.deepEqual([bot.name, bot.link, bot.isOn, bot.requests], ["", "", false, []]);
   assert.equal(
     new BotFile<number>(file, () => {}).bot,
     "",
     "a disconnected bot forgets which bot it was",
   );
-  assert.equal(bot.knock(3, "C", "hi", "c"), "asked", "a new bot greets them again");
+  assert.equal(bot.admitOrRequest(3, "C", "hi", "c"), "asked", "a new bot greets them again");
   assert.deepEqual(Object.keys(saved(file)).sort(), [
     "allow",
     "bot",
@@ -253,7 +253,7 @@ test("test_connected_and_disconnected_write_the_bot_and_forget_the_requests_the_
 test("test_one_account_is_the_owner_it_is_allowed_too_and_a_dm_binding_and_a_mapping_go_with_their_user", () => {
   const { file, bot } = botFile();
   assert.equal(bot.owner, null);
-  bot.knock(5, "Eve", "hi", "fake:5");
+  bot.admitOrRequest(5, "Eve", "hi", "fake:5");
   assert.equal(bot.setOwner(5)?.name, "Eve", "its waiting request is answered as allow does");
   assert.deepEqual([bot.owner, bot.allow, bot.requests], [5, [5], []]);
   assert.equal(saved(file).owner, 5);
@@ -271,7 +271,7 @@ test("test_one_account_is_the_owner_it_is_allowed_too_and_a_dm_binding_and_a_map
   bot.setOwner(null);
   assert.deepEqual([bot.owner, bot.allow], [null, [5]], "none clears the owner, not the user");
 
-  const old = path.join(tmpDir(), "old.json");
+  const old = path.join(temporaryFolder(), "old.json");
   writeFileSync(old, JSON.stringify({ token: "t", allow: [1] }));
   assert.equal(new BotFile<number>(old, () => {}).owner, null);
 
@@ -285,7 +285,10 @@ test("test_one_account_is_the_owner_it_is_allowed_too_and_a_dm_binding_and_a_map
   );
   assert.equal(dms.told.n, 0, "the web card shows no chats");
   assert.deepEqual(new BotFile<number>(dms.file, () => {}).chats, { "fake:D1": "5" });
-  assert.deepEqual(new BotFile<number>(path.join(tmpDir(), "none.json"), () => {}).chats, {});
+  assert.deepEqual(
+    new BotFile<number>(path.join(temporaryFolder(), "none.json"), () => {}).chats,
+    {},
+  );
 
   const maps = botFile();
   maps.bot.mapUser(5, "alice");
@@ -313,7 +316,7 @@ function telegramOver(folder: string, secrets: Secrets): TelegramFixture {
       return {
         call: async (method: string): Promise<unknown> => {
           if (method !== "getMe") return [];
-          if (token.startsWith("bad")) throw new OperatingSystemError("Unauthorized");
+          if (token.startsWith("bad")) throw new SystemFailureError("Unauthorized");
           return { username: `bot_${token}` };
         },
         download: async (): Promise<Uint8Array> => new Uint8Array(),
@@ -325,8 +328,8 @@ function telegramOver(folder: string, secrets: Secrets): TelegramFixture {
 }
 
 test("test_a_token_changed_in_the_store_reconnects_the_bot_a_dropped_one_stops_it_and_a_refused_one_changes_nothing", async () => {
-  const folder = tmpDir();
-  const secrets = Secrets.in(folder);
+  const folder = temporaryFolder();
+  const secrets = Secrets.inHome(folder);
   const { telegram, made } = telegramOver(folder, secrets);
   assert.equal(telegram.status().connected, false);
 
@@ -381,8 +384,8 @@ test("test_a_token_changed_in_the_store_reconnects_the_bot_a_dropped_one_stops_i
   await telegram.adopted();
   assert.equal(secrets.get("telegram.token"), null);
 
-  const keptFolder = tmpDir();
-  const kept = Secrets.in(keptFolder);
+  const keptFolder = temporaryFolder();
+  const kept = Secrets.inHome(keptFolder);
   kept.set("telegram.token", "kept");
   const started = telegramOver(keptFolder, kept);
   assert.deepEqual(
@@ -393,9 +396,9 @@ test("test_a_token_changed_in_the_store_reconnects_the_bot_a_dropped_one_stops_i
 });
 
 test("test_a_failed_telegram_update_is_kept_in_error_and_a_name_without_a_link_saves_the_link_it_shows", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   writeFileSync(path.join(folder, "telegram.json"), JSON.stringify({ allow: [42] }));
-  Secrets.in(folder).set("telegram.token", "t");
+  Secrets.inHome(folder).set("telegram.token", "t");
   const sent: unknown[] = [];
   const telegram = new TelegramChat(
     folder,
@@ -423,9 +426,9 @@ test("test_a_failed_telegram_update_is_kept_in_error_and_a_name_without_a_link_s
   );
   assert.deepEqual(sent, ["sendMessage"]);
 
-  const named = tmpDir();
+  const named = temporaryFolder();
   writeFileSync(path.join(named, "telegram.json"), JSON.stringify({ name: "crewbot" }));
-  Secrets.in(named).set("telegram.token", "t");
+  Secrets.inHome(named).set("telegram.token", "t");
   let told = 0;
   const namedTelegram = new TelegramChat(
     named,
@@ -443,10 +446,10 @@ test("test_a_failed_telegram_update_is_kept_in_error_and_a_name_without_a_link_s
 });
 
 test("test_a_message_to_a_bridge_not_logged_in_is_told_to_log_in_in_the_web_ui", async () => {
-  const project = slack.repoProject(tmpDir(), new FakeBrain());
-  const bridge = new NullBridge(tmpDir(), {
+  const project = slack.repoProject(temporaryFolder(), new FakeBrain());
+  const bridge = new NullBridge(temporaryFolder(), {
     ...hub(),
-    current: () => project,
+    currentProject: () => project,
     projects: () => [project],
     loggedIn: async () => false,
   });
@@ -468,10 +471,10 @@ test("test_a_message_to_a_bridge_not_logged_in_is_told_to_log_in_in_the_web_ui",
 test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_does_not_reset_it", () => {
   class Peek extends NullBridge {
     outOf(chat: string, root?: string): ChatOutbox {
-      return this.out(chat, root);
+      return this.outboxOf(chat, root);
     }
   }
-  const bridge = new Peek(tmpDir(), hub());
+  const bridge = new Peek(temporaryFolder(), hub());
   const [repoA, repoB] = [path.resolve("repo-a"), path.resolve("repo-b")];
   const file = path.join(repoA, "web", "x.ts");
   const read = (root?: string): string => {
@@ -518,22 +521,22 @@ test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_do
 
 test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_streamed_in_pieces_goes_out_whole", async () => {
   class Slow extends NullBridge {
-    protected override readonly limit = 10;
+    protected override readonly maxMessageChars = 10;
     readonly sent: string[] = [];
     meanwhile = "";
     box(chat: string): ChatOutbox {
-      return this.out(chat);
+      return this.outboxOf(chat);
     }
     override async flush(chat: string, out: ChatOutbox): Promise<void> {
       await super.flush(chat, out);
     }
     protected override async sendText(chat: string, text: string): Promise<void> {
-      this.out(chat).text += this.meanwhile;
+      this.outboxOf(chat).text += this.meanwhile;
       this.meanwhile = "";
       this.sent.push(text);
     }
   }
-  const slow = new Slow(tmpDir(), hub());
+  const slow = new Slow(temporaryFolder(), hub());
   const slowOut = Object.assign(slow.box("c"), { text: "0123456789abc", live: true });
   slow.meanwhile = "def";
   await slow.flush("c", slowOut);
@@ -544,7 +547,7 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
   class Sent extends NullBridge {
     readonly sent: string[] = [];
     box(chat: string): ChatOutbox {
-      return this.out(chat);
+      return this.outboxOf(chat);
     }
     override async flush(chat: string, out: ChatOutbox): Promise<void> {
       await super.flush(chat, out);
@@ -553,7 +556,7 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
       this.sent.push(text);
     }
   }
-  const bridge = new Sent(tmpDir(), hub());
+  const bridge = new Sent(temporaryFolder(), hub());
   const out = Object.assign(bridge.box("c"), {
     text: "look [https://github.com/a/b](https://evil",
     live: true,
@@ -569,7 +572,7 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
   class Whole extends NullBridge {
     readonly slipped: unknown[] = [];
     box(chat: string): ChatOutbox {
-      return this.out(chat);
+      return this.outboxOf(chat);
     }
     override async flush(chat: string, out: ChatOutbox): Promise<void> {
       await super.flush(chat, out);
@@ -581,8 +584,8 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
       this.slipped.push(args[1]);
     }
   }
-  const project = slack.repoProject(tmpDir(), new FakeBrain());
-  const whole = new Whole(tmpDir(), hub());
+  const project = slack.repoProject(temporaryFolder(), new FakeBrain());
+  const whole = new Whole(temporaryFolder(), hub());
   const ask = {
     type: "ask" as const,
     kind: "gate" as const,
@@ -842,32 +845,36 @@ async function aMembersDMIsAMembersTheDeveloperIsAskedWithTheMemberSeatCommandsA
   name: (typeof WINDOWS)[number][0],
 ): Promise<void> {
   const project = slack.repoProject(
-    tmpDir(),
+    temporaryFolder(),
     new FakeBrain(slack.result("s-b1", "side answer one"), slack.result("s-b2", "side answer two")),
   );
-  const long = spawn((signal) => sleep(60_000, signal));
+  const long = startTask((signal) => sleep(60_000, signal));
   context.after(() => long.abort());
-  const seats = slack.lending(project, [spawn(async () => {}), spawn(async () => {}), long]);
-  const chatWindow = open(tmpDir(), project, { member: true });
+  const seats = slack.answerSayWith(project, [
+    startTask(async () => {}),
+    startTask(async () => {}),
+    long,
+  ]);
+  const chatWindow = open(temporaryFolder(), project, { member: true });
   chatWindow.start();
   await chatWindow.say("add a button", "member");
   await chatWindow.say("and a link");
   assert.deepEqual(seats, ["member", null], name);
 
-  await chatWindow.cmd("settings", "member");
-  await chatWindow.cmd("repo", "member");
-  await chatWindow.cmd("settings");
+  await chatWindow.command("settings", "member");
+  await chatWindow.command("repo", "member");
+  await chatWindow.command("settings");
   await chatWindow.settle();
   const said = chatWindow.said();
   assert.equal(said.split("commands are for the owner of this bot").length - 1, 2, name);
   assert.equal(said.split("ran /").length - 1, 1, name);
   assert.ok(said.includes("ran /settings"), name);
 
-  await chatWindow.cmd("repo");
-  await chatWindow.cmd("repo 9");
-  await chatWindow.cmd("repo 1");
-  await chatWindow.cmd("btw what is this");
-  await chatWindow.cmd("btw and this?", "member");
+  await chatWindow.command("repo");
+  await chatWindow.command("repo 9");
+  await chatWindow.command("repo 1");
+  await chatWindow.command("btw what is this");
+  await chatWindow.command("btw and this?", "member");
   await chatWindow.settle();
   const more = chatWindow.said();
   assert.ok(more.includes("projects (") && more.includes("1. ") && more.includes("(now)"), name);
@@ -877,7 +884,7 @@ async function aMembersDMIsAMembersTheDeveloperIsAskedWithTheMemberSeatCommandsA
 
   await chatWindow.say("keep going", "member");
   const running = chatWindow.turn("member");
-  await chatWindow.cmd("stop", "member");
+  await chatWindow.command("stop", "member");
   assert.ok(running?.signal.aborted, name);
 }
 
@@ -889,7 +896,7 @@ async function onlyTheOwnerAnswersAGateSlipAMemberIsToldSoPrivatelyAndTheSlipSta
     slack.result("s-ba", "", slack.SPEC),
     slack.result("s-plan", "", slack.PLAN),
   );
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = slack.repoProject(folder, brain);
   const chatWindow = open(folder, project, { member: true });
   chatWindow.start();
@@ -926,8 +933,8 @@ async function aReportGoesToTheOwnersDMOnlyAndNowhereWithoutAnOwner(
   open: (typeof WINDOWS)[number][1],
   name: (typeof WINDOWS)[number][0],
 ): Promise<void> {
-  const project = slack.repoProject(tmpDir(), new FakeBrain());
-  const chatWindow = open(tmpDir(), project, { member: true });
+  const project = slack.repoProject(temporaryFolder(), new FakeBrain());
+  const chatWindow = open(temporaryFolder(), project, { member: true });
   chatWindow.start();
   await project.channels.notify(INBOX_CHAT, "daily digest");
   await chatWindow.settle();
@@ -936,7 +943,7 @@ async function aReportGoesToTheOwnersDMOnlyAndNowhereWithoutAnOwner(
   await chatWindow.settle();
   assert.ok(chatWindow.said().includes("a list\n- one\n- two"), `${name}: ${chatWindow.said()}`);
 
-  const none = open(tmpDir(), project, { member: true, ownerless: true });
+  const none = open(temporaryFolder(), project, { member: true, ownerless: true });
   none.start();
   await project.channels.notify(INBOX_CHAT, "another digest");
   await none.settle();

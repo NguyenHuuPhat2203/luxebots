@@ -62,7 +62,7 @@ const RAW_DATA_EXTENSIONS: readonly string[] = [
   "sqlite3",
   "db",
 ];
-export const RAW_DATA: RegExp = new RegExp(`\\.(${RAW_DATA_EXTENSIONS.join("|")})$`, "i");
+export const DATA_FILE_NAME: RegExp = new RegExp(`\\.(${RAW_DATA_EXTENSIONS.join("|")})$`, "i");
 const EXCEL_LOCK_PREFIX = "~$";
 const MAX_SEARCH_HITS = 30;
 const SEARCH_LISTING_KEPT_MS = 2000;
@@ -110,7 +110,7 @@ function gitFailure(error: unknown): string {
     .slice(0, MAX_GIT_ERROR_CHARS)})`;
 }
 
-export async function gitRun(args: string[], cwd: string): Promise<GitResult> {
+export async function gitRead(args: string[], cwd: string): Promise<GitResult> {
   const executable = gitExecutable();
   if (executable === null) return { why: "(git is not installed)" };
   try {
@@ -126,18 +126,18 @@ export async function gitRun(args: string[], cwd: string): Promise<GitResult> {
   }
 }
 
-export async function git(args: string[], cwd: string): Promise<Buffer | null> {
-  const result = await gitRun(args, cwd);
+export async function gitOutput(args: string[], cwd: string): Promise<Buffer | null> {
+  const result = await gitRead(args, cwd);
   return "out" in result ? result.out : null;
 }
 
 const BAD_REF_CHARS = /(?![\u0080-\u009f])\p{Cc}|[ ~^:?*[\\]|\.\.|@\{|\/\//u;
 
-export function safeRemote(name: string): boolean {
+export function isSafeRemote(name: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name) && !name.includes("..");
 }
 
-export function safeRef(name: string): boolean {
+export function isSafeRef(name: string): boolean {
   return !(
     name === "" ||
     /^[-./]/.test(name) ||
@@ -165,10 +165,10 @@ async function fileDigest(file: string): Promise<Buffer | string> {
 
 export async function fingerprint(repo: string): Promise<string | null> {
   const [head, index, changes, untracked] = await Promise.all([
-    git(["rev-parse", "--verify", "-q", "HEAD"], repo),
-    git(["ls-files", "-s", "-z"], repo),
-    git(["diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv"], repo),
-    git(["ls-files", "-z", "--others", "--exclude-standard"], repo),
+    gitOutput(["rev-parse", "--verify", "-q", "HEAD"], repo),
+    gitOutput(["ls-files", "-s", "-z"], repo),
+    gitOutput(["diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv"], repo),
+    gitOutput(["ls-files", "-z", "--others", "--exclude-standard"], repo),
   ]);
   if (index === null || changes === null || untracked === null) return null;
   const hash = createHash("sha256");
@@ -187,8 +187,8 @@ export async function fingerprint(repo: string): Promise<string | null> {
 
 async function gitFiles(repo: string): Promise<string[] | null> {
   const [listed, deletedButIndexed] = await Promise.all([
-    git(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo),
-    git(["ls-files", "-z", "--deleted"], repo),
+    gitOutput(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], repo),
+    gitOutput(["ls-files", "-z", "--deleted"], repo),
   ]);
   if (listed === null) return null;
   const deleted = new Set(splitNul(deletedButIndexed ?? Buffer.alloc(0)));
@@ -246,7 +246,7 @@ async function walkedFiles(root: string): Promise<string[]> {
   return found;
 }
 
-export async function files(repo: string): Promise<string[]> {
+export async function listRepoFiles(repo: string): Promise<string[]> {
   return (await gitFiles(repo)) ?? (await walkedFiles(repo));
 }
 
@@ -268,7 +268,7 @@ export async function ignoredData(repo: string): Promise<string[]> {
     ...TABLE_AND_NOTEBOOK_EXTENSIONS,
     ...DOCUMENT_AND_PICTURE_EXTENSIONS,
   ]);
-  const found = await git(
+  const found = await gitOutput(
     ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...specs],
     repo,
   );
@@ -281,13 +281,15 @@ export async function ignoredData(repo: string): Promise<string[]> {
 
 function isDataFile(file: string): boolean {
   const name = file.slice(file.lastIndexOf("/") + 1);
-  return RAW_DATA.test(file) && !name.startsWith(EXCEL_LOCK_PREFIX) && !isDependencyFile(file);
+  return (
+    DATA_FILE_NAME.test(file) && !name.startsWith(EXCEL_LOCK_PREFIX) && !isDependencyFile(file)
+  );
 }
 
 export async function dataFiles(repo: string): Promise<string[]> {
   const specs = anyCaseSpecs(RAW_DATA_EXTENSIONS);
-  const listed = await git(["ls-files", "-z", "--cached", "--others", "--", ...specs], repo);
-  return (listed === null ? await files(repo) : splitNul(listed)).filter(isDataFile);
+  const listed = await gitOutput(["ls-files", "-z", "--cached", "--others", "--", ...specs], repo);
+  return (listed === null ? await listRepoFiles(repo) : splitNul(listed)).filter(isDataFile);
 }
 
 interface SearchListing {
@@ -416,7 +418,7 @@ function treeLines(index: FolderIndex, maxDepth: number): string[] {
   return lines;
 }
 
-export function tree(fileList: string[], maxLines: number = MAX_MAP_LINES): string {
+export function fileTreeText(fileList: string[], maxLines: number = MAX_MAP_LINES): string {
   if (fileList.length === 0) return "(no files)";
   const index = indexFolders(fileList);
   const lines = treeLines(index, shownDepth(index, maxLines));
@@ -424,6 +426,6 @@ export function tree(fileList: string[], maxLines: number = MAX_MAP_LINES): stri
   return [...lines.slice(0, maxLines), `… ${lines.length - maxLines} more lines`].join("\n");
 }
 
-export async function mapOf(repo: string): Promise<string> {
-  return tree(await files(repo));
+export async function repoMap(repo: string): Promise<string> {
+  return fileTreeText(await listRepoFiles(repo));
 }

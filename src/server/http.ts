@@ -3,7 +3,7 @@ import { createReadStream, statSync } from "node:fs";
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream";
-import { LOCAL, type User, type Users } from "../core/users.ts";
+import { LOCAL_USER, type User, type Users } from "../core/users.ts";
 import { isAbort } from "../std/aio.ts";
 import type { Json } from "../std/compat.ts";
 import { MAX_ATTACHMENTS, MAX_PDF_BYTES } from "./images.ts";
@@ -131,7 +131,7 @@ export function authed(users: Users | null, routes: readonly HttpRoute[]): HttpR
   const guard =
     (handler: RouteHandler): RouteHandler =>
     async (request: Req, response: ServerResponse): Promise<void> => {
-      const user: User | null = users ? users.who(sentKey(request)) : LOCAL;
+      const user: User | null = users ? users.userOfKey(sentKey(request)) : LOCAL_USER;
       if (user === null) return sendJson(response, { error: "luxebots: unknown key" }, 401);
       request.user = user;
       return handler(request, response);
@@ -204,7 +204,7 @@ export class Req {
   readonly path: string;
   readonly query: URLSearchParams;
   params: Record<string, string> = {};
-  user: User = LOCAL;
+  user: User = LOCAL_USER;
 
   constructor(raw: IncomingMessage) {
     this.raw = raw;

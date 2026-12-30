@@ -16,7 +16,7 @@ export interface FeatureSummary {
   id: string;
   title: string;
   state: string;
-  halted: string;
+  stopReason: string;
   waiting: { gate: string; taskId: string | null } | null;
   chat: string | null;
   costUsd: number;
@@ -27,7 +27,7 @@ export interface FeatureSummary {
   tasks: TaskSummary[];
   sessions: Record<string, string>;
   branch: string | null;
-  pr: FeaturePR | null;
+  mergeRequest: MergeRequest | null;
 }
 
 export type Approval = "yolo" | "exec" | "always-ask";
@@ -35,33 +35,33 @@ export type Approval = "yolo" | "exec" | "always-ask";
 export interface StatusBody {
   loggedIn: boolean;
   rateLimit: RateLimit | null;
-  repo: string;
-  repos: string[];
+  project: string;
+  projects: string[];
   user: string;
-  app: boolean;
+  isDesktopApp: boolean;
   admin: boolean;
-  routines: boolean;
+  hasRoutines: boolean;
   preview: string | null;
   setup: string | null;
-  updates: boolean;
+  hasUpdates: boolean;
   email: string;
-  flows: boolean;
+  isTeamEnabled: boolean;
   approval: Approval;
-  copies: boolean;
+  canUseCopies: boolean;
 }
 
 export interface CopyView {
   branch: string;
   dir: string;
   pr: { ref: string; url: string } | null;
-  host: boolean;
+  canRequestMerge: boolean;
   clash: string[];
 }
 
 export type CopyTo = "folder" | "pr" | "mix";
 
 export interface ProjectRow {
-  repo: string;
+  project: string;
   waiting: number;
   removable: boolean;
 }
@@ -82,7 +82,7 @@ export interface LuxebotsView {
 export interface Chat {
   id: string;
   title: string;
-  updated: number;
+  updatedAt: number;
   costUsd: number;
   source: string | null;
   running: boolean;
@@ -90,7 +90,7 @@ export interface Chat {
   analysis?: true;
 }
 
-export interface Hit {
+export interface SearchHit {
   channel: string;
   id: number;
   type: string | null;
@@ -177,26 +177,26 @@ export interface ModelsBody {
 export interface UsageRow {
   name: string;
   cpu: number;
-  ram: number;
+  ramBytes: number;
 }
 export interface UsageBody {
   rows: UsageRow[];
   more: number;
   cpu: number | null;
-  ram: number;
-  total: number;
-  free: number;
+  ramBytes: number;
+  totalBytes: number;
+  freeBytes: number;
 }
 
 export interface ColumnSummary {
   kind: "number" | "date" | "text" | "empty";
   empty: number;
-  odd: number;
+  unparsable: number;
   distinct: number;
-  more: boolean;
-  low: string;
-  high: string;
-  top: string;
+  hasMore: boolean;
+  minimum: string;
+  maximum: string;
+  mostCommon: string;
 }
 export interface SummaryBody {
   rows: number;
@@ -321,7 +321,7 @@ export interface Proposal {
   proposal: string;
 }
 export interface ProposalRow extends Proposal {
-  n: number;
+  number: number;
 }
 
 export interface ScorecardBody {
@@ -588,7 +588,7 @@ export interface GitRef {
   id: string;
   at: number;
   follows?: { name: string; ahead: number; behind: number };
-  task?: string;
+  channel?: string;
   elsewhere?: string;
 }
 
@@ -735,7 +735,7 @@ export interface FigureVersion {
   id: number | null;
   chat: string | null;
   title: string;
-  of: string;
+  figureKey: string;
   file: string | null;
   kind: "image" | "chart" | "diagram" | "pdf" | "page";
   script: string | null;
@@ -773,14 +773,14 @@ export interface CanvasBody {
 
 export type GitProvider = "gitlab" | "github";
 
-export type PRState = "open" | "merged" | "closed";
+export type MergeRequestState = "open" | "merged" | "closed";
 
-export interface FeaturePR {
+export interface MergeRequest {
   provider: GitProvider;
   number: number;
   ref: string;
   url: string;
-  state: PRState;
+  state: MergeRequestState;
   branch: string;
   base: string;
   mergedBy: string | null;

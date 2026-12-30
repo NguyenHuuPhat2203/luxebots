@@ -20,7 +20,7 @@ type ComposerProps = {
 type ComposerKeyParts = {
   text: string;
   setText: (text: string) => void;
-  imgs: ReturnType<typeof useImages>;
+  attachments: ReturnType<typeof useImages>;
   files: ReturnType<typeof useFilePicker>;
   palette: ReturnType<typeof usePalette>;
   walk: ReturnType<typeof useHistoryWalk>;
@@ -37,8 +37,8 @@ export type ComposerKeys = {
 };
 
 function sendTyped(parts: ComposerKeyParts, followUp: boolean): void {
-  const { setText, imgs, files, palette, walk, props } = parts;
-  const { images } = imgs;
+  const { setText, attachments, files, palette, walk, props } = parts;
+  const { images } = attachments;
   const text = parts.text.trim();
   if (!canSend(text, images.length)) return;
   if (isBox(text) || Object.hasOwn(OPENS, text)) {
@@ -51,14 +51,14 @@ function sendTyped(parts: ComposerKeyParts, followUp: boolean): void {
   else props.onSend(draft);
   setText("");
   walk.reset();
-  imgs.clearNote();
+  attachments.clearNote();
   files.reopen();
-  if (!isCommand) imgs.clear();
+  if (!isCommand) attachments.clear();
 }
 
-const keyStateOf = ({ text, imgs, walk, props }: ComposerKeyParts): KeyState => ({
+const keyStateOf = ({ text, attachments, walk, props }: ComposerKeyParts): KeyState => ({
   turnRuns: props.turnRuns,
-  empty: text.trim() === "" && imgs.images.length === 0,
+  empty: text.trim() === "" && attachments.images.length === 0,
   queued: props.queued,
   walking: text === "" || walk.walking,
   slipFor: props.slip ? Date.now() - props.slip.since : null,

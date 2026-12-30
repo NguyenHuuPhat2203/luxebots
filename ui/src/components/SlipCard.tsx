@@ -22,7 +22,7 @@ import {
   useQuestionPicks,
   useSlipAnswer,
 } from "../useSlipAnswer.ts";
-import { GateShots, shotsOf } from "./GateRecord.tsx";
+import { GateShots, gateScreenshots } from "./GateRecord.tsx";
 import { ChangeBody, PlanOrCriteria, ToolBody } from "./SlipBodies.tsx";
 import { ChoiceList, RejectBox } from "./SlipDecision.tsx";
 import SlipDetails from "./SlipDetails.tsx";
@@ -129,7 +129,7 @@ function SlipVerdict({ slip, answering, onBack, children }: SlipVerdictProps): R
 type SlipCardProps = {
   slip: SlipMessage;
   composerHasText: boolean;
-  fid?: string;
+  featureId?: string;
   onAnswering: (slipKey: string, isAnswering: boolean) => void;
   onAnswer: (answer: Answer) => Promise<string | null>;
 };
@@ -137,7 +137,7 @@ type SlipCardProps = {
 export default function SlipCard({
   slip,
   composerHasText,
-  fid: featureId,
+  featureId,
   onAnswering,
   onAnswer,
 }: SlipCardProps): ReactNode {
@@ -157,7 +157,7 @@ export default function SlipCard({
   const edited = useMemo(() => readEditedOutput(edit), [edit]);
   const call = toolOf(slip);
   const change = changeOf(slip);
-  const shots = shotsOf(slip.gate, slip.data);
+  const shots = gateScreenshots(slip.gate, slip.data);
   const options = choices(slip, edit !== null);
   const isPending = outcome === "pending";
   const choose = (index: number): void => {

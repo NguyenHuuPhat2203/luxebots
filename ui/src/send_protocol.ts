@@ -4,7 +4,7 @@ import { canSend, type Draft, type Pic } from "./composer.ts";
 import { lastQueued, type Queue, type Queued, queuedOf } from "./dock.ts";
 import type { Mode, TaskLocation } from "./types.ts";
 
-export type QueueOps = {
+export type QueueOperations = {
   now: (chat: string) => Queue;
   steer: (chat: string, item: Queued) => void;
   dropSteer: (chat: string, id: string) => void;
@@ -19,13 +19,13 @@ export type QueueOps = {
   ) => Queued[];
 };
 
-export type Ports = {
+export type SendDependencies = {
   post: <T>(url: string, body: unknown) => Promise<CallResult<T>>;
   pick: { model: string; effort: string; mode?: Mode; place?: TaskLocation };
   begin: (chat: string) => boolean;
   abort: (chat: string) => void;
   notify: (chat: string, text: string) => void;
-  queue: QueueOps;
+  queue: QueueOperations;
   give: (drafts: readonly Queued[]) => void;
   markBack: (ids: readonly string[]) => void;
   inflight: Map<string, Promise<boolean>>;
@@ -33,7 +33,7 @@ export type Ports = {
 };
 
 export async function deliver(
-  ports: Ports,
+  ports: SendDependencies,
   chat: string,
   text: string,
   images: readonly Pic[],
@@ -48,10 +48,10 @@ export async function deliver(
   return reply.ok;
 }
 
-export function steer(ports: Ports, chat: string, message: Queued): void {
+export function steer(ports: SendDependencies, chat: string, message: Queued): void {
   ports.queue.steer(chat, message);
   const sent = deliver(ports, chat, message.text, message.images, {
-    kind: "steer",
+    mode: "steer",
     id: message.id,
   });
   ports.inflight.set(message.id, sent);
@@ -63,13 +63,18 @@ export function steer(ports: Ports, chat: string, message: Queued): void {
   });
 }
 
-const queuedDraft = (ports: Ports, draft: Draft): Queued => ({
+const queuedDraft = (ports: SendDependencies, draft: Draft): Queued => ({
   id: ports.newId(),
   text: draft.text,
   images: draft.images,
 });
 
-export function sendDraft(ports: Ports, chat: string, draft: Draft, turnRuns: boolean): void {
+export function sendDraft(
+  ports: SendDependencies,
+  chat: string,
+  draft: Draft,
+  turnRuns: boolean,
+): void {
   if (!canSend(draft.text, draft.images.length)) return;
   if (draft.text.startsWith("/")) void deliver(ports, chat, draft.text, draft.images);
   else if (!turnRuns)
@@ -79,20 +84,29 @@ export function sendDraft(ports: Ports, chat: string, draft: Draft, turnRuns: bo
   else steer(ports, chat, queuedDraft(ports, draft));
 }
 
-export function followUp(ports: Ports, chat: string, draft: Draft, turnRuns: boolean): void {
+export function followUp(
+  ports: SendDependencies,
+  chat: string,
+  draft: Draft,
+  turnRuns: boolean,
+): void {
   if (!canSend(draft.text, draft.images.length)) return;
   if (!turnRuns || draft.text.startsWith("/")) {
     sendDraft(ports, chat, draft, turnRuns);
     return;
   }
   const message = queuedDraft(ports, draft);
-  const mode: DeliveryMode = { kind: "follow_up", id: message.id };
+  const mode: DeliveryMode = { mode: "follow_up", id: message.id };
   void deliver(ports, chat, message.text, message.images, mode).then((isTaken) => {
     if (!isTaken) ports.give([message]);
   });
 }
 
-export async function takeCard(ports: Ports, chat: string, id: string): Promise<Queued | null> {
+export async function takeCard(
+  ports: SendDependencies,
+  chat: string,
+  id: string,
+): Promise<Queued | null> {
   const reply = await ports.post<{ item: QueuedMessage | null }>("/api/queue/take", { chat, id });
   if (!reply.ok) {
     ports.notify(chat, reply.error);
@@ -101,7 +115,11 @@ export async function takeCard(ports: Ports, chat: string, id: string): Promise<
   return reply.body.item && queuedOf(reply.body.item);
 }
 
-export async function takeBack(ports: Ports, chat: string, message: Queued): Promise<void> {
+export async function takeBack(
+  ports: SendDependencies,
+  chat: string,
+  message: Queued,
+): Promise<void> {
   const card = ports.queue.now(chat).steer.find((steered) => steered.id === message.id);
   if (!card || card.taking) return;
   ports.queue.taking(chat, message.id);
@@ -123,7 +141,7 @@ export async function takeBack(ports: Ports, chat: string, message: Queued): Pro
   }
 }
 
-export async function dequeue(ports: Ports, chat: string): Promise<void> {
+export async function dequeue(ports: SendDependencies, chat: string): Promise<void> {
   const last = lastQueued(ports.queue.now(chat));
   if (!last) return;
   if (last.kind === "steer") return takeBack(ports, chat, last.item);
@@ -131,12 +149,12 @@ export async function dequeue(ports: Ports, chat: string): Promise<void> {
   if (message) ports.give([message]);
 }
 
-export async function sendNext(ports: Ports, chat: string): Promise<void> {
+export async function sendNext(ports: SendDependencies, chat: string): Promise<void> {
   const reply = await ports.post("/api/queue/next", { chat });
   if (!reply.ok) ports.notify(chat, reply.error);
 }
 
-export async function stop(ports: Ports, chat: string): Promise<void> {
+export async function stop(ports: SendDependencies, chat: string): Promise<void> {
   const queueBeforeStop = ports.queue.now(chat);
   const reply = await ports.post<StopBody>("/api/lobby/stop", { chat });
   if (!reply.ok) return ports.notify(chat, reply.error);

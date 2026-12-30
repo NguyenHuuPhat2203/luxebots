@@ -60,7 +60,7 @@ export type ResultInput = Pick<
   "costUsd" | "durationMs" | "isError" | "tokens" | "contextTokens" | "contextWindow" | "async"
 >;
 export type RunState = "running" | "done" | "failed" | "stopped";
-type ProjectAccess = Pick<StatusBody, "repo" | "repos" | "user">;
+type ProjectAccess = Pick<StatusBody, "project" | "projects" | "user">;
 export type { ProjectAccess as Me };
 export const INBOX = "web:inbox";
 export const ROUTINES = "web:routines";
@@ -115,4 +115,4 @@ export const COMMAND_BOXES: readonly ["/agents", "/delete", "/approve", "/reject
   "/approve",
   "/reject",
 ];
-export type Box = (typeof COMMAND_BOXES)[number];
+export type CommandBoxName = (typeof COMMAND_BOXES)[number];

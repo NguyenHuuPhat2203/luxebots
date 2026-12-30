@@ -22,20 +22,20 @@ export type ProjectEntryProps = {
 
 function ProjectButton(props: ProjectEntryProps): ReactNode {
   const { row, isOpen, waitingCount, colour, small, pick } = props;
-  const name = repoName(row.repo);
+  const name = repoName(row.project);
   return (
     <button
       type="button"
       className="project"
       style={{ "--tint": colour } as CSSProperties}
-      title={`${name}\n${row.repo}`}
+      title={`${name}\n${row.project}`}
       aria-label={waitingCount ? `${name}, ${waitingCount} waiting for you` : name}
       aria-current={isOpen || undefined}
       onClick={(): void => {
-        if (!isOpen) void pick(row.repo);
+        if (!isOpen) void pick(row.project);
       }}
     >
-      <i className="square">{initials(row.repo)}</i>
+      <i className="square">{initials(row.project)}</i>
       {!small && <span>{name}</span>}
       {waitingCount > 0 && (
         <b className="badge">
@@ -59,8 +59,8 @@ export default function ProjectEntry(props: ProjectEntryProps): ReactNode {
           type="button"
           className="row-do"
           title="Take off the list"
-          aria-label={`Take ${repoName(row.repo)} off the list`}
-          onClick={(): void => void remove(row.repo)}
+          aria-label={`Take ${repoName(row.project)} off the list`}
+          onClick={(): void => void remove(row.project)}
         >
           <Icon name="x" />
         </button>

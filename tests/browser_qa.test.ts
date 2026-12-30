@@ -13,9 +13,9 @@ import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
 import {
   type AskHuman,
-  type Event,
   EventKind,
   Feature,
+  type FeatureEvent,
   Gate,
   newEvent,
   State,
@@ -23,7 +23,7 @@ import {
 } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Browser, BrowserError } from "../src/repo/browser.ts";
-import { lobbyDeps, tmpDir } from "./support/helpers.ts";
+import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
 
 const SPEC: FeatureSpec = {
   title: "Bell",
@@ -44,7 +44,7 @@ function atQa(): Feature {
   return feature;
 }
 
-function reviewed(role: Role, report: Record<string, unknown> = {}): Event {
+function reviewed(role: Role, report: Record<string, unknown> = {}): FeatureEvent {
   const payload = { role, taskId: null, output: { ...PASS, ...report }, costUsd: 0.0 };
   return newEvent("F1", EventKind.AGENT_FINISHED, payload);
 }
@@ -94,7 +94,7 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
     assert.ok(bugs.gate === Gate.BUGS && bugs.text.includes("click the bell"));
   }
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const claim = { ...PASS_VERIFIED, verified: [{ criterion: 2, shot: "tabs.png" }] };
 
     async function flow(repo: string): Promise<[Feature, FakeBrain, FakeHumans]> {
@@ -115,7 +115,7 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
         new InMemorySessionStore(),
         human,
         Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
-        { ...lobbyDeps(), shots: path.join(repo, "shots") },
+        { ...lobbyDependencies(), shots: path.join(repo, "shots") },
       );
 
       const fid = await orch.startFeature("bell", { bypass: true });
@@ -171,7 +171,7 @@ test("test_qa_picks_an_option_and_the_page_diff_keeps_lines_that_look_like_marke
   let browser: Browser | undefined;
   try {
     try {
-      browser = await Browser.open(url, path.join(tmpDir(), "shots"), 5);
+      browser = await Browser.open(url, path.join(temporaryFolder(), "shots"), 5);
     } catch (error) {
       if (error instanceof BrowserError) return context.skip(error.message);
       throw error;

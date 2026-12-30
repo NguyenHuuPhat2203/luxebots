@@ -72,9 +72,9 @@ function CopyButton({ text }: { text: string }): ReactNode {
   );
 }
 
-type ProseProps = { m: TraceMessage; head: boolean };
+type ProseProps = { message: TraceMessage; hasHeader: boolean };
 
-function ProseView({ m: message, head: hasHeader }: ProseProps): ReactNode {
+function ProseView({ message, hasHeader }: ProseProps): ReactNode {
   const isStreaming = message.kind === "delta";
   return (
     <div className={isStreaming ? "msg live" : "msg"} data-row={message.id}>
@@ -110,9 +110,9 @@ function TurnEnd({ message }: { message: TraceMessage }): ReactNode {
   );
 }
 
-type TraceLineProps = { m: TraceMessage };
+type TraceLineProps = { message: TraceMessage };
 
-function TraceLine({ m: message }: TraceLineProps): ReactNode {
+function TraceLine({ message }: TraceLineProps): ReactNode {
   switch (message.kind) {
     case "text":
       return (

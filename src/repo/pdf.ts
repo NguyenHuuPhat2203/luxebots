@@ -30,7 +30,7 @@ async function readPdf(request: PdfRequest): Promise<string> {
     const { output } = await runToEnd(
       process.execPath,
       [import.meta.filename, JSON.stringify(request)],
-      { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, ms: READ_TIMEOUT_MS },
+      { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, timeoutMs: READ_TIMEOUT_MS },
     );
     return lastPrintedText(output);
   } catch (error) {

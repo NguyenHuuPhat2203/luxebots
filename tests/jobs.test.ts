@@ -15,16 +15,16 @@ import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";
-import { LIVE, Lines } from "../src/server/lines.ts";
+import { ChatTranscriber, LIVE } from "../src/server/lines.ts";
 import { Channels } from "../src/server/project.ts";
 import { unixNow } from "../src/std/compat.ts";
 import {
   FakeAuth,
-  lobbyDeps,
+  lobbyDependencies,
   newLobby,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
 } from "./support/helpers.ts";
 
 const NODE = process.execPath.replaceAll("\\", "/");
@@ -49,7 +49,7 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
   {
     const seen: Update[] = [];
     const reportTimes: number[] = [];
-    const out = await checks.runChecks(tmpDir(), declare(SLOW), undefined, (j) => {
+    const out = await checks.runChecks(temporaryFolder(), declare(SLOW), undefined, (j) => {
       seen.push(j);
       reportTimes.push(performance.now());
     });
@@ -73,7 +73,7 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
     const code =
       "console.log('one'); setTimeout(() => console.log('two'), 100); setTimeout(() => {}, 2000);";
     const seen: Update[] = [];
-    await checks.runChecks(tmpDir(), declare(code), undefined, (j) => seen.push(j));
+    await checks.runChecks(temporaryFolder(), declare(code), undefined, (j) => seen.push(j));
     const both = seen.findIndex((j) => j.status === "running" && j.view?.stage === "two");
     assert.ok(both >= 0, "a running message showed both lines");
     assert.equal(seen[both].view?.glance, "lines 2");
@@ -82,11 +82,11 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
   {
     const code = "/* npm test */ process.stdout.write('✔ a (1ms)\\nℹ tests 1');";
     const seen: Update[] = [];
-    await checks.runChecks(tmpDir(), declare(code), undefined, (j) => seen.push(j));
+    await checks.runChecks(temporaryFolder(), declare(code), undefined, (j) => seen.push(j));
     assert.deepEqual(seen.at(-1)?.view?.meter, { label: "tests passed", done: 1, total: 1 });
   }
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     const seen: Update[] = [];
     const report = (j: Update): number => seen.push(j);
     await checks.runChecks(repo, declare("process.exit(3)"), undefined, report);
@@ -114,7 +114,7 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
     assert.equal(seen.at(-1)?.status, "cancelled");
   }
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     execFileSync("git", ["init", "-q"], { cwd: repo });
     const seen: Update[] = [];
     const report = (j: Update): number => seen.push(j);
@@ -157,7 +157,7 @@ test("test_a_job_is_live_the_list_keeps_running_ones_and_those_done_within_a_min
       status: "running",
       started: 5,
     });
-    assert.equal(new Lines([], { chat: "web:1" }).call(msg), null);
+    assert.equal(new ChatTranscriber([], { chat: "web:1" }).call(msg), null);
   }
   {
     const channels = new Channels();
@@ -189,7 +189,7 @@ test("test_a_job_is_live_the_list_keeps_running_ones_and_those_done_within_a_min
     );
   }
   {
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const { app, project, repo } = personalApp(dir, new FakeBrain(), { auth: new FakeAuth() });
     const server = await startServer(app);
     const jobs = async (): Promise<JobsBody["jobs"]> =>
@@ -252,14 +252,21 @@ function toml(repo: string, code: string): void {
 
 test("test_the_checks_of_the_developer_and_of_a_features_change_gate_report_to_their_chat_and_feature", async () => {
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     toml(repo, "console.log('ok')");
     const brain = new Developer(repo);
     const human = new Jobs();
     const sessions = new InMemorySessionStore();
-    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      sessions,
+      human,
+      {},
+      lobbyDependencies(),
+    );
     const lobby = newLobby(orch, brain, sessions, human, {
-      ...lobbyDeps(),
+      ...lobbyDependencies(),
       cwd: repo,
     });
     await lobby.say("fix it", { chat: "web:1" }).promise;
@@ -268,7 +275,7 @@ test("test_the_checks_of_the_developer_and_of_a_features_change_gate_report_to_t
     assert.deepEqual([human.jobs[0][1].status, human.jobs.at(-1)?.[1].status], ["running", "done"]);
   }
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     toml(repo, "console.log('2 passed')");
     const res = (sessionId: string, structured: unknown): BrainResult =>
       newBrainResult({ sessionId, text: "", structured, costUsd: 0.1 });
@@ -299,7 +306,7 @@ test("test_the_checks_of_the_developer_and_of_a_features_change_gate_report_to_t
       new InMemorySessionStore(),
       human,
       Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
-      lobbyDeps(),
+      lobbyDependencies(),
     );
     await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "export", bypass: true }));
     await orch.waitIdle();

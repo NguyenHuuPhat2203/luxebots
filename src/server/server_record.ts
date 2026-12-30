@@ -46,7 +46,7 @@ export async function luxebotsAt(port: number): Promise<boolean> {
     });
     if (response.status === 401) return true;
     const body: unknown = response.ok ? await response.json() : null;
-    return typeof body === "object" && body !== null && "repo" in body;
+    return typeof body === "object" && body !== null && "project" in body;
   } catch {
     return false;
   }

@@ -4,7 +4,7 @@ import DataTable from "./DataTable.tsx";
 import FileTab from "./FileTab.tsx";
 import MarkdownPage from "./MarkdownPage.tsx";
 import Notebook from "./Notebook.tsx";
-import PdfFile, { type PdfChat } from "./PdfFile.tsx";
+import PdfFile, { type PdfChatPort } from "./PdfFile.tsx";
 import PictureFile from "./PictureFile.tsx";
 
 type FormProps = Pick<
@@ -12,8 +12,8 @@ type FormProps = Pick<
   "chat" | "file" | "subscribe" | "onSend"
 > & {
   views: ReactNode;
-  at: ComponentProps<typeof FileTab>["at"];
-  talk: PdfChat;
+  openedAt: ComponentProps<typeof FileTab>["openedAt"];
+  talk: PdfChatPort;
 };
 
 type Form = {
@@ -67,12 +67,12 @@ function ViewSwitch({ id, label, isText, onPick }: ViewSwitchProps): ReactNode {
 
 function useTextView(
   id: string,
-  shownAt: FormProps["at"],
+  shownAt: FormProps["openedAt"],
 ): { isText: boolean; pick: (isText: boolean) => void } {
   const [isText, setText] = useState(
     (): boolean => textViewByTab.get(id) ?? unsaved.get(id) !== undefined,
   );
-  const [seen, setSeen] = useState<FormProps["at"]>(null);
+  const [seen, setSeen] = useState<FormProps["openedAt"]>(null);
   if (shownAt !== seen) {
     setSeen(shownAt);
     if (shownAt?.line !== undefined) setText(true);
@@ -84,10 +84,10 @@ function useTextView(
   return { isText, pick };
 }
 
-type FileViewProps = Omit<ComponentProps<typeof FileTab>, "views"> & { talk: PdfChat };
+type FileViewProps = Omit<ComponentProps<typeof FileTab>, "views"> & { talk: PdfChatPort };
 
 export default function FileView(props: FileViewProps): ReactNode {
-  const { id, chat, file, at: shownAt, subscribe, onSend, talk } = props;
+  const { id, chat, file, openedAt: shownAt, subscribe, onSend, talk } = props;
   const shownForm = FORMS.find(({ matches }: Form) => matches.test(file));
   const { isText, pick } = useTextView(id, shownAt);
   if (!shownForm) return <FileTab {...props} />;
@@ -97,5 +97,5 @@ export default function FileView(props: FileViewProps): ReactNode {
       <ViewSwitch id={id} label={textSwitchLabel} isText={isText} onPick={pick} />
     );
   if (isText && views) return <FileTab {...props} views={views} />;
-  return render({ chat, file, subscribe, onSend, views, at: shownAt, talk });
+  return render({ chat, file, subscribe, onSend, views, openedAt: shownAt, talk });
 }

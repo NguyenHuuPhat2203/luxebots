@@ -10,9 +10,9 @@ import { memoryDir } from "../src/core/home.ts";
 import type { Project } from "../src/server/project.ts";
 import { answer } from "../src/server/slips.ts";
 import { eventually, waitingSlips } from "./support/hand.ts";
-import { personalApp, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
+import { personalApp, temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { GREEN } from "./support/writer.ts";
+import { PASSING_CHECKS_TOML } from "./support/writer.ts";
 
 const CHAT = "discord:77";
 const ROUTE: Record<string, string | boolean> = {
@@ -52,7 +52,7 @@ interface SeatsProject {
 }
 
 function env(): SeatsProject {
-  const dir = realpathSync.native(tmpDir());
+  const dir = realpathSync.native(temporaryFolder());
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const brain = new Scripted();
@@ -150,7 +150,7 @@ test("test_a_members_turn_waits_for_the_owner_to_execute_and_each_seat_has_a_con
     freshHome();
     const { repo, brain, project } = env();
     mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
-    writeFileSync(path.join(repo, CHECKS_FILE), GREEN);
+    writeFileSync(path.join(repo, CHECKS_FILE), PASSING_CHECKS_TOML);
     project.trust.set(true);
     brain.act = async (request: BrainRequest): Promise<void> => {
       const file = path.join(repo, "a.txt");

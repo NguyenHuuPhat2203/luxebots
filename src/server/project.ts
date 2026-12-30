@@ -22,7 +22,7 @@ import { Originals } from "../chat/originals.ts";
 import { Rewinds } from "../chat/rewinds.ts";
 import type { Seat } from "../chat/seats.ts";
 import { Steering } from "../chat/steering.ts";
-import type { Ended } from "../chat/turns.ts";
+import type { TurnEnding } from "../chat/turns.ts";
 import { Watchdog } from "../chat/watchdog.ts";
 import { type Attachment, PDF, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
@@ -47,20 +47,20 @@ import { Memory } from "../memory/index.ts";
 import { Orchestrator } from "../orchestrator/orchestrator.ts";
 import { Humans } from "../orchestrator/ports.ts";
 import {
-  type Event,
   EventKind,
   type Feature,
+  type FeatureEvent,
   type Gate,
   isOpen,
   payloadOf,
 } from "../orchestrator/state.ts";
-import { EventStore, Links } from "../orchestrator/store.ts";
+import { EventStore, FeatureChats } from "../orchestrator/store.ts";
 import type { JobUpdate } from "../repo/checks.ts";
 import { askedIn } from "../repo/pdf.ts";
 import { Trust } from "../repo/trust.ts";
 import { Retro } from "../reports/retro.ts";
 import { ROUTINES_CHAT, Routines } from "../reports/routines.ts";
-import { type Handle, isAbort, Queue, type Slots, untilAborted } from "../std/aio.ts";
+import { isAbort, Queue, type Slots, type TaskHandle, untilAborted } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
 import { errorText, type Json, resolveReal, unixNow } from "../std/compat.ts";
 import type { MachineUsage } from "../std/processes.ts";
@@ -78,7 +78,7 @@ import { mcpCommands } from "./commands/mcp.ts";
 import { memoryCommands } from "./commands/memory.ts";
 import { type Develop, retroCommands } from "./commands/retro.ts";
 import { secretCommands } from "./commands/secrets.ts";
-import { contextCommands, type SteerFn } from "./commands/session.ts";
+import { contextCommands, type SteerChat } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { subagentCommands } from "./commands/subagent.ts";
 import { updateCommands } from "./commands/update.ts";
@@ -160,7 +160,7 @@ export class Channels extends Humans {
     this.log = log;
   }
 
-  push(message: ChannelMessage, keep: boolean = true): void {
+  publish(message: ChannelMessage, keep: boolean = true): void {
     if (this.log && keep && isLogged(message)) {
       message.id = this.log.append(message.channel, message);
     }
@@ -178,11 +178,11 @@ export class Channels extends Humans {
   }
 
   alert(channel: string, text: string): void {
-    this.push({ type: "notify", channel, text, at: unixNow() });
+    this.publish({ type: "notify", channel, text, at: unixNow() });
   }
 
   watchdog(chat: string, severity: WatchSeverity, note: string): void {
-    this.push({
+    this.publish({
       type: "notify",
       channel: chat,
       text: watchdogLine(severity, note),
@@ -193,11 +193,11 @@ export class Channels extends Humans {
 
   human(chat: string, text: string, options: HumanOptions = {}): void {
     const { at: typedAt = unixNow() } = options;
-    this.push({ type: "human", channel: chat, text, at: typedAt, ...humanFields(options) });
+    this.publish({ type: "human", channel: chat, text, at: typedAt, ...humanFields(options) });
   }
 
-  state(feature: Feature, event: Event, chat: string | null): void {
-    this.push({
+  state(feature: Feature, event: FeatureEvent, chat: string | null): void {
+    this.publish({
       type: "state",
       channel: feature.id,
       state: String(feature.state),
@@ -207,7 +207,7 @@ export class Channels extends Humans {
     if (event.kind === EventKind.APPROVED || event.kind === EventKind.REJECTED) {
       const answered = payloadOf(event, event.kind);
       const taskId: string | null = answered.taskId ?? null;
-      this.push({
+      this.publish({
         type: "decision",
         kind: "gate",
         key: gateKey(answered.gate, taskId),
@@ -227,7 +227,7 @@ export class Channels extends Humans {
     data: Json | null = null,
   ): Promise<void> {
     const key: string = gateKey(String(gate), taskId);
-    this.push({
+    this.publish({
       type: "ask",
       kind: "gate",
       key,
@@ -250,7 +250,7 @@ export class Channels extends Humans {
       taskId: null,
       data,
     };
-    this.push(ask, !this.isLastLogged(ask));
+    this.publish(ask, !this.isLastLogged(ask));
   }
 
   private isLastLogged(ask: SlipMessage): boolean {
@@ -263,8 +263,8 @@ export class Channels extends Humans {
     );
   }
 
-  settle(chat: string, kind: ChatSlipKind, key: string, approved: boolean | null): void {
-    this.push({
+  slipClosed(chat: string, kind: ChatSlipKind, key: string, approved: boolean | null): void {
+    this.publish({
       type: "decision",
       kind,
       key,
@@ -277,15 +277,15 @@ export class Channels extends Humans {
   }
 
   override async notify(channel: string, text: string): Promise<void> {
-    this.push({ type: "notify", channel, text });
+    this.publish({ type: "notify", channel, text });
   }
 
   async aside(chat: string, text: string): Promise<void> {
-    this.push({ type: "notify", channel: chat, text, aside: true });
+    this.publish({ type: "notify", channel: chat, text, aside: true });
   }
 
   trace(channel: string, role: string, event: TraceEvent, task: string | null = null): void {
-    this.push({
+    this.publish({
       type: "trace",
       channel,
       role,
@@ -295,8 +295,8 @@ export class Channels extends Humans {
     });
   }
 
-  turn(chat: string, running: boolean, ended?: Ended): void {
-    this.push({
+  turn(chat: string, running: boolean, ended?: TurnEnding): void {
+    this.publish({
       type: "turn",
       channel: chat,
       running,
@@ -305,13 +305,13 @@ export class Channels extends Humans {
   }
 
   delivered(chat: string, id: string): void {
-    this.push({ type: "delivered", channel: chat, client: id });
+    this.publish({ type: "delivered", channel: chat, client: id });
   }
 
   override job(channel: string, job: JobUpdate): void {
     const message: JobMsg = { type: "job", channel, ...job };
     this.jobBoard.record(message);
-    this.push(message);
+    this.publish(message);
   }
 
   jobs(): JobMsg[] {
@@ -342,7 +342,7 @@ export interface Project {
   readonly journal: NotesJournal;
   readonly settings: Settings;
   readonly roster: Roster;
-  readonly links: Links;
+  readonly links: FeatureChats;
   readonly trust: Trust;
   readonly subagents: Subagents;
   readonly autoresearch: AutoResearch | null;
@@ -371,7 +371,7 @@ export interface Shared {
   readonly luxebots: () => LuxebotsView;
 }
 
-export type SteerResult = { told: true } | { told: false; turn: Handle<void> };
+export type SteerResult = { told: true } | { told: false; turn: TaskHandle<void> };
 
 const SAID_LINES_FOR_PDF_QUESTION: number = 10;
 
@@ -401,7 +401,7 @@ export function steer(
     about,
   });
   if (told) return { told };
-  const turn: Handle<void> = project.lobby.say(asked, { ...say, chat, id });
+  const turn: TaskHandle<void> = project.lobby.say(asked, { ...say, chat, id });
   project.queue.resume(chat);
   return { told, turn };
 }
@@ -440,7 +440,7 @@ function deletionRefusal(project: Project, chat: string): string | null {
   ) {
     return "the team is still at work on this task: cancel its feature first";
   }
-  if (copies?.sharing(chat).length !== 1 && changes.asking(chat) !== null) {
+  if (copies?.sharing(chat).length !== 1 && changes.slipKeyOf(chat) !== null) {
     return "this task has a change you have not decided: approve or reject it first";
   }
   return null;
@@ -460,10 +460,10 @@ export async function deleteChat(project: Project, chat: string): Promise<string
   }
   copies?.leave(chat);
   project.queue.drain(chat);
-  project.steering.owed(chat);
+  project.steering.takeOwedNotes(chat);
   project.context.clear(chat);
   project.analyses.drop(chat);
-  project.channels.push({ type: "reset", channel: chat });
+  project.channels.publish({ type: "reset", channel: chat });
   return null;
 }
 
@@ -526,7 +526,7 @@ interface Base {
   readonly rewinds: Rewinds;
   readonly channels: Channels;
   readonly background: Background;
-  readonly links: Links;
+  readonly links: FeatureChats;
   readonly canvas: Canvas;
   readonly memory: Memory;
   readonly journal: NotesJournal;
@@ -537,7 +537,7 @@ interface Base {
 export function shapedBy(provider: Brain, trust: Trust): Brain {
   return new Shaped(
     provider,
-    (request) => (trust.on ? request : { ...request, trusted: false }),
+    (request) => (trust.isTrusted ? request : { ...request, trusted: false }),
     (error) => {
       if (error.reason === "over_budget") {
         const how: string = "it opens again tomorrow, or when /settings daily is raised";
@@ -566,7 +566,7 @@ function openProjectBase(repo: string, provider: Brain, place: ProjectDisk): Bas
   const stateFile: string = path.join(place.dir, STATE_DB);
   const trust: Trust = new Trust(place.trustFile, repo);
   const log: UiLog = new UiLog(stateFile);
-  const links: Links = new Links(path.join(place.dir, "links.json"));
+  const links: FeatureChats = new FeatureChats(path.join(place.dir, "links.json"));
   return {
     repo,
     place,
@@ -603,9 +603,9 @@ function orchestratorOf(base: Base, shared: Shared): Orchestrator {
       shots: base.place.shots,
       onTrace: (featureId: string, role: Role, event: TraceEvent, task: string | null) =>
         channels.trace(featureId, role, event, task),
-      onState: (feature: Feature, event: Event) =>
+      onState: (feature: Feature, event: FeatureEvent) =>
         channels.state(feature, event, links.chat(feature.id)),
-      remote: base.place.remote,
+      companyServer: base.place.remote,
       settings: base.settings,
       slots: shared.slots,
       meter: shared.meter,
@@ -677,7 +677,7 @@ function attendanceOf(base: Base, shared: Shared): Attendance {
   const approvals: Approvals = new Approvals(
     channels,
     path.join(base.place.dir, "web.json"),
-    <Result>(wait: () => Promise<Result>): Promise<Result> => shared.slots.away(wait),
+    <Result>(wait: () => Promise<Result>): Promise<Result> => shared.slots.lendPlaceWhile(wait),
   );
   const steering: Steering = new Steering(channels, approvals);
   const fleet: Fleet = new Fleet((chat) =>
@@ -687,7 +687,7 @@ function attendanceOf(base: Base, shared: Shared): Attendance {
 }
 
 interface LobbyParts extends ChatStores, Attendance {
-  readonly onEnded: (chat: string, ended: Ended) => void;
+  readonly onEnded: (chat: string, ended: TurnEnding) => void;
 }
 
 function lobbyOf(base: Base, orch: Orchestrator, shared: Shared, parts: LobbyParts): Lobby {
@@ -716,7 +716,7 @@ function lobbyOf(base: Base, orch: Orchestrator, shared: Shared, parts: LobbyPar
     onTrace: (featureId: string, role: string, event: TraceEvent) =>
       channels.trace(featureId, role, event),
     fleet,
-    onTurn: (chat: string, running: boolean, ended?: Ended) => {
+    onTurn: (chat: string, running: boolean, ended?: TurnEnding) => {
       channels.turn(chat, running, ended);
       if (ended !== undefined) onEnded(chat, ended);
     },
@@ -746,7 +746,8 @@ function followUpQueueOf(base: Base, shared: Shared, lobby: Lobby): FollowUpQueu
         followUp: true,
       });
     },
-    changed: (chat: string) => channels.push({ type: "queue", channel: chat, ...queue.view(chat) }),
+    changed: (chat: string) =>
+      channels.publish({ type: "queue", channel: chat, ...queue.view(chat) }),
   });
   return queue;
 }
@@ -772,7 +773,7 @@ function buildChatParts(base: Base, orch: Orchestrator, shared: Shared): ChatPar
   const lobby: Lobby = lobbyOf(base, orch, shared, {
     ...stores,
     ...attendance,
-    onEnded: (chat: string, ended: Ended) => queue.ended(chat, ended),
+    onEnded: (chat: string, ended: TurnEnding) => queue.ended(chat, ended),
   });
   const queue: FollowUpQueue = followUpQueueOf(base, shared, lobby);
   const context: Context = new Context(
@@ -847,7 +848,7 @@ interface CommandContext {
   readonly onFlowsOn: () => Promise<void>;
 }
 
-async function waitForTurn(turn: Handle<void>, signal?: AbortSignal): Promise<void> {
+async function waitForTurn(turn: TaskHandle<void>, signal?: AbortSignal): Promise<void> {
   if (signal === undefined) return;
   try {
     await untilAborted(turn.promise, signal);
@@ -859,7 +860,7 @@ async function waitForTurn(turn: Handle<void>, signal?: AbortSignal): Promise<vo
 
 interface TurnStarters {
   readonly develop: Develop;
-  readonly steering: SteerFn;
+  readonly steering: SteerChat;
   readonly aside: Aside;
 }
 
@@ -879,7 +880,7 @@ function turnStartersOf(project: BuiltProject): TurnStarters {
 function commandsOf({ project, shared, place, onFlowsOn }: CommandContext): Commands {
   const apps: string[] = [...shared.apps.keys()];
   const reset = (featureId: string): void =>
-    project.channels.push({ type: "reset", channel: featureId });
+    project.channels.publish({ type: "reset", channel: featureId });
   const { develop, steering, aside } = turnStartersOf(project);
   return new Commands(
     [

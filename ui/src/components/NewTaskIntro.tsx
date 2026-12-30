@@ -8,7 +8,7 @@ const AVATAR_SIZE_PX: number = 52;
 
 type HelloProps = { name: string; mode: Mode };
 
-export function Hello({ name, mode }: HelloProps): ReactNode {
+export function TeamGreeting({ name, mode }: HelloProps): ReactNode {
   const what = mode === "analysis" ? "What should we look into" : "What should we build";
   return (
     <div className="hello">
@@ -105,7 +105,7 @@ function ApprovalChoice({
   );
 }
 
-export function How(props: HowProps): ReactNode {
+export function ModeExplanation(props: HowProps): ReactNode {
   const { mode, place, onPlace, teamOn, onTurnOn, signedOut, onSignIn } = props;
   if (signedOut) return <SignInFirst onSignIn={onSignIn} />;
   if (mode === "team" && !teamOn) return <TeamTurnedOff onTurnOn={onTurnOn} />;

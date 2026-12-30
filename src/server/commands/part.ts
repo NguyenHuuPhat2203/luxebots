@@ -45,11 +45,11 @@ export function unavailableCommands(names: readonly string[]): Part {
   );
 }
 
-export function partition(text: string): [string, string] {
+export function splitFirstWord(text: string): [string, string] {
   const space = text.indexOf(" ");
   return space < 0 ? [text, ""] : [text.slice(0, space), text.slice(space + 1)];
 }
 
-export function words(text: string): string[] {
+export function splitWords(text: string): string[] {
   return text.split(/\s+/).filter(Boolean);
 }

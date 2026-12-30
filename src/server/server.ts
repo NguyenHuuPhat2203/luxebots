@@ -4,7 +4,7 @@ import { isAbort, sleep } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
 import type { EditorEndpoint } from "./editor/endpoint.ts";
 import { authed, type HttpRoute, OwnHostOnly, type Req, router, SameOrigin } from "./http.ts";
-import type { Server } from "./projects.ts";
+import type { AppContext } from "./projects.ts";
 import { canvasRoutes } from "./routes/canvas.ts";
 import { changeRoutes } from "./routes/changes.ts";
 import { chatRoutes } from "./routes/chat.ts";
@@ -33,7 +33,7 @@ export interface AppOptions {
   readonly light?: boolean;
 }
 
-function secretsRefresher(secrets: Server["secrets"]): () => void {
+function secretsRefresher(secrets: AppContext["secrets"]): () => void {
   let lastProblem: string = "";
   return (): void => {
     try {
@@ -49,8 +49,8 @@ function secretsRefresher(secrets: Server["secrets"]): () => void {
 
 type Job = () => Promise<unknown>;
 
-function dueJobs(context: Server, signal: AbortSignal): Job[] {
-  const inbox: Server["inbox"] = context.inbox;
+function dueJobs(context: AppContext, signal: AbortSignal): Job[] {
+  const inbox: AppContext["inbox"] = context.inbox;
   const jobs: Job[] = inbox ? [(): Promise<unknown> => inbox.round()] : [];
   for (const project of context.projects.all()) {
     const routines = project.routines;
@@ -61,7 +61,7 @@ function dueJobs(context: Server, signal: AbortSignal): Job[] {
 }
 
 async function runClock(
-  context: Server,
+  context: AppContext,
   periodSeconds: number,
   signal: AbortSignal,
 ): Promise<void> {
@@ -77,7 +77,7 @@ async function runClock(
   }
 }
 
-function routesOf(context: Server, editor: EditorEndpoint, users: Users | null): HttpRoute[] {
+function routesOf(context: AppContext, editor: EditorEndpoint, users: Users | null): HttpRoute[] {
   return [
     ...staticRoutes(),
     ...sessionRoutes(users),
@@ -103,7 +103,11 @@ function routesOf(context: Server, editor: EditorEndpoint, users: Users | null):
   ];
 }
 
-export function createApp(context: Server, editor: EditorEndpoint, options: AppOptions = {}): App {
+export function createApp(
+  context: AppContext,
+  editor: EditorEndpoint,
+  options: AppOptions = {},
+): App {
   const { users = null, period = CLOCK_PERIOD_S, light = false } = options;
   const lifespan: AbortController = new AbortController();
   let tasks: Promise<unknown>[] = [];

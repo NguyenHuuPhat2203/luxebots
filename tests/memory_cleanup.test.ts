@@ -16,7 +16,7 @@ import { Facts } from "../src/memory/facts.ts";
 import { Caller, Memory, normalizeName, type WriteOutcome } from "../src/memory/index.ts";
 import { MemoryStore } from "../src/memory/memory_store.ts";
 import { Notes } from "../src/memory/notes.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const files = new WeakMap<Memory, string>();
 
@@ -87,7 +87,7 @@ test("test_facts_and_topic_names_are_close_by_words_letters_and_spelling", () =>
 });
 
 test("test_proposals_retire_rewrite_and_merge_when_applied_and_a_stale_one_says_so", () => {
-  const memory = graph(tmpDir());
+  const memory = graph(temporaryFolder());
   const human = new Caller("human", { chat: "web:1" });
   const say = (text: string, topic: string): WriteOutcome =>
     memory.agents.remember(human, { text, kind: "project", about: [topic], source: "inferred" });
@@ -110,7 +110,7 @@ test("test_proposals_retire_rewrite_and_merge_when_applied_and_a_stale_one_says_
     "proposal #3 is out of date: a topic of pdf export | pdf exports is gone",
   );
   const proposalsRetireRewriteAndMergeWhenApplied = (): void => {
-    const memory = linted(tmpDir());
+    const memory = linted(temporaryFolder());
     const shown = memory.cleanup.propose([
       { op: "retire", ids: ["#1"], why: "code changed" },
       { op: "rewrite", ids: ["2", "#3"], text: "Billing runs nightly", why: "dup" },
@@ -150,7 +150,7 @@ test("test_proposals_retire_rewrite_and_merge_when_applied_and_a_stale_one_says_
   };
   proposalsRetireRewriteAndMergeWhenApplied();
   const aNewRunOfProposalsReplacesTheOld = (): void => {
-    const memory = linted(tmpDir());
+    const memory = linted(temporaryFolder());
     memory.cleanup.propose([{ op: "retire", ids: ["#1"], why: "a" }]);
     memory.cleanup.propose([{ op: "retire", ids: ["#2"], why: "b" }]);
     assert.equal(memory.cleanup.apply(1), "applied 1: retire #2");
@@ -158,7 +158,7 @@ test("test_proposals_retire_rewrite_and_merge_when_applied_and_a_stale_one_says_
   };
   aNewRunOfProposalsReplacesTheOld();
   const proposeNeverRaisesOnWhatAModelWrote = (): void => {
-    const memory = linted(tmpDir());
+    const memory = linted(temporaryFolder());
     const shown = memory.cleanup.propose([
       { op: "merge", ids: ["skill:Bad Name", "../x.py"], why: "bad names" },
       "not a dict",
@@ -169,7 +169,7 @@ test("test_proposals_retire_rewrite_and_merge_when_applied_and_a_stale_one_says_
   };
   proposeNeverRaisesOnWhatAModelWrote();
   const applyChangesAllOfAProposalOrNothing = (): void => {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const memory = linted(tmp);
     memory.cleanup.propose([{ op: "retire", ids: ["#2", "#3"], why: "dup" }]);
     const store = new MemoryStore(path.join(tmp, "memory.db"));
@@ -195,9 +195,9 @@ test("test_proposals_retire_rewrite_and_merge_when_applied_and_a_stale_one_says_
 });
 
 test("test_lint_finds_one_of_each_kind_and_context_holds_the_facts_every_line_concerns", () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const memory = new Memory(path.join(tmp, "memory.db"), null, path.join(tmp, "notes"));
-  memory.harness.feature(FEATURE_A, "Export PDF", "export the report");
+  memory.harness.recordFeature(FEATURE_A, "Export PDF", "export the report");
   mkdirSync(path.join(tmp, "notes"));
   writeFileSync(
     path.join(tmp, "notes", "pdf.md"),
@@ -209,7 +209,7 @@ test("test_lint_finds_one_of_each_kind_and_context_holds_the_facts_every_line_co
     [`note pdf.md mentions ${FEATURE_A}`],
   );
   const lintFindsOneOfEachKind = (): void => {
-    const memory = linted(tmpDir());
+    const memory = linted(temporaryFolder());
     const found = memory.cleanup
       .lint()
       .map((f) => f.line)
@@ -224,7 +224,7 @@ test("test_lint_finds_one_of_each_kind_and_context_holds_the_facts_every_line_co
   };
   lintFindsOneOfEachKind();
   const lintSaysWhenAnEntityIsCrowded = (): void => {
-    const memory = graph(tmpDir());
+    const memory = graph(temporaryFolder());
     for (let i = 0; i < 16; i++) {
       memory.agents.remember(DEVELOPER, {
         text: `item${i} ${"xyz".repeat(i)}`,
@@ -236,9 +236,9 @@ test("test_lint_finds_one_of_each_kind_and_context_holds_the_facts_every_line_co
     assert.ok(memory.cleanup.lint().some((f) => f.line === "crowded big: 16 kept facts"));
   };
   lintSaysWhenAnEntityIsCrowded();
-  assert.deepEqual(graph(tmpDir()).cleanup.lint(), []);
+  assert.deepEqual(graph(temporaryFolder()).cleanup.lint(), []);
   const aRetiredFactIsNotLintedAndContextShowsLiveLines = (): void => {
-    const memory = linted(tmpDir());
+    const memory = linted(temporaryFolder());
     memory.human.forget(3, "same");
     assert.ok(!memory.cleanup.lint().some((f) => f.line.includes("#3")));
     const duplicate = { line: "duplicate #2 #3", facts: [2, 3], entities: [] };
@@ -247,7 +247,7 @@ test("test_lint_finds_one_of_each_kind_and_context_holds_the_facts_every_line_co
   };
   aRetiredFactIsNotLintedAndContextShowsLiveLines();
   const contextHoldsTheFactsEveryLintLineConcerns = (): void => {
-    const memory = linted(tmpDir());
+    const memory = linted(temporaryFolder());
     const context = memory.cleanup.context(memory.cleanup.lint());
     for (const fact of [1, 2, 3, 4, 5, 6, 8]) {
       assert.ok(context.includes(`#${fact} `), `ids, close topics, waiting: #${fact}`);
@@ -291,7 +291,11 @@ function linted(tmp: string): Memory {
   say("Vendor allows ten calls a second", "reference", "vendor");
   clock += 31 * 86400;
   say("Staging is slow on Mondays", "project", "staging");
-  const who = new Caller("software-engineer", { feature: FEATURE_A, task: "api", gated: true });
+  const who = new Caller("software-engineer", {
+    feature: FEATURE_A,
+    task: "api",
+    writesWaitForGate: true,
+  });
   memory.agents.remember(DEVELOPER, {
     text: "Cache lives in Redis",
     kind: "project",
@@ -306,11 +310,11 @@ function linted(tmp: string): Memory {
 }
 
 test("test_a_graph_is_fresh_only_with_its_file_and_names_reasons_and_paths_keep_to_their_caps", () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   assert.ok(new Memory(path.join(tmp, "m.db"), null).fresh);
   assert.ok(!new Memory(path.join(tmp, "m.db"), null).fresh);
   assert.ok(new Memory(":memory:", null).fresh);
-  const memory = graph(tmpDir());
+  const memory = graph(temporaryFolder());
   const long = "x".repeat(81);
   assert.equal(
     memory.agents.remember(DEVELOPER, {
@@ -347,7 +351,7 @@ test("test_a_graph_is_fresh_only_with_its_file_and_names_reasons_and_paths_keep_
   );
   assert.equal(memory.agents.forget(DEVELOPER, 1, "w".repeat(500)).text, "forgot #1");
   const aFilePathKeepsToItsCapEvenWithoutARepo = (): void => {
-    const memory = new Memory(path.join(tmpDir(), "server.db"), null);
+    const memory = new Memory(path.join(temporaryFolder(), "server.db"), null);
     const long = `docs/${"x".repeat(256)}.md`;
     assert.equal(
       memory.agents.remember(DEVELOPER, {

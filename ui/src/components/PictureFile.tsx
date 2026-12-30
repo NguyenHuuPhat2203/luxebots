@@ -28,7 +28,7 @@ export default function PictureFile(props: PictureFileProps): ReactNode {
     id: null,
     chat,
     title: file.slice(file.lastIndexOf("/") + 1),
-    of: file,
+    figureKey: file,
     file,
     kind: "image",
     script: null,
@@ -45,7 +45,7 @@ export default function PictureFile(props: PictureFileProps): ReactNode {
       others={[]}
       titles={{}}
       onOpen={nothing}
-      canvas={false}
+      isCanvas={false}
       views={views}
       onChanged={nothing}
       onSend={onSend}

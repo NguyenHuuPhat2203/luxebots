@@ -30,7 +30,7 @@ import { DESK } from "../src/mail/inbox.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Latch } from "../src/std/aio.ts";
-import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
+import { lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const route = (department: string, flow = "none"): RoutingDecision =>
@@ -69,10 +69,10 @@ interface LobbyFixture {
   readonly steering: Steering;
 }
 
-function lobbyIn(repo: string, brain: Developer, deps = lobbyDeps()): LobbyFixture {
+function lobbyIn(repo: string, brain: Developer, deps = lobbyDependencies()): LobbyFixture {
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
   const approvals = new Approvals(human);
   const steering = new Steering(human, approvals);
   const lobby = newLobby(orch, brain, sessions, human, { ...deps, cwd: repo, steering, approvals });
@@ -164,8 +164,15 @@ test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () =
     const brain = new FakeBrain(routed);
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
-    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-    const lobby = newLobby(orch, brain, sessions, human, lobbyDeps());
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      sessions,
+      human,
+      {},
+      lobbyDependencies(),
+    );
+    const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
     await lobby.say("u2: build a login page", { chat: "discord:2", seat: "guest" }).promise;
     assert.deepEqual(human.notices, [
       ["discord:2", "read-only here: a feature or a gate's answer is for the owner of this bot"],
@@ -191,7 +198,14 @@ test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () =
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
-    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      sessions,
+      human,
+      {},
+      lobbyDependencies(),
+    );
     const broken = {
       name: "legal",
       get prompt(): string {
@@ -202,7 +216,7 @@ test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () =
     roster.department = (): never => broken as never;
     roster.departments = (): Map<string, string> => new Map([["legal", "law"]]);
     const lobby = newLobby(orch, brain, sessions, human, {
-      ...lobbyDeps(),
+      ...lobbyDependencies(),
       roster,
     });
     await lobby.say("hi", { chat: "web:1" }).promise;
@@ -210,11 +224,11 @@ test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () =
   }
   {
     freshHome();
-    const deps = lobbyDeps();
+    const deps = lobbyDependencies();
     deps.settings.cacheTtl = (): never => {
       throw new Error("no ttl");
     };
-    const { lobby, steering } = lobbyIn(tmpDir(), new Developer(), deps);
+    const { lobby, steering } = lobbyIn(temporaryFolder(), new Developer(), deps);
     await assert.rejects(lobby.say("fix it", { chat: "web:1" }).promise, /no ttl/);
     assert.equal(steering.tell("web:1", "anyone there?"), false, "said, not queued for nobody");
   }
@@ -223,7 +237,7 @@ test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () =
 test("test_a_checks_file_that_is_missing_or_broken_runs_nothing_and_says_why", async () => {
   {
     freshHome();
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     declared(repo, "[checks.tests\nrun = 1");
     const brain = new Developer();
     const { lobby, human, orch } = lobbyIn(repo, brain);
@@ -237,7 +251,7 @@ test("test_a_checks_file_that_is_missing_or_broken_runs_nothing_and_says_why", a
   }
   {
     freshHome();
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     const ok = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "0"]);
     declared(repo, `[checks.tests]\nrun = ${ok}\n`);
     const brain = new Developer();
@@ -251,7 +265,7 @@ test("test_a_checks_file_that_is_missing_or_broken_runs_nothing_and_says_why", a
   }
   {
     freshHome();
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     const brain = new Developer();
     const { lobby, human, orch } = lobbyIn(repo, brain);
     await lobby.say("fix it", { chat: "web:1" }).promise;
@@ -291,8 +305,8 @@ test("test_a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still
   const brain = new Hanging();
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-  const lobby = newLobby(orch, brain, sessions, human, lobbyDeps());
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
+  const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
 
   const first = lobby.say("hang", { chat: "web:1" });
   await brain.began.wait();
@@ -377,7 +391,7 @@ test("test_the_router_is_asked_only_when_its_answer_can_change_where_a_message_g
   const brain = new Counting();
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const deps = lobbyDeps();
+  const deps = lobbyDependencies();
   deps.settings.setFlows(false);
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, deps);
   const approvals = new Approvals(human);

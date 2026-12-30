@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChannelMessage, FeatureSummary, JobMsg } from "../../src/core/wire.ts";
-import { chatView } from "../../ui/src/feed.ts";
+import { readTranscriptView } from "../../ui/src/feed.ts";
 import {
   actsOn,
   agentCells,
@@ -36,7 +36,7 @@ const feature = (over: Partial<FeatureSummary> = {}): FeatureSummary => ({
   id: "f1",
   title: "Export",
   state: "executing",
-  halted: "",
+  stopReason: "",
   waiting: null,
   chat: CHAT,
   costUsd: 0,
@@ -47,7 +47,7 @@ const feature = (over: Partial<FeatureSummary> = {}): FeatureSummary => ({
   tasks: [],
   sessions: {},
   branch: null,
-  pr: null,
+  mergeRequest: null,
   ...over,
 });
 const check = (over: Partial<JobMsg> = {}): JobMsg => ({
@@ -63,7 +63,7 @@ const check = (over: Partial<JobMsg> = {}): JobMsg => ({
 const source = (messages: ChannelMessage[], over: Partial<JobSource> = {}): JobSource => {
   const features = over.features ?? [feature()];
   return {
-    view: chatView(messages, features, CHAT),
+    view: readTranscriptView(messages, features, CHAT),
     features,
     checks: [],
     chat: CHAT,

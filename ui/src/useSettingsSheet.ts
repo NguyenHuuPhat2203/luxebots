@@ -22,7 +22,7 @@ export type SettingsSheet = {
 };
 
 export function useSettingsSheet(
-  { initial, refresh, channel, conns }: Workspace,
+  { initial, refresh, channel, connections }: Workspace,
   { sending }: Conversation,
 ): SettingsSheet {
   const [sheet, setSheet] = useState<SettingsTab | null>(null);
@@ -34,7 +34,7 @@ export function useSettingsSheet(
     gear.current?.focus();
   }, [refresh]);
   const hidden = useMemo(
-    () => hiddenTabs(initial?.admin ?? true, initial?.routines ?? true),
+    () => hiddenTabs(initial?.admin ?? true, initial?.hasRoutines ?? true),
     [initial],
   );
   const { send } = sending;
@@ -44,11 +44,11 @@ export function useSettingsSheet(
         setPing({ to: panel });
         return;
       }
-      const unavailable = panel === "connections" && !conns;
+      const unavailable = panel === "connections" && !connections;
       if (channel || panel === "memory" || hidden.includes(panel) || unavailable) void send(text);
       else setSheet(panel);
     },
-    [channel, hidden, conns, send],
+    [channel, hidden, connections, send],
   );
   return useMemo(
     () => ({ sheet, setSheet, closeSheet, ping, gear, hidden, open }),

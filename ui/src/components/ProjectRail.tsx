@@ -13,51 +13,59 @@ const MARK_SIZE_PX: number = 32;
 
 type ProjectRailProps = {
   me: Me | null;
-  waiting: number;
-  fresh: boolean;
+  waitingCount: number;
+  isNewTask: boolean;
   onNew: () => void;
-  small: boolean;
-  adds: boolean;
+  isFolded: boolean;
+  canAddProjects: boolean;
   onGit: (() => void) | null;
-  git: boolean;
+  isGitShown: boolean;
   children: ReactNode;
 };
 
-type NewTaskButtonProps = Pick<ProjectRailProps, "small" | "fresh" | "onNew">;
+type NewTaskButtonProps = Pick<ProjectRailProps, "isFolded" | "isNewTask" | "onNew">;
 
-function NewTaskButton({ small, fresh, onNew }: NewTaskButtonProps): ReactNode {
+function NewTaskButton({ isFolded, isNewTask, onNew }: NewTaskButtonProps): ReactNode {
   return (
     <button
       type="button"
       className="new-task"
       title="New task"
       aria-label="New task"
-      aria-current={fresh || undefined}
+      aria-current={isNewTask || undefined}
       onClick={onNew}
     >
-      <Mark size={small ? SMALL_MARK_SIZE_PX : MARK_SIZE_PX} />
-      {!small && <span>New task</span>}
-      {!small && desktop && <kbd>Ctrl N</kbd>}
+      <Mark size={isFolded ? SMALL_MARK_SIZE_PX : MARK_SIZE_PX} />
+      {!isFolded && <span>New task</span>}
+      {!isFolded && desktop && <kbd>Ctrl N</kbd>}
     </button>
   );
 }
 
 const withOpenProject = (rows: ProjectRow[], openRepo: string): ProjectRow[] =>
-  rows.some((row) => row.repo === openRepo) || !openRepo
+  rows.some((row) => row.project === openRepo) || !openRepo
     ? rows
-    : [{ repo: openRepo, waiting: 0, removable: false }, ...rows];
+    : [{ project: openRepo, waiting: 0, removable: false }, ...rows];
 
 export default function ProjectRail(props: ProjectRailProps): ReactNode {
-  const { me: account, waiting, small, adds, onGit, git, children } = props;
+  const {
+    me: account,
+    waitingCount,
+    isFolded,
+    canAddProjects,
+    onGit,
+    isGitShown,
+    children,
+  } = props;
   const { rows, refusal, clearRefusal, pick, remove } = useProjects();
-  const openRepo = account?.repo ?? "";
+  const openRepo = account?.project ?? "";
   const shown = withOpenProject(rows, openRepo);
-  const colours = tints(shown.map((row) => row.repo));
-  const add = adds && <AddProject pick={pick} refused={refusal} clear={clearRefusal} />;
+  const colours = tints(shown.map((row) => row.project));
+  const add = canAddProjects && <AddProject pick={pick} refused={refusal} clear={clearRefusal} />;
   return (
-    <nav className={small ? "projects small" : "projects"} aria-label="Projects and tasks">
-      <NewTaskButton small={small} fresh={props.fresh} onNew={props.onNew} />
-      {small ? (
+    <nav className={isFolded ? "projects small" : "projects"} aria-label="Projects and tasks">
+      <NewTaskButton isFolded={isFolded} isNewTask={props.isNewTask} onNew={props.onNew} />
+      {isFolded ? (
         <hr />
       ) : (
         <div className="projects-head">
@@ -68,23 +76,23 @@ export default function ProjectRail(props: ProjectRailProps): ReactNode {
       <div className="tiles">
         {shown.map((row) => (
           <ProjectEntry
-            key={row.repo}
+            key={row.project}
             row={row}
-            isOpen={row.repo === openRepo}
-            waitingCount={row.repo === openRepo ? waiting : row.waiting}
-            colour={colours.get(row.repo)}
-            small={small}
-            canAddProjects={adds}
+            isOpen={row.project === openRepo}
+            waitingCount={row.project === openRepo ? waitingCount : row.waiting}
+            colour={colours.get(row.project)}
+            small={isFolded}
+            canAddProjects={canAddProjects}
             pick={pick}
             remove={remove}
             onGit={onGit}
-            gitShown={git}
+            gitShown={isGitShown}
           >
             {children}
           </ProjectEntry>
         ))}
       </div>
-      {small && add}
+      {isFolded && add}
     </nav>
   );
 }

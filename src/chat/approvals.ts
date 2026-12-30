@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   type Approval,
   type BrainRequest,
-  describe,
+  describeForHumans,
   needsApproval,
   type Tier,
   tierOf,
@@ -13,7 +13,7 @@ import { readJson, writeJson } from "../std/compat.ts";
 
 export interface ToolSlipSink {
   slip(chat: string, kind: "tool", key: string, text: string, data: ToolData): void;
-  settle(chat: string, kind: "tool", key: string, approved: boolean | null): void;
+  slipClosed(chat: string, kind: "tool", key: string, approved: boolean | null): void;
 }
 
 export type SlotLender = <Result>(wait: () => Promise<Result>) => Promise<Result>;
@@ -61,7 +61,7 @@ function detailOf(input: Record<string, unknown>): string {
     input.filePath ??
     input.notebook_path ??
     input.description;
-  const text = typeof found === "string" ? found : describe(input);
+  const text = typeof found === "string" ? found : describeForHumans(input);
   return text.length > DETAIL_MAX_CHARS ? `${text.slice(0, DETAIL_MAX_CHARS)}…` : text;
 }
 
@@ -150,7 +150,7 @@ export class Approvals {
     const settle = (verdict: string | null, options = { withdrawn: false }): void => {
       if (!this.waiting.delete(key)) return;
       signal.removeEventListener("abort", stopped);
-      this.host.settle(chat, "tool", key, options.withdrawn ? null : verdict === null);
+      this.host.slipClosed(chat, "tool", key, options.withdrawn ? null : verdict === null);
       done.resolve(verdict);
     };
     const stopped = (): void => settle(STOPPED, { withdrawn: true });

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { cochange, coupled, type Graph } from "../repo/cochange.ts";
+import { type CochangeGraph, cochange, isCoupled } from "../repo/cochange.ts";
 import { Latch, withTimeout } from "../std/aio.ts";
 import { relativeTo, resolveReal } from "../std/compat.ts";
 
@@ -110,11 +110,11 @@ function heldBlockage(
   return null;
 }
 
-function sharedHistory(ours: string, theirs: string, graph: Graph): string | null {
+function sharedHistory(ours: string, theirs: string, graph: CochangeGraph): string | null {
   for (const first of graph.files(ours)) {
     for (const second of graph.files(theirs)) {
       const pair = graph.pair(first, second);
-      if (first !== second && coupled(pair)) {
+      if (first !== second && isCoupled(pair)) {
         return `changed together in ${pair.shared} of ${pair.union} commits`;
       }
     }
@@ -125,7 +125,7 @@ function sharedHistory(ours: string, theirs: string, graph: Graph): string | nul
 function couplingWith(
   other: HeldFiles,
   wanted: ReadonlyMap<string, string>,
-  graph: Graph,
+  graph: CochangeGraph,
   rootKey: string,
 ): { wanted: string; shown: string; history: string } | null {
   for (const [key, shown] of other.files) {
@@ -213,7 +213,7 @@ export class Conductor {
     if (target !== null) this.claimTarget(holder, target, cwd);
   }
 
-  refuse(holder: Holder, file: string, cwd: string): string | null {
+  claimWrite(holder: Holder, file: string, cwd: string): string | null {
     if (this.off) return null;
     const target = writeTarget(file, cwd);
     if (target === null) return null;
@@ -286,7 +286,7 @@ export class Conductor {
   private blockage(
     holderKey: string,
     wanted: ReadonlyMap<string, string>,
-    graph: Graph | null,
+    graph: CochangeGraph | null,
     cwd: string,
   ): Blockage | null {
     const others = this.holdsBut(holderKey);

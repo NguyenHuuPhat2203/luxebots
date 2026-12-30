@@ -5,10 +5,10 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
 import { memoryDir } from "../src/core/home.ts";
-import { hash } from "../src/core/notes_journal.ts";
-import type { Hit, MemoryBody, NoteVersion } from "../src/core/wire.ts";
+import { noteHash } from "../src/core/notes_journal.ts";
+import type { MemoryBody, NoteVersion, SearchHit } from "../src/core/wire.ts";
 import { Caller, type Memory } from "../src/memory/index.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 
 type LogLine = { text: string };
 type RunningServer = Awaited<ReturnType<typeof startServer>>;
@@ -27,9 +27,9 @@ const DEV = new Caller("developer", { chat: "web:1" });
 const CHAT_ID = "aaaaaaaa";
 
 function seed(memory: Memory): void {
-  memory.harness.feature(CHAT_ID, "Export PDF", "export the report as PDF");
-  memory.harness.planned(CHAT_ID, [["api", "software-engineer", ["src/api.py"]]]);
-  memory.harness.decided(
+  memory.harness.recordFeature(CHAT_ID, "Export PDF", "export the report as PDF");
+  memory.harness.recordPlan(CHAT_ID, [["api", "software-engineer", ["src/api.py"]]]);
+  memory.harness.recordDecision(
     CHAT_ID,
     0,
     {
@@ -56,7 +56,7 @@ function seed(memory: Memory): void {
 }
 
 async function memoryClient(): Promise<RunningServer> {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
@@ -130,7 +130,7 @@ test("test_the_memory_command_and_api_show_list_forget_delete_and_export_facts",
 
 async function client(): Promise<MemoryClient> {
   const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "" }));
-  const { app, project } = personalApp(tmpDir(), brain);
+  const { app, project } = personalApp(temporaryFolder(), brain);
   const server = await startServer(app);
   const send = (method: string, route: string, body?: unknown): Promise<Response> =>
     fetch(server.url + route, {
@@ -153,7 +153,7 @@ test("test_memory_endpoints_guard_a_note_against_stale_saves_and_keep_its_histor
       ["MEMORY.md", "topic.md"],
     );
     assert.ok(files[1].text === "zeta\nmore" && files[1].updated > 0);
-    assert.equal(files[1].hash, hash("zeta\nmore"));
+    assert.equal(files[1].hash, noteHash("zeta\nmore"));
     for (const bad of ["..%2Fx.md", "a%2Fb.md", "notes.txt", ".hidden.md"]) {
       assert.equal((await send("PUT", `/api/memory/${bad}`, { text: "x" })).status, 400);
       assert.equal((await send("DELETE", `/api/memory/${bad}?base=x`)).status, 400);
@@ -187,7 +187,7 @@ test("test_memory_endpoints_guard_a_note_against_stale_saves_and_keep_its_histor
       assert.deepEqual(await stale.json(), {
         error: "changed since you opened it",
         text: "the agent wrote this",
-        hash: hash("the agent wrote this"),
+        hash: noteHash("the agent wrote this"),
       });
       const refused = await send("DELETE", `/api/memory/topic.md?base=${opened.hash}`);
       assert.equal(refused.status, 409);
@@ -195,7 +195,7 @@ test("test_memory_endpoints_guard_a_note_against_stale_saves_and_keep_its_histor
       assert.equal(files[0].text, "the agent wrote this");
       const ok = await send("PUT", "/api/memory/topic.md", {
         text: "merged",
-        base: hash("the agent wrote this"),
+        base: noteHash("the agent wrote this"),
       });
       assert.equal(ok.status, 200);
     } finally {
@@ -236,7 +236,7 @@ test("test_search_answers_through_the_endpoint_and_the_chat_commands", async () 
     project.log.append("", { type: "human", text: "Đăng nhập" });
     const hits = (await (
       await send("GET", `/api/search?q=${encodeURIComponent("đăng nhập")}`)
-    ).json()) as Hit[];
+    ).json()) as SearchHit[];
     assert.equal(hits[0].channel, "");
     assert.deepEqual(
       await (await send("GET", `/api/search?q=${encodeURIComponent("đ")}`)).json(),

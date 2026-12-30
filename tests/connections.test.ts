@@ -12,8 +12,8 @@ import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { SlackChat } from "../src/server/chat_apps/slack_chat.ts";
 import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
 import type { Project } from "../src/server/project.ts";
-import { OperatingSystemError } from "../src/std/compat.ts";
-import { personalApp, tmpDir, writeBotFile } from "./support/helpers.ts";
+import { SystemFailureError } from "../src/std/compat.ts";
+import { personalApp, temporaryFolder, writeBotFile } from "./support/helpers.ts";
 
 type Json = ReturnType<typeof JSON.parse>;
 
@@ -36,12 +36,12 @@ interface App {
 function hubOf(directory: string, count: { calls: number }): Hub {
   const project = personalApp(directory, new FakeBrain()).project;
   return {
-    current: (): Project => project,
+    currentProject: (): Project => project,
     projects: (): Project[] => [project],
     command: async (target: Project, text: string, chat: string): Promise<void> =>
       target.channels.notify(chat, `ran ${text}`),
-    known: (): string[] => [project.repo],
-    switch: (): void => {},
+    knownRepos: (): string[] => [project.repo],
+    switchRepo: (): void => {},
     loggedIn: async (): Promise<boolean> => true,
     changed: (): void => {
       count.calls++;
@@ -136,7 +136,7 @@ const APPS: [string, (directory: string, saved?: Json) => App][] = [
 test("test_a_stranger_becomes_one_request_that_is_cut_capped_kept_over_a_restart_and_ignored_or_asked_again", async () => {
   for (const [name, make] of APPS) {
     {
-      const app = make(tmpDir());
+      const app = make(temporaryFolder());
       await app.say("999", "Ann Lee", "  let me in  ");
       await app.say("999", "Ann Lee", "again");
       assert.equal(app.said().length, 1, name);
@@ -163,7 +163,7 @@ test("test_a_stranger_becomes_one_request_that_is_cut_capped_kept_over_a_restart
       assert.ok(usage.includes("ignore <user id>") && usage.includes("disconnect"), name);
     }
     {
-      const app = make(tmpDir());
+      const app = make(temporaryFolder());
       await app.say("1", "A", "x".repeat(300));
       await app.say("2", "B", "", true);
       await app.say("3", "Nguyễn Văn Á", "xin chào, tôi cần giúp");
@@ -177,7 +177,7 @@ test("test_a_stranger_becomes_one_request_that_is_cut_capped_kept_over_a_restart
       );
     }
     {
-      const app = make(tmpDir());
+      const app = make(temporaryFolder());
       for (let i = 1; i <= 22; i++) await app.say(String(100 + i), `P${i}`, "hi");
       const ids = app.bridge.status().requests.map((request) => request.id);
       assert.equal(ids.length, 20, name);
@@ -185,7 +185,7 @@ test("test_a_stranger_becomes_one_request_that_is_cut_capped_kept_over_a_restart
       assert.equal(ids[19], "122", name);
     }
     {
-      const app = make(tmpDir());
+      const app = make(temporaryFolder());
       await app.say("999", "Ann Lee", "hi");
       assert.equal(app.said().length, 1, name);
       const said = await app.bridge.command("ignore 999");
@@ -197,7 +197,7 @@ test("test_a_stranger_becomes_one_request_that_is_cut_capped_kept_over_a_restart
       assert.ok((await app.bridge.command("ignore 5")).includes("no request"), name);
     }
     {
-      const directory = tmpDir();
+      const directory = temporaryFolder();
       const one = make(directory);
       await one.say("999", "Ann Lee", "hi");
       await one.say("888", "Bo Li", "hi");
@@ -216,7 +216,7 @@ test("test_a_stranger_becomes_one_request_that_is_cut_capped_kept_over_a_restart
       assert.equal(two.said().length, 0, name);
     }
     {
-      const app = make(tmpDir());
+      const app = make(temporaryFolder());
       await app.say("999", "Ann Lee", "hi");
       await app.bridge.command("allow 999");
       await app.bridge.command("deny 999");
@@ -232,7 +232,7 @@ test("test_a_stranger_becomes_one_request_that_is_cut_capped_kept_over_a_restart
 test("test_allow_keeps_the_name_greets_the_chat_makes_an_owner_and_deny_forgets_the_name", async () => {
   for (const [name, make] of APPS) {
     {
-      const app = make(tmpDir());
+      const app = make(temporaryFolder());
       await app.say("999", "Ann Lee", "hi");
       const before = app.changed();
       await app.bridge.command("allow 999");
@@ -272,7 +272,7 @@ test("test_allow_keeps_the_name_greets_the_chat_makes_an_owner_and_deny_forgets_
       assert.deepEqual(JSON.parse(readFileSync(app.file, "utf-8")).names, { 888: "Bo Li" }, name);
     }
     {
-      const app = make(tmpDir());
+      const app = make(temporaryFolder());
       await app.bridge.command("allow 7");
       assert.equal(app.said().length, 0, name);
       assert.deepEqual(app.bridge.status().allow, [{ id: "7", name: "" }], name);
@@ -296,7 +296,7 @@ test("test_allow_keeps_the_name_greets_the_chat_makes_an_owner_and_deny_forgets_
 test("test_disconnect_forgets_the_token_and_the_requests_keeps_the_users_and_the_status_never_holds_the_token", async () => {
   for (const [name, make] of APPS) {
     {
-      const app = make(tmpDir());
+      const app = make(temporaryFolder());
       await app.say("999", "Ann Lee", "hi");
       await app.bridge.command("allow 999");
       await app.say("777", "Waiting", "hi");
@@ -312,7 +312,7 @@ test("test_disconnect_forgets_the_token_and_the_requests_keeps_the_users_and_the
       const saved = JSON.parse(readFileSync(app.file, "utf-8"));
       assert.ok(!("token" in saved), name);
       assert.deepEqual(saved.requests, [], name);
-      const store = Secrets.in(path.dirname(app.file));
+      const store = Secrets.inHome(path.dirname(app.file));
       assert.equal(store.get(`${name}.token`), null, name);
       assert.deepEqual(saved.allow.map(String), ["999"], name);
       assert.ok((await app.bridge.command("")).includes("no bot yet"), name);
@@ -323,7 +323,7 @@ test("test_disconnect_forgets_the_token_and_the_requests_keeps_the_users_and_the
       assert.equal(app.bridge.status().allow.length, 1, name);
     }
     {
-      const app = make(tmpDir());
+      const app = make(temporaryFolder());
       const said = await app.bridge.command("token 777:secret-value");
       assert.ok(said.includes("under Connections") && said.includes(`/${name} allow <id>`), name);
       assert.ok(!said.includes("answers with your id") && !said.includes("VS Code"), name);
@@ -359,12 +359,12 @@ test("test_disconnect_forgets_the_token_and_the_requests_keeps_the_users_and_the
 });
 
 test("test_the_link_comes_with_the_token_a_bad_token_changes_nothing_and_a_greeting_that_cannot_be_sent_is_recorded", async () => {
-  const oldTelegram = openTelegramApp(tmpDir());
+  const oldTelegram = openTelegramApp(temporaryFolder());
   assert.equal(oldTelegram.bridge.status().link, "https://t.me/crewbot");
   await oldTelegram.bridge.command("token 1:new");
   assert.equal(oldTelegram.bridge.status().link, "https://t.me/crewbot");
 
-  const oldDiscord = openDiscordApp(tmpDir());
+  const oldDiscord = openDiscordApp(temporaryFolder());
   assert.equal(oldDiscord.bridge.status().link, "");
   const said = await oldDiscord.bridge.command("token 1:new");
   const invite =
@@ -374,12 +374,12 @@ test("test_the_link_comes_with_the_token_a_bad_token_changes_nothing_and_a_greet
   assert.equal(JSON.parse(readFileSync(oldDiscord.file, "utf-8")).link, invite);
 
   {
-    const directory = tmpDir();
+    const directory = temporaryFolder();
     const home = path.join(directory, "home");
     mkdirSync(home, { recursive: true });
     const bot: BotApi = {
       call: async (): Promise<unknown> => {
-        throw new OperatingSystemError("Telegram answered 401 Unauthorized");
+        throw new SystemFailureError("Telegram answered 401 Unauthorized");
       },
       download: async (): Promise<Uint8Array> => new Uint8Array(),
     };
@@ -391,13 +391,13 @@ test("test_the_link_comes_with_the_token_a_bad_token_changes_nothing_and_a_greet
   }
 
   {
-    const directory = tmpDir();
+    const directory = temporaryFolder();
     const home = path.join(directory, "home");
     mkdirSync(home, { recursive: true });
     const bot: BotApi = {
       call: async (method: string): Promise<unknown> => {
         if (method === "sendMessage")
-          throw new OperatingSystemError("Telegram answered 403 Forbidden");
+          throw new SystemFailureError("Telegram answered 403 Forbidden");
         return { username: "crewbot" };
       },
       download: async (): Promise<Uint8Array> => new Uint8Array(),
@@ -416,7 +416,7 @@ test("test_the_link_comes_with_the_token_a_bad_token_changes_nothing_and_a_greet
 });
 
 test("test_slack_tokens_typed_in_the_other_order_connect_once", async () => {
-  const directory: string = tmpDir();
+  const directory: string = temporaryFolder();
   const home: string = path.join(directory, "home");
   mkdirSync(home, { recursive: true });
   const calls: string[] = [];
@@ -436,10 +436,10 @@ test("test_slack_tokens_typed_in_the_other_order_connect_once", async () => {
 });
 
 test("test_a_broken_bot_file_is_named_in_the_error", () => {
-  const home: string = tmpDir();
+  const home: string = temporaryFolder();
   writeFileSync(path.join(home, "telegram.json"), "{ broken");
   assert.throws(
-    (): TelegramChat => new TelegramChat(home, hubOf(tmpDir(), { calls: 0 }), {}),
+    (): TelegramChat => new TelegramChat(home, hubOf(temporaryFolder(), { calls: 0 }), {}),
     /telegram\.json/,
   );
 });

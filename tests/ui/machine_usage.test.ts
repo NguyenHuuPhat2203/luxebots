@@ -10,13 +10,20 @@ test("test_memory_and_shares_read_as_a_person_says_them", () => {
 });
 
 test("test_only_a_large_command_of_the_agents_on_a_full_machine_is_warned_of", () => {
-  const row = (name: string, ram: number): { name: string; cpu: number; ram: number } => ({
+  const row = (name: string, ram: number): { name: string; cpu: number; ramBytes: number } => ({
     name,
     cpu: 0,
-    ram: ram * GIGABYTE,
+    ramBytes: ram * GIGABYTE,
   });
   const warned = (free: number, ...rows: ReturnType<typeof row>[]): string | undefined =>
-    memoryHog({ rows, more: 0, cpu: 0, ram: 0, total: 16 * GIGABYTE, free: free * GIGABYTE })?.name;
+    memoryHog({
+      rows,
+      more: 0,
+      cpu: 0,
+      ramBytes: 0,
+      totalBytes: 16 * GIGABYTE,
+      freeBytes: free * GIGABYTE,
+    })?.name;
   assert.equal(warned(1, row("Claude Code", 2), row("python a.py", 1.5)), "python a.py");
   assert.equal(warned(2, row("python a.py", 9)), undefined, "there is room left");
   assert.equal(

@@ -1,6 +1,6 @@
 import { asFormat, FORMATS } from "../export.ts";
-import { type CommandCall, type Part, refuse, reply, words } from "./part.ts";
-import { ROUTE } from "./table.ts";
+import { type CommandCall, type Part, refuse, reply, splitWords } from "./part.ts";
+import { TYPE_IN_WEB_UI } from "./table.ts";
 
 const USAGE: string = `usage: /export [${FORMATS.join("|")}] [--raw]`;
 const RAW_FLAG: string = "--raw";
@@ -13,7 +13,7 @@ interface ExportChoice {
 function exportChoice(argument: string): ExportChoice | null {
   let format = "md";
   let isRaw = false;
-  for (const word of words(argument)) {
+  for (const word of splitWords(argument)) {
     if (word === RAW_FLAG) isRaw = true;
     else if (asFormat(word) !== null) format = word;
     else return null;
@@ -25,7 +25,7 @@ function runExport(
   argument: string,
   { chat, admin, via, origin = "", say }: CommandCall,
 ): Promise<boolean> {
-  if (via !== "web") return refuse(say, `/export: ${ROUTE}`);
+  if (via !== "web") return refuse(say, `/export: ${TYPE_IN_WEB_UI}`);
   const choice = exportChoice(argument);
   if (choice === null) return refuse(say, USAGE);
   const { format, isRaw } = choice;

@@ -11,9 +11,9 @@ import type {
   SecretsStatus,
   SettingsStatus,
 } from "../../core/wire.ts";
-import { card } from "../../reports/stats.ts";
+import { scorecardOf } from "../../reports/stats.ts";
 import { settingsStatus } from "../commands/setup.ts";
-import { ADMIN, appRows, COMMANDS } from "../commands/table.ts";
+import { ADMIN_COMMANDS, appRows, COMMANDS } from "../commands/table.ts";
 import {
   adminOnly,
   field,
@@ -23,7 +23,7 @@ import {
   sendJson,
 } from "../http.ts";
 import type { Project } from "../project.ts";
-import type { Server } from "../projects.ts";
+import type { AppContext } from "../projects.ts";
 
 interface AreaSpec<Status> {
   readonly commands: readonly string[];
@@ -48,18 +48,19 @@ function isCommandOfArea<Status>(spec: AreaSpec<Status>, command: string): boole
 }
 
 async function runAreaCommand<Status>(
-  { projects, nothing }: Server,
+  { projects, nothing }: AppContext,
   spec: AreaSpec<Status>,
   request: Req,
   response: ServerResponse,
 ): Promise<void> {
-  if (!isAvailable(spec, projects.of(request))) return sendJson(response, { error: NOT_HERE }, 404);
+  if (!isAvailable(spec, projects.forRequest(request)))
+    return sendJson(response, { error: NOT_HERE }, 404);
   const command = field(await request.json(), "command").trim();
   if (!isCommandOfArea(spec, command)) {
     const [first] = command.split(/\s+/);
     return sendJson(response, { error: `not a command of this area: ${first}` }, 400);
   }
-  const project = projects.of(request);
+  const project = projects.forRequest(request);
   const said: string[] = [];
   const ok = await project.commands.run(command, {
     chat: "",
@@ -76,12 +77,12 @@ async function runAreaCommand<Status>(
   sendJson(response, body);
 }
 
-function areaRoutes<Status>(server: Server, name: string, spec: AreaSpec<Status>): HttpRoute[] {
-  const isForAdmin = spec.commands.some((command) => ADMIN.includes(command));
+function areaRoutes<Status>(server: AppContext, name: string, spec: AreaSpec<Status>): HttpRoute[] {
+  const isForAdmin = spec.commands.some((command) => ADMIN_COMMANDS.includes(command));
   const guard = (handler: RouteHandler): RouteHandler =>
     isForAdmin ? adminOnly(handler) : handler;
   const get = guard(async (request: Req, response: ServerResponse): Promise<void> => {
-    const project = server.projects.of(request);
+    const project = server.projects.forRequest(request);
     if (!isAvailable(spec, project)) return sendJson(response, { error: NOT_HERE }, 404);
     sendJson(response, await spec.status(project));
   });
@@ -96,7 +97,7 @@ function areaRoutes<Status>(server: Server, name: string, spec: AreaSpec<Status>
   ];
 }
 
-async function accountStatus({ auth, meter, luxebots }: Server): Promise<AccountStatus> {
+async function accountStatus({ auth, meter, luxebots }: AppContext): Promise<AccountStatus> {
   const account = await auth.status();
   const loggedIn = Boolean(account.loggedIn);
   const signedInMethod = loggedIn ? "subscription" : "none";
@@ -110,14 +111,14 @@ async function accountStatus({ auth, meter, luxebots }: Server): Promise<Account
   };
 }
 
-async function secretsStatus({ secrets, auth }: Server): Promise<SecretsStatus> {
+async function secretsStatus({ secrets, auth }: AppContext): Promise<SecretsStatus> {
   return {
     secrets: secrets.list(),
     subscription: !auth.usingApiKey() && (await auth.loggedIn()),
   };
 }
 
-function machineAreas(server: Server): HttpRoute[] {
+function machineAreas(server: AppContext): HttpRoute[] {
   const { projects, inbox, git, mcp, meter } = server;
   return [
     ...areaRoutes(server, "account", {
@@ -138,7 +139,7 @@ function machineAreas(server: Server): HttpRoute[] {
       commands: ["/git"],
       isAvailable: (): boolean => git !== null,
       status: async (project: Project): Promise<GitStatus | null> =>
-        git?.status(await project.orch.shipping.remoteUrl(), project.orch.bot.on()) ?? null,
+        git?.status(await project.orch.shipping.remoteUrl(), project.orch.bot.isOn()) ?? null,
     }),
     ...areaRoutes(server, "mcp", {
       commands: ["/mcp"],
@@ -154,7 +155,7 @@ function machineAreas(server: Server): HttpRoute[] {
   ];
 }
 
-function projectAreas(server: Server): HttpRoute[] {
+function projectAreas(server: AppContext): HttpRoute[] {
   return [
     ...areaRoutes(server, "routines", {
       commands: ["/routine"],
@@ -165,14 +166,14 @@ function projectAreas(server: Server): HttpRoute[] {
       commands: ["/retro"],
       accepts: (command: string): boolean => command === "/retro",
       status: (project: Project): ScorecardBody => ({
-        stats: card(project.orch, project.changes),
+        stats: scorecardOf(project.orch, project.changes),
         retro: project.retro.status(),
       }),
     }),
   ];
 }
 
-function connectionRoutes({ inbox, git, apps }: Server): HttpRoute[] {
+function connectionRoutes({ inbox, git, apps }: AppContext): HttpRoute[] {
   const connections = adminOnly(async (_request: Req, response: ServerResponse): Promise<void> => {
     if (inbox === null && git === null && apps.size === 0) {
       return sendJson(response, { error: "no connections here" }, 404);
@@ -200,7 +201,7 @@ function connectionRoutes({ inbox, git, apps }: Server): HttpRoute[] {
   ];
 }
 
-export function settingsRoutes(server: Server): HttpRoute[] {
+export function settingsRoutes(server: AppContext): HttpRoute[] {
   return [
     [
       ["GET"],

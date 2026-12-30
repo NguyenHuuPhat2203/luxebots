@@ -4,13 +4,13 @@ import { unsentQuestions } from "../pdf_drafts.ts";
 import { placeKey, type TalkStyle } from "../pdf_spots.ts";
 import type { Asked } from "../pdf_questions.ts";
 import PdfTalk, { type PdfShower } from "./PdfTalk.tsx";
-import type { PdfChat } from "./PdfFile.tsx";
+import type { PdfChatPort } from "./PdfFile.tsx";
 
 type PdfQuestionCardProps = {
   draftPrefix: string;
   spot: PdfSpot;
   asked: readonly Asked[];
-  talk: PdfChat;
+  talk: PdfChatPort;
   pdf: PdfShower;
   onAsk: (text: string) => Promise<string>;
   onClose: () => void;

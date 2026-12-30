@@ -1,21 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LIMIT, markdownToTelegramHtml, TelegramBot } from "../src/integrations/telegram.ts";
-import { OperatingSystemError, splitForMessages } from "../src/std/compat.ts";
+import {
+  MESSAGE_CHARS,
+  markdownToTelegramHtml,
+  TelegramBot,
+} from "../src/integrations/telegram.ts";
+import { SystemFailureError, splitForMessages } from "../src/std/compat.ts";
 
 const TOKEN = "123:SECRET-TOKEN";
 
 test("test_pieces_never_split_an_emoji_and_html_tags_only_whole_pairs", () => {
-  const emoji = `${"a".repeat(LIMIT - 1)}\u{1F600}tail`;
-  const parts = splitForMessages(emoji, LIMIT);
+  const emoji = `${"a".repeat(MESSAGE_CHARS - 1)}\u{1F600}tail`;
+  const parts = splitForMessages(emoji, MESSAGE_CHARS);
   assert.equal(parts.join(""), emoji);
-  assert.ok(parts.every((x) => x.length <= LIMIT && !/[\ud800-\udbff]$/.test(x)));
+  assert.ok(parts.every((x) => x.length <= MESSAGE_CHARS && !/[\ud800-\udbff]$/.test(x)));
 
-  assert.deepEqual(splitForMessages("", LIMIT), []);
-  assert.equal(splitForMessages("a".repeat(LIMIT), LIMIT).length, 1);
+  assert.deepEqual(splitForMessages("", MESSAGE_CHARS), []);
+  assert.equal(splitForMessages("a".repeat(MESSAGE_CHARS), MESSAGE_CHARS).length, 1);
   assert.deepEqual(
-    splitForMessages("a".repeat(LIMIT + 1), LIMIT).map((x) => x.length),
-    [LIMIT, 1],
+    splitForMessages("a".repeat(MESSAGE_CHARS + 1), MESSAGE_CHARS).map((x) => x.length),
+    [MESSAGE_CHARS, 1],
   );
   assert.deepEqual(
     splitForMessages("x".repeat(25), 10).map((x) => x.length),
@@ -66,7 +70,7 @@ test("test_bot_calls_return_result_errors_name_telegrams_words_without_the_token
   assert.equal(calls[0].url, `https://api.telegram.org/bot${TOKEN}/getMe`);
   assert.deepEqual(calls[0].body, { a: 1 });
   await assert.rejects(bot.call("getMe"), (error: Error) => {
-    assert.ok(error instanceof OperatingSystemError);
+    assert.ok(error instanceof SystemFailureError);
     assert.equal(error.message, "Telegram answered 401 Unauthorized");
     return true;
   });
@@ -77,7 +81,7 @@ test("test_bot_calls_return_result_errors_name_telegrams_words_without_the_token
   }) as unknown as typeof fetch);
   await assert.rejects(down.call("getMe"), (error: Error) => {
     assert.ok(
-      error instanceof OperatingSystemError && error.message.startsWith("Telegram unreachable"),
+      error instanceof SystemFailureError && error.message.startsWith("Telegram unreachable"),
     );
     assert.ok(!error.message.includes(TOKEN));
     return true;
@@ -100,7 +104,7 @@ test("test_bot_calls_return_result_errors_name_telegrams_words_without_the_token
       : new Response("", { status: 404, statusText: "Not Found" })) as unknown as typeof fetch);
   await assert.rejects(gone.download("F1"), (error: Error) => {
     assert.ok(
-      error instanceof OperatingSystemError &&
+      error instanceof SystemFailureError &&
         error.message.startsWith("Telegram file not downloaded"),
     );
     assert.ok(!error.message.includes(TOKEN));

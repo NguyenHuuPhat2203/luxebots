@@ -1,4 +1,4 @@
-import type { FeaturePR, GitProvider, PRState } from "../core/wire.ts";
+import type { GitProvider, MergeRequest, MergeRequestState } from "../core/wire.ts";
 import type { Json } from "../std/compat.ts";
 import {
   arrayOf,
@@ -14,13 +14,13 @@ import {
   withLineLocation,
 } from "./git_api.ts";
 import {
-  type CreatePRInput,
   type FailedRun,
   type GitHost,
   GitHostError,
   type HostComment,
   type HostIssue,
-  type PRHealth,
+  type MergeRequestHealth,
+  type NewMergeRequest,
   prRef,
   stripTrailingSlash,
 } from "./git_contract.ts";
@@ -177,12 +177,12 @@ function githubCommentOf(value: unknown): GitHubComment {
   };
 }
 
-function requestStateOf(pull: GitHubPull): PRState {
+function requestStateOf(pull: GitHubPull): MergeRequestState {
   if (pull.merged || pull.merged_at !== null) return "merged";
   return pull.state === "closed" ? "closed" : "open";
 }
 
-function featureRequestOf(pull: GitHubPull): FeaturePR {
+function featureRequestOf(pull: GitHubPull): MergeRequest {
   return {
     provider: "github",
     number: pull.number,
@@ -220,7 +220,7 @@ function newestFailedRunPerWorkflow(runs: readonly GitHubRun[]): FailedRun[] {
 function checksVerdict(
   runs: readonly GitHubRun[],
   failed: readonly FailedRun[],
-): PRHealth["checks"] {
+): MergeRequestHealth["checks"] {
   const isOver: boolean = runs.length > 0 && runs.every((run) => run.status === "completed");
   if (!isOver) return null;
   if (failed.length > 0) return "failed";
@@ -247,7 +247,7 @@ function hostCommentOf(comment: GitHubComment, place: CommentPlace): HostComment
   return {
     id: place.id,
     number: place.number,
-    on: place.target,
+    target: place.target,
     author: comment.user.login ?? "",
     authorId: comment.user.id,
     association: comment.author_association,
@@ -323,7 +323,7 @@ export class GitHubHost implements GitHost {
     this.repository = `/repos/${parts.join("/")}`;
   }
 
-  async findOpenPR(branch: string, base: string): Promise<FeaturePR | null> {
+  async findOpenMergeRequest(branch: string, base: string): Promise<MergeRequest | null> {
     const query: URLSearchParams = new URLSearchParams({
       state: "open",
       head: `${this.owner}:${branch}`,
@@ -334,7 +334,7 @@ export class GitHubHost implements GitHost {
     return first === undefined ? null : featureRequestOf(githubPullOf(first));
   }
 
-  async createPR(input: CreatePRInput): Promise<FeaturePR> {
+  async openMergeRequest(input: NewMergeRequest): Promise<MergeRequest> {
     const data: unknown = await this.api.write("POST", `${this.repository}/pulls`, {
       title: input.title,
       head: input.branch,
@@ -342,14 +342,14 @@ export class GitHubHost implements GitHost {
       body: input.body,
       draft: input.draft ?? false,
     });
-    const request: FeaturePR = featureRequestOf(githubPullOf(data));
+    const request: MergeRequest = featureRequestOf(githubPullOf(data));
     if (input.labels && input.labels.length > 0) {
       await this.addLabelsIfAllowed(request.number, input.labels);
     }
     return request;
   }
 
-  async getPR(number: number): Promise<FeaturePR> {
+  async mergeRequest(number: number): Promise<MergeRequest> {
     const data: unknown = await this.api.request(this.pullPath(number));
     this.justRead.keep(number, data);
     return featureRequestOf(githubPullOf(data));
@@ -363,7 +363,7 @@ export class GitHubHost implements GitHost {
     await this.api.write("PATCH", this.pullPath(number), { body: text });
   }
 
-  async health(number: number): Promise<PRHealth> {
+  async health(number: number): Promise<MergeRequestHealth> {
     const pull: GitHubPull = githubPullOf(
       await this.justRead.take(number, () => this.api.request(this.pullPath(number))),
     );
@@ -371,7 +371,7 @@ export class GitHubHost implements GitHost {
     const conflict: boolean | null = conflictOf(pull);
     const { runs, unread } = await this.actionsRunsOf(head);
     const failed: FailedRun[] = newestFailedRunPerWorkflow(runs);
-    const checks: PRHealth["checks"] = checksVerdict(runs, failed);
+    const checks: MergeRequestHealth["checks"] = checksVerdict(runs, failed);
     return { head, checks, failed: checks === "failed" ? failed : [], conflict, unread };
   }
 

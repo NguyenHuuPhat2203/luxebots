@@ -1,12 +1,12 @@
 import type { FeatureSummary, JobMsg, JobView } from "../../src/core/wire.ts";
-import { formatDuration, relPath, traceInput } from "./blocks.ts";
+import { formatDuration, relPath, resultFacts } from "./blocks.ts";
 import { DEVELOPER } from "./chat_list.ts";
-import { clock } from "./dock.ts";
+import { minutesSeconds } from "./dock.ts";
 import { isFeatureWorking } from "./feature_stage.ts";
 import {
   agentInput,
   agentName,
-  type ChatView,
+  type TranscriptView,
   type Item,
   ownedFeatures,
   type RunGroup,
@@ -62,7 +62,7 @@ const after = (from: number | undefined, ms: number | undefined): number | undef
   from !== undefined && ms !== undefined ? from + ms / 1000 : undefined;
 
 export interface JobSource {
-  view: Pick<ChatView, "items" | "steps" | "tasks" | "results" | "turnResult">;
+  view: Pick<TranscriptView, "items" | "steps" | "tasks" | "results" | "turnResult">;
   features: readonly FeatureSummary[];
   checks: readonly JobMsg[];
   chat: string;
@@ -75,7 +75,7 @@ type Traces = { task?: TraceMessage; result?: TraceMessage; steps?: readonly Tra
 
 const counts = ({ task, result, steps }: Traces): Counts => {
   const numberOf = (key: CountKey): number | undefined =>
-    traceInput(result)[key] ?? traceInput(task)[key];
+    resultFacts(result)[key] ?? resultFacts(task)[key];
   return {
     tools: numberOf("toolUses") ?? toolUses(steps)?.length,
     requests: numberOf("requests"),
@@ -86,8 +86,8 @@ const counts = ({ task, result, steps }: Traces): Counts => {
 
 const resultStats = (result: TraceMessage | undefined, tools: number | undefined): Counts => ({
   tools,
-  tokens: traceInput(result).tokens,
-  context: traceInput(result).contextTokens,
+  tokens: resultFacts(result).tokens,
+  context: resultFacts(result).contextTokens,
 });
 
 function flowStatus(running: boolean, failed: boolean): RunState {
@@ -103,14 +103,14 @@ function flowRow(run: RunGroup, features: readonly FeatureSummary[]): JobRow | u
     !!feature && !feature.waiting && isFeatureWorking(feature.state) && !!last && !result;
   if (!running && !result) return undefined;
   const started: number | undefined = run.rows.find((row) => row.at)?.at;
-  const durationMs: number | undefined = traceInput(result).durationMs;
+  const durationMs: number | undefined = resultFacts(result).durationMs;
   const uses: TraceMessage[] | undefined = toolUses(run.rows);
   return {
     key: run.key,
     kind: "flow",
     name: run.role,
     label: feature?.title || run.fid,
-    status: flowStatus(running, !!traceInput(result).isError),
+    status: flowStatus(running, !!resultFacts(result).isError),
     started,
     ended: result?.at ?? after(started, durationMs),
     ms: durationMs,
@@ -125,9 +125,9 @@ type AgentCall = { use: TraceMessage; call: string; live: boolean };
 
 function agentStatus(call: AgentCall, task?: TraceMessage, result?: TraceMessage): RunState {
   if (subagentState(task, result) === "running") return call.live ? "running" : "stopped";
-  const word: RunState | undefined = endOf(traceInput(task).status);
+  const word: RunState | undefined = endOf(resultFacts(task).status);
   if (word && word !== "done") return word;
-  return traceInput(result).isError ? "failed" : "done";
+  return resultFacts(result).isError ? "failed" : "done";
 }
 
 function agentEnd(
@@ -135,17 +135,17 @@ function agentEnd(
   task?: TraceMessage,
   result?: TraceMessage,
 ): number | undefined {
-  const word: RunState | undefined = endOf(traceInput(task).status);
-  const isClosed: boolean = word !== undefined || (!!result && traceInput(result).async !== true);
+  const word: RunState | undefined = endOf(resultFacts(task).status);
+  const isClosed: boolean = word !== undefined || (!!result && resultFacts(result).async !== true);
   if (!isClosed) return undefined;
-  return (word ? task?.at : result?.at) ?? after(use.at, traceInput(result).durationMs);
+  return (word ? task?.at : result?.at) ?? after(use.at, resultFacts(result).durationMs);
 }
 
 function agentTool(task?: TraceMessage, steps?: readonly TraceMessage[]): JobRow["tool"] {
   const last: TraceMessage | undefined = toolUses(steps)?.at(-1);
   if (last) return stepRow(last);
   return {
-    name: traceInput(task).lastTool ?? "",
+    name: resultFacts(task).lastTool ?? "",
     target: truncate(task?.text ?? "", MAX_LABEL_CHARS),
   };
 }
@@ -156,7 +156,7 @@ function agentRow(call: AgentCall, source: JobSource): JobRow {
   const result: TraceMessage | undefined = results.get(call.call);
   const own: TraceMessage[] | undefined = steps.get(call.call);
   const status: RunState = agentStatus(call, task, result);
-  const taskId: string | undefined = traceInput(task).taskId as string | undefined;
+  const taskId: string | undefined = resultFacts(task).taskId as string | undefined;
   return {
     key: call.call,
     kind: "agent",
@@ -204,7 +204,7 @@ function nestedAgentCalls(steps: JobSource["view"]["steps"]): Set<string> {
 }
 
 const isShellTask = (task: TraceMessage, call: string, agentCalls: Set<string>): boolean => {
-  const taskType: string | undefined = traceInput(task).taskType as string | undefined;
+  const taskType: string | undefined = resultFacts(task).taskType as string | undefined;
   return taskType === undefined ? !agentCalls.has(call) : taskType === "local_bash";
 };
 
@@ -218,7 +218,7 @@ function shellName(task: TraceMessage, use: TraceMessage | undefined): string {
 
 function shellRow(call: string, task: TraceMessage, scan: Scan, context: ScanContext): JobRow {
   const top: TopCall | undefined = scan.topCalls.get(call);
-  const word: RunState | undefined = endOf(traceInput(task).status);
+  const word: RunState | undefined = endOf(resultFacts(task).status);
   const isLive: boolean = !!top && top.index >= context.turnFrom && context.source.turnRuns;
   return {
     key: call,
@@ -268,7 +268,7 @@ export function jobRows(source: JobSource): JobRow[] {
 function leadStatus(turnRuns: boolean, result: TraceMessage | undefined): RunState {
   if (turnRuns) return "running";
   if (!result) return "stopped";
-  return traceInput(result).isError ? "failed" : "done";
+  return resultFacts(result).isError ? "failed" : "done";
 }
 
 type HumanLine = Extract<Item, { type: "human" }>;
@@ -290,7 +290,7 @@ function leadRow(context: ScanContext, result: TraceMessage | undefined): JobRow
   const typed: HumanLine | undefined = typedLine(source.view.items, turnFrom);
   const ran: TraceMessage[] | undefined = toolUses(turn);
   const started: number | undefined = typed?.at ?? turn[0]?.at;
-  const durationMs: number | undefined = traceInput(result).durationMs;
+  const durationMs: number | undefined = resultFacts(result).durationMs;
   const lastRun: TraceMessage | undefined = source.turnRuns ? ran?.at(-1) : undefined;
   return {
     key: "lead",
@@ -350,7 +350,7 @@ export const capRows = (
 export function elapsed(row: JobRow, now: number): string {
   if (row.status !== "running" && row.ms !== undefined) return formatDuration(row.ms);
   if (row.started === undefined) return "";
-  if (row.status === "running") return clock(now - row.started);
+  if (row.status === "running") return minutesSeconds(now - row.started);
   return row.ended === undefined ? "" : formatDuration(Math.max(0, row.ended - row.started) * 1000);
 }
 

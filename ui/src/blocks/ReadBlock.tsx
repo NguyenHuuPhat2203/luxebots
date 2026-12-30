@@ -9,8 +9,8 @@ import {
   sameReads,
   splitLines,
   type ToolBlock,
-  target,
-  traceInput,
+  targetOf,
+  resultFacts,
 } from "../blocks.ts";
 import { Path } from "../components/Path.tsx";
 import { useExpand } from "./expansion.tsx";
@@ -46,10 +46,10 @@ export function Code({ id, lines, from, max, total }: CodeProps): ReactNode {
 }
 
 const pathOf = (block: ToolBlock): string =>
-  target("Read", argsOfBlock(block)) || block.use?.text.split("\n")[0] || "";
+  targetOf("Read", argsOfBlock(block)) || block.use?.text.split("\n")[0] || "";
 
 function FileBody({ block }: { block: ToolBlock }): ReactNode {
-  const facts = traceInput(block.result);
+  const facts = resultFacts(block.result);
   const lines = splitLines(block.result?.text ?? "");
   if (block.state === "failed") {
     return (
@@ -81,7 +81,7 @@ function FileBody({ block }: { block: ToolBlock }): ReactNode {
 }
 
 export default function Read({ b: block }: { b: ToolBlock }): ReactNode {
-  const facts = traceInput(block.result);
+  const facts = resultFacts(block.result);
   return (
     <Frame
       state={block.state}
@@ -100,7 +100,7 @@ export default function Read({ b: block }: { b: ToolBlock }): ReactNode {
 
 function ReadRow({ block }: { block: ToolBlock }): ReactNode {
   const { open, expand } = useExpand(block.key);
-  const facts = traceInput(block.result);
+  const facts = resultFacts(block.result);
   const lines = splitLines(block.result?.text ?? "");
   const isUnfinished = block.state !== "done" && block.state !== "warning";
   return (

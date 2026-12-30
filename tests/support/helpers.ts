@@ -31,7 +31,7 @@ import { Inbox } from "../../src/mail/inbox.ts";
 import { type Mail, MailSource } from "../../src/mail/source.ts";
 import type { Orchestrator } from "../../src/orchestrator/orchestrator.ts";
 import type { Humans } from "../../src/orchestrator/ports.ts";
-import { Links } from "../../src/orchestrator/store.ts";
+import { FeatureChats } from "../../src/orchestrator/store.ts";
 import { ChatBridge } from "../../src/server/chat_apps/chat_bridge.ts";
 import { DiscordChat } from "../../src/server/chat_apps/discord_chat.ts";
 import type { Hub } from "../../src/server/chat_apps/hub.ts";
@@ -72,7 +72,7 @@ export async function eventually(
   }
 }
 
-export function tmpDir(): string {
+export function temporaryFolder(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "luxebots-"));
   temporaryDirs.push(dir);
   return dir;
@@ -96,7 +96,7 @@ export function writeBotFile(
           "slack.bot_token": wordStartingWith("xoxb-"),
         }
       : { [`${app}.token`]: token };
-  Secrets.in(home).setAll(
+  Secrets.inHome(home).setAll(
     Object.fromEntries(
       Object.entries(tokens).filter((entry): entry is [string, string] => entry[1] !== undefined),
     ),
@@ -104,7 +104,7 @@ export function writeBotFile(
 }
 
 export function tmpSecrets(init: Record<string, string> = {}): Secrets {
-  const secrets = Secrets.in(tmpDir());
+  const secrets = Secrets.inHome(temporaryFolder());
   if (Object.keys(init).length > 0) secrets.setAll(init);
   return secrets;
 }
@@ -117,7 +117,7 @@ export function homeWith(
   const mailboxes = Object.fromEntries(
     Object.entries(owners).map(([kind, owner]) => [kind, { client_id: "", tenant_id: "", owner }]),
   );
-  const root = tmpDir();
+  const root = temporaryFolder();
   writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes, ...extra }), "utf-8");
   return root;
 }
@@ -169,7 +169,7 @@ class OfflineClaudeCli extends ClaudeCli {
       find: () => process.execPath,
       run: async (_bin: string, args: string[]) => {
         if (args[0] !== "--version") throw new Error("FakeAuth runs no claude");
-        return { code: 0, output: MIN_CLAUDE };
+        return { exitCode: 0, output: MIN_CLAUDE };
       },
       fetchFn: async () => new Response("", { status: 404 }),
     });
@@ -180,9 +180,9 @@ export class FakeAuth extends ClaudeAuth {
   ok = true;
 
   constructor() {
-    const isolatedDir = tmpDir();
+    const isolatedDir = temporaryFolder();
     super(path.join(isolatedDir, "claude"), {
-      secrets: Secrets.in(isolatedDir),
+      secrets: Secrets.inHome(isolatedDir),
       cli: new OfflineClaudeCli(),
     });
   }
@@ -266,7 +266,7 @@ export function personalApp(
     },
     { period: options.period },
   );
-  const project = projects.for("", "");
+  const project = projects.projectOf("", "");
   project.trust.set(true);
   approveWithoutAsking(project.settings);
   return { app, projects, project, repo };
@@ -314,7 +314,7 @@ export function flowsOn(
   return settings;
 }
 
-export function lobbyDeps(): LobbyDeps {
+export function lobbyDependencies(): LobbyDeps {
   return {
     settings: flowsOn(),
     roster: new Roster(),
@@ -330,7 +330,7 @@ export function answeringOf(
   return {
     orch: orchestrator,
     lobby,
-    changes: new Changes(":memory:", tmpDir(), tmpDir(), human),
+    changes: new Changes(":memory:", temporaryFolder(), temporaryFolder(), human),
     approvals: new Approvals(human),
     copies: null,
   };
@@ -365,8 +365,8 @@ export function newLobby(
   });
 }
 
-export function projectDeps(): LobbyDeps & { links: Links } {
-  return { ...lobbyDeps(), links: new Links() };
+export function projectDependencies(): LobbyDeps & { links: FeatureChats } {
+  return { ...lobbyDependencies(), links: new FeatureChats() };
 }
 
 export const noWait = (_ms: number, signal?: AbortSignal): Promise<void> =>
@@ -376,7 +376,7 @@ export class ScriptedMailSource extends MailSource {
   inbox: Mail[] = [];
   history: Record<string, Mail[]> = {};
   cursors: (string | null)[] = [];
-  fails = "";
+  failureText = "";
 
   get fetches(): number {
     return this.cursors.length;
@@ -384,7 +384,7 @@ export class ScriptedMailSource extends MailSource {
 
   async changes(cursor: string | null): Promise<[Mail[], string]> {
     this.cursors.push(cursor);
-    if (this.fails) throw new Error(this.fails);
+    if (this.failureText) throw new Error(this.failureText);
     const arrived = this.inbox;
     this.inbox = [];
     return [arrived, `c${this.cursors.length}`];
@@ -398,16 +398,22 @@ export class ScriptedMailSource extends MailSource {
 type FailKind = "poll" | "gateway" | "event" | "send" | "pump";
 
 export class NullBridge extends ChatBridge<string> {
-  protected readonly noBot = "no bot";
-  protected readonly hello = null;
-  protected readonly limit: number = 4000;
+  protected readonly noBotHelp = "no bot";
+  protected readonly startGreeting = null;
+  protected readonly maxMessageChars: number = 4000;
   private readonly reachText: string;
 
-  constructor(root: string, hub: Hub, name = "fake", reachText = "", secrets = Secrets.in(root)) {
+  constructor(
+    root: string,
+    hub: Hub,
+    name = "fake",
+    reachText = "",
+    secrets = Secrets.inHome(root),
+  ) {
     super(root, hub, name, secrets, ["telegram.token"]);
     this.reachText = reachText;
   }
-  protected override get reach(): string {
+  protected override get reachSteps(): string {
     return this.reachText;
   }
   protected get connected(): boolean {
@@ -415,7 +421,7 @@ export class NullBridge extends ChatBridge<string> {
   }
   protected async serve(): Promise<void> {}
   protected async sendText(_chat: string, _text: string): Promise<void> {}
-  protected async writing(): Promise<void> {}
+  protected async showRunningTail(): Promise<void> {}
   protected async sendSlip(): Promise<void> {}
   protected reportChat(user: string): string {
     return `${this.name}:${user}`;
@@ -426,20 +432,20 @@ export class NullBridge extends ChatBridge<string> {
   protected async connect(): Promise<{ name: string; link: string }> {
     return { name: "bot", link: "" };
   }
-  protected drop(): void {}
-  failing(kind: FailKind, text: string): void {
+  protected forgetClient(): void {}
+  reportFailure(kind: FailKind, text: string): void {
     this.fail(kind, text);
   }
   clearing(kind: FailKind): void {
-    this.clear(kind);
+    this.clearFailure(kind);
   }
-  noting(kind: FailKind, text: string): void {
-    this.note(kind, text);
+  reportNote(kind: FailKind, text: string): void {
+    this.recordRetryFailure(kind, text);
   }
   async hear(text: string): Promise<void> {
     await this.receive({
       user: "7",
-      who: "Owner",
+      senderName: "Owner",
       chat: `${this.name}:9`,
       text,
       images: async () => [],
@@ -450,14 +456,14 @@ export class NullBridge extends ChatBridge<string> {
 
 export function fakeHub(project: Project, command?: Hub["command"]): Hub {
   return {
-    current: () => project,
+    currentProject: () => project,
     projects: () => [project],
     command:
       command ??
       (async (target: Project, text: string, chat: string) =>
         target.channels.notify(chat, `ran ${text}`)),
-    known: () => [project.repo],
-    switch: () => {},
+    knownRepos: () => [project.repo],
+    switchRepo: () => {},
     loggedIn: async () => true,
     changed: () => {},
   };

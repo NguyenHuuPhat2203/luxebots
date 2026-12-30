@@ -19,10 +19,10 @@ import { Changes, changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { newHarnessTool } from "../src/core/domain.ts";
 import { ShellChangeWatcher } from "../src/repo/shadow.ts";
-import { Undo } from "../src/repo/undo.ts";
-import { Bridge, toolkit } from "../src/server/editor/tools.ts";
+import { TaskUndo } from "../src/repo/undo.ts";
+import { EditorCallRelay, toolkitFor } from "../src/server/editor/tools.ts";
 import { sleep } from "../src/std/aio.ts";
-import { tmpDir, withEnv } from "./support/helpers.ts";
+import { temporaryFolder, withEnv } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT, writerLobby } from "./support/writer.ts";
 
@@ -53,7 +53,7 @@ function shadowed(
   files: Record<string, string>,
   sub = "",
 ): { repo: string; shadow: ShellChangeWatcher } {
-  const dir = realpathSync.native(tmpDir());
+  const dir = realpathSync.native(temporaryFolder());
   const repo = path.join(dir, "repo");
   initRepo(repo, files);
   return { repo, shadow: new ShellChangeWatcher(path.join(dir, "shadow"), path.join(repo, sub)) };
@@ -93,7 +93,7 @@ function chatRepo(): ReturnType<typeof writerLobby> & { reject: () => string | n
 }
 
 async function terminal(background: boolean): Promise<{ repo: string; changes: Changes }> {
-  const dir = realpathSync.native(tmpDir());
+  const dir = realpathSync.native(temporaryFolder());
   const repo = path.join(dir, "repo");
   initRepo(repo, FILES);
   const changes = new Changes(
@@ -102,13 +102,17 @@ async function terminal(background: boolean): Promise<{ repo: string; changes: C
     repo,
     new FakeChatHumans(),
   );
-  const bridge = new Bridge();
-  const kit = toolkit(bridge, [{ function: { name: "run_in_terminal", parameters: {} } }], "mcp");
+  const bridge = new EditorCallRelay();
+  const kit = toolkitFor(
+    bridge,
+    [{ function: { name: "run_in_terminal", parameters: {} } }],
+    "mcp",
+  );
   const server = sdkServer(kit?.functions ?? [], null, changes.shellWatch("vscode:1"));
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "1" });
   await Promise.all([server.instance.connect(serverSide), client.connect(clientSide)]);
-  changes.begin("vscode:1");
+  changes.turnBegan("vscode:1");
   const call = client.callTool({
     name: "run_in_terminal",
     arguments: { command: "make", isBackground: background },
@@ -124,7 +128,7 @@ async function terminal(background: boolean): Promise<{ repo: string; changes: C
   bridge.resolve({ [sent[0].id]: "ran" });
   await call;
   put(repo, "late.txt", "after the call returned\n");
-  await changes.end("vscode:1", "done");
+  await changes.turnEnded("vscode:1", "done");
   await client.close();
   return { repo, changes };
 }
@@ -137,7 +141,7 @@ interface ChangesSetup {
 }
 
 function changesIn(state = "state"): ChangesSetup {
-  const dir = realpathSync.native(tmpDir());
+  const dir = realpathSync.native(temporaryFolder());
   const repo = path.join(dir, "repo");
   initRepo(repo, FILES);
   const human = new FakeChatHumans();
@@ -221,7 +225,7 @@ test("test_a_shadow_window_lists_what_a_command_changed_and_leaves_the_repos_git
   }
   {
     freshHome();
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const shadow = new ShellChangeWatcher(path.join(dir, "shadow"), path.join(dir, "plain"));
     mkdirSync(path.join(dir, "plain"));
     assert.equal(
@@ -273,11 +277,11 @@ test("test_a_shadow_window_lists_what_a_command_changed_and_leaves_the_repos_git
   }
   {
     freshHome();
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const repo = path.join(dir, "repo");
     mkdirSync(repo);
     put(repo, "sub/was.txt", "now\n");
-    const undo = new Undo(path.join(dir, "undo"), repo);
+    const undo = new TaskUndo(path.join(dir, "undo"), repo);
     undo.keep("sub/was.txt", Buffer.from("before\r\n"));
     undo.keep("made.txt", null);
     put(repo, "made.txt", "made by the command\n");
@@ -324,7 +328,7 @@ test("test_a_shadow_window_lists_what_a_command_changed_and_leaves_the_repos_git
   }
   {
     freshHome();
-    const dir = realpathSync.native(tmpDir());
+    const dir = realpathSync.native(temporaryFolder());
     const repo = path.join(dir, "repo");
     initRepo(repo, FILES);
     const objects = path.join(dir, "shadow", "objects");
@@ -385,7 +389,7 @@ test("test_a_chats_shell_commands_are_one_change_and_a_reject_puts_them_back_byt
     assert.equal(read(lobby.repo, "sub/del.txt"), "gone\n", "its folder is back too");
     assert.equal(read(lobby.repo, "sub/keep.txt"), "stays\n");
     assert.ok(!existsSync(path.join(lobby.repo, "made/new.txt")));
-    await lobby.orch.waitIdle();
+    await lobby.orchestrator.waitIdle();
   }
   {
     freshHome();
@@ -403,7 +407,7 @@ test("test_a_chats_shell_commands_are_one_change_and_a_reject_puts_them_back_byt
     lobby.reject();
     assert.equal(read(lobby.repo, "a.txt"), "a\r\nb\r\n");
     assert.ok(!existsSync(path.join(lobby.repo, "early.txt")));
-    await lobby.orch.waitIdle();
+    await lobby.orchestrator.waitIdle();
   }
   {
     freshHome();
@@ -451,7 +455,7 @@ test("test_a_chats_shell_commands_are_one_change_and_a_reject_puts_them_back_byt
       "a\r\nb\r\n",
       "the content from before the tool, not before bash",
     );
-    await lobby.orch.waitIdle();
+    await lobby.orchestrator.waitIdle();
   }
   {
     freshHome();
@@ -512,7 +516,7 @@ test("test_a_command_of_the_editors_terminal_is_in_the_change_like_bash", async 
   }
   {
     freshHome();
-    const dir = realpathSync.native(tmpDir());
+    const dir = realpathSync.native(temporaryFolder());
     const repo = path.join(dir, "repo");
     initRepo(repo, FILES);
     const changes = new Changes(
@@ -534,11 +538,11 @@ test("test_a_command_of_the_editors_terminal_is_in_the_change_like_bash", async 
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "t", version: "1" });
     await Promise.all([server.instance.connect(serverSide), client.connect(clientSide)]);
-    changes.begin("vscode:1");
+    changes.turnBegan("vscode:1");
     const res = await client.callTool({ name: "run_in_terminal", arguments: {} });
     assert.equal(res.isError, true);
     put(repo, "a.txt", "a hand edit after the failed call\r\n");
-    await changes.end("vscode:1", "done");
+    await changes.turnEnded("vscode:1", "done");
     await client.close();
     assert.deepEqual(
       changes.all(),
@@ -552,8 +556,8 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
   {
     freshHome();
     const { repo, changes } = changesIn();
-    changes.begin("a");
-    changes.begin("b");
+    changes.turnBegan("a");
+    changes.turnBegan("b");
     const chatA = changes.shellWatch("a");
     const chatB = changes.shellWatch("b");
     await chatA.before("a1", true);
@@ -561,8 +565,8 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
     await chatB.before("b1", false);
     put(repo, "b.txt", "by b\n");
     await chatB.after("b1");
-    await changes.end("b", "done");
-    await changes.end("a", "done");
+    await changes.turnEnded("b", "done");
+    await changes.turnEnded("a", "done");
     const files = (chat: string): string[] =>
       changes
         .all()
@@ -579,7 +583,7 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
     freshHome();
     const { dir, human, changes } = changesIn();
     writeFileSync(path.join(dir, "state"), "");
-    for (const chat of ["a", "b"]) changes.begin(chat);
+    for (const chat of ["a", "b"]) changes.turnBegan(chat);
     for (const chat of ["a", "b", "a", "b"]) await changes.shellWatch(chat).before("x", false);
     const said = human.notices.filter(([, text]) => text.startsWith("shell changes not kept: "));
     assert.deepEqual(
@@ -591,19 +595,19 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
   {
     freshHome();
     const { repo, changes } = changesIn();
-    changes.begin("a");
+    changes.turnBegan("a");
     const watch = changes.shellWatch("a");
     await watch.before("bg", true);
     const opening = watch.before("x", false);
     await sleep(20);
-    await changes.end("a", "stopped");
+    await changes.turnEnded("a", "stopped");
     await opening;
     put(repo, "a.txt", "mine\n");
-    changes.begin("a");
+    changes.turnBegan("a");
     await watch.before("y", false);
     put(repo, "d.txt", "by the next turn\n");
     await watch.after("y");
-    await changes.end("a", "done");
+    await changes.turnEnded("a", "done");
     const [change] = changes.all();
     assert.deepEqual(
       change.files.map((f) => f.file),
@@ -617,13 +621,13 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
   {
     freshHome();
     const { repo, changes } = changesIn();
-    changes.begin("a");
+    changes.turnBegan("a");
     const watch = changes.shellWatch("a");
     await watch.before("bg", true);
     put(repo, "early.txt", "while it was being refused\n");
     await watch.after("bg", true);
     put(repo, "late.txt", "written by someone else afterwards\n");
-    await changes.end("a", "done");
+    await changes.turnEnded("a", "done");
     const [change] = changes.all();
     assert.deepEqual(
       change.files.map((f) => f.file),
@@ -634,13 +638,13 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
   {
     freshHome();
     const { repo, changes } = changesIn();
-    changes.begin("a");
+    changes.turnBegan("a");
     const watch = changes.shellWatch("a");
     await watch.before("bg", true);
     put(repo, "a.txt", "by the command\r\n");
-    changes.keep("a", path.join(repo, "a.txt"));
+    changes.beforeWrite("a", path.join(repo, "a.txt"));
     put(repo, "a.txt", "by the tool\r\n");
-    await changes.end("a", "done");
+    await changes.turnEnded("a", "done");
     const [change] = changes.all();
     changes.answer("a", changeKey(change.id), false, "no");
     assert.equal(read(repo, "a.txt"), "a\r\nb\r\n", "the file tool's write is about to happen");
@@ -648,14 +652,14 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
   {
     freshHome();
     const { repo, changes } = changesIn();
-    changes.begin("a");
-    changes.keep("a", path.join(repo, "a.txt"));
+    changes.turnBegan("a");
+    changes.beforeWrite("a", path.join(repo, "a.txt"));
     put(repo, "a.txt", "by the tool\r\n");
     const watch = changes.shellWatch("a");
     await watch.before("c", false);
     put(repo, "a.txt", "by the command\r\n");
     await watch.after("c");
-    await changes.end("a", "done");
+    await changes.turnEnded("a", "done");
     const [change] = changes.all();
     changes.answer("a", changeKey(change.id), false, "no");
     assert.equal(read(repo, "a.txt"), "a\r\nb\r\n");

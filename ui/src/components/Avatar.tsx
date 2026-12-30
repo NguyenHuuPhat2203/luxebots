@@ -1,14 +1,14 @@
 import type { CSSProperties, ReactNode } from "react";
-import { colorFor, faceFile, lookFor } from "../office/colors";
+import { colorOf, faceFileOf, lookOf } from "../office/colors";
 
 const DEFAULT_SIZE_PX = 20;
 
 type AvatarProps = { name: string; size?: number };
 
 export default function Avatar({ name, size = DEFAULT_SIZE_PX }: AvatarProps): ReactNode {
-  const { skin, hair } = lookFor(name);
+  const { skin, hair } = lookOf(name);
   const colours: CSSProperties & Record<`--${string}`, string> = {
-    "--own": colorFor(name),
+    "--own": colorOf(name),
     "--skin": skin,
     "--hair": hair,
   };
@@ -22,7 +22,7 @@ export default function Avatar({ name, size = DEFAULT_SIZE_PX }: AvatarProps): R
       aria-hidden
       focusable="false"
     >
-      <use href={`/assets/faces/${faceFile(name)}.svg#face`} />
+      <use href={`/assets/faces/${faceFileOf(name)}.svg#face`} />
     </svg>
   );
 }

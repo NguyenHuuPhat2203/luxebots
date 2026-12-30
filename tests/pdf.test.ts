@@ -6,7 +6,7 @@ import type { BrainRequest, BrainResult } from "../src/core/domain.ts";
 import type { ChannelMessage, PdfSpot, QueueView } from "../src/core/wire.ts";
 import { pagesOf, pdfTool } from "../src/repo/pdf.ts";
 import { eventually } from "./support/hand.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
@@ -31,7 +31,7 @@ function pdfWithoutObjectTable(pages: readonly (readonly string[])[]): string {
 }
 
 test("test_an_agent_reads_the_pages_of_a_pdf_and_finds_words_in_it_and_only_in_the_repo", async () => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo);
   writeFileSync(path.join(dir, "out.pdf"), pdfWithoutObjectTable([["secret"]]));
@@ -90,7 +90,7 @@ class HeldDeveloper extends ScriptedWriter {
 
 test("test_a_question_asked_in_a_pdf_reaches_the_agent_with_its_part_and_the_chat_keeps_where", async () => {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const brain = new HeldDeveloper(path.join(dir, "repo"));
   const { app, project } = personalApp(dir, brain);
   const server = await startServer(app);

@@ -2,7 +2,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { type Json, unixNow } from "../std/compat.ts";
 import { Role } from "./domain.ts";
 import { gateKey } from "./flow.ts";
-import type { ChannelMessage, Chat, Hit, SlipMessage } from "./wire.ts";
+import type { ChannelMessage, Chat, SearchHit, SlipMessage } from "./wire.ts";
 
 export function chatSource(channel: string, apps: Iterable<string>): string | null {
   if (channel === "") return "web";
@@ -89,7 +89,7 @@ function forkTitle(lines: readonly ChannelMessage[]): string {
 interface ChatSummary {
   title: string;
   attachment: string;
-  updated: number;
+  updatedAt: number;
   costUsd: number;
 }
 
@@ -116,11 +116,11 @@ function summarise(
   if ((chat !== "" && !chat.includes(":")) || message.type === "project") return;
   let summary = summaries.get(chat);
   if (summary === undefined) {
-    summary = { title: "", attachment: "", updated: 0, costUsd: 0 };
+    summary = { title: "", attachment: "", updatedAt: 0, costUsd: 0 };
     summaries.set(chat, summary);
   }
   if ("at" in message && message.at !== undefined) {
-    summary.updated = Math.max(summary.updated, message.at);
+    summary.updatedAt = Math.max(summary.updatedAt, message.at);
   }
   if (message.type === "fork") summary.title = message.title;
   else if (message.type === "human") summary.title ||= titleOf(message) ?? "";
@@ -182,7 +182,7 @@ function matchedLine(
   };
 }
 
-function searchHit(row: ChannelRow, pattern: RegExp): Hit | null {
+function searchHit(row: ChannelRow, pattern: RegExp): SearchHit | null {
   const message = parseMessage(row.msg);
   const text = searchableText(message);
   const match = text === null ? null : pattern.exec(text);
@@ -233,7 +233,7 @@ export class UiLog {
     return rows.map((row) => parseMessage(row.msg, row.id));
   }
 
-  at(channel: string, id: number): ChannelMessage | null {
+  messageAt(channel: string, id: number): ChannelMessage | null {
     const row = this.database
       .prepare("SELECT msg FROM log WHERE feature_id = ? AND id = ?")
       .get(channel, id) as { msg: string } | undefined;
@@ -299,18 +299,18 @@ export class UiLog {
       .map(([chat, summary]) => ({
         id: chat,
         title: summary.title || summary.attachment,
-        updated: summary.updated,
+        updatedAt: summary.updatedAt,
         costUsd: summary.costUsd,
         source: chatSource(chat, names),
         running: false,
       }))
-      .sort((first, second) => second.updated - first.updated);
+      .sort((first, second) => second.updatedAt - first.updatedAt);
   }
 
-  search(text: string, limit: number = DEFAULT_SEARCH_LIMIT): Hit[] {
+  search(text: string, limit: number = DEFAULT_SEARCH_LIMIT): SearchHit[] {
     if (text === "") return [];
     const pattern = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
-    const hits: Hit[] = [];
+    const hits: SearchHit[] = [];
     const rows = this.database
       .prepare("SELECT id, feature_id AS channel, msg FROM log ORDER BY id DESC")
       .iterate() as unknown as Iterable<ChannelRow>;

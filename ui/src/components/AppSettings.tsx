@@ -8,7 +8,7 @@ type AppSettingsProps = { app: AppModel; sheet: SettingsTab };
 
 export default function AppSettings({ app, sheet }: AppSettingsProps): ReactNode {
   const { workspace, conversation, settings } = app;
-  const { feed, conns, nav, panes } = workspace;
+  const { feed, connections, nav, panes } = workspace;
   const { send } = conversation.sending;
   const fetchInbox = (): void => {
     void send("/inbox", INBOX);
@@ -19,14 +19,14 @@ export default function AppSettings({ app, sheet }: AppSettingsProps): ReactNode
       tab={sheet}
       setTab={settings.setSheet}
       close={settings.closeSheet}
-      conns={conns}
-      gone={settings.hidden}
+      connections={connections}
+      hiddenTabs={settings.hidden}
       narrow={panes.narrow}
     >
       {(tab: SettingsTab): ReactNode => (
         <SettingsPanel
           tab={tab}
-          conns={conns}
+          connections={connections}
           reload={feed.loadConns}
           onFlows={conversation.flowsMoved}
           fetchInbox={fetchInbox}

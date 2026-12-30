@@ -11,36 +11,35 @@ import type { Hub } from "../src/server/chat_apps/hub.ts";
 import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
 import { SlackChat } from "../src/server/chat_apps/slack_chat.ts";
 import type { Project } from "../src/server/project.ts";
-import { type Handle, sleep, spawn } from "../src/std/aio.ts";
-import { OperatingSystemError } from "../src/std/compat.ts";
+import { sleep, startTask, type TaskHandle } from "../src/std/aio.ts";
+import { SystemFailureError } from "../src/std/compat.ts";
 import { eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 import { SlackProbe } from "./support/probes.ts";
 import {
   answered,
+  answerSayWith,
   bridge,
-  CHAN,
+  buttonClick,
   CHANNEL,
   CHAT,
   channelSays,
   dm,
   FakeSocket,
+  type FakeSocketSession,
   FakeWeb,
   feed,
   GUEST,
   guestChannel,
   type Json,
-  lending,
   ME,
   MEMBER,
   MENTION,
   OWNER_ONLY,
   PLAN,
-  press,
   ROUTE,
   repoProject,
   result,
-  type Session,
   SPEC,
   settle,
   slipButtons,
@@ -49,10 +48,11 @@ import {
   THREAD,
   TOKENS,
   threadOf,
+  WORK_CHANNEL,
 } from "./support/slack_kit.ts";
 
 async function aStrangerIsAskedOnceTheOwnersMessageIsALobbyTurnWithALiveMessageThatBecomesTheReply(): Promise<void> {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "**Chào** @everyone"));
   const project = repoProject(folder, brain);
   const [slackBridge, slackWeb] = bridge(folder, project, [ME]);
@@ -76,7 +76,7 @@ async function aStrangerIsAskedOnceTheOwnersMessageIsALobbyTurnWithALiveMessageT
   await feed(slackBridge, "events_api", dm(ME, "hi", { subtype: "message_changed" }));
   await feed(slackBridge, "events_api", { event: { type: "reaction_added", user: ME } });
   assert.equal(
-    slackBridge.peek(CHAT),
+    slackBridge.outboxIfAny(CHAT),
     undefined,
     "a bot's message, a channel's, an edit of a message and an event of another kind are not for us",
   );
@@ -84,7 +84,7 @@ async function aStrangerIsAskedOnceTheOwnersMessageIsALobbyTurnWithALiveMessageT
   await feed(slackBridge, "events_api", dm(ME, "my key is sk-ant-secret"));
   await feed(slackBridge, "events_api", dm(ME, "here: xoxb-1-secret"));
   await feed(slackBridge, "events_api", dm(ME, "xin chào"));
-  const out = slackBridge.peek(CHAT);
+  const out = slackBridge.outboxIfAny(CHAT);
   assert.ok(out?.turn);
   await slackBridge.flush(CHAT, out);
   const live = slackWeb.posts().at(-1) as Json;
@@ -116,7 +116,7 @@ async function aStrangerIsAskedOnceTheOwnersMessageIsALobbyTurnWithALiveMessageT
 }
 
 async function anImageIsFetchedWithTheBotAndABigOneIsRefusedANameSlackWillNotGiveIsTheId(): Promise<void> {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [slackBridge, slackWeb] = bridge(folder, project, [ME]);
   const file = (name: string, mimetype: string, size = 10): Json => ({
@@ -156,7 +156,7 @@ async function anImageIsFetchedWithTheBotAndABigOneIsRefusedANameSlackWillNotGiv
 }
 
 async function anAppMentionInADMIsIgnoredSoTheDMMessageRunsNormally(): Promise<void> {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const brain = new FakeBrain(result("s-r", "", ROUTE), result("s-d", "DM reply"));
   const project = repoProject(folder, brain);
   const [slackBridge, slackWeb] = bridge(folder, project, [ME]);
@@ -171,10 +171,10 @@ async function anAppMentionInADMIsIgnoredSoTheDMMessageRunsNormally(): Promise<v
     },
   });
   await feed(slackBridge, "events_api", dm(ME, "<@U0BOT> hi", { ts: "3000.1" }));
-  await slackBridge.peek(CHAT)?.turn?.promise;
+  await slackBridge.outboxIfAny(CHAT)?.turn?.promise;
   await settle(slackBridge);
   assert.equal(
-    slackBridge.peek(`slack:${CHANNEL}:3000.1`),
+    slackBridge.outboxIfAny(`slack:${CHANNEL}:3000.1`),
     undefined,
     "never opened as a guest channel thread",
   );
@@ -182,12 +182,12 @@ async function anAppMentionInADMIsIgnoredSoTheDMMessageRunsNormally(): Promise<v
 }
 
 async function everyInteractionIsAnsweredAndWhatIsNotOursRunsNothingAModalAfterARestartOrFromAStrangerDecidesNothing(): Promise<void> {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [slackBridge, slackWeb] = bridge(folder, project, [ME]);
   const events: [string, Json][] = [
-    ["interactive", press("zzz")],
-    ["interactive", press("a")],
+    ["interactive", buttonClick("zzz")],
+    ["interactive", buttonClick("a")],
     ["interactive", { type: "view_submission", user: { id: ME }, view: { callback_id: "other" } }],
     ["interactive", { type: "shortcut", user: { id: ME } }],
     ["unknown_type", {}],
@@ -229,7 +229,7 @@ test("test_a_slack_dm_is_a_lobby_chat_its_owner_alone_can_use_with_images_names_
 });
 
 async function commandsAndMessagesOfAChatRunOneAtATimeInOrder(): Promise<void> {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const ran: string[] = [];
   const gate = Promise.withResolvers<void>();
@@ -252,7 +252,7 @@ async function commandsAndMessagesOfAChatRunOneAtATimeInOrder(): Promise<void> {
 }
 
 async function aLuxFromADMThatIsNotTheBotsRunsNothingAndAnswersThroughItsResponseUrl(): Promise<void> {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const ran: string[] = [];
   const [slackBridge, slackWeb] = bridge(folder, project, [ME], {
@@ -278,7 +278,11 @@ async function aLuxFromADMThatIsNotTheBotsRunsNothingAndAnswersThroughItsRespons
     [url, { response_type: "ephemeral", text: "use /lux in a direct message with the bot" }],
   ]);
   assert.equal(slackWeb.posts().length, 0);
-  assert.equal(slackBridge.peek("slack:D0COLLEAGUE"), undefined, "no chat was opened for it");
+  assert.equal(
+    slackBridge.outboxIfAny("slack:D0COLLEAGUE"),
+    undefined,
+    "no chat was opened for it",
+  );
 
   await feed(slackBridge, "slash_commands", lux("D0BOT"));
   assert.deepEqual(ran, ["/approve f1"], "the DM with the bot still runs it");
@@ -302,7 +306,7 @@ async function aLuxFromADMThatIsNotTheBotsRunsNothingAndAnswersThroughItsRespons
   await slackBridge.command("allow U0THREE");
   const call = slackWeb.call.bind(slackWeb);
   slackWeb.call = async (method: string, params?: Json): Promise<Json> => {
-    if (method === "conversations.open") throw new OperatingSystemError("Slack answered 500 down");
+    if (method === "conversations.open") throw new SystemFailureError("Slack answered 500 down");
     return call(method, params);
   };
   await feed(slackBridge, "slash_commands", lux("D0THREE", "U0THREE"));
@@ -312,7 +316,7 @@ async function aLuxFromADMThatIsNotTheBotsRunsNothingAndAnswersThroughItsRespons
 
 test("test_slash_lux_is_a_command_typed_in_the_bots_dm_refused_elsewhere_and_run_one_at_a_time_in_order", async () => {
   {
-    const folder = tmpDir();
+    const folder = temporaryFolder();
     const project = repoProject(folder, new FakeBrain());
     const [slackBridge, slackWeb] = bridge(folder, project, [ME]);
     slackBridge.startPumps();
@@ -380,7 +384,7 @@ test("test_slash_lux_is_a_command_typed_in_the_bots_dm_refused_elsewhere_and_run
 
 test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_seconds_closed_and_a_failed_edit_is_tried_again", async () => {
   let now = 0;
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [slackBridge, slackWeb] = bridge(folder, project, [ME], { clock: () => now });
   const out = Object.assign(slackBridge.box(CHAT), { text: "a", live: true });
@@ -424,7 +428,7 @@ test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_second
   let failing = true;
   slackWeb.call = async (method: string, params?: Json): Promise<Json> => {
     if (method === "chat.update" && failing)
-      throw new OperatingSystemError("Slack unreachable: down");
+      throw new SystemFailureError("Slack unreachable: down");
     return call(method, params);
   };
   next.text = "ab";
@@ -439,18 +443,18 @@ test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_second
 });
 
 test("test_the_stop_button_stops_for_an_allowed_user_alone_and_a_click_runs_while_a_message_is_still_being_handled", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [slackBridge, slackWeb] = bridge(folder, project, [ME, MEMBER]);
   let aborted = 0;
   const turn = { done: false, abort: () => aborted++ } as unknown as ChatOutbox["turn"];
   slackBridge.box(CHAT).turn = turn;
-  await feed(slackBridge, "interactive", press("stop", { user: { id: "U999" } }));
+  await feed(slackBridge, "interactive", buttonClick("stop", { user: { id: "U999" } }));
   assert.equal(aborted, 0, "a turn handle with only what `stop` touches");
   assert.equal(slackWeb.ephemerals().at(-1)?.text, "not allowed");
-  await feed(slackBridge, "interactive", press("stop", { user: { id: MEMBER } }));
+  await feed(slackBridge, "interactive", buttonClick("stop", { user: { id: MEMBER } }));
   assert.equal(aborted, 1);
-  await feed(slackBridge, "interactive", press("stop"));
+  await feed(slackBridge, "interactive", buttonClick("stop"));
   assert.equal(aborted, 2);
 
   const release = Promise.withResolvers<Uint8Array>();
@@ -465,7 +469,7 @@ test("test_the_stop_button_stops_for_an_allowed_user_alone_and_a_click_runs_whil
     dm(ME, "", { subtype: "file_share", files: [image] }),
   );
   assert.equal(ack, undefined, "acked at once, the work goes on");
-  slackBridge.event("interactive", press("stop"));
+  slackBridge.event("interactive", buttonClick("stop"));
   await sleep(20);
   assert.equal(aborted, 3, "the Stop press was handled while the file was still coming");
   release.resolve(new Uint8Array([1]));
@@ -473,7 +477,7 @@ test("test_the_stop_button_stops_for_an_allowed_user_alone_and_a_click_runs_whil
 });
 
 test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_key_in_the_modal_decides_nothing", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const brain = new FakeBrain(
     result("s-ba", "", SPEC),
     result("s-plan", "", PLAN),
@@ -497,7 +501,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_key_in_the_mod
   assert.equal(approve.text.text, "Approve");
   assert.equal(reject.text.text, "Reject");
 
-  await click(press(approve.action_id, { user: { id: "U999" } }));
+  await click(buttonClick(approve.action_id, { user: { id: "U999" } }));
   assert.deepEqual(
     slackWeb.ephemerals().at(-1),
     {
@@ -543,7 +547,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_key_in_the_mod
   assert.ok(!seen.includes("sk-ant-secret") && !seen.includes("xoxb-1-abc"));
 
   assert.equal(
-    await click(press(approve.action_id)),
+    await click(buttonClick(approve.action_id)),
     undefined,
     "Approve: the buttons go first, then the gate is decided",
   );
@@ -555,7 +559,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_key_in_the_mod
     blocks: [{ type: "markdown", text: slipPost.text }],
   });
   const updates = slackWeb.updates().length;
-  await click(press(approve.action_id));
+  await click(buttonClick(approve.action_id));
   assert.equal(slackWeb.updates().length, updates + 1);
   assert.equal(slackWeb.ephemerals().length, 1);
   await project.orch.waitIdle();
@@ -566,7 +570,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_key_in_the_mod
 
   const [, reject2] = slipButtons(slackWeb);
   const key = reject2.action_id.slice(1);
-  await click(press(reject2.action_id));
+  await click(buttonClick(reject2.action_id));
   const open = slackWeb.to("views.open").at(-1) as Json;
   assert.equal(
     open.trigger_id,
@@ -581,7 +585,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_key_in_the_mod
   assert.equal(input.block_id, "why");
   assert.equal(input.label.text, "What should change?");
   assert.deepEqual(input.element, { type: "plain_text_input", action_id: "why", multiline: true });
-  await click(press(reject2.action_id));
+  await click(buttonClick(reject2.action_id));
   assert.equal(slackWeb.to("views.open").length, 2);
   assert.equal(project.orch.feature(featureId).state, State.PLAN_GATE);
   assert.equal(
@@ -606,7 +610,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_key_in_the_mod
   assert.equal(brain.requests.filter((r) => r.instruction.includes("again")).length, 0);
 
   const old = slackWeb.updates().length;
-  await click(press(`a${"0".repeat(8)}`));
+  await click(buttonClick(`a${"0".repeat(8)}`));
   const notice = slackWeb.ephemerals().at(-1) as Json;
   assert.equal(
     notice.user,
@@ -627,7 +631,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_key_in_the_mod
 });
 
 test("test_a_gate_slip_button_and_reject_modal_still_work_after_a_restart_without_reposting_and_the_same_tokens_keep_the_slip", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const brain = new FakeBrain(
     result("s-ba", "", SPEC),
     result("s-plan", "", PLAN),
@@ -647,11 +651,11 @@ test("test_a_gate_slip_button_and_reject_modal_still_work_after_a_restart_withou
 
   const home = path.join(folder, "home");
   const hub: Hub = {
-    current: () => project,
+    currentProject: () => project,
     projects: () => [project],
     command: async () => {},
-    known: () => [project.repo],
-    switch: () => {},
+    knownRepos: () => [project.repo],
+    switchRepo: () => {},
     loggedIn: async () => true,
     changed: () => {},
   };
@@ -665,7 +669,7 @@ test("test_a_gate_slip_button_and_reject_modal_still_work_after_a_restart_withou
 
   assert.equal(web2.posts().length, 0, "Must NOT re-post a duplicate slip message on startup");
 
-  await feed(second, "interactive", press(approve.action_id));
+  await feed(second, "interactive", buttonClick(approve.action_id));
   await project.orch.waitIdle();
   assert.equal(
     project.orch.feature(featureId).state,
@@ -678,7 +682,7 @@ test("test_a_gate_slip_button_and_reject_modal_still_work_after_a_restart_withou
   const [, reject] = slipButtons(web2);
   const rejectKey = (reject.action_id as string).slice(1);
   const [third, web3] = restart();
-  await feed(third, "interactive", press(reject.action_id));
+  await feed(third, "interactive", buttonClick(reject.action_id));
   assert.equal(
     web3.to("views.open").length,
     1,
@@ -696,13 +700,13 @@ test("test_a_gate_slip_button_and_reject_modal_still_work_after_a_restart_withou
   const [keep] = slipButtons(web2);
   const [fourth, web4] = restart();
   await fourth.command(`token ${TOKENS}`);
-  await feed(fourth, "interactive", press(keep.action_id));
+  await feed(fourth, "interactive", buttonClick(keep.action_id));
   await project.orch.waitIdle();
   assert.equal(project.orch.feature(kept).state, State.PLAN_GATE);
   assert.equal(web4.ephemerals().length, 0, "not told it is from before a restart");
 
   const [fifth, web5] = restart();
-  await feed(fifth, "interactive", press(approve.action_id));
+  await feed(fifth, "interactive", buttonClick(approve.action_id));
   assert.equal(
     web5.ephemerals().length,
     1,
@@ -729,15 +733,15 @@ async function aFailedEditLeavesTheSlipAndASecondClickDecidesOnce(
   let failing = true;
   slackWeb.call = async (method: string, params?: Json): Promise<Json> => {
     if (failing && method === "chat.update")
-      throw new OperatingSystemError("Slack unreachable: late");
+      throw new SystemFailureError("Slack unreachable: late");
     return call(method, params);
   };
-  await feed(slackBridge, "interactive", press(approve));
+  await feed(slackBridge, "interactive", buttonClick(approve));
   assert.equal(decided.length, 0, "not edited: not decided, and the key is not burned");
   assert.ok(slackBridge.error.startsWith("event:"));
   failing = false;
-  slackBridge.event("interactive", press(approve));
-  slackBridge.event("interactive", press(approve));
+  slackBridge.event("interactive", buttonClick(approve));
+  slackBridge.event("interactive", buttonClick(approve));
   await slackBridge.settled();
   assert.deepEqual(decided, [["f1", true]]);
 }
@@ -746,14 +750,14 @@ async function aDecidedSlipIsForgottenAndANewTokenClearsWhatIsKept(
   project: Project,
   ask: (featureId: string) => SlipMessage,
 ): Promise<void> {
-  const home = tmpDir();
+  const home = temporaryFolder();
   const [slackBridge, slackWeb] = bridge(home, project, [ME]);
   const out = Object.assign(slackBridge.box(CHAT), {
     slips: [[project, ask("f1")]] as ChatOutbox["slips"],
   });
   await slackBridge.flush(CHAT, out);
   assert.deepEqual(slackBridge.held(), [1, 0], "its message is kept while it waits");
-  await feed(slackBridge, "interactive", press(slipButtons(slackWeb)[0].action_id));
+  await feed(slackBridge, "interactive", buttonClick(slipButtons(slackWeb)[0].action_id));
   assert.deepEqual(slackBridge.held(), [0, 1], "decided: the message goes, the key stays");
 
   out.slips.push([project, ask("f3")]);
@@ -783,14 +787,14 @@ async function theSameBotReconnectedKeepsItsOpenSlipsAndTheirMessages(
   ask: (featureId: string) => SlipMessage,
   decided: [string, boolean][],
 ): Promise<void> {
-  const [slackBridge, slackWeb] = bridge(tmpDir(), project, [ME]);
+  const [slackBridge, slackWeb] = bridge(temporaryFolder(), project, [ME]);
   await slackBridge.command("token xapp-1-good xoxb-1-good");
   const out = Object.assign(slackBridge.box(CHAT), {
     slips: [[project, ask("f1")]] as ChatOutbox["slips"],
   });
   await slackBridge.flush(CHAT, out);
   const first = slipButtons(slackWeb)[0].action_id;
-  await feed(slackBridge, "interactive", press(first));
+  await feed(slackBridge, "interactive", buttonClick(first));
   out.slips.push(...([[project, ask("f2")]] as ChatOutbox["slips"]));
   await slackBridge.flush(CHAT, out);
   const open = slipButtons(slackWeb)[0].action_id;
@@ -805,7 +809,7 @@ async function theSameBotReconnectedKeepsItsOpenSlipsAndTheirMessages(
   );
 
   const updates = slackWeb.updates().length;
-  await feed(slackBridge, "interactive", press(open));
+  await feed(slackBridge, "interactive", buttonClick(open));
   assert.deepEqual(decided, [
     ["f1", true],
     ["f2", true],
@@ -816,7 +820,7 @@ async function theSameBotReconnectedKeepsItsOpenSlipsAndTheirMessages(
   assert.deepEqual(gone.blocks, [{ type: "markdown", text: gone.text }]);
   assert.equal(slackWeb.ephemerals().length, 0);
 
-  await feed(slackBridge, "interactive", press(first));
+  await feed(slackBridge, "interactive", buttonClick(first));
   assert.equal(
     slackWeb.ephemerals().length,
     0,
@@ -830,12 +834,12 @@ async function theSameBotReconnectedKeepsItsOpenSlipsAndTheirMessages(
     [0, 0],
     "another bot: its slips are gone, and a late click says so",
   );
-  await feed(slackBridge, "interactive", press(first));
+  await feed(slackBridge, "interactive", buttonClick(first));
   assert.equal(slackWeb.ephemerals().length, 1);
 }
 
 test("test_a_slip_whose_edit_failed_stays_a_decided_one_is_forgotten_and_the_same_bot_keeps_its_open_slips", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const decided: [string, boolean][] = [];
   project.orch.decide = (async (featureId: string, approved: boolean) => {
@@ -868,7 +872,7 @@ test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not
   await settle(slackBridge);
   const [first] = slipsOf(slackWeb);
   const key = first.buttons[1].id.slice(1);
-  await feed(slackBridge, "interactive", press(first.buttons[1].id));
+  await feed(slackBridge, "interactive", buttonClick(first.buttons[1].id));
   brain.writes = { "b.txt": "b" };
   await (await turn(CHAT)).promise;
   await settle(slackBridge);
@@ -891,13 +895,13 @@ interface BareSlack {
 
 function bare(folder: string, secrets?: Secrets): BareSlack {
   const hub: Hub = {
-    current: () => {
+    currentProject: () => {
       throw new Error("unused");
     },
     projects: () => [],
     command: async () => {},
-    known: () => [],
-    switch: () => {},
+    knownRepos: () => [],
+    switchRepo: () => {},
     loggedIn: async () => true,
     changed: () => {},
   };
@@ -911,7 +915,7 @@ function bare(folder: string, secrets?: Secrets): BareSlack {
 }
 
 test("test_the_slack_command_wants_both_tokens_checks_each_never_echoes_them_and_answers_with_the_link_and_the_steps", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const { slackBridge, slackWeb: web } = bare(folder);
   const none = await slackBridge.command("");
   assert.ok(
@@ -959,7 +963,7 @@ test("test_the_slack_command_wants_both_tokens_checks_each_never_echoes_them_and
   await note("allow 12345");
   const saved = JSON.parse(readFileSync(path.join(folder, "slack.json"), "utf-8"));
   assert.ok(!("token" in saved), "the tokens are in the store, not in the bot's file");
-  const kept = Secrets.in(folder);
+  const kept = Secrets.inHome(folder);
   assert.deepEqual(
     [kept.get("slack.app_token"), kept.get("slack.bot_token")],
     ["xapp-1-good", "xoxb-1-good"],
@@ -983,8 +987,8 @@ test("test_the_slack_command_wants_both_tokens_checks_each_never_echoes_them_and
 });
 
 test("test_the_two_slack_tokens_are_followed_together_once_both_are_in_the_store", async () => {
-  const folder = tmpDir();
-  const secrets = Secrets.in(folder);
+  const folder = temporaryFolder();
+  const secrets = Secrets.inHome(folder);
   const { slackBridge, socket } = bare(folder, secrets);
   const stop = new AbortController();
   const server = slackBridge.run(stop.signal);
@@ -1022,7 +1026,7 @@ test("test_the_two_slack_tokens_are_followed_together_once_both_are_in_the_store
 });
 
 test("test_the_socket_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_session_on_a_token_change_and_closes_when_stopped", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "xong"));
   const project = repoProject(folder, brain);
   const [slackBridge, slackWeb, socket] = bridge(folder, project, [ME], {
@@ -1047,17 +1051,17 @@ test("test_the_socket_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_se
   assert.equal(socket.closed, 1);
   assert.equal(socket.appTokens[1], "xapp-2-good");
 
-  (socket.last as Session).error = "closed 1006, reconnecting";
+  (socket.last as FakeSocketSession).error = "closed 1006, reconnecting";
   await sleep(650);
   assert.ok(
     (await slackBridge.command("")).includes("gateway: closed 1006, reconnecting"),
     "a socket drop shows in the command and clears when connected again",
   );
-  (socket.last as Session).error = "";
+  (socket.last as FakeSocketSession).error = "";
   await sleep(650);
   assert.ok(!(await slackBridge.command("")).includes("gateway"));
 
-  (socket.last as Session).error = "closed 1006, reconnecting";
+  (socket.last as FakeSocketSession).error = "closed 1006, reconnecting";
   await slackBridge.command("token xapp-3-good xoxb-3-good");
   await eventually(() => socket.made >= 3);
   assert.equal(
@@ -1071,10 +1075,10 @@ test("test_the_socket_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_se
   slackWeb.failPosts = true;
   await slackBridge.command("allow U999");
   assert.ok(slackBridge.error.startsWith("send: "), slackBridge.error);
-  (socket.last as Session).error = "closed 1006, reconnecting";
+  (socket.last as FakeSocketSession).error = "closed 1006, reconnecting";
   await sleep(650);
   assert.ok(slackBridge.error.startsWith("send: "), slackBridge.error);
-  (socket.last as Session).error = "";
+  (socket.last as FakeSocketSession).error = "";
   await sleep(650);
   assert.ok(slackBridge.error.startsWith("send: "), slackBridge.error);
 
@@ -1086,7 +1090,7 @@ test("test_the_socket_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_se
 });
 
 test("test_a_refused_app_token_is_reported_and_the_socket_is_not_retried", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [slackBridge, , socket] = bridge(folder, project, [ME]);
   socket.failWith = "Slack answered invalid_auth";
@@ -1105,7 +1109,7 @@ test("test_a_refused_app_token_is_reported_and_the_socket_is_not_retried", async
 });
 
 test("test_a_report_goes_to_the_dm_of_an_allowed_user_which_is_remembered_until_the_bot_changes", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [slackBridge, slackWeb] = bridge(folder, project, [ME]);
   slackBridge.startPumps();
@@ -1149,7 +1153,7 @@ test("test_a_mention_in_a_channel_is_answered_in_its_thread_for_a_named_guest_an
   const asked = project.log.load(threadOf("1700.1")).filter((m) => m.type === "human");
   assert.equal(asked.length, 1, "an app_mention and a message for one ts run one turn");
   const reply = slackWeb.posts().find((m) => (m.text as string).includes("First answer"));
-  assert.equal(reply?.channel, CHAN, "answered in its thread");
+  assert.equal(reply?.channel, WORK_CHANNEL, "answered in its thread");
   assert.equal(reply?.thread_ts, "1700.1");
   const human = asked[0];
   assert.equal(
@@ -1183,16 +1187,16 @@ test("test_a_thread_the_bot_is_in_is_found_from_its_replies_and_a_failed_lookup_
   const [, slackBridge, slackWeb] = guestChannel(["After restart", "Deep answer", "After outage"], {
     clock: () => now,
   });
-  slackWeb.replies.set(`${CHAN}:1600.1`, [{ user: GUEST }]);
+  slackWeb.replies.set(`${WORK_CHANNEL}:1600.1`, [{ user: GUEST }]);
   await feed(slackBridge, "events_api", channelSays("1600.2", "not for bot", "1600.1"));
   assert.equal(
-    slackBridge.peek(threadOf("1600.1")),
+    slackBridge.outboxIfAny(threadOf("1600.1")),
     undefined,
     "a thread the bot is not in is ignored",
   );
   assert.equal(slackWeb.posts().length, 0);
 
-  slackWeb.replies.set(`${CHAN}:1500.1`, [{ user: GUEST }, { bot_id: "B1" }]);
+  slackWeb.replies.set(`${WORK_CHANNEL}:1500.1`, [{ user: GUEST }, { bot_id: "B1" }]);
   await feed(slackBridge, "events_api", channelSays("1500.2", "after restart", "1500.1"));
   await answered(slackBridge, threadOf("1500.1"));
   assert.ok(
@@ -1204,7 +1208,7 @@ test("test_a_thread_the_bot_is_in_is_found_from_its_replies_and_a_failed_lookup_
     user: GUEST,
   }));
   replies.push({ bot_id: "B1" });
-  slackWeb.replies.set(`${CHAN}:1400.1`, replies);
+  slackWeb.replies.set(`${WORK_CHANNEL}:1400.1`, replies);
   await feed(slackBridge, "events_api", channelSays("1400.2", "and now?", "1400.1"));
   await answered(slackBridge, threadOf("1400.1"));
   assert.ok(slackWeb.posts().some((m) => (m.text as string).includes("Deep answer")));
@@ -1217,10 +1221,10 @@ test("test_a_thread_the_bot_is_in_is_found_from_its_replies_and_a_failed_lookup_
   now += 4 * 60 * 1000;
   await feed(slackBridge, "events_api", channelSays("1300.3", "still down", "1300.1"));
   assert.equal(asks() - before, 1);
-  assert.equal(slackBridge.peek(threadOf("1300.1")), undefined);
+  assert.equal(slackBridge.outboxIfAny(threadOf("1300.1")), undefined);
   assert.equal(slackBridge.error, "");
 
-  slackWeb.replies.set(`${CHAN}:1200.1`, [{ user: GUEST }, { bot_id: "B1" }]);
+  slackWeb.replies.set(`${WORK_CHANNEL}:1200.1`, [{ user: GUEST }, { bot_id: "B1" }]);
   await feed(slackBridge, "events_api", channelSays("1200.2", "during outage", "1200.1"));
   slackWeb.failReplies = false;
   now += 5 * 60 * 1000 + 1;
@@ -1230,20 +1234,20 @@ test("test_a_thread_the_bot_is_in_is_found_from_its_replies_and_a_failed_lookup_
 });
 
 test("test_in_a_work_channel_only_allowed_users_talk_and_only_the_owner_answers_slips", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const brain = new FakeBrain(result("s-ba", "", SPEC), result("s-plan", "", PLAN));
   const project = repoProject(folder, brain);
   const [slackBridge, slackWeb] = bridge(folder, project, [ME, MEMBER]);
   slackBridge.startPumps();
 
   assert.ok((await slackBridge.command("channel add bad")).includes("starts with C or G"));
-  assert.ok((await slackBridge.command(`channel add ${CHAN}`)).includes(CHAN));
-  assert.ok((await slackBridge.command("")).includes(CHAN));
+  assert.ok((await slackBridge.command(`channel add ${WORK_CHANNEL}`)).includes(WORK_CHANNEL));
+  assert.ok((await slackBridge.command("")).includes(WORK_CHANNEL));
 
   await feed(slackBridge, "events_api", {
     event: {
       type: "app_mention",
-      channel: CHAN,
+      channel: WORK_CHANNEL,
       user: GUEST,
       ts: "1800.1",
       text: "<@U0BOT> edit code",
@@ -1254,13 +1258,13 @@ test("test_in_a_work_channel_only_allowed_users_talk_and_only_the_owner_answers_
       .posts()
       .some((m) => (m.text as string).includes("only with the people the owner allowed")),
   );
-  assert.equal(slackBridge.peek(`slack:${CHAN}:1800.1`), undefined);
+  assert.equal(slackBridge.outboxIfAny(`slack:${WORK_CHANNEL}:1800.1`), undefined);
 
-  const seats = lending(project, [spawn(async () => {})]);
+  const seats = answerSayWith(project, [startTask(async () => {})]);
   await feed(slackBridge, "events_api", {
     event: {
       type: "app_mention",
-      channel: CHAN,
+      channel: WORK_CHANNEL,
       user: MEMBER,
       ts: "1800.2",
       text: "<@U0BOT> fix the bug",
@@ -1268,7 +1272,7 @@ test("test_in_a_work_channel_only_allowed_users_talk_and_only_the_owner_answers_
   });
   assert.deepEqual(seats, ["member"]);
 
-  const threadChat = `slack:${CHAN}:1800.2`;
+  const threadChat = `slack:${WORK_CHANNEL}:1800.2`;
   const featureId = await project.orch.startFeature("work channel feature", { chat: threadChat });
   await project.orch.waitIdle();
   await settle(slackBridge);
@@ -1277,13 +1281,13 @@ test("test_in_a_work_channel_only_allowed_users_talk_and_only_the_owner_answers_
     type: "block_actions",
     user: { id: ME },
     trigger_id: "trig",
-    channel: { id: CHAN },
-    container: { channel_id: CHAN, message_ts: "t2", thread_ts: "1800.2" },
+    channel: { id: WORK_CHANNEL },
+    container: { channel_id: WORK_CHANNEL, message_ts: "t2", thread_ts: "1800.2" },
     message: { ts: "t2", thread_ts: "1800.2", text: "slip" },
     actions: [{ action_id: approve.action_id }],
   });
   assert.deepEqual(slackWeb.ephemerals().at(-1), {
-    channel: CHAN,
+    channel: WORK_CHANNEL,
     user: ME,
     text: OWNER_ONLY,
     thread_ts: "1800.2",
@@ -1298,8 +1302,8 @@ test("test_in_a_work_channel_only_allowed_users_talk_and_only_the_owner_answers_
   await feed(slackBridge, "interactive", {
     type: "block_actions",
     user: { id: GUEST },
-    channel: { id: CHAN },
-    container: { channel_id: CHAN, thread_ts: "1800.2" },
+    channel: { id: WORK_CHANNEL },
+    container: { channel_id: WORK_CHANNEL, thread_ts: "1800.2" },
     message: { ts: "t2", thread_ts: "1800.2" },
     actions: [{ action_id: "stop" }],
   });
@@ -1307,20 +1311,22 @@ test("test_in_a_work_channel_only_allowed_users_talk_and_only_the_owner_answers_
   await feed(slackBridge, "interactive", {
     type: "block_actions",
     user: { id: MEMBER },
-    channel: { id: CHAN },
-    container: { channel_id: CHAN, thread_ts: "1800.2" },
+    channel: { id: WORK_CHANNEL },
+    container: { channel_id: WORK_CHANNEL, thread_ts: "1800.2" },
     message: { ts: "t2", thread_ts: "1800.2" },
     actions: [{ action_id: "stop" }],
   });
   assert.equal(aborted, 1);
 
-  assert.ok((await slackBridge.command(`channel remove ${CHAN}`)).includes("no work channel yet"));
+  assert.ok(
+    (await slackBridge.command(`channel remove ${WORK_CHANNEL}`)).includes("no work channel yet"),
+  );
 });
 
 test("test_guest_limits_cap_concurrent_threads_and_images_and_pass_download_limit", async (context) => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
-  const long = spawn((signal) => sleep(60_000, signal));
+  const long = startTask((signal) => sleep(60_000, signal));
   context.after(() => long.abort());
   const seenImages: number[] = [];
   mock.method(project.lobby, "say", (_text: string, options?: { images?: unknown[] }) => {
@@ -1336,7 +1342,7 @@ test("test_guest_limits_cap_concurrent_threads_and_images_and_pass_download_limi
   await feed(slackBridge, "events_api", {
     event: {
       type: "app_mention",
-      channel: CHAN,
+      channel: WORK_CHANNEL,
       user: GUEST,
       ts: "1900.1",
       text: "<@U0BOT> look at these",
@@ -1350,14 +1356,14 @@ test("test_guest_limits_cap_concurrent_threads_and_images_and_pass_download_limi
   await feed(slackBridge, "events_api", {
     event: {
       type: "app_mention",
-      channel: CHAN,
+      channel: WORK_CHANNEL,
       user: GUEST,
       ts: "1900.2",
       text: "<@U0BOT> another question",
     },
   });
   assert.ok(slackWeb.posts().some((m) => (m.text as string).includes("one question at a time")));
-  assert.equal(slackBridge.peek(`slack:${CHAN}:1900.2`), undefined);
+  assert.equal(slackBridge.outboxIfAny(`slack:${WORK_CHANNEL}:1900.2`), undefined);
 });
 
 interface StreamedTurn {
@@ -1377,29 +1383,29 @@ async function streamedTurn(slackBridge: SlackProbe, chat: string): Promise<Stre
 const stopIn = (messageTs: string, thread_ts: string): Json => ({
   type: "block_actions",
   user: { id: ME },
-  channel: { id: CHAN },
-  container: { channel_id: CHAN, message_ts: messageTs, thread_ts },
+  channel: { id: WORK_CHANNEL },
+  container: { channel_id: WORK_CHANNEL, message_ts: messageTs, thread_ts },
   message: { ts: messageTs, thread_ts },
   actions: [{ action_id: "stop" }],
 });
 
 async function startAppendTheDeltaOnlyStopWithTheRestTheStopMessageGoesWhenTheStreamEnds(): Promise<void> {
   let now = 0;
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [slackBridge, slackWeb] = bridge(folder, project, [ME], { clock: () => now });
   slackWeb.streaming = true;
-  const threadChat = `slack:${CHAN}:2000.1`;
+  const threadChat = `slack:${WORK_CHANNEL}:2000.1`;
 
   mock.method(
     project.lobby,
     "say",
-    () => ({ done: false, abort: () => {} }) as unknown as Handle<void>,
+    () => ({ done: false, abort: () => {} }) as unknown as TaskHandle<void>,
   );
   await feed(slackBridge, "events_api", {
     event: {
       type: "app_mention",
-      channel: CHAN,
+      channel: WORK_CHANNEL,
       user: GUEST,
       ts: "2000.1",
       text: "<@U0BOT> stream this",
@@ -1413,7 +1419,7 @@ async function startAppendTheDeltaOnlyStopWithTheRestTheStopMessageGoesWhenTheSt
   const started = slackWeb.to("chat.startStream");
   assert.equal(started.length, 1);
   assert.deepEqual(started[0], {
-    channel: CHAN,
+    channel: WORK_CHANNEL,
     thread_ts: "2000.1",
     markdown_text: "Hello",
     recipient_user_id: GUEST,
@@ -1429,7 +1435,7 @@ async function startAppendTheDeltaOnlyStopWithTheRestTheStopMessageGoesWhenTheSt
   await slackBridge.flush(threadChat, out);
   assert.deepEqual(
     slackWeb.to("chat.appendStream"),
-    [{ channel: CHAN, ts: "s1", markdown_text: " world" }],
+    [{ channel: WORK_CHANNEL, ts: "s1", markdown_text: " world" }],
     "After 1.5s: appends only the delta",
   );
 
@@ -1439,7 +1445,7 @@ async function startAppendTheDeltaOnlyStopWithTheRestTheStopMessageGoesWhenTheSt
   await slackBridge.flush(threadChat, out);
   assert.deepEqual(
     slackWeb.to("chat.stopStream"),
-    [{ channel: CHAN, ts: "s1", markdown_text: "!" }],
+    [{ channel: WORK_CHANNEL, ts: "s1", markdown_text: "!" }],
     "Turn ends: finalizes with `chat.stopStream` carrying the remaining delta",
   );
   assert.equal(
@@ -1448,7 +1454,7 @@ async function startAppendTheDeltaOnlyStopWithTheRestTheStopMessageGoesWhenTheSt
     "its Stop message was the only post, and it is gone now the stream ended",
   );
   assert.deepEqual(slackWeb.to("chat.delete"), [
-    { channel: CHAN, ts: slackWeb.ts.get(slackWeb.posts()[0]) },
+    { channel: WORK_CHANNEL, ts: slackWeb.ts.get(slackWeb.posts()[0]) },
   ]);
 }
 
@@ -1467,7 +1473,7 @@ async function aStreamedTurnHasItsOwnStopMessageThatStopsItAndGoesWhenItEnds(): 
 
   out.turn = { done: true } as unknown as ChatOutbox["turn"];
   await slackBridge.flush(THREAD, out);
-  assert.deepEqual(slackWeb.to("chat.delete"), [{ channel: CHAN, ts: messageTs }]);
+  assert.deepEqual(slackWeb.to("chat.delete"), [{ channel: WORK_CHANNEL, ts: messageTs }]);
 }
 
 async function aStopMessageSlackWillNotDeleteLosesItsButtonInstead(): Promise<void> {
@@ -1497,7 +1503,7 @@ async function theStreamRunsWithoutItsStopButtonWhenThatMessageCannotBePosted():
   slackWeb.streaming = true;
   const call = slackWeb.call.bind(slackWeb);
   slackWeb.call = async (method: string, params?: Json): Promise<Json> => {
-    if (method === "chat.postMessage") throw new OperatingSystemError("Slack answered 500 down");
+    if (method === "chat.postMessage") throw new SystemFailureError("Slack answered 500 down");
     return call(method, params);
   };
   const out = slackBridge.box(THREAD);
@@ -1530,7 +1536,7 @@ test("test_native_streaming_starts_appends_and_stops_a_stream_with_its_own_stop_
 
 async function refusedFallsBackToChatUpdateWithAStopButtonAndTheRefusalIsRemembered(): Promise<void> {
   let now = 0;
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [slackBridge, slackWeb] = bridge(folder, project, [ME], { clock: () => now });
   slackWeb.failStream = "unknown_method";
@@ -1556,7 +1562,7 @@ async function refusedFallsBackToChatUpdateWithAStopButtonAndTheRefusalIsRemembe
 
 async function aStreamHittingTheNineMinuteCapSwitchesToChatUpdateWithoutDuplicating(): Promise<void> {
   let now = 0;
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [slackBridge, slackWeb] = bridge(folder, project, [ME], { clock: () => now });
   slackWeb.streaming = true;

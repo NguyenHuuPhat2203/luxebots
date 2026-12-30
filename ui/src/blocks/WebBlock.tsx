@@ -7,8 +7,8 @@ import {
   moreHead,
   splitLines,
   type ToolBlock,
-  target,
-  traceInput,
+  targetOf,
+  resultFacts,
 } from "../blocks.ts";
 import {
   BlockBody,
@@ -27,7 +27,7 @@ const MAX_SOURCES = 8;
 const SNIPPET_LINES = 3;
 const PAGE_FOLD_LINES = 12;
 
-type Source = NonNullable<ReturnType<typeof traceInput>["sources"]>[number];
+type Source = NonNullable<ReturnType<typeof resultFacts>["sources"]>[number];
 
 function Sources({ sources }: { sources: readonly Source[] }): ReactNode {
   return (
@@ -45,7 +45,7 @@ function Sources({ sources }: { sources: readonly Source[] }): ReactNode {
 }
 
 function headOfSearch(block: ToolBlock, sourceCount: number): ReactNode {
-  const query = target("WebSearch", argsOfBlock(block)) || block.use?.text || "";
+  const query = targetOf("WebSearch", argsOfBlock(block)) || block.use?.text || "";
   const parts = [`Web Search: ${query}`];
   if (block.result && sourceCount) {
     parts.push(`${sourceCount} ${sourceCount === 1 ? "source" : "sources"}`);
@@ -54,7 +54,7 @@ function headOfSearch(block: ToolBlock, sourceCount: number): ReactNode {
 }
 
 export function WebSearch({ b: block }: { b: ToolBlock }): ReactNode {
-  const sources = (traceInput(block.result).sources ?? []).slice(0, MAX_SOURCES);
+  const sources = (resultFacts(block.result).sources ?? []).slice(0, MAX_SOURCES);
   const text = block.result?.text ?? "";
   const lines = splitLines(text);
   const { shown, hidden, expand } = useFold(block.key, lines, SNIPPET_LINES);
@@ -79,7 +79,7 @@ export function WebSearch({ b: block }: { b: ToolBlock }): ReactNode {
 }
 
 function footOfFetch(block: ToolBlock): ReactNode {
-  const facts = traceInput(block.result);
+  const facts = resultFacts(block.result);
   const parts = [
     facts.httpStatus !== undefined && String(facts.httpStatus),
     facts.bytes !== undefined && formatBytes(facts.bytes),
@@ -89,12 +89,12 @@ function footOfFetch(block: ToolBlock): ReactNode {
 }
 
 export function WebFetch({ b: block }: { b: ToolBlock }): ReactNode {
-  const facts = traceInput(block.result);
+  const facts = resultFacts(block.result);
   const text = block.result?.text ?? "";
   const lines = splitLines(text);
   const { isOpen, shown, hidden, expand } = useFold(block.key, lines, PAGE_FOLD_LINES);
   const lost = isOpen ? (facts.totalLines ?? 0) - lines.length : 0;
-  const url = target("WebFetch", argsOfBlock(block)) || facts.url || block.use?.text || "";
+  const url = targetOf("WebFetch", argsOfBlock(block)) || facts.url || block.use?.text || "";
   return (
     <Frame state={block.state} head={`Fetch ${url}`} foot={footOfFetch(block)}>
       {block.state === "failed" ? (

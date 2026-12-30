@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GraphAuth, GraphError, graphGet } from "../src/mail/microsoft_graph.ts";
-import { OperatingSystemError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/compat.ts";
 import { tmpSecrets } from "./support/helpers.ts";
 
 async function withFetch(stub: typeof fetch, run: () => Promise<void>): Promise<void> {
@@ -19,7 +19,7 @@ test("test_graph_get_sends_the_token_and_says_what_went_wrong", async () => {
     (async () => {
       throw new Error("ECONNRESET");
     }) as unknown as typeof fetch,
-    () => assert.rejects(graphGet("https://graph.example/x", "t"), OperatingSystemError),
+    () => assert.rejects(graphGet("https://graph.example/x", "t"), SystemFailureError),
   );
   await withFetch((async () => new Response("", { status: 401 })) as unknown as typeof fetch, () =>
     assert.rejects(
@@ -65,7 +65,7 @@ async function graphAuthRetiredHandsOutNoTokenEvenOneItHolds(): Promise<void> {
     const port = new URL(query.get("redirect_uri") as string).port;
     await fetch(`http://127.0.0.1:${port}/?code=x&state=${query.get("state")}`);
   };
-  const auth = new GraphAuth(tmpSecrets(), "c", "t", { http, open });
+  const auth = new GraphAuth(tmpSecrets(), "c", "t", { fetchFn: http, openUrl: open });
   await auth.login();
   assert.equal(await auth.token(), "at");
   auth.retire();
@@ -84,7 +84,7 @@ test("test_graph_auth_login_says_why_it_ended_without_a_code", async () => {
     });
     await fetch(`${base}/?${why}`);
   };
-  const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: fetch, open });
+  const auth = new GraphAuth(tmpSecrets(), "c", "t", { fetchFn: fetch, openUrl: open });
   await assert.rejects(auth.login(), new GraphError("not signed in to Microsoft: no"));
   assert.deepEqual(strays, [404]);
   await graphAuthLoginThatGetsNoAnswerInTimeSaysSoNotToSignIn();
@@ -94,8 +94,8 @@ test("test_graph_auth_login_says_why_it_ended_without_a_code", async () => {
 
 async function graphAuthLoginThatGetsNoAnswerInTimeSaysSoNotToSignIn(): Promise<void> {
   const auth = new GraphAuth(tmpSecrets(), "c", "t", {
-    http: fetch,
-    open: async (): Promise<void> => {},
+    fetchFn: fetch,
+    openUrl: async (): Promise<void> => {},
     waitMs: 20,
   });
   await assert.rejects(
@@ -113,8 +113,8 @@ async function graphAuthSaysANetworkErrorAtTheTokenEndpoint(): Promise<void> {
     const port = new URL(query.get("redirect_uri") as string).port;
     await fetch(`http://127.0.0.1:${port}/?code=x&state=${query.get("state")}`);
   };
-  const auth = new GraphAuth(tmpSecrets(), "c", "t", { http, open });
-  await assert.rejects(auth.login(), OperatingSystemError);
+  const auth = new GraphAuth(tmpSecrets(), "c", "t", { fetchFn: http, openUrl: open });
+  await assert.rejects(auth.login(), SystemFailureError);
 }
 
 async function graphAuthSaysTheErrorOfARedirectThatHasNoDescription(): Promise<void> {
@@ -123,6 +123,6 @@ async function graphAuthSaysTheErrorOfARedirectThatHasNoDescription(): Promise<v
     const port = new URL(query.get("redirect_uri") as string).port;
     await fetch(`http://127.0.0.1:${port}/?state=${query.get("state")}&error=access_denied`);
   };
-  const auth = new GraphAuth(tmpSecrets(), "c", "t", { http: fetch, open });
+  const auth = new GraphAuth(tmpSecrets(), "c", "t", { fetchFn: fetch, openUrl: open });
   await assert.rejects(auth.login(), new GraphError("not signed in to Microsoft: access_denied"));
 }

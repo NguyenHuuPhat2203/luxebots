@@ -87,7 +87,7 @@ function onPointClick(element: Drawn, { onPick, edit }: ChartHandlers, click: Cl
     point.fullData?.type === "pie" && typeof pointNumber === "number"
       ? sliceOf(element, curveNumber, pointNumber, point.label)
       : null;
-  const colour = slice ? slice.colours[slice.n] : colourOf(element, curveNumber);
+  const colour = slice ? slice.colours[slice.slot] : colourOf(element, curveNumber);
   const { clientX, clientY } = click.event;
   const sides = {
     left: clientX - CLICK_REACH_PX,

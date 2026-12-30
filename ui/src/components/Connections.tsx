@@ -7,15 +7,19 @@ import McpCard from "./McpCard.tsx";
 import SecretsCard from "./SecretsCard.tsx";
 
 type ConnectionsProps = {
-  conns: BotConnections;
+  connections: BotConnections;
   reload: () => void;
   fetchInbox: () => void;
 };
 
-export default function Connections({ conns, reload, fetchInbox }: ConnectionsProps): ReactNode {
+export default function Connections({
+  connections,
+  reload,
+  fetchInbox,
+}: ConnectionsProps): ReactNode {
   return (
     <div className="tab">
-      {Object.values(conns).map((bot) => (
+      {Object.values(connections).map((bot) => (
         <AppCard key={bot.app} bot={bot} reload={reload} />
       ))}
       <InboxCard fetchInbox={fetchInbox} />

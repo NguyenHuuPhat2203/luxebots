@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import { readTable, type Table } from "../src/repo/tables.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const LOCAL_EXTRA_FIELD_BYTES: number = 4;
 
@@ -63,7 +63,7 @@ const BOOK = {
 };
 
 test("test_a_workbook_is_read_by_its_sheets_as_what_its_cells_hold", async () => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const file = path.join(dir, "book.xlsx");
   const unpackedFromAnotherWriter = ["xl/worksheets/two.xml"];
   writeFileSync(file, zip(BOOK, unpackedFromAnotherWriter));
@@ -138,7 +138,7 @@ const PYARROW_ZSTD_PARQUET: Buffer = Buffer.from(
 );
 
 test("test_a_parquet_file_is_read_where_the_page_is", async () => {
-  const file = path.join(tmpDir(), "t.parquet");
+  const file = path.join(temporaryFolder(), "t.parquet");
   writeFileSync(file, PYARROW_ZSTD_PARQUET);
   const all = (await readTable(file, 0, 10)) as Table;
   assert.deepEqual(all, {
@@ -157,7 +157,7 @@ test("test_a_parquet_file_is_read_where_the_page_is", async () => {
 });
 
 test("test_a_sqlite_file_is_read_by_its_tables_and_nothing_is_written_beside_it", async () => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const file = path.join(dir, "shop #1.db");
   const database = new DatabaseSync(file);
   database.exec(`PRAGMA journal_mode = WAL;

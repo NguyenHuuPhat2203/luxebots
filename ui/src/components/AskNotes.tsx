@@ -9,7 +9,7 @@ type AskNotesProps = {
   hint: string;
   failed?: string;
   busy?: boolean;
-  whole: boolean;
+  explainsWithoutNotes: boolean;
   onText: (id: string, text: string) => void;
   onDrop: (id: string) => void;
   onAdd: (() => void) | null;
@@ -21,7 +21,7 @@ export default function AskNotes({
   hint,
   failed,
   busy = false,
-  whole,
+  explainsWithoutNotes,
   onText,
   onDrop,
   onAdd,
@@ -39,7 +39,13 @@ export default function AskNotes({
         </ol>
       )}
       {failed && <p role="alert">{failed}</p>}
-      <SendRow notes={notes} isBusy={busy} whole={whole} onAdd={onAdd} onAsk={onAsk} />
+      <SendRow
+        notes={notes}
+        isBusy={busy}
+        explainsWithoutNotes={explainsWithoutNotes}
+        onAdd={onAdd}
+        onAsk={onAsk}
+      />
     </div>
   );
 }
@@ -89,12 +95,12 @@ function NoteItem({ note, pin, onText, onDrop }: NoteItemProps): ReactNode {
 type SendRowProps = {
   notes: readonly NoteRow[];
   isBusy: boolean;
-  whole: boolean;
+  explainsWithoutNotes: boolean;
   onAdd: (() => void) | null;
   onAsk: (intent: Intent, ids: readonly string[]) => void;
 };
 
-function SendRow({ notes, isBusy, whole, onAdd, onAsk }: SendRowProps): ReactNode {
+function SendRow({ notes, isBusy, explainsWithoutNotes, onAdd, onAsk }: SendRowProps): ReactNode {
   const written = notes.filter((note) => note.text.trim() !== "");
   const placedOrWritten = notes.filter((note) => note.placed || note.text.trim() !== "");
   const askWith = (intent: Intent, chosen: readonly NoteRow[]) => (): void =>
@@ -112,7 +118,7 @@ function SendRow({ notes, isBusy, whole, onAdd, onAsk }: SendRowProps): ReactNod
       <button
         type="button"
         title="Ask the agent what this shows, and why"
-        disabled={isBusy || (!whole && placedOrWritten.length === 0)}
+        disabled={isBusy || (!explainsWithoutNotes && placedOrWritten.length === 0)}
         onClick={askWith("explain", placedOrWritten)}
       >
         Explain

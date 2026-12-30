@@ -61,7 +61,7 @@ function useNotes(sending: MessageActions, { nav }: Workspace): Notes {
 
 export function useConversation(workspace: Workspace): Conversation {
   const { feed, nav, personal, status } = workspace;
-  const picked = useComposerPick(status?.copies ?? false);
+  const picked = useComposerPick(status?.canUseCopies ?? false);
   const { pick, mode, place } = picked;
   const view = useChatView(feed, nav.selected);
   const dock = useSlipDock(feed, nav.selected);

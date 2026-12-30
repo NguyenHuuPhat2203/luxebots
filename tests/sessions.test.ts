@@ -10,11 +10,11 @@ import {
 } from "../src/brains/sessions.ts";
 import { Role } from "../src/core/domain.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 test("test_a_session_store_keeps_each_chats_sessions_apart_clears_them_and_reads_the_old_keys_as_todays", () => {
   {
-    const file = path.join(tmpDir(), "sessions.json");
+    const file = path.join(temporaryFolder(), "sessions.json");
     writeFileSync(file, "{not json");
     assert.throws(
       () => new JsonSessionStore(file).get("f", Role.TECH_LEAD),
@@ -23,12 +23,12 @@ test("test_a_session_store_keeps_each_chats_sessions_apart_clears_them_and_reads
   }
 
   {
-    const store = new JsonSessionStore(path.join(tmpDir(), "none.json"));
+    const store = new JsonSessionStore(path.join(temporaryFolder(), "none.json"));
     assert.equal(store.get("f", Role.TECH_LEAD), null);
   }
 
   {
-    const file = path.join(tmpDir(), "sessions.json");
+    const file = path.join(temporaryFolder(), "sessions.json");
     const store = new JsonSessionStore(file);
     assert.equal(store.get("FEAT-1", Role.BUSINESS_ANALYST), null);
     store.set("FEAT-1", Role.BUSINESS_ANALYST, "abc");
@@ -37,7 +37,7 @@ test("test_a_session_store_keeps_each_chats_sessions_apart_clears_them_and_reads
   }
 
   {
-    const file = path.join(tmpDir(), "sessions.json");
+    const file = path.join(temporaryFolder(), "sessions.json");
     writeFileSync(
       file,
       JSON.stringify({
@@ -51,25 +51,25 @@ test("test_a_session_store_keeps_each_chats_sessions_apart_clears_them_and_reads
     assert.equal(store.get("", "department:hr"), "s-hr");
     assert.equal(store.get("web:1", "department:inbox"), "s-desk");
     assert.equal(store.get("f00d", Role.TECH_LEAD), "s-plan");
-    assert.deepEqual(store.open("web:1").sort(), ["department:inbox", "software-engineer"]);
-    assert.deepEqual(store.open(""), ["department:hr"]);
+    assert.deepEqual(store.openRoles("web:1").sort(), ["department:inbox", "software-engineer"]);
+    assert.deepEqual(store.openRoles(""), ["department:hr"]);
     store.clearAll("web:1");
-    assert.deepEqual(new JsonSessionStore(file).open("web:1"), []);
+    assert.deepEqual(new JsonSessionStore(file).openRoles("web:1"), []);
     assert.equal(new JsonSessionStore(file).get("", "department:hr"), "s-hr");
   }
 
   {
-    const file = path.join(tmpDir(), "sessions.json");
+    const file = path.join(temporaryFolder(), "sessions.json");
     for (const store of [new InMemorySessionStore(), new JsonSessionStore(file)]) {
       const kind = store.constructor.name;
-      assert.deepEqual(store.open("c1"), [], kind);
+      assert.deepEqual(store.openRoles("c1"), [], kind);
       store.set("c1", Role.TECH_LEAD, "a");
       store.set("c1", "department:hr", "b");
       store.set("c1", "empty", "");
       store.set("c10", Role.TECH_LEAD, "other chat");
       store.set("web:1", Role.SOFTWARE_ENGINEER, "colon in the channel");
-      assert.deepEqual(store.open("c1").sort(), ["department:hr", Role.TECH_LEAD], kind);
-      assert.deepEqual(store.open("web:1"), [Role.SOFTWARE_ENGINEER], kind);
+      assert.deepEqual(store.openRoles("c1").sort(), ["department:hr", Role.TECH_LEAD], kind);
+      assert.deepEqual(store.openRoles("web:1"), [Role.SOFTWARE_ENGINEER], kind);
       store.clear("c1", Role.TECH_LEAD);
       store.clear("c1", Role.TECH_LEAD);
       assert.equal(store.get("c1", Role.TECH_LEAD), null, kind);
@@ -101,7 +101,7 @@ test("test_a_session_store_keeps_each_chats_sessions_apart_clears_them_and_reads
 });
 
 test("test_a_json_session_store_sees_what_was_written_to_its_file_after_it_last_read_it", () => {
-  const file = path.join(tmpDir(), "sessions.json");
+  const file = path.join(temporaryFolder(), "sessions.json");
   const reader = new JsonSessionStore(file);
   assert.equal(reader.get("c1", Role.TECH_LEAD), null);
   new JsonSessionStore(file).set("c1", Role.TECH_LEAD, "first");

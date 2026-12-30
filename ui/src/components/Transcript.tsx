@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode, useCallback, useMemo, useRef } from "react";
-import { entries as toEntries, entryIndexByRowId, folded } from "../blocks.ts";
+import { entriesOf as toEntries, entryIndexByRowId, foldSteps } from "../blocks.ts";
 import { ExpandProvider, useExpandApi } from "../blocks/Frame.tsx";
-import { type ChatView, turnRunning } from "../feed.ts";
+import { type TranscriptView, turnRunning } from "../feed.ts";
 import { roleName } from "../format.ts";
 import type { Subscribe } from "../shared.tsx";
 import type { Marks } from "../steer_marks.ts";
@@ -14,22 +14,25 @@ import { Speaker } from "./TraceLine.tsx";
 import TranscriptRow, { type RowContext } from "./TranscriptRow.tsx";
 import "../styles/transcript.css";
 
-type TranscriptProps = Pick<ChatView, "items" | "steps" | "tasks" | "results" | "gateTexts"> & {
+type TranscriptProps = Pick<
+  TranscriptView,
+  "items" | "steps" | "tasks" | "results" | "gateTexts"
+> & {
   chat: string;
   subscribe: Subscribe;
   jump: { id: number } | null;
   onJumped: () => void;
   running: boolean;
   marks: Marks;
-  waiting: ReadonlySet<string>;
-  up: ReadonlySet<string>;
-  shown: boolean;
+  pendingSteerIds: ReadonlySet<string>;
+  openSlipIds: ReadonlySet<string>;
+  isPaneVisible: boolean;
   forking: Forking | null;
 };
 
 export default function Transcript(props: TranscriptProps): ReactNode {
   return (
-    <ExpandProvider on={props.shown}>
+    <ExpandProvider on={props.isPaneVisible}>
       <TranscriptBody {...props} />
     </ExpandProvider>
   );
@@ -63,8 +66,8 @@ function TranscriptBody({
   onJumped,
   running,
   marks,
-  waiting,
-  up: openSlipIds,
+  pendingSteerIds,
+  openSlipIds,
   forking,
 }: TranscriptProps): ReactNode {
   const log = useRef<HTMLDivElement>(null);
@@ -74,7 +77,7 @@ function TranscriptBody({
     () => toEntries(items, isLive, { tasks, results }),
     [items, isLive, tasks, results],
   );
-  const lines = useMemo(() => folded(entries), [entries]);
+  const lines = useMemo(() => foldSteps(entries), [entries]);
   const rowsById = useMemo(() => entryIndexByRowId(entries), [entries]);
   const plan = useMemo(() => planRows(lines), [lines]);
   const humans = useMemo(() => humanTicks(entries), [entries]);
@@ -94,7 +97,7 @@ function TranscriptBody({
     gateTexts,
     openSlipIds,
     marks,
-    waiting,
+    pendingSteerIds,
     forking: useStableForking(forking),
     isLive,
   };

@@ -11,7 +11,7 @@ import {
 import type { Connections, FeatureSummary, SlipMessage } from "../../../src/core/wire.ts";
 import type { EndedTurns } from "../desktop_alerts.ts";
 import {
-  ack,
+  withAcked,
   type BellItem,
   type BellOpen,
   type BellRow,
@@ -45,7 +45,7 @@ type BellProps = {
   selected: string;
   onChat: (chat: string) => void;
   onSlip: (id: string, chat: string | null) => void;
-  conns: Connections | null;
+  connections: Connections | null;
   setSheet: (tab: SettingsTab) => void;
   ended: EndedTurns;
   titles: Record<string, string>;
@@ -109,7 +109,7 @@ function openTarget(
   if (target.kind === "slip") onSlip(target.id, target.chat);
   else if (target.kind === "connections") setSheet("connections");
   else {
-    if (target.ack) setAcked(ack(acked, target.ack));
+    if (target.ack) setAcked(withAcked(acked, target.ack));
     if (target.chat !== null) onChat(target.chat);
   }
 }
@@ -121,7 +121,7 @@ function Bell({
   selected,
   onChat,
   onSlip,
-  conns,
+  connections,
   setSheet,
   ended,
   titles,
@@ -133,8 +133,8 @@ function Bell({
   const panel = usePanel({ newestNoteAt, selected, seen, markRead: markReadAt });
   useDismiss(panel.isOpen, box, panel.close);
   const rows = useMemo(
-    () => bellRows({ features, slips, notes, conns, seen, acked }),
-    [features, slips, notes, conns, seen, acked],
+    () => bellRows({ features, slips, notes, connections, seen, acked }),
+    [features, slips, notes, connections, seen, acked],
   );
   const open = (target: BellOpen): void =>
     openTarget(target, { onSlip, onChat, setSheet, seen, acked, setAcked });

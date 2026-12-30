@@ -6,12 +6,12 @@ import { test } from "node:test";
 import type { CanvasBody, ErdBody } from "../src/core/wire.ts";
 import { erd } from "../src/repo/erd.ts";
 import { shapeOf } from "../src/repo/sqlite.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
 async function drawn(sql: string): Promise<{ lines: string[]; keysOnly: boolean }> {
-  const file = path.join(tmpDir(), "t.db");
+  const file = path.join(temporaryFolder(), "t.db");
   const database = new DatabaseSync(file);
   database.exec(sql);
   database.close();
@@ -66,7 +66,7 @@ test("test_an_erd_of_too_many_columns_has_only_those_that_lead_somewhere", async
 
 test("test_the_erd_of_a_file_goes_on_the_canvas_of_its_chat_and_again_only_when_it_changed", async () => {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo);
   const database = new DatabaseSync(path.join(repo, "shop.db"));

@@ -1,5 +1,5 @@
 import { setBounded } from "./cache.ts";
-import { git } from "./repo.ts";
+import { gitOutput } from "./repo.ts";
 
 const MIN_SHARED_FRACTION = 0.5;
 const MIN_SHARED_COMMITS = 3;
@@ -13,11 +13,11 @@ interface FilePair {
   union: number;
 }
 
-export function coupled({ shared, union }: FilePair): boolean {
+export function isCoupled({ shared, union }: FilePair): boolean {
   return shared >= MIN_SHARED_COMMITS && shared >= MIN_SHARED_FRACTION * union;
 }
 
-export class Graph {
+export class CochangeGraph {
   private readonly commits: Map<string, number[]>;
 
   constructor(commits: Map<string, number[]>) {
@@ -85,14 +85,16 @@ function commitsPerFile(log: string): Map<string, number[]> {
   return commitsOf;
 }
 
-const graphs = new Map<string, { head: string; graph: Graph }>();
+const graphs = new Map<string, { head: string; graph: CochangeGraph }>();
 
-export async function cochange(cwd: string): Promise<Graph | null> {
-  const head = (await git(["rev-parse", "--verify", "-q", "HEAD"], cwd))?.toString("utf-8").trim();
+export async function cochange(cwd: string): Promise<CochangeGraph | null> {
+  const head = (await gitOutput(["rev-parse", "--verify", "-q", "HEAD"], cwd))
+    ?.toString("utf-8")
+    .trim();
   if (!head) return null;
   const cached = graphs.get(cwd);
   if (cached?.head === head) return cached.graph;
-  const log = await git(
+  const log = await gitOutput(
     [
       "log",
       "--no-merges",
@@ -106,7 +108,7 @@ export async function cochange(cwd: string): Promise<Graph | null> {
     cwd,
   );
   if (log === null) return null;
-  const graph = new Graph(commitsPerFile(log.toString("utf-8")));
+  const graph = new CochangeGraph(commitsPerFile(log.toString("utf-8")));
   setBounded(graphs, { key: cwd, value: { head, graph } }, MAX_CACHED_GRAPHS);
   return graph;
 }

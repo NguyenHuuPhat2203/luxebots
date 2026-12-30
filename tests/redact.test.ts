@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ibanValid, luhn, type RedactContext, Redactor, redact } from "../src/std/redact.ts";
+import {
+  isValidIban,
+  passesLuhn,
+  type RedactContext,
+  Redactor,
+  redact,
+} from "../src/std/redact.ts";
 
 const repeated = (count: number, unit: string = "a"): string => unit.repeat(count);
 const withLuhn = (prefix: string): string => {
   for (let digit = 0; digit < 10; digit++)
-    if (luhn(`${prefix}${digit}`)) return `${prefix}${digit}`;
+    if (passesLuhn(`${prefix}${digit}`)) return `${prefix}${digit}`;
   throw new Error("no check digit");
 };
 const same = (text: string, context: RedactContext = {}): string => redact(text, context).text;
@@ -229,10 +235,10 @@ test("test_cards_and_ibans_go_only_when_their_checks_pass", () => {
     ["a digit prefix does not hide the card", "order 12 4111 1111 1111 1111", "order 12 [card-1]"],
     ["inside a hash", "ab4111111111111111cd", "ab4111111111111111cd"],
   ]);
-  assert.equal(luhn("4111111111111111"), true);
-  assert.equal(luhn("4111111111111112"), false);
+  assert.equal(passesLuhn("4111111111111111"), true);
+  assert.equal(passesLuhn("4111111111111112"), false);
   const digits = "9999999999999995";
-  assert.equal(luhn(digits), true);
+  assert.equal(passesLuhn(digits), true);
   assert.equal(same(digits), digits);
   assert.equal(same("1234 5678 9012 3452"), "[card-1]");
   table([
@@ -244,8 +250,8 @@ test("test_cards_and_ibans_go_only_when_their_checks_pass", () => {
     ["too short", "GB82 WEST", "GB82 WEST"],
     ["words after it are not eaten", "GB82 WEST 1234 5698 7654 32 AND more", "[iban-1] AND more"],
   ]);
-  assert.equal(ibanValid("GB82WEST12345698765432"), true);
-  assert.equal(ibanValid("GB82WEST12345698765433"), false);
+  assert.equal(isValidIban("GB82WEST12345698765432"), true);
+  assert.equal(isValidIban("GB82WEST12345698765433"), false);
   for (const bad of [
     "",
     "GB82",
@@ -253,7 +259,7 @@ test("test_cards_and_ibans_go_only_when_their_checks_pass", () => {
     "GB82WEST1234569876543",
     `GB82${"W".repeat(31)}`,
   ]) {
-    assert.equal(ibanValid(bad), false, bad);
+    assert.equal(isValidIban(bad), false, bad);
   }
 });
 

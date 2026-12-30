@@ -276,17 +276,21 @@ function RetroCard({
       <ul className="card-list">
         {proposals.map(
           (proposal): ReactNode => (
-            <li key={proposal.n}>
+            <li key={proposal.number}>
               <span>
-                {proposal.n}. {proposal.kind}: {proposal.problem}
+                {proposal.number}. {proposal.kind}: {proposal.problem}
               </span>
               <small>
                 seen {proposal.seen} {proposal.seen === 1 ? "time" : "times"}
               </small>
               <small>{proposal.proposal}</small>
               <div>
-                <button type="button" disabled={isLocked} onClick={(): void => onApply(proposal.n)}>
-                  Apply {proposal.n}
+                <button
+                  type="button"
+                  disabled={isLocked}
+                  onClick={(): void => onApply(proposal.number)}
+                >
+                  Apply {proposal.number}
                 </button>
               </div>
             </li>

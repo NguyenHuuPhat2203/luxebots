@@ -5,7 +5,7 @@ import type { Intent } from "./ask_text.ts";
 import { type FigureNote, notesText, type Stack } from "./canvas_view.ts";
 import { changesOf } from "./chart_edits.ts";
 import type { Draft, Pic } from "./composer.ts";
-import { flatten } from "./components/MarkedPicture.tsx";
+import { flattenMarks } from "./components/MarkedPicture.tsx";
 import { chartPicture, markedPicture } from "./figure_pictures.ts";
 import { chartSpecOf, type FigureContent, marksIn, wordsOf } from "./useFigureContent.ts";
 import { type FigureNotes, moveDraft, saveDraft } from "./useFigureNotes.ts";
@@ -38,7 +38,7 @@ async function editOf(figure: FigureVersion, content: FigureContent): Promise<Fi
   if (figure.kind === "image") {
     const marks = marksIn(now);
     const under = content.src ?? figure.url;
-    return { marks, ...(marks.length > 0 ? { picture: await flatten(under, marks) } : {}) };
+    return { marks, ...(marks.length > 0 ? { picture: await flattenMarks(under, marks) } : {}) };
   }
   if (figure.kind !== "chart") {
     const words = wordsOf(now);

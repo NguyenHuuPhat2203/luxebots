@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  entries,
+  entriesOf,
   foldTasks,
   subagentRow,
   type TaskGroup,
@@ -12,7 +12,7 @@ import {
   todoRows,
   todosOf,
 } from "../../ui/src/blocks.ts";
-import { latestTool, subagents } from "../../ui/src/feed.ts";
+import { openStepOf, subagents } from "../../ui/src/feed.ts";
 import type { TraceMessage } from "../../ui/src/types.ts";
 
 let lastRowId = 0;
@@ -47,7 +47,7 @@ function group(call: TraceMessage, task?: TraceMessage, result?: TraceMessage): 
     tasks: new Map(task ? [[call.call as string, task]] : []),
     results: new Map(result ? [[call.call as string, result]] : []),
   };
-  const grouped = entries([call], true, liveTurn)[0];
+  const grouped = entriesOf([call], true, liveTurn)[0];
   assert.ok("blocks" in grouped && grouped.type === "tasks");
   return grouped;
 }
@@ -55,16 +55,16 @@ const row = (grouped: TaskGroup, steps: TraceMessage[] = [], now = 200_000, live
   subagentRow(grouped.blocks[0], steps, now, live);
 
 const fake = (name: string, state: TaskRow["state"]): TaskRow =>
-  ({ key: name, call: name, name, desc: "", state, tools: 0, text: "" }) as TaskRow;
+  ({ key: name, call: name, name, description: "", state, tools: 0, text: "" }) as TaskRow;
 
 test("test_the_steps_of_a_subagent_are_its_open_tool_calls_without_live_deltas", () => {
   function latestToolIsTheLastStepWithoutAResult(): void {
     const read = step("a", "s1", "Read");
     const search = step("a", "s2", "Grep");
-    assert.equal(latestTool([read, search])?.call, "s2");
-    assert.equal(latestTool([read, search, done("a", "s2")])?.call, "s1");
-    assert.equal(latestTool([read, done("a", "s1"), search, done("a", "s2")]), undefined);
-    assert.equal(latestTool([]), undefined);
+    assert.equal(openStepOf([read, search])?.call, "s2");
+    assert.equal(openStepOf([read, search, done("a", "s2")])?.call, "s1");
+    assert.equal(openStepOf([read, done("a", "s1"), search, done("a", "s2")]), undefined);
+    assert.equal(openStepOf([]), undefined);
   }
   latestToolIsTheLastStepWithoutAResult();
   function subagentStepsLeaveOutLiveDeltas(): void {
@@ -91,10 +91,10 @@ test("test_a_task_row_says_how_its_subagent_went_from_what_the_server_sent_and_t
     const fresh = { ...step("a", "s1", "Read", { file_path: "src/a.ts" }), at: 148 };
     const taskRow = row(group(call, progress), [fresh], 150_000);
     assert.equal(taskRow.name, "review");
-    assert.equal(taskRow.desc, "look at it");
+    assert.equal(taskRow.description, "look at it");
     assert.equal(taskRow.state, "running");
-    assert.deepEqual([taskRow.tools, taskRow.req, taskRow.tok], [7, 9, 32100]);
-    assert.equal(taskRow.ms, 50_000, "running: counted from the call");
+    assert.deepEqual([taskRow.tools, taskRow.requests, taskRow.tokens], [7, 9, 32100]);
+    assert.equal(taskRow.durationMs, 50_000, "running: counted from the call");
     assert.deepEqual(taskRow.tool, { name: "Read", target: "src/a.ts", ms: undefined });
     const slow = subagentRow(
       group(call, progress).blocks[0],
@@ -117,7 +117,7 @@ test("test_a_task_row_says_how_its_subagent_went_from_what_the_server_sent_and_t
       step("a", "s2", "Read"),
     ]);
     assert.equal(taskRow.state, "done");
-    assert.equal(taskRow.ms, 41_900);
+    assert.equal(taskRow.durationMs, 41_900);
     assert.equal(taskRow.tools, 3);
     assert.equal(taskRow.text, "all\nfine");
     assert.equal(taskRow.tool, undefined);
@@ -182,7 +182,7 @@ test("test_a_task_block_folds_to_its_failures_and_running_ones_and_its_head_and_
       start: number,
       ms: number,
       req?: number,
-    ): TaskRow => ({ ...fake(name, state), start, ms, req }) as TaskRow;
+    ): TaskRow => ({ ...fake(name, state), start, durationMs: ms, requests: req }) as TaskRow;
     const rows = [
       finished("a", "done", 100_000, 41_900, 5),
       finished("b", "failed", 100_000, 62_000, 7),

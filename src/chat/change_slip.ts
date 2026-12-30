@@ -1,4 +1,4 @@
-import { type CheckResult, text as checksText } from "../core/flow.ts";
+import { type CheckResult, checksText } from "../core/flow.ts";
 import type { ChangeData, CopyView } from "../core/wire.ts";
 
 export interface SlipView {

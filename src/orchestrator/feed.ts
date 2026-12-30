@@ -1,5 +1,5 @@
 import type { HarnessMemory, Memory } from "../memory/index.ts";
-import { By, type Decision, type Feature, Gate, title } from "./state.ts";
+import { type Decision, DecisionSource, type Feature, featureTitle, Gate } from "./state.ts";
 
 export interface FedSoFar {
   decisionCount: number;
@@ -12,7 +12,7 @@ function filesOfDecision(feature: Readonly<Feature>, taskId: string | null): str
   if (taskId === null) return [];
   const touched = feature.touched.get(taskId) ?? [];
   if (touched.length > 0) return [...touched];
-  return [...(feature.planned?.tasks.find((task) => task.id === taskId)?.files ?? [])];
+  return [...(feature.approvedPlan?.tasks.find((task) => task.id === taskId)?.files ?? [])];
 }
 
 export class MemoryFeed {
@@ -35,11 +35,11 @@ export class MemoryFeed {
   feed(feature: Readonly<Feature>, fed: FedSoFar): void {
     const { decisionCount, isPlanFed = false, isRenamed = false, shouldSettle = true } = fed;
     const harness: HarnessMemory = this.memory.harness;
-    const newPlan = isPlanFed ? null : feature.planned;
+    const newPlan = isPlanFed ? null : feature.approvedPlan;
     if (!isRenamed && newPlan === null && feature.decisions.length === decisionCount) return;
-    harness.feature(feature.id, title(feature), feature.request);
+    harness.recordFeature(feature.id, featureTitle(feature), feature.request);
     if (newPlan !== null) {
-      harness.planned(
+      harness.recordPlan(
         feature.id,
         newPlan.tasks.map((task) => [task.id, String(task.role), task.files]),
       );
@@ -56,19 +56,19 @@ export class MemoryFeed {
     shouldSettle: boolean,
   ): void {
     const harness: HarnessMemory = this.memory.harness;
-    const { gate, taskId, approved, by: answeredBy, reason } = decision;
+    const { gate, taskId, approved, passedBy: answeredBy, reason } = decision;
     const files = filesOfDecision(feature, taskId);
-    harness.decided(
+    harness.recordDecision(
       feature.id,
       index,
       { gate, task: taskId, approved, by: answeredBy, reason },
       files,
     );
     if (shouldSettle) {
-      harness.settle(feature.id, taskId, { approved, human: answeredBy === By.HUMAN });
+      harness.settle(feature.id, taskId, { approved, human: answeredBy === DecisionSource.HUMAN });
     }
     if (!approved || gate !== Gate.CHANGE || !taskId) return;
     const shipped = (feature.changes.get(taskId) ?? feature.shipped.get(taskId))?.files;
-    harness.changed(feature.id, taskId, shipped && shipped.length > 0 ? shipped : files);
+    harness.recordChangedFiles(feature.id, taskId, shipped && shipped.length > 0 ? shipped : files);
   }
 }

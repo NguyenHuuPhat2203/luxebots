@@ -21,7 +21,7 @@ type FigureViewProps = {
   others: readonly Stack[];
   titles: Readonly<Record<string, string>>;
   onOpen: (url: string) => void;
-  canvas: boolean;
+  isCanvas: boolean;
   views?: ReactNode;
   onChanged: () => void;
   onSend: (draft: Draft) => void;
@@ -56,7 +56,7 @@ type FigureModel = {
 };
 
 function useFigureModel(props: FigureViewProps): FigureModel {
-  const { stack, shown, canvas: isCanvas, onOpen, onChanged, onSend } = props;
+  const { stack, shown, isCanvas, onOpen, onChanged, onSend } = props;
   const { versions } = stack;
   const versionIndex = versions.findLastIndex((version) => version.url === shown);
   const figure = versions[versionIndex];
@@ -109,7 +109,7 @@ function FigureQuestions({ model }: { model: FigureModel }): ReactNode {
       })}
       failed={sender.failed}
       busy={isSendBlocked(model)}
-      whole
+      explainsWithoutNotes
       onText={(id: string, text: string): void =>
         notes.keep(notes.notes.map((note) => (note.id === id ? { ...note, text } : note)))
       }
@@ -126,7 +126,7 @@ function FigureQuestions({ model }: { model: FigureModel }): ReactNode {
 }
 
 export default function FigureView(props: FigureViewProps): ReactNode {
-  const { stack, others, titles, onOpen, canvas: isCanvas, views, onSend } = props;
+  const { stack, others, titles, onOpen, isCanvas, views, onSend } = props;
   const model = useFigureModel(props);
   const { figure, content, notes, tools, sender, root } = model;
   const [look, setLook] = useState<Look>(WHOLE);

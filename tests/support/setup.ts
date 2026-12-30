@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach } from "node:test";
-import { tmpDir } from "./helpers.ts";
+import { temporaryFolder } from "./helpers.ts";
 
 const STALE_TEMP_MS: number = 60 * 60_000;
 
@@ -32,7 +32,7 @@ function useOwnTempFolder(): void {
 }
 
 function isolateGitFromDeveloperCredentialsAndNetwork(): void {
-  const gitConfig = path.join(tmpDir(), "gitconfig");
+  const gitConfig = path.join(temporaryFolder(), "gitconfig");
   writeFileSync(
     gitConfig,
     "[user]\n\tname = Tester\n\temail = tester@local\n[init]\n\tdefaultBranch = main\n",
@@ -47,5 +47,5 @@ useOwnTempFolder();
 isolateGitFromDeveloperCredentialsAndNetwork();
 
 beforeEach(() => {
-  process.env.LUXEBOTS_HOME = tmpDir();
+  process.env.LUXEBOTS_HOME = temporaryFolder();
 });

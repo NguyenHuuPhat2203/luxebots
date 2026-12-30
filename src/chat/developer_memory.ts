@@ -41,9 +41,9 @@ export class DeveloperMemory {
     const words = task.instruction;
     const caller = new Caller("developer", {
       chat,
-      heard: (): string => (said ? said(chat) : words),
+      humanWords: (): string => (said ? said(chat) : words),
     });
-    const canWrite = policy.memory === "write" && !(kit?.readonly ?? false);
+    const canWrite = policy.memory === "write" && !(kit?.lendsNoWriters ?? false);
     const functions = [
       ...memoryTools(memory.agents, caller, canWrite, (line) => notify(chat, line)),
       ...search,

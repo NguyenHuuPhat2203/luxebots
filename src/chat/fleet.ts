@@ -1,11 +1,11 @@
 import type { BrainRequest, TraceEvent, TraceListener } from "../core/domain.ts";
 
-export type Standing = "running" | "done" | "failed" | "stopped";
+export type SubagentStanding = "running" | "done" | "failed" | "stopped";
 
-export interface Spawned {
+export interface SubagentView {
   readonly id: string;
   readonly description: string;
-  readonly standing: Standing;
+  readonly standing: SubagentStanding;
 }
 
 export interface TaskLine {
@@ -18,7 +18,7 @@ export type Stopped = "stopped" | "idle" | "unknown" | "over";
 
 interface SubagentRecord {
   description: string;
-  ended?: Standing;
+  ended?: SubagentStanding;
 }
 
 type RunControl = NonNullable<Parameters<NonNullable<BrainRequest["onControl"]>>[0]>;
@@ -31,7 +31,7 @@ interface TaskInput {
 
 const SUBAGENT_TASK_TYPE: string = "local_agent";
 
-const ENDED_BY_STATUS: Readonly<Record<string, Standing>> = {
+const ENDED_BY_STATUS: Readonly<Record<string, SubagentStanding>> = {
   completed: "done",
   failed: "failed",
   killed: "stopped",
@@ -108,7 +108,7 @@ export class Fleet {
     };
   }
 
-  list(channel: string): Spawned[] {
+  list(channel: string): SubagentView[] {
     const isRunning = this.controls.has(channel);
     return [...this.restoredRecordsOf(channel)].map(([id, { description, ended }]) => ({
       id,
@@ -117,7 +117,7 @@ export class Fleet {
     }));
   }
 
-  find(channel: string, id: string): Spawned | null {
+  find(channel: string, id: string): SubagentView | null {
     return this.list(channel).find((spawned) => spawned.id === id) ?? null;
   }
 

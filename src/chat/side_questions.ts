@@ -63,7 +63,7 @@ export class SideQuestions {
       const done = await agent.run(task, undefined, signal);
       await human.aside(
         chat,
-        `btw: ${question}\n\n${done.output}\n\n($${decimals(done.cost, COST_DECIMALS)})`,
+        `btw: ${question}\n\n${done.output}\n\n($${decimals(done.costUsd, COST_DECIMALS)})`,
       );
     } catch (error) {
       if (isAbort(error)) throw error;

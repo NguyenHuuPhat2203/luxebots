@@ -12,13 +12,19 @@ import { Memory } from "../src/memory/index.ts";
 import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { EventKind, newEvent, State } from "../src/orchestrator/state.ts";
-import { EventStore, Links } from "../src/orchestrator/store.ts";
+import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
 import { Routines } from "../src/reports/routines.ts";
 import { routineCommand } from "../src/server/commands/inbox.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
-import { lobbyDeps, personalApp, startServer, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
+import {
+  lobbyDependencies,
+  personalApp,
+  startServer,
+  temporaryFolder,
+  WEB_OWNER_CALL,
+} from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -47,34 +53,34 @@ async function typed(project: Project, text: string): Promise<string> {
 }
 
 function orchOn(brain: FakeBrain, store = new EventStore()): [Orchestrator, Settings] {
-  const deps = lobbyDeps();
+  const deps = lobbyDependencies();
   const orch = new Orchestrator(
     store,
     brain,
     new InMemorySessionStore(),
     new FakeHumans(),
     {},
-    { ...deps, links: new Links() },
+    { ...deps, links: new FeatureChats() },
   );
   return [orch, deps.settings];
 }
 
 test("test_the_flow_switch_is_off_by_default_round_trips_and_settings_flows_takes_on_or_off", async () => {
   {
-    const settings = new Settings(path.join(tmpDir(), "s", "settings.json"));
+    const settings = new Settings(path.join(temporaryFolder(), "s", "settings.json"));
     assert.equal(settings.flowsOn(), false);
     settings.setFlows(true);
     assert.equal(settings.flowsOn(), true);
-    assert.equal(new Settings(path.join(tmpDir(), "s", "settings.json")).flowsOn(), false);
+    assert.equal(new Settings(path.join(temporaryFolder(), "s", "settings.json")).flowsOn(), false);
     assert.ok(settings.describe().endsWith("flows: feature flow on"));
-    settings.set("coder", "sonnet");
+    settings.setRoleModel("coder", "sonnet");
     assert.equal(settings.flowsOn(), true);
     settings.setFlows(false);
     assert.equal(settings.flowsOn(), false);
     assert.equal(settings.role("flows").model, null, "the key is no role's");
   }
   {
-    const project = personalApp(tmpDir(), new FakeBrain()).project;
+    const project = personalApp(temporaryFolder(), new FakeBrain()).project;
     assert.match(await typed(project, "/settings flows off"), /flows: feature flow off$/);
     assert.equal(project.settings.flowsOn(), false);
     assert.match(await typed(project, "/settings flows on"), /flows: feature flow on$/);
@@ -94,7 +100,7 @@ test("test_while_the_flow_is_off_the_router_start_feature_decide_and_the_flow_co
       newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE }),
       spec(),
     );
-    const project = personalApp(tmpDir(), brain).project;
+    const project = personalApp(temporaryFolder(), brain).project;
     project.settings.setFlows(false);
     await project.lobby.say("build a login API", { chat: "web:1" }).promise;
     await project.orch.waitIdle();
@@ -132,7 +138,7 @@ test("test_while_the_flow_is_off_the_router_start_feature_decide_and_the_flow_co
     assert.ok(note);
   }
   {
-    const project = personalApp(tmpDir(), new FakeBrain()).project;
+    const project = personalApp(temporaryFolder(), new FakeBrain()).project;
     project.settings.setFlows(false);
     for (const line of [
       "/flow",
@@ -183,7 +189,7 @@ test("test_nothing_starts_while_the_flow_is_off_and_turning_it_on_picks_up_cut_o
     assert.equal(orch.feature("F1").state, State.SPEC_GATE);
   }
   {
-    const repo = realpathSync.native(tmpDir());
+    const repo = realpathSync.native(temporaryFolder());
     mkdirSync(repo, { recursive: true });
     const state = projectDir(repo);
     mkdirSync(state, { recursive: true });
@@ -192,7 +198,7 @@ test("test_nothing_starts_while_the_flow_is_off_and_turning_it_on_picks_up_cut_o
       newEvent("F1", EventKind.REQUESTED, { request: "r" }),
     );
     const brain = new FakeBrain(spec());
-    const { project } = personalApp(tmpDir(), brain, { repo });
+    const { project } = personalApp(temporaryFolder(), brain, { repo });
     project.settings.setFlows(false);
     await typed(project, "/settings flows off");
     assert.equal(brain.requests.length, 0);
@@ -204,17 +210,17 @@ test("test_nothing_starts_while_the_flow_is_off_and_turning_it_on_picks_up_cut_o
   {
     const store = new EventStore();
     store.append(newEvent("F1", EventKind.REQUESTED, { request: "r" }));
-    const memory = new Memory(path.join(tmpDir(), "memory.db"), null);
-    const deps = { ...lobbyDeps(), memory };
+    const memory = new Memory(path.join(temporaryFolder(), "memory.db"), null);
+    const deps = { ...lobbyDependencies(), memory };
     const orch = new Orchestrator(
       store,
       new FakeBrain(spec(), spec()),
       new InMemorySessionStore(),
       new FakeHumans(),
       {},
-      { ...deps, links: new Links() },
+      { ...deps, links: new FeatureChats() },
     );
-    const replayed = mock.method(memory.harness, "feature");
+    const replayed = mock.method(memory.harness, "recordFeature");
     await orch.resume();
     await orch.waitIdle();
     const first = replayed.mock.callCount();
@@ -226,13 +232,13 @@ test("test_nothing_starts_while_the_flow_is_off_and_turning_it_on_picks_up_cut_o
 
 test("test_a_cleanup_routine_is_refused_and_the_features_route_hides_old_features_while_the_flow_is_off", async () => {
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const brain = new FakeBrain();
     const notes: string[] = [];
     const [orch, settings] = orchOn(brain);
     const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
       memory: null,
-      links: new Links(),
+      links: new FeatureChats(),
       notify: (note: string): number => notes.push(note),
     });
     settings.setFlows(false);
@@ -252,7 +258,7 @@ test("test_a_cleanup_routine_is_refused_and_the_features_route_hides_old_feature
   }
   {
     const brain = new FakeBrain(spec());
-    const { app, project } = personalApp(tmpDir(), brain);
+    const { app, project } = personalApp(temporaryFolder(), brain);
     const server = await startServer(app);
     try {
       await project.orch.startFeature("r");
@@ -320,18 +326,18 @@ async function until(what: string, ok: () => boolean): Promise<void> {
 interface FrozenRun {
   orch: Orchestrator;
   human: FakeHumans;
-  settings: ReturnType<typeof lobbyDeps>["settings"];
+  settings: ReturnType<typeof lobbyDependencies>["settings"];
   seen: (mark: string) => boolean;
 }
 
 async function frozenWhileRunning(brain: Parallel, red: boolean): Promise<FrozenRun> {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   if (red) {
     mkdirSync(path.join(tmp, ".luxebots"), { recursive: true });
     const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "process.exit(1)"]);
     writeFileSync(path.join(tmp, CHECKS_FILE), `[checks.tests]\nrun = ${argv}\n`, "utf-8");
   }
-  const deps = lobbyDeps();
+  const deps = lobbyDependencies();
   const human = new FakeHumans();
   const orch = new Orchestrator(
     new EventStore(),
@@ -339,7 +345,7 @@ async function frozenWhileRunning(brain: Parallel, red: boolean): Promise<Frozen
     new InMemorySessionStore(),
     human,
     Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
-    { ...deps, links: new Links() },
+    { ...deps, links: new FeatureChats() },
   );
   const req = { request: "r", bypass: true, model: null, effort: null };
   const seen = (mark: string): boolean => brain.requests.some((r) => r.instruction.includes(mark));

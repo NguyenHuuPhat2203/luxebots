@@ -2,16 +2,16 @@ import { useEffect, useMemo } from "react";
 import type { FeatureSummary } from "../../src/core/wire.ts";
 import { unasked } from "./chat_list";
 import { latestTodos, sentLines, showProgress } from "./dock";
-import { chatView, ownedFeatures } from "./feed";
+import { readTranscriptView, ownedFeatures } from "./feed";
 import { agentsOf, type JobRow, jobRows } from "./job_rows";
 import { FEEDS } from "./types";
 import type { Feed } from "./useFeed";
 import { useStableList } from "./useStableList";
 
-type Reading = ReturnType<typeof chatView>;
+type Reading = ReturnType<typeof readTranscriptView>;
 
 export type ChatPaneView = Reading & {
-  fids: ReturnType<typeof ownedFeatures>;
+  ownedFeatureIds: ReturnType<typeof ownedFeatures>;
   turnRuns: boolean;
   rows: JobRow[];
   agentCount: number;
@@ -58,26 +58,29 @@ function standingOf(feed: Feed, selected: string, items: Reading["items"]): Stan
 }
 
 export function useChatView(feed: Feed, selected: string): ChatPaneView {
-  const { features, msgs, turns, load, refreshSlips } = feed;
+  const { features, messages, turns, load, refreshSlips } = feed;
   useEffect(() => {
     load(selected);
     void refreshSlips();
   }, [selected, load, refreshSlips]);
-  const fids = useStableList(
+  const ownedFeatureIds = useStableList(
     useMemo(() => ownedFeatures(features, selected), [features, selected]),
   );
-  useEffect(() => fids.forEach(load), [fids, load]);
-  const view = useMemo(() => chatView(msgs, features, selected), [msgs, features, selected]);
+  useEffect(() => ownedFeatureIds.forEach(load), [ownedFeatureIds, load]);
+  const view = useMemo(
+    () => readTranscriptView(messages, features, selected),
+    [messages, features, selected],
+  );
   const turnRuns = turns.running.has(selected);
   const { rows, agentCount } = useWork(feed, selected, view);
-  const todos = useMemo(() => latestTodos(msgs, selected), [msgs, selected]);
-  const history = useStableList(useMemo(() => sentLines(msgs, selected), [msgs, selected]));
+  const todos = useMemo(() => latestTodos(messages, selected), [messages, selected]);
+  const history = useStableList(useMemo(() => sentLines(messages, selected), [messages, selected]));
   const progress = todos && showProgress(todos, turnRuns) ? todos : null;
   const { feature, toStart, fresh } = standingOf(feed, selected, view.items);
   return useMemo(
     () => ({
       ...view,
-      fids,
+      ownedFeatureIds,
       turnRuns,
       rows,
       agentCount,
@@ -87,6 +90,6 @@ export function useChatView(feed: Feed, selected: string): ChatPaneView {
       toStart,
       fresh,
     }),
-    [view, fids, turnRuns, rows, agentCount, history, progress, feature, toStart, fresh],
+    [view, ownedFeatureIds, turnRuns, rows, agentCount, history, progress, feature, toStart, fresh],
   );
 }

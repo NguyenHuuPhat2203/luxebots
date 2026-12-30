@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { colorFor } from "./colors.ts";
+import { colorOf } from "./colors.ts";
 import {
   DESK_POSITIONS,
   type DeskSpot,
@@ -117,7 +117,7 @@ type DeskProps = { readonly lid: THREE.MeshLambertMaterial; readonly book: THREE
 
 function addDesk({ scene, kit }: OfficeBuild, { x, z }: FloorPoint, name: string): DeskProps {
   const desk = addGroup(scene, [x, 0, z]);
-  const color = colorFor(name);
+  const color = colorOf(name);
   const lid = kit.privateMaterial("#cdd6df");
   kit.box(desk, [1.9, 0.08, 0.95], [0, 0.78, 0], "#ffffff", 0.04);
   for (const side of SIDES)

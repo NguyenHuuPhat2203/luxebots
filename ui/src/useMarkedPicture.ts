@@ -9,8 +9,8 @@ import {
 } from "react";
 import type { FigureMark } from "../../src/core/wire.ts";
 import { type Look, panned, type Size, type Spot, toBox, toSpot, zoomed } from "./canvas_view.ts";
-import type { StageEdit } from "./components/MarkedPicture.tsx";
-import { begun, grown, shifted, slight } from "./picture_marks.ts";
+import type { MarkEdit } from "./components/MarkedPicture.tsx";
+import { startMark, extendMark, moveMark, isAccidentalMark } from "./picture_marks.ts";
 
 const WHEEL_ZOOM_RATE = 0.0015;
 const CLICK_TOLERANCE_PX = 4;
@@ -30,7 +30,7 @@ export function useFrameSize(host: RefObject<HTMLDivElement | null>): Size | nul
     const element = host.current;
     if (!element) return;
     const resizeObserver = new ResizeObserver((): void =>
-      setFrame({ w: element.clientWidth, h: element.clientHeight }),
+      setFrame({ width: element.clientWidth, height: element.clientHeight }),
     );
     resizeObserver.observe(element);
     return (): void => resizeObserver.disconnect();
@@ -106,7 +106,7 @@ export type GestureOptions = {
   host: RefObject<HTMLDivElement | null>;
   view: View;
   setLook: SetLook;
-  edit: StageEdit | undefined;
+  edit: MarkEdit | undefined;
   onSpot: ((spot: Spot) => void) | null;
 };
 
@@ -128,21 +128,21 @@ function begin(event: ReactPointerEvent<HTMLDivElement>, options: GestureOptions
   const from = edit && view.frame && view.picture ? spotAt(host.current, event, view) : null;
   const pen = edit?.pen ?? null;
   const part = pen ? null : (target.closest("[data-part]")?.getAttribute("data-part") ?? null);
-  const mark = pen && from ? begun(pen, from) : null;
+  const mark = pen && from ? startMark(pen, from) : null;
   return { x: event.clientX, y: event.clientY, moved: false, part, mark, from };
 }
 
 function dragDrawing(gesture: Gesture, event: ReactPointerEvent, context: Context): boolean {
   const { edit, host, view, setPreview } = context;
   if (edit && gesture.mark) {
-    gesture.mark = grown(gesture.mark, spotAt(host.current, event, view));
+    gesture.mark = extendMark(gesture.mark, spotAt(host.current, event, view));
     setPreview({ index: edit.marks.length, mark: gesture.mark });
     return true;
   }
   if (edit && gesture.from && isMarkPart(gesture.part)) {
     const index = markIndexOf(gesture.part);
     const spot = spotAt(host.current, event, view);
-    const mark = shifted(edit.marks[index], spot.x - gesture.from.x, spot.y - gesture.from.y);
+    const mark = moveMark(edit.marks[index], spot.x - gesture.from.x, spot.y - gesture.from.y);
     setPreview({ index, mark });
     return true;
   }
@@ -151,7 +151,7 @@ function dragDrawing(gesture: Gesture, event: ReactPointerEvent, context: Contex
 
 function finishDrawing(gesture: Gesture, event: ReactPointerEvent, context: Context): void {
   const { edit, picture } = context;
-  if (!edit || !gesture.mark || slight(gesture.mark, picture)) return;
+  if (!edit || !gesture.mark || isAccidentalMark(gesture.mark, picture)) return;
   const index = edit.marks.length;
   edit.onMarks([...edit.marks, gesture.mark], `drawn ${index}`);
   if (gesture.mark.k !== "text") return;

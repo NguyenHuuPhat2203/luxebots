@@ -5,12 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { SummaryBody } from "../src/core/wire.ts";
 import { summaryOf } from "../src/repo/summary.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const never: AbortSignal = new AbortController().signal;
 
 async function csv(text: string, signal: AbortSignal = never): Promise<SummaryBody> {
-  const file = path.join(tmpDir(), "t.csv");
+  const file = path.join(temporaryFolder(), "t.csv");
   writeFileSync(file, text);
   const summary = await summaryOf(file, "", signal);
   assert.ok(typeof summary !== "string", String(summary));
@@ -39,13 +39,13 @@ test("test_each_column_is_told_by_what_most_of_its_cells_are_and_the_odd_ones_ar
   assert.equal(total, 20);
   const [num, day, where, thousands, comma, none] = columns;
   assert.deepEqual(
-    [num.kind, num.empty, num.odd, num.distinct, num.low, num.high],
+    [num.kind, num.empty, num.unparsable, num.distinct, num.minimum, num.maximum],
     ["number", 1, 1, 19, "-10.50", "9.50"],
     "numbers are ranged by value, not by their letters",
   );
-  assert.deepEqual([day.kind, day.low, day.high], ["date", "2026-01-01", "2026-01-20"]);
-  assert.deepEqual([where.kind, where.distinct, where.top], ["text", 2, "North"]);
-  assert.deepEqual([thousands.kind, thousands.high], ["number", "1,019"]);
+  assert.deepEqual([day.kind, day.minimum, day.maximum], ["date", "2026-01-01", "2026-01-20"]);
+  assert.deepEqual([where.kind, where.distinct, where.mostCommon], ["text", 2, "North"]);
+  assert.deepEqual([thousands.kind, thousands.maximum], ["number", "1,019"]);
   assert.equal(comma.kind, "text", "1,5 may be 1.5 or 15: nobody can tell");
   assert.deepEqual([none.kind, none.empty], ["empty", 20]);
 });
@@ -65,7 +65,7 @@ test("test_short_and_long_rows_a_header_alone_and_a_reader_who_left", async () =
 });
 
 test("test_a_table_of_a_database_is_counted_as_its_file_of_text_would_be", async () => {
-  const file = path.join(tmpDir(), "shop.db");
+  const file = path.join(temporaryFolder(), "shop.db");
   const database = new DatabaseSync(file);
   database.exec("CREATE TABLE empty(x); CREATE TABLE sales(id INTEGER, city TEXT, big INTEGER)");
   const insert = database.prepare("INSERT INTO sales VALUES (?, ?, ?)");
@@ -84,7 +84,7 @@ test("test_a_table_of_a_database_is_counted_as_its_file_of_text_would_be", async
     ],
   );
   assert.equal(
-    summary.columns[2].low,
+    summary.columns[2].minimum,
     String(2n ** 60n),
     "as it is stored, past what a number holds",
   );

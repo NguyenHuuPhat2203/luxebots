@@ -4,7 +4,7 @@ import type { CommandRow } from "../../../src/core/wire.ts";
 type PaletteProps = {
   id: string;
   hits: readonly CommandRow[];
-  cur: number;
+  activeIndex: number;
   pick: (command: string) => void;
 };
 
@@ -33,7 +33,7 @@ function PaletteOption({ elementId, row, isActive, pick }: PaletteOptionProps): 
   );
 }
 
-export default function Palette({ id, hits, cur: activeIndex, pick }: PaletteProps): ReactNode {
+export default function Palette({ id, hits, activeIndex, pick }: PaletteProps): ReactNode {
   const listProps = { role: "listbox", id };
   return (
     <ul className="palette" {...listProps}>

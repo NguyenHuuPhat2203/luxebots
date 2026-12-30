@@ -16,13 +16,13 @@ import type { NoteVersion } from "./wire.ts";
 
 const VERSIONS_KEPT_PER_NOTE: number = 50;
 
-export const OUTSIDE: string = "changed outside the panel";
+export const CHANGED_OUTSIDE: string = "changed outside the panel";
 
 export function isNoteName(name: string): boolean {
   return /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$/.test(name);
 }
 
-export function hash(text: string): string {
+export function noteHash(text: string): string {
   return sha256Hex(text);
 }
 
@@ -90,7 +90,7 @@ export class NotesJournal {
   restore(name: string, versionNumber: number): boolean {
     const version = this.versions.get(name)?.find((entry) => entry.n === versionNumber);
     if (version === undefined) return false;
-    this.look(name, OUTSIDE);
+    this.look(name, CHANGED_OUTSIDE);
     this.put(name, version.before, "you");
     return true;
   }
@@ -123,10 +123,10 @@ export class NotesJournal {
   }
 
   private holds(name: string, base: string | null): boolean {
-    this.look(name, OUTSIDE);
+    this.look(name, CHANGED_OUTSIDE);
     const text = this.text(name);
     if (base === null) return text === null;
-    return text !== null && hash(text) === base;
+    return text !== null && noteHash(text) === base;
   }
 
   private path(name: string): string {

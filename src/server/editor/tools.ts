@@ -50,7 +50,7 @@ export interface OutCall {
   arguments: string;
 }
 
-export class Bridge {
+export class EditorCallRelay {
   private out: OutCall[] = [];
   private lastCallAtMs: number = 0;
   private readonly pending: Map<string, (text: string) => void> = new Map();
@@ -84,7 +84,11 @@ export class Bridge {
   }
 }
 
-export const ASK: Toolkit = new Toolkit([], { Edit: [], Write: [], Bash: [] }, { readonly: true });
+export const ASK_MODE_TOOLKIT: Toolkit = new Toolkit(
+  [],
+  { Edit: [], Write: [], Bash: [] },
+  { readonly: true },
+);
 
 export const NO_TOOLS: Toolkit = new Toolkit(
   [],
@@ -150,22 +154,22 @@ function lendableFunctions(tools: readonly ToolDef[]): Map<string, EditorFunctio
   return lendable;
 }
 
-export function toolkit(
-  bridge: Bridge,
+export function toolkitFor(
+  bridge: EditorCallRelay,
   tools: readonly ToolDef[],
   mode: EditorTools,
 ): Toolkit | null {
   if (mode === "native") return null;
   const offered: Map<string, EditorFunction> = lendableFunctions(tools);
-  if (offered.size === 0) return ASK;
+  if (offered.size === 0) return ASK_MODE_TOOLKIT;
   if (mode === "mcp") return passthroughKit(bridge, offered);
   if (offered.has("replace_string_in_file") && offered.has("create_file")) {
     return wrappedKit(bridge, offered);
   }
-  return ASK;
+  return ASK_MODE_TOOLKIT;
 }
 
-function passthroughKit(bridge: Bridge, offered: Map<string, EditorFunction>): Toolkit {
+function passthroughKit(bridge: EditorCallRelay, offered: Map<string, EditorFunction>): Toolkit {
   const functions: HarnessTool[] = [...offered.values()].map(
     (lent: EditorFunction): HarnessTool => passthrough(bridge, lent),
   );
@@ -178,7 +182,7 @@ function passthroughKit(bridge: Bridge, offered: Map<string, EditorFunction>): T
   return new Toolkit(functions, swap);
 }
 
-function passthrough(bridge: Bridge, lent: EditorFunction): HarnessTool {
+function passthrough(bridge: EditorCallRelay, lent: EditorFunction): HarnessTool {
   const name: string = lent.name;
   return newHarnessTool({
     name,
@@ -215,7 +219,7 @@ interface Replacement {
   newString: string;
 }
 
-function replaceInFile(bridge: Bridge, replacement: Replacement): Promise<string> {
+function replaceInFile(bridge: EditorCallRelay, replacement: Replacement): Promise<string> {
   const { file, oldString, newString } = replacement;
   return bridge.call("replace_string_in_file", {
     filePath: path.normalize(file),
@@ -224,7 +228,7 @@ function replaceInFile(bridge: Bridge, replacement: Replacement): Promise<string
   });
 }
 
-function editTool(bridge: Bridge): HarnessTool {
+function editTool(bridge: EditorCallRelay): HarnessTool {
   const handler = (args: ToolArguments): Promise<string> => {
     const file: string = String(args.file_path ?? "");
     const oldString: string = String(args.old_string ?? "");
@@ -243,7 +247,7 @@ function editTool(bridge: Bridge): HarnessTool {
   });
 }
 
-function writeTool(bridge: Bridge): HarnessTool {
+function writeTool(bridge: EditorCallRelay): HarnessTool {
   const handler = (args: ToolArguments): Promise<string> => {
     const file: string = String(args.file_path ?? "");
     const content: string = String(args.content ?? "");
@@ -260,7 +264,7 @@ function writeTool(bridge: Bridge): HarnessTool {
   });
 }
 
-function wrappedKit(bridge: Bridge, offered: Map<string, EditorFunction>): Toolkit {
+function wrappedKit(bridge: EditorCallRelay, offered: Map<string, EditorFunction>): Toolkit {
   const terminalTools: HarnessTool[] = STANDS_IN.Bash.flatMap((name: string): HarnessTool[] => {
     const lent: EditorFunction | undefined = offered.get(name);
     return lent ? [passthrough(bridge, lent)] : [];

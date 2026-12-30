@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { HarnessTool } from "../src/core/domain.ts";
 import { Caller, Memory, NOTHING_RECALLED } from "../src/memory/index.ts";
 import { memoryTools } from "../src/memory/tools.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 function query(tmp: string, sql: string, ...parameters: (string | number)[]): unknown[][] {
   const database = new DatabaseSync(path.join(tmp, "memory.db"));
@@ -39,7 +39,7 @@ function rows(
 }
 
 test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", async () => {
-  const memory = graph(tmpDir());
+  const memory = graph(temporaryFolder());
   const first = memory.agents.remember(DEVELOPER, {
     text: "LIMIT is 10",
     kind: "project",
@@ -56,7 +56,11 @@ test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", asy
   assert.equal(wrong.id, null);
   assert.equal(wrong.done, false);
   assert.ok(wrong.text.startsWith("error: kind"));
-  const writer = new Caller("software-engineer", { feature: FEATURE_A, task: "t1", gated: true });
+  const writer = new Caller("software-engineer", {
+    feature: FEATURE_A,
+    task: "t1",
+    writesWaitForGate: true,
+  });
   const requested = memory.agents.forget(writer, 1, "moved");
   assert.deepEqual(requested, {
     id: 1,
@@ -68,14 +72,14 @@ test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", asy
     done: false,
     text: "error: no fact #99",
   });
-  memory.human.keep(1);
+  memory.human.declineRetirement(1);
   assert.deepEqual(memory.agents.forget(DEVELOPER, 1, "moved"), {
     id: 1,
     done: true,
     text: "forgot #1",
   });
   const aHumanForgetConfirmsTheReplacementAndAnAgentsDoesNot = (): void => {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const confirmed = (fact: number): unknown =>
       query(tmp, "SELECT confirmed FROM fact WHERE id = ?", fact)[0][0];
     const memory = graph(tmp);
@@ -105,14 +109,18 @@ test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", asy
       about: ["src/api.py:1"],
       source: "inferred",
     });
-    const asker = new Caller("software-engineer", { feature: FEATURE_A, task: "t1", gated: true });
+    const asker = new Caller("software-engineer", {
+      feature: FEATURE_A,
+      task: "t1",
+      writesWaitForGate: true,
+    });
     memory.agents.forget(asker, 3, "moved", 4);
     memory.harness.settle(FEATURE_A, "t1", { approved: true, human: true });
     assert.equal(confirmed(4), 1);
   };
   aHumanForgetConfirmsTheReplacementAndAnAgentsDoesNot();
   const theRememberToolTellsTheChatWhatWasKeptAndNotWhatFailed = async (): Promise<void> => {
-    const memory = graph(tmpDir());
+    const memory = graph(temporaryFolder());
     const told: string[] = [];
     const who = new Caller("developer", { chat: "web:1" });
     const say = async (line: string): Promise<void> => void told.push(line);
@@ -346,7 +354,7 @@ const BAD_ARGUMENTS: [string, string, Record<string, unknown>, string][] = [
 ];
 
 test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_errors", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const memory = graph(tmp);
   memory.agents.remember(DEVELOPER, {
     text: "LIMIT is 10",
@@ -356,7 +364,7 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
   });
   const tools = toolsOf(
     memory,
-    new Caller("developer", { chat: "web:1", heard: () => "the human spoke" }),
+    new Caller("developer", { chat: "web:1", humanWords: () => "the human spoke" }),
   );
   for (const [label, name, args, text] of BAD_ARGUMENTS) {
     const tool = tools.get(name);
@@ -368,7 +376,7 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
   assert.deepEqual(rows(database, "SELECT id FROM entity WHERE kind = 'topic'"), []);
   database.close();
   const theReplacesOfAToolIsReadAsPythonReadsNumbers = async (): Promise<void> => {
-    const memory = graph(tmpDir());
+    const memory = graph(temporaryFolder());
     const tools = toolsOf(memory, DEVELOPER);
     const remember = (replaces: unknown): Promise<string> | undefined =>
       tools.get("remember")?.handler({
@@ -390,7 +398,7 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
   };
   await theReplacesOfAToolIsReadAsPythonReadsNumbers();
   const theRecallToolReadsItsArgumentsAndAnswersAsRecallDoes = async (): Promise<void> => {
-    const memory = graph(tmpDir());
+    const memory = graph(temporaryFolder());
     memory.agents.remember(DEVELOPER, {
       text: "LIMIT is 10",
       kind: "project",
@@ -440,7 +448,7 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
   };
   await theRecallToolReadsItsArgumentsAndAnswersAsRecallDoes();
   const aForgetToolWithAReplacementClosesTheFactAndKeepsTheHistory = async (): Promise<void> => {
-    const memory = graph(tmpDir());
+    const memory = graph(temporaryFolder());
     memory.agents.remember(DEVELOPER, {
       text: "LIMIT is 10",
       kind: "project",
@@ -462,7 +470,7 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
 });
 
 test("test_the_tools_say_what_they_always_said", () => {
-  const memory = graph(tmpDir());
+  const memory = graph(temporaryFolder());
   const spec = memoryTools(memory.agents, DEVELOPER, true, null).map(
     ({ handler: _, writes, shell, keeps, ...rest }) => {
       assert.equal(writes, null);

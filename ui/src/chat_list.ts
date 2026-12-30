@@ -109,7 +109,7 @@ function listedChats({ chats, selected, fresh, now }: ChatGrouping): Chat[] {
     {
       id: selected,
       title: "New task",
-      updated: now,
+      updatedAt: now,
       costUsd: 0,
       source: "web",
       running: false,
@@ -128,7 +128,7 @@ function chatRow(chat: Chat, grouping: ChatGrouping): ChatRow {
     id: chat.id,
     name: chatName(chat),
     source,
-    at: chat.updated,
+    at: chat.updatedAt,
     running,
     waiting: !!standing?.waiting,
     who: standing?.who ?? DEVELOPER,

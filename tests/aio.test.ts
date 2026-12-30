@@ -7,7 +7,7 @@ import {
   Queue,
   Slots,
   sleep,
-  spawn,
+  startTask,
   untilAborted,
   withTimeout,
 } from "../src/std/aio.ts";
@@ -155,7 +155,7 @@ test("test_slots_let_in_as_many_as_the_limit_of_the_moment_in_order_and_an_abort
   const seen: string[] = [];
   const held = slots.hold(async () => {
     await slots.hold(async () => void seen.push("over the limit"));
-    await slots.away(() => answered.promise);
+    await slots.lendPlaceWhile(() => answered.promise);
     seen.push("back");
     await ended.promise;
   });
@@ -239,7 +239,7 @@ test("test_a_queue_hands_items_out_in_order_and_an_event_wakes_every_waiter_and_
 });
 
 test("test_spawn_runs_fn_with_a_signal_and_reports_done_with_its_value_or_its_failure", async () => {
-  const handle = spawn((signal) => sleep(10_000, signal));
+  const handle = startTask((signal) => sleep(10_000, signal));
   assert.equal(handle.done, false);
   assert.equal(handle.signal.aborted, false);
   handle.abort();
@@ -247,18 +247,18 @@ test("test_spawn_runs_fn_with_a_signal_and_reports_done_with_its_value_or_its_fa
   await assert.rejects(handle.promise, isAbort);
   assert.equal(handle.done, true);
 
-  const ok = spawn(async () => 5);
+  const ok = startTask(async () => 5);
   assert.equal(await ok.promise, 5);
   assert.equal(ok.done, true);
 
-  const failing = spawn(async () => {
+  const failing = startTask(async () => {
     throw new Error("task failed");
   });
   await tick();
   assert.equal(failing.done, true);
   await assert.rejects(failing.promise, /task failed/);
 
-  const sync = spawn(() => {
+  const sync = startTask(() => {
     throw new Error("thrown at once");
   });
   await assert.rejects(sync.promise, /thrown at once/);

@@ -4,14 +4,20 @@ import path from "node:path";
 import { test } from "node:test";
 import { ClaudeAuth } from "../src/brains/auth.ts";
 import { FakeBrain, UnsupportedRequestError } from "../src/brains/brain.ts";
-import { ClaudeBrain, type QueryFn } from "../src/brains/claude.ts";
+import { ClaudeBrain, type QueryFunction } from "../src/brains/claude.ts";
 import { ClaudeCli, findClaude, MIN_CLAUDE } from "../src/brains/claude_cli.ts";
 import { newBrainRequest } from "../src/core/domain.ts";
-import { hourly, older, ownRelease, VERSION, versionIn } from "../src/core/release.ts";
+import {
+  hourlyLookup,
+  isOlderVersion,
+  ownRelease,
+  VERSION,
+  versionIn,
+} from "../src/core/release.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import type { StatusBody } from "../src/core/wire.ts";
 import type { runToEnd } from "../src/std/proc.ts";
-import { personalApp, startServer, tmpDir, withEnv } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder, withEnv } from "./support/helpers.ts";
 
 const answering = (text: string, status: number = 200): typeof fetch =>
   (async () => new Response(text, { status })) as typeof fetch;
@@ -32,7 +38,7 @@ interface Machine {
 }
 
 function machine(init: MachineSetup): Machine {
-  const bin = path.join(tmpDir(), "claude.exe");
+  const bin = path.join(temporaryFolder(), "claude.exe");
   writeFileSync(bin, "x");
   const ran: { args: string[]; env: NodeJS.ProcessEnv }[] = [];
   let version = init.version;
@@ -47,7 +53,7 @@ function machine(init: MachineSetup): Machine {
       _bin: string,
       args: string[],
       options: Parameters<typeof runToEnd>[2],
-    ): Promise<{ code: number; output: string }> => {
+    ): Promise<{ exitCode: number; output: string }> => {
       ran.push({ args, env: options.env ?? {} });
       if (args[0] === "update" && init.to && !init.exit) {
         version = init.to;
@@ -55,7 +61,7 @@ function machine(init: MachineSetup): Machine {
         utimesSync(bin, 5, 5);
       }
       const said = args[0] === "update" ? "checking for updates" : `${version} (Claude Code)`;
-      return { code: init.exit ?? 0, output: `${said}\n` };
+      return { exitCode: init.exit ?? 0, output: `${said}\n` };
     },
     fetchFn: init.stable ? answering(init.stable) : answering("", 404),
   });
@@ -82,7 +88,7 @@ test("test_versions_are_compared_by_number_and_a_lookup_answers_at_once_and_asks
     ["2.2.0", "2.1.330", false],
     ["1.9.9", "2.0.0", true],
   ] as const)
-    assert.equal(older(earlier, later), isOlder, `${earlier} < ${later}`);
+    assert.equal(isOlderVersion(earlier, later), isOlder, `${earlier} < ${later}`);
 
   let now = 0;
   let asked = 0;
@@ -91,7 +97,7 @@ test("test_versions_are_compared_by_number_and_a_lookup_answers_at_once_and_asks
     asked++;
     return reply();
   };
-  const latest = hourly("https://x", ask, (): number => now);
+  const latest = hourlyLookup("https://x", ask, (): number => now);
   assert.equal(latest(), null);
   await settled();
   assert.deepEqual([latest(), asked], ["2.1.352", 1]);
@@ -116,7 +122,7 @@ test("test_the_machines_claude_is_found_on_PATH_in_the_native_folder_or_behind_n
     writeFileSync(path.join(dir, file), "x");
     return path.join(dir, file);
   };
-  const [onPath, userHome, empty] = [tmpDir(), tmpDir(), tmpDir()];
+  const [onPath, userHome, empty] = [temporaryFolder(), temporaryFolder(), temporaryFolder()];
   await withEnv({ PATH: empty, LUXEBOTS_CLAUDE: undefined }, async () => {
     assert.equal(findClaude(userHome), null);
     const native = put(path.join(userHome, ".local", "bin"));
@@ -128,10 +134,10 @@ test("test_the_machines_claude_is_found_on_PATH_in_the_native_folder_or_behind_n
     assert.equal(findClaude(userHome), native);
     process.env.LUXEBOTS_CLAUDE = path.join(empty, "nope");
     assert.equal(findClaude(userHome), null);
-    assert.throws(() => new ClaudeCli().bin(), /LUXEBOTS_CLAUDE names .*nope/);
+    assert.throws(() => new ClaudeCli().programPath(), /LUXEBOTS_CLAUDE names .*nope/);
   });
   const cwd = process.cwd();
-  const repo = tmpDir();
+  const repo = temporaryFolder();
   put(repo);
   process.chdir(repo);
   try {
@@ -142,7 +148,7 @@ test("test_the_machines_claude_is_found_on_PATH_in_the_native_folder_or_behind_n
     process.chdir(cwd);
   }
   if (!windows) return;
-  const npm = tmpDir();
+  const npm = temporaryFolder();
   put(npm, "claude.CMD");
   await withEnv({ PATH: npm, LUXEBOTS_CLAUDE: undefined }, async () => {
     assert.equal(findClaude(empty), null);
@@ -156,11 +162,11 @@ test("test_the_machines_claude_is_found_on_PATH_in_the_native_folder_or_behind_n
 
 test("test_a_missing_or_old_claude_code_refuses_runs_with_what_to_do_and_a_recent_one_is_what_runs_use", async () => {
   const asked: unknown[] = [];
-  const query: QueryFn = (call: Parameters<QueryFn>[0]) => {
+  const query: QueryFunction = (call: Parameters<QueryFunction>[0]) => {
     asked.push(call.options.pathToClaudeCodeExecutable);
     return (async function* () {})();
   };
-  const request = newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() });
+  const request = newBrainRequest({ systemPrompt: "", instruction: "x", cwd: temporaryFolder() });
   const run = (cli: ClaudeCli): Promise<unknown> =>
     new ClaudeBrain({ query, cli }).run(request).catch((e: unknown) => e);
 
@@ -168,9 +174,9 @@ test("test_a_missing_or_old_claude_code_refuses_runs_with_what_to_do_and_a_recen
   const missing = await run(none.cli);
   assert.ok(missing instanceof UnsupportedRequestError && missing.reason === "not_installed");
   assert.match(missing.message, /not installed on this machine: install it \(https:/);
-  const auth = new ClaudeAuth(path.join(tmpDir(), "claude"), {
+  const auth = new ClaudeAuth(path.join(temporaryFolder(), "claude"), {
     cli: none.cli,
-    secrets: Secrets.in(tmpDir()),
+    secrets: Secrets.inHome(temporaryFolder()),
   });
   assert.equal(await auth.loggedIn(), false);
   assert.match(String((await auth.status()).error), /not installed/);
@@ -220,9 +226,9 @@ test("test_an_update_runs_only_when_asked_and_no_agent_works_with_the_owners_env
 
 test("test_the_page_is_told_of_an_update_and_the_button_waits_until_no_agent_works", async () => {
   const installed = machine({ version: "2.1.340", to: "2.1.352", stable: "2.1.352" });
-  const auth = new ClaudeAuth(path.join(tmpDir(), "claude"), {
+  const auth = new ClaudeAuth(path.join(temporaryFolder(), "claude"), {
     cli: installed.cli,
-    secrets: Secrets.in(tmpDir()),
+    secrets: Secrets.inHome(temporaryFolder()),
   });
   auth.loggedIn = async (): Promise<boolean> => true;
   auth.status = async (): Promise<{ loggedIn: boolean }> => ({ loggedIn: true });
@@ -233,7 +239,7 @@ test("test_the_page_is_told_of_an_update_and_the_button_waits_until_no_agent_wor
     await working.promise;
     return reply(...args);
   };
-  const { app, project } = personalApp(tmpDir(), brain, { auth });
+  const { app, project } = personalApp(temporaryFolder(), brain, { auth });
   const server = await startServer(app);
   const send = async (
     url: string,
@@ -255,7 +261,7 @@ test("test_the_page_is_told_of_an_update_and_the_button_waits_until_no_agent_wor
       (await (await fetch(`${server.url}/api/status`)).json()) as StatusBody;
     await status();
     await settled();
-    assert.deepEqual([(await status()).setup, (await status()).updates], [null, true]);
+    assert.deepEqual([(await status()).setup, (await status()).hasUpdates], [null, true]);
 
     const turn = project.lobby.develop("hi", { chat: "", kit: null });
     await settled();
@@ -286,19 +292,19 @@ test("test_the_program_is_searched_for_once_and_again_only_when_its_file_is_gone
   const installed = machine({ version: "2.1.340" });
   for (let i = 0; i < 3; i++) {
     assert.equal(await installed.cli.problem(), null);
-    assert.equal(installed.cli.bin(), installed.bin);
+    assert.equal(installed.cli.programPath(), installed.bin);
   }
   assert.equal(installed.searches.length, 1);
   rmSync(installed.bin);
-  installed.cli.bin();
+  installed.cli.programPath();
   assert.equal(installed.searches.length, 2);
 });
 
 test("test_a_stale_login_answers_at_once_and_one_shared_check_refreshes_it", async () => {
   let now = 0;
-  const auth = new ClaudeAuth(path.join(tmpDir(), "claude"), {
+  const auth = new ClaudeAuth(path.join(temporaryFolder(), "claude"), {
     cli: machine({ version: "2.1.340" }).cli,
-    secrets: Secrets.in(tmpDir()),
+    secrets: Secrets.inHome(temporaryFolder()),
     now: (): number => now,
   });
   const checks: PromiseWithResolvers<{ loggedIn: boolean }>[] = [];

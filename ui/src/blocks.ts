@@ -1,6 +1,6 @@
 import type { ChannelMessage, JobView, TraceInput } from "../../src/core/wire.ts";
 import { shownBy } from "./canvas_view.ts";
-import { diffStat, type Item, latestTool, sameAgent, subagentState } from "./feed.ts";
+import { diffStat, type Item, openStepOf, sameAgent, subagentState } from "./feed.ts";
 import { count, parsedJson } from "./format.ts";
 import { TARGETS, toolInfo, type View } from "./tool_table.ts";
 import type { RunState, TraceMessage } from "./types.ts";
@@ -50,7 +50,7 @@ export interface FoldedCalls {
 }
 export type Entry = Item | ToolBlock | ReadGroup | TaskGroup | Thought;
 
-export const traceInput = (trace?: TraceMessage): TraceInput => (trace?.input ?? {}) as TraceInput;
+export const resultFacts = (trace?: TraceMessage): TraceInput => (trace?.input ?? {}) as TraceInput;
 const argsOf = (trace?: TraceMessage): Record<string, unknown> =>
   (trace?.input ?? {}) as Record<string, unknown>;
 
@@ -71,7 +71,7 @@ function blockState(
   block: Pick<ToolBlock, "tool" | "use" | "stream" | "result" | "task">,
   running: boolean,
 ): BlockState {
-  const result: TraceInput = traceInput(block.result);
+  const result: TraceInput = resultFacts(block.result);
   if (result.isError) return "failed";
   if (block.tool === "Agent") return subagentState(block.task, block.result);
   if (block.result) return resultState(block.tool, result);
@@ -143,7 +143,7 @@ class Transcript {
 
   private addTrace(trace: TraceMessage, index: number): void {
     if (trace.parent || trace.kind === "rate_limit") return;
-    const input: TraceInput = traceInput(trace);
+    const input: TraceInput = resultFacts(trace);
     if ((trace.kind === "text" || trace.kind === "delta") && input.thinking)
       this.addThought(trace, index);
     else if (trace.kind === "tool_use" || (trace.kind === "delta" && trace.tool))
@@ -154,7 +154,7 @@ class Transcript {
   }
 
   private addThought(trace: TraceMessage, index: number): void {
-    const input: TraceInput = traceInput(trace);
+    const input: TraceInput = resultFacts(trace);
     this.entries.push({
       type: "thought",
       key: `th${trace.id ?? `live${index}`}`,
@@ -198,7 +198,7 @@ class Transcript {
   }
 }
 
-export function entries(items: readonly Item[], live: boolean, ctx?: BlockContext): Entry[] {
+export function entriesOf(items: readonly Item[], live: boolean, ctx?: BlockContext): Entry[] {
   const lastHuman: number = items.findLastIndex(
     (item) => !("rows" in item) && item.type === "human",
   );
@@ -217,7 +217,7 @@ function isStep(entry: Entry | FoldedCalls): entry is ToolBlock | ReadGroup | Th
   return entry.type === "block" && !isShownFigure(entry);
 }
 
-export function folded(source: readonly Entry[]): (Entry | FoldedCalls)[] {
+export function foldSteps(source: readonly Entry[]): (Entry | FoldedCalls)[] {
   const out: (Entry | FoldedCalls)[] = [];
   for (const entry of source) {
     if (!isStep(entry)) {
@@ -273,7 +273,8 @@ function stepParts(blocks: readonly ToolBlock[]): string[] {
   const ofKind = (kind: StepKind): ToolBlock[] =>
     blocks.filter((block) => stepKindOf(block.tool) === kind);
   const files = (kind: "read" | "change"): number =>
-    new Set(ofKind(kind).map((block) => target(block.tool, argsOfBlock(block)) || block.key)).size;
+    new Set(ofKind(kind).map((block) => targetOf(block.tool, argsOfBlock(block)) || block.key))
+      .size;
   return [
     { amount: files("read"), did: "read", what: "file" },
     { amount: ofKind("search").length, did: "searched", what: "time" },
@@ -442,7 +443,7 @@ export function relPath(path: string, root: string): string {
   return fold(slashed).startsWith(`${fold(base)}/`) ? path.slice(base.length + 1) || "." : path;
 }
 
-export function target(tool: string, input: Record<string, unknown>): string {
+export function targetOf(tool: string, input: Record<string, unknown>): string {
   for (const key of toolInfo(tool)?.target ?? TARGETS) {
     const value: unknown = input[key];
     if (typeof value === "string" && value) return value;
@@ -534,9 +535,9 @@ export function treeRows(groups: TreeGroup[], max: number): { rows: TreeRow[]; h
 export const globPaths = (text: string): string[] =>
   splitLines(text).filter((line) => line.trim() && !/^no files found/i.test(line.trim()));
 
-export type DiffLine = { k: "hunk" | "add" | "del" | "ctx"; t: string };
+export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx"; text: string };
 
-function diffKind(line: string): DiffLine["k"] {
+function diffKind(line: string): DiffLine["kind"] {
   if (line.startsWith("+")) return "add";
   return line.startsWith("-") ? "del" : "ctx";
 }
@@ -547,8 +548,8 @@ export function diffLines(text: string): DiffLine[] {
   for (const line of splitLines(text)) {
     if (line.startsWith("@@")) {
       inBody = true;
-      out.push({ k: "hunk", t: line });
-    } else if (inBody) out.push({ k: diffKind(line), t: line });
+      out.push({ kind: "hunk", text: line });
+    } else if (inBody) out.push({ kind: diffKind(line), text: line });
   }
   return out;
 }
@@ -562,7 +563,7 @@ export function clipDiff(
   hunks: number = DIFF_FOLD_HUNKS,
 ): { shown: DiffLine[]; hidden: number } {
   let seenHunks: number = 0;
-  const overflow: number = lines.findIndex((line) => line.k === "hunk" && ++seenHunks > hunks);
+  const overflow: number = lines.findIndex((line) => line.kind === "hunk" && ++seenHunks > hunks);
   const cut: number = Math.min(max, overflow < 0 ? lines.length : overflow);
   return { shown: lines.slice(0, cut), hidden: lines.length - cut };
 }
@@ -573,13 +574,13 @@ export function editStat(block: ToolBlock): {
   del: number;
   create: boolean;
 } {
-  const result: TraceInput = traceInput(block.result);
+  const result: TraceInput = resultFacts(block.result);
   const args: Record<string, unknown> = argsOfBlock(block);
   const isIncomplete: boolean = result.file === undefined || result.add === undefined;
   const read: ReturnType<typeof diffStat> | null =
     block.result?.kind === "diff" && isIncomplete ? diffStat(block.result.text) : null;
   return {
-    file: result.file ?? (target(block.tool, args) || read?.file || ""),
+    file: result.file ?? (targetOf(block.tool, args) || read?.file || ""),
     add: result.add ?? read?.add ?? 0,
     del: result.del ?? read?.del ?? 0,
     create: !!result.create,
@@ -614,7 +615,7 @@ export const meterCount = (meter: NonNullable<JobView["meter"]>): string =>
 
 export function spoken(message: ChannelMessage): string | undefined {
   if (message.type === "notify") return message.text;
-  if (message.type !== "trace" || message.parent || traceInput(message).thinking) return undefined;
+  if (message.type !== "trace" || message.parent || resultFacts(message).thinking) return undefined;
   return message.kind === "text" || message.kind === "result"
     ? `${message.role}: ${message.text}`
     : undefined;
@@ -624,13 +625,13 @@ export interface TaskRow {
   key: string;
   call: string;
   name: string;
-  desc: string;
+  description: string;
   state: RunState;
   tools: number;
-  req?: number;
-  tok?: number;
+  requests?: number;
+  tokens?: number;
   start?: number;
-  ms?: number;
+  durationMs?: number;
   tool?: { name: string; target: string; ms?: number };
   text: string;
 }
@@ -638,31 +639,31 @@ const HAND_STOPPED: Record<string, true> = { killed: true, stopped: true };
 const SLOW_TOOL_MS: number = 5000;
 
 function subagentRunState(block: ToolBlock, live: boolean): RunState {
-  const status: string = traceInput(block.task).status ?? "";
+  const status: string = resultFacts(block.task).status ?? "";
   const sub: RunState = subagentState(block.task, block.result);
   if (sub === "running") return live || block.task || block.result ? "running" : "stopped";
   if (Object.hasOwn(HAND_STOPPED, status)) return "stopped";
-  return sub === "failed" || traceInput(block.result).isError ? "failed" : "done";
+  return sub === "failed" || resultFacts(block.result).isError ? "failed" : "done";
 }
 
-type RunTime = { start: number | undefined; ms: number | undefined };
+type RunTime = { start: number | undefined; durationMs: number | undefined };
 
 function subagentTime(block: ToolBlock, state: RunState, now: number): RunTime {
   const start: number | undefined = block.at ? block.at * 1000 : undefined;
-  if (state === "running") return { start, ms: start && now - start };
+  if (state === "running") return { start, durationMs: start && now - start };
   const end: number | undefined = block.task?.at ?? block.result?.at;
   const measured: number | undefined =
-    traceInput(block.task).durationMs ?? traceInput(block.result).durationMs;
-  return { start, ms: measured ?? (start && end ? end * 1000 - start : undefined) };
+    resultFacts(block.task).durationMs ?? resultFacts(block.result).durationMs;
+  return { start, durationMs: measured ?? (start && end ? end * 1000 - start : undefined) };
 }
 
 function openTool(steps: readonly TraceMessage[], now: number): TaskRow["tool"] {
-  const open: TraceMessage | undefined = latestTool(steps);
+  const open: TraceMessage | undefined = openStepOf(steps);
   if (!open) return undefined;
   const age: number | undefined = open.at ? now - open.at * 1000 : undefined;
   return {
     name: open.tool ?? "",
-    target: target(open.tool ?? "", argsOf(open)),
+    target: targetOf(open.tool ?? "", argsOf(open)),
     ms: age !== undefined && age > SLOW_TOOL_MS ? age : undefined,
   };
 }
@@ -671,7 +672,7 @@ const stringOr = (value: unknown, fallback: string): string =>
   typeof value === "string" ? value : fallback;
 
 function subagentWords(block: ToolBlock): string {
-  const result: TraceInput = traceInput(block.result);
+  const result: TraceInput = resultFacts(block.result);
   if (block.result && !result.async && block.result.text) return block.result.text;
   return block.task?.text ?? "";
 }
@@ -683,19 +684,19 @@ export function subagentRow(
   live: boolean,
 ): TaskRow {
   const args: Record<string, unknown> = argsOfBlock(block);
-  const task: TraceInput = traceInput(block.task);
-  const result: TraceInput = traceInput(block.result);
+  const task: TraceInput = resultFacts(block.task);
+  const result: TraceInput = resultFacts(block.result);
   const state: RunState = subagentRunState(block, live);
   return {
     key: block.key,
     call: block.call,
     name: stringOr(args.subagent_type, "agent"),
-    desc: stringOr(args.description, ""),
+    description: stringOr(args.description, ""),
     state,
     tools:
       task.toolUses ?? result.toolUses ?? steps.filter((step) => step.kind === "tool_use").length,
-    req: task.requests ?? result.requests,
-    tok: task.totalTokens ?? result.totalTokens,
+    requests: task.requests ?? result.requests,
+    tokens: task.totalTokens ?? result.totalTokens,
     ...subagentTime(block, state, now),
     tool: state === "running" ? openTool(steps, now) : undefined,
     text: state === "running" ? "" : subagentWords(block),
@@ -744,13 +745,13 @@ function spanOf(rows: readonly TaskRow[], now: number): number | undefined {
   if (!starts.length) return undefined;
   const last: number = rows.some((row) => row.state === "running")
     ? now
-    : Math.max(...rows.flatMap((row) => (row.start ? [row.start + (row.ms ?? 0)] : [])));
+    : Math.max(...rows.flatMap((row) => (row.start ? [row.start + (row.durationMs ?? 0)] : [])));
   return last - Math.min(...starts);
 }
 
 export function taskFooter(rows: readonly TaskRow[], now: number): string {
   const inState = (state: RunState): number => rows.filter((row) => row.state === state).length;
-  const requests: number = rows.reduce((sum, row) => sum + (row.req ?? 0), 0);
+  const requests: number = rows.reduce((sum, row) => sum + (row.requests ?? 0), 0);
   const parts: string[] = [
     { amount: inState("done"), word: "succeeded" },
     { amount: inState("failed"), word: "failed" },

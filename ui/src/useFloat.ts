@@ -4,24 +4,24 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
-import { type Box, centred, fitBox, type Room, readBox } from "./floating_window.ts";
+import { type Box, centred, fitBox, type Room, readBox, savedBox } from "./floating_window.ts";
 
-const pageRoom = (): Room => ({ w: window.innerWidth, h: window.innerHeight });
+const pageRoom = (): Room => ({ width: window.innerWidth, height: window.innerHeight });
 
 const place = (element: HTMLElement, box: Box): void => {
   Object.assign(element.style, {
     left: `${box.x}px`,
     top: `${box.y}px`,
-    width: `${box.w}px`,
-    height: `${box.h}px`,
+    width: `${box.width}px`,
+    height: `${box.height}px`,
   });
 };
 
 const boxOf = (element: HTMLElement): Box => ({
   x: element.offsetLeft,
   y: element.offsetTop,
-  w: element.offsetWidth,
-  h: element.offsetHeight,
+  width: element.offsetWidth,
+  height: element.offsetHeight,
 });
 
 type Handler = (event: ReactPointerEvent<HTMLElement>) => void;
@@ -57,7 +57,7 @@ function useGrip(ref: Float["ref"], narrow: boolean): Float["grip"] {
       const element = ref.current;
       if (!element || !held.current) return;
       const corner = { x: held.current.x + event.clientX, y: held.current.y + event.clientY };
-      const size = { w: element.offsetWidth, h: element.offsetHeight };
+      const size = { width: element.offsetWidth, height: element.offsetHeight };
       const fitted = fitBox({ ...corner, ...size }, pageRoom());
       Object.assign(element.style, { left: `${fitted.x}px`, top: `${fitted.y}px` });
     },
@@ -68,20 +68,20 @@ function useGrip(ref: Float["ref"], narrow: boolean): Float["grip"] {
 
 export function useFloat(key: string, size: Room, narrow: boolean): Float {
   const ref = useRef<HTMLElement>(null);
-  const { w: width, h: height } = size;
+  const { width, height } = size;
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || narrow) return;
     const saved = readBox(localStorage.getItem(key));
     place(
       element,
-      saved ? fitBox(saved, pageRoom()) : centred({ w: width, h: height }, pageRoom()),
+      saved ? fitBox(saved, pageRoom()) : centred({ width: width, height: height }, pageRoom()),
     );
     const fit = (): void => place(element, fitBox(boxOf(element), pageRoom()));
     window.addEventListener("resize", fit);
     return () => {
       window.removeEventListener("resize", fit);
-      localStorage.setItem(key, JSON.stringify(boxOf(element)));
+      localStorage.setItem(key, savedBox(boxOf(element)));
       element.removeAttribute("style");
     };
   }, [key, width, height, narrow]);

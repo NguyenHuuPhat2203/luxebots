@@ -11,28 +11,28 @@ import { State } from "../src/orchestrator/state.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
 import { asking } from "../src/server/slips.ts";
-import { OperatingSystemError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/compat.ts";
 import { BASH, eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 import { TelegramProbe } from "./support/probes.ts";
 import {
   bridge,
+  buttonClick,
   CHAT,
   FakeBot,
   type Json,
   ME,
   MEMBER,
-  msg,
   PLAN,
-  pressing,
+  privateMessage,
   ROUTE,
   repoProject,
   restarted,
   result,
   SPEC,
+  sentSlips,
+  sentText,
   settle,
-  slips,
-  told,
 } from "./support/telegram_kit.ts";
 
 const STOP_DEADLINE_MS = 1000;
@@ -54,20 +54,20 @@ async function assertStopsAtOnce(stop: AbortController, server: Promise<void>): 
 
 test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use_a_photo_needs_no_caption_and_a_member_start_waits", async () => {
   {
-    const directory: string = tmpDir();
+    const directory: string = temporaryFolder();
     const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "**Chào** <anh>"));
     const project = repoProject(directory, brain);
     const [telegram, bot] = bridge(directory, project, [ME, MEMBER]);
-    await telegram.handle(msg(999, "hi"));
-    await telegram.handle(msg(999, "again"));
+    await telegram.handle(privateMessage(999, "hi"));
+    await telegram.handle(privateMessage(999, "again"));
     const stranger: Json[] = bot.sent();
     assert.equal(stranger.length, 1);
     assert.ok(brain.requests.length === 0);
     assert.ok(stranger[0].text.startsWith("luxebots: I asked the owner of this bot"));
 
-    await telegram.handle(msg(ME, "/login api sk-ant-secret"));
-    await telegram.handle(msg(ME, "xin chào"));
-    const outbox: ChatOutbox | undefined = telegram.peek(CHAT);
+    await telegram.handle(privateMessage(ME, "/login api sk-ant-secret"));
+    await telegram.handle(privateMessage(ME, "xin chào"));
+    const outbox: ChatOutbox | undefined = telegram.outboxIfAny(CHAT);
     assert.ok(outbox?.turn);
     await telegram.flush(CHAT, outbox);
     const draft: Json = bot.sent("sendMessageDraft")[0];
@@ -88,9 +88,9 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use_a_photo_needs
     await settle(telegram);
     assert.ok(bot.sent().at(-1)?.text.endsWith("daily digest · 3 mails\n"));
 
-    await telegram.handle(msg(ME, "/start"));
+    await telegram.handle(privateMessage(ME, "/start"));
     await telegram.handle({ message: { chat: { id: ME, type: "private" }, from: { id: ME } } });
-    await telegram.handle(msg(MEMBER, "/start"));
+    await telegram.handle(privateMessage(MEMBER, "/start"));
     await settle(telegram);
     const said: string[] = sentTexts(bot);
     assert.ok(said.some((text) => text.includes("luxebots: write what you need")));
@@ -104,7 +104,7 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use_a_photo_needs
     );
   }
   {
-    const directory: string = tmpDir();
+    const directory: string = temporaryFolder();
     const brain = new FakeBrain(result("s-dev", "nice"));
     const project = repoProject(directory, brain);
     const [telegram] = bridge(directory, project, [ME]);
@@ -115,7 +115,7 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use_a_photo_needs
         photo: [{ file_id: "F1" }],
       },
     });
-    await telegram.peek(CHAT)?.turn?.promise;
+    await telegram.outboxIfAny(CHAT)?.turn?.promise;
     assert.equal(
       brain.requests.length,
       1,
@@ -128,11 +128,11 @@ test("test_a_telegram_chat_is_a_lobby_chat_its_owner_alone_can_use_a_photo_needs
 
 test("test_the_bot_polls_and_answers_while_the_server_runs_and_stopping_does_not_wait_for_a_send_that_never_answers", async () => {
   {
-    const directory: string = tmpDir();
+    const directory: string = temporaryFolder();
     const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "xong"));
     const project = repoProject(directory, brain);
     const [telegram, bot] = bridge(directory, project, [ME]);
-    bot.updates = [[{ update_id: 5, ...msg(ME, "sửa lỗi đăng nhập") }]];
+    bot.updates = [[{ update_id: 5, ...privateMessage(ME, "sửa lỗi đăng nhập") }]];
     const stop = new AbortController();
     const server: Promise<void> = telegram.run(stop.signal);
     await eventually(() => bot.sent().some((message) => message.text.includes("xong")));
@@ -147,12 +147,12 @@ test("test_the_bot_polls_and_answers_while_the_server_runs_and_stopping_does_not
     assert.equal(polls.at(-1)?.offset, 6);
   }
   {
-    const directory: string = tmpDir();
+    const directory: string = temporaryFolder();
     const project = repoProject(directory, new FakeBrain());
     const [telegram, bot] = bridge(directory, project, [ME]);
     const call = bot.call.bind(bot);
     bot.call = async (method: string, wait?: number, params?: Json): Promise<Json> => {
-      if (method === "getUpdates") throw new OperatingSystemError("Telegram unreachable: offline");
+      if (method === "getUpdates") throw new SystemFailureError("Telegram unreachable: offline");
       return call(method, wait, params);
     };
     const stop = new AbortController();
@@ -162,7 +162,7 @@ test("test_the_bot_polls_and_answers_while_the_server_runs_and_stopping_does_not
     await assertStopsAtOnce(stop, server);
   }
   {
-    const directory: string = tmpDir();
+    const directory: string = temporaryFolder();
     const project = repoProject(directory, new FakeBrain());
     const [telegram, bot] = bridge(directory, project, [ME]);
     const call = bot.call.bind(bot);
@@ -178,13 +178,13 @@ test("test_the_bot_polls_and_answers_while_the_server_runs_and_stopping_does_not
     await project.channels.notify("telegram:43", "two");
     await eventually(() => isSendStuck);
     assert.ok(isSendStuck, "the flusher is stuck in its first send");
-    assert.ok(telegram.peek(CHAT) && telegram.peek("telegram:43"));
+    assert.ok(telegram.outboxIfAny(CHAT) && telegram.outboxIfAny("telegram:43"));
     await assertStopsAtOnce(stop, server);
   }
 });
 
 test("test_a_gate_slip_is_answered_with_its_buttons_survives_a_restart_without_a_repost_and_says_when_the_flow_is_off", async () => {
-  const directory: string = tmpDir();
+  const directory: string = temporaryFolder();
   const brain = new FakeBrain(
     result("s-ba", "", SPEC),
     result("s-plan", "", PLAN),
@@ -218,7 +218,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_survives_a_restart_without_a
 
   await telegram.handle(press("Reject"));
   assert.deepEqual(bot.sent().at(-1)?.reply_markup, { force_reply: true });
-  await telegram.handle(msg(ME, "add logout"));
+  await telegram.handle(privateMessage(ME, "add logout"));
   await project.orch.waitIdle();
   await settle(telegram);
   assert.ok(
@@ -251,7 +251,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_survives_a_restart_without_a
   again.startPumps();
   await settle(again);
   assert.equal(secondBot.sent().length, 0, "a waiting slip is not posted again after a restart");
-  await again.handle(pressing(approve.callback_data));
+  await again.handle(buttonClick(approve.callback_data));
   await project.orch.waitIdle();
   assert.equal(project.orch.feature(kept).state, State.PLAN_GATE, "its old button still answers");
 
@@ -260,7 +260,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_survives_a_restart_without_a
   await settle(telegram);
   const data: string = lastKeyboard(bot).reply_markup.inline_keyboard[0][0].callback_data;
   project.settings.setFlows(false);
-  await telegram.handle(pressing(data));
+  await telegram.handle(buttonClick(data));
   await settle(telegram);
   const said: string[] = sentTexts(bot);
   assert.ok(said.some((text) => text.includes(FLOWS_OFF)));
@@ -272,15 +272,15 @@ test("test_a_gate_slip_is_answered_with_its_buttons_survives_a_restart_without_a
 });
 
 test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () => {
-  const directory: string = tmpDir();
+  const directory: string = temporaryFolder();
   const hub: Hub = {
-    current: () => {
+    currentProject: () => {
       throw new Error("unused");
     },
     projects: () => [],
     command: async () => {},
-    known: () => [],
-    switch: () => {},
+    knownRepos: () => [],
+    switchRepo: () => {},
     loggedIn: async () => true,
     changed: () => {},
   };
@@ -295,7 +295,7 @@ test("test_the_telegram_command_checks_the_token_and_never_echoes_it", async () 
   await telegram.command("deny 7");
   const saved = JSON.parse(readFileSync(path.join(directory, "telegram.json"), "utf-8"));
   assert.ok(!("token" in saved), "the token is in the store, not in the bot's file");
-  assert.equal(Secrets.in(directory).get("telegram.token"), "123:good");
+  assert.equal(Secrets.inHome(directory).get("telegram.token"), "123:good");
   assert.deepEqual(saved.allow, [42]);
   assert.ok(!(await telegram.command("")).includes("123:good"));
 });
@@ -326,10 +326,10 @@ test("test_a_reject_reason_denies_waiting_calls_is_not_spent_on_a_withdrawn_slip
       CHAT,
       Object.assign(telegram.box(CHAT), { slips: [[project, gate]] as ChatOutbox["slips"] }),
     );
-    await telegram.handle(pressing(slips(bot)[0].buttons[1][1]));
+    await telegram.handle(buttonClick(sentSlips(bot)[0].buttons[1][1]));
     brain.plan = [BASH];
     const done = await turn(CHAT);
-    await telegram.handle(msg(ME, "add logout"));
+    await telegram.handle(privateMessage(ME, "add logout"));
     await done.promise;
     assert.deepEqual(
       order,
@@ -346,11 +346,11 @@ test("test_a_reject_reason_denies_waiting_calls_is_not_spent_on_a_withdrawn_slip
     brain.writes = { "a.txt": "new" };
     await (await turn(CHAT)).promise;
     await settle(telegram);
-    await telegram.handle(pressing(slips(bot)[0].buttons[1][1]));
+    await telegram.handle(buttonClick(sentSlips(bot)[0].buttons[1][1]));
     brain.writes = { "b.txt": "b" };
     await (await turn(CHAT)).promise;
     await settle(telegram);
-    await telegram.handle(msg(ME, "and add tests"));
+    await telegram.handle(privateMessage(ME, "and add tests"));
     await eventually(() => brain.asked.length === 3);
     assert.ok(
       brain.asked[2]?.includes("and add tests"),
@@ -367,12 +367,12 @@ test("test_a_reject_reason_denies_waiting_calls_is_not_spent_on_a_withdrawn_slip
     brain.writes = { "a.txt": "new" };
     await (await turn(CHAT)).promise;
     await settle(telegram);
-    const [change] = slips(bot);
+    const [change] = sentSlips(bot);
     const sent: number = bot.sent().length;
-    await telegram.handle(pressing(`x${change.buttons[0][1].slice(1)}`));
+    await telegram.handle(buttonClick(`x${change.buttons[0][1].slice(1)}`));
     assert.equal(bot.sent().length, sent, "a letter no button has does not use up the slip");
-    await telegram.handle(pressing(change.buttons[0][1]));
+    await telegram.handle(buttonClick(change.buttons[0][1]));
     await settle(telegram);
-    assert.ok(told(bot).includes("change #1 approved"), told(bot));
+    assert.ok(sentText(bot).includes("change #1 approved"), sentText(bot));
   }
 });

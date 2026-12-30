@@ -1,11 +1,11 @@
 import type { ServerResponse } from "node:http";
 import { asEffort, Toolkit } from "../../core/domain.ts";
 import type { ChannelMessage, SlipMessage, SpecData } from "../../core/wire.ts";
-import { type Queue, spawn, untilAborted } from "../../std/aio.ts";
+import { type Queue, startTask, untilAborted } from "../../std/aio.ts";
 import { dropOldest } from "../chat_apps/bounded.ts";
 import { secretRefusal } from "../commands/table.ts";
 import { type Req, sendJson, sse } from "../http.ts";
-import { answerOf, Calls, Lines, SLIP, type Verb, verbs } from "../lines.ts";
+import { answerOf, ChatTranscriber, OpenToolCalls, SLIP, type Verb, verbs } from "../lines.ts";
 import { type Project, steer } from "../project.ts";
 import type { Projects } from "../projects.ts";
 import { answer, chatSlips, outcomeText } from "../slips.ts";
@@ -30,15 +30,15 @@ import {
 } from "./messages.ts";
 import { ASK_TOOL, answered, asPicked, type Picked, pickedVerb } from "./picker.ts";
 import {
-  ASK,
-  Bridge,
+  ASK_MODE_TOOLKIT,
   EDITOR_CALL_WAIT_MS,
+  EditorCallRelay,
   type EditorTools,
   NO_TOOLS,
   type OutCall,
   remoteNote,
   type ToolDef,
-  toolkit,
+  toolkitFor,
 } from "./tools.ts";
 import { allOf, EditorTurn, type TurnJob, type TurnStep } from "./turn.ts";
 
@@ -60,8 +60,8 @@ interface EditorOptions {
 }
 
 class EditorConversation {
-  readonly bridge: Bridge = new Bridge();
-  readonly calls: Calls = new Calls();
+  readonly bridge: EditorCallRelay = new EditorCallRelay();
+  readonly calls: OpenToolCalls = new OpenToolCalls();
   private tools: ToolDef[] = [];
   private toolNote: string = "";
 
@@ -113,7 +113,7 @@ function startJobs(completion: Completion, start: TurnStart): StartedJobs {
   if (said.startsWith("/")) {
     const admin: boolean = completion.user.admin;
     jobs.push(
-      spawn((signal: AbortSignal) =>
+      startTask((signal: AbortSignal) =>
         project.commands.run(said, { chat, kit, admin, via: "editor", signal }),
       ),
     );
@@ -150,13 +150,13 @@ export class EditorEndpoint {
 
   private lend(conversation: EditorConversation, tools: readonly ToolDef[]): Toolkit | null {
     const { bridge, note } = conversation;
-    if (!this.host.projects.remote) return toolkit(bridge, tools, this.mode);
-    const kit: Toolkit | null = toolkit(bridge, tools, "mcp");
-    if (kit === null || kit === ASK) return NO_TOOLS;
-    return new Toolkit(kit.functions, kit.swap, { readonly: kit.readonly, note });
+    if (!this.host.projects.remote) return toolkitFor(bridge, tools, this.mode);
+    const kit: Toolkit | null = toolkitFor(bridge, tools, "mcp");
+    if (kit === null || kit === ASK_MODE_TOOLKIT) return NO_TOOLS;
+    return new Toolkit(kit.functions, kit.replacements, { readonly: kit.lendsNoWriters, note });
   }
 
-  kit(chat: string): Toolkit | null {
+  toolkitOf(chat: string): Toolkit | null {
     const conversation: EditorConversation | undefined = this.conversations.get(chat);
     return conversation ? this.lend(conversation, conversation.offered) : this.host.nothing;
   }
@@ -192,7 +192,7 @@ export class EditorEndpoint {
 
   private async decide({ turn, ask, verb, picked }: SlipDecision): Promise<void> {
     const output: SpecData | null = picked && !ask.rejecting ? answered(ask, picked) : null;
-    const kit: Toolkit | null = this.kit(turn.chat);
+    const kit: Toolkit | null = this.toolkitOf(turn.chat);
     const done = await answer(turn.project, ask.channel, ask.key, {
       ...answerOf(verb),
       reason: picked?.why ?? "",
@@ -370,14 +370,14 @@ export class EditorEndpoint {
     const user: string = completion.user.name;
     const workspace: string | null = editorCwd(
       completion.messages,
-      projects.known(user),
+      projects.workspacesOf(user),
       projects.remote,
     );
     const project: Project =
       projects.remote && workspace === null
-        ? projects.current(user)
-        : projects.for(user, workspace);
-    projects.use(project);
+        ? projects.shownTo(user)
+        : projects.projectOf(user, workspace);
+    projects.showInWebUi(project);
     return project;
   }
 
@@ -385,13 +385,13 @@ export class EditorEndpoint {
     completion: Completion,
     conversation: EditorConversation,
     start: TurnStart,
-  ): Lines {
+  ): ChatTranscriber {
     const { project, chat, kit, stalled } = start;
     const hasPicker: boolean =
       completion.isStreamed &&
       completion.tools.some((tool: ToolDef): boolean => tool.function?.name === ASK_TOOL);
     const drawn: Set<string> = new Set(kit?.functions.map((lent): string => lent.name));
-    const lines: Lines = new Lines(followedFeatures(completion, start), {
+    const lines: ChatTranscriber = new ChatTranscriber(followedFeatures(completion, start), {
       chat,
       box: hasPicker,
       drawn,
@@ -417,7 +417,7 @@ export class EditorEndpoint {
     const stalled: EditorTurn[] = await this.settleStalled(chat, project, completion.messages);
     const start: TurnStart = { project, chat, said, kit, stalled };
     const { queue, jobs } = startJobs(completion, start);
-    const lines: Lines = this.linesFor(completion, conversation, start);
+    const lines: ChatTranscriber = this.linesFor(completion, conversation, start);
     if (isFirstSeen && lines.box) {
       for (const ask of chatSlips(project, chat)) lines.requeue(ask);
     }

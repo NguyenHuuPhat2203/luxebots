@@ -4,11 +4,11 @@ import { mock, test } from "node:test";
 import {
   Gateway,
   type GatewayTiming,
-  LIMIT,
+  MESSAGE_CHARS,
   Rest,
   type WebSocketLike,
 } from "../src/integrations/discord.ts";
-import { OperatingSystemError, splitForMessages } from "../src/std/compat.ts";
+import { SystemFailureError, splitForMessages } from "../src/std/compat.ts";
 
 const TOKEN = "SECRET-TOKEN-123";
 
@@ -291,7 +291,7 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
     assert.equal(calls[0].init.body, '{"content":"hi"}');
 
     await assert.rejects(rest.call("GET", "/x"), (event: Error) => {
-      assert.ok(event instanceof OperatingSystemError);
+      assert.ok(event instanceof SystemFailureError);
       assert.equal(event.message, "Discord answered 403 Missing Access");
       return true;
     });
@@ -301,7 +301,7 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
     }) as unknown as typeof fetch);
     await assert.rejects(down.call("GET", "/x"), (event: Error) => {
       assert.ok(
-        event instanceof OperatingSystemError && event.message.startsWith("Discord unreachable"),
+        event instanceof SystemFailureError && event.message.startsWith("Discord unreachable"),
       );
       assert.ok(!event.message.includes(TOKEN));
       return true;
@@ -319,7 +319,7 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
     );
     assert.deepEqual(await sized(10).download("https://cdn/a.png"), new Uint8Array(10).fill(7));
     await assert.rejects(sized(10).download("https://cdn/a.png", undefined, 9), (event: Error) => {
-      assert.ok(event instanceof OperatingSystemError);
+      assert.ok(event instanceof SystemFailureError);
       assert.equal(event.message, "Discord file not downloaded: more than 9 bytes");
       return true;
     });
@@ -340,7 +340,7 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
           ),
         )) as unknown as typeof fetch,
     );
-    await assert.rejects(endless.download("https://cdn/big", undefined, 6), OperatingSystemError);
+    await assert.rejects(endless.download("https://cdn/big", undefined, 6), SystemFailureError);
     assert.ok(pulled <= 3, `pulled ${pulled} chunks`);
   }
 });
@@ -348,14 +348,14 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
 test("test_pieces_cut_at_line_ends_within_2000_and_never_split_a_surrogate_pair", () => {
   {
     const text = "line\n".repeat(1000);
-    const parts = splitForMessages(text, LIMIT);
+    const parts = splitForMessages(text, MESSAGE_CHARS);
     assert.ok(parts.length > 1);
     assert.ok(parts.join("") === text && parts.every((x) => x.length <= 2000 && x.endsWith("\n")));
-    assert.deepEqual(splitForMessages("short", LIMIT), ["short"]);
+    assert.deepEqual(splitForMessages("short", MESSAGE_CHARS), ["short"]);
   }
   {
     const text = `${"a".repeat(1999)}\u{1F600}tail`;
-    const parts = splitForMessages(text, LIMIT);
+    const parts = splitForMessages(text, MESSAGE_CHARS);
     assert.equal(parts.join(""), text);
     assert.ok(parts.every((x) => x.length <= 2000 && !/[\ud800-\udbff]$/.test(x)));
   }

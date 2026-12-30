@@ -6,7 +6,7 @@ import type { Readable } from "node:stream";
 import { test } from "node:test";
 import { isAbort } from "../src/std/aio.ts";
 import { launch, outputFile, runToEnd, stopProcessTree } from "../src/std/proc.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const NODE: string = process.execPath;
 
@@ -32,15 +32,15 @@ test("test_exec_hands_over_new_output_in_order_and_never_twice_and_a_throwing_li
   const silentSeen: string[] = [];
   const [slowDone, silentDone, broken] = await Promise.all([
     runToEnd(NODE, ["-e", slow], {
-      ms: 10_000,
+      timeoutMs: 10_000,
       onOutput: (text: string): number => slowSeen.push(text),
     }),
     runToEnd(NODE, ["-e", silent], {
-      ms: 10_000,
+      timeoutMs: 10_000,
       onOutput: (text: string): number => silentSeen.push(text),
     }),
     runToEnd(NODE, ["-e", forever], {
-      ms: 1500,
+      timeoutMs: 1500,
       onOutput: () => {
         throw new Error("listener broke");
       },
@@ -49,7 +49,7 @@ test("test_exec_hands_over_new_output_in_order_and_never_twice_and_a_throwing_li
       (error: unknown) => error,
     ),
   ]);
-  assert.equal(slowDone.code, 0);
+  assert.equal(slowDone.exitCode, 0);
   assert.ok(
     slowSeen.filter((text) => text !== "").length >= 2,
     "arrived in pieces, not once at the end",
@@ -69,47 +69,48 @@ test("test_exec_answers_the_exit_code_and_both_streams_in_order_and_refuses_what
   const failing = await runToEnd(
     NODE,
     ["-e", "console.log('out'); console.error('err'); process.exit(3)"],
-    { ms: 10_000 },
+    { timeoutMs: 10_000 },
   );
-  assert.equal(failing.code, 3);
+  assert.equal(failing.exitCode, 3);
   assert.equal(failing.output, "out\nerr\n");
-  const where = tmpDir();
+  const where = temporaryFolder();
   const place = await runToEnd(
     NODE,
     ["-e", "console.log(process.cwd() + '|' + process.env.LX_PROBE)"],
     {
-      ms: 10_000,
+      timeoutMs: 10_000,
       cwd: where,
       env: { ...process.env, LX_PROBE: "tiếng Việt" },
     },
   );
   assert.ok(place.output.trim().endsWith("|tiếng Việt"));
   assert.equal(path.basename(place.output.split("|")[0]), path.basename(where));
-  assert.equal((await runToEnd(NODE, ["-e", ""], { ms: 10_000 })).output, "");
+  assert.equal((await runToEnd(NODE, ["-e", ""], { timeoutMs: 10_000 })).output, "");
   assert.equal(
-    (await runToEnd(NODE, ["-e", "process.kill(process.pid, 'SIGKILL')"], { ms: 10_000 })).code,
+    (await runToEnd(NODE, ["-e", "process.kill(process.pid, 'SIGKILL')"], { timeoutMs: 10_000 }))
+      .exitCode,
     process.platform === "win32" ? 1 : null,
   );
 
-  await assert.rejects(runToEnd("no-such-program-luxebots", [], { ms: 10_000 }), {
+  await assert.rejects(runToEnd("no-such-program-luxebots", [], { timeoutMs: 10_000 }), {
     code: "ENOENT",
   });
-  await assert.rejects(runToEnd(NODE, ["-e", "setTimeout(() => {}, 30000)"], { ms: 200 }), {
+  await assert.rejects(runToEnd(NODE, ["-e", "setTimeout(() => {}, 30000)"], { timeoutMs: 200 }), {
     name: "TimeoutError",
   });
   const controller = new AbortController();
   const aborted = runToEnd(NODE, ["-e", "setTimeout(() => {}, 30000)"], {
-    ms: 60_000,
+    timeoutMs: 60_000,
     signal: controller.signal,
   });
   controller.abort();
   await assert.rejects(aborted, isAbort);
 
   if (process.platform === "win32") {
-    const script = path.join(tmpDir(), "echo it.cmd");
+    const script = path.join(temporaryFolder(), "echo it.cmd");
     writeFileSync(script, "@echo off\r\necho got %~1\r\n");
-    const batch = await runToEnd(script, ["a b"], { ms: 10_000 });
-    assert.equal(batch.code, 0);
+    const batch = await runToEnd(script, ["a b"], { timeoutMs: 10_000 });
+    assert.equal(batch.exitCode, 0);
     assert.equal(batch.output.trim(), "got a b");
   }
 });
@@ -117,17 +118,17 @@ test("test_exec_answers_the_exit_code_and_both_streams_in_order_and_refuses_what
 test("test_a_sink_keeps_what_was_written_and_hands_a_character_cut_by_a_read_over_once_it_is_whole", () => {
   const out = outputFile();
   try {
-    assert.equal(out.fresh(), "");
+    assert.equal(out.readNew(), "");
     writeSync(out.fd, "abc ");
-    assert.equal(out.fresh(), "abc ");
+    assert.equal(out.readNew(), "abc ");
     const bytes = Buffer.from("é");
     writeSync(out.fd, bytes.subarray(0, 1));
-    assert.equal(out.fresh(), "");
+    assert.equal(out.readNew(), "");
     writeSync(out.fd, bytes.subarray(1));
     writeSync(out.fd, " tiếng Việt 😀");
-    assert.equal(out.fresh(), "é tiếng Việt 😀");
-    assert.equal(out.fresh(), "");
-    assert.equal(out.read(), "abc é tiếng Việt 😀");
+    assert.equal(out.readNew(), "é tiếng Việt 😀");
+    assert.equal(out.readNew(), "");
+    assert.equal(out.readAll(), "abc é tiếng Việt 😀");
   } finally {
     out.dispose();
     out.dispose();

@@ -1,10 +1,10 @@
-import type { Handle } from "../../std/aio.ts";
+import type { TaskHandle } from "../../std/aio.ts";
 import type { Answer, Subagents } from "../subagents.ts";
-import { type CommandCall, type Part, partition, refuse, reply } from "./part.ts";
+import { type CommandCall, type Part, refuse, reply, splitFirstWord } from "./part.ts";
 
 const USAGE: string = "usage: /subagent stop <id> | steer <id> <text> | revive <id> <text>";
 
-export type Wait = (turn: Handle<void>, signal?: AbortSignal) => Promise<void>;
+export type Wait = (turn: TaskHandle<void>, signal?: AbortSignal) => Promise<void>;
 
 interface SubagentOrder {
   readonly chat: string;
@@ -40,8 +40,8 @@ async function runSubagentCommand(
 ): Promise<boolean> {
   if (argument === "") return listSubagents(subagents, call);
   const { chat, kit, signal, say } = call;
-  const [verb, rest] = partition(argument);
-  const [id, said] = partition(rest.trim());
+  const [verb, rest] = splitFirstWord(argument);
+  const [id, said] = splitFirstWord(rest.trim());
   const text = said.trim();
   if (id === "" || (verb !== "stop" && text === "") || !Object.hasOwn(SUBAGENT_ACTS, verb))
     return refuse(say, USAGE);

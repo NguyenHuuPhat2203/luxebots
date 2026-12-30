@@ -20,7 +20,7 @@ interface Index {
 export type Changed = (file: string, before: Buffer | null) => void;
 
 export interface DataTurn {
-  readonly bare: string[];
+  readonly uncopied: string[];
   before(commandId: string): Promise<void>;
   after(commandId: string, isOver: boolean, changed: Changed): Promise<void>;
   end(changed: Changed): Promise<void>;
@@ -106,7 +106,7 @@ export class Originals {
     this.turns.add(turn);
     this.save();
     return {
-      bare,
+      uncopied: bare,
       before: (commandId: string): Promise<void> =>
         this.lock.run(async () => {
           await this.lookWhenIdle();

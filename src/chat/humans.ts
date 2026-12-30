@@ -1,7 +1,7 @@
 import type { SlipKind, WatchSeverity } from "../core/wire.ts";
 import { FakeHumans, type Humans } from "../orchestrator/ports.ts";
 import type { ToolSlipSink } from "./approvals.ts";
-import type { Slips as ChangeSlips } from "./changes.ts";
+import type { ChangeSlipSink as ChangeSlips } from "./changes.ts";
 import type { DeveloperHumans } from "./developer.ts";
 import type { Reports } from "./steering.ts";
 
@@ -31,7 +31,7 @@ export class FakeChatHumans extends FakeHumans {
     this.texts.push(text);
   }
 
-  settle(chat: string, kind: ChatSlipKind, key: string, approved: boolean | null): void {
+  slipClosed(chat: string, kind: ChatSlipKind, key: string, approved: boolean | null): void {
     this.settled.push([chat, kind, key, approved]);
   }
 

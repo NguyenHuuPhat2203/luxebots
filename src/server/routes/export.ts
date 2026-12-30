@@ -4,9 +4,9 @@ import path from "node:path";
 import { type RedactContext, Redactor } from "../../std/redact.ts";
 import { asFormat, type Exported, exportLog } from "../export.ts";
 import { type HttpRoute, type Req, sendJson } from "../http.ts";
-import type { Server } from "../projects.ts";
+import type { AppContext } from "../projects.ts";
 
-type ExportDependencies = Pick<Server, "projects" | "auth" | "secrets" | "git">;
+type ExportDependencies = Pick<AppContext, "projects" | "auth" | "secrets" | "git">;
 
 async function knownToThisMachine({
   auth,
@@ -54,7 +54,7 @@ async function download(
     const forAdmin = "keeping secrets and personal data is for the admin";
     return sendJson(response, { error: forAdmin }, 403);
   }
-  const project = dependencies.projects.of(request);
+  const project = dependencies.projects.forRequest(request);
   const channel = request.query.get("channel") ?? "";
   const messages = project.log.load(channel);
   if (messages.length === 0)

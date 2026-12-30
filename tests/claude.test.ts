@@ -12,7 +12,7 @@ import type {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { BrainError } from "../src/brains/brain.ts";
-import { ClaudeBrain, MAX_LEDGER_SESSIONS, type QueryFn } from "../src/brains/claude.ts";
+import { ClaudeBrain, MAX_LEDGER_SESSIONS, type QueryFunction } from "../src/brains/claude.ts";
 import { localHostOf } from "../src/brains/claude_hooks.ts";
 import { sdkServer } from "../src/brains/claude_sdk.ts";
 import {
@@ -31,7 +31,7 @@ import { homeDir, memoryDir } from "../src/core/home.ts";
 import { McpConfig } from "../src/core/mcp.ts";
 import { sleep } from "../src/std/aio.ts";
 import { InvalidValueError, readJson, writeJson } from "../src/std/compat.ts";
-import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
+import { temporaryFolder, tmpSecrets, withEnv } from "./support/helpers.ts";
 
 function failingStream(error: Error): AsyncIterable<SDKMessage> {
   return { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(error) }) };
@@ -45,8 +45,8 @@ async function scenario(label: string, steps: () => unknown): Promise<void> {
   }
 }
 
-type QueryParams = Parameters<QueryFn>[0];
-type QueryStream = ReturnType<QueryFn>;
+type QueryParams = Parameters<QueryFunction>[0];
+type QueryStream = ReturnType<QueryFunction>;
 
 interface Streamed {
   readonly result: BrainResult;
@@ -54,9 +54,9 @@ interface Streamed {
 }
 
 const ask = (): BrainRequest =>
-  newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() });
+  newBrainRequest({ systemPrompt: "", instruction: "x", cwd: temporaryFolder() });
 
-const finished: QueryFn = () =>
+const finished: QueryFunction = () =>
   (async function* (): AsyncGenerator<SDKMessage> {
     yield {
       type: "result",
@@ -79,7 +79,7 @@ const finished: QueryFn = () =>
 test("test_a_run_that_fails_is_a_retryable_brain_error_or_not_by_where_it_failed", async () => {
   await scenario("a claude code crash is a brain error the caller can retry", async () => {
     const crash = new Error("Claude Code process exited with code 1");
-    const query: QueryFn = () => failingStream(crash);
+    const query: QueryFunction = () => failingStream(crash);
     await assert.rejects(new ClaudeBrain({ query }).run(ask()), (error) => {
       assert.ok(error instanceof BrainError);
       assert.equal(error.message, "Claude Code process exited with code 1");
@@ -90,14 +90,14 @@ test("test_a_run_that_fails_is_a_retryable_brain_error_or_not_by_where_it_failed
 
   await scenario("a brain error from inside the stream is not wrapped twice", async () => {
     const failed = new BrainError("auth failed");
-    const query: QueryFn = () => failingStream(failed);
+    const query: QueryFunction = () => failingStream(failed);
     await assert.rejects(new ClaudeBrain({ query }).run(ask()), (error) => error === failed);
   });
 
   await scenario(
     "a sign-in that ran out says where luxebots signs in, not Claude Code's own `claude auth login`",
     async () => {
-      const query: QueryFn = () =>
+      const query: QueryFunction = () =>
         (async function* (): AsyncGenerator<SDKMessage> {
           yield {
             type: "assistant",
@@ -123,7 +123,7 @@ test("test_a_run_that_fails_is_a_retryable_brain_error_or_not_by_where_it_failed
   await scenario(
     "a ledger write that fails after a result is not a retryable brain error",
     async () => {
-      const dir = tmpDir();
+      const dir = temporaryFolder();
       const file = path.join(dir, "taken");
       writeFileSync(file, "");
       const brain = new ClaudeBrain({ query: finished, ledger: path.join(file, "ledger.json") });
@@ -143,7 +143,7 @@ test("test_a_run_that_fails_is_a_retryable_brain_error_or_not_by_where_it_failed
   });
 
   await scenario("a broken ledger file is an error that names the file", async () => {
-    const file = path.join(tmpDir(), "costs.json");
+    const file = path.join(temporaryFolder(), "costs.json");
     writeFileSync(file, "{not json");
     assert.throws(
       () => new ClaudeBrain({ query: finished, ledger: file }),
@@ -157,7 +157,7 @@ const base = { session_id: "s", transcript_path: "", cwd: "" };
 
 async function optionsOf(request: Partial<BrainRequest>): Promise<Options> {
   let options: Options | undefined;
-  const query: QueryFn = (params: QueryParams): QueryStream => {
+  const query: QueryFunction = (params: QueryParams): QueryStream => {
     options = params.options;
     return finished(params);
   };
@@ -253,7 +253,7 @@ test("test_the_file_a_write_tool_is_about_to_touch_goes_to_before_write_which_ma
 
 test("test_file_tools_stay_out_of_luxebots_state_write_only_in_the_repo_and_read_only_it_when_asked", async () => {
   await scenario("no file tool opens luxebots own state but the runs notes", async () => {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     const hooks = await hooksOf({ cwd: repo });
     const secret = path.join(homeDir(), "discord.json");
     const note = path.join(memoryDir(repo), "MEMORY.md");
@@ -284,9 +284,9 @@ test("test_file_tools_stay_out_of_luxebots_state_write_only_in_the_repo_and_read
   });
 
   await scenario("a file tool writes only inside the repo", async () => {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     mkdirSync(path.join(repo, "src"));
-    symlinkSync(tmpDir(), path.join(repo, "link"), "junction");
+    symlinkSync(temporaryFolder(), path.join(repo, "link"), "junction");
     const kept: string[] = [];
     const hooks = await hooksOf({
       cwd: repo,
@@ -321,9 +321,9 @@ test("test_file_tools_stay_out_of_luxebots_state_write_only_in_the_repo_and_read
   });
 
   await scenario("a turn that reads only its repo is denied every read outside it", async () => {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     mkdirSync(path.join(repo, "src"));
-    symlinkSync(tmpDir(), path.join(repo, "link"), "junction");
+    symlinkSync(temporaryFolder(), path.join(repo, "link"), "junction");
     const hooks = await hooksOf({ cwd: repo, readRoot: repo });
     const reads = pre(hooks, READS);
     const denied = async (tool: string, input: Record<string, unknown>): Promise<boolean> =>
@@ -685,7 +685,7 @@ test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_end_only_when_a_watch
     const { calls, watch } = watching();
     let verdict: string | null = "no";
     let options: Options | undefined;
-    const query: QueryFn = (params: QueryParams): QueryStream => {
+    const query: QueryFunction = (params: QueryParams): QueryStream => {
       options = params.options;
       return finished(params);
     };
@@ -713,7 +713,7 @@ test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_end_only_when_a_watch
 test("test_a_live_request_lends_its_control_to_stop_a_subagent_and_its_task_lines_name_the_task", async () => {
   const stopped: string[] = [];
   const release = Promise.withResolvers<void>();
-  const query: QueryFn = (params: QueryParams): QueryStream => {
+  const query: QueryFunction = (params: QueryParams): QueryStream => {
     const stream = (async function* (): AsyncGenerator<SDKMessage> {
       yield {
         type: "system",
@@ -759,7 +759,7 @@ test("test_a_live_request_lends_its_control_to_stop_a_subagent_and_its_task_line
   await assert.rejects(async () => held.control?.stopTask("t1"), /cannot stop a task/);
 });
 
-function streaming(messages: object[], seen?: (options: Options) => void): QueryFn {
+function streaming(messages: object[], seen?: (options: Options) => void): QueryFunction {
   return (params: QueryParams): QueryStream => {
     seen?.(params.options);
     return (async function* (): AsyncGenerator<SDKMessage> {
@@ -772,7 +772,7 @@ function streaming(messages: object[], seen?: (options: Options) => void): Query
 test("test_what_a_request_asks_reaches_the_sdk_options_and_what_a_run_returns_reaches_its_result", async () => {
   await scenario("no effort is left to the default", async () => {
     const asked: Options[] = [];
-    const query: QueryFn = ({ options }: QueryParams): QueryStream => {
+    const query: QueryFunction = ({ options }: QueryParams): QueryStream => {
       asked.push(options);
       return (async function* (): AsyncGenerator<SDKMessage> {})();
     };
@@ -793,7 +793,7 @@ test("test_what_a_request_asks_reaches_the_sdk_options_and_what_a_run_returns_re
   });
 
   await scenario("a result without the cache split still yields its run", async () => {
-    const query: QueryFn = () =>
+    const query: QueryFunction = () =>
       (async function* (): AsyncGenerator<SDKMessage> {
         yield {
           type: "result",
@@ -874,11 +874,11 @@ async function mcpRun(
   brain: { disk?: false } = {},
 ): Promise<Options> {
   const store = tmpSecrets(secrets);
-  const file = path.join(tmpDir(), "mcp.json");
+  const file = path.join(temporaryFolder(), "mcp.json");
   writeFileSync(file, JSON.stringify({ servers }));
   const mcp = new McpConfig(file, store);
   let options: Options | undefined;
-  const query: QueryFn = (params: QueryParams): QueryStream => {
+  const query: QueryFunction = (params: QueryParams): QueryStream => {
     options = params.options;
     return finished(params);
   };
@@ -895,7 +895,7 @@ test("test_the_options_of_a_run_follow_its_repo_its_asker_and_the_mcp_servers_it
   await scenario(
     "a repo nobody trusted and a turn someone else asked for shape the run",
     async () => {
-      const repo = tmpDir();
+      const repo = temporaryFolder();
       mkdirSync(path.join(repo, ".claude", "skills", "deploy"), { recursive: true });
       writeFileSync(path.join(repo, ".claude", "skills", "deploy", "SKILL.md"), "x");
       const own = await optionsOf({ cwd: repo });
@@ -1093,7 +1093,7 @@ async function streamed(
   request: Partial<BrainRequest> = {},
 ): Promise<Streamed> {
   const seen: TraceEvent[] = [];
-  const query: QueryFn = () =>
+  const query: QueryFunction = () =>
     (async function* (): AsyncGenerator<SDKMessage> {
       for (const message of messages) yield message as SDKMessage;
     })();
@@ -1163,7 +1163,7 @@ test("test_a_result_message_says_how_it_ended_what_it_structured_and_how_full_it
     resetsAt: null,
   });
   let options: Options | undefined;
-  const query: QueryFn = (params: QueryParams): QueryStream => {
+  const query: QueryFunction = (params: QueryParams): QueryStream => {
     options = params.options;
     return finished(params);
   };
@@ -1177,7 +1177,7 @@ test("test_a_result_message_says_how_it_ended_what_it_structured_and_how_full_it
 });
 
 test("test_the_cost_ledger_forgets_the_session_recorded_longest_ago_past_its_limit", async () => {
-  const file = path.join(tmpDir(), "costs.json");
+  const file = path.join(temporaryFolder(), "costs.json");
   const kept = Array.from({ length: MAX_LEDGER_SESSIONS }, (_, index) => [`old${index}`, 1]);
   writeJson(file, Object.fromEntries(kept));
   await new ClaudeBrain({ query: finished, ledger: file }).run(ask());

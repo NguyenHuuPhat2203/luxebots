@@ -89,12 +89,12 @@ class ColumnTally {
     return {
       kind,
       empty: rows - this.filled,
-      odd: range === undefined ? 0 : this.filled - range.count,
+      unparsable: range === undefined ? 0 : this.filled - range.count,
       distinct: this.seen.size,
-      more: this.isOverDistinct,
-      low: range?.lowest?.text ?? "",
-      high: range?.highest?.text ?? "",
-      top: kind === "text" && !this.isOverDistinct ? this.mostCommon() : "",
+      hasMore: this.isOverDistinct,
+      minimum: range?.lowest?.text ?? "",
+      maximum: range?.highest?.text ?? "",
+      mostCommon: kind === "text" && !this.isOverDistinct ? this.mostCommon() : "",
     };
   }
 }
@@ -109,7 +109,7 @@ class TableSummary implements RowSink {
     this.signal = signal;
   }
 
-  wants(): boolean {
+  isWanted(): boolean {
     return true;
   }
 
@@ -130,7 +130,7 @@ class TableSummary implements RowSink {
     }
   }
 
-  pass(): void {}
+  skip(): void {}
 
   view(): SummaryBody {
     return {

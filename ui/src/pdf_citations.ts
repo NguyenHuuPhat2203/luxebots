@@ -74,7 +74,7 @@ export function withPages(blocks: MarkdownBlock[], last: number): MarkdownBlock[
     if (block.t === "list") {
       const items = block.items.map((item) => ({
         ...item,
-        c: cite(item.c),
+        children: cite(item.children),
         blocks: withPages(item.blocks, last),
       }));
       return { ...block, items };

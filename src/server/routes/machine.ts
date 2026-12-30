@@ -1,9 +1,12 @@
 import type { ServerResponse } from "node:http";
 import type { ModelsBody, UsageBody } from "../../core/wire.ts";
 import { type HttpRoute, type Req, sendJson } from "../http.ts";
-import type { Server } from "../projects.ts";
+import type { AppContext } from "../projects.ts";
 
-export function machineRoutes({ models, usage }: Pick<Server, "models" | "usage">): HttpRoute[] {
+export function machineRoutes({
+  models,
+  usage,
+}: Pick<AppContext, "models" | "usage">): HttpRoute[] {
   const routes: HttpRoute[] = [
     [
       ["GET"],

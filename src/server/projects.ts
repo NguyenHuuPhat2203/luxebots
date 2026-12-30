@@ -58,7 +58,7 @@ function lastWorkedIn(user: string): string {
   return latest ? readFileSync(path.join(latest.folder, WORKSPACE_MARKER), "utf-8").trim() : "";
 }
 
-export type Server = Omit<Shared, "editorKit" | "slots"> & {
+export type AppContext = Omit<Shared, "editorKit" | "slots"> & {
   readonly projects: Projects;
   readonly app: boolean;
 };
@@ -85,7 +85,7 @@ export class Projects {
     return `${user}\u0000${workspace}`;
   }
 
-  for(user: string, workspace: string | null): Project {
+  projectOf(user: string, workspace: string | null): Project {
     const name: string = workspace ?? "";
     const folder: string = this.repo !== null && name === "" ? this.repo : name;
     const key: string = Projects.key(user, folder);
@@ -110,7 +110,7 @@ export class Projects {
     return project;
   }
 
-  known(user: string): string[] {
+  workspacesOf(user: string): string[] {
     const seen = new Set<string>();
     const prefix: string = Projects.key(user, "");
     for (const key of this.built.keys()) {
@@ -121,26 +121,26 @@ export class Projects {
     return [...seen].sort();
   }
 
-  current(user: string): Project {
+  shownTo(user: string): Project {
     if (this.remote && !this.shownByUser.has(user)) {
-      this.shownByUser.set(user, this.for(user, lastWorkedIn(user)));
+      this.shownByUser.set(user, this.projectOf(user, lastWorkedIn(user)));
     }
-    return this.shownByUser.get(user) ?? this.for(user, null);
+    return this.shownByUser.get(user) ?? this.projectOf(user, null);
   }
 
-  of(request: Req): Project {
+  forRequest(request: Req): Project {
     const sent: string = this.remote ? "" : request.header(PROJECT_HEADER);
-    if (sent === "") return this.current(request.user.name);
+    if (sent === "") return this.shownTo(request.user.name);
     const dir: string = decodedOrAsSent(sent);
     const why: string | null = folderRefusal(dir);
     if (why !== null) throw new BadRequest(why);
-    return this.for(request.user.name, resolveReal(dir));
+    return this.projectOf(request.user.name, resolveReal(dir));
   }
 
-  use(project: Project): void {
-    const previous: Project = this.current(project.user);
+  showInWebUi(project: Project): void {
+    const previous: Project = this.shownTo(project.user);
     if (project !== previous) {
-      previous.channels.push({ type: "project", channel: "", repo: this.label(project) });
+      previous.channels.publish({ type: "project", channel: "", repo: this.label(project) });
       this.shownByUser.set(project.user, project);
     }
   }
@@ -148,11 +148,11 @@ export class Projects {
   connectionsChanged(isAdmin: (user: string) => boolean): void {
     const message = { type: "connections", channel: "" } as const;
     if (!this.remote) {
-      this.current("").channels.push(message);
+      this.shownTo("").channels.publish(message);
       return;
     }
     for (const project of this.all()) {
-      if (isAdmin(project.user)) project.channels.push(message);
+      if (isAdmin(project.user)) project.channels.publish(message);
     }
   }
 
@@ -161,12 +161,12 @@ export class Projects {
   }
 
   list(user: string): ProjectRow[] {
-    return this.known(user)
+    return this.workspacesOf(user)
       .filter((repo) => this.remote || isDir(repo))
       .map((repo) => {
         const project: Project | undefined = this.built.get(Projects.key(user, repo));
         const waiting: number = project === undefined ? 0 : listSlips(project).length;
-        return { repo, waiting, removable: !this.remote && repo !== this.repo };
+        return { project: repo, waiting, removable: !this.remote && repo !== this.repo };
       });
   }
 
@@ -181,7 +181,7 @@ export class Projects {
     if (listSlips(project).length > 0) {
       return "something waits for you in this project: answer it first";
     }
-    if (this.current("") === project) this.use(this.for("", null));
+    if (this.shownTo("") === project) this.showInWebUi(this.projectOf("", null));
     writeFileSync(path.join(projectDir(repo), REMOVED_MARKER), "");
     this.built.delete(key);
     return null;
@@ -194,11 +194,11 @@ export class Projects {
   async openKnown(): Promise<void> {
     if (this.remote) return;
     const builtFolders = new Set(this.all().map((project) => projectDir(project.repo)));
-    for (const workspace of this.known("")) {
+    for (const workspace of this.workspacesOf("")) {
       const stateFolder: string = projectDir(workspace);
       const isNeeded: boolean =
         isDir(workspace) || existsSync(path.join(stateFolder, "routines.json"));
-      if (!builtFolders.has(stateFolder) && isNeeded) this.for("", workspace);
+      if (!builtFolders.has(stateFolder) && isNeeded) this.projectOf("", workspace);
     }
     await this.resumeAll();
   }

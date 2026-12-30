@@ -12,7 +12,7 @@ import {
   FakeAuth,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
 
@@ -370,8 +370,8 @@ type Served = ReturnType<typeof personalApp> & {
 };
 
 async function served(lines: string[]): Promise<Served> {
-  const dir = tmpDir();
-  const secrets = Secrets.in(dir);
+  const dir = temporaryFolder();
+  const secrets = Secrets.inHome(dir);
   secrets.set("github.token", TOKEN);
   const auth = new (class extends FakeAuth {
     override async status(): Promise<{ loggedIn: boolean; name: string }> {
@@ -437,15 +437,15 @@ test("test_the_export_route_downloads_the_chat_redacted_and_refuses_what_it_cann
 });
 
 test("test_a_company_server_and_the_export_command_keep_raw_to_the_admin", async () => {
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   const alice = users.add("alice", true);
   const bob = users.add("bob");
   const built = companyApp(users);
   built.projects
-    .for("alice", null)
+    .projectOf("alice", null)
     .log.append(CHAT, { type: "human", channel: CHAT, text: "a@corp.io" });
   built.projects
-    .for("bob", null)
+    .projectOf("bob", null)
     .log.append("web:bb", { type: "human", channel: "web:bb", text: "b@corp.io" });
   const server = await startServer(built.app);
   try {

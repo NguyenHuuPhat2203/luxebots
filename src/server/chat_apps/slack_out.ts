@@ -1,5 +1,5 @@
 import { SlackError, type WebApi } from "../../integrations/slack_bot.ts";
-import { errorText, isOSError, type Json } from "../../std/compat.ts";
+import { errorText, isSystemFailure, type Json } from "../../std/compat.ts";
 import { dropOldest } from "./bounded.ts";
 import { LiveMessage, type LiveMessagePort, LiveMessages, STOP_BUTTON_ID } from "./live_message.ts";
 
@@ -214,7 +214,7 @@ export class SlackOut implements LiveMessagePort<LiveSlackMessage> {
     try {
       live.stopTs = (await this.post(chat, "Working…", STOP_BLOCKS)).ts;
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
       this.host.fail("send", errorText(error));
     }
     return live;
@@ -234,7 +234,7 @@ export class SlackOut implements LiveMessagePort<LiveSlackMessage> {
       const reply = (await this.host.api().call("chat.startStream", params)) as { ts?: string };
       return typeof reply.ts === "string" && reply.ts !== "" ? reply.ts : null;
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
       if (error instanceof SlackError && STREAM_PERMANENT.includes(error.code)) {
         this.isStreamSupported = false;
       }
@@ -263,7 +263,7 @@ export class SlackOut implements LiveMessagePort<LiveSlackMessage> {
     try {
       await this.host.api().call("chat.delete", { channel, ts: messageTs });
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
       await this.tryRetireStopButton(channel, messageTs);
     }
   }
@@ -272,7 +272,7 @@ export class SlackOut implements LiveMessagePort<LiveSlackMessage> {
     try {
       await this.edit(channel, messageTs, "Finished.", []);
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
     }
   }
 }

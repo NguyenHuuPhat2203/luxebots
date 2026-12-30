@@ -1,5 +1,5 @@
 import type { ChangeDiffBody, GitBody, GitCommit, GitCommitBody, GitRef } from "../core/wire.ts";
-import { safeRef } from "./repo.ts";
+import { isSafeRef } from "./repo.ts";
 import { gitWrite, porcelainStatus, readGit } from "./worktree.ts";
 
 const MAX_LISTED_FILES: number = 500;
@@ -49,7 +49,7 @@ type FolderRef = GitRef & { folder: string };
 export const isId = (id: string): boolean => /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(id);
 
 export const isRef = (ref: string): boolean =>
-  /^refs\/(heads|remotes|tags)\/./.test(ref) && safeRef(ref);
+  /^refs\/(heads|remotes|tags)\/./.test(ref) && isSafeRef(ref);
 
 function countIn(track: string, pattern: RegExp): number {
   return Number(pattern.exec(track)?.[1] ?? 0);

@@ -7,12 +7,12 @@ import {
   Gateway,
   type GatewayApi,
   GUILD_MESSAGES,
-  LIMIT,
+  MESSAGE_CHARS,
   MESSAGE_CONTENT,
   Rest,
   type RestApi,
 } from "../../integrations/discord.ts";
-import { errorText, isOSError, type Json } from "../../std/compat.ts";
+import { errorText, isSystemFailure, type Json } from "../../std/compat.ts";
 import { MAX_IMAGE_BYTES } from "../images.ts";
 import { rejectTarget, type Verb } from "../lines.ts";
 import type { PressRight } from "./bot_access.ts";
@@ -132,15 +132,15 @@ export class DiscordChat extends ChatBridge<string> {
   private rest: RestApi | null;
   private readonly clock: () => number;
 
-  protected readonly noBot: string =
+  protected readonly noBotHelp: string =
     "Discord: no bot yet. Make one in the Discord developer portal (turn on its Message Content" +
     " intent so a thread goes on without a mention; no Interactions Endpoint URL needed), then" +
     " paste its token under Connections in the web UI (or type /discord token <it> there): the" +
     " reply has its invite link. Add" +
     REACH;
-  protected readonly hello = null;
+  protected readonly startGreeting = null;
 
-  protected override get reach(): string {
+  protected override get reachSteps(): string {
     const { link } = this.botFile;
     return `${link ? `Invite link: ${link}\nOpen it and add` : "Add"}${REACH}`;
   }
@@ -162,7 +162,7 @@ export class DiscordChat extends ChatBridge<string> {
       root,
       hub,
       "discord",
-      dependencies.secrets ?? Secrets.in(root),
+      dependencies.secrets ?? Secrets.inHome(root),
       ["discord.token"],
       dependencies,
     );
@@ -322,7 +322,7 @@ export class DiscordChat extends ChatBridge<string> {
       this.places.set(String(thread.id), { isOwnThread: true, parent });
       return String(thread.id);
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
       return channel;
     }
   }
@@ -359,7 +359,7 @@ export class DiscordChat extends ChatBridge<string> {
     }
     await this.receive({
       user,
-      who: String(author?.global_name || author?.username || author?.id),
+      senderName: String(author?.global_name || author?.username || author?.id),
       chat,
       text: this.textWithoutMention(message),
       seat: target.seat,
@@ -419,7 +419,7 @@ export class DiscordChat extends ChatBridge<string> {
     key: string,
     acknowledgement: CallbackType,
   ): Promise<boolean> {
-    const verdict: Verdict = this.book.verdictOf(key);
+    const verdict: Verdict = this.slipBook.verdictOf(key);
     if (verdict === "live") return false;
     if (verdict === "answered") {
       const cleared: Json | undefined =
@@ -492,7 +492,7 @@ export class DiscordChat extends ChatBridge<string> {
   }
 
   private async openRejectModal(interaction: Interaction, key: string): Promise<void> {
-    const ask: SlipMessage | undefined = this.book.peek(key)?.ask;
+    const ask: SlipMessage | undefined = this.slipBook.peek(key)?.ask;
     await this.respond(interaction, CALLBACK_TYPE.modal, {
       custom_id: rejectModalId(key),
       title: `Reject ${rejectTarget(ask)}`,
@@ -514,7 +514,7 @@ export class DiscordChat extends ChatBridge<string> {
   }
 
   private async submittedReason(interaction: Interaction, key: string): Promise<void> {
-    if (this.book.verdictOf(key) === "answered") {
+    if (this.slipBook.verdictOf(key) === "answered") {
       await this.replyPrivately(interaction, staleNotice());
       return;
     }
@@ -529,13 +529,13 @@ export class DiscordChat extends ChatBridge<string> {
     await this.answerHeldSlip(key, { verb: "reject", reason });
   }
 
-  protected readonly limit: number = LIMIT;
+  protected readonly maxMessageChars: number = MESSAGE_CHARS;
 
   protected sendText(chat: string, text: string): Promise<void> {
     return this.discordOut.finish(chat, text);
   }
 
-  protected writing(chat: string, { tail, isRunning }: TailPreview): Promise<void> {
+  protected showRunningTail(chat: string, { tail, isRunning }: TailPreview): Promise<void> {
     return this.discordOut.show(chat, tail, isRunning);
   }
 
@@ -605,7 +605,7 @@ export class DiscordChat extends ChatBridge<string> {
     return { name: bot.username, link };
   }
 
-  protected drop(): void {
+  protected forgetClient(): void {
     this.rest = null;
     this.forgetBot();
     this.token = "";

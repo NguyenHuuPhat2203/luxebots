@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { ClaudeBrain, type QueryFn } from "../src/brains/claude.ts";
+import { ClaudeBrain, type QueryFunction } from "../src/brains/claude.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type Attachment, newBrainRequest, newBrainResult } from "../src/core/domain.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
+import { lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const PNG: Attachment = {
@@ -23,8 +23,15 @@ test("test_a_message_of_images_only_reaches_the_developer_without_the_router_and
     const brain = new FakeBrain(newBrainResult({ sessionId: "s-dev", text: "seen" }));
     const sessions = new InMemorySessionStore();
     const human = new FakeChatHumans();
-    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-    const lobby = newLobby(orch, brain, sessions, human, lobbyDeps());
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      sessions,
+      human,
+      {},
+      lobbyDependencies(),
+    );
+    const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
     await lobby.say("", { chat: "web:1", images: [PNG, PNG] }).promise;
     assert.equal(brain.requests.length, 1);
     assert.equal(brain.requests[0].claudeCode, true);
@@ -34,13 +41,13 @@ test("test_a_message_of_images_only_reaches_the_developer_without_the_router_and
   {
     freshHome();
     const sent: SDKUserMessage[] = [];
-    const query: QueryFn = ({ prompt }: Parameters<QueryFn>[0]) =>
+    const query: QueryFunction = ({ prompt }: Parameters<QueryFunction>[0]) =>
       (async function* (): AsyncGenerator<SDKMessage> {
         if (typeof prompt === "string") return;
         for await (const message of prompt) sent.push(message);
         yield* [];
       })();
-    const req = newBrainRequest({ systemPrompt: "", instruction: "", cwd: tmpDir() });
+    const req = newBrainRequest({ systemPrompt: "", instruction: "", cwd: temporaryFolder() });
     const pdf: Attachment = { mediaType: "application/pdf", data: "JVBERg==", name: "paper.pdf" };
     await new ClaudeBrain({ query }).run({ ...req, images: [PNG, pdf] }).catch(() => undefined);
     assert.equal(sent.length, 1);
@@ -82,20 +89,27 @@ test("test_a_message_of_images_only_reaches_the_developer_without_the_router_and
     const brain = new FakeBrain(newBrainResult({ sessionId: "s-dev", text: "seen" }));
     const sessions = new InMemorySessionStore();
     const human = new FakeChatHumans();
-    const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
-    const lobby = newLobby(orch, brain, sessions, human, lobbyDeps());
+    const orch = new Orchestrator(
+      new EventStore(),
+      brain,
+      sessions,
+      human,
+      {},
+      lobbyDependencies(),
+    );
+    const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
     await lobby.say("\n\n", { chat: "web:1", images: [PNG, PNG] }).promise;
     assert.equal(brain.requests.length, 1);
     assert.equal(brain.requests[0].claudeCode, true);
 
     const sent: SDKUserMessage[] = [];
-    const query: QueryFn = ({ prompt }: Parameters<QueryFn>[0]) =>
+    const query: QueryFunction = ({ prompt }: Parameters<QueryFunction>[0]) =>
       (async function* (): AsyncGenerator<SDKMessage> {
         if (typeof prompt === "string") return;
         for await (const message of prompt) sent.push(message);
         yield* [];
       })();
-    const req = newBrainRequest({ systemPrompt: "", instruction: "\n\n", cwd: tmpDir() });
+    const req = newBrainRequest({ systemPrompt: "", instruction: "\n\n", cwd: temporaryFolder() });
     await new ClaudeBrain({ query }).run({ ...req, images: [PNG, PNG] }).catch(() => undefined);
     const content = sent[0]?.message.content;
     assert.ok(Array.isArray(content));

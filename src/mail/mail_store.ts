@@ -162,7 +162,7 @@ export class MailStore {
           mail.sender,
           mail.received,
           mail.body,
-          mail.to,
+          mail.recipients,
           seen,
           pending,
           kind,

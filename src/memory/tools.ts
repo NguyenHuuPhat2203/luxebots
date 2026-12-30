@@ -3,8 +3,8 @@ import { InvalidValueError, type Json, pyType, textOf, toInteger } from "../std/
 import {
   type AgentMemory,
   type Caller,
+  FACT_KINDS,
   FACT_SOURCES,
-  KINDS,
   MAX_ABOUT,
   type WriteOutcome,
 } from "./index.ts";
@@ -70,7 +70,7 @@ function rememberTool(agents: AgentMemory, who: Caller, told: TellChat): Harness
       type: "object",
       properties: {
         text: { type: "string" },
-        kind: { type: "string", enum: [...KINDS] },
+        kind: { type: "string", enum: [...FACT_KINDS] },
         about: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_ABOUT },
         source: { type: "string", enum: [...FACT_SOURCES] },
         quote: { type: "string" },
@@ -95,7 +95,8 @@ function rememberTool(agents: AgentMemory, who: Caller, told: TellChat): Harness
         quote: input.quote == null ? null : textOf(input.quote),
         replaces,
       });
-      if (outcome.done && !who.gated && told) await told(`remembered #${outcome.id}: ${text}`);
+      if (outcome.done && !who.writesWaitForGate && told)
+        await told(`remembered #${outcome.id}: ${text}`);
       return outcome.text;
     },
     keeps: true,
@@ -130,7 +131,7 @@ function forgetTool(agents: AgentMemory, who: Caller, told: TellChat): HarnessTo
         return argumentError(error);
       }
       const outcome: WriteOutcome = agents.forget(who, id, why, replacedBy);
-      if (outcome.done && !who.gated && told) await told(`${outcome.text}: ${why}`);
+      if (outcome.done && !who.writesWaitForGate && told) await told(`${outcome.text}: ${why}`);
       return outcome.text;
     },
     keeps: true,

@@ -2,22 +2,22 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   activate,
-  beyond,
   CHANNEL,
   chatOnly,
   clampShare,
-  close,
-  even,
+  closePane,
+  evenSplit,
   flatten,
   type Group,
   groups,
   initial,
   type Layout,
   MIN_SHARE,
-  move,
+  movePane,
   moveToEdge,
+  nextOutsidePane,
   onScreen,
-  open,
+  openPane,
   PANES,
   type PaneId,
   paneIds,
@@ -87,7 +87,7 @@ const four = (): Layout =>
   lay(row(tabs(["files"]), tabs(["chat"]), col(tabs(["work"]), tabs(["git"]))));
 const tabsOnly = (): Layout => lay(tabs(["chat"]), ["files", "work", "git"]);
 const three = (): Layout => lay(row(tabs(["files"]), tabs(["chat"]), tabs(["work"])));
-const quiet = (): Layout => (["files", "canvas", "git"] as const).reduce(close, initial());
+const quiet = (): Layout => (["files", "canvas", "git"] as const).reduce(closePane, initial());
 
 test("test_the_default_layout_the_pane_table_the_tabs_on_screen_the_drop_zones_and_the_group_order_are_what_the_screen_shows", () => {
   {
@@ -158,13 +158,13 @@ test("test_the_default_layout_the_pane_table_the_tabs_on_screen_the_drop_zones_a
 
 test("test_moving_a_pane_joins_a_group_splits_one_or_pins_it_to_the_window_edge", () => {
   {
-    const layout = sound(move(four(), "git", "work", "center"));
+    const layout = sound(movePane(four(), "git", "work", "center"));
     assert.equal(
       show(layout.root),
       "row(files,chat,{work,git*})",
       "dropping on the middle of a group joins its tabs",
     );
-    const sole = sound(move(four(), "files", "chat", "center"));
+    const sole = sound(movePane(four(), "files", "chat", "center"));
     assert.equal(
       show(sole.root),
       "row({chat,files*},col(work,git))",
@@ -173,7 +173,7 @@ test("test_moving_a_pane_joins_a_group_splits_one_or_pins_it_to_the_window_edge"
   }
   {
     const side = (zone: "left" | "right" | "top" | "bottom"): string =>
-      show(sound(move(four(), "git", "chat", zone)).root);
+      show(sound(movePane(four(), "git", "chat", zone)).root);
     assert.equal(
       side("left"),
       "row(files,git,chat,work)",
@@ -184,7 +184,7 @@ test("test_moving_a_pane_joins_a_group_splits_one_or_pins_it_to_the_window_edge"
     assert.equal(side("bottom"), "row(files,col(chat,git),work)");
   }
   {
-    const layout = sound(move(four(), "files", "work", "bottom"));
+    const layout = sound(movePane(four(), "files", "work", "bottom"));
     assert.equal(
       show(layout.root),
       "row(chat,col(work,files,git))",
@@ -197,25 +197,25 @@ test("test_moving_a_pane_joins_a_group_splits_one_or_pins_it_to_the_window_edge"
   }
   {
     const joined = lay(row(tabs(["files"]), tabs(["chat", "work"], "work")), ["git"]);
-    const out = sound(move(joined, "work", "chat", "right"));
+    const out = sound(movePane(joined, "work", "chat", "right"));
     assert.equal(
       show(out.root),
       "row(files,chat,work)",
       "a tab can leave its own group and dropping it on itself changes nothing",
     );
-    assert.equal(move(joined, "work", "chat", "center"), joined, "its own group's middle");
-    assert.equal(move(joined, "work", "work", "left"), joined);
+    assert.equal(movePane(joined, "work", "chat", "center"), joined, "its own group's middle");
+    assert.equal(movePane(joined, "work", "work", "left"), joined);
     const alone = four();
-    assert.equal(move(alone, "files", "files", "right"), alone);
+    assert.equal(movePane(alone, "files", "files", "right"), alone);
   }
   {
     const layout = quiet();
     assert.equal(
-      move(layout, "git", "chat", "left"),
+      movePane(layout, "git", "chat", "left"),
       layout,
       "a pane that is not open cannot be moved",
     );
-    assert.equal(move(layout, "work", "git", "left"), layout);
+    assert.equal(movePane(layout, "work", "git", "left"), layout);
   }
   {
     const edge = (side: "left" | "right" | "top" | "bottom"): string =>
@@ -243,19 +243,19 @@ test("test_moving_a_pane_joins_a_group_splits_one_or_pins_it_to_the_window_edge"
     "edges: a pane that is not open as the target, one pane left alone, a tab moved onto a group of its own kind",
   );
   const lone = tabsOnly();
-  assert.equal(move(lone, "chat", "chat", "left"), lone);
+  assert.equal(movePane(lone, "chat", "chat", "left"), lone);
   assert.equal(moveToEdge(lone, "chat", "top"), lone);
-  const joined = sound(move(four(), "work", "git", "center"));
+  const joined = sound(movePane(four(), "work", "git", "center"));
   assert.equal(show(joined.root), "row(files,chat,{git,work*})");
   assert.equal(
-    show(sound(move(joined, "work", "files", "top")).root),
+    show(sound(movePane(joined, "work", "files", "top")).root),
     "row(col(work,files),chat,git)",
   );
 });
 
 test("test_closing_a_pane_keeps_chat_gives_the_share_to_the_others_and_activates_another_tab", () => {
   {
-    const layout = sound(close(four(), "git"));
+    const layout = sound(closePane(four(), "git"));
     assert.equal(
       show(layout.root),
       "row(files,chat,work)",
@@ -263,14 +263,14 @@ test("test_closing_a_pane_keeps_chat_gives_the_share_to_the_others_and_activates
     );
     assert.deepEqual(layout.closed, ["canvas", "git"]);
     const original = four();
-    assert.equal(close(original, "chat"), original);
-    const shut = sound(close(close(original, "work"), "git"));
+    assert.equal(closePane(original, "chat"), original);
+    const shut = sound(closePane(closePane(original, "work"), "git"));
     assert.deepEqual(shut.closed.sort(), ["canvas", "git", "work"]);
-    assert.equal(close(shut, "git"), shut, "already closed");
+    assert.equal(closePane(shut, "git"), shut, "already closed");
   }
   {
     const layout = lay(row(tabs(["chat", "work", "git"], "work"), tabs(["files"])));
-    const out = sound(close(layout, "work"));
+    const out = sound(closePane(layout, "work"));
     assert.equal(
       show(out.root),
       "row({chat*,git},files)",
@@ -281,7 +281,7 @@ test("test_closing_a_pane_keeps_chat_gives_the_share_to_the_others_and_activates
   {
     const layout = lay(col(tabs(["files"]), tabs(["work"]), tabs(["git"])), []);
     const withChat = lay(row(tabs(["chat"]), layout.root));
-    const out = sound(close(withChat, "work"));
+    const out = sound(closePane(withChat, "work"));
     const split = out.root;
     assert.ok(
       split.kind === "split",
@@ -293,27 +293,27 @@ test("test_closing_a_pane_keeps_chat_gives_the_share_to_the_others_and_activates
     if (inner.kind === "split") assert.ok(Math.abs(inner.sizes[0] - 0.5) < 1e-9);
   }
   let all = four();
-  for (const id of ["files", "work", "git"] as const) all = sound(close(all, id));
+  for (const id of ["files", "work", "git"] as const) all = sound(closePane(all, id));
   assert.equal(
     show(all.root),
     "chat",
     "edges: closing and reopening every pane but chat leaves only chat; a closed list keeps the order it was closed in",
   );
   assert.deepEqual(all.closed, ["canvas", "files", "work", "git"]);
-  assert.equal(close(all, "chat"), all);
+  assert.equal(closePane(all, "chat"), all);
 });
 
 test("test_opening_a_pane_puts_it_where_its_kind_lives_in_front_or_behind_the_shown_tab", () => {
   {
     assert.equal(
-      show(sound(open(quiet(), "git")).root),
+      show(sound(openPane(quiet(), "git")).root),
       "row(chat,{work,git*})",
       "a tool opens as a tab beside another one, in front",
     );
-    assert.deepEqual(sound(open(quiet(), "git")).closed, ["files", "canvas"]);
-    const none = sound(close(quiet(), "work"));
+    assert.deepEqual(sound(openPane(quiet(), "git")).closed, ["files", "canvas"]);
+    const none = sound(closePane(quiet(), "work"));
     assert.equal(
-      show(sound(open(none, "git")).root),
+      show(sound(openPane(none, "git")).root),
       "row(chat,git)",
       "with none open it takes the right edge",
     );
@@ -321,15 +321,15 @@ test("test_opening_a_pane_puts_it_where_its_kind_lives_in_front_or_behind_the_sh
   {
     const layout = lay(tabs(["chat", "git"], "git"));
     assert.equal(
-      show(open(layout, "files", false).root),
+      show(openPane(layout, "files", false).root),
       "{chat,files,git*}",
       "a pane that joins a group without being asked for stays behind the shown tab",
     );
-    assert.equal(show(open(layout, "files").root), "{chat,files*,git}");
+    assert.equal(show(openPane(layout, "files").root), "{chat,files*,git}");
   }
   {
     const layout = lay(row(tabs(["files"]), tabs(["chat", "work"], "chat")), ["git"]);
-    const out = sound(open(layout, "work"));
+    const out = sound(openPane(layout, "work"));
     assert.equal(
       show(out.root),
       "row(files,{chat,work*})",
@@ -393,7 +393,7 @@ test("test_resizing_keeps_the_total_and_the_minimum_share_and_reaches_a_nested_s
     assert.equal(resize(four(), [9], 0, 0.7).root.kind, "split", "no split there: nothing changes");
   }
   {
-    const layout = sound(even(three(), []));
+    const layout = sound(evenSplit(three(), []));
     assert.ok(layout.root.kind === "split", "evening out makes every kid of a split equal");
     if (layout.root.kind === "split")
       for (const share of layout.root.sizes) assert.ok(Math.abs(share - 1 / 3) < 1e-9);
@@ -414,19 +414,19 @@ test("test_resizing_keeps_the_total_and_the_minimum_share_and_reaches_a_nested_s
   );
   assert.deepEqual(resize(base, [0, 0], 0, 0.3), base);
   assert.equal(resize(tabsOnly(), [], 0, 0.3).root.kind, "tabs");
-  assert.equal(even(tabsOnly(), []).root.kind, "tabs");
+  assert.equal(evenSplit(tabsOnly(), []).root.kind, "tabs");
   assert.equal(
-    show(even(four(), [0]).root),
+    show(evenSplit(four(), [0]).root),
     show(four().root),
     "a group of tabs has no sizes to even",
   );
-  assert.ok(sound(even(four(), [2])));
+  assert.ok(sound(evenSplit(four(), [2])));
   assert.equal(clampShare(0, 0.2), 0, "nothing to share");
 });
 
 test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_broken", () => {
   {
-    const layout = sound(move(initial(), "git", "chat", "bottom"));
+    const layout = sound(movePane(initial(), "git", "chat", "bottom"));
     const back = parseLayout(JSON.stringify(layout));
     assert.deepEqual(back, layout, "a saved layout comes back as it was saved");
   }
@@ -513,7 +513,7 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
     );
   }
   {
-    const saved = JSON.stringify(close(initial(), "work"));
+    const saved = JSON.stringify(closePane(initial(), "work"));
     const layout = sound(parseLayout(saved));
     assert.ok(
       layout.closed.includes("work"),
@@ -587,7 +587,7 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
     "a chat channel has its own two panes: none of the others comes back into what it saved, or into its default",
   );
   assert.deepEqual(parseLayout(null, CHANNEL), initial(CHANNEL));
-  const shut = JSON.stringify(close(initial(CHANNEL), "changes"));
+  const shut = JSON.stringify(closePane(initial(CHANNEL), "changes"));
   assert.deepEqual(parseLayout(shut, CHANNEL), { root: tabs(["chat"]), closed: ["changes"] });
 });
 
@@ -610,7 +610,7 @@ test("test_a_narrow_screen_flattens_the_layout_and_a_default_group_keeps_the_sho
       "the pick of the narrow screen is honoured, a pane that is not open falls back to chat",
     );
     assert.deepEqual([...onScreen(flatten(layout, "canvas"))], ["canvas"]);
-    assert.deepEqual([...onScreen(flatten(close(layout, "git"), "git"))], ["chat"]);
+    assert.deepEqual([...onScreen(flatten(closePane(layout, "git"), "git"))], ["chat"]);
     assert.equal(
       show(layout.root),
       "row(chat,{work*,files,canvas,git})",
@@ -665,11 +665,15 @@ test("test_tab_leaving_the_kept_pane_goes_to_the_neighbours_of_its_slot_not_to_t
   ];
   const set = new Set(kept);
   assert.equal(
-    beyond(order, "slot", set, 1),
+    nextOutsidePane(order, "slot", set, 1),
     "workTab",
     "the page in document order: the bar, the tree (Chats, the Chat tab with the slot, Work), then the kept content, then a sheet; Tab past the composer",
   );
-  assert.equal(beyond(order, "slot", set, -1), "chatMenu", "Shift+Tab before the chat head");
+  assert.equal(
+    nextOutsidePane(order, "slot", set, -1),
+    "chatMenu",
+    "Shift+Tab before the chat head",
+  );
   const right = [
     "bar",
     "chats",
@@ -682,19 +686,19 @@ test("test_tab_leaving_the_kept_pane_goes_to_the_neighbours_of_its_slot_not_to_t
     "sheet",
   ];
   assert.equal(
-    beyond(right, "slot", set, 1),
+    nextOutsidePane(right, "slot", set, 1),
     "sheet",
     "Chat at the right edge: nothing follows its slot except its own content and the sheet",
   );
-  assert.equal(beyond(right, "slot", set, -1), "chatMenu");
+  assert.equal(nextOutsidePane(right, "slot", set, -1), "chatMenu");
   assert.equal(
-    beyond(["slot", "x", ...kept], "slot", set, -1),
+    nextOutsidePane(["slot", "x", ...kept], "slot", set, -1),
     undefined,
     "Chat first on the screen: nothing before its slot",
   );
-  assert.equal(beyond(["slot", ...kept], "slot", set, 1), undefined);
+  assert.equal(nextOutsidePane(["slot", ...kept], "slot", set, 1), undefined);
   assert.equal(
-    beyond(["a", ...kept], "slot", set, 1),
+    nextOutsidePane(["a", ...kept], "slot", set, 1),
     undefined,
     "no slot (Chat is away): nowhere to go",
   );

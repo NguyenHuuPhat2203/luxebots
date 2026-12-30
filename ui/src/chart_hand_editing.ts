@@ -1,7 +1,7 @@
 import type { RefObject } from "react";
 import type { ChartSpec } from "./chart.ts";
 import type { ChartEdit } from "./chart_drawing.ts";
-import { type Frame, legendAt, markMoved, marked, type Px } from "./chart_edits.ts";
+import { type Frame, legendAt, markMoved, withMark, type Px } from "./chart_edits.ts";
 import { type Drawn, frameAt, frameOf, type Hit, partAt } from "./chart_hit_test.ts";
 import type { Pen } from "./picture_marks.ts";
 
@@ -153,7 +153,7 @@ export class ChartHandEditing {
     const show = (spec: ChartSpec): void =>
       this.dependencies.edit.current?.onSpec(spec, hold.group);
     if (hold.pen) {
-      if (hold.frame) show(marked(hold.spec, hold.pen, hold.line, hold.frame).spec);
+      if (hold.frame) show(withMark(hold.spec, hold.pen, hold.line, hold.frame).spec);
       return;
     }
     if (hold.hit?.moves === "legend") this.moveLegend(hold, moved, show);
@@ -190,7 +190,7 @@ export class ChartHandEditing {
   };
 
   private placeText(event: PointerEvent, hold: PointerHold, frame: Frame, edit: ChartEdit): void {
-    const { spec, mark } = marked(hold.spec, "text", [hold.from], frame);
+    const { spec, mark } = withMark(hold.spec, "text", [hold.from], frame);
     edit.onSpec(spec, hold.group);
     edit.onPart(
       { k: "mark", mark },

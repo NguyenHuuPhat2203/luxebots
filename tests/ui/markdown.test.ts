@@ -170,11 +170,11 @@ test("test_lists_task_boxes_and_quotes_nest_blocks", () => {
     const list = firstBlock as Extract<MarkdownBlock, { t: "list" }>;
     assert.equal(list.ordered, false);
     assert.equal(list.items.length, 2);
-    assert.deepEqual(list.items[0].c, [text("a")]);
+    assert.deepEqual(list.items[0].children, [text("a")]);
     const nested = list.items[0].blocks[0] as Extract<MarkdownBlock, { t: "list" }>;
     assert.equal(nested.t, "list");
     assert.deepEqual(
-      nested.items.map((i) => i.c),
+      nested.items.map((i) => i.children),
       [[text("b")], [text("c")]],
     );
     const num = parsed("- a\n\n3. x\n4. y")[1] as Extract<MarkdownBlock, { t: "list" }>;
@@ -197,7 +197,7 @@ test("test_lists_task_boxes_and_quotes_nest_blocks", () => {
       list.items.map((i) => i.check),
       [false, true, null],
     );
-    assert.deepEqual(list.items[1].c, [text("done")]);
+    assert.deepEqual(list.items[1].children, [text("done")]);
   }
   taskBoxesAreCheckedOrNot();
   function aListItemMayHoldCodeAndASecondParagraph(): void {
@@ -218,7 +218,7 @@ test("test_lists_task_boxes_and_quotes_nest_blocks", () => {
           t: "list",
           ordered: false,
           start: 1,
-          items: [{ check: null, c: [text("b")], blocks: [] }],
+          items: [{ check: null, children: [text("b")], blocks: [] }],
         },
       ],
     },

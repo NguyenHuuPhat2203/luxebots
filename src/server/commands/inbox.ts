@@ -1,8 +1,8 @@
 import { asAlias } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
 import type { Inbox } from "../../mail/inbox.ts";
-import { NoMailbox } from "../../mail/inbox.ts";
-import { KINDS, MAILBOX_LABEL } from "../../mail/mailboxes.ts";
+import { NoMailboxError } from "../../mail/inbox.ts";
+import { MAILBOX_LABEL, MAILBOX_ORDER } from "../../mail/mailboxes.ts";
 import { InboxError } from "../../mail/source.ts";
 import { RoutineMisfit, type Routines, splitWhen } from "../../reports/routines.ts";
 import { decimals, InvalidValueError } from "../../std/compat.ts";
@@ -10,9 +10,9 @@ import {
   type Call,
   type CommandCall,
   type Part,
-  partition,
+  splitFirstWord,
+  splitWords,
   unavailableCommands,
-  words,
 } from "./part.ts";
 
 interface Outcome {
@@ -67,7 +67,7 @@ async function fetchNow(inbox: Inbox): Promise<Outcome> {
     const { digest, spent } = await inbox.fetchNow();
     return done(`${digest}\n(model cost of the inbox so far: $${decimals(spent, 3)})`);
   } catch (error) {
-    if (error instanceof NoMailbox) throw new InboxError(`${error.message}. ${INBOX_USAGE}`);
+    if (error instanceof NoMailboxError) throw new InboxError(`${error.message}. ${INBOX_USAGE}`);
     throw error;
   }
 }
@@ -93,7 +93,7 @@ async function connectGmail(inbox: Inbox, rest: readonly string[]): Promise<Outc
 }
 
 async function login(inbox: Inbox, rest: readonly string[]): Promise<Outcome> {
-  const real = inbox.real();
+  const real = inbox.realMailboxes();
   const kind =
     rest.length === 0 && real.length === 1 ? real[0] : real.find((each) => each === rest[0]);
   if (rest.length > 1 || kind === undefined) return refused(INBOX_USAGE);
@@ -104,7 +104,7 @@ async function login(inbox: Inbox, rest: readonly string[]): Promise<Outcome> {
 }
 
 async function removeMailbox(inbox: Inbox, rest: readonly string[]): Promise<Outcome> {
-  const kind = KINDS.find((each) => each === rest[0]);
+  const kind = MAILBOX_ORDER.find((each) => each === rest[0]);
   if (rest.length !== 1 || kind === undefined) return refused(INBOX_USAGE);
   if (!(await inbox.remove(kind))) return refused(`inbox: no ${MAILBOX_LABEL[kind]} mailbox`);
   return done(`inbox: ${MAILBOX_LABEL[kind]} removed; its mail and sign-in are forgotten.`);
@@ -136,7 +136,7 @@ function unskip(inbox: Inbox, rest: readonly string[]): Outcome {
 function keep(inbox: Inbox, rest: readonly string[]): Outcome {
   const days = rest[0];
   if (rest.length !== 1 || !/^[0-9]+$/.test(days) || Number(days) <= 0) return refused(INBOX_USAGE);
-  inbox.keepDays(Number(days));
+  inbox.setKeepDays(Number(days));
   return done(`inbox: a mail is forgotten ${days} days after it was fetched`);
 }
 
@@ -172,7 +172,7 @@ const INBOX_HANDLERS: Readonly<Record<string, InboxHandler>> = {
 };
 
 async function inboxOutcome(inbox: Inbox, argument: string): Promise<Outcome> {
-  const [verb, ...rest] = words(argument);
+  const [verb, ...rest] = splitWords(argument);
   if (verb === undefined) return fetchNow(inbox);
   if (!Object.hasOwn(INBOX_HANDLERS, verb)) return refused(INBOX_USAGE);
   return INBOX_HANDLERS[verb](inbox, rest);
@@ -190,7 +190,7 @@ interface HintedReply {
 }
 
 function withFetchHint({ apps, argument, call, text }: HintedReply): string {
-  const [verb, ...rest] = words(argument);
+  const [verb, ...rest] = splitWords(argument);
   const hasNewMailbox =
     (verb === "mock" && rest.length === 0) ||
     (verb === "login" && text.startsWith("inbox: signed in"));
@@ -218,7 +218,7 @@ interface Schedule {
 
 function schedule(argument: string): Schedule {
   const [when, rest] = splitWhen(argument);
-  const [first, more] = partition(rest);
+  const [first, more] = splitFirstWord(rest);
   const aliased = asAlias(first);
   const [model, prompt] = aliased === undefined ? ["", rest] : [aliased, more.trim()];
   return { when, model, prompt };
@@ -249,7 +249,7 @@ function addRoutine(kind: Parameters<Routines["add"]>[0]): RoutineHandler {
 }
 
 async function routineSlack({ routines, rest }: RoutineRequest): Promise<Outcome> {
-  const [id, more] = partition(rest);
+  const [id, more] = splitFirstWord(rest);
   const url = more.trim();
   if (url === "off") {
     await routines.slackTo(id, null);
@@ -294,7 +294,7 @@ const ROUTINE_HANDLERS: Readonly<Record<string, RoutineHandler>> = {
 };
 
 async function routineOutcome(routines: Routines, argument: string): Promise<Outcome> {
-  const [verb, tail] = partition(argument.trim());
+  const [verb, tail] = splitFirstWord(argument.trim());
   if (!Object.hasOwn(ROUTINE_HANDLERS, verb)) return refused(ROUTINE_USAGE);
   try {
     return await ROUTINE_HANDLERS[verb]({ routines, verb, rest: tail.trim() });

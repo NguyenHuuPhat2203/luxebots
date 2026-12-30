@@ -17,7 +17,7 @@ import type { ChannelMessage } from "../src/core/wire.ts";
 import { fork, type Project, steer } from "../src/server/project.ts";
 import { untilAborted } from "../src/std/aio.ts";
 import { eventually } from "./support/hand.ts";
-import { personalApp, startServer, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
 
 const ROUTE: Readonly<Record<string, string | boolean>> = {
   department: IT,
@@ -77,7 +77,7 @@ class Dev extends FakeBrain {
 }
 
 function setup(): { project: Project; brain: Dev; repo: string } {
-  const dir = realpathSync.native(tmpDir());
+  const dir = realpathSync.native(temporaryFolder());
   const brain = new Dev();
   const { project, repo } = personalApp(dir, brain);
   return { project, brain, repo };
@@ -304,7 +304,7 @@ test("test_a_fork_continues_a_copy_of_the_session_as_it_stood_before_the_picked_
 
 async function theForkCommandForksFromTheNthMessageBackAndTheRouteRefusesWhatCannot(): Promise<void> {
   const { project, brain } = setup();
-  const server = await startServer(personalApp(tmpDir(), brain).app);
+  const server = await startServer(personalApp(temporaryFolder(), brain).app);
   try {
     for (const text of ["first", "second", "third"]) await type(project, CHAT, text);
     const out: string[] = [];
@@ -330,7 +330,7 @@ async function theForkCommandForksFromTheNthMessageBackAndTheRouteRefusesWhatCan
 }
 
 async function theForkRouteAnswersTheNewChannelAndRefusesAMessageItCannotFork(): Promise<void> {
-  const dir = realpathSync.native(tmpDir());
+  const dir = realpathSync.native(temporaryFolder());
   const brain = new Dev();
   const { app, project } = personalApp(dir, brain);
   const server = await startServer(app);

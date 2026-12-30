@@ -131,7 +131,7 @@ export class Slots {
     }
   }
 
-  async away<Value>(task: () => Promise<Value>): Promise<Value> {
+  async lendPlaceWhile<Value>(task: () => Promise<Value>): Promise<Value> {
     this.release();
     try {
       return await task();
@@ -210,14 +210,14 @@ export class Latch {
   }
 }
 
-export interface Handle<Value> {
+export interface TaskHandle<Value> {
   readonly promise: Promise<Value>;
   readonly signal: AbortSignal;
   readonly done: boolean;
   abort(): void;
 }
 
-export function spawn<Value>(task: (signal: AbortSignal) => Promise<Value>): Handle<Value> {
+export function startTask<Value>(task: (signal: AbortSignal) => Promise<Value>): TaskHandle<Value> {
   const controller = new AbortController();
   const promise = (async (): Promise<Value> => task(controller.signal))();
   let isDone = false;

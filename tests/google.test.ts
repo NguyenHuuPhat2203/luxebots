@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { GoogleAuth, GoogleError, googleGet } from "../src/mail/google.ts";
-import { OperatingSystemError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/compat.ts";
 import { tmpSecrets } from "./support/helpers.ts";
 
 const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
@@ -49,7 +49,7 @@ test("test_google_auth_signs_in_with_pkce_and_google_get_sends_the_token", async
     return new Response(JSON.stringify(answers.shift()));
   }) as unknown as typeof fetch;
   const opened: string[] = [];
-  const auth = new GoogleAuth(secrets, "client-1", { http, open: browser(opened) });
+  const auth = new GoogleAuth(secrets, "client-1", { fetchFn: http, openUrl: browser(opened) });
   assert.equal(await auth.login(), "me@gmail.com");
   const url = new URL(opened[0] as string);
   const query = url.searchParams;
@@ -76,7 +76,7 @@ test("test_google_auth_signs_in_with_pkce_and_google_get_sends_the_token", async
   );
   assert.equal(JSON.parse(secrets.get("gmail.oauth") as string).refresh_token, "rt1");
   assert.ok(secrets.list().find((r) => r.name === "gmail.oauth")?.verifiedAt);
-  const later = new GoogleAuth(secrets, "client-1", { http, open: browser([]) });
+  const later = new GoogleAuth(secrets, "client-1", { fetchFn: http, openUrl: browser([]) });
   assert.equal(await later.token(), "at2");
   const refresh = new URLSearchParams(sent[1]?.[1]);
   assert.equal(sent[1]?.[0], "https://oauth2.googleapis.com/token");
@@ -114,7 +114,7 @@ test("test_google_auth_refuses_a_missing_permission_a_redirect_error_and_a_refus
         scope: `openid email ${CAL_SCOPE}`,
       }),
     )) as unknown as typeof fetch;
-  const auth = new GoogleAuth(secrets, "c", { http, open: browser([]) });
+  const auth = new GoogleAuth(secrets, "c", { fetchFn: http, openUrl: browser([]) });
   await assert.rejects(
     auth.login(),
     new GoogleError(
@@ -128,8 +128,8 @@ test("test_google_auth_refuses_a_missing_permission_a_redirect_error_and_a_refus
 
 async function googleAuthWithARefusedRedirectSaysTheError(): Promise<void> {
   const auth = new GoogleAuth(tmpSecrets(), "c", {
-    http: fetch,
-    open: browser([], "error=access_denied"),
+    fetchFn: fetch,
+    openUrl: browser([], "error=access_denied"),
   });
   await assert.rejects(auth.login(), new GoogleError("not signed in to Google: access_denied"));
 }
@@ -139,11 +139,11 @@ async function googleAuthSaysTheErrorDescriptionOfARefusedTokenCallBeforeTheErro
     new Response(
       JSON.stringify({ error: "invalid_grant", error_description: "Bad Request" }),
     )) as unknown as typeof fetch;
-  const auth = new GoogleAuth(tmpSecrets(), "c", { http, open: browser([]) });
+  const auth = new GoogleAuth(tmpSecrets(), "c", { fetchFn: http, openUrl: browser([]) });
   await assert.rejects(auth.login(), new GoogleError("not signed in to Google: Bad Request"));
   const bare = (async () =>
     new Response(JSON.stringify({ error: "invalid_client" }))) as unknown as typeof fetch;
-  const auth2 = new GoogleAuth(tmpSecrets(), "c", { http: bare, open: browser([]) });
+  const auth2 = new GoogleAuth(tmpSecrets(), "c", { fetchFn: bare, openUrl: browser([]) });
   await assert.rejects(auth2.login(), new GoogleError("not signed in to Google: invalid_client"));
 }
 
@@ -162,7 +162,7 @@ test("test_google_auth_with_nothing_kept_and_a_google_get_that_fails_say_what_ha
         scope: GMAIL_SCOPE,
       }),
     )) as unknown as typeof fetch;
-  const auth = new GoogleAuth(tmpSecrets(), "c", { http, open: browser([]) });
+  const auth = new GoogleAuth(tmpSecrets(), "c", { fetchFn: http, openUrl: browser([]) });
   await auth.login();
   assert.equal(await auth.token(), "at");
   auth.retire();
@@ -173,7 +173,7 @@ test("test_google_auth_with_nothing_kept_and_a_google_get_that_fails_say_what_ha
     (async () => {
       throw new Error("ECONNRESET");
     }) as unknown as typeof fetch,
-    () => assert.rejects(googleGet("https://google.example/x", "t"), OperatingSystemError),
+    () => assert.rejects(googleGet("https://google.example/x", "t"), SystemFailureError),
   );
   await withFetch(
     stub(() => new Response("", { status: 401 })),

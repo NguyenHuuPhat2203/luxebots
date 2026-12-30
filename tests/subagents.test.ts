@@ -25,11 +25,11 @@ import { Latch, sleep, untilAborted } from "../src/std/aio.ts";
 import {
   companyApp,
   flowsOn,
-  lobbyDeps,
+  lobbyDependencies,
   type PersonalApp,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
 } from "./support/helpers.ts";
 import { CHAT } from "./support/writer.ts";
 
@@ -126,7 +126,7 @@ async function humanMessages(url: string): Promise<HumanMessage[]> {
 
 async function startCrew(): Promise<CrewRig> {
   const brain = new Crew();
-  const { app, project } = personalApp(tmpDir(), brain);
+  const { app, project } = personalApp(temporaryFolder(), brain);
   const server = await startServer(app);
   const agent = async (verb: string, id: string, text = ""): Promise<AgentReply> => {
     const response = await postJson(`${server.url}/api/agents/${verb}`, {
@@ -247,7 +247,7 @@ test("test_a_steer_reaches_a_running_subagent_through_its_developer_and_a_finish
 });
 
 async function checkACompanyMemberMayNotControlSubagents(): Promise<void> {
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   const key = users.add("alice");
   const server = await startServer(companyApp(users).app);
   try {
@@ -266,7 +266,7 @@ async function checkACompanyMemberMayNotControlSubagents(): Promise<void> {
 
 async function checkTheSubagentCommandDoesWhatTheRoutesDo(): Promise<void> {
   const brain = new Crew();
-  const { project } = personalApp(tmpDir(), brain);
+  const { project } = personalApp(temporaryFolder(), brain);
   const said: string[] = [];
   const run = (text: string, asAdmin: { admin: boolean } = { admin: true }): Promise<unknown> =>
     project.commands.run(text, {
@@ -418,7 +418,7 @@ async function checkStoppingWithNoRunningTurnSaysSo(): Promise<void> {
 }
 
 async function checkOneTaskOfAFeatureIsStoppedAlone(): Promise<void> {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const spec = {
     title: "T",
     userStories: ["s"],
@@ -456,7 +456,7 @@ async function checkOneTaskOfAFeatureIsStoppedAlone(): Promise<void> {
     human,
     { [Role.SOFTWARE_ENGINEER]: dir, [Role.AI_ENGINEER]: dir },
     {
-      ...lobbyDeps(),
+      ...lobbyDependencies(),
       onTrace: (
         _featureId: string,
         role: string,
@@ -484,7 +484,7 @@ async function checkOneTaskOfAFeatureIsStoppedAlone(): Promise<void> {
     await sleep(HALT_POLL_MS);
   const feature = orch.feature(featureId);
   assert.equal(feature.state, State.HALTED, "a stopped task is recorded as a failed agent");
-  assert.equal(feature.halted, "software-engineer failed: stopped by the human");
+  assert.equal(feature.stopReason, "software-engineer failed: stopped by the human");
   assert.ok(brain.api?.aborted);
   assert.equal(brain.model?.aborted, false, "the other task goes on");
   assert.equal(orch.stopRun(featureId, "api"), false);

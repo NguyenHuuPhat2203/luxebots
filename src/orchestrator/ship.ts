@@ -3,7 +3,7 @@ import path from "node:path";
 import { redactTokens } from "../core/flow.ts";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
-import type { FeaturePR } from "../core/wire.ts";
+import type { MergeRequest } from "../core/wire.ts";
 import { GitHostError } from "../integrations/git_host.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
@@ -24,15 +24,15 @@ import { errorText } from "../std/compat.ts";
 import type { Sleep } from "./runner.ts";
 import { prBody } from "./slips.ts";
 import {
-  type Event,
   EventKind,
   type Feature,
+  type FeatureEvent,
   type FeatureGit,
+  featureTitle,
   type Limits,
   newEvent,
   oneLine,
   State,
-  title,
 } from "./state.ts";
 
 export const FEATURE_ID: RegExp = /^[a-z0-9][a-z0-9_-]*$/i;
@@ -46,13 +46,13 @@ const MS_PER_SECOND = 1000;
 
 export function commitText(feature: Readonly<Feature>): string {
   const changes = [...(feature.shipped.size > 0 ? feature.shipped : feature.changes)].slice(
-    feature.pushed,
+    feature.pushedChanges,
   );
   const fixSummary =
-    feature.pushed > 0 ? oneLine(changes[0]?.[1].summary ?? "", COMMIT_SUBJECT_CHARS) : "";
+    feature.pushedChanges > 0 ? oneLine(changes[0]?.[1].summary ?? "", COMMIT_SUBJECT_CHARS) : "";
   const subject = fixSummary
     ? `fix(${feature.id}): ${fixSummary}`
-    : `feat(${feature.id}): ${title(feature, COMMIT_SUBJECT_CHARS)}`;
+    : `feat(${feature.id}): ${featureTitle(feature, COMMIT_SUBJECT_CHARS)}`;
   const body = changes.map(
     ([task, change]) => `- ${task}: ${oneLine(change.summary) || "no summary"}`,
   );
@@ -62,14 +62,15 @@ export function commitText(feature: Readonly<Feature>): string {
 const SECTION_START = "<!-- luxebots:start -->";
 const SECTION_END = "<!-- luxebots:end -->";
 
-export const marked = (body: string): string => `${SECTION_START}\n${body}\n${SECTION_END}`;
+export const luxebotsSection = (body: string): string =>
+  `${SECTION_START}\n${body}\n${SECTION_END}`;
 
-export function redescribed(text: string, body: string): string {
+export function withLuxebotsSection(text: string, body: string): string {
   const from = text.indexOf(SECTION_START);
   const end = text.lastIndexOf(SECTION_END);
   return from < 0 || end < from
     ? text
-    : text.slice(0, from) + marked(body) + text.slice(end + SECTION_END.length);
+    : text.slice(0, from) + luxebotsSection(body) + text.slice(end + SECTION_END.length);
 }
 
 function conflictText(base: string, files: readonly string[]): string {
@@ -130,7 +131,7 @@ interface PushJob {
 
 interface HostPoll {
   git: GitConfig;
-  emit: (event: Event) => Promise<void>;
+  emit: (event: FeatureEvent) => Promise<void>;
   hosts: Map<string, Resolved | null>;
 }
 
@@ -177,7 +178,7 @@ export class Shipping {
     return url ? git.resolve(url) : null;
   }
 
-  async resolved(): Promise<Resolved | null> {
+  async resolvedRemote(): Promise<Resolved | null> {
     return this.host(this.declared()?.remote ?? DEFAULT_REMOTE);
   }
 
@@ -197,7 +198,7 @@ export class Shipping {
     const { repo, trust } = this.dependencies;
     if (!git || !repo) return repo ?? process.cwd();
     const folder = this.dir(featureId);
-    trust?.covers(folder);
+    trust?.guardCheckout(folder);
     let lock = this.making.get(featureId);
     if (lock === undefined) {
       lock = new Lock();
@@ -219,7 +220,7 @@ export class Shipping {
     if (target === null && !isWorktreeReady(folder)) {
       throw new WorktreeError("git host is disconnected or the repo's remote is on none (/git)");
     }
-    const startFrom = feature(featureId).pr ? git.branch : undefined;
+    const startFrom = feature(featureId).mergeRequest ? git.branch : undefined;
     const made = await createWorktree({
       repo,
       worktreesRoot: this.root(),
@@ -231,7 +232,7 @@ export class Shipping {
       url: target?.url ?? "",
       auth: target?.auth ?? null,
       setup: declared?.setup ?? null,
-      setupTimeoutS: declared?.setupTimeout,
+      setupTimeoutS: declared?.setupTimeoutS,
       signal,
     });
     if (made.note) await notify(featureId, made.note);
@@ -246,8 +247,9 @@ export class Shipping {
     await removeWorktree(repo, this.root(), this.dir(feature.id), feature.git.branch);
   }
 
-  async ship(featureId: string, signal: AbortSignal): Promise<Event> {
-    const failed = (reason: string): Event => newEvent(featureId, EventKind.PR_FAILED, { reason });
+  async ship(featureId: string, signal: AbortSignal): Promise<FeatureEvent> {
+    const failed = (reason: string): FeatureEvent =>
+      newEvent(featureId, EventKind.PR_FAILED, { reason });
     const feature = this.dependencies.feature(featureId);
     const { git } = feature;
     if (!git) return failed("feature has no git branch configured");
@@ -271,10 +273,10 @@ export class Shipping {
     }
   }
 
-  private async push(job: PushJob): Promise<Event> {
+  private async push(job: PushJob): Promise<FeatureEvent> {
     const { feature, target, signal } = job;
     const { git, notify, sleep, limits } = this.dependencies;
-    const delaysS = limits.retryBackoffS;
+    const delaysS = limits.retryDelaysS;
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.pushOnce(job);
@@ -295,7 +297,7 @@ export class Shipping {
     }
   }
 
-  private async pushOnce(job: PushJob): Promise<Event> {
+  private async pushOnce(job: PushJob): Promise<FeatureEvent> {
     const { feature, git, checkout, target, declared, signal } = job;
     const body = prBody(feature, this.dependencies.limits);
     await commitAndPush({
@@ -306,15 +308,15 @@ export class Shipping {
       auth: target.auth,
       signal,
     });
-    const open = await target.host.findOpenPR(git.branch, git.base);
+    const open = await target.host.findOpenMergeRequest(git.branch, git.base);
     if (open) await this.redescribe(feature.id, target, open, body);
     const request =
       open ??
-      (await target.host.createPR({
+      (await target.host.openMergeRequest({
         branch: git.branch,
         base: git.base,
-        title: redactTokens(title(feature, REQUEST_TITLE_CHARS)),
-        body: marked(body),
+        title: redactTokens(featureTitle(feature, REQUEST_TITLE_CHARS)),
+        body: luxebotsSection(body),
         draft: declared?.draft ?? false,
         labels: declared?.labels ?? [],
       }));
@@ -331,12 +333,12 @@ export class Shipping {
   private async redescribe(
     featureId: string,
     target: Resolved,
-    request: FeaturePR,
+    request: MergeRequest,
     body: string,
   ): Promise<void> {
     try {
       const text = await target.host.description(request.number);
-      const next = redescribed(text, body);
+      const next = withLuxebotsSection(text, body);
       if (next !== text) await target.host.setDescription(request.number, next);
     } catch (error) {
       const why = target.scrub(errorText(error));
@@ -354,17 +356,17 @@ export class Shipping {
     await this.dependencies.notify(featureId, text);
   }
 
-  async trouble(feature: Readonly<Feature>, signal?: AbortSignal): Promise<string> {
-    if (feature.git === null || feature.pr === null) return "";
+  async requestProblems(feature: Readonly<Feature>, signal?: AbortSignal): Promise<string> {
+    if (feature.git === null || feature.mergeRequest === null) return "";
     const connection = await this.host(feature.git.remote);
     if (!connection)
       throw new WorktreeError("git host is disconnected or the repo's remote is on none");
-    const health = await connection.host.health(feature.pr.number);
+    const health = await connection.host.health(feature.mergeRequest.number);
     const problems: string[] = [];
     if (health.checks === "failed") {
-      problems.push(await ciReport(connection, feature.pr.number, health.head));
+      problems.push(await ciReport(connection, feature.mergeRequest.number, health.head));
     }
-    if (health.conflict ?? feature.pr.conflict) {
+    if (health.conflict ?? feature.mergeRequest.conflict) {
       const { base, remote } = feature.git;
       const folder = await this.worktree(feature.id, signal);
       const files = await mergeBase({
@@ -383,9 +385,9 @@ export class Shipping {
 
   private async healthEvent(
     feature: Readonly<Feature>,
-    request: FeaturePR,
+    request: MergeRequest,
     connection: Resolved,
-  ): Promise<Event | null> {
+  ): Promise<FeatureEvent | null> {
     const health = await connection.host.health(request.number);
     if (health.unread) {
       await this.tellOnce(feature.id, `could not read the CI of the MR/PR: ${health.unread}`);
@@ -405,7 +407,7 @@ export class Shipping {
   }
 
   async poll(
-    emit: (event: Event) => Promise<void>,
+    emit: (event: FeatureEvent) => Promise<void>,
     options: { force?: boolean; signal?: AbortSignal } = {},
   ): Promise<number> {
     const { git, repo } = this.dependencies;
@@ -440,7 +442,7 @@ export class Shipping {
   }
 
   private async pollFeature(feature: Readonly<Feature>, poll: HostPoll): Promise<boolean> {
-    const { pr: request, git } = feature;
+    const { mergeRequest: request, git } = feature;
     if (request === null || git === null) return false;
     const connection = await this.polledHost(git.remote, poll);
     if (!connection) {
@@ -448,7 +450,7 @@ export class Shipping {
       return false;
     }
     try {
-      const current = await connection.host.getPR(request.number);
+      const current = await connection.host.mergeRequest(request.number);
       if (current.state === "open") {
         const changed = await this.healthEvent(feature, request, connection);
         await poll.git.setError(connection.ref.provider, "");

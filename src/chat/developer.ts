@@ -25,7 +25,7 @@ import { type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import type { JobUpdate } from "../repo/checks.ts";
 import { pdfTool } from "../repo/pdf.ts";
-import { RAW_DATA } from "../repo/repo.ts";
+import { DATA_FILE_NAME } from "../repo/repo.ts";
 import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
 import { errorText, isFile, relativeTo, resolveReal } from "../std/compat.ts";
@@ -48,7 +48,7 @@ import type { Rewinds } from "./rewinds.ts";
 import { modeFor, policyOf, type Seat } from "./seats.ts";
 import type { RunInbox, Steering } from "./steering.ts";
 import { TurnAftermath } from "./turn_aftermath.ts";
-import type { Ended, Turns } from "./turns.ts";
+import type { TurnEnding, Turns } from "./turns.ts";
 import type { Watchdog } from "./watchdog.ts";
 
 export interface DeveloperHumans {
@@ -126,20 +126,27 @@ export interface DeveloperTurnDependencies {
   readonly slots: Pick<Slots, "hold">;
   readonly conductor: Pick<
     Conductor,
-    "running" | "wake" | "shared" | "elsewhere" | "wrote" | "refuse"
+    "running" | "wake" | "shared" | "elsewhere" | "wrote" | "claimWrite"
   >;
   readonly turns: Pick<Turns, "failWith" | "failed">;
   readonly approvals: Pick<Approvals, "gate" | "readWeb" | "watch">;
   readonly steering: Pick<
     Steering,
-    "listen" | "note" | "word" | "owed" | "leave" | "carry" | "settle"
+    "listen" | "note" | "noteOrOwe" | "takeOwedNotes" | "leave" | "carry" | "settle"
   >;
   readonly fleet: Pick<Fleet, "watch">;
   readonly watchdog: Pick<Watchdog, "watch">;
   readonly rewinds: Pick<Rewinds, "mark" | "copyOf" | "settle">;
   readonly changes: Pick<
     Changes,
-    "begin" | "end" | "files" | "checked" | "cost" | "keep" | "original" | "shellWatch"
+    | "turnBegan"
+    | "turnEnded"
+    | "files"
+    | "checked"
+    | "cost"
+    | "beforeWrite"
+    | "original"
+    | "shellWatch"
   > | null;
   readonly canvas: Pick<Canvas, "collect" | "tool"> | null;
   readonly analyses: Pick<Analyses, "has"> | null;
@@ -175,8 +182,8 @@ export class DeveloperTurn {
     const { changes, conductor, turns, cwd } = this.dependencies;
     const { task, seat } = run;
     const chat = task.channel;
-    changes?.begin(chat, policyOf(seat).held || task.cwd !== cwd);
-    let ended: Ended = "done";
+    changes?.turnBegan(chat, policyOf(seat).held || task.cwd !== cwd);
+    let ended: TurnEnding = "done";
     const data = this.dataGuard.guard(chat);
     try {
       await conductor.running(chatHolder(chat), task.cwd, () => this.work(run, data, signal));
@@ -204,7 +211,7 @@ export class DeveloperTurn {
       rewinds.mark(chat, clientId ?? "", speaker, sessions.get(chat, speaker));
     }
     const heard = steering.listen(chat);
-    const owed = steering.owed(chat);
+    const owed = steering.takeOwedNotes(chat);
     const asked = recalled.task;
     const instruction = owed ? { ...asked, instruction: `${asked.instruction}\n\n${owed}` } : asked;
     const readers = this.sideReaders(task, seat);
@@ -293,7 +300,7 @@ export class DeveloperTurn {
       const done = await slots.hold(() =>
         agent.run(listening.instruction, listening.traceToAll, signal),
       );
-      changes?.cost(chat, done.cost + listening.readers.all.reduce((sum, x) => sum + x.cost, 0));
+      changes?.cost(chat, done.costUsd + listening.readers.all.reduce((sum, x) => sum + x.cost, 0));
     } catch (error) {
       if (isAbort(error)) throw error;
       await turns.failWith(signal, chat, `developer could not finish: ${errorText(error)}`);
@@ -374,13 +381,13 @@ export class DeveloperTurn {
     const chat = task.channel;
     return (file: string): string | null => {
       if (approvals.readWeb(chat) && this.isNote(file, task.cwd)) return NOTES_CLOSED;
-      if (isAnalysis && RAW_DATA.test(file) && isFile(path.resolve(task.cwd, file))) {
+      if (isAnalysis && DATA_FILE_NAME.test(file) && isFile(path.resolve(task.cwd, file))) {
         return DATA_KEPT;
       }
       checks?.noteFileWrite();
       if (changes === null) return null;
-      const refused = conductor.refuse(chatHolder(chat), file, task.cwd);
-      if (refused === null) changes.keep(chat, file);
+      const refused = conductor.claimWrite(chatHolder(chat), file, task.cwd);
+      if (refused === null) changes.beforeWrite(chat, file);
       return refused;
     };
   }
@@ -407,7 +414,7 @@ export class DeveloperTurn {
   }
 
   private isTrusted(): boolean {
-    return this.dependencies.trust?.on ?? true;
+    return this.dependencies.trust?.isTrusted ?? true;
   }
 
   private isNote(file: string, cwd: string): boolean {

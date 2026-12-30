@@ -35,7 +35,7 @@ export type McpLaunch =
       readonly headers?: Record<string, string>;
     };
 
-export function secretOf(name: string, type: McpWhere["type"]): string {
+export function secretNameOf(name: string, type: McpWhere["type"]): string {
   return `${type === "stdio" ? "mcp.env" : "mcp.headers"}:${name}`;
 }
 
@@ -159,7 +159,7 @@ export class McpConfig {
   status(): McpStatus {
     const servers = [...this.load()].map(([name, server]): McpServerView => {
       const { where } = server;
-      const secret = secretOf(name, where.type);
+      const secret = secretNameOf(name, where.type);
       return {
         name,
         type: where.type,
@@ -177,7 +177,7 @@ export class McpConfig {
   add(name: string, where: McpWhere): void {
     const servers = this.load();
     checkNewName(name, servers);
-    checkWhere(where, secretOf(name, where.type));
+    checkWhere(where, secretNameOf(name, where.type));
     servers.set(name, { where, on: true, roles: "all", reads: false });
     this.save(servers);
   }
@@ -201,7 +201,7 @@ export class McpConfig {
     if (server === undefined) return false;
     servers.delete(name);
     this.save(servers);
-    this.secrets.drop(secretOf(name, server.where.type));
+    this.secrets.drop(secretNameOf(name, server.where.type));
     return true;
   }
 
@@ -209,7 +209,7 @@ export class McpConfig {
     const launches: Record<string, McpLaunch> = {};
     for (const [name, server] of this.load()) {
       if (!isForRun(server, access)) continue;
-      const secret = this.stringMapOf(secretOf(name, server.where.type));
+      const secret = this.stringMapOf(secretNameOf(name, server.where.type));
       launches[name] = launchOf(server.where, secret);
     }
     return launches;

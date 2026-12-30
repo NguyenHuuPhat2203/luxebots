@@ -4,8 +4,8 @@ import { mock } from "node:test";
 import type { FakeBrain } from "../../src/brains/brain.ts";
 import type { GatewayApi, RestApi } from "../../src/integrations/discord.ts";
 import type { Project } from "../../src/server/project.ts";
-import { type Handle, sleep, spawn } from "../../src/std/aio.ts";
-import { OperatingSystemError } from "../../src/std/compat.ts";
+import { sleep, startTask, type TaskHandle } from "../../src/std/aio.ts";
+import { SystemFailureError } from "../../src/std/compat.ts";
 import { fakeHub, type Json, personalApp, whenAborted, writeBotFile } from "./helpers.ts";
 import { DiscordProbe } from "./probes.ts";
 
@@ -46,10 +46,10 @@ export class FakeRest implements RestApi {
 
   async call(method: string, path: string, body: Json = {}): Promise<Json> {
     if (this.failPosts && path.includes("/messages")) {
-      throw new OperatingSystemError("Discord answered 500 down");
+      throw new SystemFailureError("Discord answered 500 down");
     }
     if (path === "/users/@me" && this.token === "bad") {
-      throw new OperatingSystemError("Discord answered 401 401: Unauthorized");
+      throw new SystemFailureError("Discord answered 401 401: Unauthorized");
     }
     this.calls.push([method, path, body]);
     if (method === "GET" && path.startsWith("/channels/")) return this.channel(path);
@@ -57,7 +57,7 @@ export class FakeRest implements RestApi {
   }
 
   private channel(path: string): Json {
-    if (this.failChannel) throw new OperatingSystemError("Discord answered 403 Missing Access");
+    if (this.failChannel) throw new SystemFailureError("Discord answered 403 Missing Access");
     const id = path.split("/")[2];
     const thread = this.threads.get(id);
     return thread ? { id, type: THREAD_CHANNEL_TYPE, ...thread } : { id, type: TEXT_CHANNEL_TYPE };
@@ -69,7 +69,7 @@ export class FakeRest implements RestApi {
     if (path === "/users/@me/channels") return { id: this.dmId };
     if (path === "/applications/@me") {
       if (this.noApp) {
-        throw new OperatingSystemError("Discord answered 403 Forbidden");
+        throw new SystemFailureError("Discord answered 403 Forbidden");
       }
       return { id: "4242" };
     }
@@ -236,11 +236,11 @@ export interface LentTurns {
   asked: () => number;
 }
 
-export function lending(project: Project, turns: Handle<void>[]): LentTurns {
+export function lending(project: Project, turns: TaskHandle<void>[]): LentTurns {
   const seats: unknown[] = [];
   mock.method(project.lobby, "say", (_text: string, options?: { seat?: string }) => {
     seats.push(options?.seat ?? null);
-    return turns.shift() ?? spawn(async () => {});
+    return turns.shift() ?? startTask(async () => {});
   });
   return { seats, asked: () => seats.length };
 }

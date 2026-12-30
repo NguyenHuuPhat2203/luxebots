@@ -115,13 +115,13 @@ function ForkActions({ onFork, onEdit }: ForkActionsProps): ReactNode {
   );
 }
 
-type HumanLineProps = { m: HumanMessage; note: ReactNode; forking: Forking | null };
+type HumanLineProps = { message: HumanMessage; note: ReactNode; forking: Forking | null };
 
 function canForkFrom(message: HumanMessage, forking: Forking | null): boolean {
   return forking !== null && message.id !== undefined && message.fork === true && !message.told;
 }
 
-export default function HumanLine({ m: message, note, forking }: HumanLineProps): ReactNode {
+export default function HumanLine({ message, note, forking }: HumanLineProps): ReactNode {
   const [editedText, setEditedText] = useState<string | null>(null);
   const row = message.id;
   const resend = (): void => {

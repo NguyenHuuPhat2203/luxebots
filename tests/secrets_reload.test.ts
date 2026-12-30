@@ -6,7 +6,7 @@ import { homeDir } from "../src/core/home.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
-import { personalApp, tmpDir } from "./support/helpers.ts";
+import { personalApp, temporaryFolder } from "./support/helpers.ts";
 
 const EMPTY_POLL_MS = 20;
 const CHECK_INTERVAL_MS = 50;
@@ -18,7 +18,7 @@ async function waitUntil(isDone: () => boolean): Promise<void> {
 }
 
 test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_reaches_the_bot", async () => {
-  const secrets: Secrets = Secrets.in(homeDir());
+  const secrets: Secrets = Secrets.inHome(homeDir());
   const made: string[] = [];
   const bot = (token: string): BotApi => {
     made.push(token);
@@ -32,7 +32,7 @@ test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_
     };
   };
   const built: TelegramChat[] = [];
-  const { app } = personalApp(tmpDir(), new FakeBrain(), {
+  const { app } = personalApp(temporaryFolder(), new FakeBrain(), {
     secrets,
     period: SERVER_PERIOD_S,
     bots: (hub: Hub): TelegramChat[] => {
@@ -42,12 +42,12 @@ test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_
   });
   await app.start();
   try {
-    Secrets.in(homeDir()).set("telegram.token", "from-the-cli");
+    Secrets.inHome(homeDir()).set("telegram.token", "from-the-cli");
     await waitUntil(() => made.includes("from-the-cli"));
     assert.deepEqual(made, ["from-the-cli"], "set by another object over the same file");
     const [telegram] = built;
     assert.equal(telegram.status().connected, true);
-    Secrets.in(homeDir()).drop("telegram.token");
+    Secrets.inHome(homeDir()).drop("telegram.token");
     await waitUntil(() => !telegram.status().connected);
     assert.equal(telegram.status().connected, false, "a dropped token stops the bot");
   } finally {

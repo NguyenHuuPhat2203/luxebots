@@ -17,7 +17,7 @@ function pdfChat({ workspace, conversation }: AppModel): PdfChat {
   const { feed, nav, setFront } = workspace;
   const { view, sending } = conversation;
   return {
-    msgs: feed.msgs,
+    messages: feed.messages,
     queue: feed.queues[nav.selected],
     runs: view.turnRuns,
     slip: feed.slips.some((slip) => slip.kind === "tool" && slip.channel === nav.selected),
@@ -50,7 +50,7 @@ function fileView(tab: OfTab<"file">, app: AppModel): ReactNode {
       id={tabs.buffer(tab.file)}
       chat={nav.selected}
       file={tab.file}
-      at={middle.spot?.file === tab.file ? middle.spot : null}
+      openedAt={middle.spot?.file === tab.file ? middle.spot : null}
       subscribe={feed.subscribe}
       onChange={() => tabs.keep(tab.id)}
       onOpen={middle.openFile}

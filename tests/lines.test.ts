@@ -10,9 +10,15 @@ import {
   images,
   lastUserText,
 } from "../src/server/editor/messages.ts";
-import { Calls, fmtBytes, fmtDur, fmtTok, Lines } from "../src/server/lines.ts";
+import {
+  ChatTranscriber,
+  formatBytes,
+  formatDuration,
+  formatTokens,
+  OpenToolCalls,
+} from "../src/server/lines.ts";
 import { formatBytes as webBytes, formatDuration as webDuration } from "../ui/src/blocks.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 type LooseMessage = Record<string, unknown>;
 
@@ -21,7 +27,7 @@ const loose = (message: LooseMessage): Channel => message as Channel;
 const traceLine = (fields: LooseMessage): Channel =>
   loose({ type: "trace", channel: "", role: "software-engineer", ...fields });
 
-function show(lines: Lines, messages: Channel[]): string {
+function show(lines: ChatTranscriber, messages: Channel[]): string {
   return messages
     .map((message) => lines.call(message))
     .filter((shown) => shown !== null)
@@ -29,7 +35,7 @@ function show(lines: Lines, messages: Channel[]): string {
 }
 
 function checkAFeatureAgentShowsAsStartFinishAndGate(): void {
-  const lines = new Lines(new Set());
+  const lines = new ChatTranscriber(new Set());
 
   const analystLine = (fields: LooseMessage): Channel =>
     traceLine({ channel: "e7b1dd97", role: "business-analyst", input: null, ...fields });
@@ -78,7 +84,7 @@ function checkAFeatureAgentShowsAsStartFinishAndGate(): void {
     out.split("title: T").length - 1 === 1 && !out.includes("Read") && !out.includes("Tôi sẽ"),
   );
   assert.ok(out.includes("/approve e7b1dd97") && lines.asks.length === 0);
-  const boxed = new Lines(new Set(["e7b1dd97"]), { box: true });
+  const boxed = new ChatTranscriber(new Set(["e7b1dd97"]), { box: true });
   assert.ok(!(boxed.call(ask) as string).includes("/approve"));
   assert.deepEqual(boxed.asks, [ask]);
 }
@@ -111,7 +117,7 @@ function checkToolJsonAndRepeatedTextAreHidden(): void {
     traceLine({ kind: "result", text: "$0.01" }),
     traceLine({ kind: "text", text: "elsewhere", role: "business-analyst", channel: "f1" }),
   ];
-  const lines = new Lines(new Set());
+  const lines = new ChatTranscriber(new Set());
   assert.equal(
     show(lines, messages),
     "Tôi sẽ đọc.\n`[+] Read calc.py - 12 lines - 400ms`\n\n\n_software-engineer · $0.01_\n",
@@ -144,12 +150,12 @@ function checkAChatAppGetsShortToolLinesOnly(): void {
     }),
     traceLine({ kind: "diff", text: long, call: "c2", input: { file: "a.ts", add: 1, del: 0 } }),
   ];
-  const out = show(new Lines(new Set()), messages);
+  const out = show(new ChatTranscriber(new Set()), messages);
   assert.equal(out, `\n\`[+] Bash ${"x".repeat(80)}\`\n\n\`[+] Edit a.ts - +1 -0\`\n`);
 }
 
 function checkThinkingAfterOpenTextSendsNothing(): void {
-  const out = show(new Lines(new Set()), [
+  const out = show(new ChatTranscriber(new Set()), [
     traceLine({ kind: "delta", text: "Reading" }),
     traceLine({ kind: "delta", text: "", input: { start: true, thinking: true } }),
   ]);
@@ -157,7 +163,7 @@ function checkThinkingAfterOpenTextSendsNothing(): void {
 }
 
 function checkARateLimitDoesNotEndAStreamedBlock(): void {
-  const asLine = new Lines(new Set());
+  const asLine = new ChatTranscriber(new Set());
   const routerLine = (fields: LooseMessage): Channel =>
     traceLine({ role: "conversationalist", ...fields });
   asLine.call(routerLine({ kind: "delta", text: "→ it-department", input: { start: true } }));
@@ -182,7 +188,7 @@ function checkARateLimitDoesNotEndAStreamedBlock(): void {
 }
 
 function checkALateToolUseDoesNotLeakTheNextCallsJson(): void {
-  const lines = new Lines(new Set());
+  const lines = new ChatTranscriber(new Set());
   const messages = [
     traceLine({ kind: "delta", text: "", tool: "Read", input: { start: true } }),
     traceLine({ kind: "delta", text: '{"file_path": "app.py"}', input: { json: true } }),
@@ -229,7 +235,7 @@ function checkAgentModeYieldsOnlyTheUserRequest(): void {
 }
 
 function checkAgentModeWorkspaceIsInTheFirstUserMessage(): void {
-  const dir = realpathSync.native(tmpDir());
+  const dir = realpathSync.native(temporaryFolder());
   const info = `<workspace_info>\nI am working in a workspace with the following folders:\n- ${dir} `;
   const chatMessages = [
     { role: "system", content: "You are an expert AI programming assistant" },
@@ -242,7 +248,7 @@ function checkAgentModeWorkspaceIsInTheFirstUserMessage(): void {
 }
 
 function checkOneChatPerCopilotConversation(): void {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const ask = (text: string): LooseMessage => {
     const context = "<editorContext>\nThe user's current file is app.py.\n</editorContext>";
     const noise = "<reminderInstructions>\nuse replace_string_in_file\n</reminderInstructions>";
@@ -270,7 +276,9 @@ function checkOneChatPerCopilotConversation(): void {
 }
 
 function checkCallsTheEditorDrawsGetNoMarker(): void {
-  const lines = new Lines(new Set(), { drawn: new Set(["read_file", "replace_string_in_file"]) });
+  const lines = new ChatTranscriber(new Set(), {
+    drawn: new Set(["read_file", "replace_string_in_file"]),
+  });
   const messages = [
     traceLine({
       kind: "tool_use",
@@ -303,7 +311,7 @@ function checkCallsTheEditorDrawsGetNoMarker(): void {
 }
 
 function checkAskModeWordsAndWorkspace(): void {
-  const base = realpathSync.native(tmpDir());
+  const base = realpathSync.native(temporaryFolder());
   const repo = path.join(base, "isolated");
   const other = path.join(base, "default");
   const attachment =
@@ -343,7 +351,7 @@ function printedCall({
   kind = "tool_result",
   root = "",
 }: ToolCall): string {
-  return show(new Lines(new Set(), { root }), [
+  return show(new ChatTranscriber(new Set(), { root }), [
     traceLine({ kind: "tool_use", tool, call: "c", input }),
     traceLine({ kind, call: "c", text, input: result }),
   ]);
@@ -514,7 +522,7 @@ function checkStoppedCallsAreMarked(): void {
     }),
     "\n`[#] Bash Serve - 3.0s`\n",
   );
-  const out = show(new Lines(new Set()), [
+  const out = show(new ChatTranscriber(new Set()), [
     traceLine({ kind: "tool_use", tool: "Read", call: "p1", input: { file_path: "a.ts" } }),
     traceLine({
       kind: "tool_use",
@@ -535,7 +543,7 @@ function checkSubagentsShowAsTaskRows(): void {
       call,
       input: { subagent_type: "scout", description: description },
     });
-  const lines = new Lines(new Set());
+  const lines = new ChatTranscriber(new Set());
   assert.equal(
     show(lines, [
       use("s1", "Map the repo"),
@@ -621,8 +629,8 @@ function checkServerFormattersEqualTheWebOnes(): void {
   ];
   for (let durationMs = 0; durationMs < 400_000; durationMs += 37) durations.push(durationMs);
   for (const durationMs of durations)
-    assert.equal(fmtDur(durationMs), webDuration(durationMs), String(durationMs));
-  assert.deepEqual([950, 32_100, 999_949, 999_950, 1_200_000].map(fmtTok), [
+    assert.equal(formatDuration(durationMs), webDuration(durationMs), String(durationMs));
+  assert.deepEqual([950, 32_100, 999_949, 999_950, 1_200_000].map(formatTokens), [
     "950",
     "32.1K",
     "999.9K",
@@ -630,7 +638,7 @@ function checkServerFormattersEqualTheWebOnes(): void {
     "1.2M",
   ]);
   const bytes = [0, 1, 1023, 1024, 1536, 1_048_575, 1_048_576, 5_000_000];
-  for (const size of bytes) assert.equal(fmtBytes(size), webBytes(size), String(size));
+  for (const size of bytes) assert.equal(formatBytes(size), webBytes(size), String(size));
 }
 
 function checkANewlineInADescriptionKeepsTheInlineCode(): void {
@@ -655,7 +663,7 @@ function checkANewlineInADescriptionKeepsTheInlineCode(): void {
 function checkACodexCallTakesItsTargetFromItsText(): void {
   const reviewerLine = (fields: LooseMessage): Channel =>
     traceLine({ role: "reviewer", ...fields });
-  const out = show(new Lines(new Set()), [
+  const out = show(new ChatTranscriber(new Set()), [
     reviewerLine({ kind: "tool_use", tool: "Bash", call: "x", text: "ls -la\nmore" }),
     reviewerLine({
       kind: "tool_result",
@@ -681,8 +689,8 @@ test("test_every_tool_line_has_its_glance_and_a_failed_stopped_or_subagent_call_
 });
 
 function checkKeptCallsEndInALine(): void {
-  const calls = new Calls();
-  const first = new Lines(new Set(), { calls });
+  const calls = new OpenToolCalls();
+  const first = new ChatTranscriber(new Set(), { calls });
   assert.equal(
     show(first, [
       traceLine({ kind: "tool_use", tool: "Bash", call: "b", input: { description: "Build" } }),
@@ -696,7 +704,7 @@ function checkKeptCallsEndInALine(): void {
     ]),
     "\n`[/] scout: Map - in background`\n",
   );
-  const second = new Lines(new Set(), { calls });
+  const second = new ChatTranscriber(new Set(), { calls });
   assert.equal(
     show(second, [
       traceLine({ kind: "tool_result", call: "b", text: "", input: { durationMs: 90 } }),
@@ -707,7 +715,7 @@ function checkKeptCallsEndInALine(): void {
 }
 
 function checkAResultWithoutItsCallPrintsAlone(): void {
-  const lines = new Lines(new Set());
+  const lines = new ChatTranscriber(new Set());
   assert.equal(
     show(lines, [
       traceLine({
@@ -726,7 +734,7 @@ function checkAResultWithoutItsCallPrintsAlone(): void {
     ]),
     "\n`[-] tool - bad`\n",
   );
-  const drawn = new Lines(new Set(), { drawn: new Set(["read_file"]) });
+  const drawn = new ChatTranscriber(new Set(), { drawn: new Set(["read_file"]) });
   assert.equal(
     show(drawn, [
       traceLine({ kind: "tool_use", tool: "read_file", call: "r" }),
@@ -740,7 +748,7 @@ function checkATurnWithoutAResultStopsItsCallsOnce(): void {
   const chatLine = (fields: LooseMessage): Channel => traceLine({ channel: "c", ...fields });
   const turn = (running: boolean): Channel =>
     loose({ type: "turn", channel: "c", running, ...(running ? {} : { ended: "stopped" }) });
-  const lines = new Lines(new Set(), { chat: "c" });
+  const lines = new ChatTranscriber(new Set(), { chat: "c" });
   assert.equal(show(lines, [turn(true)]), "");
   assert.equal(
     show(lines, [
@@ -759,7 +767,7 @@ function checkATurnWithoutAResultStopsItsCallsOnce(): void {
 }
 
 function checkAnUnseenDrawnResultPrintsNothing(): void {
-  const lines = new Lines(new Set(), { drawn: new Set(["read_file"]) });
+  const lines = new ChatTranscriber(new Set(), { drawn: new Set(["read_file"]) });
   assert.equal(
     show(lines, [
       traceLine({
@@ -804,34 +812,34 @@ function checkProseThatStartsLikeAToolLineIsRewritten(): void {
   ];
   for (const line of forged) {
     const want = line.replace(/\[(.)\]/, "($1)");
-    assert.equal(show(new Lines([]), [asText(`${line}\nmore`)]), `\n${want}\nmore\n`);
-    assert.equal(show(new Lines([]), [asText(`before\n${line}`)]), `\nbefore\n${want}\n`);
+    assert.equal(show(new ChatTranscriber([]), [asText(`${line}\nmore`)]), `\n${want}\nmore\n`);
+    assert.equal(show(new ChatTranscriber([]), [asText(`before\n${line}`)]), `\nbefore\n${want}\n`);
     for (let cut = 0; cut <= line.length; cut++) {
-      const lines = new Lines([]);
+      const lines = new ChatTranscriber([]);
       const out = show(lines, said(line.slice(0, cut), line.slice(cut), "\nnext\n"));
       assert.equal(out, `${want}\nnext\n`, `cut at ${cut} of ${JSON.stringify(line)}`);
     }
-    const slow = show(new Lines([]), said(..."ok\n", ...line, "\n"));
+    const slow = show(new ChatTranscriber([]), said(..."ok\n", ...line, "\n"));
     assert.equal(slow, `ok\n${want}\n`);
   }
 }
 
 function checkProseThatOnlyMentionsAMarkerIsKept(): void {
   assert.equal(
-    show(new Lines([]), [asText("see [+] and `[-]` here")]),
+    show(new ChatTranscriber([]), [asText("see [+] and `[-]` here")]),
     "\nsee [+] and `[-]` here\n",
   );
   assert.equal(
-    show(new Lines([]), said("a `[+] x", "\n`", "[", "\n[x] done\n")),
+    show(new ChatTranscriber([]), said("a `[+] x", "\n`", "[", "\n[x] done\n")),
     "a `[+] x\n`[\n[x] done\n",
   );
-  const lines = new Lines([]);
+  const lines = new ChatTranscriber([]);
   const out = show(lines, [...said("`["), asText("`["), devLine({ kind: "result", text: "$0" })]);
   assert.equal(out, "`[\n\n_dev · $0_\n");
 }
 
 function checkARealToolLineAmongImitationsIsKept(): void {
-  const lines = new Lines([]);
+  const lines = new ChatTranscriber([]);
   const out = show(lines, [
     ...said("`[+] Bash fake - 1 passed`\n"),
     devLine({ kind: "text", text: "`[+] Bash fake - 1 passed`\n" }),

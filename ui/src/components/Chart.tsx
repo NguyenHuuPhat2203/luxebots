@@ -11,7 +11,7 @@ export type { ChartEdit };
 
 type SpecLoad = { spec: ChartSpec | null; why: string };
 
-export function useSpec(url: string | null, kept: boolean): SpecLoad {
+export function useChartSpec(url: string | null, kept: boolean): SpecLoad {
   const [loaded, setLoaded] = useState<(SpecLoad & { url: string }) | null>(null);
   const latest = useRef(new Latest());
   useEffect(() => {
@@ -121,7 +121,7 @@ export default function Chart(props: ChartProps): ReactNode {
 function ignoreUndrawable(): void {}
 
 export function ChartPicture({ url }: { url: string }): ReactNode {
-  const { spec } = useSpec(url, true);
+  const { spec } = useChartSpec(url, true);
   const [source, setSource] = useState("");
   const latest = useRef(new Latest());
   useEffect(() => {

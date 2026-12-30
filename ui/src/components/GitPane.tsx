@@ -2,7 +2,7 @@ import type { ReactNode, ChangeEvent } from "react";
 import type { ChannelMessage, GitRef } from "../../../src/core/wire.ts";
 import { count } from "../format.ts";
 import { ALL, type Git, type GitRead, useGit } from "../useGit.ts";
-import Branches, { type Asked } from "./Branches.tsx";
+import Branches, { type NewBranchRequest } from "./Branches.tsx";
 import History from "./History.tsx";
 import Icon, { type IconName } from "./Icon.tsx";
 import Uncommitted from "./Uncommitted.tsx";
@@ -17,7 +17,7 @@ const GIT_TAB_LABELS: Record<GitTab, string> = {
   branches: "Branches",
 };
 
-export type Rest = { files: number; form: ReactNode };
+export type UncommittedChanges = { files: number; form: ReactNode };
 
 type GitPaneProps = {
   folder: boolean;
@@ -26,10 +26,10 @@ type GitPaneProps = {
   onTask: (channel: string) => void;
   tab: GitTab;
   onTab: (tab: GitTab) => void;
-  asked: Asked;
-  setAsked: (asked: Asked) => void;
+  asked: NewBranchRequest;
+  setAsked: (asked: NewBranchRequest) => void;
   onGraph: (id: string) => void;
-  changes: (rest: Rest | null) => ReactNode;
+  changes: (rest: UncommittedChanges | null) => ReactNode;
 };
 
 export default function GitPane(props: GitPaneProps): ReactNode {
@@ -37,7 +37,7 @@ export default function GitPane(props: GitPaneProps): ReactNode {
   return <div className="git">{props.changes(null)}</div>;
 }
 
-function uncommittedOf(read: GitRead): Rest | null {
+function uncommittedOf(read: GitRead): UncommittedChanges | null {
   const { git, act, doing } = read;
   if (!git || git.left.length === 0) return null;
   return {
@@ -73,8 +73,8 @@ function FolderGitPane(props: GitPaneProps): ReactNode {
           git={git}
           titles={props.titles}
           locked={read.doing !== null}
-          asked={props.asked}
-          setAsked={props.setAsked}
+          newBranchRequest={props.asked}
+          setNewBranchRequest={props.setAsked}
           act={read.act}
           onShow={showBranch}
           onTask={props.onTask}

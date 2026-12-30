@@ -14,7 +14,7 @@ export class BotAccess<Id extends string | number> {
   }
 
   get company(): boolean {
-    return this.hub.user !== undefined;
+    return this.hub.serverUser !== undefined;
   }
 
   allowed(id: Id): boolean {
@@ -51,8 +51,8 @@ export class BotAccess<Id extends string | number> {
   }
 
   private accountOf(appId: string): Account | null {
-    if (!this.hub.user) return null;
+    if (!this.hub.serverUser) return null;
     const name: string | undefined = this.botFile.users[appId];
-    return name ? this.hub.user(name) : null;
+    return name ? this.hub.serverUser(name) : null;
   }
 }

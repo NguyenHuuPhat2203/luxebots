@@ -45,7 +45,7 @@ export class Meter {
     return this.reading;
   }
 
-  heard(reading: RateLimit): void {
+  recordQuota(reading: RateLimit): void {
     this.reading = reading;
   }
 
@@ -66,13 +66,13 @@ export class Meter {
     return this.day.date === this.today() ? this.day.usd : 0;
   }
 
-  paid(usd: number): void {
+  addSpend(usd: number): void {
     if (usd <= 0) return;
     this.day = { date: this.today(), usd: this.spent() + usd };
     if (this.file !== null) writeJson(this.file, this.day);
   }
 
-  over(): string | null {
+  budgetRefusal(): string | null {
     const limit: number | null = this.daily();
     const spent: number = this.spent();
     if (limit === null || spent < limit) return null;
@@ -99,16 +99,16 @@ export class Metered extends Brain {
     trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    const over: string | null = this.meter.over();
+    const over: string | null = this.meter.budgetRefusal();
     if (over !== null) throw new UnsupportedRequestError("over_budget", over);
     const listening: TraceListener | undefined =
       trace &&
       ((event: TraceEvent): void => {
-        if (event.kind === "rate_limit") this.meter.heard(event.input);
+        if (event.kind === "rate_limit") this.meter.recordQuota(event.input);
         trace(event);
       });
     const result: BrainResult = await this.meter.during(this.inner.run(request, listening, signal));
-    this.meter.paid(result.costUsd);
+    this.meter.addSpend(result.costUsd);
     return result;
   }
 }

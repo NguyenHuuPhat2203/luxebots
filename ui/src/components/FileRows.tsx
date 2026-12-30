@@ -1,5 +1,5 @@
 import type { KeyboardEvent, ReactNode } from "react";
-import type { Node } from "../file_tree.ts";
+import type { FileTreeNode } from "../file_tree.ts";
 import Icon from "./Icon.tsx";
 import { NameForm } from "./NameForm.tsx";
 
@@ -81,7 +81,7 @@ export function FileRow({ tree, path, name, depth }: FileRowProps): ReactNode {
   );
 }
 
-type NodeRowsProps = { tree: TreeRows; nodes: readonly Node[]; depth: number };
+type NodeRowsProps = { tree: TreeRows; nodes: readonly FileTreeNode[]; depth: number };
 
 function FolderRow({
   tree,
@@ -89,7 +89,7 @@ function FolderRow({
   depth,
 }: {
   tree: TreeRows;
-  node: Node;
+  node: FileTreeNode;
   depth: number;
 }): ReactNode {
   const open = tree.openFolders.has(node.path);
@@ -126,7 +126,7 @@ function FolderRow({
 }
 
 export function NodeRows({ tree, nodes, depth }: NodeRowsProps): ReactNode {
-  return nodes.map((node: Node) =>
+  return nodes.map((node: FileTreeNode) =>
     node.kids ? (
       <FolderRow key={node.path} tree={tree} node={node} depth={depth} />
     ) : (

@@ -15,12 +15,12 @@ import {
   compareCodePoints,
   errorText,
   isFile,
-  isOSError,
+  isSystemFailure,
   relativeTo,
   resolveReal,
 } from "../std/compat.ts";
 import { recycle } from "../std/proc.ts";
-import { files, ignoredData } from "./repo.ts";
+import { ignoredData, listRepoFiles } from "./repo.ts";
 
 const MAX_TEXT_FILE_BYTES: number = 1_000_000;
 const MAX_RICH_FILE_BYTES: number = 20_000_000;
@@ -46,8 +46,8 @@ function remember(root: string, listed: readonly string[]): void {
   if (listings.size > MAX_CACHED_LISTINGS && oldest !== undefined) listings.delete(oldest);
 }
 
-export async function shown(root: string): Promise<string[]> {
-  const [own, data] = await Promise.all([files(root), ignoredData(root)]);
+export async function shownFiles(root: string): Promise<string[]> {
+  const [own, data] = await Promise.all([listRepoFiles(root), ignoredData(root)]);
   const listed: string[] =
     data.length === 0 ? own : [...new Set([...own, ...data])].sort(compareCodePoints);
   remember(root, listed);
@@ -59,7 +59,7 @@ async function isListed(root: string, file: string): Promise<boolean> {
   const isFresh: boolean =
     recent !== undefined && performance.now() - recent.listedAt < LISTING_TTL_MS;
   if (isFresh && recent?.files.has(file)) return true;
-  return (await shown(root)).includes(file);
+  return (await shownFiles(root)).includes(file);
 }
 
 const hashOf = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
@@ -159,14 +159,14 @@ async function placeListed({ root, file, put, undo }: Placement): Promise<FileOu
     removeMade();
     throw error;
   }
-  if ((await shown(root)).includes(file)) return { file };
+  if ((await shownFiles(root)).includes(file)) return { file };
   undo(target);
   removeMade();
   return { why: "Git ignores a file of this name, so it would not show here." };
 }
 
 function diskRefusal(error: unknown): FileOutcome {
-  if (!isOSError(error)) throw error;
+  if (!isSystemFailure(error)) throw error;
   const code: string = error instanceof Error && "code" in error ? String(error.code) : "";
   return {
     why: ["EBUSY", "EPERM", "EACCES"].includes(code)

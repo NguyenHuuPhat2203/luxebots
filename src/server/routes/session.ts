@@ -14,7 +14,8 @@ function sessionCookie(key: string, scheme: string): Record<string, string> {
 export function sessionRoutes(users: Users | null): HttpRoute[] {
   async function signIn(request: Req, response: ServerResponse): Promise<void> {
     const key = field(await request.json(), "key").trim();
-    if (users && users.who(key) === null) return sendJson(response, { error: "unknown key" }, 401);
+    if (users && users.userOfKey(key) === null)
+      return sendJson(response, { error: "unknown key" }, 401);
     sendJson(response, { ok: true }, 200, users ? sessionCookie(key, request.scheme) : {});
   }
 

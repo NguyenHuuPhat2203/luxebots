@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import type { FeatureSummary } from "../../../src/core/wire.ts";
-import { type Box, ROLES } from "../types.ts";
+import { type CommandBoxName, ROLES } from "../types.ts";
 import Icon from "./Icon.tsx";
 
 type Choice = { label: string; hint?: string; run?: string; next?: ChoiceStep };
@@ -53,7 +53,11 @@ function rejectChoice(waiting: WaitingFeature): Choice {
   };
 }
 
-function firstStepOf(box: Box, features: string[], waiting: WaitingFeature[]): ChoiceStep {
+function firstStepOf(
+  box: CommandBoxName,
+  features: string[],
+  waiting: WaitingFeature[],
+): ChoiceStep {
   switch (box) {
     case "/agents":
       return agentsStep();
@@ -79,7 +83,7 @@ function firstStepOf(box: Box, features: string[], waiting: WaitingFeature[]): C
 }
 
 type CommandBoxProps = {
-  box: Box;
+  box: CommandBoxName;
   features: string[];
   waiting: WaitingFeature[];
   run: (text: string) => void;

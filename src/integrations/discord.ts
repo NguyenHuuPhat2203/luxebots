@@ -1,4 +1,4 @@
-import { type Json, networkFailureText, OperatingSystemError } from "../std/compat.ts";
+import { type Json, networkFailureText, SystemFailureError } from "../std/compat.ts";
 import { backoff, CALL_TIMEOUT_MS, jsonCall, readCapped, sleepQuietly } from "../std/web_call.ts";
 import {
   awaitCloseAfterSocketError,
@@ -18,7 +18,7 @@ const GATEWAY = `wss://gateway.discord.gg/${GATEWAY_QUERY}`;
 export const DIRECT_MESSAGES: number = 1 << 12;
 export const GUILD_MESSAGES: number = 1 << 9;
 export const MESSAGE_CONTENT: number = 1 << 15;
-export const LIMIT = 2000;
+export const MESSAGE_CHARS = 2000;
 
 const CLOSE = {
   AUTHENTICATION_FAILED: 4004,
@@ -141,11 +141,7 @@ export class Rest {
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<Json | undefined> {
-    const {
-      res: response,
-      text,
-      json,
-    } = await jsonCall({
+    const { response, text, json } = await jsonCall({
       fetchFn: this.fetchFn,
       url: `${API}${path}`,
       init: {
@@ -163,7 +159,7 @@ export class Rest {
     });
     if (!response.ok) {
       const { message } = discordErrorOf(json);
-      throw new OperatingSystemError(`Discord answered ${response.status} ${message}`.trim());
+      throw new SystemFailureError(`Discord answered ${response.status} ${message}`.trim());
     }
     return text ? json : undefined;
   }
@@ -180,7 +176,7 @@ export class Rest {
       if (!response.ok) throw new Error(response.statusText);
       return await readCapped(response, limit);
     } catch (error) {
-      throw new OperatingSystemError(`Discord file not downloaded: ${networkFailureText(error)}`);
+      throw new SystemFailureError(`Discord file not downloaded: ${networkFailureText(error)}`);
     }
   }
 }

@@ -14,12 +14,12 @@ import type { ToolData } from "../src/core/wire.ts";
 import { settingsStatus } from "../src/server/commands/setup.ts";
 import type { Project } from "../src/server/project.ts";
 import { answer, asking, kindOf, lobbySlips } from "../src/server/slips.ts";
-import type { Handle } from "../src/std/aio.ts";
+import type { TaskHandle } from "../src/std/aio.ts";
 import {
   type PersonalApp,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
@@ -72,11 +72,11 @@ const AGENT: Call = ["Agent", { description: "review it", subagent_type: "review
 
 interface ApprovalRig extends Pick<PersonalApp, "app" | "project"> {
   brain: Asker;
-  turn: (plan: Call[], options?: { hear: boolean }) => Promise<Handle<void>>;
+  turn: (plan: Call[], options?: { hear: boolean }) => Promise<TaskHandle<void>>;
 }
 
 function env(mode: Approval = "yolo"): ApprovalRig {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const brain = new Asker();
@@ -85,7 +85,7 @@ function env(mode: Approval = "yolo"): ApprovalRig {
   const turn = async (
     plan: Call[],
     options: { hear: boolean } = { hear: false },
-  ): Promise<Handle<void>> => {
+  ): Promise<TaskHandle<void>> => {
     brain.plan = plan;
     brain.told = [];
     brain.hear = options.hear;

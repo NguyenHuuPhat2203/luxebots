@@ -9,9 +9,9 @@ import { GitConfig } from "../src/core/git_config.ts";
 import { memoryDir } from "../src/core/home.ts";
 import type { ChangeData, Chat, SlipMessage, StatusBody } from "../src/core/wire.ts";
 import { FakeGitHost } from "../src/integrations/git_host.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { AUTO, ScriptedWriter } from "./support/writer.ts";
+import { AUTO_APPROVE_TOML, ScriptedWriter } from "./support/writer.ts";
 
 const CHAT = "web:0000000a";
 
@@ -67,7 +67,7 @@ class Watched extends ScriptedWriter {
 
 async function setUp(): Promise<RepoKit> {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   const bare = path.join(dir, "remote.git");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
@@ -79,7 +79,7 @@ async function setUp(): Promise<RepoKit> {
     mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
     writeFileSync(path.join(repo, file), text);
   };
-  put(CHECKS_FILE, AUTO);
+  put(CHECKS_FILE, AUTO_APPROVE_TOML);
   put("a.txt", "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\n");
   put("gone.txt", "bye\r\n");
   git(repo, "add", "-A");
@@ -130,7 +130,7 @@ test("test_a_task_in_its_own_copy_leaves_the_folder_alone_until_its_human_brings
   const world = await setUp();
   const session = await world.open();
   try {
-    assert.equal((await session.get<StatusBody>("/api/status")).copies, true);
+    assert.equal((await session.get<StatusBody>("/api/status")).canUseCopies, true);
     assert.equal((await session.turn({}, "x", { place: "moon" })).status, 400);
     assert.equal(
       (await session.post("/api/copy", { chat: CHAT, to: "folder" })).status,
@@ -173,7 +173,7 @@ test("test_a_task_in_its_own_copy_leaves_the_folder_alone_until_its_human_brings
       ["a.txt", "new/b.txt"],
     );
     assert.deepEqual(
-      [data.copy?.branch, data.copy?.host, data.copy?.pr],
+      [data.copy?.branch, data.copy?.canRequestMerge, data.copy?.pr],
       [copy.branch, true, null],
     );
 
@@ -271,7 +271,7 @@ test("test_a_copy_becomes_one_request_to_merge_outlives_a_restart_is_shared_by_a
   try {
     world.hosts.disconnect("github");
     await session.turn({ "a.txt": "changed\r\n" }, `đổi màu nút\n\n${LONG}`, { place: "copy" });
-    assert.equal(session.change().copy?.host, false);
+    assert.equal(session.change().copy?.canRequestMerge, false);
     const none = await session.answer(true, { to: "pr" });
     assert.deepEqual([none.status, /connect GitHub or GitLab/.test(none.body.error)], [409, true]);
     assert.ok(session.slip());
@@ -352,7 +352,7 @@ test("test_a_copy_that_cannot_be_made_stops_the_task_before_it_touches_the_folde
     await session.turn({ "a.txt": "changed\r\n" }, "try again");
     assert.notEqual(world.brain.runs[0].cwd, world.repo);
     rmSync(path.join(world.repo, ".git"), { recursive: true, force: true });
-    assert.equal((await session.get<StatusBody>("/api/status")).copies, false);
+    assert.equal((await session.get<StatusBody>("/api/status")).canUseCopies, false);
     const response = await session.post("/api/lobby", {
       text: "hi",
       chat: "web:0000000c",

@@ -19,7 +19,7 @@ import { INBOX_CHAT, type InboxDesk } from "../mail/inbox.ts";
 import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import type { Trust } from "../repo/trust.ts";
-import { type Handle, isAbort } from "../std/aio.ts";
+import { isAbort, type TaskHandle } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 import { errorText } from "../std/compat.ts";
 import type { Analyses } from "./analyses.ts";
@@ -44,7 +44,7 @@ import {
 import type { Rewinds } from "./rewinds.ts";
 import { CHEAP_RUN, modelFor, OWNER_ONLY, policyOf, type Seat } from "./seats.ts";
 import { SideQuestions } from "./side_questions.ts";
-import { type Ended, Turns } from "./turns.ts";
+import { type TurnEnding, Turns } from "./turns.ts";
 
 const FILES_NOT_PASSED_ON: string =
   "The team does not get attached files. To have it read one, cancel this feature, commit the file to the project and name it in your request.";
@@ -102,7 +102,7 @@ export interface LobbyOptions {
   journal?: DeveloperTurnDependencies["journal"];
   desk?: InboxDesk | null;
   changes?:
-    | (DeveloperTurnDependencies["changes"] & Pick<Changes, "held" | "noting" | "answer">)
+    | (DeveloperTurnDependencies["changes"] & Pick<Changes, "heldFiles" | "onSlipNotes" | "answer">)
     | null;
   canvas?: DeveloperTurnDependencies["canvas"];
   analyses?: Pick<Analyses, "has" | "add"> | null;
@@ -118,7 +118,7 @@ export interface LobbyOptions {
   trust?: (NonNullable<DeveloperTurnDependencies["trust"]> & Pick<Trust, "pin">) | null;
   rewinds: DeveloperTurnDependencies["rewinds"] & Pick<Rewinds, "copyOf">;
   recent?: ((chat: string) => string) | null;
-  onTurn?: (chat: string, running: boolean, ended?: Ended) => void;
+  onTurn?: (chat: string, running: boolean, ended?: TurnEnding) => void;
 }
 
 type OrchestratorNeeds = "startFeature" | "decide" | "chatFeatures" | "remote" | "runChecks";
@@ -230,14 +230,14 @@ export class Lobby {
   private holdOpenChanges(): void {
     const { changes, conductor } = this.options;
     if (changes === null || changes === undefined) return;
-    conductor.watch(() => changes.held());
-    changes.noting((chat, files) => {
+    conductor.watch(() => changes.heldFiles());
+    changes.onSlipNotes((chat, files) => {
       const apart = conductor.elsewhere(chatHolder(chat), files, this.folderOf(chat));
       return apart.length > 0 ? [apartNote(apart)] : [];
     });
   }
 
-  say(text: string, options: SayOptions = {}): Handle<void> {
+  say(text: string, options: SayOptions = {}): TaskHandle<void> {
     const { chat = "", model = null, effort = null, kit = null, images = [] } = options;
     const message: ChatMessage = {
       text,
@@ -294,7 +294,7 @@ export class Lobby {
     await this.developer.run({ ...run, task: { ...task, cwd } }, signal);
   }
 
-  develop(text: string, options: { chat?: string; kit?: Toolkit | null } = {}): Handle<void> {
+  develop(text: string, options: { chat?: string; kit?: Toolkit | null } = {}): TaskHandle<void> {
     const { chat = "", kit = null } = options;
     const turn = async (signal: AbortSignal): Promise<void> => {
       const task = newAgentTask({
@@ -326,7 +326,7 @@ export class Lobby {
     return done.note;
   }
 
-  aside(chat: string, question: string, options: { seat?: Seat } = {}): Handle<void> {
+  aside(chat: string, question: string, options: { seat?: Seat } = {}): TaskHandle<void> {
     const seat = options.seat ?? null;
     return this.background.spawn((signal) =>
       this.sideQuestions.answer({ chat, question: question.trim(), seat }, signal),
@@ -367,7 +367,7 @@ export class Lobby {
     }
     const routed = await this.routeMessage(message, desk !== null, signal);
     const destination = destinationOf(routed.route, desk, {
-      readonly: routed.kit?.readonly ?? false,
+      readonly: routed.kit?.lendsNoWriters ?? false,
       remote: this.orchestrator.remote,
       flows: this.options.settings.flowsOn(),
     });

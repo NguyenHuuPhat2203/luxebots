@@ -1,11 +1,11 @@
-import { type Json, networkFailureText, OperatingSystemError } from "../std/compat.ts";
+import { type Json, networkFailureText, SystemFailureError } from "../std/compat.ts";
 import { CALL_TIMEOUT_MS, readCapped } from "../std/web_call.ts";
 import { escapeHtmlText } from "./chat_transport.ts";
 
 const API = "https://api.telegram.org";
 const DEFAULT_WAIT_S = 30;
 const MS_PER_SECOND = 1000;
-export const LIMIT = 3500;
+export const MESSAGE_CHARS = 3500;
 
 interface TelegramAnswer {
   readonly result: unknown;
@@ -27,7 +27,7 @@ function telegramAnswerOf(body: unknown): TelegramAnswer {
 function telegramFileOf(result: unknown): TelegramFile {
   const file: Json = typeof result === "object" && result !== null ? (result as Json) : {};
   if (typeof file.file_path !== "string") {
-    throw new OperatingSystemError("Telegram file not downloaded: no file path in the answer");
+    throw new SystemFailureError("Telegram file not downloaded: no file path in the answer");
   }
   return { file_path: file.file_path };
 }
@@ -63,11 +63,11 @@ export class TelegramBot {
         signal: AbortSignal.timeout(waitSeconds * MS_PER_SECOND),
       });
     } catch (error) {
-      throw new OperatingSystemError(`Telegram unreachable: ${networkFailureText(error)}`);
+      throw new SystemFailureError(`Telegram unreachable: ${networkFailureText(error)}`);
     }
     if (!response.ok) {
       const description: string = await descriptionOf(response);
-      throw new OperatingSystemError(`Telegram answered ${response.status} ${description}`.trim());
+      throw new SystemFailureError(`Telegram answered ${response.status} ${description}`.trim());
     }
     return telegramAnswerOf(await response.json()).result;
   }
@@ -84,7 +84,7 @@ export class TelegramBot {
       if (!response.ok) throw new Error(response.statusText);
       return await readCapped(response, limit);
     } catch (error) {
-      throw new OperatingSystemError(`Telegram file not downloaded: ${networkFailureText(error)}`);
+      throw new SystemFailureError(`Telegram file not downloaded: ${networkFailureText(error)}`);
     }
   }
 }

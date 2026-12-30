@@ -114,8 +114,8 @@ async function main(): Promise<void> {
     { name: "load src/cli.ts in a new process", unit: "ms", value: moduleLoadMs() },
   ];
   const importedAt: number = performance.now();
-  const { personalApp, startServer, tmpDir } = await import("./helpers.ts");
-  const home: string = tmpDir();
+  const { personalApp, startServer, temporaryFolder } = await import("./helpers.ts");
+  const home: string = temporaryFolder();
   const repo: string = path.join(home, "repo");
   mkdirSync(repo, { recursive: true });
   writeFileSync(path.join(repo, "README.md"), "# bench\n");

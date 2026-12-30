@@ -1,6 +1,6 @@
 import { keyOfPlace } from "../place_key.ts";
 import type { ReactNode } from "react";
-import { argsOfBlock, moreTail, splitLines, type ToolBlock, traceInput } from "../blocks.ts";
+import { argsOfBlock, moreTail, splitLines, type ToolBlock, resultFacts } from "../blocks.ts";
 import { ErrorLines, ExpandButton, Plain, TreeLine } from "./Frame.tsx";
 import { useFold } from "./useFold.ts";
 
@@ -15,7 +15,7 @@ const processIdOf = (block: ToolBlock): string => {
 export function Proc({ b: block }: { b: ToolBlock }): ReactNode {
   const text = block.result?.text ?? "";
   const lines = splitLines(text);
-  const total = traceInput(block.result).totalLines ?? lines.length;
+  const total = resultFacts(block.result).totalLines ?? lines.length;
   const { shown, expand } = useFold(block.key, lines, OUTPUT_FOLD_LINES, {
     edge: "tail",
     openMax: OPEN_OUTPUT_LINES,

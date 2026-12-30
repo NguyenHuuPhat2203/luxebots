@@ -5,7 +5,7 @@ import { ClaudeAuth } from "../../src/brains/auth.ts";
 import { ClaudeCli } from "../../src/brains/claude_cli.ts";
 import type { Secrets } from "../../src/core/secrets.ts";
 import type { openConsole } from "../../src/std/proc.ts";
-import { tmpDir } from "./helpers.ts";
+import { temporaryFolder } from "./helpers.ts";
 
 export function keyAnswering(status: number): typeof fetch {
   return (async () => new Response("{}", { status })) as typeof fetch;
@@ -35,7 +35,7 @@ process.exit(${exitCode});`;
 }
 
 export function fakeCli(options: { out?: string; exit?: number; js?: string } = {}): FakeCli {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const log = path.join(dir, "calls.log");
   const out = options.out ?? JSON.stringify({ loggedIn: true });
   const body = options.js ?? loggingBody(log, out, options.exit ?? 0);

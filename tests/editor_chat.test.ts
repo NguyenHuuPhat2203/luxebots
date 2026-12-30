@@ -19,7 +19,7 @@ import { images } from "../src/server/editor/messages.ts";
 import { ASK_TOOL } from "../src/server/editor/picker.ts";
 import type { Project } from "../src/server/project.ts";
 import { type Json, MissingKeyError } from "../src/std/compat.ts";
-import { companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { companyApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 type ToolCall = { id: string; function: { name: string; arguments: string } };
@@ -77,7 +77,7 @@ const ROUTE = {
 const result = (sessionId: string, text: string, structured?: Json, costUsd = 0): BrainResult =>
   newBrainResult({ sessionId, text, structured: structured ?? null, costUsd });
 
-const realDir = (): string => realpathSync.native(tmpDir());
+const realDir = (): string => realpathSync.native(temporaryFolder());
 
 interface Held {
   url: string;
@@ -178,7 +178,7 @@ const editorTool = (name: string): EditorTool => ({
 });
 
 async function personalServer(): Promise<PersonalServer> {
-  const { app, project } = personalApp(realpathSync.native(tmpDir()), new FakeBrain());
+  const { app, project } = personalApp(realpathSync.native(temporaryFolder()), new FakeBrain());
   const server = await startServer(app);
   return { project, server };
 }
@@ -268,12 +268,12 @@ async function chatCompletionsStreamsOneLobbyTurn(): Promise<void> {
     assert.ok(((await response.json()) as Completion).choices[0].message.content.includes("Chào!"));
     assert.equal(brain.requests.at(-1)?.cwd, other);
     assert.equal(
-      ((await (await fetch(`${server.url}/api/status`)).json()) as StatusBody).repo,
+      ((await (await fetch(`${server.url}/api/status`)).json()) as StatusBody).project,
       other,
       "The web UI followed the editor's workspace; the picker switches back.",
     );
     assert.equal(
-      ((await (await fetch(`${server.url}/api/status`)).json()) as StatusBody).routines,
+      ((await (await fetch(`${server.url}/api/status`)).json()) as StatusBody).hasRoutines,
       true,
     );
     const chats = (await (await fetch(`${server.url}/api/chats`)).json()) as ChatRow[];
@@ -286,7 +286,7 @@ async function chatCompletionsStreamsOneLobbyTurn(): Promise<void> {
     assert.ok(log.map((message) => message.text).includes("Chào!"));
     assert.equal((await post(server.url, "/api/project", { repo: folder })).status, 200);
     assert.equal(
-      ((await (await fetch(`${server.url}/api/status`)).json()) as StatusBody).repo,
+      ((await (await fetch(`${server.url}/api/status`)).json()) as StatusBody).project,
       folder,
     );
     const titles = ((await (await fetch(`${server.url}/api/chats`)).json()) as ChatRow[]).map(
@@ -745,7 +745,7 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
     assert.equal((await getJson<ChatRow[]>("/api/chats", key(alice))).length, 1);
     assert.deepEqual(await getJson("/api/chats", key(bob)), []);
     const status = await getJson<StatusBody>("/api/status", key(alice));
-    assert.ok(status.repo === "C:\\Users\\dev\\app" && status.repo === status.repos[0]);
+    assert.ok(status.project === "C:\\Users\\dev\\app" && status.project === status.projects[0]);
 
     for (const nothing of [
       { stream: true, messages: ask },
@@ -789,10 +789,14 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
     const cookie = { cookie: setCookie.split(";")[0] };
     const signedInUser = await getJson<StatusBody>("/api/status", cookie);
     assert.deepEqual(
-      [signedInUser.user, signedInUser.admin, signedInUser.repo],
+      [signedInUser.user, signedInUser.admin, signedInUser.project],
       ["alice", true, "C:\\Users\\dev\\app"],
     );
-    assert.equal(signedInUser.routines, false, "a company server has none: the web hides the tab");
+    assert.equal(
+      signedInUser.hasRoutines,
+      false,
+      "a company server has none: the web hides the tab",
+    );
     const out = await fetch(`${server.url}/api/session`, { method: "DELETE", headers: cookie });
     assert.equal(out.status, 200);
     assert.ok(out.headers.getSetCookie()[0].includes("Max-Age=0"), "the browser drops the cookie");

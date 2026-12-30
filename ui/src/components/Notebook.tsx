@@ -78,7 +78,7 @@ function CellNotesPanel({ file, cells, cellNotes, onSend }: CellNotesPanelProps)
         text: note.text,
       }))}
       hint="Press Ask beside a cell to ask about it."
-      whole
+      explainsWithoutNotes
       onText={(id: string, text: string): void =>
         saveNotes(notes.map((note) => (note.id === id ? { ...note, text } : note)))
       }

@@ -4,13 +4,13 @@ import path from "node:path";
 import { test } from "node:test";
 import { Secrets } from "../src/core/secrets.ts";
 import { type Migrated, migrateSecrets } from "../src/core/secrets_migration.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 import { sealedBy, UNSEAL } from "./support/sealer.ts";
 
 type Files = Record<string, string | Buffer>;
 
 function homeWith(files: Files): string {
-  const home = tmpDir();
+  const home = temporaryFolder();
   for (const [relative, body] of Object.entries(files)) {
     const file = path.join(home, relative);
     mkdirSync(path.dirname(file), { recursive: true });
@@ -35,7 +35,7 @@ interface MigrationRun {
 }
 
 async function migrate(home: string, say: string[] = []): Promise<MigrationRun> {
-  const secrets = Secrets.in(home);
+  const secrets = Secrets.inHome(home);
   const result = await migrateSecrets(home, secrets, {
     unseal: UNSEAL,
     report: (line: string): void => void say.push(line),
@@ -112,7 +112,7 @@ test("test_the_old_key_files_and_the_env_file_move_into_the_store_and_leave_the_
   }
   {
     const home = homeWith({ anthropic_api_key: "sk-ant-old" });
-    Secrets.in(home).set("anthropic.api_key", "sk-ant-newer");
+    Secrets.inHome(home).set("anthropic.api_key", "sk-ant-newer");
     const { result, secrets } = await migrate(home);
     assert.deepEqual(result.moved, []);
     assert.equal(secrets.get("anthropic.api_key"), "sk-ant-newer");
@@ -329,7 +329,7 @@ test("test_a_sealed_value_that_cannot_be_read_is_reported_once_marked_and_its_fi
     };
     const home = homeWith({ "git.json": json(git), gemini_api_key: base64Sealed("AIza-x") });
     const say: string[] = [];
-    const secrets = Secrets.in(home);
+    const secrets = Secrets.inHome(home);
     const foreign = async (): Promise<never> =>
       Promise.reject(new Error("sealed for another user"));
     const first = await migrateSecrets(home, secrets, {
@@ -348,7 +348,7 @@ test("test_a_sealed_value_that_cannot_be_read_is_reported_once_marked_and_its_fi
     assert.ok(existsSync(path.join(home, "gemini_api_key")));
     assert.ok(secrets.needsReset("gitlab.token") && secrets.needsReset("google.api_key"));
 
-    const again = await migrateSecrets(home, Secrets.in(home), {
+    const again = await migrateSecrets(home, Secrets.inHome(home), {
       unseal: foreign,
       report: (line: string): void => void say.push(line),
     });

@@ -17,7 +17,7 @@ export interface User {
   readonly admin: boolean;
 }
 
-export const LOCAL: User = { name: "", admin: true };
+export const LOCAL_USER: User = { name: "", admin: true };
 
 interface StoredUser {
   readonly hash: string;
@@ -102,7 +102,7 @@ export class Users {
     return isKnown;
   }
 
-  who(key: string): User | null {
+  userOfKey(key: string): User | null {
     const user: User | undefined = this.load().byHash.get(sha256Hex(key));
     return user === undefined ? null : { ...user };
   }

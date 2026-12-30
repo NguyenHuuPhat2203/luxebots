@@ -6,7 +6,7 @@ import { GitConfig } from "../src/core/git_config.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { FakeGitHost } from "../src/integrations/git_host.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const TOKEN = "glpat-abc-super-secret";
 const REMOTE = "git@git.corp.local:org/sub/repo.git";
@@ -18,15 +18,15 @@ interface ConfigFixture {
   readonly reopen: () => GitConfig;
 }
 
-function configIn(file: string = path.join(tmpDir(), "git.json")): ConfigFixture {
+function configIn(file: string = path.join(temporaryFolder(), "git.json")): ConfigFixture {
   const hosts = new FakeGitHost("gitlab", { user: "alice" }).hosts();
-  const secrets = Secrets.in(path.dirname(file));
+  const secrets = Secrets.inHome(path.dirname(file));
   return {
     file,
     secrets,
     config: new GitConfig(file, { hosts, secrets }),
     reopen: (): GitConfig =>
-      new GitConfig(file, { hosts, secrets: Secrets.in(path.dirname(file)) }),
+      new GitConfig(file, { hosts, secrets: Secrets.inHome(path.dirname(file)) }),
   };
 }
 
@@ -66,7 +66,7 @@ test("test_a_git_config_file_that_is_missing_or_holds_odd_values_gives_hosting_o
 });
 
 test("test_a_broken_git_config_file_is_a_value_error_naming_it", () => {
-  const file = path.join(tmpDir(), "git.json");
+  const file = path.join(temporaryFolder(), "git.json");
   for (const text of ["{ broken json", "[]", "null", "3"]) {
     writeFileSync(file, text, "utf-8");
     assert.throws(
@@ -175,7 +175,7 @@ test("test_connect_refuses_a_url_with_credentials_a_token_with_whitespace_and_pl
 
   const old = { url: "http://git.corp.local", user: "alice", error: "" };
   writeFileSync(file, JSON.stringify({ on: true, pollIntervalS: 30, hosts: { gitlab: old } }));
-  Secrets.in(path.dirname(file)).set("gitlab.token", TOKEN);
+  Secrets.inHome(path.dirname(file)).set("gitlab.token", TOKEN);
   const kept = reopen();
   assert.equal(kept.resolve("http://git.corp.local/org/sub/repo.git"), null);
   assert.match(kept.status().hosts[0].error, /^http is not allowed/);

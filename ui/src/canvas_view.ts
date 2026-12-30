@@ -8,7 +8,7 @@ export function stacks(figures: readonly FigureVersion[], chat: string | null): 
   const byKey: Map<string, Stack> = new Map<string, Stack>();
   for (const figure of figures) {
     if (chat !== null && (figure.chat ?? chat) !== chat) continue;
-    const key: string = `${figure.chat ?? ""}|${figure.of}`;
+    const key: string = `${figure.chat ?? ""}|${figure.figureKey}`;
     const stack: Stack | undefined = byKey.get(key);
     if (stack) stack.versions.unshift(figure);
     else byKey.set(key, { key, versions: [figure], last: figure });
@@ -28,24 +28,27 @@ export function shownBy(answer: string): string | null {
   return name ? `/api/canvas/${name}` : null;
 }
 
-export type Size = { w: number; h: number };
+export type Size = { width: number; height: number };
 export type Spot = { x: number; y: number };
-export type Look = { zoom: number; at: Spot };
+export type Look = { zoom: number; center: Spot };
 
-export const WHOLE: Look = { zoom: 1, at: { x: 0.5, y: 0.5 } };
+export const WHOLE: Look = { zoom: 1, center: { x: 0.5, y: 0.5 } };
 const MAX_ZOOM: number = 40;
 const FIT_SHARE_OF_BOX: number = 0.94;
 const clamp = (value: number, lowest: number, highest: number): number =>
   Math.min(highest, Math.max(lowest, value));
 
 export const scaleOf = (picture: Size, box: Size, zoom: number): number =>
-  Math.min((box.w * FIT_SHARE_OF_BOX) / picture.w, (box.h * FIT_SHARE_OF_BOX) / picture.h) * zoom;
+  Math.min(
+    (box.width * FIT_SHARE_OF_BOX) / picture.width,
+    (box.height * FIT_SHARE_OF_BOX) / picture.height,
+  ) * zoom;
 
 export function toBox(spot: Spot, look: Look, picture: Size, box: Size): { x: number; y: number } {
   const scale: number = scaleOf(picture, box, look.zoom);
   return {
-    x: box.w / 2 + (spot.x - look.at.x) * picture.w * scale,
-    y: box.h / 2 + (spot.y - look.at.y) * picture.h * scale,
+    x: box.width / 2 + (spot.x - look.center.x) * picture.width * scale,
+    y: box.height / 2 + (spot.y - look.center.y) * picture.height * scale,
   };
 }
 
@@ -56,8 +59,8 @@ export function toSpot(
   box: Size,
 ): Spot | null {
   const scale: number = scaleOf(picture, box, look.zoom);
-  const x: number = look.at.x + (pixel.x - box.w / 2) / (picture.w * scale);
-  const y: number = look.at.y + (pixel.y - box.h / 2) / (picture.h * scale);
+  const x: number = look.center.x + (pixel.x - box.width / 2) / (picture.width * scale);
+  const y: number = look.center.y + (pixel.y - box.height / 2) / (picture.height * scale);
   return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
 }
 
@@ -65,9 +68,9 @@ export function panned(look: Look, drag: { x: number; y: number }, picture: Size
   const scale: number = scaleOf(picture, box, look.zoom);
   return {
     zoom: look.zoom,
-    at: {
-      x: clamp(look.at.x - drag.x / (picture.w * scale), 0, 1),
-      y: clamp(look.at.y - drag.y / (picture.h * scale), 0, 1),
+    center: {
+      x: clamp(look.center.x - drag.x / (picture.width * scale), 0, 1),
+      y: clamp(look.center.y - drag.y / (picture.height * scale), 0, 1),
     },
   };
 }
@@ -77,16 +80,24 @@ export function zoomed(
   factor: number,
   picture: Size,
   box: Size,
-  pixel: { x: number; y: number } = { x: box.w / 2, y: box.h / 2 },
+  pixel: { x: number; y: number } = { x: box.width / 2, y: box.height / 2 },
 ): Look {
   const zoom: number = clamp(look.zoom * factor, 1, MAX_ZOOM);
   const scale: number = scaleOf(picture, box, look.zoom);
   const shiftShare: number = 1 - look.zoom / zoom;
   return {
     zoom,
-    at: {
-      x: clamp(look.at.x + ((pixel.x - box.w / 2) / (picture.w * scale)) * shiftShare, 0, 1),
-      y: clamp(look.at.y + ((pixel.y - box.h / 2) / (picture.h * scale)) * shiftShare, 0, 1),
+    center: {
+      x: clamp(
+        look.center.x + ((pixel.x - box.width / 2) / (picture.width * scale)) * shiftShare,
+        0,
+        1,
+      ),
+      y: clamp(
+        look.center.y + ((pixel.y - box.height / 2) / (picture.height * scale)) * shiftShare,
+        0,
+        1,
+      ),
     },
   };
 }

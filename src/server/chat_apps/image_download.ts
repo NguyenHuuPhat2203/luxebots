@@ -1,5 +1,5 @@
 import { type Attachment, asImageType } from "../../core/domain.ts";
-import { OperatingSystemError } from "../../std/compat.ts";
+import { SystemFailureError } from "../../std/compat.ts";
 import { MAX_ATTACHMENTS, MAX_IMAGE_BYTES } from "../images.ts";
 
 const BYTES_PER_MEGABYTE = 1024 * 1024;
@@ -16,8 +16,8 @@ export interface ImageDownloadOptions {
   readonly download: (url: string) => Promise<Uint8Array>;
 }
 
-function oversizeError(): OperatingSystemError {
-  return new OperatingSystemError(
+function oversizeError(): SystemFailureError {
+  return new SystemFailureError(
     `an image of ${MAX_IMAGE_BYTES / BYTES_PER_MEGABYTE} MB at most, please`,
   );
 }

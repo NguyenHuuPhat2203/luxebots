@@ -4,10 +4,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { Settings } from "../src/core/settings.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const fileWith = (content: string): string => {
-  const file = path.join(tmpDir(), "settings.json");
+  const file = path.join(temporaryFolder(), "settings.json");
   writeFileSync(file, content);
   return file;
 };
@@ -46,7 +46,7 @@ test("test_a_settings_file_that_is_broken_names_itself_and_a_hand_edited_cache_t
 });
 
 test("test_the_cost_limit_and_the_agents_at_once_are_kept_cleared_and_an_odd_value_is_the_default", () => {
-  const file = path.join(tmpDir(), "settings.json");
+  const file = path.join(temporaryFolder(), "settings.json");
   const settings = new Settings(file);
   const limits = (of: Settings): (number | null)[] => [
     of.costLimit(),
@@ -84,7 +84,7 @@ test("test_the_cost_limit_and_the_agents_at_once_are_kept_cleared_and_an_odd_val
 });
 
 test("test_roles_the_watchdog_and_the_cache_are_kept_cleared_and_described", () => {
-  const settingsOfNoFile = new Settings(path.join(tmpDir(), "settings.json"));
+  const settingsOfNoFile = new Settings(path.join(temporaryFolder(), "settings.json"));
   assert.deepEqual(settingsOfNoFile.role("coder"), { model: null, effort: null });
   assert.equal(settingsOfNoFile.watchdog(), null);
   assert.match(
@@ -92,8 +92,8 @@ test("test_roles_the_watchdog_and_the_cache_are_kept_cleared_and_described", () 
     /^no overrides: every role uses the model picked in the composer\n/,
   );
 
-  settingsOfNoFile.set("coder", "sonnet", "high");
-  settingsOfNoFile.set("qa", "my-own-model");
+  settingsOfNoFile.setRoleModel("coder", "sonnet", "high");
+  settingsOfNoFile.setRoleModel("qa", "my-own-model");
   assert.deepEqual(
     settingsOfNoFile.role("coder"),
     { model: "sonnet", effort: "high" },
@@ -104,13 +104,13 @@ test("test_roles_the_watchdog_and_the_cache_are_kept_cleared_and_described", () 
     { model: "my-own-model", effort: null },
     "a name that is no alias is kept as typed",
   );
-  settingsOfNoFile.set("coder", null, "low");
+  settingsOfNoFile.setRoleModel("coder", null, "low");
   assert.deepEqual(
     settingsOfNoFile.role("coder"),
     { model: null, effort: "low" },
     "an effort alone is an override too",
   );
-  settingsOfNoFile.set("coder", null, null);
+  settingsOfNoFile.setRoleModel("coder", null, null);
   assert.deepEqual(
     settingsOfNoFile.role("coder"),
     { model: null, effort: null },
@@ -139,6 +139,6 @@ test("test_an_edit_by_another_writer_is_read_and_a_roles_change_keeps_it", () =>
   assert.equal(settings.cacheTtl(), "5m");
   writeFileSync(file, '{"cache": {"ttl": "1h"}, "flows": {"on": true}}');
   assert.deepEqual([settings.cacheTtl(), settings.flowsOn()], ["1h", true]);
-  settings.set("qa", "haiku");
+  settings.setRoleModel("qa", "haiku");
   assert.deepEqual([settings.cacheTtl(), settings.flowsOn()], ["1h", true]);
 });

@@ -18,22 +18,22 @@ import type { SlipMessage } from "../src/core/wire.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
-import { ASK } from "../src/server/editor/tools.ts";
+import { ASK_MODE_TOOLKIT } from "../src/server/editor/tools.ts";
 import type { Project } from "../src/server/project.ts";
 import { answer, lobbySlips } from "../src/server/slips.ts";
 import { Latch, untilAborted } from "../src/std/aio.ts";
 import { BASH, checksAllowed, toolCallerApp, waitingSlips } from "./support/hand.ts";
 import {
-  lobbyDeps,
+  lobbyDependencies,
   newLobby,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { TelegramProbe } from "./support/probes.ts";
-import { AUTO, CHAT, GREEN } from "./support/writer.ts";
+import { AUTO_APPROVE_TOML, CHAT, PASSING_CHECKS_TOML } from "./support/writer.ts";
 
 interface CompletionChunk {
   choices: { delta?: { content?: string } }[];
@@ -55,7 +55,7 @@ async function typed(
   project: Project,
   text: string,
   chat = CHAT,
-  kit: typeof ASK | null = null,
+  kit: typeof ASK_MODE_TOOLKIT | null = null,
 ): Promise<string> {
   const lines: string[] = [];
   const call = kit === null ? WEB_OWNER_CALL : { ...WEB_OWNER_CALL, via: "editor" as const, kit };
@@ -122,8 +122,8 @@ interface Refusal {
   denied: () => Promise<void>;
 }
 
-function refusing(toml: string = AUTO): Refusal {
-  const dir = realpathSync.native(tmpDir());
+function refusing(toml: string = AUTO_APPROVE_TOML): Refusal {
+  const dir = realpathSync.native(temporaryFolder());
   const repo = path.join(dir, "repo");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   writeFileSync(path.join(repo, CHECKS_FILE), toml, "utf-8");
@@ -209,7 +209,7 @@ async function aDeniedWriteOfAFileThatExistsDoesNotMakeAGreenRoundStale(): Promi
 
 async function aTurnWhoseOnlyWriteWasDeniedIsNoTurnOfTheChange(): Promise<void> {
   freshHome();
-  const { project, brain, denied } = refusing(GREEN);
+  const { project, brain, denied } = refusing(PASSING_CHECKS_TOML);
   brain.writes = { "a.txt": "x\n" };
   await project.lobby.say("go", { chat: CHAT }).promise;
   brain.writes = {};
@@ -234,18 +234,18 @@ async function askModeAnswersTheChatsOwnToolSlipWithApproveAndReject(): Promise<
   const { project, brain } = toolCallerApp("always-ask");
   brain.plan = [["Agent", { description: "review it", subagent_type: "review" }]];
   brain.reached = Promise.withResolvers<void>();
-  const handle = project.lobby.say("go", { chat: CHAT, kit: ASK });
+  const handle = project.lobby.say("go", { chat: CHAT, kit: ASK_MODE_TOOLKIT });
   await brain.reached.promise;
   assert.equal(waitingSlips(project, "tool").length, 1);
-  assert.match(await typed(project, "/approve", CHAT, ASK), /approved Agent/);
+  assert.match(await typed(project, "/approve", CHAT, ASK_MODE_TOOLKIT), /approved Agent/);
   await handle.promise;
   assert.deepEqual(brain.told, [null]);
 
   brain.plan = [BASH];
   brain.reached = Promise.withResolvers<void>();
-  const second = project.lobby.say("again", { chat: CHAT, kit: ASK });
+  const second = project.lobby.say("again", { chat: CHAT, kit: ASK_MODE_TOOLKIT });
   await brain.reached.promise;
-  assert.match(await typed(project, "/reject not now", CHAT, ASK), /denied Bash/);
+  assert.match(await typed(project, "/reject not now", CHAT, ASK_MODE_TOOLKIT), /denied Bash/);
   await second.promise;
   assert.deepEqual(brain.told.slice(-1), ["not now"]);
 }
@@ -253,7 +253,10 @@ async function askModeAnswersTheChatsOwnToolSlipWithApproveAndReject(): Promise<
 async function askModeStillRefusesToAnswerAFeatureGate(): Promise<void> {
   freshHome();
   const { project } = toolCallerApp();
-  assert.match(await typed(project, "/approve f1", CHAT, ASK), /Ask mode is read-only/);
+  assert.match(
+    await typed(project, "/approve f1", CHAT, ASK_MODE_TOOLKIT),
+    /Ask mode is read-only/,
+  );
 }
 
 async function askModeRefusesToRejectAChangeAndLeavesItsFilesAndStartsNoTurn(): Promise<void> {
@@ -262,12 +265,15 @@ async function askModeRefusesToRejectAChangeAndLeavesItsFilesAndStartsNoTurn(): 
   brain.writes = { "a.txt": "x\n" };
   await (await turn(CHAT)).promise;
   const asked = brain.asked.length;
-  assert.match(await typed(project, "/reject do it smaller", CHAT, ASK), /Ask mode is read-only/);
+  assert.match(
+    await typed(project, "/reject do it smaller", CHAT, ASK_MODE_TOOLKIT),
+    /Ask mode is read-only/,
+  );
   assert.equal(readFileSync(path.join(repo, "a.txt"), "utf-8"), "x\n", "not put back");
   assert.equal(changesOf(project).length, 1, "still waiting");
   assert.equal(brain.asked.length, asked, "no turn to do it again");
   assert.match(
-    await typed(project, "/approve", CHAT, ASK),
+    await typed(project, "/approve", CHAT, ASK_MODE_TOOLKIT),
     /change #\d+ approved/,
     "Approve stays",
   );
@@ -344,7 +350,7 @@ test("test_a_change_survives_the_flow_switch_and_two_chats_keep_separate_changes
 
 async function steerFromTheEditorKeepsItsResponseOpenUntilTheTurnItStartedIsDone(): Promise<void> {
   freshHome();
-  const dir = realpathSync.native(tmpDir());
+  const dir = realpathSync.native(temporaryFolder());
   const brain = new Working();
   const { app } = personalApp(dir, brain, { repo: dir });
   const server = await startServer(app);
@@ -372,7 +378,7 @@ async function steerFromTheEditorKeepsItsResponseOpenUntilTheTurnItStartedIsDone
 
 async function stopOfAChatAppReachesTheTurnItsSteerStarted(): Promise<void> {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const brain = new Working();
   brain.hang = true;
   const project = personalApp(dir, brain).project;
@@ -384,13 +390,13 @@ async function stopOfAChatAppReachesTheTurnItsSteerStarted(): Promise<void> {
     JSON.stringify({ token: "t0k3n", allow: [OWNER_ID], owner: OWNER_ID }),
   );
   const hub: Hub = {
-    current: (): Project => project,
+    currentProject: (): Project => project,
     projects: (): Project[] => [project],
     command: async (target: Project, text: string, chat: string): Promise<void> => {
       await target.commands.run(text, { chat, kit: null, admin: true, via: "app" });
     },
-    known: (): string[] => [project.repo],
-    switch: (): void => {},
+    knownRepos: (): string[] => [project.repo],
+    switchRepo: (): void => {},
     loggedIn: async (): Promise<boolean> => true,
     changed: (): void => {},
   };
@@ -404,7 +410,7 @@ async function stopOfAChatAppReachesTheTurnItsSteerStarted(): Promise<void> {
   });
   await telegram.handle(message("/steer work on it"));
   await brain.began.wait(AbortSignal.timeout(3000));
-  const shown = telegram.peek(`telegram:${OWNER_ID}`);
+  const shown = telegram.outboxIfAny(`telegram:${OWNER_ID}`);
   assert.ok(shown?.turn && !shown.turn.done, "the bridge holds the turn the steer started");
   await telegram.handle(message("/stop"));
   await shown?.turn?.promise.catch((): void => {});
@@ -421,13 +427,13 @@ test("test_an_owners_developer_turn_journals_the_notes_by_its_chat_and_a_members
   const brain = new FakeBrain(done(), route(), done());
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
   const chats = new UiLog();
   chats.append("web:1", { type: "human", channel: "web:1", text: "fix the flaky test", at: 1 });
   const synced: string[] = [];
   const lobby = newLobby(orch, brain, sessions, human, {
-    ...lobbyDeps(),
-    cwd: tmpDir(),
+    ...lobbyDependencies(),
+    cwd: temporaryFolder(),
     chats,
     journal: { sync: (author: string): void => void synced.push(author) },
   });

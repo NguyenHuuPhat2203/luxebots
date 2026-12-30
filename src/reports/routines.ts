@@ -4,17 +4,17 @@ import { personaPrompt, READ_TOOLS, WEB_TOOLS } from "../agents/agents.ts";
 import { type ModelRecord, recordOf, textAt, textListAt } from "../agents/model_output.ts";
 import type { Brain } from "../brains/brain.ts";
 import { newBrainRequest } from "../core/domain.ts";
-import { text as checksText } from "../core/flow.ts";
+import { checksText } from "../core/flow.ts";
 import { homeDir } from "../core/home.ts";
 import { Secrets } from "../core/secrets.ts";
 import type { RoutineKind, RoutineStatus } from "../core/wire.ts";
 import * as slack from "../integrations/slack.ts";
 import type { Memory } from "../memory/index.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
-import { type Feature, isOpen, State, title, waitingGate } from "../orchestrator/state.ts";
-import type { Links } from "../orchestrator/store.ts";
+import { type Feature, featureTitle, isOpen, State, waitingGate } from "../orchestrator/state.ts";
+import type { FeatureChats } from "../orchestrator/store.ts";
 import * as checks from "../repo/checks.ts";
-import { gitRun } from "../repo/repo.ts";
+import { gitRead } from "../repo/repo.ts";
 import { Lock } from "../std/aio.ts";
 import {
   dayMonthTime,
@@ -346,7 +346,7 @@ const KINDS: Record<RoutineKind, KindSpec> = {
 };
 
 async function gitOutput(repo: string, args: string[]): Promise<string> {
-  const run = await gitRun(args, repo);
+  const run = await gitRead(args, repo);
   return "out" in run ? run.out.toString("utf-8").trim() : run.why;
 }
 
@@ -356,14 +356,14 @@ function whereOf(feature: Feature): string {
     const [gate, taskId] = waiting;
     return `waiting for a human at the ${gate} gate${taskId ? ` (task ${taskId})` : ""}`;
   }
-  if (feature.state === State.HALTED) return `halted: ${feature.halted}`;
-  if (feature.state === State.DECLINED) return `declined: ${feature.halted}`;
+  if (feature.state === State.HALTED) return `halted: ${feature.stopReason}`;
+  if (feature.state === State.DECLINED) return `declined: ${feature.stopReason}`;
   return String(feature.state);
 }
 
 function featureLine(feature: Feature): string {
   const cost = decimals(feature.costUsd, 2);
-  return `- ${feature.id} · ${title(feature)} · ${whereOf(feature)} · $${cost}`;
+  return `- ${feature.id} · ${featureTitle(feature)} · ${whereOf(feature)} · $${cost}`;
 }
 
 function cappedStatus(status: string): string[] {
@@ -407,9 +407,9 @@ async function checksPart(repo: string): Promise<string[]> {
   return [`The repo's declared checks, run by the harness just now:\n${checksText(results)}`];
 }
 
-export interface RoutinesOptions {
+export interface RoutinesDependencies {
   memory: Memory | null;
-  links: Links;
+  links: FeatureChats;
   notify: (text: string) => void;
   now?: () => Date;
   post?: slack.Post;
@@ -424,7 +424,7 @@ export class Routines {
   private readonly brain: Brain;
   private readonly orchestrator: RoutineOrchestrator;
   private readonly memory: Memory | null;
-  private readonly links: Links;
+  private readonly links: FeatureChats;
   private readonly notify: (text: string) => void;
   private readonly now: () => Date;
   private readonly post: slack.Post;
@@ -437,7 +437,7 @@ export class Routines {
     repo: string,
     brain: Brain,
     orchestrator: RoutineOrchestrator,
-    options: RoutinesOptions,
+    options: RoutinesDependencies,
   ) {
     this.file = file;
     this.repo = repo;
@@ -447,8 +447,8 @@ export class Routines {
     this.links = options.links;
     this.notify = options.notify;
     this.now = options.now ?? ((): Date => new Date());
-    this.post = options.post ?? slack.post;
-    this.secrets = options.secrets ?? Secrets.in(homeDir());
+    this.post = options.post ?? slack.postNote;
+    this.secrets = options.secrets ?? Secrets.inHome(homeDir());
     this.scope = options.scope ?? path.basename(path.dirname(file));
     const addedAt = isoSeconds(this.now());
     this.items = readJson<unknown[]>(file, []).map((stored) =>

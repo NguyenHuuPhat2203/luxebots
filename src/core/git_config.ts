@@ -1,7 +1,7 @@
 import path from "node:path";
 import {
+  type ConnectedHosts,
   type GitHost,
-  type Hosts,
   PROVIDER_NAMES,
   PROVIDERS,
   type PushAuth,
@@ -43,7 +43,7 @@ export interface Resolved {
 
 interface GitConfigOptions {
   readonly fetchFn?: typeof fetch;
-  readonly hosts?: Hosts;
+  readonly hosts?: ConnectedHosts;
   readonly secrets?: Secrets;
 }
 
@@ -130,14 +130,14 @@ function loadStored(file: string): StoredFile {
 
 export class GitConfig {
   private readonly file: string;
-  private readonly hosts: Hosts;
+  private readonly hosts: ConnectedHosts;
   private readonly data: StoredFile;
   private readonly secrets: Secrets;
 
   constructor(file: string, options: GitConfigOptions = {}) {
     this.file = file;
     this.hosts = options.hosts ?? realHosts(options.fetchFn);
-    this.secrets = options.secrets ?? Secrets.in(path.dirname(file));
+    this.secrets = options.secrets ?? Secrets.inHome(path.dirname(file));
     this.data = loadStored(file);
   }
 

@@ -6,7 +6,7 @@ import { Canvas } from "../src/chat/canvas.ts";
 import { SEATS } from "../src/chat/seats.ts";
 import type { BrainRequest, BrainResult, HarnessTool } from "../src/core/domain.ts";
 import type { CanvasBody, FigureEdit, FigureEdited, FigureVersion } from "../src/core/wire.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
@@ -37,7 +37,7 @@ class Artist extends ScriptedWriter {
 
 test("test_what_the_developer_shows_or_leaves_in_its_change_is_on_the_canvas_version_by_version", async () => {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const brain = new Artist(repo);
@@ -89,7 +89,7 @@ test("test_what_the_developer_shows_or_leaves_in_its_change_is_on_the_canvas_ver
     await say();
     const second = await list();
     assert.equal(second.length, 3);
-    const loss = second.filter((f) => f.of === "out/loss.png");
+    const loss = second.filter((f) => f.figureKey === "out/loss.png");
     assert.deepEqual(
       loss.map((f) => f.title),
       ["Loss by epoch", "Loss by epoch"].slice(0, loss.length),
@@ -118,7 +118,7 @@ test("test_what_the_developer_shows_or_leaves_in_its_change_is_on_the_canvas_ver
 });
 
 test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_listed_with_them", async () => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   const shots = path.join(dir, "shots");
   mkdirSync(path.join(shots, "f1"), { recursive: true });
@@ -226,7 +226,7 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
 
 test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_told_of_it", async () => {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const brain = new Artist(repo);
@@ -234,7 +234,7 @@ test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_t
   const server = await startServer(app);
   const list = async (of: string): Promise<FigureVersion[]> =>
     ((await (await fetch(`${server.url}/api/canvas`)).json()) as CanvasBody).figures.filter(
-      (f) => f.of === of,
+      (f) => f.figureKey === of,
     );
   const read = async (url: string): Promise<string> => (await fetch(`${server.url}${url}`)).text();
   const change = async (id: number | null, body: FigureEdit): Promise<CanvasReply> => {

@@ -11,7 +11,7 @@ import {
   newBrainRequest,
   type TraceEvent,
 } from "../src/core/domain.ts";
-import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
+import { temporaryFolder, tmpSecrets, withEnv } from "./support/helpers.ts";
 
 const inputOf = (event: TraceEvent | undefined): Record<string, unknown> =>
   (event?.input ?? {}) as Record<string, unknown>;
@@ -49,7 +49,7 @@ async function play(
   overrides: Partial<BrainRequest> = {},
   exit: number = 0,
 ): Promise<Played> {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const script = path.join(dir, "fake_codex.js");
   writeFileSync(script, FAKE, "utf8");
   writeFileSync(path.join(dir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n"));

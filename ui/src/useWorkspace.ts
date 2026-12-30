@@ -36,15 +36,15 @@ export type Workspace = Install &
   Status &
   Column & {
     feed: Feed;
-    conns: Connections | null;
+    connections: Connections | null;
   };
 
 function installOf(initial: StatusBody | null): Install {
-  const channel = !desktop && (initial?.app ?? false);
+  const channel = !desktop && (initial?.isDesktopApp ?? false);
   const personal = initial?.user === "";
   return {
     initial,
-    repo: initial?.repo ?? "",
+    repo: initial?.project ?? "",
     channel,
     admin: initial?.admin ?? true,
     personal,
@@ -80,9 +80,9 @@ export function useWorkspace(initial: StatusBody | null, onProject: () => void):
   const install = useMemo(() => installOf(initial), [initial]);
   const feed = useFeed(initial, onProject);
   const column = useColumn(install);
-  const conns = install.channel ? null : feed.conns;
+  const connections = install.channel ? null : feed.connections;
   return useMemo(
-    () => ({ ...install, ...status, ...column, feed, conns }),
-    [install, status, column, feed, conns],
+    () => ({ ...install, ...status, ...column, feed, connections }),
+    [install, status, column, feed, connections],
   );
 }

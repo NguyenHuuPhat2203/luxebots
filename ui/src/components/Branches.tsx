@@ -12,14 +12,14 @@ import { timeAgo } from "../shared.tsx";
 import type { Git } from "../useGit.ts";
 import Icon from "./Icon.tsx";
 
-export type Asked = { from: string; label: string } | null;
+export type NewBranchRequest = { from: string; label: string } | null;
 
 type BranchesProps = {
   git: Git;
   titles: Record<string, string>;
   locked: boolean;
-  asked: Asked;
-  setAsked: (request: Asked) => void;
+  newBranchRequest: NewBranchRequest;
+  setNewBranchRequest: (request: NewBranchRequest) => void;
   act: (action: GitAct) => Promise<boolean>;
   onShow: (ref: string) => void;
   onTask: (channel: string) => void;
@@ -29,8 +29,8 @@ export default function Branches({
   git,
   titles,
   locked,
-  asked,
-  setAsked,
+  newBranchRequest,
+  setNewBranchRequest,
   act,
   onShow,
   onTask,
@@ -48,7 +48,7 @@ export default function Branches({
           gitRef={ref}
           isCurrent={ref.ref === currentBranch?.ref}
           branch={git.branch}
-          title={ref.task === undefined ? undefined : (titles[ref.task] ?? "a task")}
+          title={ref.channel === undefined ? undefined : (titles[ref.channel] ?? "a task")}
           isExpanded={expandedRef === ref.ref}
           onToggle={(): void => setExpandedRef(expandedRef === ref.ref ? "" : ref.ref)}
           locked={locked}
@@ -56,7 +56,7 @@ export default function Branches({
           act={act}
           onShow={(): void => onShow(ref.ref)}
           onTask={(): void => {
-            if (ref.task !== undefined) onTask(ref.task);
+            if (ref.channel !== undefined) onTask(ref.channel);
           }}
         />
       ))}
@@ -76,20 +76,21 @@ export default function Branches({
           type="button"
           disabled={locked || !newBranchBase}
           onClick={(): void => {
-            if (newBranchBase) setAsked({ from: newBranchBase.ref, label: newBranchBase.name });
+            if (newBranchBase)
+              setNewBranchRequest({ from: newBranchBase.ref, label: newBranchBase.name });
           }}
         >
           New branch
         </button>
       </div>
-      {asked && (
+      {newBranchRequest && (
         <NewBranch
-          key={asked.from}
-          base={asked}
+          key={newBranchRequest.from}
+          base={newBranchRequest}
           busy={git.busy}
           locked={locked}
           act={act}
-          onClose={(): void => setAsked(null)}
+          onClose={(): void => setNewBranchRequest(null)}
         />
       )}
       <h4>
@@ -109,7 +110,7 @@ export default function Branches({
 }
 
 type NewBranchProps = {
-  base: NonNullable<Asked>;
+  base: NonNullable<NewBranchRequest>;
   busy: boolean;
   locked: boolean;
   act: (action: GitAct) => Promise<boolean>;

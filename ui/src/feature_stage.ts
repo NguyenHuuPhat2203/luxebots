@@ -49,11 +49,11 @@ const unknownStage = (state: string): Stage => ({
 });
 
 export function stageOf(
-  feature: Pick<FeatureSummary, "state" | "tasks" | "pr" | "waiting">,
+  feature: Pick<FeatureSummary, "state" | "tasks" | "mergeRequest" | "waiting">,
 ): Stage {
   const stage: Stage = STAGE[feature.state] ?? unknownStage(feature.state);
-  if (feature.state === "deployed" && feature.pr?.state === "merged")
-    return { ...stage, say: `Merged, ${feature.pr.ref}` };
+  if (feature.state === "deployed" && feature.mergeRequest?.state === "merged")
+    return { ...stage, say: `Merged, ${feature.mergeRequest.ref}` };
   if (feature.state !== "executing") return stage;
   const wantedStatus: string = feature.waiting ? "gate" : "running";
   const role: string | undefined = feature.tasks.find((task) => task.status === wantedStatus)?.role;

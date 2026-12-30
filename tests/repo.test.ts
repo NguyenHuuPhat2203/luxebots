@@ -4,17 +4,17 @@ import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 
 import path from "node:path";
 import { test } from "node:test";
 import {
+  fileTreeText,
   fingerprint,
   forgetFileList,
-  git,
-  gitRun,
-  mapOf,
-  safeRef,
-  safeRemote,
+  gitOutput,
+  gitRead,
+  isSafeRef,
+  isSafeRemote,
+  repoMap,
   searchFiles,
-  tree,
 } from "../src/repo/repo.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const put = (root: string, rel: string, text = "x"): void => {
   mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
@@ -41,7 +41,7 @@ test("test_git_names_are_refused_when_they_could_be_an_option_and_the_repo_map_s
     ["--upload-pack=x", false],
     ["ngu\u1ED3n", false],
   ];
-  for (const [name, want] of REMOTES) assert.equal(safeRemote(name), want, JSON.stringify(name));
+  for (const [name, want] of REMOTES) assert.equal(isSafeRemote(name), want, JSON.stringify(name));
   const REFS: [string, boolean][] = [
     ["main", true],
     ["feature/x-1", true],
@@ -68,48 +68,56 @@ test("test_git_names_are_refused_when_they_could_be_an_option_and_the_repo_map_s
     ["a\tb", false],
     ["a\x7fb", false],
   ];
-  for (const [name, want] of REFS) assert.equal(safeRef(name), want, JSON.stringify(name));
+  for (const [name, want] of REFS) assert.equal(isSafeRef(name), want, JSON.stringify(name));
 
   const files = ["README.md", "src/app.py", "src/lib/a.py", "src/lib/b.py", "tests/test_a.py"];
   assert.equal(
-    tree(files),
+    fileTreeText(files),
     "src/\n  lib/\n    a.py\n    b.py\n  app.py\ntests/\n  test_a.py\nREADME.md",
   );
-  assert.equal(tree(files, 4), "src/ (3 files)\ntests/ (1 file)\nREADME.md");
-  assert.equal(tree([]), "(no files)");
-  assert.equal(tree(["a.txt"]), "a.txt");
-  assert.equal(tree(["z/y/x/w.txt"]), "z/\n  y/\n    x/\n      w.txt", "one file, four levels");
-  assert.equal(tree(["d/a", "d/b"], 1), "d/ (2 files)", "a folder below the last level is a count");
+  assert.equal(fileTreeText(files, 4), "src/ (3 files)\ntests/ (1 file)\nREADME.md");
+  assert.equal(fileTreeText([]), "(no files)");
+  assert.equal(fileTreeText(["a.txt"]), "a.txt");
   assert.equal(
-    tree(["b.txt", "B.txt", "đ/x.txt", "a/x.txt", "é.txt"]),
+    fileTreeText(["z/y/x/w.txt"]),
+    "z/\n  y/\n    x/\n      w.txt",
+    "one file, four levels",
+  );
+  assert.equal(
+    fileTreeText(["d/a", "d/b"], 1),
+    "d/ (2 files)",
+    "a folder below the last level is a count",
+  );
+  assert.equal(
+    fileTreeText(["b.txt", "B.txt", "đ/x.txt", "a/x.txt", "é.txt"]),
     "a/\n  x.txt\nđ/\n  x.txt\nB.txt\nb.txt\né.txt",
     "folders before files, each by code point, and a name with diacritics is one name",
   );
   const many = Array.from({ length: 10 }, (_, i) => `f${i}.txt`);
   assert.equal(
-    tree(many, 4),
+    fileTreeText(many, 4),
     "f0.txt\nf1.txt\nf2.txt\nf3.txt\n… 6 more lines",
     "more entries than lines: the first ones, then how many were left out",
   );
-  assert.equal(tree(many, 10).split("\n").length, 10, "exactly the limit: nothing cut");
+  assert.equal(fileTreeText(many, 10).split("\n").length, 10, "exactly the limit: nothing cut");
   const deep = Array.from({ length: 200 }, (_, i) => `pkg${i % 50}/mod${i}/file.ts`);
-  const shown = tree(deep, 30).split("\n");
+  const shown = fileTreeText(deep, 30).split("\n");
   assert.ok(shown.length <= 31, `${shown.length} lines`);
   assert.match(shown[0], /^pkg0\/ \(\d+ files?\)$/, "too many for a second level: counts only");
 });
 
 test("test_the_fingerprint_map_and_at_list_of_a_folder_outside_git_and_in_one_follow_its_files", async () => {
-  const dir = tmpDir();
-  assert.equal(await git(["rev-parse", "--git-dir"], dir), null);
-  const said = await gitRun(["rev-parse", "--git-dir"], dir);
+  const dir = temporaryFolder();
+  assert.equal(await gitOutput(["rev-parse", "--git-dir"], dir), null);
+  const said = await gitRead(["rev-parse", "--git-dir"], dir);
   assert.ok(
     "why" in said && /^\(git: .*not a git repository/i.test(said.why),
     JSON.stringify(said),
   );
   assert.equal(await fingerprint(dir), null);
   assert.deepEqual(await searchFiles(dir, "a"), []);
-  assert.equal(await mapOf(path.join(dir, "missing")), "(no files)");
-  assert.equal(await mapOf(dir), "(no files)", "an empty folder");
+  assert.equal(await repoMap(path.join(dir, "missing")), "(no files)");
+  assert.equal(await repoMap(dir), "(no files)", "an empty folder");
 
   put(dir, "b.txt");
   put(dir, "a/z.txt");
@@ -123,16 +131,16 @@ test("test_the_fingerprint_map_and_at_list_of_a_folder_outside_git_and_in_one_fo
     symlinkSync(path.join(dir, "a"), path.join(dir, "link-to-a"), "junction");
   } catch {}
   assert.equal(
-    await mapOf(dir),
+    await repoMap(dir),
     "a/\n  z.txt\ntệp/\n  đây.md\nb.txt",
     "no right to link here: the walk has nothing to skip; a link to a folder is not followed",
   );
   put(dir, "c.txt");
-  assert.match(await mapOf(dir), /c\.txt$/, "outside git: walked again every time");
+  assert.match(await repoMap(dir), /c\.txt$/, "outside git: walked again every time");
 
-  const repo = tmpDir();
+  const repo = temporaryFolder();
   gitIn(repo, "init", "-q");
-  const top = await git(["rev-parse", "--show-toplevel"], repo);
+  const top = await gitOutput(["rev-parse", "--show-toplevel"], repo);
   assert.ok(top !== null);
   assert.equal(
     realpathSync(top.toString().trim()),
@@ -168,15 +176,15 @@ test("test_the_fingerprint_map_and_at_list_of_a_folder_outside_git_and_in_one_fo
   put(repo, "src/app.ts", "two");
   assert.equal(await fingerprint(repo), committed, "back to the committed bytes");
 
-  const map = await mapOf(repo);
+  const map = await repoMap(repo);
   assert.equal(
     map,
     "docs/\n  needle-notes.md\nsrc/\n  lib/\n    needle.ts\n  app.ts\ntệp/\n  đây.md\n.gitignore",
     "the map: git's files, ignored ones left out, made again when a file comes",
   );
-  assert.equal(await mapOf(repo), map);
+  assert.equal(await repoMap(repo), map);
   put(repo, "new.txt");
-  assert.match(await mapOf(repo), /new\.txt/);
+  assert.match(await repoMap(repo), /new\.txt/);
 
   assert.deepEqual(
     await searchFiles(repo, "needle"),

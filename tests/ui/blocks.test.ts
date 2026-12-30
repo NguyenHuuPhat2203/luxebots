@@ -9,10 +9,10 @@ import {
   domainOf,
   type Entry,
   editStat,
-  entries,
+  entriesOf,
   entryIndexByRowId,
   type FoldedCalls,
-  folded,
+  foldSteps,
   formatBytes,
   formatDuration,
   foundCount,
@@ -39,11 +39,11 @@ import {
   type TaskGroup,
   type Thought,
   type ToolBlock,
-  target,
+  targetOf,
   treeRows,
   unbullet,
 } from "../../ui/src/blocks.ts";
-import { merge } from "../../ui/src/feed.ts";
+import { mergeLiveBatch } from "../../ui/src/feed.ts";
 import type { TraceMessage } from "../../ui/src/types.ts";
 
 let lastRowId = 0;
@@ -73,7 +73,7 @@ const kinds = (list: Entry[]): string[] => list.map(kindOf);
 
 test("test_a_call_and_its_result_are_one_block_and_its_state_says_how_it_went", () => {
   function aCallAndItsResultAreOneBlockAtThePlaceOfTheCall(): void {
-    const [block, ...rest] = entries(
+    const [block, ...rest] = entriesOf(
       [
         human(),
         toolUse("Bash", "a", { command: "ls" }),
@@ -91,12 +91,12 @@ test("test_a_call_and_its_result_are_one_block_and_its_state_says_how_it_went", 
   }
   aCallAndItsResultAreOneBlockAtThePlaceOfTheCall();
   function aDiffJoinsTheCallItNamesOrElseTheLastOpenEdit(): void {
-    const named = entries(
+    const named = entriesOf(
       [human(), toolUse("Edit", "e"), trace("diff", { call: "e", text: "@@" })],
       false,
     );
     assert.equal(blocks(named)[0].result?.kind, "diff");
-    const old = entries(
+    const old = entriesOf(
       [human(), toolUse("Edit", "e"), toolUse("Bash", "b"), trace("diff", { text: "@@" })],
       false,
     );
@@ -107,9 +107,9 @@ test("test_a_call_and_its_result_are_one_block_and_its_state_says_how_it_went", 
   aDiffJoinsTheCallItNamesOrElseTheLastOpenEdit();
   function aBackgroundShellTakesTheProgressLineOfItsCall(): void {
     const task = trace("task", { call: "b", text: "serving" });
-    const own = entries([human(), toolUse("Bash", "b"), task], true);
+    const own = entriesOf([human(), toolUse("Bash", "b"), task], true);
     assert.equal(blocks(own)[0].task, task);
-    const liveTurn = entries([human(), toolUse("Bash", "b")], true, {
+    const liveTurn = entriesOf([human(), toolUse("Bash", "b")], true, {
       tasks: new Map([["b", task]]),
       results: new Map(),
     });
@@ -118,7 +118,7 @@ test("test_a_call_and_its_result_are_one_block_and_its_state_says_how_it_went", 
   aBackgroundShellTakesTheProgressLineOfItsCall();
   function stateIsFailedDoneWarningStoppedPendingRunning(): void {
     const state = (items: ChannelMessage[], live = true): ToolBlock["state"] =>
-      blocks(entries([human(), ...items], live))[0].state;
+      blocks(entriesOf([human(), ...items], live))[0].state;
     assert.equal(
       state([toolUse("Bash", "a"), toolResult("a", "boom", { isError: true })]),
       "failed",
@@ -141,7 +141,7 @@ test("test_a_call_and_its_result_are_one_block_and_its_state_says_how_it_went", 
     assert.equal(state([trace("delta", { tool: "Bash", call: "a", text: "{" })]), "pending");
     assert.equal(state([toolUse("Bash", "a")]), "running");
     assert.equal(state([toolUse("Bash", "a")], false), "stopped");
-    const old = entries([human(), toolUse("Bash", "o"), human(), toolUse("Bash", "n")], true);
+    const old = entriesOf([human(), toolUse("Bash", "o"), human(), toolUse("Bash", "n")], true);
     assert.deepEqual(
       blocks(old).map((b) => b.state),
       ["stopped", "running"],
@@ -155,8 +155,8 @@ test("test_a_call_and_its_result_are_one_block_and_its_state_says_how_it_went", 
   }
   stateIsFailedDoneWarningStoppedPendingRunning();
   function aStreamingCallBecomesItsBlockWhenTheCallSettles(): void {
-    const live = entries([human(), trace("delta", { tool: "Bash", call: "a", text: "{" })], true);
-    const done = entries([human(), toolUse("Bash", "a")], true);
+    const live = entriesOf([human(), trace("delta", { tool: "Bash", call: "a", text: "{" })], true);
+    const done = entriesOf([human(), toolUse("Bash", "a")], true);
     assert.equal(blocks(live)[0].key, blocks(done)[0].key);
   }
   aStreamingCallBecomesItsBlockWhenTheCallSettles();
@@ -164,7 +164,8 @@ test("test_a_call_and_its_result_are_one_block_and_its_state_says_how_it_went", 
 
 test("test_reads_and_agent_calls_in_a_row_make_groups_and_an_agent_block_stands_as_its_subagent", () => {
   function readsInARowByOneAgentMakeAGroupAndProseSplitsThem(): void {
-    const rows = (items: ChannelMessage[]): string[] => kinds(entries([human(), ...items], false));
+    const rows = (items: ChannelMessage[]): string[] =>
+      kinds(entriesOf([human(), ...items], false));
     assert.deepEqual(
       rows([toolUse("Read", "a"), toolUse("Read", "b"), toolResult("a"), toolResult("b")]),
       ["human", "reads"],
@@ -195,7 +196,7 @@ test("test_reads_and_agent_calls_in_a_row_make_groups_and_an_agent_block_stands_
       ["human", "reads"],
       "a line no row shows does not split a group",
     );
-    const group = entries(
+    const group = entriesOf(
       [toolUse("Read", "a"), toolUse("Read", "b"), toolUse("Read", "c")],
       false,
     )[0];
@@ -203,7 +204,7 @@ test("test_reads_and_agent_calls_in_a_row_make_groups_and_an_agent_block_stands_
   }
   readsInARowByOneAgentMakeAGroupAndProseSplitsThem();
   function agentCallsInARowMakeATaskGroupEvenALoneOne(): void {
-    const out = entries(
+    const out = entriesOf(
       [
         human(),
         toolUse("Agent", "a"),
@@ -230,9 +231,9 @@ test("test_reads_and_agent_calls_in_a_row_make_groups_and_an_agent_block_stands_
       turn: ReturnType<typeof liveTurn>,
       live = false,
     ): ToolBlock["state"] | undefined =>
-      blocks(entries([human(), toolUse("Agent", "a")], live, turn)).length
+      blocks(entriesOf([human(), toolUse("Agent", "a")], live, turn)).length
         ? undefined
-        : (entries([human(), toolUse("Agent", "a")], live, turn)[1] as { blocks: ToolBlock[] })
+        : (entriesOf([human(), toolUse("Agent", "a")], live, turn)[1] as { blocks: ToolBlock[] })
             .blocks[0].state;
     assert.equal(state(liveTurn()), "running");
     assert.equal(state(liveTurn("completed")), "done");
@@ -244,7 +245,7 @@ test("test_reads_and_agent_calls_in_a_row_make_groups_and_an_agent_block_stands_
 
 test("test_thinking_is_a_thought_apart_from_the_words_and_rows_point_at_their_block", () => {
   function thinkingIsAThoughtAndStaysApartFromTheWords(): void {
-    const out = entries(
+    const out = entriesOf(
       [
         human(),
         trace("delta", { text: "hmm", input: { thinking: true } }),
@@ -266,13 +267,13 @@ test("test_thinking_is_a_thought_apart_from_the_words_and_rows_point_at_their_bl
       trace("delta", { text, input: { thinking: true }, id: undefined }) as ChannelMessage;
     const say = (text: string): ChannelMessage =>
       trace("delta", { text, id: undefined }) as ChannelMessage;
-    const merged = merge([], [think("a"), think("b"), say("c"), say("d")]);
+    const merged = mergeLiveBatch([], [think("a"), think("b"), say("c"), say("d")]);
     assert.deepEqual(
       merged.map((x) => (x.type === "trace" ? x.text : "")),
       ["ab", "cd"],
     );
     const settled = trace("text", { text: "ab!", input: { thinking: true } }) as ChannelMessage;
-    const after = merge(merged, [settled]);
+    const after = mergeLiveBatch(merged, [settled]);
     assert.deepEqual(
       after.map((x) => (x.type === "trace" ? x.text : "")),
       ["ab!", "cd"],
@@ -284,7 +285,10 @@ test("test_thinking_is_a_thought_apart_from_the_words_and_rows_point_at_their_bl
     const firstRead = toolUse("Read", "a");
     const secondRead = toolUse("Read", "b");
     const firstResult = toolResult("a");
-    const grouped = entries([human(), firstRead, secondRead, firstResult, toolResult("b")], false);
+    const grouped = entriesOf(
+      [human(), firstRead, secondRead, firstResult, toolResult("b")],
+      false,
+    );
     const index = entryIndexByRowId(grouped);
     assert.deepEqual(index.get(firstResult.id as number), {
       at: firstRead.id as number,
@@ -298,16 +302,16 @@ test("test_thinking_is_a_thought_apart_from_the_words_and_rows_point_at_their_bl
 test("test_a_block_a_group_or_a_thought_draws_again_only_when_what_it_shows_changed", () => {
   function aBlockDrawsAgainOnlyWhenWhatItShowsChanged(): void {
     const items = [human(), toolUse("Bash", "a")];
-    const x = blocks(entries(items, true))[0];
-    const same = blocks(entries(items, true))[0];
+    const x = blocks(entriesOf(items, true))[0];
+    const same = blocks(entriesOf(items, true))[0];
     assert.ok(x !== same && blockLooksSame(x, same));
     const answered = toolResult("a", "ok");
-    assert.ok(!blockLooksSame(x, blocks(entries([...items, answered], true))[0]));
+    assert.ok(!blockLooksSame(x, blocks(entriesOf([...items, answered], true))[0]));
   }
   aBlockDrawsAgainOnlyWhenWhatItShowsChanged();
   function thoughtReadAndTaskGroupsDrawAgainOnlyWhenWhatTheyShowChanged(): void {
     const items = [human(), toolUse("Read", "a"), toolUse("Read", "b"), toolUse("Agent", "c")];
-    const run = (lines: typeof items): Entry[] => entries(lines, true);
+    const run = (lines: typeof items): Entry[] => entriesOf(lines, true);
     const first = run(items);
     const again = run(items);
     const reads = (list: Entry[]): Entry | undefined =>
@@ -371,12 +375,12 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
   clipKeepsTheHeadOrTheTail();
   function clipdiffStopsAt40LinesOrTheNinthHunk(): void {
     const hunk = (number: number): Parameters<typeof clipDiff>[0] => [
-      { k: "hunk" as const, t: `@@ ${number}` },
-      { k: "add" as const, t: "+x" },
+      { kind: "hunk" as const, text: `@@ ${number}` },
+      { kind: "add" as const, text: "+x" },
     ];
     const nine = Array.from({ length: 9 }, (_, i) => hunk(i)).flat();
     assert.deepEqual(clipDiff(nine), { shown: nine.slice(0, 16), hidden: 2 });
-    const long = Array.from({ length: 60 }, () => ({ k: "ctx" as const, t: " y" }));
+    const long = Array.from({ length: 60 }, () => ({ kind: "ctx" as const, text: " y" }));
     assert.equal(clipDiff(long).shown.length, 40);
     assert.equal(clipDiff(long).hidden, 20);
   }
@@ -386,7 +390,7 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
       "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n--- a dash line\n",
     );
     assert.deepEqual(
-      lines.map((x) => x.k),
+      lines.map((x) => x.kind),
       ["hunk", "ctx", "del", "add", "del"],
     );
   }
@@ -397,7 +401,7 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
       text = "--- a/x.ts\n+++ b/x.ts\n+a\n+b\n-c",
     ): ToolBlock =>
       blocks(
-        entries(
+        entriesOf(
           [
             human(),
             toolUse("Edit", "e", { file_path: "src/x.ts" }),
@@ -487,14 +491,14 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
     { file: "Tiếng Việt.ts", rows: [{ line: 7, text: "đường" }] },
   ]);
   assert.deepEqual(
-    diffLines("--- a/f\r\n+++ b/f\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n").map((x) => x.k),
+    diffLines("--- a/f\r\n+++ b/f\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n").map((x) => x.kind),
     ["hunk", "del", "add"],
     "a diff over CRLF, an empty diff, a header with no hunk, and a note that git adds after the last line",
   );
   assert.deepEqual(diffLines(""), []);
   assert.deepEqual(diffLines("--- a/f\n+++ b/f\n"), []);
   assert.deepEqual(
-    diffLines("@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file\n").map((x) => x.k),
+    diffLines("@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file\n").map((x) => x.kind),
     ["hunk", "del", "add", "ctx"],
   );
   assert.deepEqual(
@@ -504,7 +508,7 @@ test("test_lists_are_clipped_and_grouped_into_trees_and_diffs", () => {
   );
   assert.deepEqual(clipRows([1, 2, 3], 3, "tail"), { shown: [1, 2, 3], hidden: 0 });
   assert.deepEqual(clipDiff([]), { shown: [], hidden: 0 });
-  const eight = Array.from({ length: 8 }, (_, i) => ({ k: "hunk" as const, t: `@@ ${i}` }));
+  const eight = Array.from({ length: 8 }, (_, i) => ({ kind: "hunk" as const, text: `@@ ${i}` }));
   assert.deepEqual(
     clipDiff(eight),
     { shown: eight, hidden: 0 },
@@ -585,11 +589,11 @@ test("test_paths_targets_partial_input_and_spoken_text_read_plainly", () => {
   assert.deepEqual(pathParts("src/a/b.ts"), { dir: "src/a/", name: "b.ts" });
   assert.deepEqual(pathParts("C:\\w\\b.ts"), { dir: "C:\\w\\", name: "b.ts" });
   assert.deepEqual(pathParts("b.ts"), { dir: "", name: "b.ts" });
-  assert.equal(target("Read", { file_path: "a.ts" }), "a.ts");
-  assert.equal(target("Grep", { pattern: "foo", path: "src" }), "foo");
-  assert.equal(target("WebFetch", { url: "https://x" }), "https://x");
-  assert.equal(target("Bash", { command: "ls", description: "List" }), "List");
-  assert.equal(target("Custom", { query: "q" }), "q");
+  assert.equal(targetOf("Read", { file_path: "a.ts" }), "a.ts");
+  assert.equal(targetOf("Grep", { pattern: "foo", path: "src" }), "foo");
+  assert.equal(targetOf("WebFetch", { url: "https://x" }), "https://x");
+  assert.equal(targetOf("Bash", { command: "ls", description: "List" }), "List");
+  assert.equal(targetOf("Custom", { query: "q" }), "q");
   assert.equal(paramsLine({ query: "weather", n: 3 }), 'query="weather", n=3');
   assert.deepEqual(partialInput('{"command":"git status --short\\n  and git lo'), {
     command: "git status --short\n  and git lo",
@@ -712,7 +716,7 @@ test("test_what_an_agent_did_between_two_things_it_said_is_one_line_that_counts_
     toolUse("Bash", "o", { command: "ls" }),
     trace("tool_use", { tool: "Read", call: "q", role: "quality-assurance", input: {} }),
   ] as ChannelMessage[];
-  const lines = folded(entries(items, false));
+  const lines = foldSteps(entriesOf(items, false));
   const steps = lines.filter((e): e is FoldedCalls => "type" in e && e.type === "steps");
   assert.deepEqual(kinds(lines as Entry[]), ["human", "steps", "text", "steps", "steps"]);
   assert.deepEqual(
@@ -725,10 +729,10 @@ test("test_what_an_agent_did_between_two_things_it_said_is_one_line_that_counts_
     "a file counts once, a kept todo list does not count, and another agent's steps make a line of their own",
   );
   assert.equal(steps[0].row, steps[0].of[0].type === "thought" ? steps[0].of[0].row.id : -1);
-  const thought = folded(entries(items.slice(0, 2), false))[1] as FoldedCalls;
+  const thought = foldSteps(entriesOf(items.slice(0, 2), false))[1] as FoldedCalls;
   assert.equal(stepsText(thought), "Thought");
-  const crew = folded(
-    entries([human(), toolUse("Bash", "x"), toolUse("Agent", "s"), toolUse("Bash", "y")], true),
+  const crew = foldSteps(
+    entriesOf([human(), toolUse("Bash", "x"), toolUse("Agent", "s"), toolUse("Bash", "y")], true),
   );
   assert.deepEqual(
     kinds(crew as Entry[]),

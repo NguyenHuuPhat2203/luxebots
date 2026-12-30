@@ -26,7 +26,7 @@ import {
   type PersonalApp,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
 } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
@@ -68,13 +68,16 @@ const run = async <Status>(
 async function personal(): Promise<Running> {
   const brain = new FakeBrain();
   const auth = new FakeAuth();
-  const { project, app } = personalApp(tmpDir(), brain, { ...offlineChatParts(brain), auth });
+  const { project, app } = personalApp(temporaryFolder(), brain, {
+    ...offlineChatParts(brain),
+    auth,
+  });
   const server = await startServer(app);
   return { project, auth, server };
 }
 
 async function company(): Promise<Company> {
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   const admin = { authorization: `Bearer ${users.add("alice", true)}` };
   const plain = { authorization: `Bearer ${users.add("bob", false)}` };
   const server = await startServer(companyApp(users).app);
@@ -551,7 +554,7 @@ test("test_no_body_holds_a_key_and_the_secrets_area_lists_sets_and_drops_without
 
 test("test_commands_are_asked_about_until_a_human_picks_otherwise_and_a_company_server_tells_nothing_of_its_machine", async () => {
   freshHome();
-  const { project, app } = personalApp(tmpDir(), new FakeBrain());
+  const { project, app } = personalApp(temporaryFolder(), new FakeBrain());
   rmSync(path.join(homeDir(), "settings.json"));
   const server = await startServer(app);
   try {

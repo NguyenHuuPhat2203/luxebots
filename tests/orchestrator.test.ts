@@ -15,7 +15,7 @@ import {
   newAgentTask,
   newBrainResult,
   newTraceEvent,
-  planFromDict,
+  parsePlan,
   Role,
   type TraceListener,
 } from "../src/core/domain.ts";
@@ -24,11 +24,11 @@ import { Settings } from "../src/core/settings.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import {
-  type By,
   type Decision,
+  type DecisionSource,
   EventKind,
   Feature,
-  type Event as FeatureEvent,
+  type FeatureEvent,
   type FinishedRun,
   Gate,
   inFlight,
@@ -40,7 +40,7 @@ import {
 import { EventStore } from "../src/orchestrator/store.ts";
 import { scorecard } from "../src/reports/stats.ts";
 import { Latch, sleep } from "../src/std/aio.ts";
-import { flowsOn, lobbyDeps, noWait, tmpDir } from "./support/helpers.ts";
+import { flowsOn, lobbyDependencies, noWait, temporaryFolder } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -101,7 +101,7 @@ class QuotaHit extends FakeBrain {
 }
 
 test("test_service_runs_agents_and_replays_from_store", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const brain = new QuotaHit(
     result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
     result({ tasks: [PLAN.tasks[0]] }, { sessionId: "s-plan", costUsd: 0.1 }),
@@ -120,7 +120,7 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
     {
       [Role.SOFTWARE_ENGINEER]: tmp,
     },
-    { ...lobbyDeps(), meter, sleep: noWait },
+    { ...lobbyDependencies(), meter, sleep: noWait },
   );
 
   const req = { request: "r", bypass: true, model: "claude-opus-5-5", effort: "high" as const };
@@ -157,7 +157,7 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
       new InMemorySessionStore(),
       human,
       {},
-      { ...lobbyDeps(), limits: newLimits({ retryBackoffS: [0.0] }) },
+      { ...lobbyDependencies(), limits: newLimits({ retryDelaysS: [0.0] }) },
     );
 
     await orch.handle(newEvent("F6", EventKind.REQUESTED, { request: "r" }));
@@ -175,7 +175,7 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     assert.equal(brain.requests.length, 4);
   }
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const events = [
       newEvent("F20", EventKind.REQUESTED, { request: "r", bypass: true }),
       finished("F20", Role.BUSINESS_ANALYST, SPEC),
@@ -205,7 +205,7 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
       new InMemorySessionStore(),
       human,
       repos,
-      lobbyDeps(),
+      lobbyDependencies(),
     );
 
     assert.equal(await orch.resume(), 1);
@@ -237,7 +237,7 @@ function usage(read: number, write: number, held: number): FinishedRun["usage"] 
 }
 
 test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   writeFileSync(path.join(tmp, "app.py"), "x = 1\n", "utf-8");
   const used = usage(0, 900, 1000);
   const brain = new FakeBrain(
@@ -253,12 +253,12 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
     new InMemorySessionStore(),
     human,
     Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
-    { ...lobbyDeps(), settings },
+    { ...lobbyDependencies(), settings },
   );
 
   await orch.handle(newEvent("F30", EventKind.REQUESTED, { request: "r" }));
   await orch.waitIdle();
-  settings.set("business-analyst", "opus");
+  settings.setRoleModel("business-analyst", "opus");
   await orch.decide("F30", false, { reason: "shorter" });
   await orch.waitIdle();
 
@@ -315,13 +315,13 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
       new InMemorySessionStore(),
       human,
       {},
-      lobbyDeps(),
+      lobbyDependencies(),
     );
 
     const fid = await orch.startFeature("r");
     await brain.began.promise;
     assert.ok(orch.running(fid));
-    assert.equal(await orch.restart(fid), true);
+    assert.equal(await orch.startAnew(fid), true);
     await orch.waitIdle();
 
     assert.equal(brain.stopped, 1);
@@ -331,7 +331,7 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
     assert.ok(!human.notices.some(([, t]) => t.includes("failed")));
   }
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const brain = new FakeBrain(
       newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC, costUsd: 0.3 }),
       newBrainResult({ sessionId: "s-ba2", text: "compacted", costUsd: 0.01 }),
@@ -341,7 +341,7 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
     const store = new EventStore(`${tmp}/e.db`);
     const sessions = new InMemorySessionStore();
     const log = new UiLog();
-    const orch = new Orchestrator(store, brain, sessions, human, {}, lobbyDeps());
+    const orch = new Orchestrator(store, brain, sessions, human, {}, lobbyDependencies());
     const ctx = new Context(sessions, log, brain, human, orch.background);
 
     await orch.handle(newEvent("F8", EventKind.REQUESTED, { request: "r" }));
@@ -367,13 +367,13 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
     ctx.clear("F8");
     assert.ok(log.load("F8").length === 0 && orch.feature("F8").costUsd === 0.3);
 
-    assert.equal(await orch.restart("F8"), true);
+    assert.equal(await orch.startAnew("F8"), true);
     await orch.waitIdle();
     const feature = orch.feature("F8");
     assert.ok(
       feature.request === "r" && feature.costUsd === 0.2 && feature.state === State.SPEC_GATE,
     );
-    assert.equal(await orch.restart("nope"), false);
+    assert.equal(await orch.startAnew("nope"), false);
   }
 });
 
@@ -383,9 +383,16 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
       gate: Gate,
       ok: boolean,
       task: string | null = null,
-      by: By = "human",
+      by: DecisionSource = "human",
       role?: Role,
-    ): Decision => ({ gate, taskId: task, approved: ok, reason: "", by, ...(role && { role }) });
+    ): Decision => ({
+      gate,
+      taskId: task,
+      approved: ok,
+      reason: "",
+      passedBy: by,
+      ...(role && { role }),
+    });
     const answers = [
       decisionOf("spec", false),
       decisionOf("spec", true),
@@ -400,7 +407,7 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
       costUsd: 0.4,
       fixRound: 1,
       decisions: answers,
-      planned: planFromDict(PLAN),
+      approvedPlan: parsePlan(PLAN),
       checkFailed: ["tests", "tests"],
     });
     const planning = new Feature("b", {
@@ -476,7 +483,7 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
 });
 
 test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
 
   class Slow extends FakeBrain {
     private readonly beats: number;
@@ -505,8 +512,8 @@ test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", asy
   async function run(brain: FakeBrain, idle: number, total: number): Promise<string> {
     const dev = new DeveloperAgent(brain, new InMemorySessionStore(), {
       skillsIn: tmp,
-      idleS: idle,
-      runS: total,
+      idleSeconds: idle,
+      maxRunSeconds: total,
     });
     return (await dev.run(newAgentTask({ channel: "web:1", instruction: "go", cwd: tmp }))).output;
   }
@@ -523,7 +530,7 @@ test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", asy
 });
 
 test("test_a_repo_bot_whose_file_is_torn_stays_off_and_is_written_anew_when_turned_on", async () => {
-  const repo = tmpDir();
+  const repo = temporaryFolder();
   const file = path.join(projectDir(repo), "bot.json");
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, '{"on": tr', "utf-8");
@@ -533,9 +540,9 @@ test("test_a_repo_bot_whose_file_is_torn_stays_off_and_is_written_anew_when_turn
     new InMemorySessionStore(),
     new FakeChatHumans(),
     { [Role.TECH_LEAD]: repo },
-    lobbyDeps(),
+    lobbyDependencies(),
   );
-  assert.equal(orch.bot.on(), false);
+  assert.equal(orch.bot.isOn(), false);
   await orch.bot.setOn(true);
   assert.equal(JSON.parse(readFileSync(file, "utf-8")).on, true);
 });

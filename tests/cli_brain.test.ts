@@ -15,7 +15,7 @@ import {
   type TraceEvent,
 } from "../src/core/domain.ts";
 import { isAbort } from "../src/std/aio.ts";
-import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
+import { temporaryFolder, tmpSecrets, withEnv } from "./support/helpers.ts";
 
 type EngineLine = Record<string, unknown>;
 
@@ -157,7 +157,7 @@ interface Rig {
 }
 
 function rig(engine: Engine, key: string | null): Rig {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const script = path.join(dir, "fake.js");
   const logFile = path.join(dir, "log.json");
   const eventsFile = path.join(dir, "events.jsonl");
@@ -510,7 +510,7 @@ test("test_a_schema_run_hands_the_schema_over_in_a_file_that_is_gone_after_and_p
 
 test("test_an_abort_before_or_during_a_run_rejects_with_an_abort_error_and_the_program_is_stopped", async () => {
   for (const engine of ENGINES) {
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const script = path.join(dir, "slow.js");
     writeFileSync(
       script,

@@ -1,6 +1,6 @@
 import { isoDate } from "../std/compat.ts";
 
-export const KINDS = ["project", "reference", "decision"] as const;
+export const FACT_KINDS = ["project", "reference", "decision"] as const;
 export const FACT_SOURCES = ["said", "read", "decided", "inferred"] as const;
 export const HASHED_SOURCES: readonly string[] = ["read", "inferred"];
 export const MAX_TEXT: number = 500;
@@ -17,11 +17,11 @@ const MILLISECONDS_PER_SECOND: number = 1000;
 
 export const oneLine = (text: string): string => text.split(/\s+/).filter(Boolean).join(" ");
 
-export type FactKind = (typeof KINDS)[number];
+export type FactKind = (typeof FACT_KINDS)[number];
 export type FactSource = (typeof FACT_SOURCES)[number];
 
 export function isFactKind(value: string): value is FactKind {
-  return KINDS.some((kind) => kind === value);
+  return FACT_KINDS.some((kind) => kind === value);
 }
 
 export function isFactSource(value: string): value is FactSource {
@@ -32,8 +32,8 @@ interface CallerOptions {
   feature?: string;
   task?: string | null;
   chat?: string;
-  gated?: boolean;
-  heard?: (() => string) | null;
+  writesWaitForGate?: boolean;
+  humanWords?: (() => string) | null;
 }
 
 export class Caller {
@@ -41,16 +41,16 @@ export class Caller {
   readonly feature: string;
   readonly task: string | null;
   readonly chat: string;
-  readonly gated: boolean;
-  readonly heard: (() => string) | null;
+  readonly writesWaitForGate: boolean;
+  readonly humanWords: (() => string) | null;
 
   constructor(role: string, options: CallerOptions = {}) {
     this.role = role;
     this.feature = options.feature ?? "";
     this.task = options.task ?? null;
     this.chat = options.chat ?? "";
-    this.gated = options.gated ?? false;
-    this.heard = options.heard ?? null;
+    this.writesWaitForGate = options.writesWaitForGate ?? false;
+    this.humanWords = options.humanWords ?? null;
   }
 
   inLobby(): boolean {

@@ -15,7 +15,7 @@ import {
   type PersonalApp,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
@@ -35,7 +35,7 @@ interface Waiting extends Pick<PersonalApp, "app" | "project" | "repo"> {
 }
 
 async function waiting(): Promise<Waiting> {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const brain = new ScriptedWriter(repo);
@@ -223,7 +223,7 @@ async function approveWithNoIdTakesAWaitingToolCallFirstThenTheChangeThenTheGate
     change: "change:2",
   };
   mock.method(project.approvals, "asking", (): string | null => pending.tool);
-  mock.method(project.changes, "asking", (): string | null => pending.change);
+  mock.method(project.changes, "slipKeyOf", (): string | null => pending.change);
   mock.method(
     project.lobby,
     "answerSlip",
@@ -307,8 +307,8 @@ async function theChannelLogsAChangeSlipButNotAToolSlipAndSettlesByKey(): Promis
   const seen = channels.subscribe();
   channels.slip(CHAT, "change", "change:1", "a change", { id: 1 });
   channels.slip(CHAT, "tool", "tool:9", "Bash: ls", { tool: "Bash" });
-  channels.settle(CHAT, "change", "change:1", true);
-  channels.settle(CHAT, "tool", "tool:9", null);
+  channels.slipClosed(CHAT, "change", "change:1", true);
+  channels.slipClosed(CHAT, "tool", "tool:9", null);
   const logged = log.load(CHAT);
   assert.equal(logged.length, 1, "the tool slip lives only in the run that asked");
   assert.deepEqual(

@@ -3,16 +3,16 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { MAX_DIFF } from "../src/chat/changes.ts";
+import { MAX_DIFF_LINES } from "../src/chat/changes.ts";
 import type { BrainRequest, BrainResult } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
 import { Users } from "../src/core/users.ts";
 import type { ChangeBody, ChangeDiffBody, StatusBody } from "../src/core/wire.ts";
 import { asking } from "../src/server/slips.ts";
 import { diffLines } from "../ui/src/blocks.ts";
-import { companyApp, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { companyApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, GREEN, nodeCommandJson, ScriptedWriter } from "./support/writer.ts";
+import { CHAT, nodeCommandJson, PASSING_CHECKS_TOML, ScriptedWriter } from "./support/writer.ts";
 
 class Remover extends ScriptedWriter {
   private removed = false;
@@ -49,7 +49,7 @@ async function serve(
   make: (repo: string) => ScriptedWriter = (repo: string): ScriptedWriter =>
     new ScriptedWriter(repo),
 ): Promise<ChangeApp> {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   if (toml) writeFileSync(path.join(repo, CHECKS_FILE), toml, "utf-8");
@@ -77,7 +77,7 @@ async function serve(
 test("test_the_change_of_a_chat_is_listed_while_open_gone_once_approved_and_the_status_names_the_preview", async () => {
   {
     freshHome();
-    const app = await serve(GREEN);
+    const app = await serve(PASSING_CHECKS_TOML);
     try {
       assert.deepEqual((await app.change()).body, { change: null }, "nothing written yet");
       app.brain.hang = true;
@@ -103,7 +103,7 @@ test("test_the_change_of_a_chat_is_listed_while_open_gone_once_approved_and_the_
       assert.equal(over.waiting, true, "the stopped turn left its change up for a human");
       assert.deepEqual(over.files, live.files);
       assert.deepEqual(over.checks, [], "a stopped turn runs no check");
-      assert.equal(app.project.changes.asking(CHAT), `change:${over.id}`);
+      assert.equal(app.project.changes.slipKeyOf(CHAT), `change:${over.id}`);
 
       await app.turn({ "b.txt": "y\n" });
       const more = (await app.change()).body.change;
@@ -151,7 +151,7 @@ test("test_the_change_of_a_chat_is_listed_while_open_gone_once_approved_and_the_
   {
     freshHome();
     const staging = (url: string): string =>
-      `[staging]\nrun = ${nodeCommandJson("0")}\nurl = ${JSON.stringify(url)}\n${GREEN}`;
+      `[staging]\nrun = ${nodeCommandJson("0")}\nurl = ${JSON.stringify(url)}\n${PASSING_CHECKS_TOML}`;
     const preview = async (toml: string): Promise<string | null> => {
       const app = await serve(toml);
       try {
@@ -161,7 +161,7 @@ test("test_the_change_of_a_chat_is_listed_while_open_gone_once_approved_and_the_
       }
     };
     assert.equal(await preview(staging("http://localhost:5173")), "http://localhost:5173");
-    assert.equal(await preview(GREEN), null, "the repo declares no app");
+    assert.equal(await preview(PASSING_CHECKS_TOML), null, "the repo declares no app");
     assert.equal(await preview(""), null, "no checks file at all");
     assert.equal(
       await preview("[staging]\nurl = 'http://localhost:1'\n"),
@@ -172,7 +172,7 @@ test("test_the_change_of_a_chat_is_listed_while_open_gone_once_approved_and_the_
   }
   {
     freshHome();
-    const users = new Users(path.join(tmpDir(), "users.json"));
+    const users = new Users(path.join(temporaryFolder(), "users.json"));
     const key = users.add("alice");
     const server = await startServer(companyApp(users).app);
     try {
@@ -273,7 +273,7 @@ test("test_a_changed_file_is_listed_with_its_diff_as_a_reject_puts_it_back_and_t
         "three lines of context round the change, a hunk header that says where",
       );
       assert.deepEqual(
-        diffLines(edit.body.diff).map((l) => l.k),
+        diffLines(edit.body.diff).map((l) => l.kind),
         ["hunk", "ctx", "ctx", "ctx", "del", "add", "ctx", "ctx", "ctx"],
         "the web reads it with the transcript's own `diffLines`",
       );
@@ -363,13 +363,13 @@ test("test_a_changed_file_is_listed_with_its_diff_as_a_reject_puts_it_back_and_t
     freshHome();
     const app = await serve();
     try {
-      const lines = Array.from({ length: MAX_DIFF + 50 }, (_, i) => `line ${i}`);
+      const lines = Array.from({ length: MAX_DIFF_LINES + 50 }, (_, i) => `line ${i}`);
       await app.turn({ "big.txt": `${lines.join("\n")}\n`, "small.txt": "x\n" });
       const big = (await app.diff("big.txt")).body;
       assert.equal(big.truncated, true);
-      assert.equal(big.diff.split("\n").length, MAX_DIFF);
+      assert.equal(big.diff.split("\n").length, MAX_DIFF_LINES);
       assert.ok(
-        big.diff.endsWith(`+line ${MAX_DIFF - 4}`),
+        big.diff.endsWith(`+line ${MAX_DIFF_LINES - 4}`),
         "header (3 lines) + the first lines of the file",
       );
       assert.equal((await app.diff("small.txt")).body.truncated, false);

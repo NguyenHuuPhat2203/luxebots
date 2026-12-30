@@ -138,7 +138,7 @@ function ListEntry({ entry }: { entry: ListItem }): ReactNode {
           aria-label={entry.check ? "done" : "to do"}
         />
       )}
-      <Inlines nodes={entry.c} />
+      <Inlines nodes={entry.children} />
       <Blocks blocks={entry.blocks} />
     </li>
   );

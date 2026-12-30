@@ -5,8 +5,8 @@ import { isOpenAI } from "../../brains/codex.ts";
 import {
   APPROVALS,
   asApproval,
+  asCacheTtl,
   asEffort,
-  asTtl,
   CODER_ROLES,
   EFFORTS,
   Role,
@@ -20,7 +20,15 @@ import {
 import type { SettingsStatus } from "../../core/wire.ts";
 import { DEFAULT_LIMITS } from "../../orchestrator/state.ts";
 import type { Trust } from "../../repo/trust.ts";
-import { type CommandCall, type Part, partition, refuse, reply, type Say, words } from "./part.ts";
+import {
+  type CommandCall,
+  type Part,
+  refuse,
+  reply,
+  type Say,
+  splitFirstWord,
+  splitWords,
+} from "./part.ts";
 
 interface SettingsRequest {
   readonly settings: Settings;
@@ -55,7 +63,7 @@ function describeSettings({ settings, say }: SettingsRequest): Promise<boolean> 
 
 function setCache(request: SettingsRequest): Promise<boolean> {
   const argument = request.words[1] ?? "";
-  const ttl = asTtl(argument);
+  const ttl = asCacheTtl(argument);
   if (ttl === null && argument !== "default") {
     const usage = "usage: /settings cache 1h | 5m | default (Claude Code's own choice)";
     return refuse(request.say, usage);
@@ -165,7 +173,7 @@ function setRole(request: SettingsRequest): Promise<boolean> {
     return refuse(say, `unknown role ${who}; roles: ${ROLE_NAMES.join(", ")}; subagents: ${crew}`);
   }
   if (given.length === 1 || model === "default") {
-    settings.set(who, null);
+    settings.setRoleModel(who, null);
     return reply(say, `${who}: back to the composer's model`);
   }
   if (given.length > 2 && asEffort(effort) === null) {
@@ -177,7 +185,7 @@ function setRole(request: SettingsRequest): Promise<boolean> {
     return refuse(say, `${provider} only reads here, it never writes: one of ${readers}`);
   }
   const bare = model.startsWith(ANTHROPIC_PREFIX) ? model.slice(ANTHROPIC_PREFIX.length) : model;
-  settings.set(who, bare, asEffort(effort));
+  settings.setRoleModel(who, bare, asEffort(effort));
   return describeSettings(request);
 }
 
@@ -197,11 +205,11 @@ function settingsHandler(first: string | undefined): SettingsHandler {
 }
 
 async function trustListing(trust: Trust, say: Say): Promise<boolean> {
-  const holds = trust.holds().map((held) => `- ${held}`);
-  const state = trust.on
+  const holds = trust.whatTrustTurnsOn().map((held) => `- ${held}`);
+  const state = trust.isTrusted
     ? "this folder is trusted: what it holds counts (`/trust off` takes that back)."
     : "this folder is not trusted: what it holds is left out, and what executes waits for your OK. `/trust on` once you have read it.";
-  const why = trust.on ? trust.why() : null;
+  const why = trust.isTrusted ? trust.refusal() : null;
   return reply(
     say,
     [
@@ -229,7 +237,7 @@ function runTrustCommand(trust: Trust, argument: string, say: Say): Promise<bool
 }
 
 function runAgentsCommand(roster: Roster, argument: string, say: Say): Promise<boolean> {
-  const [verb, role] = partition(argument);
+  const [verb, role] = splitFirstWord(argument);
   if (verb !== "copy") return reply(say, roster.describe());
   const folder = roster.copyTemplate(role.trim());
   return reply(say, `copied to ${folder}: edit SOUL.md / BEHAVIOR.md there; it is live now`);
@@ -243,7 +251,7 @@ export function setupCommands(
 ): Part {
   return {
     "/settings": (argument: string, { say }: CommandCall): Promise<boolean> => {
-      const given = words(argument);
+      const given = splitWords(argument);
       return settingsHandler(given[0])({ settings, words: given, say, onFlowsTurnedOn });
     },
     "/trust": (argument: string, { say }: CommandCall): Promise<boolean> =>

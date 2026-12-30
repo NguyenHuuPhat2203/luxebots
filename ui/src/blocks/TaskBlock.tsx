@@ -2,7 +2,7 @@ import { memo, type ReactNode, useMemo, useState } from "react";
 import {
   clipRows,
   type Entry,
-  entries,
+  entriesOf,
   foldTasks,
   formatDuration,
   sameTasks,
@@ -16,9 +16,9 @@ import {
 } from "../blocks.ts";
 import { Elapsed, SlowElapsed } from "../components/Elapsed.tsx";
 import TraceLine, { Prose } from "../components/TraceLine.tsx";
-import { latestTool } from "../feed.ts";
+import { openStepOf } from "../feed.ts";
 import { count, tokens } from "../format.ts";
-import { colorFor } from "../office/colors.ts";
+import { colorOf } from "../office/colors.ts";
 import { ROLES, type TraceMessage } from "../types.ts";
 import BlockView from "./BlockView.tsx";
 import { useClock } from "./clock.ts";
@@ -47,7 +47,7 @@ type NestedProps = { rows: readonly TraceMessage[]; live: boolean };
 export function Nested({ rows, live: isLive }: NestedProps): ReactNode {
   const entryList = useMemo(
     (): Entry[] =>
-      entries(
+      entriesOf(
         rows.map((row: TraceMessage) => (row.parent ? { ...row, parent: undefined } : row)),
         isLive,
       ),
@@ -61,9 +61,10 @@ export function Nested({ rows, live: isLive }: NestedProps): ReactNode {
         if (entry.type === "trace" && entry.kind === "text") {
           const head = speaker !== entry.role;
           speaker = entry.role;
-          return <Prose key={entry.id ?? `n${index}`} m={entry} head={head} />;
+          return <Prose key={entry.id ?? `n${index}`} message={entry} hasHeader={head} />;
         }
-        if (entry.type === "trace") return <TraceLine key={entry.id ?? `n${index}`} m={entry} />;
+        if (entry.type === "trace")
+          return <TraceLine key={entry.id ?? `n${index}`} message={entry} />;
         return <NestedEntry key={"key" in entry ? entry.key : index} entry={entry} live={isLive} />;
       })}
     </div>
@@ -93,7 +94,7 @@ const AgentName = ({ name }: { name: string }): ReactNode =>
   (ROLES as readonly string[]).includes(name) ? (
     <span className={`r-${name}`}>{name}</span>
   ) : (
-    <span style={{ color: colorFor(name) }}>{name}</span>
+    <span style={{ color: colorOf(name) }}>{name}</span>
   );
 
 const STATE_SUFFIX: Record<TaskRow["state"], string> = {
@@ -105,13 +106,13 @@ const STATE_SUFFIX: Record<TaskRow["state"], string> = {
 
 function rowTime(row: TaskRow): ReactNode {
   if (row.state === "running" && row.start) return <Elapsed sinceMs={row.start} />;
-  return row.ms === undefined ? null : formatDuration(row.ms);
+  return row.durationMs === undefined ? null : formatDuration(row.durationMs);
 }
 
 function rowFacts(row: TaskRow): ReactNode[] {
   const facts: ReactNode[] = [count(row.tools, "tool")];
-  if (row.req) facts.push(`${row.req} req`);
-  if (row.tok) facts.push(`${tokens(row.tok)} tok`);
+  if (row.requests) facts.push(`${row.requests} req`);
+  if (row.tokens) facts.push(`${tokens(row.tokens)} tok`);
   const time = rowTime(row);
   if (time !== null) facts.push(time);
   return facts;
@@ -122,7 +123,7 @@ type CurrentToolProps = { row: TaskRow; steps: readonly TraceMessage[] };
 function CurrentTool({ row, steps }: CurrentToolProps): ReactNode {
   const rel = useRel();
   if (!row.tool) return null;
-  const startedAt = latestTool(steps)?.at;
+  const startedAt = openStepOf(steps)?.at;
   return (
     <div className="ln blk-dim trow-sub">
       {lead("'- ")}
@@ -163,7 +164,7 @@ function SubagentRowView({ row, steps, live: isLive }: SubagentRowProps): ReactN
         >
           <AgentName name={row.name} />
         </button>
-        {row.desc && <span className="muted">: {row.desc}</span>}
+        {row.description && <span className="muted">: {row.description}</span>}
         <span className="blk-dim">
           {STATE_SUFFIX[row.state]} - {joinWithDashes(rowFacts(row))}
         </span>

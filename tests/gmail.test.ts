@@ -104,10 +104,10 @@ test("test_the_first_fetch_reads_the_profile_the_pages_and_each_mail_in_full_wit
     sender: "Ann É <ann@x.com>",
     received: "2026-11-23T01:02:03Z",
     body: "plain Hà",
-    to: "to: j@x.com, b@y.org; cc: c@z.io",
+    recipients: "to: j@x.com, b@y.org; cc: c@z.io",
   });
   assert.equal(mails[1]?.id, "m2");
-  assert.equal(mails[1]?.to, "");
+  assert.equal(mails[1]?.recipients, "");
   await aMailWithoutSubjectGetsThePlainFallback();
   const dated = [header("Date", "Mon, 23 Nov 2026 08:09:10 +0700")];
   assert.equal(await receivedOf(dated), "2026-11-23T01:09:10Z");

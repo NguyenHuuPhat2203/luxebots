@@ -15,9 +15,9 @@ import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import {
   type Action,
-  type Event,
   EventKind,
   Feature,
+  type FeatureEvent,
   Gate,
   inFlight,
   newEvent,
@@ -30,11 +30,11 @@ import {
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Latch as Signal, sleep } from "../src/std/aio.ts";
 import {
-  lobbyDeps,
+  lobbyDependencies,
   noWait,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
 
@@ -70,17 +70,22 @@ const changed = (files: string[], ok: boolean | null = null): Record<string, unk
 });
 
 const FEATURE_ID = "F";
-const done = (role: Role, output: unknown, taskId: string | null = null, costUsd = 1): Event =>
+const done = (
+  role: Role,
+  output: unknown,
+  taskId: string | null = null,
+  costUsd = 1,
+): FeatureEvent =>
   newEvent(FEATURE_ID, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd });
-const failed = (role: Role, taskId: string | null = null, costUsd = 0): Event =>
+const failed = (role: Role, taskId: string | null = null, costUsd = 0): FeatureEvent =>
   newEvent(FEATURE_ID, EventKind.AGENT_FAILED, { role, taskId, reason: "boom", costUsd });
-const approve = (gate: Gate, taskId: string | null = null): Event =>
+const approve = (gate: Gate, taskId: string | null = null): FeatureEvent =>
   newEvent(FEATURE_ID, EventKind.APPROVED, { gate, taskId });
 const RETRY = newEvent(FEATURE_ID, EventKind.RETRY);
 const START = newEvent(FEATURE_ID, EventKind.REQUESTED, { request: "export", bypass: true });
 
 function walk(
-  events: Event[],
+  events: FeatureEvent[],
   limits = newLimits(),
 ): { feature: Feature; last: Action[]; did: string[] } {
   const feature = new Feature(FEATURE_ID);
@@ -98,7 +103,7 @@ const run = (actions: Action[], taskId: string | null = null): RunAgent =>
     (a) => a.kind === "run_agent" && (taskId === null || a.taskId === taskId),
   ) as RunAgent;
 
-const PLANNED: Event[] = [
+const PLANNED: FeatureEvent[] = [
   START,
   done(Role.BUSINESS_ANALYST, SPEC),
   done(Role.TECH_LEAD, { tasks: [API, UI_TASK] }),
@@ -108,7 +113,7 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
   const halted = [...PLANNED, failed(Role.SOFTWARE_ENGINEER, "api", 0.5)];
   const one = walk(halted);
   assert.equal(one.feature.state, State.HALTED);
-  assert.equal(one.feature.halted, "software-engineer failed: boom");
+  assert.equal(one.feature.stopReason, "software-engineer failed: boom");
   assert.equal(one.feature.costUsd, 2.5, "a failed run is paid for");
   assert.deepEqual(inFlight(one.feature), []);
 
@@ -116,7 +121,7 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
   assert.match((walk(late).last[0] as { text: string }).text, /kept for \/retry F/);
   const back = walk([...late, RETRY]);
   assert.equal(back.feature.state, State.EXECUTING);
-  assert.equal(back.feature.halted, "");
+  assert.equal(back.feature.stopReason, "");
   assert.deepEqual(back.did, ["ask change ui", "run software-engineer api"]);
   assert.equal(back.feature.costUsd, 3.5, "counted once");
   assert.equal(run(back.last).instruction, `do api${RETRIED}`);
@@ -177,14 +182,14 @@ test("test_a_retry_over_the_cost_limit_keeps_the_paid_work_and_allows_that_much_
   const atLimit = walk([START, done(Role.BUSINESS_ANALYST, SPEC, null, 10)], limits);
   assert.equal(atLimit.feature.state, State.PLANNING);
   const over = [START, done(Role.BUSINESS_ANALYST, SPEC, null, 10.01)];
-  assert.equal(walk(over, limits).feature.halted, "cost 10.01 USD over limit 10.00");
+  assert.equal(walk(over, limits).feature.stopReason, "cost 10.01 USD over limit 10.00");
   const back = walk([...over, RETRY], limits);
   assert.equal(back.feature.state, State.PLANNING, "the spec is not written again");
   assert.deepEqual(back.did, ["notify", "run tech-lead -"]);
   assert.equal(back.feature.budget?.toFixed(2), "20.01");
 
   const again = [...over, RETRY, done(Role.TECH_LEAD, { tasks: [API] }, null, 10.5)];
-  assert.equal(walk(again, limits).feature.halted, "cost 20.51 USD over limit 20.01");
+  assert.equal(walk(again, limits).feature.stopReason, "cost 20.51 USD over limit 20.01");
   assert.deepEqual(walk([...again, RETRY], limits).did, ["notify", "run software-engineer api"]);
 
   const named = newEvent(FEATURE_ID, EventKind.REQUESTED, {
@@ -193,7 +198,7 @@ test("test_a_retry_over_the_cost_limit_keeps_the_paid_work_and_allows_that_much_
     budget: 2,
   });
   const small = [named, done(Role.BUSINESS_ANALYST, SPEC, null, 3)];
-  assert.equal(walk(small, limits).feature.halted, "cost 3.00 USD over limit 2.00");
+  assert.equal(walk(small, limits).feature.stopReason, "cost 3.00 USD over limit 2.00");
   const more = newEvent(FEATURE_ID, EventKind.RETRY, { budget: 4 });
   assert.equal(walk([...small, more], limits).feature.budget, 7);
 
@@ -221,7 +226,7 @@ test("test_a_no_at_the_done_gate_that_says_what_to_change_starts_a_fix_round_who
     ...reviewed,
   ];
   assert.equal(walk(atDone).feature.state, State.DONE_GATE);
-  const rejection = (reason: string, redo?: boolean): Event =>
+  const rejection = (reason: string, redo?: boolean): FeatureEvent =>
     newEvent(FEATURE_ID, EventKind.REJECTED, { gate: Gate.DONE, reason, ...(redo && { redo }) });
 
   for (const answer of [rejection("not today"), rejection("", true)]) {
@@ -319,16 +324,16 @@ interface Service {
   store: EventStore;
   orch: Orchestrator;
   text: (name: string) => string | null;
-  settings: ReturnType<typeof lobbyDeps>["settings"];
+  settings: ReturnType<typeof lobbyDependencies>["settings"];
 }
 
 function service(...answers: unknown[]): Service {
-  const repo = tmpDir();
+  const repo = temporaryFolder();
   const brain = new Coders(repo, SPEC, ...answers);
   const human = new FakeHumans();
-  const store = new EventStore(path.join(tmpDir(), "events.db"));
+  const store = new EventStore(path.join(temporaryFolder(), "events.db"));
   const repos = Object.fromEntries(Object.values(Role).map((r) => [r, repo]));
-  const deps = { ...lobbyDeps(), sleep: noWait, limits: newLimits({ retryBackoffS: [] }) };
+  const deps = { ...lobbyDependencies(), sleep: noWait, limits: newLimits({ retryDelaysS: [] }) };
   const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, repos, deps);
   const text = (name: string): string | null => {
     const file = path.join(repo, `${name}.txt`);
@@ -368,7 +373,7 @@ test("test_a_retry_runs_only_what_is_not_running_and_a_cancel_stops_the_agents_a
   assert.equal(orch.running(fid), false);
   const feature = orch.feature(fid);
   assert.equal(feature.state, State.DECLINED);
-  assert.equal(feature.halted, "cancelled: changed my mind");
+  assert.equal(feature.stopReason, "cancelled: changed my mind");
   assert.equal(text("api"), "api by the coder\n");
   assert.equal(text("ui"), "ui before\n");
   assert.ok(human.notices.some(([, t]) => t === "undecided work: ui.txt put back as before"));
@@ -393,7 +398,7 @@ test("test_a_change_at_its_gate_is_put_back_by_a_cancel_unless_someone_edited_it
     assert.equal(orch.feature(fid).changes.size, 2);
     writeFileSync(path.join(repo, "ui.txt"), "mine\n", "utf-8");
     await orch.cancel(fid);
-    assert.equal(orch.feature(fid).halted, "cancelled by the human");
+    assert.equal(orch.feature(fid).stopReason, "cancelled by the human");
     assert.equal(text("api"), null, "it did not exist before");
     assert.equal(text("ui"), "mine\n");
     const said =
@@ -449,7 +454,7 @@ class BreakableBrain extends FakeBrain {
 const brokenRun = (): BrainResult => newBrainResult({ sessionId: "s", text: BROKEN_RUN });
 
 test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_why_they_cannot", async () => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const brain = new BreakableBrain(brokenRun());
   const { app, project } = personalApp(dir, brain);
   const say = async (line: string): Promise<string> => {
@@ -504,7 +509,7 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
 
     assert.deepEqual(await post(`${fid}/cancel`, "not needed"), [200, { ok: true }]);
     assert.match(await say(`/urgent ${fid}`), /is declined already/);
-    assert.equal(project.orch.feature(fid).halted, "cancelled: not needed");
+    assert.equal(project.orch.feature(fid).stopReason, "cancelled: not needed");
     assert.deepEqual(await post("nope/cancel"), [409, { error: "no feature nope" }]);
 
     await say("/settings cost 3");
@@ -519,14 +524,14 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
 
     const other = await project.orch.startFeature("again", { chat: "" });
     assert.equal(await say(`/cancel ${other} no longer wanted`), `feature ${other} cancelled`);
-    assert.equal(project.orch.feature(other).halted, "cancelled: no longer wanted");
+    assert.equal(project.orch.feature(other).stopReason, "cancelled: no longer wanted");
   } finally {
     await srv.close();
   }
 });
 
 test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgent_feature_goes_first_and_a_stopped_wait_starts_nothing", async () => {
-  const root = tmpDir();
+  const root = temporaryFolder();
   let gate = new Signal();
   let atWork = 0;
   let most = 0;
@@ -553,7 +558,7 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
   try {
     const elsewhere = path.join(root, "other");
     mkdirSync(elsewhere);
-    const other = projects.for("", elsewhere);
+    const other = projects.projectOf("", elsewhere);
     project.settings.setParallel(1);
     const one = await project.orch.startFeature("first");
     await until("the first agent is at work", () => brain.requests.length === 1);

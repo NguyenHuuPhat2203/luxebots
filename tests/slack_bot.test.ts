@@ -8,7 +8,7 @@ import {
   Web,
   type WebSocketLike,
 } from "../src/integrations/slack_bot.ts";
-import { OperatingSystemError } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/compat.ts";
 
 const BOT = "xoxb-SECRET-BOT-TOKEN";
 const APP = "xapp-SECRET-APP-TOKEN";
@@ -152,7 +152,7 @@ test("test_web_posts_json_or_form_with_the_bearer_token_answers_the_response_url
     });
 
     await assert.rejects(web.respond(url, {}), (error: Error) => {
-      assert.ok(error instanceof OperatingSystemError);
+      assert.ok(error instanceof SystemFailureError);
       assert.equal(error.message, "Slack answered 400 invalid_payload");
       return true;
     });
@@ -181,7 +181,7 @@ test("test_web_says_slacks_error_code_and_never_the_token_and_waits_retry_after_
     ]);
     const web = new Web(BOT, fetchFn);
     await assert.rejects(web.call("chat.postMessage", {}), (error: Error) => {
-      assert.ok(error instanceof SlackError && error instanceof OperatingSystemError);
+      assert.ok(error instanceof SlackError && error instanceof SystemFailureError);
       assert.equal(error.code, "channel_not_found");
       assert.equal(error.message, "Slack answered channel_not_found");
       return true;
@@ -192,12 +192,12 @@ test("test_web_says_slacks_error_code_and_never_the_token_and_waits_retry_after_
     );
     await assert.rejects(web.call("chat.update", {}), (error: Error) => {
       return (
-        error instanceof OperatingSystemError && error.message === "Slack answered 500 fatal_error"
+        error instanceof SystemFailureError && error.message === "Slack answered 500 fatal_error"
       );
     });
     await assert.rejects(web.call("chat.update", {}), (error: Error) => {
       assert.ok(
-        error instanceof OperatingSystemError && error.message.startsWith("Slack unreachable"),
+        error instanceof SystemFailureError && error.message.startsWith("Slack unreachable"),
       );
       assert.ok(!error.message.includes(BOT));
       return true;
@@ -235,7 +235,7 @@ test("test_web_download_sends_the_token_only_to_slacks_files_and_stops_reading_p
     assert.equal((calls[0].init.headers as Record<string, string>).Authorization, `Bearer ${BOT}`);
     await assert.rejects(web.download("https://files.slack.com/files-pri/T-F/b.png"), /sign-in/);
     await assert.rejects(web.download("https://evil.example/a.png"), (error: Error) => {
-      assert.ok(error instanceof OperatingSystemError && !error.message.includes(BOT));
+      assert.ok(error instanceof SystemFailureError && !error.message.includes(BOT));
       return true;
     });
     assert.equal(calls.length, 2);
@@ -260,7 +260,7 @@ test("test_web_download_sends_the_token_only_to_slacks_files_and_stops_reading_p
     await assert.rejects(
       web.download("https://files.slack.com/files-pri/T-F/big.png", undefined, 5),
       (error: Error) =>
-        error instanceof OperatingSystemError &&
+        error instanceof SystemFailureError &&
         error.message === "Slack file not downloaded: more than 5 bytes",
     );
     assert.ok(pulls <= 3);

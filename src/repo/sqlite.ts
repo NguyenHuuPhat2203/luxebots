@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { errorText } from "../std/compat.ts";
 import { launch, runToEnd, stopProcessTree, whenExited } from "../std/proc.ts";
 
-export const SQLITE: RegExp = /\.(db|sqlite3?)$/i;
+export const SQLITE_FILE: RegExp = /\.(db|sqlite3?)$/i;
 
 const READ_TIMEOUT_MS: number = 30_000;
 const READ_ALL_TIMEOUT_MS: number = 5 * 60_000;
@@ -146,7 +146,7 @@ async function readInChild<T>(request: ReadRequest): Promise<T | string> {
   try {
     const { output } = await runToEnd(process.execPath, childArguments(request), {
       env: childEnv(),
-      ms: READ_TIMEOUT_MS,
+      timeoutMs: READ_TIMEOUT_MS,
     });
     return lastPrintedValue<T>(output);
   } catch (error) {

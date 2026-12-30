@@ -13,7 +13,7 @@ import type { PdfJumps } from "../usePdfJumps.ts";
 import type { PdfQuestions } from "../usePdfQuestions.ts";
 import type { PdfSearch } from "../usePdfSearch.ts";
 import type { PdfViewport } from "../usePdfViewport.ts";
-import type { PdfChat } from "./PdfFile.tsx";
+import type { PdfChatPort } from "./PdfFile.tsx";
 import PdfPage from "./PdfPage.tsx";
 import PdfPicker from "./PdfPicker.tsx";
 import PdfQuestionCard from "./PdfQuestionCard.tsx";
@@ -30,7 +30,7 @@ type PdfPagesProps = {
   questions: PdfQuestions;
   jumps: PdfJumps;
   search: PdfSearch;
-  talk: PdfChat;
+  talk: PdfChatPort;
   takesParagraphs: boolean;
 };
 

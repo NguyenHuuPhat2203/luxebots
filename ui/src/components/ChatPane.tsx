@@ -16,7 +16,7 @@ import ChatHead from "./ChatHead";
 import Composer from "./Composer";
 import Way from "./FeatureSteps";
 import Jobs from "./Jobs";
-import { Hello, How } from "./NewTaskIntro";
+import { TeamGreeting, ModeExplanation } from "./NewTaskIntro";
 import Queue from "./Queue";
 import SlipCard from "./SlipCard";
 import StatusLine from "./StatusLine";
@@ -33,7 +33,7 @@ type ChatPaneProps = {
     | "subscribe"
     | "marks"
     | "me"
-    | "msgs"
+    | "messages"
     | "notify"
     | "refreshChats"
   >;
@@ -41,7 +41,7 @@ type ChatPaneProps = {
   panes: Pick<PanesApi, "offered" | "visible" | "show">;
   view: Pick<
     ChatPaneView,
-    | "fids"
+    | "ownedFeatureIds"
     | "items"
     | "steps"
     | "tasks"
@@ -127,7 +127,7 @@ export default function ChatPane(props: ChatPaneProps): ReactNode {
   return (
     <div className={view.fresh ? "chat fresh" : "chat"}>
       {view.fresh ? (
-        <Hello name={start.name} mode={start.onMode ? start.mode : "one"} />
+        <TeamGreeting name={start.name} mode={start.onMode ? start.mode : "one"} />
       ) : (
         <ChatStream {...props} chat={chat} isStarting={isStarting} />
       )}
@@ -135,7 +135,7 @@ export default function ChatPane(props: ChatPaneProps): ReactNode {
         <div className="slip-dock">
           <SlipCard
             key={`${slipId(slip)}|${slip.kind === "gate" ? slip.id : ""}`}
-            fid={headFeature(slip, view.fids)}
+            featureId={headFeature(slip, view.ownedFeatureIds)}
             slip={slip}
             composerHasText={composer.hasText}
             onAnswering={dock.reportAnswering}
@@ -169,7 +169,7 @@ export default function ChatPane(props: ChatPaneProps): ReactNode {
         start.onMode && <StartOptions start={start} />
       ) : (
         <StatusLine
-          context={contextOf(feed.msgs, selected)}
+          context={contextOf(feed.messages, selected)}
           cost={chat?.costUsd ?? 0}
           agents={view.agentCount}
           usage={usage}
@@ -197,7 +197,7 @@ function ChatStream(props: ChatStreamProps): ReactNode {
   const { selected } = nav;
   const onCopy = useCopyAction(feed, selected);
   const copy = chat?.copy ?? null;
-  const repo = feed.me ? repoName(feed.me.repo) : "";
+  const repo = feed.me ? repoName(feed.me.project) : "";
   const steering = sending.queue.of(selected).steer;
   const waitingSteers = useMemo(() => new Set(steering.map((steer) => steer.id)), [steering]);
   const slipIds = useMemo(() => new Set(feed.slips.map(slipId)), [feed.slips]);
@@ -227,9 +227,9 @@ function ChatStream(props: ChatStreamProps): ReactNode {
         onJumped={nav.clearJump}
         running={view.turnRuns}
         marks={feed.marks}
-        waiting={waitingSteers}
-        up={slipIds}
-        shown={panes.visible.has("chat")}
+        pendingSteerIds={waitingSteers}
+        openSlipIds={slipIds}
+        isPaneVisible={panes.visible.has("chat")}
         forking={
           forkable(selected)
             ? {
@@ -254,11 +254,11 @@ function WorkDock({ panes, view, nav, sending, onAgents }: WorkDockProps): React
       <Queue
         queue={sending.queue.of(nav.selected)}
         onPromote={sending.onPromote}
-        onEdit={sending.onEdit}
-        onTakeBack={sending.onTakeBack}
+        onEditFollowUp={sending.onEdit}
+        onTakeBackSteer={sending.onTakeBack}
         onDelete={sending.onDelete}
         onNext={sending.onNext}
-        turnRuns={view.turnRuns}
+        isTurnRunning={view.turnRuns}
       />
     </div>
   );
@@ -266,7 +266,7 @@ function WorkDock({ panes, view, nav, sending, onAgents }: WorkDockProps): React
 
 function StartOptions({ start }: { start: ChatPaneProps["start"] }): ReactNode {
   return (
-    <How
+    <ModeExplanation
       mode={start.mode}
       place={start.place}
       onPlace={start.onPlace}

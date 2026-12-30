@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { CodeBody, FileAct } from "../../../src/core/wire.ts";
 import { post } from "../api.ts";
-import { above, found, type Node, treeOf } from "../file_tree.ts";
+import { parentFolders, searchFiles, type FileTreeNode, treeOf } from "../file_tree.ts";
 import { FileRow, type Naming, NodeRows, type TreeRows } from "./FileRows.tsx";
 import Icon from "./Icon.tsx";
 import { NameForm } from "./NameForm.tsx";
@@ -20,12 +20,12 @@ const openFolders = new Set<string>();
 
 export type FilesProps = {
   chat: string;
-  open: string;
+  openFile: string;
   onOpen: (file: string, loose: boolean) => void;
-  typed: (file: string) => boolean;
+  hasUnsaved: (file: string) => boolean;
   onRenamed: (file: string, newPath: string) => void;
   onDeleted: (file: string) => void;
-  find: boolean;
+  shouldFocusFind: boolean;
   onFound: () => void;
 };
 
@@ -42,7 +42,7 @@ function useFileActions({
   chat,
   reload,
   onOpen,
-  typed,
+  hasUnsaved,
   onRenamed,
   onDeleted,
 }: FileTreeProps): FileActions {
@@ -70,7 +70,7 @@ function useFileActions({
     return "";
   };
   const remove = async (file: string): Promise<void> => {
-    const lost = typed(file) ? " What you typed in it and did not save is lost." : "";
+    const lost = hasUnsaved(file) ? " What you typed in it and did not save is lost." : "";
     if (!confirm(`Delete ${file}? It goes to the Recycle Bin.${lost}`)) return;
     const reply = await fileAction({ do: "delete", file });
     if (reply.ok) onDeleted(file);
@@ -84,7 +84,7 @@ function useUnfolding(open: string): (dir: string) => void {
   const shown = useRef("");
   if (shown.current !== open) {
     shown.current = open;
-    for (const dir of above(open)) openFolders.add(dir);
+    for (const dir of parentFolders(open)) openFolders.add(dir);
   }
   return (dir: string): void => {
     if (!openFolders.delete(dir)) openFolders.add(dir);
@@ -132,7 +132,7 @@ function Finder({ field, query, setQuery, firstHit, onOpen }: FinderProps): Reac
 type TreeListProps = {
   tree: TreeRows;
   files: CodeBody["files"];
-  nodes: readonly Node[];
+  nodes: readonly FileTreeNode[];
   hits: string[] | null;
 };
 
@@ -157,13 +157,13 @@ export function FileTree(props: FileTreeProps): ReactNode {
   const { files, copy } = props.code;
   const [query, setQuery] = useState("");
   const [naming, setNaming] = useState<Naming>(null);
-  const nodes = useMemo((): Node[] => treeOf(files), [files]);
-  const toggleFolder = useUnfolding(props.open);
-  const field = useFindFocus(props.find, props.onFound);
+  const nodes = useMemo((): FileTreeNode[] => treeOf(files), [files]);
+  const toggleFolder = useUnfolding(props.openFile);
+  const field = useFindFocus(props.shouldFocusFind, props.onFound);
   const { failed, createFile, rename, remove } = useFileActions(props);
-  const hits = query.trim() === "" ? null : found(files, query);
+  const hits = query.trim() === "" ? null : searchFiles(files, query);
   const tree: TreeRows = {
-    open: props.open,
+    open: props.openFile,
     naming,
     openFolders,
     setNaming,

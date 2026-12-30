@@ -102,7 +102,7 @@ export class BotFile<Id extends string | number> {
   get link(): string {
     return this.config.link;
   }
-  get on(): boolean {
+  get isOn(): boolean {
     return this.config.on;
   }
   get reports(): boolean {
@@ -133,7 +133,7 @@ export class BotFile<Id extends string | number> {
     return this.config.slips;
   }
 
-  knock(user: Id, who: string, text: string, chat: string): "in" | "asked" | "quiet" {
+  admitOrRequest(user: Id, who: string, text: string, chat: string): "in" | "asked" | "quiet" {
     if (!this.config.allow.includes(user)) return this.keepRequest(user, who, text, chat);
     if (!this.config.names[String(user)] && who) {
       this.config.names[String(user)] = who;
@@ -293,7 +293,7 @@ export class BotFile<Id extends string | number> {
     this.config.channels = this.config.channels.filter((channel) => channel !== id);
   }
 
-  rows(): Pick<BotStatus, "allow" | "requests"> {
+  peopleView(): Pick<BotStatus, "allow" | "requests"> {
     return {
       allow: this.config.allow.map((id) => ({
         id: String(id),

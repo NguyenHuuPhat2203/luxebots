@@ -84,7 +84,7 @@ export class Context {
   }
 
   compact(channel: string): string[] {
-    const open: string[] = this.sessions.open(channel);
+    const open: string[] = this.sessions.openRoles(channel);
     for (const role of open) {
       this.background.spawn((signal) => this.compactOne(channel, role, signal));
     }
@@ -96,7 +96,7 @@ export class Context {
     if (this.rewinds === null || (source !== "web" && source !== "tui")) {
       throw new ForkRefused("only a web or terminal chat can be forked");
     }
-    const said = this.log.at(chat, row);
+    const said = this.log.messageAt(chat, row);
     if (said === null || said.type !== "human") {
       throw new ForkRefused("that is not a message of yours in this chat");
     }

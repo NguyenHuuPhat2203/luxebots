@@ -7,7 +7,7 @@ export type Inline =
   | { t: "page"; page: number; near: string[]; v: string };
 
 export type Align = "left" | "center" | "right" | null;
-export type ListItem = { check: boolean | null; c: Inline[]; blocks: MarkdownBlock[] };
+export type ListItem = { check: boolean | null; children: Inline[]; blocks: MarkdownBlock[] };
 export type MarkdownBlock =
   | { t: "heading"; level: number; c: Inline[] }
   | { t: "p"; c: Inline[] }
@@ -195,7 +195,7 @@ function listItem(body: readonly string[]): ListItem {
   const top: MarkdownBlock | undefined = inner[0];
   const lead: Inline[] = top?.t === "p" ? top.c : [];
   if (top?.t === "p") inner.shift();
-  return { check: task ? task[1] !== " " : null, c: lead, blocks: inner };
+  return { check: task ? task[1] !== " " : null, children: lead, blocks: inner };
 }
 
 function listAt(lines: string[], from: number): BlockRead {

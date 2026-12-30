@@ -50,7 +50,7 @@ export const DESK_FOR: string =
   "the human's own e-mail and calendar: what came in, what a mail says, who is waiting for" +
   " an answer, a reply to draft, today's meetings";
 
-export class NoMailbox extends InboxError {}
+export class NoMailboxError extends InboxError {}
 
 const MAILS_PER_SUMMARY_CALL: number = 15;
 const HISTORY_THREADS_PER_FETCH: number = 20;
@@ -305,7 +305,7 @@ export class InboxDesk {
     if (!readsThroughMcp(row.kind)) return row;
     const served: Mail | null = await this.throughMcp((source) => source.mail(row.id));
     if (!served) return row;
-    const { sender, to: sentTo, subject, body } = served;
+    const { sender, recipients: sentTo, subject, body } = served;
     return { ...row, sender, sentTo, subject, body };
   }
 
@@ -443,8 +443,8 @@ export class Inbox {
     this.brain = brain;
     this.notify = notify;
     this.now = options.now ?? ((): Date => new Date());
-    this.post = options.post ?? slack.post;
-    this.secrets = options.secrets ?? Secrets.in(root);
+    this.post = options.post ?? slack.postNote;
+    this.secrets = options.secrets ?? Secrets.inHome(root);
     this.store = new MailStore(path.join(root, "inbox.db"));
     this.configFile = path.join(root, "inbox.json");
     const { config, isLegacy } = readInboxConfig(this.configFile);
@@ -509,7 +509,7 @@ export class Inbox {
   async sync(): Promise<number> {
     return this.fetchLock.run(async () => {
       const kinds: MailboxKind[] = this.mailboxes.kinds();
-      if (kinds.length === 0) throw new NoMailbox("no mailbox yet");
+      if (kinds.length === 0) throw new NoMailboxError("no mailbox yet");
       const keptSince: Date = new Date(this.now().getTime() - this.config.keepDays * DAY_MS);
       this.store.deleteFetchedBefore(utcIso(keptSince));
       const seen: string = utcIso(this.now());
@@ -729,7 +729,7 @@ export class Inbox {
     this.secrets.set(GMAIL_CLIENT_SECRET, clientSecret);
   }
 
-  real(): RealMailboxKind[] {
+  realMailboxes(): RealMailboxKind[] {
     return this.mailboxes.real();
   }
 
@@ -769,7 +769,7 @@ export class Inbox {
     this.save();
   }
 
-  keepDays(days: number): void {
+  setKeepDays(days: number): void {
     this.config.keepDays = days;
     this.save();
   }

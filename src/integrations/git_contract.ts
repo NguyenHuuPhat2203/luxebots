@@ -1,4 +1,4 @@
-import type { FeaturePR, GitProvider } from "../core/wire.ts";
+import type { GitProvider, MergeRequest } from "../core/wire.ts";
 
 export interface RemoteRef {
   readonly provider: GitProvider;
@@ -6,7 +6,7 @@ export interface RemoteRef {
   readonly projectPath: string;
 }
 
-export interface CreatePRInput {
+export interface NewMergeRequest {
   readonly branch: string;
   readonly base: string;
   readonly title: string;
@@ -55,7 +55,7 @@ export interface FailedRun {
   readonly url: string;
 }
 
-export interface PRHealth {
+export interface MergeRequestHealth {
   readonly head: string;
   readonly checks: "passed" | "failed" | null;
   readonly failed: readonly FailedRun[];
@@ -64,12 +64,12 @@ export interface PRHealth {
 }
 
 export interface MergeRequests {
-  findOpenPR(branch: string, base: string): Promise<FeaturePR | null>;
-  createPR(input: CreatePRInput): Promise<FeaturePR>;
-  getPR(number: number): Promise<FeaturePR>;
+  findOpenMergeRequest(branch: string, base: string): Promise<MergeRequest | null>;
+  openMergeRequest(input: NewMergeRequest): Promise<MergeRequest>;
+  mergeRequest(number: number): Promise<MergeRequest>;
   description(number: number): Promise<string>;
   setDescription(number: number, text: string): Promise<void>;
-  health(number: number): Promise<PRHealth>;
+  health(number: number): Promise<MergeRequestHealth>;
   failedJobs(runs: readonly FailedRun[]): Promise<string>;
 }
 
@@ -87,7 +87,7 @@ export interface GitHost extends MergeRequests, ProjectConversation {
 export interface HostComment {
   readonly id: string;
   readonly number: number;
-  readonly on: "issue" | "pr";
+  readonly target: "issue" | "pr";
   readonly author: string;
   readonly authorId: number | null;
   readonly association: string | null;
@@ -103,7 +103,7 @@ export interface HostIssue {
   readonly url: string;
 }
 
-export interface Hosts {
+export interface ConnectedHosts {
   account(provider: GitProvider, baseUrl: string, token: string): Promise<string>;
   host(remote: RemoteRef, token: string): GitHost;
   gitUrl(remote: RemoteRef): string;

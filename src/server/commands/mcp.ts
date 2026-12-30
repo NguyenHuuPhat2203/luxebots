@@ -7,8 +7,8 @@ import {
   refuse,
   reply,
   type Say,
+  splitWords,
   unavailableCommands,
-  words,
 } from "./part.ts";
 
 interface McpRequest {
@@ -112,7 +112,7 @@ async function runMcpCommand(
   argument: string,
   say: Say,
 ): Promise<boolean> {
-  const [verb, name, ...rest] = words(argument);
+  const [verb, name, ...rest] = splitWords(argument);
   if (verb === undefined) return reply(say, listing(mcp));
   if (name === undefined || !Object.hasOwn(MCP_HANDLERS, verb)) return refuse(say, USAGE);
   return MCP_HANDLERS[verb]({ mcp, roster, name, rest, say });

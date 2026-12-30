@@ -11,7 +11,7 @@ import {
   type BrainResult,
   newBrainResult,
   newTraceEvent,
-  planFromDict,
+  parsePlan,
   Role,
   type TraceListener,
 } from "../src/core/domain.ts";
@@ -20,10 +20,16 @@ import { Settings } from "../src/core/settings.ts";
 import { Memory } from "../src/memory/index.ts";
 import { Conductor } from "../src/orchestrator/conductor.ts";
 import { AgentRunner, type AgentRunnerDependencies } from "../src/orchestrator/runner.ts";
-import { By, EventKind, Feature, newLimits, RunAgent } from "../src/orchestrator/state.ts";
-import { Links } from "../src/orchestrator/store.ts";
+import {
+  DecisionSource,
+  EventKind,
+  Feature,
+  newLimits,
+  RunAgent,
+} from "../src/orchestrator/state.ts";
+import { FeatureChats } from "../src/orchestrator/store.ts";
 import { Slots } from "../src/std/aio.ts";
-import { noWait, tmpDir } from "./support/helpers.ts";
+import { noWait, temporaryFolder } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -49,7 +55,7 @@ function runnerOn(
   feature: Feature = new Feature("F"),
   dependencies: Partial<AgentRunnerDependencies> = {},
 ): RunnerUnderTest {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const notes: string[] = [];
   const slept: number[] = [];
   const runner = new AgentRunner({
@@ -58,7 +64,7 @@ function runnerOn(
     roster: new Roster(path.join(tmp, "agents")),
     settings: new Settings(path.join(tmp, "settings.json")),
     memory: null,
-    links: new Links(),
+    links: new FeatureChats(),
     repos: { [Role.BUSINESS_ANALYST]: tmp, [Role.SOFTWARE_ENGINEER]: tmp },
     conductor: new Conductor(),
     limits: newLimits(),
@@ -146,7 +152,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     assert.equal(event.payload.taskId, "api");
   }
   {
-    const limits = newLimits({ retryBackoffS: [0.5] });
+    const limits = newLimits({ retryDelaysS: [0.5] });
     const { runner, signal, slept, notes } = runnerOn(new FakeBrain(), new Feature("F"), {
       limits,
     });
@@ -160,7 +166,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     isError: true,
     error: "x",
   });
-  const limits = newLimits({ retryBackoffS: [0] });
+  const limits = newLimits({ retryDelaysS: [0] });
   for (const [last, kind] of [
     [result(SPEC, 0.25), EventKind.AGENT_FINISHED],
     [failing(0.25), EventKind.AGENT_FAILED],
@@ -197,17 +203,17 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     { id: "b", role: Role.UI_ENGINEER, instruction: "y" },
   ];
   const both = new FakeBrain(result(CHANGE), result(CHANGE), result(CHANGE));
-  const settings = new Settings(path.join(tmpDir(), "settings.json"));
+  const settings = new Settings(path.join(temporaryFolder(), "settings.json"));
   const picked = runnerOn(
     both,
-    new Feature("F", { plan: planFromDict({ tasks }), model: "claude-opus-5-5" }),
+    new Feature("F", { plan: parsePlan({ tasks }), model: "claude-opus-5-5" }),
     { settings },
   );
   const start = (id: string): Promise<unknown> =>
     picked.runner.run("F", new RunAgent(Role.UI_ENGINEER, "go", id), picked.signal);
   await start("a");
   await start("b");
-  settings.set(Role.UI_ENGINEER, "sonnet");
+  settings.setRoleModel(Role.UI_ENGINEER, "sonnet");
   await start("a");
   assert.deepEqual(
     both.requests.map((r) => r.model),
@@ -220,7 +226,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
   ]);
   const said = (sessionId: string): BrainResult => ({ ...result(CHANGE), sessionId: sessionId });
   const pair = new FakeBrain(said("s1"), said("s2"), said("s3"), said("s4"));
-  const team = runnerOn(pair, new Feature("F", { plan: planFromDict({ tasks }), lanes }));
+  const team = runnerOn(pair, new Feature("F", { plan: parsePlan({ tasks }), lanes }));
   const work = (id: string): Promise<unknown> =>
     team.runner.run("F", new RunAgent(Role.UI_ENGINEER, "go", id), team.signal);
   await Promise.all([work("a"), work("b")]);
@@ -297,9 +303,9 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a
       "today's budget is used ($0.10 of $0.05): waits until tomorrow, or until /settings daily is raised",
     ]);
     most = 0.25;
-    const over = meter.over.bind(meter);
+    const over = meter.budgetRefusal.bind(meter);
     let asked = 0;
-    meter.over = (): string | null => (++asked === 3 ? "used" : over());
+    meter.budgetRefusal = (): string | null => (++asked === 3 ? "used" : over());
     assert.equal((await runSpec()).kind, EventKind.AGENT_FINISHED);
     assert.deepEqual([notes.length, brain.requests.length], [1, 3]);
   }
@@ -363,13 +369,25 @@ test("test_a_change_that_edits_the_checks_file_keeps_its_gate_and_a_said_fact_ma
     const feature = new Feature("F", {
       request: "Please add Dark  Mode",
       decisions: [
-        { gate: "spec", taskId: null, approved: false, reason: "Use Postgres", by: By.HUMAN },
-        { gate: "change", taskId: "a", approved: true, reason: "checks passed", by: By.CHECKS },
-        { gate: "plan", taskId: null, approved: true, reason: "", by: By.HUMAN },
+        {
+          gate: "spec",
+          taskId: null,
+          approved: false,
+          reason: "Use Postgres",
+          passedBy: DecisionSource.HUMAN,
+        },
+        {
+          gate: "change",
+          taskId: "a",
+          approved: true,
+          reason: "checks passed",
+          passedBy: DecisionSource.CHECKS,
+        },
+        { gate: "plan", taskId: null, approved: true, reason: "", passedBy: DecisionSource.HUMAN },
       ],
     });
     const brain = new FakeBrain(result(SPEC));
-    const memory = new Memory(path.join(tmpDir(), "memory.db"), null);
+    const memory = new Memory(path.join(temporaryFolder(), "memory.db"), null);
     const { runner, signal } = runnerOn(brain, feature, { memory });
     await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
     const remember = brain.requests[0].functions.find((f) => f.name === "remember");

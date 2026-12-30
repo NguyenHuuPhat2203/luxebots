@@ -2,9 +2,9 @@ import { type ReactNode, type RefObject, useCallback, useRef, useState } from "r
 import type { ChannelMessage } from "../../../src/core/wire.ts";
 import { Path } from "../blocks/Frame.tsx";
 import { pageHtml } from "../page_export.ts";
-import { beside } from "../table_page.ts";
+import { resolveRelative } from "../table_page.ts";
 import { fileAt, useFileText } from "../useFileText.ts";
-import Chart, { useSpec } from "./Chart.tsx";
+import Chart, { useChartSpec } from "./Chart.tsx";
 import Icon from "./Icon.tsx";
 import Markdown, { Pictures } from "./Markdown.tsx";
 import "../styles/data.css";
@@ -58,7 +58,7 @@ export default function MarkdownPage({
   const { isSaving, failure, save } = usePageSaver(page, file);
   const picture = useCallback(
     (source: string, alt: string): ReactNode => {
-      const path = beside(file, source);
+      const path = resolveRelative(file, source);
       if (path === null) return null;
       if (/\.plotly\.json$/i.test(path))
         return <PageChart url={fileAt("file", chat, path)} title={alt} />;
@@ -108,7 +108,7 @@ export default function MarkdownPage({
 }
 
 function PageChart({ url, title }: { url: string; title: string }): ReactNode {
-  const { spec, why } = useSpec(url, false);
+  const { spec, why } = useChartSpec(url, false);
   return (
     <figure className="page-chart" data-chart={url}>
       {spec ? <Chart title={title} spec={spec} /> : <p role="status">{why || "Loading…"}</p>}

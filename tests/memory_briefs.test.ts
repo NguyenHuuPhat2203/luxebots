@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { Caller, Memory } from "../src/memory/index.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const FEATURE_A = "aaaaaaaa";
 const FEATURE_B = "bbbbbbbb";
@@ -33,7 +33,7 @@ function counts(memory: Memory, id: number): [number, number, number] {
 }
 
 test("test_a_chats_answers_are_briefed_to_the_next_agent_only_with_a_reason", () => {
-  const memory = graph(tmpDir());
+  const memory = graph(temporaryFolder());
   const reason = "no retry loop in the route, use callJson";
   memory.harness.chatAnswered("web:1", 12, false, reason, ["src/api.py", "../outside.py"]);
   memory.harness.chatAnswered("web:1", 12, false, reason, ["src/api.py"]);
@@ -44,7 +44,7 @@ test("test_a_chats_answers_are_briefed_to_the_next_agent_only_with_a_reason", ()
   assert.ok(brief.includes(`chat change #12: rejected: ${reason}`), brief);
   assert.ok(brief.includes("human") && brief.includes("decided"), brief);
   const aChatAnswerWithoutAReasonIsNoFact = (): void => {
-    const memory = graph(tmpDir());
+    const memory = graph(temporaryFolder());
     memory.harness.chatAnswered("web:1", 1, false, "  ", ["src/api.py"]);
     memory.harness.chatAnswered("web:1", 2, true, "", ["src/api.py"]);
     assert.deepEqual(memory.human.list(), []);
@@ -53,7 +53,7 @@ test("test_a_chats_answers_are_briefed_to_the_next_agent_only_with_a_reason", ()
 });
 
 test("test_briefed_facts_count_one_verdict_per_answer_and_a_rejected_one_is_linted", () => {
-  const memory = graph(tmpDir());
+  const memory = graph(temporaryFolder());
   limit(memory);
   const dev = new Caller("developer", { chat: "web:2" });
   memory.agents.briefFiles(dev, ["src/api.py"]);
@@ -71,7 +71,7 @@ test("test_briefed_facts_count_one_verdict_per_answer_and_a_rejected_one_is_lint
   memory.harness.chatAnswered("web:2", 4, false, "", []);
   assert.deepEqual(counts(memory, 1), [4, 1, 1]);
   const aGateAnswerCountsForTheFactsItsTaskWasBriefedWith = (): void => {
-    const memory = graph(tmpDir());
+    const memory = graph(temporaryFolder());
     limit(memory);
     const coder = new Caller("software-engineer", { feature: FEATURE_B, task: "t1" });
     memory.agents.briefFiles(coder, ["src/api.py"]);
@@ -88,7 +88,7 @@ test("test_briefed_facts_count_one_verdict_per_answer_and_a_rejected_one_is_lint
   };
   aGateAnswerCountsForTheFactsItsTaskWasBriefedWith();
   const aFactOftenBriefedAndMostlyRejectedAfterIsALintFinding = (): void => {
-    const memory = graph(tmpDir());
+    const memory = graph(temporaryFolder());
     limit(memory);
     const coder = new Caller("software-engineer", { feature: FEATURE_B, task: "t1" });
     const round = (approved: boolean): void => {
@@ -112,7 +112,7 @@ test("test_briefed_facts_count_one_verdict_per_answer_and_a_rejected_one_is_lint
 });
 
 test("test_a_request_brief_ranks_decisions_and_a_check_retires_the_decisions_it_came_from", () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const memory = graph(tmp);
   memory.agents.remember(DEVELOPER, {
     text: "login session cookies expire; login session cookies are renewed",
@@ -138,8 +138,8 @@ test("test_a_request_brief_ranks_decisions_and_a_check_retires_the_decisions_it_
   assert.ok(lines[1].includes("#2 decision"), brief);
   assert.ok(lines[2].includes("#1 project"), brief);
   const enforcingACheckRetiresTheDecisionsItCameFromWithWhyAndTheReplacement = (): void => {
-    const memory = graph(tmpDir());
-    memory.harness.decided(
+    const memory = graph(temporaryFolder());
+    memory.harness.recordDecision(
       FEATURE_A,
       0,
       { gate: "change", task: "api", approved: false, by: "human", reason: "console.log left" },
@@ -147,7 +147,7 @@ test("test_a_request_brief_ranks_decisions_and_a_check_retires_the_decisions_it_
     );
     memory.harness.chatAnswered("web:1", 12, false, "no console output", ["src/api.py"]);
     memory.harness.chatAnswered("web:1", 13, false, "unrelated", ["src/api.py"]);
-    const replacedBy = memory.harness.steered(
+    const replacedBy = memory.harness.recordRetroChoice(
       "check",
       "console.log left",
       "no-console",

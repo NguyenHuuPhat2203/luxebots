@@ -22,7 +22,7 @@ import {
   removeWorktree,
   resolveBaseRef,
   takeIn,
-  uncommitted,
+  uncommittedCount,
   WorktreeError,
 } from "../repo/worktree.ts";
 import { Lock } from "../std/aio.ts";
@@ -45,7 +45,7 @@ export interface CopiesDependencies {
   repo: string;
   file: string;
   git: Pick<GitConfig, "resolve"> | null;
-  trust: Pick<Trust, "covers">;
+  trust: Pick<Trust, "guardCheckout">;
   title: (chat: string) => string;
   asked: (chat: string) => { text: string; at?: number }[];
   notify: (chat: string, text: string) => Promise<void>;
@@ -71,7 +71,7 @@ interface PushTarget {
   gitHost: Resolved;
 }
 
-type PullRequest = Awaited<ReturnType<Resolved["host"]["createPR"]>>;
+type PullRequest = Awaited<ReturnType<Resolved["host"]["openMergeRequest"]>>;
 
 const FILES_NAMED = 5;
 const DEFAULT_REMOTE = "origin";
@@ -94,7 +94,7 @@ export class Copies {
   constructor(dependencies: CopiesDependencies) {
     this.dependencies = dependencies;
     this.records = readJson<CopyRecord[]>(dependencies.file, []);
-    for (const record of this.records) dependencies.trust.covers(this.dirOf(record));
+    for (const record of this.records) dependencies.trust.guardCheckout(this.dirOf(record));
   }
 
   async can(): Promise<boolean> {
@@ -117,7 +117,7 @@ export class Copies {
       mixed: [],
     };
     this.records.push(record);
-    this.dependencies.trust.covers(this.dirOf(record));
+    this.dependencies.trust.guardCheckout(this.dirOf(record));
     this.save();
   }
 
@@ -137,7 +137,13 @@ export class Copies {
     const record = this.recordOf(chat);
     if (record === null) return null;
     const { branch, pr: pullRequest, host, clash } = record;
-    return { branch, dir: this.dirOf(record), pr: pullRequest, host, clash: [...clash] };
+    return {
+      branch,
+      dir: this.dirOf(record),
+      pr: pullRequest,
+      canRequestMerge: host,
+      clash: [...clash],
+    };
   }
 
   branches(): { branch: string; chat: string }[] {
@@ -252,7 +258,7 @@ export class Copies {
     record.from = await headOf(repo);
     if (record.from === null) throw new WorktreeError("the folder has no commit yet");
     this.save();
-    const left: number = await uncommitted(repo);
+    const left: number = await uncommittedCount(repo);
     const verb: string = left === 1 ? "is" : "are";
     const missing: string =
       left > 0
@@ -284,7 +290,7 @@ export class Copies {
       dir: this.dirOf(record),
       branch: record.branch,
       setup: declared?.setup ?? null,
-      setupTimeoutS: declared?.setupTimeout,
+      setupTimeoutS: declared?.setupTimeoutS,
       signal,
     });
   }
@@ -310,7 +316,7 @@ export class Copies {
       message: this.commitMessage(chat, record),
       auth: gitHost.auth,
     });
-    const open = await gitHost.host.findOpenPR(record.branch, base);
+    const open = await gitHost.host.findOpenMergeRequest(record.branch, base);
     const pullRequest: PullRequest = open ?? (await this.createRequest(target, base));
     record.pr = { ref: pullRequest.ref, url: pullRequest.url };
     record.mixed = [];
@@ -324,7 +330,7 @@ export class Copies {
     const { chat, record, declared, gitHost } = target;
     const { title, asked } = this.dependencies;
     const firstAsked: string = (asked(chat)[0]?.text ?? title(chat)).trim();
-    return gitHost.host.createPR({
+    return gitHost.host.openMergeRequest({
       branch: record.branch,
       base,
       title: redactTokens(subjectOf(title(chat))),

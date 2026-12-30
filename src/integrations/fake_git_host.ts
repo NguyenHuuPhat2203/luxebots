@@ -1,13 +1,13 @@
-import type { FeaturePR, GitProvider } from "../core/wire.ts";
+import type { GitProvider, MergeRequest } from "../core/wire.ts";
 import {
-  type CreatePRInput,
+  type ConnectedHosts,
   type FailedRun,
   type GitHost,
   GitHostError,
   type HostComment,
   type HostIssue,
-  type Hosts,
-  type PRHealth,
+  type MergeRequestHealth,
+  type NewMergeRequest,
   PROVIDER_FACTS,
   prRef,
   stripTrailingSlash,
@@ -22,7 +22,7 @@ interface FakeGitHostOptions {
 
 interface Reply {
   readonly number: number;
-  readonly on: "issue" | "pr";
+  readonly target: "issue" | "pr";
   readonly body: string;
 }
 
@@ -33,18 +33,18 @@ export class FakeGitHost implements GitHost {
   private readonly user: string;
   private readonly gitUrl: string;
   private nextNumber: number = 1;
-  private readonly requests: Map<number, FeaturePR> = new Map();
+  private readonly requests: Map<number, MergeRequest> = new Map();
   private readonly failures: Error[] = [];
   createCalls: number = 0;
-  readonly created: CreatePRInput[] = [];
+  readonly created: NewMergeRequest[] = [];
   private readonly heldComments: HostComment[] = [];
   private readonly writers: Set<string> = new Set();
   private readonly issues: Map<number, HostIssue> = new Map();
   readonly replies: Reply[] = [];
-  private readonly healths: Map<number, PRHealth> = new Map();
+  private readonly healths: Map<number, MergeRequestHealth> = new Map();
   readonly texts: Map<number, string> = new Map();
   commentCalls: number = 0;
-  lastPrs: number[] = [];
+  lastRequestNumbers: number[] = [];
 
   constructor(provider: GitProvider = "gitlab", options: FakeGitHostOptions = {}) {
     this.provider = provider;
@@ -54,7 +54,7 @@ export class FakeGitHost implements GitHost {
     this.gitUrl = options.gitUrl ?? `${this.baseUrl}/${this.projectPath}.git`;
   }
 
-  hosts(): Hosts {
+  hosts(): ConnectedHosts {
     return {
       account: async (): Promise<string> => {
         this.maybeFail();
@@ -74,7 +74,7 @@ export class FakeGitHost implements GitHost {
     if (error) throw error;
   }
 
-  async findOpenPR(branch: string, base: string): Promise<FeaturePR | null> {
+  async findOpenMergeRequest(branch: string, base: string): Promise<MergeRequest | null> {
     this.maybeFail();
     for (const request of this.requests.values()) {
       if (request.state === "open" && request.branch === branch && request.base === base) {
@@ -84,13 +84,13 @@ export class FakeGitHost implements GitHost {
     return null;
   }
 
-  async createPR(input: CreatePRInput): Promise<FeaturePR> {
+  async openMergeRequest(input: NewMergeRequest): Promise<MergeRequest> {
     this.maybeFail();
     this.createCalls++;
     this.created.push(input);
     const number: number = this.nextNumber++;
     const page: string = PROVIDER_FACTS[this.provider].page;
-    const request: FeaturePR = {
+    const request: MergeRequest = {
       provider: this.provider,
       number,
       ref: prRef(this.provider, number),
@@ -115,19 +115,19 @@ export class FakeGitHost implements GitHost {
     this.texts.set(number, text);
   }
 
-  async getPR(number: number): Promise<FeaturePR> {
+  async mergeRequest(number: number): Promise<MergeRequest> {
     this.maybeFail();
-    const request: FeaturePR | undefined = this.requests.get(number);
+    const request: MergeRequest | undefined = this.requests.get(number);
     if (!request) throw new GitHostError(`PR #${number} not found`, 404);
     return { ...request };
   }
 
-  setHealth(number: number, changes: Partial<PRHealth>): void {
+  setHealth(number: number, changes: Partial<MergeRequestHealth>): void {
     this.healths.set(number, healthWith(changes));
   }
 
-  async health(number: number): Promise<PRHealth> {
-    const health: PRHealth = this.healths.get(number) ?? healthWith({});
+  async health(number: number): Promise<MergeRequestHealth> {
+    const health: MergeRequestHealth = this.healths.get(number) ?? healthWith({});
     this.healths.set(number, health);
     return health;
   }
@@ -141,7 +141,7 @@ export class FakeGitHost implements GitHost {
   ): void {
     this.heldComments.push({
       id: `ic:${this.heldComments.length + 1}`,
-      on: "issue",
+      target: "issue",
       author: "alice",
       authorId: 1,
       association: "OWNER",
@@ -167,7 +167,7 @@ export class FakeGitHost implements GitHost {
   async comments(since: string, requestNumbers: readonly number[]): Promise<HostComment[]> {
     this.maybeFail();
     this.commentCalls++;
-    this.lastPrs = [...requestNumbers];
+    this.lastRequestNumbers = [...requestNumbers];
     return this.heldComments
       .filter((comment) => Date.parse(comment.createdAt) >= Date.parse(since))
       .sort((first, second) => Date.parse(first.createdAt) - Date.parse(second.createdAt));
@@ -187,7 +187,7 @@ export class FakeGitHost implements GitHost {
 
   async comment(number: number, target: "issue" | "pr", body: string): Promise<void> {
     this.maybeFail();
-    this.replies.push({ number, on: target, body });
+    this.replies.push({ number, target: target, body });
   }
 
   markMerged(
@@ -203,13 +203,13 @@ export class FakeGitHost implements GitHost {
     this.change(number, { state: "closed" });
   }
 
-  private change(number: number, changes: Partial<FeaturePR>): void {
-    const request: FeaturePR | undefined = this.requests.get(number);
+  private change(number: number, changes: Partial<MergeRequest>): void {
+    const request: MergeRequest | undefined = this.requests.get(number);
     if (!request) throw new Error(`no PR ${number}`);
     this.requests.set(number, { ...request, ...changes });
   }
 }
 
-function healthWith(changes: Partial<PRHealth>): PRHealth {
+function healthWith(changes: Partial<MergeRequestHealth>): MergeRequestHealth {
   return { head: "c0ffee", checks: null, failed: [], conflict: false, unread: "", ...changes };
 }

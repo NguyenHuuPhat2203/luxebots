@@ -11,9 +11,9 @@ interface ZipEntry {
 }
 
 export interface RowSink {
-  wants(): boolean;
+  isWanted(): boolean;
   add(row: string[]): void;
-  pass(wide: number): void;
+  skip(wide: number): void;
 }
 
 type NumberFormatKind = "number" | "date" | "time" | "elapsed";
@@ -256,7 +256,7 @@ export class Workbook {
     this.entries = entries;
   }
 
-  static async with<Result>(
+  static async use<Result>(
     file: string,
     use: (book: Workbook) => Promise<Result>,
   ): Promise<Result> {
@@ -309,12 +309,12 @@ export class Workbook {
   }
 
   private giveRow(sink: RowSink, xml: string, lastCellEnd: number): void {
-    if (sink.wants()) {
+    if (sink.isWanted()) {
       sink.add(this.cells(xml));
       return;
     }
     const reference = xml.lastIndexOf(' r="', lastCellEnd);
-    sink.pass(reference < 0 ? 0 : columnOf(xml.slice(reference + 4, reference + 8)) + 1);
+    sink.skip(reference < 0 ? 0 : columnOf(xml.slice(reference + 4, reference + 8)) + 1);
   }
 
   private async readSharedStrings(): Promise<string[]> {

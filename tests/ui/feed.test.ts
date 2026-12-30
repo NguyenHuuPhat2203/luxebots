@@ -7,19 +7,18 @@ import type {
   SlipMessage,
 } from "../../src/core/wire.ts";
 import {
-  ack,
   agentName,
   applyBatch,
   type BellItem,
   type BellRow,
   type BellTab,
   bellRows,
-  chatView,
   diffStat,
   isBellItem,
   loadHistory,
-  merge,
+  mergeLiveBatch,
   readAcked,
+  readTranscriptView,
   resultInput,
   runLive,
   subagentDone,
@@ -27,6 +26,7 @@ import {
   subagents,
   taskInput,
   turnRunning,
+  withAcked,
   withHistory,
 } from "../../ui/src/feed.ts";
 import type { TraceMessage } from "../../ui/src/types.ts";
@@ -50,10 +50,10 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
   (function mergeGrowsALiveLineAndReplacesItWithTheFinalOne(): void {
     const start = trace("delta", { text: "he", input: { start: true } });
     const more = trace("delta", { text: "llo" });
-    const out = merge([], [start, more]);
+    const out = mergeLiveBatch([], [start, more]);
     assert.equal(out.length, 1);
     assert.equal((out[0] as TraceMessage).text, "hello");
-    const done = merge(out, [trace("text", { text: "hello!", id: 7 })]);
+    const done = mergeLiveBatch(out, [trace("text", { text: "hello!", id: 7 })]);
     assert.deepEqual(
       done.map((m) => [m.type === "trace" && m.kind, m.type === "trace" && m.text]),
       [["text", "hello!"]],
@@ -64,13 +64,16 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
     const tester = trace("delta", { text: "b", role: "quality-assurance", input: { start: true } });
     const live = (task: string, text: string, start = false): TraceMessage =>
       trace("delta", { text, task, ...(start && { input: { start } }) });
-    const two = merge([], [live("api", "a", true), live("db", "b", true), live("api", "2")]);
+    const two = mergeLiveBatch(
+      [],
+      [live("api", "a", true), live("db", "b", true), live("api", "2")],
+    );
     assert.deepEqual(
       two.map((m) => (m.type === "trace" ? m.text : "")),
       ["a2", "b"],
       "two tasks of one role at once",
     );
-    const out = merge([lead], [tester, trace("delta", { text: "2", role: "tech-lead" })]);
+    const out = mergeLiveBatch([lead], [tester, trace("delta", { text: "2", role: "tech-lead" })]);
     assert.deepEqual(
       out.map((m) => m.type === "trace" && m.text),
       ["a2", "b"],
@@ -81,17 +84,17 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
     const second = trace("task", { call: "c1", text: "two" });
     const other = trace("task", { call: "c2", text: "other" });
     assert.deepEqual(
-      merge([first, other], [second]).map((m) => m.type === "trace" && m.text),
+      mergeLiveBatch([first, other], [second]).map((m) => m.type === "trace" && m.text),
       ["two", "other"],
     );
     const r1 = trace("result", { text: "r1", input: { costUsd: 1 } });
     const r2 = trace("result", { text: "r2", input: { costUsd: 2 } });
-    const out = merge([human(1), r1], [r2]);
+    const out = mergeLiveBatch([human(1), r1], [r2]);
     assert.deepEqual(
       out.map((m) => m.type === "trace" && m.text),
       [false, "r2"],
     );
-    assert.equal(merge([r1, human(2)], [r2]).length, 3);
+    assert.equal(mergeLiveBatch([r1, human(2)], [r2]).length, 3);
   })();
   (function withHistoryPutsHistoryBeforeLiveAndKeepsARowOnce(): void {
     const live = [human(3), human(4)];
@@ -127,12 +130,12 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
       [2, 3],
     );
   })();
-  assert.deepEqual(merge([], []), []);
+  assert.deepEqual(mergeLiveBatch([], []), []);
   const was: ChannelMessage[] = [trace("delta", { text: "đ", input: { start: true } })];
-  const grown = merge(was, [trace("delta", { text: "ường" })]);
+  const grown = mergeLiveBatch(was, [trace("delta", { text: "ường" })]);
   assert.equal((was[0] as TraceMessage).text, "đ");
   assert.equal((grown[0] as TraceMessage).text, "đường");
-  const orphan = merge([], [trace("delta", { text: "tail" })]);
+  const orphan = mergeLiveBatch([], [trace("delta", { text: "tail" })]);
   assert.deepEqual(
     orphan.map((m) => (m as TraceMessage).text),
     ["tail"],
@@ -150,12 +153,15 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
     input: { json: true },
   });
   const inner = trace("delta", { text: "inner", parent: "a", input: { start: true } });
-  const streaming = merge([], [call, json, inner, trace("delta", { text: "!", parent: "a" })]);
+  const streaming = mergeLiveBatch(
+    [],
+    [call, json, inner, trace("delta", { text: "!", parent: "a" })],
+  );
   assert.deepEqual(
     streaming.map((m) => (m as TraceMessage).text),
     ['{"command":"ls"}', "inner!"],
   );
-  const settled = merge(streaming, [
+  const settled = mergeLiveBatch(streaming, [
     trace("tool_use", { tool: "Bash", call: "c1", text: "ls", id: 9 }),
   ]);
   assert.deepEqual(
@@ -166,7 +172,7 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
     ],
   );
   const odd: ChannelMessage[] = [{ type: "notify", channel: "", text: "n" }];
-  assert.deepEqual(merge(odd, odd), [odd[0], odd[0]]);
+  assert.deepEqual(mergeLiveBatch(odd, odd), [odd[0], odd[0]]);
   assert.deepEqual(applyBatch(odd, []), odd);
   assert.equal(withHistory([], []).length, 0);
   assert.deepEqual(
@@ -271,7 +277,7 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   id,
   title: "",
   state: "executing",
-  halted: "",
+  stopReason: "",
   waiting: null,
   chat: null,
   costUsd: 0,
@@ -282,7 +288,7 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   tasks: [],
   sessions: {},
   branch: null,
-  pr: null,
+  mergeRequest: null,
   ...extra,
 });
 const line = (
@@ -316,12 +322,12 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
       line(3, "F", "result", { input: { costUsd: 0.1 } }),
       { type: "human", channel: "web:a", text: "and?", id: 5 },
     ];
-    const view = chatView(msgs, [feature("F", { chat: "web:a" })], "web:a");
+    const view = readTranscriptView(msgs, [feature("F", { chat: "web:a" })], "web:a");
     assert.deepEqual(
       view.items.map((m) => ("rows" in m ? `run ${m.fid}` : m.id)),
       [1, "run F", 5],
     );
-    const other = chatView(msgs, [feature("F", { chat: "web:b" })], "web:a");
+    const other = readTranscriptView(msgs, [feature("F", { chat: "web:b" })], "web:a");
     assert.deepEqual(
       other.items.map((m) => ("rows" in m ? "run" : m.id)),
       [1, 5],
@@ -332,7 +338,7 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
       { type: "human", channel: "web:a", text: "go", id: 1 },
       line(9, "F", "text", { text: "hi" }),
     ];
-    const view = chatView(msgs, [feature("F", { chat: "web:a" })], "web:a");
+    const view = readTranscriptView(msgs, [feature("F", { chat: "web:a" })], "web:a");
     assert.deepEqual(
       view.items.map((m) => ("rows" in m ? "run" : m.id)),
       [1, "run"],
@@ -348,7 +354,7 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
     ];
     const live = (list: FeatureSummary[]): Record<string, boolean> =>
       Object.fromEntries(
-        chatView(msgs, list, "web:a")
+        readTranscriptView(msgs, list, "web:a")
           .items.flatMap((m) => ("rows" in m ? [m] : []))
           .map((r) => [`${r.fid}/${r.role}`, r.live]),
       );
@@ -377,7 +383,7 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
     ];
     const ends = (list: FeatureSummary[]): Record<string, boolean> =>
       Object.fromEntries(
-        chatView(msgs, list, "web:a")
+        readTranscriptView(msgs, list, "web:a")
           .items.flatMap((m) => ("rows" in m ? [m] : []))
           .map((r) => [r.fid, r.done]),
       );
@@ -405,16 +411,16 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
     line(6, "F", "text", { text: "b", task: "model" }),
     trace("text", { channel: "F", id: undefined, text: "no id" }),
   ];
-  const mixedView = chatView(mixed, [feature("F", { chat: "web:a" })], "web:a");
+  const mixedView = readTranscriptView(mixed, [feature("F", { chat: "web:a" })], "web:a");
   const runs = mixedView.items.flatMap((m) => ("rows" in m ? [m] : []));
   assert.deepEqual(
     runs.map((r) => r.rows.map((x) => x.text)),
     [["a"], ["b"], ["no id"]],
   );
   assert.equal(mixedView.items.at(-1) === runs[2], true);
-  assert.deepEqual(chatView([], [], "web:a").items, []);
+  assert.deepEqual(readTranscriptView([], [], "web:a").items, []);
   assert.deepEqual(
-    chatView(mixed, [], "web:a").items.map((m) => ("rows" in m ? "run" : m.id)),
+    readTranscriptView(mixed, [], "web:a").items.map((m) => ("rows" in m ? "run" : m.id)),
     [1],
   );
 });
@@ -425,7 +431,7 @@ test("test_the_chat_view_reads_its_gate_texts_its_turn_and_whether_the_developer
       asking(1, "F", "plan", "the plan\n\nMemory (kept if you approve):\n- a fact"),
       asking(2, "G", "plan", "not mine"),
     ];
-    const view = chatView(
+    const view = readTranscriptView(
       msgs,
       [feature("F", { chat: "web:a" }), feature("G", { chat: "web:b" })],
       "web:a",
@@ -442,7 +448,7 @@ test("test_the_chat_view_reads_its_gate_texts_its_turn_and_whether_the_developer
       line(4, "", "tool_use", { tool: "Read", call: "r" }),
       line(5, "", "result", { input: { costUsd: 1 } }),
     ];
-    const view = chatView(msgs, [], "");
+    const view = readTranscriptView(msgs, [], "");
     assert.deepEqual(
       view.turnCalls.map((c) => c.call),
       ["new"],
@@ -450,11 +456,11 @@ test("test_the_chat_view_reads_its_gate_texts_its_turn_and_whether_the_developer
     assert.equal(view.turnResult?.id, 5);
   })();
   (function chatViewSaysTheDeveloperIsBusyWhileItStreamsOrASubagentRuns(): void {
-    const streaming = chatView([line(1, "", "delta", { text: "x" })], [], "");
+    const streaming = readTranscriptView([line(1, "", "delta", { text: "x" })], [], "");
     assert.equal(streaming.leadBusy, true);
-    const quiet = chatView([line(1, "", "text", { text: "x" })], [], "");
+    const quiet = readTranscriptView([line(1, "", "text", { text: "x" })], [], "");
     assert.equal(quiet.leadBusy, false);
-    const running = chatView(
+    const running = readTranscriptView(
       [
         line(1, "", "tool_use", { tool: "Agent", call: "c", input: { subagent_type: "review" } }),
         line(2, "", "text", { text: "x" }),
@@ -570,14 +576,14 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
   (function bellRowsSortGatesRequestsStoppedFeaturesAndNotesIntoTabs(): void {
     const features = [
       feature("g1", { waiting: { gate: "plan", taskId: null }, title: "A plan", chat: "web:c1" }),
-      feature("h1", { state: "halted", halted: "quota", title: "Stuck", chat: "web:c2" }),
-      feature("h2", { state: "halted", halted: "tests", chat: null }),
+      feature("h1", { state: "halted", stopReason: "quota", title: "Stuck", chat: "web:c2" }),
+      feature("h2", { state: "halted", stopReason: "tests", chat: null }),
       feature("d1", { state: "deployed", title: "Shipped", costUsd: 1.234, chat: "web:c3" }),
     ];
     const notes = [note(1, 100), note(2, 200, "Digest\n • 3 mails"), note(3, 300)];
-    const conns = { telegram: bot([{ id: "7", name: "Eve", text: "hi", at: 50 }]) };
+    const connections = { telegram: bot([{ id: "7", name: "Eve", text: "hi", at: 50 }]) };
     const slips = [waiting("g1", "plan", null)];
-    const rows = bellRows({ features, slips, notes, conns, seen: 150, acked: ["h2"] });
+    const rows = bellRows({ features, slips, notes, connections, seen: 150, acked: ["h2"] });
     assert.deepEqual(keys(rows, "need"), [
       ["g1|gate:plan:", true],
       ["r:telegram:7", true],
@@ -626,7 +632,7 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
       features: [feature("f", { title: "T", waiting: { gate: "change", taskId: "t1" } })],
       slips: [waiting("f", "change", "t1")],
       notes: [],
-      conns: null,
+      connections: null,
       seen: 0,
       acked: [],
     });
@@ -635,7 +641,7 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
       features: [],
       slips: [],
       notes: [],
-      conns: null,
+      connections: null,
       seen: 0,
       acked: [],
     });
@@ -649,7 +655,13 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
       at: 400,
       watchdog: "blocker",
     };
-    const all = { features: [], slips: [], notes: [note(1, 100), blocker], conns: null, seen: 0 };
+    const all = {
+      features: [],
+      slips: [],
+      notes: [note(1, 100), blocker],
+      connections: null,
+      seen: 0,
+    };
     const open = bellRows({ ...all, acked: [] });
     assert.deepEqual(keys(open, "need"), [["w9", true]]);
     assert.deepEqual(keys(open, "info"), [["n1", true]]);
@@ -670,7 +682,14 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
     const features = Array.from({ length: 12 }, (_, i) =>
       feature(`d${i + 1}`, { state: "deployed", title: `T${i + 1}` }),
     );
-    const done = bellRows({ features, slips: [], notes, conns: null, seen: 100, acked: [] }).done;
+    const done = bellRows({
+      features,
+      slips: [],
+      notes,
+      connections: null,
+      seen: 100,
+      acked: [],
+    }).done;
     assert.deepEqual(
       done.map((r) => r.key),
       [
@@ -680,8 +699,15 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
     );
   })();
   (function aDeclinedFeatureIsOverButNoFailureSoTheBellDoesNotListIt(): void {
-    const features = [feature("n1", { state: "declined", halted: "not now", title: "No" })];
-    const rows = bellRows({ features, slips: [], notes: [], conns: null, seen: 0, acked: [] });
+    const features = [feature("n1", { state: "declined", stopReason: "not now", title: "No" })];
+    const rows = bellRows({
+      features,
+      slips: [],
+      notes: [],
+      connections: null,
+      seen: 0,
+      acked: [],
+    });
     assert.deepEqual(rows, { need: [], info: [], done: [] });
     const run = { key: "k", fid: "n1", role: "qa", rows: [], at: 0, live: false, done: false };
     assert.equal(runLive(run, features[0]), false);
@@ -702,10 +728,10 @@ test("test_the_acked_list_is_read_safely_and_grows_by_one_up_to_its_cap", () => 
     assert.equal(kept.at(-1), "f249");
   })();
   (function ackAddsAnIdAsTheNewestOnceAndNeverGrowsPastTheCap(): void {
-    assert.deepEqual(ack(["a", "b"], "c"), ["a", "b", "c"]);
-    assert.deepEqual(ack(["a", "b", "c"], "a"), ["b", "c", "a"]);
+    assert.deepEqual(withAcked(["a", "b"], "c"), ["a", "b", "c"]);
+    assert.deepEqual(withAcked(["a", "b", "c"], "a"), ["b", "c", "a"]);
     const full = Array.from({ length: 100 }, (_, i) => `f${i}`);
-    const next = ack(full, "new");
+    const next = withAcked(full, "new");
     assert.equal(next.length, 100);
     assert.equal(next[0], "f1");
     assert.equal(next.at(-1), "new");

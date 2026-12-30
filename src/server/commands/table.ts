@@ -165,7 +165,7 @@ export const COMMANDS: readonly CommandRow[] = [
 
 export const HELP: string = `commands: ${COMMANDS.map(([name, args, about]) => `${name}${args && ` ${args}`} (${about})`).join(", ")}`;
 
-export const ADMIN: readonly string[] = [
+export const ADMIN_COMMANDS: readonly string[] = [
   "/login",
   "/logout",
   "/status",
@@ -178,7 +178,7 @@ export const ADMIN: readonly string[] = [
   "/autoresearch",
 ];
 
-export const ROUTE: string = "type it in the web UI";
+export const TYPE_IN_WEB_UI: string = "type it in the web UI";
 
 interface SaidLine {
   readonly said: string;

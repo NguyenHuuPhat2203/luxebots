@@ -12,7 +12,7 @@ import { Settings } from "../src/core/settings.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
-import { lobbyDeps, newLobby, tmpDir } from "./support/helpers.ts";
+import { lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
 
 function agentDir(root: string, name: string, meta: string | null): void {
   const dir = path.join(root, name);
@@ -23,7 +23,7 @@ function agentDir(root: string, name: string, meta: string | null): void {
 
 test("test_agents_are_loaded_from_their_folders_in_python_sort_order_and_a_broken_one_is_skipped_and_described", () => {
   {
-    const roster = new Roster(tmpDir());
+    const roster = new Roster(temporaryFolder());
     const before = roster.persona(Role.SOFTWARE_ENGINEER);
     const dst = roster.copyTemplate("software-engineer");
     assert.ok(existsSync(path.join(dst, "SOUL.md")) && existsSync(path.join(dst, "BEHAVIOR.md")));
@@ -38,7 +38,7 @@ test("test_agents_are_loaded_from_their_folders_in_python_sort_order_and_a_broke
   }
 
   {
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     for (const folder of ["b", "A", "a2", "C"]) {
       mkdirSync(path.join(dir, folder));
       writeFileSync(path.join(dir, folder, "SOUL.md"), `You are ${folder}.`, "utf-8");
@@ -51,7 +51,7 @@ test("test_agents_are_loaded_from_their_folders_in_python_sort_order_and_a_broke
   }
 
   {
-    const root = tmpDir();
+    const root = temporaryFolder();
     agentDir(root, "good", '{"department": "billing"}');
     agentDir(root, "comma", '{"department": "x",}');
     agentDir(root, "stranger", '{"role": "wizard"}');
@@ -92,7 +92,7 @@ async function routerRequest(roster: Roster): Promise<BrainRequest> {
   );
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const settings = new Settings(path.join(tmpDir(), "settings.json"));
+  const settings = new Settings(path.join(temporaryFolder(), "settings.json"));
   settings.setFlows(true);
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { roster, settings });
   const lobby = newLobby(orch, brain, sessions, human, {
@@ -126,13 +126,13 @@ const routed = (structured: unknown): BrainResult =>
 
 test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_agents_come_from_files", async () => {
   {
-    const roster = new Roster(path.join(tmpDir(), "agents"));
+    const roster = new Roster(path.join(temporaryFolder(), "agents"));
     const copy = roster.copyTemplate(Role.ROUTER);
     writeFileSync(path.join(copy, "SOUL.md"), "You are the custom front desk.", "utf-8");
     const mine = await routerRequest(roster);
     assert.ok(mine.systemPrompt.startsWith("You are the custom front desk."), mine.systemPrompt);
 
-    const plain = await routerRequest(new Roster(path.join(tmpDir(), "agents")));
+    const plain = await routerRequest(new Roster(path.join(temporaryFolder(), "agents")));
     assert.deepEqual(mine.outputSchema, plain.outputSchema);
     const rules = (system: string): string => system.slice(system.indexOf(" Departments:"));
     assert.equal(rules(mine.systemPrompt), rules(plain.systemPrompt));
@@ -140,14 +140,14 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
   }
 
   {
-    const request = await routerRequest(new Roster(path.join(tmpDir(), "agents")));
+    const request = await routerRequest(new Roster(path.join(temporaryFolder(), "agents")));
     assert.ok(request.systemPrompt.startsWith(promptFor(Role.ROUTER)));
     assert.equal(request.claudeCode, false);
     assert.deepEqual(request.tools, []);
   }
 
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const write = (relative: string, text: string): void => {
       mkdirSync(path.dirname(path.join(tmp, relative)), { recursive: true });
       writeFileSync(path.join(tmp, relative), text, "utf-8");
@@ -179,7 +179,7 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
       sessions,
       new FakeChatHumans(),
       {},
-      { ...lobbyDeps(), roster },
+      { ...lobbyDependencies(), roster },
     );
 
     await orch.startFeature("r");
@@ -193,7 +193,7 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
   }
 
   {
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     mkdirSync(path.join(dir, "hr"));
     writeFileSync(path.join(dir, "hr", "SOUL.md"), "You are HR.", "utf-8");
     writeFileSync(
@@ -221,10 +221,10 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
       sessions,
       human,
       {},
-      { ...lobbyDeps(), roster },
+      { ...lobbyDependencies(), roster },
     );
     const lobby = newLobby(orch, brain, sessions, human, {
-      ...lobbyDeps(),
+      ...lobbyDependencies(),
       roster,
     });
 
@@ -257,7 +257,7 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
 });
 
 test("test_every_way_an_agent_json_can_be_wrong_skips_its_folder_with_a_reason_and_a_folder_without_persona_is_ignored", () => {
-  const root = path.join(tmpDir(), "agents");
+  const root = path.join(temporaryFolder(), "agents");
   const describe = (): string => new Roster(root).describe();
   assert.match(describe(), /no custom agents yet; or add .*\/<name>\/SOUL\.md \(\+ agent\.json\)$/);
   agentDir(root, "array", "[1]");

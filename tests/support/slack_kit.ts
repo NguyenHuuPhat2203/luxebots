@@ -7,9 +7,16 @@ import { SlackError } from "../../src/integrations/slack_bot.ts";
 import { OWNER_ANSWERS } from "../../src/server/chat_apps/chat_bridge.ts";
 import type { Hub } from "../../src/server/chat_apps/hub.ts";
 import type { Project } from "../../src/server/project.ts";
-import { type Handle, sleep, spawn } from "../../src/std/aio.ts";
-import { OperatingSystemError } from "../../src/std/compat.ts";
-import { fakeHub, type Json, personalApp, tmpDir, whenAborted, writeBotFile } from "./helpers.ts";
+import { sleep, startTask, type TaskHandle } from "../../src/std/aio.ts";
+import { SystemFailureError } from "../../src/std/compat.ts";
+import {
+  fakeHub,
+  type Json,
+  personalApp,
+  temporaryFolder,
+  whenAborted,
+  writeBotFile,
+} from "./helpers.ts";
 import { SlackProbe } from "./probes.ts";
 import { ROUTE, result } from "./scripts.ts";
 
@@ -25,7 +32,7 @@ export const TOKENS: string = "xapp-1-A0APP-good xoxb-1-good";
 export const MEMBER: string = "U0MEMBER1";
 export const MEMBER_DM: string = "D0MEM";
 export const OWNER_ONLY: string = OWNER_ANSWERS;
-export const CHAN: string = "C0CHAN1";
+export const WORK_CHANNEL: string = "C0CHAN1";
 export const GUEST: string = "U0GUEST9";
 export const MENTION: string = "<@U0BOT> how does auth work?";
 
@@ -33,8 +40,8 @@ const FOLLOWERS_TAKE_MS: number = 50;
 const SLACK_TIMESTAMP_FIELD = "ts";
 const CALLS_TO = "to";
 
-function slackRefusal(code: string): OperatingSystemError {
-  return new OperatingSystemError(`Slack answered ${code}`);
+function slackRefusal(code: string): SystemFailureError {
+  return new SystemFailureError(`Slack answered ${code}`);
 }
 
 function codedRefusal(code: string): SlackError {
@@ -161,7 +168,7 @@ export class FakeWeb implements WebApi {
   }
 }
 
-export interface Session extends SocketApi {
+export interface FakeSocketSession extends SocketApi {
   error: string;
 }
 
@@ -170,14 +177,17 @@ export class FakeSocket {
   closed: number = 0;
   appTokens: string[] = [];
   feed: ((type: string, payload: Json) => Json | undefined) | null = null;
-  last: Session | null = null;
+  last: FakeSocketSession | null = null;
   failWith: string = "";
 
-  make = (token: string, onEvent: (type: string, payload: Json) => Json | undefined): Session => {
+  make = (
+    token: string,
+    onEvent: (type: string, payload: Json) => Json | undefined,
+  ): FakeSocketSession => {
     this.made++;
     this.appTokens.push(token);
     this.feed = onEvent;
-    const session: Session = {
+    const session: FakeSocketSession = {
       error: "",
       run: async (signal: AbortSignal) => {
         if (this.failWith) {
@@ -249,7 +259,7 @@ export function repoProject(dir: string, brain: FakeBrain): Project {
   return personalApp(dir, brain).project;
 }
 
-export const press = (action_id: string, extra: Json = {}): Json => ({
+export const buttonClick = (action_id: string, extra: Json = {}): Json => ({
   type: "block_actions",
   user: { id: OWNER_ID },
   trigger_id: "trig",
@@ -295,11 +305,11 @@ export const slipsOf = (web: FakeWeb): SentSlip[] =>
       })),
     }));
 
-export function lending(project: Project, turns: Handle<void>[]): unknown[] {
+export function answerSayWith(project: Project, turns: TaskHandle<void>[]): unknown[] {
   const seats: unknown[] = [];
   mock.method(project.lobby, "say", (_text: string, options?: { seat?: string }) => {
     seats.push(options?.seat ?? null);
-    return turns.shift() ?? spawn(async () => {});
+    return turns.shift() ?? startTask(async () => {});
   });
   return seats;
 }
@@ -313,21 +323,21 @@ export const channelSays = (
   event: {
     type,
     channel_type: "channel",
-    channel: CHAN,
+    channel: WORK_CHANNEL,
     user: GUEST,
     ts: timestamp,
     text,
     ...(thread_ts ? { thread_ts } : {}),
   },
 });
-export const threadOf = (timestamp: string): string => `slack:${CHAN}:${timestamp}`;
+export const threadOf = (timestamp: string): string => `slack:${WORK_CHANNEL}:${timestamp}`;
 export const THREAD: string = threadOf("2100.1");
 
 export function guestChannel(
   answers: string[],
   options: SlackBridgeOptions = {},
 ): [Project, SlackProbe, FakeWeb] {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const brain = new FakeBrain(
     ...answers.flatMap((answer, turn) => [
       result(`s-r${turn}`, "", ROUTE),
@@ -341,6 +351,6 @@ export function guestChannel(
 }
 
 export async function answered(slackBridge: SlackProbe, chat: string): Promise<void> {
-  await slackBridge.peek(chat)?.turn?.promise;
+  await slackBridge.outboxIfAny(chat)?.turn?.promise;
   await settle(slackBridge);
 }

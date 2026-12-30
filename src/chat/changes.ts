@@ -10,7 +10,7 @@ import type {
   SlipMessage,
 } from "../core/wire.ts";
 import * as checks from "../repo/checks.ts";
-import { endingsText, Undo } from "../repo/undo.ts";
+import { endingsText, TaskUndo } from "../repo/undo.ts";
 import { isDir, unixNow } from "../std/compat.ts";
 import { changeSlip } from "./change_slip.ts";
 import {
@@ -24,9 +24,9 @@ import { type ShellFile, ShellWindows } from "./shell_windows.ts";
 
 export type { ChatChange } from "./change_store.ts";
 
-export interface Slips {
+export interface ChangeSlipSink {
   slip(chat: string, kind: "change", key: string, text: string, data: ChangeData): void;
-  settle(chat: string, kind: "change", key: string, approved: boolean | null): void;
+  slipClosed(chat: string, kind: "change", key: string, approved: boolean | null): void;
   notify(chat: string, text: string): Promise<void>;
 }
 
@@ -84,14 +84,14 @@ type TurnEnd = "done" | "stopped" | "failed";
 
 const CHECK_OUTPUT_TAIL_CHARS = 300;
 const CHAT_KEEPS_GATE = true;
-export const MAX_DIFF = 2000;
+export const MAX_DIFF_LINES = 2000;
 export const changeKey = (id: number): string => `change:${id}`;
 
 export class Changes {
   private readonly store: ChangeStore;
   private readonly stateDir: string;
   private readonly repoDir: string;
-  private readonly host: Slips;
+  private readonly host: ChangeSlipSink;
   private readonly memory: ChangeMemory | null;
   private readonly places: Places | null;
   private readonly data: DataFiles | null;
@@ -104,7 +104,7 @@ export class Changes {
     databaseFile: string,
     stateDir: string,
     repoDir: string,
-    host: Slips,
+    host: ChangeSlipSink,
     memory: ChangeMemory | null = null,
     places: Places | null = null,
     data: DataFiles | null = null,
@@ -138,11 +138,11 @@ export class Changes {
       .map((change) => this.slipMessage(change));
   }
 
-  noting(others: (chat: string, files: string[]) => string[]): void {
+  onSlipNotes(others: (chat: string, files: string[]) => string[]): void {
     this.slipNotesFromOtherJobs = others;
   }
 
-  asking(chat: string): string | null {
+  slipKeyOf(chat: string): string | null {
     const change = this.open.get(chat);
     return change?.isAsked ? changeKey(change.record.id) : null;
   }
@@ -151,7 +151,7 @@ export class Changes {
     return this.open.get(chat)?.undo.changed() ?? [];
   }
 
-  held(): { chat: string; id: number; cwd: string; files: string[] }[] {
+  heldFiles(): { chat: string; id: number; cwd: string; files: string[] }[] {
     return [...this.open.values()].map((change) => ({
       chat: change.record.chat,
       id: change.record.id,
@@ -186,17 +186,17 @@ export class Changes {
     if (change === undefined || !change.undo.changed().includes(file)) return null;
     const patch = change.undo.patch(file);
     if (patch === null) return null;
-    const isTruncated: boolean = patch.lines.length > MAX_DIFF;
+    const isTruncated: boolean = patch.lines.length > MAX_DIFF_LINES;
     return {
       file,
-      diff: (isTruncated ? patch.lines.slice(0, MAX_DIFF) : patch.lines).join("\n"),
+      diff: (isTruncated ? patch.lines.slice(0, MAX_DIFF_LINES) : patch.lines).join("\n"),
       binary: patch.binary,
       truncated: isTruncated,
       endings: endingsText(patch.endings),
     };
   }
 
-  begin(chat: string, isHeld: boolean = false): void {
+  turnBegan(chat: string, isHeld: boolean = false): void {
     const turn = this.runningTurns.get(chat);
     if (turn !== undefined) {
       turn.depth += 1;
@@ -211,7 +211,7 @@ export class Changes {
     }
   }
 
-  keep(chat: string, file: string): void {
+  beforeWrite(chat: string, file: string): void {
     const added: string[] = this.keepFiles(chat, [{ file }]);
     this.shellWindows.noteKeptByFileTool(chat, added);
   }
@@ -261,7 +261,7 @@ export class Changes {
     this.store.save(change.record);
   }
 
-  async end(chat: string, ended: TurnEnd): Promise<void> {
+  async turnEnded(chat: string, ended: TurnEnd): Promise<void> {
     await this.finishTurn(chat, ended);
     await this.shellWindows.settle(chat);
   }
@@ -395,14 +395,17 @@ export class Changes {
     const verdict: ReturnType<typeof selfPass> = selfPass({
       changed: true,
       results: change.currentCheckResults() ?? [],
-      auto: (declared?.autoApproveChange ?? false) && !turn.isHeld,
+      autoApprove: (declared?.autoApproveChange ?? false) && !turn.isHeld,
       keepsGate: CHAT_KEEPS_GATE,
       held: record.held,
     });
     if (verdict.pass) {
       change.undo.drop();
-      this.close({ change, state: "auto", closer: "checks", reason: verdict.why });
-      await this.host.notify(record.chat, `change #${record.id}: ${verdict.why}; kept on its own`);
+      this.close({ change, state: "auto", closer: "checks", reason: verdict.reason });
+      await this.host.notify(
+        record.chat,
+        `change #${record.id}: ${verdict.reason}; kept on its own`,
+      );
       return;
     }
     change.endNote = ended === "done" ? "" : `the turn ${ended} before it was over`;
@@ -418,7 +421,7 @@ export class Changes {
   }
 
   private withdrawSlip(change: OpenChange, approved: boolean | null): void {
-    this.host.settle(change.record.chat, "change", changeKey(change.record.id), approved);
+    this.host.slipClosed(change.record.chat, "change", changeKey(change.record.id), approved);
   }
 
   private seal(change: OpenChange): void {
@@ -480,10 +483,10 @@ export class Changes {
     return change;
   }
 
-  private undoOf(record: ChatChange): Undo {
+  private undoOf(record: ChatChange): TaskUndo {
     const chatFolder = `chat-${slugOf(record.chat) || "web"}`;
     const folder: string = path.join(this.stateDir, "undo", chatFolder, String(record.id));
-    return new Undo(folder, this.folderOf(record.chat));
+    return new TaskUndo(folder, this.folderOf(record.chat));
   }
 
   private close({ change, state, closer, reason }: Decision): void {

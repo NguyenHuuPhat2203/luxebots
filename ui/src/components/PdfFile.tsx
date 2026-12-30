@@ -27,8 +27,8 @@ import "../styles/pdf.css";
 
 const NO_SIZES: readonly PageSize[] = [];
 
-export type PdfChat = PdfChatState & {
-  msgs: readonly ChannelMessage[];
+export type PdfChatPort = PdfChatState & {
+  messages: readonly ChannelMessage[];
   queue: QueueView | undefined;
   runs: boolean;
   ask: (text: string, images: Pic[], about: PdfSpot) => Promise<string>;
@@ -39,9 +39,9 @@ export type PdfChat = PdfChatState & {
 type PdfFileProps = {
   chat: string;
   file: string;
-  at: Spot | null;
+  openedAt: Spot | null;
   subscribe: (listener: (message: ChannelMessage) => void) => () => void;
-  talk: PdfChat;
+  talk: PdfChatPort;
 };
 
 type KeysOptions = {
@@ -86,7 +86,7 @@ type PdfTab = {
 };
 
 function usePdfTab(props: PdfFileProps, host: HTMLDivElement | null): PdfTab {
-  const { chat, file, at: wantedSpot, subscribe, talk } = props;
+  const { chat, file, openedAt: wantedSpot, subscribe, talk } = props;
   const place = useReadingPlace(`${chat}|${file}`);
   const { open, setOpen, readingPosition } = place;
   const loaded = usePdfDocument({ chat, file, subscribe });

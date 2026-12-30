@@ -35,7 +35,7 @@ import {
 
 export const ZOOM_STEP = 1.4;
 
-export type StageEdit = {
+export type MarkEdit = {
   pen: Pen | null;
   marks: readonly FigureMark[];
   onMarks: (marks: FigureMark[], group?: string) => void;
@@ -45,7 +45,7 @@ export type StageEdit = {
   onSpot: (() => void) | null;
 };
 
-const DEFAULT_IMAGE_SIZE: Size = { w: 300, h: 150 };
+const DEFAULT_IMAGE_SIZE: Size = { width: 300, height: 150 };
 const NOTE_ID_PREFIX = "note-";
 const UNSIZED_LONG_SIDE_PX = 2000;
 const PAPER_COLOUR = "#fff";
@@ -55,8 +55,8 @@ const TEXT_HALO_RATIO = 5;
 const PART_CORNER_RADIUS = 5;
 
 const naturalSizeOf = (image: HTMLImageElement): Size => ({
-  w: image.naturalWidth || DEFAULT_IMAGE_SIZE.w,
-  h: image.naturalHeight || DEFAULT_IMAGE_SIZE.h,
+  width: image.naturalWidth || DEFAULT_IMAGE_SIZE.width,
+  height: image.naturalHeight || DEFAULT_IMAGE_SIZE.height,
 });
 
 const PAN_KEYS: Record<string, { x: number; y: number }> = {
@@ -89,20 +89,20 @@ function zoomKeys(view: View, setLook: SetLook): (event: ReactKeyboardEvent) => 
 }
 
 type FigureStageProps = {
-  f: FigureVersion;
-  src: string | null;
+  figure: FigureVersion;
+  source: string | null;
   why?: string;
   look: Look;
   setLook: SetLook;
   notes: readonly FigureNote[];
   onSpot: ((spot: Spot) => void) | null;
   zoomOn: RefObject<HTMLDivElement | null> | null;
-  edit?: StageEdit;
+  edit?: MarkEdit;
   onFix?: (why: string) => void;
 };
 
 export default function FigureStage(props: FigureStageProps): ReactNode {
-  const { f: figure, src, why = "", look, setLook, notes, onSpot, zoomOn, edit, onFix } = props;
+  const { figure, source, why = "", look, setLook, notes, onSpot, zoomOn, edit, onFix } = props;
   const host = useRef<HTMLDivElement>(null);
   const frame = useFrameSize(host);
   const [picture, setPicture] = useState<Size | null>(null);
@@ -110,7 +110,7 @@ export default function FigureStage(props: FigureStageProps): ReactNode {
   const gesture = useMarkGesture({ host, view, setLook, edit, onSpot });
   useZoomEvents({ host, zoomOn, frame, picture, setLook });
   const isPicture = figure.kind === "image" || figure.kind === "diagram";
-  if (!isPicture || src === null)
+  if (!isPicture || source === null)
     return (
       <div className="cv-stage" ref={host}>
         <Undrawn figure={figure} why={why} onFix={onFix} />
@@ -135,7 +135,7 @@ export default function FigureStage(props: FigureStageProps): ReactNode {
       data-pen={edit?.pen ?? undefined}
     >
       <img
-        src={src}
+        src={source}
         alt={figure.title}
         draggable={false}
         style={size}
@@ -208,7 +208,7 @@ const marksShown = (
     : marks;
 
 type MarkLayerProps = {
-  edit: StageEdit;
+  edit: MarkEdit;
   preview: Preview | null;
   picture: Size;
   style: CSSProperties;
@@ -218,7 +218,7 @@ function MarkLayer({ edit, preview, picture, style }: MarkLayerProps): ReactNode
   return (
     <svg
       className="cv-over"
-      viewBox={`0 0 ${picture.w} ${picture.h}`}
+      viewBox={`0 0 ${picture.width} ${picture.height}`}
       style={style}
       aria-hidden="true"
     >
@@ -277,15 +277,19 @@ function DrawnText({ mark, picture }: { mark: TextMark; picture: Size }): ReactN
   const font = fontOf(picture);
   return (
     <text
-      x={mark.x * picture.w}
-      y={mark.y * picture.h}
+      x={mark.x * picture.width}
+      y={mark.y * picture.height}
       fill={mark.c}
       fontSize={font}
       strokeWidth={font / TEXT_HALO_RATIO}
     >
       {placed(mark.t.split("\n")).map(
         ({ place, item }, index: number): ReactNode => (
-          <tspan key={place} x={mark.x * picture.w} dy={index === 0 ? 0 : font * TEXT_LINE_HEIGHT}>
+          <tspan
+            key={place}
+            x={mark.x * picture.width}
+            dy={index === 0 ? 0 : font * TEXT_LINE_HEIGHT}
+          >
             {item || " "}
           </tspan>
         ),
@@ -308,16 +312,16 @@ function DrawnMark({ mark, picture }: { mark: FigureMark; picture: Size }): Reac
 function flattenedSize(image: HTMLImageElement, source: string): Size {
   const natural = naturalSizeOf(image);
   const scale = /\.svg(&|$)/i.test(source)
-    ? UNSIZED_LONG_SIDE_PX / Math.max(natural.w, natural.h)
+    ? UNSIZED_LONG_SIDE_PX / Math.max(natural.width, natural.height)
     : 1;
-  return { w: Math.round(natural.w * scale), h: Math.round(natural.h * scale) };
+  return { width: Math.round(natural.width * scale), height: Math.round(natural.height * scale) };
 }
 
 function paintText(context: CanvasRenderingContext2D, mark: TextMark, size: Size): void {
   const font = fontOf(size);
   mark.t.split("\n").forEach((line: string, index: number): void => {
-    const x = mark.x * size.w;
-    const y = mark.y * size.h + index * font * TEXT_LINE_HEIGHT;
+    const x = mark.x * size.width;
+    const y = mark.y * size.height + index * font * TEXT_LINE_HEIGHT;
     context.lineWidth = font / TEXT_HALO_RATIO;
     context.strokeStyle = PAPER_COLOUR;
     context.strokeText(line, x, y);
@@ -342,7 +346,7 @@ function paintMarks(
   }
 }
 
-export async function flatten(
+export async function flattenMarks(
   src: string,
   marks: readonly FigureMark[],
 ): Promise<{ mediaType: "image/png" | "image/jpeg"; data: string }> {
@@ -351,12 +355,12 @@ export async function flatten(
   await image.decode();
   const size = flattenedSize(image, src);
   const canvas = document.createElement("canvas");
-  Object.assign(canvas, { width: size.w, height: size.h });
+  Object.assign(canvas, { width: size.width, height: size.height });
   const context = canvas.getContext("2d");
   if (!context) throw new Error("no canvas");
   context.fillStyle = PAPER_COLOUR;
-  context.fillRect(0, 0, size.w, size.h);
-  context.drawImage(image, 0, 0, size.w, size.h);
+  context.fillRect(0, 0, size.width, size.height);
+  context.drawImage(image, 0, 0, size.width, size.height);
   paintMarks(context, marks, size);
   const mediaType = /\.jpe?g(&|$)/i.test(src) ? "image/jpeg" : "image/png";
   const url = canvas.toDataURL(mediaType, JPEG_QUALITY);

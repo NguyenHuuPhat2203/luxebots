@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connect, deliver, type Post, post } from "../src/integrations/slack.ts";
-import { InvalidValueError, OperatingSystemError } from "../src/std/compat.ts";
+import { connect, deliver, type Post, postNote } from "../src/integrations/slack.ts";
+import { InvalidValueError, SystemFailureError } from "../src/std/compat.ts";
 
 const URL = "https://hooks.slack.com/services/T0/B0/SECRET";
 
@@ -20,7 +20,7 @@ test("test_post_escapes_the_control_characters_and_reports_a_network_error_or_sl
     ["plain", "plain"],
   ];
   for (const [text, want] of ESCAPED) {
-    await post(URL, text, fetchFn);
+    await postNote(URL, text, fetchFn);
     assert.deepEqual(sent.at(-1), { text: want }, JSON.stringify(text));
   }
 
@@ -29,8 +29,8 @@ test("test_post_escapes_the_control_characters_and_reports_a_network_error_or_sl
       cause: new Error("getaddrinfo ENOTFOUND hooks.slack.com"),
     });
   }) as unknown as typeof fetch;
-  await assert.rejects(post(URL, "hi", down), (error) => {
-    assert.ok(error instanceof OperatingSystemError);
+  await assert.rejects(postNote(URL, "hi", down), (error) => {
+    assert.ok(error instanceof SystemFailureError);
     assert.equal(error.message, "Slack unreachable: getaddrinfo ENOTFOUND hooks.slack.com");
     assert.ok(!error.message.includes("SECRET"), error.message);
     return true;
@@ -38,7 +38,7 @@ test("test_post_escapes_the_control_characters_and_reports_a_network_error_or_sl
 
   const refused = (async () =>
     new Response("channel_not_found", { status: 404 })) as unknown as typeof fetch;
-  await assert.rejects(post(URL, "hi", refused), /Slack answered 404 channel_not_found/);
+  await assert.rejects(postNote(URL, "hi", refused), /Slack answered 404 channel_not_found/);
 });
 
 test("test_deliver_hands_a_post_that_did_not_arrive_to_failed_and_connect_posts_a_test_message_only_to_a_webhook", async () => {
@@ -55,11 +55,8 @@ test("test_deliver_hands_a_post_that_did_not_arrive_to_failed_and_connect_posts_
     "hi",
     (why) => said.push(why),
   );
-  await deliver(
-    failing(new OperatingSystemError("Slack answered 404 no_service")),
-    URL,
-    "x",
-    (why) => said.push(why),
+  await deliver(failing(new SystemFailureError("Slack answered 404 no_service")), URL, "x", (why) =>
+    said.push(why),
   );
   await deliver(failing(new InvalidValueError("not a Slack incoming webhook")), URL, "x", (why) =>
     said.push(why),

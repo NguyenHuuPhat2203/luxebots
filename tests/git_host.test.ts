@@ -9,7 +9,7 @@ import {
   GitLabHost,
   type HostComment,
   HostDownError,
-  type PRHealth,
+  type MergeRequestHealth,
   parseRemote,
   prLabel,
   prRef,
@@ -198,9 +198,9 @@ test("test_a_gitlab_host_names_the_account_finds_creates_and_reads_merge_request
   assert.equal(calls[0].url, "https://code.corp.local/api/v4/user");
   assert.equal(calls[0].headers["private-token"], GITLAB_TOKEN);
 
-  assert.equal(await host.findOpenPR("luxebots/abcd1234-a1b2", "main"), null);
+  assert.equal(await host.findOpenMergeRequest("luxebots/abcd1234-a1b2", "main"), null);
 
-  const request = await host.createPR({
+  const request = await host.openMergeRequest({
     branch: "luxebots/abcd1234-a1b2",
     base: "main",
     title: "Add 2FA",
@@ -221,18 +221,23 @@ test("test_a_gitlab_host_names_the_account_finds_creates_and_reads_merge_request
   assert.ok(post.url.includes("/projects/team%2Fsub%2Fapi/merge_requests"));
   assert.equal(post.headers["private-token"], GITLAB_TOKEN);
 
-  await host.createPR({ branch: "luxebots/abcd1234-a1b2", base: "main", title: "T", body: "B" });
+  await host.openMergeRequest({
+    branch: "luxebots/abcd1234-a1b2",
+    base: "main",
+    title: "T",
+    body: "B",
+  });
   const plain = JSON.parse(calls.filter((call) => call.method === "POST").at(-1)?.body as string);
   assert.equal(plain.title, "T");
   assert.ok(!plain.labels);
 
-  const merged = await host.getPR(17);
+  const merged = await host.mergeRequest(17);
   assert.equal(merged.state, "merged");
   assert.equal(merged.mergedBy, "owner");
   assert.equal(merged.mergeCommit, "deadbeef1234");
 
   await assert.rejects(
-    () => host.getPR(999),
+    () => host.mergeRequest(999),
     (error: unknown) => {
       assert.ok(error instanceof GitHostError);
       assert.equal(error.status, 401);
@@ -343,7 +348,7 @@ test("test_a_github_host_names_the_account_labels_a_new_pr_tells_closed_from_mer
   const { host, calls, fetchFn } = github();
   assert.equal(await realHosts(fetchFn).account("github", "https://github.com", "ghp_s"), "bob");
 
-  const request = await host.createPR({
+  const request = await host.openMergeRequest({
     branch: "luxebots/f1-aaaa",
     base: "main",
     title: "Fix bug",
@@ -358,12 +363,12 @@ test("test_a_github_host_names_the_account_labels_a_new_pr_tells_closed_from_mer
     ),
   );
 
-  const closed = await host.getPR(42);
+  const closed = await host.mergeRequest(42);
   assert.equal(closed.state, "closed");
   assert.equal(closed.mergedBy, null);
 
   await assert.rejects(
-    () => host.getPR(500),
+    () => host.mergeRequest(500),
     (error: unknown) =>
       error instanceof GitHostError && error.status === 502 && error.transient === true,
   );
@@ -376,10 +381,13 @@ test("test_a_github_host_names_the_account_labels_a_new_pr_tells_closed_from_mer
   );
 
   const HOSTILE = { branch: "luxebots/f1-aaaa", base: "main", title: "Safe URL", body: "Body" };
-  const hostile = await withHostileUrl().createPR({ ...HOSTILE, labels: ["luxebots"] });
+  const hostile = await withHostileUrl().openMergeRequest({ ...HOSTILE, labels: ["luxebots"] });
   assert.equal(hostile.url, "");
   assert.equal(hostile.number, 9);
-  assert.equal((await withHostileUrl().createPR({ ...HOSTILE, labels: ["a", "b"] })).number, 9);
+  assert.equal(
+    (await withHostileUrl().openMergeRequest({ ...HOSTILE, labels: ["a", "b"] })).number,
+    9,
+  );
 });
 
 test("test_a_host_that_gives_no_answer_is_a_transient_error_and_a_redirect_is_not_followed", async () => {
@@ -393,7 +401,7 @@ test("test_a_host_that_gives_no_answer_is_a_transient_error_and_a_redirect_is_no
         projectPath: "acme/web",
         token: "ghp_tok",
         fetchFn: down,
-      }).getPR(1),
+      }).mergeRequest(1),
     (error: unknown) => error instanceof HostDownError && error.transient === true,
   );
 
@@ -413,7 +421,7 @@ test("test_a_host_that_gives_no_answer_is_a_transient_error_and_a_redirect_is_no
       fetchFn: fetch,
     });
     await assert.rejects(
-      () => host.getPR(1),
+      () => host.mergeRequest(1),
       (error: unknown) =>
         error instanceof GitHostError &&
         !(error instanceof HostDownError) &&
@@ -437,21 +445,26 @@ test("test_the_fake_git_host_finds_an_open_request_by_its_branch_and_no_longer_o
     user: "bob",
   });
   assert.equal(await own.hosts().account("github", "https://x", "t"), "bob");
-  const ghe = await own.createPR({ branch: "b1", base: "main", title: "T", body: "B" });
+  const ghe = await own.openMergeRequest({ branch: "b1", base: "main", title: "T", body: "B" });
   assert.equal(ghe.url, "https://ghe.corp.local/acme/web/pull/1");
   assert.equal(ghe.ref, "#1");
-  const request = await fake.createPR({ branch: "b1", base: "main", title: "T", body: "B" });
-  assert.equal((await fake.findOpenPR("b1", "main"))?.number, request.number);
-  assert.equal(await fake.findOpenPR("other", "main"), null);
+  const request = await fake.openMergeRequest({
+    branch: "b1",
+    base: "main",
+    title: "T",
+    body: "B",
+  });
+  assert.equal((await fake.findOpenMergeRequest("b1", "main"))?.number, request.number);
+  assert.equal(await fake.findOpenMergeRequest("other", "main"), null);
 
   fake.markMerged(request.number, "owner", "abc123");
-  assert.equal((await fake.getPR(request.number)).state, "merged");
-  assert.equal(await fake.findOpenPR("b1", "main"), null);
+  assert.equal((await fake.mergeRequest(request.number)).state, "merged");
+  assert.equal(await fake.findOpenMergeRequest("b1", "main"), null);
 
-  const second = await fake.createPR({ branch: "b2", base: "main", title: "T", body: "B" });
+  const second = await fake.openMergeRequest({ branch: "b2", base: "main", title: "T", body: "B" });
   fake.markClosed(second.number);
-  assert.equal((await fake.getPR(second.number)).state, "closed");
-  assert.equal(await fake.findOpenPR("b2", "main"), null);
+  assert.equal((await fake.mergeRequest(second.number)).state, "closed");
+  assert.equal(await fake.findOpenMergeRequest("b2", "main"), null);
 });
 
 type Route = [pattern: RegExp, status: number, body: unknown];
@@ -486,7 +499,7 @@ const alice = { login: "alice", id: 1 };
 const commentBy = (author: string, association: string | null): HostComment => ({
   id: "ic:1",
   number: 5,
-  on: "issue",
+  target: "issue",
   author,
   authorId: 1,
   association,
@@ -596,7 +609,7 @@ test("test_github_reads_comments_oldest_first_checks_who_may_write_and_reads_an_
   const found = await host.comments(SINCE, [5]);
 
   assert.deepEqual(
-    found.map((call) => [call.id, call.on, call.number, call.review]),
+    found.map((call) => [call.id, call.target, call.number, call.review]),
     [
       ["ic:11", "pr", 5, null],
       ["rc:21", "pr", 5, null],
@@ -734,7 +747,7 @@ test("test_gitlab_reads_the_notes_since_the_day_before_checks_developer_access_a
   assert.deepEqual(
     found.map((call) => [
       call.id,
-      call.on,
+      call.target,
       call.number,
       call.author,
       call.authorId,
@@ -839,7 +852,7 @@ test("test_github_says_how_a_pull_request_stands_and_what_failed_in_its_actions_
     request: object,
     runs: unknown,
     status: number = 200,
-  ): Promise<{ health: PRHealth; calls: Routed["calls"] }> => {
+  ): Promise<{ health: MergeRequestHealth; calls: Routed["calls"] }> => {
     const { fetchFn, calls } = routed([
       [/\/actions\/runs\?/, status, status === 200 ? { workflow_runs: runs } : { message: "no" }],
       [/\/pulls\/5$/, 200, { head: { sha: "abc123" }, mergeable: true, ...request }],
@@ -1075,7 +1088,7 @@ test("test_a_request_just_read_is_not_fetched_again_to_say_how_it_stands", async
     ]);
     const host = new Host({ baseUrl, projectPath: "acme/web", token: "t", fetchFn });
     const reads = (): number => calls.filter((call) => requestPath.test(call.url)).length;
-    await host.getPR(5);
+    await host.mergeRequest(5);
     await host.health(5);
     assert.equal(reads(), 1, `${host.provider}: the poll reads the request once`);
     await host.health(5);

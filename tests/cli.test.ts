@@ -29,7 +29,13 @@ import {
 } from "../src/server/server_record.ts";
 import { untilAborted } from "../src/std/aio.ts";
 import { resolveReal } from "../src/std/compat.ts";
-import { companyApp, personalApp, startServer, tmpDir, withEnv } from "./support/helpers.ts";
+import {
+  companyApp,
+  personalApp,
+  startServer,
+  temporaryFolder,
+  withEnv,
+} from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { Keyboard, VirtualTerminal } from "./support/tui_term.ts";
 
@@ -100,9 +106,9 @@ async function printChat({ port, build, fallbackPort }: PrintChat): Promise<Prin
     {
       input: new PassThrough(),
       output,
-      err: errorOutput,
+      errorOutput: errorOutput,
       env: {},
-      cwd: tmpDir(),
+      cwd: temporaryFolder(),
       build,
       fallbackPort: fallbackPort ?? (port === undefined ? await unusedPort() : undefined),
     },
@@ -164,7 +170,7 @@ interface SecretCli {
 }
 
 function secretCli(typed = ""): SecretCli {
-  const secrets = Secrets.in(tmpDir());
+  const secrets = Secrets.inHome(temporaryFolder());
   const out = new PassThrough().setEncoding("utf-8");
   const err = new PassThrough().setEncoding("utf-8");
   const input = new PassThrough();
@@ -179,7 +185,8 @@ function secretCli(typed = ""): SecretCli {
       action: string | undefined,
       name?: string,
       options: { noCheck: boolean } = { noCheck: false },
-    ): Promise<number> => runSecret(action, name, options.noCheck, { secrets, input, out, err }),
+    ): Promise<number> =>
+      runSecret(action, name, options.noCheck, { secrets, input, output: out, errorOutput: err }),
     stdout: () => said(out),
     stderr: () => said(err),
   };
@@ -190,7 +197,7 @@ async function checkUsersAreManaged(): Promise<void> {
   assert.equal(added.code, 0);
   assert.match(added.stdout, /^alice: hc_\S+\nShown once\./);
   const key = /alice: (hc_\S+)/.exec(added.stdout)?.[1] ?? "";
-  assert.ok(new Users(path.join(homeDir(), "users.json")).who(key)?.admin);
+  assert.ok(new Users(path.join(homeDir(), "users.json")).userOfKey(key)?.admin);
 
   await run("user", "add", "bob");
   assert.equal((await run("user", "list")).stdout, "alice (admin)\nbob");
@@ -275,7 +282,7 @@ async function checkChatBuildsItsAppWhenNothingAnswers(): Promise<void> {
     port,
     build: () => {
       built++;
-      return personalApp(tmpDir(), reply("from the app built here")).app;
+      return personalApp(temporaryFolder(), reply("from the app built here")).app;
     },
   });
   assert.equal(outcome.code, 0);
@@ -287,7 +294,7 @@ async function checkChatBuildsItsAppWhenNothingAnswers(): Promise<void> {
 
 async function checkChatUsesTheServerThatAnswers(): Promise<void> {
   freshHome();
-  const { app } = personalApp(tmpDir(), reply("from the server that runs"));
+  const { app } = personalApp(temporaryFolder(), reply("from the server that runs"));
   const server = await startServer(app);
   try {
     let built = 0;
@@ -295,7 +302,7 @@ async function checkChatUsesTheServerThatAnswers(): Promise<void> {
       port: Number(new URL(server.url).port),
       build: () => {
         built++;
-        return personalApp(tmpDir(), new FakeBrain()).app;
+        return personalApp(temporaryFolder(), new FakeBrain()).app;
       },
     });
     assert.equal(outcome.code, 0);
@@ -310,7 +317,7 @@ async function checkChatUsesTheServerThatAnswers(): Promise<void> {
 
 async function checkChatRefusesACompanyServer(): Promise<void> {
   freshHome();
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   users.add("alice");
   const server = await startServer(companyApp(users).app);
   try {
@@ -354,7 +361,7 @@ async function checkChatReportsAPortTakenBeforeItListens(): Promise<void> {
     port,
     build: () => {
       busy.listen(port, "127.0.0.1");
-      return personalApp(tmpDir(), new FakeBrain()).app;
+      return personalApp(temporaryFolder(), new FakeBrain()).app;
     },
   });
   busy.close();
@@ -371,7 +378,7 @@ test("test_chat_builds_its_app_here_uses_the_server_that_answers_and_refuses_wha
 });
 
 async function checkChatFollowsTheRecordedPort(): Promise<void> {
-  const { app } = personalApp(tmpDir(), reply("from the server on its own port"));
+  const { app } = personalApp(temporaryFolder(), reply("from the server on its own port"));
   const server = await startServer(app);
   try {
     const port = Number(new URL(server.url).port);
@@ -392,7 +399,7 @@ async function checkChatReplacesAStaleRecord(): Promise<void> {
   writeRecord({ pid: NO_SUCH_PID, port: stale, kind: "server" });
   const own = await unusedPort();
   const outcome = await printChat({
-    build: () => personalApp(tmpDir(), reply("from its own app")).app,
+    build: () => personalApp(temporaryFolder(), reply("from its own app")).app,
     fallbackPort: own,
   });
   assert.equal(outcome.code, 0);
@@ -406,7 +413,7 @@ async function checkChatReplacesARecordWhosePidWasReused(): Promise<void> {
   const own = await unusedPort();
   writeRecord({ pid: process.ppid, port: own, kind: "server" });
   const outcome = await printChat({
-    build: () => personalApp(tmpDir(), reply("from its own app")).app,
+    build: () => personalApp(temporaryFolder(), reply("from its own app")).app,
     fallbackPort: own,
   });
   assert.equal(outcome.code, 0);
@@ -417,13 +424,13 @@ async function checkChatReplacesARecordWhosePidWasReused(): Promise<void> {
 async function checkChatGoesToTheChatThatListenedFirst(): Promise<void> {
   freshHome();
   const port = await unusedPort();
-  const winner = createServer(personalApp(tmpDir(), reply("from the winner")).app.handler);
+  const winner = createServer(personalApp(temporaryFolder(), reply("from the winner")).app.handler);
   try {
     const outcome = await printChat({
       build: () => {
         winner.listen(port, "127.0.0.1");
         writeRecord({ pid: process.ppid, port, kind: "chat" });
-        return personalApp(tmpDir(), new FakeBrain()).app;
+        return personalApp(temporaryFolder(), new FakeBrain()).app;
       },
       fallbackPort: port,
     });
@@ -438,7 +445,7 @@ async function checkChatGoesToTheChatThatListenedFirst(): Promise<void> {
 
 async function checkServerCommandsRefuseALiveHolder(): Promise<void> {
   freshHome();
-  const { app } = personalApp(tmpDir(), new FakeBrain());
+  const { app } = personalApp(temporaryFolder(), new FakeBrain());
   const server = await startServer(app);
   try {
     const port = Number(new URL(server.url).port);
@@ -461,7 +468,7 @@ async function checkServerCommandsRefuseALiveHolder(): Promise<void> {
 
 async function checkChatRefusesAnotherPortThanTheRecorded(): Promise<void> {
   freshHome();
-  const { app } = personalApp(tmpDir(), reply("from the server"));
+  const { app } = personalApp(temporaryFolder(), reply("from the server"));
   const server = await startServer(app);
   try {
     const port = Number(new URL(server.url).port);
@@ -491,7 +498,7 @@ function checkOnlyTheHolderDropsTheRecord(): void {
 
 async function checkChatIgnoresAnotherHomesServer(): Promise<void> {
   freshHome();
-  const { app } = personalApp(tmpDir(), reply("from another home's server"));
+  const { app } = personalApp(temporaryFolder(), reply("from another home's server"));
   const server = await startServer(app);
   try {
     const port = Number(new URL(server.url).port);
@@ -501,7 +508,7 @@ async function checkChatIgnoresAnotherHomesServer(): Promise<void> {
     const outcome = await printChat({
       build: () => {
         built++;
-        return personalApp(tmpDir(), reply("from its own app")).app;
+        return personalApp(temporaryFolder(), reply("from its own app")).app;
       },
       fallbackPort: own,
     });
@@ -535,13 +542,13 @@ async function checkAChatRecordsItselfWhileItRuns(): Promise<void> {
     {
       input: keyboard,
       output: out,
-      err: new PassThrough(),
+      errorOutput: new PassThrough(),
       env: { TERM: "xterm" },
-      cwd: tmpDir(),
+      cwd: temporaryFolder(),
       fallbackPort: own,
       build: () => {
         built++;
-        return personalApp(tmpDir(), reply("said to the second chat")).app;
+        return personalApp(temporaryFolder(), reply("said to the second chat")).app;
       },
     },
   );
@@ -558,7 +565,7 @@ async function checkAChatRecordsItselfWhileItRuns(): Promise<void> {
 
 async function checkLeavingAChatAbortsTheRunItStarted(): Promise<void> {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const late = path.join(dir, "late.txt");
@@ -572,7 +579,7 @@ async function checkLeavingAChatAbortsTheRunItStarted(): Promise<void> {
     {
       input: keyboard,
       output: out,
-      err: new PassThrough(),
+      errorOutput: new PassThrough(),
       env: { TERM: "xterm" },
       cwd: repo,
       fallbackPort: own,
@@ -599,13 +606,13 @@ test("test_a_terminal_chat_records_itself_and_stops_the_run_its_message_started_
 });
 
 async function checkTheLightAppOfAChatTakesItsFolderOnly(): Promise<void> {
-  const cwd = tmpDir();
-  const elsewhere = path.join(tmpDir(), "known");
+  const cwd = temporaryFolder();
+  const elsewhere = path.join(temporaryFolder(), "known");
   mkdirSync(elsewhere);
   mkdirSync(projectDir(elsewhere), { recursive: true });
   writeFileSync(path.join(projectDir(elsewhere), "repo.txt"), elsewhere);
   const before = process.cwd();
-  process.chdir(tmpDir());
+  process.chdir(temporaryFolder());
   try {
     const light = chatApp(cwd);
     await light.app.start();
@@ -616,7 +623,7 @@ async function checkTheLightAppOfAChatTakesItsFolderOnly(): Promise<void> {
     assert.ok(!existsSync(path.join(process.cwd(), "workspaces")));
     assert.ok(!existsSync(path.join(cwd, "workspaces")));
     await light.app.stop();
-    const full = personalApp(tmpDir(), new FakeBrain());
+    const full = personalApp(temporaryFolder(), new FakeBrain());
     await full.app.start();
     assert.equal(full.projects.all().length, 3);
     await full.app.stop();
@@ -627,7 +634,7 @@ async function checkTheLightAppOfAChatTakesItsFolderOnly(): Promise<void> {
 
 async function checkAChatThatLostTheClaimUsesTheHolder(): Promise<void> {
   freshHome();
-  const { app } = personalApp(tmpDir(), reply("from the server"));
+  const { app } = personalApp(temporaryFolder(), reply("from the server"));
   const server = await startServer(app);
   const own = await unusedPort();
   try {
@@ -638,7 +645,7 @@ async function checkAChatThatLostTheClaimUsesTheHolder(): Promise<void> {
       build: () => {
         built++;
         writeRecord(record);
-        return personalApp(tmpDir(), reply("from the chat's own app")).app;
+        return personalApp(temporaryFolder(), reply("from the chat's own app")).app;
       },
       fallbackPort: own,
     });
@@ -655,7 +662,7 @@ async function checkAChatThatLostTheClaimUsesTheHolder(): Promise<void> {
 
 async function checkAStoppedAppsRunIsPickedUpByTheNext(): Promise<void> {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const brain = new Blocking(path.join(dir, "late.txt"));
@@ -678,7 +685,7 @@ async function checkAStoppedAppsRunIsPickedUpByTheNext(): Promise<void> {
 
 async function checkALosingStarterPicksUpNothing(): Promise<void> {
   freshHome();
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   const first = new Blocking(path.join(dir, "late.txt"));
@@ -686,7 +693,7 @@ async function checkALosingStarterPicksUpNothing(): Promise<void> {
   await one.project.orch.startFeature("build it", { chat: "web:1" });
   await first.began.promise;
   await one.app.stop();
-  const winner = await startServer(personalApp(tmpDir(), reply("from the winner")).app);
+  const winner = await startServer(personalApp(temporaryFolder(), reply("from the winner")).app);
   try {
     const loser = new Blocking(path.join(dir, "late.txt"));
     const record = {
@@ -843,7 +850,7 @@ async function checkTheNextStartMovesOldKeyFiles(): Promise<void> {
   const listed = await run("secret", "list");
   assert.equal(listed.code, 0);
   assert.ok(!existsSync(path.join(root, "anthropic_api_key")));
-  assert.equal(Secrets.in(root).get("anthropic.api_key"), "sk-ant-OLDKEY");
+  assert.equal(Secrets.inHome(root).get("anthropic.api_key"), "sk-ant-OLDKEY");
   assert.ok(existsSync(path.join(root, "pre-secrets")));
   const unknown = await run("secret", "set", "made.up");
   assert.equal(unknown.code, 2);

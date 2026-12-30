@@ -23,15 +23,15 @@ import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { BOT_MARKER, BOT_SIGN } from "../src/orchestrator/bot.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { record } from "../src/orchestrator/record.ts";
-import { commitText, marked, redescribed } from "../src/orchestrator/ship.ts";
+import { commitText, luxebotsSection, withLuxebotsSection } from "../src/orchestrator/ship.ts";
 import { prBody } from "../src/orchestrator/slips.ts";
 import {
   type Action,
   DEFAULT_LIMITS,
   Deploy,
-  type Event,
   EventKind,
   Feature,
+  type FeatureEvent,
   Gate,
   inFlight,
   isOpen,
@@ -46,14 +46,14 @@ import {
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Trust } from "../src/repo/trust.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
-import { flowsOn, noWait, tmpDir } from "./support/helpers.ts";
+import { flowsOn, noWait, temporaryFolder } from "./support/helpers.ts";
 import { nodeCommandJson } from "./support/writer.ts";
 
-function reachDoneGate(withGit: boolean): { feature: Feature; log: Event[] } {
+function reachDoneGate(withGit: boolean): { feature: Feature; log: FeatureEvent[] } {
   const fid = "feat0001";
   const feature = new Feature(fid);
-  const log: Event[] = [];
-  const push = (event: Event): Action[] => {
+  const log: FeatureEvent[] = [];
+  const push = (event: FeatureEvent): Action[] => {
     log.push(event);
     return step(feature, event, DEFAULT_LIMITS);
   };
@@ -155,28 +155,28 @@ test("test_state_a_feature_ships_waits_for_its_merge_and_deploys_or_is_declined_
   );
   assert.equal(feature.state, State.SHIP_FAILED);
   assert.equal(isOpen(feature), true);
-  assert.equal(feature.halted, "GitLab HTTP 401: invalid token");
+  assert.equal(feature.stopReason, "GitLab HTTP 401: invalid token");
   assert.ok(failed.some((a) => a instanceof Notify && a.text.includes("/retry feat0001")));
   const retried = step(feature, newEvent(feature.id, EventKind.PR_RETRY), DEFAULT_LIMITS);
   assert.equal(feature.state, State.SHIPPING);
-  assert.equal(feature.halted, "");
+  assert.equal(feature.stopReason, "");
   assert.equal(retried.length, 1);
   assert.ok(retried[0] instanceof ShipPR);
 
   const actions = opened(feature);
   assert.equal(feature.state, State.WAITING_MERGE);
   assert.equal(isOpen(feature), true);
-  assert.equal(feature.pr?.number, 12);
-  assert.equal(feature.pr?.state, "open");
+  assert.equal(feature.mergeRequest?.number, 12);
+  assert.equal(feature.mergeRequest?.state, "open");
   assert.ok(actions.some((a) => a instanceof Notify && a.text.includes("MR !12")));
 
   const merged = step(feature, newEvent(feature.id, EventKind.PR_MERGED, MERGED), DEFAULT_LIMITS);
   assert.equal(feature.state, State.DEPLOYING);
   assert.ok(merged.some((a) => a instanceof Notify));
   assert.ok(merged.some((a) => a instanceof Deploy));
-  assert.equal(feature.pr?.state, "merged");
-  assert.equal(feature.pr?.mergedBy, "owner");
-  assert.equal(feature.pr?.mergeCommit, "deadbeef");
+  assert.equal(feature.mergeRequest?.state, "merged");
+  assert.equal(feature.mergeRequest?.mergedBy, "owner");
+  assert.equal(feature.mergeRequest?.mergeCommit, "deadbeef");
 
   const { feature: second } = reachDoneGate(true);
   approveDone(second);
@@ -198,7 +198,7 @@ test("test_state_a_feature_ships_waits_for_its_merge_and_deploys_or_is_declined_
   );
   assert.equal(second.state, State.DECLINED);
   assert.equal(isOpen(second), false);
-  assert.equal(second.pr?.state, "closed");
+  assert.equal(second.mergeRequest?.state, "closed");
 });
 
 test("test_state_a_review_of_the_open_request_starts_a_fix_round_and_a_log_with_a_review_or_an_issue_replays", () => {
@@ -210,7 +210,7 @@ test("test_state_a_review_of_the_open_request_starts_a_fix_round_and_a_log_with_
   );
   assert.equal(feature.state, State.PLANNING);
   assert.equal(feature.fixRound, 1);
-  assert.equal(feature.pr?.number, 12, "the request stays");
+  assert.equal(feature.mergeRequest?.number, 12, "the request stays");
   assert.equal(actions.length, 1);
   assert.ok(
     actions[0] instanceof RunAgent &&
@@ -381,14 +381,17 @@ test("test_prBody_carries_the_request_spec_changes_checks_and_qa_notes_names_the
 });
 
 test("test_a_description_keeps_what_a_human_wrote_and_one_without_the_marks_is_left_alone", () => {
-  const old = marked("old");
-  assert.equal(redescribed(old, "new"), marked("new"));
-  assert.equal(redescribed(`a\n${old}\nb`, "$& new"), `a\n${marked("$& new")}\nb`);
-  assert.equal(redescribed(marked(`x ${marked("quoted")}`), "new"), marked("new"));
+  const old = luxebotsSection("old");
+  assert.equal(withLuxebotsSection(old, "new"), luxebotsSection("new"));
+  assert.equal(withLuxebotsSection(`a\n${old}\nb`, "$& new"), `a\n${luxebotsSection("$& new")}\nb`);
+  assert.equal(
+    withLuxebotsSection(luxebotsSection(`x ${luxebotsSection("quoted")}`), "new"),
+    luxebotsSection("new"),
+  );
   const cut = old.slice(0, -5);
   const turned = `${old.slice(-26)}${old}`.slice(0, 60);
   for (const text of ["", "a human's own", cut, turned])
-    assert.equal(redescribed(text, "new"), text);
+    assert.equal(withLuxebotsSection(text, "new"), text);
 });
 
 function gitSync(cwd: string, args: string[]): string {
@@ -435,7 +438,7 @@ function fixedText(instruction: string): string {
 }
 
 function makeGitEnv(opts: { git?: string } = {}): GitEnv {
-  const root = tmpDir();
+  const root = temporaryFolder();
   const bare = path.join(root, "remote.git");
   const repo = path.join(root, "repo");
   mkdirSync(bare);
@@ -648,10 +651,10 @@ test("test_a_feature_with_a_git_side_works_in_its_worktree_and_ends_deployed_onc
 
   const waiting = orch.feature(fid);
   assert.equal(waiting.state, State.WAITING_MERGE);
-  assert.equal(waiting.pr?.number, 1);
-  assert.equal(waiting.pr?.provider, "gitlab");
-  assert.equal(waiting.pr?.ref, "!1");
-  assert.ok(waiting.pr?.url.includes("/-/merge_requests/1"));
+  assert.equal(waiting.mergeRequest?.number, 1);
+  assert.equal(waiting.mergeRequest?.provider, "gitlab");
+  assert.equal(waiting.mergeRequest?.ref, "!1");
+  assert.ok(waiting.mergeRequest?.url.includes("/-/merge_requests/1"));
 
   assert.ok(
     waiting.git !== null,
@@ -676,8 +679,8 @@ test("test_a_feature_with_a_git_side_works_in_its_worktree_and_ends_deployed_onc
 
   const intervalMs = env.gitCfg.pollIntervalS() * 1000;
   let asked = 0;
-  const getPR = env.fakeHost.getPR.bind(env.fakeHost);
-  env.fakeHost.getPR = (number: number): ReturnType<typeof getPR> => {
+  const getPR = env.fakeHost.mergeRequest.bind(env.fakeHost);
+  env.fakeHost.mergeRequest = (number: number): ReturnType<typeof getPR> => {
     asked++;
     return getPR(number);
   };
@@ -719,9 +722,9 @@ test("test_a_feature_with_a_git_side_works_in_its_worktree_and_ends_deployed_onc
 
   const done = orch.feature(fid);
   assert.equal(done.state, State.DEPLOYED);
-  assert.equal(done.pr?.state, "merged");
-  assert.equal(done.pr?.mergeCommit, "cafe1234");
-  assert.equal(done.pr?.mergedBy, "owner");
+  assert.equal(done.mergeRequest?.state, "merged");
+  assert.equal(done.mergeRequest?.mergeCommit, "cafe1234");
+  assert.equal(done.mergeRequest?.mergedBy, "owner");
   assert.ok(!existsSync(wtDir));
 });
 
@@ -735,7 +738,7 @@ test("test_a_failed_ship_is_shipped_again_with_no_second_commit_a_closed_request
   await orch.waitIdle();
   const failed = orch.feature(first);
   assert.equal(failed.state, State.SHIP_FAILED);
-  assert.ok(failed.halted.includes("502"));
+  assert.ok(failed.stopReason.includes("502"));
   assert.ok(
     existsSync(orch.shipping.dir(first)),
     "the worktree stays intact so a retry can succeed without re-running agents",
@@ -745,7 +748,7 @@ test("test_a_failed_ship_is_shipped_again_with_no_second_commit_a_closed_request
   await orch.waitIdle();
   const waiting = orch.feature(first);
   assert.equal(waiting.state, State.WAITING_MERGE);
-  assert.equal(waiting.pr?.number, 1);
+  assert.equal(waiting.mergeRequest?.number, 1);
   assert.ok(waiting.git !== null);
   assert.equal(
     gitSync(env.bare, ["rev-list", "--count", `main..refs/heads/${waiting.git.branch}`]),
@@ -754,7 +757,7 @@ test("test_a_failed_ship_is_shipped_again_with_no_second_commit_a_closed_request
   );
 
   await assert.rejects(
-    () => orch.restart(first),
+    () => orch.startAnew(first),
     (e: unknown) => e instanceof InvalidValueError && /open MR\/PR/i.test(e.message),
   );
 
@@ -766,7 +769,7 @@ test("test_a_failed_ship_is_shipped_again_with_no_second_commit_a_closed_request
   await orch.waitIdle();
   const declined = orch.feature(first);
   assert.equal(declined.state, State.DECLINED);
-  assert.equal(declined.pr?.state, "closed");
+  assert.equal(declined.mergeRequest?.state, "closed");
   assert.ok(!existsSync(wtDir));
   assert.ok(!existsSync(markerOf(orch, first)));
   assert.equal(gitSync(env.repo, ["branch", "--list", waiting.git.branch]), "");
@@ -779,7 +782,7 @@ test("test_a_failed_ship_is_shipped_again_with_no_second_commit_a_closed_request
   await orch.waitIdle();
   assert.equal(orch.feature(second).state, State.SHIP_FAILED);
   queueFeature(env, "Re-implemented");
-  assert.equal(await orch.restart(second), true);
+  assert.equal(await orch.startAnew(second), true);
   await orch.waitIdle();
   const restarted = orch.feature(second);
   assert.ok(restarted.git !== null);
@@ -809,7 +812,7 @@ test("test_a_failed_ship_is_shipped_again_with_no_second_commit_a_closed_request
   const fourth = await atDoneGate(orch, "Crash idempotency test");
   const feature = orch.feature(fourth);
   assert.ok(feature.git !== null);
-  const existing = await env.fakeHost.createPR({
+  const existing = await env.fakeHost.openMergeRequest({
     branch: feature.git.branch,
     base: feature.git.base,
     title: "Crash idempotency test",
@@ -822,7 +825,7 @@ test("test_a_failed_ship_is_shipped_again_with_no_second_commit_a_closed_request
   await next.waitIdle();
   const adopted = next.feature(fourth);
   assert.equal(adopted.state, State.WAITING_MERGE);
-  assert.equal(adopted.pr?.number, existing.number);
+  assert.equal(adopted.mergeRequest?.number, existing.number);
   assert.equal(env.fakeHost.createCalls, callsBefore);
 });
 
@@ -836,7 +839,7 @@ test("test_a_feature_that_changed_no_file_fails_to_ship_and_git_off_or_no_host_d
   await orch.waitIdle();
   const failed = orch.feature(empty);
   assert.equal(failed.state, State.SHIP_FAILED);
-  assert.equal(failed.halted, "no changes to ship in a merge/pull request");
+  assert.equal(failed.stopReason, "no changes to ship in a merge/pull request");
   assert.equal(env.fakeHost.createCalls, 0);
   assert.ok(!existsSync(path.join(orch.shipping.dir(empty), "docs", "features", `${empty}.md`)));
   env.coder.writes = true;
@@ -847,7 +850,7 @@ test("test_a_feature_that_changed_no_file_fails_to_ship_and_git_off_or_no_host_d
   await orch.decide(underWay, true);
   await orch.waitIdle();
   assert.equal(orch.feature(underWay).state, State.WAITING_MERGE);
-  assert.equal(orch.feature(underWay).pr?.number, 1);
+  assert.equal(orch.feature(underWay).mergeRequest?.number, 1);
 
   queueFeature(env);
   const requests = env.brain.requests.length;
@@ -917,7 +920,7 @@ test("test_a_feature_worktree_runs_only_the_checks_its_human_read", async () => 
 });
 
 test("test_a_failing_git_setup_halts_the_feature_before_any_agent_runs_and_a_worktree_whose_setup_never_finished_runs_it_again", async () => {
-  const flag = path.join(tmpDir(), "setup-ok").replaceAll("\\", "/");
+  const flag = path.join(temporaryFolder(), "setup-ok").replaceAll("\\", "/");
   const env = makeGitEnv({ git: setupPassingWith(flag) });
   const orch = await orchestrate(env);
   const fid = await orch.startFeature("Build app feature");
@@ -925,12 +928,12 @@ test("test_a_failing_git_setup_halts_the_feature_before_any_agent_runs_and_a_wor
 
   const halted = orch.feature(fid);
   assert.equal(halted.state, State.HALTED);
-  assert.ok(halted.halted.includes("worktree setup failed"), halted.halted);
+  assert.ok(halted.stopReason.includes("worktree setup failed"), halted.stopReason);
   assert.deepEqual(env.coderCwds, []);
   assert.equal(env.brain.requests.length, 0);
 
   writeFileSync(flag, "");
-  assert.equal(await orch.restart(fid), true);
+  assert.equal(await orch.startAnew(fid), true);
   await orch.waitIdle();
   assert.equal(orch.feature(fid).state, State.DONE_GATE);
   const wtDir = orch.shipping.dir(fid);
@@ -943,7 +946,7 @@ test("test_a_failing_git_setup_halts_the_feature_before_any_agent_runs_and_a_wor
   await orch.waitIdle();
   const failed = orch.feature(fid);
   assert.equal(failed.state, State.SHIP_FAILED);
-  assert.ok(failed.halted.includes("worktree setup failed"), failed.halted);
+  assert.ok(failed.stopReason.includes("worktree setup failed"), failed.stopReason);
   assert.ok(existsSync(path.join(wtDir, "app.txt")), "kept: it may hold uncommitted work");
   assert.equal(env.fakeHost.createCalls, 0);
 
@@ -1062,7 +1065,7 @@ test("test_the_bot_starts_one_feature_for_the_mention_of_a_writer_and_neither_a_
   assert.ok(feature.request.startsWith("Issue #7: Add login\n\nUsers need to sign in."));
   assert.ok(feature.request.endsWith("alice asked: @luxebots please do this"));
   assert.deepEqual(
-    env.fakeHost.replies.map((r) => [r.number, r.on]),
+    env.fakeHost.replies.map((r) => [r.number, r.target]),
     [
       [9, "issue"],
       [7, "issue"],
@@ -1099,7 +1102,7 @@ test("test_the_bot_starts_one_feature_for_the_mention_of_a_writer_and_neither_a_
   assert.ok(env.fakeHost.created[0].body.startsWith("<!-- luxebots:start -->\nCloses #7\n"));
 
   const again = await orchestrate(env, { now: () => T0 + 3600_000 });
-  assert.equal(again.bot.on(), true);
+  assert.equal(again.bot.isOn(), true);
   assert.equal(
     await again.pollPRs({ force: true }),
     0,
@@ -1120,21 +1123,21 @@ test("test_a_review_and_a_mention_on_the_bots_own_request_make_one_fix_round_pus
   env.fakeHost.addComment({
     id: "ic:1",
     number: 99,
-    on: "pr",
+    target: "pr",
     body: "@luxebots hello",
     createdAt: afterBotOn(10),
   });
   env.fakeHost.addComment({
     id: "ic:2",
     number: 1,
-    on: "pr",
+    target: "pr",
     body: "looks fine to me",
     createdAt: afterBotOn(20),
   });
   env.fakeHost.addComment({
     id: "ic:3",
     number: 1,
-    on: "pr",
+    target: "pr",
     body: "@luxebots do more",
     author: "mallory",
     association: "NONE",
@@ -1149,7 +1152,7 @@ test("test_a_review_and_a_mention_on_the_bots_own_request_make_one_fix_round_pus
   env.fakeHost.addComment({
     id: "rv:1",
     number: 1,
-    on: "pr",
+    target: "pr",
     review: "changes_requested",
     body: "Please add tests",
     createdAt: afterBotOn(60),
@@ -1157,16 +1160,16 @@ test("test_a_review_and_a_mention_on_the_bots_own_request_make_one_fix_round_pus
   env.fakeHost.addComment({
     id: "ic:4",
     number: 1,
-    on: "pr",
+    target: "pr",
     body: "@luxebots and rename it",
     createdAt: afterBotOn(90),
   });
   assert.equal(await orch.pollPRs({ force: true }), 1);
-  assert.deepEqual(env.fakeHost.lastPrs, [1]);
+  assert.deepEqual(env.fakeHost.lastRequestNumbers, [1]);
   assert.equal(orch.feature(fid).fixRound, 1);
   assert.deepEqual(env.fakeHost.replies[0], {
     number: 1,
-    on: "pr",
+    target: "pr",
     body: `${BOT_MARKER}\n${BOT_SIGN} Fix round 1 started for this review; its gates wait for a human in luxebots.`,
   });
 
@@ -1183,7 +1186,7 @@ test("test_a_review_and_a_mention_on_the_bots_own_request_make_one_fix_round_pus
 
   const after = orch.feature(fid);
   assert.equal(after.state, State.WAITING_MERGE);
-  assert.equal(after.pr?.number, 1);
+  assert.equal(after.mergeRequest?.number, 1);
   assert.equal(env.fakeHost.createCalls, 1, "the same request, not a second one");
   assert.equal(gitSync(env.bare, ["rev-list", "--count", `main..refs/heads/${branch}`]), "2");
   assert.equal(
@@ -1192,7 +1195,7 @@ test("test_a_review_and_a_mention_on_the_bots_own_request_make_one_fix_round_pus
   );
   assert.deepEqual(env.fakeHost.replies.at(-1), {
     number: 1,
-    on: "pr",
+    target: "pr",
     body: `${BOT_MARKER}\n${BOT_SIGN} Pushed fix round 1 to \`${branch}\`.`,
   });
 
@@ -1203,7 +1206,7 @@ test("test_a_review_and_a_mention_on_the_bots_own_request_make_one_fix_round_pus
   env.fakeHost.addComment({
     id: "rv:2",
     number: 1,
-    on: "pr",
+    target: "pr",
     review: "changes_requested",
     body: "Please add more tests",
     createdAt: afterBotOn(200),
@@ -1247,7 +1250,7 @@ test("test_an_open_requests_failed_ci_and_conflicts_are_told_once_and_fixed_on_i
   const orch = await orchestrate(env, { limits: newLimits({ maxFixRounds: 2 }) });
   const fid = await shipped(orch);
   const branch = orch.feature(fid).git?.branch ?? "";
-  const url = orch.feature(fid).pr?.url;
+  const url = orch.feature(fid).mergeRequest?.url;
   const notes = (text: string): number =>
     env.humans.notices.filter(([, t]) => t.includes(text)).length;
   const look = (): Promise<number> => orch.pollPRs({ force: true });
@@ -1263,7 +1266,7 @@ test("test_an_open_requests_failed_ci_and_conflicts_are_told_once_and_fixed_on_i
 
   env.fakeHost.setHealth(1, { head: "aaa1111", checks: "passed" });
   await look();
-  assert.equal(orch.feature(fid).pr?.checks, "passed");
+  assert.equal(orch.feature(fid).mergeRequest?.checks, "passed");
   env.fakeHost.setHealth(1, { head: "bbb2222", ...red });
   await look();
   await look();
@@ -1276,7 +1279,7 @@ test("test_an_open_requests_failed_ci_and_conflicts_are_told_once_and_fixed_on_i
   env.fakeHost.setHealth(1, { head: "bbb2222", checks: "passed", conflict: null });
   await look();
   assert.equal(notes("the checks of MR !1 pass now"), 1);
-  assert.equal(orch.feature(fid).pr?.conflict, false);
+  assert.equal(orch.feature(fid).mergeRequest?.conflict, false);
 
   const first = await env.fakeHost.description(1);
   assert.ok(first.includes("Implemented app.txt") && !first.includes("### t2"), first);
@@ -1310,7 +1313,7 @@ test("test_an_open_requests_failed_ci_and_conflicts_are_told_once_and_fixed_on_i
   await orch.decide(fid, true);
   await orch.waitIdle();
   assert.equal(orch.feature(fid).state, State.WAITING_MERGE);
-  assert.equal(orch.feature(fid).pr?.checks, undefined, "of the commit before");
+  assert.equal(orch.feature(fid).mergeRequest?.checks, undefined, "of the commit before");
   assert.equal(env.fakeHost.createCalls, 1);
   assert.equal(
     gitSync(env.bare, ["show", `refs/heads/${branch}:app.txt`]),
@@ -1388,7 +1391,7 @@ test("test_a_conflict_left_unresolved_is_never_pushed_and_can_be_shipped_once_a_
   await orch.waitIdle();
   const feature = orch.feature(fid);
   assert.equal(feature.state, State.SHIP_FAILED);
-  assert.match(feature.halted, /^conflict markers left in app\.txt \(in /);
+  assert.match(feature.stopReason, /^conflict markers left in app\.txt \(in /);
   assert.equal(pushed(), before);
 
   writeFileSync(path.join(orch.shipping.dir(fid), "app.txt"), "built in worktree\n", "utf-8");

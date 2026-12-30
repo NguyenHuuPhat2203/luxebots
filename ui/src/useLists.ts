@@ -10,15 +10,15 @@ import type {
 } from "../../src/core/wire.ts";
 import { Latest, request } from "./api";
 import {
-  abort,
+  abortTurn,
   applyQueue,
   applyTurns,
-  begin,
+  beginTurn,
   type ChatTurnStates,
   mergeQueues,
   NO_TURNS,
-  resync,
-  seed,
+  resyncTurns,
+  seedTurns,
 } from "./dock";
 import { applyJob, type JobsByKey, replaceJobs, seedJobs } from "./job_rows";
 import { applySlips, fetchSlips, touchesSlips } from "./slips";
@@ -143,13 +143,13 @@ export function useTurns(): TurnList {
   const start = useCallback(
     (chat: string): boolean => {
       if (latestTurns.current.running.has(chat)) return false;
-      update((previous) => begin(previous, chat));
+      update((previous) => beginTurn(previous, chat));
       return true;
     },
     [update],
   );
   const abortStart = useCallback(
-    (chat: string): void => update((previous) => abort(previous, chat)),
+    (chat: string): void => update((previous) => abortTurn(previous, chat)),
     [update],
   );
   const apply = useCallback(
@@ -181,21 +181,21 @@ export function useChats(update: (change: TurnsUpdate) => void): ChatList {
     },
     [update],
   );
-  const refresh = useCallback(() => load(seed), [load]);
-  const resyncList = useCallback(() => load(resync), [load]);
+  const refresh = useCallback(() => load(seedTurns), [load]);
+  const resyncList = useCallback(() => load(resyncTurns), [load]);
   return useMemo(() => ({ chats, refresh, resync: resyncList }), [chats, refresh, resyncList]);
 }
 
-export type ConnectionList = { conns: Connections | null; load: () => Promise<void> };
+export type ConnectionList = { connections: Connections | null; load: () => Promise<void> };
 
 export function useConnections(): ConnectionList {
-  const [conns, setConns] = useState<Connections | null>(null);
+  const [connections, setConns] = useState<Connections | null>(null);
   const load = useCallback(async (): Promise<void> => {
     const reply = await request<Connections>("/api/connections");
     if (reply.ok) setConns(reply.body);
     else if (reply.status === NO_CHAT_APPS_STATUS) setConns(null);
   }, []);
-  return useMemo(() => ({ conns, load }), [conns, load]);
+  return useMemo(() => ({ connections, load }), [connections, load]);
 }
 
 export type SteerMarks = {

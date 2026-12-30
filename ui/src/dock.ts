@@ -49,19 +49,19 @@ export function applyTurns(
   return next;
 }
 
-export const begin = (states: ChatTurnStates, chat: string): ChatTurnStates => ({
+export const beginTurn = (states: ChatTurnStates, chat: string): ChatTurnStates => ({
   ...states,
   running: new Set(states.running).add(chat),
   known: new Set(states.known).add(chat),
 });
 
-export function abort(states: ChatTurnStates, chat: string): ChatTurnStates {
+export function abortTurn(states: ChatTurnStates, chat: string): ChatTurnStates {
   const running: Set<string> = new Set(states.running);
   running.delete(chat);
   return { ...states, running };
 }
 
-export function seed(states: ChatTurnStates, chats: readonly Chat[]): ChatTurnStates {
+export function seedTurns(states: ChatTurnStates, chats: readonly Chat[]): ChatTurnStates {
   const running: Set<string> = new Set(states.running);
   for (const chat of chats) {
     if (states.known.has(chat.id)) continue;
@@ -73,7 +73,7 @@ export function seed(states: ChatTurnStates, chats: readonly Chat[]): ChatTurnSt
   return isSame ? states : { ...states, running };
 }
 
-export function resync(states: ChatTurnStates, chats: readonly Chat[]): ChatTurnStates {
+export function resyncTurns(states: ChatTurnStates, chats: readonly Chat[]): ChatTurnStates {
   const running: Set<string> = new Set(chats.filter((chat) => chat.running).map((chat) => chat.id));
   const ended: Endings = { ...states.ended };
   for (const id of states.running) {
@@ -152,13 +152,13 @@ const changedSteer = (queue: Queue, id: string, changes: Partial<Sent>): Queue =
   steer: queue.steer.map((sent) => (sent.id === id ? { ...sent, ...changes } : sent)),
 });
 
-export const reached = (queue: Queue, id: string): Queue =>
+export const markSteerReached = (queue: Queue, id: string): Queue =>
   changedSteer(queue, id, { reached: true, taking: false });
 
-export const taking = (queue: Queue, id: string): Queue =>
+export const markWithdrawing = (queue: Queue, id: string): Queue =>
   changedSteer(queue, id, { taking: true });
 
-export const released = (queue: Queue, id: string): Queue =>
+export const markWithdrawFailed = (queue: Queue, id: string): Queue =>
   changedSteer(queue, id, { taking: false });
 
 export function lastQueued(
@@ -189,7 +189,7 @@ export function giveBack(
   return { queue: { ...queue, steer: queue.steer.filter((sent) => !gone.has(sent.id)) }, drafts };
 }
 
-export const gather = (drafts: readonly Queued[]): { text: string; images: Pic[] } => ({
+export const joinDrafts = (drafts: readonly Queued[]): { text: string; images: Pic[] } => ({
   text: drafts
     .map((draft) => draft.text)
     .filter(Boolean)
@@ -245,7 +245,7 @@ export const todosDone = (todos: readonly Todo[]): number =>
 export const showProgress = (todos: readonly Todo[] | null, running: boolean): boolean =>
   !!todos?.length && (running || todosDone(todos) < todos.length);
 
-export const clock = (seconds: number): string => {
+export const minutesSeconds = (seconds: number): string => {
   const whole: number = Math.max(0, Math.floor(seconds));
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 };

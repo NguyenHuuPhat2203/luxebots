@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Secrets } from "../core/secrets.ts";
-import { errorText, OperatingSystemError } from "../std/compat.ts";
+import { errorText, SystemFailureError } from "../std/compat.ts";
 import { openBrowser } from "../std/proc.ts";
 import { CALL_TIMEOUT_MS } from "../std/web_call.ts";
 
@@ -80,7 +80,7 @@ export async function bearerGet(
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
   } catch (error) {
-    throw new OperatingSystemError(`<urlopen error ${errorText(error)}>`);
+    throw new SystemFailureError(`<urlopen error ${errorText(error)}>`);
   }
 }
 
@@ -137,10 +137,10 @@ async function listenForRedirect({
 }
 
 export interface OAuthOptions {
-  http?: typeof fetch;
-  open?: (url: string) => Promise<void>;
+  fetchFn?: typeof fetch;
+  openUrl?: (url: string) => Promise<void>;
   waitMs?: number;
-  now?: () => number;
+  nowMs?: () => number;
 }
 
 export abstract class OAuth {
@@ -156,10 +156,10 @@ export abstract class OAuth {
   constructor(secrets: Secrets, secretName: string, options: OAuthOptions = {}) {
     this.secrets = secrets;
     this.secretName = secretName;
-    this.fetchFn = options.http ?? fetch;
-    this.openUrl = options.open ?? (async (url: string): Promise<void> => openBrowser(url));
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.openUrl = options.openUrl ?? (async (url: string): Promise<void> => openBrowser(url));
     this.waitMs = options.waitMs ?? SIGN_IN_WAIT_MS;
-    this.nowMs = options.now ?? Date.now;
+    this.nowMs = options.nowMs ?? Date.now;
   }
 
   abstract readonly provider: string;
@@ -196,7 +196,7 @@ export abstract class OAuth {
         signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
     } catch (error) {
-      throw new OperatingSystemError(`<urlopen error ${errorText(error)}>`);
+      throw new SystemFailureError(`<urlopen error ${errorText(error)}>`);
     }
     try {
       const reply: unknown = await response.json();

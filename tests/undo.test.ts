@@ -17,10 +17,10 @@ import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { Undo } from "../src/repo/undo.ts";
+import { TaskUndo } from "../src/repo/undo.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
 import type { FileDiff } from "../src/std/difflib.ts";
-import { lobbyDeps, tmpDir } from "./support/helpers.ts";
+import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const write = (file: string, text: string): void => writeFileSync(file, text, "utf-8");
@@ -45,10 +45,10 @@ const result = (sessionId: string, structured: unknown): BrainResult =>
   newBrainResult({ sessionId, text: "", structured });
 
 test("test_a_long_table_written_again_is_compared_without_matching_every_line", () => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const row = (i: number): string => `${i % 365},shop${i % 7},${(i * 37) % 1000}`;
   const rows = Array.from({ length: 60_000 }, (_, i) => row(i));
-  const undo = new Undo(path.join(dir, "undo"), dir);
+  const undo = new TaskUndo(path.join(dir, "undo"), dir);
   write(path.join(dir, "sales.csv"), rows.join("\n"));
   undo.keep("sales.csv");
   write(path.join(dir, "sales.csv"), rows.map((r, i) => (i % 3 === 1 ? `${r}0` : r)).join("\n"));
@@ -106,12 +106,12 @@ const everyRole = (dir: string): Record<string, string> =>
 test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_left_and_follows_links", () => {
   {
     freshHome();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const repo = path.join(tmp, "repo");
     mkdirSync(repo);
     write(path.join(repo, "a.py"), "old a\n");
     write(path.join(repo, "b.py"), "old b\n");
-    const kept = new Undo(path.join(tmp, "undo"), repo);
+    const kept = new TaskUndo(path.join(tmp, "undo"), repo);
     for (const name of ["a.py", "new.py", "b.py"]) kept.keep(path.join(repo, name));
     write(path.join(repo, "a.py"), "task a 1\n");
     kept.keep("a.py");
@@ -135,12 +135,12 @@ test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_lef
   }
   {
     freshHome();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const repo = path.join(tmp, "repo");
     mkdirSync(path.join(repo, "gen", "deep"), { recursive: true });
     mkdirSync(path.join(repo, "src"));
     write(path.join(repo, "src", "old.ts"), "old\n");
-    const kept = new Undo(path.join(tmp, "undo"), repo);
+    const kept = new TaskUndo(path.join(tmp, "undo"), repo);
     kept.keep(path.join(repo, "gen", "deep", "new.txt"), null);
     kept.keep(path.join(repo, "src", "made.ts"), null);
     write(path.join(repo, "gen", "deep", "new.txt"), "new\n");
@@ -162,13 +162,13 @@ test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_lef
   }
   {
     freshHome();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const repo = path.join(tmp, "repo");
     mkdirSync(repo);
     write(path.join(repo, "..env.bak"), "old\n");
     const link = path.join(tmp, "link");
     symlinkSync(repo, link, "junction");
-    const kept = new Undo(path.join(tmp, "undo"), repo);
+    const kept = new TaskUndo(path.join(tmp, "undo"), repo);
     kept.keep(path.join(link, "new.py"));
     kept.keep(path.join(repo, "..env.bak"));
     write(path.join(repo, "new.py"), "x\n");
@@ -181,11 +181,11 @@ test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_lef
   }
   {
     freshHome();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const folder = path.join(tmp, "undo");
     mkdirSync(folder);
     writeFileSync(path.join(folder, "manifest.json"), "{not json", "utf-8");
-    const kept = new Undo(folder, tmp);
+    const kept = new TaskUndo(folder, tmp);
     assert.throws(
       () => kept.restore(),
       (e) => e instanceof InvalidValueError && e.message.includes("manifest.json"),
@@ -197,7 +197,7 @@ test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_lef
 test("test_signals_and_manifest_errors_name_what_they_point_at", () => {
   {
     freshHome();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const repo = path.join(tmp, "repo");
     const before: Record<string, string> = {
       "tests/test_api.py": "assert f() == 2\n",
@@ -214,7 +214,7 @@ test("test_signals_and_manifest_errors_name_what_they_point_at", () => {
       mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
       write(path.join(repo, name), text);
     }
-    const kept = new Undo(path.join(tmp, "undo"), repo);
+    const kept = new TaskUndo(path.join(tmp, "undo"), repo);
     for (const [name, text] of Object.entries(after)) {
       kept.keep(path.join(repo, name));
       write(path.join(repo, name), text);
@@ -245,7 +245,7 @@ test("test_signals_and_manifest_errors_name_what_they_point_at", () => {
 });
 
 test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   writeFileSync(path.join(tmp, "api.py"), "old\n", "utf-8");
   const brain = new Writing(
     tmp,
@@ -262,7 +262,7 @@ test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () =>
     new InMemorySessionStore(),
     human,
     everyRole(tmp),
-    lobbyDeps(),
+    lobbyDependencies(),
   );
 
   await orch.handle(newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }));

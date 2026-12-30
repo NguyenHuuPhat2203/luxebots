@@ -17,7 +17,7 @@ import {
   type Pic,
   replaceAt,
 } from "../composer.ts";
-import type { Box, Mode, ModelPick, Opens } from "../types.ts";
+import type { CommandBoxName, Mode, ModelPick, Opens } from "../types.ts";
 import { useCommands } from "../useCommands.ts";
 import { useComposerKeys } from "../useComposerKeys.ts";
 import { useDropTarget } from "../useDropTarget.ts";
@@ -58,8 +58,8 @@ type ComposerProps = {
 type ComposerField = {
   text: string;
   setText: (text: string) => void;
-  box: Box | null;
-  setBox: (box: Box | null) => void;
+  box: CommandBoxName | null;
+  setBox: (box: CommandBoxName | null) => void;
   attachments: ReturnType<typeof useImages>;
   textarea: ReturnType<typeof useTextarea>;
   historyWalk: ReturnType<typeof useHistoryWalk>;
@@ -73,7 +73,7 @@ type ComposerField = {
 
 function useComposerField(props: ComposerProps): ComposerField {
   const [text, setText] = useState("");
-  const [box, setBox] = useState<Box | null>(null);
+  const [box, setBox] = useState<CommandBoxName | null>(null);
   const attachments = useImages();
   const { images } = attachments;
   const textarea = useTextarea(text);
@@ -109,7 +109,7 @@ function useComposerField(props: ComposerProps): ComposerField {
   const { send, keys } = useComposerKeys({
     text,
     setText,
-    imgs: attachments,
+    attachments: attachments,
     files,
     palette,
     walk: historyWalk,
@@ -168,10 +168,20 @@ export default function Composer(props: ComposerProps): ReactNode {
           />
         )}
         {palette.hits.length > 0 && (
-          <Palette id={palette.id} hits={palette.hits} cur={palette.cur} pick={palette.choose} />
+          <Palette
+            id={palette.id}
+            hits={palette.hits}
+            activeIndex={palette.selectedIndex}
+            pick={palette.choose}
+          />
         )}
         {files.hits.length > 0 && (
-          <FilePicker id={filesId} files={files.hits} cur={files.cur} pick={chooseFile} />
+          <FilePicker
+            id={filesId}
+            files={files.hits}
+            chosenIndex={files.selectedIndex}
+            onPick={chooseFile}
+          />
         )}
         {images.length > 0 && <AttachmentList images={images} onRemove={attachments.remove} />}
         <MessageBox props={props} field={field} filesId={filesId} paste={dropTarget.paste} />
@@ -208,8 +218,8 @@ function placeholderFor({ slip, start, turnRuns }: ComposerProps): string {
 }
 
 function activeOption({ files, palette }: ComposerField, filesId: string): string | undefined {
-  if (files.hits.length > 0) return `${filesId}-${files.cur}`;
-  return palette.hits.length > 0 ? `${palette.id}-${palette.cur}` : undefined;
+  if (files.hits.length > 0) return `${filesId}-${files.selectedIndex}`;
+  return palette.hits.length > 0 ? `${palette.id}-${palette.selectedIndex}` : undefined;
 }
 
 type MessageBoxProps = {

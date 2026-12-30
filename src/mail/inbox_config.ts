@@ -1,5 +1,5 @@
 import { InvalidValueError, readJson, writeJson } from "../std/compat.ts";
-import { KINDS, type MailboxConfig, type MailboxConfigs } from "./mailboxes.ts";
+import { MAILBOX_ORDER, type MailboxConfig, type MailboxConfigs } from "./mailboxes.ts";
 import { isRecord } from "./oauth.ts";
 import type { McpServer } from "./source.ts";
 
@@ -48,7 +48,7 @@ function legacyMailboxes(saved: SavedSettings): Partial<Record<string, Partial<M
 
 function mailboxConfigs(named: Partial<Record<string, Partial<MailboxConfig>>>): MailboxConfigs {
   const configs: MailboxConfigs = {};
-  for (const kind of KINDS) {
+  for (const kind of MAILBOX_ORDER) {
     const given: Partial<MailboxConfig> | undefined = named[kind];
     if (!given) continue;
     configs[kind] = {

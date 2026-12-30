@@ -1,7 +1,7 @@
 import type { SDKMessage, SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { FileEditOutput, FileWriteOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import type { TraceListener } from "../core/domain.ts";
-import { describe, newTraceEvent } from "../core/domain.ts";
+import { describeForHumans, newTraceEvent } from "../core/domain.ts";
 import { viewOf } from "../repo/widgets.ts";
 import { type Json, splitLines, textOf } from "../std/compat.ts";
 import { clipText, resultEvent, runCost, TRACE_SNIPPET_CHARS } from "./brain.ts";
@@ -527,7 +527,7 @@ function traceTaskReport(message: TaskReport, { trace, run }: Sink): void {
 
 function shownResultOf(message: SDKResultMessage): string | null {
   const structured = message.subtype === "success" ? message.structured_output : undefined;
-  if (holdsAnything(structured)) return describe(structured);
+  if (holdsAnything(structured)) return describeForHumans(structured);
   if (!message.is_error) return null;
   return (message.subtype === "success" ? message.result : "") || message.subtype;
 }

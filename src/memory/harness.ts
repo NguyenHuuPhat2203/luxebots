@@ -47,7 +47,7 @@ export class HarnessMemory {
     this.facts = facts;
   }
 
-  feature(featureId: string, name: string, request: string = ""): void {
+  recordFeature(featureId: string, name: string, request: string = ""): void {
     const feature: string = entityId("feature", featureId);
     this.store.transaction(() => {
       this.store.run(
@@ -62,7 +62,7 @@ export class HarnessMemory {
     });
   }
 
-  planned(
+  recordPlan(
     featureId: string,
     tasks: readonly (readonly [string, string, readonly string[]])[],
   ): void {
@@ -82,7 +82,7 @@ export class HarnessMemory {
     });
   }
 
-  changed(featureId: string, task: string, files: readonly string[]): void {
+  recordChangedFiles(featureId: string, task: string, files: readonly string[]): void {
     this.store.transaction(() => {
       const entity: string = entityId("task", `${featureId}/${task}`);
       this.entities.ensure(entity, "task", task);
@@ -90,7 +90,7 @@ export class HarnessMemory {
     });
   }
 
-  decided(
+  recordDecision(
     featureId: string,
     decisionNumber: number,
     decision: Decision,
@@ -186,7 +186,7 @@ export class HarnessMemory {
     return about;
   }
 
-  steered(kind: string, problem: string, proposal: string, file: string): number {
+  recordRetroChoice(kind: string, problem: string, proposal: string, file: string): number {
     const text: string = `the human chose to add this ${kind}: ${proposal} (problem: ${problem})`;
     return this.addStoodBehind({
       text: text.slice(0, MAX_TEXT),

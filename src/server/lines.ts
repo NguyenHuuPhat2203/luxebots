@@ -11,20 +11,20 @@ const THOUSAND: number = 1000;
 const MILLION_ROUNDS_UP_FROM: number = 999_950;
 const KIBIBYTE_BYTES: number = 1024;
 
-export function fmtDur(milliseconds: number): string {
+export function formatDuration(milliseconds: number): string {
   if (milliseconds < SECOND_MS) return `${Math.max(0, Math.round(milliseconds))}ms`;
   if (milliseconds < MINUTE_ROUNDS_UP_FROM_MS) return `${(milliseconds / SECOND_MS).toFixed(1)}s`;
   const seconds: number = Math.round(milliseconds / SECOND_MS);
   return `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-export function fmtTok(tokens: number): string {
+export function formatTokens(tokens: number): string {
   if (tokens < THOUSAND) return String(Math.round(tokens));
   if (tokens < MILLION_ROUNDS_UP_FROM) return `${(tokens / THOUSAND).toFixed(1)}K`;
   return `${(tokens / (THOUSAND * THOUSAND)).toFixed(1)}M`;
 }
 
-export function fmtBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes < KIBIBYTE_BYTES) return `${bytes} B`;
   if (bytes < KIBIBYTE_BYTES ** 2) return `${(bytes / KIBIBYTE_BYTES).toFixed(1)} KB`;
   return `${(bytes / KIBIBYTE_BYTES ** 2).toFixed(1)} MB`;
@@ -104,7 +104,8 @@ function bashGlance(result: TraceInput): string {
 }
 
 function webFetchGlance(result: TraceInput): string {
-  const size: string | undefined = result.bytes === undefined ? undefined : fmtBytes(result.bytes);
+  const size: string | undefined =
+    result.bytes === undefined ? undefined : formatBytes(result.bytes);
   return [result.httpStatus, size].filter((part) => part !== undefined).join(" ");
 }
 
@@ -309,7 +310,7 @@ interface PendingCall {
   text: string;
 }
 
-export class Calls {
+export class OpenToolCalls {
   readonly pending = new Map<string, PendingCall>();
   readonly skipped = new Set<string>();
   readonly tasks = new Map<string, TraceInput>();
@@ -321,7 +322,7 @@ export interface LinesOptions {
   readonly box?: boolean;
   readonly drawn?: ReadonlySet<string>;
   readonly root?: string;
-  readonly calls?: Calls;
+  readonly calls?: OpenToolCalls;
 }
 
 type MessageRenderers = {
@@ -332,12 +333,12 @@ type StepRenderers = Record<StepTrace["kind"], (message: StepTrace) => string | 
 
 const silent = (): null => null;
 
-export class Lines {
+export class ChatTranscriber {
   readonly chat: string;
   readonly box: boolean;
   readonly drawn: ReadonlySet<string>;
   private root: string;
-  private readonly calls: Calls;
+  private readonly calls: OpenToolCalls;
   private last: TraceInput = {};
   private readonly followed: Set<string>;
   private readonly slips: SlipMessage[] = [];
@@ -384,7 +385,13 @@ export class Lines {
   };
 
   constructor(featureIds: Iterable<string>, options: LinesOptions = {}) {
-    const { chat = "", box = false, drawn = new Set(), root = "", calls = new Calls() } = options;
+    const {
+      chat = "",
+      box = false,
+      drawn = new Set(),
+      root = "",
+      calls = new OpenToolCalls(),
+    } = options;
     this.followed = new Set(featureIds);
     this.chat = chat;
     this.box = box;
@@ -561,7 +568,7 @@ export class Lines {
       `${tool} ${this.target(tool, args, text)}`.trim(),
       glanceOf({ tool, kind: message.kind, result, args }),
       result.isError ? oneLine(message.text ?? "") : undefined,
-      typeof result.durationMs === "number" ? fmtDur(result.durationMs) : undefined,
+      typeof result.durationMs === "number" ? formatDuration(result.durationMs) : undefined,
     ]);
   }
 
@@ -582,8 +589,8 @@ export class Lines {
     return toolLine(state, [
       head,
       stats.toolUses === undefined ? undefined : `${stats.toolUses} tools`,
-      stats.totalTokens === undefined ? undefined : `${fmtTok(stats.totalTokens)} tok`,
-      typeof stats.durationMs === "number" ? fmtDur(stats.durationMs) : undefined,
+      stats.totalTokens === undefined ? undefined : `${formatTokens(stats.totalTokens)} tok`,
+      typeof stats.durationMs === "number" ? formatDuration(stats.durationMs) : undefined,
     ]);
   }
 
@@ -641,7 +648,7 @@ export class Lines {
       `${role} ${featureId}`,
       `${tools} tools`,
       `$${decimals(outcome.costUsd ?? 0, 3)}`,
-      outcome.durationMs ? fmtDur(outcome.durationMs) : undefined,
+      outcome.durationMs ? formatDuration(outcome.durationMs) : undefined,
     ])}`;
   }
 }

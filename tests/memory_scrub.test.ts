@@ -3,16 +3,16 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Caller, Memory, NOTHING_RECALLED } from "../src/memory/index.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const DEVELOPER = new Caller("developer", {
   chat: "web:1",
-  heard: (): string => "use the token ok, thanks",
+  humanWords: (): string => "use the token ok, thanks",
 });
 const STORED = "stored-secret-value-1234";
 
 function graph(): Memory {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   writeFileSync(path.join(repo, "src", "api.py"), "LIMIT = 10\n", "utf-8");
@@ -76,7 +76,10 @@ test("test_remember_refuses_secrets_invisible_characters_and_orders_to_agents", 
 
 test("test_remember_keeps_the_humans_own_words_and_numbers_that_look_like_addresses", () => {
   const memory = graph();
-  const owner = new Caller("developer", { chat: "web:1", heard: () => "from now on we use pnpm" });
+  const owner = new Caller("developer", {
+    chat: "web:1",
+    humanWords: () => "from now on we use pnpm",
+  });
   const fact = { kind: "decision", about: ["tooling"], source: "said" };
   const kept = memory.agents.remember(owner, {
     ...fact,

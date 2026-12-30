@@ -1,7 +1,7 @@
 import type { GitProvider } from "../core/wire.ts";
 import {
+  type ConnectedHosts,
   type GitHost,
-  type Hosts,
   PROVIDER_FACTS,
   PROVIDER_NAMES,
   type ProviderFacts,
@@ -13,16 +13,16 @@ import { GitLabHost, gitlabAccount } from "./gitlab_host.ts";
 
 export { FakeGitHost } from "./fake_git_host.ts";
 export {
-  type CreatePRInput,
+  type ConnectedHosts,
   type FailedRun,
   type GitHost,
   GitHostError,
   type HostComment,
   HostDownError,
   type HostIssue,
-  type Hosts,
   isProvider,
-  type PRHealth,
+  type MergeRequestHealth,
+  type NewMergeRequest,
   PROVIDER_NAMES,
   type PushAuth,
   prLabel,
@@ -53,7 +53,7 @@ export const PROVIDERS: Record<GitProvider, Provider> = {
   },
 };
 
-export const realHosts = (fetchFn: typeof fetch = fetch): Hosts => ({
+export const realHosts = (fetchFn: typeof fetch = fetch): ConnectedHosts => ({
   account: (provider: GitProvider, baseUrl: string, token: string): Promise<string> =>
     PROVIDERS[provider].account(baseUrl, token, fetchFn),
   host: (remote: RemoteRef, token: string): GitHost =>

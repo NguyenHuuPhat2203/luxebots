@@ -6,7 +6,7 @@ import Icon from "./Icon.tsx";
 const isShots = (data: object): data is Shots =>
   "feature" in data && "shots" in data && Array.isArray(data.shots);
 
-export const shotsOf = (gate: string | null, data?: object | null): Shots | null =>
+export const gateScreenshots = (gate: string | null, data?: object | null): Shots | null =>
   (gate === "done" || gate === "bugs") && data && isShots(data) ? data : null;
 
 export function GateShots({ seen }: { seen: Shots }): ReactNode {
@@ -41,7 +41,7 @@ type GateRecordProps = {
 
 function GateRecord({ kind, gate, text, data, id }: GateRecordProps): ReactNode {
   const [isOpen, setIsOpen] = useState(false);
-  const screenshots = shotsOf(gate, data);
+  const screenshots = gateScreenshots(gate, data);
   return (
     <div className="receipt" data-row={id}>
       <button type="button" aria-expanded={isOpen} onClick={(): void => setIsOpen(!isOpen)}>

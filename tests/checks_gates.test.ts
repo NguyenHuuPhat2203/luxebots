@@ -11,7 +11,7 @@ import {
   type BrainResult,
   newBrainResult,
   newTraceEvent,
-  planFromDict,
+  parsePlan,
   Role,
   type TraceListener,
 } from "../src/core/domain.ts";
@@ -21,9 +21,9 @@ import {
   type AskHuman,
   BringUpStaging,
   type DropUndo,
-  type Event,
   EventKind,
   Feature,
+  type FeatureEvent,
   Gate,
   type Notify,
   newEvent,
@@ -32,7 +32,7 @@ import {
   step,
   waitingGates,
 } from "../src/orchestrator/state.ts";
-import { EventStore, Links } from "../src/orchestrator/store.ts";
+import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";
 import { Retro } from "../src/reports/retro.ts";
 import { featureCommands } from "../src/server/commands/features.ts";
@@ -41,9 +41,9 @@ import { retroCommands } from "../src/server/commands/retro.ts";
 import {
   answeringOf,
   contextFor,
-  lobbyDeps,
+  lobbyDependencies,
   newLobby,
-  tmpDir,
+  temporaryFolder,
   WEB_OWNER_CALL,
 } from "./support/helpers.ts";
 
@@ -113,14 +113,14 @@ function changed(
   files: string[] = [],
   auto = false,
   change: Record<string, unknown> = {},
-): Event {
+): FeatureEvent {
   const out = { ...CHANGE, ...change, files: [...files], checks: results };
   const payload = { role: Role.SOFTWARE_ENGINEER, taskId: "api", output: out, costUsd: 0.0 };
   return newEvent("F", EventKind.AGENT_FINISHED, { ...payload, auto });
 }
 
 function executing(): Feature {
-  const plan = planFromDict({ tasks: [TASK] });
+  const plan = parsePlan({ tasks: [TASK] });
   return new Feature("F", { state: State.EXECUTING, plan, dispatched: new Set(["api"]) });
 }
 
@@ -153,7 +153,7 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
         taskId: "api",
         approved: true,
         reason: "checks passed: tests",
-        by: "checks",
+        passedBy: "checks",
         role: Role.SOFTWARE_ENGINEER,
       },
     ]);
@@ -168,7 +168,7 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
   {
     const rules = new HoldRules(["auth/", ".env*", "**/migrations/**"], 3);
     assert.deepEqual(
-      rules.held(["auth/login.py", "web/.env.local", "migrations/001.sql", "api.py"]),
+      rules.reasonsToHold(["auth/login.py", "web/.env.local", "migrations/001.sql", "api.py"]),
       [
         "touches auth/login.py (auth/)",
         "touches web/.env.local (.env*)",
@@ -176,8 +176,12 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
         "changes 4 files (more than 3)",
       ],
     );
-    assert.deepEqual(rules.held(["src/auth.py", "api.py"]), [], "auth/ is a folder from the root");
-    const dir = tmpDir();
+    assert.deepEqual(
+      rules.reasonsToHold(["src/auth.py", "api.py"]),
+      [],
+      "auth/ is a folder from the root",
+    );
+    const dir = temporaryFolder();
     mkdirSync(path.join(dir, ".luxebots"));
     writeFileSync(path.join(dir, CHECKS_FILE), '[change_gate]\npaths = "auth/"\n', "utf-8");
     assert.throws(() => checks.load(dir), /change_gate\.paths/);
@@ -257,7 +261,7 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
     ) as AskHuman[];
     assert.ok(done.gate === Gate.DONE && done.text.startsWith("QA passed."), "no security step");
     assert.deepEqual(
-      feature.decisions.map((d) => [d.gate, d.by]),
+      feature.decisions.map((d) => [d.gate, d.passedBy]),
       [
         ["plan", "human"],
         ["change", "flow"],
@@ -293,7 +297,7 @@ function toml(repo: string, code: string, auto = false): void {
 }
 
 async function bypassFeatureInARepoThatOptedInTheCodersChangePassesItsChecksSoTheOnlyGateLeftIsDoneDeployedTheFeaturesRecordIsAFileInTheRepo(): Promise<void> {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   toml(tmp, "console.log('2 passed')", true);
   const res = (sessionId: string, structured: unknown): BrainResult =>
     newBrainResult({ sessionId, text: "", structured, costUsd: 0.1 });
@@ -311,7 +315,7 @@ async function bypassFeatureInARepoThatOptedInTheCodersChangePassesItsChecksSoTh
     new InMemorySessionStore(),
     human,
     Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
-    lobbyDeps(),
+    lobbyDependencies(),
   );
 
   await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "export", bypass: true }));
@@ -331,7 +335,7 @@ async function bypassFeatureInARepoThatOptedInTheCodersChangePassesItsChecksSoTh
 test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declared_flow_and_holds_a_change_to_a_held_path", async () => {
   await bypassFeatureInARepoThatOptedInTheCodersChangePassesItsChecksSoTheOnlyGateLeftIsDoneDeployedTheFeaturesRecordIsAFileInTheRepo();
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     mkdirSync(path.join(tmp, ".luxebots"));
     writeFileSync(path.join(tmp, CHECKS_FILE), FLOW, "utf-8");
     const brain = new FakeBrain(
@@ -345,7 +349,7 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
     );
     const human = new FakeChatHumans();
     const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
-    const links = new Links();
+    const links = new FeatureChats();
     const orch = new Orchestrator(
       new EventStore(),
       brain,
@@ -353,7 +357,7 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
       human,
       repos,
       {
-        ...lobbyDeps(),
+        ...lobbyDependencies(),
         links,
       },
     );
@@ -364,7 +368,7 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
     const reset = (): void => {};
     const develop = async (): Promise<void> => {};
     const sessions = new InMemorySessionStore();
-    const lobby = newLobby(orch, brain, sessions, human, lobbyDeps());
+    const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
     const cmds = new Commands(
       [
         featureCommands(answeringOf(orch, lobby, human), contextFor(brain, human, orch), reset),
@@ -401,7 +405,7 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
     );
   }
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     mkdirSync(path.join(tmp, ".luxebots"));
     const argv = JSON.stringify([
       process.execPath.replaceAll("\\", "/"),
@@ -426,7 +430,7 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
       new InMemorySessionStore(),
       human,
       everyRole(tmp),
-      lobbyDeps(),
+      lobbyDependencies(),
     );
 
     await orch.handle(newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }));

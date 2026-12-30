@@ -10,7 +10,7 @@ import type { AreaReply, BotStatus, Connections } from "../src/core/wire.ts";
 import type { WebApi } from "../src/integrations/slack_bot.ts";
 import { State } from "../src/orchestrator/state.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
-import { Lines } from "../src/server/lines.ts";
+import { ChatTranscriber } from "../src/server/lines.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
 import type { Json } from "../src/std/compat.ts";
@@ -20,7 +20,7 @@ import {
   offlineChatParts,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
 } from "./support/helpers.ts";
 import { SlackProbe } from "./support/probes.ts";
 
@@ -49,7 +49,7 @@ const post = (url: string, route: string, body: unknown): Promise<Response> =>
 
 async function personal(): Promise<PersonalServer> {
   const brain = new FakeBrain();
-  const { project, app } = personalApp(tmpDir(), brain, offlineChatParts(brain));
+  const { project, app } = personalApp(temporaryFolder(), brain, offlineChatParts(brain));
   const server = await startServer(app);
   return { project, server };
 }
@@ -133,7 +133,10 @@ test("test_the_personal_card_lists_both_apps_refuses_a_token_in_the_editor_runs_
 
       for (const chat of ["", "telegram:7", "vscode:x"]) {
         assert.equal(
-          new Lines(new Set(), { chat, box: true }).call({ type: "connections", channel: "" }),
+          new ChatTranscriber(new Set(), { chat, box: true }).call({
+            type: "connections",
+            channel: "",
+          }),
           null,
           "never a line in a VS Code / Telegram / Discord transcript",
         );
@@ -147,7 +150,7 @@ test("test_the_personal_card_lists_both_apps_refuses_a_token_in_the_editor_runs_
 });
 
 test("test_a_company_server_has_no_connections", async () => {
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   const key = users.add("alice", true);
   const server = await startServer(companyApp(users).app);
   try {
@@ -245,11 +248,11 @@ interface Company {
 }
 
 async function companyWithSlack(brain: FakeBrain = talk()): Promise<Company> {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const users = new Users(path.join(folder, "users.json"));
   const adminKey = users.add("alice", true);
   const bobKey = users.add("bob", false);
-  const secrets = Secrets.in(folder);
+  const secrets = Secrets.inHome(folder);
   const web = slackWeb();
   let hub!: Hub;
   let slack!: SlackProbe;
@@ -378,7 +381,7 @@ async function aliceGate(company: Company): Promise<AliceGate> {
   await company.admin("map U0ALICE alice");
   await company.admin("map U0BOB bob");
   await sendDirectMessage(company.slack, "U0ALICE", "D0ALICE", "/repo");
-  const project = company.projects.current("alice");
+  const project = company.projects.shownTo("alice");
   company.slack.startPumps();
   const featureId = await project.orch.startFeature("gate", { chat: ALICE_CHAT });
   await project.orch.waitIdle();
@@ -411,7 +414,7 @@ test("test_the_connections_card_and_its_commands_are_the_admins_alone_and_map_li
     );
     assert.ok((await company.admin("reports on")).reply.startsWith("usage:"));
 
-    const bobProject = company.projects.for("bob", "");
+    const bobProject = company.projects.projectOf("bob", "");
     const queue = bobProject.channels.subscribe();
     await company.admin("allow U0BOB");
     assert.equal(queue.size, 0, "a non-admin's project gets no connections broadcast");
@@ -474,16 +477,16 @@ test("test_a_member_dm_on_a_company_server_needs_a_mapping_runs_in_their_own_pro
 
       await company.admin("map U0ALICE alice");
       await sendDirectMessage(company.slack, "U0ALICE", "D0ALICE", "hello from slack");
-      await company.slack.peek(ALICE_CHAT)?.turn?.promise;
+      await company.slack.outboxIfAny(ALICE_CHAT)?.turn?.promise;
       await company.slack.flushAll();
       assert.ok(
         company.projects
-          .current("alice")
+          .shownTo("alice")
           .log.load(ALICE_CHAT)
           .some((message) => message.type === "human"),
         "a mapped member chats in their own project and their developer has no disk tools",
       );
-      assert.equal(company.projects.for("bob", "").log.load(ALICE_CHAT).length, 0);
+      assert.equal(company.projects.projectOf("bob", "").log.load(ALICE_CHAT).length, 0);
       const disk = new Set(["Read", "Edit", "Write", "Bash", "Glob", "Grep"]);
       assert.ok(company.brain.requests.length >= 2);
       assert.ok(
@@ -493,7 +496,7 @@ test("test_a_member_dm_on_a_company_server_needs_a_mapping_runs_in_their_own_pro
       const restartedWeb = slackWeb();
       const restarted = slackOver(company.folder, company.hub, company.secrets, restartedWeb);
       restarted.startPumps();
-      await company.projects.current("alice").channels.notify(ALICE_CHAT, "after the restart");
+      await company.projects.shownTo("alice").channels.notify(ALICE_CHAT, "after the restart");
       await settle(restarted);
       assert.ok(
         restartedWeb.posted.some(
@@ -504,7 +507,7 @@ test("test_a_member_dm_on_a_company_server_needs_a_mapping_runs_in_their_own_pro
 
       company.slack.startPumps();
       await settle(company.slack);
-      const aliceProject = company.projects.current("alice");
+      const aliceProject = company.projects.shownTo("alice");
       company.users.remove("alice");
       const before = company.web.posted.length;
       await aliceProject.channels.notify(ALICE_CHAT, "secret output after revocation");
@@ -526,7 +529,7 @@ test("test_a_server_user_cannot_make_the_bot_post_into_a_slack_channel_thread_or
     async (company) => {
       await company.admin("map U0ALICE alice");
       await company.admin("map U0BOB bob");
-      company.projects.current("bob");
+      company.projects.shownTo("bob");
       company.slack.startPumps();
       let turns = 0;
       for (const chat of [GENERAL_THREAD, ALICE_CHAT]) {

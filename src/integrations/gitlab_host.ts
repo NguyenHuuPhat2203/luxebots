@@ -1,4 +1,4 @@
-import type { FeaturePR, GitProvider, PRState } from "../core/wire.ts";
+import type { GitProvider, MergeRequest, MergeRequestState } from "../core/wire.ts";
 import type { Json } from "../std/compat.ts";
 import {
   arrayOf,
@@ -14,13 +14,13 @@ import {
   withLineLocation,
 } from "./git_api.ts";
 import {
-  type CreatePRInput,
   type FailedRun,
   type GitHost,
   GitHostError,
   type HostComment,
   type HostIssue,
-  type PRHealth,
+  type MergeRequestHealth,
+  type NewMergeRequest,
   prRef,
   stripTrailingSlash,
 } from "./git_contract.ts";
@@ -142,12 +142,12 @@ function gitlabJobOf(value: unknown): GitLabJob {
   };
 }
 
-function requestStateOf(state: string): PRState {
+function requestStateOf(state: string): MergeRequestState {
   if (state === "merged") return "merged";
   return state === "closed" ? "closed" : "open";
 }
 
-function featureRequestOf(request: GitLabMergeRequest): FeaturePR {
+function featureRequestOf(request: GitLabMergeRequest): MergeRequest {
   return {
     provider: "gitlab",
     number: request.iid,
@@ -166,7 +166,7 @@ function isOwnPipeline(pipeline: GitLabPipeline, request: GitLabMergeRequest): b
   return pipeline.sha === request.sha || pipeline.ref?.endsWith("/merge") === true;
 }
 
-function checksOf(request: GitLabMergeRequest): PRHealth["checks"] {
+function checksOf(request: GitLabMergeRequest): MergeRequestHealth["checks"] {
   const pipeline: GitLabPipeline = request.head_pipeline;
   if (!isOwnPipeline(pipeline, request)) return null;
   if (pipeline.status === "failed") return "failed";
@@ -178,8 +178,8 @@ function conflictOf(request: GitLabMergeRequest): boolean | null {
   return GITLAB_MERGEABILITY_PENDING.has(request.detailed_merge_status) ? null : false;
 }
 
-function healthOf(request: GitLabMergeRequest): PRHealth {
-  const checks: PRHealth["checks"] = checksOf(request);
+function healthOf(request: GitLabMergeRequest): MergeRequestHealth {
+  const checks: MergeRequestHealth["checks"] = checksOf(request);
   const { id, web_url } = request.head_pipeline;
   return {
     head: request.sha ?? "",
@@ -232,7 +232,7 @@ export class GitLabHost implements GitHost {
     this.webUrl = `${stripTrailingSlash(baseUrl)}/${projectPath}`;
   }
 
-  async findOpenPR(branch: string, base: string): Promise<FeaturePR | null> {
+  async findOpenMergeRequest(branch: string, base: string): Promise<MergeRequest | null> {
     const query: URLSearchParams = new URLSearchParams({
       state: "opened",
       source_branch: branch,
@@ -243,7 +243,7 @@ export class GitLabHost implements GitHost {
     return first === undefined ? null : featureRequestOf(gitlabMergeRequestOf(first));
   }
 
-  async createPR(input: CreatePRInput): Promise<FeaturePR> {
+  async openMergeRequest(input: NewMergeRequest): Promise<MergeRequest> {
     const isMarkedDraft: boolean = /^draft:/i.test(input.title);
     const payload: Json = {
       source_branch: input.branch,
@@ -257,7 +257,7 @@ export class GitLabHost implements GitHost {
     return featureRequestOf(gitlabMergeRequestOf(data));
   }
 
-  async getPR(number: number): Promise<FeaturePR> {
+  async mergeRequest(number: number): Promise<MergeRequest> {
     const data: unknown = await this.api.request(this.requestPath(number));
     this.justRead.keep(number, data);
     return featureRequestOf(gitlabMergeRequestOf(data));
@@ -272,7 +272,7 @@ export class GitLabHost implements GitHost {
     await this.api.write("PUT", this.requestPath(number), { description: text });
   }
 
-  async health(number: number): Promise<PRHealth> {
+  async health(number: number): Promise<MergeRequestHealth> {
     const data: unknown = await this.justRead.take(number, () =>
       this.api.request(this.requestPath(number)),
     );
@@ -358,7 +358,7 @@ export class GitLabHost implements GitHost {
     return {
       id: `note:${note.id}`,
       number: note.noteable_iid,
-      on: target,
+      target: target,
       author: note.author.username ?? "",
       authorId: note.author.id,
       association: null,

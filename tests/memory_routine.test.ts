@@ -11,14 +11,14 @@ import { UiLog } from "../src/core/uilog.ts";
 import { Caller, Memory } from "../src/memory/index.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
-import { EventStore, Links } from "../src/orchestrator/store.ts";
+import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
 import { Retro } from "../src/reports/retro.ts";
 import { Routines } from "../src/reports/routines.ts";
 import { routineCommand } from "../src/server/commands/inbox.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { memoryCommands } from "../src/server/commands/memory.ts";
 import { retroCommands } from "../src/server/commands/retro.ts";
-import { lobbyDeps, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
+import { lobbyDependencies, temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
 
 interface RoutineRig {
   readonly routines: Routines;
@@ -61,7 +61,11 @@ function linted(tmp: string): Memory {
   say("Vendor allows ten calls a second", "reference", "vendor");
   clock += 31 * 86400;
   say("Staging is slow on Mondays", "project", "staging");
-  const who = new Caller("software-engineer", { feature: FEATURE_A, task: "api", gated: true });
+  const who = new Caller("software-engineer", {
+    feature: FEATURE_A,
+    task: "api",
+    writesWaitForGate: true,
+  });
   memory.agents.remember(DEV, {
     text: "Cache lives in Redis",
     kind: "project",
@@ -76,7 +80,7 @@ function linted(tmp: string): Memory {
 }
 
 test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const memory = graph(tmp);
   const store = new EventStore();
   for (const fid of ["f1", "f2"]) {
@@ -97,7 +101,7 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
     new InMemorySessionStore(),
     new FakeChatHumans(),
     {},
-    { ...lobbyDeps(), memory },
+    { ...lobbyDependencies(), memory },
   );
   const pattern = { kind: "check", problem: "lint drift", seen: 1, proposal: "run ruff" };
   const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
@@ -129,7 +133,7 @@ function memoryRoutine(tmp: string, brain: FakeBrain, memory: Memory): RoutineRi
     new InMemorySessionStore(),
     new FakeChatHumans(),
     {},
-    { ...lobbyDeps(), memory },
+    { ...lobbyDependencies(), memory },
   );
   const notes: string[] = [];
   const routines = new Routines(
@@ -139,7 +143,7 @@ function memoryRoutine(tmp: string, brain: FakeBrain, memory: Memory): RoutineRi
     orch,
     {
       memory,
-      links: new Links(),
+      links: new FeatureChats(),
       notify: (text: string): number => notes.push(text),
     },
   );
@@ -155,7 +159,7 @@ const done = (structured: unknown): BrainResult =>
   newBrainResult({ sessionId: "s", text: "", structured, costUsd: 0.01 });
 
 test("test_the_memory_routine_proposes_applies_and_asks_nothing_of_a_clean_memory", async () => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const memory = linted(dir);
   const out = {
     new: true,
@@ -181,7 +185,7 @@ test("test_the_memory_routine_proposes_applies_and_asks_nothing_of_a_clean_memor
   assert.ok(request.tools.length > 0 && !request.tools.includes("Bash"));
   assert.ok((said.at(-1) as string).startsWith("applied 1"));
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const brain = new FakeBrain();
     const { routines, notes } = memoryRoutine(tmp, brain, graph(tmp));
 
@@ -194,7 +198,7 @@ test("test_the_memory_routine_proposes_applies_and_asks_nothing_of_a_clean_memor
     assert.deepEqual(notes, []);
   }
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const memory = graph(tmp);
     const human = new Caller("human", { chat: "web:1" });
     const say = (text: string, topic: string): void => {

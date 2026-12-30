@@ -48,7 +48,7 @@ export async function fetchSlips(fetchFn: typeof fetch = fetch): Promise<SlipMes
 
 const ANSWER_ORDER: Record<SlipKind, number> = { tool: 0, change: 1, gate: 2 };
 
-export const shown = (
+export const dockedSlips = (
   slips: readonly SlipMessage[],
   chat: string,
   features: readonly FeatureSummary[],
@@ -111,7 +111,7 @@ export const waysOf = (copy: CopyView): { label: string; to: CopyTo }[] => {
   const ways: { label: string; to: CopyTo }[] = [];
   if (copy.clash.length > 0) ways.push({ label: "Let the agent combine them", to: "mix" });
   ways.push({ label: "Bring into my folder", to: "folder" });
-  if (copy.pr || copy.host)
+  if (copy.pr || copy.canRequestMerge)
     ways.push({ label: copy.pr ? `Push to ${copy.pr.ref}` : "Create pull request", to: "pr" });
   return ways;
 };

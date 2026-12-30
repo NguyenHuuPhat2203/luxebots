@@ -9,8 +9,8 @@ import {
   refuse,
   reply,
   type Say,
+  splitWords,
   unavailableCommands,
-  words,
 } from "./part.ts";
 
 interface GitRequest {
@@ -35,12 +35,13 @@ function hostLine(host: GitStatus["hosts"][number]): string {
 }
 
 function featureLine(feature: Readonly<Feature>): string {
-  if (feature.pr) return `- ${feature.id} (${feature.state}): ${feature.pr.ref} ${feature.pr.url}`;
-  return `- ${feature.id} (${feature.state})${feature.halted ? `: ${feature.halted}` : ""}`;
+  if (feature.mergeRequest)
+    return `- ${feature.id} (${feature.state}): ${feature.mergeRequest.ref} ${feature.mergeRequest.url}`;
+  return `- ${feature.id} (${feature.state})${feature.stopReason ? `: ${feature.stopReason}` : ""}`;
 }
 
 async function statusLines(git: GitConfig, orch: Orchestrator): Promise<string> {
-  const status = git.status(await orch.shipping.remoteUrl(), orch.bot.on());
+  const status = git.status(await orch.shipping.remoteUrl(), orch.bot.isOn());
   const remote = status.remote
     ? `remote: ${status.remote.provider} ${status.remote.projectPath} (${status.remote.baseUrl})`
     : "remote: none detected";
@@ -114,7 +115,7 @@ async function runGitCommand(
   argument: string,
   say: Say,
 ): Promise<boolean> {
-  const [verb, ...rest] = words(argument);
+  const [verb, ...rest] = splitWords(argument);
   if (!verb) return reply(say, await statusLines(git, orch));
   const request: GitRequest = { git, orch, rest, say };
   if (isProvider(verb)) return connectHost(verb, request);

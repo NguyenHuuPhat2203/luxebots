@@ -2,12 +2,12 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import type { ForkBody, PdfSpot } from "../../src/core/wire.ts";
 import { lobbyBody, post } from "./api";
 import type { Draft, Pic } from "./composer";
-import { gather, type Queued } from "./dock";
+import { joinDrafts, type Queued } from "./dock";
 import {
   deliver,
   dequeue,
   followUp,
-  type Ports,
+  type SendDependencies,
   sendDraft,
   sendNext,
   steer,
@@ -62,7 +62,8 @@ type Refiller = {
 function useRefiller(): Refiller {
   const [refill, setRefill] = useState<Refill | null>(null);
   const give = useCallback((drafts: readonly Queued[]) => {
-    if (drafts.length) setRefill((previous) => ({ ...gather(drafts), n: (previous?.n ?? 0) + 1 }));
+    if (drafts.length)
+      setRefill((previous) => ({ ...joinDrafts(drafts), n: (previous?.n ?? 0) + 1 }));
   }, []);
   const put = useCallback(
     (text: string) => setRefill((previous) => ({ text, images: [], n: (previous?.n ?? 0) + 1 })),
@@ -73,7 +74,7 @@ function useRefiller(): Refiller {
 
 type CardActions = Pick<MessageActions, "onPromote" | "onEdit" | "onTakeBack" | "onDelete">;
 
-function cardActions(ports: Ports, chat: string, give: Refiller["give"]): CardActions {
+function cardActions(ports: SendDependencies, chat: string, give: Refiller["give"]): CardActions {
   return {
     onPromote: (id: string) =>
       void takeCard(ports, chat, id).then((card) => {
@@ -108,8 +109,8 @@ function askInPdf({
 }: SendingDependencies): MessageActions["askIn"] {
   return async (text: string, images: readonly Pic[], about: PdfSpot): Promise<string> => {
     const began = !turnRuns && feed.startTurn(selected);
-    const kind = turnRuns ? "follow_up" : undefined;
-    const delivery = { kind, id: crypto.randomUUID(), about } as const;
+    const mode = turnRuns ? "follow_up" : undefined;
+    const delivery = { mode, id: crypto.randomUUID(), about } as const;
     const body = lobbyBody(text, selected, pdfPick(pick), images, delivery);
     const reply = await post("/api/lobby", body);
     if (!reply.ok && began) feed.abortTurn(selected);
@@ -117,7 +118,7 @@ function askInPdf({
   };
 }
 
-type Wiring = SendingDependencies & { ports: Ports; put: Refiller["put"] };
+type Wiring = SendingDependencies & { ports: SendDependencies; put: Refiller["put"] };
 
 function forkFrom(wiring: Wiring): MessageActions["forkFrom"] {
   const { feed, selected, setSelected, ports, put } = wiring;
@@ -151,7 +152,7 @@ export function useSending(dependencies: SendingDependencies): MessageActions {
   const { refill, give, put } = useRefiller();
   const steerRequests = useRef(new Map<string, Promise<boolean>>());
   const { startTurn, abortTurn, notify, markBack } = feed;
-  const ports = useMemo<Ports>(
+  const ports = useMemo<SendDependencies>(
     () => ({
       post,
       pick,

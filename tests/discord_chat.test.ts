@@ -11,8 +11,8 @@ import { DiscordChat } from "../src/server/chat_apps/discord_chat.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
 import type { ChatOutbox } from "../src/server/chat_apps/outbox.ts";
 import type { Project } from "../src/server/project.ts";
-import { type Handle, sleep, spawn } from "../src/std/aio.ts";
-import { OperatingSystemError } from "../src/std/compat.ts";
+import { sleep, startTask, type TaskHandle } from "../src/std/aio.ts";
+import { SystemFailureError } from "../src/std/compat.ts";
 import {
   BOT,
   bridge,
@@ -41,17 +41,17 @@ import {
   text,
 } from "./support/discord_kit.ts";
 import { eventually, toolCallerApp, waitingSlips } from "./support/hand.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 function bare(folder: string, discordRest: FakeRest, secrets?: Secrets): DiscordChat {
   const hub: Hub = {
-    current: () => {
+    currentProject: () => {
       throw new Error("unused");
     },
     projects: () => [],
     command: async () => {},
-    known: () => [],
-    switch: () => {},
+    knownRepos: () => [],
+    switchRepo: () => {},
     loggedIn: async () => true,
     changed: () => {},
   };
@@ -63,7 +63,7 @@ function bare(folder: string, discordRest: FakeRest, secrets?: Secrets): Discord
 }
 
 async function everyInteractionGetsOneAnswerAServersButtonAnIdWeNeverMadeAModalWeNeverOpened(): Promise<void> {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [discordBridge, discordRest] = bridge(folder, project, [ME, MEMBER]);
   const base = { id: "i3", token: "tok", type: 3, channel_id: CHANNEL, user: { id: ME } };
@@ -127,7 +127,7 @@ async function everyInteractionGetsOneAnswerAServersButtonAnIdWeNeverMadeAModalW
 
 test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use_and_every_interaction_gets_one_answer", async () => {
   {
-    const folder = tmpDir();
+    const folder = temporaryFolder();
     const brain = new FakeBrain(
       result("s-route", "", ROUTE),
       result("s-dev", "**Chào** @everyone"),
@@ -144,7 +144,7 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use_and_every_intera
     await discordBridge.event("MESSAGE_CREATE", dm(ME, "hi", { author: { id: ME, bot: true } }));
     await discordBridge.event("MESSAGE_CREATE", dm(ME, "hi", { guild_id: "1" }));
     assert.equal(
-      discordBridge.peek(CHAT),
+      discordBridge.outboxIfAny(CHAT),
       undefined,
       "a bot's message and a server message are not for us",
     );
@@ -152,7 +152,7 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use_and_every_intera
     await discordBridge.event("MESSAGE_CREATE", dm(ME, "/login api sk-ant-secret"));
     await discordBridge.event("MESSAGE_CREATE", dm(ME, "/discord token abc"));
     await discordBridge.event("MESSAGE_CREATE", dm(ME, "xin chào"));
-    const out = discordBridge.peek(CHAT);
+    const out = discordBridge.outboxIfAny(CHAT);
     assert.ok(out?.turn);
     await discordBridge.flush(CHAT, out);
     const live = discordRest.posts().at(-1) as Json;
@@ -187,7 +187,7 @@ test("test_a_discord_dm_is_a_lobby_chat_its_owner_alone_can_use_and_every_intera
 });
 
 test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_only_reads_and_subagents_stay_with_the_owner", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const brain = new FakeBrain(
     result("s-route", "", ROUTE),
     result("s-dev", "X reads the file."),
@@ -209,7 +209,7 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
     { name: "how does X work?", auto_archive_duration: 1440 },
   ]);
   assert.ok(!discordRest.posts().some((m) => m.content.includes("I asked the owner")));
-  await discordBridge.peek(thread)?.turn?.promise;
+  await discordBridge.outboxIfAny(thread)?.turn?.promise;
   const developerRun = brain.requests[1];
   assert.equal(developerRun.instruction, "u999: how does X work?");
   assert.ok(
@@ -225,7 +225,7 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
   assert.ok(developerRun.systemPrompt.includes("read-only"));
 
   await discordBridge.event("MESSAGE_CREATE", said(discordRest.threadId, "998", "and Y?"));
-  await discordBridge.peek(thread)?.turn?.promise;
+  await discordBridge.outboxIfAny(thread)?.turn?.promise;
   assert.equal(
     brain.requests[3].instruction,
     "u998: and Y?",
@@ -244,7 +244,7 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
   assert.ok(!(await discordBridge.command("")).includes("998"));
   await discordBridge.event("MESSAGE_CREATE", said("600", "998", "lunch?"));
   await discordBridge.event("MESSAGE_CREATE", said("600", "998", "", { type: 18 }));
-  assert.equal(discordBridge.peek("discord:600"), undefined);
+  assert.equal(discordBridge.outboxIfAny("discord:600"), undefined);
   assert.equal(brain.requests.length, 4);
 
   const count = (needle: string): number => text(discordRest).split(needle).length - 1;
@@ -281,7 +281,7 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
   const call = discordRest.call.bind(discordRest);
   discordRest.call = async (method: string, path: string, body?: Json): Promise<Json> => {
     if (path.endsWith("/threads"))
-      throw new OperatingSystemError(
+      throw new SystemFailureError(
         "Discord answered 400 Cannot execute action on this channel type",
       );
     return call(method, path, body);
@@ -290,14 +290,14 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
     "MESSAGE_CREATE",
     said("650", "999", "why?", { type: 19, referenced_message: { author: { id: BOT } } }),
   );
-  const out = discordBridge.peek("discord:650");
+  const out = discordBridge.outboxIfAny("discord:650");
   assert.ok(out?.turn);
   await out.turn.promise;
   assert.equal(brain.requests[5].instruction, "u999: why?");
 });
 
 test("test_a_portal_without_the_message_content_intent_leaves_mentions_working_and_says_so", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [discordBridge, , gateway] = bridge(folder, project, [ME]);
   gateway.failWith = "Discord closed the connection with 4014";
@@ -314,7 +314,7 @@ test("test_a_portal_without_the_message_content_intent_leaves_mentions_working_a
 });
 
 test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_failed_channel_lookup_is_asked_again", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const brain = new FakeBrain(
     result("s-route", "", ROUTE),
     result("s-dev", "fixed"),
@@ -335,7 +335,7 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
   assert.equal(discordRest.to("POST", "/channels/700/messages/").length, 0);
 
   await discordBridge.event("MESSAGE_CREATE", said("700", ME, `<@${BOT}> fix the bug`, mention));
-  await discordBridge.peek(`discord:${discordRest.threadId}`)?.turn?.promise;
+  await discordBridge.outboxIfAny(`discord:${discordRest.threadId}`)?.turn?.promise;
   const developerRun = brain.requests[1];
   assert.equal(developerRun.instruction.split("\n")[0], `u${ME}: fix the bug`);
   assert.ok(
@@ -357,7 +357,7 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
 
   discordRest.threads.set("888", { owner_id: BOT, parent_id: "700" });
   await discordBridge.event("MESSAGE_CREATE", said("888", ME, "and the other one"));
-  await discordBridge.peek("discord:888")?.turn?.promise;
+  await discordBridge.outboxIfAny("discord:888")?.turn?.promise;
   assert.ok(
     ["Edit", "Write", "Bash"].every((t) => brain.requests[3].tools.includes(t)),
     "a thread of the work channel the bot opened before a restart is still a work thread",
@@ -415,10 +415,10 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
 
 async function oneThreadWithARunningTurnPerGuestAndThreeGuestsAtOnce(
   project: Project,
-  turns: Handle<void>[],
+  turns: TaskHandle<void>[],
 ): Promise<void> {
   const { asked } = lending(project, [...turns]);
-  const [discordBridge, discordRest] = bridge(tmpDir(), project, []);
+  const [discordBridge, discordRest] = bridge(temporaryFolder(), project, []);
   const ask = async (thread: string, user: string): Promise<string> => {
     discordRest.threadId = thread;
     const before = discordRest.posts().length;
@@ -474,7 +474,7 @@ async function anImageOverFiveMegabytesIsNotFetchedAndAGuestMessageCarriesFour(
   project: Project,
 ): Promise<void> {
   lending(project, []);
-  const [discordBridge, discordRest] = bridge(tmpDir(), project, [ME]);
+  const [discordBridge, discordRest] = bridge(temporaryFolder(), project, [ME]);
   const MAX = 5 * 1024 * 1024;
   await discordBridge.event(
     "MESSAGE_CREATE",
@@ -501,7 +501,7 @@ async function twentyMessagesADayForAGuestTwoHundredForAllGuestsThenANewDay(
   mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 3, 12) });
   context.after(() => mock.timers.reset());
   lending(project, []);
-  const [discordBridge, discordRest] = bridge(tmpDir(), project, []);
+  const [discordBridge, discordRest] = bridge(temporaryFolder(), project, []);
   discordRest.threads.set("777", { owner_id: BOT, parent_id: "600" });
   const ask = (user: string): Promise<void> =>
     discordBridge.event("MESSAGE_CREATE", said("777", user, "hi"));
@@ -535,8 +535,8 @@ async function twentyMessagesADayForAGuestTwoHundredForAllGuestsThenANewDay(
 }
 
 test("test_a_guest_has_one_running_thread_three_guests_run_at_once_a_day_has_limits_and_images_are_capped", async (context: TestContext) => {
-  const project = repoProject(tmpDir(), new FakeBrain());
-  const turns = [1, 2, 3].map(() => spawn((signal) => sleep(60_000, signal)));
+  const project = repoProject(temporaryFolder(), new FakeBrain());
+  const turns = [1, 2, 3].map(() => startTask((signal) => sleep(60_000, signal)));
   context.after(() => {
     for (const turn of turns) turn.abort();
   });
@@ -546,7 +546,7 @@ test("test_a_guest_has_one_running_thread_three_guests_run_at_once_a_day_has_lim
 });
 
 test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_seconds_closed_and_a_failed_edit_is_tried_again", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   let now = 0;
   const [discordBridge, discordRest] = bridge(folder, project, [ME], () => now);
@@ -589,7 +589,7 @@ test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_second
   const call = discordRest.call.bind(discordRest);
   let failing = true;
   discordRest.call = async (method: string, path: string, body?: Json): Promise<Json> => {
-    if (method === "PATCH" && failing) throw new OperatingSystemError("Discord unreachable: down");
+    if (method === "PATCH" && failing) throw new SystemFailureError("Discord unreachable: down");
     return call(method, path, body);
   };
   next.text = "ab";
@@ -603,7 +603,7 @@ test("test_the_live_message_is_edited_no_faster_than_every_one_and_a_half_second
 });
 
 test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_waiting_slip_is_not_posted_again_after_a_restart", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const brain = new FakeBrain(
     result("s-ba", "", SPEC),
     result("s-plan", "", PLAN),
@@ -744,7 +744,7 @@ test("test_a_gate_slip_is_answered_with_its_buttons_a_modal_and_a_waiting_slip_i
 });
 
 test("test_a_slip_whose_answer_failed_stays_for_a_second_click_and_the_answered_keys_are_the_last_two_hundred", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const decided: [string, boolean][] = [];
   project.orch.decide = (async (featureId: string, approved: boolean) => {
@@ -772,7 +772,7 @@ test("test_a_slip_whose_answer_failed_stays_for_a_second_click_and_the_answered_
   let failing = true;
   discordRest.call = async (method: string, path: string, body?: Json): Promise<Json> => {
     if (failing && path.includes("/callback"))
-      throw new OperatingSystemError("Discord unreachable: late");
+      throw new SystemFailureError("Discord unreachable: late");
     return call(method, path, body);
   };
   await discordBridge.interact({ ...click, data: { custom_id: approve } });
@@ -823,7 +823,7 @@ test("test_a_reject_reason_typed_in_a_modal_for_a_withdrawn_slip_is_answered_not
 });
 
 test("test_a_report_goes_to_the_dm_of_an_allowed_user_which_is_remembered_until_the_bot_changes", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [discordBridge, discordRest] = bridge(folder, project, [ME]);
   discordBridge.startPumps();
@@ -856,7 +856,7 @@ test("test_a_report_goes_to_the_dm_of_an_allowed_user_which_is_remembered_until_
 });
 
 test("test_the_discord_command_checks_the_token_never_echoes_it_and_answers_with_the_invite_link_and_the_steps", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const discordRest = new FakeRest();
   const discordBridge = bare(folder, discordRest);
   const none = await discordBridge.command("");
@@ -881,7 +881,7 @@ test("test_the_discord_command_checks_the_token_never_echoes_it_and_answers_with
   await discordBridge.command("allow 12abc");
   const saved = JSON.parse(readFileSync(path.join(folder, "discord.json"), "utf-8"));
   assert.ok(!("token" in saved), "the token is in the store, not in the bot's file");
-  assert.equal(Secrets.in(folder).get("discord.token"), "123.good");
+  assert.equal(Secrets.inHome(folder).get("discord.token"), "123.good");
   assert.deepEqual(saved.allow, [ME], "a string, whole");
   assert.ok(!(await discordBridge.command("")).includes("123.good"));
 
@@ -892,23 +892,23 @@ test("test_the_discord_command_checks_the_token_never_echoes_it_and_answers_with
     "the application call fails: the token is kept, the steps come without the link",
   );
   assert.ok(!bareSteps.includes("456.good"));
-  assert.equal(Secrets.in(folder).get("discord.token"), "456.good");
+  assert.equal(Secrets.inHome(folder).get("discord.token"), "456.good");
 });
 
 test("test_a_token_changed_in_the_store_reconnects_the_gateway_and_a_dropped_one_stops_the_bot", async () => {
-  const folder = tmpDir();
-  const secrets = Secrets.in(folder);
+  const folder = temporaryFolder();
+  const secrets = Secrets.inHome(folder);
   secrets.set("discord.token", "old.token");
   const discordRest = new FakeRest();
   const gateway = new FakeGateway();
   const hub: Hub = {
-    current: () => {
+    currentProject: () => {
       throw new Error("unused");
     },
     projects: () => [],
     command: async () => {},
-    known: () => [],
-    switch: () => {},
+    knownRepos: () => [],
+    switchRepo: () => {},
     loggedIn: async () => true,
     changed: () => {},
   };
@@ -923,7 +923,7 @@ test("test_a_token_changed_in_the_store_reconnects_the_gateway_and_a_dropped_one
     await sleep(20);
     assert.deepEqual([gateway.made, discordBridge.status().connected], [1, true]);
 
-    Secrets.in(folder).set("discord.token", "123.good");
+    Secrets.inHome(folder).set("discord.token", "123.good");
     assert.equal(
       gateway.made,
       1,
@@ -940,7 +940,7 @@ test("test_a_token_changed_in_the_store_reconnects_the_gateway_and_a_dropped_one
     assert.equal(discordBridge.status().name, "crewbot");
     assert.equal(discordBridge.status().connected, true);
 
-    Secrets.in(folder).drop("discord.token");
+    Secrets.inHome(folder).drop("discord.token");
     secrets.refresh();
     await discordBridge.adopted();
     await eventually(() => gateway.closed >= 2);
@@ -956,7 +956,7 @@ test("test_a_token_changed_in_the_store_reconnects_the_gateway_and_a_dropped_one
 });
 
 test("test_the_gateway_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_session_on_a_token_change_and_closes_when_stopped", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-dev", "xong"));
   const project = repoProject(folder, brain);
   const [discordBridge, discordRest, gateway] = bridge(folder, project, [ME]);
@@ -1016,7 +1016,7 @@ test("test_the_gateway_feeds_the_bot_shows_a_drop_and_a_send_error_opens_a_new_s
 });
 
 test("test_a_wrong_token_is_reported_and_the_gateway_is_not_retried", async () => {
-  const folder = tmpDir();
+  const folder = temporaryFolder();
   const project = repoProject(folder, new FakeBrain());
   const [discordBridge, , gateway] = bridge(folder, project, [ME]);
   gateway.failWith = "Discord closed the connection with 4004";

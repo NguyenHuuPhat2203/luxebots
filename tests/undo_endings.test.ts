@@ -2,32 +2,32 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { endingLines, endingsText, type FileChange, Undo } from "../src/repo/undo.ts";
+import { endingLines, endingsText, type FileChange, TaskUndo } from "../src/repo/undo.ts";
 import { SequenceMatcher } from "../src/std/difflib.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
-function parity(undo: Undo, expected: string[]): void {
+function parity(undo: TaskUndo, expected: string[]): void {
   const named = undo.edited();
   assert.deepEqual(named, expected);
   assert.deepEqual(undo.restore().left, expected);
 }
 
 interface Rewrite {
-  undo: Undo;
+  undo: TaskUndo;
   repo: string;
   file: string;
   change: FileChange;
-  patch: ReturnType<Undo["patch"]>;
+  patch: ReturnType<TaskUndo["patch"]>;
 }
 
 function rewrite(before: string, after: string): Rewrite {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const repo = path.join(tmp, "repo");
   mkdirSync(repo);
   const file = path.join(repo, "a.txt");
   writeFileSync(file, before);
-  const undo = new Undo(path.join(tmp, "undo"), repo);
+  const undo = new TaskUndo(path.join(tmp, "undo"), repo);
   undo.keep(file);
   writeFileSync(file, after);
   const [change] = undo.diffs();
@@ -37,13 +37,13 @@ function rewrite(before: string, after: string): Rewrite {
 test("test_edited_names_what_a_reject_leaves", () => {
   {
     freshHome();
-    const setup = (human: (file: string) => void): Undo => {
-      const tmp = tmpDir();
+    const setup = (human: (file: string) => void): TaskUndo => {
+      const tmp = temporaryFolder();
       const repo = path.join(tmp, "repo");
       mkdirSync(repo);
       const file = path.join(repo, "a.txt");
       writeFileSync(file, "was here\n");
-      const undo = new Undo(path.join(tmp, "undo"), repo);
+      const undo = new TaskUndo(path.join(tmp, "undo"), repo);
       undo.keep(file);
       rmSync(file);
       undo.seal();

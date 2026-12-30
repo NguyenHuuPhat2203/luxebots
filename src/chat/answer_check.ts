@@ -78,7 +78,7 @@ export class AnswerCheck {
   private async findContradiction(answer: string, signal: AbortSignal): Promise<string | null> {
     try {
       const done = await this.agent.run(this.readingTask(answer), undefined, signal);
-      this.bill.add(done.cost);
+      this.bill.add(done.costUsd);
       return done.output;
     } catch (error) {
       if (isAbort(error)) throw error;

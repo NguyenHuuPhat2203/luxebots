@@ -6,7 +6,7 @@ import { SEARCH, type UiLog } from "../../core/uilog.ts";
 import { exportVault } from "../../memory/export.ts";
 import type { Memory } from "../../memory/index.ts";
 import { pyRepr } from "../../std/compat.ts";
-import { type CommandCall, type Part, partition, words } from "./part.ts";
+import { type CommandCall, type Part, splitFirstWord, splitWords } from "./part.ts";
 
 interface Outcome {
   readonly text: string;
@@ -58,7 +58,7 @@ function search(log: UiLog, apps: readonly string[], query: string): Outcome {
   const rows = hits.map((hit) => {
     const where = titles.get(hit.channel) || `feature ${hit.channel}`;
     const who = hit.role || (hit.type === "human" ? "you" : "note");
-    return `- ${where.slice(0, MAX_TITLE_LENGTH)} · ${who}: ${words(hit.text).join(" ")}`;
+    return `- ${where.slice(0, MAX_TITLE_LENGTH)} · ${who}: ${splitWords(hit.text).join(" ")}`;
   });
   return done(`${SEARCH}"${query}": ${hits.length}, newest first\n${rows.join("\n")}`);
 }
@@ -94,7 +94,9 @@ function forgetFact({ graph, rest }: FactRequest): Outcome {
 
 function keepFact({ graph, rest }: FactRequest): Outcome {
   const match = FACT_ID.exec(rest);
-  return match ? done(graph.human.keep(Number(match[1]))) : refused("usage: /memory keep <id>");
+  return match
+    ? done(graph.human.declineRetirement(Number(match[1])))
+    : refused("usage: /memory keep <id>");
 }
 
 function applyProposal({ graph, rest }: FactRequest): Outcome {
@@ -129,12 +131,12 @@ function removeMemory(graph: Memory | null, repo: string | null, rest: string): 
   const fact = FACT_ID.exec(rest);
   if (!fact) return removeFile(repo, rest);
   if (graph === null) return null;
-  const outcome = graph.human.rm(Number(fact[1]));
+  const outcome = graph.human.deleteFact(Number(fact[1]));
   return { text: outcome.text, isRefused: outcome.id === null };
 }
 
 function memory(graph: Memory | null, repo: string | null, argument: string): Outcome {
-  const [verb, tail] = partition(argument.trim());
+  const [verb, tail] = splitFirstWord(argument.trim());
   const rest = tail.trim();
   const removed = verb === "rm" ? removeMemory(graph, repo, rest) : null;
   if (removed !== null) return removed;

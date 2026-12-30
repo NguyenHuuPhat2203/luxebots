@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { GitAct, GitBody, GitRef } from "../../core/wire.ts";
-import { movesFiles, OnlyHere, runGitAction } from "../../repo/branches.ts";
+import { movesFiles, runGitAction, UnmergedBranchError } from "../../repo/branches.ts";
 import {
   commitDiff,
   isRef,
@@ -14,7 +14,7 @@ import { branchOf, headOf, isRepoRoot, remoteUrl } from "../../repo/worktree.ts"
 import { errorText, type Json, resolveReal } from "../../std/compat.ts";
 import { type HttpRoute, type Req, type RouteHandler, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
-import type { Server } from "../projects.ts";
+import type { AppContext } from "../projects.ts";
 
 const BUSY_REFUSAL: string =
   "an agent is working in this folder, or a change in it waits for your answer: stop it or answer it first";
@@ -67,7 +67,7 @@ function refsShown(refs: readonly (GitRef & { folder: string })[], project: Proj
     const task = ref.kind === "branch" ? tasks.get(ref.name) : undefined;
     return {
       ...ref,
-      ...(task === undefined ? {} : { task }),
+      ...(task === undefined ? {} : { channel: task }),
       ...(folder !== "" && resolveReal(folder) !== ownFolder ? { elsewhere: folder } : {}),
     };
   });
@@ -126,7 +126,7 @@ async function diff(request: Req, response: ServerResponse, project: Project): P
   sendJson(response, body);
 }
 
-function gitActHandler(git: Server["git"]): ProjectHandler {
+function gitActHandler(git: AppContext["git"]): ProjectHandler {
   return async (request: Req, response: ServerResponse, project: Project): Promise<void> => {
     const act = await request.json();
     if (!isGitAct(act)) return sendJson(response, { error: "unknown git action" }, 400);
@@ -139,17 +139,18 @@ function gitActHandler(git: Server["git"]): ProjectHandler {
     try {
       sendJson(response, { ok: true, note: await runGitAction(project.repo, act, git) });
     } catch (error) {
-      if (error instanceof OnlyHere) return sendJson(response, { ok: false, only: error.count });
+      if (error instanceof UnmergedBranchError)
+        return sendJson(response, { ok: false, only: error.count });
       sendJson(response, { error: errorText(error) }, 409);
     }
   };
 }
 
-export function repoRoutes({ projects, git }: Pick<Server, "projects" | "git">): HttpRoute[] {
+export function repoRoutes({ projects, git }: Pick<AppContext, "projects" | "git">): HttpRoute[] {
   const onDisk =
     (handler: ProjectHandler): RouteHandler =>
     async (request: Req, response: ServerResponse): Promise<void> => {
-      const project = projects.of(request);
+      const project = projects.forRequest(request);
       if (project.copies === null)
         return sendJson(response, { error: "The code is not on this server." }, 404);
       return handler(request, response, project);

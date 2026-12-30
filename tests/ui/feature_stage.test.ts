@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { FeaturePR, TaskSummary } from "../../src/core/wire.ts";
+import type { MergeRequest, TaskSummary } from "../../src/core/wire.ts";
 import { State } from "../../src/orchestrator/state.ts";
 import { isFeatureEnded, isFeatureWorking, stageOf, WAY } from "../../ui/src/feature_stage.ts";
 
 const stage = (
   state: string,
   more: Partial<Parameters<typeof stageOf>[0]> = {},
-): ReturnType<typeof stageOf> => stageOf({ state, tasks: [], pr: null, waiting: null, ...more });
+): ReturnType<typeof stageOf> =>
+  stageOf({ state, tasks: [], mergeRequest: null, waiting: null, ...more });
 
 test("test_a_new_and_a_shipping_feature_are_at_work_and_an_ended_one_is_not", () => {
   for (const state of ["new", "shipping", "executing"])
@@ -28,8 +29,8 @@ test("test_every_state_of_a_feature_has_its_step_its_words_and_its_face", () => 
     assert.doesNotMatch(found.say, /_/, state);
     assert.ok(found.at === null || (found.at >= 0 && found.at <= WAY.length), state);
   }
-  const merged = { state: "merged", ref: "#42" } as FeaturePR;
-  assert.equal(stage("deployed", { pr: merged }).say, "Merged, #42");
+  const merged = { state: "merged", ref: "#42" } as MergeRequest;
+  assert.equal(stage("deployed", { mergeRequest: merged }).say, "Merged, #42");
   assert.equal(stage("deployed").say, "Done");
   const task = (role: string, status: TaskSummary["status"]): TaskSummary => ({
     id: role,

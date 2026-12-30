@@ -1,5 +1,5 @@
 import { repoName } from "./dock.ts";
-import { hash } from "./office/colors.ts";
+import { nameHash } from "./office/colors.ts";
 
 export function initials(repo: string): string {
   const words = repoName(repo)
@@ -18,7 +18,7 @@ export function tints(repos: readonly string[]): Map<string, string> {
   const taken = new Set<number>();
   for (const repo of [...repos].sort()) {
     if (taken.size === HUES.length) taken.clear();
-    let i = hash(repo) % HUES.length;
+    let i = nameHash(repo) % HUES.length;
     while (taken.has(i)) i = (i + 1) % HUES.length;
     taken.add(i);
     colours.set(repo, `hsl(${HUES[i]} 52% 74%)`);

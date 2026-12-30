@@ -45,7 +45,7 @@ export function UsageChip({ usage }: { usage: UsageBody }): ReactNode {
         onClick={(): void => setOpen(!isOpen)}
       >
         <Icon name="cpu" />
-        {usage.cpu !== null && `CPU ${percent(usage.cpu)}, `}RAM {memory(usage.ram)}
+        {usage.cpu !== null && `CPU ${percent(usage.cpu)}, `}RAM {memory(usage.ramBytes)}
       </button>
       {isOpen && <UsagePanel usage={usage} />}
     </span>
@@ -53,14 +53,14 @@ export function UsageChip({ usage }: { usage: UsageBody }): ReactNode {
 }
 
 function UsagePanel({ usage }: { usage: UsageBody }): ReactNode {
-  const usedBytes = usage.total - usage.free;
-  const agentsBytes = Math.min(usage.ram, usedBytes);
-  const widthOf = (bytes: number): string => `${Math.min(100, (bytes / usage.total) * 100)}%`;
+  const usedBytes = usage.totalBytes - usage.freeBytes;
+  const agentsBytes = Math.min(usage.ramBytes, usedBytes);
+  const widthOf = (bytes: number): string => `${Math.min(100, (bytes / usage.totalBytes) * 100)}%`;
   return (
     <div className="pop-panel" role="dialog" aria-label="What the agents use">
       <UsageTable usage={usage} />
       <p>
-        This computer: {memory(usedBytes)} of {memory(usage.total)} in use
+        This computer: {memory(usedBytes)} of {memory(usage.totalBytes)} in use
       </p>
       <div className="usage-bar" aria-hidden>
         <i style={{ width: widthOf(agentsBytes) }} />
@@ -89,7 +89,7 @@ function UsageTable({ usage }: { usage: UsageBody }): ReactNode {
             <tr key={row.name}>
               <td title={row.name}>{row.name}</td>
               <td>{cpuText(row.cpu)}</td>
-              <td>{memory(row.ram)}</td>
+              <td>{memory(row.ramBytes)}</td>
             </tr>
           ),
         )}
@@ -98,7 +98,7 @@ function UsageTable({ usage }: { usage: UsageBody }): ReactNode {
         <tr>
           <td>Together{usage.more > 0 && `, with ${usage.more} small ones`}</td>
           <td>{cpuText(usage.cpu)}</td>
-          <td>{memory(usage.ram)}</td>
+          <td>{memory(usage.ramBytes)}</td>
         </tr>
       </tfoot>
     </table>
@@ -112,8 +112,8 @@ export function LowMemoryWarning({ usage }: { usage: UsageBody | null }): ReactN
   return (
     <div className="low-memory" role="status">
       <span>
-        This computer has {memory(usage.free)} of memory left.{" "}
-        <b title={heaviest.name}>{heaviest.name}</b> uses {memory(heaviest.ram)}. Stop ends it.
+        This computer has {memory(usage.freeBytes)} of memory left.{" "}
+        <b title={heaviest.name}>{heaviest.name}</b> uses {memory(heaviest.ramBytes)}. Stop ends it.
       </span>
       <button type="button" onClick={(): void => setDismissed(true)}>
         Dismiss

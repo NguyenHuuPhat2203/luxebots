@@ -2,18 +2,18 @@ import { randomBytes } from "node:crypto";
 import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
 import { INBOX_CHAT } from "../../mail/inbox.ts";
 import { ROUTINES_CHAT } from "../../reports/routines.ts";
-import { type Handle, isAbort, type Queue, sleep } from "../../std/aio.ts";
+import { isAbort, type Queue, sleep, type TaskHandle } from "../../std/aio.ts";
 import { errorText } from "../../std/compat.ts";
-import { Lines, SLIP, slipText } from "../lines.ts";
+import { ChatTranscriber, SLIP, slipText } from "../lines.ts";
 import type { Project } from "../project.ts";
 import { chatOf, listSlips } from "../slips.ts";
 import type { SavedSlip } from "./bot_file.ts";
 import type { SlipBook } from "./slip_book.ts";
 
 export interface ChatOutbox {
-  lines: Lines;
+  lines: ChatTranscriber;
   text: string;
-  turn: Handle<void> | null;
+  turn: TaskHandle<void> | null;
   live: boolean;
   slips: [Project, SlipMessage][];
 }
@@ -102,7 +102,7 @@ export class Outbox {
   }
 
   stopTurn(chat: string): boolean {
-    const turn: Handle<void> | null | undefined = this.outboxes.get(chat)?.turn;
+    const turn: TaskHandle<void> | null | undefined = this.outboxes.get(chat)?.turn;
     if (!turn || turn.done) return false;
     turn.abort();
     return true;
@@ -112,7 +112,7 @@ export class Outbox {
     let outbox: ChatOutbox | undefined = this.outboxes.get(chat);
     if (outbox === undefined) {
       outbox = {
-        lines: new Lines(new Set(), { chat, box: true }),
+        lines: new ChatTranscriber(new Set(), { chat, box: true }),
         text: "",
         turn: null,
         live: false,

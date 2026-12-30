@@ -8,7 +8,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
-import type { BrainRequest, BrainResult, TraceListener, Ttl } from "../core/domain.ts";
+import type { BrainRequest, BrainResult, CacheTtl, TraceListener } from "../core/domain.ts";
 import { needsApproval } from "../core/domain.ts";
 import { memoryDir } from "../core/home.ts";
 import { type McpConfig, RESERVED } from "../core/mcp.ts";
@@ -44,7 +44,7 @@ type QueryStream = AsyncIterable<SDKMessage> & {
   stopTask?(taskId: string): Promise<void>;
 };
 
-export type QueryFn = (params: {
+export type QueryFunction = (params: {
   prompt: string | AsyncIterable<SDKUserMessage>;
   options: Options;
 }) => QueryStream;
@@ -54,7 +54,7 @@ interface ClaudeBrainOptions {
   env?: () => Record<string, string>;
   disk?: boolean;
   ledger?: string | null;
-  query?: QueryFn;
+  query?: QueryFunction;
   mcp?: McpConfig;
   cli?: ClaudeCli;
 }
@@ -127,7 +127,7 @@ export class ClaudeBrain extends Brain {
   private readonly env: () => Record<string, string>;
   private readonly deniedMachineTools: readonly string[];
   private readonly ledger: CostLedger;
-  private readonly query: QueryFn;
+  private readonly query: QueryFunction;
   private readonly mcp: McpConfig | null;
   private readonly cli: ClaudeCli | null;
 
@@ -169,7 +169,7 @@ export class ClaudeBrain extends Brain {
       ...limitOptions(request, setup),
       ...this.permissionOptions(request, access),
       ...mcpOptions(request, ownerServers),
-      pathToClaudeCodeExecutable: this.cli?.bin(),
+      pathToClaudeCodeExecutable: this.cli?.programPath(),
       env: this.processEnv(request),
       cwd: request.cwd,
       resume: request.sessionId ?? undefined,
@@ -475,7 +475,7 @@ function toResult(
   };
 }
 
-function cacheTtlEnv(cacheTtl: Ttl | null): Record<string, string> {
+function cacheTtlEnv(cacheTtl: CacheTtl | null): Record<string, string> {
   return cacheTtl ? { CLAUDE_CODE_PROMPT_CACHE_TTL: cacheTtl } : {};
 }
 

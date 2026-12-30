@@ -11,15 +11,15 @@ import {
   readSource,
   renameFile,
   saveSource,
-  shown,
+  shownFiles,
 } from "../../repo/files.ts";
-import { SQLITE, shapeOf } from "../../repo/sqlite.ts";
+import { SQLITE_FILE, shapeOf } from "../../repo/sqlite.ts";
 import { summaryOf } from "../../repo/summary.ts";
-import { readTable, TABLE } from "../../repo/tables.ts";
+import { readTable, TABLE_FILE } from "../../repo/tables.ts";
 import { errorText, isDir, type Json } from "../../std/compat.ts";
 import { field, type HttpRoute, type Req, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
-import type { Server } from "../projects.ts";
+import type { AppContext } from "../projects.ts";
 import { SANDBOXED_CSP } from "./canvas.ts";
 
 const MAX_TABLE_ROWS: number = 500;
@@ -39,9 +39,9 @@ function isFileBusy(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "EBUSY";
 }
 
-function withChatFolder(projects: Server["projects"], handler: FolderHandler): RouteHandler {
+function withChatFolder(projects: AppContext["projects"], handler: FolderHandler): RouteHandler {
   return async (request: Req, response: ServerResponse): Promise<void> => {
-    const project = projects.of(request);
+    const project = projects.forRequest(request);
     const { copies, repo } = project;
     if (copies === null)
       return sendJson(response, { error: "The code is not on this server." }, 404);
@@ -70,7 +70,7 @@ async function list(
   response: ServerResponse,
   { root, isCopy }: ChatFolder,
 ): Promise<void> {
-  const body: CodeBody = { files: await shown(root), copy: isCopy };
+  const body: CodeBody = { files: await shownFiles(root), copy: isCopy };
   sendJson(response, body);
 }
 
@@ -87,7 +87,7 @@ async function table(request: Req, response: ServerResponse, { root }: ChatFolde
   const count = Number(request.query.get("count") ?? DEFAULT_TABLE_ROWS);
   if (!Number.isInteger(from) || from < 0 || !Number.isInteger(count) || count < 1)
     return sendJson(response, { error: "from and count must be whole numbers" }, 400);
-  const location = TABLE.test(file) ? await locate(root, file) : null;
+  const location = TABLE_FILE.test(file) ? await locate(root, file) : null;
   if (location === null) return sendMissing(response, file);
   const rows = await readTable(
     location,
@@ -105,7 +105,7 @@ async function summary(
   { root }: ChatFolder,
 ): Promise<void> {
   const file = queriedFile(request);
-  const location = TABLE.test(file) ? await locate(root, file) : null;
+  const location = TABLE_FILE.test(file) ? await locate(root, file) : null;
   if (location === null) return sendMissing(response, file);
   const left = new AbortController();
   response.once("close", () => left.abort());
@@ -126,7 +126,7 @@ async function drawErd(
   { project, root }: ChatFolder,
 ): Promise<void> {
   const file = queriedFile(request);
-  const location = SQLITE.test(file) ? await locate(root, file) : null;
+  const location = SQLITE_FILE.test(file) ? await locate(root, file) : null;
   if (location === null) return sendMissing(response, file);
   const tables = await shapeOf(location);
   if (typeof tables === "string") return sendJson(response, { error: tables }, 409);
@@ -196,7 +196,7 @@ async function act(request: Req, response: ServerResponse, { root }: ChatFolder)
   sendJson(response, outcome);
 }
 
-export function codeRoutes({ projects }: Pick<Server, "projects">): HttpRoute[] {
+export function codeRoutes({ projects }: Pick<AppContext, "projects">): HttpRoute[] {
   const inFolder = (handler: FolderHandler): RouteHandler => withChatFolder(projects, handler);
   return [
     [["GET"], /^\/api\/code$/, inFolder(list)],

@@ -26,12 +26,12 @@ import { Channels } from "../src/server/project.ts";
 import { Latch } from "../src/std/aio.ts";
 import {
   FakeAuth,
-  lobbyDeps,
+  lobbyDependencies,
   newLobby,
   type PersonalApp,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
 } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
@@ -106,9 +106,9 @@ interface LobbyRig {
 function lobbyOf(brain: Hanging, human: FakeChatHumans = new FakeChatHumans()): LobbyRig {
   const turns: Turns = [];
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
   const lobby = newLobby(orch, brain, sessions, human, {
-    ...lobbyDeps(),
+    ...lobbyDependencies(),
     onTurn: (chat: string, running: boolean, ended?: string): void => {
       turns.push([chat, running, ended]);
     },
@@ -136,7 +136,7 @@ interface ServedProject {
 }
 
 async function served(brain: Hanging): Promise<ServedProject> {
-  const { app, project } = personalApp(tmpDir(), brain, { auth: new FakeAuth() });
+  const { app, project } = personalApp(temporaryFolder(), brain, { auth: new FakeAuth() });
   const server = await startServer(app);
   return {
     server,
@@ -348,7 +348,7 @@ function checkTheContextWindowIsTheLargestReported(): void {
 
 async function checkFileSearchRanksAndCaps(): Promise<void> {
   freshHome();
-  const repo = tmpDir();
+  const repo = temporaryFolder();
   git(repo, "init", "-q");
   const put = (file: string): void => {
     mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
@@ -369,7 +369,7 @@ async function checkFileSearchRanksAndCaps(): Promise<void> {
   assert.ok(!(await searchFiles(repo, "")).includes("ignored.log"));
   for (let i = 0; i < 40; i++) put(`many/f${String(i).padStart(2, "0")}.txt`);
   assert.equal((await searchFiles(repo, "f")).length, 30);
-  assert.deepEqual(await searchFiles(tmpDir(), "a"), [], "not a git repo");
+  assert.deepEqual(await searchFiles(temporaryFolder(), "a"), [], "not a git repo");
 }
 
 async function checkTheFilesRouteListsTheRepo(): Promise<void> {

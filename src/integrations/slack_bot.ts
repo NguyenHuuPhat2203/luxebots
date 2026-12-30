@@ -1,9 +1,9 @@
 import {
   errorText,
-  isOSError,
+  isSystemFailure,
   type Json,
   networkFailureText,
-  OperatingSystemError,
+  SystemFailureError,
 } from "../std/compat.ts";
 import { backoff, CALL_TIMEOUT_MS, jsonCall, readCapped } from "../std/web_call.ts";
 import {
@@ -48,7 +48,7 @@ const FORM_METHODS: ReadonlySet<string> = new Set([
   "conversations.replies",
 ]);
 
-export class SlackError extends OperatingSystemError {
+export class SlackError extends SystemFailureError {
   readonly code: string;
   constructor(code: string, message: string) {
     super(message);
@@ -125,7 +125,7 @@ export class Web {
 
   async call(method: string, params: Json = {}, signal?: AbortSignal): Promise<Json> {
     const isForm: boolean = FORM_METHODS.has(method);
-    const { res: response, json } = await jsonCall({
+    const { response, json } = await jsonCall({
       fetchFn: this.fetchFn,
       url: `${API}${method}`,
       init: {
@@ -153,7 +153,7 @@ export class Web {
     limit: number = Number.POSITIVE_INFINITY,
   ): Promise<Uint8Array> {
     if (!hasOrigin(url, FILES_ORIGIN))
-      throw new OperatingSystemError("Slack file not downloaded: not a Slack file url");
+      throw new SystemFailureError("Slack file not downloaded: not a Slack file url");
     try {
       const response: Response = await this.fetchFn(url, {
         headers: { Authorization: `Bearer ${this.token}` },
@@ -166,13 +166,13 @@ export class Web {
       }
       return await readCapped(response, limit);
     } catch (error) {
-      throw new OperatingSystemError(`Slack file not downloaded: ${networkFailureText(error)}`);
+      throw new SystemFailureError(`Slack file not downloaded: ${networkFailureText(error)}`);
     }
   }
 
   async respond(url: string, body: Json, signal?: AbortSignal): Promise<void> {
     if (!hasOrigin(url, HOOKS_ORIGIN))
-      throw new OperatingSystemError("Slack answer not sent: not a Slack response url");
+      throw new SystemFailureError("Slack answer not sent: not a Slack response url");
     let response: Response;
     try {
       response = await this.fetchFn(url, {
@@ -182,11 +182,11 @@ export class Web {
         signal: signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
     } catch (error) {
-      throw new OperatingSystemError(`Slack unreachable: ${networkFailureText(error)}`);
+      throw new SystemFailureError(`Slack unreachable: ${networkFailureText(error)}`);
     }
     if (!response.ok) {
       const answer: string = (await textOrEmpty(response)).trim().slice(0, ANSWER_CHARS);
-      throw new OperatingSystemError(`Slack answered ${response.status} ${answer}`.trim());
+      throw new SystemFailureError(`Slack answered ${response.status} ${answer}`.trim());
     }
   }
 }
@@ -296,7 +296,7 @@ export class Socket {
 
   private async stopsAfterRefusal(error: unknown, signal: AbortSignal): Promise<boolean> {
     if (signal.aborted) return true;
-    if (!isOSError(error)) throw error;
+    if (!isSystemFailure(error)) throw error;
     if (error instanceof SlackError && FATAL_ERRORS.has(error.code)) {
       this.failure = errorText(error);
       return true;

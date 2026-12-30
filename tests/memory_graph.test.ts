@@ -11,7 +11,7 @@ import {
   NOTHING_RECALLED,
   type WriteOutcome,
 } from "../src/memory/index.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const FEATURE_A = "aaaaaaaa";
 const FEATURE_B = "bbbbbbbb";
@@ -25,10 +25,10 @@ function graph(tmp: string): Memory {
 }
 
 test("test_the_vault_is_written_from_the_graphs_reading_api_and_copies_the_notes", () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const memory = graph(tmp);
-  memory.harness.feature(FEATURE_A, "Export PDF", "export the report");
-  memory.harness.planned(FEATURE_A, [["api", "software-engineer", ["src/api.py"]]]);
+  memory.harness.recordFeature(FEATURE_A, "Export PDF", "export the report");
+  memory.harness.recordPlan(FEATURE_A, [["api", "software-engineer", ["src/api.py"]]]);
   memory.agents.remember(DEVELOPER, {
     text: "LIMIT is 10",
     kind: "project",
@@ -48,7 +48,7 @@ test("test_the_vault_is_written_from_the_graphs_reading_api_and_copies_the_notes
   assert.ok(page.includes("- [project] LIMIT is 10 (#1, read, "));
   assert.ok(page.includes("- <- touches [aaaaaaaa/api](../../tasks/aaaaaaaa/api.md)"));
   const theVaultCopiesTheAutoMemoryNotesAsTheyAre = (): void => {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const memory = new Memory(path.join(tmp, "memory.db"), null, path.join(tmp, "notes"));
     mkdirSync(path.join(tmp, "notes"));
     const body = "---\ndescription: answer in Vietnamese\n---\nThe human wants Vietnamese.\n";
@@ -72,7 +72,7 @@ function rows(
 }
 
 test("test_briefs_keep_to_their_cap_count_their_reads_and_a_human_forgetting_deletes_for_good", () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const memory = graph(tmp);
   for (let i = 0; i < 40; i++) {
     memory.agents.remember(DEVELOPER, {
@@ -92,7 +92,7 @@ test("test_briefs_keep_to_their_cap_count_their_reads_and_a_human_forgetting_del
   assert.deepEqual(rows(database, "SELECT COUNT(*) FROM fact WHERE used = 1"), [[29]]);
   database.close();
   const aRequestBriefCountsTheReadsOfTheDecisionsAndFactsItShows = (): void => {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const memory = graph(tmp);
     rejected(memory);
     memory.agents.remember(DEVELOPER, {
@@ -119,12 +119,12 @@ test("test_briefs_keep_to_their_cap_count_their_reads_and_a_human_forgetting_del
   };
   aRequestBriefCountsTheReadsOfTheDecisionsAndFactsItShows();
   const aHumanForgettingAPendingFactDeletesItForGood = (): void => {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const memory = graph(tmp);
     const writer = new Caller("software-engineer", {
       feature: FEATURE_A,
       task: "api",
-      gated: true,
+      writesWaitForGate: true,
     });
     memory.agents.remember(writer, {
       text: "the client retries twice",
@@ -144,9 +144,9 @@ test("test_briefs_keep_to_their_cap_count_their_reads_and_a_human_forgetting_del
 });
 
 function rejected(memory: Memory, fid = FEATURE_A): void {
-  memory.harness.feature(fid, "Export PDF", "export the report as PDF");
-  memory.harness.planned(fid, [["api", "software-engineer", ["src/api.py"]]]);
-  memory.harness.decided(
+  memory.harness.recordFeature(fid, "Export PDF", "export the report as PDF");
+  memory.harness.recordPlan(fid, [["api", "software-engineer", ["src/api.py"]]]);
+  memory.harness.recordDecision(
     fid,
     0,
     {
@@ -188,32 +188,36 @@ async function transcript(tmp: string): Promise<string> {
   const say = (label: string, text: string): number => out.push(`## ${label}\n${text}`);
   const said = new Caller("developer", {
     chat: "web:1",
-    heard: (): string => "keep LIMIT at 10, please",
+    humanWords: (): string => "keep LIMIT at 10, please",
   });
-  const writer = new Caller("software-engineer", { feature: FEATURE_A, task: "api", gated: true });
+  const writer = new Caller("software-engineer", {
+    feature: FEATURE_A,
+    task: "api",
+    writesWaitForGate: true,
+  });
   const other = new Caller("software-engineer", { feature: FEATURE_B, task: "t1" });
 
   rejected(memory);
-  memory.harness.feature(FEATURE_B, "Faster export", "make the PDF export faster");
-  memory.harness.decided(
+  memory.harness.recordFeature(FEATURE_B, "Faster export", "make the PDF export faster");
+  memory.harness.recordDecision(
     FEATURE_B,
     0,
     { gate: "spec", task: null, approved: false, by: "human", reason: "too vague" },
     [],
   );
-  memory.harness.decided(
+  memory.harness.recordDecision(
     FEATURE_B,
     1,
     { gate: "plan", task: null, approved: true, by: "human", reason: "go ahead" },
     [],
   );
-  memory.harness.decided(
+  memory.harness.recordDecision(
     FEATURE_B,
     2,
     { gate: "plan", task: null, approved: true, by: "checks", reason: "passed" },
     [],
   );
-  memory.harness.changed(FEATURE_A, "api", ["src/api.py", "../outside.py"]);
+  memory.harness.recordChangedFiles(FEATURE_A, "api", ["src/api.py", "../outside.py"]);
   say(
     "read",
     memory.agents.remember(DEVELOPER, {
@@ -276,7 +280,7 @@ async function transcript(tmp: string): Promise<string> {
   say("no replacement", memory.agents.forget(DEVELOPER, 2, "x", 77).text);
   memory.harness.skillSaved("release-notes", "when releasing", "web:1");
   memory.harness.skillSaved("release-notes", "when releasing, newer", "web:1");
-  memory.harness.steered("rule", "tests skipped", "never skip tests", "CLAUDE.md");
+  memory.harness.recordRetroChoice("rule", "tests skipped", "never skip tests", "CLAUDE.md");
   say("recall file", memory.agents.recall(DEVELOPER, "", ["src/api.py"]));
   say(
     "recall history",
@@ -346,9 +350,9 @@ async function transcript(tmp: string): Promise<string> {
   say("apply 1 (retire)", memory.cleanup.apply(1));
   say("apply 1 again", memory.cleanup.apply(1));
   say("human forget", memory.human.forget(1, "").text);
-  say("keep", memory.human.keep(1));
-  say("rm", memory.human.rm(9).text);
-  say("rm again", memory.human.rm(9).text);
+  say("keep", memory.human.declineRetirement(1));
+  say("rm", memory.human.deleteFact(9).text);
+  say("rm again", memory.human.deleteFact(9).text);
   memory.harness.settle(FEATURE_A, null, { approved: false, human: true });
   out.push(...dump(path.join(tmp, "memory.db")));
   const vault = memory.human.vault();
@@ -367,7 +371,7 @@ async function transcript(tmp: string): Promise<string> {
 }
 
 test("test_the_memory_tells_agents_and_humans_what_it_always_told_and_stores_what_it_always_stored", async () => {
-  const text = await transcript(tmpDir());
+  const text = await transcript(temporaryFolder());
   const file = path.join(import.meta.dirname, "support", "fixtures", "memory_transcript.txt");
   assert.equal(text, readFileSync(file, "utf-8"));
 });

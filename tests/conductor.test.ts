@@ -21,10 +21,10 @@ import { type ChatHold, Conductor, chatHolder, taskHolder } from "../src/orchest
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { AgentRunner } from "../src/orchestrator/runner.ts";
 import { EventKind, Feature, Gate, newEvent, newLimits } from "../src/orchestrator/state.ts";
-import { EventStore, Links } from "../src/orchestrator/store.ts";
+import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
 import * as checks from "../src/repo/checks.ts";
 import { sleep } from "../src/std/aio.ts";
-import { lobbyDeps, noWait, tmpDir } from "./support/helpers.ts";
+import { lobbyDependencies, noWait, temporaryFolder } from "./support/helpers.ts";
 import { CHAT, writerLobby } from "./support/writer.ts";
 
 const signal: AbortSignal = new AbortController().signal;
@@ -45,7 +45,7 @@ const git = (cwd: string, ...args: string[]): string =>
 
 test("test_a_task_or_a_chat_holds_the_files_of_its_open_change_in_its_own_tree_and_never_blocks_itself", async () => {
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     const conductor = new Conductor();
     const t1 = taskHolder("F", "t1");
     conductor.hold(t1, ["src/auth.ts", "lib/"], repo);
@@ -53,45 +53,48 @@ test("test_a_task_or_a_chat_holds_the_files_of_its_open_change_in_its_own_tree_a
     const held = "is held by task t1 of feature F until that change is approved or rejected";
     assert.ok(
       conductor
-        .refuse(web2, path.join(repo, "src", "auth.ts"), repo)
+        .claimWrite(web2, path.join(repo, "src", "auth.ts"), repo)
         ?.startsWith(`src/auth.ts ${held}`),
     );
     assert.ok(
-      conductor.refuse(web2, "lib/deep/x.ts", repo)?.startsWith(`lib/deep/x.ts ${held}`),
+      conductor.claimWrite(web2, "lib/deep/x.ts", repo)?.startsWith(`lib/deep/x.ts ${held}`),
       "a declared folder holds what is in it",
     );
-    assert.equal(conductor.refuse(t1, "src/auth.ts", repo), null);
+    assert.equal(conductor.claimWrite(t1, "src/auth.ts", repo), null);
     assert.equal(conductor.refusal(web2, "free.ts", repo), null);
     conductor.claim(t1, "free.ts", repo);
     assert.notEqual(conductor.refusal(web2, "free.ts", repo), null, "a claim holds the file");
-    assert.equal(conductor.refuse(web2, path.join(tmpDir(), "elsewhere.ts"), repo), null);
+    assert.equal(
+      conductor.claimWrite(web2, path.join(temporaryFolder(), "elsewhere.ts"), repo),
+      null,
+    );
     conductor.settle("F", new Set(["t1"]));
-    assert.notEqual(conductor.refuse(web2, "src/auth.ts", repo), null);
+    assert.notEqual(conductor.claimWrite(web2, "src/auth.ts", repo), null);
     conductor.settle("F", new Set());
-    assert.equal(conductor.refuse(web2, "src/auth.ts", repo), null);
+    assert.equal(conductor.claimWrite(web2, "src/auth.ts", repo), null);
   }
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     const conductor = new Conductor();
     conductor.watch(() => [{ chat: "web:1", id: 3, cwd: repo, files: ["a.ts"] }]);
-    assert.equal(conductor.refuse(chatHolder("web:1"), "a.ts", repo), null);
-    const said = conductor.refuse(chatHolder("web:2"), path.join(repo, "a.ts"), repo) ?? "";
+    assert.equal(conductor.claimWrite(chatHolder("web:1"), "a.ts", repo), null);
+    const said = conductor.claimWrite(chatHolder("web:2"), path.join(repo, "a.ts"), repo) ?? "";
     assert.ok(
       said.startsWith(
         "a.ts is held by change #3 of chat web:1 until that change is approved or rejected",
       ),
     );
-    assert.notEqual(conductor.refuse(taskHolder("F", "t1"), "a.ts", repo), null);
-    assert.equal(conductor.refuse(chatHolder("web:2"), "b.ts", repo), null);
+    assert.notEqual(conductor.claimWrite(taskHolder("F", "t1"), "a.ts", repo), null);
+    assert.equal(conductor.claimWrite(chatHolder("web:2"), "b.ts", repo), null);
   }
   {
-    const repo = tmpDir();
-    const tree = tmpDir();
+    const repo = temporaryFolder();
+    const tree = temporaryFolder();
     const conductor = new Conductor({ quietMs: 2000 });
     const t1 = taskHolder("F", "t1");
     const web1 = chatHolder("web:1");
     conductor.hold(t1, ["src/auth.ts", "lib/"], tree);
-    assert.equal(conductor.refuse(web1, "src/auth.ts", repo), null);
+    assert.equal(conductor.claimWrite(web1, "src/auth.ts", repo), null);
     conductor.watch(() => [
       { chat: "web:1", id: 1, cwd: repo, files: ["src/auth.ts", "src/other.ts"] },
     ]);
@@ -121,7 +124,7 @@ test("test_a_task_or_a_chat_holds_the_files_of_its_open_change_in_its_own_tree_a
 
 test("test_a_task_waits_for_a_held_file_or_a_coupled_one_being_written_and_quiet_waits_not_for_ever", async () => {
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     const conductor = new Conductor();
     let open: ChatHold[] = [{ chat: "web:1", id: 3, cwd: repo, files: ["a.ts"] }];
     conductor.watch(() => open);
@@ -151,11 +154,13 @@ test("test_a_task_waits_for_a_held_file_or_a_coupled_one_being_written_and_quiet
     await admitted;
     assert.equal(said.at(-1), "task t1 of feature F starts");
     assert.ok(
-      conductor.refuse(chatHolder("web:1"), "a.ts", repo)?.includes("held by task t1 of feature F"),
+      conductor
+        .claimWrite(chatHolder("web:1"), "a.ts", repo)
+        ?.includes("held by task t1 of feature F"),
     );
   }
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     git(repo, "init", "-q");
     for (let i = 0; i < 3; i++) {
       writeFileSync(path.join(repo, "a.ts"), `${i}\n`);
@@ -188,7 +193,7 @@ test("test_a_task_waits_for_a_held_file_or_a_coupled_one_being_written_and_quiet
     assert.equal(said.at(-1), "task t1 of feature F starts");
   }
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     const conductor = new Conductor({ quietMs: 60 });
     const asker = chatHolder("web:1");
     const web2 = chatHolder("web:2");
@@ -269,7 +274,7 @@ const everyRole = (dir: string): Record<string, string> =>
 
 test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and_its_task_waits_for_a_chats_file", async () => {
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     writeFileSync(path.join(repo, "api.py"), "old\n", "utf-8");
     const brain = new Writing(
       repo,
@@ -287,7 +292,7 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
       human,
       everyRole(repo),
       {
-        ...lobbyDeps(),
+        ...lobbyDependencies(),
         sleep: noWait,
       },
     );
@@ -296,7 +301,7 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
     assert.deepEqual(human.asked.at(-1), ["F", Gate.CHANGE, "api"]);
     const chat = chatHolder("web:1");
     const held = (asked: Conductor): boolean[] =>
-      ["api.py", "extra.py"].map((file) => asked.refuse(chat, file, repo) !== null);
+      ["api.py", "extra.py"].map((file) => asked.claimWrite(chat, file, repo) !== null);
     assert.deepEqual(held(orch.conductor), [true, true]);
 
     const again = new Orchestrator(
@@ -305,7 +310,7 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
       new InMemorySessionStore(),
       human,
       everyRole(repo),
-      { ...lobbyDeps(), sleep: noWait },
+      { ...lobbyDependencies(), sleep: noWait },
     );
     assert.deepEqual(held(again.conductor), [false, false]);
     await again.resume();
@@ -316,7 +321,7 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
     assert.deepEqual(held(again.conductor), [false, false]);
   }
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     const brain = new Writing(
       repo,
       [{ "api.py": "new\n" }],
@@ -331,7 +336,7 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
       new InMemorySessionStore(),
       human,
       everyRole(repo),
-      { ...lobbyDeps(), sleep: noWait },
+      { ...lobbyDependencies(), sleep: noWait },
     );
     let open: ChatHold[] = [{ chat: "web:1", id: 1, cwd: repo, files: ["api.py"] }];
     orch.conductor.watch(() => open);
@@ -358,7 +363,7 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_
     await env.turn({ "x.ts": "from web:1\n" });
     env.brain.script = { "x.ts": "from web:2\n", "y.ts": "y\n" };
     await env.lobby.say("do it", { chat: "web:2" }).promise;
-    await env.orch.waitIdle();
+    await env.orchestrator.waitIdle();
     assert.equal(env.read("x.ts"), "from web:1\n");
     assert.equal(env.read("y.ts"), "y\n");
     assert.ok(
@@ -372,11 +377,11 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_
     assert.equal(env.lobby.answerSlip(CHAT, changeKey(1), approve), "change #1 approved");
     env.brain.script = { "x.ts": "from web:2\n" };
     await env.lobby.say("again", { chat: "web:2" }).promise;
-    await env.orch.waitIdle();
+    await env.orchestrator.waitIdle();
     assert.equal(env.read("x.ts"), "from web:2\n");
   }
   {
-    const repo = tmpDir();
+    const repo = temporaryFolder();
     mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
     const ok = JSON.stringify([
       process.execPath.replaceAll("\\", "/"),
@@ -385,14 +390,14 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_
     ]);
     writeFileSync(path.join(repo, CHECKS_FILE), `[checks.ok]\nrun = ${ok}\n`, "utf-8");
     const conductor = new Conductor();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const runner = new AgentRunner({
       brain: new FakeBrain(),
       sessions: new InMemorySessionStore(),
       roster: new Roster(path.join(tmp, "agents")),
       settings: new Settings(path.join(tmp, "settings.json")),
       memory: null,
-      links: new Links(),
+      links: new FeatureChats(),
       repos: {},
       conductor,
       limits: newLimits(),

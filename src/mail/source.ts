@@ -57,7 +57,7 @@ export interface Mail {
   readonly sender: string;
   readonly received: string;
   readonly body: string;
-  readonly to: string;
+  readonly recipients: string;
 }
 
 export interface Meeting {
@@ -211,7 +211,7 @@ export class MockSource extends MailSource {
         sender: textField(record, "sender"),
         received: textField(record, "received"),
         body: textField(record, "body"),
-        to: textField(record, "to"),
+        recipients: textField(record, "to"),
       };
     });
     return [mails, ""];
@@ -358,7 +358,7 @@ function graphMail(message: GraphMessage): Mail {
     sender: senderText(from.name ?? "", from.address ?? ""),
     received: message.receivedDateTime,
     body: message.body?.content ?? "",
-    to: recipientsText({
+    recipients: recipientsText({
       to: graphAddresses(message.toRecipients),
       cc: graphAddresses(message.ccRecipients),
     }),
@@ -454,7 +454,7 @@ function gmailMail(message: GmailMessage, now: Date): Mail {
     sender: gmailSender(headerOf(top, "From")),
     received: gmailReceived(message, now),
     body: gmailBody(top),
-    to: recipientsText({
+    recipients: recipientsText({
       to: addresses(headerOf(top, "To")),
       cc: addresses(headerOf(top, "Cc")),
     }),

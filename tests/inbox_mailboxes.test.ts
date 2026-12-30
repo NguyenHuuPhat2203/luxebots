@@ -14,7 +14,7 @@ import type { OAuth } from "../src/mail/oauth.ts";
 import { InboxError, type Mail, type Meeting, utcIso } from "../src/mail/source.ts";
 import { inboxCommand } from "../src/server/commands/inbox.ts";
 import { type Json, readJson } from "../src/std/compat.ts";
-import { homeWith, ScriptedMailSource, tmpDir } from "./support/helpers.ts";
+import { homeWith, ScriptedMailSource, temporaryFolder } from "./support/helpers.ts";
 
 function summed(...mails: [string, boolean][]): BrainResult {
   const out = mails.map(([summary, needsReply], i) => ({
@@ -33,7 +33,7 @@ const mail = (id: string, thread: string, sender: string, received: string, body
   sender,
   received,
   body,
-  to: "to: me@x",
+  recipients: "to: me@x",
 });
 
 const OUT = mail("o1", "to", "Minh <m@corp.example>", "2026-11-15T03:00:00Z", "quote please");
@@ -80,7 +80,7 @@ function pretend(who = "me@x"): Pretend {
 
 test("test_an_old_inbox_json_and_db_are_read_as_mailboxes", async () => {
   const old = (settings: object): string => {
-    const root = tmpDir();
+    const root = temporaryFolder();
     writeFileSync(path.join(root, "inbox.json"), JSON.stringify(settings), "utf-8");
     return root;
   };
@@ -218,7 +218,7 @@ async function aMailboxThatFailsDoesNotStopTheOtherNorTheDigest(): Promise<void>
   const outlook = new ScriptedMailSource();
   const gmail = new ScriptedMailSource();
   const why = "Google answered HTTP 403: Gmail API has not been used in project 1";
-  gmail.fails = why;
+  gmail.failureText = why;
   outlook.inbox = [OUT];
   const notes: string[] = [];
   let clock = new Date(2026, 10, 16, 8);
@@ -252,13 +252,13 @@ async function aMailboxThatFailsDoesNotStopTheOtherNorTheDigest(): Promise<void>
   assert.ok(digest.startsWith("daily digest · inbox since the start: 1 mail"), digest);
   assert.ok(digest.endsWith(line), digest);
 
-  gmail.fails = "the token expired";
+  gmail.failureText = "the token expired";
   await inbox.sync();
   assert.equal(notes.at(-1), "inbox: could not fetch Gmail: the token expired");
-  gmail.fails = "";
+  gmail.failureText = "";
   await inbox.sync();
   assert.equal(inbox.status().mailboxes[1]?.error, "");
-  gmail.fails = "the token expired";
+  gmail.failureText = "the token expired";
   const before = notes.length;
   await inbox.sync();
   assert.equal(notes.length, before + 1);
@@ -274,8 +274,8 @@ async function aMailboxThatFailsDoesNotStopTheOtherNorTheDigest(): Promise<void>
 async function theDigestWaitsWhileEveryMailboxFailedAndComesWhenOneWorks(): Promise<void> {
   const outlook = new Calendar();
   const gmail = new Calendar();
-  outlook.fails = "not signed in to Microsoft";
-  gmail.fails = "not signed in to Google";
+  outlook.failureText = "not signed in to Microsoft";
+  gmail.failureText = "not signed in to Google";
   const notes: string[] = [];
   const posted: string[] = [];
   const post = async (_url: string, text: string): Promise<void> => {
@@ -283,7 +283,7 @@ async function theDigestWaitsWhileEveryMailboxFailedAndComesWhenOneWorks(): Prom
   };
   const slack = "https://hooks.slack.com/services/T0/B0/live";
   const root = homeWith({ outlook: "a@x", gmail: "b@x" }, { digestAt: "09:00" });
-  Secrets.in(root).set("inbox.slack_webhook", slack);
+  Secrets.inHome(root).set("inbox.slack_webhook", slack);
   let clock9 = new Date(2026, 10, 16, 9, 5);
   const brain = new FakeBrain(summed(["Ann asks", false]));
   const inbox = new Inbox(root, brain, (t) => notes.push(t), {
@@ -294,7 +294,7 @@ async function theDigestWaitsWhileEveryMailboxFailedAndComesWhenOneWorks(): Prom
   await inbox.tick();
   assert.ok(!notes.some((n) => n.startsWith("daily digest")), notes.join("|"));
   assert.deepEqual(posted, []);
-  gmail.fails = "";
+  gmail.failureText = "";
   gmail.inbox = [GOO];
   clock9 = new Date(2026, 10, 16, 9, 10);
   await inbox.tick();
@@ -343,7 +343,7 @@ test("test_mailboxes_are_added_replaced_removed_and_signed_in_with_their_client_
   const gmail = new ScriptedMailSource();
   outlook.inbox = [OUT];
   gmail.inbox = [GOO];
-  const root = tmpDir();
+  const root = temporaryFolder();
   const brain = new FakeBrain(summed(["a", false], ["b", false]));
   const inbox = new Inbox(root, brain, () => {}, {
     signIn,
@@ -363,7 +363,7 @@ test("test_mailboxes_are_added_replaced_removed_and_signed_in_with_their_client_
   );
   assert.deepEqual(kinds(), ["outlook", "gmail"]);
   assert.deepEqual(file().mailboxes.gmail, { clientId: "gid", tenantId: "", owner: "" });
-  assert.equal(Secrets.in(root).get("gmail.client_secret"), "GOCSPX-s3");
+  assert.equal(Secrets.inHome(root).get("gmail.client_secret"), "GOCSPX-s3");
   assert.ok(!readFileSync(path.join(root, "inbox.json"), "utf-8").includes("GOCSPX"));
   assert.equal(inbox.ready(), true);
   await inbox.sync();
@@ -414,7 +414,7 @@ test("test_mailboxes_are_added_replaced_removed_and_signed_in_with_their_client_
 
 async function loginSignsInToTheNamedMailboxOrToTheOnlyRealOne(): Promise<void> {
   const { signIn } = pretend("me@x");
-  const inbox = new Inbox(tmpDir(), new FakeBrain(), () => {}, { signIn });
+  const inbox = new Inbox(temporaryFolder(), new FakeBrain(), () => {}, { signIn });
   const owners = (): string[] => inbox.status().mailboxes.map((m) => m.owner);
   assert.ok((await inboxCommand(inbox, "login")).startsWith("usage:"));
   await inboxCommand(inbox, "outlook cid tid");
@@ -435,9 +435,9 @@ async function loginSignsInToTheNamedMailboxOrToTheOnlyRealOne(): Promise<void> 
 
 async function theGoogleClientSecretGoesWithTheGmailMailboxAndItsSignIn(): Promise<void> {
   const { signIn } = pretend();
-  const root = tmpDir();
+  const root = temporaryFolder();
   const inbox = new Inbox(root, new FakeBrain(), () => {}, { signIn });
-  const secrets = Secrets.in(root);
+  const secrets = Secrets.inHome(root);
   await inboxCommand(inbox, "gmail gid GOCSPX-one");
   assert.equal(secrets.get("gmail.client_secret"), "GOCSPX-one");
   await inboxCommand(inbox, "gmail gid2 GOCSPX-two");
@@ -468,8 +468,8 @@ test("test_a_sign_in_or_a_change_waits_for_the_fetch_in_flight_and_saves_nothing
     );
   };
   const signIn = (_kind: "outlook" | "gmail", secrets: Secrets, box: MailboxConfig): GoogleAuth =>
-    new GoogleAuth(secrets, box.clientId, { http, open });
-  const root = tmpDir();
+    new GoogleAuth(secrets, box.clientId, { fetchFn: http, openUrl: open });
+  const root = temporaryFolder();
   const inbox = new Inbox(root, new FakeBrain(), () => {}, { signIn });
   await inboxCommand(inbox, "gmail a GOCSPX-a");
   const login = inboxCommand(inbox, "login gmail");
@@ -479,7 +479,7 @@ test("test_a_sign_in_or_a_change_waits_for_the_fetch_in_flight_and_saves_nothing
   assert.equal(await login, "inbox: the mailbox changed during the sign-in; not saved.");
   assert.deepEqual(inbox.status().mailboxes, [{ kind: "gmail", owner: "", error: "" }]);
   assert.equal(saved(root).mailboxes.gmail?.owner, "");
-  assert.equal(Secrets.in(root).get("gmail.oauth"), null);
+  assert.equal(Secrets.inHome(root).get("gmail.oauth"), null);
   await aMailboxChangeWaitsForTheFetchInFlightAndKeepsTheOthersMail();
   await aSignInThatWorkedClearsTheMailboxsStoredFetchError();
 });
@@ -513,14 +513,14 @@ async function aMailboxChangeWaitsForTheFetchInFlightAndKeepsTheOthersMail(): Pr
 async function aSignInThatWorkedClearsTheMailboxsStoredFetchError(): Promise<void> {
   const { signIn } = pretend("me@gmail.example");
   const gmail = new ScriptedMailSource();
-  gmail.fails = "not signed in to Google: sign in with /inbox login gmail";
+  gmail.failureText = "not signed in to Google: sign in with /inbox login gmail";
   const inbox = new Inbox(homeWith(["gmail"]), new FakeBrain(), () => {}, {
     signIn,
     sources: { gmail },
     now: NOW,
   });
   await inbox.sync();
-  assert.equal(inbox.status().mailboxes[0]?.error, gmail.fails);
+  assert.equal(inbox.status().mailboxes[0]?.error, gmail.failureText);
   assert.ok((await inboxCommand(inbox, "login gmail")).startsWith("inbox: signed in to Google"));
   assert.deepEqual(inbox.status().mailboxes, [
     { kind: "gmail", owner: "me@gmail.example", error: "" },
@@ -597,7 +597,7 @@ test("test_the_calendar_of_two_mailboxes_is_merged_and_the_mcp_server_serves_out
 });
 
 async function theMcpServerServesOutlookOnlyAndAGmailMailIsReadFromTheStore(): Promise<void> {
-  const root = tmpDir();
+  const root = temporaryFolder();
   const server = path.join(root, "server");
   mkdirSync(path.join(server, "calendar"), { recursive: true });
   const copy = (id: string, from: Mail, body: string): void =>

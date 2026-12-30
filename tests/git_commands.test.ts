@@ -11,7 +11,13 @@ import { Users } from "../src/core/users.ts";
 import type { AreaReply, FeatureSummary, GitStatus } from "../src/core/wire.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { secretRefusal } from "../src/server/commands/table.ts";
-import { companyApp, personalApp, startServer, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
+import {
+  companyApp,
+  personalApp,
+  startServer,
+  temporaryFolder,
+  WEB_OWNER_CALL,
+} from "./support/helpers.ts";
 
 function gitSync(cwd: string, args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], {
@@ -67,7 +73,7 @@ interface GitApp {
 }
 
 async function gitApp(): Promise<GitApp> {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   gitSync(repo, ["init", "-b", "main"]);
@@ -178,7 +184,7 @@ test("test_the_git_commands_connect_a_host_say_its_status_and_never_a_token_in_c
 });
 
 test("test_git_is_not_available_on_a_company_server_neither_its_api_nor_its_command", async () => {
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   const key = users.add("admin", true);
   const comp = companyApp(users, new FakeBrain());
   const srv = await startServer(comp.app);
@@ -186,7 +192,7 @@ test("test_git_is_not_available_on_a_company_server_neither_its_api_nor_its_comm
     const res = await fetch(`${srv.url}/api/git`, { headers: { authorization: `Bearer ${key}` } });
     assert.equal(res.status, 404);
     const out: string[] = [];
-    await comp.projects.current("admin").commands.run("/git", {
+    await comp.projects.shownTo("admin").commands.run("/git", {
       ...WEB_OWNER_CALL,
       say: async (reply: string): Promise<void> => void out.push(reply),
     });
@@ -197,7 +203,7 @@ test("test_git_is_not_available_on_a_company_server_neither_its_api_nor_its_comm
 });
 
 test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose_shipping_was_retried", async () => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const bare = path.join(dir, "remote.git");
   const repo = path.join(dir, "repo");
   mkdirSync(bare);
@@ -283,9 +289,9 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
     assert.ok(item);
     assert.equal(item.state, "waiting_merge");
     assert.ok(item.branch?.startsWith(`luxebots/${fid}-`));
-    assert.equal(item.pr?.number, 1);
-    assert.equal(item.pr?.provider, "gitlab");
-    assert.equal(item.pr?.state, "open");
+    assert.equal(item.mergeRequest?.number, 1);
+    assert.equal(item.mergeRequest?.provider, "gitlab");
+    assert.equal(item.mergeRequest?.state, "open");
 
     assert.equal(
       await say(`/fix ${fid}`),

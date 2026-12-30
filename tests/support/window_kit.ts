@@ -23,7 +23,7 @@ export interface ChatWindow {
   start(): void;
   settle(): Promise<void>;
   say(text: string, who?: Who): Promise<void>;
-  cmd(text: string, who?: Who): Promise<void>;
+  command(text: string, who?: Who): Promise<void>;
   slips(): Slip[];
   press(id: string, who?: Who): Promise<Outcome>;
   reject(id: string, reason: string, who?: Who): Promise<Outcome>;
@@ -88,23 +88,27 @@ function slackWindow(dir: string, project: Project, options: WindowOptions = {})
         slack.dm(user(who), text, { channel: channel(who) }),
       );
     },
-    cmd: async (text: string, who: Who = "owner"): Promise<void> => {
+    command: async (text: string, who: Who = "owner"): Promise<void> => {
       await slack.feed(slackBridge, "slash_commands", luxCommand(text, who));
     },
     slips: (): Slip[] => slack.slipsOf(slackWeb),
     press: (id: string, who: Who = "owner"): Promise<Outcome> =>
       outcome(() =>
-        slack.feed(slackBridge, "interactive", slack.press(id, { user: { id: user(who) } })),
+        slack.feed(slackBridge, "interactive", slack.buttonClick(id, { user: { id: user(who) } })),
       ),
     reject: async (id: string, reason: string, who: Who = "owner"): Promise<Outcome> => {
-      await slack.feed(slackBridge, "interactive", slack.press(id, { user: { id: user(who) } }));
+      await slack.feed(
+        slackBridge,
+        "interactive",
+        slack.buttonClick(id, { user: { id: user(who) } }),
+      );
       return outcome(() =>
         slack.feed(slackBridge, "interactive", slack.submit(id.slice(1), reason, user(who))),
       );
     },
     said: (): string => slackWeb.said(),
     turn: (who: Who): ReturnType<ChatWindow["turn"]> =>
-      slackBridge.peek(`slack:${channel(who)}`)?.turn,
+      slackBridge.outboxIfAny(`slack:${channel(who)}`)?.turn,
     calls: (): number => slackWeb.calls.length,
     recipients: (): string[] => slackWeb.to("conversations.open").map((c) => String(c.users)),
   };
@@ -156,7 +160,7 @@ function discordWindow(dir: string, project: Project, options: WindowOptions = {
         discord.dm(user(who), text, { channel_id: channel(who) }),
       );
     },
-    cmd: async (text: string, who: Who = "owner"): Promise<void> => {
+    command: async (text: string, who: Who = "owner"): Promise<void> => {
       await discordBridge.event(
         "MESSAGE_CREATE",
         discord.dm(user(who), `/${text}`, { channel_id: channel(who) }),
@@ -175,7 +179,7 @@ function discordWindow(dir: string, project: Project, options: WindowOptions = {
     },
     said: (): string => discord.text(discordRest),
     turn: (who: Who): ReturnType<ChatWindow["turn"]> =>
-      discordBridge.peek(`discord:${channel(who)}`)?.turn,
+      discordBridge.outboxIfAny(`discord:${channel(who)}`)?.turn,
     calls: (): number => discordRest.calls.length,
     recipients: (): string[] =>
       discordRest.to("POST", "/users/@me/channels").map((c) => String(c.recipient_id)),
@@ -208,7 +212,7 @@ function telegramWindow(dir: string, project: Project, options: WindowOptions = 
     };
   };
   const say = async (text: string, who: Who): Promise<void> => {
-    await telegramBridge.handle(telegram.msg(user(who), text));
+    await telegramBridge.handle(telegram.privateMessage(user(who), text));
   };
   const press = (id: string, who: Who): Promise<Outcome> =>
     outcome(() =>
@@ -229,9 +233,9 @@ function telegramWindow(dir: string, project: Project, options: WindowOptions = 
     start: (): void => telegramBridge.startPumps(),
     settle: (): Promise<void> => telegram.settle(telegramBridge),
     say: (text: string, who: Who = "owner"): Promise<void> => say(text, who),
-    cmd: (text: string, who: Who = "owner"): Promise<void> => say(`/${text}`, who),
+    command: (text: string, who: Who = "owner"): Promise<void> => say(`/${text}`, who),
     slips: (): Slip[] =>
-      telegram.slips(bot).map((s) => ({
+      telegram.sentSlips(bot).map((s) => ({
         text: s.text,
         buttons: s.buttons.map(([label, id]) => ({ label, style: undefined, id })),
       })),
@@ -240,9 +244,9 @@ function telegramWindow(dir: string, project: Project, options: WindowOptions = 
       await press(id, who);
       return outcome(() => say(reason, who));
     },
-    said: (): string => telegram.told(bot),
+    said: (): string => telegram.sentText(bot),
     turn: (who: Who): ReturnType<ChatWindow["turn"]> =>
-      telegramBridge.peek(`telegram:${user(who)}`)?.turn,
+      telegramBridge.outboxIfAny(`telegram:${user(who)}`)?.turn,
     calls: (): number => bot.calls.length,
     recipients: (): string[] => [...new Set(bot.sent().map((m) => String(m.chat_id)))],
   };

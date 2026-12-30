@@ -8,7 +8,7 @@ import {
   migrateFieldNames,
   withCamelCaseFields,
 } from "../src/core/field_names_migration.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const PROJECT: string = path.join("projects", "shop");
 const MIGRATED_AT: Date = new Date("2026-12-30T10:00:00.000Z");
@@ -132,7 +132,7 @@ function plantMemory(home: string): void {
 }
 
 function oldHome(): string {
-  const home: string = tmpDir();
+  const home: string = temporaryFolder();
   plantJson(home, "git.json", { on: true, poll_interval_s: 120, hosts: {} });
   plantJson(home, "secrets.json", OLD_SECRETS);
   plantJson(home, "inbox.json", OLD_INBOX);
@@ -263,7 +263,7 @@ test("test_an_older_home_is_brought_to_camel_case_field_names_once_with_what_it_
 });
 
 test("test_a_new_home_is_marked_without_a_backup_and_a_missing_one_is_left_alone", () => {
-  const home: string = tmpDir();
+  const home: string = temporaryFolder();
   plantJson(home, "git.json", { on: true, pollIntervalS: 60, hosts: {} });
   mkdirSync(path.join(home, PROJECT), { recursive: true });
   const database: DatabaseSync = new DatabaseSync(path.join(home, PROJECT, "events.db"));

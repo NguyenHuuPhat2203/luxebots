@@ -1,9 +1,9 @@
-export const PAGE: number = 100;
-export const WIDE: number = 100;
+export const ROWS_PER_PAGE: number = 100;
+export const MAX_COLUMNS: number = 100;
 
 const NUMBER = /^\s*[-+]?(\d[\d,]*\.?\d*|\.\d+)([eE][-+]?\d+)?\s*%?\s*$/;
 
-export function numeric(
+export function numericColumns(
   columns: readonly string[],
   rows: readonly (readonly string[])[],
 ): boolean[] {
@@ -15,10 +15,10 @@ export function numeric(
 
 export const pageOf = (rowNumber: number, total: number): number => {
   const kept = Math.min(Math.max(Math.round(rowNumber) || 1, 1), Math.max(total, 1));
-  return Math.floor((kept - 1) / PAGE) * PAGE;
+  return Math.floor((kept - 1) / ROWS_PER_PAGE) * ROWS_PER_PAGE;
 };
 
-export function beside(from: string, src: string): string | null {
+export function resolveRelative(from: string, src: string): string | null {
   if (/^[a-z][a-z0-9+.-]*:|^[/\\]/i.test(src)) return null;
   const segments = from.split("/").slice(0, -1);
   for (const segment of decoded(src).split(/[/\\]/)) {

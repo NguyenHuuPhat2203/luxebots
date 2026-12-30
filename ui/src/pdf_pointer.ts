@@ -1,6 +1,6 @@
 import type { Box } from "./pdf_layout.ts";
 import type { PageSize } from "./pdf_spots.ts";
-import type { PdfPick, PdfQuestionTarget, Sheet } from "./pdf_words.ts";
+import type { PdfSelection, PdfQuestionTarget, Sheet } from "./pdf_words.ts";
 
 export const CLICK_TOLERANCE_PX: number = 4;
 const MIN_BOX_POINTS: number = 4;
@@ -8,7 +8,7 @@ const MIN_BOX_POINTS: number = 4;
 export type PointerPoint = { readonly clientX: number; readonly clientY: number };
 export type PagePoint = { page: number; x: number; y: number; isOnPage: boolean };
 export type BoxPick = { page: number; box: Box };
-export type Picked = PdfPick | BoxPick;
+export type Picked = PdfSelection | BoxPick;
 
 export type PageLayout = {
   readonly tops: readonly number[];
@@ -70,7 +70,7 @@ export function boxTarget(pick: BoxPick, sheet: Sheet | undefined): PdfQuestionT
   return { page, box, marks: null, label, text, around: "", picture: box };
 }
 
-export function samePick(one: PdfPick | null, other: PdfPick | null): boolean {
+export function samePick(one: PdfSelection | null, other: PdfSelection | null): boolean {
   if (one === null || other === null) return one === other;
   if ("from" in one)
     return (

@@ -5,7 +5,7 @@ import {
   paramsLine,
   splitLines,
   type ToolBlock,
-  traceInput,
+  resultFacts,
 } from "../blocks.ts";
 import { ErrorLines, ExpandButton, KeptHead, Plain, TextLines, TreeLine } from "./Frame.tsx";
 import { useFold } from "./useFold.ts";
@@ -17,7 +17,7 @@ export default function Generic({ b: block }: { b: ToolBlock }): ReactNode {
   const text = block.result?.text ?? "";
   const lines = splitLines(text);
   const { isOpen, shown, hidden, expand } = useFold(block.key, lines, RESULT_FOLD_LINES);
-  const lost = isOpen ? (traceInput(block.result).totalLines ?? 0) - lines.length : 0;
+  const lost = isOpen ? (resultFacts(block.result).totalLines ?? 0) - lines.length : 0;
   return (
     <Plain state={block.state} head={block.tool}>
       {params && (

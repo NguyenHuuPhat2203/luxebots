@@ -11,12 +11,12 @@ import {
   newBrainResult,
 } from "../src/core/domain.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { personalApp, tmpDir } from "./support/helpers.ts";
+import { personalApp, temporaryFolder } from "./support/helpers.ts";
 
 const request = newBrainRequest({ systemPrompt: "", instruction: "go", cwd: "." });
 
 test("test_no_run_starts_over_the_days_budget_and_the_day_is_kept_over_a_restart_and_ends_at_midnight", async () => {
-  const file = path.join(tmpDir(), "spend.json");
+  const file = path.join(temporaryFolder(), "spend.json");
   let now = new Date(2026, 11, 25, 23, 50).getTime();
   let most: number | null = 1;
   const open = (): Meter =>
@@ -28,9 +28,9 @@ test("test_no_run_starts_over_the_days_budget_and_the_day_is_kept_over_a_restart
   let meter = open();
   let brain = new Metered(inner, meter);
   await brain.run(request);
-  assert.equal(meter.over(), null);
+  assert.equal(meter.budgetRefusal(), null);
   await brain.run(request);
-  assert.equal(meter.over(), "today's budget is used ($1.10 of $1.00)");
+  assert.equal(meter.budgetRefusal(), "today's budget is used ($1.10 of $1.00)");
 
   meter = open();
   brain = new Metered(inner, meter);
@@ -45,14 +45,14 @@ test("test_no_run_starts_over_the_days_budget_and_the_day_is_kept_over_a_restart
   most = 2;
   await brain.run(request);
   most = 1;
-  assert.ok(meter.over());
+  assert.ok(meter.budgetRefusal());
   now += 20 * 60_000;
-  assert.deepEqual([meter.spent(), meter.over()], [0, null]);
+  assert.deepEqual([meter.spent(), meter.budgetRefusal()], [0, null]);
   await brain.run(request);
   assert.equal(meter.spent(), 0.2);
 
   most = null;
-  assert.equal(meter.over(), null);
+  assert.equal(meter.budgetRefusal(), null);
   for (const odd of ['{"date": 3, "usd": 9}', '{"date": "2026-12-26"}', "[]"]) {
     writeFileSync(file, odd);
     assert.equal(open().spent(), 0, odd);
@@ -78,7 +78,7 @@ test("test_a_chat_takes_a_place_the_features_wait_for_but_none_while_it_waits_fo
     }
   }
   const brain = new Asking();
-  const { project } = personalApp(tmpDir(), brain);
+  const { project } = personalApp(temporaryFolder(), brain);
   const { orch, lobby, approvals, settings, log } = project;
   settings.setParallel(1);
   settings.setApproval("exec");

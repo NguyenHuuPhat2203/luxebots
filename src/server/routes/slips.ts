@@ -2,7 +2,7 @@ import type { ServerResponse } from "node:http";
 import type { CopyTo, SlipsBody } from "../../core/wire.ts";
 import type { Json } from "../../std/compat.ts";
 import { adminOnly, BadRequest, field, type HttpRoute, type Req, sendJson } from "../http.ts";
-import type { Server } from "../projects.ts";
+import type { AppContext } from "../projects.ts";
 import { answer, dropCopy, listSlips, type SlipAnswer, takeCopy } from "../slips.ts";
 
 interface PostedAnswer {
@@ -52,15 +52,15 @@ function postedAnswer(body: Json): PostedAnswer {
   };
 }
 
-export function slipRoutes({ projects }: Pick<Server, "projects">): HttpRoute[] {
+export function slipRoutes({ projects }: Pick<AppContext, "projects">): HttpRoute[] {
   async function waiting(request: Req, response: ServerResponse): Promise<void> {
-    const body: SlipsBody = { slips: listSlips(projects.of(request)) };
+    const body: SlipsBody = { slips: listSlips(projects.forRequest(request)) };
     sendJson(response, body);
   }
 
   async function answered(request: Req, response: ServerResponse): Promise<void> {
     const { channel, key, reply } = postedAnswer(await request.json());
-    const outcome = await answer(projects.of(request), channel, key, reply);
+    const outcome = await answer(projects.forRequest(request), channel, key, reply);
     if ("error" in outcome) return sendJson(response, { error: outcome.error }, outcome.status);
     sendJson(response, { note: outcome.note });
   }
@@ -72,7 +72,7 @@ export function slipRoutes({ projects }: Pick<Server, "projects">): HttpRoute[] 
     if (target !== "discard" && !isCopyTarget(target)) {
       throw new BadRequest('to must be "folder", "pr", "mix" or "discard"');
     }
-    const project = projects.of(request);
+    const project = projects.forRequest(request);
     const outcome =
       target === "discard" ? await dropCopy(project, chat) : await takeCopy(project, chat, target);
     if ("error" in outcome) return sendJson(response, { error: outcome.error }, outcome.status);

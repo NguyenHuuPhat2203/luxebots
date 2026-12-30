@@ -12,18 +12,18 @@ import { Secrets } from "../src/core/secrets.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { State } from "../src/orchestrator/state.ts";
-import { EventStore, Links } from "../src/orchestrator/store.ts";
+import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
 import {
   due,
   nextRun,
   ROUTINES_CHAT,
   Routines,
-  type RoutinesOptions,
+  type RoutinesDependencies,
   splitWhen,
 } from "../src/reports/routines.ts";
 import { routineCommand } from "../src/server/commands/inbox.ts";
-import { InvalidValueError, OperatingSystemError, which } from "../src/std/compat.ts";
-import { lobbyDeps, tmpDir } from "./support/helpers.ts";
+import { InvalidValueError, SystemFailureError, which } from "../src/std/compat.ts";
+import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -44,16 +44,16 @@ function said(isNew: boolean, report = "", ...requests: string[]): BrainResult {
 function wiring(
   brain: FakeBrain,
   notify: (text: string) => void = () => {},
-  extra: Partial<RoutinesOptions> = {},
-): [Orchestrator, RoutinesOptions] {
-  const links = new Links();
+  extra: Partial<RoutinesDependencies> = {},
+): [Orchestrator, RoutinesDependencies] {
+  const links = new FeatureChats();
   const orch = new Orchestrator(
     new EventStore(),
     brain,
     new InMemorySessionStore(),
     new FakeHumans(),
     {},
-    { ...lobbyDeps(), links },
+    { ...lobbyDependencies(), links },
   );
   return [orch, { memory: null, links, notify, ...extra }];
 }
@@ -86,7 +86,7 @@ test("test_a_routine_is_due_by_the_clock_paused_ones_are_skipped_and_next_run_fo
   assert.ok(!due("weekly fri 17:00", new Date(2026, 10, 13, 17, 0), mon));
   assert.ok(due("every 30m", new Date(2026, 10, 16, 8, 30), mon));
   assert.ok(!due("every 2h", new Date(2026, 10, 16, 8, 30), mon));
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   let clock = new Date(2026, 10, 16, 7, 0);
   const file = path.join(tmp, "routines.json");
   const brain = new FakeBrain(said(false), said(false));
@@ -143,7 +143,7 @@ test("test_a_routine_is_due_by_the_clock_paused_ones_are_skipped_and_next_run_fo
 });
 
 test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or_the_checks_broke", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   let clock = new Date(2026, 10, 16, 7, 0);
   const brain = new FakeBrain(said(true, "test_api fails since the rename"), said(false));
   const notes: string[] = [];
@@ -189,7 +189,7 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
   assert.ok(Math.abs(again.status()[0].costUsd - 0.02) < 1e-9);
   {
     if (which("git") === null) return;
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const brain = new FakeBrain(
       newBrainResult({
         sessionId: "s",
@@ -203,9 +203,9 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
       new InMemorySessionStore(),
       new FakeHumans(),
       {},
-      lobbyDeps(),
+      lobbyDependencies(),
     );
-    const links = new Links();
+    const links = new FeatureChats();
     const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
       memory: null,
       links,
@@ -218,7 +218,7 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
     assert.match(told, /Uncommitted changes \(git status\):\n\(git: fatal: not a git repository/);
   }
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     mkdirSync(path.join(tmp, ".luxebots"));
     writeFileSync(path.join(tmp, CHECKS_FILE), "[checks.tests]\n", "utf-8");
     const brain = new FakeBrain(
@@ -230,12 +230,12 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
       new InMemorySessionStore(),
       new FakeHumans(),
       {},
-      lobbyDeps(),
+      lobbyDependencies(),
     );
     const notes: string[] = [];
     const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
       memory: null,
-      links: new Links(),
+      links: new FeatureChats(),
       notify: (text: string) => notes.push(text),
     });
     await routineCommand(routines, "add daily 08:00 look");
@@ -247,7 +247,7 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
 });
 
 test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const spec = newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC });
   const brain = new FakeBrain(
     said(true, "4 leftovers", "remove unused foo()", "fix README", "drop dep", "x"),
@@ -285,7 +285,7 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
   {
     const git = which("git");
     if (git === null) return;
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const repo = path.join(tmp, "repo");
     mkdirSync(repo);
     const runGit = (...args: string[]): Buffer =>
@@ -343,7 +343,7 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
     );
   }
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const file = path.join(tmp, "routines.json");
     writeFileSync(
       file,
@@ -366,12 +366,12 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
       new InMemorySessionStore(),
       new FakeHumans(),
       {},
-      lobbyDeps(),
+      lobbyDependencies(),
     );
     const notes: string[] = [];
     const routines = new Routines(file, tmp, brain, orch, {
       memory: null,
-      links: new Links(),
+      links: new FeatureChats(),
       notify: (text: string) => notes.push(text),
     });
     const [listed] = routines.status();
@@ -383,7 +383,7 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
 });
 
 test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_and_status_hides_it", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const [live, gone] = ["live", "gone"].map((x) => `https://hooks.slack.com/services/T/B/${x}`) as [
     string,
     string,
@@ -392,7 +392,7 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
   let down = false;
   const post = async (url: string, text: string): Promise<void> => {
     got.push([url, text]);
-    if (url === gone || down) throw new OperatingSystemError("Slack answered 404 no_service");
+    if (url === gone || down) throw new SystemFailureError("Slack answered 404 no_service");
   };
   const brain = new FakeBrain(
     said(true, "<!channel> & co: tests red"),
@@ -441,10 +441,10 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
     `routine ${rid}: the report did not reach Slack: Slack answered 404 no_service`,
   );
   const name = `routines.slack_webhook:${path.basename(tmp)}:${rid}`;
-  assert.equal(Secrets.in(homeDir()).get(name), live);
+  assert.equal(Secrets.inHome(homeDir()).get(name), live);
   assert.ok(!readFileSync(path.join(tmp, "routines.json"), "utf-8").includes("hooks.slack.com"));
   const other = "https://hooks.slack.com/services/T/B/other";
-  Secrets.in(homeDir()).set(name, other);
+  Secrets.inHome(homeDir()).set(name, other);
   down = false;
   await routineCommand(scheduler, `run ${rid}`);
   assert.equal((got.at(-1) as [string, string])[0], other);
@@ -477,7 +477,7 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
   assert.equal(loaded.status()[0].when, "every 1h");
   assert.ok(readFileSync(path.join(tmp, "routines.json"), "utf-8").includes('"lastRun"'));
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const post = async (): Promise<void> => {};
     const brain = new FakeBrain();
     const scheduler = new Routines(
@@ -495,10 +495,10 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
     await routineCommand(scheduler, `slack ${rid} https://hooks.slack.com/services/T/B/live`);
     await routineCommand(scheduler, `rm ${rid}`);
     const name = `routines.slack_webhook:${path.basename(tmp)}:${rid}`;
-    assert.equal(Secrets.in(homeDir()).get(name), null);
+    assert.equal(Secrets.inHome(homeDir()).get(name), null);
   }
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const brain = new FakeBrain();
     const scheduler = new Routines(
       path.join(tmp, "routines.json"),
@@ -521,7 +521,7 @@ test("test_a_report_reaches_slack_escaped_a_removed_routine_takes_its_webhook_an
 });
 
 test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prints_a_tie_the_same_way", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const file = path.join(tmp, "routines.json");
   const old = { when: "every 1h", prompt: "p", lastRun: "2026-11-16T08:00:00", cleanup: false };
   Object.assign(old, { report: false, news: false });
@@ -553,7 +553,7 @@ test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prin
     ["memory", "report", "custom", "custom"],
   );
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const file = path.join(tmp, "routines.json");
     writeFileSync(
       file,
@@ -575,11 +575,11 @@ test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prin
       new InMemorySessionStore(),
       new FakeHumans(),
       {},
-      lobbyDeps(),
+      lobbyDependencies(),
     );
     const routines = new Routines(file, tmp, brain, orch, {
       memory: null,
-      links: new Links(),
+      links: new FeatureChats(),
       notify: () => undefined,
     });
     const cost = (await routineCommand(routines, "")).match(/\$\d+\.\d+/)?.[0];
@@ -589,7 +589,7 @@ test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prin
 });
 
 test("test_a_stored_routine_without_a_last_run_counts_from_when_it_was_loaded", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const file = path.join(tmp, "routines.json");
   writeFileSync(file, JSON.stringify([{ id: "ab12", when: "daily 08:00", prompt: "x" }]), "utf-8");
   const brain = new FakeBrain(said(false));

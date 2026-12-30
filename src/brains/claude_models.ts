@@ -124,7 +124,7 @@ export class ClaudeModels {
         await this.auth.cli.problem();
       if (problem !== null) return fallback(problem.text);
       const models: ModelChoice[] = choicesOf(
-        await this.ask(this.auth.cli.bin(), this.auth.runEnv()),
+        await this.ask(this.auth.cli.programPath(), this.auth.runEnv()),
       );
       if (models.length === 0) return fallback("Claude Code named no models");
       return { models, version, at: askedAt, why: "" };

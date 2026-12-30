@@ -9,7 +9,7 @@ import { Secrets } from "../src/core/secrets.ts";
 import { authCommands } from "../src/server/commands/auth.ts";
 import { Commands } from "../src/server/commands/index.ts";
 import { fakeCli } from "./support/fake_cli.ts";
-import { FakeAuth, tmpDir, WEB_OWNER_CALL } from "./support/helpers.ts";
+import { FakeAuth, temporaryFolder, WEB_OWNER_CALL } from "./support/helpers.ts";
 
 function alive(pid: number): boolean {
   try {
@@ -29,10 +29,10 @@ async function until(ready: () => boolean, what: string, timeoutMs = 10_000): Pr
 }
 
 async function runStopsACliThatOutlivesItsTimeLimit(): Promise<void> {
-  const pidFile = path.join(tmpDir(), "pid");
+  const pidFile = path.join(temporaryFolder(), "pid");
   const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
   const cli = fakeCli({ js: script });
-  const claudeAuth = cli.auth(path.join(tmpDir(), "claude"), { cliTimeoutMs: 1500 });
+  const claudeAuth = cli.auth(path.join(temporaryFolder(), "claude"), { cliTimeoutMs: 1500 });
   await assert.rejects(claudeAuth.status(), (e) => (e as Error).name === "TimeoutError");
   if (existsSync(pidFile)) {
     const pid = Number(readFileSync(pidFile, "utf-8"));
@@ -42,7 +42,7 @@ async function runStopsACliThatOutlivesItsTimeLimit(): Promise<void> {
 
 async function loggedInRunsTheCliOnceForCallsCloseTogether(): Promise<void> {
   const cli = fakeCli();
-  const claudeAuth = cli.auth(path.join(tmpDir(), "claude"));
+  const claudeAuth = cli.auth(path.join(temporaryFolder(), "claude"));
   assert.equal(await claudeAuth.loggedIn(), true);
   assert.equal(await claudeAuth.loggedIn(), true);
   assert.equal(cli.calls().length, 1);
@@ -50,7 +50,7 @@ async function loggedInRunsTheCliOnceForCallsCloseTogether(): Promise<void> {
 
 async function everyCredentialChangeMakesLoggedInAskAgain(): Promise<void> {
   const cli = fakeCli();
-  const claudeAuth = cli.auth(path.join(tmpDir(), "claude"));
+  const claudeAuth = cli.auth(path.join(temporaryFolder(), "claude"));
   let asked = 0;
   const askedAgain = async (what: string): Promise<void> => {
     const before = cli.calls().length;
@@ -73,7 +73,7 @@ async function everyCredentialChangeMakesLoggedInAskAgain(): Promise<void> {
 }
 
 async function aLoggedInThatStartedBeforeACredentialChangeDoesNotKeepItsAnswer(): Promise<void> {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const started = path.join(dir, "started");
   const release = path.join(dir, "release");
   const log = path.join(dir, "log");
@@ -112,23 +112,23 @@ test("test_logged_in_asks_the_cli_once_for_calls_close_together_and_again_after_
 
 async function setApiKeyThrowsWhenTheSubscriptionLogoutFailsAndWritesNoKey(): Promise<void> {
   const cli = fakeCli({ out: "boom\n", exit: 1 });
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const claudeAuth = cli.auth(path.join(dir, "claude"));
   await assert.rejects(claudeAuth.setApiKey("sk-ant-good"), /logout exited with code 1: boom/);
-  assert.equal(Secrets.in(dir).get("anthropic.api_key"), null);
+  assert.equal(Secrets.inHome(dir).get("anthropic.api_key"), null);
   assert.equal(claudeAuth.runEnv()[KEY_ENV], "");
 }
 
 async function theCliExitCodeAndOutputReachTheErrorOfAFailedLogout(): Promise<void> {
   const cli = fakeCli({ js: "console.log('nope'); console.error('sorry'); process.exit(3)" });
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const claudeAuth = cli.auth(path.join(dir, "claude"));
   await assert.rejects(claudeAuth.setApiKey("sk-ant-good"), /exited with code 3: nope/);
-  assert.equal(Secrets.in(dir).get("anthropic.api_key"), null);
+  assert.equal(Secrets.inHome(dir).get("anthropic.api_key"), null);
 }
 
 async function apiKeyReplacesTheSubscriptionAndMasksHostCredentials(): Promise<void> {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const cli = fakeCli();
   let status = 401;
   const claudeAuth = cli.auth(path.join(tmp, "claude"), {
@@ -145,7 +145,7 @@ async function apiKeyReplacesTheSubscriptionAndMasksHostCredentials(): Promise<v
   await assert.rejects(claudeAuth.setApiKey("sk-ant-bad"), /HTTP 401/);
   assert.ok(
     shared.get()[KEY_ENV] === "" &&
-      Secrets.in(tmp).get("anthropic.api_key") === null &&
+      Secrets.inHome(tmp).get("anthropic.api_key") === null &&
       cli.calls().length === 0,
     "sub kept",
   );
@@ -165,13 +165,13 @@ async function apiKeyReplacesTheSubscriptionAndMasksHostCredentials(): Promise<v
 
   assert.equal(await claudeAuth.logout(), "API key removed");
   assert.equal(shared.get()[KEY_ENV], "");
-  assert.equal(Secrets.in(tmp).get("anthropic.api_key"), null);
+  assert.equal(Secrets.inHome(tmp).get("anthropic.api_key"), null);
 }
 
 async function theApiKeyEnvFollowsTheStoreWhoeverChangesIt(): Promise<void> {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const cli = fakeCli();
-  const secrets = Secrets.in(tmp);
+  const secrets = Secrets.inHome(tmp);
   const claudeAuth = cli.auth(path.join(tmp, "claude"), { secrets });
   assert.equal(claudeAuth.runEnv()[KEY_ENV], "");
 
@@ -183,19 +183,19 @@ async function theApiKeyEnvFollowsTheStoreWhoeverChangesIt(): Promise<void> {
     "the subscription's logout",
   );
 
-  Secrets.in(tmp).set("anthropic.api_key", "sk-ant-other");
+  Secrets.inHome(tmp).set("anthropic.api_key", "sk-ant-other");
   secrets.refresh();
   assert.equal(claudeAuth.runEnv()[KEY_ENV], "sk-ant-other");
 
-  Secrets.in(tmp).drop("anthropic.api_key");
+  Secrets.inHome(tmp).drop("anthropic.api_key");
   secrets.refresh();
   assert.ok(claudeAuth.runEnv()[KEY_ENV] === "" && !claudeAuth.usingApiKey());
 }
 
 async function settingTheKeySignsTheSubscriptionOutOnce(): Promise<void> {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const cli = fakeCli();
-  const claudeAuth = cli.auth(path.join(tmp, "claude"), { secrets: Secrets.in(tmp) });
+  const claudeAuth = cli.auth(path.join(tmp, "claude"), { secrets: Secrets.inHome(tmp) });
   await claudeAuth.setApiKey("sk-ant-good");
   await delay(200);
   assert.deepEqual(cli.calls(), [["auth", "logout"]]);
@@ -214,7 +214,7 @@ test("test_an_api_key_replaces_the_subscription_follows_the_store_and_a_failed_l
 });
 
 async function itIsAskedForInLuxebotsOwnConfigFolderAndASecondOneClosesTheFirstOnesWindow(): Promise<void> {
-  const dir = path.join(tmpDir(), "claude");
+  const dir = path.join(temporaryFolder(), "claude");
   const opened: { args: string[]; dir?: string; child: ChildProcess }[] = [];
   const cli = fakeCli();
   const claudeAuth = cli.auth(dir, {
@@ -256,7 +256,7 @@ async function theCommandSaysWhereToSignInAndHowItEndedACompanyServersAdminGetsT
   }
   const auth = new WindowAuth();
   const say = async (_chat: string, text: string): Promise<void> => void said.push(text);
-  const own = new Commands([authCommands(auth, Secrets.in(tmpDir()))], say);
+  const own = new Commands([authCommands(auth, Secrets.inHome(temporaryFolder()))], say);
   const company = new Commands([authCommands(auth, null)], say);
   const type = async (commands: Commands): Promise<string[]> => {
     auth.ok = false;
@@ -305,7 +305,7 @@ test("test_a_sign_in_happens_in_claude_codes_own_window_and_ends_when_that_close
 });
 
 test("test_status_says_what_the_cli_printed_when_it_is_no_json_and_a_silent_logout_says_logged_out", async () => {
-  const dir = path.join(tmpDir(), "claude");
+  const dir = path.join(temporaryFolder(), "claude");
   const noisy = fakeCli({ out: `  not json ${"x".repeat(300)}  ` }).auth(dir);
   const status = await noisy.status();
   assert.equal(status.loggedIn, false);

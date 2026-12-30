@@ -6,7 +6,7 @@ import type { CanUseTool, Options, SDKMessage } from "@anthropic-ai/claude-agent
 import { AgentError } from "../src/agents/agents.ts";
 import { DeveloperAgent } from "../src/agents/lobby_agents.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { ClaudeBrain, type QueryFn } from "../src/brains/claude.ts";
+import { ClaudeBrain, type QueryFunction } from "../src/brains/claude.ts";
 import { MCP_PREFIX } from "../src/brains/claude_values.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Approvals, type ToolSlipSink } from "../src/chat/approvals.ts";
@@ -26,7 +26,7 @@ import {
 import { Settings } from "../src/core/settings.ts";
 import type { ToolData } from "../src/core/wire.ts";
 import { sleep } from "../src/std/aio.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "Agent"];
@@ -46,7 +46,7 @@ function host(): SinkFake {
       slips.push({ key, text, data });
       log.push(`slip ${chat}`);
     },
-    settle(chat: string, _kind: "tool", _key: string, approved: boolean | null): void {
+    slipClosed(chat: string, _kind: "tool", _key: string, approved: boolean | null): void {
       log.push(`settle ${chat} ${approved}`);
     },
   };
@@ -56,14 +56,16 @@ const never: AbortSignal = new AbortController().signal;
 
 async function optionsOf(request: Partial<BrainRequest>, sandbox = false): Promise<Options> {
   const seen: Options[] = [];
-  const query: QueryFn = ({ options }: Parameters<QueryFn>[0]): ReturnType<QueryFn> => {
+  const query: QueryFunction = ({
+    options,
+  }: Parameters<QueryFunction>[0]): ReturnType<QueryFunction> => {
     seen.push(options);
     return (async function* (): AsyncGenerator<SDKMessage> {})();
   };
   const full = newBrainRequest({
     systemPrompt: "",
     instruction: "x",
-    cwd: tmpDir(),
+    cwd: temporaryFolder(),
     tools: TOOLS,
     ...request,
   });
@@ -99,7 +101,7 @@ test("test_each_mode_asks_for_the_right_tiers_and_the_mode_is_saved", () => {
   }
   {
     freshHome();
-    const file = path.join(tmpDir(), "settings.json");
+    const file = path.join(temporaryFolder(), "settings.json");
     const settings = new Settings(file);
     assert.deepEqual([settings.approval(), settings.pickedApproval()], ["exec", null]);
     assert.equal(new Settings(file, "yolo").approval(), "yolo", "a company server's");
@@ -114,7 +116,7 @@ test("test_each_mode_asks_for_the_right_tiers_and_the_mode_is_saved", () => {
     assert.match(settings.describe(), /approval: yolo: /);
     writeFileSync(file, '{"approval": {"mode": "sometimes"}}');
     assert.equal(settings.approval(), "exec", "a hand-edited unknown mode is the default");
-    settings.set("coder", "sonnet");
+    settings.setRoleModel("coder", "sonnet");
     settings.setApproval("exec");
     assert.match(
       settings.describe(),
@@ -129,7 +131,7 @@ test("test_each_mode_asks_for_the_right_tiers_and_the_mode_is_saved", () => {
       [settings.role("coder").model, settings.approval(), settings.flowsOn()],
       ["m", "exec", true],
     );
-    settings.set("cache", "m2");
+    settings.setRoleModel("cache", "m2");
     assert.deepEqual(
       [settings.role("cache").model, settings.cacheTtl(), settings.role("coder").model],
       ["m2", null, "m"],
@@ -270,7 +272,7 @@ test("test_an_answer_grants_or_denies_the_waiting_calls_and_a_stopped_run_withdr
 });
 
 test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_it", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
 
   class Asking extends FakeBrain {
     told: string | null | undefined;
@@ -296,8 +298,8 @@ test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_
   ): DeveloperAgent =>
     new DeveloperAgent(brain, new InMemorySessionStore(), {
       skillsIn: tmp,
-      idleS,
-      runS,
+      idleSeconds: idleS,
+      maxRunSeconds: runS,
       hooks: { approval: "exec", canUseTool: approvals.gate("c", "exec") },
     });
   const task = newAgentTask({ channel: "c", instruction: "go", cwd: tmp });
@@ -332,8 +334,8 @@ test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_
   let clock = 0;
   const stuck = new DeveloperAgent(new Silent(), new InMemorySessionStore(), {
     skillsIn: tmp,
-    idleS: 0.2,
-    runS: 1000,
+    idleSeconds: 0.2,
+    maxRunSeconds: 1000,
     now: () => clock,
     hooks: { approval: "exec", canUseTool: new Approvals(host()).gate("c", "exec") },
   }).run(task);
@@ -473,7 +475,7 @@ test("test_a_chat_that_read_the_web_is_asked_whatever_the_mode_and_opens_pages_o
   {
     freshHome();
     const sink = host();
-    const file = path.join(tmpDir(), "web.json");
+    const file = path.join(temporaryFolder(), "web.json");
     const approvals = new Approvals(sink, file);
     const gate = approvals.gate("c", "yolo");
     assert.equal(await gate("Bash", { command: "ls" }, never), null, "clean: yolo asks nothing");

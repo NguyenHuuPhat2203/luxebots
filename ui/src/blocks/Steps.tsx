@@ -23,9 +23,9 @@ function StepView({ step }: { step: Step }): ReactNode {
   );
 }
 
-type StepsViewProps = { s: FoldedCalls; live: boolean };
+type StepsViewProps = { steps: FoldedCalls; live: boolean };
 
-function StepsView({ s: steps, live: isLive }: StepsViewProps): ReactNode {
+function StepsView({ steps, live: isLive }: StepsViewProps): ReactNode {
   const [chosenByHuman, setChosenByHuman] = useState<boolean | null>(null);
   const isOpenedOutside = useAnyExpanded(keysOf(steps));
   const open = chosenByHuman ?? isOpenedOutside;
@@ -60,7 +60,7 @@ function sameStep(previous: Step, next: Step): boolean {
 
 const sameSteps = (previous: StepsViewProps, next: StepsViewProps): boolean =>
   previous.live === next.live &&
-  previous.s.of.length === next.s.of.length &&
-  previous.s.of.every((step: Step, index: number) => sameStep(step, next.s.of[index]));
+  previous.steps.of.length === next.steps.of.length &&
+  previous.steps.of.every((step: Step, index: number) => sameStep(step, next.steps.of[index]));
 
 export default memo(StepsView, sameSteps);

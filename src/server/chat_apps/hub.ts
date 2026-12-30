@@ -3,7 +3,7 @@ import type { Project } from "../project.ts";
 import type { Account } from "./bot_file.ts";
 
 export interface Hub {
-  current: (user?: string) => Project;
+  currentProject: (user?: string) => Project;
   projects: () => Iterable<Project>;
   command: (
     project: Project,
@@ -11,10 +11,10 @@ export interface Hub {
     chat: string,
     options?: { admin?: boolean },
   ) => Promise<void>;
-  known: (user?: string) => string[];
-  switch: (workspace: string, user?: string) => void;
+  knownRepos: (user?: string) => string[];
+  switchRepo: (workspace: string, user?: string) => void;
   loggedIn: () => Promise<boolean>;
   changed: () => void;
-  user?: (name: string) => Account | null;
-  nothing?: Toolkit;
+  serverUser?: (name: string) => Account | null;
+  noToolsKit?: Toolkit;
 }

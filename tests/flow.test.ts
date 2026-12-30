@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   CHECKS_FILE,
   checksFileIn,
+  checksText,
   checkVerdict,
   Flow,
   fnmatch,
@@ -15,7 +16,6 @@ import {
   selfPass,
   signals,
   TOKEN_PREFIXES,
-  text,
 } from "../src/core/flow.ts";
 import type { FileDiff } from "../src/std/difflib.ts";
 
@@ -53,7 +53,7 @@ test("test_fnmatch_follows_python_and_a_change_gate_path_works_by_name_or_by_pat
   assert.throws(() => fnmatch("x", "[z-a]", false), SyntaxError);
 
   const held = (patterns: string[], files: string[], max: number | null = null): string[] =>
-    new HoldRules(patterns, max).held(files);
+    new HoldRules(patterns, max).reasonsToHold(files);
   assert.deepEqual(
     held(["*.env"], ["a/b/prod.env", "c.txt"]),
     ["touches a/b/prod.env (*.env)"],
@@ -96,7 +96,7 @@ test("test_fnmatch_follows_python_and_a_change_gate_path_works_by_name_or_by_pat
   assert.deepEqual(held([], [], 0), []);
   assert.deepEqual(held([], ["a"], 0), ["changes 1 files (more than 0)"]);
   assert.deepEqual(held([], ["a", "b", "c"]), [], "no limit");
-  assert.deepEqual(new HoldRules().held(["a"]), []);
+  assert.deepEqual(new HoldRules().reasonsToHold(["a"]), []);
 });
 
 test("test_redactTokens_replaces_each_known_token_with_the_run_after_its_prefix_and_nothing_else", () => {
@@ -130,7 +130,7 @@ test("test_a_flow_its_check_results_and_a_changes_self_pass_are_said_and_judged_
 
   assert.deepEqual([true, false, null].map(checkVerdict), ["passed", "FAILED", "not run"]);
   assert.equal(
-    text([
+    checksText([
       { name: "tests", ok: true, output: "ignored when it passed" },
       { name: "lint", ok: false, output: "a.ts:1 bad\r\nb.ts:2 worse\n" },
       { name: "build", ok: null, output: "no such program" },
@@ -138,7 +138,7 @@ test("test_a_flow_its_check_results_and_a_changes_self_pass_are_said_and_judged_
     ]),
     "- tests: passed\n- lint: FAILED\n  a.ts:1 bad\n  b.ts:2 worse\n- build: not run\n  no such program\n- types: FAILED",
   );
-  assert.equal(text([]), "");
+  assert.equal(checksText([]), "");
 
   const green = [
     { name: "tests", ok: true, output: "" },
@@ -147,43 +147,46 @@ test("test_a_flow_its_check_results_and_a_changes_self_pass_are_said_and_judged_
   const red = [...green, { name: "types", ok: false, output: "" }];
   const unrun = [...green, { name: "build", ok: null, output: "" }];
   const judged = (o: Partial<Parameters<typeof selfPass>[0]>): ReturnType<typeof selfPass> =>
-    selfPass({ changed: true, results: green, auto: true, keepsGate: true, held: [], ...o });
+    selfPass({ changed: true, results: green, autoApprove: true, keepsGate: true, held: [], ...o });
   const SELF: [Partial<Parameters<typeof selfPass>[0]>, ReturnType<typeof selfPass>][] = [
-    [{}, { by: "checks", why: "checks passed: tests, lint", pass: true }],
-    [{ held: ["touches a"] }, { by: "checks", why: "checks passed: tests, lint", pass: false }],
-    [{ auto: false }, { by: null, why: "", pass: false }],
-    [{ results: red }, { by: null, why: "", pass: false }],
-    [{ results: unrun }, { by: null, why: "", pass: false }],
-    [{ changed: false }, { by: null, why: "", pass: false }],
+    [{}, { ground: "checks", reason: "checks passed: tests, lint", pass: true }],
+    [
+      { held: ["touches a"] },
+      { ground: "checks", reason: "checks passed: tests, lint", pass: false },
+    ],
+    [{ autoApprove: false }, { ground: null, reason: "", pass: false }],
+    [{ results: red }, { ground: null, reason: "", pass: false }],
+    [{ results: unrun }, { ground: null, reason: "", pass: false }],
+    [{ changed: false }, { ground: null, reason: "", pass: false }],
     [
       { changed: false, keepsGate: false },
-      { by: null, why: "", pass: false },
+      { ground: null, reason: "", pass: false },
     ],
     [
-      { keepsGate: false, auto: false },
-      { by: "flow", why: "", pass: true },
+      { keepsGate: false, autoApprove: false },
+      { ground: "flow", reason: "", pass: true },
     ],
     [
       { keepsGate: false, results: [] },
-      { by: "flow", why: "", pass: true },
+      { ground: "flow", reason: "", pass: true },
     ],
     [
       { keepsGate: false, results: red },
-      { by: null, why: "", pass: false },
+      { ground: null, reason: "", pass: false },
     ],
     [
       { keepsGate: false, results: unrun },
-      { by: null, why: "", pass: false },
+      { ground: null, reason: "", pass: false },
     ],
     [
       { keepsGate: false, held: ["x"] },
-      { by: "checks", why: "checks passed: tests, lint", pass: false },
+      { ground: "checks", reason: "checks passed: tests, lint", pass: false },
     ],
     [
-      { keepsGate: false, auto: false, held: ["x"] },
-      { by: "flow", why: "", pass: false },
+      { keepsGate: false, autoApprove: false, held: ["x"] },
+      { ground: "flow", reason: "", pass: false },
     ],
-    [{ results: [] }, { by: null, why: "", pass: false }],
+    [{ results: [] }, { ground: null, reason: "", pass: false }],
   ];
   for (const [over, want] of SELF) assert.deepEqual(judged(over), want, JSON.stringify(over));
 

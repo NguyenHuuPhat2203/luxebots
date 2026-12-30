@@ -3,12 +3,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Caller, Memory, NOTHING_RECALLED } from "../src/memory/index.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const DEVELOPER = new Caller("developer", { chat: "web:1" });
 
 function graph(): Memory {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const repo = path.join(tmp, "repo");
   mkdirSync(path.join(repo, "src"), { recursive: true });
   for (const file of ["ship.ts", "webCall.ts"]) {

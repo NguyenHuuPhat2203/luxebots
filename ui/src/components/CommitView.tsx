@@ -258,11 +258,11 @@ export function FileDiff({ id, file }: { id: string; file: string }): ReactNode 
     <div className="cdiff still">
       {lines.map((row) => (
         <div
-          key={row.n === 0 ? row.t : spotOf(row)}
-          className={row.n === 0 ? "ln d-hunk" : `ln d-${row.k}`}
+          key={row.n === 0 ? row.text : spotOf(row)}
+          className={row.n === 0 ? "ln d-hunk" : `ln d-${row.kind}`}
         >
           {row.n > 0 && <span className="lno">{row.n}</span>}
-          {row.t}
+          {row.text}
         </div>
       ))}
       {lines.length < rows.length && (

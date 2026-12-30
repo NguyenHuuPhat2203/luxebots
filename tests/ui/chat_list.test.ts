@@ -21,7 +21,7 @@ const atDaysAgo = (daysAgo: number, hour = 9): number => {
 const chat = (id: string, updated: number, extra: Partial<Chat> = {}): Chat => ({
   id,
   title: id,
-  updated,
+  updatedAt: updated,
   costUsd: 0,
   source: "web",
   running: false,
@@ -51,7 +51,7 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   id,
   title: "",
   state: "running",
-  halted: "",
+  stopReason: "",
   waiting: null,
   chat: null,
   costUsd: 0,
@@ -62,7 +62,7 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   tasks: [],
   sessions: {},
   branch: null,
-  pr: null,
+  mergeRequest: null,
   ...extra,
 });
 const tool = (chat: string, key = "t1"): SlipMessage => ({

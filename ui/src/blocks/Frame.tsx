@@ -8,10 +8,10 @@ export { Path } from "../components/Path.tsx";
 export { useClock } from "./clock.ts";
 export { ExpandProvider, useExpandApi } from "./expansion.tsx";
 export {
-  OpenChangedFile,
-  OpenFigure,
-  OpenFile,
-  RepoRoot,
+  OpenChangedFileProvider,
+  OpenFigureProvider,
+  OpenFileProvider,
+  RepoRootProvider,
   useOpenChangedFile,
   useOpenFigure,
   useOpenFile,

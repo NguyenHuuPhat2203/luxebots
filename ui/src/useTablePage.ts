@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { ChannelMessage, TableBody } from "../../src/core/wire.ts";
 import { request } from "./api.ts";
 import { Loader, touches } from "./change_view.ts";
-import { PAGE, pageOf } from "./table_page.ts";
+import { ROWS_PER_PAGE, pageOf } from "./table_page.ts";
 
 export type ShownTable = Exclude<TableBody, { why: string }>;
 
@@ -43,7 +43,7 @@ export function useTablePage({ chat, file, subscribe }: TablePageArguments): Tab
           chat,
           file,
           from: String(from),
-          count: String(PAGE),
+          count: String(ROWS_PER_PAGE),
           sheet,
         });
         const reply = await request<TableBody>(`/api/code/table?${query}`);

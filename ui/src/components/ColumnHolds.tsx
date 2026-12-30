@@ -24,11 +24,11 @@ function Range({ column }: { column: ColumnSummary }): ReactNode {
     <>
       <div>
         <dt>Lowest</dt>
-        <dd title={column.low}>{column.low}</dd>
+        <dd title={column.minimum}>{column.minimum}</dd>
       </div>
       <div>
         <dt>Highest</dt>
-        <dd title={column.high}>{column.high}</dd>
+        <dd title={column.maximum}>{column.maximum}</dd>
       </div>
     </>
   );
@@ -45,26 +45,26 @@ export function ColumnHolds({ column, rows }: { column: ColumnSummary; rows: num
         <dt>Empty</dt>
         <dd>{emptyText(column.empty, rows)}</dd>
       </div>
-      {column.odd > 0 && (
+      {column.unparsable > 0 && (
         <div className="look">
           <dt>{kind === "date" ? "Not a date" : "Not a number"}</dt>
-          <dd>{formatCount(column.odd)}</dd>
+          <dd>{formatCount(column.unparsable)}</dd>
         </div>
       )}
       {kind !== "empty" && (
         <div>
           <dt>Different</dt>
           <dd>
-            {column.more && "over "}
+            {column.hasMore && "over "}
             {formatCount(column.distinct)}
           </dd>
         </div>
       )}
       {(kind === "number" || kind === "date") && <Range column={column} />}
-      {column.top && (
+      {column.mostCommon && (
         <div>
           <dt>Most common</dt>
-          <dd title={column.top}>{column.top}</dd>
+          <dd title={column.mostCommon}>{column.mostCommon}</dd>
         </div>
       )}
     </dl>

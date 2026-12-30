@@ -1,10 +1,10 @@
 import { GOOGLE_KEY } from "../../brains/antigravity.ts";
 import type { ClaudeAuth } from "../../brains/auth.ts";
 import { OPENAI_KEY } from "../../brains/codex.ts";
-import { describe } from "../../core/domain.ts";
+import { describeForHumans } from "../../core/domain.ts";
 import { VERSION } from "../../core/release.ts";
 import type { Secrets } from "../../core/secrets.ts";
-import { type CommandCall, type Part, partition, refuse, reply, type Say } from "./part.ts";
+import { type CommandCall, type Part, refuse, reply, type Say, splitFirstWord } from "./part.ts";
 
 interface CliSignIn {
   readonly cli: string;
@@ -48,7 +48,7 @@ async function loginSubscription(
         `Sign in to Claude Code in a terminal on the machine luxebots runs on:\n${auth.signInLine()}`,
       );
     }
-    auth.cli.bin();
+    auth.cli.programPath();
     await say("Claude Code opened a window of its own: sign in there.");
     account = await auth.signIn();
   }
@@ -78,8 +78,8 @@ async function login(
   argument: string,
   say: Say,
 ): Promise<boolean> {
-  const [provider, rest] = partition(argument.trim());
-  const [method, key] = partition(rest.trim());
+  const [provider, rest] = splitFirstWord(argument.trim());
+  const [method, key] = splitFirstWord(rest.trim());
   if (provider === "anthropic") return loginAnthropic(dependencies, { method, key, say });
   const signIn = cliSignInOf(provider);
   if (signIn === undefined || (method !== "api-key" && method !== "subscription"))
@@ -121,7 +121,7 @@ async function status(auth: ClaudeAuth, secrets: Secrets | null): Promise<string
   const { version, path, problem } = await auth.cli.view();
   const lines = [
     `luxebots ${VERSION}, ${problem ?? `Claude Code ${version ?? "(version unknown)"} (${path})`}`,
-    `anthropic: ${describe(await auth.status())}`,
+    `anthropic: ${describeForHumans(await auth.status())}`,
   ];
   for (const [provider, signIn] of Object.entries(CLI_SIGN_IN)) {
     if (secrets === null) lines.push(`${provider}: not on this server`);

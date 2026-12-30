@@ -19,7 +19,7 @@ import { Settings } from "../src/core/settings.ts";
 import { Users } from "../src/core/users.ts";
 import { Channels } from "../src/server/project.ts";
 import { Background } from "../src/std/background.ts";
-import { tmpDir, withEnv } from "./support/helpers.ts";
+import { temporaryFolder, withEnv } from "./support/helpers.ts";
 
 test("test_the_home_and_the_state_folders_under_it_are_named_after_the_path_they_belong_to", async () => {
   const SLUGS: [string, string][] = [
@@ -60,7 +60,7 @@ test("test_the_home_and_the_state_folders_under_it_are_named_after_the_path_they
   assert.equal(userProjectDir("alice", ""), path.join(projectsOf("alice"), "web"));
   assert.equal(userProjectDir("alice", "///"), path.join(projectsOf("alice"), "web"));
 
-  const real = tmpDir();
+  const real = temporaryFolder();
   const lower = real.replace(/^[A-Za-z]:/, (d) => d.toLowerCase());
   assert.equal(projectDir(lower), projectDir(real));
   assert.equal(projectDir(real), projectDir(path.join(real, ".")));
@@ -92,7 +92,7 @@ test("test_the_home_and_the_state_folders_under_it_are_named_after_the_path_they
 });
 
 test("test_sealing_the_home_leaves_it_to_its_owner_changes_nothing_twice_and_is_said_when_it_cannot_be_done", async () => {
-  const dir = path.join(tmpDir(), "sealed-home");
+  const dir = path.join(temporaryFolder(), "sealed-home");
   await withEnv({ LUXEBOTS_HOME: dir }, () => {
     assert.equal(sealHome(), null);
     assert.ok(statSync(dir).isDirectory());
@@ -112,7 +112,7 @@ test("test_sealing_the_home_leaves_it_to_its_owner_changes_nothing_twice_and_is_
     assert.equal(listing(), first);
   });
 
-  const file = path.join(tmpDir(), "a-file");
+  const file = path.join(temporaryFolder(), "a-file");
   writeFileSync(file, "");
   await withEnv({ LUXEBOTS_HOME: path.join(file, "home") }, () => {
     const said = sealHome();
@@ -122,7 +122,7 @@ test("test_sealing_the_home_leaves_it_to_its_owner_changes_nothing_twice_and_is_
 });
 
 test("test_memory_files_list_the_index_first_then_by_name_and_removing_one_says_bad_missing_or_deleted", () => {
-  const repo = tmpDir();
+  const repo = temporaryFolder();
   const dir = memoryDir(repo);
   assert.equal(dir, path.join(projectDir(repo), "memory"));
   assert.deepEqual(memoryFiles(repo), [], "no folder yet");
@@ -155,10 +155,10 @@ test("test_memory_files_list_the_index_first_then_by_name_and_removing_one_says_
 });
 
 test("test_settings_keep_aliases_and_the_cache_ttl_background_waits_for_every_task_and_a_note_is_a_notify_with_its_time", async () => {
-  const settings = new Settings(path.join(tmpDir(), "s", "settings.json"));
+  const settings = new Settings(path.join(temporaryFolder(), "s", "settings.json"));
   assert.match(settings.describe(), /^no overrides/);
   assert.ok(settings.describe().endsWith("flows: feature flow off"));
-  settings.set("coder", "sonnet", "high");
+  settings.setRoleModel("coder", "sonnet", "high");
   settings.setCacheTtl("1h");
   assert.deepEqual(settings.role("coder"), { model: "sonnet", effort: "high" });
   assert.equal(settings.cacheTtl(), "1h");
@@ -167,13 +167,13 @@ test("test_settings_keep_aliases_and_the_cache_ttl_background_waits_for_every_ta
     "coder: sonnet / high\ncache: conversations stay cached for 1h\n" +
       "approval: exec: the developer asks before it runs a command or starts a subagent\nflows: feature flow off",
   );
-  settings.set("coder", null);
+  settings.setRoleModel("coder", null);
   assert.deepEqual(settings.role("coder"), { model: null, effort: null });
 
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   const key = users.add("ann", true);
-  assert.deepEqual(users.who(key), { name: "ann", admin: true });
-  assert.equal(users.who("hc_nope"), null);
+  assert.deepEqual(users.userOfKey(key), { name: "ann", admin: true });
+  assert.equal(users.userOfKey("hc_nope"), null);
   assert.throws(() => users.add("Bad Name"), /lowercase letters/);
   assert.ok(users.remove("ann") && !users.remove("ann"));
   assert.deepEqual(users.all(), []);

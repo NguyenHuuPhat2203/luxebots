@@ -50,11 +50,11 @@ export function asEffort(value: unknown): Effort | null {
   return EFFORTS.find((e) => e === value) ?? null;
 }
 
-export const TTLS = ["5m", "1h"] as const;
-export type Ttl = (typeof TTLS)[number];
+export const CACHE_TTLS = ["5m", "1h"] as const;
+export type CacheTtl = (typeof CACHE_TTLS)[number];
 
-export function asTtl(value: unknown): Ttl | null {
-  return TTLS.find((t) => t === value) ?? null;
+export function asCacheTtl(value: unknown): CacheTtl | null {
+  return CACHE_TTLS.find((t) => t === value) ?? null;
 }
 
 type ImageType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
@@ -204,7 +204,7 @@ export interface BrainRequest {
   readonly images: readonly Attachment[];
   readonly claudeCode: boolean;
   readonly trusted: boolean;
-  readonly cacheTtl: Ttl | null;
+  readonly cacheTtl: CacheTtl | null;
   readonly steers: ((signal?: AbortSignal) => Promise<Steer>) | null;
   readonly onDelivered: ((id: string | typeof INSTRUCTION_READ) => void) | null;
   readonly onControl: ((control: RunControl | null) => void) | null;
@@ -339,8 +339,8 @@ export function fenceUntrusted(what: string, text: string): string {
 
 export class Toolkit {
   readonly functions: readonly HarnessTool[];
-  readonly swap: Readonly<Record<string, readonly string[]>>;
-  readonly readonly: boolean;
+  readonly replacements: Readonly<Record<string, readonly string[]>>;
+  readonly lendsNoWriters: boolean;
   readonly note: string;
   readonly denied: readonly string[];
   readonly confined: boolean;
@@ -356,15 +356,15 @@ export class Toolkit {
     } = {},
   ) {
     this.functions = functions;
-    this.swap = swap;
-    this.readonly = options.readonly ?? false;
+    this.replacements = swap;
+    this.lendsNoWriters = options.readonly ?? false;
     this.note = options.note ?? "";
     this.denied = options.denied ?? [];
     this.confined = options.confined ?? false;
   }
 
-  lend(tools: readonly string[]): readonly string[] {
-    const swap = this.swap;
+  lentNames(tools: readonly string[]): readonly string[] {
+    const swap = this.replacements;
     return [...new Set(tools.flatMap((t) => (Object.hasOwn(swap, t) ? swap[t] : [t])))];
   }
 }
@@ -447,7 +447,7 @@ export function newBrainResult(
 export const Verifier = { READ: "read", RUN: "run", HUMAN: "human" } as const;
 export type Verifier = (typeof Verifier)[keyof typeof Verifier];
 
-export function asVerify(value: unknown): Verifier {
+export function asVerifier(value: unknown): Verifier {
   return enumMember("Verify", Verifier, value);
 }
 
@@ -659,7 +659,7 @@ function parsePlanTask(json: unknown): PlanTask {
   };
 }
 
-export function planFromDict(json: Record<string, unknown>): Plan {
+export function parsePlan(json: Record<string, unknown>): Plan {
   const tasks: unknown = requiredField(json, "tasks");
   if (!Array.isArray(tasks)) {
     throw new InvalidValueError("tasks must be a list");
@@ -670,7 +670,7 @@ export function planFromDict(json: Record<string, unknown>): Plan {
   return new Plan(tasks.map(parsePlanTask));
 }
 
-export function planToDict(plan: Plan): { tasks: PlanTask[] } {
+export function planToJson(plan: Plan): { tasks: PlanTask[] } {
   return {
     tasks: plan.tasks.map((task) => ({
       id: task.id,
@@ -694,18 +694,20 @@ const isContainer = (value: unknown): value is Record<string, unknown> | unknown
   typeof value === "object" && value !== null;
 
 function describeItem(item: unknown, indent: number): string {
-  return isContainer(item) ? describe(item, indent + 1).trimStart() : describe(item);
+  return isContainer(item)
+    ? describeForHumans(item, indent + 1).trimStart()
+    : describeForHumans(item);
 }
 
 function describeEntry(key: string, value: unknown, indent: number): string {
   const pad: string = "  ".repeat(indent);
   const isFilled: boolean = isContainer(value) && Object.keys(value).length > 0;
   return isFilled
-    ? `${pad}${key}:\n${describe(value, indent + 1)}`
-    : `${pad}${key}: ${describe(value)}`;
+    ? `${pad}${key}:\n${describeForHumans(value, indent + 1)}`
+    : `${pad}${key}: ${describeForHumans(value)}`;
 }
 
-export function describe(output: unknown, indent = 0): string {
+export function describeForHumans(output: unknown, indent = 0): string {
   const pad: string = "  ".repeat(indent);
   if (Array.isArray(output)) {
     if (output.length === 0) {

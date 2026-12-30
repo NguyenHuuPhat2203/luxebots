@@ -228,7 +228,7 @@ export class Facts {
     if (record.state === "retired") throw new InvalidValueError(`#${fact} is already retired`);
     if (record.retiring === null) return;
     const owner: string = parseRetireRequest(record.retiring).feature;
-    if (owner === HUMAN_OWNED && who.gated) {
+    if (owner === HUMAN_OWNED && who.writesWaitForGate) {
       throw new InvalidValueError(`#${fact} is already waiting for the human to retire it`);
     }
     if (owner && owner !== who.feature) {
@@ -245,7 +245,7 @@ export class Facts {
       this.erase(fact);
       return forgotOutcome(fact);
     }
-    if (!who.gated) {
+    if (!who.writesWaitForGate) {
       this.retire({ fact, why, replacedBy, at: retiredAt });
       return forgotOutcome(fact);
     }

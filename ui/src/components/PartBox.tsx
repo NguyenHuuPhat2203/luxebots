@@ -36,7 +36,7 @@ function placeBeside(part: Sides, box: HTMLElement, host: DOMRect): Placement {
 
 type PartBoxProps = {
   label: string;
-  at: Sides;
+  partSides: Sides;
   onClose: () => void;
   onAsk: (text: string, send: boolean) => void;
   children?: ReactNode;
@@ -84,7 +84,7 @@ function PartQuestion({ label, onAsk }: Pick<PartBoxProps, "label" | "onAsk">): 
 }
 
 export default function PartBox(props: PartBoxProps): ReactNode {
-  const { label, at: partSides, onClose, onAsk, children } = props;
+  const { label, partSides, onClose, onAsk, children } = props;
   const box = useRef<HTMLElement>(null);
   const [place, setPlace] = useState<Placement | null>(null);
   useDismiss(true, box, onClose);

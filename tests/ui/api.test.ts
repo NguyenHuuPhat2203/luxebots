@@ -88,7 +88,7 @@ test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has",
     { mediaType: "image/png", data: "AAAA" },
     pdf,
   ]);
-  assert.deepEqual(lobbyBody("hi", "c", pick, [], { kind: "steer", id: "s1" }), {
+  assert.deepEqual(lobbyBody("hi", "c", pick, [], { mode: "steer", id: "s1" }), {
     text: "hi",
     chat: "c",
     model: "auto",
@@ -96,9 +96,9 @@ test("test_requests_are_sent_as_json_and_a_lobby_line_carries_only_what_it_has",
     kind: "steer",
     id: "s1",
   });
-  assert.equal(lobbyBody("hi", "c", pick, [], { kind: "follow_up", id: "f" }).kind, "follow_up");
+  assert.equal(lobbyBody("hi", "c", pick, [], { mode: "follow_up", id: "f" }).kind, "follow_up");
   assert.equal("kind" in lobbyBody("hi", "c", pick), false);
-  assert.equal("id" in lobbyBody("hi", "c", pick, [], { kind: "steer" }), false);
+  assert.equal("id" in lobbyBody("hi", "c", pick, [], { mode: "steer" }), false);
   assert.equal("kind" in lobbyBody("hi", "c", pick, [], { id: "x" }), false);
 });
 

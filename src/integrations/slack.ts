@@ -1,9 +1,9 @@
 import {
   errorText,
   InvalidValueError,
-  isOSError,
+  isSystemFailure,
   networkFailureText,
-  OperatingSystemError,
+  SystemFailureError,
 } from "../std/compat.ts";
 import { CALL_TIMEOUT_MS } from "../std/web_call.ts";
 import { escapeHtmlText } from "./chat_transport.ts";
@@ -11,7 +11,7 @@ import { escapeHtmlText } from "./chat_transport.ts";
 const WEBHOOK_PREFIX = "https://hooks.slack.com/services/";
 const ANSWER_CHARS = 200;
 
-export function check(url: string): string {
+export function checkedWebhook(url: string): string {
   if (!url.startsWith(WEBHOOK_PREFIX)) {
     throw new InvalidValueError(
       `not a Slack incoming webhook (those start with ${WEBHOOK_PREFIX})`,
@@ -20,14 +20,14 @@ export function check(url: string): string {
   return url;
 }
 
-export async function post(
+export async function postNote(
   url: string,
   text: string,
   fetchFn: typeof fetch = fetch,
 ): Promise<void> {
   let response: Response;
   try {
-    response = await fetchFn(check(url), {
+    response = await fetchFn(checkedWebhook(url), {
       method: "POST",
       body: JSON.stringify({ text: escapeHtmlText(text) }),
       headers: { "Content-Type": "application/json" },
@@ -35,11 +35,11 @@ export async function post(
     });
   } catch (error) {
     if (error instanceof InvalidValueError) throw error;
-    throw new OperatingSystemError(`Slack unreachable: ${networkFailureText(error)}`);
+    throw new SystemFailureError(`Slack unreachable: ${networkFailureText(error)}`);
   }
   const answer: string = (await response.text()).trim().slice(0, ANSWER_CHARS);
   if (!response.ok) {
-    throw new OperatingSystemError(`Slack answered ${response.status} ${answer}`.trim());
+    throw new SystemFailureError(`Slack answered ${response.status} ${answer}`.trim());
   }
 }
 
@@ -54,12 +54,12 @@ export async function deliver(
   try {
     await send(url, text);
   } catch (error) {
-    if (!(isOSError(error) || error instanceof InvalidValueError)) throw error;
+    if (!(isSystemFailure(error) || error instanceof InvalidValueError)) throw error;
     failed(errorText(error));
   }
 }
 
 export async function connect(send: Post, url: string, hello: string): Promise<string> {
-  await send(check(url), hello);
+  await send(checkedWebhook(url), hello);
   return url;
 }

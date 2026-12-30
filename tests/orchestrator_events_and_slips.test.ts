@@ -16,7 +16,7 @@ import {
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
-import { inAppInstruction } from "../src/orchestrator/runner.ts";
+import { qaAppInstruction } from "../src/orchestrator/runner.ts";
 import {
   criterionLine,
   doneText,
@@ -26,11 +26,12 @@ import {
 } from "../src/orchestrator/slips.ts";
 import {
   BringUpStaging,
-  By,
   DEFAULT_LIMITS,
-  type Event,
+  DecisionSource,
   EventKind,
   Feature,
+  type FeatureEvent,
+  featureTitle,
   Gate,
   isOpen,
   newEvent,
@@ -38,12 +39,11 @@ import {
   RunAgent,
   State,
   step,
-  title,
 } from "../src/orchestrator/state.ts";
-import { EventStore, Links } from "../src/orchestrator/store.ts";
+import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
 import { scorecard } from "../src/reports/stats.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
-import { lobbyDeps, tmpDir } from "./support/helpers.ts";
+import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
 
 const SPEC: FeatureSpec = {
   title: "T",
@@ -75,7 +75,7 @@ function finished(
   output: Record<string, unknown>,
   taskId: string | null = null,
   cost = 1.0,
-): Event {
+): FeatureEvent {
   return newEvent(fid, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd: cost });
 }
 
@@ -115,7 +115,13 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
     ]);
     assert.equal(feature.state, state);
     assert.deepEqual(feature.decisions, [
-      { gate: Gate.BUGS, taskId: null, approved: false, reason: "works for me", by: By.HUMAN },
+      {
+        gate: Gate.BUGS,
+        taskId: null,
+        approved: false,
+        reason: "works for me",
+        passedBy: DecisionSource.HUMAN,
+      },
     ]);
   }
 
@@ -199,7 +205,7 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
       "Changes:\n- api: done (api.py; tests passed)\n- ui: two lines\n\n" +
       "Reviews:\n- quality-assurance: works now\n\nCost $0.35, fix rounds: 1",
   );
-  built.pr = { ref: "#3", state: "open" } as Feature["pr"];
+  built.mergeRequest = { ref: "#3", state: "open" } as Feature["mergeRequest"];
   assert.match(
     doneText(built, DEFAULT_LIMITS),
     /^QA and security passed\. Approve to push the fix to #3\?/,
@@ -213,7 +219,7 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
       finished("F", Role.BUSINESS_ANALYST, SPEC),
       ...extra,
     ]);
-  const edit = (output: Record<string, unknown>): Event =>
+  const edit = (output: Record<string, unknown>): FeatureEvent =>
     newEvent("F", EventKind.APPROVED, { gate: "spec", taskId: null, output });
 
   const empty = new Feature("F9", { state: State.SPEC_DRAFTING });
@@ -237,7 +243,7 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
   assert.deepEqual(oldSpec.questions, []);
   assert.ok(!specText(oldSpec).includes("undefined"));
   assert.ok(
-    inAppInstruction("go", old).endsWith("Acceptance criteria by number:\n1. [run] ac2"),
+    qaAppInstruction("go", old).endsWith("Acceptance criteria by number:\n1. [run] ac2"),
     "the prompt the runner builds for QA in the app",
   );
   const left = leftOpen(old, DEFAULT_LIMITS).parts.join("\n");
@@ -284,7 +290,7 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
   assert.equal(bare.spec?.title, "x");
   assert.deepEqual([bare.spec?.acceptanceCriteria, bare.spec?.questions], [[], []]);
   assert.ok(!specText(bare.spec as FeatureSpec).includes("undefined"));
-  assert.ok(inAppInstruction("go", bare).endsWith("Acceptance criteria by number:\n"));
+  assert.ok(qaAppInstruction("go", bare).endsWith("Acceptance criteria by number:\n"));
   assert.ok(!record(bare).includes("undefined"));
 
   const gate = new Feature("F", { state: State.SPEC_GATE, spec: SPEC });
@@ -296,15 +302,21 @@ test("test_a_spec_edited_at_the_gate_or_written_by_older_code_replays_clean_into
 });
 
 test("test_a_feature_is_called_by_its_spec_title_or_request_on_one_line_and_deployed_and_halted_ones_are_not_open", () => {
-  assert.equal(title(new Feature("F9")), "F9");
-  assert.equal(title(new Feature("F9", { request: " \n " })), "F9");
-  assert.equal(title(new Feature("F9", { request: "add  a\nbutton" })), "add a button");
-  assert.equal(title(new Feature("F9", { request: "thêm  nút\nđăng nhập" })), "thêm nút đăng nhập");
-  const feature = new Feature("F9", { spec: { ...SPEC, title: " Export  PDF\n\nreports " } });
-  assert.equal(title(feature), "Export PDF reports");
-  assert.equal(title(new Feature("F9", { spec: { ...SPEC, title: "x".repeat(90) } })).length, 80);
+  assert.equal(featureTitle(new Feature("F9")), "F9");
+  assert.equal(featureTitle(new Feature("F9", { request: " \n " })), "F9");
+  assert.equal(featureTitle(new Feature("F9", { request: "add  a\nbutton" })), "add a button");
   assert.equal(
-    title(new Feature("F9", { request: "add it", spec: { ...SPEC, title: " " } })),
+    featureTitle(new Feature("F9", { request: "thêm  nút\nđăng nhập" })),
+    "thêm nút đăng nhập",
+  );
+  const feature = new Feature("F9", { spec: { ...SPEC, title: " Export  PDF\n\nreports " } });
+  assert.equal(featureTitle(feature), "Export PDF reports");
+  assert.equal(
+    featureTitle(new Feature("F9", { spec: { ...SPEC, title: "x".repeat(90) } })).length,
+    80,
+  );
+  assert.equal(
+    featureTitle(new Feature("F9", { request: "add it", spec: { ...SPEC, title: " " } })),
     "add it",
   );
 
@@ -359,7 +371,7 @@ const OLD_LOG: [string, string][] = [
 ];
 
 test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_refuses_halts_only_the_feature_it_cannot_replay_and_counts_its_events", async () => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "events.db");
   const raw = new DatabaseSync(file);
@@ -390,16 +402,16 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
       taskId: "api",
       approved: true,
       reason: "checks passed: tests",
-      by: "checks",
+      passedBy: "checks",
       role: "software-engineer",
     },
-    { gate: "bugs", taskId: null, approved: true, reason: "", by: "human" },
+    { gate: "bugs", taskId: null, approved: true, reason: "", passedBy: "human" },
     {
       gate: "change",
       taskId: "fix1-software-engineer",
       approved: true,
       reason: "",
-      by: "human",
+      passedBy: "human",
       role: "software-engineer",
     },
   ]);
@@ -417,7 +429,7 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
     new InMemorySessionStore(),
     new FakeHumans(),
     {},
-    lobbyDeps(),
+    lobbyDependencies(),
   );
   assert.equal(orch.feature("F").state, State.PLANNING);
   await assert.rejects(
@@ -446,13 +458,13 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
     new InMemorySessionStore(),
     new FakeHumans(),
     {},
-    lobbyDeps(),
+    lobbyDependencies(),
   );
   const [good, bad] = both.features();
   assert.equal(good.id, "G");
   assert.equal(good.state, State.SPEC_GATE);
   assert.equal(bad.state, State.HALTED);
-  assert.ok(bad.halted.startsWith("its event log cannot be replayed: "), bad.halted);
+  assert.ok(bad.stopReason.startsWith("its event log cannot be replayed: "), bad.stopReason);
   assert.equal(bad.request, "bad", "what replayed before the refusal is kept");
   assert.equal(await both.resume(), 0, "neither feature has work in flight; nothing throws");
 
@@ -467,7 +479,7 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
 });
 
 test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which_chat_a_feature_answers_to_survives_a_restart", async () => {
-  const log = (upTo: number): Event[] =>
+  const log = (upTo: number): FeatureEvent[] =>
     [
       newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }),
       finished("F", Role.BUSINESS_ANALYST, SPEC),
@@ -489,7 +501,7 @@ test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which
     new InMemorySessionStore(),
     human,
     {},
-    lobbyDeps(),
+    lobbyDependencies(),
   );
   assert.equal(await orch.resume(), 1);
   await orch.waitIdle();
@@ -506,7 +518,7 @@ test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which
     new InMemorySessionStore(),
     humans,
     {},
-    lobbyDeps(),
+    lobbyDependencies(),
   );
   assert.equal(later.feature("F").state, State.DEPLOYING);
   assert.equal(await later.resume(), 1);
@@ -515,17 +527,17 @@ test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which
   assert.equal(later.feature("F").state, State.DEPLOYED);
   assert.ok(humans.notices.some((n) => n[1] === "picking up after a restart: deploy"));
 
-  const linksFile = path.join(tmpDir(), "links.json");
-  const links = new Links(linksFile);
+  const linksFile = path.join(temporaryFolder(), "links.json");
+  const links = new FeatureChats(linksFile);
   links.touch("vscode:1", "aaaa0000", true);
   links.touch("web:1", "bbbb0000", false);
   links.touch("vscode:1", "cccc0000", true);
   links.web("cccc0000");
-  const again = new Links(linksFile);
+  const again = new FeatureChats(linksFile);
   assert.deepEqual(again.features("vscode:1"), ["cccc0000", "aaaa0000"]);
   assert.deepEqual([again.editor("aaaa0000"), again.editor("cccc0000")], ["vscode:1", null]);
   assert.ok(again.chat("cccc0000") === "vscode:1" && again.features("web:2").length === 0);
 
   writeFileSync(linksFile, '{"order": [', "utf-8");
-  assert.throws(() => new Links(linksFile), /links\.json/, "a torn file is named");
+  assert.throws(() => new FeatureChats(linksFile), /links\.json/, "a torn file is named");
 });

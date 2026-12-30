@@ -17,7 +17,7 @@ export type Sheet = { parts: readonly Part[]; words: readonly Word[] };
 export type Mark = { page: number; box: Box };
 type WordPlace = { page: number; i: number };
 export type { WordPlace as At };
-export type PdfPick = { from: WordPlace; to: WordPlace } | { page: number; part: number };
+export type PdfSelection = { from: WordPlace; to: WordPlace } | { page: number; part: number };
 export type PdfQuestionTarget = {
   page: number;
   box: Box;
@@ -235,7 +235,7 @@ export function under(
   x: number,
   y: number,
   whole: boolean,
-): PdfPick | null {
+): PdfSelection | null {
   const part = partAt(sheet.parts, x, y);
   if (!part) return null;
   const partIndex = sheet.parts.indexOf(part);
@@ -282,7 +282,7 @@ function* wordsIn(sheets: Sheets, start: WordPlace, end: WordPlace): Generator<P
   }
 }
 
-export function marksOf(sheets: Sheets, pick: PdfPick): Mark[] {
+export function marksOf(sheets: Sheets, pick: PdfSelection): Mark[] {
   if ("part" in pick) {
     const box = sheets.get(pick.page)?.parts[pick.part];
     return box ? [{ page: pick.page, box }] : [];
@@ -302,7 +302,7 @@ export function marksOf(sheets: Sheets, pick: PdfPick): Mark[] {
   return marks;
 }
 
-export const bare = (text: string): string =>
+export const searchableText = (text: string): string =>
   text
     .normalize("NFKC")
     .toLowerCase()
@@ -315,16 +315,16 @@ const SHORTEST_SEARCH_LENGTH = 3;
 const longestStretch = (said: string): string =>
   said
     .split(/…|\.\.\.|\[…\]/)
-    .map((stretch) => bare(stretch).replace(/^[.,;:]+|[.,;:]+$/g, ""))
+    .map((stretch) => searchableText(stretch).replace(/^[.,;:]+|[.,;:]+$/g, ""))
     .reduce((longest, stretch) => (stretch.length > longest.length ? stretch : longest), "");
 
-export function whereSaid(sheet: Sheet, page: number, said: string): PdfPick | null {
+export function whereSaid(sheet: Sheet, page: number, said: string): PdfSelection | null {
   const wanted = longestStretch(said);
   if (wanted.length < SHORTEST_SEARCH_LENGTH) return null;
   let text = "";
   const starts = sheet.words.map((word) => {
     const from = text.length;
-    text += bare(word.text);
+    text += searchableText(word.text);
     return from;
   });
   const found = text.indexOf(wanted);
@@ -387,7 +387,7 @@ function formulaHolding(sheets: Sheets, words: readonly PageWord[]): PageWord | 
   return isOnePart && sheets.get(first.page)?.parts[first.word.part]?.formula ? first : null;
 }
 
-export function choiceOf(sheets: Sheets, pick: PdfPick): PdfQuestionTarget | null {
+export function choiceOf(sheets: Sheets, pick: PdfSelection): PdfQuestionTarget | null {
   if ("part" in pick) return choiceOfPart(sheets, pick.page, pick.part);
   const { from: start, to: end } = pick;
   const words = [...wordsIn(sheets, start, end)];

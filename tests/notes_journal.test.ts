@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { hash, NotesJournal } from "../src/core/notes_journal.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { NotesJournal, noteHash } from "../src/core/notes_journal.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 interface JournalFixture {
   readonly notes: string;
@@ -13,7 +13,7 @@ interface JournalFixture {
 }
 
 function journalOverFreshNotes(): JournalFixture {
-  const root = tmpDir();
+  const root = temporaryFolder();
   const notes = path.join(root, "memory");
   const file = path.join(root, "notes-journal.ndjson");
   mkdirSync(notes);
@@ -69,7 +69,7 @@ test("test_sync_records_and_restore_puts_back", () => {
     assert.equal(journal.restore("a.md", 9), false);
   }
   {
-    const root = tmpDir();
+    const root = temporaryFolder();
     const missing = new NotesJournal(path.join(root, "none"), path.join(root, "j.ndjson"));
     missing.sync("developer · chat x");
     assert.deepEqual(missing.history("a.md"), []);
@@ -83,11 +83,11 @@ test("test_stale_writes_removes_and_the_fifty_version_cap", () => {
   const { journal, note } = journalOverFreshNotes();
   assert.equal(journal.write("a.md", "mine", "not-a-hash"), "stale");
   assert.equal(journal.write("a.md", "first", null), "ok");
-  const opened = hash("first");
+  const opened = noteHash("first");
   writeFileSync(note("a.md"), "an agent's line");
   assert.equal(journal.write("a.md", "second", opened), "stale");
   assert.equal(readFileSync(note("a.md"), "utf-8"), "an agent's line");
-  assert.equal(journal.write("a.md", "second", hash("an agent's line")), "ok");
+  assert.equal(journal.write("a.md", "second", noteHash("an agent's line")), "ok");
   assert.equal(journal.write("../a.md", "x", null), "bad");
   assert.deepEqual(
     journal.history("a.md").map((version) => [version.by, version.after]),
@@ -101,9 +101,9 @@ test("test_stale_writes_removes_and_the_fifty_version_cap", () => {
     const { journal, note } = journalOverFreshNotes();
     assert.equal(journal.remove("a.md", "x"), "missing");
     writeFileSync(note("a.md"), "one");
-    assert.equal(journal.remove("a.md", hash("older")), "stale");
+    assert.equal(journal.remove("a.md", noteHash("older")), "stale");
     assert.equal(existsSync(note("a.md")), true);
-    assert.equal(journal.remove("a.md", hash("one")), "ok");
+    assert.equal(journal.remove("a.md", noteHash("one")), "ok");
     assert.equal(existsSync(note("a.md")), false);
   }
   {

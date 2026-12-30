@@ -4,10 +4,10 @@ import { test } from "node:test";
 import { CREW } from "../../src/agents/lobby_agents.ts";
 import {
   ALIASES,
+  CACHE_TTLS,
   Role,
   APPROVALS as SERVER_APPROVALS,
   EFFORTS as SERVER_EFFORTS,
-  TTLS,
 } from "../../src/core/domain.ts";
 import { INBOX_CHAT } from "../../src/mail/inbox.ts";
 import { MAILBOX_LABEL } from "../../src/mail/mailboxes.ts";
@@ -15,7 +15,7 @@ import { PENDING_HEAD as SERVER_PENDING_HEAD } from "../../src/memory/model.ts";
 import { Gate } from "../../src/orchestrator/state.ts";
 import { ROUTINES_CHAT } from "../../src/reports/routines.ts";
 import { PENDING_HEAD } from "../../ui/src/feed.ts";
-import { colorFor, faceFile, ROLE_COLOR } from "../../ui/src/office/colors.ts";
+import { colorOf, faceFileOf, ROLE_COLOR } from "../../ui/src/office/colors.ts";
 import { GATE_ROLE } from "../../ui/src/office/director.ts";
 import {
   APPROVALS,
@@ -42,7 +42,7 @@ test("test_the_values_the_page_copies_from_the_server_match_the_servers", () => 
   assert.deepEqual([...ROLES].sort(), Object.values(Role).sort());
   assert.deepEqual(WEB_ALIASES, [...ALIASES]);
   assert.deepEqual(EFFORT_PICKS, ["auto", ...SERVER_EFFORTS]);
-  assert.deepEqual(CACHES, ["default", ...TTLS]);
+  assert.deepEqual(CACHES, ["default", ...CACHE_TTLS]);
   assert.deepEqual(APPROVALS.map((a) => a.mode).sort(), [...SERVER_APPROVALS].sort());
   assert.equal(INBOX, INBOX_CHAT);
   assert.equal(ROUTINES, ROUTINES_CHAT);
@@ -98,7 +98,7 @@ test("test_no_agent_role_or_custom_agent_wears_gold_violet_or_a_status_hue", () 
     ];
     const BANDS = [GOLD, VIOLET, ...STATUS_RED_AND_GREEN];
     for (let i = 0; i < 3000; i++) {
-      const degrees = hue(colorFor(`agent-${i}`));
+      const degrees = hue(colorOf(`agent-${i}`));
       assert.equal(
         BANDS.some((b) => within(degrees, b)),
         false,
@@ -109,9 +109,9 @@ test("test_no_agent_role_or_custom_agent_wears_gold_violet_or_a_status_hue", () 
 });
 
 test("test_every_role_has_a_picture_of_its_own_and_every_custom_agent_one_of_a_hair_style", () => {
-  const custom = Array.from({ length: 300 }, (_, i) => faceFile(`agent-${i}`));
+  const custom = Array.from({ length: 300 }, (_, i) => faceFileOf(`agent-${i}`));
   assert.deepEqual([...new Set(custom)].sort(), ["bun", "curly", "long", "short"]);
-  assert.deepEqual(Object.keys(ROLE_COLOR).map(faceFile), Object.keys(ROLE_COLOR));
+  assert.deepEqual(Object.keys(ROLE_COLOR).map(faceFileOf), Object.keys(ROLE_COLOR));
   for (const name of [...Object.keys(ROLE_COLOR), ...new Set(custom)]) {
     const file = new URL(`../../ui/public/assets/faces/${name}.svg`, import.meta.url);
     assert.match(readFileSync(file, "utf-8"), /<g id="face"/, name);

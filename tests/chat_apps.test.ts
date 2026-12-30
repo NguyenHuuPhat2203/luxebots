@@ -24,7 +24,7 @@ import {
   offlineChatParts,
   personalApp,
   startServer,
-  tmpDir,
+  temporaryFolder,
 } from "./support/helpers.ts";
 
 type Json = ReturnType<typeof JSON.parse>;
@@ -45,7 +45,7 @@ interface ThreeApps {
 }
 
 async function appsWithThree(): Promise<ThreeApps> {
-  const directory = tmpDir();
+  const directory = temporaryFolder();
   writeFileSync(
     path.join(homeDir(), "telegram.json"),
     JSON.stringify({ token: "t", allow: [42], owner: 42 }),
@@ -216,7 +216,7 @@ test("test_the_token_refusal_names_apps_not_commands_and_a_chat_app_chat_only_lo
     assert.equal(secretRefusal(said, "app"), null, JSON.stringify(said));
   }
 
-  const directory = tmpDir();
+  const directory = temporaryFolder();
   writeFileSync(
     path.join(homeDir(), "telegram.json"),
     JSON.stringify({ token: "t", allow: [42], owner: 42 }),
@@ -224,11 +224,11 @@ test("test_the_token_refusal_names_apps_not_commands_and_a_chat_app_chat_only_lo
   const project = personalApp(directory, new FakeBrain()).project;
   const ran: string[] = [];
   const hub: Hub = {
-    current: (): Project => project,
+    currentProject: (): Project => project,
     projects: (): Project[] => [project],
     command: async (_project: Project, text: string): Promise<void> => void ran.push(text),
-    known: (): string[] => [],
-    switch: (): void => {},
+    knownRepos: (): string[] => [],
+    switchRepo: (): void => {},
     loggedIn: async (): Promise<boolean> => true,
     changed: (): void => {},
   };
@@ -247,15 +247,15 @@ test("test_the_token_refusal_names_apps_not_commands_and_a_chat_app_chat_only_lo
 });
 
 test("test_an_outbox_follows_no_project_while_disconnected_and_forgets_a_chat_that_stays_quiet", async (context) => {
-  const project = personalApp(tmpDir(), new FakeBrain()).project;
+  const project = personalApp(temporaryFolder(), new FakeBrain()).project;
   const subscribe = context.mock.method(project.channels, "subscribe");
   let isConnected = false;
   let now = 0;
   const routing: OutboxRouting = {
     prefix: "fake:",
     book: new SlipBook(
-      new BotFile<number>(path.join(tmpDir(), "fake.json"), (): void => {}),
-      { projects: (): Project[] => [project], current: (): Project => project },
+      new BotFile<number>(path.join(temporaryFolder(), "fake.json"), (): void => {}),
+      { projects: (): Project[] => [project], currentProject: (): Project => project },
       (): void => {},
     ),
     projects: (): Project[] => [project],

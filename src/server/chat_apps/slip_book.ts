@@ -34,8 +34,8 @@ function matches(saved: SavedSlip, ask: SlipMessage, project: Project): boolean 
 
 interface SlipHub {
   projects(): Iterable<Project>;
-  current(user?: string): Project;
-  user?: (name: string) => Account | null;
+  currentProject(user?: string): Project;
+  serverUser?: (name: string) => Account | null;
 }
 
 type SlipStore = Pick<
@@ -147,7 +147,10 @@ export class SlipBook {
   private restore(key: string): Verdict {
     const saved: SavedSlip | undefined = this.store.slip(key);
     if (saved === undefined) return "unknown";
-    if (this.hub.user !== undefined && (!saved.user || this.hub.user(saved.user) === null)) {
+    if (
+      this.hub.serverUser !== undefined &&
+      (!saved.user || this.hub.serverUser(saved.user) === null)
+    ) {
       this.markAnswered(key);
       return "answered";
     }
@@ -170,7 +173,7 @@ export class SlipBook {
     for (const project of this.hub.projects()) {
       if (isOwner(project)) return project;
     }
-    const current: Project = this.hub.current(saved.user || undefined);
+    const current: Project = this.hub.currentProject(saved.user || undefined);
     return isOwner(current) ? current : undefined;
   }
 }

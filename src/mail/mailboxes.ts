@@ -6,7 +6,7 @@ import { GraphAuth, graphGet } from "./microsoft_graph.ts";
 import type { OAuth } from "./oauth.ts";
 import { GmailSource, InboxError, type MailSource, MockSource, OutlookSource } from "./source.ts";
 
-export const KINDS: readonly MailboxKind[] = ["outlook", "gmail", "mock"];
+export const MAILBOX_ORDER: readonly MailboxKind[] = ["outlook", "gmail", "mock"];
 export const MAILBOX_LABEL: Record<MailboxKind, string> = {
   outlook: "Outlook",
   gmail: "Gmail",
@@ -101,7 +101,7 @@ export class Mailboxes {
     this.secrets = options.secrets;
     this.sources = options.sources ?? {};
     this.createAuth = options.signIn ?? signInTo;
-    for (const kind of KINDS) {
+    for (const kind of MAILBOX_ORDER) {
       const config: MailboxConfig | undefined = configs[kind];
       if (!config) continue;
       this.configs[kind] = { ...config };
@@ -114,7 +114,7 @@ export class Mailboxes {
   }
 
   kinds(): MailboxKind[] {
-    return KINDS.filter((kind) => this.configs[kind]);
+    return MAILBOX_ORDER.filter((kind) => this.configs[kind]);
   }
 
   hasSeveral(): boolean {

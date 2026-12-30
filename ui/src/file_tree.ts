@@ -1,18 +1,18 @@
 import { splitLines } from "./blocks.ts";
 import type { Row } from "./change_view.ts";
 
-export type Node = { name: string; path: string; kids: Node[] | null };
+export type FileTreeNode = { name: string; path: string; kids: FileTreeNode[] | null };
 
 const parentPath = (path: string): string => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
 const baseName = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
-export function treeOf(files: readonly string[]): Node[] {
-  const root: Node = { name: "", path: "", kids: [] };
-  const folders: Map<string, Node> = new Map([["", root]]);
-  const folder = (path: string): Node => {
-    const known: Node | undefined = folders.get(path);
+export function treeOf(files: readonly string[]): FileTreeNode[] {
+  const root: FileTreeNode = { name: "", path: "", kids: [] };
+  const folders: Map<string, FileTreeNode> = new Map([["", root]]);
+  const folder = (path: string): FileTreeNode => {
+    const known: FileTreeNode | undefined = folders.get(path);
     if (known) return known;
-    const node: Node = { name: baseName(path), path, kids: [] };
+    const node: FileTreeNode = { name: baseName(path), path, kids: [] };
     folder(parentPath(path)).kids?.push(node);
     folders.set(path, node);
     return node;
@@ -22,9 +22,9 @@ export function treeOf(files: readonly string[]): Node[] {
   return ordered(root);
 }
 
-const fileRank = (node: Node): number => Number(node.kids === null);
+const fileRank = (node: FileTreeNode): number => Number(node.kids === null);
 
-function ordered(node: Node): Node[] {
+function ordered(node: FileTreeNode): FileTreeNode[] {
   return (node.kids ?? [])
     .map(joined)
     .sort(
@@ -34,14 +34,14 @@ function ordered(node: Node): Node[] {
     );
 }
 
-function joined(node: Node): Node {
-  let deepest: Node = node;
+function joined(node: FileTreeNode): FileTreeNode {
+  let deepest: FileTreeNode = node;
   while (deepest.kids?.length === 1 && deepest.kids[0].kids)
     deepest = { ...deepest.kids[0], name: `${deepest.name}/${deepest.kids[0].name}` };
   return deepest.kids ? { ...deepest, kids: ordered(deepest) } : deepest;
 }
 
-export const above = (path: string): string[] =>
+export const parentFolders = (path: string): string[] =>
   path
     .split("/")
     .slice(0, -1)
@@ -49,7 +49,7 @@ export const above = (path: string): string[] =>
 
 const MAX_SEARCH_HITS: number = 100;
 
-export function found(files: readonly string[], query: string): string[] {
+export function searchFiles(files: readonly string[], query: string): string[] {
   const words: string[] = query.toLowerCase().split(/\s+/).filter(Boolean);
   const hits: string[] = files.filter((file) =>
     words.every((word) => file.toLowerCase().includes(word)),
@@ -64,8 +64,8 @@ export function found(files: readonly string[], query: string): string[] {
 export const rowsOf = (text: string): Row[] =>
   splitLines(text).map(
     (line: string, index: number): Row => ({
-      k: "ctx",
-      t: ` ${line}`,
+      kind: "ctx",
+      text: ` ${line}`,
       side: "now",
       n: index + 1,
     }),

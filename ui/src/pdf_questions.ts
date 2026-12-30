@@ -1,6 +1,6 @@
 import type { ChannelMessage, PdfSpot, QueueView } from "../../src/core/wire.ts";
 import type { Box, Piece } from "./pdf_layout.ts";
-import { bare } from "./pdf_words.ts";
+import { searchableText } from "./pdf_words.ts";
 
 export type Asked = {
   id: string;
@@ -108,13 +108,13 @@ function coveredBox(span: PieceSpan, start: number, end: number): Box {
 }
 
 export function findIn(pieces: readonly Piece[], words: string): Box[][] {
-  const wanted = bare(words);
+  const wanted = searchableText(words);
   if (wanted === "") return [];
   let text = "";
   const spans: PieceSpan[] = [];
   for (const piece of pieces) {
     const from = text.length;
-    text += bare(piece.text);
+    text += searchableText(piece.text);
     spans.push({ piece, from, to: text.length });
   }
   const found: Box[][] = [];

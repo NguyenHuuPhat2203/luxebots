@@ -14,9 +14,9 @@ export type { HumanMemory, VaultEntity } from "./human.ts";
 export {
   BRIEF_HEAD,
   Caller,
+  FACT_KINDS,
   FACT_SOURCES,
   isoDay,
-  KINDS,
   MAX_ABOUT,
   NOTHING_RECALLED,
   normalizeName,

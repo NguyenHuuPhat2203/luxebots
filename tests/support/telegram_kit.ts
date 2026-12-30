@@ -4,7 +4,7 @@ import type { FakeBrain } from "../../src/brains/brain.ts";
 import type { BotApi } from "../../src/server/chat_apps/telegram_chat.ts";
 import type { Project } from "../../src/server/project.ts";
 import { sleep } from "../../src/std/aio.ts";
-import { OperatingSystemError } from "../../src/std/compat.ts";
+import { SystemFailureError } from "../../src/std/compat.ts";
 import { fakeHub, type Json, personalApp, writeBotFile } from "./helpers.ts";
 import { TelegramProbe } from "./probes.ts";
 
@@ -32,7 +32,7 @@ export class FakeBot implements BotApi {
 
   async call(method: string, _wait: number = 30, params: Json = {}): Promise<Json> {
     if (method === "getMe" && this.token === "bad") {
-      throw new OperatingSystemError("Telegram answered 401 Unauthorized");
+      throw new SystemFailureError("Telegram answered 401 Unauthorized");
     }
     this.calls.push([method, params]);
     if (method === "getUpdates") {
@@ -70,7 +70,7 @@ export function restarted(dir: string, project: Project): [TelegramProbe, FakeBo
   return [new TelegramProbe(home, fakeHub(project), { bot: bot.make }), bot];
 }
 
-export function msg(user: number, text: string): Json {
+export function privateMessage(user: number, text: string): Json {
   return { message: { chat: { id: user, type: "private" }, from: { id: user }, text } };
 }
 
@@ -88,7 +88,7 @@ export interface SentSlip {
   buttons: [label: string, data: string][];
 }
 
-export const slips = (bot: FakeBot): SentSlip[] =>
+export const sentSlips = (bot: FakeBot): SentSlip[] =>
   bot
     .sent()
     .filter((message) => message.reply_markup?.inline_keyboard)
@@ -99,7 +99,7 @@ export const slips = (bot: FakeBot): SentSlip[] =>
         .map((button: Json) => [button.text, button.callback_data]),
     }));
 
-export const pressing = (data: string): Json => ({
+export const buttonClick = (data: string): Json => ({
   callback_query: {
     id: "q",
     from: { id: OWNER_ID },
@@ -108,7 +108,7 @@ export const pressing = (data: string): Json => ({
   },
 });
 
-export const told = (bot: FakeBot): string =>
+export const sentText = (bot: FakeBot): string =>
   bot
     .sent()
     .map((message) => message.text as string)

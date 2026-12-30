@@ -9,9 +9,9 @@ import { sdkServer } from "../src/brains/claude_sdk.ts";
 import { Changes, changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, type HarnessTool, newBrainResult } from "../src/core/domain.ts";
-import { Bridge, type EditorTools, toolkit } from "../src/server/editor/tools.ts";
+import { EditorCallRelay, type EditorTools, toolkitFor } from "../src/server/editor/tools.ts";
 import { sleep } from "../src/std/aio.ts";
-import { personalApp, startServer, tmpDir, withEnv } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder, withEnv } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const ROUTE: Record<string, string | boolean> = {
@@ -44,7 +44,7 @@ interface Lent {
 type Writes = HarnessTool["writes"];
 
 async function lentFor(mode: EditorTools | undefined, env?: string): Promise<Lent> {
-  const dir = realpathSync.native(tmpDir());
+  const dir = realpathSync.native(temporaryFolder());
   const brain = new FakeBrain(
     newBrainResult({ sessionId: "s-route", text: "", structured: ROUTE }),
     newBrainResult({ sessionId: "s-dev", text: "done" }),
@@ -88,7 +88,7 @@ test("test_the_editor_lends_reads_together_and_edits_one_at_a_time_and_names_the
       "run_in_terminal",
     ];
     const offered = names.map((n) => ({ type: "function", function: { name: n, parameters: {} } }));
-    const kit = toolkit(new Bridge(), offered, "mcp");
+    const kit = toolkitFor(new EditorCallRelay(), offered, "mcp");
     assert.ok(kit !== null);
     assert.deepEqual(Object.fromEntries(kit.functions.map((f) => [f.name, f.readOnly])), {
       read_file: true,
@@ -100,15 +100,15 @@ test("test_the_editor_lends_reads_together_and_edits_one_at_a_time_and_names_the
       run_in_terminal: false,
     });
   }
-  assert.equal(toolkit(new Bridge(), OFFERED.map(functionTool), "native"), null);
+  assert.equal(toolkitFor(new EditorCallRelay(), OFFERED.map(functionTool), "native"), null);
   for (const mode of ["mcp", "wrap"] as const) {
-    const ask = toolkit(new Bridge(), [], mode);
-    assert.ok(ask?.readonly && ask.functions.length === 0, mode);
+    const ask = toolkitFor(new EditorCallRelay(), [], mode);
+    assert.ok(ask?.lendsNoWriters && ask.functions.length === 0, mode);
   }
   {
     freshHome();
     const writesIn = (mode: EditorTools, offered: string[]): ((name: string) => Writes) => {
-      const kit = toolkit(new Bridge(), offered.map(functionTool), mode);
+      const kit = toolkitFor(new EditorCallRelay(), offered.map(functionTool), mode);
       return (name: string): Writes => kit?.functions.find((f) => f.name === name)?.writes ?? null;
     };
     const mcp = writesIn("mcp", [...OFFERED, "insert_edit_into_file", "create_directory"]);
@@ -148,12 +148,12 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
   }
   {
     freshHome();
-    const dir = realpathSync.native(tmpDir());
+    const dir = realpathSync.native(temporaryFolder());
     const file = path.join(dir, "a.txt");
     writeFileSync(file, "one two one", "utf-8");
-    const bridge = new Bridge();
+    const bridge = new EditorCallRelay();
     const offered = OFFERED.map(functionTool);
-    const kit = toolkit(bridge, offered, "wrap");
+    const kit = toolkitFor(bridge, offered, "wrap");
     assert.ok(kit !== null);
     const tool = (name: string): HarnessTool | undefined =>
       kit.functions.find((f) => f.name === name);
@@ -197,18 +197,18 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
     assert.equal(editorRuns("swapped").name, "replace_string_in_file");
     assert.equal(await over, "swapped");
     assert.equal(readFileSync(file, "utf-8"), "one two one");
-    assert.deepEqual(kit.swap, {
+    assert.deepEqual(kit.replacements, {
       Edit: ["vscode_edit"],
       Write: ["vscode_write"],
       Bash: ["run_in_terminal"],
     });
 
-    const readOnly = toolkit(new Bridge(), [functionTool("read_file")], "wrap");
-    assert.ok(readOnly?.readonly && readOnly.functions.length === 0);
+    const readOnly = toolkitFor(new EditorCallRelay(), [functionTool("read_file")], "wrap");
+    assert.ok(readOnly?.lendsNoWriters && readOnly.functions.length === 0);
   }
   {
     freshHome();
-    const dir = realpathSync.native(tmpDir());
+    const dir = realpathSync.native(temporaryFolder());
     const repo = path.join(dir, "repo");
     mkdirSync(repo);
     const file = path.join(repo, "a.txt");
@@ -220,16 +220,16 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
       repo,
       new FakeChatHumans(),
     );
-    const bridge = new Bridge();
-    const kit = toolkit(bridge, OFFERED.map(functionTool), "wrap");
+    const bridge = new EditorCallRelay();
+    const kit = toolkitFor(bridge, OFFERED.map(functionTool), "wrap");
     const server = sdkServer(kit?.functions ?? [], (file: string): null => {
-      changes.keep(chat, file);
+      changes.beforeWrite(chat, file);
       return null;
     });
     const [clientEnd, serverEnd] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "t", version: "1" });
     await Promise.all([server.instance.connect(serverEnd), client.connect(clientEnd)]);
-    changes.begin(chat);
+    changes.turnBegan(chat);
     const edit = client.callTool({
       name: "vscode_edit",
       arguments: { file_path: file, old_string: "old", new_string: "new" },
@@ -243,10 +243,10 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
     writeFileSync(file, "new\n");
     bridge.resolve({ [sent[0].id]: "edited" });
     await edit;
-    await changes.end(chat, "done");
+    await changes.turnEnded(chat, "done");
     assert.deepEqual(changes.files(chat), ["a.txt"]);
     const [change] = changes.all();
-    assert.equal(changes.asking(chat), changeKey(change.id));
+    assert.equal(changes.slipKeyOf(chat), changeKey(change.id));
     assert.ok(
       changes.answer(chat, changeKey(change.id), false, "no")?.note.includes("put back: a.txt"),
     );
@@ -257,7 +257,7 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
 
 test("test_a_long_answer_reaches_the_editor_whole_in_one_delta_and_a_body_without_messages_is_refused", async () => {
   freshHome();
-  const dir: string = realpathSync.native(tmpDir());
+  const dir: string = realpathSync.native(temporaryFolder());
   const answer: string = "word ".repeat(1000).trim();
   const brain: FakeBrain = new FakeBrain(
     newBrainResult({ sessionId: "s-route", text: "", structured: ROUTE }),

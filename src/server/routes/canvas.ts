@@ -1,7 +1,7 @@
 import type { ServerResponse } from "node:http";
 import type { CanvasBody } from "../../core/wire.ts";
 import { BadRequest, type HttpRoute, type Req, sendFile, sendJson } from "../http.ts";
-import type { Server } from "../projects.ts";
+import type { AppContext } from "../projects.ts";
 
 export const SANDBOXED_CSP: string =
   "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:;" +
@@ -12,14 +12,14 @@ const HASH_NAMED_CACHE_CONTROL: string = "private, max-age=31536000, immutable";
 const SCRIPTABLE_FIGURE: RegExp = /\.(svg|html)$/;
 const NO_SUCH_FIGURE: string = "no such figure";
 
-export function canvasRoutes({ projects }: Pick<Server, "projects">): HttpRoute[] {
+export function canvasRoutes({ projects }: Pick<AppContext, "projects">): HttpRoute[] {
   async function figures(request: Req, response: ServerResponse): Promise<void> {
-    const body: CanvasBody = { figures: projects.of(request).canvas.list() };
+    const body: CanvasBody = { figures: projects.forRequest(request).canvas.list() };
     sendJson(response, body);
   }
 
   async function figure(request: Req, response: ServerResponse): Promise<void> {
-    const file = projects.of(request).canvas.path(request.params.name);
+    const file = projects.forRequest(request).canvas.path(request.params.name);
     if (file === null) return sendJson(response, { error: NO_SUCH_FIGURE }, 404);
     sendFile(response, file, {
       "cache-control": HASH_NAMED_CACHE_CONTROL,
@@ -29,13 +29,13 @@ export function canvasRoutes({ projects }: Pick<Server, "projects">): HttpRoute[
   }
 
   async function remove(request: Req, response: ServerResponse): Promise<void> {
-    if (!projects.of(request).canvas.remove(Number(request.params.id)))
+    if (!projects.forRequest(request).canvas.remove(Number(request.params.id)))
       return sendJson(response, { error: NO_SUCH_FIGURE }, 404);
     sendJson(response, { ok: true });
   }
 
   async function change(request: Req, response: ServerResponse): Promise<void> {
-    const { canvas } = projects.of(request);
+    const { canvas } = projects.forRequest(request);
     const made = canvas.change(Number(request.params.id), await request.json());
     if (made === null) return sendJson(response, { error: NO_SUCH_FIGURE }, 404);
     if (typeof made === "string") throw new BadRequest(made);

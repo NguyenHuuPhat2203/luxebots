@@ -15,6 +15,7 @@ import {
   checksNote,
   choices,
   criteriaOf,
+  dockedSlips,
   fetchSlips,
   frontOf,
   headFeature,
@@ -23,7 +24,6 @@ import {
   planOf,
   reasonHint,
   reasonRequired,
-  shown,
   slipId,
   slipRole,
   slipSays,
@@ -84,7 +84,7 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   id,
   title: "",
   state: "spec",
-  halted: "",
+  stopReason: "",
   waiting: null,
   chat: null,
   costUsd: 0,
@@ -95,7 +95,7 @@ const feature = (id: string, extra: Partial<FeatureSummary> = {}): FeatureSummar
   tasks: [],
   sessions: {},
   branch: null,
-  pr: null,
+  mergeRequest: null,
   ...extra,
 });
 const ids = (list: readonly SlipMessage[]): string[] => list.map(slipId);
@@ -211,18 +211,18 @@ test("test_the_slip_in_front_is_the_open_chats_tool_call_then_the_bells_pick_and
     ];
     const features = [feature("F", { chat: "web:a" }), feature("G")];
     assert.deepEqual(
-      ids(shown(list, "web:a", features)),
+      ids(dockedSlips(list, "web:a", features)),
       ["web:a|tool:1", "web:a|change:1", "F|gate:plan:", "G|gate:spec:"],
       "the open chat shows its tool calls then its change then its features gates and not another chats slips",
     );
     assert.deepEqual(
-      ids(shown(list, "web:c", features)),
+      ids(dockedSlips(list, "web:c", features)),
       ["G|gate:spec:"],
       "no chat owns G: it shows whichever is open",
     );
   }
   {
-    const list = shown(
+    const list = dockedSlips(
       [gate("F", "plan"), tool("web:a", "tool:1"), gate("G", "spec")],
       "web:a",
       [],
@@ -239,13 +239,13 @@ test("test_the_slip_in_front_is_the_open_chats_tool_call_then_the_bells_pick_and
     );
     assert.equal(frontOf(list, "gone|x")?.key, "tool:1");
     assert.equal(frontOf([], "G|gate:spec:"), undefined);
-    const calls = shown([tool("web:a", "tool:1"), tool("web:a", "tool:2")], "web:a", []);
+    const calls = dockedSlips([tool("web:a", "tool:1"), tool("web:a", "tool:2")], "web:a", []);
     assert.equal(
       frontOf(calls, "web:a|tool:2")?.key,
       "tool:2",
       "a call the bell picked among several",
     );
-    const gates = shown([gate("F", "plan"), gate("G", "spec")], "web:a", []);
+    const gates = dockedSlips([gate("F", "plan"), gate("G", "spec")], "web:a", []);
     assert.equal(
       frontOf(gates, "G|gate:spec:")?.channel,
       "G",
@@ -255,13 +255,13 @@ test("test_the_slip_in_front_is_the_open_chats_tool_call_then_the_bells_pick_and
   }
   {
     const gateCard = gate("F", "plan");
-    const before = shown([gateCard], "web:a", []);
+    const before = dockedSlips([gateCard], "web:a", []);
     assert.equal(
       frontOf(before, "", "F|gate:plan:")?.channel,
       "F",
       "a card being answered keeps the dock when a tool call comes up and the call takes it once the card is done",
     );
-    const list = shown([gateCard, tool("web:a", "tool:1")], "web:a", []);
+    const list = dockedSlips([gateCard, tool("web:a", "tool:1")], "web:a", []);
     assert.equal(
       frontOf(list, "", "F|gate:plan:")?.kind,
       "gate",
@@ -275,7 +275,7 @@ test("test_the_slip_in_front_is_the_open_chats_tool_call_then_the_bells_pick_and
     );
     assert.equal(frontOf(list, "", "gone|x")?.kind, "tool");
     assert.equal(
-      frontOf(shown([tool("web:a", "tool:1")], "web:a", []), "", "F|gate:plan:")?.kind,
+      frontOf(dockedSlips([tool("web:a", "tool:1")], "web:a", []), "", "F|gate:plan:")?.kind,
       "tool",
     );
   }
@@ -294,13 +294,13 @@ test("test_the_slip_in_front_is_the_open_chats_tool_call_then_the_bells_pick_and
     assert.equal(takesFocus("gate", true), false, "the human is typing");
   }
   assert.deepEqual(
-    shown([], "web:a", []),
+    dockedSlips([], "web:a", []),
     [],
     "edges: no slips, the same slip many times over, and every gate in its place after the change and the calls",
   );
   assert.equal(frontOf([], ""), undefined);
   assert.equal(frontOf([], "", "x|y"), undefined);
-  const all = shown(
+  const all = dockedSlips(
     [gate("F", "spec"), change("web:a", 2), tool("web:a", "t2"), tool("web:a", "t1")],
     "web:a",
     [],
@@ -334,11 +334,17 @@ test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
     choices(change("web:a", 1)).map((logged) => logged.label),
     ["Approve", "Ask for changes"],
   );
-  const copy = { branch: "luxebots/t", dir: "/c", pr: null, host: false, clash: [] as string[] };
+  const copy = {
+    branch: "luxebots/t",
+    dir: "/c",
+    pr: null,
+    canRequestMerge: false,
+    clash: [] as string[],
+  };
   const PULL_REQUEST = { ref: "#12", url: "https://github.com/a/b/pull/12" };
   for (const [over, want] of [
     [{}, ["Bring into my folder"]],
-    [{ host: true }, ["Bring into my folder", "Create pull request"]],
+    [{ canRequestMerge: true }, ["Bring into my folder", "Create pull request"]],
     [{ pr: PULL_REQUEST }, ["Bring into my folder", "Push to #12"]],
     [{ clash: ["a.ts"] }, ["Let the agent combine them", "Bring into my folder"]],
   ] as const) {
@@ -519,7 +525,7 @@ test("test_the_bell_lists_each_waiting_slip_and_the_transcript_never_holds_a_too
         change("web:b", 4),
       ],
       notes: [],
-      conns: null,
+      connections: null,
       seen: 0,
       acked: [],
     }).need;
@@ -549,7 +555,7 @@ test("test_the_bell_lists_each_waiting_slip_and_the_transcript_never_holds_a_too
       features: [feature("F", { waiting: { gate: "plan", taskId: null } })],
       slips: [],
       notes: [],
-      conns: null,
+      connections: null,
       seen: 0,
       acked: [],
     });

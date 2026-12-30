@@ -1,14 +1,14 @@
-import { type Handle, isAbort, Lock, untilAborted } from "../std/aio.ts";
+import { isAbort, Lock, type TaskHandle, untilAborted } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 
-export type Ended = "done" | "stopped" | "failed";
+export type TurnEnding = "done" | "stopped" | "failed";
 
-const ENDED_SEVERITY: Readonly<Record<Ended, number>> = { done: 0, stopped: 1, failed: 2 };
+const ENDED_SEVERITY: Readonly<Record<TurnEnding, number>> = { done: 0, stopped: 1, failed: 2 };
 
 export interface TurnsOptions {
   readonly background: Background;
   readonly say: (chat: string, text: string) => Promise<void>;
-  readonly onTurn?: (chat: string, running: boolean, ended?: Ended) => void;
+  readonly onTurn?: (chat: string, running: boolean, ended?: TurnEnding) => void;
 }
 
 const ignoreLateRejection = (promise: Promise<unknown>): void => {
@@ -20,11 +20,11 @@ export class Turns {
   private readonly say: TurnsOptions["say"];
   private readonly onTurn: TurnsOptions["onTurn"];
   private readonly locks = new Map<string, Lock>();
-  private readonly handles = new Map<string, Set<Handle<void>>>();
+  private readonly handles = new Map<string, Set<TaskHandle<void>>>();
   private readonly begun = new WeakSet<AbortSignal>();
   private readonly droppedSilently = new WeakSet<AbortSignal>();
   private readonly failures = new WeakSet<AbortSignal>();
-  private readonly worst = new Map<string, Ended>();
+  private readonly worst = new Map<string, TurnEnding>();
 
   constructor(options: TurnsOptions) {
     this.background = options.background;
@@ -32,13 +32,13 @@ export class Turns {
     this.onTurn = options.onTurn;
   }
 
-  start(chat: string, turn: (signal: AbortSignal) => Promise<void>): Handle<void> {
+  start(chat: string, turn: (signal: AbortSignal) => Promise<void>): TaskHandle<void> {
     const handle = this.background.spawn((signal) => this.runExclusive(chat, turn, signal));
-    const chatHandles = this.handles.get(chat) ?? new Set<Handle<void>>();
+    const chatHandles = this.handles.get(chat) ?? new Set<TaskHandle<void>>();
     this.handles.set(chat, chatHandles);
     chatHandles.add(handle);
     if (chatHandles.size === 1) this.onTurn?.(chat, true);
-    const settle = (ended: Ended): void => this.settled(chat, handle, ended);
+    const settle = (ended: TurnEnding): void => this.settled(chat, handle, ended);
     handle.promise.then(
       () => settle(this.failed(handle.signal) ? "failed" : "done"),
       (error) => settle(isAbort(error) && !this.failed(handle.signal) ? "stopped" : "failed"),
@@ -46,7 +46,7 @@ export class Turns {
     return handle;
   }
 
-  private settled(chat: string, handle: Handle<void>, ended: Ended): void {
+  private settled(chat: string, handle: TaskHandle<void>, ended: TurnEnding): void {
     const chatHandles = this.handles.get(chat);
     chatHandles?.delete(handle);
     const before = this.worst.get(chat) ?? "done";

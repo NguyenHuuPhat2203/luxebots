@@ -18,7 +18,7 @@ export interface RedactContext {
   readonly host?: string;
 }
 
-export type Counts = Partial<Record<RedactionKind, number>>;
+export type RedactionCounts = Partial<Record<RedactionKind, number>>;
 
 const MIN_SECRET_CHARS: number = 8;
 const MIN_NAME_CHARS: number = 3;
@@ -60,7 +60,7 @@ const OVERLAP_PRIORITY: Record<RedactionKind, number> = {
   host: 10,
 };
 
-export function luhn(digits: string): boolean {
+export function passesLuhn(digits: string): boolean {
   let sum = 0;
   let isDoubled = false;
   for (let i = digits.length - 1; i >= 0; i--) {
@@ -75,7 +75,7 @@ export function luhn(digits: string): boolean {
   return digits.length > 0 && sum % 10 === 0;
 }
 
-export function ibanValid(iban: string): boolean {
+export function isValidIban(iban: string): boolean {
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) return false;
   let remainder = 0;
   for (const character of iban.slice(4) + iban.slice(0, 4)) {
@@ -117,7 +117,7 @@ function ibanPrefix(written: string): string | null {
   for (let end = written.length; end >= SHORTEST_IBAN_CHARS; end--) {
     const candidate = written.slice(0, end);
     if (candidate.endsWith(" ") || /[A-Z0-9]/.test(written[end] ?? " ")) continue;
-    if (ibanValid(candidate.replaceAll(" ", ""))) return candidate;
+    if (isValidIban(candidate.replaceAll(" ", ""))) return candidate;
   }
   return null;
 }
@@ -126,7 +126,7 @@ const CARD_START: RegExp = /^(?:4|5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720|3\d
 
 function isCardNumber(text: string): boolean {
   const digits = text.replace(/\D/g, "");
-  if (digits.length < 13 || digits.length > 19 || !luhn(digits)) return false;
+  if (digits.length < 13 || digits.length > 19 || !passesLuhn(digits)) return false;
   const groups = text.split(/[ -]/);
   if (groups.length > 1) return groups.every((group) => group.length >= 4);
   return CARD_START.test(digits);
@@ -496,7 +496,7 @@ export class Redactor {
   private readonly rules: readonly Rule[];
   private readonly numberByValue: Map<string, number> = new Map<string, number>();
   private readonly lastNumberByKind: Map<string, number> = new Map<string, number>();
-  private readonly replacementCounts: Counts = {};
+  private readonly replacementCounts: RedactionCounts = {};
 
   constructor(context: RedactContext = {}) {
     this.rules = [
@@ -508,7 +508,7 @@ export class Redactor {
     ];
   }
 
-  get counts(): Counts {
+  get counts(): RedactionCounts {
     return { ...this.replacementCounts };
   }
 
@@ -556,7 +556,7 @@ export class Redactor {
 export function redact(
   text: string,
   context: RedactContext = {},
-): { text: string; counts: Counts } {
+): { text: string; counts: RedactionCounts } {
   const redactor = new Redactor(context);
   const redacted = redactor.redact(text);
   return { text: redacted, counts: redactor.counts };

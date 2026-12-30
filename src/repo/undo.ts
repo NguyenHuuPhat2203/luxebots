@@ -43,7 +43,7 @@ const MTIME_SETTLE_MS = 2000;
 const MAX_LINE_PAIRS = 25_000_000;
 const CONTEXT_LINES = 3;
 
-export class Undo {
+export class TaskUndo {
   private readonly folder: string;
   private readonly cwd: string;
   private readonly manifest: CachedJsonFile<Manifest>;

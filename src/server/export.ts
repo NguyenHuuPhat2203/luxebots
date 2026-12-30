@@ -1,7 +1,7 @@
 import { clipText } from "../brains/brain.ts";
 import type { ChannelMessage } from "../core/wire.ts";
 import { decimals, isoDate, isoSeconds } from "../std/compat.ts";
-import type { Counts, Redactor } from "../std/redact.ts";
+import type { RedactionCounts, Redactor } from "../std/redact.ts";
 
 export const FORMATS = ["md", "html"] as const;
 export type Format = (typeof FORMATS)[number];
@@ -205,7 +205,7 @@ function slug(title: string): string {
   return plain === "" ? "chat" : plain;
 }
 
-function countsLine(counts: Counts, options: { isRaw: boolean }): string {
+function countsLine(counts: RedactionCounts, options: { isRaw: boolean }): string {
   if (options.isRaw) return "off";
   const parts: string[] = Object.entries(counts).map(([kind, count]) => `${kind}=${count}`);
   return parts.length === 0 ? "nothing found" : parts.join(" ");

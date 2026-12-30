@@ -4,7 +4,7 @@ import type { Attachment, Toolkit } from "../../core/domain.ts";
 import type { Secrets } from "../../core/secrets.ts";
 import type { BotStatus, SlipMessage } from "../../core/wire.ts";
 import { isAbort, sleep } from "../../std/aio.ts";
-import { errorText, isOSError, splitForMessages } from "../../std/compat.ts";
+import { errorText, isSystemFailure, splitForMessages } from "../../std/compat.ts";
 import { secretRefusal } from "../commands/table.ts";
 import { labelOf, type Verb, verbs } from "../lines.ts";
 import { type Project, type SteerResult, steer } from "../project.ts";
@@ -32,7 +32,7 @@ import { type HeldSlip, SlipBook } from "./slip_book.ts";
 
 interface Incoming<Id extends string | number> {
   user: Id;
-  who: string;
+  senderName: string;
   chat: string;
   text: string;
   images: () => Promise<Attachment[]>;
@@ -139,7 +139,7 @@ export abstract class ChatBridge<Id extends string | number> {
   readonly label: string;
   protected readonly prefix: string;
   private readonly failures: FailureLog = new FailureLog();
-  protected readonly book: SlipBook;
+  protected readonly slipBook: SlipBook;
   private readonly pendingRejects = new Map<string, PendingReject>();
 
   protected constructor(
@@ -159,10 +159,10 @@ export abstract class ChatBridge<Id extends string | number> {
     this.prefix = `${name}:`;
     this.botFile = new BotFile(path.join(root, `${name}.json`), (): void => hub.changed());
     this.access = new BotAccess(this.botFile, hub);
-    this.book = new SlipBook(this.botFile, hub, (key: string): void => this.slipGone(key));
+    this.slipBook = new SlipBook(this.botFile, hub, (key: string): void => this.slipGone(key));
     this.outbox = new Outbox(this.routing(), this.sendSide());
     this.commands = new ChatCommands(hub, {
-      hello: (): string | null => this.hello,
+      hello: (): string | null => this.startGreeting,
       stop: (chat: string): boolean => this.stop(chat),
       speak: (project: Project, chat: string, text: string): Promise<void> =>
         this.tellDeveloper(project, chat, text, {}),
@@ -179,7 +179,7 @@ export abstract class ChatBridge<Id extends string | number> {
     return {
       tokenWords: (): number => this.tokenWords,
       connect: (token: string): Promise<{ name: string; link: string }> => this.connect(token),
-      drop: (): void => this.drop(),
+      drop: (): void => this.forgetClient(),
       tokenValues: (token: string): Record<string, string> => this.tokenValues(token),
       clearFailure: (): void => this.failures.clearAll(),
     };
@@ -188,8 +188,8 @@ export abstract class ChatBridge<Id extends string | number> {
   private viewSide(): BotView {
     return {
       workChannels: (): WorkChannels | null => this.workChannels,
-      reach: (): string => this.reach,
-      noBot: (): string => this.noBot,
+      reach: (): string => this.reachSteps,
+      noBot: (): string => this.noBotHelp,
       connected: (): boolean => this.connected,
       error: (): string => this.error,
     };
@@ -200,7 +200,7 @@ export abstract class ChatBridge<Id extends string | number> {
       company: (): boolean => this.company,
       parseUser: (text: string): Id | null => this.parseUser(text),
       mappedUser: (id: Id): Account | null => this.mappedUser(id),
-      serverUser: (name: string): Account | null => this.hub.user?.(name) ?? null,
+      serverUser: (name: string): Account | null => this.hub.serverUser?.(name) ?? null,
       sendText: (chat: string, text: string): Promise<void> => this.sendText(chat, text),
       fail: (kind: FailureKind, text: string): void => this.fail(kind, text),
     };
@@ -209,7 +209,7 @@ export abstract class ChatBridge<Id extends string | number> {
   private routing(): OutboxRouting {
     return {
       prefix: this.prefix,
-      book: this.book,
+      book: this.slipBook,
       projects: (): Iterable<Project> => this.hub.projects(),
       reporting: (): boolean => this.botFile.reports && this.connected,
       reportChat: async (): Promise<string | null> => {
@@ -217,7 +217,7 @@ export abstract class ChatBridge<Id extends string | number> {
         return owner === null ? null : await this.reportChat(owner);
       },
       connected: (): boolean => this.connected,
-      sending: (): boolean => this.connected && this.botFile.on,
+      sending: (): boolean => this.connected && this.botFile.isOn,
       mine: (chat: string, project: Project): boolean =>
         !this.company || this.access.chatBelongsTo(chat, project.user),
       decided: (chat: string, project: Project, channel: string, key: string): void =>
@@ -238,7 +238,8 @@ export abstract class ChatBridge<Id extends string | number> {
       fail: (kind: FailureKind, text: string): void => this.fail(kind, text),
       split: (text: string): string[] => this.split(text),
       sendText: (chat: string, text: string): Promise<void> => this.sendText(chat, text),
-      writing: (chat: string, preview: TailPreview): Promise<void> => this.writing(chat, preview),
+      writing: (chat: string, preview: TailPreview): Promise<void> =>
+        this.showRunningTail(chat, preview),
       sendSlip: (chat: string, parts: string[], key: string, ask: SlipMessage): Promise<void> =>
         this.sendSlip(chat, parts, key, slipButtons(ask, key)),
       slipMeta: (key: string): SavedSlip["posted"] => this.slipMeta(key),
@@ -265,11 +266,11 @@ export abstract class ChatBridge<Id extends string | number> {
     this.failures.record(kind, text);
   }
 
-  protected note(kind: FailureKind, text: string): void {
+  protected recordRetryFailure(kind: FailureKind, text: string): void {
     this.failures.recordUnlessOtherKindShows(kind, text);
   }
 
-  protected clear(kind: FailureKind): void {
+  protected clearFailure(kind: FailureKind): void {
     this.failures.clear(kind);
   }
 
@@ -309,16 +310,16 @@ export abstract class ChatBridge<Id extends string | number> {
     return this.outbox.running(chat);
   }
 
-  protected abstract readonly noBot: string;
-  protected abstract readonly hello: string | null;
+  protected abstract readonly noBotHelp: string;
+  protected abstract readonly startGreeting: string | null;
   protected abstract get connected(): boolean;
   protected abstract serve(signal: AbortSignal): Promise<void>;
   protected abstract sendText(chat: string, text: string): Promise<void>;
   protected split(text: string): string[] {
-    return splitForMessages(text, this.limit);
+    return splitForMessages(text, this.maxMessageChars);
   }
-  protected abstract readonly limit: number;
-  protected abstract writing(chat: string, preview: TailPreview): Promise<void>;
+  protected abstract readonly maxMessageChars: number;
+  protected abstract showRunningTail(chat: string, preview: TailPreview): Promise<void>;
   protected abstract sendSlip(
     chat: string,
     parts: string[],
@@ -331,11 +332,11 @@ export abstract class ChatBridge<Id extends string | number> {
   protected abstract reportChat(user: Id): string | Promise<string>;
   protected abstract parseUser(text: string): Id | null;
   protected abstract connect(token: string): Promise<{ name: string; link: string }>;
-  protected abstract drop(): void;
+  protected abstract forgetClient(): void;
   protected readonly tokenWords: number = 1;
   protected readonly workChannels: WorkChannels | null = null;
 
-  protected get reach(): string {
+  protected get reachSteps(): string {
     return "";
   }
 
@@ -351,7 +352,7 @@ export abstract class ChatBridge<Id extends string | number> {
     try {
       return await findLink();
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
       return "";
     }
   }
@@ -373,7 +374,7 @@ export abstract class ChatBridge<Id extends string | number> {
   protected async holdSessions(signal: AbortSignal, source: SessionSource): Promise<void> {
     while (!signal.aborted) {
       const client: object | null = source.client();
-      if (client === null || !this.botFile.on) {
+      if (client === null || !this.botFile.isOn) {
         source.onOff?.();
         await sleep(this.offRetryMs, signal);
         continue;
@@ -393,22 +394,22 @@ export abstract class ChatBridge<Id extends string | number> {
     client: object,
     source: SessionSource,
   ): Promise<{ session: BotSession; wasEnded: boolean }> {
-    this.clear("gateway");
+    this.clearFailure("gateway");
     const end = new AbortController();
     const abort = (): void => end.abort();
     signal.addEventListener("abort", abort);
     const session: BotSession = source.open();
     const watch: NodeJS.Timeout = setInterval(() => {
-      if (source.client() !== client || !this.botFile.on) end.abort();
-      if (session.error) this.note("gateway", session.error);
-      else this.clear("gateway");
+      if (source.client() !== client || !this.botFile.isOn) end.abort();
+      if (session.error) this.recordRetryFailure("gateway", session.error);
+      else this.clearFailure("gateway");
     }, this.watchIntervalMs);
     try {
       await session.run(end.signal);
     } finally {
       clearInterval(watch);
       signal.removeEventListener("abort", abort);
-      this.clear("gateway");
+      this.clearFailure("gateway");
     }
     return { session, wasEnded: end.signal.aborted };
   }
@@ -428,7 +429,7 @@ export abstract class ChatBridge<Id extends string | number> {
     if (isMember) this.pendingRejects.delete(incoming.chat);
     const text: string = incoming.text.trim();
     const imagesOfTextless: Attachment[] | null = text ? null : await incoming.images();
-    const project: Project = this.hub.current(account?.name);
+    const project: Project = this.hub.currentProject(account?.name);
     this.startPumps();
     if (imagesOfTextless?.length === 0) {
       await project.channels.notify(incoming.chat, "luxebots reads text and photos only");
@@ -459,7 +460,7 @@ export abstract class ChatBridge<Id extends string | number> {
     }
     if (await this.rejectWithReason(incoming.chat, text)) return;
     const images: Attachment[] = imagesOfTextless ?? (await incoming.images());
-    const spoken: string = incoming.seat ? `${incoming.who}: ${text}` : text;
+    const spoken: string = incoming.seat ? `${incoming.senderName}: ${text}` : text;
     await this.tellDeveloper(project, incoming.chat, spoken, { images, seat });
   }
 
@@ -492,13 +493,13 @@ export abstract class ChatBridge<Id extends string | number> {
       await project.channels.notify(chat, "not logged in: type /login in the web UI");
       return;
     }
-    const kit: Toolkit | undefined = this.hub.nothing;
+    const kit: Toolkit | undefined = this.hub.noToolsKit;
     const sent: SteerResult = steer(project, chat, text, {
       images: options.images ?? [],
       seat: options.seat,
       ...(kit ? { kit } : {}),
     });
-    if (!sent.told) this.out(chat, project.repo).turn = sent.turn;
+    if (!sent.told) this.outboxOf(chat, project.repo).turn = sent.turn;
   }
 
   protected secretRefusalFor(text: string): string | null {
@@ -507,9 +508,9 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   private async admitSender(incoming: Incoming<Id>): Promise<boolean> {
-    const seen: "in" | "asked" | "quiet" = this.botFile.knock(
+    const seen: "in" | "asked" | "quiet" = this.botFile.admitOrRequest(
       incoming.user,
-      incoming.who,
+      incoming.senderName,
       incoming.text,
       incoming.chat,
     );
@@ -540,20 +541,20 @@ export abstract class ChatBridge<Id extends string | number> {
   }
 
   protected async answerHeldSlip(key: string, answer: SlipAnswer): Promise<boolean> {
-    const held: HeldSlip | undefined = this.book.take(key);
+    const held: HeldSlip | undefined = this.slipBook.take(key);
     if (held === undefined) return false;
     await decide(held.project, held.chat, held.ask, answer.verb, answer.reason ?? "");
     return true;
   }
 
   protected isOtherUsersSlip(user: Id, key: string): boolean {
-    const held: HeldSlip | undefined = this.book.peek(key);
+    const held: HeldSlip | undefined = this.slipBook.peek(key);
     return held !== undefined && !this.access.canAnswerSlip(user, held.project);
   }
 
   protected slipGone(_key: string): void {}
 
-  protected out(chat: string, root?: string): ChatOutbox {
+  protected outboxOf(chat: string, root?: string): ChatOutbox {
     return this.outbox.out(chat, root);
   }
 

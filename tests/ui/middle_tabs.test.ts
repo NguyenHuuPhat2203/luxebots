@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  after,
   CHAT,
   fileTab,
-  keep,
+  keepTab,
   moved,
   names,
   openFigure,
@@ -13,6 +12,7 @@ import {
   readTabs,
   renamed,
   type Tab,
+  tabAfterClosing,
 } from "../../ui/src/middle_tabs.ts";
 
 const page = (id: string, url: string, title?: string): Tab => ({ kind: "web", id, url, title });
@@ -31,7 +31,7 @@ test("test_a_file_looked_at_gives_its_tab_to_the_next_one_until_it_is_kept", () 
     "(src/b.ts)",
     "The tabs as the strip has them: a file only looked at in brackets.",
   );
-  tabs = keep(tabs, fileTab("src/b.ts"));
+  tabs = keepTab(tabs, fileTab("src/b.ts"));
   tabs = openFile([...tabs, page("w", "http://localhost:1/")], "c.ts", true);
   assert.equal(
     show(tabs),
@@ -63,7 +63,7 @@ test("test_a_file_looked_at_gives_its_tab_to_the_next_one_until_it_is_kept", () 
       .at(-1),
     "e.ts",
   );
-  assert.equal(show(keep(tabs, "w")), show(tabs), "a page is always kept");
+  assert.equal(show(keepTab(tabs, "w")), show(tabs), "a page is always kept");
 });
 
 test("test_closing_shows_the_next_tab_and_two_files_of_one_name_say_their_folder", () => {
@@ -71,9 +71,9 @@ test("test_closing_shows_the_next_tab_and_two_files_of_one_name_say_their_folder
     (now, f) => openFile(now, f, false),
     [],
   );
-  assert.equal(after(tabs, tabs[0].id), tabs[1].id);
-  assert.equal(after(tabs, tabs[2].id), tabs[1].id);
-  assert.equal(after(tabs.slice(0, 1), tabs[0].id), CHAT);
+  assert.equal(tabAfterClosing(tabs, tabs[0].id), tabs[1].id);
+  assert.equal(tabAfterClosing(tabs, tabs[2].id), tabs[1].id);
+  assert.equal(tabAfterClosing(tabs.slice(0, 1), tabs[0].id), CHAT);
   const all = [...tabs, page("1", "http://localhost:5173/a"), page("2", ""), page("3", "", "Shop")];
   assert.deepEqual(
     names(all).map((n) => [n.name, n.folder]),

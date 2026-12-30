@@ -262,14 +262,14 @@ export class RouterAgent extends Agent<RoutingDecision> {
   }
 }
 
-export interface Verdict {
+export interface WatchdogVerdict {
   readonly severity: "none" | WatchSeverity;
   readonly note: string;
 }
 
 const SEVERITIES = ["none", "nit", "concern", "blocker"] as const;
 
-export class WatchdogAgent extends Agent<Verdict> {
+export class WatchdogAgent extends Agent<WatchdogVerdict> {
   protected override readonly claudeCode = false;
   protected override readonly outputSchema = schema({
     severity: { type: "string", enum: [...SEVERITIES] },
@@ -286,8 +286,8 @@ export class WatchdogAgent extends Agent<Verdict> {
     });
   }
 
-  parse(result: BrainResult): Verdict {
-    const answer = result.structured as Partial<Record<keyof Verdict, unknown>> | null;
+  parse(result: BrainResult): WatchdogVerdict {
+    const answer = result.structured as Partial<Record<keyof WatchdogVerdict, unknown>> | null;
     const severity = SEVERITIES.find((known) => known === answer?.severity) ?? "none";
     const note = typeof answer?.note === "string" ? answer.note.trim() : "";
     return { severity, note };

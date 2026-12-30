@@ -16,10 +16,10 @@ import {
   type CommandCall,
   type CommandHandler,
   type Part,
-  partition,
   refuse,
   reply,
   type Say,
+  splitFirstWord,
 } from "./part.ts";
 
 type Verdict = "approve" | "reject";
@@ -59,7 +59,7 @@ function slipAnswer({ approved, reason, call }: SlipCommand): SlipAnswer {
 function isRedoUnderAskOnly({ host, call, approved }: SlipCommand, key: string): boolean {
   return (
     !approved &&
-    call.kit?.readonly === true &&
+    call.kit?.lendsNoWriters === true &&
     !host.orch.remote &&
     kindOf(host, call.chat, key) === "change"
   );
@@ -74,7 +74,7 @@ async function answerSlipByKey(command: SlipCommand, key: string): Promise<boole
 async function answerGate(command: SlipCommand): Promise<boolean> {
   const { host, call, first, isNamed, waiting } = command;
   const { orch } = host;
-  if (call.kit?.readonly && !orch.remote) return refuse(call.say, ASK_ONLY);
+  if (call.kit?.lendsNoWriters && !orch.remote) return refuse(call.say, ASK_ONLY);
   const onlyWaiting = waiting.length === 1 ? waiting[0] : "";
   const featureId = isNamed ? first : onlyWaiting;
   if (!featureId) {
@@ -99,7 +99,7 @@ function parseSlipCommand(
 ): SlipCommand {
   const { orch } = host;
   const approved = verdict === "approve";
-  const [first, rest] = partition(argument);
+  const [first, rest] = splitFirstWord(argument);
   const open = asking(host, call.chat);
   const slip = open.tool ?? open.change;
   const waiting = (orch.flowsOn ? orch.chatFeatures(call.chat) : [])
@@ -138,9 +138,9 @@ async function listFlows({ host, say }: FlowCommand): Promise<boolean> {
 async function startFlow(argument: string, command: FlowCommand): Promise<boolean> {
   const { host, chat, kit, say } = command;
   if (!host.orch.flowsOn) return refuse(say, FLOWS_OFF);
-  const [name, rest] = partition(argument);
+  const [name, rest] = splitFirstWord(argument);
   if (!name) return listFlows(command);
-  if (kit?.readonly) return refuse(say, ASK_ONLY);
+  if (kit?.lendsNoWriters) return refuse(say, ASK_ONLY);
   const request = rest.trim();
   if (!request) return refuse(say, "usage: /flow | /flow <name> <request>");
   const featureId = await host.orch.startFeature(request, {
@@ -164,7 +164,7 @@ async function retryFeature(
     .chatFeatures(chat)
     .filter((feature) => feature.state === State.HALTED || feature.state === State.SHIP_FAILED)
     .map((feature) => feature.id);
-  const [named, what] = partition(argument);
+  const [named, what] = splitFirstWord(argument);
   const onlyStopped = stopped.length === 1 ? stopped[0] : "";
   const featureId = named || onlyStopped;
   if (!featureId) {
@@ -182,7 +182,7 @@ async function fixFeature(
   argument: string,
   { say }: CommandCall,
 ): Promise<boolean> {
-  const [featureId, what] = partition(argument);
+  const [featureId, what] = splitFirstWord(argument);
   if (!featureId) return refuse(say, "usage: /fix <feature> [<what to fix>]");
   await host.orch.fix(featureId, what.trim());
   return reply(say, `feature ${featureId}: fix round started`);
@@ -193,7 +193,7 @@ async function markUrgent(
   argument: string,
   { say }: CommandCall,
 ): Promise<boolean> {
-  const [featureId, word] = partition(argument);
+  const [featureId, word] = splitFirstWord(argument);
   const isOff = word.trim() === "off";
   if (!featureId || (word.trim() !== "" && !isOff))
     return refuse(say, "usage: /urgent <feature> [off]");
@@ -206,7 +206,7 @@ async function cancelFeature(
   argument: string,
   { say }: CommandCall,
 ): Promise<boolean> {
-  const [featureId, why] = partition(argument);
+  const [featureId, why] = splitFirstWord(argument);
   if (!featureId) return refuse(say, "usage: /cancel <feature> [<why>]");
   await host.orch.cancel(featureId, why.trim());
   return reply(say, `feature ${featureId} cancelled`);
@@ -243,7 +243,7 @@ export function featureCommands(
     "/cancel": onFeature(cancelFeature),
     "/delete": whenFlowsOn(async (argument: string, { say }: CommandCall): Promise<boolean> => {
       if (!argument) return refuse(say, "usage: /delete <feature id>");
-      const isRestarted = await host.orch.restart(argument);
+      const isRestarted = await host.orch.startAnew(argument);
       context.clear(argument);
       reset(argument);
       return reply(say, `${argument}: ${isRestarted ? "wiped and restarted, cost 0" : "wiped"}`);

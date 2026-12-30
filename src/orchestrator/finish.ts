@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Role } from "../core/domain.ts";
 import { projectDir } from "../core/home.ts";
-import { errorText, isOSError, relativeTo, resolveReal } from "../std/compat.ts";
+import { errorText, isSystemFailure, relativeTo, resolveReal } from "../std/compat.ts";
 import { PATH, record } from "./record.ts";
 import { FEATURE_ID } from "./ship.ts";
 import type { Feature, Limits } from "./state.ts";
@@ -39,7 +39,7 @@ export class Finish {
       mkdirSync(path.dirname(fullPath), { recursive: true });
       writeFileSync(fullPath, record(feature, limits), "utf-8");
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
       await notify(feature.id, `record not written: ${errorText(error)}`);
       return;
     }

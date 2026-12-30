@@ -18,7 +18,7 @@ import {
 } from "../src/core/domain.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { lobbyDeps, newLobby, personalApp, tmpDir } from "./support/helpers.ts";
+import { lobbyDependencies, newLobby, personalApp, temporaryFolder } from "./support/helpers.ts";
 
 const CHAT = "web:wd";
 const ROUTE: Record<string, string | boolean> = {
@@ -139,9 +139,9 @@ function setup(isOn: boolean): Scenario {
   const brain = new Scene();
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const deps = lobbyDeps();
+  const deps = lobbyDependencies();
   deps.settings.setWatchdog(isOn ? "haiku" : null);
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDeps());
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
   const traced: TraceEvent[] = [];
   const approvals = new Approvals(human);
   const steering = new Steering(human, approvals);
@@ -149,7 +149,7 @@ function setup(isOn: boolean): Scenario {
     ...deps,
     steering,
     approvals,
-    cwd: tmpDir(),
+    cwd: temporaryFolder(),
     onTrace: (_chat: string, _role: string, event: TraceEvent): void => void traced.push(event),
   });
   const run = async (options: { seat?: "guest" } = {}): Promise<void> => {
@@ -341,7 +341,7 @@ test("test_the_watchdog_is_off_by_default_and_the_setting_turns_it_on_with_a_mod
   })();
 
   await (async function settingsWatchdogTurnsItOnWithAModelAndBackOff(): Promise<void> {
-    const { project } = personalApp(tmpDir(), new FakeBrain());
+    const { project } = personalApp(temporaryFolder(), new FakeBrain());
     const typed = async (text: string): Promise<string> => {
       const out: string[] = [];
       await project.commands.run(text, {
@@ -420,7 +420,7 @@ test("test_a_review_that_ends_late_fails_costs_or_is_a_guests_is_dropped_charged
   })();
 
   await (async function aBlockerIsADatedLineOfTheChatTheBellCanList(): Promise<void> {
-    const { project } = personalApp(tmpDir(), new FakeBrain());
+    const { project } = personalApp(temporaryFolder(), new FakeBrain());
     const queue = project.channels.subscribe();
     project.channels.watchdog(CHAT, "blocker", "stop");
     const msg = await queue.get();

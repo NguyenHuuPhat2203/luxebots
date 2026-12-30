@@ -13,7 +13,13 @@ import type { ChatBridge } from "../src/server/chat_apps/chat_bridge.ts";
 import type { Project } from "../src/server/project.ts";
 import { sleep } from "../src/std/aio.ts";
 import type { Json } from "../src/std/compat.ts";
-import { companyApp, FakeAuth, personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import {
+  companyApp,
+  FakeAuth,
+  personalApp,
+  startServer,
+  temporaryFolder,
+} from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const ROUTE = {
@@ -57,7 +63,7 @@ const PASS = { findings: [], unverified: [], summary: "correct", verified: [] };
 const result = (sessionId: string, text: string, structured?: Json, costUsd = 0): BrainResult =>
   newBrainResult({ sessionId, text, structured: structured ?? null, costUsd });
 
-const realDir = (): string => realpathSync.native(tmpDir());
+const realDir = (): string => realpathSync.native(temporaryFolder());
 
 const post = (
   url: string,
@@ -76,7 +82,7 @@ async function developerRequest(extra: Record<string, unknown>): Promise<BrainRe
     newBrainResult({ sessionId: "s-route", text: "", structured: ROUTE }),
     newBrainResult({ sessionId: "s-dev", text: "sure" }),
   );
-  const { app, project } = personalApp(realpathSync.native(tmpDir()), brain);
+  const { app, project } = personalApp(realpathSync.native(temporaryFolder()), brain);
   const server = await startServer(app);
   try {
     const response = await fetch(`${server.url}/api/lobby`, {
@@ -97,7 +103,7 @@ async function developerEffort(effort: unknown): Promise<string> {
 }
 
 async function personalServer(): Promise<PersonalServer> {
-  const { app, project } = personalApp(realpathSync.native(tmpDir()), new FakeBrain());
+  const { app, project } = personalApp(realpathSync.native(temporaryFolder()), new FakeBrain());
   const server = await startServer(app);
   return { project, server };
 }
@@ -260,7 +266,7 @@ async function aBotThatDiesLeavesItsErrorInTheLog(): Promise<void> {
   } as unknown as ChatBridge<number>;
   const idles = { name: "discord", run: async () => {} } as unknown as ChatBridge<string>;
   const logged = mock.method(console, "error", () => {});
-  const { app } = personalApp(tmpDir(), brain, {
+  const { app } = personalApp(temporaryFolder(), brain, {
     inbox: (note: ConstructorParameters<typeof Inbox>[2]): Inbox =>
       new Inbox(homeDir(), brain, note),
     bots: (): ChatBridge<string | number>[] => [dies, idles],
@@ -304,7 +310,7 @@ test("test_a_bot_or_a_clock_job_that_throws_leaves_its_error_and_does_not_stop_t
 
 async function aFolderTypedInTheWebPickerMustBeAFullPathAndMayKeepItsQuotes(): Promise<void> {
   freshHome();
-  const folder = realpathSync.native(tmpDir());
+  const folder = realpathSync.native(temporaryFolder());
   const other = path.join(folder, "other repo");
   mkdirSync(other);
   const { app } = personalApp(folder, new FakeBrain());
@@ -326,11 +332,11 @@ async function aFolderTypedInTheWebPickerMustBeAFullPathAndMayKeepItsQuotes(): P
     const pasted = await pick(` "${other}" `);
     assert.equal(pasted.status, 200);
     const status = (await (await fetch(`${server.url}/api/status`)).json()) as {
-      repo: string;
-      repos: string[];
+      project: string;
+      projects: string[];
     };
-    assert.equal(status.repo, other);
-    assert.ok(status.repos.includes(other), "offered by the picker from now on");
+    assert.equal(status.project, other);
+    assert.ok(status.projects.includes(other), "offered by the picker from now on");
   } finally {
     await server.close();
   }
@@ -340,7 +346,7 @@ async function aPersonalAppRefusesAHostThatIsNotThisMachineAndACompanyAppDoesNot
   freshHome();
   const { app } = personalApp(realDir(), new FakeBrain());
   const server = await startServer(app);
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   const key = users.add("alice");
   const company = await startServer(companyApp(users).app);
   const send = (
@@ -517,7 +523,7 @@ test("test_a_new_task_goes_to_who_the_human_picked_and_its_project_says_how_many
   mkdirSync(gone);
   const brain = new FakeBrain(result("s-route", "", ROUTE), result("s-ba", "", SPEC, 0.1));
   const { app, project, projects } = personalApp(folder, brain, { repo: folder });
-  projects.for("", gone);
+  projects.projectOf("", gone);
   const server = await startServer(app);
   try {
     const task = (mode: unknown): Promise<Response> =>
@@ -525,7 +531,7 @@ test("test_a_new_task_goes_to_who_the_human_picked_and_its_project_says_how_many
     assert.equal((await task("both")).status, 400);
     const team = async (): Promise<boolean> => {
       const response = await fetch(`${server.url}/api/status`);
-      return ((await response.json()) as { flows: boolean }).flows;
+      return ((await response.json()) as { isTeamEnabled: boolean }).isTeamEnabled;
     };
     project.settings.setFlows(false);
     assert.equal(await team(), false);
@@ -549,7 +555,7 @@ test("test_a_new_task_goes_to_who_the_human_picked_and_its_project_says_how_many
     const rows = await (await fetch(`${server.url}/api/projects`)).json();
     assert.deepEqual(
       rows,
-      [{ repo: project.repo, waiting: 1, removable: false }],
+      [{ project: project.repo, waiting: 1, removable: false }],
       "a folder that is gone is not listed",
     );
   } finally {
@@ -558,11 +564,11 @@ test("test_a_new_task_goes_to_who_the_human_picked_and_its_project_says_how_many
 });
 
 test("test_only_a_server_the_desktop_app_runs_tells_a_browser_that_it_is_a_chat_channel", async () => {
-  const users = new Users(path.join(tmpDir(), "users.json"));
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
   const headers = { authorization: `Bearer ${users.add("alice")}` };
   for (const [app, said] of [
-    [personalApp(tmpDir(), new FakeBrain(), { app: true }).app, true],
-    [personalApp(tmpDir(), new FakeBrain()).app, false],
+    [personalApp(temporaryFolder(), new FakeBrain(), { app: true }).app, true],
+    [personalApp(temporaryFolder(), new FakeBrain()).app, false],
     [companyApp(users).app, false],
   ] as const) {
     const server = await startServer(app);
@@ -570,7 +576,7 @@ test("test_only_a_server_the_desktop_app_runs_tells_a_browser_that_it_is_a_chat_
       const status = (await (
         await fetch(`${server.url}/api/status`, { headers })
       ).json()) as StatusBody;
-      assert.equal(status.app, said);
+      assert.equal(status.isDesktopApp, said);
     } finally {
       await server.close();
     }

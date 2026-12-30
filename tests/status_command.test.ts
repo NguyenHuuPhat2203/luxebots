@@ -9,19 +9,25 @@ import { FakeChatHumans } from "../src/chat/humans.ts";
 import { newBrainResult } from "../src/core/domain.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import { Inbox } from "../src/mail/inbox.ts";
-import { type By, type Decision, Feature, type Gate, State } from "../src/orchestrator/state.ts";
+import {
+  type Decision,
+  type DecisionSource,
+  Feature,
+  type Gate,
+  State,
+} from "../src/orchestrator/state.ts";
 import { Retro } from "../src/reports/retro.ts";
-import { compute, render, scorecard } from "../src/reports/stats.ts";
+import { computeScorecard, renderScorecard, scorecard } from "../src/reports/stats.ts";
 import { fakeCli } from "./support/fake_cli.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
-const dec = (gate: Gate, approved: boolean, by: By = "human"): Decision => ({
+const dec = (gate: Gate, approved: boolean, by: DecisionSource = "human"): Decision => ({
   gate,
   taskId: null,
   approved,
   reason: "",
-  by,
+  passedBy: by,
 });
 
 test("test_the_stats_card_matches_the_stats_text_and_median_minutes_survive_the_hours_round_trip", () => {
@@ -44,8 +50,8 @@ test("test_the_stats_card_matches_the_stats_text_and_median_minutes_survive_the_
       ["a", [wed, wed + 1800]],
       ["b", [wed + 7 * 86400, wed + 7 * 86400]],
     ]);
-    assert.equal(compute([], spans), null);
-    const card = compute([deployed, planning], spans);
+    assert.equal(computeScorecard([], spans), null);
+    const card = computeScorecard([deployed, planning], spans);
     assert.ok(card);
     assert.equal(card.features, 2);
     assert.equal(card.deployed, 1);
@@ -60,8 +66,8 @@ test("test_the_stats_card_matches_the_stats_text_and_median_minutes_survive_the_
     assert.deepEqual(card.failedChecks, [{ name: "tests", count: 1 }]);
     assert.equal(card.weeks.length, 2);
     assert.deepEqual(card.cache, null);
-    assert.equal(render(card), scorecard([deployed, planning], spans));
-    assert.equal(render(null), "stats: no feature yet");
+    assert.equal(renderScorecard(card), scorecard([deployed, planning], spans));
+    assert.equal(renderScorecard(null), "stats: no feature yet");
   }
   for (const [secs, text] of [
     [990, "16 min"],
@@ -85,7 +91,7 @@ test("test_status_lines_of_retro_inbox_and_api_key_name_no_secret", async () => 
     const rejectedAtSpec = (id: string): Feature =>
       new Feature(id, { decisions: [{ ...dec("spec", false), reason: `why ${id}` }] });
     const orch = { features: () => [rejectedAtSpec("f1"), rejectedAtSpec("f2")] };
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const retro = new Retro(
       orch as never,
       brain,
@@ -94,12 +100,12 @@ test("test_status_lines_of_retro_inbox_and_api_key_name_no_secret", async () => 
     );
     assert.deepEqual(retro.status(), []);
     await retro.report();
-    assert.deepEqual(retro.status(), [{ n: 1, ...pattern }]);
+    assert.deepEqual(retro.status(), [{ number: 1, ...pattern }]);
   }
   {
     freshHome();
     const url = "https://hooks.slack.com/services/T0/B0/secret";
-    const root = tmpDir();
+    const root = temporaryFolder();
     const mcp = { type: "http", url: "https://mcp.example/x" };
     const box = (owner: string, more: object): object => ({ client_id: "cid-77", owner, ...more });
     const mailboxes = {
@@ -107,7 +113,7 @@ test("test_status_lines_of_retro_inbox_and_api_key_name_no_secret", async () => 
       outlook: box("", { tenant_id: "tenant-77" }),
     };
     writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes, mcp }), "utf-8");
-    Secrets.in(root).setAll({
+    Secrets.inHome(root).setAll({
       "gmail.client_secret": "GOCSPX-hidden",
       "inbox.slack_webhook": url,
       "inbox.mcp_headers": JSON.stringify({ a: "tok" }),
@@ -127,7 +133,7 @@ test("test_status_lines_of_retro_inbox_and_api_key_name_no_secret", async () => 
   }
   {
     freshHome();
-    const auth = fakeCli({ out: "" }).auth(path.join(tmpDir(), "claude"));
+    const auth = fakeCli({ out: "" }).auth(path.join(temporaryFolder(), "claude"));
     assert.equal(auth.usingApiKey(), false);
     await auth.setApiKey("sk-ant-good");
     assert.equal(auth.usingApiKey(), true);

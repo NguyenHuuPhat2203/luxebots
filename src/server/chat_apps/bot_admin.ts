@@ -1,7 +1,7 @@
 import type { Secrets } from "../../core/secrets.ts";
 import type { BotStatus } from "../../core/wire.ts";
-import { errorText, isOSError } from "../../std/compat.ts";
-import { words } from "../commands/part.ts";
+import { errorText, isSystemFailure } from "../../std/compat.ts";
+import { splitWords } from "../commands/part.ts";
 import { APP_ARGS } from "../commands/table.ts";
 import type { AccessRequest, Account, BotFile } from "./bot_file.ts";
 
@@ -89,7 +89,7 @@ export class BotAdmin<Id extends string | number> {
     this.view = ports.view;
     this.people = ports.people;
     this.subcommands = { ...this.tokenCommands(), ...this.peopleCommands(), ...this.settings() };
-    for (const tokenName of tokenNames) secrets.on(tokenName, () => this.adopt());
+    for (const tokenName of tokenNames) secrets.onChange(tokenName, () => this.adopt());
   }
 
   private get company(): boolean {
@@ -135,7 +135,7 @@ export class BotAdmin<Id extends string | number> {
   }
 
   async command(arg: string): Promise<string> {
-    const [name, ...args] = words(arg);
+    const [name, ...args] = splitWords(arg);
     if (name === undefined) return this.overviewWithChannels();
     const subcommand: Subcommand | undefined = this.subcommands[name];
     const isTaken: boolean =
@@ -257,7 +257,7 @@ export class BotAdmin<Id extends string | number> {
     const waiting: string = names
       ? `; waiting: ${names}: /${this.name} allow <id> or ignore <id>`
       : "";
-    const line = `${this.label} @${file.name}: ${file.on ? "on" : "off"}, for ${allowed}; ${this.holderText()}; reports ${file.reports ? "on" : "off"}${waiting}${error}`;
+    const line = `${this.label} @${file.name}: ${file.isOn ? "on" : "off"}, for ${allowed}; ${this.holderText()}; reports ${file.reports ? "on" : "off"}${waiting}${error}`;
     const reach: string = this.view.reach();
     return file.allow.length === 0 && reach ? `${line}. To reach it: ${reach}` : line;
   }
@@ -282,7 +282,7 @@ export class BotAdmin<Id extends string | number> {
     try {
       bot = await this.tokens.connect(token);
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
       return `token refused: ${errorText(error)}`;
     }
     this.tokens.clearFailure();
@@ -366,11 +366,11 @@ export class BotAdmin<Id extends string | number> {
       connected: this.view.connected(),
       name: file.name,
       link: file.link,
-      on: file.on,
+      on: file.isOn,
       reports: file.reports,
       owner: file.owner === null ? "" : String(file.owner),
       error: this.view.error(),
-      ...file.rows(),
+      ...file.peopleView(),
       ...(this.company ? { users: { ...file.users } } : {}),
     };
   }

@@ -12,7 +12,7 @@ import {
 
 export type Sides = { left: number; top: number; right: number; bottom: number };
 
-export type Slice = { n: number; name: string; colours: (string | null)[] };
+export type Slice = { slot: number; name: string; colours: (string | null)[] };
 
 export type ChartPart =
   | {
@@ -73,13 +73,13 @@ function paperRule(
   if (reference === "paper")
     return {
       at: (pixel: number): number => (pixel - left) / width,
-      px: (value: unknown): number => left + Number(value) * width,
+      toPixel: (value: unknown): number => left + Number(value) * width,
       log: false,
     };
   if (reference === "paper-y")
     return {
       at: (pixel: number): number => 1 - (pixel - top) / height,
-      px: (value: unknown): number => top + (1 - Number(value)) * height,
+      toPixel: (value: unknown): number => top + (1 - Number(value)) * height,
       log: false,
     };
   return null;
@@ -93,7 +93,7 @@ function ruleOf(element: Drawn, reference: string): Rule | null {
   if (!/^[xy]\d*$/.test(reference) || !axis?.p2r) return null;
   return {
     at: (pixel: number): unknown => axis.p2r(pixel - axis._offset),
-    px: (value: unknown): number => axis.r2p(value) + axis._offset,
+    toPixel: (value: unknown): number => axis.r2p(value) + axis._offset,
     log: axis.type === "log",
   };
 }
@@ -136,7 +136,11 @@ export function sliceOf(element: Drawn, index: number, slot: number, name: unkno
   const colours: (string | null)[] = [];
   for (const piece of element.calcdata?.[index] ?? [])
     if (piece.i !== undefined) colours[piece.i] = piece.color ?? null;
-  return { n: slot, name: String(name), colours: Array.from(colours, (colour) => colour ?? null) };
+  return {
+    slot: slot,
+    name: String(name),
+    colours: Array.from(colours, (colour) => colour ?? null),
+  };
 }
 
 const holds = (rect: DOMRect, point: Px, margin = 0): boolean =>
@@ -196,7 +200,7 @@ function legendRowHit(element: Drawn, row: Element, rect: DOMRect): Hit | null {
     data?.trace?.type === "pie" && data.i !== undefined
       ? sliceOf(element, index, data.i, data.label)
       : null;
-  const colour: string | null = slice ? slice.colours[slice.n] : colourOf(element, index);
+  const colour: string | null = slice ? slice.colours[slice.slot] : colourOf(element, index);
   return {
     part: { k: "trace", i: index, colour, point: null, slice },
     sides: rect,

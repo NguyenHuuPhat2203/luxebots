@@ -27,29 +27,29 @@ const SHORTEST_FREEHAND_POINTS = 3;
 const ARROW_BARB_LINE_WIDTHS = 5;
 const ARROW_BARB_ANGLE = 0.5;
 
-const longestSide = (size: Size): number => Math.max(size.w, size.h);
+const longestSide = (size: Size): number => Math.max(size.width, size.height);
 export const lineOf = (size: Size): number => longestSide(size) / LINE_WIDTHS_PER_SIDE;
 export const fontOf = (size: Size): number => longestSide(size) / FONT_SIZES_PER_SIDE;
 
-export function begun(pen: Pen, spot: Spot): FigureMark {
+export function startMark(pen: Pen, spot: Spot): FigureMark {
   if (pen === "text") return { k: pen, c: RED, x: spot.x, y: spot.y, t: "Note" };
   if (pen === "pen") return { k: pen, c: RED, p: [[spot.x, spot.y]] };
   return { k: pen, c: RED, x: spot.x, y: spot.y, x2: spot.x, y2: spot.y };
 }
 
-export const grown = (mark: FigureMark, point: Spot): FigureMark => {
+export const extendMark = (mark: FigureMark, point: Spot): FigureMark => {
   if (mark.k === "pen") return { ...mark, p: [...mark.p, [point.x, point.y]] };
   return mark.k === "text" ? mark : { ...mark, x2: point.x, y2: point.y };
 };
 
-export const slight = (mark: FigureMark, size: Size): boolean => {
+export const isAccidentalMark = (mark: FigureMark, size: Size): boolean => {
   if (mark.k === "pen") return mark.p.length < SHORTEST_FREEHAND_POINTS;
   if (mark.k === "text") return false;
-  const length = Math.hypot((mark.x2 - mark.x) * size.w, (mark.y2 - mark.y) * size.h);
+  const length = Math.hypot((mark.x2 - mark.x) * size.width, (mark.y2 - mark.y) * size.height);
   return length < longestSide(size) / SLIGHT_LENGTHS_PER_SIDE;
 };
 
-export const shifted = (mark: FigureMark, offsetX: number, offsetY: number): FigureMark => {
+export const moveMark = (mark: FigureMark, offsetX: number, offsetY: number): FigureMark => {
   if (mark.k === "pen") return { ...mark, p: mark.p.map(([x, y]) => [x + offsetX, y + offsetY]) };
   if (mark.k === "text") return { ...mark, x: mark.x + offsetX, y: mark.y + offsetY };
   return {
@@ -92,12 +92,12 @@ function arrowPath({ x, y, x2, y2 }: Ends, lineWidth: number): string {
 export function pathOf(mark: FigureMark, size: Size): string {
   if (mark.k === "text") return "";
   if (mark.k === "pen")
-    return `M${mark.p.map(([x, y]) => pointText(x * size.w, y * size.h)).join("L")}`;
+    return `M${mark.p.map(([x, y]) => pointText(x * size.width, y * size.height)).join("L")}`;
   const ends: Ends = {
-    x: mark.x * size.w,
-    y: mark.y * size.h,
-    x2: mark.x2 * size.w,
-    y2: mark.y2 * size.h,
+    x: mark.x * size.width,
+    y: mark.y * size.height,
+    x2: mark.x2 * size.width,
+    y2: mark.y2 * size.height,
   };
   if (mark.k === "rect") return rectPath(ends);
   return mark.k === "oval" ? ovalPath(ends) : arrowPath(ends, lineOf(size));

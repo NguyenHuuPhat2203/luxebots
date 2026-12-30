@@ -11,7 +11,7 @@ import { BRIEF_HEAD, Caller, Memory, NOTHING_RECALLED, PENDING_HEAD } from "../s
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { lobbyDeps, newLobby, noWait, tmpDir } from "./support/helpers.ts";
+import { lobbyDependencies, newLobby, noWait, temporaryFolder } from "./support/helpers.ts";
 
 const SPEC = {
   title: "T",
@@ -63,7 +63,7 @@ function flow(tmp: string, brain: FakeBrain, file = "memory.db", store?: EventSt
     new InMemorySessionStore(),
     human,
     repos,
-    { ...lobbyDeps(), memory, sleep: noWait },
+    { ...lobbyDependencies(), memory, sleep: noWait },
   );
   return { orch, memory, human };
 }
@@ -75,10 +75,10 @@ const results = (...outputs: unknown[]): BrainResult[] =>
 
 test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
   const brain = new FakeBrain(...results(SPEC, ONE_TASK, CHANGE, PASS, PASS));
-  const { orch, memory: graph } = flow(tmpDir(), brain);
-  graph.harness.feature(FEATURE_A, "Old");
-  graph.harness.planned(FEATURE_A, [["api", "software-engineer", ["api.py"]]]);
-  graph.harness.decided(
+  const { orch, memory: graph } = flow(temporaryFolder(), brain);
+  graph.harness.recordFeature(FEATURE_A, "Old");
+  graph.harness.recordPlan(FEATURE_A, [["api", "software-engineer", ["api.py"]]]);
+  graph.harness.recordDecision(
     FEATURE_A,
     0,
     {
@@ -105,7 +105,7 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
     ["recall", "remember", "forget"],
   );
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     writeFileSync(path.join(tmp, "api.py"), "LIMIT = 10\n", "utf-8");
     const brain = new FakeBrain(...results(SPEC, ONE_TASK, CHANGE, CHANGE));
     const { orch, memory } = flow(tmp, brain);
@@ -118,13 +118,13 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
     assert.ok(memory.agents.recall(DEV, "", ["api.py"]).includes("rejected: wrong endpoint"));
   }
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const changed = { ...CHANGE, files: ["api.py"] };
     const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed, PASS, PASS));
     const { orch, memory, human } = flow(tmp, brain);
     writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
     memory.agents.remember(
-      new Caller("software-engineer", { feature: "F7", task: "api", gated: true }),
+      new Caller("software-engineer", { feature: "F7", task: "api", writesWaitForGate: true }),
       {
         text: "the client retries twice",
         kind: "project",
@@ -145,7 +145,7 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
 });
 
 test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old_gates_or_deleted_decisions", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const changed = { ...CHANGE, files: ["api.py"] };
   const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed, changed));
   const store = new EventStore(path.join(tmp, "events.db"));
@@ -164,11 +164,11 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
     second.memory.agents.recall(DEV, "wrong endpoint").includes("rejected: wrong endpoint"),
   );
 
-  await second.orch.restart("F6");
+  await second.orch.startAnew("F6");
   assert.equal(second.memory.agents.recall(DEV, "wrong endpoint"), NOTHING_RECALLED);
   await second.orch.waitIdle();
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const changed = { ...CHANGE, files: ["api.py"] };
     const brain = new FakeBrain(...results(SPEC, ONE_TASK, changed));
     const { orch, memory: graph } = flow(tmp, brain);
@@ -179,7 +179,11 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
     await orch.waitIdle();
 
     writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
-    const who = new Caller("software-engineer", { feature: "F8", task: "api", gated: true });
+    const who = new Caller("software-engineer", {
+      feature: "F8",
+      task: "api",
+      writesWaitForGate: true,
+    });
     assert.equal(
       graph.agents
         .remember(who, {
@@ -198,7 +202,7 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
     ]);
   }
   {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const changed = { ...CHANGE, files: ["api.py"] };
     const store = new EventStore(path.join(tmp, "events.db"));
     const { orch, memory } = flow(
@@ -218,7 +222,7 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
     const [fact] = queryRows(tmp, "SELECT id FROM fact WHERE text LIKE '%wrong endpoint%'").map(
       (r) => r[0],
     );
-    assert.equal(graph.human.rm(fact as number).text, `deleted #${fact}`);
+    assert.equal(graph.human.deleteFact(fact as number).text, `deleted #${fact}`);
     const again = flow(tmp, new FakeBrain(), "memory.db", store);
     assert.ok(!again.memory.fresh);
     again.orch.rememberAll();
@@ -243,17 +247,17 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
   );
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const graph = new Memory(path.join(tmpDir(), "memory.db"), null);
+  const graph = new Memory(path.join(temporaryFolder(), "memory.db"), null);
   const orch = new Orchestrator(
     new EventStore(),
     brain,
     sessions,
     human,
     {},
-    { ...lobbyDeps(), memory: graph },
+    { ...lobbyDependencies(), memory: graph },
   );
   const lobby = newLobby(orch, brain, sessions, human, {
-    ...lobbyDeps(),
+    ...lobbyDependencies(),
     memory: graph,
   });
   graph.agents.remember(new Caller("developer", { chat: "web:0" }), {

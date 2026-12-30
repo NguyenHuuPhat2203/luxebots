@@ -60,14 +60,19 @@ export const post = <T = Record<string, unknown>>(
   body: unknown,
 ): Promise<CallResult<T>> => request<T>(url, jsonInit("POST", body));
 
-export type DeliveryMode = { kind?: "steer" | "follow_up"; id?: string; about?: PdfSpot };
+export type DeliveryMode = { mode?: "steer" | "follow_up"; id?: string; about?: PdfSpot };
 
 type LobbyPick = { model: string; effort: string; mode?: Mode; place?: TaskLocation };
 
 type LobbyImage = { mediaType: string; data: string; name?: string };
 
 type LobbyRequest = LobbyPick &
-  DeliveryMode & { text: string; chat: string; images?: LobbyImage[] };
+  Omit<DeliveryMode, "mode"> & {
+    kind?: DeliveryMode["mode"];
+    text: string;
+    chat: string;
+    images?: LobbyImage[];
+  };
 
 const lobbyImage = ({ mediaType, data, name }: Pic): LobbyImage =>
   mediaType === PDF ? { mediaType, data, name } : { mediaType, data };
@@ -83,7 +88,7 @@ export const lobbyBody = (
   chat,
   ...pick,
   ...(images.length > 0 && { images: images.map(lobbyImage) }),
-  ...(delivery.kind && { kind: delivery.kind }),
+  ...(delivery.mode && { kind: delivery.mode }),
   ...(delivery.id && { id: delivery.id }),
   ...(delivery.about && { about: delivery.about }),
 });

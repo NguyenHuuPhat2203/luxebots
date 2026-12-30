@@ -15,9 +15,9 @@ import {
   BringUpStaging,
   Deploy,
   DropUndo,
-  type Event,
   EventKind,
   Feature,
+  type FeatureEvent,
   Gate,
   newEvent,
   newLimits,
@@ -74,7 +74,7 @@ function finished(
   output: Record<string, unknown>,
   taskId: string | null = null,
   cost = 1.0,
-): Event {
+): FeatureEvent {
   return newEvent(fid, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd: cost });
 }
 
@@ -83,7 +83,7 @@ function approved(
   gate: Gate,
   taskId: string | null = null,
   output: Record<string, unknown> | null = null,
-): Event {
+): FeatureEvent {
   const payload = { gate, taskId, ...(output ? { output } : {}) };
   return newEvent(fid, EventKind.APPROVED, payload);
 }
@@ -318,7 +318,7 @@ test("test_the_state_machine_halts_for_cost_declines_at_the_done_gate_and_refuse
     newEvent("F7", EventKind.REJECTED, { gate: "done", reason: "not today" }),
   );
   assert.equal(declined.state, State.DECLINED);
-  assert.equal(declined.halted, "not today");
+  assert.equal(declined.stopReason, "not today");
   assert.ok(said.kind === "notify" && said.text.includes("not today"));
 
   const noPlan = new Feature("F7");

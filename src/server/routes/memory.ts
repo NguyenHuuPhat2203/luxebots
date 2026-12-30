@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { memoryFiles } from "../../core/home.ts";
-import { hash, OUTSIDE } from "../../core/notes_journal.ts";
+import { CHANGED_OUTSIDE, noteHash } from "../../core/notes_journal.ts";
 import type { MemoryBody, NoteVersion } from "../../core/wire.ts";
 import type { WriteOutcome } from "../../memory/index.ts";
 import { readText } from "../../std/compat.ts";
@@ -15,7 +15,7 @@ import {
   sendJson,
 } from "../http.ts";
 import type { Project } from "../project.ts";
-import type { Server } from "../projects.ts";
+import type { AppContext } from "../projects.ts";
 
 type ProjectHandler = (project: Project, request: Req, response: ServerResponse) => Promise<void>;
 
@@ -33,13 +33,13 @@ function memoryNotes(repo: string): MemoryBody["files"] {
       name: path.basename(file),
       text,
       updated: statSync(file).mtimeMs / 1000,
-      hash: hash(text),
+      hash: noteHash(text),
     };
   });
 }
 
 async function memory(project: Project, _request: Req, response: ServerResponse): Promise<void> {
-  project.journal.sync(OUTSIDE);
+  project.journal.sync(CHANGED_OUTSIDE);
   const body: MemoryBody = {
     facts: project.memory.human.list(),
     files: memoryNotes(project.repo),
@@ -62,13 +62,13 @@ async function factForget(project: Project, request: Req, response: ServerRespon
 }
 
 async function factDelete(project: Project, request: Req, response: ServerResponse): Promise<void> {
-  factAnswer(response, project.memory.human.rm(Number(request.params.id)));
+  factAnswer(response, project.memory.human.deleteFact(Number(request.params.id)));
 }
 
 function sendStale(response: ServerResponse, repo: string, name: string): void {
   const file = memoryFiles(repo).find((candidate) => path.basename(candidate) === name);
   const text = file === undefined ? null : readText(file);
-  const current = text === null ? null : hash(text);
+  const current = text === null ? null : noteHash(text);
   sendJson(response, { error: "changed since you opened it", text, hash: current }, 409);
 }
 
@@ -102,7 +102,7 @@ async function memoryHistory(
   request: Req,
   response: ServerResponse,
 ): Promise<void> {
-  project.journal.sync(OUTSIDE);
+  project.journal.sync(CHANGED_OUTSIDE);
   const versions: NoteVersion[] = project.journal.history(request.params.name);
   sendJson(response, versions);
 }
@@ -119,11 +119,11 @@ async function memoryRestore(
   sendJson(response, { ok: true });
 }
 
-export function memoryRoutes({ projects }: Pick<Server, "projects">): HttpRoute[] {
+export function memoryRoutes({ projects }: Pick<AppContext, "projects">): HttpRoute[] {
   const inProject =
     (handler: ProjectHandler): RouteHandler =>
     (request: Req, response: ServerResponse): Promise<void> =>
-      handler(projects.of(request), request, response);
+      handler(projects.forRequest(request), request, response);
   return [
     [["GET"], /^\/api\/memory$/, inProject(memory)],
     [["POST"], /^\/api\/memory\/facts\/(?<id>[0-9]+)\/forget$/, inProject(factForget)],

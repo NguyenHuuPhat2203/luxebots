@@ -1,4 +1,4 @@
-import { type CheckResult, checksFileIn, text as checksText } from "../core/flow.ts";
+import { type CheckResult, checksFileIn, checksText } from "../core/flow.ts";
 import * as checks from "../repo/checks.ts";
 import { fingerprint } from "../repo/repo.ts";
 import { InvalidValueError } from "../std/compat.ts";

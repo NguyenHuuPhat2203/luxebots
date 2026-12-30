@@ -1,10 +1,10 @@
-import { type Verdict, WatchdogAgent } from "../agents/lobby_agents.ts";
+import { WatchdogAgent, type WatchdogVerdict } from "../agents/lobby_agents.ts";
 import { type Brain, clipText } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import { type AgentAssignment, newAgentTask, type TraceEvent } from "../core/domain.ts";
 import type { Settings } from "../core/settings.ts";
 import type { WatchSeverity } from "../core/wire.ts";
-import { type Handle, isAbort } from "../std/aio.ts";
+import { isAbort, type TaskHandle } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 import { errorText } from "../std/compat.ts";
 import type { Seat } from "./seats.ts";
@@ -89,7 +89,7 @@ export class Watch {
   private hasWritten: boolean = false;
   private isAwaitingCall: boolean = false;
   private looks: number = 0;
-  private runningReview: Handle<void> | null = null;
+  private runningReview: TaskHandle<void> | null = null;
   private isOver: boolean = false;
 
   constructor(dependencies: WatchDependencies) {
@@ -159,14 +159,14 @@ export class Watch {
     try {
       const done = await this.dependencies.agent.run(task, undefined, signal);
       if (this.isOver) return;
-      this.bill.add(done.cost);
+      this.bill.add(done.costUsd);
       this.speak(done.output);
     } catch (error) {
       if (!isAbort(error)) console.error(`watchdog: a review failed: ${errorText(error)}`);
     }
   }
 
-  private speak({ severity, note }: Verdict): void {
+  private speak({ severity, note }: WatchdogVerdict): void {
     if (severity === "none" || note === "") return;
     const text: string = clip(note, "head", NOTE_LIMITS);
     this.notes.push(`${severity}: ${text}`);

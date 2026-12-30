@@ -2,7 +2,7 @@ import { memo, type NamedExoticComponent, type ReactNode } from "react";
 import BlockView from "../blocks/BlockView.tsx";
 import StepsView from "../blocks/Steps.tsx";
 import TaskView from "../blocks/TaskBlock.tsx";
-import type { ChatView, RunGroup } from "../feed.ts";
+import type { TranscriptView, RunGroup } from "../feed.ts";
 import { linkify } from "../shared.tsx";
 import { slipId } from "../slips.ts";
 import { type Marks, steerNote } from "../steer_marks.ts";
@@ -75,16 +75,16 @@ const ForkRow: NamedExoticComponent<{ fork: Fork }> = memo(ForkView);
 
 function TraceRow({ message }: { message: TraceMessage }): ReactNode {
   if (message.kind === "text" || (message.kind === "delta" && !message.tool))
-    return <Prose m={message} head={false} />;
-  return <TraceLine m={message} />;
+    return <Prose message={message} hasHeader={false} />;
+  return <TraceLine message={message} />;
 }
 
 export type RowContext = {
-  steps: ChatView["steps"];
-  gateTexts: ChatView["gateTexts"];
+  steps: TranscriptView["steps"];
+  gateTexts: TranscriptView["gateTexts"];
   openSlipIds: ReadonlySet<string>;
   marks: Marks;
-  waiting: ReadonlySet<string>;
+  pendingSteerIds: ReadonlySet<string>;
   forking: Forking | null;
   isLive: boolean;
 };
@@ -95,7 +95,7 @@ export default function TranscriptRow({ line, isLast, context }: TranscriptRowPr
   if ("rows" in line) return <RunRow run={line} gateTexts={context.gateTexts} />;
   switch (line.type) {
     case "steps":
-      return <StepsView s={line} live={context.isLive && isLast} />;
+      return <StepsView steps={line} live={context.isLive && isLast} />;
     case "tasks":
       return (
         <div className="blk-wrap" data-row={line.blocks[0].row.id}>
@@ -119,8 +119,8 @@ export default function TranscriptRow({ line, isLast, context }: TranscriptRowPr
     case "human":
       return (
         <HumanRow
-          m={line}
-          note={line.told ? steerNote(line, context.marks, context.waiting) : null}
+          message={line}
+          note={line.told ? steerNote(line, context.marks, context.pendingSteerIds) : null}
           forking={context.forking}
         />
       );

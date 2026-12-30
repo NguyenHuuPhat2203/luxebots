@@ -1,4 +1,4 @@
-import { errorText, isOSError } from "../../std/compat.ts";
+import { errorText, isSystemFailure } from "../../std/compat.ts";
 
 export const EDIT_INTERVAL_MS = 1500;
 export const STOP_BUTTON_ID = "stop";
@@ -52,7 +52,7 @@ export class LiveMessages<Live extends LiveMessage> {
         await this.port.finishLive(chat, live, text);
         return;
       } catch (error) {
-        if (!isOSError(error)) throw error;
+        if (!isSystemFailure(error)) throw error;
       }
     }
     await this.port.post(chat, text);
@@ -70,7 +70,7 @@ export class LiveMessages<Live extends LiveMessage> {
         await this.port.closeLive(chat, live);
       }
     } catch (error) {
-      if (!isOSError(error)) throw error;
+      if (!isSystemFailure(error)) throw error;
       this.port.fail("send", errorText(error));
     }
   }

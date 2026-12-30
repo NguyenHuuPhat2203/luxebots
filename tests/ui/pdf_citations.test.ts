@@ -23,7 +23,7 @@ function mentionsOfBlock(block: MarkdownBlock): Mention[] {
   if (block.t === "table") return block.rows.flat().flatMap(mentionsIn);
   if (block.t !== "list") return [];
   return block.items.flatMap((item) => [
-    ...mentionsIn(item.c),
+    ...mentionsIn(item.children),
     ...item.blocks.flatMap(mentionsOfBlock),
   ]);
 }

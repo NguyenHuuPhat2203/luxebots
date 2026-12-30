@@ -13,7 +13,7 @@ import type { ChannelMessage } from "../src/core/wire.ts";
 import type { Project } from "../src/server/project.ts";
 import { lobbySlips } from "../src/server/slips.ts";
 import { Latch, untilAborted } from "../src/std/aio.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
+import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT } from "./support/writer.ts";
 
@@ -99,7 +99,7 @@ interface SteeringServer {
 
 async function env(): Promise<SteeringServer> {
   const brain = new Listener();
-  const { app, project } = personalApp(tmpDir(), brain);
+  const { app, project } = personalApp(temporaryFolder(), brain);
   const server = await startServer(app);
   const post = (route: string, body: unknown): Promise<Response> =>
     fetch(server.url + route, {
@@ -219,7 +219,7 @@ test("test_a_follow_up_or_a_steer_is_a_new_turn_or_goes_into_the_running_one_and
   {
     freshHome();
     const brain = new Listener();
-    const { app, project } = personalApp(tmpDir(), brain);
+    const { app, project } = personalApp(temporaryFolder(), brain);
     project.settings.setApproval("exec");
     brain.command = "npm test";
     brain.reads = 1;

@@ -10,20 +10,20 @@ import {
   giveBack,
   type Queue as QueueState,
   type Queued,
-  reached,
-  released,
+  markSteerReached,
+  markWithdrawFailed,
   sendSteer,
   shownQueue,
-  taking,
+  markWithdrawing,
 } from "./dock.ts";
-import type { QueueOps } from "./send_protocol.ts";
+import type { QueueOperations } from "./send_protocol.ts";
 import type { Marks } from "./steer_marks.ts";
 
 export type EndedTurns = Readonly<Record<string, { ended: Ended; n: number }>>;
 
 type Change = <T>(chat: string, edit: (queue: QueueState) => { queue: QueueState; out: T }) => T;
 
-export type Queues = QueueOps & {
+export type Queues = QueueOperations & {
   of: (chat: string) => QueueState;
 };
 
@@ -66,9 +66,9 @@ function queueActions(change: Change): QueueActions {
   return {
     steer: (chat: string, item: Queued) => apply(chat, (queue) => sendSteer(queue, item)),
     dropSteer: (chat: string, id: string) => apply(chat, (queue) => dropSteer(queue, id)),
-    reached: (chat: string, id: string) => apply(chat, (queue) => reached(queue, id)),
-    taking: (chat: string, id: string) => apply(chat, (queue) => taking(queue, id)),
-    released: (chat: string, id: string) => apply(chat, (queue) => released(queue, id)),
+    reached: (chat: string, id: string) => apply(chat, (queue) => markSteerReached(queue, id)),
+    taking: (chat: string, id: string) => apply(chat, (queue) => markWithdrawing(queue, id)),
+    released: (chat: string, id: string) => apply(chat, (queue) => markWithdrawFailed(queue, id)),
     giveBack: (
       chat: string,
       snapshot: QueueState,

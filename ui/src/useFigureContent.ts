@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { FigureMark, FigureVersion } from "../../src/core/wire.ts";
 import type { ChartSpec } from "./chart.ts";
-import { useSpec } from "./components/Chart.tsx";
+import { useChartSpec } from "./components/Chart.tsx";
 import { useDrawing, useSource } from "./mermaid.ts";
 import { type Flow, readFlow } from "./mermaid_flowchart.ts";
 import { type Edited, type Edits, useEdits } from "./useEdits.ts";
@@ -46,7 +46,7 @@ function useShownSpec(isChart: boolean, current: ChartSpec | null): ChartSpec | 
 }
 
 export function useFigureContent(figure: FigureVersion, isCanvas: boolean): FigureContent {
-  const chart = useSpec(figure.kind === "chart" ? figure.url : null, true);
+  const chart = useChartSpec(figure.kind === "chart" ? figure.url : null, true);
   const source = useSource(figure.kind === "diagram" ? figure.url : null);
   const base = baseOf(figure, chart.spec, source.text);
   const edits = useEdits<Edited>(figure.url, base);

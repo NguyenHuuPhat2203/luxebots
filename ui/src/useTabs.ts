@@ -1,11 +1,11 @@
 import { type Dispatch, type SetStateAction, useCallback, useMemo } from "react";
 import { closeBuffer } from "./editor_buffers.ts";
 import {
-  after,
+  tabAfterClosing,
   CHAT,
   FIGURE,
   fileTab,
-  keep,
+  keepTab,
   type MiddleView,
   moved,
   openFigure,
@@ -112,7 +112,7 @@ type Changers = Pick<Tabs, "keep" | "moved" | "renamed" | "close">;
 
 function changers({ tabs, change, front, setFront, chatKey }: Wiring): Changers {
   return {
-    keep: (id: string) => change((current) => keep(current, id)),
+    keep: (id: string) => change((current) => keepTab(current, id)),
     moved: (id: string, target: { url?: string; title?: string }) =>
       change((current) => moved(current, id, target)),
     renamed: (file: string, newName: string) => {
@@ -122,7 +122,7 @@ function changers({ tabs, change, front, setFront, chatKey }: Wiring): Changers 
       if (front === fileTab(file)) setFront(fileTab(newName));
     },
     close: (id: string) => {
-      if (front === id) setFront(after(tabs, id));
+      if (front === id) setFront(tabAfterClosing(tabs, id));
       change((current) => current.filter((tab) => tab.id !== id));
     },
   };

@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { isOSError, sha256Hex } from "../std/compat.ts";
+import { isSystemFailure, sha256Hex } from "../std/compat.ts";
 import { splitId } from "./model.ts";
 import type { AboutName } from "./rows.ts";
 
@@ -31,7 +31,7 @@ export class FileHashes {
       this.byFile.set(file, { mtimeNs, size, sha });
       return sha;
     } catch (error) {
-      if (isOSError(error)) return null;
+      if (isSystemFailure(error)) return null;
       throw error;
     }
   }

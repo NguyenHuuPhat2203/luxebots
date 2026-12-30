@@ -8,7 +8,7 @@ import { Entities } from "../src/memory/entities.ts";
 import { Facts } from "../src/memory/facts.ts";
 import { Caller, Memory } from "../src/memory/index.ts";
 import { MemoryStore } from "../src/memory/memory_store.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 function query(tmp: string, sql: string, ...parameters: (string | number)[]): unknown[][] {
   const database = new DatabaseSync(path.join(tmp, "memory.db"));
@@ -46,30 +46,38 @@ function rows(
 }
 
 test("test_retirements_are_cleared_or_handed_to_the_human", () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   const memory = graph(tmp);
-  memory.harness.feature(FEATURE_A, "Export PDF");
-  memory.harness.feature(FEATURE_B, "Faster export");
+  memory.harness.recordFeature(FEATURE_A, "Export PDF");
+  memory.harness.recordFeature(FEATURE_B, "Faster export");
   memory.agents.remember(DEVELOPER, {
     text: "LIMIT is 10",
     kind: "project",
     about: ["src/api.py:1"],
     source: "read",
   });
-  const writer = new Caller("software-engineer", { feature: FEATURE_A, task: "t1", gated: true });
+  const writer = new Caller("software-engineer", {
+    feature: FEATURE_A,
+    task: "t1",
+    writesWaitForGate: true,
+  });
   memory.agents.remember(writer, {
     text: "limit is raised",
     kind: "project",
     about: ["src/api.py"],
     source: "read",
   });
-  const asker = new Caller("software-engineer", { feature: FEATURE_B, task: "t1", gated: true });
+  const asker = new Caller("software-engineer", {
+    feature: FEATURE_B,
+    task: "t1",
+    writesWaitForGate: true,
+  });
   memory.agents.forget(asker, 1, "the limit moved", 2);
   assert.deepEqual(retiring(tmp), [1]);
   memory.harness.dropFeature(FEATURE_A);
   assert.deepEqual(retiring(tmp), []);
   assert.deepEqual(memory.human.unownedRequests(), []);
-  const { store, entities, facts } = core(tmpDir());
+  const { store, entities, facts } = core(temporaryFolder());
   const about = new Map<string, number | null>([[entities.resolve("billing").entity, null]]);
   const rec = {
     text: "t",
@@ -81,7 +89,11 @@ test("test_retirements_are_cleared_or_handed_to_the_human", () => {
     confirmed: false,
   };
   const id = facts.add(rec, about);
-  const who = new Caller("software-engineer", { feature: FEATURE_A, task: "t1", gated: true });
+  const who = new Caller("software-engineer", {
+    feature: FEATURE_A,
+    task: "t1",
+    writesWaitForGate: true,
+  });
   const requested = (): unknown => store.getRequired("SELECT retiring FROM fact").retiring;
   facts.close(who, { fact: id, why: "moved", replacedBy: null, at: 5 });
   const [waiting] = facts.retireRequests(FEATURE_A, "t1");
@@ -116,7 +128,7 @@ function core(tmp: string): { store: MemoryStore; entities: Entities; facts: Fac
 }
 
 test("test_store_transactions_and_entity_lookups_fail_loudly_or_never_create", () => {
-  const { store } = core(tmpDir());
+  const { store } = core(temporaryFolder());
   store.run("INSERT INTO entity(id, kind, name) VALUES ('topic:a', 'topic', 'a')");
   const row = store.getRequired("SELECT name FROM entity WHERE id = ?", "topic:a");
   assert.equal(row.name, "a");
@@ -125,7 +137,7 @@ test("test_store_transactions_and_entity_lookups_fail_loudly_or_never_create", (
     /no row: SELECT name FROM entity WHERE id = \? \[topic:b\]/,
   );
   const aTransactionInsideAnotherCommitsOrRollsBackWithTheOuterOne = (): void => {
-    const { store } = core(tmpDir());
+    const { store } = core(temporaryFolder());
     const count = (): unknown => store.getRequired("SELECT COUNT(*) AS n FROM edge").n;
     store.transaction(() => {
       store.transaction(() => store.run("INSERT INTO edge VALUES ('a', 'r', 'b')"));
@@ -140,7 +152,7 @@ test("test_store_transactions_and_entity_lookups_fail_loudly_or_never_create", (
     assert.equal(count(), 1);
   };
   aTransactionInsideAnotherCommitsOrRollsBackWithTheOuterOne();
-  const { entities } = core(tmpDir());
+  const { entities } = core(temporaryFolder());
   assert.equal(entities.find("rate limits"), null);
   assert.equal(entities.find("src/api.py"), null, "a file is an entity once something is about it");
   assert.deepEqual(entities.resolve("src/api.py:7"), { entity: "file:src/api.py", line: 7 });
@@ -152,7 +164,7 @@ test("test_store_transactions_and_entity_lookups_fail_loudly_or_never_create", (
 });
 
 test("test_facts_are_hashed_keyed_and_a_skill_saved_again_replaces_its_old_fact", async () => {
-  const { store, entities, facts } = core(tmpDir());
+  const { store, entities, facts } = core(temporaryFolder());
   const about = new Map<string, number | null>([
     [entities.resolve("src/api.py:3").entity, 3],
     [entities.resolve("billing").entity, 9],
@@ -183,7 +195,7 @@ test("test_facts_are_hashed_keyed_and_a_skill_saved_again_replaces_its_old_fact"
   const found = store.all("SELECT ref FROM search WHERE search MATCH 'billing'");
   assert.ok(found.length >= 5, "the topic and every fact about it are searchable");
   const factsAddWithAKeyWritesItOnce = (): void => {
-    const { store, entities, facts } = core(tmpDir());
+    const { store, entities, facts } = core(temporaryFolder());
     const about = new Map<string, number | null>([[entities.resolve("billing").entity, null]]);
     const rec = {
       key: "decision:x:0",
@@ -201,7 +213,7 @@ test("test_facts_are_hashed_keyed_and_a_skill_saved_again_replaces_its_old_fact"
     assert.equal(store.getRequired("SELECT COUNT(*) AS n FROM about").n, 1);
   };
   factsAddWithAKeyWritesItOnce();
-  const memory = graph(tmpDir());
+  const memory = graph(temporaryFolder());
   memory.harness.skillSaved("deploy-app", "first", "web:1");
   memory.harness.skillSaved("deploy-app", "second", "web:1");
   memory.harness.skillSaved("deploy-app", "third", "web:1");
@@ -211,7 +223,7 @@ test("test_facts_are_hashed_keyed_and_a_skill_saved_again_replaces_its_old_fact"
   assert.ok(shown.includes("skill saved again, replaced by #2"));
   assert.ok(shown.includes("skill saved again, replaced by #3"));
   const aSavedSkillIsAFactLinkedToItsChat = async (): Promise<void> => {
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const memory = graph(tmp);
     const got: [string, string][] = [];
 
@@ -233,9 +245,9 @@ test("test_facts_are_hashed_keyed_and_a_skill_saved_again_replaces_its_old_fact"
 });
 
 test("test_context_and_lint_hold_the_ids_of_what_each_line_is_about", () => {
-  const memory = graph(tmpDir());
-  memory.harness.feature(FEATURE_A, "Export PDF");
-  memory.harness.planned(FEATURE_A, [["api", "software-engineer", []]]);
+  const memory = graph(temporaryFolder());
+  memory.harness.recordFeature(FEATURE_A, "Export PDF");
+  memory.harness.recordPlan(FEATURE_A, [["api", "software-engineer", []]]);
   for (let i = 0; i < 16; i++) {
     memory.agents.remember(DEVELOPER, {
       text: `item${i} ${"xyz".repeat(i)}`,
@@ -248,7 +260,7 @@ test("test_context_and_lint_hold_the_ids_of_what_each_line_is_about", () => {
   assert.equal(context.split("\n").length, 16);
   assert.ok(context.startsWith("#1 project: item0 "));
   const contextHoldsTheFactOfATopicWhoseNameHasABar = (): void => {
-    const memory = graph(tmpDir());
+    const memory = graph(temporaryFolder());
     memory.agents.remember(DEVELOPER, {
       text: "burst is five",
       kind: "project",
@@ -267,7 +279,7 @@ test("test_context_and_lint_hold_the_ids_of_what_each_line_is_about", () => {
   };
   contextHoldsTheFactOfATopicWhoseNameHasABar();
   const lintFindingsKeepTheIdsOfWhatEachLineIsAbout = (): void => {
-    const memory = graph(tmpDir());
+    const memory = graph(temporaryFolder());
     memory.agents.remember(DEVELOPER, {
       text: "burst is five",
       kind: "project",

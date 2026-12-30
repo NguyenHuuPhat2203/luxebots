@@ -3,14 +3,14 @@ import { checkVerdict, redactTokens } from "../core/flow.ts";
 import { decimals } from "../std/compat.ts";
 import { criterionLines, leftOpen, seenRunning } from "./slips.ts";
 import {
-  By,
   DEFAULT_LIMITS,
   type Decision,
+  DecisionSource,
   type Feature,
+  featureTitle,
   type Limits,
   oneLine,
   type TaskChange,
-  title,
 } from "./state.ts";
 
 export const PATH: string = "docs/features/{id}.md";
@@ -50,14 +50,14 @@ function changeLines([task, change]: [string, TaskChange]): string[] {
 function decisionLine(decision: Decision): string {
   const where = decision.gate + (decision.taskId ? ` (task ${decision.taskId})` : "");
   const answer = decision.approved ? "approved" : "rejected";
-  const passedBy = decision.by === By.HUMAN ? "" : ` by ${decision.by}`;
+  const passedBy = decision.passedBy === DecisionSource.HUMAN ? "" : ` by ${decision.passedBy}`;
   const why = decision.reason ? `: ${oneLine(decision.reason, SUMMARY_MAX_CHARACTERS)}` : "";
   return `- ${where}: ${answer}${passedBy}${why}`;
 }
 
 function workSections(feature: Feature): string[] {
   const sections: string[] = [];
-  if (feature.planned) sections.push(`## Plan\n${taskLines(feature.planned)}`);
+  if (feature.approvedPlan) sections.push(`## Plan\n${taskLines(feature.approvedPlan)}`);
   for (const [i, plan] of feature.fixPlans.entries()) {
     sections.push(`### Fix round ${i + 1}\n${taskLines(plan)}`);
   }
@@ -74,7 +74,7 @@ function workSections(feature: Feature): string[] {
 export function record(feature: Feature, limits: Limits = DEFAULT_LIMITS): string {
   const cost = decimals(feature.costUsd, 2);
   const sections: string[] = [
-    `# ${title(feature)}`,
+    `# ${featureTitle(feature)}`,
     `Feature \`${feature.id}\` · cost $${cost} · fix rounds: ${feature.fixRound}`,
     `## Request\n${feature.request.trim()}`,
   ];

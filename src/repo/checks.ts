@@ -26,7 +26,7 @@ import {
 import { launch, outputFile, runToEnd, stopProcessTree } from "../std/proc.ts";
 import { parseToml } from "../std/toml.ts";
 import { setBounded } from "./cache.ts";
-import { fingerprint, safeRef, safeRemote } from "./repo.ts";
+import { fingerprint, isSafeRef, isSafeRemote } from "./repo.ts";
 import { type OutputReader, reader } from "./widgets.ts";
 
 const PASS_REUSED_FOR_S = 3600;
@@ -53,7 +53,7 @@ export interface Staging {
   readonly argv: string[];
   readonly url: string;
   readonly env: Record<string, string>;
-  readonly timeout: number;
+  readonly timeoutS: number;
 }
 
 export interface GitDecl {
@@ -62,7 +62,7 @@ export interface GitDecl {
   readonly draft: boolean;
   readonly labels: readonly string[];
   readonly setup: readonly string[] | null;
-  readonly setupTimeout: number;
+  readonly setupTimeoutS: number;
 }
 
 export interface Checks {
@@ -277,12 +277,12 @@ function setupOf(table: Json): string[] | null {
 function gitDeclOf(table: Json): GitDecl {
   const base = gitName(table, {
     key: "base",
-    isSafe: safeRef,
+    isSafe: isSafeRef,
     problem: "git.base: a valid non-empty branch name",
   });
   const remote = gitName(table, {
     key: "remote",
-    isSafe: safeRemote,
+    isSafe: isSafeRemote,
     problem: "git.remote: a valid non-empty remote name",
   });
   const draft = draftOf(table);
@@ -296,7 +296,14 @@ function gitDeclOf(table: Json): GitDecl {
   if (setupTimeout <= 0) {
     throw new InvalidValueError("git.setup_timeout: a positive number of seconds");
   }
-  return { base, remote: remote ?? DEFAULT_REMOTE, draft, labels, setup, setupTimeout };
+  return {
+    base,
+    remote: remote ?? DEFAULT_REMOTE,
+    draft,
+    labels,
+    setup,
+    setupTimeoutS: setupTimeout,
+  };
 }
 
 function commandsOf(table: Json): Map<string, [string[], number]> {
@@ -329,7 +336,7 @@ function stagingOf(table: Json): Staging | null {
     argv: argvOf(table.run),
     url: String(table.url),
     env,
-    timeout: secondsOf(table, {
+    timeoutS: secondsOf(table, {
       key: "timeout",
       what: "staging",
       fallback: DEFAULT_STAGING_TIMEOUT_S,
@@ -400,7 +407,7 @@ export function loadOrNone(repo: string): Checks | null {
   }
 }
 
-export function program(repo: string, name: string): string | null {
+export function executableOf(repo: string, name: string): string | null {
   if (name.includes("/") || name.includes("\\")) {
     for (const extension of ["", ".exe", ".cmd", ".bat"]) {
       const candidate = path.resolve(repo, name + extension);
@@ -499,15 +506,15 @@ async function attempt(
   job: CheckJob | null,
 ): Promise<Attempt> {
   try {
-    const executable = program(round.repo, argv[0]);
+    const executable = executableOf(round.repo, argv[0]);
     if (executable === null) throw new Error(`not found: ${argv[0]}`);
     const done = await runToEnd(executable, argv.slice(1), {
       cwd: round.repo,
-      ms: timeoutS * 1000,
+      timeoutMs: timeoutS * 1000,
       signal: round.signal,
       onOutput: job?.update,
     });
-    return { ok: done.code === 0, output: done.output.trim() };
+    return { ok: done.exitCode === 0, output: done.output.trim() };
   } catch (error) {
     if (isAbort(error)) {
       job?.end("cancelled");
@@ -597,7 +604,7 @@ async function isAnswering(url: string, signal?: AbortSignal): Promise<boolean> 
 type AppOutput = ReturnType<typeof outputFile>;
 
 async function launchApp(repo: string, staging: Staging, output: AppOutput): Promise<ChildProcess> {
-  const executable = program(repo, staging.argv[0]);
+  const executable = executableOf(repo, staging.argv[0]);
   if (executable === null) throw new StagingError(`not found: ${staging.argv[0]}`);
   try {
     return await launch(executable, staging.argv.slice(1), {
@@ -618,15 +625,15 @@ interface StartingApp {
 }
 
 async function untilAnswering({ app, staging, output, signal }: StartingApp): Promise<void> {
-  const deadlineS = monotonicS() + staging.timeout;
+  const deadlineS = monotonicS() + staging.timeoutS;
   while (!(await isAnswering(staging.url, signal))) {
     signal?.throwIfAborted();
     const hasExited = app.exitCode !== null || app.signalCode !== null;
     if (hasExited || monotonicS() > deadlineS) {
-      const tail = output.read().trim().slice(-PASSED_OUTPUT_CHARS);
+      const tail = output.readAll().trim().slice(-PASSED_OUTPUT_CHARS);
       const why = hasExited
         ? `exited with code ${app.exitCode ?? app.signalCode}`
-        : `no answer at ${staging.url} after ${staging.timeout}s`;
+        : `no answer at ${staging.url} after ${staging.timeoutS}s`;
       throw new StagingError(why + (tail !== "" ? `: ${tail}` : ""));
     }
     await sleep(ANSWER_POLL_MS, signal);

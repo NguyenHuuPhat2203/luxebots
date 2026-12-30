@@ -25,7 +25,7 @@ import {
   Toolkit,
   type TraceListener,
 } from "../src/core/domain.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const nop = async (): Promise<string> => "";
 const stubTool = (name: string): HarnessTool =>
@@ -86,12 +86,12 @@ test("test_the_qa_and_plan_agents_parse_their_answers_resume_their_session_and_r
     const reviewer = new ReviewAgent(brain, new InMemorySessionStore(), Role.QUALITY_ASSURANCE);
     const task = newAgentTask({ channel: "FEAT-1", instruction: "run acceptance tests", cwd: "." });
 
-    const { output: first, cost } = await reviewer.run(task);
+    const { output: first, costUsd } = await reviewer.run(task);
     const { output: second } = await reviewer.run(task);
 
     const found = first.findings[0];
     assert.ok(found.kind === BugKind.INTEGRATION && found.owner === Role.SOFTWARE_ENGINEER);
-    assert.ok(cost === 0.5 && second.findings.length === 0);
+    assert.ok(costUsd === 0.5 && second.findings.length === 0);
     assert.equal(brain.requests[0].sessionId, null);
     assert.equal(brain.requests[1].sessionId, "s1");
     assert.deepEqual(brain.requests[0].tools, ["Read", "Glob", "Grep"]);
@@ -108,7 +108,7 @@ test("test_the_qa_and_plan_agents_parse_their_answers_resume_their_session_and_r
     );
     const coder = new CoderAgent(brain, new InMemorySessionStore(), Role.SOFTWARE_ENGINEER);
     const { output: change } = await coder.run(
-      newAgentTask({ channel: "F", instruction: "x", cwd: tmpDir() }),
+      newAgentTask({ channel: "F", instruction: "x", cwd: temporaryFolder() }),
     );
     assert.deepEqual(change.files, ["a.py", "sub/d.py"]);
   }
@@ -190,7 +190,7 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
     const done = await dept.run(
       newAgentTask({ channel: "department:legal", instruction: "hi", cwd: "." }),
     );
-    assert.deepEqual([done.output, done.cost], ["hello", 0.3]);
+    assert.deepEqual([done.output, done.costUsd], ["hello", 0.3]);
     const [request] = brain.requests;
     assert.deepEqual(request.tools, ["Read", "Glob", "Grep", "Agent"]);
     assert.deepEqual(request.subagents, []);
@@ -322,7 +322,7 @@ test("test_a_run_returns_its_usage_labels_its_errors_with_its_own_name_and_keeps
     }
     let agentSeconds = 0;
     const lead = new TechLeadAgent(new Hanging(), new InMemorySessionStore(), {
-      idleS: 0.2,
+      idleSeconds: 0.2,
       now: () => (agentSeconds += 3600),
     });
     await assert.rejects(
@@ -348,7 +348,7 @@ test("test_an_answer_that_does_not_match_its_schema_is_an_agent_error_that_keeps
     reviewer.run(newAgentTask({ channel: "F", instruction: "x", cwd: "." })),
     (error) =>
       error instanceof AgentError &&
-      error.cost === 0.25 &&
+      error.costUsd === 0.25 &&
       /does not match its schema: findings is not a list/.test(error.message),
   );
 });

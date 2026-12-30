@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
 import { Browser, BrowserError } from "../src/repo/browser.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 async function site(folder: string): Promise<{ origin: string; close: () => Promise<void> }> {
   const server = http.createServer((_request, response) => {
@@ -48,7 +48,7 @@ test("test_a_failure_after_launch_closes_the_browser_and_raises_browser_error", 
 });
 
 test("test_the_browser_acts_by_ref_says_what_changed_and_stays_on_the_app", async (context) => {
-  const dir = tmpDir();
+  const dir = temporaryFolder();
   const other = path.join(dir, "other");
   const app = path.join(dir, "app");
   mkdirSync(other);

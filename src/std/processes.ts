@@ -109,7 +109,7 @@ class Lister {
 
 async function listOnPosix(): Promise<ProcessInfo[]> {
   const { output } = await runToEnd("ps", ["-axo", "pid=,ppid=,rss=,time=,args="], {
-    ms: ANSWER_TIMEOUT_MS,
+    timeoutMs: ANSWER_TIMEOUT_MS,
   });
   return output.split("\n").flatMap((line: string): ProcessInfo[] => {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
@@ -181,17 +181,17 @@ function rowsOf(processes: readonly ProcessInfo[], before: EarlierLook | null): 
   const rows = new Map<string, UsageRow>();
   for (const entry of processes) {
     const name = displayNameOf(entry.commandLine);
-    const row = rows.get(name) ?? { name, cpu: 0, ram: 0 };
+    const row = rows.get(name) ?? { name, cpu: 0, ramBytes: 0 };
     rows.set(name, {
       name,
       cpu: row.cpu + cpuPercentOf(entry, before),
-      ram: row.ram + entry.ramBytes,
+      ramBytes: row.ramBytes + entry.ramBytes,
     });
   }
-  return [...rows.values()].sort((first, second) => second.ram - first.ram);
+  return [...rows.values()].sort((first, second) => second.ramBytes - first.ramBytes);
 }
 
-function totalOf(rows: readonly UsageRow[], field: "cpu" | "ram"): number {
+function totalOf(rows: readonly UsageRow[], field: "cpu" | "ramBytes"): number {
   return rows.reduce((sum, row) => sum + row[field], 0);
 }
 
@@ -199,18 +199,18 @@ export function usageOf(
   all: readonly ProcessInfo[],
   root: number,
   before: EarlierLook | null,
-): Pick<UsageBody, "rows" | "more" | "cpu" | "ram"> | null {
+): Pick<UsageBody, "rows" | "more" | "cpu" | "ramBytes"> | null {
   const descendants = descendantsOf(all, root);
   if (descendants.length === 0) return null;
   const rows = rowsOf(descendants, before);
   const shown = rows
-    .filter((row) => row.ram >= BIG_RAM_BYTES || row.cpu >= BUSY_CPU_PERCENT)
+    .filter((row) => row.ramBytes >= BIG_RAM_BYTES || row.cpu >= BUSY_CPU_PERCENT)
     .slice(0, MAX_ROWS);
   return {
     rows: shown,
     more: rows.length - shown.length,
     cpu: before === null ? null : totalOf(rows, "cpu"),
-    ram: totalOf(rows, "ram"),
+    ramBytes: totalOf(rows, "ramBytes"),
   };
 }
 
@@ -236,7 +236,7 @@ export class MachineUsage {
     const before = this.earlierLook(all);
     const others = all.filter((entry) => !entry.commandLine.includes(PROCESS_QUERY));
     const used = usageOf(others, process.pid, before);
-    return used && { ...used, total: totalmem(), free: freemem() };
+    return used && { ...used, totalBytes: totalmem(), freeBytes: freemem() };
   }
 
   private earlierLook(all: readonly ProcessInfo[]): EarlierLook | null {

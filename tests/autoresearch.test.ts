@@ -12,7 +12,7 @@ import {
   type AutoresearchGoal,
   DEFAULT_BUDGET_USD,
   DEFAULT_MAX,
-  parseSpec,
+  parseGoal,
   readMetric,
   type Started,
 } from "../src/chat/autoresearch.ts";
@@ -24,7 +24,7 @@ import { autoresearchCommands } from "../src/server/commands/autoresearch.ts";
 import type { CommandCall } from "../src/server/commands/part.ts";
 import { abortError, Slots } from "../src/std/aio.ts";
 import { Background } from "../src/std/background.ts";
-import { approveWithoutAsking, tmpDir } from "./support/helpers.ts";
+import { approveWithoutAsking, temporaryFolder } from "./support/helpers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf-8" }).trim();
@@ -38,7 +38,7 @@ console.log("done");
 `;
 
 function makeRepo(): string {
-  const repo = path.join(tmpDir(), "repo");
+  const repo = path.join(temporaryFolder(), "repo");
   mkdirSync(repo);
   git(repo, "init", "-b", "main");
   git(repo, "config", "user.name", "Tester");
@@ -111,8 +111,8 @@ const spec = (over: Partial<AutoresearchGoal> = {}): AutoresearchGoal => ({
   goal: "make the score smaller",
   metric: "node metric.js",
   direction: "lower",
-  max: 5,
-  budget: 5,
+  maxTries: 5,
+  budgetUsd: 5,
   ...over,
 });
 
@@ -129,14 +129,14 @@ function rig(brain: Brain, options: { repo?: string; trusted?: boolean } = {}): 
   const sessions = new InMemorySessionStore();
   const trust =
     options.trusted === false
-      ? new Trust(path.join(tmpDir(), "trust.json"), repo)
+      ? new Trust(path.join(temporaryFolder(), "trust.json"), repo)
       : new Trust(null, repo);
   const research = new AutoResearch({
     repo,
     slots: new Slots(() => 1),
     brain,
     sessions,
-    settings: approveWithoutAsking(new Settings(path.join(tmpDir(), "settings.json"))),
+    settings: approveWithoutAsking(new Settings(path.join(temporaryFolder(), "settings.json"))),
     approvals: new Approvals(new FakeChatHumans()),
     trust,
     background: new Background(),
@@ -168,7 +168,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   };
 
   brain.queue({ edit: value(7), cost: 0.25 });
-  let run = await finish(harness, spec({ max: 1 }));
+  let run = await finish(harness, spec({ maxTries: 1 }));
   assert.equal(
     git(harness.repo, "log", "-1", "--format=%s", run.branch),
     `autoresearch(${run.id}): change 1 (score=7)`,
@@ -197,7 +197,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
       touch("junk.txt")(cwd);
     },
   });
-  run = await finish(harness, spec({ max: 1 }));
+  run = await finish(harness, spec({ maxTries: 1 }));
   assert.equal(readFileSync(path.join(run.dir, "value.txt"), "utf-8"), "10\n");
   assert.equal(existsSync(path.join(run.dir, "junk.txt")), false);
   assert.equal(git(harness.repo, "rev-list", "--count", run.branch), "1");
@@ -206,7 +206,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   await discard(run);
 
   brain.queue({ edit: touch("silent.txt") });
-  run = await finish(harness, spec({ max: 1 }));
+  run = await finish(harness, spec({ maxTries: 1 }));
   assert.equal(existsSync(path.join(run.dir, "silent.txt")), false);
   assert.ok(
     run.notes.some((n) =>
@@ -219,7 +219,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   const crash = { edit: touch("crash.txt") };
   from = turns();
   brain.queue(crash, crash, crash, crash);
-  run = await finish(harness, spec({ max: 10 }));
+  run = await finish(harness, spec({ maxTries: 10 }));
   assert.equal(turns() - from, 3);
   assert.match(run.summary, /ended: 3 failed tries in a row/);
   assert.ok(run.notes.some((n) => n.startsWith("#3 failed: the metric command crashed (exit 3)")));
@@ -229,7 +229,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
 
   from = turns();
   brain.queue(crash, crash, { edit: value(12) }, crash, crash, { edit: value(3) });
-  run = await finish(harness, spec({ max: 6 }));
+  run = await finish(harness, spec({ maxTries: 6 }));
   assert.equal(turns() - from, 6);
   assert.match(run.summary, /ended: all 6 tries done/);
   assert.match(run.summary, /score 10 -> 3 \(lower is better\); 1 of 6 tries kept/);
@@ -237,7 +237,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
 
   from = turns();
   brain.queue({ edit: value(9) }, { edit: value(8) }, { edit: value(7) });
-  run = await finish(harness, spec({ max: 2 }));
+  run = await finish(harness, spec({ maxTries: 2 }));
   assert.equal(turns() - from, 2);
   assert.match(run.summary, /ended: all 2 tries done/);
   assert.match(run.summary, /score 10 -> 8 \(lower is better\); 2 of 2 tries kept/);
@@ -251,7 +251,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
     { edit: value(8), cost: 0.6 },
     { edit: value(7), cost: 0.6 },
   );
-  run = await finish(harness, spec({ max: 10, budget: 1 }));
+  run = await finish(harness, spec({ maxTries: 10, budgetUsd: 1 }));
   assert.equal(turns() - from, 2);
   assert.match(run.summary, /ended: the \$1\.00 budget is spent/);
   assert.match(run.summary, /\$1\.20 spent/);
@@ -264,7 +264,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
 
   from = turns();
   brain.queue({ edit: value(7) }, { edit: value(12) });
-  run = await finish(harness, spec({ direction: "higher", max: 2 }));
+  run = await finish(harness, spec({ direction: "higher", maxTries: 2 }));
   assert.ok(run.notes.includes(`#1 score=7 reverted: change ${from + 1}`), run.notes.join("\n"));
   assert.ok(run.notes.includes(`#2 score=12 kept: change ${from + 2}`), run.notes.join("\n"));
   assert.match(run.summary, /score 10 -> 12 \(higher is better\); 1 of 2 tries kept/);
@@ -305,7 +305,7 @@ test("test_stop_ends_a_running_try_and_puts_its_files_back_and_a_second_run_is_r
   assert.equal(git(harness.repo, "branch", "--list", "autoresearch/*"), "");
   assert.equal(existsSync(first.dir), false);
   assert.equal(harness.research.stop(), false, "discarded: no run any more");
-  const second = await harness.research.start("web:t", spec({ max: 1 }));
+  const second = await harness.research.start("web:t", spec({ maxTries: 1 }));
   assert.notEqual(second.id, first.id);
   harness.research.stop();
   await second.done;
@@ -323,7 +323,7 @@ test("test_a_repo_its_human_does_not_trust_and_a_folder_that_is_not_a_git_repo_a
   assert.equal(brain.requests.length, 0);
   assert.match(harness.research.status(), /no run here/);
 
-  const plain = rig(new Developer(), { repo: tmpDir() });
+  const plain = rig(new Developer(), { repo: temporaryFolder() });
   await assert.rejects(plain.research.start("web:t", spec()), /not the top of a git repository/);
   assert.match(plain.research.status(), /no run here/);
 
@@ -332,7 +332,7 @@ test("test_a_repo_its_human_does_not_trust_and_a_folder_that_is_not_a_git_repo_a
   const call = (readonly = false): CommandCall =>
     ({
       chat: "web:t",
-      kit: readonly ? ({ readonly: true } as CommandCall["kit"]) : null,
+      kit: readonly ? ({ lendsNoWriters: true } as CommandCall["kit"]) : null,
       admin: true,
       via: "web",
       say: async (text: string) => {
@@ -350,48 +350,48 @@ test("test_a_repo_its_human_does_not_trust_and_a_folder_that_is_not_a_git_repo_a
 
 test("test_flags_are_taken_from_anywhere_in_what_was_typed_and_the_last_metric_line_of_the_output_is_the_value", () => {
   assert.deepEqual(
-    parseSpec(`make it fast --metric "node bench.js --quick" --higher --max 4 --budget $2.5`),
+    parseGoal(`make it fast --metric "node bench.js --quick" --higher --max 4 --budget $2.5`),
     {
       goal: "make it fast",
       metric: "node bench.js --quick",
       direction: "higher",
-      max: 4,
-      budget: 2.5,
+      maxTries: 4,
+      budgetUsd: 2.5,
     },
   );
-  assert.deepEqual(parseSpec("--metric=npm\u0020 shorten the loop"), {
+  assert.deepEqual(parseGoal("--metric=npm\u0020 shorten the loop"), {
     goal: "shorten the loop",
     metric: "npm",
     direction: "lower",
-    max: DEFAULT_MAX,
-    budget: DEFAULT_BUDGET_USD,
+    maxTries: DEFAULT_MAX,
+    budgetUsd: DEFAULT_BUDGET_USD,
   });
-  assert.deepEqual(parseSpec("tăng tốc --metric 'node a.js'"), {
+  assert.deepEqual(parseGoal("tăng tốc --metric 'node a.js'"), {
     goal: "tăng tốc",
     metric: "node a.js",
     direction: "lower",
-    max: DEFAULT_MAX,
-    budget: DEFAULT_BUDGET_USD,
+    maxTries: DEFAULT_MAX,
+    budgetUsd: DEFAULT_BUDGET_USD,
   });
-  assert.deepEqual(parseSpec("  go   --metric   x  "), {
+  assert.deepEqual(parseGoal("  go   --metric   x  "), {
     goal: "go",
     metric: "x",
     direction: "lower",
-    max: DEFAULT_MAX,
-    budget: DEFAULT_BUDGET_USD,
+    maxTries: DEFAULT_MAX,
+    budgetUsd: DEFAULT_BUDGET_USD,
   });
-  assert.equal((parseSpec("go --metric x --budget 0.01") as AutoresearchGoal).budget, 0.01);
+  assert.equal((parseGoal("go --metric x --budget 0.01") as AutoresearchGoal).budgetUsd, 0.01);
 
-  assert.match(String(parseSpec("")), /no goal given/);
-  assert.match(String(parseSpec("faster")), /--metric needs the command/);
-  assert.match(String(parseSpec('--metric "x"')), /no goal given/);
-  assert.match(String(parseSpec("go --metric x --lower --higher")), /exclude each other/);
-  assert.match(String(parseSpec("go --metric x --max 0")), /--max is a whole number/);
-  assert.match(String(parseSpec("go --metric x --max 1.5")), /--max is a whole number/);
-  assert.match(String(parseSpec("go --metric x --max two")), /--max is a whole number/);
-  assert.match(String(parseSpec("go --metric x --budget 0")), /above 0/);
-  assert.match(String(parseSpec("go --metric x --budget -1")), /--budget is an amount/);
-  assert.match(String(parseSpec("go --metric x --budget lots")), /--budget is an amount/);
+  assert.match(String(parseGoal("")), /no goal given/);
+  assert.match(String(parseGoal("faster")), /--metric needs the command/);
+  assert.match(String(parseGoal('--metric "x"')), /no goal given/);
+  assert.match(String(parseGoal("go --metric x --lower --higher")), /exclude each other/);
+  assert.match(String(parseGoal("go --metric x --max 0")), /--max is a whole number/);
+  assert.match(String(parseGoal("go --metric x --max 1.5")), /--max is a whole number/);
+  assert.match(String(parseGoal("go --metric x --max two")), /--max is a whole number/);
+  assert.match(String(parseGoal("go --metric x --budget 0")), /above 0/);
+  assert.match(String(parseGoal("go --metric x --budget -1")), /--budget is an amount/);
+  assert.match(String(parseGoal("go --metric x --budget lots")), /--budget is an amount/);
 
   assert.deepEqual(readMetric("METRIC a=1\nnoise\n  METRIC a=2.5e1\r\nMETRIC a=oops\ndone"), {
     name: "a",

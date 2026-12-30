@@ -53,8 +53,8 @@ export interface AutoresearchGoal {
   readonly goal: string;
   readonly metric: string;
   readonly direction: Direction;
-  readonly max: number;
-  readonly budget: number;
+  readonly maxTries: number;
+  readonly budgetUsd: number;
 }
 
 interface Flags {
@@ -93,7 +93,7 @@ function flagProblem({ goal, higher, lower, max, budget }: Flags, command: strin
   return null;
 }
 
-export function parseSpec(typed: string): AutoresearchGoal | string {
+export function parseGoal(typed: string): AutoresearchGoal | string {
   const flags: Flags = flagsOf(typed);
   const { metric } = flags;
   const command: string = metric === null ? "" : (metric[1] ?? metric[2] ?? metric[3]).trim();
@@ -103,11 +103,11 @@ export function parseSpec(typed: string): AutoresearchGoal | string {
     goal: flags.goal,
     metric: command,
     direction: flags.higher ? "higher" : "lower",
-    max: flags.max === null ? DEFAULT_MAX : Number(flags.max),
-    budget: flags.budget === null ? DEFAULT_BUDGET_USD : Number(flags.budget),
+    maxTries: flags.max === null ? DEFAULT_MAX : Number(flags.max),
+    budgetUsd: flags.budget === null ? DEFAULT_BUDGET_USD : Number(flags.budget),
   };
-  if (spec.max < 1) return "--max is a whole number of tries, 1 or more";
-  if (spec.budget <= 0) return "--budget is an amount in USD above 0";
+  if (spec.maxTries < 1) return "--max is a whole number of tries, 1 or more";
+  if (spec.budgetUsd <= 0) return "--budget is an amount in USD above 0";
   return spec;
 }
 
@@ -178,7 +178,7 @@ export interface AutoResearchDependencies {
   sessions: SessionStore;
   settings: Pick<Settings, "role" | "approval" | "cacheTtl">;
   approvals: Pick<Approvals, "gate" | "denyAll">;
-  trust: Pick<Trust, "on">;
+  trust: Pick<Trust, "isTrusted">;
   background: Background;
   notify: (chat: string, text: string) => Promise<void>;
   trace: (chat: string, role: string, event: TraceEvent) => void;
@@ -301,7 +301,7 @@ export class AutoResearch {
     const state: string = run.why === null ? "is running" : `ended: ${run.why}`;
     return [
       `${run.branch} ${state}: ${oneLine(spec.goal, MAX_STATUS_GOAL_CHARS)}`,
-      `${metric}; ${run.tries.length} of ${spec.max} tries, ${kept} kept, ${money(run.spentUsd)} of ${money(spec.budget)}`,
+      `${metric}; ${run.tries.length} of ${spec.maxTries} tries, ${kept} kept, ${money(run.spentUsd)} of ${money(spec.budgetUsd)}`,
       `worktree ${run.dir}`,
     ].join("\n");
   }
@@ -319,7 +319,7 @@ export class AutoResearch {
           : `the last run is still here (${last.branch}): merge its branch if you want it, then /autoresearch discard`,
       );
     }
-    if (!this.dependencies.trust.on) {
+    if (!this.dependencies.trust.isTrusted) {
       throw new AutoResearchError(
         "this folder is not trusted yet: the metric command runs its code. /trust shows what it holds; /trust on uses it",
       );
@@ -375,7 +375,7 @@ export class AutoResearch {
       dir: run.dir,
       branch: run.branch,
       setup: declared?.setup,
-      setupTimeoutS: declared?.setupTimeout,
+      setupTimeoutS: declared?.setupTimeoutS,
       signal,
     });
   }
@@ -390,11 +390,11 @@ export class AutoResearch {
     run.best = base.value;
     await this.dependencies.notify(
       run.chat,
-      `${run.branch}: baseline ${base.name}=${base.value} (${spec.direction} is better), up to ${spec.max} tries, ${money(spec.budget)}`,
+      `${run.branch}: baseline ${base.name}=${base.value} (${spec.direction} is better), up to ${spec.maxTries} tries, ${money(spec.budgetUsd)}`,
     );
     let failures = 0;
-    for (let number = 1; number <= spec.max; number++) {
-      if (run.spentUsd >= spec.budget) return `the ${money(spec.budget)} budget is spent`;
+    for (let number = 1; number <= spec.maxTries; number++) {
+      if (run.spentUsd >= spec.budgetUsd) return `the ${money(spec.budgetUsd)} budget is spent`;
       const attempt: Attempt = await this.attempt(run, number, signal);
       run.tries.push(attempt);
       await this.dependencies.notify(run.chat, attemptLine(run, attempt));
@@ -402,14 +402,14 @@ export class AutoResearch {
       if (failures >= MAX_FAILURES_IN_A_ROW)
         return `${MAX_FAILURES_IN_A_ROW} failed tries in a row`;
     }
-    return `all ${spec.max} tries done`;
+    return `all ${spec.maxTries} tries done`;
   }
 
   private async attempt(run: Run, number: number, signal: AbortSignal): Promise<Attempt> {
     let summary: string;
     try {
       const done = await this.develop(run, signal);
-      run.spentUsd += done.cost;
+      run.spentUsd += done.costUsd;
       summary = oneLine(redactTokens(done.output), MAX_SUMMARY_CHARS) || "no description";
     } catch (error) {
       if (isAbort(error)) throw error;
@@ -453,13 +453,13 @@ export class AutoResearch {
 
   private async measure(run: Run, signal: AbortSignal): Promise<Measured> {
     const argv: string[] = checks.shlexSplit(run.spec.metric);
-    const program: string | null = checks.program(run.dir, argv[0]);
+    const program: string | null = checks.executableOf(run.dir, argv[0]);
     if (program === null) return { ok: false, why: `${argv[0]} not found` };
-    let done: { code: number | null; output: string };
+    let done: { exitCode: number | null; output: string };
     try {
       done = await runToEnd(program, argv.slice(1), {
         cwd: run.dir,
-        ms: METRIC_LIMIT_S * 1000,
+        timeoutMs: METRIC_LIMIT_S * 1000,
         signal,
       });
     } catch (error) {
@@ -468,8 +468,8 @@ export class AutoResearch {
       const why: string = isLate ? `the metric ran over ${METRIC_LIMIT_S} s` : errorText(error);
       return { ok: false, why };
     }
-    if (done.code !== 0) {
-      return { ok: false, why: `the metric command crashed (exit ${done.code})` };
+    if (done.exitCode !== 0) {
+      return { ok: false, why: `the metric command crashed (exit ${done.exitCode})` };
     }
     const read: Metric | null = readMetric(done.output, run.name);
     if (read === null) {
@@ -486,7 +486,7 @@ export class AutoResearch {
       confined: true,
       subagents: [],
       denied: UNWATCHED_DENIED,
-      maxBudgetUsd: run.spec.budget - run.spentUsd,
+      maxBudgetUsd: run.spec.budgetUsd - run.spentUsd,
       cacheTtl: settings.cacheTtl(),
       hooks: { approval: mode, canUseTool: approvals.gate(run.chat, mode) },
     });

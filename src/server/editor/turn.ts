@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
 import { isAbort, type Queue } from "../../std/aio.ts";
-import type { Lines } from "../lines.ts";
+import type { ChatTranscriber } from "../lines.ts";
 import type { Project } from "../project.ts";
 import { ASK_TOOL, slipQuestion } from "./picker.ts";
-import type { Bridge, OutCall } from "./tools.ts";
+import type { EditorCallRelay, OutCall } from "./tools.ts";
 
 const TURN_SILENCE_LIMIT_MS = 900_000;
 const TOOL_POLL_MS = 100;
@@ -33,8 +33,8 @@ export function allOf(jobs: TurnJob[]): TurnJob {
 }
 
 interface EditorTurnOptions {
-  bridge: Bridge;
-  lines: Lines;
+  bridge: EditorCallRelay;
+  lines: ChatTranscriber;
   task: TurnJob;
   project: Project;
   chat: string;
@@ -44,8 +44,8 @@ interface EditorTurnOptions {
 
 export class EditorTurn {
   readonly steps: AsyncGenerator<TurnStep, void, undefined>;
-  readonly bridge: Bridge;
-  readonly lines: Lines;
+  readonly bridge: EditorCallRelay;
+  readonly lines: ChatTranscriber;
   readonly task: TurnJob;
   readonly project: Project;
   readonly chat: string;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChannelMessage, FigureVersion } from "../../src/core/wire.ts";
-import { entries, folded } from "../../ui/src/blocks.ts";
+import { entriesOf, foldSteps } from "../../ui/src/blocks.ts";
 import {
   type Look,
   notesText,
@@ -20,7 +20,7 @@ import type { Item } from "../../ui/src/feed.ts";
 const figure = (id: number, chat: string | null, of: string): FigureVersion => ({
   id,
   chat,
-  of,
+  figureKey: of,
   title: of,
   file: of.includes(".") ? of : null,
   kind: "image",
@@ -53,8 +53,8 @@ test("test_the_versions_of_a_figure_are_one_stack_and_another_chats_figure_of_th
 });
 
 test("test_a_picture_zooms_about_the_pointer_and_never_leaves_its_box", () => {
-  const picture: Size = { w: 1000, h: 500 };
-  const box: Size = { w: 500, h: 400 };
+  const picture: Size = { width: 1000, height: 500 };
+  const box: Size = { width: 500, height: 400 };
   const near = (
     actual: { x: number; y: number } | null,
     wanted: { x: number; y: number },
@@ -74,7 +74,7 @@ test("test_a_picture_zooms_about_the_pointer_and_never_leaves_its_box", () => {
   near(toSpot(pointer, close, picture, box), spot ?? { x: 0, y: 0 });
   near(toBox(spot ?? { x: 0, y: 0 }, close, picture, box), pointer);
   const same = zoomed(close, 1 / 3, picture, box, pointer);
-  near(same.at, WHOLE.at);
+  near(same.center, WHOLE.center);
   assert.equal(zoomed(WHOLE, 0.1, picture, box).zoom, 1, "no smaller than all of it");
   assert.equal(zoomed(WHOLE, 1e6, picture, box).zoom, 40);
   const moved = panned(close, { x: 20, y: -10 }, picture, box);
@@ -82,9 +82,9 @@ test("test_a_picture_zooms_about_the_pointer_and_never_leaves_its_box", () => {
     x: pointer.x + 20,
     y: pointer.y - 10,
   });
-  near(panned(close, { x: 1e5, y: -1e5 }, picture, box).at, { x: 0, y: 1 });
-  const look: Look = { zoom: 4, at: { x: 0.2, y: 0.9 } };
-  near(toBox(look.at, look, { w: 320, h: 900 }, box), { x: 250, y: 200 });
+  near(panned(close, { x: 1e5, y: -1e5 }, picture, box).center, { x: 0, y: 1 });
+  const look: Look = { zoom: 4, center: { x: 0.2, y: 0.9 } };
+  near(toBox(look.center, look, { width: 320, height: 900 }, box), { x: 250, y: 200 });
 });
 
 test("test_the_notes_say_where_they_stand_and_a_shown_figure_stands_alone_in_the_chat", () => {
@@ -142,7 +142,7 @@ test("test_the_notes_say_where_they_stand_and_a_shown_figure_stands_alone_in_the
     call,
   });
   const drawn = (list: Item[]): string[] =>
-    folded(entries(list, false)).map((entry) => ("type" in entry ? entry.type : "run"));
+    foldSteps(entriesOf(list, false)).map((entry) => ("type" in entry ? entry.type : "run"));
   const reads = (call: string): Item[] => [
     trace("tool_use", "Read", call),
     trace("tool_result", "Read", call),

@@ -5,7 +5,7 @@ import {
   type Criterion,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
-  describe,
+  describeForHumans,
   type Effort,
   enumMember,
   type FeatureSpec,
@@ -14,15 +14,15 @@ import {
   newPlanTask,
   Plan,
   type PlanTask,
-  planFromDict,
+  parsePlan,
   type Question,
   type ReviewReport,
   Role,
   type Usage,
   Verifier,
 } from "../core/domain.ts";
-import { type CheckResult, text as checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
-import type { FeaturePR, GitProvider, TaskSummary } from "../core/wire.ts";
+import { type CheckResult, checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
+import type { GitProvider, MergeRequest, TaskSummary } from "../core/wire.ts";
 import { prLabel, prRef } from "../integrations/git_host.ts";
 import { decimals, errorText, InvalidValueError, type Json } from "../std/compat.ts";
 import {
@@ -68,8 +68,8 @@ export const Gate: { readonly [K in Gate as Uppercase<K>]: K } = {
   DONE: "done",
 };
 
-export const By = { HUMAN: "human", CHECKS: "checks", FLOW: "flow" } as const;
-export type By = (typeof By)[keyof typeof By];
+export const DecisionSource = { HUMAN: "human", CHECKS: "checks", FLOW: "flow" } as const;
+export type DecisionSource = (typeof DecisionSource)[keyof typeof DecisionSource];
 
 export const EventKind = {
   REQUESTED: "requested",
@@ -95,7 +95,7 @@ export type EventKind = (typeof EventKind)[keyof typeof EventKind];
 export const asGate = (value: unknown): Gate => enumMember("Gate", Gate, value);
 export const asEventKind = (value: unknown): EventKind => enumMember("EventKind", EventKind, value);
 
-export interface Event {
+export interface FeatureEvent {
   readonly featureId: string;
   readonly kind: EventKind;
   readonly payload: Json;
@@ -142,7 +142,7 @@ export function newEvent<K extends EventKind>(
   featureId: string,
   kind: K,
   ...[payload]: Record<string, never> extends Payloads[K] ? [Payloads[K]?] : [Payloads[K]]
-): Event {
+): FeatureEvent {
   return { featureId, kind, payload: payload ?? {} };
 }
 
@@ -167,7 +167,7 @@ type Finished = {
 type Failed = { role: Role; taskId?: string | null; reason: string; costUsd?: number };
 type Answered = { taskId?: string | null; reason?: string; output?: unknown };
 
-export function payloadOf<K extends EventKind>(event: Event, kind: K): Payloads[K] {
+export function payloadOf<K extends EventKind>(event: FeatureEvent, kind: K): Payloads[K] {
   if (event.kind !== kind) {
     throw new Error(`feature ${event.featureId}: ${event.kind} event read as ${kind}`);
   }
@@ -279,7 +279,7 @@ export function restartedRun(action: RunAgent, note: string): RunAgent {
 export interface Limits {
   readonly maxFixRounds: number;
   readonly maxCostUsd: number;
-  readonly retryBackoffS: readonly number[];
+  readonly retryDelaysS: readonly number[];
   readonly blockPriority: number;
   readonly blockConfidence: number;
   readonly maxCheckRounds: number;
@@ -296,7 +296,7 @@ export function newLimits(overrides: Partial<Limits> = {}): Limits {
   return {
     maxFixRounds: DEFAULT_MAX_FIX_ROUNDS,
     maxCostUsd: DEFAULT_MAX_COST_USD,
-    retryBackoffS: DEFAULT_RETRY_DELAYS_S,
+    retryDelaysS: DEFAULT_RETRY_DELAYS_S,
     blockPriority: BLOCKS_AT_PRIORITY_P1,
     blockConfidence: BLOCKS_AT_CONFIDENCE,
     maxCheckRounds: DEFAULT_MAX_CHECK_ROUNDS,
@@ -321,7 +321,7 @@ export interface Decision {
   taskId: string | null;
   approved: boolean;
   reason: string;
-  by: By;
+  passedBy: DecisionSource;
   role?: Role;
 }
 
@@ -342,7 +342,7 @@ export interface FinishedRun extends RunRecord {
 
 interface Stopped {
   state: State;
-  late: Event[];
+  late: FeatureEvent[];
 }
 
 export class Feature {
@@ -364,8 +364,8 @@ export class Feature {
   findingsBy: Role | null = null;
   fixRound: number = 0;
   costUsd: number = 0;
-  halted: string = "";
-  planned: Plan | null = null;
+  stopReason: string = "";
+  approvedPlan: Plan | null = null;
   fixPlans: Plan[] = [];
   touched: Map<string, string[]> = new Map();
   checkRounds: Map<string, number> = new Map();
@@ -376,13 +376,13 @@ export class Feature {
   gates: ReadonlySet<Gate> = new Set<Gate>(GATES);
   runs: FinishedRun[] = [];
   git: FeatureGit | null = null;
-  pr: FeaturePR | null = null;
-  pushed: number = 0;
+  mergeRequest: MergeRequest | null = null;
+  pushedChanges: number = 0;
   issue: IssueRef | null = null;
-  asked: string = "";
+  humanFixRequest: string = "";
   budget: number | null = null;
   urgent: boolean = false;
-  open: Map<string, Action> = new Map();
+  unanswered: Map<string, Action> = new Map();
   stopped: Stopped | null = null;
 
   constructor(id: string, initial: Partial<Omit<Feature, "id">> = {}) {
@@ -390,7 +390,11 @@ export class Feature {
     Object.assign(this, initial);
   }
 
-  static replay(featureId: string, events: Event[], limits: Limits = DEFAULT_LIMITS): Feature {
+  static replay(
+    featureId: string,
+    events: FeatureEvent[],
+    limits: Limits = DEFAULT_LIMITS,
+  ): Feature {
     const feature = new Feature(featureId);
     for (const event of events) {
       try {
@@ -486,7 +490,7 @@ export function oneLine(text: string, limit: number = ONE_LINE_MAX_CHARACTERS): 
   return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
 }
 
-export function title(feature: Feature, limit: number = TITLE_MAX_CHARACTERS): string {
+export function featureTitle(feature: Feature, limit: number = TITLE_MAX_CHARACTERS): string {
   return oneLine(feature.spec?.title ?? "", limit) || oneLine(feature.request, limit) || feature.id;
 }
 
@@ -511,13 +515,17 @@ type AnyStateHandler<K extends EventKind> = (
   payload: Payloads[K],
 ) => Action[] | null;
 
-export function step(feature: Feature, event: Event, limits: Limits = DEFAULT_LIMITS): Action[] {
+export function step(
+  feature: Feature,
+  event: FeatureEvent,
+  limits: Limits = DEFAULT_LIMITS,
+): Action[] {
   const actions = applyEvent(feature, event, limits);
   trackUnanswered(feature, event, actions);
   return actions;
 }
 
-function applyEvent(feature: Feature, event: Event, limits: Limits): Action[] {
+function applyEvent(feature: Feature, event: FeatureEvent, limits: Limits): Action[] {
   const early =
     event.kind === EventKind.AGENT_FINISHED
       ? accountRun(feature, event, limits)
@@ -531,7 +539,7 @@ function applyEvent(feature: Feature, event: Event, limits: Limits): Action[] {
   return handler(feature, payloadOf(event, event.kind), limits);
 }
 
-function accountRun(feature: Feature, event: Event, limits: Limits): Action[] | null {
+function accountRun(feature: Feature, event: FeatureEvent, limits: Limits): Action[] | null {
   const payload = payloadOf(event, EventKind.AGENT_FINISHED);
   feature.costUsd += payload.costUsd ?? 0;
   if (payload.run) {
@@ -566,9 +574,9 @@ function onCancelled(feature: Feature, payload: Payloads["cancelled"]): Action[]
   const actions = decline(feature, {
     reason: reason ? `cancelled: ${reason}` : "cancelled by the human",
   });
-  if (feature.pr?.state !== "open") return actions;
-  const label = prLabel(feature.pr.provider, feature.pr.number);
-  const stillOpen = `${label} is still open on its host (${feature.pr.url}): close it there`;
+  if (feature.mergeRequest?.state !== "open") return actions;
+  const label = prLabel(feature.mergeRequest.provider, feature.mergeRequest.number);
+  const stillOpen = `${label} is still open on its host (${feature.mergeRequest.url}): close it there`;
   return [...actions, new Notify(stillOpen)];
 }
 
@@ -582,7 +590,7 @@ function anyStateHandler<K extends EventKind>(kind: K): AnyStateHandler<K> | und
   return ANY_STATE[kind];
 }
 
-function recordHumanAnswer(feature: Feature, event: Event): void {
+function recordHumanAnswer(feature: Feature, event: FeatureEvent): void {
   const gate = GATE_AT[feature.state];
   if (gate === undefined) return;
   if (event.kind !== EventKind.APPROVED && event.kind !== EventKind.REJECTED) return;
@@ -592,7 +600,7 @@ function recordHumanAnswer(feature: Feature, event: Event): void {
     taskId: payload.taskId ?? null,
     approved: event.kind === EventKind.APPROVED,
     reason: payload.reason || "",
-    by: By.HUMAN,
+    passedBy: DecisionSource.HUMAN,
   });
 }
 
@@ -611,7 +619,7 @@ const AWAITED_EVENT: Readonly<Record<Exclude<Action["kind"], "run_agent">, Event
   repushed: null,
 };
 
-function answeredKey(event: Event): string {
+function answeredKey(event: FeatureEvent): string {
   if (event.kind === EventKind.AGENT_FINISHED) {
     const payload = payloadOf(event, EventKind.AGENT_FINISHED);
     return unansweredRunKey(payload.role, payload.taskId);
@@ -619,19 +627,19 @@ function answeredKey(event: Event): string {
   return event.kind === EventKind.PR_FAILED ? EventKind.PR_OPENED : event.kind;
 }
 
-function trackUnanswered(feature: Feature, event: Event, actions: readonly Action[]): void {
-  feature.open.delete(answeredKey(event));
+function trackUnanswered(feature: Feature, event: FeatureEvent, actions: readonly Action[]): void {
+  feature.unanswered.delete(answeredKey(event));
   for (const action of actions) {
     const key =
       action.kind === "run_agent"
         ? unansweredRunKey(action.role, action.taskId)
         : AWAITED_EVENT[action.kind];
-    if (key !== null) feature.open.set(key, action);
+    if (key !== null) feature.unanswered.set(key, action);
   }
 }
 
 export const inFlight = (feature: Readonly<Feature>): Action[] =>
-  isOpen(feature) ? [...feature.open.values()] : [];
+  isOpen(feature) ? [...feature.unanswered.values()] : [];
 
 function humanSignsAt(feature: Feature, gate: Gate): boolean {
   return feature.gates.has(gate) && !(feature.bypass && (gate === Gate.SPEC || gate === Gate.PLAN));
@@ -652,14 +660,14 @@ function passWithoutHuman(feature: Feature, passed: Omit<Decision, "approved" | 
 function halt(feature: Feature, reason: string): Action[] {
   if (feature.state !== State.HALTED) feature.stopped = { state: feature.state, late: [] };
   feature.state = State.HALTED;
-  feature.halted = reason;
+  feature.stopReason = reason;
   return [new Notify(`HALTED: ${reason}`)];
 }
 
 function decline(feature: Feature, ending: { reason: string; where?: string }): Action[] {
   const { reason, where = "" } = ending;
   feature.state = State.DECLINED;
-  feature.halted = reason;
+  feature.stopReason = reason;
   feature.stopped = null;
   return [new Notify(`DECLINED${where}: ${reason}`), new DropUndo(), new DropWorktree()];
 }
@@ -670,9 +678,9 @@ function onRetry(feature: Feature, payload: Payloads["retry"], limits: Limits): 
   }
   const { reason = "", budget = limits.maxCostUsd } = payload;
   const { state, late } = feature.stopped;
-  const unanswered = [...feature.open.values()];
+  const unanswered = [...feature.unanswered.values()];
   feature.state = state;
-  feature.halted = "";
+  feature.stopReason = "";
   feature.stopped = null;
   const raised = raiseBudget(feature, limits, budget);
   const actions = [...raised, ...applyLate(feature, late, limits), ...unanswered.map(startedAgain)];
@@ -686,7 +694,7 @@ function raiseBudget(feature: Feature, limits: Limits, budgetUsd: number): Actio
   return [new Notify(`retried over its cost limit: it may now cost ${allowed} USD`)];
 }
 
-function applyLate(feature: Feature, late: readonly Event[], limits: Limits): Action[] {
+function applyLate(feature: Feature, late: readonly FeatureEvent[], limits: Limits): Action[] {
   return late.flatMap((done) => {
     const handler = handlerFor(feature.state, done.kind);
     return handler ? handler(feature, payloadOf(done, done.kind), limits) : [];
@@ -897,15 +905,15 @@ function startPlanning(feature: Feature, instruction: string): Action[] {
 
 function onPlanDone(feature: Feature, payload: Finished): Action[] {
   const output = outputAs<Json>(payload);
-  feature.plan = planFromDict(output);
+  feature.plan = parsePlan(output);
   if (!humanSignsAt(feature, Gate.PLAN)) return startExecuting(feature);
   feature.state = State.PLAN_GATE;
-  return [new AskHuman(Gate.PLAN, describe(output), null, output)];
+  return [new AskHuman(Gate.PLAN, describeForHumans(output), null, output)];
 }
 
 function onPlanApproved(feature: Feature, payload: Payloads["approved"]): Action[] {
   const edit = humanEdit(payload.output);
-  if (edit) feature.plan = planFromDict(edit);
+  if (edit) feature.plan = parsePlan(edit);
   return startExecuting(feature);
 }
 
@@ -917,7 +925,7 @@ function startExecuting(feature: Feature): Action[] {
   const plan = planOf(feature);
   feature.state = State.EXECUTING;
   if (feature.fixRound) feature.fixPlans.push(plan);
-  else feature.planned = plan;
+  else feature.approvedPlan = plan;
   feature.doneTasks = new Set();
   feature.dispatched = new Set();
   feature.changes = new Map();
@@ -989,18 +997,21 @@ function judgeChange(feature: Feature, finished: FinishedChange, limits: Limits)
   const verdict = selfPass({
     changed: change.status === "changed",
     results,
-    auto,
+    autoApprove: auto,
     keepsGate: humanSignsAt(feature, Gate.CHANGE),
     held: change.held ?? [],
   });
-  const passedBy: By | null = verdict.by;
-  const why = passedBy === By.FLOW ? `the ${feature.flow} flow keeps no change gate` : verdict.why;
+  const passedBy: DecisionSource | null = verdict.ground;
+  const why =
+    passedBy === DecisionSource.FLOW
+      ? `the ${feature.flow} flow keeps no change gate`
+      : verdict.reason;
   if (passedBy === null || !verdict.pass) {
     return [new AskHuman(Gate.CHANGE, changeText(change, why), taskId)];
   }
-  passWithoutHuman(feature, { gate: Gate.CHANGE, taskId, reason: why, by: passedBy });
+  passWithoutHuman(feature, { gate: Gate.CHANGE, taskId, reason: why, passedBy: passedBy });
   const names = results.map((check) => check.name).join(", ");
-  const said = passedBy === By.CHECKS ? `checks passed (${names})` : why;
+  const said = passedBy === DecisionSource.CHECKS ? `checks passed (${names})` : why;
   const note = `change (task ${taskId}): ${said}; the gate passed on its own`;
   return [new Notify(note), ...changeApproved(feature, taskId, limits)];
 }
@@ -1084,7 +1095,12 @@ function raiseBugs(feature: Feature, found: Blocking & { summary: string }): Act
   feature.findingsBy = role;
   if (!humanSignsAt(feature, Gate.BUGS)) {
     const why = `the ${feature.flow} flow keeps no bugs gate`;
-    passWithoutHuman(feature, { gate: Gate.BUGS, taskId: null, reason: why, by: By.FLOW });
+    passWithoutHuman(feature, {
+      gate: Gate.BUGS,
+      taskId: null,
+      reason: why,
+      passedBy: DecisionSource.FLOW,
+    });
     const said = `bugs: ${why}; fixing ${blocking.length} finding(s)`;
     return [new Notify(said), ...onBugsConfirmed(feature)];
   }
@@ -1103,7 +1119,7 @@ function afterReview(feature: Feature, role: Role, limits: Limits): Action[] {
 
 function onBugsConfirmed(feature: Feature): Action[] {
   feature.fixRound += 1;
-  feature.asked = "";
+  feature.humanFixRequest = "";
   if (feature.findings.some((finding) => finding.kind === BugKind.INTEGRATION)) {
     const findings = promptJson(feature.findings);
     return startPlanning(feature, `Plan a joint fix for these integration findings:\n${findings}`);
@@ -1142,12 +1158,12 @@ function onDoneApproved(feature: Feature): Action[] {
 
 function onPrOpened(feature: Feature, payload: Payloads["pr_opened"]): Action[] {
   const { provider, number, url, branch, base } = payload;
-  const reopened = feature.pr !== null;
-  const said = feature.pr?.number === number ? "Pushed the fix to" : "Opened";
-  feature.pushed = feature.shipped.size;
+  const reopened = feature.mergeRequest !== null;
+  const said = feature.mergeRequest?.number === number ? "Pushed the fix to" : "Opened";
+  feature.pushedChanges = feature.shipped.size;
   feature.state = State.WAITING_MERGE;
-  feature.halted = "";
-  feature.pr = {
+  feature.stopReason = "";
+  feature.mergeRequest = {
     provider,
     number,
     ref: prRef(provider, number),
@@ -1168,21 +1184,23 @@ function startHumanFixRound(feature: Feature, fix: { plan: string; asked: string
   feature.fixRound += 1;
   feature.findings = [];
   feature.findingsBy = null;
-  feature.asked = fix.asked;
+  feature.humanFixRequest = fix.asked;
   return startPlanning(feature, `${fix.plan}:\n${fix.asked}`);
 }
 
 function onPrFeedback(feature: Feature, payload: Payloads["pr_feedback"]): Action[] {
-  const label = feature.pr ? prLabel(feature.pr.provider, feature.pr.number) : "the request";
+  const label = feature.mergeRequest
+    ? prLabel(feature.mergeRequest.provider, feature.mergeRequest.number)
+    : "the request";
   const plan = `Plan a fix for this review of ${label} by ${payload.author}`;
   return startHumanFixRound(feature, { plan, asked: payload.text });
 }
 
 function onPrHealth(feature: Feature, payload: Payloads["pr_health"]): Action[] {
-  const before = feature.pr;
+  const before = feature.mergeRequest;
   if (before === null) throw new Error(`feature ${feature.id} has no request to merge`);
   const { head, checks, conflict } = payload;
-  feature.pr = { ...before, head, checks: checks ?? undefined, conflict };
+  feature.mergeRequest = { ...before, head, checks: checks ?? undefined, conflict };
   const label = prLabel(before.provider, before.number);
   const troubles = newTroubles(before, payload, label);
   if (troubles.length > 0) {
@@ -1193,7 +1211,7 @@ function onPrHealth(feature: Feature, payload: Payloads["pr_health"]): Action[] 
   return [new Notify(`the checks of ${label} pass now`)];
 }
 
-function newTroubles(before: FeaturePR, now: Payloads["pr_health"], label: string): string[] {
+function newTroubles(before: MergeRequest, now: Payloads["pr_health"], label: string): string[] {
   const troubles: string[] = [];
   if (now.checks === "failed" && (before.checks !== "failed" || before.head !== now.head)) {
     troubles.push(`the checks of ${label} failed (${now.failed.join(", ")})`);
@@ -1204,30 +1222,39 @@ function newTroubles(before: FeaturePR, now: Payloads["pr_health"], label: strin
 
 function onPrFailed(feature: Feature, payload: Payloads["pr_failed"]): Action[] {
   feature.state = State.SHIP_FAILED;
-  feature.halted = payload.reason;
+  feature.stopReason = payload.reason;
   const told = `PR shipping failed: ${payload.reason} (run /retry ${feature.id} after fixing)`;
   return [new Notify(told)];
 }
 
 function onPrRetry(feature: Feature): Action[] {
   feature.state = State.SHIPPING;
-  feature.halted = "";
+  feature.stopReason = "";
   return [new ShipPR()];
 }
 
 function onPrMerged(feature: Feature, payload: Payloads["pr_merged"]): Action[] {
   const { mergedBy, mergedAt, mergeCommit } = payload;
-  if (feature.pr !== null) {
-    feature.pr = { ...feature.pr, state: "merged", mergedBy, mergedAt, mergeCommit };
+  if (feature.mergeRequest !== null) {
+    feature.mergeRequest = {
+      ...feature.mergeRequest,
+      state: "merged",
+      mergedBy,
+      mergedAt,
+      mergeCommit,
+    };
   }
   feature.state = State.DEPLOYING;
-  const label = feature.pr ? prLabel(feature.pr.provider, feature.pr.number) : "PR";
+  const label = feature.mergeRequest
+    ? prLabel(feature.mergeRequest.provider, feature.mergeRequest.number)
+    : "PR";
   const who = mergedBy ? ` by ${mergedBy}` : "";
   return [new Notify(`${label} merged${who}`), new Deploy(), new DropWorktree()];
 }
 
 function onPrClosed(feature: Feature, payload: Payloads["pr_closed"]): Action[] {
-  if (feature.pr !== null) feature.pr = { ...feature.pr, state: "closed" };
+  if (feature.mergeRequest !== null)
+    feature.mergeRequest = { ...feature.mergeRequest, state: "closed" };
   return decline(feature, { reason: payload.reason || "MR/PR closed without merging" });
 }
 

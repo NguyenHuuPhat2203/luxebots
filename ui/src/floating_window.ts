@@ -1,7 +1,8 @@
 import { parsedJson } from "./format.ts";
 
-export type Box = { x: number; y: number; w: number; h: number };
-export type Room = { w: number; h: number };
+export type Room = { width: number; height: number };
+export type Box = Room & { x: number; y: number };
+type SavedBox = { x: number; y: number; w: number; h: number };
 
 const TOP_BAR_PX: number = 52;
 const WINDOW_MARGIN_PX: number = 8;
@@ -10,34 +11,41 @@ const between = (value: number, lowest: number, highest: number): number =>
   Math.max(lowest, Math.min(value, highest));
 
 export function fitBox(box: Box, page: Room): Box {
-  const width: number = Math.min(box.w, page.w - 2 * WINDOW_MARGIN_PX);
-  const height: number = Math.min(box.h, page.h - TOP_BAR_PX - WINDOW_MARGIN_PX);
+  const width: number = Math.min(box.width, page.width - 2 * WINDOW_MARGIN_PX);
+  const height: number = Math.min(box.height, page.height - TOP_BAR_PX - WINDOW_MARGIN_PX);
   return {
-    w: width,
-    h: height,
-    x: between(box.x, WINDOW_MARGIN_PX, page.w - width - WINDOW_MARGIN_PX),
-    y: between(box.y, TOP_BAR_PX, page.h - height - WINDOW_MARGIN_PX),
+    width,
+    height,
+    x: between(box.x, WINDOW_MARGIN_PX, page.width - width - WINDOW_MARGIN_PX),
+    y: between(box.y, TOP_BAR_PX, page.height - height - WINDOW_MARGIN_PX),
   };
 }
 
 export const centred = (size: Room, page: Room): Box =>
   fitBox(
-    { ...size, x: (page.w - size.w) / 2, y: TOP_BAR_PX + (page.h - TOP_BAR_PX - size.h) / 2 },
+    {
+      ...size,
+      x: (page.width - size.width) / 2,
+      y: TOP_BAR_PX + (page.height - TOP_BAR_PX - size.height) / 2,
+    },
     page,
   );
 
-const isBox = (value: unknown): value is Box => {
+const isSavedBox = (value: unknown): value is SavedBox => {
   if (typeof value !== "object" || value === null) return false;
-  const { x, y, w: width, h: height } = value as Partial<Box>;
+  const { x, y, w: width, h: height } = value as Partial<SavedBox>;
   return [x, y, width, height].every(Number.isFinite) && Number(width) > 0 && Number(height) > 0;
 };
 
 export function readBox(raw: string | null): Box | null {
   const saved: unknown = parsedJson(raw ?? "null");
-  if (!isBox(saved)) return null;
+  if (!isSavedBox(saved)) return null;
   const { x, y, w: width, h: height } = saved;
-  return { x, y, w: width, h: height };
+  return { x, y, width, height };
 }
+
+export const savedBox = ({ x, y, width, height }: Box): string =>
+  JSON.stringify({ x, y, w: width, h: height });
 
 export const TASK_LIST_WIDTH: {
   readonly start: 324;

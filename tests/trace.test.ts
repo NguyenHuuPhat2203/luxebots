@@ -15,7 +15,7 @@ import type {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { BrainError, costLine, FakeBrain } from "../src/brains/brain.ts";
-import { ClaudeBrain, type QueryFn } from "../src/brains/claude.ts";
+import { ClaudeBrain, type QueryFunction } from "../src/brains/claude.ts";
 import { Budget, Crew } from "../src/brains/claude_hooks.ts";
 import { sdkServer } from "../src/brains/claude_sdk.ts";
 import { RunTrace, traceMessage } from "../src/brains/claude_trace.ts";
@@ -30,7 +30,7 @@ import {
   newSubagent,
 } from "../src/core/domain.ts";
 import { isAbort, Queue } from "../src/std/aio.ts";
-import { tmpDir, withEnv } from "./support/helpers.ts";
+import { temporaryFolder, withEnv } from "./support/helpers.ts";
 
 async function scenario(label: string, steps: () => unknown): Promise<void> {
   try {
@@ -127,8 +127,8 @@ function fakeQuery(
     options: Options;
   }) => AsyncGenerator<SDKMessage>,
   asked: Options[] = [],
-): QueryFn {
-  return (params: Parameters<QueryFn>[0]): ReturnType<QueryFn> => {
+): QueryFunction {
+  return (params: Parameters<QueryFunction>[0]): ReturnType<QueryFunction> => {
     asked.push(params.options);
     return messages(params);
   };
@@ -182,11 +182,11 @@ test("test_a_run_is_budgeted_crewed_and_charged_for_itself_and_remembers_its_cal
     const query = fakeQuery(async function* () {
       yield resultMessage({ total_cost_usd: totals.next().value });
     }, asked);
-    const ledger = path.join(tmpDir(), "costs.json");
+    const ledger = path.join(temporaryFolder(), "costs.json");
     const ask = newBrainRequest({
       systemPrompt: "",
       instruction: "hi",
-      cwd: tmpDir(),
+      cwd: temporaryFolder(),
       maxBudgetUsd: 2.0,
     });
     const first = await new ClaudeBrain({ ledger, query }).run(ask);
@@ -213,7 +213,7 @@ test("test_a_run_is_budgeted_crewed_and_charged_for_itself_and_remembers_its_cal
         yield resultMessage({});
       });
       const rows: TraceEvent[] = [];
-      const ask = newBrainRequest({ systemPrompt: "", instruction: "hi", cwd: tmpDir() });
+      const ask = newBrainRequest({ systemPrompt: "", instruction: "hi", cwd: temporaryFolder() });
       await new ClaudeBrain({ query }).run(ask, (e) => rows.push(e));
       const done = rows.find((e) => e.kind === "tool_result");
       assert.equal(done?.call, "b1");
@@ -267,7 +267,7 @@ async function delivering(
     newBrainRequest({
       systemPrompt: "",
       instruction: "fix the login",
-      cwd: tmpDir(),
+      cwd: temporaryFolder(),
       steers: (signal?: AbortSignal): Promise<Steer> => heard.get(signal),
       onDelivered: (id: string | typeof INSTRUCTION_READ): void => void all.push(id),
     }),
@@ -293,7 +293,7 @@ test("test_a_follow_up_streams_in_after_the_instruction_and_is_delivered_at_the_
     const ask = newBrainRequest({
       systemPrompt: "",
       instruction: "fix the login",
-      cwd: tmpDir(),
+      cwd: temporaryFolder(),
       steers: (signal?: AbortSignal): Promise<Steer> => heard.get(signal),
     });
     const result = await new ClaudeBrain({ query }).run(ask);
@@ -366,7 +366,7 @@ test("test_a_follow_up_streams_in_after_the_instruction_and_is_delivered_at_the_
         newBrainRequest({
           systemPrompt: "",
           instruction: "fix the login",
-          cwd: tmpDir(),
+          cwd: temporaryFolder(),
           steers: (signal?: AbortSignal): Promise<Steer> => heard.get(signal),
           onDelivered: (id: string | typeof INSTRUCTION_READ): void =>
             void (id !== INSTRUCTION_READ && delivered.push(id)),
@@ -571,7 +571,7 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", as
 
 test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk", async () => {
   await scenario("the run options carry the request to the sdk", async () => {
-    const cwd = tmpDir();
+    const cwd = temporaryFolder();
     mkdirSync(path.join(cwd, ".claude", "skills", "deploy"), { recursive: true });
     writeFileSync(path.join(cwd, ".claude", "skills", "deploy", "SKILL.md"), "x");
     mkdirSync(path.join(cwd, ".claude", "skills", "empty"), { recursive: true });
@@ -747,7 +747,7 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
         newBrainRequest({
           systemPrompt: "s",
           instruction: "go",
-          cwd: tmpDir(),
+          cwd: temporaryFolder(),
           functions: [tool("create_file", named), tool("read_file", null)],
           beforeWrite: (file: string): null => {
             order.push(`kept ${file}`);
@@ -816,7 +816,9 @@ test("test_a_run_that_is_aborted_or_has_no_result_ends_in_the_error_that_says_so
       for (const how of ["throws", "ends"]) {
         let closed = false;
         const started = Promise.withResolvers<void>();
-        const query: QueryFn = ({ options }: Parameters<QueryFn>[0]): ReturnType<QueryFn> => {
+        const query: QueryFunction = ({
+          options,
+        }: Parameters<QueryFunction>[0]): ReturnType<QueryFunction> => {
           const signal = options.abortController?.signal as AbortSignal;
           return {
             [Symbol.asyncIterator]: (): AsyncIterator<SDKMessage> => ({
@@ -834,7 +836,7 @@ test("test_a_run_that_is_aborted_or_has_no_result_ends_in_the_error_that_says_so
         };
         const stop = new AbortController();
         const run = new ClaudeBrain({ query }).run(
-          newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() }),
+          newBrainRequest({ systemPrompt: "", instruction: "x", cwd: temporaryFolder() }),
           undefined,
           stop.signal,
         );
@@ -845,8 +847,8 @@ test("test_a_run_that_is_aborted_or_has_no_result_ends_in_the_error_that_says_so
       }
       const gone = AbortSignal.abort();
       await assert.rejects(
-        new ClaudeBrain({ query: async function* () {} as unknown as QueryFn }).run(
-          newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() }),
+        new ClaudeBrain({ query: async function* () {} as unknown as QueryFunction }).run(
+          newBrainRequest({ systemPrompt: "", instruction: "x", cwd: temporaryFolder() }),
           undefined,
           gone,
         ),
@@ -859,7 +861,7 @@ test("test_a_run_that_is_aborted_or_has_no_result_ends_in_the_error_that_says_so
     const query = fakeQuery(async function* () {});
     await assert.rejects(
       new ClaudeBrain({ query }).run(
-        newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() }),
+        newBrainRequest({ systemPrompt: "", instruction: "x", cwd: temporaryFolder() }),
       ),
       new BrainError("claude exited without a ResultMessage"),
     );
