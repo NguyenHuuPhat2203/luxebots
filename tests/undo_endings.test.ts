@@ -91,7 +91,7 @@ test("test_a_diff_says_every_ending_change_apart_from_the_edits_and_splits_edits
       "a file turned from crlf to lf with nothing else changed says so and has no hunk; the file differs",
     );
     assert.deepEqual([change.removed, change.added], [[], []]);
-    assert.deepEqual(change.endings, [{ from: "CRLF", to: "LF", lines: 3 }]);
+    assert.deepEqual(change.endings, [{ from: "CRLF", into: "LF", lines: 3 }]);
     assert.equal(endingLines(change.endings), 3);
     assert.equal(endingsText(change.endings), "Line endings changed: CRLF to LF, 3 lines");
     assert.deepEqual(patch?.lines, ["--- a.txt", "+++ a.txt"], "no wall of -/+ lines");
@@ -107,7 +107,7 @@ test("test_a_diff_says_every_ending_change_apart_from_the_edits_and_splits_edits
     );
     assert.deepEqual(
       change.endings,
-      [{ from: "CRLF", to: "LF", lines: 2 }],
+      [{ from: "CRLF", into: "LF", lines: 2 }],
       "the edited line is not counted twice",
     );
     assert.deepEqual(patch?.lines, [
@@ -138,8 +138,8 @@ test("test_a_diff_says_every_ending_change_apart_from_the_edits_and_splits_edits
     assert.deepEqual(
       change.endings,
       [
-        { from: "CRLF", to: "LF", lines: 2 },
-        { from: "LF", to: "CRLF", lines: 1 },
+        { from: "CRLF", into: "LF", lines: 2 },
+        { from: "LF", into: "CRLF", lines: 1 },
       ],
       "a file with mixed endings counts each kind of change apart",
     );

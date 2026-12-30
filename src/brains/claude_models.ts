@@ -132,7 +132,7 @@ export class ClaudeModels {
     const fallback = (why: string): ModelsBody => ({
       models: [...FALLBACK_CHOICES],
       version,
-      at: askedAt,
+      askedAt,
       why,
     });
     try {
@@ -143,7 +143,7 @@ export class ClaudeModels {
         await this.ask(this.auth.cli.programPath(), this.auth.runEnv()),
       );
       if (models.length === 0) return fallback("Claude Code named no models");
-      return { models, version, at: askedAt, why: "" };
+      return { models, version, askedAt, why: "" };
     } catch (error) {
       return fallback(`Claude Code did not say which models it has: ${errorText(error)}`);
     }

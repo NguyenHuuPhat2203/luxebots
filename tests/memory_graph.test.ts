@@ -41,7 +41,7 @@ test("test_the_vault_is_written_from_the_graphs_reading_api_and_copies_the_notes
   const file = entities.find((e) => e.id === "file:src/api.py");
   assert.equal(file?.facts[0].text, "LIMIT is 10");
   assert.deepEqual(
-    file?.links.map((l) => [l.rel, l.to, l.label]),
+    file?.links.map((l) => [l.rel, l.target, l.label]),
     [["<- touches", `task:${FEATURE_A}/api`, `${FEATURE_A}/api`]],
   );
   const vault = path.join(tmp, "vault");
@@ -155,7 +155,7 @@ function rejected(memory: Memory, fid = FEATURE_A): void {
       gate: "change",
       task: "api",
       approved: false,
-      by: "human",
+      decidedBy: "human",
       reason: "do not call the API in the loop",
     },
     ["src/api.py"],
@@ -204,19 +204,19 @@ async function transcript(tmp: string): Promise<string> {
   memory.harness.recordDecision(
     FEATURE_B,
     0,
-    { gate: "spec", task: null, approved: false, by: "human", reason: "too vague" },
+    { gate: "spec", task: null, approved: false, decidedBy: "human", reason: "too vague" },
     [],
   );
   memory.harness.recordDecision(
     FEATURE_B,
     1,
-    { gate: "plan", task: null, approved: true, by: "human", reason: "go ahead" },
+    { gate: "plan", task: null, approved: true, decidedBy: "human", reason: "go ahead" },
     [],
   );
   memory.harness.recordDecision(
     FEATURE_B,
     2,
-    { gate: "plan", task: null, approved: true, by: "checks", reason: "passed" },
+    { gate: "plan", task: null, approved: true, decidedBy: "checks", reason: "passed" },
     [],
   );
   memory.harness.recordChangedFiles(FEATURE_A, "api", ["src/api.py", "../outside.py"]);
@@ -363,7 +363,7 @@ async function transcript(tmp: string): Promise<string> {
     JSON.stringify(
       vault.entities.map((e) => ({
         ...e,
-        facts: e.facts.map((f) => ({ ...f, at: 0, until: f.until === null ? null : 0 })),
+        facts: e.facts.map((f) => ({ ...f, writtenAt: 0, until: f.until === null ? null : 0 })),
       })),
     ),
   );

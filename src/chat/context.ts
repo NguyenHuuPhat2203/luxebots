@@ -81,7 +81,7 @@ export class Context {
       ),
     );
     if (point.session !== null) {
-      rewinds.fork(channel, point.who, { session: point.session, at: point.at });
+      rewinds.fork(channel, point.who, { session: point.session, messageId: point.messageId });
     }
     return { channel, text };
   }
@@ -109,7 +109,7 @@ export class Context {
         "this message cannot be forked: it was sent before forks were kept, or no developer turn ran for it",
       );
     }
-    if (point.session !== null && point.at === null) {
+    if (point.session !== null && point.messageId === null) {
       throw new ForkRefused(
         "this chat's developer ran on another provider: only a Claude Code session can be forked",
       );

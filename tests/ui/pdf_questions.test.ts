@@ -100,15 +100,17 @@ test("test_words_are_found_across_lines_whatever_their_spaces_and_hyphens", () =
   const piece = (y: number, text: string): Piece => ({
     x: 10,
     y,
-    w: text.length * 10,
-    h: 10,
+    width: text.length * 10,
+    height: 10,
     text,
     size: 10,
     flat: true,
   });
   const page = [piece(0, "the encoder-"), piece(12, "decoder attention"), piece(24, "ATTENTION")];
   const found = (words: string): number[][][] =>
-    findIn(page, words).map((boxes) => boxes.map((b) => [Math.round(b.x), b.y, Math.round(b.w)]));
+    findIn(page, words).map((boxes) =>
+      boxes.map((b) => [Math.round(b.x), b.y, Math.round(b.width)]),
+    );
   assert.equal(found("Encoder-decoder attention").length, 1);
   assert.deepEqual(
     found("Encoder-decoder attention")[0].map((b) => b[1]),

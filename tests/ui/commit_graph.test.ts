@@ -14,12 +14,18 @@ import {
 const history = (...rows: string[]): GitCommit[] =>
   rows.map((row) => {
     const [id, parents] = row.split(">");
-    return { id, parents: parents ? parents.split(",") : [], subject: id, author: "An", at: 0 };
+    return {
+      id,
+      parents: parents ? parents.split(",") : [],
+      subject: id,
+      author: "An",
+      committedAt: 0,
+    };
   });
 
 const drawn = (...rows: string[]): string[] =>
   graphRows(history(...rows)).map((row) =>
-    [row.lane, ...row.lines.map((line) => `${line.from ?? "*"}-${line.to ?? "*"}`)].join(" "),
+    [row.lane, ...row.lines.map((line) => `${line.from ?? "*"}-${line.into ?? "*"}`)].join(" "),
   );
 
 test("test_the_graph_draws_each_line_down_to_the_commit_it_waits_for", () => {
@@ -75,7 +81,7 @@ test("test_a_line_keeps_its_colour_and_its_row_says_how_wide_it_is", () => {
 test("test_the_lines_of_two_rows_meet_at_their_edge_and_turn_into_the_dot_with_a_round_corner", () => {
   const scale = { row: 28, lane: 12 };
   const path = (from: number | null, to: number | null, dot: number): string =>
-    linePath({ from, to, hue: 0 }, dot, scale);
+    linePath({ from, into: to, hue: 0 }, dot, scale);
   assert.equal(path(0, 0, 1), "M8 0V28", "it passes");
   assert.equal(path(0, null, 0), "M8 0V14", "it ends at the dot");
   assert.equal(path(null, 0, 0), "M8 14V28", "it starts there");
@@ -87,7 +93,7 @@ test("test_the_lines_of_two_rows_meet_at_their_edge_and_turn_into_the_dot_with_a
 const ref = (full: string, id: string, over: Partial<GitRef> = {}): GitRef => {
   const [, area, name] = /^refs\/(\w+)\/(.+)$/.exec(full) ?? [];
   const kind = { heads: "branch", remotes: "remote", tags: "tag" }[area] as GitRef["kind"];
-  return { ref: full, name, kind, id, at: 0, ...over };
+  return { ref: full, name, kind, id, committedAt: 0, ...over };
 };
 const follows = (name: string): Partial<GitRef> => ({ follows: { name, ahead: 0, behind: 0 } });
 

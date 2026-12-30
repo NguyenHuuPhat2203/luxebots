@@ -136,8 +136,8 @@ class PageOverlay {
       what: element.localName + (short ? ` "${short}"` : ""),
       selector: this.selectorOf(element).slice(0, 300),
       html: openingTag.slice(0, 300),
-      w: Math.round(area.width),
-      h: Math.round(area.height),
+      width: Math.round(area.width),
+      height: Math.round(area.height),
       url: location.href,
     };
   }

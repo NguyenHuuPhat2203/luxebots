@@ -37,13 +37,13 @@ const RAW_CAVEAT: string =
   "This file is not redacted: it may hold secrets and personal data. Keep it to yourself.";
 
 type Block =
-  | { kind: "human"; text: string; at: string; note: string }
+  | { kind: "human"; text: string; sentAt: string; note: string }
   | { kind: "reply"; role: string; text: string; isSubagent: boolean }
   | { kind: "tool"; tool: string; summary: string; output: string | null; hasFailed: boolean }
   | { kind: "diff"; file: string; stat: string; text: string }
   | { kind: "slip"; slip: string; text: string }
   | { kind: "answer"; text: string }
-  | { kind: "note"; text: string; at: string }
+  | { kind: "note"; text: string; sentAt: string }
   | { kind: "result"; role: string; text: string };
 
 type BlockOf<Kind extends Block["kind"]> = Extract<Block, { kind: Kind }>;
@@ -95,7 +95,7 @@ class TranscriptReader {
   read(message: ChannelMessage): void {
     if (message.type === "human") this.human(message);
     else if (message.type === "notify") {
-      this.blocks.push({ kind: "note", text: this.scrub(message.text), at: stamp(message.at) });
+      this.blocks.push({ kind: "note", text: this.scrub(message.text), sentAt: stamp(message.at) });
     } else if (message.type === "ask") {
       const slip: string = message.gate
         ? `${message.kind}: ${this.scrub(message.gate)}`
@@ -116,7 +116,7 @@ class TranscriptReader {
     this.blocks.push({
       kind: "human",
       text: this.scrub(message.text ?? ""),
-      at: stamp(message.at),
+      sentAt: stamp(message.at),
       note: how.filter(Boolean).join(", "),
     });
   }
@@ -278,7 +278,7 @@ function outputMarkdown(output: string, options: { hasFailed: boolean }): string
 
 const MARKDOWN: Renderers<string[]> = {
   human: (block: BlockOf<"human">): string[] => {
-    const how: string = [block.at, block.note].filter(Boolean).join(", ");
+    const how: string = [block.sentAt, block.note].filter(Boolean).join(", ");
     return [`### You${how ? ` (${how})` : ""}`, "", block.text];
   },
   reply: (block: BlockOf<"reply">): string[] => [
@@ -299,7 +299,7 @@ const MARKDOWN: Renderers<string[]> = {
   slip: (block: BlockOf<"slip">): string[] => [`### Slip (${block.slip})`, "", block.text],
   answer: (block: BlockOf<"answer">): string[] => [`**Answer:** ${block.text}`],
   note: (block: BlockOf<"note">): string[] => [
-    quote(`${block.at ? `${block.at} ` : ""}${block.text}`),
+    quote(`${block.sentAt ? `${block.sentAt} ` : ""}${block.text}`),
   ],
   result: (block: BlockOf<"result">): string[] => [`**${block.role}:** ${block.text}`],
 };
@@ -387,7 +387,7 @@ function toolHtml(block: ToolBlock): string {
 
 const HTML: Renderers<string> = {
   human: (block: BlockOf<"human">): string => {
-    const how: string = [block.at, block.note].filter(Boolean).join(", ");
+    const how: string = [block.sentAt, block.note].filter(Boolean).join(", ");
     return `<section class="human"><h3>You${how ? ` <small>${esc(how)}</small>` : ""}</h3>${prose(block.text)}</section>`;
   },
   reply: (block: BlockOf<"reply">): string =>
@@ -400,7 +400,7 @@ const HTML: Renderers<string> = {
   answer: (block: BlockOf<"answer">): string =>
     `<p class="answer"><b>Answer:</b> ${esc(block.text)}</p>`,
   note: (block: BlockOf<"note">): string =>
-    `<p class="note">${block.at ? `<small>${esc(block.at)}</small> ` : ""}${esc(block.text)}</p>`,
+    `<p class="note">${block.sentAt ? `<small>${esc(block.sentAt)}</small> ` : ""}${esc(block.text)}</p>`,
   result: (block: BlockOf<"result">): string =>
     `<p class="result"><b>${esc(block.role)}:</b> ${esc(block.text)}</p>`,
 };

@@ -37,10 +37,10 @@ export function stepHistory(
   history: readonly string[],
   position: number,
   direction: -1 | 1,
-): { at: number; text: string } | null {
+): { position: number; text: string } | null {
   const next: number = position + direction;
   if (next < 0 || next > history.length || history.length === 0) return null;
-  return { at: next, text: history[next] ?? "" };
+  return { position: next, text: history[next] ?? "" };
 }
 
 export type AtWord = { start: number; end: number; query: string };

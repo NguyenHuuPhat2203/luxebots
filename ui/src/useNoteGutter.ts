@@ -23,7 +23,7 @@ export type NoteGutterArguments = {
   keep: (next: (notes: LineNote[]) => LineNote[]) => void;
   add: (
     file: string,
-    row: { kind: "context"; text: string; side: "now"; n: number },
+    row: { kind: "context"; text: string; side: "now"; lineNumber: number },
     position: number,
   ) => void;
   onChange: () => void;
@@ -65,7 +65,7 @@ function wireGutter(wiring: Wiring): () => void {
   const listeners = [
     editor.onMouseMove((event): void => {
       const line = event.target.position?.lineNumber;
-      const taken = live.current.notesHere.some((note) => note.n === line);
+      const taken = live.current.notesHere.some((note) => note.lineNumber === line);
       plus.set(line === undefined || taken ? [] : [plusAt(kit, line)]);
     }),
     editor.onMouseLeave((): void => plus.clear()),
@@ -109,11 +109,11 @@ export function useNoteGutter({
       const model = monaco?.editor.getModel();
       if (!model || line > model.getLineCount()) return;
       const text = ` ${model.getLineContent(line)}`;
-      add(file, { kind: "context", text, side: "now", n: line }, line - 1);
+      add(file, { kind: "context", text, side: "now", lineNumber: line }, line - 1);
     },
     [monaco, add, file],
   );
-  const places = notesHere.map((note) => `${note.id}:${note.n}`).join();
+  const places = notesHere.map((note) => `${note.id}:${note.lineNumber}`).join();
   const placed = useMemo((): PlacedNote[] => placedNotes(places), [places]);
   useEffect((): void => {
     if (!monaco || !disk) return;

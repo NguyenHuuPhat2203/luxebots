@@ -11,12 +11,12 @@ import {
   piecesOf,
 } from "../../ui/src/pdf_layout.ts";
 
-const PAGE: Box = { x: 0, y: 0, w: 600, h: 800 };
+const PAGE: Box = { x: 0, y: 0, width: 600, height: 800 };
 const words = (x: number, y: number, text: string, size = 10): Piece => ({
   x,
   y,
-  w: text.length * size * 0.5,
-  h: size,
+  width: text.length * size * 0.5,
+  height: size,
   text,
   size,
   flat: true,
@@ -28,7 +28,7 @@ const paragraphLines = (x: number, y: number, n: number, first = 0): Piece[] =>
       ? words(x + first, y, LINE.slice(0, LINE.length - first / 5))
       : words(x, y + 12 * i, LINE),
   );
-const box = ({ x, y, w, h }: Box): number[] => [x, y, w, h];
+const box = ({ x, y, width: w, height: h }: Box): number[] => [x, y, w, h];
 const labelled = (parts: readonly Part[]): Record<string, number[]> =>
   Object.fromEntries(parts.filter((p) => p.label).map((p) => [p.label, box(p)]));
 
@@ -42,13 +42,15 @@ test("test_words_are_parted_into_paragraphs_headings_and_formulas_column_by_colu
       words(100, 210, "y = f(x)"),
       words(270, 210, "(3)"),
       ...paragraphLines(310, 90, 11),
-      { ...words(5, 300, "arXiv"), w: 10, h: 90, flat: false },
+      { ...words(5, 300, "arXiv"), width: 10, height: 90, flat: false },
     ],
     [],
     PAGE,
   );
   assert.deepEqual(
-    parts.toSorted((a, b) => a.x - b.x || a.y - b.y).map((p) => [p.y, p.h, p.text.slice(0, 12)]),
+    parts
+      .toSorted((a, b) => a.x - b.x || a.y - b.y)
+      .map((p) => [p.y, p.height, p.text.slice(0, 12)]),
     [
       [300, 90, "arXiv"],
       [60, 12, "2 Method"],
@@ -63,7 +65,7 @@ test("test_words_are_parted_into_paragraphs_headings_and_formulas_column_by_colu
   assert.ok(parts.every((p) => !p.drawn));
   const formula = parts.filter((p) => p.formula);
   assert.deepEqual(
-    formula.map((p) => [p.label, p.x, p.w]),
+    formula.map((p) => [p.label, p.x, p.width]),
     [["Formula 3", 100, 40]],
     "the formula has its number for a name, and ends where it ends, not at the edge of the column",
   );
@@ -76,7 +78,7 @@ test("test_a_figure_and_a_table_are_found_by_their_captions_with_all_that_belong
       words(30, 20, "A running head"),
       ...paragraphLines(30, 60, 2),
       words(120, 110, "Encoder"),
-      { ...words(60, 120, "loss"), w: 10, h: 40, flat: false },
+      { ...words(60, 120, "loss"), width: 10, height: 40, flat: false },
       words(30, 210, "Fig. 1: The model."),
       ...paragraphLines(30, 240, 3),
       words(330, 60, "Table 2. Scores of all."),
@@ -85,10 +87,10 @@ test("test_a_figure_and_a_table_are_found_by_their_captions_with_all_that_belong
       words(330, 200, "Figure 1 shows it."),
     ],
     [
-      { x: 80, y: 100, w: 150, h: 100 },
-      { x: 330, y: 76, w: 200, h: 0.5 },
-      { x: 400, y: 600, w: 80, h: 60 },
-      { x: 30, y: 33, w: 540, h: 0.5 },
+      { x: 80, y: 100, width: 150, height: 100 },
+      { x: 330, y: 76, width: 200, height: 0.5 },
+      { x: 400, y: 600, width: 80, height: 60 },
+      { x: 30, y: 33, width: 540, height: 0.5 },
     ],
     PAGE,
   );

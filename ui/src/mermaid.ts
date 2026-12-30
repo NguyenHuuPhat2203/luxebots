@@ -66,7 +66,7 @@ export type Drawn = {
   arrows: DrawnArrow[];
 };
 type DrawnArrow = { name: string; path: string; label: Box | null };
-export type Box = { x: number; y: number; w: number; h: number };
+export type Box = { x: number; y: number; width: number; height: number };
 export type DrawnBox = Box & { id: string };
 
 const ARROW_STEP_PX: number = 12;
@@ -76,8 +76,8 @@ function boxWithin(element: Element, origin: DOMRect): Box {
   return {
     x: rect.left - origin.left,
     y: rect.top - origin.top,
-    w: rect.width,
-    h: rect.height,
+    width: rect.width,
+    height: rect.height,
   };
 }
 
@@ -209,10 +209,10 @@ export function useDrawn(url: string | null): { src: string | null; why: string 
 
 const REDRAW_DELAY_MS: number = 180;
 
-type Drawing = { drawn: Drawn | null; of: string; why: string };
+type Drawing = { drawn: Drawn | null; source: string; why: string };
 
 export function useDrawing(source: string | null): Drawing {
-  const [got, setGot] = useState<Drawing>({ drawn: null, of: "", why: "" });
+  const [got, setGot] = useState<Drawing>({ drawn: null, source: "", why: "" });
   const first: boolean = got.drawn === null;
   useEffect((): (() => void) | undefined => {
     if (source === null) return undefined;
@@ -220,7 +220,7 @@ export function useDrawing(source: string | null): Drawing {
     const wait: ReturnType<typeof setTimeout> = setTimeout(
       () =>
         draw(source).then(
-          (drawn) => left || setGot({ drawn, of: source, why: "" }),
+          (drawn) => left || setGot({ drawn, source, why: "" }),
           (error: unknown) => left || setGot((was) => ({ ...was, why: errorText(error) })),
         ),
       first ? 0 : REDRAW_DELAY_MS,

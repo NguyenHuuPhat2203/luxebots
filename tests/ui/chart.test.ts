@@ -71,9 +71,9 @@ test("test_a_picked_area_says_its_sides_and_what_is_in_it", () => {
     picked?.words ?? "",
     /^an area, Month from 2026-01-01 06:51:54 to 2026-12, Revenue \(USD\) from 0\.123457 to 11, holding 12 points \("Shop A": 10, "Shop B": 2\): 2026-1, 0 \| .* \| …$/,
   );
-  assert.deepEqual(picked?.pin?.to, { x: "2026-12", y: 11 });
+  assert.deepEqual(picked?.pin?.end, { x: "2026-12", y: 11 });
   assert.equal(
-    areaOf({ points: points.slice(0, 1) })?.pin?.to,
+    areaOf({ points: points.slice(0, 1) })?.pin?.end,
     null,
     "a lasso has no sides: its first point is marked",
   );
@@ -88,8 +88,8 @@ test("test_the_marks_are_drawn_over_the_charts_own_and_leave_it_as_it_is", () =>
       images: [{ source: "https://evil.example/x.png" }, { source: "data:image/png;base64,AA" }],
     },
   };
-  const pin = { xref: "x", yref: "y", x: "a", y: 1000, to: null, log: { x: false, y: true } };
-  const box = { ...pin, to: { x: "c", y: 10 } };
+  const pin = { xref: "x", yref: "y", x: "a", y: 1000, end: null, log: { x: false, y: true } };
+  const box = { ...pin, end: { x: "c", y: 10 } };
   const drawn = layoutWith(spec, [null, pin, box], { dragmode: "select" });
   const labels = drawn.annotations as { text: string; y?: number }[];
   assert.deepEqual(

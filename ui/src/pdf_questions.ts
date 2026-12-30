@@ -97,15 +97,20 @@ export function threadsOf({ lines, queue, file, isRunning }: ThreadSource): Thre
   return [...reader.threads.values()];
 }
 
-type PieceSpan = { piece: Piece; from: number; to: number };
+type PieceSpan = { piece: Piece; from: number; end: number };
 
 function coveredBox(span: PieceSpan, start: number, end: number): Box {
   const { piece } = span;
   if (!piece.flat) return piece;
-  const length = span.to - span.from;
+  const length = span.end - span.from;
   const before = Math.max(0, start - span.from) / length;
   const after = Math.min(1, (end - span.from) / length);
-  return { x: piece.x + piece.w * before, y: piece.y, w: piece.w * (after - before), h: piece.h };
+  return {
+    x: piece.x + piece.width * before,
+    y: piece.y,
+    width: piece.width * (after - before),
+    height: piece.height,
+  };
 }
 
 export function findIn(pieces: readonly Piece[], words: string): Box[][] {
@@ -116,12 +121,12 @@ export function findIn(pieces: readonly Piece[], words: string): Box[][] {
   for (const piece of pieces) {
     const from = text.length;
     text += searchableText(piece.text);
-    spans.push({ piece, from, to: text.length });
+    spans.push({ piece, from, end: text.length });
   }
   const found: Box[][] = [];
   for (let i = text.indexOf(wanted); i >= 0; i = text.indexOf(wanted, i + wanted.length)) {
     const end = i + wanted.length;
-    const covering = spans.filter((span) => span.to > i && span.from < end);
+    const covering = spans.filter((span) => span.end > i && span.from < end);
     found.push(covering.map((span) => coveredBox(span, i, end)));
   }
   return found;

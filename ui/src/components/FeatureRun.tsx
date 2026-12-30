@@ -76,7 +76,7 @@ function FeatureRun({ run, gateTexts }: FeatureRunProps): ReactNode {
   );
   const doing = useDoing(facts.latest);
   return (
-    <div className="steps-line run" data-row={run.at}>
+    <div className="steps-line run" data-row={run.rowId}>
       <button type="button" aria-expanded={open} title={run.fid} onClick={() => setOpen(!open)}>
         <Glyph state={facts.state} />
         <span className="run-doing">{doing ?? RUN_STATE_LABEL[facts.state]}</span>

@@ -1,4 +1,4 @@
-export type Box = { x: number; y: number; w: number; h: number };
+export type Box = { x: number; y: number; width: number; height: number };
 export type Piece = Box & { text: string; size: number; flat: boolean; font?: string };
 export type Part = Box & {
   text: string;
@@ -18,7 +18,7 @@ export type PdfOperator = { name: string; args: unknown };
 
 type Matrix = readonly number[];
 type Point = { x: number; y: number };
-type Corners = { from: Point; to: Point };
+type Corners = { from: Point; end: Point };
 
 const times = (outer: Matrix, inner: Matrix): Matrix => [
   outer[0] * inner[0] + outer[2] * inner[1],
@@ -29,21 +29,21 @@ const times = (outer: Matrix, inner: Matrix): Matrix => [
   outer[1] * inner[4] + outer[3] * inner[5] + outer[5],
 ];
 
-export const rightOf = (box: Box): number => box.x + box.w;
-export const bottomOf = (box: Box): number => box.y + box.h;
+export const rightOf = (box: Box): number => box.x + box.width;
+export const bottomOf = (box: Box): number => box.y + box.height;
 export const holdsPoint = (box: Box, x: number, y: number, margin: number = 0): boolean =>
   x >= box.x - margin &&
   x <= rightOf(box) + margin &&
   y >= box.y - margin &&
   y <= bottomOf(box) + margin;
 
-type Range = { from: number; to: number };
+type Range = { from: number; end: number };
 const overlapLength = (first: Range, second: Range): number =>
-  Math.max(0, Math.min(first.to, second.to) - Math.max(first.from, second.from));
+  Math.max(0, Math.min(first.end, second.end) - Math.max(first.from, second.from));
 const sharedWidth = (first: Box, second: Box): number =>
-  overlapLength({ from: first.x, to: rightOf(first) }, { from: second.x, to: rightOf(second) });
+  overlapLength({ from: first.x, end: rightOf(first) }, { from: second.x, end: rightOf(second) });
 const sharedHeight = (first: Box, second: Box): number =>
-  overlapLength({ from: first.y, to: bottomOf(first) }, { from: second.y, to: bottomOf(second) });
+  overlapLength({ from: first.y, end: bottomOf(first) }, { from: second.y, end: bottomOf(second) });
 
 export function union(boxes: readonly Box[]): Box {
   const x = Math.min(...boxes.map((box) => box.x));
@@ -51,13 +51,13 @@ export function union(boxes: readonly Box[]): Box {
   return {
     x,
     y,
-    w: Math.max(...boxes.map(rightOf)) - x,
-    h: Math.max(...boxes.map(bottomOf)) - y,
+    width: Math.max(...boxes.map(rightOf)) - x,
+    height: Math.max(...boxes.map(bottomOf)) - y,
   };
 }
 
 const boxAround = (points: readonly Point[]): Box =>
-  union(points.map((point) => ({ ...point, w: 0, h: 0 })));
+  union(points.map((point) => ({ ...point, width: 0, height: 0 })));
 
 const DESCENT_SHARE = -0.22;
 const ASCENT_SHARE = 0.78;
@@ -139,7 +139,7 @@ class DrawingCollector {
     else if (name === "paintFormXObjectBegin") this.beginForm(values[0]);
     else if (name === "constructPath") this.takePath(values);
     else if (/^paint.*(Image|Mask)/.test(name))
-      this.add({ from: { x: 0, y: 0 }, to: { x: 1, y: 1 } });
+      this.add({ from: { x: 0, y: 0 }, end: { x: 1, y: 1 } });
   }
 
   private restore(): void {
@@ -158,7 +158,7 @@ class DrawingCollector {
   private takePath(values: unknown[]): void {
     const [paint, , bounds] = values;
     if (paint === this.noPaint || !startsWithNumber(bounds)) return;
-    this.add({ from: { x: bounds[0], y: bounds[1] }, to: { x: bounds[2], y: bounds[3] } });
+    this.add({ from: { x: bounds[0], y: bounds[1] }, end: { x: bounds[2], y: bounds[3] } });
   }
 
   private placed({ x, y }: Point): Point {
@@ -169,7 +169,7 @@ class DrawingCollector {
     };
   }
 
-  private add({ from: start, to: end }: Corners): void {
+  private add({ from: start, end }: Corners): void {
     const drawn = boxAround([
       this.placed(start),
       this.placed({ x: end.x, y: start.y }),
@@ -178,10 +178,10 @@ class DrawingCollector {
     ]);
     const x = Math.max(drawn.x, this.page.x);
     const y = Math.max(drawn.y, this.page.y);
-    const width = Math.min(rightOf(drawn), this.page.w) - x;
-    const height = Math.min(bottomOf(drawn), this.page.h) - y;
-    const isPaper = width * height >= PAPER_AREA_SHARE * this.page.w * this.page.h;
-    if (width >= 0 && height >= 0 && !isPaper) this.boxes.push({ x, y, w: width, h: height });
+    const width = Math.min(rightOf(drawn), this.page.width) - x;
+    const height = Math.min(bottomOf(drawn), this.page.height) - y;
+    const isPaper = width * height >= PAPER_AREA_SHARE * this.page.width * this.page.height;
+    if (width >= 0 && height >= 0 && !isPaper) this.boxes.push({ x, y, width, height });
   }
 }
 
@@ -217,7 +217,7 @@ function lineFor(lines: readonly Line[], piece: Piece): Line | null {
     const gap = piece.x - rightOf(line);
     const tooFar = gap > WORD_GAP_MAX_SHARE * Math.max(piece.size, line.size);
     if (tooFar || gap < -OVERLAP_BACK_MAX_SHARE * piece.size) continue;
-    const share = sharedHeight(piece, line) / Math.min(piece.h, line.h);
+    const share = sharedHeight(piece, line) / Math.min(piece.height, line.height);
     if (share > SAME_LINE_HEIGHT_SHARE && share > bestShare) {
       best = line;
       bestShare = share;
@@ -231,10 +231,10 @@ function appendToLine(line: Line, piece: Piece): void {
   line.text += (apart && !/^\s/.test(piece.text) ? " " : "") + piece.text;
   if (piece.size > line.size) {
     line.y = piece.y;
-    line.h = piece.h;
+    line.height = piece.height;
     line.size = piece.size;
   }
-  line.w = Math.max(rightOf(line), rightOf(piece)) - line.x;
+  line.width = Math.max(rightOf(line), rightOf(piece)) - line.x;
 }
 
 function mergeSigns(lines: readonly Line[]): Line[] {
@@ -244,8 +244,8 @@ function mergeSigns(lines: readonly Line[]): Line[] {
     const host = lines.find(
       (line) =>
         !signs.has(line) &&
-        sharedWidth(sign, line) > 0.9 * sign.w &&
-        sharedHeight(sign, line) > 0.1 * sign.h,
+        sharedWidth(sign, line) > 0.9 * sign.width &&
+        sharedHeight(sign, line) > 0.1 * sign.height,
     );
     if (host) host.text += sign.text;
     return !host;
@@ -261,8 +261,8 @@ function textLinesOf(pieces: readonly Piece[]): Line[] {
       lines.push({
         x: piece.x,
         y: piece.y,
-        w: piece.w,
-        h: piece.h,
+        width: piece.width,
+        height: piece.height,
         text: piece.text,
         size: piece.size,
       });
@@ -311,14 +311,14 @@ const ALIGNED_SHARE = 0.1;
 const LABEL_BLOCK_MAX_CHARACTERS = 40;
 
 const continues = (line: Line, above: Line): boolean =>
-  sharedWidth(line, above) > FITS_WIDTH_SHARE * Math.min(line.w, above.w) &&
+  sharedWidth(line, above) > FITS_WIDTH_SHARE * Math.min(line.width, above.width) &&
   Math.abs(line.size - above.size) < FITS_SIZE_SHARE * Math.max(line.size, above.size);
 
 function usualGapOf(sorted: readonly Line[]): number {
   const gaps: number[] = [];
   sorted.forEach((line, i) => {
     const next = sorted.find(
-      (other, j) => j > i && other.y > line.y + 0.5 * line.h && sharedWidth(other, line) > 0,
+      (other, j) => j > i && other.y > line.y + 0.5 * line.height && sharedWidth(other, line) > 0,
     );
     if (!next || !continues(next, line)) return;
     const gap = next.y - bottomOf(line);
@@ -402,15 +402,15 @@ function isProse(block: Block, { usualSize }: PageContext): boolean {
 
 const isHeading = (block: Block, { page, usualSize }: PageContext): boolean =>
   block.lines.length <= HEADING_MAX_LINES &&
-  block.box.x < page.w * HEADING_MAX_LEFT_SHARE &&
+  block.box.x < page.width * HEADING_MAX_LEFT_SHARE &&
   (SECTION.test(block.text) || block.size > usualSize * HEADING_SIZE_RATIO) &&
   block.text.length <= HEADING_MAX_CHARACTERS;
 
 const WITHIN_SHARE = 0.6;
 const isWithin = (box: Box, outer: Box): boolean =>
-  sharedWidth(box, outer) >= WITHIN_SHARE * box.w &&
-  sharedHeight(box, outer) >= WITHIN_SHARE * box.h &&
-  box.w * box.h <= outer.w * outer.h;
+  sharedWidth(box, outer) >= WITHIN_SHARE * box.width &&
+  sharedHeight(box, outer) >= WITHIN_SHARE * box.height &&
+  box.width * box.height <= outer.width * outer.height;
 
 const TALL_DRAWING_MIN_PT = 40;
 const PAGE_HEADER_SHARE = 0.065;
@@ -426,7 +426,9 @@ function surroundingsOf(
 ): Surroundings {
   const captions = blocks.filter((block) => captionLabelOf(block.text) !== "");
   const isInDrawing = (block: Block): boolean =>
-    drawings.some((drawing) => drawing.h > TALL_DRAWING_MIN_PT && isWithin(block.box, drawing));
+    drawings.some(
+      (drawing) => drawing.height > TALL_DRAWING_MIN_PT && isWithin(block.box, drawing),
+    );
   const walls = blocks.filter(
     (block) =>
       isProse(block, context) ||
@@ -436,8 +438,8 @@ function surroundingsOf(
   const notWalls = blocks.filter((block) => !walls.includes(block)).map((block) => block.box);
   const loose = [...drawings, ...turned, ...notWalls].filter(
     (box) =>
-      bottomOf(box) > PAGE_HEADER_SHARE * context.page.h &&
-      box.y < PAGE_FOOTER_SHARE * context.page.h,
+      bottomOf(box) > PAGE_HEADER_SHARE * context.page.height &&
+      box.y < PAGE_FOOTER_SHARE * context.page.height,
   );
   return { ...context, walls, loose, captions };
 }
@@ -460,26 +462,26 @@ function gapBesideCaption(
   const ends = walls.filter(
     (wall) =>
       wall !== caption &&
-      sharedWidth(wall.box, across) > WALL_OVERLAP_SHARE * Math.min(wall.box.w, across.w) &&
+      sharedWidth(wall.box, across) > WALL_OVERLAP_SHARE * Math.min(wall.box.width, across.width) &&
       !found.some((box) => isWithin(wall.box, box)),
   );
   const top = caption.box.y + EDGE_SLACK_PT;
   const bottom = bottomOf(caption.box) - EDGE_SLACK_PT;
   if (isAbove) {
     const above = ends.map((wall) => bottomOf(wall.box)).filter((y) => y <= top);
-    return { from: Math.max(0, ...above), to: top, across };
+    return { from: Math.max(0, ...above), end: top, across };
   }
   const below = ends.map((wall) => wall.box.y).filter((y) => y >= bottom);
-  return { from: bottom, to: Math.min(page.h, ...below), across };
+  return { from: bottom, end: Math.min(page.height, ...below), across };
 }
 
-const standsIn = (box: Box, { from: start, to: end, across }: Gap): boolean => {
-  const middle = box.y + box.h / 2;
+const standsIn = (box: Box, { from: start, end, across }: Gap): boolean => {
+  const middle = box.y + box.height / 2;
   return (
     middle > start &&
     middle < end &&
     sharedWidth(box, across) > 0 &&
-    sharedHeight(box, { ...box, y: start, h: end - start }) >= WITHIN_SHARE * box.h
+    sharedHeight(box, { ...box, y: start, height: end - start }) >= WITHIN_SHARE * box.height
   );
 };
 
@@ -487,7 +489,7 @@ function withoutStrays(found: readonly Box[], usualSize: number): Box[] {
   const reach = 2 * usualSize;
   return found.filter(
     (box) =>
-      box.h > 1.5 * usualSize ||
+      box.height > 1.5 * usualSize ||
       found.some(
         (other) =>
           other !== box && other.y < bottomOf(box) + reach && bottomOf(other) > box.y - reach,
@@ -514,7 +516,7 @@ function figureBeside(
   const kept = withoutStrays(found, surroundings.usualSize);
   if (kept.length === 0) return null;
   const box = union(kept);
-  return box.h > FIGURE_MIN_HEIGHT_PT && box.w > FIGURE_MIN_WIDTH_PT ? box : null;
+  return box.height > FIGURE_MIN_HEIGHT_PT && box.width > FIGURE_MIN_WIDTH_PT ? box : null;
 }
 
 type TableSide = { caption: Block; above: Box | null; below: Box | null };
@@ -532,8 +534,8 @@ function areTablesCaptionedBelow(surroundings: Surroundings): boolean {
   const belowCount = sides.filter((side) => side.below !== null).length;
   if (aboveCount !== belowCount) return aboveCount > belowCount;
   const distanceDifference = ({ caption, above, below }: TableSide): number =>
-    (above ? caption.box.y - bottomOf(above) : page.h) -
-    (below ? below.y - bottomOf(caption.box) : page.h);
+    (above ? caption.box.y - bottomOf(above) : page.height) -
+    (below ? below.y - bottomOf(caption.box) : page.height);
   return sides.reduce((sum, side) => sum + distanceDifference(side), 0) < 0;
 }
 
@@ -576,7 +578,7 @@ function addFramedDrawings(
   context: PageContext,
 ): void {
   for (const drawing of drawings) {
-    if (drawing.w < DRAWING_MIN_WIDTH_PT || drawing.h < DRAWING_MIN_HEIGHT_PT) continue;
+    if (drawing.width < DRAWING_MIN_WIDTH_PT || drawing.height < DRAWING_MIN_HEIGHT_PT) continue;
     if (parts.some((part) => isWithin(drawing, part))) continue;
     if (blocks.some((block) => isProse(block, context) && isWithin(block.box, drawing))) continue;
     parts.push({ ...drawing, text: "", label: "", drawn: true });
@@ -613,10 +615,10 @@ type Fragment = { block: Block; number: string | undefined; isStray: boolean };
 function canJoin(fragment: Fragment, other: Block, context: PageContext): boolean {
   const { block, number, isStray } = fragment;
   if (other === block || (!isStray && !isFormulaPiece(other, context))) return false;
-  const lowest = Math.min(block.box.h, other.box.h);
+  const lowest = Math.min(block.box.height, other.box.height);
   const gap = Math.max(block.box.x, other.box.x) - Math.min(rightOf(block.box), rightOf(other.box));
   if (sharedHeight(block.box, other.box) > SAME_LEVEL_SHARE * lowest) {
-    if (number) return other.box.x < block.box.x && gap < context.page.w / 2;
+    if (number) return other.box.x < block.box.x && gap < context.page.width / 2;
     return gap < FORMULA_GAP_SHARE * context.usualSize;
   }
   const rise =
@@ -699,7 +701,9 @@ export function partsOf(pieces: readonly Piece[], drawings: readonly Box[], page
   const remaining = absorbIntoDrawings(blocks, captioned);
   for (const block of mergedFormulas(remaining, context)) parts.push(blockPart(block, context));
   parts.push(...turnedParts(turned, pieces, parts));
-  return parts.toSorted((first, second) => first.w * first.h - second.w * second.h);
+  return parts.toSorted(
+    (first, second) => first.width * first.height - second.width * second.height,
+  );
 }
 
 const PART_GRAB_MARGIN_PT = 5;

@@ -32,7 +32,7 @@ export type Pin = {
   yref: string;
   x: unknown;
   y: unknown;
-  to: { x: unknown; y: unknown } | null;
+  end: { x: unknown; y: unknown } | null;
   log: { x: boolean; y: boolean };
 };
 export type Picked = { label: string; words: string; pin: Pin | null };
@@ -130,7 +130,7 @@ function pointPin(point: RawPoint): Pin | null {
     yref: yaxis._id,
     x,
     y,
-    to: null,
+    end: null,
     log: { x: isLog(xaxis), y: isLog(yaxis) },
   };
 }
@@ -184,7 +184,7 @@ function areaPin(range: NonNullable<RawArea["range"]>, first: RawPoint): Pin | n
     yref: yaxis._id,
     x: x[0],
     y: y[0],
-    to: { x: x[1], y: y[1] },
+    end: { x: x[1], y: y[1] },
     log: { x: isLog(xaxis), y: isLog(yaxis) },
   };
 }
@@ -230,7 +230,7 @@ function pinLabel(pin: Pin, number: number): Record<string, unknown> {
     y: power(pin.y, pin.log.y),
     text: `<b>${number}</b>`,
     showarrow: false,
-    yshift: pin.to ? 0 : PIN_LABEL_OFFSET_PX,
+    yshift: pin.end ? 0 : PIN_LABEL_OFFSET_PX,
     bgcolor: GOLD,
     bordercolor: INK,
     borderwidth: 1,
@@ -240,7 +240,7 @@ function pinLabel(pin: Pin, number: number): Record<string, unknown> {
 }
 
 function pinBoxes(pin: Pin | null): Record<string, unknown>[] {
-  if (!pin?.to) return [];
+  if (!pin?.end) return [];
   return [
     {
       type: "rect",
@@ -248,8 +248,8 @@ function pinBoxes(pin: Pin | null): Record<string, unknown>[] {
       yref: pin.yref,
       x0: pin.x,
       y0: pin.y,
-      x1: pin.to.x,
-      y1: pin.to.y,
+      x1: pin.end.x,
+      y1: pin.end.y,
       line: { color: INK, width: 1.5, dash: "dot" },
       fillcolor: GOLD,
       opacity: 0.25,

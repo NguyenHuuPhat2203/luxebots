@@ -38,7 +38,7 @@ function seed(memory: Memory): void {
       gate: "change",
       task: "api",
       approved: false,
-      by: "human",
+      decidedBy: "human",
       reason: "do not call the API in the loop",
     },
     ["src/api.py"],

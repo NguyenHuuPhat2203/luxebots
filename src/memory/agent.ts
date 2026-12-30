@@ -223,14 +223,19 @@ export class AgentMemory {
         feature: who.feature,
         task: who.task,
         chat: who.chat,
-        at: writtenAt,
+        writtenAt,
         state: who.writesWaitForGate ? "pending" : "kept",
         confirmed: source === "said",
       },
       targets,
     );
     for (const fact of replaced) {
-      this.facts.close(who, { fact, why: `replaced by #${id}`, replacedBy: id, at: writtenAt });
+      this.facts.close(who, {
+        fact,
+        why: `replaced by #${id}`,
+        replacedBy: id,
+        retiredAt: writtenAt,
+      });
     }
     const waiting: string = who.writesWaitForGate
       ? " (waiting for the human at the next gate)"

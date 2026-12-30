@@ -293,7 +293,7 @@ export class SlackChat extends ChatBridge<string> {
   private async message(message: SlackMessage): Promise<void> {
     const routed: Routed | null = await this.channels.route(message);
     if (routed === null) return;
-    if (routed.dm) this.people.inDm(routed.user, routed.chat);
+    if (routed.isDirect) this.people.inDm(routed.user, routed.chat);
     await this.receiveFrom(routed, message.files ?? []);
   }
 

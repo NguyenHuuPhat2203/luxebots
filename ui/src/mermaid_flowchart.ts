@@ -1,12 +1,12 @@
 export type FlowNode = { id: string; text: string; open: string; close: string; cls: string };
-export type FlowEdge = { k: "edge"; from: string; to: string; link: string; text: string };
-type NodesItem = { k: "nodes"; ids: string[] };
-type StyleItem = { k: "style"; ids: string[]; css: string };
-type ClassItem = { k: "class"; ids: string[]; name: string };
+export type FlowEdge = { kind: "edge"; from: string; target: string; link: string; text: string };
+type NodesItem = { kind: "nodes"; ids: string[] };
+type StyleItem = { kind: "style"; ids: string[]; css: string };
+type ClassItem = { kind: "class"; ids: string[]; name: string };
 type Item =
   | FlowEdge
   | NodesItem
-  | { k: "sub" | "end" | "raw"; line: string }
+  | { kind: "sub" | "end" | "raw"; line: string }
   | StyleItem
   | ClassItem;
 export type Flow = { head: string; items: Item[]; nodes: Map<string, FlowNode>; subs: Set<string> };
@@ -57,14 +57,14 @@ class FlowLineReader {
   read(): boolean {
     let left = this.boxes();
     if (!left) return false;
-    this.flow.items.push({ k: "nodes", ids: left });
+    this.flow.items.push({ kind: "nodes", ids: left });
     while (this.position < this.line.length && this.line[this.position] !== ";") {
       const arrow = this.arrow();
       if (!arrow) return false;
       const right = this.boxes();
       if (!right) return false;
       for (const from of left)
-        for (const target of right) this.flow.items.push({ k: "edge", from, to: target, ...arrow });
+        for (const target of right) this.flow.items.push({ kind: "edge", from, target, ...arrow });
       left = right;
     }
     return this.line.slice(this.position + 1).trim() === "";
@@ -147,7 +147,7 @@ const readChain = ({ line }: Statement, { flow }: FlowReading): boolean =>
   new FlowLineReader(line, flow).read();
 
 function keepRaw({ line }: Statement, { flow }: FlowReading): boolean {
-  flow.items.push({ k: "raw", line });
+  flow.items.push({ kind: "raw", line });
   return true;
 }
 
@@ -159,14 +159,14 @@ function openSubgraph({ line, rest }: Statement, reading: FlowReading): boolean 
   if (!id) return false;
   reading.flow.subs.add(id);
   reading.depth++;
-  reading.flow.items.push({ k: "sub", line });
+  reading.flow.items.push({ kind: "sub", line });
   return true;
 }
 
 function closeSubgraph({ rest }: Statement, reading: FlowReading): boolean {
   if (rest !== "" || reading.depth === 0) return false;
   reading.depth--;
-  reading.flow.items.push({ k: "end", line: "end" });
+  reading.flow.items.push({ kind: "end", line: "end" });
   return true;
 }
 
@@ -175,7 +175,7 @@ function readStyling({ word, rest }: Statement, { flow }: FlowReading): boolean 
   if (!targets) return false;
   const ids = targets.split(",");
   flow.items.push(
-    word === "style" ? { k: "style", ids, css: value } : { k: "class", ids, name: value },
+    word === "style" ? { kind: "style", ids, css: value } : { kind: "class", ids, name: value },
   );
   return true;
 }
@@ -239,14 +239,14 @@ class FlowWriter {
   }
 
   private writeItem(item: Item, index: number): void {
-    const indent = "  ".repeat(this.scopes.length - (item.k === "end" ? 1 : 0));
-    if (item.k === "sub") this.scopes.push(new Set());
-    if (item.k === "end") this.scopes.pop();
-    if (item.k === "nodes") this.writeLoneNodes(item, index, indent);
-    else if (item.k === "edge") this.writeEdge(item, indent);
-    else if (item.k === "style")
+    const indent = "  ".repeat(this.scopes.length - (item.kind === "end" ? 1 : 0));
+    if (item.kind === "sub") this.scopes.push(new Set());
+    if (item.kind === "end") this.scopes.pop();
+    if (item.kind === "nodes") this.writeLoneNodes(item, index, indent);
+    else if (item.kind === "edge") this.writeEdge(item, indent);
+    else if (item.kind === "style")
       this.lines.push(`${indent}style ${item.ids.join(",")} ${item.css}`);
-    else if (item.k === "class")
+    else if (item.kind === "class")
       this.lines.push(`${indent}class ${item.ids.join(",")} ${item.name}`);
     else this.lines.push(indent + item.line);
   }
@@ -254,14 +254,14 @@ class FlowWriter {
   private writeEdge(edge: FlowEdge, indent: string): void {
     const label = edge.text && `|${quoted(edge.text)}|`;
     const from = this.nameOf(edge.from);
-    this.lines.push(`${indent}${from} ${edge.link}${label} ${this.nameOf(edge.to)}`);
+    this.lines.push(`${indent}${from} ${edge.link}${label} ${this.nameOf(edge.target)}`);
   }
 
   private writeLoneNodes(item: NodesItem, index: number, indent: string): void {
     const here = this.scopes[this.scopes.length - 1];
     const next = this.flow.items[index + 1];
     const isNamedByNextArrow = (id: string): boolean =>
-      item.ids.length === 1 && next?.k === "edge" && next.from === id;
+      item.ids.length === 1 && next?.kind === "edge" && next.from === id;
     const alone = item.ids.filter(
       (id) => !this.flow.subs.has(id) && !here.has(id) && !isNamedByNextArrow(id),
     );
@@ -282,7 +282,8 @@ export function writeFlow(flow: Flow): string {
   return new FlowWriter(flow).write();
 }
 
-export const edgesOf = (flow: Flow): FlowEdge[] => flow.items.filter((item) => item.k === "edge");
+export const edgesOf = (flow: Flow): FlowEdge[] =>
+  flow.items.filter((item) => item.kind === "edge");
 
 const serialOf = (drawnName: string): number => Number(/\d+$/.exec(drawnName)?.[0] ?? 0);
 const endsOf = (drawnName: string): string => drawnName.replace(/_\d+$/, "");
@@ -295,7 +296,7 @@ export function edgeAt(flow: Flow, names: readonly string[]): number[] {
       .filter((other) => endsOf(other) === ends)
       .sort((first, second) => serialOf(first) - serialOf(second));
     const matching = edges.flatMap((edge, index) =>
-      `L_${edge.from}_${edge.to}` === ends ? [index] : [],
+      `L_${edge.from}_${edge.target}` === ends ? [index] : [],
     );
     return matching[twins.indexOf(name)] ?? -1;
   });
@@ -306,7 +307,7 @@ const FILL = /(^|,)\s*fill:\s*([^,;]+)/;
 export const fillOf = (flow: Flow, id: string): string | null =>
   flow.items.reduce<string | null>(
     (colour, item) =>
-      item.k === "style" && item.ids.includes(id)
+      item.kind === "style" && item.ids.includes(id)
         ? (FILL.exec(item.css)?.[2].trim() ?? colour)
         : colour,
     null,
@@ -314,12 +315,13 @@ export const fillOf = (flow: Flow, id: string): string | null =>
 
 export function filled(flow: Flow, id: string, colour: string): Flow {
   const index = flow.items.findLastIndex(
-    (candidate) => candidate.k === "style" && candidate.ids.length === 1 && candidate.ids[0] === id,
+    (candidate) =>
+      candidate.kind === "style" && candidate.ids.length === 1 && candidate.ids[0] === id,
   );
   const current = flow.items[index];
-  const kept = current?.k === "style" ? current.css.replace(FILL, "").replace(/^,/, "") : "";
+  const kept = current?.kind === "style" ? current.css.replace(FILL, "").replace(/^,/, "") : "";
   const item: Item = {
-    k: "style",
+    kind: "style",
     ids: [id],
     css: [`fill:${colour}`, kept].filter(Boolean).join(","),
   };
@@ -338,13 +340,13 @@ export function added(flow: Flow, from: string | null, text: string): { flow: Fl
   while (flow.nodes.has(`n${serial}`) || flow.subs.has(`n${serial}`)) serial++;
   const id = `n${serial}`;
   const nodes = new Map(flow.nodes).set(id, { id, text, open: "[", close: "]", cls: "" });
-  const grown = { ...flow, nodes, items: [...flow.items, { k: "nodes" as const, ids: [id] }] };
+  const grown = { ...flow, nodes, items: [...flow.items, { kind: "nodes" as const, ids: [id] }] };
   return { id, flow: from === null ? grown : joined({ ...flow, nodes }, from, id) };
 }
 
 export const joined = (flow: Flow, from: string, to: string): Flow => ({
   ...flow,
-  items: [...flow.items, { k: "edge", from, to, link: "-->", text: "" }],
+  items: [...flow.items, { kind: "edge", from, target: to, link: "-->", text: "" }],
 });
 
 export function rewired(
@@ -356,9 +358,9 @@ export function rewired(
   if (!edge) return flow;
   const replacement = (): Item[] => {
     if (change) return [{ ...edge, ...change }];
-    return [edge.from, edge.to]
+    return [edge.from, edge.target]
       .filter((id) => !flow.subs.has(id))
-      .map((id) => ({ k: "nodes", ids: [id] }));
+      .map((id) => ({ kind: "nodes", ids: [id] }));
   };
   return {
     ...flow,
@@ -367,12 +369,12 @@ export function rewired(
 }
 
 function withoutNode(item: Item, id: string, subs: ReadonlySet<string>): Item[] {
-  if (item.k === "edge") {
-    if (item.from !== id && item.to !== id) return [item];
-    const other = item.from === id ? item.to : item.from;
-    return other === id || subs.has(other) ? [] : [{ k: "nodes", ids: [other] }];
+  if (item.kind === "edge") {
+    if (item.from !== id && item.target !== id) return [item];
+    const other = item.from === id ? item.target : item.from;
+    return other === id || subs.has(other) ? [] : [{ kind: "nodes", ids: [other] }];
   }
-  if (item.k !== "nodes" && item.k !== "style" && item.k !== "class") return [item];
+  if (item.kind !== "nodes" && item.kind !== "style" && item.kind !== "class") return [item];
   const ids = item.ids.filter((other) => other !== id);
   return ids.length > 0 ? [{ ...item, ids }] : [];
 }

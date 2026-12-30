@@ -33,11 +33,11 @@ type PartControlsProps = Pick<FigurePartBoxProps, "open" | "content" | "setOpenP
 function Controls({ open, content, setOpenPart, putFlow }: PartControlsProps): ReactNode {
   const { spec, marks, flow, edits } = content;
   const close = (): void => setOpenPart(null);
-  if (open.k === "chart")
+  if (open.kind === "chart")
     return (
       spec && <ChartPartControls spec={spec} part={open.part} put={edits.put} onDone={close} />
     );
-  if (open.k === "drawn")
+  if (open.kind === "drawn")
     return <MarkControls marks={marks} i={open.i} put={edits.put} onDone={close} />;
   return (
     flow && (
@@ -46,7 +46,7 @@ function Controls({ open, content, setOpenPart, putFlow }: PartControlsProps): R
         flow={flow}
         part={open.part}
         put={putFlow}
-        onNew={(id: string): void => setOpenPart({ ...open, part: { k: "node", id } })}
+        onNew={(id: string): void => setOpenPart({ ...open, part: { kind: "node", id } })}
         onDone={close}
       />
     )
@@ -60,17 +60,17 @@ export function FigurePartBox(props: FigurePartBoxProps): ReactNode {
       spec: content.spec,
       marks: content.marks,
       flow: content.flow,
-      spot: open.k === "chart" ? null : spotOf(root.current, open.at),
+      spot: open.kind === "chart" ? null : spotOf(root.current, open.sides),
     });
   const noteOf = (text: string): FigureNote => {
-    const { at: spot, ...what } = describe();
+    const { spot, ...what } = describe();
     setOpenPart(null);
-    return { id: crypto.randomUUID(), at: spot, pick: what, text };
+    return { id: crypto.randomUUID(), spot, pick: what, text };
   };
   return (
     <PartBox
       label={describe().label}
-      partSides={open.at}
+      partSides={open.sides}
       onClose={(): void => setOpenPart(null)}
       onSend={(text: string): void => onSend(noteOf(text))}
       onKeep={(text: string): void => onKeep(noteOf(text))}

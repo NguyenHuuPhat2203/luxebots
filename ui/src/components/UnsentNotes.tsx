@@ -18,7 +18,7 @@ function LostNotes({ where, notes, onDrop }: LostNotesProps): ReactNode {
             <li key={note.id}>
               <span>
                 <small>
-                  {note.file}, line {note.n}
+                  {note.file}, line {note.lineNumber}
                 </small>
                 {note.text}
               </span>
@@ -26,7 +26,7 @@ function LostNotes({ where, notes, onDrop }: LostNotesProps): ReactNode {
                 type="button"
                 className="icon-button"
                 title="Delete this note"
-                aria-label={`Delete the note on line ${note.n} of ${note.file}`}
+                aria-label={`Delete the note on line ${note.lineNumber} of ${note.file}`}
                 onClick={(): void => onDrop(note.id)}
               >
                 <Icon name="x" />

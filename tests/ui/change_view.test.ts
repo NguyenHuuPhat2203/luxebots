@@ -334,18 +334,18 @@ test("test_a_note_on_a_line_follows_it_through_later_writes_and_is_sent_with_its
     "+end",
   );
   assert.deepEqual(
-    rows.map((r) => (r.n ? spotOf(r) : r.text)),
+    rows.map((r) => (r.lineNumber ? spotOf(r) : r.text)),
     ["@@ -1,3 +1,3 @@", "now:1", "old:2", "now:2", "now:3", "@@ -9 +9,2 @@", "now:9", "now:10"],
     "the numbers of the file now, or (a removed line) as it was; a hunk's head has none",
   );
   const note = (rowIndex: number, text: string, fileName = "a.js"): LineNote => {
-    const { side, n: lineNumber, text: lineText } = rows[rowIndex];
+    const { side, lineNumber, text: lineText } = rows[rowIndex];
     return {
       id: text,
       file: fileName,
       side,
-      n: lineNumber,
-      at: rowIndex,
+      lineNumber,
+      rowIndex,
       quote: lineText.slice(1),
       text,
     };
@@ -399,7 +399,7 @@ test("test_a_note_on_a_line_follows_it_through_later_writes_and_is_sent_with_its
   );
   const moved = follow(notes, "a.js", later);
   assert.deepEqual(
-    moved.map((n) => [n.text, n.gone ? "gone" : n.n]),
+    moved.map((n) => [n.text, n.gone ? "gone" : n.lineNumber]),
     [
       ["brace", 11],
       ["two\nlines", "gone"],

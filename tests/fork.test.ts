@@ -201,7 +201,7 @@ async function aForkContinuesACopyOfTheSessionAsItStoodBeforeThePickedMessage():
   await type(project, forked.channel, "second, edited");
   const first = brain.dev.at(-1);
   assert.equal(first?.session.sessionId, "s-dev");
-  assert.deepEqual(first?.session.fork, { at: "t1" });
+  assert.deepEqual(first?.session.fork, { messageId: "t1" });
   await type(project, forked.channel, "after it");
   assert.equal(brain.dev.at(-1)?.session.sessionId, `fork-${brain.dev.length - 1}`);
   assert.equal(brain.dev.at(-1)?.session.fork, null);
@@ -242,7 +242,7 @@ async function aForkOfAForkKeepsOneMarkInItsTitleAndCanForkACopiedMessageAgain()
   await type(project, two.channel, "two, edited");
   assert.deepEqual(
     brain.dev.at(-1)?.session.fork,
-    { at: "t1" },
+    { messageId: "t1" },
     'the point before "two" in `one`: the copy it began from',
   );
 }
@@ -399,7 +399,7 @@ async function aSideQuestionDoesNotWaitForTheRunningTurnAndLeavesTheSessionAlone
   assert.ok(side);
   assert.deepEqual(side.access.tools, ["Read", "Glob", "Grep"]);
   assert.equal(side.session.sessionId, "s-dev", "a copy of the developer's session as it stands");
-  assert.deepEqual(side.session.fork, { at: null });
+  assert.deepEqual(side.session.fork, { messageId: null });
   assert.deepEqual(
     [side.access.functions, side.access.subagents, side.hooks.afterEdits],
     [[], [], []],

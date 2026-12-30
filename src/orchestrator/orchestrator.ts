@@ -109,7 +109,7 @@ interface StartOptions {
 
 interface DecideOptions {
   reason?: string;
-  at?: WaitingGate;
+  expectedGate?: WaitingGate;
   chat?: string;
   editor?: boolean;
   output?: Json;
@@ -148,7 +148,7 @@ const actionName = (action: Action): string =>
 
 function answeredGate(
   feature: Readonly<Feature>,
-  requested: DecideOptions["at"],
+  requested: DecideOptions["expectedGate"],
 ): WaitingGate | null {
   const waiting = waitingGates(feature);
   if (!requested) return waiting[0] ?? null;
@@ -640,7 +640,7 @@ export class Orchestrator {
     options: DecideOptions = {},
   ): Promise<GateAnswer | null> {
     this.requireFlowsOn();
-    const { at: answeredAt, chat, editor = false } = options;
+    const { expectedGate: answeredAt, chat, editor = false } = options;
     const gating = answeredGate(this.feature(featureId), answeredAt);
     if (gating === null) return null;
     const { gate, taskId } = gating;

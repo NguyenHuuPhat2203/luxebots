@@ -17,7 +17,7 @@ export interface ToolBlock {
   stream?: TraceMessage;
   result?: TraceMessage;
   task?: TraceMessage;
-  at?: number;
+  startedAt?: number;
   parent: null;
   state: BlockState;
 }
@@ -37,16 +37,16 @@ export interface Thought {
   row: TraceMessage;
   text: string;
   live: boolean;
-  ms: number | null;
+  durationMs: number | null;
   redacted: boolean;
 }
 export interface FoldedCalls {
   type: "steps";
   key: string;
   role: string;
-  at?: number;
+  startedAt?: number;
   row?: number;
-  of: (ToolBlock | ReadGroup | Thought)[];
+  members: (ToolBlock | ReadGroup | Thought)[];
 }
 export type Entry = Item | ToolBlock | ReadGroup | TaskGroup | Thought;
 
@@ -127,7 +127,7 @@ class Transcript {
       call: id,
       tool,
       row,
-      at: row.at,
+      startedAt: row.at,
       parent: null,
       state: "running",
     };
@@ -161,7 +161,7 @@ class Transcript {
       row: trace,
       text: trace.text,
       live: trace.kind === "delta",
-      ms: input.durationMs ?? null,
+      durationMs: input.durationMs ?? null,
       redacted: !!input.redacted,
     });
   }
@@ -175,7 +175,7 @@ class Transcript {
     }
     block.use = trace;
     block.tool = trace.tool ?? block.tool;
-    block.at = trace.at ?? block.at;
+    block.startedAt = trace.at ?? block.startedAt;
   }
 
   private openEdit(diff: TraceMessage): ToolBlock | undefined {
@@ -225,15 +225,15 @@ export function foldSteps(source: readonly Entry[]): (Entry | FoldedCalls)[] {
     const { row } = entry.type === "reads" ? entry.blocks[0] : entry;
     const last: Entry | FoldedCalls | undefined = out.at(-1);
     if (last && "type" in last && last.type === "steps" && last.role === row.role)
-      last.of.push(entry);
+      last.members.push(entry);
     else
       out.push({
         type: "steps",
         key: `s-${entry.key}`,
         role: row.role,
-        at: row.at,
+        startedAt: row.at,
         row: row.id,
-        of: [entry],
+        members: [entry],
       });
   }
   return out;
@@ -283,8 +283,8 @@ function stepParts(blocks: readonly ToolBlock[]): string[] {
   ].flatMap(({ amount, did, what }) => (amount ? [`${did} ${count(amount, what)}`] : []));
 }
 
-export function stepsText(steps: Pick<FoldedCalls, "of">): string {
-  const blocks: ToolBlock[] = steps.of.flatMap(blocksOfStep);
+export function stepsText(steps: Pick<FoldedCalls, "members">): string {
+  const blocks: ToolBlock[] = steps.members.flatMap(blocksOfStep);
   const parts: string[] = stepParts(blocks);
   const failed: number = blocks.filter((block) => block.state === "failed").length;
   if (failed) parts.push(`${failed} failed`);
@@ -350,7 +350,7 @@ export const sameThought = (first: Thought, second: Thought): boolean =>
   first.row === second.row &&
   first.live === second.live &&
   first.text.length === second.text.length &&
-  first.ms === second.ms;
+  first.durationMs === second.durationMs;
 
 export const sameReads = (
   first: { blocks: ToolBlock[] },
@@ -381,14 +381,14 @@ export const sameTasks = (first: TaskProps, second: TaskProps): boolean =>
 
 export function entryIndexByRowId(
   source: readonly Entry[],
-): Map<number, { at: number; keys: string[] }> {
-  const out: Map<number, { at: number; keys: string[] }> = new Map();
+): Map<number, { rowId: number; keys: string[] }> {
+  const out: Map<number, { rowId: number; keys: string[] }> = new Map();
   const add = (blocks: ToolBlock[], drawnAt: number | undefined): void => {
     if (drawnAt === undefined) return;
     const keys: string[] = blocks.map((block) => block.key);
     for (const block of blocks)
       for (const line of [block.row, block.use, block.stream, block.result, block.task])
-        if (line?.id !== undefined) out.set(line.id, { at: drawnAt, keys });
+        if (line?.id !== undefined) out.set(line.id, { rowId: drawnAt, keys });
   };
   for (const entry of source) {
     if (entry.type === "run" || !("type" in entry)) continue;
@@ -471,19 +471,19 @@ export const paramsLine = (args: Record<string, unknown>): string =>
     .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
     .join(", ");
 
-type LineRange = { from?: number; to?: number };
+type LineRange = { from?: number; until?: number };
 
 export function readRange(args: Record<string, unknown>, result: TraceInput): LineRange {
   if (result.fromLine != null && result.lines != null && result.lines > 0)
-    return { from: result.fromLine, to: result.fromLine + result.lines - 1 };
+    return { from: result.fromLine, until: result.fromLine + result.lines - 1 };
   const offset: number | undefined = typeof args.offset === "number" ? args.offset : undefined;
   const limit: number | undefined = typeof args.limit === "number" ? args.limit : undefined;
   if (offset === undefined && limit === undefined) return {};
-  return { from: offset ?? 1, to: limit !== undefined ? (offset ?? 1) + limit - 1 : undefined };
+  return { from: offset ?? 1, until: limit !== undefined ? (offset ?? 1) + limit - 1 : undefined };
 }
 
 export const rangeLabel = (range: LineRange): string =>
-  range.from === undefined ? "" : `:${range.from}-${range.to ?? ""}`;
+  range.from === undefined ? "" : `:${range.from}-${range.until ?? ""}`;
 
 export type GrepFile = { file: string; rows: { line: number; text: string }[] };
 
@@ -602,11 +602,11 @@ export function meterBar(
   done: number,
   total: number | null,
   cells: number = METER_CELLS,
-): { on: string; off: string } | null {
+): { filled: string; empty: string } | null {
   if (total === null) return null;
   const filled: number =
     total > 0 ? Math.max(0, Math.min(cells, Math.round((done / total) * cells))) : 0;
-  return { on: "█".repeat(filled), off: "░".repeat(cells - filled) };
+  return { filled: "█".repeat(filled), empty: "░".repeat(cells - filled) };
 }
 export const meterCount = (meter: NonNullable<JobView["meter"]>): string =>
   meter.total === null ? String(meter.done) : `${meter.done}/${meter.total}`;
@@ -647,7 +647,7 @@ function subagentRunState(block: ToolBlock, live: boolean): RunState {
 type RunTime = { start: number | undefined; durationMs: number | undefined };
 
 function subagentTime(block: ToolBlock, state: RunState, now: number): RunTime {
-  const start: number | undefined = block.at ? block.at * 1000 : undefined;
+  const start: number | undefined = block.startedAt ? block.startedAt * 1000 : undefined;
   if (state === "running") return { start, durationMs: start && now - start };
   const end: number | undefined = block.task?.at ?? block.result?.at;
   const measured: number | undefined =

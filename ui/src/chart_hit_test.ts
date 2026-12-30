@@ -72,13 +72,13 @@ function paperRule(
   const { l: left, t: top, w: width, h: height } = size;
   if (reference === "paper")
     return {
-      at: (pixel: number): number => (pixel - left) / width,
+      valueAt: (pixel: number): number => (pixel - left) / width,
       toPixel: (value: unknown): number => left + Number(value) * width,
       log: false,
     };
   if (reference === "paper-y")
     return {
-      at: (pixel: number): number => 1 - (pixel - top) / height,
+      valueAt: (pixel: number): number => 1 - (pixel - top) / height,
       toPixel: (value: unknown): number => top + (1 - Number(value)) * height,
       log: false,
     };
@@ -92,7 +92,7 @@ function ruleOf(element: Drawn, reference: string): Rule | null {
   const axis: Axis | undefined = layoutAxis(element, reference);
   if (!/^[xy]\d*$/.test(reference) || !axis?.p2r) return null;
   return {
-    at: (pixel: number): unknown => axis.p2r(pixel - axis._offset),
+    valueAt: (pixel: number): unknown => axis.p2r(pixel - axis._offset),
     toPixel: (value: unknown): number => axis.r2p(value) + axis._offset,
     log: axis.type === "log",
   };
@@ -137,7 +137,7 @@ export function sliceOf(element: Drawn, index: number, slot: number, name: unkno
   for (const piece of element.calcdata?.[index] ?? [])
     if (piece.i !== undefined) colours[piece.i] = piece.color ?? null;
   return {
-    slot: slot,
+    slot,
     name: String(name),
     colours: Array.from(colours, (colour) => colour ?? null),
   };

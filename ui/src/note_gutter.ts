@@ -3,7 +3,7 @@ import type { Editor, MonacoModule } from "./editor_buffers.ts";
 
 type Decorations = ReturnType<Editor["createDecorationsCollection"]>;
 export type NoteDots = { ids: string[]; drawn: Decorations };
-export type PlacedNote = { id: string; n: number };
+export type PlacedNote = { id: string; lineNumber: number };
 
 export const placedNotes = (places: string): PlacedNote[] =>
   places
@@ -11,7 +11,7 @@ export const placedNotes = (places: string): PlacedNote[] =>
     .filter(Boolean)
     .map((place: string): PlacedNote => {
       const colon = place.lastIndexOf(":");
-      return { id: place.slice(0, colon), n: Number(place.slice(colon + 1)) };
+      return { id: place.slice(0, colon), lineNumber: Number(place.slice(colon + 1)) };
     });
 
 export function drawNoteDots(
@@ -22,7 +22,7 @@ export function drawNoteDots(
   dots.ids = notes.map((note) => note.id);
   dots.drawn.set(
     notes.map((note) => ({
-      range: new kit.Range(note.n, 1, note.n, 1),
+      range: new kit.Range(note.lineNumber, 1, note.lineNumber, 1),
       options: {
         isWholeLine: true,
         className: "file-noted",
@@ -44,7 +44,7 @@ export function movedNotes(
   if (lineById.size === 0) return null;
   return notes.map((note) => {
     const line = lineById.get(note.id);
-    return line ? { ...note, n: line, at: line - 1, quote: lineText(line) } : note;
+    return line ? { ...note, lineNumber: line, rowIndex: line - 1, quote: lineText(line) } : note;
   });
 }
 

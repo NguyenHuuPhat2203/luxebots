@@ -63,6 +63,47 @@ const ALLOWED_SHORT_NAMES: ReadonlySet<string> = new Set([
   "os",
   "_",
 ]);
+const KEPT_FIELD_NAMES: ReadonlyMap<string, string> = new Map([
+  [
+    "at",
+    "a time kept in logged messages, canvas.json, copies.json, the originals' index, bot.json, the notes journal, retirement requests and feature events",
+  ],
+  [
+    "by",
+    "who did it, kept in retirement requests and the notes journal and sent in replies read from stores",
+  ],
+  [
+    "on",
+    "a switch kept in git.json, mcp.json, settings.json, inbox.json, trust.json, bot.json, the bot's state and feature events; also Plotly's on()",
+  ],
+  [
+    "to",
+    "the answer to a copy's slip and the new name of a renamed file, both sent by the page; a mail header",
+  ],
+  ["cc", "a mail header, printed by its name into the kept mail"],
+  ["pr", "a copy's request to merge, kept in copies.json"],
+  ["of", "the chats of the features, kept in their links file"],
+  ["do", "the action in a request body the page sends"],
+  ["go", "whether to switch to a new branch, in a request body the page sends"],
+  ["n", "a note version's number, kept in the notes journal"],
+  ["c", "a figure mark's colour, kept in canvas.json and localStorage"],
+  ["k", "a figure mark's kind, kept in canvas.json and localStorage"],
+  ["p", "a pen mark's points, kept in canvas.json and localStorage"],
+  ["t", "a text mark's words kept in canvas.json, Discord's event name and Plotly's top margin"],
+  ["s", "Discord's sequence number"],
+  ["d", "Discord's event data"],
+  ["op", "Discord's opcode"],
+  ["ts", "Slack's message timestamp"],
+  ["w", "the floating window's width kept in localStorage and Plotly's plot width"],
+  ["h", "the floating window's height kept in localStorage and Plotly's plot height"],
+  ["l", "Plotly's left margin"],
+]);
+const FIELD_PARENTS: ReadonlySet<string> = new Set([
+  "property_signature",
+  "method_signature",
+  "enum_assignment",
+  "enum_body",
+]);
 const BINDING_PARENTS: ReadonlyMap<string, string | null> = new Map([
   ["variable_declarator", "name"],
   ["required_parameter", "pattern"],
@@ -110,6 +151,12 @@ function declaresAName(node: SgNode): boolean {
     return TYPE_DECLARATIONS.has(parentKind) && isNamedBy(parent, "name", node);
   }
   if (kind === "property_identifier") {
+    if (FIELD_PARENTS.has(parentKind)) {
+      return (
+        !KEPT_FIELD_NAMES.has(node.text()) &&
+        (parentKind === "enum_body" || isNamedBy(parent, "name", node))
+      );
+    }
     return MEMBER_DECLARATIONS.has(parentKind) && isNamedBy(parent, "name", node);
   }
   return false;
@@ -233,6 +280,7 @@ function main(targets: readonly string[]): void {
   }
   const comments: number = found.filter((violation) => violation.rule === "comment").length;
   console.log(`${comments} comments, ${found.length - comments} short names`);
+  console.log(`${KEPT_FIELD_NAMES.size} short field names kept, each with its reason`);
   process.exitCode = found.length > 0 ? 1 : 0;
 }
 

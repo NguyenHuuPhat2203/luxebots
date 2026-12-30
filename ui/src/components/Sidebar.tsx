@@ -45,7 +45,7 @@ function TaskRow({ row, isDeletable, onSelect, onRemove }: TaskRowProps): ReactN
       >
         <Face name={row.who} size={FACE_SIZE_PX} state={faceStateOf(row)} />
         <span className="task-title">{row.name}</span>
-        {row.at > 0 && <time>{timeAgo(row.at)}</time>}
+        {row.updatedAt > 0 && <time>{timeAgo(row.updatedAt)}</time>}
         {row.say && <small>{row.say}</small>}
       </button>
       {isDeletable && !row.running && (

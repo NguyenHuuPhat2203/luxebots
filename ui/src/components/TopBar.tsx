@@ -4,7 +4,7 @@ import { setTheme, useDismiss, useMenuKeys } from "../shared.tsx";
 import type { PanesApi } from "../usePanes.ts";
 import Icon, { type IconName } from "./Icon.tsx";
 
-type ShownToggle = { on: boolean; toggle: () => void };
+type ShownToggle = { isOn: boolean; toggle: () => void };
 
 type HistoryButtonProps = { title: string; icon: IconName; onGo: (() => void) | null };
 
@@ -70,7 +70,7 @@ export default function TopBar({
             className="icon-button named office-button"
             title="Office: the agents at their desks"
             aria-label="Office"
-            aria-pressed={office.on}
+            aria-pressed={office.isOn}
             onClick={office.toggle}
           >
             <Icon name="building-2" />
@@ -82,9 +82,9 @@ export default function TopBar({
         <button
           type="button"
           className="icon-button"
-          title={tools?.on ? "Hide the tools (Ctrl+\\)" : "Show the tools (Ctrl+\\)"}
+          title={tools?.isOn ? "Hide the tools (Ctrl+\\)" : "Show the tools (Ctrl+\\)"}
           aria-label="Tools at the right"
-          aria-pressed={tools?.on ?? false}
+          aria-pressed={tools?.isOn ?? false}
           disabled={tools === null}
           onClick={tools?.toggle}
         >

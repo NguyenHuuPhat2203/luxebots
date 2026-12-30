@@ -87,8 +87,8 @@ interface ProposalText {
   readonly text: string;
 }
 
-type FactProposal = ProposalText & { op: "retire" | "rewrite"; ids: number[] };
-type MergeProposal = ProposalText & { op: "merge"; ids: [string, string] };
+type FactProposal = ProposalText & { operation: "retire" | "rewrite"; ids: number[] };
+type MergeProposal = ProposalText & { operation: "merge"; ids: [string, string] };
 type Proposal = FactProposal | MergeProposal;
 
 function storedIdsOf(raw: string): unknown[] {
@@ -104,13 +104,16 @@ function proposalOf(row: SqlRow): Proposal {
   };
   const operation: string = textAt(row, "op");
   const ids: unknown[] = storedIdsOf(textAt(row, "ids"));
-  if (operation === "merge")
-    return { ...said, op: operation, ids: [String(ids[0]), String(ids[1])] };
-  return { ...said, op: operation === "rewrite" ? "rewrite" : "retire", ids: ids.map(Number) };
+  if (operation === "merge") return { ...said, operation, ids: [String(ids[0]), String(ids[1])] };
+  return {
+    ...said,
+    operation: operation === "rewrite" ? "rewrite" : "retire",
+    ids: ids.map(Number),
+  };
 }
 
 function proposalTargetsText(proposal: Proposal): string {
-  return proposal.op === "merge"
+  return proposal.operation === "merge"
     ? proposal.ids.join(" | ")
     : proposal.ids.map((id) => `#${id}`).join(" ");
 }
@@ -237,7 +240,7 @@ export class MemoryCleanUp {
   private unused(kept: readonly FactRecord[]): Finding[] {
     const cutoff: number = this.store.now() - UNUSED_DAYS * SECONDS_PER_DAY;
     return kept
-      .filter((fact) => !fact.confirmed && (fact.usedAt ?? fact.at) < cutoff)
+      .filter((fact) => !fact.confirmed && (fact.usedAt ?? fact.writtenAt) < cutoff)
       .map((fact) => factFinding(`unused #${fact.id}`, [fact.id]));
   }
 
@@ -324,7 +327,7 @@ export class MemoryCleanUp {
   }
 
   private saveProposal(proposalNumber: number, proposal: Proposal): string {
-    const { op: operation, ids, text, why } = proposal;
+    const { operation, ids, text, why } = proposal;
     this.store.run(
       "INSERT INTO proposal(n, op, ids, text, why, at) VALUES (?, ?, ?, ?, ?, ?)",
       proposalNumber,
@@ -356,11 +359,11 @@ export class MemoryCleanUp {
     const source: string | null = this.topic(from);
     const target: string | null = this.topic(into);
     if (!source || !target || source === target) return null;
-    return { ...said, op: "merge", ids: [from, into] };
+    return { ...said, operation: "merge", ids: [from, into] };
   }
 
   private factProposalFrom(
-    operation: FactProposal["op"],
+    operation: FactProposal["operation"],
     named: readonly string[],
     said: ProposalText,
   ): FactProposal | null {
@@ -369,7 +372,7 @@ export class MemoryCleanUp {
     if (!ids.every((id) => this.facts.isKept(id))) return null;
     const hasText: boolean = said.text.length >= 1 && said.text.length <= MAX_TEXT;
     if (operation === "rewrite" && !hasText) return null;
-    return { ...said, op: operation, ids };
+    return { ...said, operation, ids };
   }
 
   apply(proposalNumber: number): string {
@@ -381,14 +384,14 @@ export class MemoryCleanUp {
     const proposal: Proposal = proposalOf(row);
     return this.store.transaction(() => {
       this.store.run("DELETE FROM proposal WHERE n = ?", proposalNumber);
-      if (proposal.op === "merge") return this.applyMerge(proposalNumber, proposal);
-      if (proposal.op === "rewrite") return this.applyRewrite(proposalNumber, proposal);
+      if (proposal.operation === "merge") return this.applyMerge(proposalNumber, proposal);
+      if (proposal.operation === "rewrite") return this.applyRewrite(proposalNumber, proposal);
       return this.applyRetire(proposalNumber, proposal);
     });
   }
 
   private appliedText(proposalNumber: number, proposal: Proposal): string {
-    return `applied ${proposalNumber}: ${proposal.op} ${proposalTargetsText(proposal)}`;
+    return `applied ${proposalNumber}: ${proposal.operation} ${proposalTargetsText(proposal)}`;
   }
 
   private applyRetire(proposalNumber: number, proposal: FactProposal): string {
@@ -436,14 +439,19 @@ export class MemoryCleanUp {
         kind,
         source: "inferred",
         role: "human",
-        at: writtenAt,
+        writtenAt,
         state: "kept",
         confirmed: true,
       },
       about,
     );
     for (const fact of ids) {
-      this.facts.close(new Caller("human"), { fact, why, replacedBy: created, at: writtenAt });
+      this.facts.close(new Caller("human"), {
+        fact,
+        why,
+        replacedBy: created,
+        retiredAt: writtenAt,
+      });
     }
   }
 

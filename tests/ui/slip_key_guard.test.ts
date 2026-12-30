@@ -12,13 +12,13 @@ test("test_a_slip_arms_its_half_second_and_one_key_answers_it_until_the_server_r
   {
     const first = seeSlip(NO_KEY_GUARD, "web:a|tool:1", 1000);
     assert.deepEqual(
-      [first.id, first.at],
+      [first.id, first.since],
       ["web:a|tool:1", 1000],
       "a new slip in front starts its half second and the same slip does not restart it",
     );
     assert.equal(seeSlip(first, "web:a|tool:1", 9000), first, "a re-render is not a new slip");
     const second = seeSlip(first, "web:a|tool:2", 9000);
-    assert.equal(second.at, 9000);
+    assert.equal(second.since, 9000);
     assert.equal(seeSlip(second, "", 9500).id, "", "none waits");
   }
   {
@@ -56,5 +56,5 @@ test("test_a_slip_arms_its_half_second_and_one_key_answers_it_until_the_server_r
     "nothing was answered, nothing to give back",
   );
   assert.equal(releaseAnswer(claimed, "").keyed, "x|tool:1");
-  assert.equal(seeSlip(claimed, "", 7).at, 7, "the slip left: the next one starts fresh");
+  assert.equal(seeSlip(claimed, "", 7).since, 7, "the slip left: the next one starts fresh");
 });

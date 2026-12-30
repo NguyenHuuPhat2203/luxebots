@@ -12,7 +12,7 @@ const SMALL_MARK_SIZE_PX: number = 48;
 const MARK_SIZE_PX: number = 32;
 
 type ProjectRailProps = {
-  me: ProjectAccess | null;
+  access: ProjectAccess | null;
   waitingCount: number;
   isNewTask: boolean;
   onNew: () => void;
@@ -49,7 +49,7 @@ const withOpenProject = (rows: ProjectRow[], openRepo: string): ProjectRow[] =>
 
 export default function ProjectRail(props: ProjectRailProps): ReactNode {
   const {
-    me: account,
+    access: account,
     waitingCount,
     isFolded,
     canAddProjects,

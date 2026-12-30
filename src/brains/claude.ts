@@ -187,7 +187,7 @@ export class ClaudeBrain extends Brain {
       cwd: request.cwd,
       resume: request.session.sessionId ?? undefined,
       ...(resumesACopy(request)
-        ? { forkSession: true, resumeSessionAt: request.session.fork?.at ?? undefined }
+        ? { forkSession: true, resumeSessionAt: request.session.fork?.messageId ?? undefined }
         : {}),
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
       hooks: hasTools ? hooks : undefined,

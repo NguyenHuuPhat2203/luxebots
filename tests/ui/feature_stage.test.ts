@@ -27,7 +27,7 @@ test("test_every_state_of_a_feature_has_its_step_its_words_and_its_face", () => 
   for (const state of Object.values(State)) {
     const found = stage(state);
     assert.doesNotMatch(found.say, /_/, state);
-    assert.ok(found.at === null || (found.at >= 0 && found.at <= WAY.length), state);
+    assert.ok(found.step === null || (found.step >= 0 && found.step <= WAY.length), state);
   }
   const merged = { state: "merged", ref: "#42" } as MergeRequest;
   assert.equal(stage("deployed", { mergeRequest: merged }).say, "Merged, #42");

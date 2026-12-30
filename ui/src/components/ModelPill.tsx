@@ -233,7 +233,7 @@ function ModelsSource({ body, load }: ModelsSourceProps): ReactNode {
   return (
     <div className="pill-from">
       <span role={body.why ? "alert" : undefined}>
-        {body.why || `From Claude Code ${body.version ?? ""}, asked ${askedAgo(body.at)}`}
+        {body.why || `From Claude Code ${body.version ?? ""}, asked ${askedAgo(body.askedAt)}`}
       </span>
       <button
         type="button"

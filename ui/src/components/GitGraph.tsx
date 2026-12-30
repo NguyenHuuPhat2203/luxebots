@@ -176,7 +176,7 @@ function LargeCommitRow({
         />
         <span title={commit.subject}>{commit.subject || "(no message)"}</span>
         <span title={commit.author}>{commit.author}</span>
-        <time>{COMMIT_DATE.format(commit.at * 1000)}</time>
+        <time>{COMMIT_DATE.format(commit.committedAt * 1000)}</time>
       </button>
     </li>
   );

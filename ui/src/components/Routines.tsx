@@ -16,7 +16,13 @@ const KIND_FIELD: Record<Kind, KindField | null> = {
   news: { label: "Topic", isRequired: true },
   memory: null,
 };
-const DEFAULT_SCHEDULE: When = { every: "daily", day: "mon", time: "09:00", n: "30", unit: "m" };
+const DEFAULT_SCHEDULE: When = {
+  every: "daily",
+  day: "mon",
+  time: "09:00",
+  count: "30",
+  unit: "m",
+};
 const SCHEDULE_KINDS: readonly When["every"][] = ["daily", "weekly", "every"];
 const INTERVAL_UNITS: readonly { unit: When["unit"]; label: string }[] = [
   { unit: "m", label: "minutes" },
@@ -270,9 +276,9 @@ function IntervalFields({ when, onChange }: ScheduleFieldsProps): ReactNode {
         type="number"
         min={1}
         aria-label="Every"
-        value={when.n}
+        value={when.count}
         onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-          onChange({ n: event.target.value })
+          onChange({ count: event.target.value })
         }
       />
       <select

@@ -31,13 +31,13 @@ export function useLineNotes(store: Map<string, LineNote[]>, chat: string): Line
         document.getElementById(`note-${existing.id}`)?.focus();
         return;
       }
-      const { side, n: lineNumber, text: diffText } = row;
+      const { side, lineNumber, text: diffText } = row;
       const fresh = {
         id: crypto.randomUUID(),
         file,
         side,
-        n: lineNumber,
-        at: position,
+        lineNumber,
+        rowIndex: position,
         quote: diffText.slice(1),
         text: "",
       };

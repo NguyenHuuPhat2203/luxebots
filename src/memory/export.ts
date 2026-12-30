@@ -35,10 +35,12 @@ function factLines(entity: VaultEntity): string[] {
   const lines: string[] = [];
   for (const fact of entity.facts) {
     if (fact.state === "retired") {
-      const end: string = isoDay(fact.until || fact.at);
+      const end: string = isoDay(fact.until || fact.writtenAt);
       lines.push(`- ~~[${fact.kind}] ${fact.text}~~ (#${fact.id}, retired ${end}: ${fact.why})`);
     } else if (fact.state === "kept") {
-      lines.push(`- [${fact.kind}] ${fact.text} (#${fact.id}, ${fact.source}, ${isoDay(fact.at)})`);
+      lines.push(
+        `- [${fact.kind}] ${fact.text} (#${fact.id}, ${fact.source}, ${isoDay(fact.writtenAt)})`,
+      );
     }
   }
   return lines;
@@ -51,7 +53,7 @@ function linkLines(
 ): string[] {
   const lines: string[] = [];
   for (const link of entity.links) {
-    const target: string | undefined = targets.get(link.to);
+    const target: string | undefined = targets.get(link.target);
     if (target === undefined) continue;
     const relative: string = path.relative(path.dirname(from), target);
     const url: string = relative.replaceAll("\\", "/").replaceAll(" ", "%20");

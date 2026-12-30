@@ -16,7 +16,7 @@ export type Word = Box & { text: string; row: number; part: number };
 export type Sheet = { parts: readonly Part[]; words: readonly Word[] };
 export type Mark = { page: number; box: Box };
 export type WordPlace = { page: number; i: number };
-export type PdfSelection = { from: WordPlace; to: WordPlace } | { page: number; part: number };
+export type PdfSelection = { from: WordPlace; end: WordPlace } | { page: number; part: number };
 export type PdfQuestionTarget = {
   page: number;
   box: Box;
@@ -84,10 +84,10 @@ type Spacing = { space: number; scale: number };
 function spacingOf(piece: Piece, signs: readonly Sign[]): Spacing {
   const spaces = signs.filter((sign) => sign.width === null).length;
   const inked = signs.reduce((sum, sign) => sum + (sign.width ?? 0), 0);
-  const unfilled = piece.w - inked;
+  const unfilled = piece.width - inked;
   if (spaces > 0 && unfilled > 0) return { space: unfilled / spaces, scale: 1 };
   const space = SPACE_WIDTH * piece.size;
-  return { space, scale: piece.w / (inked + space * spaces) };
+  return { space, scale: piece.width / (inked + space * spaces) };
 }
 
 function bitsOf(piece: Piece, letters: Letters): Bit[] {
@@ -113,7 +113,7 @@ function bitsOf(piece: Piece, letters: Letters): Bit[] {
 
 const sharedLevel = (first: Box, second: Box): number =>
   (Math.min(bottomOf(first), bottomOf(second)) - Math.max(first.y, second.y)) /
-  Math.min(first.h, second.h);
+  Math.min(first.height, second.height);
 
 type Row = { core: Box; pieces: Piece[] };
 
@@ -151,8 +151,8 @@ function groupByPart(pieces: readonly Piece[], parts: readonly Part[]): PartPiec
   const groups = new Map<string, PartPieces>();
   pieces.forEach((piece, i) => {
     if (!piece.flat) return;
-    const x = piece.x + piece.w / 2;
-    const y = piece.y + piece.h / 2;
+    const x = piece.x + piece.width / 2;
+    const y = piece.y + piece.height / 2;
     const part = parts.findIndex((candidate) => holdsPoint(candidate, x, y));
     const key = part < 0 ? `alone ${i}` : String(part);
     const group = groups.get(key);
@@ -172,7 +172,7 @@ function joinWords(
   letters: Letters,
   place: LinePlace,
 ): void {
-  const { y, h: height } = union(line);
+  const { y, height } = union(line);
   const bits = line
     .flatMap((piece) => bitsOf(piece, letters))
     .toSorted((first, second) => first.x - second.x);
@@ -182,10 +182,10 @@ function joinWords(
     const gapLimit = SAME_WORD_GAP_SHARE * Math.max(bit.size, previous?.size ?? 0);
     if (previous && word && bit.x - previous.end < gapLimit) {
       word.text += bit.text;
-      word.w = Math.max(rightOf(word), bit.end) - word.x;
+      word.width = Math.max(rightOf(word), bit.end) - word.x;
       previous = { ...bit, end: rightOf(word) };
     } else {
-      words.push({ x: bit.x, y, w: bit.end - bit.x, h: height, text: bit.text, ...place });
+      words.push({ x: bit.x, y, width: bit.end - bit.x, height, text: bit.text, ...place });
       previous = bit;
     }
   }
@@ -240,10 +240,10 @@ export function pickBeneath(
   const partIndex = sheet.parts.indexOf(part);
   const i = isTakenWhole(part, x, y, whole) ? -1 : wordAt(sheet.words, x, y, partIndex);
   if (i < 0) return { page, part: partIndex };
-  if (!whole) return { from: { page, i }, to: { page, i } };
+  if (!whole) return { from: { page, i }, end: { page, i } };
   return {
     from: { page, i: sheet.words.findIndex((word) => word.part === partIndex) },
-    to: { page, i: sheet.words.findLastIndex((word) => word.part === partIndex) },
+    end: { page, i: sheet.words.findLastIndex((word) => word.part === partIndex) },
   };
 }
 
@@ -256,14 +256,22 @@ export function startAt(sheet: Sheet, x: number, y: number): number {
   if (i < 0 || (part && !part.drawn)) return i;
   const word = sheet.words[i];
   const margin = part ? FIGURE_GRAB_MARGIN_PT : LINE_GRAB_MARGIN_PT;
-  const reach = { x: word.x - margin, y: word.y, w: word.w + 2 * margin, h: word.h };
+  const reach = {
+    x: word.x - margin,
+    y: word.y,
+    width: word.width + 2 * margin,
+    height: word.height,
+  };
   return holdsPoint(reach, x, y) ? i : -1;
 }
 
-export const inOrder = (first: WordPlace, second: WordPlace): { from: WordPlace; to: WordPlace } =>
+export const inOrder = (
+  first: WordPlace,
+  second: WordPlace,
+): { from: WordPlace; end: WordPlace } =>
   first.page < second.page || (first.page === second.page && first.i <= second.i)
-    ? { from: first, to: second }
-    : { from: second, to: first };
+    ? { from: first, end: second }
+    : { from: second, end: first };
 
 type Sheets = ReadonlyMap<number, Sheet>;
 type PageWord = { page: number; word: Word };
@@ -288,11 +296,11 @@ export function marksOf(sheets: Sheets, pick: PdfSelection): Mark[] {
   }
   const marks: Mark[] = [];
   let lastKey = "";
-  for (const { page, word } of wordsIn(sheets, pick.from, pick.to)) {
+  for (const { page, word } of wordsIn(sheets, pick.from, pick.end)) {
     const part = sheets.get(page)?.parts[word.part];
     const key = part?.formula ? `${page} part ${word.part}` : `${page} ${word.row}`;
-    const { x, y, w: width, h: height } = part?.formula ? part : word;
-    const box = { x, y, w: width, h: height };
+    const { x, y, width, height } = part?.formula ? part : word;
+    const box = { x, y, width, height };
     const mark = marks.at(-1);
     if (mark && key === lastKey) mark.box = union([mark.box, box]);
     else marks.push({ page, box });
@@ -332,14 +340,14 @@ export function whereSaid(sheet: Sheet, page: number, said: string): PdfSelectio
     page,
     i: starts.findLastIndex((start) => start <= offset),
   });
-  return { from: wordHolding(found), to: wordHolding(found + wanted.length - 1) };
+  return { from: wordHolding(found), end: wordHolding(found + wanted.length - 1) };
 }
 
 function choiceOfPart(sheets: Sheets, page: number, index: number): PdfQuestionTarget | null {
   const part = sheets.get(page)?.parts[index];
   if (!part) return null;
-  const { x, y, w: width, h: height, label, text } = part;
-  const box = { x, y, w: width, h: height };
+  const { x, y, width, height, label, text } = part;
+  const box = { x, y, width, height };
   return { page, box, marks: null, label, text, around: "", picture: box };
 }
 
@@ -388,7 +396,7 @@ function formulaHolding(sheets: Sheets, words: readonly PageWord[]): PageWord | 
 
 export function choiceOf(sheets: Sheets, pick: PdfSelection): PdfQuestionTarget | null {
   if ("part" in pick) return choiceOfPart(sheets, pick.page, pick.part);
-  const { from: start, to: end } = pick;
+  const { from: start, end } = pick;
   const words = [...wordsIn(sheets, start, end)];
   if (words.length === 0) return null;
   const formula = start.page === end.page ? formulaHolding(sheets, words) : null;

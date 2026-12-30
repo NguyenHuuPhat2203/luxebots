@@ -31,7 +31,7 @@ const say = (flow: Flow): string[][] => {
   const again = read(writeFlow(flow));
   return [
     [...again.nodes.values()].map((n) => `${n.id}${n.open}${n.text}${n.close}`),
-    edgesOf(again).map((e) => `${e.from} ${e.link}${e.text && `|${e.text}|`} ${e.to}`),
+    edgesOf(again).map((e) => `${e.from} ${e.link}${e.text && `|${e.text}|`} ${e.target}`),
   ];
 };
 const BOXES = ["A[Order received]", "B{In stock?}", "C(Pack & ship)", "D[[Buy (again)]]"];
@@ -102,7 +102,7 @@ test("test_a_box_is_named_coloured_added_joined_and_taken_out", () => {
   assert.deepEqual(say(joined(flow, id, "A"))[1].at(-1), "n1 --> A");
 
   assert.deepEqual(say(rewired(order, 1, { text: "" }))[1][1], "B --> C");
-  assert.deepEqual(say(rewired(order, 0, { from: "B", to: "A" }))[1][0], "B --> A");
+  assert.deepEqual(say(rewired(order, 0, { from: "B", target: "A" }))[1][0], "B --> A");
   const cut = say(rewired(order, 0, null));
   assert.deepEqual(
     [[...cut[0]].sort(), cut[1]],

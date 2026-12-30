@@ -103,14 +103,14 @@ export function zoomed(
   };
 }
 
-export type FigureNote = { id: string; at: Spot | null; pick?: Picked; text: string };
+export type FigureNote = { id: string; spot: Spot | null; pick?: Picked; text: string };
 
 const percent = (share: number): string => `${Math.round(share * 100)}%`;
 
 function whereOf(note: FigureNote): string {
   if (note.pick) return note.pick.words;
-  if (!note.at) return "";
-  return `${percent(note.at.x)} from the left, ${percent(note.at.y)} from the top`;
+  if (!note.spot) return "";
+  return `${percent(note.spot.x)} from the left, ${percent(note.spot.y)} from the top`;
 }
 
 function subjectOf(figure: FigureVersion, version: number | null): string {

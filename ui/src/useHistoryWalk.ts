@@ -13,7 +13,7 @@ export function useHistoryWalk(history: readonly string[]): HistoryWalk {
   const step = (direction: -1 | 1): string | null => {
     const stepped = stepHistory(history, position ?? history.length, direction);
     if (!stepped) return null;
-    setPosition(stepped.at === history.length ? null : stepped.at);
+    setPosition(stepped.position === history.length ? null : stepped.position);
     return stepped.text;
   };
   return { walking: position !== null, reset, step };

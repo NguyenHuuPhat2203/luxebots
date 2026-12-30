@@ -25,9 +25,9 @@ export interface JobRow {
   status: RunState;
   started?: number;
   ended?: number;
-  ms?: number;
+  durationMs?: number;
   view?: JobView;
-  tool?: { name: string; target: string; at?: number };
+  tool?: { name: string; target: string; startedAt?: number };
   stats?: { tools?: number; requests?: number; tokens?: number; context?: number };
   row?: number;
   act?: { channel: string; id: string };
@@ -55,7 +55,7 @@ const toolUses = (rows: readonly TraceMessage[] | undefined): TraceMessage[] | u
 const stepRow = (trace: TraceMessage): JobRow["tool"] => ({
   name: trace.tool ?? "",
   target: truncate(firstLine(trace.text), MAX_LABEL_CHARS),
-  at: trace.at,
+  startedAt: trace.at,
 });
 
 const after = (from: number | undefined, ms: number | undefined): number | undefined =>
@@ -113,10 +113,10 @@ function flowRow(run: RunGroup, features: readonly FeatureSummary[]): JobRow | u
     status: flowStatus(running, !!resultFacts(result).isError),
     started,
     ended: result?.at ?? after(started, durationMs),
-    ms: durationMs,
+    durationMs,
     tool: running ? stepRow(uses?.at(-1) ?? run.rows[0]) : undefined,
     stats: resultStats(result, uses?.length),
-    row: Number.isFinite(run.at) ? run.at : undefined,
+    row: Number.isFinite(run.rowId) ? run.rowId : undefined,
     act: { channel: run.fid, id: run.rows.find((row) => row.task)?.task ?? run.role },
   };
 }
@@ -295,7 +295,7 @@ function leadRow(context: ScanContext, result: TraceMessage | undefined): JobRow
     status: leadStatus(source.turnRuns, result),
     started,
     ended: source.turnRuns ? undefined : (result?.at ?? after(started, durationMs)),
-    ms: durationMs,
+    durationMs,
     tool: lastRun ? stepRow(lastRun) : undefined,
     row: typed?.id,
     stats: resultStats(result, ran?.length),
@@ -343,7 +343,8 @@ export const capRows = (
 });
 
 export function elapsed(row: JobRow, now: number): string {
-  if (row.status !== "running" && row.ms !== undefined) return formatDuration(row.ms);
+  if (row.status !== "running" && row.durationMs !== undefined)
+    return formatDuration(row.durationMs);
   if (row.started === undefined) return "";
   if (row.status === "running") return minutesSeconds(now - row.started);
   return row.ended === undefined ? "" : formatDuration(Math.max(0, row.ended - row.started) * 1000);
@@ -368,8 +369,8 @@ export function stepText(tool: JobRow["tool"], now?: number, root = ""): string 
   if (!tool || (!tool.name && !tool.target)) return "";
   const target: string = tool.target && relPath(tool.target, root);
   const what: string = tool.name && target ? `${tool.name}: ${target}` : tool.name || target;
-  if (tool.at === undefined || now === undefined) return what;
-  return `${what} - ${formatDuration(Math.max(0, now - tool.at) * 1000)}`;
+  if (tool.startedAt === undefined || now === undefined) return what;
+  return `${what} - ${formatDuration(Math.max(0, now - tool.startedAt) * 1000)}`;
 }
 
 export type Act = "stop" | "steer" | "revive";

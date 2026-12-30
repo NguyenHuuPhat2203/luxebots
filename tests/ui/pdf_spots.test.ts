@@ -14,7 +14,7 @@ const askedOn = (page: number, state: "works" | "done"): AskedThread => ({
     quote: "",
   },
   asked: [{ id: "question", ask: "what", answer: "", state, note: "" }],
-  marks: [{ page, box: { x: 1, y: 2, w: 3, h: 4 } }],
+  marks: [{ page, box: { x: 1, y: 2, width: 3, height: 4 } }],
 });
 
 test("test_a_page_keeps_the_same_pin_array_until_one_of_its_pins_changes", () => {
@@ -27,7 +27,7 @@ test("test_a_page_keeps_the_same_pin_array_until_one_of_its_pins_changes", () =>
 
 test("test_the_shown_pages_change_only_when_a_page_enters_or_leaves_the_view", () => {
   const tops = pageTops(
-    Array.from({ length: 5 }, () => ({ w: 100, h: 200 })),
+    Array.from({ length: 5 }, () => ({ width: 100, height: 200 })),
     1,
   );
   assert.deepEqual(pageWindow(tops, 0, 100), { page: 0, first: 0, last: 0 }, "at the top");

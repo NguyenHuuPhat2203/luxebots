@@ -59,7 +59,7 @@ export function useBottomStick(
   return { release, onScroll };
 }
 
-type RowTarget = { at: number; keys: string[] };
+type RowTarget = { rowId: number; keys: string[] };
 
 type JumpOptions = {
   log: RefObject<HTMLDivElement | null>;
@@ -77,7 +77,7 @@ function isInsideSteps(lines: readonly (TranscriptLine | Entry)[], row: number):
     (line) =>
       "type" in line &&
       line.type === "steps" &&
-      line.of.some((step) => (step.type === "reads" ? step.blocks[0] : step).row.id === row),
+      line.members.some((step) => (step.type === "reads" ? step.blocks[0] : step).row.id === row),
   );
 }
 
@@ -94,7 +94,7 @@ export function useJumpToRow({
   useEffect(() => {
     if (!jump || lineCount === 0) return;
     const hit = rowsById.get(jump.id);
-    const row = hit?.at ?? jump.id;
+    const row = hit?.rowId ?? jump.id;
     const find = (): HTMLElement | undefined =>
       Array.from(log.current?.querySelectorAll<HTMLElement>(`[data-row="${row}"]`) ?? []).at(-1);
     if (!isInsideSteps(lines, row) && !find()) return;

@@ -24,7 +24,7 @@ const MAX_SCALE: number = 6;
 const SIDE_MARGIN_PX: number = 32;
 const WHEEL_ZOOM_RATE: number = 0.002;
 
-type ViewSize = { readonly w: number; readonly h: number };
+type ViewSize = { readonly width: number; readonly height: number };
 
 export type PdfViewportOptions = {
   readonly host: HTMLDivElement | null;
@@ -52,11 +52,11 @@ export type PdfViewport = {
 };
 
 function useRoom(host: HTMLDivElement | null): ViewSize {
-  const [room, setRoom] = useState<ViewSize>({ w: 0, h: 0 });
+  const [room, setRoom] = useState<ViewSize>({ width: 0, height: 0 });
   useEffect(() => {
     if (!host) return;
     const observer = new ResizeObserver(() =>
-      setRoom({ w: host.clientWidth, h: host.clientHeight }),
+      setRoom({ width: host.clientWidth, height: host.clientHeight }),
     );
     observer.observe(host);
     return (): void => observer.disconnect();
@@ -97,17 +97,17 @@ function useScrollWindow(options: ScrollWindowOptions): ScrollWindow {
     setShown((current) => (sameWindow(current, next) ? current : next));
   }, []);
   const restore = useCallback((): void => {
-    if (!host || pageCount === 0 || room.w === 0) return;
+    if (!host || pageCount === 0 || room.width === 0) return;
     isRestoring.current = true;
     host.scrollTop = scrollTopOf(tops, readingPosition.current);
-  }, [host, tops, pageCount, room.w, readingPosition]);
+  }, [host, tops, pageCount, room.width, readingPosition]);
   useLayoutEffect(() => restore(), [restore]);
   useLayoutEffect(() => {
-    show(pageWindow(tops, host?.scrollTop ?? 0, room.h));
-  }, [host, tops, room.h, show]);
+    show(pageWindow(tops, host?.scrollTop ?? 0, room.height));
+  }, [host, tops, room.height, show]);
   const scrolled = (): void => {
     if (!host) return;
-    show(pageWindow(tops, host.scrollTop, room.h));
+    show(pageWindow(tops, host.scrollTop, room.height));
     if (isRestoring.current) {
       isRestoring.current = false;
       return;
@@ -120,8 +120,8 @@ function useScrollWindow(options: ScrollWindowOptions): ScrollWindow {
 export function usePdfViewport(options: PdfViewportOptions): PdfViewport {
   const { host, sizes, zoom, setZoom, readingPosition } = options;
   const room = useRoom(host);
-  const widest = Math.max(1, ...sizes.map((size) => size.w));
-  const fit = Math.min(MAX_FIT_SCALE, Math.max(MIN_SCALE, (room.w - SIDE_MARGIN_PX) / widest));
+  const widest = Math.max(1, ...sizes.map((size) => size.width));
+  const fit = Math.min(MAX_FIT_SCALE, Math.max(MIN_SCALE, (room.width - SIDE_MARGIN_PX) / widest));
   const scale = zoom ?? fit;
   const tops = useMemo(() => pageTops(sizes, scale), [sizes, scale]);
   const { shown, scrolled } = useScrollWindow({ host, tops, room, readingPosition });

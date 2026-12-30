@@ -34,7 +34,7 @@ type ChatPaneProps = {
     | "slips"
     | "subscribe"
     | "marks"
-    | "me"
+    | "access"
     | "channels"
     | "notify"
     | "refreshChats"
@@ -125,7 +125,7 @@ export default function ChatPane(props: ChatPaneProps): ReactNode {
   const chat = feed.chats.find((entry) => entry.id === selected);
   const usage = useUsage(props.machine && (view.turnRuns || !!view.feature));
   const isStarting = view.fresh || (view.toStart && start.onMode !== null);
-  const queue = sending.queue.of(selected);
+  const queue = sending.queue.stateOf(selected);
   return (
     <div className={view.fresh ? "chat fresh" : "chat"}>
       {view.fresh ? (
@@ -199,8 +199,8 @@ function ChatStream(props: ChatStreamProps): ReactNode {
   const { selected } = nav;
   const onCopy = useCopyAction(feed, selected);
   const copy = chat?.copy ?? null;
-  const repo = feed.me ? repoName(feed.me.project) : "";
-  const steering = sending.queue.of(selected).steer;
+  const repo = feed.access ? repoName(feed.access.project) : "";
+  const steering = sending.queue.stateOf(selected).steer;
   const waitingSteers = useMemo(() => new Set(steering.map((steer) => steer.id)), [steering]);
   const slipIds = useMemo(() => new Set(feed.slips.map(slipId)), [feed.slips]);
   return (
@@ -254,7 +254,7 @@ function WorkDock({ panes, view, nav, sending, onAgents }: WorkDockProps): React
       {!isWorkShown && <Jobs rows={view.rows} onJump={nav.jumpTo} onAgents={onAgents} />}
       {!isWorkShown && view.progress && <TodoPanel todos={view.progress} />}
       <Queue
-        queue={sending.queue.of(nav.selected)}
+        queue={sending.queue.stateOf(nav.selected)}
         onPromote={sending.onPromote}
         onEditFollowUp={sending.onEdit}
         onTakeBackSteer={sending.onTakeBack}

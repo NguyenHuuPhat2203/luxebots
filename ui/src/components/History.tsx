@@ -44,7 +44,7 @@ export function GraphCell({ row, head, merge, scale, width }: GraphCellProps): R
       {row.lines.map(
         (line: GraphEdge): ReactNode => (
           <path
-            key={`${line.from}-${line.to}`}
+            key={`${line.from}-${line.into}`}
             style={{ stroke: `var(--g${line.hue})` }}
             d={linePath(line, row.lane, scale)}
           />
@@ -154,7 +154,7 @@ function SmallCommitRow({ commit, row, width, chips, head, onOpen }: CommitRowPr
       <button
         type="button"
         className="git-row"
-        title={`${commit.subject}\n${commit.author}, ${new Date(commit.at * 1000).toLocaleString()}`}
+        title={`${commit.subject}\n${commit.author}, ${new Date(commit.committedAt * 1000).toLocaleString()}`}
         onClick={(): void => onOpen(commit.id)}
       >
         <GraphCell
@@ -166,7 +166,7 @@ function SmallCommitRow({ commit, row, width, chips, head, onOpen }: CommitRowPr
         />
         <Chips chips={chips ?? []} most={MAX_CHIPS} />
         <span className="git-subject">{commit.subject || "(no message)"}</span>
-        <time>{timeAgo(commit.at)}</time>
+        <time>{timeAgo(commit.committedAt)}</time>
       </button>
     </li>
   );

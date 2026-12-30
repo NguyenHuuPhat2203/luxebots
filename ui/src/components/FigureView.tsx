@@ -106,7 +106,7 @@ function FigureQuestions({ model }: { model: FigureModel }): ReactNode {
       notes={notes.notes.map((note) => ({
         id: note.id,
         label: note.pick?.label ?? "",
-        placed: note.at !== null || note.pick !== undefined,
+        placed: note.spot !== null || note.pick !== undefined,
         text: note.text,
       }))}
       hint={hintFor({

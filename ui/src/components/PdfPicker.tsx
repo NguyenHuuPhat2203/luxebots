@@ -34,8 +34,8 @@ function TintLayer({ kind, marks, layout }: TintLayerProps): ReactNode {
             style={{
               left: pageLeft(sizes[page - 1]) + box.x * scale,
               top: tops[page - 1] + box.y * scale,
-              width: box.w * scale,
-              height: box.h * scale,
+              width: box.width * scale,
+              height: box.height * scale,
             }}
           />
         ) : null,

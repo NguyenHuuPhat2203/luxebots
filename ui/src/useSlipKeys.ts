@@ -12,11 +12,11 @@ export type SlipKeyAnswer = {
 
 export function useSlipKeys(slip: SlipMessage | undefined, answer: AnswerSlip): SlipKeyAnswer {
   const guard = useRef(NO_KEY_GUARD);
-  const [since, setSince] = useState(NO_KEY_GUARD.at);
+  const [since, setSince] = useState(NO_KEY_GUARD.since);
   const id = slip ? slipId(slip) : "";
   useLayoutEffect(() => {
     guard.current = seeSlip(guard.current, id, Date.now());
-    setSince(guard.current.at);
+    setSince(guard.current.since);
   }, [id]);
   const approve = useCallback(
     async (approved: boolean): Promise<void> => {

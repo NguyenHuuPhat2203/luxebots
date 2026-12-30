@@ -633,7 +633,7 @@ async function launchApp(
     return await launch(executable, staging.argv.slice(1), {
       cwd: repo,
       env: { ...process.env, ...staging.env },
-      stdio: ["ignore", output.fd, output.fd],
+      stdio: ["ignore", output.descriptor, output.descriptor],
     });
   } catch (error) {
     throw new StagingError(`could not run: ${errorText(error)}`);

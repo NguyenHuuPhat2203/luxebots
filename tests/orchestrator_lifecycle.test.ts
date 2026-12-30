@@ -55,7 +55,7 @@ const task = (id: string, role: Role, file: string, dependsOn: string[] = []): S
   id,
   role,
   instruction: `do ${id}`,
-  dependsOn: dependsOn,
+  dependsOn,
   files: [file],
 });
 const API = task("api", Role.SOFTWARE_ENGINEER, "api.txt");
@@ -363,7 +363,7 @@ test("test_a_retry_runs_only_what_is_not_running_and_a_cancel_stops_the_agents_a
     message: `feature ${fid} is executing: nothing of it failed`,
   });
 
-  await orch.decide(fid, true, { at: { gate: Gate.CHANGE, taskId: "api" } });
+  await orch.decide(fid, true, { expectedGate: { gate: Gate.CHANGE, taskId: "api" } });
   assert.equal(text("ui"), "ui by the coder\n");
   await orch.cancel(fid, "changed my mind");
   assert.equal(orch.running(fid), false);

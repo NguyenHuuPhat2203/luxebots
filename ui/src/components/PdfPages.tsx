@@ -39,8 +39,8 @@ export default function PdfPages(props: PdfPagesProps): ReactNode {
   const { opened, viewport, host, open, setOpen, questions, jumps, search, talk } = props;
   const { pdf, sizes } = opened;
   const { scale, tops, room, widest, shown } = viewport;
-  const contentWidth = Math.max(room.w, widest * scale + 32);
-  const pageLeft = (size: PageSize): number => (contentWidth - size.w * scale) / 2;
+  const contentWidth = Math.max(room.width, widest * scale + 32);
+  const pageLeft = (size: PageSize): number => (contentWidth - size.width * scale) / 2;
   const lit = open ? marksIn(open, sizes) : [];
   const asked = useMemo(() => askedThreads(questions.threads, sizes), [questions.threads, sizes]);
   const previousPins = useRef<ReadonlyMap<number, readonly PagePin[]>>(new Map());
@@ -119,8 +119,8 @@ export default function PdfPages(props: PdfPagesProps): ReactNode {
             pageLeft,
             sizes,
             scale,
-            viewWidth: room.w,
-            viewHeight: room.h,
+            viewWidth: room.width,
+            viewHeight: room.height,
             contentWidth,
           })}
         />

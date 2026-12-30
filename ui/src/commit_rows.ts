@@ -7,7 +7,7 @@ export const graphWidth = (lanes: number, scale: Scale): number =>
   laneAt(lanes - 1, scale) + scale.lane / 2 + RIGHT_MARGIN_PX;
 
 const isSameLine = (first: GraphEdge, second: GraphEdge): boolean =>
-  first.from === second.from && first.to === second.to && first.hue === second.hue;
+  first.from === second.from && first.into === second.into && first.hue === second.hue;
 
 export const isSameGraphRow = (first: GraphRow, second: GraphRow): boolean =>
   first.lane === second.lane &&

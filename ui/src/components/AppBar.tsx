@@ -16,18 +16,18 @@ export default function AppBar({ app }: { app: AppModel }): ReactNode {
       onSide={side.toggle}
       back={nav.back}
       forward={nav.forward}
-      office={channel ? null : { on: middle.officeOn, toggle: middle.toggleOffice }}
+      office={channel ? null : { isOn: middle.officeOn, toggle: middle.toggleOffice }}
       tools={layout.tools}
       search={
         <Search
           chats={feed.chats}
           features={feed.features}
           open={nav.openHit}
-          openRequest={ping?.to === "search" ? ping : null}
+          openRequest={ping?.target === "search" ? ping : null}
         />
       }
     >
-      {!channel && <Memory ping={ping?.to === "memory" ? ping : null} />}
+      {!channel && <Memory ping={ping?.target === "memory" ? ping : null} />}
       <Bell
         notes={feed.notes}
         features={feed.features}

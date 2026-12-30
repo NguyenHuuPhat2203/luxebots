@@ -11,7 +11,7 @@ function stepClass(index: number, current: number, isWorking: boolean | undefine
 }
 
 export default function Way({ feature }: WayProps): ReactNode {
-  const { at: current, works: isWorking } = stageOf(feature);
+  const { step: current, works: isWorking } = stageOf(feature);
   if (current === null) return null;
   return (
     <ol className="way" aria-label="Steps of the work">

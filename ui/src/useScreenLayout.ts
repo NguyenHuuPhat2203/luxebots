@@ -9,7 +9,7 @@ import type { Workspace } from "./useWorkspace";
 export type ScreenLayout = {
   screen: PanesApi;
   chatPaneLayout: PanesApi;
-  tools: { on: boolean; toggle: () => void } | null;
+  tools: { isOn: boolean; toggle: () => void } | null;
   isGitShown: boolean;
 };
 
@@ -31,7 +31,7 @@ export function useScreenLayout(
   useCtrlKey("\\", () => {
     if (canToggle) toggle();
   });
-  const tools = useMemo(() => (canToggle ? { on: isOn, toggle } : null), [canToggle, isOn, toggle]);
+  const tools = useMemo(() => (canToggle ? { isOn, toggle } : null), [canToggle, isOn, toggle]);
   const screen = useMemo(
     () => (isAlone ? { ...panes, view: chatOnly(panes.view) } : panes),
     [isAlone, panes],
