@@ -137,10 +137,7 @@ test("test_remember_and_forget_answer_with_the_fact_and_say_it_in_the_chat", asy
       source: "inferred",
     });
     assert.equal(await forget?.handler({ id: 7, why: "no" }), "error: no fact #7");
-    assert.equal(
-      await forget?.handler({ id: "x", why: "no" }),
-      "error: invalid literal for int() with base 10: 'x'",
-    );
+    assert.equal(await forget?.handler({ id: "x", why: "no" }), 'error: not a whole number: "x"');
     assert.deepEqual(told, ["remembered #1: uses a queue"]);
   };
   await theRememberToolTellsTheChatWhatWasKeptAndNotWhatFailed();
@@ -245,55 +242,55 @@ const BAD_ARGUMENTS: [string, string, Record<string, unknown>, string][] = [
     "replaces a string that is no number",
     "remember",
     { text: "x", kind: "project", about: ["a"], source: "inferred", replaces: "x" },
-    "error: invalid literal for int() with base 10: 'x'",
+    'error: not a whole number: "x"',
   ],
   [
     "replaces a list of strings",
     "remember",
     { text: "x", kind: "project", about: ["a"], source: "inferred", replaces: ["1", "two"] },
-    "error: invalid literal for int() with base 10: 'two'",
+    'error: not a whole number: "two"',
   ],
   [
     "replaces holds null",
     "remember",
     { text: "x", kind: "project", about: ["a"], source: "inferred", replaces: [null] },
-    "error: int() argument must be a string, a real number, or a bytes-like object, not 'NoneType'",
+    "error: expected a whole number, not null",
   ],
   [
     "replaces holds a list",
     "remember",
     { text: "x", kind: "project", about: ["a"], source: "inferred", replaces: [[1]] },
-    "error: int() argument must be a string, a real number, or a bytes-like object, not 'list'",
+    "error: expected a whole number, not [1]",
   ],
   [
     "replaces holds a dict",
     "remember",
     { text: "x", kind: "project", about: ["a"], source: "inferred", replaces: [{}] },
-    "error: int() argument must be a string, a real number, or a bytes-like object, not 'dict'",
+    "error: expected a whole number, not {}",
   ],
   [
     "replaces is a number",
     "remember",
     { text: "x", kind: "project", about: ["a"], source: "inferred", replaces: 5 },
-    "error: 'int' object is not iterable",
+    "error: expected a list, not 5",
   ],
   [
     "replaces is a float",
     "remember",
     { text: "x", kind: "project", about: ["a"], source: "inferred", replaces: 1.5 },
-    "error: 'float' object is not iterable",
+    "error: expected a list, not 1.5",
   ],
   [
     "replaces is a dict",
     "remember",
     { text: "x", kind: "project", about: ["a"], source: "inferred", replaces: {} },
-    "error: 'dict' object is not iterable",
+    "error: expected a list, not {}",
   ],
   [
     "replaces is true",
     "remember",
     { text: "x", kind: "project", about: ["a"], source: "inferred", replaces: true },
-    "error: 'bool' object is not iterable",
+    "error: expected a list, not true",
   ],
   [
     "replaces is infinite",
@@ -319,25 +316,25 @@ const BAD_ARGUMENTS: [string, string, Record<string, unknown>, string][] = [
     "forget an id that is no number",
     "forget",
     { id: "x", why: "w" },
-    "error: invalid literal for int() with base 10: 'x'",
+    'error: not a whole number: "x"',
   ],
   [
     "forget an id that is a list",
     "forget",
     { id: [1], why: "w" },
-    "error: int() argument must be a string, a real number, or a bytes-like object, not 'list'",
+    "error: expected a whole number, not [1]",
   ],
   [
     "forget an id that is a dict",
     "forget",
     { id: {}, why: "w" },
-    "error: int() argument must be a string, a real number, or a bytes-like object, not 'dict'",
+    "error: expected a whole number, not {}",
   ],
   [
     "forget with a replacement that is no number",
     "forget",
     { id: 1, why: "w", replacedBy: "y" },
-    "error: invalid literal for int() with base 10: 'y'",
+    'error: not a whole number: "y"',
   ],
   [
     "forget with a replacement that is not there",
@@ -429,22 +426,13 @@ test("test_the_tools_read_their_arguments_as_python_reads_them_and_answer_exact_
       await recall.handler({ about: "xy", retired: true }),
       memory.agents.recall(DEVELOPER, "", ["x"], { retired: true }),
     );
-    await assert.rejects(
-      recall.handler({ about: 5 }),
-      new TypeError("'int' object is not iterable"),
-    );
-    await assert.rejects(
-      recall.handler({ about: {} }),
-      new TypeError("'dict' object is not iterable"),
-    );
+    await assert.rejects(recall.handler({ about: 5 }), new TypeError("expected a list, not 5"));
+    await assert.rejects(recall.handler({ about: {} }), new TypeError("expected a list, not {}"));
     await assert.rejects(
       recall.handler({ about: true }),
-      new TypeError("'bool' object is not iterable"),
+      new TypeError("expected a list, not true"),
     );
-    await assert.rejects(
-      recall.handler({ about: 1.5 }),
-      new TypeError("'float' object is not iterable"),
-    );
+    await assert.rejects(recall.handler({ about: 1.5 }), new TypeError("expected a list, not 1.5"));
   };
   await theRecallToolReadsItsArgumentsAndAnswersAsRecallDoes();
   const aForgetToolWithAReplacementClosesTheFactAndKeepsTheHistory = async (): Promise<void> => {

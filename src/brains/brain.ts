@@ -105,10 +105,12 @@ export class ByModel extends Brain {
   }
 
   private withOwnSession(request: BrainRequest, route: ProviderRoute | null): BrainRequest {
-    const sessionId: string = request.sessionId ?? "";
+    const sessionId: string = request.session.sessionId ?? "";
     const owner: ProviderRoute | null =
       this.routes.find((candidate) => sessionId.startsWith(candidate.prefix)) ?? null;
-    return sessionId !== "" && owner !== route ? { ...request, sessionId: null } : request;
+    return sessionId !== "" && owner !== route
+      ? { ...request, session: { ...request.session, sessionId: null } }
+      : request;
   }
 }
 

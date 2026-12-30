@@ -12,6 +12,7 @@ import {
 import { FakeBrain } from "../src/brains/brain.ts";
 import {
   type BrainRequest,
+  type BrainRequestFields,
   type BrainResult,
   newBrainRequest,
   type TraceEvent,
@@ -95,7 +96,7 @@ async function played<T>(
   );
 }
 
-const requestIn = (dir: string, overrides: Partial<BrainRequest> = {}): BrainRequest =>
+const requestIn = (dir: string, overrides: Partial<BrainRequestFields> = {}): BrainRequest =>
   newBrainRequest({
     systemPrompt: "SYS",
     instruction: "INS",
@@ -279,7 +280,10 @@ test("test_events_become_trace_usage_and_a_priced_cost_with_a_key", async () => 
 test("test_a_result_says_how_it_ended_its_structure_and_its_usage", async () => {
   const schema = { type: "object" };
   const text = step({ step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "x" });
-  const run = (events: AgyLine[], overrides: Partial<BrainRequest> = {}): Promise<BrainResult> =>
+  const run = (
+    events: AgyLine[],
+    overrides: Partial<BrainRequestFields> = {},
+  ): Promise<BrainResult> =>
     played(events, null, ({ brain, dir }) => brain.run(requestIn(dir, overrides)));
   assert.deepEqual(
     (

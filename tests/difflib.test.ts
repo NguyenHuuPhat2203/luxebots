@@ -178,12 +178,18 @@ const EXPECTED: Record<string, { ops: unknown; nj: unknown }> = {
   },
 };
 
+function asTuples(matcher: SequenceMatcher): (string | number)[][] {
+  return matcher
+    .edits()
+    .map((edit) => [edit.tag, edit.oldStart, edit.oldEnd, edit.newStart, edit.newEnd]);
+}
+
 test("test_difflib_matches_Python_with_and_without_autojunk", () => {
   for (const [name, [oldLines, newLines]] of Object.entries(CASES)) {
     const want = EXPECTED[name];
-    assert.deepEqual(new SequenceMatcher(oldLines, newLines).getOpcodes(), want.ops, name);
+    assert.deepEqual(asTuples(new SequenceMatcher(oldLines, newLines)), want.ops, name);
     assert.deepEqual(
-      new SequenceMatcher(oldLines, newLines, false).getOpcodes(),
+      asTuples(new SequenceMatcher(oldLines, newLines, { isAutojunk: false })),
       want.nj,
       `${name} without autojunk`,
     );

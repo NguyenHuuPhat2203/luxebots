@@ -560,9 +560,9 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
     changes.turnBegan("b");
     const chatA = changes.shellWatch("a");
     const chatB = changes.shellWatch("b");
-    await chatA.before("a1", true);
+    await chatA.before("a1", { isBackground: true });
     put(repo, "a.txt", "by a\n");
-    await chatB.before("b1", false);
+    await chatB.before("b1", { isBackground: false });
     put(repo, "b.txt", "by b\n");
     await chatB.after("b1");
     await changes.turnEnded("b", "done");
@@ -584,7 +584,8 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
     const { dir, human, changes } = changesIn();
     writeFileSync(path.join(dir, "state"), "");
     for (const chat of ["a", "b"]) changes.turnBegan(chat);
-    for (const chat of ["a", "b", "a", "b"]) await changes.shellWatch(chat).before("x", false);
+    for (const chat of ["a", "b", "a", "b"])
+      await changes.shellWatch(chat).before("x", { isBackground: false });
     const said = human.notices.filter(([, text]) => text.startsWith("shell changes not kept: "));
     assert.deepEqual(
       said.map(([chat]) => chat).sort(),
@@ -597,14 +598,14 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
     const { repo, changes } = changesIn();
     changes.turnBegan("a");
     const watch = changes.shellWatch("a");
-    await watch.before("bg", true);
-    const opening = watch.before("x", false);
+    await watch.before("bg", { isBackground: true });
+    const opening = watch.before("x", { isBackground: false });
     await sleep(20);
     await changes.turnEnded("a", "stopped");
     await opening;
     put(repo, "a.txt", "mine\n");
     changes.turnBegan("a");
-    await watch.before("y", false);
+    await watch.before("y", { isBackground: false });
     put(repo, "d.txt", "by the next turn\n");
     await watch.after("y");
     await changes.turnEnded("a", "done");
@@ -623,9 +624,9 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
     const { repo, changes } = changesIn();
     changes.turnBegan("a");
     const watch = changes.shellWatch("a");
-    await watch.before("bg", true);
+    await watch.before("bg", { isBackground: true });
     put(repo, "early.txt", "while it was being refused\n");
-    await watch.after("bg", true);
+    await watch.after("bg", { ended: true });
     put(repo, "late.txt", "written by someone else afterwards\n");
     await changes.turnEnded("a", "done");
     const [change] = changes.all();
@@ -640,7 +641,7 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
     const { repo, changes } = changesIn();
     changes.turnBegan("a");
     const watch = changes.shellWatch("a");
-    await watch.before("bg", true);
+    await watch.before("bg", { isBackground: true });
     put(repo, "a.txt", "by the command\r\n");
     changes.beforeWrite("a", path.join(repo, "a.txt"));
     put(repo, "a.txt", "by the tool\r\n");
@@ -656,7 +657,7 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
     changes.beforeWrite("a", path.join(repo, "a.txt"));
     put(repo, "a.txt", "by the tool\r\n");
     const watch = changes.shellWatch("a");
-    await watch.before("c", false);
+    await watch.before("c", { isBackground: false });
     put(repo, "a.txt", "by the command\r\n");
     await watch.after("c");
     await changes.turnEnded("a", "done");

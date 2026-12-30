@@ -1,4 +1,5 @@
 import path from "node:path";
+import { KEBAB_NAME } from "../core/domain.ts";
 import { InvalidValueError, isFile, relativeTo, resolveReal } from "../std/compat.ts";
 import { FileHashes } from "./file_hashes.ts";
 import type { MemoryStore } from "./memory_store.ts";
@@ -32,7 +33,6 @@ interface NamedEntity extends ResolvedEntity {
 const MAX_NAME_CHARS: number = 80;
 const MAX_PATH_CHARS: number = 260;
 const NAME_ERROR: string = `names in about are at most ${MAX_NAME_CHARS} characters`;
-const SKILL_NAME: RegExp = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const FILE_LIKE: RegExp = /^\S+\.[A-Za-z0-9]{1,8}(:\d+)?$/;
 const FEATURE_REFERENCE: RegExp = /^(?:feature:)?([0-9a-f]{8})$/;
 
@@ -47,7 +47,7 @@ function isPathLike(text: string): boolean {
 
 function skillNamed(text: string, skill: string): NamedEntity {
   if (skill.length > MAX_NAME_CHARS) throw new InvalidValueError(NAME_ERROR);
-  if (!SKILL_NAME.test(skill)) {
+  if (!KEBAB_NAME.test(skill)) {
     throw new InvalidValueError("skill names are lowercase-kebab-case");
   }
   return { entity: text, line: null, kind: "skill", name: skill };

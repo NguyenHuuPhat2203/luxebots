@@ -1,6 +1,6 @@
 import type { Attachment, AUTO, Effort } from "../core/domain.ts";
-import type { PdfSpot, QueuePause, QueueView } from "../core/wire.ts";
-import { readJson, writeJson } from "../std/compat.ts";
+import type { PdfSpot, QueuePause, QueueView, TurnEnding } from "../core/wire.ts";
+import { getOrCreate, readJson, writeJson } from "../std/compat.ts";
 
 export interface QueueItem {
   id: string;
@@ -84,7 +84,7 @@ export class FollowUpQueue {
     return items;
   }
 
-  ended(chat: string, how: "done" | "stopped" | "failed"): void {
+  ended(chat: string, how: TurnEnding): void {
     const queue = this.chats.get(chat);
     if (!queue || queue.items.length === 0) return;
     if (how !== "done") {
@@ -116,12 +116,7 @@ export class FollowUpQueue {
   }
 
   private queueOf(chat: string): ChatQueue {
-    let queue = this.chats.get(chat);
-    if (!queue) {
-      queue = { items: [], paused: null };
-      this.chats.set(chat, queue);
-    }
-    return queue;
+    return getOrCreate(this.chats, chat, (): ChatQueue => ({ items: [], paused: null }));
   }
 
   private commit(chat: string): void {

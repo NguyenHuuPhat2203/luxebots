@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { isFile, relativeTo, resolveReal, sha256Hex } from "../std/compat.ts";
-import { type FileDiff, SequenceMatcher } from "../std/difflib.ts";
+import { type Edit, type FileDiff, SequenceMatcher } from "../std/difflib.ts";
 import { CachedJsonFile, stampOf } from "./cache.ts";
 
 interface KeptFile {
@@ -25,9 +25,6 @@ interface Lines {
   end: string[];
 }
 
-type Opcodes = ReturnType<SequenceMatcher["getOpcodes"]>;
-type Opcode = Opcodes[number];
-
 export type Endings = { from: string; to: string; lines: number }[];
 
 export type FileChange = FileDiff & { endings: Endings };
@@ -36,7 +33,7 @@ interface Comparison {
   readonly change: FileChange;
   readonly before: Lines;
   readonly after: Lines;
-  readonly opcodes: Opcodes;
+  readonly edits: readonly Edit[];
 }
 
 const MTIME_SETTLE_MS = 2000;
@@ -192,16 +189,16 @@ export class TaskUndo {
     if (old.includes(0) || current.includes(0)) return null;
     const before = linesOf(old.toString("utf-8"));
     const after = linesOf(current.toString("utf-8"));
-    const opcodes = lineOpcodes(before.body, after.body);
+    const edits = lineEdits(before.body, after.body);
     const removed: string[] = [];
     const added: string[] = [];
-    for (const [tag, beforeStart, beforeEnd, afterStart, afterEnd] of opcodes) {
-      if (tag === "equal") continue;
-      removed.push(...before.body.slice(beforeStart, beforeEnd));
-      added.push(...after.body.slice(afterStart, afterEnd));
+    for (const edit of edits) {
+      if (edit.tag === "equal") continue;
+      removed.push(...before.body.slice(edit.oldStart, edit.oldEnd));
+      added.push(...after.body.slice(edit.newStart, edit.newEnd));
     }
-    const endings = endingChanges(before, after, opcodes);
-    return { change: { file, removed, added, endings }, before, after, opcodes };
+    const endings = endingChanges(before, after, edits);
+    return { change: { file, removed, added, endings }, before, after, edits };
   }
 
   diffs(): FileChange[] {
@@ -230,9 +227,9 @@ export class TaskUndo {
     if (!Object.hasOwn(kept, file)) return null;
     const comparison = this.compare(file, kept[file]);
     if (comparison === null) return { lines: [], binary: true, endings: [] };
-    const { before, after, opcodes, change } = comparison;
+    const { before, after, edits, change } = comparison;
     return {
-      lines: [`--- ${file}`, `+++ ${file}`, ...unifiedHunks(before.body, after.body, opcodes)],
+      lines: [`--- ${file}`, `+++ ${file}`, ...unifiedHunks(before.body, after.body, edits)],
       binary: false,
       endings: change.endings,
     };
@@ -256,27 +253,31 @@ function commonEdges(before: string[], after: string[]): { head: number; tail: n
   return { head, tail };
 }
 
-function replacedTag(isNothingRemoved: boolean, isNothingAdded: boolean): Opcode[0] {
+function replacedTag(isNothingRemoved: boolean, isNothingAdded: boolean): Edit["tag"] {
   if (isNothingRemoved) return "insert";
   return isNothingAdded ? "delete" : "replace";
 }
 
-function lineOpcodes(before: string[], after: string[]): Opcodes {
+function lineEdits(before: string[], after: string[]): readonly Edit[] {
   if (before.length * after.length <= MAX_LINE_PAIRS) {
-    return new SequenceMatcher(before, after, false).getOpcodes();
+    return new SequenceMatcher(before, after, { isAutojunk: false }).edits();
   }
   const { head, tail } = commonEdges(before, after);
-  const beforeEnd = before.length - tail;
-  const afterEnd = after.length - tail;
-  const middle = replacedTag(beforeEnd === head, afterEnd === head);
-  const steps: Opcodes = [
-    ["equal", 0, head, 0, head],
-    [middle, head, beforeEnd, head, afterEnd],
-    ["equal", beforeEnd, before.length, afterEnd, after.length],
+  const oldEnd = before.length - tail;
+  const newEnd = after.length - tail;
+  const middle = replacedTag(oldEnd === head, newEnd === head);
+  const steps: Edit[] = [
+    { tag: "equal", oldStart: 0, oldEnd: head, newStart: 0, newEnd: head },
+    { tag: middle, oldStart: head, oldEnd, newStart: head, newEnd },
+    {
+      tag: "equal",
+      oldStart: oldEnd,
+      oldEnd: before.length,
+      newStart: newEnd,
+      newEnd: after.length,
+    },
   ];
-  return steps.filter(
-    ([, fromBefore, toBefore, fromAfter, toAfter]) => toBefore > fromBefore || toAfter > fromAfter,
-  );
+  return steps.filter((edit) => edit.oldEnd > edit.oldStart || edit.newEnd > edit.newStart);
 }
 
 const CONTROL_LINE_BREAKS: string = String.fromCharCode(0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029);
@@ -307,13 +308,13 @@ function endingName(ending: string): string {
   return ENDING_NAMES[ending] ?? "another line end";
 }
 
-function endingChanges(before: Lines, after: Lines, opcodes: Opcodes): Endings {
+function endingChanges(before: Lines, after: Lines, edits: readonly Edit[]): Endings {
   const tally = new Map<string, Endings[number]>();
-  for (const [tag, beforeStart, beforeEnd, afterStart] of opcodes) {
+  for (const { tag, oldStart, oldEnd, newStart } of edits) {
     if (tag !== "equal") continue;
-    for (let offset = 0; offset < beforeEnd - beforeStart; offset++) {
-      const oldEnding = before.end[beforeStart + offset];
-      const newEnding = after.end[afterStart + offset];
+    for (let offset = 0; offset < oldEnd - oldStart; offset++) {
+      const oldEnding = before.end[oldStart + offset];
+      const newEnding = after.end[newStart + offset];
       if (oldEnding === newEnding) continue;
       const change = { from: endingName(oldEnding), to: endingName(newEnding), lines: 0 };
       const key = `${change.from}>${change.to}`;
@@ -337,44 +338,46 @@ export function endingsText(endings: Endings): string {
   return `Line endings changed: ${parts.join("; ")}`;
 }
 
-function trimContext(opcodes: Opcodes): Opcodes {
-  const trimmed: Opcodes = [...opcodes];
-  const [firstTag, p0, p1, q0, q1] = trimmed[0];
-  if (firstTag === "equal") {
-    const from = Math.max(p0, p1 - CONTEXT_LINES);
-    trimmed[0] = [firstTag, from, p1, Math.max(q0, q1 - CONTEXT_LINES), q1];
-  }
+function firstInContext(edit: Edit): Edit {
+  if (edit.tag !== "equal") return edit;
+  return {
+    ...edit,
+    oldStart: Math.max(edit.oldStart, edit.oldEnd - CONTEXT_LINES),
+    newStart: Math.max(edit.newStart, edit.newEnd - CONTEXT_LINES),
+  };
+}
+
+function lastInContext(edit: Edit): Edit {
+  if (edit.tag !== "equal") return edit;
+  return {
+    ...edit,
+    oldEnd: Math.min(edit.oldEnd, edit.oldStart + CONTEXT_LINES),
+    newEnd: Math.min(edit.newEnd, edit.newStart + CONTEXT_LINES),
+  };
+}
+
+function trimContext(edits: readonly Edit[]): Edit[] {
+  const trimmed: Edit[] = [...edits];
+  trimmed[0] = firstInContext(trimmed[0]);
   const last = trimmed.length - 1;
-  const [lastTag, r0, r1, s0, s1] = trimmed[last];
-  if (lastTag === "equal") {
-    const end = Math.min(r1, r0 + CONTEXT_LINES);
-    trimmed[last] = [lastTag, r0, end, s0, Math.min(s1, s0 + CONTEXT_LINES)];
-  }
+  trimmed[last] = lastInContext(trimmed[last]);
   return trimmed;
 }
 
-function hunksOf(opcodes: Opcodes): Opcodes[] {
-  const groups: Opcodes[] = [];
-  let group: Opcodes = [];
-  for (const [tag, beforeStart, beforeEnd, afterStart, afterEnd] of trimContext(opcodes)) {
-    let beforeFrom = beforeStart;
-    let afterFrom = afterStart;
-    if (tag === "equal" && beforeEnd - beforeStart > 2 * CONTEXT_LINES) {
-      group.push([
-        tag,
-        beforeStart,
-        Math.min(beforeEnd, beforeStart + CONTEXT_LINES),
-        afterStart,
-        Math.min(afterEnd, afterStart + CONTEXT_LINES),
-      ]);
+function hunksOf(edits: readonly Edit[]): Edit[][] {
+  const groups: Edit[][] = [];
+  let group: Edit[] = [];
+  for (const edit of trimContext(edits)) {
+    let rest: Edit = edit;
+    if (edit.tag === "equal" && edit.oldEnd - edit.oldStart > 2 * CONTEXT_LINES) {
+      group.push(lastInContext(edit));
       groups.push(group);
       group = [];
-      beforeFrom = Math.max(beforeStart, beforeEnd - CONTEXT_LINES);
-      afterFrom = Math.max(afterStart, afterEnd - CONTEXT_LINES);
+      rest = firstInContext(edit);
     }
-    group.push([tag, beforeFrom, beforeEnd, afterFrom, afterEnd]);
+    group.push(rest);
   }
-  if (group.length > 0 && !(group.length === 1 && group[0][0] === "equal")) groups.push(group);
+  if (group.length > 0 && !(group.length === 1 && group[0].tag === "equal")) groups.push(group);
   return groups;
 }
 
@@ -383,26 +386,27 @@ function hunkRange(start: number, end: number): string {
   return `${first},${end - start}`;
 }
 
-function hunkLines(before: string[], after: string[], hunk: Opcodes): string[] {
+function hunkLines(before: string[], after: string[], hunk: readonly Edit[]): string[] {
   const lines: string[] = [];
-  for (const [tag, beforeStart, beforeEnd, afterStart, afterEnd] of hunk) {
-    const old = before.slice(beforeStart, beforeEnd);
+  for (const { tag, oldStart, oldEnd, newStart, newEnd } of hunk) {
+    const old = before.slice(oldStart, oldEnd);
     if (tag === "equal") {
       lines.push(...old.map((line) => ` ${line}`));
       continue;
     }
     lines.push(...old.map((line) => `-${line}`));
-    lines.push(...after.slice(afterStart, afterEnd).map((line) => `+${line}`));
+    lines.push(...after.slice(newStart, newEnd).map((line) => `+${line}`));
   }
   return lines;
 }
 
-function unifiedHunks(before: string[], after: string[], opcodes: Opcodes): string[] {
-  if (opcodes.length === 0) return [];
-  return hunksOf(opcodes).flatMap((hunk) => {
-    const [, beforeStart, , afterStart] = hunk[0];
-    const [, , beforeEnd, , afterEnd] = hunk[hunk.length - 1];
-    const header = `@@ -${hunkRange(beforeStart, beforeEnd)} +${hunkRange(afterStart, afterEnd)} @@`;
+function unifiedHunks(before: string[], after: string[], edits: readonly Edit[]): string[] {
+  if (edits.length === 0) return [];
+  return hunksOf(edits).flatMap((hunk) => {
+    const first = hunk[0];
+    const last = hunk[hunk.length - 1];
+    const oldRange = hunkRange(first.oldStart, last.oldEnd);
+    const header = `@@ -${oldRange} +${hunkRange(first.newStart, last.newEnd)} @@`;
     return [header, ...hunkLines(before, after, hunk)];
   });
 }

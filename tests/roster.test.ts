@@ -143,7 +143,7 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     const request = await routerRequest(new Roster(path.join(temporaryFolder(), "agents")));
     assert.ok(request.systemPrompt.startsWith(promptFor(Role.ROUTER)));
     assert.equal(request.claudeCode, false);
-    assert.deepEqual(request.tools, []);
+    assert.deepEqual(request.access.tools, []);
   }
 
   {
@@ -241,14 +241,14 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     const asked = brain.requests;
     assert.equal(asked.length, 8);
     const router = asked[0];
-    assert.deepEqual([router.model, router.effort, router.tools], ["haiku", "low", []]);
+    assert.deepEqual([router.model, router.effort, router.access.tools], ["haiku", "low", []]);
     assert.ok(router.systemPrompt.includes("hr: HR: leave"));
-    assert.equal(router.sessionId, null);
+    assert.equal(router.session.sessionId, null);
     assert.deepEqual([asked[1].model, asked[1].effort], ["opus", "high"]);
     assert.deepEqual([asked[3].model, asked[3].effort], ["claude-haiku-5-5", "medium"]);
     assert.ok(asked[5].systemPrompt.startsWith("You are HR."));
-    assert.deepEqual(asked[5].subagents, []);
-    assert.ok(asked[7].tools.includes("Edit"));
+    assert.deepEqual(asked[5].access.subagents, []);
+    assert.ok(asked[7].access.tools.includes("Edit"));
     assert.deepEqual([asked[7].model, asked[7].effort], ["sonnet", "medium"]);
     assert.equal(sessions.get("", Role.ROUTER), null);
     assert.equal(sessions.get("", "department:hr"), "s-hr");

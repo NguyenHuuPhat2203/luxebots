@@ -7,6 +7,7 @@ import { type Brain, BrainError, UnsupportedRequestError } from "../src/brains/b
 import { CodexBrain, OPENAI_KEY } from "../src/brains/codex.ts";
 import {
   type BrainRequest,
+  type BrainRequestFields,
   type BrainResult,
   newBrainRequest,
   newHarnessTool,
@@ -153,7 +154,7 @@ interface Rig {
   log: () => ProgramLog;
   ran: () => boolean;
   prints: (events: (EngineLine | string)[]) => void;
-  start: (overrides: Partial<BrainRequest>, options?: RunOptions) => Promise<BrainResult>;
+  start: (overrides: Partial<BrainRequestFields>, options?: RunOptions) => Promise<BrainResult>;
 }
 
 function rig(engine: Engine, key: string | null): Rig {
@@ -163,7 +164,7 @@ function rig(engine: Engine, key: string | null): Rig {
   const eventsFile = path.join(dir, "events.jsonl");
   writeFileSync(script, FAKE, "utf8");
   const brain = engine.make(dir, key, [process.execPath, script]);
-  const request = (overrides: Partial<BrainRequest>): BrainRequest =>
+  const request = (overrides: Partial<BrainRequestFields>): BrainRequest =>
     newBrainRequest({
       systemPrompt: "SYS",
       instruction: "INS",
@@ -189,7 +190,10 @@ function rig(engine: Engine, key: string | null): Rig {
           .join("\n"),
         "utf8",
       ),
-    start: (overrides: Partial<BrainRequest>, options: RunOptions = {}): Promise<BrainResult> =>
+    start: (
+      overrides: Partial<BrainRequestFields>,
+      options: RunOptions = {},
+    ): Promise<BrainResult> =>
       withEnv(
         {
           FAKE_LOG: logFile,
@@ -219,7 +223,7 @@ test("test_a_request_a_read_only_cli_engine_cannot_serve_is_refused_before_anyth
   for (const engine of ENGINES) {
     const rigged = rig(engine, null);
     rigged.prints(engine.answer("x"));
-    const refused: [Partial<BrainRequest>, UnsupportedRequestError["reason"], RegExp][] = [
+    const refused: [Partial<BrainRequestFields>, UnsupportedRequestError["reason"], RegExp][] = [
       [{ tools: ["Edit"] }, "writes", /read-only roles here; the role needs Edit/],
       [{ tools: ["Bash"] }, "writes", /needs Bash/],
       [{ tools: ["PowerShell"] }, "writes", /needs PowerShell/],
@@ -290,12 +294,12 @@ test("test_the_system_prompt_goes_in_once_and_a_session_of_another_provider_is_n
 
 test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_note", async () => {
   const asks = async (): Promise<null> => null;
-  const plain: Partial<BrainRequest>[] = [
+  const plain: Partial<BrainRequestFields>[] = [
     {},
     { canUseTool: asks },
     { model: "x", effort: "low", outputSchema: null, claudeCode: true, trusted: true },
   ];
-  const named: [Partial<BrainRequest>, string][] = [
+  const named: [Partial<BrainRequestFields>, string][] = [
     [{ functions: [recall] }, "tools recall"],
     [
       {
@@ -341,11 +345,13 @@ test("test_every_field_a_cli_engine_cannot_honour_is_named_in_the_unavailable_no
       "tools recall; subagents review; afterEdits; maxCalls; maxBudgetUsd; sandbox; cacheTtl; steers; beforeWrite; beforeStop; approval",
     ],
   ];
-  const extra: [Partial<BrainRequest>, string][] = [
+  const extra: [Partial<BrainRequestFields>, string][] = [
     [{ web: { allowedDomains: ["example.com"] } as never }, "web"],
     [{ images: [{ mediaType: "image/png", data: "AA==" }] }, "images"],
   ];
-  const pdf: Partial<BrainRequest> = { images: [{ mediaType: "application/pdf", data: "AA==" }] };
+  const pdf: Partial<BrainRequestFields> = {
+    images: [{ mediaType: "application/pdf", data: "AA==" }],
+  };
   for (const engine of ENGINES) {
     const rigged = rig(engine, null);
     rigged.prints(engine.answer("x"));

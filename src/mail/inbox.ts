@@ -608,6 +608,7 @@ export class Inbox {
         maxCalls: SUMMARY_MAX_CALLS,
         maxBudgetUsd: SUMMARY_BUDGET_USD,
         claudeCode: false,
+        stateless: true,
       }),
     );
     if (result.isError) throw new InboxError(result.error || result.text);

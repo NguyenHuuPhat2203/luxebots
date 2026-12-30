@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ChannelMessage,
-  Chat,
+  ChatListing,
   Connections,
   FeatureSummary,
   QueueView,
@@ -35,7 +35,7 @@ export type Feed = {
   notes: (ChannelMessage & BellItem)[];
   rate: RateLimit | null;
   me: Me | null;
-  chats: Chat[];
+  chats: ChatListing[];
   connections: Connections | null;
   checkJobs: JobsByKey[string][];
   queues: Record<string, QueueView>;

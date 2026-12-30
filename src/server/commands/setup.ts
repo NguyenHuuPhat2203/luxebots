@@ -173,7 +173,7 @@ function setRole(request: SettingsRequest): Promise<boolean> {
     return refuse(say, `unknown role ${who}; roles: ${ROLE_NAMES.join(", ")}; subagents: ${crew}`);
   }
   if (given.length === 1 || model === "default") {
-    settings.setRoleModel(who, null);
+    settings.setRoleModel(who, { model: null });
     return reply(say, `${who}: back to the composer's model`);
   }
   if (given.length > 2 && asEffort(effort) === null) {
@@ -185,7 +185,7 @@ function setRole(request: SettingsRequest): Promise<boolean> {
     return refuse(say, `${provider} only reads here, it never writes: one of ${readers}`);
   }
   const bare = model.startsWith(ANTHROPIC_PREFIX) ? model.slice(ANTHROPIC_PREFIX.length) : model;
-  settings.setRoleModel(who, bare, asEffort(effort));
+  settings.setRoleModel(who, { model: bare, effort: asEffort(effort) });
   return describeSettings(request);
 }
 

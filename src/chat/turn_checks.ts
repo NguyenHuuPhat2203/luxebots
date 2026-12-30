@@ -1,3 +1,4 @@
+import type { StopContext } from "../core/domain.ts";
 import { type CheckResult, checksFileIn, checksText } from "../core/flow.ts";
 import * as checks from "../repo/checks.ts";
 import { fingerprint } from "../repo/repo.ts";
@@ -42,10 +43,10 @@ class TurnChecks {
     this.signal = signal;
   }
 
-  async beforeStop(edited: boolean): Promise<string | null> {
+  async beforeStop({ wroteFile }: StopContext): Promise<string | null> {
     const now: string | null = await fingerprint(this.cwd);
     const isChanged: boolean =
-      now !== null ? now !== this.lastPassedFingerprint : edited && !this.hasPassed;
+      now !== null ? now !== this.lastPassedFingerprint : wroteFile && !this.hasPassed;
     if (!isChanged) return null;
     const declared: Declared = this.declaredChecks();
     if (declared === null) return null;
@@ -112,7 +113,7 @@ export function turnChecks(
   start: string | null,
   host: Host,
   signal?: AbortSignal,
-): (edited: boolean) => Promise<string | null> {
+): (context: StopContext) => Promise<string | null> {
   const turn = new TurnChecks(cwd, start, host, signal);
-  return (edited: boolean): Promise<string | null> => turn.beforeStop(edited);
+  return (context: StopContext): Promise<string | null> => turn.beforeStop(context);
 }

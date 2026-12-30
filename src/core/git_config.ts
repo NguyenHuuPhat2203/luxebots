@@ -128,6 +128,11 @@ function loadStored(file: string): StoredFile {
   };
 }
 
+export interface GitStatusQuery {
+  readonly remoteUrl?: string | null;
+  readonly botOn?: boolean;
+}
+
 export class GitConfig {
   private readonly file: string;
   private readonly hosts: ConnectedHosts;
@@ -213,11 +218,11 @@ export class GitConfig {
     };
   }
 
-  status(remoteUrl?: string | null, bot: boolean = false): GitStatus {
+  status({ remoteUrl, botOn = false }: GitStatusQuery = {}): GitStatus {
     return {
       on: this.data.on,
       pollIntervalS: this.data.pollIntervalS,
-      bot,
+      bot: botOn,
       remote: this.remoteView(remoteUrl),
       hosts: PROVIDER_NAMES.map((provider) => this.hostStatus(provider)),
     };

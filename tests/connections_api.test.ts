@@ -151,7 +151,7 @@ test("test_the_personal_card_lists_both_apps_refuses_a_token_in_the_editor_runs_
 
 test("test_a_company_server_has_no_connections", async () => {
   const users = new Users(path.join(temporaryFolder(), "users.json"));
-  const key = users.add("alice", true);
+  const key = users.add("alice", { admin: true });
   const server = await startServer(companyApp(users).app);
   try {
     const headers = { authorization: `Bearer ${key}` };
@@ -250,8 +250,8 @@ interface Company {
 async function companyWithSlack(brain: FakeBrain = talk()): Promise<Company> {
   const folder = temporaryFolder();
   const users = new Users(path.join(folder, "users.json"));
-  const adminKey = users.add("alice", true);
-  const bobKey = users.add("bob", false);
+  const adminKey = users.add("alice", { admin: true });
+  const bobKey = users.add("bob", { admin: false });
   const secrets = Secrets.inHome(folder);
   const web = slackWeb();
   let hub!: Hub;
@@ -490,7 +490,7 @@ test("test_a_member_dm_on_a_company_server_needs_a_mapping_runs_in_their_own_pro
       const disk = new Set(["Read", "Edit", "Write", "Bash", "Glob", "Grep"]);
       assert.ok(company.brain.requests.length >= 2);
       assert.ok(
-        company.brain.requests.every((request) => request.tools.every((t) => !disk.has(t))),
+        company.brain.requests.every((request) => request.access.tools.every((t) => !disk.has(t))),
       );
 
       const restartedWeb = slackWeb();

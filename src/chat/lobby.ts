@@ -15,6 +15,7 @@ import {
 } from "../core/domain.ts";
 import { checksFileIn } from "../core/flow.ts";
 import type { Settings } from "../core/settings.ts";
+import type { Mode, TurnEnding } from "../core/wire.ts";
 import { INBOX_CHAT, type InboxDesk } from "../mail/inbox.ts";
 import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
@@ -35,7 +36,6 @@ import {
   type Destination,
   destinationOf,
   MessageRouter,
-  type Mode,
   type ModelPick,
   type RunChoice,
   resolveRun,
@@ -44,7 +44,7 @@ import {
 import type { Rewinds } from "./rewinds.ts";
 import { CHEAP_RUN, modelFor, OWNER_ONLY, policyOf, type Seat } from "./seats.ts";
 import { SideQuestions } from "./side_questions.ts";
-import { type TurnEnding, Turns } from "./turns.ts";
+import { Turns } from "./turns.ts";
 
 const FILES_NOT_PASSED_ON: string =
   "The team does not get attached files. To have it read one, cancel this feature, commit the file to the project and name it in your request.";

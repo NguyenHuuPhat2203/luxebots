@@ -7,7 +7,7 @@ import type { BrainRequest } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
 import { GitConfig } from "../src/core/git_config.ts";
 import { memoryDir } from "../src/core/home.ts";
-import type { ChangeData, Chat, SlipMessage, StatusBody } from "../src/core/wire.ts";
+import type { ChangeData, ChatListing, SlipMessage, StatusBody } from "../src/core/wire.ts";
 import { FakeGitHost } from "../src/integrations/git_host.ts";
 import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
@@ -38,7 +38,7 @@ interface Session {
   slip(): SlipMessage | undefined;
   change(): ChangeData;
   answer(approved: boolean, more?: object): Promise<Reply>;
-  row(): Promise<Chat | undefined>;
+  row(): Promise<ChatListing | undefined>;
 }
 
 interface RepoKit {
@@ -118,8 +118,8 @@ async function setUp(): Promise<RepoKit> {
     const answer = (approved: boolean, more: object = {}): Promise<Reply> =>
       post("/api/slips/answer", { channel: CHAT, key: slip()?.key ?? "none", approved, ...more });
     const change = (): ChangeData => (slip()?.data ?? {}) as ChangeData;
-    const row = async (): Promise<Chat | undefined> =>
-      (await get<Chat[]>("/api/chats")).find((chat) => chat.id === CHAT);
+    const row = async (): Promise<ChatListing | undefined> =>
+      (await get<ChatListing[]>("/api/chats")).find((chat) => chat.id === CHAT);
     return { project, server, get, post, turn, slip, change, answer, row };
   };
   const read = (file: string): string => readFileSync(path.join(repo, file), "utf-8");

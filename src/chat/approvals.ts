@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import {
   type Approval,
-  type BrainRequest,
   describeForHumans,
   needsApproval,
+  type RequestAccess,
   type Tier,
   tierOf,
   type WebWatch,
@@ -104,7 +104,7 @@ export class Approvals {
     if (this.file !== null) writeJson(this.file, [...this.chatsThatReadWeb]);
   }
 
-  gate(chat: string, mode: Approval): NonNullable<BrainRequest["canUseTool"]> {
+  gate(chat: string, mode: Approval): NonNullable<RequestAccess["canUseTool"]> {
     return (
       tool: string,
       input: Record<string, unknown>,

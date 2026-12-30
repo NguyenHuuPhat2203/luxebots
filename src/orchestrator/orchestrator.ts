@@ -17,7 +17,7 @@ import type { Trust } from "../repo/trust.ts";
 import { TaskUndo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep, type Slots, type TaskHandle } from "../std/aio.ts";
 import { Background } from "../std/background.ts";
-import { errorText, InvalidValueError, type Json, pyRepr } from "../std/compat.ts";
+import { errorText, InvalidValueError, type Json } from "../std/compat.ts";
 import { RepoBot } from "./bot.ts";
 import { Conductor, taskHolder } from "./conductor.ts";
 import { MemoryFeed } from "./feed.ts";
@@ -598,7 +598,7 @@ export class Orchestrator {
     if (picked === undefined) {
       if (!name) return { broken };
       const names = [...declared.keys()].join(", ") || "none";
-      throw new InvalidValueError(`no flow ${pyRepr(name)}; the repo declares: ${names}`);
+      throw new InvalidValueError(`no flow ${JSON.stringify(name)}; the repo declares: ${names}`);
     }
     const flow = { name: name || DEFAULT_FLOW, steps: [...picked.steps], gates: [...picked.gates] };
     return { flow, broken };

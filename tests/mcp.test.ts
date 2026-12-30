@@ -249,7 +249,7 @@ test("test_the_web_ui_lists_and_changes_servers_through_the_mcp_area_and_a_compa
   const { app } = setup();
   const server = await startServer(app);
   const users = new Users(path.join(temporaryFolder(), "users.json"));
-  const admin = { authorization: `Bearer ${users.add("alice", true)}` };
+  const admin = { authorization: `Bearer ${users.add("alice", { admin: true })}` };
   const company = await startServer(companyApp(users).app);
   try {
     const run = async (command: string): Promise<AreaAnswer> =>

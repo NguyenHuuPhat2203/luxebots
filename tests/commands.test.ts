@@ -274,7 +274,7 @@ async function helpIsBuiltFromTheTableAndTheTableIsServed(): Promise<void> {
     await server.close();
   }
   const users = new Users(path.join(temporaryFolder(), "users.json"));
-  users.add("alice", true);
+  users.add("alice", { admin: true });
   const company = await startServer(companyApp(users).app);
   try {
     assert.equal((await fetch(`${company.url}/api/commands`)).status, 401);
@@ -524,7 +524,7 @@ async function memoryAnswersByWhatItHoldsAGraphARepoBothOrNeither(): Promise<voi
   };
   const ON_SERVER = "the agents' memory is on the server here: read and edit it in the web UI";
   const NOT_HERE = "memory is not available here";
-  const NO_FILE = (name: string): string => `no memory file '${name}' (/memory lists them)`;
+  const NO_FILE = (name: string): string => `no memory file "${name}" (/memory lists them)`;
   const NO_FILES = "no memory yet: the agents write it as they learn about this project and you";
 
   assert.equal(await ask(graph, repo, "rm nofile.md"), NO_FILE("nofile.md"));

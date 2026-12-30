@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type {
   ChannelMessage,
-  Chat,
+  ChatListing,
   Connections,
   FeatureSummary,
   JobsBody,
@@ -163,18 +163,18 @@ export function useTurns(): TurnList {
 }
 
 export type ChatList = {
-  chats: Chat[];
+  chats: ChatListing[];
   refresh: () => Promise<void>;
   resync: () => Promise<void>;
 };
 
 export function useChats(update: (change: TurnsUpdate) => void): ChatList {
-  const [chats, setChats] = useState<Chat[]>([]);
+  const [chats, setChats] = useState<ChatListing[]>([]);
   const load = useCallback(
     async (
-      merge: (turns: ChatTurnStates, list: readonly Chat[]) => ChatTurnStates,
+      merge: (turns: ChatTurnStates, list: readonly ChatListing[]) => ChatTurnStates,
     ): Promise<void> => {
-      const reply = await request<Chat[]>("/api/chats");
+      const reply = await request<ChatListing[]>("/api/chats");
       if (!reply.ok) return;
       setChats(reply.body);
       update((turns) => merge(turns, reply.body));

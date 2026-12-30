@@ -5,6 +5,7 @@ import type {
   SlipMessage,
   TraceInput,
   WatchSeverity,
+  RunState,
 } from "../../src/core/wire.ts";
 import { request } from "./api.ts";
 import { DEVELOPER } from "./chat_list.ts";
@@ -15,7 +16,6 @@ import {
   type AgentInput,
   FEEDS,
   type ResultInput,
-  type RunState,
   type TaskInput,
   type TraceMessage,
 } from "./types.ts";

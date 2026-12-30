@@ -101,7 +101,7 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
       engineerRequest.instruction.includes("do not call the API in the loop"),
   );
   assert.deepEqual(
-    engineerRequest.functions.map((f) => f.name),
+    engineerRequest.access.functions.map((f) => f.name),
     ["recall", "remember", "forget"],
   );
   {
@@ -271,7 +271,7 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
   await orch.waitIdle();
 
   const dev = brain.requests[1];
-  const names = new Set(dev.functions.map((f) => f.name));
+  const names = new Set(dev.access.functions.map((f) => f.name));
   for (const name of ["recall", "remember", "forget"]) assert.ok(names.has(name), name);
   assert.ok(dev.instruction.includes("PDF export uses wkhtmltopdf"));
 });

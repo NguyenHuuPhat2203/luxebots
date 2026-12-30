@@ -105,8 +105,7 @@ test("test_slots_let_in_as_many_as_the_limit_of_the_moment_in_order_and_an_abort
         order.push(name);
         return new Promise<void>((r) => ends.set(name, r));
       },
-      signal,
-      async (n) => void told.push(n),
+      { signal, beforeWait: async (n: number) => void told.push(n) },
     );
   const end = async (name: string): Promise<void> => {
     ends.get(name)?.();
@@ -170,9 +169,7 @@ test("test_slots_let_in_as_many_as_the_limit_of_the_moment_in_order_and_an_abort
         }
         await tick();
       },
-      undefined,
-      undefined,
-      () => rush && name === "z",
+      { isUrgent: () => rush && name === "z" },
     ),
   );
   await line[0];

@@ -94,6 +94,12 @@ export class Lock {
   }
 }
 
+export interface SlotOptions {
+  readonly signal?: AbortSignal;
+  readonly beforeWait?: (limit: number) => Promise<void>;
+  readonly isUrgent?: () => boolean;
+}
+
 export class Slots {
   private readonly limit: () => number;
   private currentLimit: number = 0;
@@ -104,12 +110,8 @@ export class Slots {
     this.limit = limit;
   }
 
-  async run<Value>(
-    task: () => Promise<Value>,
-    signal?: AbortSignal,
-    beforeWait?: (limit: number) => Promise<void>,
-    isUrgent?: () => boolean,
-  ): Promise<Value> {
+  async run<Value>(task: () => Promise<Value>, options: SlotOptions = {}): Promise<Value> {
+    const { signal, beforeWait, isUrgent } = options;
     this.currentLimit = this.limit();
     this.admitWaiters();
     if (this.isFull()) await beforeWait?.(this.currentLimit);

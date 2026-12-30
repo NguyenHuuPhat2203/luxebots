@@ -67,7 +67,7 @@ async function lentFor(mode: EditorTools | undefined, env?: string): Promise<Len
     assert.equal(res.status, 200);
     await res.text();
     const dev = brain.requests.at(-1) as BrainRequest;
-    return { functions: dev.functions.map((f) => f.name), tools: dev.tools };
+    return { functions: dev.access.functions.map((f) => f.name), tools: dev.access.tools };
   } finally {
     await server.close();
   }

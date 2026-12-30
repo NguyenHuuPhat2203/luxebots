@@ -240,7 +240,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
       () => checks.load(dir),
       (e) =>
         e instanceof InvalidValueError &&
-        e.message.includes("change_gate.paths: bad pattern '[z-a].py'"),
+        e.message.includes('change_gate.paths: bad pattern "[z-a].py"'),
     );
   }
   {

@@ -6,6 +6,7 @@ import path from "node:path";
 import { createInterface, type Interface } from "node:readline";
 import {
   type BrainRequest,
+  type BrainRequestFields,
   type BrainResult,
   describeForHumans,
   newBrainRequest,
@@ -47,41 +48,47 @@ const PLAIN_REQUEST: BrainRequest = newBrainRequest({
 
 export type FieldNote = ((request: BrainRequest) => string | null) | null;
 
-export type Notes = Readonly<Record<keyof BrainRequest, FieldNote>>;
+export type Notes = Readonly<Record<keyof BrainRequestFields, FieldNote>>;
 
 export const noteIfSet = (name: string, isSet: boolean): string | null => (isSet ? name : null);
 
 export const READ_ONLY_NOTES: Notes = {
   functions: (request: BrainRequest): string | null =>
-    request.functions.length > 0
-      ? `tools ${request.functions.map((tool) => tool.name).join(", ")}`
+    request.access.functions.length > 0
+      ? `tools ${request.access.functions.map((tool) => tool.name).join(", ")}`
       : null,
   subagents: (request: BrainRequest): string | null =>
-    request.subagents.length > 0
-      ? `subagents ${request.subagents.map((subagent) => subagent.name).join(", ")}`
+    request.access.subagents.length > 0
+      ? `subagents ${request.access.subagents.map((subagent) => subagent.name).join(", ")}`
       : null,
   afterEdits: (request: BrainRequest): string | null =>
-    noteIfSet("afterEdits", request.afterEdits.length > 0),
+    noteIfSet("afterEdits", request.hooks.afterEdits.length > 0),
   maxCalls: (request: BrainRequest): string | null =>
-    noteIfSet("maxCalls", request.maxCalls !== PLAIN_REQUEST.maxCalls),
+    noteIfSet("maxCalls", request.limits.maxCalls !== PLAIN_REQUEST.limits.maxCalls),
   maxBudgetUsd: (request: BrainRequest): string | null =>
-    noteIfSet("maxBudgetUsd", request.maxBudgetUsd !== PLAIN_REQUEST.maxBudgetUsd),
+    noteIfSet("maxBudgetUsd", request.limits.maxBudgetUsd !== PLAIN_REQUEST.limits.maxBudgetUsd),
   sandbox: (request: BrainRequest): string | null =>
-    noteIfSet("sandbox", JSON.stringify(request.sandbox) !== JSON.stringify(PLAIN_REQUEST.sandbox)),
+    noteIfSet(
+      "sandbox",
+      JSON.stringify(request.access.sandbox) !== JSON.stringify(PLAIN_REQUEST.access.sandbox),
+    ),
+  stateless: null,
+  liveText: null,
   cacheTtl: (request: BrainRequest): string | null =>
-    noteIfSet("cacheTtl", request.cacheTtl !== null),
-  steers: (request: BrainRequest): string | null => noteIfSet("steers", request.steers !== null),
+    noteIfSet("cacheTtl", request.session.cacheTtl !== null),
+  steers: (request: BrainRequest): string | null =>
+    noteIfSet("steers", request.live.steers !== null),
   onDelivered: null,
   onControl: null,
   beforeWrite: (request: BrainRequest): string | null =>
-    noteIfSet("beforeWrite", request.beforeWrite !== null),
+    noteIfSet("beforeWrite", request.hooks.beforeWrite !== null),
   readRoot: null,
   web: null,
   watchShell: null,
   beforeStop: (request: BrainRequest): string | null =>
-    noteIfSet("beforeStop", request.beforeStop !== null),
+    noteIfSet("beforeStop", request.hooks.beforeStop !== null),
   approval: (request: BrainRequest): string | null =>
-    noteIfSet("approval", request.approval !== PLAIN_REQUEST.approval),
+    noteIfSet("approval", request.access.approval !== PLAIN_REQUEST.access.approval),
   canUseTool: null,
   mcp: null,
   systemPrompt: null,
@@ -256,7 +263,7 @@ export abstract class CliBrain extends Brain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     this.refuse(request);
-    const sessionId: string = request.sessionId ?? "";
+    const sessionId: string = request.session.sessionId ?? "";
     const { prefix, name } = this.engine;
     const resumeId: string | null = sessionId.startsWith(prefix)
       ? sessionId.slice(prefix.length)
@@ -290,20 +297,20 @@ export abstract class CliBrain extends Brain {
   private refuse(request: BrainRequest): void {
     const { name, untrusted, notInstalled } = this.engine;
     if (this.command[0] === "") throw new UnsupportedRequestError("not_installed", notInstalled);
-    const writing: string[] = request.tools.filter(writesOrRuns).sort();
+    const writing: string[] = request.access.tools.filter(writesOrRuns).sort();
     if (writing.length > 0) {
       throw new UnsupportedRequestError(
         "writes",
         `${name} runs read-only roles here; the role needs ${writing.join(", ")}`,
       );
     }
-    if (request.readRoot !== null) {
+    if (request.access.readRoot !== null) {
       throw new UnsupportedRequestError(
         "read_root",
         `${name} cannot keep its reads inside the repo, as this chat needs`,
       );
     }
-    if (!request.trusted) throw new UnsupportedRequestError("untrusted", untrusted);
+    if (!request.access.trusted) throw new UnsupportedRequestError("untrusted", untrusted);
   }
 
   private async execute(

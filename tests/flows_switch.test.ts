@@ -73,7 +73,7 @@ test("test_the_flow_switch_is_off_by_default_round_trips_and_settings_flows_take
     assert.equal(settings.flowsOn(), true);
     assert.equal(new Settings(path.join(temporaryFolder(), "s", "settings.json")).flowsOn(), false);
     assert.ok(settings.describe().endsWith("flows: feature flow on"));
-    settings.setRoleModel("coder", "sonnet");
+    settings.setRoleModel("coder", { model: "sonnet" });
     assert.equal(settings.flowsOn(), true);
     settings.setFlows(false);
     assert.equal(settings.flowsOn(), false);

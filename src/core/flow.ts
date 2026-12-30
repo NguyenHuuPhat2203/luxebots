@@ -16,12 +16,15 @@ export function checksFileIn(files: readonly string[]): string | null {
 export const STEPS = ["spec", "plan", "code", "qa", "security"] as const;
 export const GATES = ["spec", "plan", "change", "bugs", "done"] as const;
 
+export type Step = (typeof STEPS)[number];
+export type Gate = (typeof GATES)[number];
+
 export class Flow {
-  readonly steps: readonly string[];
-  readonly gates: readonly string[];
+  readonly steps: readonly Step[];
+  readonly gates: readonly Gate[];
   readonly description: string;
 
-  constructor(steps: readonly string[] = STEPS, gates: readonly string[] = GATES, about = "") {
+  constructor(steps: readonly Step[] = STEPS, gates: readonly Gate[] = GATES, about = "") {
     this.steps = steps;
     this.gates = gates;
     this.description = about;
@@ -83,7 +86,11 @@ function globSource(pattern: string): string {
   return `^${source}$`;
 }
 
-export function fnmatch(name: string, pattern: string, ignoreCase: boolean): boolean {
+export function fnmatch(
+  name: string,
+  pattern: string,
+  { ignoreCase = false }: { readonly ignoreCase?: boolean } = {},
+): boolean {
   return new RegExp(globSource(pattern), ignoreCase ? "is" : "s").test(name);
 }
 
@@ -92,10 +99,10 @@ function matchesPattern(file: string, pattern: string): boolean {
   const ignoreCase: boolean = process.platform === "win32";
   if (!pattern.includes("/")) {
     const baseName: string = normalized.slice(normalized.lastIndexOf("/") + 1);
-    return fnmatch(baseName, pattern, ignoreCase);
+    return fnmatch(baseName, pattern, { ignoreCase });
   }
   const rooted: string = pattern.endsWith("/") ? `${pattern}**` : pattern;
-  const matches = (glob: string): boolean => fnmatch(normalized, glob, ignoreCase);
+  const matches = (glob: string): boolean => fnmatch(normalized, glob, { ignoreCase });
   return matches(rooted) || (rooted.startsWith("**/") && matches(rooted.slice(3)));
 }
 
@@ -148,34 +155,6 @@ export function checksText(results: CheckResult[]): string {
   return lines.join("\n");
 }
 
-export const TOKEN_PREFIXES = {
-  anthropic: ["sk-ant-"],
-  slack: ["xoxb-", "xoxp-", "xapp-"],
-  googleSecret: ["GOCSPX-"],
-  googleKey: ["AIza"],
-  git: [
-    "ghp_",
-    "gho_",
-    "ghu_",
-    "ghs_",
-    "ghr_",
-    "github_pat_",
-    "glpat-",
-    "gldt-",
-    "glrt-",
-    "gloas-",
-  ],
-  aws: ["AKIA"],
-} as const;
-
-const TOKEN_PATTERN = new RegExp(
-  `(?:${Object.values(TOKEN_PREFIXES).flat().join("|")})[A-Za-z0-9_-]*`,
-  "g",
-);
-
-export const redactTokens = (content: string): string =>
-  content.replace(TOKEN_PATTERN, "[redacted]");
-
 const TEST_FILE_PATTERN =
   /(^|\/)(tests?|__tests__|spec)\/|(^|\/)(test_[^/]+|conftest\.py)$|_test\.[\p{L}\p{N}_]+$|\.(test|spec)\.[\p{L}\p{N}_]+$/u;
 const SILENCED_CHECK_PATTERN =
@@ -220,7 +199,7 @@ function addFileSignals({ file, removed, added }: FileDiff, found: Signals): voi
   }
   const baseName: string = file.slice(file.lastIndexOf("/") + 1);
   const isCheckConfig: boolean = CHECK_CONFIG_PATTERNS.some((pattern) =>
-    fnmatch(baseName, pattern, false),
+    fnmatch(baseName, pattern),
   );
   if (isCheckConfig && (removed.length > 0 || added.length > 0)) {
     found.held.push(`edits check config: ${file} ${size}`);
@@ -251,13 +230,18 @@ export function signals(diffs: FileDiff[]): Signals {
 export const gateKey = (gate: string, taskId: string | null): string =>
   `gate:${gate}:${taskId ?? ""}`;
 
-export function gateOfKey(key: string): [gate: string, taskId: string | null] | null {
+export interface GateOfTask {
+  readonly gate: string;
+  readonly taskId: string | null;
+}
+
+export function gateOfKey(key: string): GateOfTask | null {
   const match: RegExpExecArray | null = /^gate:([^:]*):(.*)$/s.exec(key);
   if (match === null) {
     return null;
   }
   const [, gate = "", taskId = ""] = match;
-  return [gate, taskId === "" ? null : taskId];
+  return { gate, taskId: taskId === "" ? null : taskId };
 }
 
 export interface Judged {

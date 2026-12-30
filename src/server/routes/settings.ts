@@ -139,7 +139,10 @@ function machineAreas(server: AppContext): HttpRoute[] {
       commands: ["/git"],
       isAvailable: (): boolean => git !== null,
       status: async (project: Project): Promise<GitStatus | null> =>
-        git?.status(await project.orch.shipping.remoteUrl(), project.orch.bot.isOn()) ?? null,
+        git?.status({
+          remoteUrl: await project.orch.shipping.remoteUrl(),
+          botOn: project.orch.bot.isOn(),
+        }) ?? null,
     }),
     ...areaRoutes(server, "mcp", {
       commands: ["/mcp"],

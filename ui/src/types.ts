@@ -47,7 +47,6 @@ export const APPROVALS: readonly ApprovalChoice[] = [
   },
 ];
 export type ModelPick = { model: string; effort: string };
-export type Mode = "one" | "analysis" | "team";
 export type TaskLocation = "copy" | "folder";
 export type TraceMessage = Extract<ChannelMessage, { type: "trace" }>;
 export type AgentInput = Pick<TraceInput, "subagent_type" | "description">;
@@ -59,7 +58,6 @@ export type ResultInput = Pick<
   TraceInput,
   "costUsd" | "durationMs" | "isError" | "tokens" | "contextTokens" | "contextWindow" | "async"
 >;
-export type RunState = "running" | "done" | "failed" | "stopped";
 type ProjectAccess = Pick<StatusBody, "project" | "projects" | "user">;
 export type { ProjectAccess as Me };
 export const INBOX = "web:inbox";

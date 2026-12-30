@@ -1,6 +1,7 @@
 import type { FeatureSpec, Plan, PlanTask } from "../core/domain.ts";
-import { checkVerdict, redactTokens } from "../core/flow.ts";
+import { checkVerdict } from "../core/flow.ts";
 import { decimals } from "../std/compat.ts";
+import { redactTokens } from "../std/redact.ts";
 import { criterionLines, leftOpen, seenRunning } from "./slips.ts";
 import {
   DEFAULT_LIMITS,

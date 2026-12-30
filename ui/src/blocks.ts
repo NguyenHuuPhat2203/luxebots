@@ -1,9 +1,9 @@
-import type { ChannelMessage, JobView, TraceInput } from "../../src/core/wire.ts";
+import type { ChannelMessage, JobView, TraceInput, RunState } from "../../src/core/wire.ts";
 import { shownBy } from "./canvas_view.ts";
 import { diffStat, type Item, openStepOf, sameAgent, subagentState } from "./feed.ts";
 import { count, parsedJson } from "./format.ts";
 import { TARGETS, toolInfo, type View } from "./tool_table.ts";
-import type { RunState, TraceMessage } from "./types.ts";
+import type { TraceMessage } from "./types.ts";
 
 export type BlockState = RunState | "pending" | "warning";
 

@@ -10,7 +10,7 @@ import { ClaudeBrain, type QueryFunction } from "../src/brains/claude.ts";
 import { MCP_PREFIX } from "../src/brains/claude_values.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Approvals, type ToolSlipSink } from "../src/chat/approvals.ts";
-import type { BrainResult, HarnessTool } from "../src/core/domain.ts";
+import type { BrainRequestFields, BrainResult, HarnessTool } from "../src/core/domain.ts";
 import {
   APPROVALS,
   type Approval,
@@ -54,7 +54,7 @@ function host(): SinkFake {
 
 const never: AbortSignal = new AbortController().signal;
 
-async function optionsOf(request: Partial<BrainRequest>, sandbox = false): Promise<Options> {
+async function optionsOf(request: Partial<BrainRequestFields>, sandbox = false): Promise<Options> {
   const seen: Options[] = [];
   const query: QueryFunction = ({
     options,
@@ -116,7 +116,7 @@ test("test_each_mode_asks_for_the_right_tiers_and_the_mode_is_saved", () => {
     assert.match(settings.describe(), /approval: yolo: /);
     writeFileSync(file, '{"approval": {"mode": "sometimes"}}');
     assert.equal(settings.approval(), "exec", "a hand-edited unknown mode is the default");
-    settings.setRoleModel("coder", "sonnet");
+    settings.setRoleModel("coder", { model: "sonnet" });
     settings.setApproval("exec");
     assert.match(
       settings.describe(),
@@ -131,7 +131,7 @@ test("test_each_mode_asks_for_the_right_tiers_and_the_mode_is_saved", () => {
       [settings.role("coder").model, settings.approval(), settings.flowsOn()],
       ["m", "exec", true],
     );
-    settings.setRoleModel("cache", "m2");
+    settings.setRoleModel("cache", { model: "m2" });
     assert.deepEqual(
       [settings.role("cache").model, settings.cacheTtl(), settings.role("coder").model],
       ["m2", null, "m"],
@@ -284,7 +284,7 @@ test("test_a_run_waiting_on_a_human_is_not_idle_but_the_total_limit_still_stops_
       _trace?: TraceListener,
       signal?: AbortSignal,
     ): Promise<BrainResult> {
-      this.told = await request.canUseTool?.("Bash", { command: "ls" }, signal ?? never);
+      this.told = await request.access.canUseTool?.("Bash", { command: "ls" }, signal ?? never);
       await sleep(100, signal);
       return super.run(request);
     }
@@ -370,7 +370,7 @@ test("test_the_sdk_options_and_can_use_tool_follow_the_approval_mode_and_lent_to
   }
   {
     freshHome();
-    const sandbox = async (request: Partial<BrainRequest>): Promise<boolean | undefined> =>
+    const sandbox = async (request: Partial<BrainRequestFields>): Promise<boolean | undefined> =>
       (await optionsOf(request, true)).sandbox?.autoAllowBashIfSandboxed;
     assert.equal(await sandbox({}), true);
     assert.equal(await sandbox({ approval: "exec", canUseTool: ask }), false);
@@ -427,7 +427,7 @@ test("test_the_sdk_options_and_can_use_tool_follow_the_approval_mode_and_lent_to
         handler: async () => "",
         writes: writes ? (input: Record<string, unknown>): string => String(input.filePath) : null,
       });
-    const request: Partial<BrainRequest> = {
+    const request: Partial<BrainRequestFields> = {
       functions: [tool("create_file", true), tool("read_file", false)],
       canUseTool: async (...args) => {
         asked.push(args);

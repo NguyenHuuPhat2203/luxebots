@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Chat, FeatureSummary, SlipMessage } from "../../src/core/wire.ts";
+import type { ChatListing, FeatureSummary, SlipMessage } from "../../src/core/wire.ts";
 import {
   type ChatStanding,
   chatName,
@@ -18,7 +18,7 @@ const atDaysAgo = (daysAgo: number, hour = 9): number => {
   const date = new Date(2026, 10, 24 - daysAgo, hour, 0, 0);
   return date.getTime() / 1000;
 };
-const chat = (id: string, updated: number, extra: Partial<Chat> = {}): Chat => ({
+const chat = (id: string, updated: number, extra: Partial<ChatListing> = {}): ChatListing => ({
   id,
   title: id,
   updatedAt: updated,
@@ -30,7 +30,7 @@ const chat = (id: string, updated: number, extra: Partial<Chat> = {}): Chat => (
 const none = new Set<string>();
 const WAITS: ChatStanding = { say: "Plan is ready", who: "tech-lead", waiting: true, works: false };
 const group = (
-  chats: Chat[],
+  chats: ChatListing[],
   choices: {
     selected?: string;
     fresh?: boolean;
@@ -375,7 +375,7 @@ test("test_the_slips_of_a_project_wait_in_the_chats_they_name_and_are_listed_for
 test("a chat is still to be started until its human asks for something: a command does not start it", () => {
   const notice = { type: "notify" };
   const human = { type: "human" };
-  const cases: [Pick<Chat, "title" | "source"> | undefined, object[], boolean, string?][] = [
+  const cases: [Pick<ChatListing, "title" | "source"> | undefined, object[], boolean, string?][] = [
     [undefined, [], true],
     [{ title: "", source: "web" }, [notice], true],
     [{ title: "", source: "web" }, [notice, human], false, "the list is older than the line"],

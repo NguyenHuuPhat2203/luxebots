@@ -1,5 +1,11 @@
 type Tag = "replace" | "delete" | "insert" | "equal";
-type Opcode = [tag: Tag, aStart: number, aEnd: number, bStart: number, bEnd: number];
+export interface Edit {
+  readonly tag: Tag;
+  readonly oldStart: number;
+  readonly oldEnd: number;
+  readonly newStart: number;
+  readonly newEnd: number;
+}
 
 interface Block {
   aStart: number;
@@ -44,9 +50,13 @@ export class SequenceMatcher {
   private readonly newLines: string[];
   private readonly positionsInB: Map<string, number[]> = new Map<string, number[]>();
   private blocks: Block[] | null = null;
-  private opcodes: Opcode[] | null = null;
+  private found: Edit[] | null = null;
 
-  constructor(oldLines: string[], newLines: string[], isAutojunk: boolean = true) {
+  constructor(
+    oldLines: string[],
+    newLines: string[],
+    { isAutojunk = true }: { readonly isAutojunk?: boolean } = {},
+  ) {
     this.oldLines = oldLines;
     this.newLines = newLines;
     this.indexLines();
@@ -150,19 +160,23 @@ export class SequenceMatcher {
     return this.blocks;
   }
 
-  getOpcodes(): Opcode[] {
-    if (this.opcodes) return this.opcodes;
-    const opcodes: Opcode[] = [];
-    let i = 0;
-    let j = 0;
+  edits(): Edit[] {
+    if (this.found) return this.found;
+    const found: Edit[] = [];
+    let oldEnd = 0;
+    let newEnd = 0;
     for (const { aStart, bStart, size } of this.getMatchingBlocks()) {
-      const tag = gapTag(i < aStart, j < bStart);
-      if (tag !== null) opcodes.push([tag, i, aStart, j, bStart]);
-      i = aStart + size;
-      j = bStart + size;
-      if (size > 0) opcodes.push(["equal", aStart, i, bStart, j]);
+      const tag = gapTag(oldEnd < aStart, newEnd < bStart);
+      if (tag !== null) {
+        found.push({ tag, oldStart: oldEnd, oldEnd: aStart, newStart: newEnd, newEnd: bStart });
+      }
+      oldEnd = aStart + size;
+      newEnd = bStart + size;
+      if (size > 0) {
+        found.push({ tag: "equal", oldStart: aStart, oldEnd, newStart: bStart, newEnd });
+      }
     }
-    this.opcodes = opcodes;
-    return opcodes;
+    this.found = found;
+    return found;
   }
 }

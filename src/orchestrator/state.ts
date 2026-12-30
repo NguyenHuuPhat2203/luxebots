@@ -15,14 +15,13 @@ import {
   Plan,
   type PlanTask,
   parsePlan,
-  type Question,
   type ReviewReport,
   Role,
   type Usage,
   Verifier,
 } from "../core/domain.ts";
 import { type CheckResult, checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
-import type { GitProvider, MergeRequest, TaskSummary } from "../core/wire.ts";
+import type { GitProvider, MergeRequest, Question, TaskSummary } from "../core/wire.ts";
 import { prLabel, prRef } from "../integrations/git_host.ts";
 import { decimals, errorText, InvalidValueError, type Json } from "../std/compat.ts";
 import {

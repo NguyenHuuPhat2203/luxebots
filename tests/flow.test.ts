@@ -11,13 +11,12 @@ import {
   gateKey,
   gateOfKey,
   HoldRules,
-  redactTokens,
   STEPS,
   selfPass,
   signals,
-  TOKEN_PREFIXES,
 } from "../src/core/flow.ts";
 import type { FileDiff } from "../src/std/difflib.ts";
+import { redactTokens, TOKEN_PREFIXES } from "../src/std/redact.ts";
 
 test("test_fnmatch_follows_python_and_a_change_gate_path_works_by_name_or_by_path", () => {
   const FNMATCH: [string, string, boolean, boolean][] = [
@@ -48,9 +47,13 @@ test("test_fnmatch_follows_python_and_a_change_gate_path_works_by_name_or_by_pat
     ["a\\b", "a\\b", false, true],
   ];
   for (const [name, pattern, ignoreCase, want] of FNMATCH) {
-    assert.equal(fnmatch(name, pattern, ignoreCase), want, `${JSON.stringify(name)} ~ ${pattern}`);
+    assert.equal(
+      fnmatch(name, pattern, { ignoreCase }),
+      want,
+      `${JSON.stringify(name)} ~ ${pattern}`,
+    );
   }
-  assert.throws(() => fnmatch("x", "[z-a]", false), SyntaxError);
+  assert.throws(() => fnmatch("x", "[z-a]"), SyntaxError);
 
   const held = (patterns: string[], files: string[], max: number | null = null): string[] =>
     new HoldRules(patterns, max).reasonsToHold(files);
@@ -203,12 +206,21 @@ test("test_a_flow_its_check_results_and_a_changes_self_pass_are_said_and_judged_
     ["", null],
     ["xgate:spec:", null],
   ];
-  for (const [key, want] of KEYS) assert.deepEqual(gateOfKey(key), want, JSON.stringify(key));
+  for (const [key, want] of KEYS)
+    assert.deepEqual(
+      gateOfKey(key),
+      want && { gate: want[0], taskId: want[1] },
+      JSON.stringify(key),
+    );
   for (const [gate, id] of [
     ["done", null],
     ["plan", "x:y"],
   ] as const) {
-    assert.deepEqual(gateOfKey(gateKey(gate, id)), [gate, id], "a key reads back as made");
+    assert.deepEqual(
+      gateOfKey(gateKey(gate, id)),
+      { gate, taskId: id },
+      "a key reads back as made",
+    );
   }
 
   assert.equal(CHECKS_FILE, ".luxebots/checks.toml");

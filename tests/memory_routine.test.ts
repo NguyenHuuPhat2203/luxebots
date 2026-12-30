@@ -182,7 +182,7 @@ test("test_the_memory_routine_proposes_applies_and_asks_nothing_of_a_clean_memor
     request.instruction.includes("#1 project: LIMIT is 10") &&
       request.instruction.includes("Propose at most 10"),
   );
-  assert.ok(request.tools.length > 0 && !request.tools.includes("Bash"));
+  assert.ok(request.access.tools.length > 0 && !request.access.tools.includes("Bash"));
   assert.ok((said.at(-1) as string).startsWith("applied 1"));
   {
     const tmp = temporaryFolder();

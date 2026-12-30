@@ -5,12 +5,13 @@ import {
   type BrainRequest,
   INSTRUCTION_READ,
   PDF,
+  type RequestLive,
   type Steer,
 } from "../core/domain.ts";
 import { Latch } from "../std/aio.ts";
 
 type UserContent = SDKUserMessage["message"]["content"];
-type WaitForSteer = NonNullable<BrainRequest["steers"]>;
+type WaitForSteer = NonNullable<RequestLive["steers"]>;
 
 interface UnreadFollowUp {
   readonly steerId: string;
@@ -26,13 +27,13 @@ export class FollowUps {
   private readonly runOver: Latch = new Latch();
 
   prompt(request: BrainRequest): string | AsyncIterable<SDKUserMessage> {
-    if (request.images.length === 0 && request.steers === null) return request.instruction;
+    if (request.images.length === 0 && request.live.steers === null) return request.instruction;
     return this.stream(request);
   }
 
   private async *stream(request: BrainRequest): AsyncGenerator<SDKUserMessage> {
     yield userMessage(contentBlocks(request.instruction, request.images), randomUUID());
-    const waitForSteer = request.steers;
+    const waitForSteer = request.live.steers;
     while (waitForSteer !== null) {
       const steer = await this.nextSteer(waitForSteer);
       if (steer === undefined) return;
@@ -65,7 +66,7 @@ export class FollowUps {
     const isMainAgent = message.parent_tool_use_id === null;
     if (isMainAgent && !this.isInstructionRead) {
       this.isInstructionRead = true;
-      request.onDelivered?.(INSTRUCTION_READ);
+      request.live.onDelivered?.(INSTRUCTION_READ);
     }
     const listedUuids = message.user_message_uuids;
     const messageId = message.message.id;
@@ -77,7 +78,7 @@ export class FollowUps {
           followUp.writtenDuringId !== messageId;
       if (isRead) {
         this.unread.delete(uuid);
-        request.onDelivered?.(followUp.steerId);
+        request.live.onDelivered?.(followUp.steerId);
       } else if (isMainAgent && followUp.writtenDuringId === null) {
         followUp.writtenDuringId = messageId;
       }

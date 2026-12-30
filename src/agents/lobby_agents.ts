@@ -10,6 +10,7 @@ import {
   DEFAULT_EFFORT,
   EFFORTS,
   type Effort,
+  KEBAB_NAME,
   newHarnessTool,
   newSubagent,
   Role,
@@ -47,8 +48,6 @@ export const CREW: readonly Subagent[] = [
   }),
 ];
 
-const SAVED_SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
 function stringArg(args: Record<string, unknown>, key: string): string {
   return args[key] === undefined ? "" : textOf(args[key]);
 }
@@ -59,9 +58,7 @@ export function skillWriter(
 ): HarnessTool {
   const fileOf = (args: Record<string, unknown>): string | null => {
     const name = stringArg(args, "name");
-    return SAVED_SKILL_NAME.test(name)
-      ? path.join(repo, ".claude", "skills", name, "SKILL.md")
-      : null;
+    return KEBAB_NAME.test(name) ? path.join(repo, ".claude", "skills", name, "SKILL.md") : null;
   };
 
   async function save(args: Record<string, unknown>): Promise<string> {
@@ -200,6 +197,7 @@ function describeMap(entries: ReadonlyMap<string, string>): string {
 }
 
 export class RouterAgent extends Agent<RoutingDecision> {
+  protected override readonly liveText = false;
   protected override readonly rules: string;
   protected override readonly claudeCode = false;
   protected override readonly stateless = true;
@@ -270,6 +268,7 @@ export interface WatchdogVerdict {
 const SEVERITIES = ["none", "nit", "concern", "blocker"] as const;
 
 export class WatchdogAgent extends Agent<WatchdogVerdict> {
+  protected override readonly liveText = false;
   protected override readonly claudeCode = false;
   protected override readonly outputSchema = schema({
     severity: { type: "string", enum: [...SEVERITIES] },
@@ -295,6 +294,7 @@ export class WatchdogAgent extends Agent<WatchdogVerdict> {
 }
 
 export class AnswerCheckAgent extends Agent<string> {
+  protected override readonly liveText = false;
   protected override readonly claudeCode = false;
   protected override readonly stateless = true;
   protected override readonly outputSchema = schema({ wrong: { type: "string" } });

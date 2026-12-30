@@ -2,7 +2,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { type Json, unixNow } from "../std/compat.ts";
 import { Role } from "./domain.ts";
 import { gateKey } from "./flow.ts";
-import type { ChannelMessage, Chat, SearchHit, SlipMessage } from "./wire.ts";
+import type { ChannelMessage, ChatListing, SearchHit, SlipMessage } from "./wire.ts";
 
 export function chatSource(channel: string, apps: Iterable<string>): string | null {
   if (channel === "") return "web";
@@ -292,7 +292,7 @@ export class UiLog {
     return kept;
   }
 
-  chats(apps: Iterable<string>): Chat[] {
+  chats(apps: Iterable<string>): ChatListing[] {
     const names = [...apps];
     this.summaries ??= this.summariseAll();
     return [...this.summaries]

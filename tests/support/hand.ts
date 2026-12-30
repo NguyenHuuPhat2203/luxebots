@@ -56,18 +56,20 @@ export class ScriptedToolCaller extends FakeBrain {
     const own = signal ?? new AbortController().signal;
     const calls = this.plan
       .splice(0)
-      .map(([tool, input]) => request.canUseTool?.(tool, input, own) ?? Promise.resolve(null));
+      .map(
+        ([tool, input]) => request.access.canUseTool?.(tool, input, own) ?? Promise.resolve(null),
+      );
     this.reached.resolve();
     this.told.push(...(await Promise.all(calls)));
-    if (this.hear) this.heard.push(textOf(await request.steers?.(own)));
-    await request.beforeStop?.(true);
+    if (this.hear) this.heard.push(textOf(await request.live.steers?.(own)));
+    await request.hooks.beforeStop?.({ wroteFile: true });
     return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 
   private writeFiles(request: BrainRequest): void {
     for (const [relativePath, text] of Object.entries(this.writes)) {
       const file = path.join(this.repo, relativePath);
-      request.beforeWrite?.(file);
+      request.hooks.beforeWrite?.(file);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, text);
     }

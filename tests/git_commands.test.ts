@@ -5,12 +5,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
-import { TOKEN_PREFIXES } from "../src/core/flow.ts";
 import { GitConfig } from "../src/core/git_config.ts";
 import { Users } from "../src/core/users.ts";
 import type { AreaReply, FeatureSummary, GitStatus } from "../src/core/wire.ts";
 import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
 import { secretRefusal } from "../src/server/commands/table.ts";
+import { TOKEN_PREFIXES } from "../src/std/redact.ts";
 import {
   companyApp,
   personalApp,
@@ -185,7 +185,7 @@ test("test_the_git_commands_connect_a_host_say_its_status_and_never_a_token_in_c
 
 test("test_git_is_not_available_on_a_company_server_neither_its_api_nor_its_command", async () => {
   const users = new Users(path.join(temporaryFolder(), "users.json"));
-  const key = users.add("admin", true);
+  const key = users.add("admin", { admin: true });
   const comp = companyApp(users, new FakeBrain());
   const srv = await startServer(comp.app);
   try {

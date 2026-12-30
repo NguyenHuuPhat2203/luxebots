@@ -75,7 +75,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
   }
 
   await ask("mail?", "web:inbox");
-  assert.ok(brain.requests.at(-1)?.tools.includes("Edit"));
+  assert.ok(brain.requests.at(-1)?.access.tools.includes("Edit"));
   const mock = { clientId: "", tenantId: "", client_secret: "", owner: "" };
   writeFileSync(path.join(root, "inbox.json"), JSON.stringify({ mailboxes: { mock } }));
   const second = inboxOf();
@@ -85,10 +85,10 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
   const desk = brain.requests.at(-1);
   assert.ok(desk, "no router call came before it");
   assert.ok(desk.systemPrompt.startsWith("You are the inbox desk"));
-  assert.deepEqual(desk.tools, []);
+  assert.deepEqual(desk.access.tools, []);
   assert.equal(desk.claudeCode, false);
   assert.deepEqual([desk.model, desk.effort], ["haiku", "low"]);
-  const fns = new Map(desk.functions.map((f) => [f.name, f.handler]));
+  const fns = new Map(desk.access.functions.map((f) => [f.name, f.handler]));
   assert.deepEqual([...fns.keys()], ["inbox_list", "inbox_read", "inbox_calendar"]);
   const listed = await (fns.get("inbox_list") as (query: object) => Promise<string>)({
     needsReply: true,
@@ -153,7 +153,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
       const [router, answer] = brain.requests.slice(-2);
       assert.ok(!router.systemPrompt.includes("inbox: the human's own e-mail"));
       assert.ok(!answer.systemPrompt.startsWith("You are the inbox desk"));
-      assert.ok(!answer.functions.some((f) => f.name.startsWith("inbox_")), seat);
+      assert.ok(!answer.access.functions.some((f) => f.name.startsWith("inbox_")), seat);
     }
   }
 });

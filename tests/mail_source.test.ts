@@ -3,7 +3,6 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { MockSource, OutlookSource } from "../src/mail/source.ts";
-import { MissingKeyError } from "../src/std/compat.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 
 const RECEIVED_AT = "2026-11-16T03:00:00Z";
@@ -49,7 +48,7 @@ test("test_a_mail_missing_what_graph_may_leave_out_is_read_with_plain_fallbacks_
       recipients: "cc: c@x, ",
     },
   ]);
-  await assert.rejects(answering({ value: [] }).changes(null), MissingKeyError);
+  await assert.rejects(answering({ value: [] }).changes(null), /without @odata\.nextLink/);
 });
 
 test("test_a_conversation_a_meeting_and_the_mock_mailbox_read_without_their_optional_fields", async () => {

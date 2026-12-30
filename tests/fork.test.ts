@@ -61,13 +61,13 @@ class Dev extends FakeBrain {
     const count = this.dev.length;
     for (const [rel, text] of Object.entries(this.writes)) {
       const file = path.join(request.cwd, rel);
-      request.beforeWrite?.(file);
+      request.hooks.beforeWrite?.(file);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, text);
     }
     trace?.(newTraceEvent({ kind: "text", text: `reply ${count}` }));
     if (this.hold) await untilAborted(this.hold, signal);
-    const copy = request.fork !== null && request.sessionId !== null;
+    const copy = request.session.fork !== null && request.session.sessionId !== null;
     return newBrainResult({
       sessionId: copy ? `fork-${count}` : this.session,
       text: `reply ${count}`,
@@ -186,7 +186,7 @@ async function aForkContinuesACopyOfTheSessionAsItStoodBeforeThePickedMessage():
   const { project, brain } = setup();
   for (const text of ["first", "second", "third"]) await type(project, CHAT, text);
   assert.deepEqual(
-    brain.dev.map((r) => r.sessionId),
+    brain.dev.map((r) => r.session.sessionId),
     [null, "s-dev", "s-dev"],
   );
   const before = project.log.load(CHAT);
@@ -204,14 +204,14 @@ async function aForkContinuesACopyOfTheSessionAsItStoodBeforeThePickedMessage():
 
   await type(project, forked.channel, "second, edited");
   const first = brain.dev.at(-1);
-  assert.equal(first?.sessionId, "s-dev");
-  assert.deepEqual(first?.fork, { at: "t1" });
+  assert.equal(first?.session.sessionId, "s-dev");
+  assert.deepEqual(first?.session.fork, { at: "t1" });
   await type(project, forked.channel, "after it");
-  assert.equal(brain.dev.at(-1)?.sessionId, `fork-${brain.dev.length - 1}`);
-  assert.equal(brain.dev.at(-1)?.fork, null);
+  assert.equal(brain.dev.at(-1)?.session.sessionId, `fork-${brain.dev.length - 1}`);
+  assert.equal(brain.dev.at(-1)?.session.fork, null);
   await type(project, CHAT, "fourth");
-  assert.equal(brain.dev.at(-1)?.sessionId, "s-dev");
-  assert.equal(brain.dev.at(-1)?.fork, null);
+  assert.equal(brain.dev.at(-1)?.session.sessionId, "s-dev");
+  assert.equal(brain.dev.at(-1)?.session.fork, null);
 }
 
 async function aForkAtTheFirstMessageHasAnEmptyCopyAndAFreshSession(): Promise<void> {
@@ -224,8 +224,8 @@ async function aForkAtTheFirstMessageHasAnEmptyCopyAndAFreshSession(): Promise<v
     ["fork"],
   );
   await type(project, forked.channel, "first, edited");
-  assert.equal(brain.dev.at(-1)?.sessionId, null);
-  assert.equal(brain.dev.at(-1)?.fork, null);
+  assert.equal(brain.dev.at(-1)?.session.sessionId, null);
+  assert.equal(brain.dev.at(-1)?.session.fork, null);
 }
 
 async function aForkOfAForkKeepsOneMarkInItsTitleAndCanForkACopiedMessageAgain(): Promise<void> {
@@ -245,7 +245,7 @@ async function aForkOfAForkKeepsOneMarkInItsTitleAndCanForkACopiedMessageAgain()
   );
   await type(project, two.channel, "two, edited");
   assert.deepEqual(
-    brain.dev.at(-1)?.fork,
+    brain.dev.at(-1)?.session.fork,
     { at: "t1" },
     'the point before "two" in `one`: the copy it began from',
   );
@@ -276,8 +276,8 @@ async function newInAForkDropsTheCopyItHadNotStartedFrom(): Promise<void> {
   const forked = await fork(project, CHAT, rowOf(project, CHAT, 1));
   project.context.new(forked.channel);
   await type(project, forked.channel, "fresh");
-  assert.equal(brain.dev.at(-1)?.sessionId, null);
-  assert.equal(brain.dev.at(-1)?.fork, null);
+  assert.equal(brain.dev.at(-1)?.session.sessionId, null);
+  assert.equal(brain.dev.at(-1)?.session.fork, null);
 }
 
 async function clearForgetsWhatAChatCouldBeForkedFrom(): Promise<void> {
@@ -401,15 +401,18 @@ async function aSideQuestionDoesNotWaitForTheRunningTurnAndLeavesTheSessionAlone
   assert.ok(project.lobby.running(CHAT));
   const [side] = brain.side;
   assert.ok(side);
-  assert.deepEqual(side.tools, ["Read", "Glob", "Grep"]);
-  assert.equal(side.sessionId, "s-dev", "a copy of the developer's session as it stands");
-  assert.deepEqual(side.fork, { at: null });
-  assert.deepEqual([side.functions, side.subagents, side.afterEdits], [[], [], []]);
-  assert.equal(side.beforeWrite, null);
-  assert.equal(side.watchShell, null);
-  assert.equal(side.canUseTool, null);
-  assert.equal(side.steers, null);
-  assert.ok(side.maxCalls <= 10 && side.maxBudgetUsd <= 0.25);
+  assert.deepEqual(side.access.tools, ["Read", "Glob", "Grep"]);
+  assert.equal(side.session.sessionId, "s-dev", "a copy of the developer's session as it stands");
+  assert.deepEqual(side.session.fork, { at: null });
+  assert.deepEqual(
+    [side.access.functions, side.access.subagents, side.hooks.afterEdits],
+    [[], [], []],
+  );
+  assert.equal(side.hooks.beforeWrite, null);
+  assert.equal(side.hooks.watchShell, null);
+  assert.equal(side.access.canUseTool, null);
+  assert.equal(side.live.steers, null);
+  assert.ok(side.limits.maxCalls <= 10 && side.limits.maxBudgetUsd <= 0.25);
   assert.equal(side.cwd, repo);
 
   const aside = project.log.load(CHAT).find((m) => m.type === "notify" && m.aside);
@@ -420,8 +423,8 @@ async function aSideQuestionDoesNotWaitForTheRunningTurnAndLeavesTheSessionAlone
   if (!turn.told) await turn.turn.promise;
   brain.hold = null;
   await type(project, CHAT, "three");
-  assert.equal(brain.dev.at(-1)?.sessionId, "s-dev");
-  assert.equal(brain.dev.at(-1)?.fork, null);
+  assert.equal(brain.dev.at(-1)?.session.sessionId, "s-dev");
+  assert.equal(brain.dev.at(-1)?.session.fork, null);
   assert.ok(brain.dev.every((r) => !r.instruction.includes("what does two do")));
   assert.ok(!project.log.said(CHAT).includes("what does two do"));
 }
@@ -432,8 +435,8 @@ async function aSideQuestionWithNoSessionReadsTheChatsRecentLines(): Promise<voi
   project.context.new(CHAT);
   await project.lobby.aside(CHAT, "what did I ask?").promise;
   const [side] = brain.side;
-  assert.equal(side?.sessionId, null);
-  assert.equal(side?.fork, null);
+  assert.equal(side?.session.sessionId, null);
+  assert.equal(side?.session.fork, null);
   assert.match(side?.instruction ?? "", /Human: one\n\nDeveloper: reply 1[\s\S]*what did I ask\?$/);
 }
 
@@ -443,7 +446,7 @@ async function aSideQuestionOfASessionOfAnotherProviderReadsTheRecentLinesToo():
   brain.tails = false;
   await type(project, CHAT, "one");
   await project.lobby.aside(CHAT, "q").promise;
-  assert.equal(brain.side[0]?.sessionId, null);
+  assert.equal(brain.side[0]?.session.sessionId, null);
   assert.match(brain.side[0]?.instruction ?? "", /Human: one/);
 }
 
@@ -454,9 +457,13 @@ async function aGuestMayAskASideQuestionThatRunsCheapAndConfinedToTheRepo(): Pro
   const [side] = brain.side;
   assert.ok(side);
   assert.equal(side.model, "haiku");
-  assert.equal(side.readRoot, repo);
-  assert.equal(side.sessionId, null, "the guest's own conversation has none: never the owner's");
-  assert.deepEqual(side.tools, ["Read", "Glob", "Grep"]);
+  assert.equal(side.access.readRoot, repo);
+  assert.equal(
+    side.session.sessionId,
+    null,
+    "the guest's own conversation has none: never the owner's",
+  );
+  assert.deepEqual(side.access.tools, ["Read", "Glob", "Grep"]);
 }
 
 test("test_a_side_question_runs_on_a_copy_of_the_session_or_the_recent_lines_and_never_waits_for_the_turn", async () => {

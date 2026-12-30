@@ -240,10 +240,10 @@ class Writing extends FakeBrain {
   }
 
   override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
-    if (request.beforeWrite) {
+    if (request.hooks.beforeWrite) {
       for (const [name, text] of Object.entries(this.writes.shift() ?? {})) {
         const file = path.join(this.repo, name);
-        const refusal = request.beforeWrite(file);
+        const refusal = request.hooks.beforeWrite(file);
         if (refusal !== null) {
           this.refused.push(refusal);
           continue;

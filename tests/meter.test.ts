@@ -66,7 +66,7 @@ test("test_a_chat_takes_a_place_the_features_wait_for_but_none_while_it_waits_fo
   class Asking extends FakeBrain {
     override async run(asked: BrainRequest): Promise<BrainResult> {
       this.requests.push(asked);
-      const ask = asked.canUseTool;
+      const ask = asked.access.canUseTool;
       if (!asked.outputSchema && ask) {
         const { signal } = new AbortController();
         const calls = ["a", "b"].map((command) => ask("Bash", { command }, signal));

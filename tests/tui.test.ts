@@ -91,10 +91,10 @@ class Dev extends FakeBrain {
     this.acts.set(instruction, async (request, say, signal) => {
       say("working\n");
       began.set();
-      const steer = await request.steers?.(signal);
+      const steer = await request.live.steers?.(signal);
       if (steer) {
         this.heard.push(steer.text);
-        request.onDelivered?.(steer.id);
+        request.live.onDelivered?.(steer.id);
         say(`heard ${steer.text}\n`);
       }
       return "ok";
@@ -114,7 +114,7 @@ class Dev extends FakeBrain {
   asking(instruction: string, before?: Promise<void>): void {
     this.acts.set(instruction, async (request, say, signal) => {
       await before;
-      const denied = await request.canUseTool?.(
+      const denied = await request.access.canUseTool?.(
         "Bash",
         { command: "npm test" },
         signal as AbortSignal,
@@ -726,13 +726,13 @@ test("test_a_reply_that_starts_with_y_n_or_a_digit_is_a_reply_and_text_while_a_t
     freshHome();
     const brain = new Dev();
     brain.acts.set("run it", async (request, say, signal) => {
-      const denied = await request.canUseTool?.(
+      const denied = await request.access.canUseTool?.(
         "Bash",
         { command: "npm test" },
         signal as AbortSignal,
       );
       say(`${denied}\n`);
-      const steer = await request.steers?.(signal);
+      const steer = await request.live.steers?.(signal);
       if (steer) brain.heard.push(steer.text);
       return "ok";
     });
@@ -1861,7 +1861,11 @@ test("test_colour_is_gold_for_the_human_only_and_no_control_character_of_the_ser
       assertNoHostileBytes(terminal.out.raw);
 
       brain.acts.set("ask", async (request, say, signal) => {
-        await request.canUseTool?.("Bash", { command: `echo ${HOSTILE}hi` }, signal as AbortSignal);
+        await request.access.canUseTool?.(
+          "Bash",
+          { command: `echo ${HOSTILE}hi` },
+          signal as AbortSignal,
+        );
         say("done\n");
         return "ok";
       });

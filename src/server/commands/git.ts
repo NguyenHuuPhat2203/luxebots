@@ -41,7 +41,7 @@ function featureLine(feature: Readonly<Feature>): string {
 }
 
 async function statusLines(git: GitConfig, orch: Orchestrator): Promise<string> {
-  const status = git.status(await orch.shipping.remoteUrl(), orch.bot.isOn());
+  const status = git.status({ remoteUrl: await orch.shipping.remoteUrl(), botOn: orch.bot.isOn() });
   const remote = status.remote
     ? `remote: ${status.remote.provider} ${status.remote.projectPath} (${status.remote.baseUrl})`
     : "remote: none detected";

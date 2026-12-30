@@ -18,12 +18,11 @@ import {
   InvalidValueError,
   isFile,
   type Json,
-  pyRepr,
   resolveReal,
   unixNow,
   which,
 } from "../std/compat.ts";
-import { launch, outputFile, runToEnd, stopProcessTree } from "../std/proc.ts";
+import { launch, type OutputFile, outputFile, runToEnd, stopProcessTree } from "../std/proc.ts";
 import { parseToml } from "../std/toml.ts";
 import { setBounded } from "./cache.ts";
 import { fingerprint, isSafeRef, isSafeRemote } from "./repo.ts";
@@ -166,7 +165,8 @@ function tomlList(value: unknown, what: string): unknown[] {
 function assertAllKnown(picked: readonly unknown[], known: readonly unknown[], what: string): void {
   const unknownValue = picked.find((value) => !known.includes(value));
   if (unknownValue === undefined) return;
-  const shown = typeof unknownValue === "string" ? pyRepr(unknownValue) : String(unknownValue);
+  const shown =
+    typeof unknownValue === "string" ? JSON.stringify(unknownValue) : String(unknownValue);
   throw new InvalidValueError(`${what} ${shown} (one of ${known.join(", ")})`);
 }
 
@@ -212,10 +212,10 @@ function isNonEmptyTextList(value: unknown): value is string[] {
 
 function assertPatternCompiles(pattern: string): void {
   try {
-    fnmatch("", pattern, false);
+    fnmatch("", pattern);
   } catch (error) {
     throw new InvalidValueError(
-      `change_gate.paths: bad pattern ${pyRepr(pattern)}: ${errorText(error)}`,
+      `change_gate.paths: bad pattern ${JSON.stringify(pattern)}: ${errorText(error)}`,
     );
   }
 }
@@ -601,9 +601,11 @@ async function isAnswering(url: string, signal?: AbortSignal): Promise<boolean> 
   return true;
 }
 
-type AppOutput = ReturnType<typeof outputFile>;
-
-async function launchApp(repo: string, staging: Staging, output: AppOutput): Promise<ChildProcess> {
+async function launchApp(
+  repo: string,
+  staging: Staging,
+  output: OutputFile,
+): Promise<ChildProcess> {
   const executable = executableOf(repo, staging.argv[0]);
   if (executable === null) throw new StagingError(`not found: ${staging.argv[0]}`);
   try {
@@ -620,7 +622,7 @@ async function launchApp(repo: string, staging: Staging, output: AppOutput): Pro
 interface StartingApp {
   readonly app: ChildProcess;
   readonly staging: Staging;
-  readonly output: AppOutput;
+  readonly output: OutputFile;
   readonly signal: AbortSignal | undefined;
 }
 

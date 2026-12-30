@@ -12,7 +12,7 @@ import {
   newTraceEvent,
   type TraceListener,
 } from "../src/core/domain.ts";
-import type { ChangeBody, Chat } from "../src/core/wire.ts";
+import type { ChangeBody, ChatListing } from "../src/core/wire.ts";
 import { fork } from "../src/server/project.ts";
 import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
@@ -54,7 +54,7 @@ class Answering extends ScriptedWriter {
     trace?.(newTraceEvent({ kind: "tool_use", text: "python totals.py", tool: "Bash", call: "1" }));
     trace?.(newTraceEvent({ kind: "tool_result", text: this.printed, tool: "Bash", call: "1" }));
     for (const answer of this.answers) {
-      const back = (await request.beforeStop?.(false, answer)) ?? null;
+      const back = (await request.hooks.beforeStop?.({ wroteFile: false, said: answer })) ?? null;
       this.sent.push(back);
       if (back === null) break;
     }
@@ -241,8 +241,8 @@ test("test_an_analysis_task_works_as_an_analyst_for_good_and_leaves_the_raw_data
     await project.orch.waitIdle();
     const first = brain.runs[0];
     assert.match(first.systemPrompt, /data analyst/);
-    assert.deepEqual([first.subagents, first.afterEdits], [[], []]);
-    assert.ok(first.tools.includes("Bash") && !first.tools.includes("Agent"));
+    assert.deepEqual([first.access.subagents, first.hooks.afterEdits], [[], []]);
+    assert.ok(first.access.tools.includes("Bash") && !first.access.tools.includes("Agent"));
     assert.equal(first.cwd, repo);
     assert.equal(
       readFileSync(path.join(repo, "sales.csv"), "utf-8"),
@@ -254,7 +254,7 @@ test("test_an_analysis_task_works_as_an_analyst_for_good_and_leaves_the_raw_data
 
     const other = await turn("fix it", "web:2", "one");
     assert.doesNotMatch(other.systemPrompt, /data analyst/);
-    assert.deepEqual(other.afterEdits, ["review", "test"]);
+    assert.deepEqual(other.hooks.afterEdits, ["review", "test"]);
   } finally {
     await server.close();
   }
@@ -266,7 +266,7 @@ test("test_an_analysis_task_works_as_an_analyst_for_good_and_leaves_the_raw_data
     const row = project.log.load(CHAT).find((m) => m.type === "human")?.id;
     const forked = await fork(project, CHAT, row as number);
     assert.match((await turn("and June?", forked.channel)).systemPrompt, /data analyst/);
-    const chats = (await (await fetch(`${server.url}/api/chats`)).json()) as Chat[];
+    const chats = (await (await fetch(`${server.url}/api/chats`)).json()) as ChatListing[];
     assert.equal(chats.find((c) => c.id === CHAT)?.analysis, true);
   } finally {
     await server.close();

@@ -1,8 +1,8 @@
-import type { QueuedMessage, StopBody, WithdrawBody } from "../../src/core/wire.ts";
+import type { QueuedMessage, StopBody, WithdrawBody, Mode } from "../../src/core/wire.ts";
 import { type CallResult, type DeliveryMode, lobbyBody } from "./api.ts";
 import { canSend, type Draft, type Pic } from "./composer.ts";
 import { lastQueued, type Queue, type Queued, queuedOf } from "./dock.ts";
-import type { Mode, TaskLocation } from "./types.ts";
+import type { TaskLocation } from "./types.ts";
 
 export type QueueOperations = {
   now: (chat: string) => Queue;

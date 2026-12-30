@@ -149,6 +149,11 @@ function overrideLines(data: SettingsData): string[] {
   return lines;
 }
 
+export interface RoleModelChoice {
+  readonly model: string | null;
+  readonly effort?: Effort | null;
+}
+
 export class Settings {
   private readonly file: string;
   private readonly unpicked: Approval;
@@ -164,7 +169,7 @@ export class Settings {
     return { model: saved?.model ?? null, effort: asEffort(saved?.effort) };
   }
 
-  setRoleModel(name: string, model: string | null, effort: Effort | null = null): void {
+  setRoleModel(name: string, { model, effort = null }: RoleModelChoice): void {
     const roles: Record<string, SavedRole> = { ...this.load().roles };
     if (model === null && effort === null) delete roles[name];
     else roles[name] = { model, effort };

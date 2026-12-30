@@ -6,12 +6,15 @@ import type { SessionStore } from "../brains/sessions.ts";
 import {
   type AgentAssignment,
   type Approval,
-  type BrainRequest,
   type HarnessTool,
   type INSTRUCTION_READ,
+  type RequestAccess,
+  type RequestHooks,
+  type RequestLive,
   Role,
   type ShellWatch,
   type Steer,
+  type StopContext,
   type Subagent,
   type Toolkit,
   type TraceEvent,
@@ -20,7 +23,7 @@ import {
 } from "../core/domain.ts";
 import { memoryDir } from "../core/home.ts";
 import type { Settings } from "../core/settings.ts";
-import type { WatchSeverity } from "../core/wire.ts";
+import type { TurnEnding, WatchSeverity } from "../core/wire.ts";
 import { type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import type { JobUpdate } from "../repo/checks.ts";
@@ -48,7 +51,7 @@ import type { Rewinds } from "./rewinds.ts";
 import { modeFor, policyOf, type Seat } from "./seats.ts";
 import type { RunInbox, Steering } from "./steering.ts";
 import { TurnAftermath } from "./turn_aftermath.ts";
-import type { TurnEnding, Turns } from "./turns.ts";
+import type { Turns } from "./turns.ts";
 import type { Watchdog } from "./watchdog.ts";
 
 export interface DeveloperHumans {
@@ -81,10 +84,10 @@ interface AgentWiring {
   readonly speaker: string;
   readonly recalled: Recalled;
   readonly heard: RunInbox;
-  readonly control: BrainRequest["onControl"];
-  readonly beforeStop: BrainRequest["beforeStop"];
+  readonly control: RequestLive["onControl"];
+  readonly beforeStop: RequestHooks["beforeStop"];
   readonly mode: Approval;
-  readonly ask: NonNullable<BrainRequest["canUseTool"]>;
+  readonly ask: NonNullable<RequestAccess["canUseTool"]>;
   readonly data: GuardedData | null;
   readonly checks: StopCheck | null;
 }
@@ -96,7 +99,7 @@ interface Listening {
   readonly heard: RunInbox;
   readonly readers: SideReaders;
   readonly traceToAll: TraceListener | undefined;
-  readonly control: BrainRequest["onControl"];
+  readonly control: RequestLive["onControl"];
 }
 
 const NOTES_CLOSED: string =
@@ -278,9 +281,9 @@ export class DeveloperTurn {
       beforeCommands: async () => data?.ready(),
     });
     const checked = checks?.beforeStop ?? null;
-    const beforeStop: BrainRequest["beforeStop"] = answers
-      ? async (edited: boolean, said?: string): Promise<string | null> =>
-          (await checked?.(edited)) ?? (await answers.stop(said ?? "", signal))
+    const beforeStop: RequestHooks["beforeStop"] = answers
+      ? async (context: StopContext): Promise<string | null> =>
+          (await checked?.(context)) ?? (await answers.stop(context.said ?? "", signal))
       : checked;
     await this.warnUntrusted(chat, seat);
     const agent = this.agentFor({
@@ -432,16 +435,16 @@ export class DeveloperTurn {
     const watch = changes.shellWatch(chat);
     const background = new Set<string>();
     return {
-      before: async (id: string, isApart: boolean): Promise<void> => {
-        if (isApart) background.add(id);
+      before: async (id: string, command: { isBackground: boolean }): Promise<void> => {
+        if (command.isBackground) background.add(id);
         await checks?.settled();
         await data?.before(id);
-        await watch.before(id, isApart);
+        await watch.before(id, command);
       },
-      after: async (id: string, isOver?: boolean): Promise<void> => {
-        await data?.after(id, { ended: isOver === true || !background.has(id) });
-        await watch.after(id, isOver);
-        if (isOver !== true) conductor.wrote(chatHolder(chat));
+      after: async (id: string, { ended } = { ended: false }): Promise<void> => {
+        await data?.after(id, { ended: ended || !background.has(id) });
+        await watch.after(id, { ended });
+        if (!ended) conductor.wrote(chatHolder(chat));
       },
     };
   }

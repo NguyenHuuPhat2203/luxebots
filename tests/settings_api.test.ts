@@ -78,8 +78,8 @@ async function personal(): Promise<Running> {
 
 async function company(): Promise<Company> {
   const users = new Users(path.join(temporaryFolder(), "users.json"));
-  const admin = { authorization: `Bearer ${users.add("alice", true)}` };
-  const plain = { authorization: `Bearer ${users.add("bob", false)}` };
+  const admin = { authorization: `Bearer ${users.add("alice", { admin: true })}` };
+  const plain = { authorization: `Bearer ${users.add("bob", { admin: false })}` };
   const server = await startServer(companyApp(users).app);
   return { server, admin, plain };
 }

@@ -236,7 +236,7 @@ class Developer extends FakeBrain {
       return newBrainResult({ sessionId: "s-r", text: "", structured: route });
     }
     writeFileSync(path.join(this.repo, "changed.txt"), "x");
-    await request.beforeStop?.(true);
+    await request.hooks.beforeStop?.({ wroteFile: true });
     return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }

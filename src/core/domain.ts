@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { InvalidValueError } from "../std/compat.ts";
-import type { Approval, ChannelMessage, RateLimit } from "./wire.ts";
+import { InvalidValueError, isRecord } from "../std/compat.ts";
+import type { Approval, Question, RateLimit, TraceKind } from "./wire.ts";
 
 export type { Approval };
 
@@ -68,6 +68,8 @@ export function asImageType(value: unknown): ImageType | null {
     : null;
 }
 
+export const KEBAB_NAME: RegExp = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 export const PDF = "application/pdf";
 
 export interface Attachment {
@@ -130,7 +132,7 @@ export function newSandboxPolicy(fields: Partial<SandboxPolicy> = {}): SandboxPo
   };
 }
 
-const BUILTIN_WRITERS: ReadonlySet<string> = new Set([
+export const BUILTIN_WRITERS: ReadonlySet<string> = new Set([
   "Edit",
   "Write",
   "MultiEdit",
@@ -148,6 +150,31 @@ export const FILE_WRITERS: ReadonlySet<string> = new Set([
   "edit_notebook_file",
   "apply_patch",
 ]);
+
+const PATCHED_FILE_LINE = /^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$/gm;
+const PATH_ARGUMENTS: readonly string[] = ["file_path", "filePath", "notebook_path"];
+
+function patchedPaths(patch: unknown): string[] {
+  const text: string = patch === undefined ? "" : String(patch);
+  return [...text.matchAll(PATCHED_FILE_LINE)].map((found) => found[1]);
+}
+
+function replacementPaths(replacements: unknown): unknown[] {
+  if (!Array.isArray(replacements)) return [];
+  return replacements.map((replacement: unknown) =>
+    isRecord(replacement) ? replacement.filePath : undefined,
+  );
+}
+
+export function writtenPaths(tool: string, input: Readonly<Record<string, unknown>>): string[] {
+  if (!FILE_WRITERS.has(tool)) return [];
+  if (tool === "apply_patch") return patchedPaths(input.input);
+  const named: unknown[] = [
+    ...PATH_ARGUMENTS.map((key) => input[key]),
+    ...replacementPaths(input.replacements),
+  ];
+  return named.filter((path): path is string => typeof path === "string" && path !== "");
+}
 
 export const APPROVALS: readonly Approval[] = ["yolo", "exec", "always-ask"];
 
@@ -185,34 +212,25 @@ export interface SessionFork {
   readonly at: string | null;
 }
 
-export interface BrainRequest {
-  readonly systemPrompt: string;
-  readonly instruction: string;
-  readonly cwd: string;
-  readonly model: string;
-  readonly effort: Effort;
+export interface RequestSession {
   readonly sessionId: string | null;
   readonly fork: { readonly at: string | null } | null;
-  readonly tools: readonly string[];
-  readonly outputSchema: Record<string, unknown> | null;
+  readonly cacheTtl: CacheTtl | null;
+  readonly stateless: boolean;
+}
+
+export interface RequestLimits {
   readonly maxCalls: number;
   readonly maxBudgetUsd: number;
-  readonly sandbox: SandboxPolicy;
-  readonly subagents: readonly Subagent[];
-  readonly afterEdits: readonly string[];
+}
+
+export interface RequestAccess {
+  readonly tools: readonly string[];
   readonly functions: readonly HarnessTool[];
-  readonly images: readonly Attachment[];
-  readonly claudeCode: boolean;
-  readonly trusted: boolean;
-  readonly cacheTtl: CacheTtl | null;
-  readonly steers: ((signal?: AbortSignal) => Promise<Steer>) | null;
-  readonly onDelivered: ((id: string | typeof INSTRUCTION_READ) => void) | null;
-  readonly onControl: ((control: RunControl | null) => void) | null;
-  readonly beforeWrite: ((path: string) => string | null) | null;
+  readonly subagents: readonly Subagent[];
+  readonly sandbox: SandboxPolicy;
   readonly readRoot: string | null;
-  readonly web: WebWatch | null;
-  readonly watchShell: ShellWatch | null;
-  readonly beforeStop: ((wroteFile: boolean, said?: string) => Promise<string | null>) | null;
+  readonly trusted: boolean;
   readonly approval: Approval;
   readonly canUseTool:
     | ((
@@ -224,6 +242,52 @@ export interface BrainRequest {
     | null;
   readonly mcp: McpAccess | null;
 }
+
+export interface StopContext {
+  readonly wroteFile: boolean;
+  readonly said?: string;
+}
+
+export interface RequestHooks {
+  readonly afterEdits: readonly string[];
+  readonly beforeWrite: ((path: string) => string | null) | null;
+  readonly beforeStop: ((context: StopContext) => Promise<string | null>) | null;
+  readonly web: WebWatch | null;
+  readonly watchShell: ShellWatch | null;
+}
+
+export interface RequestLive {
+  readonly liveText: boolean;
+  readonly steers: ((signal?: AbortSignal) => Promise<Steer>) | null;
+  readonly onDelivered: ((id: string | typeof INSTRUCTION_READ) => void) | null;
+  readonly onControl: ((control: RunControl | null) => void) | null;
+}
+
+interface RequestSubject {
+  readonly systemPrompt: string;
+  readonly instruction: string;
+  readonly cwd: string;
+  readonly model: string;
+  readonly effort: Effort;
+  readonly images: readonly Attachment[];
+  readonly outputSchema: Record<string, unknown> | null;
+  readonly claudeCode: boolean;
+}
+
+export interface BrainRequest extends RequestSubject {
+  readonly session: RequestSession;
+  readonly limits: RequestLimits;
+  readonly access: RequestAccess;
+  readonly hooks: RequestHooks;
+  readonly live: RequestLive;
+}
+
+export type BrainRequestFields = RequestSubject &
+  RequestSession &
+  RequestLimits &
+  RequestAccess &
+  RequestHooks &
+  RequestLive;
 
 export interface McpAccess {
   readonly role: string;
@@ -246,8 +310,8 @@ export interface RunControl {
 }
 
 export interface ShellWatch {
-  before(id: string, background: boolean): Promise<void>;
-  after(id: string, over?: boolean): Promise<void>;
+  before(id: string, command: { readonly isBackground: boolean }): Promise<void>;
+  after(id: string, command?: { readonly ended: boolean }): Promise<void>;
 }
 
 export interface WebWatch {
@@ -263,38 +327,89 @@ function withoutUndefined<T extends object>(record: T): T {
 const DEFAULT_MAX_CALLS = 30;
 const DEFAULT_MAX_BUDGET_USD = 5;
 
-export function newBrainRequest(
-  fields: Pick<BrainRequest, "systemPrompt" | "instruction" | "cwd"> & Partial<BrainRequest>,
-): BrainRequest {
+type RequiredRequestFields = Pick<BrainRequest, "systemPrompt" | "instruction" | "cwd">;
+
+function subjectOf(fields: BrainRequestFields): RequestSubject {
+  const { systemPrompt, instruction, cwd, model, effort, images, outputSchema, claudeCode } =
+    fields;
+  return { systemPrompt, instruction, cwd, model, effort, images, outputSchema, claudeCode };
+}
+
+function accessOf(fields: BrainRequestFields): RequestAccess {
+  const { tools, functions, subagents, sandbox, readRoot } = fields;
+  const { trusted, approval, canUseTool, mcp } = fields;
+  return {
+    tools,
+    functions,
+    subagents,
+    sandbox,
+    readRoot,
+    trusted,
+    approval,
+    canUseTool,
+    mcp,
+  };
+}
+
+function hooksOf(fields: BrainRequestFields): RequestHooks {
+  const { afterEdits, beforeWrite, beforeStop, web, watchShell } = fields;
+  return { afterEdits, beforeWrite, beforeStop, web, watchShell };
+}
+
+function defaultFields(): Omit<BrainRequestFields, keyof RequiredRequestFields> {
   return {
     model: DEFAULT_MODEL,
     effort: DEFAULT_EFFORT,
+    images: [],
+    outputSchema: null,
+    claudeCode: true,
     sessionId: null,
     fork: null,
-    tools: [],
-    outputSchema: null,
+    cacheTtl: null,
+    stateless: false,
     maxCalls: DEFAULT_MAX_CALLS,
     maxBudgetUsd: DEFAULT_MAX_BUDGET_USD,
-    sandbox: newSandboxPolicy(),
-    subagents: [],
-    afterEdits: [],
+    tools: [],
     functions: [],
-    images: [],
-    claudeCode: true,
-    trusted: true,
-    cacheTtl: null,
-    steers: null,
-    onDelivered: null,
-    onControl: null,
-    beforeWrite: null,
+    subagents: [],
+    sandbox: newSandboxPolicy(),
     readRoot: null,
-    web: null,
-    watchShell: null,
-    beforeStop: null,
+    trusted: true,
     approval: "yolo",
     canUseTool: null,
     mcp: null,
+    afterEdits: [],
+    beforeWrite: null,
+    beforeStop: null,
+    web: null,
+    watchShell: null,
+    liveText: false,
+    steers: null,
+    onDelivered: null,
+    onControl: null,
+  };
+}
+
+export function newBrainRequest(
+  fields: RequiredRequestFields & Partial<BrainRequestFields>,
+): BrainRequest {
+  const { systemPrompt, instruction, cwd } = fields;
+  const merged: BrainRequestFields = {
+    ...defaultFields(),
     ...withoutUndefined(fields),
+    systemPrompt,
+    instruction,
+    cwd,
+  };
+  const { sessionId, fork, cacheTtl, stateless, maxCalls, maxBudgetUsd } = merged;
+  const { liveText, steers, onDelivered, onControl } = merged;
+  return {
+    ...subjectOf(merged),
+    session: { sessionId, fork, cacheTtl, stateless },
+    limits: { maxCalls, maxBudgetUsd },
+    access: accessOf(merged),
+    hooks: hooksOf(merged),
+    live: { liveText, steers, onDelivered, onControl },
   };
 }
 
@@ -368,8 +483,6 @@ export class Toolkit {
     return [...new Set(tools.flatMap((t) => (Object.hasOwn(swap, t) ? swap[t] : [t])))];
   }
 }
-
-type TraceKind = Extract<ChannelMessage, { type: "trace" }>["kind"];
 
 export type TraceEvent = {
   readonly text: string;
@@ -454,13 +567,6 @@ export function asVerifier(value: unknown): Verifier {
 export interface Criterion {
   readonly text: string;
   readonly verify: Verifier;
-}
-
-export interface Question {
-  readonly question: string;
-  readonly options: readonly string[];
-  readonly recommended: number;
-  readonly answer?: string;
 }
 
 export type FeatureSpec = {
@@ -685,7 +791,7 @@ export function planToJson(plan: Plan): { tasks: PlanTask[] } {
 
 function scalarText(value: unknown): string {
   if (typeof value === "boolean") {
-    return value ? "True" : "False";
+    return value ? "yes" : "no";
   }
   return String(value);
 }

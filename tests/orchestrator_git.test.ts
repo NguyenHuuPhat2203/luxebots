@@ -480,9 +480,9 @@ function makeGitEnv(opts: { git?: string } = {}): GitEnv {
     ): Promise<BrainResult> {
       if (coder.writes && req.instruction.includes("implement app")) {
         coderCwds.push(req.cwd);
-        coderTrusted.push(req.trusted);
+        coderTrusted.push(req.access.trusted);
         const target = path.join(req.cwd, "app.txt");
-        req.beforeWrite?.(target);
+        req.hooks.beforeWrite?.(target);
         coder.before?.(target);
         const fixing = fixedText(req.instruction);
         writeFileSync(target, `built in worktree\n${fixing}`, "utf-8");
@@ -632,19 +632,19 @@ test("test_a_feature_with_a_git_side_works_in_its_worktree_and_ends_deployed_onc
     "every agent of a worktree feature reads only its worktree and has no shell",
   );
   for (const req of env.brain.requests) {
-    assert.equal(req.readRoot, wtDir, "cannot read git.json or the main repo");
+    assert.equal(req.access.readRoot, wtDir, "cannot read git.json or the main repo");
     assert.ok(
-      req.sandbox.deniedCommands.includes("Bash"),
+      req.access.sandbox.deniedCommands.includes("Bash"),
       "bare tool names remove the tool: a deny rule on a command is bypassed (`git -C . add`)",
     );
-    assert.ok(req.sandbox.deniedCommands.includes("PowerShell"));
+    assert.ok(req.access.sandbox.deniedCommands.includes("PowerShell"));
   }
   const coderReq = env.brain.requests[1];
-  assert.ok(coderReq.beforeWrite !== null);
-  assert.ok(coderReq.beforeWrite(path.join(env.repo, "escape.txt")) !== null);
-  assert.ok(coderReq.beforeWrite(path.join(wtDir, "..", "outside.txt")) !== null);
-  assert.ok(coderReq.beforeWrite(path.join(wtDir, ".git", "config")) !== null);
-  assert.equal(coderReq.beforeWrite(path.join(wtDir, "app.txt")), null);
+  assert.ok(coderReq.hooks.beforeWrite !== null);
+  assert.ok(coderReq.hooks.beforeWrite(path.join(env.repo, "escape.txt")) !== null);
+  assert.ok(coderReq.hooks.beforeWrite(path.join(wtDir, "..", "outside.txt")) !== null);
+  assert.ok(coderReq.hooks.beforeWrite(path.join(wtDir, ".git", "config")) !== null);
+  assert.equal(coderReq.hooks.beforeWrite(path.join(wtDir, "app.txt")), null);
 
   await orch.decide(fid, true);
   await orch.waitIdle();
@@ -862,8 +862,8 @@ test("test_a_feature_that_changed_no_file_fails_to_ship_and_git_off_or_no_host_d
   const kept = env.brain.requests.slice(requests);
   assert.equal(kept.length, 2);
   for (const req of kept) {
-    assert.ok(!req.sandbox.deniedCommands.includes("Bash"));
-    assert.ok(!req.sandbox.deniedCommands.includes("PowerShell"));
+    assert.ok(!req.access.sandbox.deniedCommands.includes("Bash"));
+    assert.ok(!req.access.sandbox.deniedCommands.includes("PowerShell"));
   }
   await env.gitCfg.setHostingOn(true);
 
@@ -875,8 +875,8 @@ test("test_a_feature_that_changed_no_file_fails_to_ship_and_git_off_or_no_host_d
   const noGit = env.brain.requests.slice(before);
   assert.equal(noGit.length, 2);
   for (const req of noGit) {
-    assert.ok(!req.sandbox.deniedCommands.includes("Bash"));
-    assert.ok(!req.sandbox.deniedCommands.includes("PowerShell"));
+    assert.ok(!req.access.sandbox.deniedCommands.includes("Bash"));
+    assert.ok(!req.access.sandbox.deniedCommands.includes("PowerShell"));
   }
 });
 

@@ -14,6 +14,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  compactNumber,
   compareCodePoints,
   comparePaths,
   dayMonthTime,
@@ -26,13 +27,7 @@ import {
   isoDate,
   isoSeconds,
   isSystemFailure,
-  MissingKeyError,
   networkFailureText,
-  pyDumps,
-  pyG,
-  pyRepr,
-  pyReprJson,
-  pyType,
   readJson,
   readText,
   relativeTo,
@@ -81,7 +76,6 @@ test("test_errors_know_a_system_error_from_an_abort_or_a_url_error_and_carry_the
   assert.ok(invalid instanceof Error);
   assert.equal(invalid.name, "ValueError");
   assert.equal(invalid.message, "bad");
-  assert.equal(new MissingKeyError("k").name, "KeyError");
   assert.ok(new SystemFailureError("x") instanceof Error);
 
   assert.equal(errorText(new Error("boom")), "boom");
@@ -99,7 +93,7 @@ test("test_errors_know_a_system_error_from_an_abort_or_a_url_error_and_carry_the
   assert.equal(networkFailureText({ message: "m", cause: {} }), "m");
 });
 
-test("test_python_text_helpers_follow_python_on_lines_repr_str_int_and_order", () => {
+test("test_text_helpers_split_lines_print_values_read_integers_and_order", () => {
   const LINES: [string, string[]][] = [
     ["a\r\nb\rc\u2028d\ne\n", ["a", "b", "c", "d", "e"]],
     ["a\n\n", ["a", ""]],
@@ -114,48 +108,12 @@ test("test_python_text_helpers_follow_python_on_lines_repr_str_int_and_order", (
   ];
   for (const [text, want] of LINES) assert.deepEqual(splitLines(text), want, JSON.stringify(text));
 
-  const REPR: [string, string][] = [
-    ["abc", "'abc'"],
-    ["it's", `"it's"`],
-    [`say "hi"`, `'say "hi"'`],
-    [`it's "x"`, `'it\\'s "x"'`],
-    ["a\nb\\c", "'a\\nb\\\\c'"],
-    ["", "''"],
-    ["a\tb\rc", "'a\\tb\\rc'"],
-    ["tiếng Việt", "'tiếng Việt'"],
-    ["😀", "'😀'"],
-  ];
-  for (const [text, want] of REPR) assert.equal(pyRepr(text), want, JSON.stringify(text));
-
-  const JSONS: [unknown, string][] = [
-    [null, "None"],
-    [undefined, "None"],
-    [true, "True"],
-    [false, "False"],
-    ["it's", `"it's"`],
-    [3, "3"],
-    [1.5, "1.5"],
-    [[1, "a", null, [true]], "[1, 'a', None, [True]]"],
-    [{ a: [], b: { c: "d" } }, "{'a': [], 'b': {'c': 'd'}}"],
-    [[], "[]"],
-    [{}, "{}"],
-  ];
-  for (const [value, want] of JSONS) assert.equal(pyReprJson(value), want, JSON.stringify(value));
   assert.equal(textOf("as is 'quoted'"), "as is 'quoted'");
   assert.equal(textOf(null), "");
   assert.equal(textOf(undefined), "");
-  assert.equal(textOf(["a"]), "['a']");
-  const TYPES: [unknown, string][] = [
-    [null, "NoneType"],
-    [undefined, "NoneType"],
-    [[], "list"],
-    [{}, "dict"],
-    [true, "bool"],
-    [3, "int"],
-    [3.5, "float"],
-    ["x", "str"],
-  ];
-  for (const [value, want] of TYPES) assert.equal(pyType(value), want, JSON.stringify(value));
+  assert.equal(textOf(3), "3");
+  assert.equal(textOf(true), "true");
+  assert.equal(textOf({ a: ["b", null] }), '{"a":["b",null]}');
 
   const INTS: [unknown, number][] = [
     [" 12 ", 12],
@@ -173,17 +131,17 @@ test("test_python_text_helpers_follow_python_on_lines_repr_str_int_and_order", (
   for (const bad of ["1.5", "", " ", "1e3", "0x10", "1 2", "abc", "٣"]) {
     assert.ok(thrown(() => toInteger(bad)) instanceof InvalidValueError, JSON.stringify(bad));
   }
-  assert.match(
-    (thrown(() => toInteger("x")) as Error).message,
-    /invalid literal for int\(\) with base 10: 'x'/,
-  );
+  assert.match((thrown(() => toInteger("x")) as Error).message, /not a whole number: "x"/);
   for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
     assert.ok(thrown(() => toInteger(bad)) instanceof InvalidValueError, String(bad));
   }
   for (const bad of [null, undefined, [], {}]) {
     assert.ok(thrown(() => toInteger(bad)) instanceof TypeError, JSON.stringify(bad));
   }
-  assert.match((thrown(() => toInteger(null)) as Error).message, /not 'NoneType'/);
+  assert.match(
+    (thrown(() => toInteger(null)) as Error).message,
+    /expected a whole number, not null/,
+  );
 
   assert.deepEqual(["b", "B", "a"].sort(compareCodePoints), ["B", "a", "b"]);
   assert.deepEqual(["é", "e", "z", "Z"].sort(compareCodePoints), ["Z", "e", "z", "é"]);
@@ -208,7 +166,7 @@ test("test_python_text_helpers_follow_python_on_lines_repr_str_int_and_order", (
   assert.notEqual(comparePaths("A", "a"), 0);
 });
 
-test("test_fixed_and_pyG_round_like_python_an_exact_binary_tie_to_the_even_digit", () => {
+test("test_decimals_rounds_an_exact_binary_tie_to_the_even_digit_and_compactNumber_keeps_six_digits", () => {
   const FIXED: [number, number, string][] = [
     [2.5, 0, "2"],
     [3.5, 0, "4"],
@@ -240,23 +198,18 @@ test("test_fixed_and_pyG_round_like_python_an_exact_binary_tie_to_the_even_digit
   assert.equal(decimals(Number.NaN, 2), "NaN");
   assert.equal(decimals(2 ** 53, 1), "9007199254740992.0");
 
-  const GENERAL: [number, string][] = [
+  const COMPACT: [number, string][] = [
     [2.5, "2.5"],
     [150, "150"],
-    [1234567, "1.23457e+06"],
-    [0.00001, "1e-05"],
-    [-187.3125, "-187.312"],
-    [187.3125, "187.312"],
+    [1234567, "1234570"],
+    [0.00001, "0.00001"],
+    [-187.3125, "-187.313"],
+    [999999.5, "1000000"],
     [0, "0"],
-    [100000, "100000"],
-    [999999.5, "1e+06"],
-    [0.0001, "0.0001"],
-    [123456, "123456"],
-    [1.5e-10, "1.5e-10"],
-    [1e100, "1e+100"],
+    [1 / 3, "0.333333"],
     [-0.5, "-0.5"],
   ];
-  for (const [x, want] of GENERAL) assert.equal(pyG(x), want, `pyG(${x})`);
+  for (const [x, want] of COMPACT) assert.equal(compactNumber(x), want, `compactNumber(${x})`);
 });
 
 test("test_date_helpers_format_a_fixed_moment_in_local_time", () => {
@@ -274,31 +227,7 @@ test("test_date_helpers_format_a_fixed_moment_in_local_time", () => {
   assert.match(isoSeconds(), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
 });
 
-test("test_json_dumps_and_pieces_write_what_python_and_the_chat_apps_expect", () => {
-  assert.equal(
-    pyDumps({ a: 1, b: [1, 2], c: { d: null } }),
-    '{"a": 1, "b": [1, 2], "c": {"d": null}}',
-  );
-  assert.equal(pyDumps([]), "[]");
-  assert.equal(pyDumps({}), "{}");
-  assert.equal(pyDumps("tiếng Việt é"), '"tiếng Việt é"');
-  assert.equal(pyDumps({ a: undefined, b: 1 }), '{"b": 1}');
-  assert.equal(pyDumps(undefined), "null");
-  assert.equal(
-    pyDumps({ a: [1, { b: 2 }], c: [] }, 2),
-    '{\n  "a": [\n    1,\n    {\n      "b": 2\n    }\n  ],\n  "c": []\n}',
-  );
-  assert.equal(
-    pyDumps(
-      new Map<unknown, unknown>([
-        ["2", 1],
-        ["1", 2],
-      ]),
-    ),
-    '{"2": 1, "1": 2}',
-  );
-  assert.equal(pyDumps(new Map()), "{}");
-
+test("test_a_long_text_is_split_into_the_pieces_the_chat_apps_take", () => {
   assert.deepEqual(splitForMessages("short", 10), ["short"]);
   assert.deepEqual(splitForMessages("", 10), []);
   assert.deepEqual(splitForMessages("   ", 5), []);

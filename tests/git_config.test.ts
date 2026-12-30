@@ -107,7 +107,7 @@ test("test_a_connected_host_keeps_its_token_in_the_store_only_and_signs_pushes_a
   assert.ok(secrets.list().find((r) => r.name === "gitlab.token")?.verifiedAt);
 
   const again = reopen();
-  const status = again.status(REMOTE);
+  const status = again.status({ remoteUrl: REMOTE });
   assert.equal(status.hosts[0].connected, true);
   assert.equal(status.hosts[0].user, "alice");
   assert.ok(!JSON.stringify(status).includes(TOKEN));
@@ -136,12 +136,12 @@ test("test_a_connected_host_keeps_its_token_in_the_store_only_and_signs_pushes_a
   assert.equal(config.resolve(REMOTE)?.auth.token, "glpat-rotated");
   secrets.drop("gitlab.token");
   assert.equal(config.resolve(REMOTE), null);
-  const host = config.status(REMOTE).hosts[0];
+  const host = config.status({ remoteUrl: REMOTE }).hosts[0];
   assert.deepEqual([host.connected, host.url], [false, "https://git.corp.local"]);
   assert.match(host.error, /connect again/);
   secrets.markUnreadable("gitlab.token");
   assert.equal(config.resolve(REMOTE), null);
-  assert.match(config.status(REMOTE).hosts[0].error, /cannot be read/);
+  assert.match(config.status({ remoteUrl: REMOTE }).hosts[0].error, /cannot be read/);
 
   secrets.set("gitlab.token", TOKEN);
   const last = reopen();

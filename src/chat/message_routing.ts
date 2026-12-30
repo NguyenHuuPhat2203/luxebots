@@ -12,13 +12,12 @@ import {
   type TraceEvent,
 } from "../core/domain.ts";
 import type { Settings } from "../core/settings.ts";
+import type { Mode } from "../core/wire.ts";
 import { DESK, DESK_FOR } from "../mail/inbox.ts";
 import { isAbort } from "../std/aio.ts";
 import { CHEAP_RUN } from "./seats.ts";
 
 export type ChatTraceListener = (chat: string, role: string, event: TraceEvent) => void;
-
-export type Mode = "one" | "analysis" | "team";
 
 export interface ModelPick {
   readonly model: string | null;

@@ -1,6 +1,6 @@
 import type {
   ChannelMessage,
-  Chat,
+  ChatListing,
   FeatureSummary,
   ForkBody,
   QueueView,
@@ -188,7 +188,7 @@ export class Client {
     return this.post("/api/slips/answer", { channel, key, ...reply });
   }
 
-  chats(): Promise<Chat[]> {
+  chats(): Promise<ChatListing[]> {
     return this.get("/api/chats");
   }
 

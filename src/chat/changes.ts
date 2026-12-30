@@ -8,6 +8,7 @@ import type {
   ChangeDiffBody,
   CopyView,
   SlipMessage,
+  TurnEnding,
 } from "../core/wire.ts";
 import * as checks from "../repo/checks.ts";
 import { endingsText, TaskUndo } from "../repo/undo.ts";
@@ -79,8 +80,6 @@ interface Restored {
   put: string[];
   left: string[];
 }
-
-type TurnEnd = "done" | "stopped" | "failed";
 
 const CHECK_OUTPUT_TAIL_CHARS = 300;
 const CHAT_KEEPS_GATE = true;
@@ -261,7 +260,7 @@ export class Changes {
     this.store.save(change.record);
   }
 
-  async turnEnded(chat: string, ended: TurnEnd): Promise<void> {
+  async turnEnded(chat: string, ended: TurnEnding): Promise<void> {
     await this.finishTurn(chat, ended);
     await this.shellWindows.settle(chat);
   }
@@ -364,7 +363,7 @@ export class Changes {
     return added;
   }
 
-  private async finishTurn(chat: string, ended: TurnEnd): Promise<void> {
+  private async finishTurn(chat: string, ended: TurnEnding): Promise<void> {
     const turn = this.runningTurns.get(chat);
     if (turn === undefined) return;
     turn.depth -= 1;
@@ -383,7 +382,7 @@ export class Changes {
     if (change !== undefined) await this.decide(change, turn, ended);
   }
 
-  private async decide(change: OpenChange, turn: RunningTurn, ended: TurnEnd): Promise<void> {
+  private async decide(change: OpenChange, turn: RunningTurn, ended: TurnEnding): Promise<void> {
     const record: ChatChange = change.record;
     if (turn.hasWritten && change.undo.stamp() === turn.stampBeforeWrite) record.turns -= 1;
     if (!change.isSealed) this.seal(change);

@@ -10,26 +10,30 @@ import type {
   PermissionResult,
   SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { BrainRequest, ShellWatch, WebWatch } from "../core/domain.ts";
-import { EXEC_TOOLS, FILE_WRITERS } from "../core/domain.ts";
+import type {
+  BrainRequest,
+  RequestAccess,
+  RequestHooks,
+  ShellWatch,
+  WebWatch,
+} from "../core/domain.ts";
+import { BUILTIN_WRITERS, EXEC_TOOLS, FILE_WRITERS, writtenPaths } from "../core/domain.ts";
 import { homeDir } from "../core/home.ts";
 import { gitGuard } from "../repo/git_guard.ts";
 import { errorText, type Json, relativeTo, resolveReal } from "../std/compat.ts";
 import {
-  BUILTIN_WRITER_TOOLS,
   MCP_PREFIX,
   objectOf,
   SHELL_TOOL,
   STRUCTURED_OUTPUT_TOOL,
   unprefixed,
-  writtenFileOf,
 } from "./claude_values.ts";
 
 type HookOptions = Parameters<HookCallback>[2];
 type PermissionContext = Parameters<CanUseTool>[2];
 
 const SPAWN_TOOLS: readonly string[] = ["Agent", "Task"];
-const BUILTIN_WRITER_MATCHER: string = BUILTIN_WRITER_TOOLS.join("|");
+const BUILTIN_WRITER_MATCHER: string = [...BUILTIN_WRITERS].join("|");
 const BUILTIN_READER_MATCHER: string = "Read|Grep|Glob";
 const WEB_MATCHER: string = "WebSearch|WebFetch";
 const COMMAND_MATCHER: string = "Bash|PowerShell|Monitor";
@@ -97,6 +101,10 @@ function isEnvironmentSetup(file: string): boolean {
   return file.split(/[\\/]/).includes(".venv");
 }
 
+function changesTheWork(written: readonly string[]): boolean {
+  return written.length === 0 || !written.every(isEnvironmentSetup);
+}
+
 export class Crew {
   private readonly names: readonly string[];
   private readonly spawned: Set<string> = new Set();
@@ -119,7 +127,7 @@ export class Crew {
   };
 
   private record(toolName: string, toolInput: Json): void {
-    if (FILE_WRITERS.has(toolName) && !isEnvironmentSetup(writtenFileOf(toolInput))) {
+    if (FILE_WRITERS.has(toolName) && changesTheWork(writtenPaths(toolName, toolInput))) {
       this.hasChanged = true;
     } else if (SPAWN_TOOLS.includes(toolName) && this.hasChanged) {
       const subagent = toolInput.subagent_type;
@@ -195,9 +203,9 @@ async function answeredInTime(
 function beforeWriteHook(beforeWrite: (path: string) => string | null): HookCallback {
   return async (input: HookInput): Promise<HookJSONOutput> => {
     if (input.hook_event_name !== "PreToolUse") return {};
-    const file = writtenFileOf(objectOf(input.tool_input));
-    if (!BUILTIN_WRITER_TOOLS.includes(input.tool_name) || file === "") return {};
-    return denialOrNothing(beforeWrite(file));
+    if (!BUILTIN_WRITERS.has(input.tool_name)) return {};
+    const [file] = writtenPaths(input.tool_name, objectOf(input.tool_input));
+    return file === undefined ? {} : denialOrNothing(beforeWrite(file));
   };
 }
 
@@ -278,9 +286,9 @@ class Fence {
   }
 
   private refusalFor(toolName: string, toolInput: Json): string | null {
-    if (BUILTIN_WRITER_TOOLS.includes(toolName)) {
-      const file = writtenFileOf(toolInput);
-      return file === "" ? null : this.writeRefusal(file);
+    if (BUILTIN_WRITERS.has(toolName)) {
+      const [file] = writtenPaths(toolName, toolInput);
+      return file === undefined ? null : this.writeRefusal(file);
     }
     if (toolName === "Read") {
       const file = stringAt(toolInput, "file_path");
@@ -304,7 +312,7 @@ export function sealedStateRules(cwd: string): string[] {
   return relative === null || relative === "." ? [] : [`Read(${relative}/**)`];
 }
 
-function approvalHook(ask: NonNullable<BrainRequest["canUseTool"]>): HookCallback {
+function approvalHook(ask: NonNullable<RequestAccess["canUseTool"]>): HookCallback {
   return async (
     input: HookInput,
     _toolUseId: string | undefined,
@@ -426,7 +434,7 @@ function shellHooks(watch: ShellWatch): ShellHooks {
     start: async (input: HookInput): Promise<HookJSONOutput> => {
       if (input.hook_event_name === "PreToolUse") {
         const isBackground = objectOf(input.tool_input).run_in_background === true;
-        await watch.before(input.tool_use_id, isBackground);
+        await watch.before(input.tool_use_id, { isBackground });
       }
       return {};
     },
@@ -436,7 +444,7 @@ function shellHooks(watch: ShellWatch): ShellHooks {
         input.hook_event_name === "PostToolUseFailure" ||
         input.hook_event_name === "PermissionDenied"
       ) {
-        await watch.after(input.tool_use_id, true);
+        await watch.after(input.tool_use_id, { ended: true });
       }
       return {};
     },
@@ -444,7 +452,7 @@ function shellHooks(watch: ShellWatch): ShellHooks {
 }
 
 export interface PermissionGate {
-  readonly ask: NonNullable<BrainRequest["canUseTool"]>;
+  readonly ask: NonNullable<RequestAccess["canUseTool"]>;
   readonly watch: ShellWatch | null;
   readonly lentWriters: ReadonlySet<string>;
 }
@@ -462,20 +470,20 @@ export function permissionHandler({ ask, watch, lentWriters }: PermissionGate): 
     } else if (agentID === undefined && !isLent) {
       reason = await ask(tool, input, signal);
     }
-    if (reason !== null && tool === SHELL_TOOL) await watch?.after(toolUseID, true);
+    if (reason !== null && tool === SHELL_TOOL) await watch?.after(toolUseID, { ended: true });
     return reason === null
       ? { behavior: "allow", updatedInput: input }
       : { behavior: "deny", message: reason };
   };
 }
 
-function stopHook(crew: Crew, beforeStop: BrainRequest["beforeStop"]): HookCallback {
+function stopHook(crew: Crew, beforeStop: RequestHooks["beforeStop"]): HookCallback {
   return async (input: HookInput): Promise<HookJSONOutput> => {
     const reminder = await crew.stopReminder();
     if ("decision" in reminder) return reminder;
     if (!beforeStop) return {};
     const answer = input.hook_event_name === "Stop" ? input.last_assistant_message : undefined;
-    const reason = await beforeStop(crew.edited, answer);
+    const reason = await beforeStop({ wroteFile: crew.edited, said: answer });
     return reason ? { decision: "block", reason } : {};
   };
 }
@@ -497,18 +505,18 @@ function humanMatcher(matcher: string, hook: HookCallback): HookCallbackMatcher 
 }
 
 function yoloApprovalHook(request: BrainRequest): HookCallback | null {
-  return request.approval === "yolo" && request.canUseTool !== null
-    ? denyOnThrow(approvalHook(request.canUseTool))
+  return request.access.approval === "yolo" && request.access.canUseTool !== null
+    ? denyOnThrow(approvalHook(request.access.canUseTool))
     : null;
 }
 
 function fileMatchers(request: BrainRequest, notes: string | null): HookCallbackMatcher[] {
-  const fence = new Fence({ cwd: request.cwd, readRoot: request.readRoot, notes });
+  const fence = new Fence({ cwd: request.cwd, readRoot: request.access.readRoot, notes });
   const fenced = denyOnThrow(fence.hook);
   const writer =
-    request.beforeWrite === null
+    request.hooks.beforeWrite === null
       ? fenced
-      : firstAnswer(fenced, beforeWriteHook(request.beforeWrite));
+      : firstAnswer(fenced, beforeWriteHook(request.hooks.beforeWrite));
   return [
     { matcher: BUILTIN_READER_MATCHER, hooks: [fenced] },
     { matcher: BUILTIN_WRITER_MATCHER, hooks: [writer] },
@@ -531,7 +539,7 @@ function preToolUseMatchers(
       matchers.push(humanMatcher(`^mcp__(${servers.join("|")})__`, approval));
     }
   }
-  matchers.push(humanMatcher(WEB_MATCHER, denyOnThrow(webBeforeHook(request.web))));
+  matchers.push(humanMatcher(WEB_MATCHER, denyOnThrow(webBeforeHook(request.hooks.web))));
   return matchers;
 }
 
@@ -540,18 +548,20 @@ function postToolUseMatchers(
   { budget, crew }: RunCounters,
 ): HookCallbackMatcher[] {
   const matchers: HookCallbackMatcher[] = [{ hooks: [budget.hook] }];
-  if (request.afterEdits.length > 0 || request.beforeStop !== null) {
+  if (request.hooks.afterEdits.length > 0 || request.hooks.beforeStop !== null) {
     matchers.push({ matcher: CREW_TOOL_MATCHER, hooks: [crew.toolHook] });
   }
   return matchers;
 }
 
 export function claudeHooks(request: BrainRequest, context: HookContext): Hooks {
-  const shell = request.watchShell === null ? null : shellHooks(request.watchShell);
+  const shell = request.hooks.watchShell === null ? null : shellHooks(request.hooks.watchShell);
   const postToolUse = postToolUseMatchers(request, context);
   const hooks: Hooks = {
     PostToolUse: postToolUse,
-    Stop: [{ hooks: [stopHook(context.crew, request.beforeStop)], timeout: STOP_HOOK_TIMEOUT_S }],
+    Stop: [
+      { hooks: [stopHook(context.crew, request.hooks.beforeStop)], timeout: STOP_HOOK_TIMEOUT_S },
+    ],
     PreToolUse: preToolUseMatchers(request, context, shell?.start ?? null),
   };
   if (shell !== null) {
@@ -560,19 +570,19 @@ export function claudeHooks(request: BrainRequest, context: HookContext): Hooks 
     hooks.PostToolUseFailure = [done];
     hooks.PermissionDenied = [done];
   }
-  if (request.web !== null) {
-    postToolUse.push({ matcher: WEB_MATCHER, hooks: [webAfterHook(request.web)] });
+  if (request.hooks.web !== null) {
+    postToolUse.push({ matcher: WEB_MATCHER, hooks: [webAfterHook(request.hooks.web)] });
   }
   return hooks;
 }
 
 export function lentWriterNames(
   request: BrainRequest,
-  ask: BrainRequest["canUseTool"],
+  ask: RequestAccess["canUseTool"],
 ): Set<string> {
   return new Set(
-    ask !== null && request.approval === "always-ask"
-      ? request.functions
+    ask !== null && request.access.approval === "always-ask"
+      ? request.access.functions
           .filter((tool) => tool.writes !== null)
           .map((tool) => `${MCP_PREFIX}${tool.name}`)
       : [],

@@ -72,7 +72,7 @@ class Crew extends FakeBrain {
     }
     this.requests.push(request);
     this.turns.push(request.instruction);
-    request.onControl?.({
+    request.live.onControl?.({
       stopTask: async (id: string): Promise<void> => {
         this.stopped.push(id);
       },
@@ -85,13 +85,13 @@ class Crew extends FakeBrain {
         this.began.set();
         await untilAborted(this.release.promise, signal);
         for (let read = 0; read < this.reads; read++) {
-          const steer = await request.steers?.(signal);
+          const steer = await request.live.steers?.(signal);
           if (steer) this.heard.push(steer);
         }
       }
       return newBrainResult({ sessionId: "s-dev", text: "done" });
     } finally {
-      request.onControl?.(null);
+      request.live.onControl?.(null);
     }
   }
 }

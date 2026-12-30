@@ -51,7 +51,7 @@ export function launch(
 
 const READ_CHUNK_BYTES: number = 64 * 1024;
 
-interface OutputFile {
+export interface OutputFile {
   readonly fd: number;
   readonly readAll: () => string;
   readonly readNew: () => string;

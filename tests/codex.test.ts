@@ -6,7 +6,7 @@ import { BrainError } from "../src/brains/brain.ts";
 import { CodexBrain, isOpenAI } from "../src/brains/codex.ts";
 import {
   asEffort,
-  type BrainRequest,
+  type BrainRequestFields,
   type BrainResult,
   newBrainRequest,
   type TraceEvent,
@@ -46,7 +46,7 @@ interface Played {
 
 async function play(
   events: CodexLine[],
-  overrides: Partial<BrainRequest> = {},
+  overrides: Partial<BrainRequestFields> = {},
   exit: number = 0,
 ): Promise<Played> {
   const dir = temporaryFolder();

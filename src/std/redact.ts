@@ -12,6 +12,34 @@ type RedactionKind =
   | "name"
   | "host";
 
+export const TOKEN_PREFIXES = {
+  anthropic: ["sk-ant-"],
+  slack: ["xoxb-", "xoxp-", "xapp-"],
+  googleSecret: ["GOCSPX-"],
+  googleKey: ["AIza"],
+  git: [
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "github_pat_",
+    "glpat-",
+    "gldt-",
+    "glrt-",
+    "gloas-",
+  ],
+  aws: ["AKIA"],
+} as const;
+
+const TOKEN_PATTERN = new RegExp(
+  `(?:${Object.values(TOKEN_PREFIXES).flat().join("|")})[A-Za-z0-9_-]*`,
+  "g",
+);
+
+export const redactTokens = (content: string): string =>
+  content.replace(TOKEN_PATTERN, "[redacted]");
+
 export interface RedactContext {
   readonly secrets?: Readonly<Record<string, string>>;
   readonly identities?: readonly string[];

@@ -1,11 +1,11 @@
-import type { BrainRequest, TraceEvent, TraceListener } from "../core/domain.ts";
-
-export type SubagentStanding = "running" | "done" | "failed" | "stopped";
+import type { RequestLive, TraceEvent, TraceListener } from "../core/domain.ts";
+import type { RunState } from "../core/wire.ts";
+import { getOrCreate } from "../std/compat.ts";
 
 export interface SubagentView {
   readonly id: string;
   readonly description: string;
-  readonly standing: SubagentStanding;
+  readonly standing: RunState;
 }
 
 export interface TaskLine {
@@ -18,10 +18,10 @@ export type Stopped = "stopped" | "idle" | "unknown" | "over";
 
 interface SubagentRecord {
   description: string;
-  ended?: SubagentStanding;
+  ended?: RunState;
 }
 
-type RunControl = NonNullable<Parameters<NonNullable<BrainRequest["onControl"]>>[0]>;
+type RunControl = NonNullable<Parameters<NonNullable<RequestLive["onControl"]>>[0]>;
 
 interface TaskInput {
   readonly taskId?: unknown;
@@ -31,7 +31,7 @@ interface TaskInput {
 
 const SUBAGENT_TASK_TYPE: string = "local_agent";
 
-const ENDED_BY_STATUS: Readonly<Record<string, SubagentStanding>> = {
+const ENDED_BY_STATUS: Readonly<Record<string, RunState>> = {
   completed: "done",
   failed: "failed",
   killed: "stopped",
@@ -63,12 +63,7 @@ export class Fleet {
   }
 
   private recordsOf(channel: string): Map<string, SubagentRecord> {
-    let records = this.records.get(channel);
-    if (records === undefined) {
-      records = new Map();
-      this.records.set(channel, records);
-    }
-    return records;
+    return getOrCreate(this.records, channel, () => new Map());
   }
 
   private restoredRecordsOf(channel: string): Map<string, SubagentRecord> {
@@ -86,7 +81,7 @@ export class Fleet {
   watch(
     channel: string,
     trace: TraceListener | undefined,
-  ): { trace: TraceListener | undefined; control: NonNullable<BrainRequest["onControl"]> } {
+  ): { trace: TraceListener | undefined; control: NonNullable<RequestLive["onControl"]> } {
     let held: RunControl | null = null;
     const traceAndRecord: TraceListener | undefined =
       trace === undefined

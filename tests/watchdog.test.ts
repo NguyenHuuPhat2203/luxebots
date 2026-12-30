@@ -89,7 +89,7 @@ class Scene extends FakeBrain {
 
   async steered(request: BrainRequest): Promise<Steer | null> {
     const wait = new AbortController();
-    const got = request.steers?.(wait.signal).catch(() => null) ?? Promise.resolve(null);
+    const got = request.live.steers?.(wait.signal).catch(() => null) ?? Promise.resolve(null);
     const none = tick()
       .then(() => tick())
       .then(() => tick());
@@ -178,7 +178,7 @@ test("test_a_review_is_steered_to_the_developer_by_its_severity_and_never_handed
     assert.match(heard[0]?.text ?? "", /^\[watchdog, blocker\] /);
     const [review] = brain.reviews;
     assert.equal(review.model, "haiku");
-    assert.deepEqual(review.tools, []);
+    assert.deepEqual(review.access.tools, []);
     assert.equal(review.claudeCode, false);
     assert.match(review.instruction, /fix the bug/);
     assert.match(review.instruction, /diff of f1\.ts:\n\+changed line 1/);

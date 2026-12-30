@@ -284,13 +284,13 @@ test("test_describe_renders_nested_output_as_plain_text", () => {
       "    dependsOn: -\nnote: ",
   );
   const CASES: [unknown, string][] = [
-    [{ passed: true, bugs: [] }, "passed: True\nbugs: -"],
-    [{ ok: false }, "ok: False"],
+    [{ passed: true, bugs: [] }, "passed: yes\nbugs: -"],
+    [{ ok: false }, "ok: no"],
     [{ n: 3, f: 1.5, s: "x" }, "n: 3\nf: 1.5\ns: x"],
     [{}, ""],
     [[], "-"],
     [["a", "b"], "- a\n- b"],
-    [[true, null, 2], "- True\n- \n- 2"],
+    [[true, null, 2], "- yes\n- \n- 2"],
     [[["a", "b"], "c"], "- - a\n  - b\n- c"],
     [{ a: { b: { c: 1 } } }, "a:\n  b:\n    c: 1"],
     [{ a: {} }, "a: "],

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
 import type { GitAct } from "../core/wire.ts";
-import { errorText } from "../std/compat.ts";
+import { errorText, listFiles } from "../std/compat.ts";
 import { isId, isRef, uncommittedFiles } from "./history.ts";
 import { isSafeRef, isSafeRemote } from "./repo.ts";
 import {
@@ -30,7 +30,6 @@ interface Upstream {
 }
 
 const NETWORK_TIMEOUT_MS: number = 180_000;
-const MAX_NAMED_FILES: number = 5;
 const HEADS: string = "refs/heads/";
 const REMOTES: string = "refs/remotes/";
 const UNFINISHED_GIT_PATHS: readonly string[] = [
@@ -50,10 +49,6 @@ const SIGN_IN_REFUSAL: RegExp =
 export const movesFiles = (action: GitAct): boolean =>
   !["fetch", "push", "delete"].includes(action.do) && !(action.do === "create" && !action.go);
 
-const namedFiles = (files: readonly string[]): string =>
-  files.slice(0, MAX_NAMED_FILES).join(", ") +
-  (files.length > MAX_NAMED_FILES ? ` and ${files.length - MAX_NAMED_FILES} more` : "");
-
 const shortRefName = (ref: string): string => ref.replace(/^refs\/(heads|remotes|tags)\//, "");
 const commitCount = (count: string): string => `${count} commit${count === "1" ? "" : "s"}`;
 
@@ -70,7 +65,7 @@ export class UnmergedBranchError extends WorktreeError {
 
 function overwriteRefusal(files: readonly string[]): WorktreeError {
   return new WorktreeError(
-    `${namedFiles(files)} ${files.length === 1 ? "has" : "have"} changes you have not committed, and this would write over them: commit them or put them back first`,
+    `${listFiles(files)} ${files.length === 1 ? "has" : "have"} changes you have not committed, and this would write over them: commit them or put them back first`,
   );
 }
 
@@ -324,7 +319,7 @@ class FolderGit {
     );
     const gone: string[] = files.filter((file) => !open.has(file));
     if (gone.length > 0) {
-      throw new WorktreeError(`${namedFiles(gone)}: nothing to commit there any more`);
+      throw new WorktreeError(`${listFiles(gone)}: nothing to commit there any more`);
     }
     if (files.length === 0) throw new WorktreeError("choose at least one file");
     return files.filter((file) => open.get(file) === "added");
@@ -355,7 +350,7 @@ class FolderGit {
       if (await this.hasUnfinishedOperation()) await this.run([args[0], "--abort"]);
       if (conflicts.length > 0) {
         throw new WorktreeError(
-          `your branch and ${source} changed the same lines of ${namedFiles(conflicts)}, so nothing was changed: ask an agent to put them together`,
+          `your branch and ${source} changed the same lines of ${listFiles(conflicts)}, so nothing was changed: ask an agent to put them together`,
         );
       }
       if (error instanceof WorktreeError && /nothing to commit|is now empty/.test(error.output)) {

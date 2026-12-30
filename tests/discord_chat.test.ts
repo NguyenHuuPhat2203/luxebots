@@ -213,15 +213,16 @@ test("test_a_mention_in_a_server_opens_a_thread_where_anyone_asks_the_developer_
   const developerRun = brain.requests[1];
   assert.equal(developerRun.instruction, "u999: how does X work?");
   assert.ok(
-    !developerRun.tools.some((t) => ["Edit", "Write", "Bash"].includes(t)),
-    developerRun.tools.join(),
+    !developerRun.access.tools.some((t) => ["Edit", "Write", "Bash"].includes(t)),
+    developerRun.access.tools.join(),
   );
   assert.ok(
-    developerRun.tools.includes("WebSearch") && !developerRun.tools.includes("WebFetch"),
+    developerRun.access.tools.includes("WebSearch") &&
+      !developerRun.access.tools.includes("WebFetch"),
     "a search, no page opened from here",
   );
-  assert.equal(developerRun.readRoot, developerRun.cwd, "it reads only inside the repo");
-  assert.ok(developerRun.sandbox.deniedCommands.includes("Read(**/.env)"));
+  assert.equal(developerRun.access.readRoot, developerRun.cwd, "it reads only inside the repo");
+  assert.ok(developerRun.access.sandbox.deniedCommands.includes("Read(**/.env)"));
   assert.ok(developerRun.systemPrompt.includes("read-only"));
 
   await discordBridge.event("MESSAGE_CREATE", said(discordRest.threadId, "998", "and Y?"));
@@ -339,11 +340,13 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
   const developerRun = brain.requests[1];
   assert.equal(developerRun.instruction.split("\n")[0], `u${ME}: fix the bug`);
   assert.ok(
-    ["Edit", "Write", "Bash", "WebSearch", "WebFetch"].every((t) => developerRun.tools.includes(t)),
-    developerRun.tools.join(),
+    ["Edit", "Write", "Bash", "WebSearch", "WebFetch"].every((t) =>
+      developerRun.access.tools.includes(t),
+    ),
+    developerRun.access.tools.join(),
   );
   assert.equal(
-    developerRun.readRoot,
+    developerRun.access.readRoot,
     developerRun.cwd,
     "a member reads only inside the repo too (lobby: `confined: seat !== null`)",
   );
@@ -359,7 +362,7 @@ test("test_in_a_work_channel_only_allowed_users_talk_the_developer_writes_and_a_
   await discordBridge.event("MESSAGE_CREATE", said("888", ME, "and the other one"));
   await discordBridge.outboxIfAny("discord:888")?.turn?.promise;
   assert.ok(
-    ["Edit", "Write", "Bash"].every((t) => brain.requests[3].tools.includes(t)),
+    ["Edit", "Write", "Bash"].every((t) => brain.requests[3].access.tools.includes(t)),
     "a thread of the work channel the bot opened before a restart is still a work thread",
   );
 

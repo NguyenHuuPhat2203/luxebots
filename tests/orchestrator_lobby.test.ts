@@ -104,13 +104,13 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
 
     const [, dev] = brain.requests;
     for (const tool of ["Edit", "Write", "Bash", "Agent"])
-      assert.ok(dev.tools.includes(tool), tool);
+      assert.ok(dev.access.tools.includes(tool), tool);
     assert.deepEqual(
-      dev.functions.map((f) => f.name),
+      dev.access.functions.map((f) => f.name),
       ["save_skill", "read_pdf"],
       "its one harness tool",
     );
-    const crew = new Map(dev.subagents.map((s) => [s.name, s]));
+    const crew = new Map(dev.access.subagents.map((s) => [s.name, s]));
     assert.deepEqual([...crew.keys()].sort(), ["review", "test"]);
     assert.ok(crew.get("test")?.tools.includes("Write"));
     assert.ok(!crew.get("review")?.tools.includes("Edit"));
@@ -127,8 +127,8 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
   {
     const tmp = temporaryFolder();
     const settings = flowsOn(new Settings(path.join(tmp, "settings.json")));
-    settings.setRoleModel("business-analyst", "opus", "high");
-    settings.setRoleModel("software-engineer", "haiku");
+    settings.setRoleModel("business-analyst", { model: "opus", effort: "high" });
+    settings.setRoleModel("software-engineer", { model: "haiku" });
     const brain = new FakeBrain(
       result(ROUTE, { sessionId: "s-r" }),
       newBrainResult({ sessionId: "s-dev", text: "hi" }),
@@ -189,7 +189,7 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
     );
     await dev.run(newAgentTask({ channel: "web:9", instruction: "go", cwd: "." }));
     assert.ok(
-      crew.requests[0].subagents.every((s) => s.tools.join() === "Read,Glob,Grep"),
+      crew.requests[0].access.subagents.every((s) => s.tools.join() === "Read,Glob,Grep"),
       "nor for the crew",
     );
   }
@@ -247,7 +247,7 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
         if (request.claudeCode) {
           this.atWork.set();
           if (request.instruction === "fix the login") {
-            const more = request.steers;
+            const more = request.live.steers;
             assert.ok(more);
             this.heard.push((await more()).text);
           }
@@ -324,11 +324,11 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
       }
 
       override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
-        const stop = request.beforeStop;
+        const stop = request.hooks.beforeStop;
         if (stop) {
           for (const attempt of this.tries) {
             writeFileSync(path.join(repo, "n.txt"), attempt, "utf-8");
-            const reason = await stop(true);
+            const reason = await stop({ wroteFile: true });
             if (reason === null) break;
             this.told.push(reason);
           }
@@ -392,7 +392,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
 
       override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
         try {
-          await request.beforeStop?.(true);
+          await request.hooks.beforeStop?.({ wroteFile: true });
         } catch (error) {
           this.ended = error;
           throw error;
@@ -630,16 +630,16 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
     await orch.waitIdle();
 
     const [, analyst, plan, , coder] = brain.requests;
-    assert.deepEqual(analyst.tools, [], "read-only lent");
+    assert.deepEqual(analyst.access.tools, [], "read-only lent");
     assert.deepEqual(
-      analyst.functions.map((f) => f.name),
+      analyst.access.functions.map((f) => f.name),
       ["read_file"],
     );
-    assert.ok(plan.tools.includes("Read"), "web: built-ins");
-    assert.deepEqual(plan.functions, []);
-    assert.deepEqual(coder.tools, []);
+    assert.ok(plan.access.tools.includes("Read"), "web: built-ins");
+    assert.deepEqual(plan.access.functions, []);
+    assert.deepEqual(coder.access.tools, []);
     assert.deepEqual(
-      new Set(coder.functions.map((f) => f.name)),
+      new Set(coder.access.functions.map((f) => f.name)),
       new Set(["read_file", "replace_string_in_file"]),
     );
   }
@@ -687,11 +687,11 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
 
     const [, , plan, , coder] = brain.requests;
     assert.deepEqual(
-      plan.functions.map((f) => f.name),
+      plan.access.functions.map((f) => f.name),
       ["read_file"],
     );
     assert.deepEqual(
-      coder.functions.map((f) => f.name),
+      coder.access.functions.map((f) => f.name),
       ["read_file"],
     );
     assert.equal(brain.requests.length, 6);

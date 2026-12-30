@@ -68,7 +68,7 @@ function logOf(): UiLog {
 class Probe extends FakeBrain {
   tools: string[][] = [];
   override async run(request: BrainRequest, ...rest: [never?, never?]): Promise<BrainResult> {
-    if (request.claudeCode) this.tools.push(request.functions.map((f) => f.name));
+    if (request.claudeCode) this.tools.push(request.access.functions.map((f) => f.name));
     return super.run(request, ...rest);
   }
 }
