@@ -1,4 +1,3 @@
-/** /approve /reject /flow /retry /fix /urgent /cancel /delete: the slips waiting for a human, a feature's flows and its start and end. */
 import type { Context } from "../../chat/context.ts";
 import { ASK_ONLY } from "../../chat/seats.ts";
 import type { Toolkit } from "../../core/domain.ts";
@@ -13,104 +12,204 @@ import {
   kindOf,
   type SlipAnswer,
 } from "../slips.ts";
-import { type CommandCall, type Part, partition, type Say } from "./part.ts";
+import {
+  type CommandCall,
+  type CommandHandler,
+  type Part,
+  partition,
+  refuse,
+  reply,
+  type Say,
+} from "./part.ts";
 
-/** What the funnel says of an answer, as the words of the reply. */
-async function replyWith(done: AnswerResult, say: Say, fid = ""): Promise<void> {
-  if ("error" in done) await say(done.error);
-  else await say(fid ? `feature ${fid} ${done.note}` : done.note);
+type Verdict = "approve" | "reject";
+
+type SlipCall = Pick<CommandCall, "chat" | "kit" | "say">;
+
+interface SlipCommand {
+  readonly host: Answering;
+  readonly call: SlipCall;
+  readonly approved: boolean;
+  readonly first: string;
+  readonly isNamed: boolean;
+  readonly reason: string;
+  readonly slip: string | null;
+  readonly waiting: readonly string[];
 }
 
-/**
- * The explicit answer to a slip: no router, no guess. An id names a feature's gate (or a
- * slip's key in this chat); without one it means the chat's tool call waiting to run, else
- * its change waiting to be decided, else the chat's only waiting gate.
- */
-async function answerWaitingSlip(
-  host: Answering,
-  verb: "approve" | "reject",
-  arg: string,
-  { chat, kit, say }: Pick<CommandCall, "chat" | "kit" | "say">,
-): Promise<void> {
+interface FlowCommand {
+  readonly host: Answering;
+  readonly chat: string;
+  readonly kit: Toolkit | null;
+  readonly say: Say;
+}
+
+const MAX_REQUEST_SHOWN: number = 80;
+
+async function replyWithResult(result: AnswerResult, say: Say, featureId = ""): Promise<boolean> {
+  if ("error" in result) return refuse(say, result.error);
+  return reply(say, featureId ? `feature ${featureId} ${result.note}` : result.note);
+}
+
+function slipAnswer({ approved, reason, call }: SlipCommand): SlipAnswer {
+  const { chat, kit } = call;
+  return { approved, reason, chat, ...(kit ? { kit } : {}) };
+}
+
+function isRedoUnderAskOnly({ host, call, approved }: SlipCommand, key: string): boolean {
+  return (
+    !approved &&
+    call.kit?.readonly === true &&
+    !host.orch.remote &&
+    kindOf(host, call.chat, key) === "change"
+  );
+}
+
+async function answerSlipByKey(command: SlipCommand, key: string): Promise<boolean> {
+  const { host, call } = command;
+  if (isRedoUnderAskOnly(command, key)) return refuse(call.say, ASK_ONLY);
+  return replyWithResult(await answer(host, call.chat, key, slipAnswer(command)), call.say);
+}
+
+async function answerGate(command: SlipCommand): Promise<boolean> {
+  const { host, call, first, isNamed, waiting } = command;
   const { orch } = host;
-  const approved = verb === "approve";
-  const [first, rest] = partition(arg);
-  const mine = asking(host, chat);
-  const slip = mine.tool ?? mine.change;
-  const waiting = (orch.flowsOn ? orch.chatFeatures(chat) : [])
-    .filter((f) => waitingGate(f))
-    .map((f) => f.id);
-  // `/reject`: a first word that names no feature and no slip is the reason, when the chat has
-  // something it could answer. `/approve` has no reason to read: a word there is an id (a typo
-  // must not approve the one waiting gate).
-  const named =
+  if (call.kit?.readonly && !orch.remote) return refuse(call.say, ASK_ONLY);
+  const onlyWaiting = waiting.length === 1 ? waiting[0] : "";
+  const featureId = isNamed ? first : onlyWaiting;
+  if (!featureId) {
+    return refuse(
+      call.say,
+      `usage: /approve [<feature>] | /reject [<feature>] <what to change>; waiting: ${waiting.join(", ") || "none"}`,
+    );
+  }
+  if (!orch.flowsOn) return refuse(call.say, FLOWS_OFF);
+  const gate = waitingGate(orch.feature(featureId));
+  if (gate === null) return refuse(call.say, `feature ${featureId} is not waiting at a gate`);
+  const [name, taskId] = gate;
+  const result = await answer(host, featureId, gateKey(name, taskId), slipAnswer(command));
+  return replyWithResult(result, call.say, featureId);
+}
+
+function parseSlipCommand(
+  host: Answering,
+  verdict: Verdict,
+  argument: string,
+  call: SlipCall,
+): SlipCommand {
+  const { orch } = host;
+  const approved = verdict === "approve";
+  const [first, rest] = partition(argument);
+  const open = asking(host, call.chat);
+  const slip = open.tool ?? open.change;
+  const waiting = (orch.flowsOn ? orch.chatFeatures(call.chat) : [])
+    .filter((feature) => waitingGate(feature))
+    .map((feature) => feature.id);
+  const isNamed =
     first !== "" &&
     (approved ||
-      kindOf(host, chat, first) !== null ||
+      kindOf(host, call.chat, first) !== null ||
       orch.featureIds().includes(first) ||
       (slip === null && waiting.length !== 1));
-  const reason = (named ? rest : arg).trim();
-  const reply: SlipAnswer = { approved, reason, chat, ...(kit ? { kit } : {}) };
-
-  // A Reject of a change sends the developer to do it again, and Ask mode lends nothing that writes.
-  const redo = (key: string): boolean =>
-    !approved && kit?.readonly === true && !orch.remote && kindOf(host, chat, key) === "change";
-  if (named && kindOf(host, chat, first) !== null) {
-    if (redo(first)) return say(ASK_ONLY);
-    return replyWith(await answer(host, chat, first, reply), say);
-  }
-  if (!named && slip !== null) {
-    if (redo(slip)) return say(ASK_ONLY);
-    return replyWith(await answer(host, chat, slip, reply), say);
-  }
-  if (named && slip !== null && !orch.featureIds().includes(first)) {
-    // `/approve <word>`: no feature, no slip: do not answer a flow question the chat did not ask
-    return say(`nothing named ${first}; \`/approve\` alone answers ${slip}`);
-  }
-  if (kit?.readonly && !orch.remote) return say(ASK_ONLY); // a gate's answer would move a feature onto this chat's tools
-  const fid = named ? first : waiting.length === 1 ? waiting[0] : "";
-  if (!fid) {
-    return say(
-      `usage: /approve [<feature>] | /reject [<feature>] <what to change>; waiting: ` +
-        `${waiting.join(", ") || "none"}`,
-    );
-  }
-  if (!orch.flowsOn) return say(FLOWS_OFF);
-  const at = waitingGate(orch.feature(fid));
-  if (at === null) return say(`feature ${fid} is not waiting at a gate`);
-  await replyWith(await answer(host, fid, gateKey(at[0], at[1]), reply), say, fid);
+  const reason = (isNamed ? rest : argument).trim();
+  return { host, call, approved, first, isNamed, reason, slip, waiting };
 }
 
-/** `/flow`: the flows the repo declares. `/flow <name> <request>`: a feature on one. */
-async function flow(
-  host: Answering,
-  arg: string,
-  chat: string,
-  kit: Toolkit | null,
-  say: Say,
-): Promise<void> {
-  const { orch } = host;
-  if (!orch.flowsOn) return say(FLOWS_OFF);
-  const [name, rest] = partition(arg);
-  const request = rest.trim();
-  if (!name) {
-    let flows = orch.declaredFlows();
-    if (!flows.has("default")) {
-      flows = new Map([["default (built in)", new Flow()], ...flows]);
-    }
-    const lines = [...flows].map(([n, f]) => `- ${n}: ${f}`).join("\n");
-    await say(
-      `flows (declared in ${CHECKS_FILE}; \`/flow <name> <request>\` starts a feature` +
-        ` on one):\n${lines}`,
-    );
-  } else if (kit?.readonly) {
-    await say(ASK_ONLY);
-  } else if (!request) {
-    await say("usage: /flow | /flow <name> <request>");
-  } else {
-    const fid = await orch.startFeature(request, { chat, editor: kit !== null, flow: name });
-    await say(`feature ${fid} started on the ${name} flow: ${request.slice(0, 80)}`);
+async function answerWaitingSlip(command: SlipCommand): Promise<boolean> {
+  const { host, call, first, isNamed, slip } = command;
+  if (isNamed && kindOf(host, call.chat, first) !== null) return answerSlipByKey(command, first);
+  if (!isNamed && slip !== null) return answerSlipByKey(command, slip);
+  if (isNamed && slip !== null && !host.orch.featureIds().includes(first)) {
+    return refuse(call.say, `nothing named ${first}; \`/approve\` alone answers ${slip}`);
   }
+  return answerGate(command);
+}
+
+async function listFlows({ host, say }: FlowCommand): Promise<boolean> {
+  let flows = host.orch.declaredFlows();
+  if (!flows.has("default")) flows = new Map([["default (built in)", new Flow()], ...flows]);
+  const lines = [...flows].map(([name, flow]) => `- ${name}: ${flow}`).join("\n");
+  return reply(
+    say,
+    `flows (declared in ${CHECKS_FILE}; \`/flow <name> <request>\` starts a feature on one):\n${lines}`,
+  );
+}
+
+async function startFlow(argument: string, command: FlowCommand): Promise<boolean> {
+  const { host, chat, kit, say } = command;
+  if (!host.orch.flowsOn) return refuse(say, FLOWS_OFF);
+  const [name, rest] = partition(argument);
+  if (!name) return listFlows(command);
+  if (kit?.readonly) return refuse(say, ASK_ONLY);
+  const request = rest.trim();
+  if (!request) return refuse(say, "usage: /flow | /flow <name> <request>");
+  const featureId = await host.orch.startFeature(request, {
+    chat,
+    editor: kit !== null,
+    flow: name,
+  });
+  return reply(
+    say,
+    `feature ${featureId} started on the ${name} flow: ${request.slice(0, MAX_REQUEST_SHOWN)}`,
+  );
+}
+
+async function retryFeature(
+  host: Answering,
+  argument: string,
+  { chat, say }: CommandCall,
+): Promise<boolean> {
+  const { orch } = host;
+  const stopped = orch
+    .chatFeatures(chat)
+    .filter((feature) => feature.state === State.HALTED || feature.state === State.SHIP_FAILED)
+    .map((feature) => feature.id);
+  const [named, what] = partition(argument);
+  const onlyStopped = stopped.length === 1 ? stopped[0] : "";
+  const featureId = named || onlyStopped;
+  if (!featureId) {
+    return refuse(
+      say,
+      `usage: /retry [<feature> [<what to do differently>]]; stopped: ${stopped.join(", ") || "none"}`,
+    );
+  }
+  await orch.retry(featureId, what.trim());
+  return reply(say, `feature ${featureId} goes on`);
+}
+
+async function fixFeature(
+  host: Answering,
+  argument: string,
+  { say }: CommandCall,
+): Promise<boolean> {
+  const [featureId, what] = partition(argument);
+  if (!featureId) return refuse(say, "usage: /fix <feature> [<what to fix>]");
+  await host.orch.fix(featureId, what.trim());
+  return reply(say, `feature ${featureId}: fix round started`);
+}
+
+async function markUrgent(
+  host: Answering,
+  argument: string,
+  { say }: CommandCall,
+): Promise<boolean> {
+  const [featureId, word] = partition(argument);
+  const isOff = word.trim() === "off";
+  if (!featureId || (word.trim() !== "" && !isOff))
+    return refuse(say, "usage: /urgent <feature> [off]");
+  await host.orch.urgent(featureId, !isOff);
+  return reply(say, `feature ${featureId} is ${isOff ? "not urgent" : "urgent"}`);
+}
+
+async function cancelFeature(
+  host: Answering,
+  argument: string,
+  { say }: CommandCall,
+): Promise<boolean> {
+  const [featureId, why] = partition(argument);
+  if (!featureId) return refuse(say, "usage: /cancel <feature> [<why>]");
+  await host.orch.cancel(featureId, why.trim());
+  return reply(say, `feature ${featureId} cancelled`);
 }
 
 export function featureCommands(
@@ -118,66 +217,36 @@ export function featureCommands(
   context: Context,
   reset: (channel: string) => void,
 ): Part {
+  const whenFlowsOn =
+    (handler: CommandHandler): CommandHandler =>
+    (argument: string, call: CommandCall): Promise<boolean> =>
+      host.orch.flowsOn ? handler(argument, call) : refuse(call.say, FLOWS_OFF);
+  const onFeature = (
+    handler: (host: Answering, argument: string, call: CommandCall) => Promise<boolean>,
+  ): CommandHandler =>
+    whenFlowsOn(
+      (argument: string, call: CommandCall): Promise<boolean> => handler(host, argument, call),
+    );
+  const decide =
+    (verdict: Verdict): CommandHandler =>
+    (argument: string, call: CommandCall): Promise<boolean> =>
+      answerWaitingSlip(parseSlipCommand(host, verdict, argument, call));
+
   return {
-    "/approve": (arg, call) => answerWaitingSlip(host, "approve", arg, call),
-    "/reject": (arg, call) => answerWaitingSlip(host, "reject", arg, call),
-    "/flow": (arg, { chat, kit, say }) => flow(host, arg, chat, kit, say),
-    "/retry": async (arg, { chat, say }) => {
-      const { orch } = host;
-      if (!orch.flowsOn) return say(FLOWS_OFF);
-      const stopped = orch
-        .chatFeatures(chat)
-        .filter((f) => f.state === State.HALTED || f.state === State.SHIP_FAILED)
-        .map((f) => f.id);
-      const [named, what] = partition(arg);
-      const fid = named || (stopped.length === 1 ? stopped[0] : "");
-      if (!fid) {
-        await say(
-          `usage: /retry [<feature> [<what to do differently>]]; stopped: ${stopped.join(", ") || "none"}`,
-        );
-        return false;
-      }
-      await orch.retry(fid, what.trim());
-      return say(`feature ${fid} goes on`);
-    },
-    "/fix": async (arg, { say }) => {
-      if (!host.orch.flowsOn) return say(FLOWS_OFF);
-      const [fid, what] = partition(arg);
-      if (!fid) {
-        await say("usage: /fix <feature> [<what to fix>]");
-        return false;
-      }
-      await host.orch.fix(fid, what.trim());
-      return say(`feature ${fid}: fix round started`);
-    },
-    "/urgent": async (arg, { say }) => {
-      if (!host.orch.flowsOn) return say(FLOWS_OFF);
-      const [fid, word] = partition(arg);
-      const off = word.trim() === "off";
-      if (!fid || (word.trim() !== "" && !off)) {
-        await say("usage: /urgent <feature> [off]");
-        return false;
-      }
-      await host.orch.urgent(fid, !off);
-      return say(`feature ${fid} is ${off ? "not urgent" : "urgent"}`);
-    },
-    "/cancel": async (arg, { say }) => {
-      if (!host.orch.flowsOn) return say(FLOWS_OFF);
-      const [fid, why] = partition(arg);
-      if (!fid) {
-        await say("usage: /cancel <feature> [<why>]");
-        return false;
-      }
-      await host.orch.cancel(fid, why.trim());
-      return say(`feature ${fid} cancelled`);
-    },
-    "/delete": async (arg, { say }) => {
-      if (!host.orch.flowsOn) return say(FLOWS_OFF);
-      if (!arg) return say("usage: /delete <feature id>");
-      const restarted = await host.orch.restart(arg);
-      context.clear(arg);
-      reset(arg);
-      return say(`${arg}: ${restarted ? "wiped and restarted, cost 0" : "wiped"}`);
-    },
+    "/approve": decide("approve"),
+    "/reject": decide("reject"),
+    "/flow": (argument: string, { chat, kit, say }: CommandCall): Promise<boolean> =>
+      startFlow(argument, { host, chat, kit, say }),
+    "/retry": onFeature(retryFeature),
+    "/fix": onFeature(fixFeature),
+    "/urgent": onFeature(markUrgent),
+    "/cancel": onFeature(cancelFeature),
+    "/delete": whenFlowsOn(async (argument: string, { say }: CommandCall): Promise<boolean> => {
+      if (!argument) return refuse(say, "usage: /delete <feature id>");
+      const isRestarted = await host.orch.restart(argument);
+      context.clear(argument);
+      reset(argument);
+      return reply(say, `${argument}: ${isRestarted ? "wiped and restarted, cost 0" : "wiped"}`);
+    }),
   };
 }

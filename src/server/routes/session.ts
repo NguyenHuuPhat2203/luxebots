@@ -1,27 +1,25 @@
-/**
- * The web UI's login (company server): the key goes into a cookie that scripts cannot read
- * and other sites cannot send; the browser's EventSource takes no header.
- */
 import type { ServerResponse } from "node:http";
 import type { Users } from "../../core/users.ts";
 import { COOKIE, field, type HttpRoute, type Req, sendJson } from "../http.ts";
 
+const SESSION_COOKIE_AGE_S: number = 30 * 86400;
+
+function sessionCookie(key: string, scheme: string): Record<string, string> {
+  const secure = scheme === "https" ? "; Secure" : "";
+  return {
+    "set-cookie": `${COOKIE}=${key}; HttpOnly; Max-Age=${SESSION_COOKIE_AGE_S}; Path=/; SameSite=strict${secure}`,
+  };
+}
+
 export function sessionRoutes(users: Users | null): HttpRoute[] {
-  async function signIn(req: Req, res: ServerResponse): Promise<void> {
-    const k = field(await req.json(), "key").trim();
-    if (users && users.who(k) === null) return sendJson(res, { error: "unknown key" }, 401);
-    const cookie = users
-      ? {
-          "set-cookie": `${COOKIE}=${k}; HttpOnly; Max-Age=${30 * 86400}; Path=/; SameSite=strict${
-            req.scheme === "https" ? "; Secure" : ""
-          }`,
-        }
-      : {};
-    sendJson(res, { ok: true }, 200, cookie);
+  async function signIn(request: Req, response: ServerResponse): Promise<void> {
+    const key = field(await request.json(), "key").trim();
+    if (users && users.who(key) === null) return sendJson(response, { error: "unknown key" }, 401);
+    sendJson(response, { ok: true }, 200, users ? sessionCookie(key, request.scheme) : {});
   }
 
-  async function signOut(_: Req, res: ServerResponse): Promise<void> {
-    sendJson(res, { ok: true }, 200, {
+  async function signOut(_request: Req, response: ServerResponse): Promise<void> {
+    sendJson(response, { ok: true }, 200, {
       "set-cookie": `${COOKIE}=""; expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; SameSite=lax`,
     });
   }

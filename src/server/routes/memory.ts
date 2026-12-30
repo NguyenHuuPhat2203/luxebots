@@ -1,4 +1,3 @@
-/** What the agents remember about the project on screen: the graph's facts and the auto memory's files. */
 import { statSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
@@ -7,108 +6,131 @@ import { hash, OUTSIDE } from "../../core/notes_journal.ts";
 import type { MemoryBody, NoteVersion } from "../../core/wire.ts";
 import type { WriteOutcome } from "../../memory/index.ts";
 import { readText } from "../../std/compat.ts";
-import { BadRequest, field, type HttpRoute, type Req, sendJson } from "../http.ts";
+import {
+  BadRequest,
+  field,
+  type HttpRoute,
+  type Req,
+  type RouteHandler,
+  sendJson,
+} from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
-/** What a fact route answers: 404 for a fact that is not there, else the graph's own words. */
-function factAnswer(res: ServerResponse, outcome: WriteOutcome): void {
-  if (outcome.id === null) sendJson(res, { error: outcome.text }, 404);
-  else sendJson(res, { ok: true, said: outcome.text });
+type ProjectHandler = (project: Project, request: Req, response: ServerResponse) => Promise<void>;
+
+const BAD_FILE_NAME: string = "bad memory file name";
+
+function factAnswer(response: ServerResponse, outcome: WriteOutcome): void {
+  if (outcome.id === null) sendJson(response, { error: outcome.text }, 404);
+  else sendJson(response, { ok: true, said: outcome.text });
 }
 
-export function memoryRoutes(s: Pick<Server, "projects">): HttpRoute[] {
-  const cur = (req: Req): Project => s.projects.of(req);
-
-  /**
-   * What the agents remember about this project: the graph's facts, newest first, and
-   * the auto memory's files (`MEMORY.md` first, then by name).
-   */
-  async function memory(req: Req, res: ServerResponse): Promise<void> {
-    const p = cur(req);
-    p.journal.sync(OUTSIDE); // what an agent or a hand changed since the last look is in the journal before it is shown
-    const body: MemoryBody = {
-      facts: p.memory.human.list(),
-      files: memoryFiles(p.repo).map((f) => {
-        const text = readText(f);
-        return {
-          name: path.basename(f),
-          text,
-          updated: statSync(f).mtimeMs / 1000,
-          hash: hash(text),
-        };
-      }),
+function memoryNotes(repo: string): MemoryBody["files"] {
+  return memoryFiles(repo).map((file) => {
+    const text = readText(file);
+    return {
+      name: path.basename(file),
+      text,
+      updated: statSync(file).mtimeMs / 1000,
+      hash: hash(text),
     };
-    sendJson(res, body);
-  }
+  });
+}
 
-  async function factForget(req: Req, res: ServerResponse): Promise<void> {
-    const fact = Number(req.params.id);
-    let why = "";
-    try {
-      why = field(await req.json(), "why"); // the reason is optional: no body is no reason
-    } catch (e) {
-      if (!(e instanceof BadRequest)) throw e;
-    }
-    factAnswer(res, cur(req).memory.human.forget(fact, why));
-  }
+async function memory(project: Project, _request: Req, response: ServerResponse): Promise<void> {
+  project.journal.sync(OUTSIDE);
+  const body: MemoryBody = {
+    facts: project.memory.human.list(),
+    files: memoryNotes(project.repo),
+  };
+  sendJson(response, body);
+}
 
-  async function factDelete(req: Req, res: ServerResponse): Promise<void> {
-    factAnswer(res, cur(req).memory.human.rm(Number(req.params.id)));
+async function optionalReason(request: Req): Promise<string> {
+  try {
+    return field(await request.json(), "why");
+  } catch (error) {
+    if (!(error instanceof BadRequest)) throw error;
+    return "";
   }
+}
 
-  /** 409: the note is not as the human opened it; the answer carries what it is now. */
-  function stale(res: ServerResponse, p: Project, name: string): void {
-    const file = memoryFiles(p.repo).find((f) => path.basename(f) === name);
-    const text = file === undefined ? null : readText(file);
-    const current = text === null ? null : hash(text);
-    sendJson(res, { error: "changed since you opened it", text, hash: current }, 409);
+async function factForget(project: Project, request: Req, response: ServerResponse): Promise<void> {
+  const reason = await optionalReason(request);
+  factAnswer(response, project.memory.human.forget(Number(request.params.id), reason));
+}
+
+async function factDelete(project: Project, request: Req, response: ServerResponse): Promise<void> {
+  factAnswer(response, project.memory.human.rm(Number(request.params.id)));
+}
+
+function sendStale(response: ServerResponse, repo: string, name: string): void {
+  const file = memoryFiles(repo).find((candidate) => path.basename(candidate) === name);
+  const text = file === undefined ? null : readText(file);
+  const current = text === null ? null : hash(text);
+  sendJson(response, { error: "changed since you opened it", text, hash: current }, 409);
+}
+
+async function memoryPut(project: Project, request: Req, response: ServerResponse): Promise<void> {
+  const body = await request.json();
+  const { name } = request.params;
+  if (typeof body.text !== "string")
+    return sendJson(response, { error: "bad memory file text" }, 400);
+  const base = typeof body.base === "string" ? body.base : null;
+  const outcome = project.journal.write(name, body.text, base);
+  if (outcome === "bad") return sendJson(response, { error: BAD_FILE_NAME }, 400);
+  if (outcome === "stale") return sendStale(response, project.repo, name);
+  sendJson(response, { ok: true });
+}
+
+async function memoryDelete(
+  project: Project,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const { name } = request.params;
+  const outcome = project.journal.remove(name, request.query.get("base") ?? "");
+  if (outcome === "bad") return sendJson(response, { error: BAD_FILE_NAME }, 400);
+  if (outcome === "missing") return sendJson(response, { error: "no such memory file" }, 404);
+  if (outcome === "stale") return sendStale(response, project.repo, name);
+  sendJson(response, { ok: true });
+}
+
+async function memoryHistory(
+  project: Project,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  project.journal.sync(OUTSIDE);
+  const versions: NoteVersion[] = project.journal.history(request.params.name);
+  sendJson(response, versions);
+}
+
+async function memoryRestore(
+  project: Project,
+  request: Req,
+  response: ServerResponse,
+): Promise<void> {
+  const version = (await request.json()).n;
+  if (typeof version !== "number" || !project.journal.restore(request.params.name, version)) {
+    return sendJson(response, { error: "no such version of this memory file" }, 404);
   }
+  sendJson(response, { ok: true });
+}
 
-  async function memoryPut(req: Req, res: ServerResponse): Promise<void> {
-    const p = cur(req);
-    const body = await req.json();
-    const { name } = req.params;
-    if (typeof body.text !== "string") return sendJson(res, { error: "bad memory file text" }, 400);
-    const base = typeof body.base === "string" ? body.base : null; // none: the note was not there
-    const done = p.journal.write(name, body.text, base);
-    if (done === "bad") return sendJson(res, { error: "bad memory file name" }, 400);
-    if (done === "stale") return stale(res, p, name);
-    sendJson(res, { ok: true });
-  }
-
-  async function memoryDelete(req: Req, res: ServerResponse): Promise<void> {
-    const p = cur(req);
-    const { name } = req.params;
-    const done = p.journal.remove(name, req.query.get("base") ?? "");
-    if (done === "bad") return sendJson(res, { error: "bad memory file name" }, 400);
-    if (done === "missing") return sendJson(res, { error: "no such memory file" }, 404);
-    if (done === "stale") return stale(res, p, name);
-    sendJson(res, { ok: true });
-  }
-
-  async function memoryHistory(req: Req, res: ServerResponse): Promise<void> {
-    const p = cur(req);
-    p.journal.sync(OUTSIDE);
-    const versions: NoteVersion[] = p.journal.history(req.params.name);
-    sendJson(res, versions);
-  }
-
-  async function memoryRestore(req: Req, res: ServerResponse): Promise<void> {
-    const n = (await req.json()).n;
-    if (typeof n !== "number" || !cur(req).journal.restore(req.params.name, n)) {
-      return sendJson(res, { error: "no such version of this memory file" }, 404);
-    }
-    sendJson(res, { ok: true });
-  }
-
+export function memoryRoutes({ projects }: Pick<Server, "projects">): HttpRoute[] {
+  const inProject =
+    (handler: ProjectHandler): RouteHandler =>
+    (request: Req, response: ServerResponse): Promise<void> =>
+      handler(projects.of(request), request, response);
   return [
-    [["GET"], /^\/api\/memory$/, memory],
-    [["POST"], /^\/api\/memory\/facts\/(?<id>[0-9]+)\/forget$/, factForget],
-    [["DELETE"], /^\/api\/memory\/facts\/(?<id>[0-9]+)$/, factDelete],
-    [["GET"], /^\/api\/memory\/(?<name>[^/]+)\/history$/, memoryHistory],
-    [["POST"], /^\/api\/memory\/(?<name>[^/]+)\/restore$/, memoryRestore],
-    [["PUT"], /^\/api\/memory\/(?<name>.*)$/s, memoryPut],
-    [["DELETE"], /^\/api\/memory\/(?<name>.*)$/s, memoryDelete],
+    [["GET"], /^\/api\/memory$/, inProject(memory)],
+    [["POST"], /^\/api\/memory\/facts\/(?<id>[0-9]+)\/forget$/, inProject(factForget)],
+    [["DELETE"], /^\/api\/memory\/facts\/(?<id>[0-9]+)$/, inProject(factDelete)],
+    [["GET"], /^\/api\/memory\/(?<name>[^/]+)\/history$/, inProject(memoryHistory)],
+    [["POST"], /^\/api\/memory\/(?<name>[^/]+)\/restore$/, inProject(memoryRestore)],
+    [["PUT"], /^\/api\/memory\/(?<name>.*)$/s, inProject(memoryPut)],
+    [["DELETE"], /^\/api\/memory\/(?<name>.*)$/s, inProject(memoryDelete)],
   ];
 }

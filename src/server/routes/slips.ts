@@ -1,63 +1,82 @@
-/** The slips waiting for a human, and the one route that answers any of them (`../slips.ts`). */
 import type { ServerResponse } from "node:http";
 import type { CopyTo, SlipsBody } from "../../core/wire.ts";
 import type { Json } from "../../std/compat.ts";
 import { adminOnly, BadRequest, field, type HttpRoute, type Req, sendJson } from "../http.ts";
-import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
-import { answer, dropCopy, listSlips, takeCopy } from "../slips.ts";
+import { answer, dropCopy, listSlips, type SlipAnswer, takeCopy } from "../slips.ts";
 
-const isTo = (x: unknown): x is CopyTo => x === "folder" || x === "pr" || x === "mix";
+interface PostedAnswer {
+  readonly channel: string;
+  readonly key: string;
+  readonly reply: SlipAnswer;
+}
 
-export function slipRoutes(s: Pick<Server, "projects">): HttpRoute[] {
-  const cur = (req: Req): Project => s.projects.of(req);
+function isCopyTarget(value: unknown): value is CopyTo {
+  return value === "folder" || value === "pr" || value === "mix";
+}
 
-  async function waiting(req: Req, res: ServerResponse): Promise<void> {
-    const body: SlipsBody = { slips: listSlips(cur(req)) };
-    sendJson(res, body);
+function isJsonObject(value: unknown): value is Json {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function editedOutput(output: unknown): Json | undefined {
+  if (output === undefined || output === null) return undefined;
+  if (!isJsonObject(output)) throw new BadRequest("output must be an object");
+  return output;
+}
+
+function copyTarget(value: unknown): CopyTo | undefined {
+  if (value === undefined) return undefined;
+  if (!isCopyTarget(value)) throw new BadRequest('to must be "folder", "pr" or "mix"');
+  return value;
+}
+
+function postedAnswer(body: Json): PostedAnswer {
+  const { channel, key, approved } = body;
+  if (typeof channel !== "string" || typeof key !== "string" || key === "") {
+    throw new BadRequest("channel and key must be strings, and key must not be empty");
   }
-
-  /** The web card's answer to any slip: `{channel, key, approved, reason?, output?, scope?, to?}`. */
-  async function answered(req: Req, res: ServerResponse): Promise<void> {
-    const body = await req.json();
-    const { channel, key, approved, output } = body;
-    if (typeof channel !== "string" || typeof key !== "string" || key === "") {
-      throw new BadRequest("channel and key must be strings, and key must not be empty");
-    }
-    if (typeof approved !== "boolean") throw new BadRequest("approved must be true or false");
-    if (
-      output !== undefined &&
-      output !== null &&
-      (typeof output !== "object" || Array.isArray(output))
-    ) {
-      throw new BadRequest("output must be an object");
-    }
-    if (body.to !== undefined && !isTo(body.to)) {
-      throw new BadRequest('to must be "folder", "pr" or "mix"');
-    }
-    const done = await answer(cur(req), channel, key, {
+  if (typeof approved !== "boolean") throw new BadRequest("approved must be true or false");
+  const output = editedOutput(body.output);
+  const target = copyTarget(body.to);
+  return {
+    channel,
+    key,
+    reply: {
       approved,
       reason: field(body, "reason"),
-      ...(output ? { output: output as Json } : {}),
+      ...(output ? { output } : {}),
       scope: body.scope === "chat" ? "chat" : "once",
-      to: body.to,
-    });
-    if ("error" in done) return sendJson(res, { error: done.error }, done.status);
-    sendJson(res, { note: done.note });
+      to: target,
+    },
+  };
+}
+
+export function slipRoutes({ projects }: Pick<Server, "projects">): HttpRoute[] {
+  async function waiting(request: Req, response: ServerResponse): Promise<void> {
+    const body: SlipsBody = { slips: listSlips(projects.of(request)) };
+    sendJson(response, body);
   }
 
-  /** `POST /api/copy` `{chat, to}`: what the chat's copy holds goes where `to` says, a slip up or not; `to: "discard"` throws the copy away. */
-  async function copy(req: Req, res: ServerResponse): Promise<void> {
-    const body = await req.json();
+  async function answered(request: Req, response: ServerResponse): Promise<void> {
+    const { channel, key, reply } = postedAnswer(await request.json());
+    const outcome = await answer(projects.of(request), channel, key, reply);
+    if ("error" in outcome) return sendJson(response, { error: outcome.error }, outcome.status);
+    sendJson(response, { note: outcome.note });
+  }
+
+  async function copy(request: Req, response: ServerResponse): Promise<void> {
+    const body = await request.json();
     const chat = field(body, "chat");
-    const { to } = body;
-    if (to !== "discard" && !isTo(to)) {
+    const target = body.to;
+    if (target !== "discard" && !isCopyTarget(target)) {
       throw new BadRequest('to must be "folder", "pr", "mix" or "discard"');
     }
-    const p = cur(req);
-    const done = to === "discard" ? await dropCopy(p, chat) : await takeCopy(p, chat, to);
-    if ("error" in done) return sendJson(res, { error: done.error }, done.status);
-    sendJson(res, { note: done.note });
+    const project = projects.of(request);
+    const outcome =
+      target === "discard" ? await dropCopy(project, chat) : await takeCopy(project, chat, target);
+    if ("error" in outcome) return sendJson(response, { error: outcome.error }, outcome.status);
+    sendJson(response, { note: outcome.note });
   }
 
   return [

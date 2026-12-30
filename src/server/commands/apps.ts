@@ -1,15 +1,22 @@
-/** /<app>: each chat app's own command (token, allow, on, off...). None on a company server. */
-
-import { type AppCommand, type Part, unavailableCommands } from "./part.ts";
+import {
+  type AppCommand,
+  type CommandCall,
+  type CommandHandler,
+  type Part,
+  refuse,
+  reply,
+  unavailableCommands,
+} from "./part.ts";
 import { APP_ARGS, COMMANDS } from "./table.ts";
 
-/** Where `/repo` and `/stop` work: the chat apps' bridges answer them before a line reaches `Commands`, so a line that does is typed elsewhere. */
+const BRIDGE_COMMANDS: readonly string[] = ["/repo", "/stop"];
+
 export function appChatCommands(): Part {
   return Object.fromEntries(
-    ["/repo", "/stop"].map((cmd) => [
-      cmd,
-      (_arg, { say }) =>
-        say(`${cmd} works in a chat with a chat app's bot (Telegram, Discord, Slack)`),
+    BRIDGE_COMMANDS.map((name): [string, CommandHandler] => [
+      name,
+      (_argument: string, { say }: CommandCall): Promise<boolean> =>
+        refuse(say, `${name} works in a chat with a chat app's bot (Telegram, Discord, Slack)`),
     ]),
   );
 }
@@ -19,9 +26,10 @@ export function appCommands(apps: ReadonlyMap<string, AppCommand>): Part {
   return {
     ...unavailableCommands(absent.map(([name]) => name)),
     ...Object.fromEntries(
-      [...apps].map(([name, app]) => [
+      [...apps].map(([name, app]): [string, CommandHandler] => [
         `/${name}`,
-        async (arg, { say }) => say(await app.command(arg)),
+        async (argument: string, { say }: CommandCall): Promise<boolean> =>
+          reply(say, await app.command(argument)),
       ]),
     ),
   };

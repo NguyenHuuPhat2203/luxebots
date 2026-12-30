@@ -1,6 +1,5 @@
-/** What the Git pane reads of the project's repository, and what its human does with the branches. */
 import type { ServerResponse } from "node:http";
-import type { GitAct, GitBody } from "../../core/wire.ts";
+import type { GitAct, GitBody, GitRef } from "../../core/wire.ts";
 import { movesFiles, OnlyHere, runGitAction } from "../../repo/branches.ts";
 import {
   commitDiff,
@@ -12,131 +11,154 @@ import {
   uncommittedFiles,
 } from "../../repo/history.ts";
 import { branchOf, headOf, isRepoRoot, remoteUrl } from "../../repo/worktree.ts";
-import { errorText, resolveReal } from "../../std/compat.ts";
+import { errorText, type Json, resolveReal } from "../../std/compat.ts";
 import { type HttpRoute, type Req, type RouteHandler, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
-const BUSY =
+const BUSY_REFUSAL: string =
   "an agent is working in this folder, or a change in it waits for your answer: stop it or answer it first";
-const LIMIT = 300;
-const MOST = 20_000;
+const DEFAULT_COMMITS: number = 300;
+const MAX_COMMITS: number = 20_000;
 
-const isText = (v: unknown): boolean => typeof v === "string";
-/** What each act needs beside its name. */
-const NEEDS: Record<GitAct["do"], (b: Record<string, unknown>) => boolean> = {
-  fetch: () => true,
-  pull: () => true,
-  push: () => true,
-  switch: (b) => isText(b.ref),
-  merge: (b) => isText(b.ref),
-  delete: (b) => isText(b.ref),
-  create: (b) => isText(b.name) && isText(b.from) && typeof b.go === "boolean",
-  pick: (b) => isText(b.id),
-  revert: (b) => isText(b.id),
-  commit: (b) => isText(b.message) && Array.isArray(b.files) && b.files.every(isText),
+type ProjectHandler = (request: Req, response: ServerResponse, project: Project) => Promise<void>;
+
+function isText(value: unknown): boolean {
+  return typeof value === "string";
+}
+
+const ACT_NEEDS: Record<GitAct["do"], (body: Json) => boolean> = {
+  fetch: (): boolean => true,
+  pull: (): boolean => true,
+  push: (): boolean => true,
+  switch: (body: Json): boolean => isText(body.ref),
+  merge: (body: Json): boolean => isText(body.ref),
+  delete: (body: Json): boolean => isText(body.ref),
+  create: (body: Json): boolean =>
+    isText(body.name) && isText(body.from) && typeof body.go === "boolean",
+  pick: (body: Json): boolean => isText(body.id),
+  revert: (body: Json): boolean => isText(body.id),
+  commit: (body: Json): boolean =>
+    isText(body.message) && Array.isArray(body.files) && body.files.every(isText),
 };
 
-/** The body of a POST as an act; null: it is none. */
-function actOf(b: Record<string, unknown>): GitAct | null {
-  const name = String(b.do);
-  return Object.hasOwn(NEEDS, name) && NEEDS[name as GitAct["do"]](b) ? (b as GitAct) : null;
+function isActName(name: string): name is GitAct["do"] {
+  return Object.hasOwn(ACT_NEEDS, name);
 }
 
-/** branch -> the channel whose agents work on it in a copy of their own. */
-function tasksOf(p: Project): Map<string, string> {
-  const at = new Map<string, string>();
-  for (const { branch, chat } of p.copies?.branches() ?? []) at.set(branch, chat);
-  for (const f of p.orch.features())
-    if (f.git?.branch) at.set(f.git.branch, p.links.chat(f.id) ?? f.id);
-  return at;
+function isGitAct(body: Json): body is Json & GitAct {
+  const name = String(body.do);
+  return isActName(name) && ACT_NEEDS[name](body);
 }
 
-export function repoRoutes(s: Pick<Server, "projects" | "git">): HttpRoute[] {
-  const here =
-    (fn: (req: Req, res: ServerResponse, p: Project) => Promise<void>) =>
-    async (...[req, res]: Parameters<RouteHandler>): Promise<void> => {
-      const p = s.projects.of(req);
-      // a company server's repo is on its user's machine
-      if (p.copies === null)
-        return sendJson(res, { error: "The code is not on this server." }, 404);
-      return fn(req, res, p);
+function taskChats(project: Project): Map<string, string> {
+  const chats = new Map<string, string>();
+  for (const { branch, chat } of project.copies?.branches() ?? []) chats.set(branch, chat);
+  for (const feature of project.orch.features())
+    if (feature.git?.branch)
+      chats.set(feature.git.branch, project.links.chat(feature.id) ?? feature.id);
+  return chats;
+}
+
+function refsShown(refs: readonly (GitRef & { folder: string })[], project: Project): GitRef[] {
+  const tasks = taskChats(project);
+  const ownFolder = resolveReal(project.repo);
+  return refs.map(({ folder, ...ref }) => {
+    const task = ref.kind === "branch" ? tasks.get(ref.name) : undefined;
+    return {
+      ...ref,
+      ...(task === undefined ? {} : { task }),
+      ...(folder !== "" && resolveReal(folder) !== ownFolder ? { elsewhere: folder } : {}),
     };
-
-  const view = here(async (req, res, p) => {
-    const { repo } = p;
-    // a folder inside somebody else's repository (the default workspace of a checkout) has none of its own
-    if (!(await isRepoRoot(repo))) return sendJson(res, { git: null } satisfies GitBody);
-    const ref = req.query.get("ref") || null;
-    if (ref !== null && !isRef(ref)) return sendJson(res, { error: "no such branch" }, 400);
-    const asked = Number(req.query.get("limit") ?? LIMIT);
-    const limit = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), MOST) : LIMIT;
-    const [branch, head, all, open] = await Promise.all([
-      branchOf(repo),
-      headOf(repo),
-      listRefs(repo),
-      uncommittedFiles(repo),
-    ]);
-    const { commits, more } = await listCommits(repo, { ref, head: head !== null, limit });
-    const tasks = tasksOf(p);
-    const mine = resolveReal(repo);
-    const body: GitBody = {
-      git: {
-        branch,
-        head,
-        refs: all.map(({ folder, ...r }) => {
-          const task = r.kind === "branch" ? tasks.get(r.name) : undefined;
-          return {
-            ...r,
-            ...(task === undefined ? {} : { task }),
-            ...(folder !== "" && resolveReal(folder) !== mine ? { elsewhere: folder } : {}),
-          };
-        }),
-        commits,
-        more,
-        left: open,
-        remote: (await remoteUrl(repo)) !== null || all.some((r) => r.kind === "remote"),
-        busy: p.orch.conductor.inUse(repo),
-      },
-    };
-    sendJson(res, body);
   });
+}
 
-  const one = here(async (req, res, p) => {
-    const body = await readCommit(p.repo, req.query.get("id") ?? "");
-    if (body === null) return sendJson(res, { error: "There is no such commit here." }, 404);
-    sendJson(res, body);
-  });
+function commitLimit(asked: number): number {
+  return Number.isInteger(asked) ? Math.min(Math.max(asked, 1), MAX_COMMITS) : DEFAULT_COMMITS;
+}
 
-  const diff = here(async (req, res, p) => {
-    const file = req.query.get("file") ?? "";
-    const id = req.query.get("id") ?? "";
-    const body =
-      id === "" ? await uncommittedDiff(p.repo, file) : await commitDiff(p.repo, id, file);
-    if (body === null) return sendJson(res, { error: `nothing changed in ${file} there` }, 404);
-    sendJson(res, body);
-  });
+async function view(request: Req, response: ServerResponse, project: Project): Promise<void> {
+  const { repo } = project;
+  if (!(await isRepoRoot(repo))) return sendJson(response, { git: null } satisfies GitBody);
+  const ref = request.query.get("ref") || null;
+  if (ref !== null && !isRef(ref)) return sendJson(response, { error: "no such branch" }, 400);
+  const limit = commitLimit(Number(request.query.get("limit") ?? DEFAULT_COMMITS));
+  const [branch, head, refs, left] = await Promise.all([
+    branchOf(repo),
+    headOf(repo),
+    listRefs(repo),
+    uncommittedFiles(repo),
+  ]);
+  const { commits, more } = await listCommits(repo, { ref, head: head !== null, limit });
+  const body: GitBody = {
+    git: {
+      branch,
+      head,
+      refs: refsShown(refs, project),
+      commits,
+      more,
+      left,
+      remote: (await remoteUrl(repo)) !== null || refs.some((each) => each.kind === "remote"),
+      busy: project.orch.conductor.inUse(repo),
+    },
+  };
+  sendJson(response, body);
+}
 
-  /** 409: it was not done, and why. `only`: neither: a delete that would lose that many commits asks to be sure. */
-  const does = here(async (req, res, p) => {
-    const a = actOf(await req.json());
-    if (a === null) return sendJson(res, { error: "unknown git action" }, 400);
-    if (!(await isRepoRoot(p.repo)))
-      return sendJson(res, { error: "this folder is not a git repository of its own" }, 409);
-    // ponytail: an agent that starts while git runs is not held back; a lock both take if that is ever seen
-    if (movesFiles(a) && p.orch.conductor.inUse(p.repo)) return sendJson(res, { error: BUSY }, 409);
-    try {
-      sendJson(res, { ok: true, note: await runGitAction(p.repo, a, s.git) });
-    } catch (e) {
-      if (e instanceof OnlyHere) return sendJson(res, { ok: false, only: e.count });
-      sendJson(res, { error: errorText(e) }, 409);
+async function commitDetail(
+  request: Req,
+  response: ServerResponse,
+  project: Project,
+): Promise<void> {
+  const body = await readCommit(project.repo, request.query.get("id") ?? "");
+  if (body === null) return sendJson(response, { error: "There is no such commit here." }, 404);
+  sendJson(response, body);
+}
+
+async function diff(request: Req, response: ServerResponse, project: Project): Promise<void> {
+  const file = request.query.get("file") ?? "";
+  const id = request.query.get("id") ?? "";
+  const body =
+    id === ""
+      ? await uncommittedDiff(project.repo, file)
+      : await commitDiff(project.repo, id, file);
+  if (body === null) return sendJson(response, { error: `nothing changed in ${file} there` }, 404);
+  sendJson(response, body);
+}
+
+function gitActHandler(git: Server["git"]): ProjectHandler {
+  return async (request: Req, response: ServerResponse, project: Project): Promise<void> => {
+    const act = await request.json();
+    if (!isGitAct(act)) return sendJson(response, { error: "unknown git action" }, 400);
+    if (!(await isRepoRoot(project.repo))) {
+      const notOwn = "this folder is not a git repository of its own";
+      return sendJson(response, { error: notOwn }, 409);
     }
-  });
+    if (movesFiles(act) && project.orch.conductor.inUse(project.repo))
+      return sendJson(response, { error: BUSY_REFUSAL }, 409);
+    try {
+      sendJson(response, { ok: true, note: await runGitAction(project.repo, act, git) });
+    } catch (error) {
+      if (error instanceof OnlyHere) return sendJson(response, { ok: false, only: error.count });
+      sendJson(response, { error: errorText(error) }, 409);
+    }
+  };
+}
+
+export function repoRoutes({ projects, git }: Pick<Server, "projects" | "git">): HttpRoute[] {
+  const onDisk =
+    (handler: ProjectHandler): RouteHandler =>
+    async (request: Req, response: ServerResponse): Promise<void> => {
+      const project = projects.of(request);
+      if (project.copies === null)
+        return sendJson(response, { error: "The code is not on this server." }, 404);
+      return handler(request, response, project);
+    };
 
   return [
-    [["GET"], /^\/api\/repo$/, view],
-    [["GET"], /^\/api\/repo\/commit$/, one],
-    [["GET"], /^\/api\/repo\/diff$/, diff],
-    [["POST"], /^\/api\/repo$/, does],
+    [["GET"], /^\/api\/repo$/, onDisk(view)],
+    [["GET"], /^\/api\/repo\/commit$/, onDisk(commitDetail)],
+    [["GET"], /^\/api\/repo\/diff$/, onDisk(diff)],
+    [["POST"], /^\/api\/repo$/, onDisk(gitActHandler(git))],
   ];
 }

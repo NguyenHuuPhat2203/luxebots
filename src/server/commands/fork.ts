@@ -1,48 +1,53 @@
-/** /fork /btw: a chat forked from an earlier message of its human, and a question asked on the side. */
 import { ForkRefused } from "../../chat/context.ts";
 import type { UiLog } from "../../core/uilog.ts";
 import type { ForkBody } from "../../core/wire.ts";
-import type { Part } from "./part.ts";
+import { type CommandCall, type Part, refuse, reply } from "./part.ts";
 
-const FORK_USAGE = "/fork [<n>]: fork this chat from your n-th message back (the last, by default)";
+const FORK_USAGE: string =
+  "/fork [<n>]: fork this chat from your n-th message back (the last, by default)";
+const MAX_CLIPPED_LENGTH: number = 60;
 
-/** A new chat forked at the message of a chat's log row (`fork` of `ui/project.ts`). */
 export type ForkFn = (chat: string, row: number) => Promise<ForkBody>;
 
-/**
- * Asks the question on the side in `chat` (`Lobby.aside`). With a `signal` it waits for the answer (the
- * editor's response stays open for it) and stops the run with the signal.
- */
 export type Aside = (chat: string, question: string, signal?: AbortSignal) => Promise<void>;
+
+function clip(text: string): string {
+  const line = text.split("\n")[0] ?? "";
+  return line.length > MAX_CLIPPED_LENGTH ? `${line.slice(0, MAX_CLIPPED_LENGTH - 1)}…` : line;
+}
+
+async function runFork(
+  log: Pick<UiLog, "load">,
+  fork: ForkFn,
+  argument: string,
+  { chat, say }: CommandCall,
+): Promise<boolean> {
+  const back = argument === "" ? 1 : Number(argument);
+  if (!Number.isInteger(back) || back < 1) return refuse(say, FORK_USAGE);
+  const picked = log
+    .load(chat)
+    .filter((message) => message.type === "human")
+    .at(-back);
+  if (picked?.id === undefined) return refuse(say, `there is no message ${back} back in this chat`);
+  try {
+    const forked = await fork(chat, picked.id);
+    return await reply(
+      say,
+      `forked into ${forked.channel}: the conversation as it was before "${clip(forked.text)}"`,
+    );
+  } catch (error) {
+    if (error instanceof ForkRefused) return refuse(say, error.message);
+    throw error;
+  }
+}
 
 export function forkCommands(log: Pick<UiLog, "load">, fork: ForkFn, aside: Aside): Part {
   return {
-    "/fork": async (arg, { chat, say }) => {
-      const back = arg === "" ? 1 : Number(arg);
-      if (!Number.isInteger(back) || back < 1) return say(FORK_USAGE);
-      const picked = log
-        .load(chat)
-        .filter((m) => m.type === "human")
-        .at(-back);
-      if (picked?.id === undefined) return say(`there is no message ${back} back in this chat`);
-      try {
-        const forked = await fork(chat, picked.id);
-        await say(
-          `forked into ${forked.channel}: the conversation as it was before "${clip(forked.text)}"`,
-        );
-      } catch (e) {
-        if (e instanceof ForkRefused) return say(e.message);
-        throw e;
-      }
-    },
-    "/btw": async (arg, { chat, signal }) => {
-      await aside(chat, arg, signal);
+    "/fork": (argument: string, call: CommandCall): Promise<boolean> =>
+      runFork(log, fork, argument, call),
+    "/btw": async (argument: string, { chat, signal }: CommandCall): Promise<boolean> => {
+      await aside(chat, argument, signal);
+      return true;
     },
   };
-}
-
-/** `text` cut to a line of 60 characters. */
-function clip(text: string): string {
-  const line = text.split("\n")[0] ?? "";
-  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
 }

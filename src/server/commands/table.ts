@@ -1,31 +1,21 @@
-/**
- * The one table behind `/help` and the palette (`GET /api/commands`), and the one home of the
- * rules about where a command may be typed: the admin's, and the secrets that never go
- * through a chat.
- */
 import { TOKEN_PREFIXES } from "../../core/flow.ts";
 import type { CommandRow } from "../../core/wire.ts";
 import { isProvider } from "../../integrations/git_host.ts";
 import type { AppCommand, Via } from "./part.ts";
 
-/** What every chat app's `/<name>` takes (`ChatBridge.command`). */
-export const APP_ARGS =
+export const APP_ARGS: string =
   "[token <bot token> | allow <user id> | deny <user id> | ignore <user id> | owner <user id>|none | disconnect | on | off | reports on|off]";
 
-/** The palette row of a chat app's `/<name>`. */
-const appRow = (name: string, about: string): CommandRow => [`/${name}`, APP_ARGS, about];
+function appRow(name: string, about: string): CommandRow {
+  return [`/${name}`, APP_ARGS, about];
+}
 
-/** The rows of the chat apps that `COMMANDS` does not name: what `GET /api/commands` adds. */
 export function appRows(chats: ReadonlyMap<string, AppCommand>): CommandRow[] {
   return [...chats]
     .filter(([name]) => !COMMANDS.some(([row]) => row === `/${name}`))
     .map(([name, app]) => appRow(name, `chat from ${app.label}`));
 }
 
-/**
- * Every command the chat box takes, in the order the palette lists them: the one place
- * `/help`'s text is built from and `GET /api/commands` serves to the web UI.
- */
 export const COMMANDS: readonly CommandRow[] = [
   [
     "/login",
@@ -173,13 +163,8 @@ export const COMMANDS: readonly CommandRow[] = [
   ),
 ];
 
-export const HELP = `commands: ${COMMANDS.map(([name, args, about]) => `${name}${args && ` ${args}`} (${about})`).join(", ")}`;
+export const HELP: string = `commands: ${COMMANDS.map(([name, args, about]) => `${name}${args && ` ${args}`} (${about})`).join(", ")}`;
 
-/**
- * On a company server these change what everyone uses (the credential, models, personas)
- * or show it (/status: the account behind the key, the server's folders), or run a command
- * the repo declares (/autoresearch); /subagent acts on a running agent, which is the owner's call.
- */
 export const ADMIN: readonly string[] = [
   "/login",
   "/logout",
@@ -193,56 +178,74 @@ export const ADMIN: readonly string[] = [
   "/autoresearch",
 ];
 
-/** What `Commands` tells a chat app's chat that types `/logout` or an app's own command: where to type it. */
-export const ROUTE = "type it in the web UI";
+export const ROUTE: string = "type it in the web UI";
 
-/**
- * Why `said` may not come in `via`, or null: the secrets that never go through a chat, the
- * editor's included: a key, a bot's token (Slack's too), a Slack webhook URL or a
- * Gmail client secret. Every way in
- * asks this, and ends its own refusal with where it was (the editor adds why a title may
- * already have leaked it). The web UI is the owner's: nothing is refused there.
- */
-export function secretRefusal(said: string, via: Via): string | null {
-  if (via === "web") return null;
-  const [word, sub] = said.split(/\s+/).filter(Boolean);
-  if (word === "/secret")
-    return "keys and tokens go in the web UI (Settings › Connections) or `luxebots secret set`";
-  const holds = (whose: keyof typeof TOKEN_PREFIXES) =>
-    TOKEN_PREFIXES[whose].some((t) => said.includes(t));
-  if (holds("anthropic") || word === "/login") {
-    return "/login and keys go in the web UI";
-  }
-  // `/<app> token <t>`: any word but a command of `COMMANDS` that is not a chat app's (`/search
-  // token` is a search). Unknown words count as apps, so one added later is covered without
-  // the map, which the editor and the bridges do not hold.
-  const row = COMMANDS.find(([name]) => name === word);
-  if (word?.startsWith("/") && sub === "token" && (row === undefined || row[1] === APP_ARGS)) {
-    return "bot tokens go in the web UI (Connections)";
-  }
-  if (said.includes("hooks.slack.com/")) {
-    return "Slack webhook URLs go in the web UI (Settings)";
-  }
-  if (holds("slack")) return "Slack tokens go in the web UI (Settings)";
-  if (holds("googleSecret") || (word === "/inbox" && sub === "gmail")) {
-    return "Gmail client secrets go in the web UI (Settings › Connections)";
-  }
-  if (holds("googleKey")) {
-    return "Google API keys go in the web UI (Settings)";
-  }
-  if (holds("git") || (word === "/git" && isProvider(sub))) {
-    return "git tokens go in the web UI (Settings › Connections)";
-  }
-  if (holds("aws")) return "AWS keys go in the web UI (Settings)";
-  return null;
+interface SaidLine {
+  readonly said: string;
+  readonly word: string | undefined;
+  readonly second: string | undefined;
 }
 
-/**
- * Whether `cmd`, the first word of a line typed in a chat app's chat, may not run from there:
- * `/logout` and the apps' own commands would sign the harness out or put a token on the app's
- * servers. `apps` = the names of the chat apps here. The web UI types into an app's chat too,
- * and is the owner's: `Commands` asks this only of a line that came through a bridge.
- */
+interface SecretRule {
+  matches(line: SaidLine): boolean;
+  readonly why: string;
+}
+
+function holds(said: string, whose: keyof typeof TOKEN_PREFIXES): boolean {
+  return TOKEN_PREFIXES[whose].some((prefix) => said.includes(prefix));
+}
+
+function isAppTokenLine({ word, second }: SaidLine): boolean {
+  if (!word?.startsWith("/") || second !== "token") return false;
+  const row = COMMANDS.find(([name]) => name === word);
+  return row === undefined || row[1] === APP_ARGS;
+}
+
+const SECRET_RULES: readonly SecretRule[] = [
+  {
+    matches: ({ word }: SaidLine): boolean => word === "/secret",
+    why: "keys and tokens go in the web UI (Settings › Connections) or `luxebots secret set`",
+  },
+  {
+    matches: ({ said, word }: SaidLine): boolean => holds(said, "anthropic") || word === "/login",
+    why: "/login and keys go in the web UI",
+  },
+  { matches: isAppTokenLine, why: "bot tokens go in the web UI (Connections)" },
+  {
+    matches: ({ said }: SaidLine): boolean => said.includes("hooks.slack.com/"),
+    why: "Slack webhook URLs go in the web UI (Settings)",
+  },
+  {
+    matches: ({ said }: SaidLine): boolean => holds(said, "slack"),
+    why: "Slack tokens go in the web UI (Settings)",
+  },
+  {
+    matches: ({ said, word, second }: SaidLine): boolean =>
+      holds(said, "googleSecret") || (word === "/inbox" && second === "gmail"),
+    why: "Gmail client secrets go in the web UI (Settings › Connections)",
+  },
+  {
+    matches: ({ said }: SaidLine): boolean => holds(said, "googleKey"),
+    why: "Google API keys go in the web UI (Settings)",
+  },
+  {
+    matches: ({ said, word, second }: SaidLine): boolean =>
+      holds(said, "git") || (word === "/git" && isProvider(second)),
+    why: "git tokens go in the web UI (Settings › Connections)",
+  },
+  {
+    matches: ({ said }: SaidLine): boolean => holds(said, "aws"),
+    why: "AWS keys go in the web UI (Settings)",
+  },
+];
+
+export function secretRefusal(said: string, via: Via): string | null {
+  if (via === "web") return null;
+  const [word, second] = said.split(/\s+/).filter(Boolean);
+  const line: SaidLine = { said, word, second };
+  return SECRET_RULES.find((rule) => rule.matches(line))?.why ?? null;
+}
+
 export function appBarred(cmd: string, apps: Iterable<string>): boolean {
   return cmd === "/logout" || [...apps].some((name) => cmd === `/${name}`);
 }

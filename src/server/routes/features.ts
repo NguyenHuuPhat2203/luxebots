@@ -1,113 +1,127 @@
-/** The features of the project on screen: their summaries, QA's screenshots, and retrying, fixing or cancelling one (a gate is answered as any slip: `routes/slips.ts`). */
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { Role } from "../../core/domain.ts";
 import type { FeatureSummary, TaskSummary } from "../../core/wire.ts";
 import { GitHostError } from "../../integrations/git_host.ts";
-import { taskStatus, title, waitingGate } from "../../orchestrator/state.ts";
+import { type Feature, taskStatus, title, waitingGate } from "../../orchestrator/state.ts";
 import { WorktreeError } from "../../repo/worktree.ts";
 import { errorText, InvalidValueError, isFile } from "../../std/compat.ts";
 import { field, type HttpRoute, type Req, type RouteHandler, sendFile, sendJson } from "../http.ts";
 import type { Project } from "../project.ts";
 import type { Server } from "../projects.ts";
 
-function summary(p: Project, fid: string): FeatureSummary {
-  const orch = p.orch;
-  const f = orch.feature(fid);
-  const w = waitingGate(f);
-  const tasks = (f.plan ? f.plan.tasks : []).map(
-    (t): TaskSummary => ({
-      id: t.id,
-      role: String(t.role),
-      dependsOn: [...t.dependsOn],
-      status: taskStatus(f, t.id),
+interface FeatureActRequest {
+  readonly project: Project;
+  readonly featureId: string;
+  readonly reason: string;
+  readonly on: boolean;
+}
+
+type FeatureAct = (request: FeatureActRequest) => Promise<void>;
+
+const FEATURE_ACTS: Readonly<Record<string, FeatureAct>> = {
+  retry: ({ project, featureId, reason }: FeatureActRequest): Promise<void> =>
+    project.orch.retry(featureId, reason),
+  fix: ({ project, featureId, reason }: FeatureActRequest): Promise<void> =>
+    project.orch.fix(featureId, reason),
+  cancel: ({ project, featureId, reason }: FeatureActRequest): Promise<void> =>
+    project.orch.cancel(featureId, reason),
+  urgent: ({ project, featureId, on }: FeatureActRequest): Promise<void> =>
+    project.orch.urgent(featureId, on),
+};
+
+const ERRORS_TOLD_TO_THE_HUMAN = [InvalidValueError, WorktreeError, GitHostError] as const;
+
+function taskSummaries(feature: Feature): TaskSummary[] {
+  return (feature.plan?.tasks ?? []).map(
+    (task): TaskSummary => ({
+      id: task.id,
+      role: String(task.role),
+      dependsOn: [...task.dependsOn],
+      status: taskStatus(feature, task.id),
     }),
   );
+}
+
+function sessionsOf(project: Project, featureId: string): Record<string, string> {
   const sessions: Record<string, string> = {};
-  for (const r of Object.values(Role)) {
-    const s = orch.session(fid, r);
-    if (s) sessions[String(r)] = s;
+  for (const role of Object.values(Role)) {
+    const session = project.orch.session(featureId, role);
+    if (session) sessions[String(role)] = session;
   }
+  return sessions;
+}
+
+function summary(project: Project, featureId: string): FeatureSummary {
+  const feature = project.orch.feature(featureId);
+  const waiting = waitingGate(feature);
   return {
-    id: fid,
-    title: title(f),
-    state: String(f.state),
-    halted: f.halted,
-    waiting: w ? { gate: String(w[0]), taskId: w[1] } : null,
-    chat: p.links.chat(fid),
-    costUsd: f.costUsd,
-    fixRound: f.fixRound,
-    model: f.model,
-    effort: f.effort,
-    urgent: f.urgent,
-    tasks,
-    // Claude Code session per role (.luxebots/claude/projects/<cwd>/<id>.jsonl): the raw
-    // conversation memory; resumed on every turn, basis for history/memory features.
-    sessions,
-    branch: f.git?.branch ?? null,
-    pr: f.pr,
+    id: featureId,
+    title: title(feature),
+    state: String(feature.state),
+    halted: feature.halted,
+    waiting: waiting ? { gate: String(waiting[0]), taskId: waiting[1] } : null,
+    chat: project.links.chat(featureId),
+    costUsd: feature.costUsd,
+    fixRound: feature.fixRound,
+    model: feature.model,
+    effort: feature.effort,
+    urgent: feature.urgent,
+    tasks: taskSummaries(feature),
+    sessions: sessionsOf(project, featureId),
+    branch: feature.git?.branch ?? null,
+    pr: feature.pr,
   };
 }
 
-export function featureRoutes(s: Pick<Server, "projects">): HttpRoute[] {
-  const cur = (req: Req): Project => s.projects.of(req);
+function isToldToTheHuman(error: unknown): boolean {
+  return ERRORS_TOLD_TO_THE_HUMAN.some((kind) => error instanceof kind);
+}
 
-  async function features(req: Req, res: ServerResponse): Promise<void> {
-    const p = cur(req);
-    // Old features are hidden while the flow is off: no gate dock, bell rows, DAG or office figures.
-    sendJson(res, p.orch.flowsOn ? p.orch.featureIds().map((i) => summary(p, i)) : []);
+export function featureRoutes({ projects }: Pick<Server, "projects">): HttpRoute[] {
+  async function features(request: Req, response: ServerResponse): Promise<void> {
+    const project = projects.of(request);
+    const { orch } = project;
+    const summaries = orch.flowsOn
+      ? orch.featureIds().map((featureId) => summary(project, featureId))
+      : [];
+    sendJson(response, summaries);
   }
 
-  /** A screenshot QA took of the running app (the done gate shows them). */
-  async function shot(req: Req, res: ServerResponse): Promise<void> {
-    const shots = cur(req).orch.shots;
-    const { id: fid, name } = req.params;
-    const ok = shots && /^[0-9a-f]+$/.test(fid) && /^[a-z0-9-]+\.png$/.test(name);
-    if (!ok || !isFile(path.join(shots, fid, name))) {
-      return sendJson(res, { error: "no such screenshot" }, 404);
+  async function screenshot(request: Req, response: ServerResponse): Promise<void> {
+    const folder = projects.of(request).orch.shots;
+    const { id: featureId, name } = request.params;
+    const isName = /^[0-9a-f]+$/.test(featureId) && /^[a-z0-9-]+\.png$/.test(name);
+    if (!folder || !isName || !isFile(path.join(folder, featureId, name))) {
+      return sendJson(response, { error: "no such screenshot" }, 404);
     }
-    sendFile(res, path.join(shots, fid, name));
+    sendFile(response, path.join(folder, featureId, name));
   }
 
-  /** `POST /api/features/<id>/retry`, `/fix` and `/cancel` `{reason}`, `/urgent` `{on}`: 409 with why when the feature cannot. */
-  const act =
-    (what: (p: Project, fid: string, reason: string, on: boolean) => Promise<void>): RouteHandler =>
-    async (req, res) => {
-      const body = await req.json();
+  const actRoute =
+    (run: FeatureAct): RouteHandler =>
+    async (request: Req, response: ServerResponse): Promise<void> => {
+      const body = await request.json();
       const reason = field(body, "reason").trim();
+      const project = projects.of(request);
       try {
-        await what(cur(req), req.params.id, reason, body.on === true);
-      } catch (e) {
-        // the git host or git itself said no: the human reads why, as with a command
-        const told = [InvalidValueError, WorktreeError, GitHostError].some((k) => e instanceof k);
-        if (!told) throw e;
-        return sendJson(res, { error: errorText(e) }, 409);
+        await run({ project, featureId: request.params.id, reason, on: body.on === true });
+      } catch (error) {
+        if (!isToldToTheHuman(error)) throw error;
+        return sendJson(response, { error: errorText(error) }, 409);
       }
-      sendJson(res, { ok: true });
+      sendJson(response, { ok: true });
     };
 
   return [
     [["GET"], /^\/api\/features$/, features],
-    [
-      ["POST"],
-      /^\/api\/features\/(?<id>[^/]+)\/retry$/,
-      act((p, fid, reason) => p.orch.retry(fid, reason)),
-    ],
-    [
-      ["POST"],
-      /^\/api\/features\/(?<id>[^/]+)\/fix$/,
-      act((p, fid, reason) => p.orch.fix(fid, reason)),
-    ],
-    [
-      ["POST"],
-      /^\/api\/features\/(?<id>[^/]+)\/cancel$/,
-      act((p, fid, reason) => p.orch.cancel(fid, reason)),
-    ],
-    [
-      ["POST"],
-      /^\/api\/features\/(?<id>[^/]+)\/urgent$/,
-      act((p, fid, _reason, on) => p.orch.urgent(fid, on)),
-    ],
-    [["GET"], /^\/api\/features\/(?<id>[^/]+)\/shots\/(?<name>[^/]+)$/, shot],
+    ...Object.entries(FEATURE_ACTS).map(
+      ([name, run]): HttpRoute => [
+        ["POST"],
+        new RegExp(`^\\/api\\/features\\/(?<id>[^/]+)\\/${name}$`),
+        actRoute(run),
+      ],
+    ),
+    [["GET"], /^\/api\/features\/(?<id>[^/]+)\/shots\/(?<name>[^/]+)$/, screenshot],
   ];
 }

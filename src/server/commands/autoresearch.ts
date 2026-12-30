@@ -1,28 +1,46 @@
-/** `/autoresearch`: the optimise loop over the chat's repo. Not on a company server, whose repo is not on its disk. */
 import { type AutoResearch, AutoResearchError, parseSpec, USAGE } from "../../chat/autoresearch.ts";
 import { ASK_ONLY } from "../../chat/seats.ts";
-import { type Part, unavailableCommands } from "./part.ts";
+import { type CommandCall, type Part, refuse, reply, unavailableCommands } from "./part.ts";
+
+async function startRun(
+  research: AutoResearch,
+  argument: string,
+  { chat, say }: CommandCall,
+): Promise<boolean> {
+  const spec = parseSpec(argument);
+  if (typeof spec === "string") return refuse(say, spec);
+  const run = await research.start(chat, spec);
+  return reply(
+    say,
+    `${run.branch} started from the committed HEAD in ${run.dir}: the baseline first, then up to ${spec.max} tries. /autoresearch stop ends it`,
+  );
+}
+
+async function runAutoresearch(
+  research: AutoResearch,
+  argument: string,
+  call: CommandCall,
+): Promise<boolean> {
+  const { kit, say } = call;
+  if (argument === "") return refuse(say, USAGE);
+  if (argument === "status") return reply(say, research.status());
+  if (argument === "stop") {
+    return research.stop() ? reply(say, "stopping") : refuse(say, "no run is going");
+  }
+  if (kit?.readonly) return refuse(say, ASK_ONLY);
+  try {
+    if (argument === "discard") return await reply(say, await research.discard());
+    return await startRun(research, argument, call);
+  } catch (error) {
+    if (error instanceof AutoResearchError) return refuse(say, error.message);
+    throw error;
+  }
+}
 
 export function autoresearchCommands(research: AutoResearch | null): Part {
   if (research === null) return unavailableCommands(["/autoresearch"]);
   return {
-    "/autoresearch": async (arg, { chat, kit, say }) => {
-      if (arg === "") return say(USAGE);
-      if (arg === "status") return say(research.status());
-      if (arg === "stop") return say(research.stop() ? "stopping" : "no run is going");
-      if (kit?.readonly) return say(ASK_ONLY);
-      try {
-        if (arg === "discard") return say(await research.discard());
-        const spec = parseSpec(arg);
-        if (typeof spec === "string") return say(spec);
-        const run = await research.start(chat, spec);
-        await say(
-          `${run.branch} started from the committed HEAD in ${run.dir}: the baseline first, then up to ${spec.max} tries. /autoresearch stop ends it`,
-        );
-      } catch (e) {
-        if (e instanceof AutoResearchError) return say(e.message);
-        throw e;
-      }
-    },
+    "/autoresearch": (argument: string, call: CommandCall): Promise<boolean> =>
+      runAutoresearch(research, argument, call),
   };
 }

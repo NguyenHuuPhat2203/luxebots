@@ -1,29 +1,44 @@
-/** /export: the chat's log as a file; here it is the link to download it (the terminal chat saves the file itself). */
 import { asFormat, FORMATS } from "../export.ts";
-import { type Part, words } from "./part.ts";
+import { type CommandCall, type Part, refuse, reply, words } from "./part.ts";
 import { ROUTE } from "./table.ts";
 
-const USAGE = `usage: /export [${FORMATS.join("|")}] [--raw]`;
+const USAGE: string = `usage: /export [${FORMATS.join("|")}] [--raw]`;
+const RAW_FLAG: string = "--raw";
+
+interface ExportChoice {
+  readonly format: string;
+  readonly isRaw: boolean;
+}
+
+function exportChoice(argument: string): ExportChoice | null {
+  let format = "md";
+  let isRaw = false;
+  for (const word of words(argument)) {
+    if (word === RAW_FLAG) isRaw = true;
+    else if (asFormat(word) !== null) format = word;
+    else return null;
+  }
+  return { format, isRaw };
+}
+
+function runExport(
+  argument: string,
+  { chat, admin, via, origin = "", say }: CommandCall,
+): Promise<boolean> {
+  if (via !== "web") return refuse(say, `/export: ${ROUTE}`);
+  const choice = exportChoice(argument);
+  if (choice === null) return refuse(say, USAGE);
+  const { format, isRaw } = choice;
+  if (isRaw && !admin) return refuse(say, "/export --raw is for this server's admin");
+  const link = `${origin}/api/export?channel=${encodeURIComponent(chat)}&format=${format}&raw=${isRaw ? 1 : 0}`;
+  return reply(
+    say,
+    isRaw
+      ? `export with its secrets and personal data kept, for you alone: ${link}`
+      : `export, redacted (this lowers the risk, it is no guarantee: read it before you share it): ${link}`,
+  );
+}
 
 export function exportCommands(): Part {
-  return {
-    "/export": async (arg, { chat, admin, via, origin = "", say }) => {
-      // a file has nowhere to go from an editor or a chat app, and `--raw` there would be a guest's
-      if (via !== "web") return say(`/export: ${ROUTE}`);
-      let format = "md";
-      let raw = false;
-      for (const word of words(arg)) {
-        if (word === "--raw") raw = true;
-        else if (asFormat(word) !== null) format = word;
-        else return say(USAGE);
-      }
-      if (raw && !admin) return say("/export --raw is for this server's admin");
-      const link = `${origin}/api/export?channel=${encodeURIComponent(chat)}&format=${format}&raw=${raw ? 1 : 0}`;
-      await say(
-        raw
-          ? `export with its secrets and personal data kept, for you alone: ${link}`
-          : `export, redacted (this lowers the risk, it is no guarantee: read it before you share it): ${link}`,
-      );
-    },
-  };
+  return { "/export": runExport };
 }

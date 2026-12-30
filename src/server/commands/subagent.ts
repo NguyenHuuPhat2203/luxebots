@@ -1,37 +1,59 @@
-/** /subagent: the subagents of the chat's developer, and stopping, steering or reviving one. */
 import type { Handle } from "../../std/aio.ts";
 import type { Answer, Subagents } from "../subagents.ts";
-import { type Part, partition } from "./part.ts";
+import { type CommandCall, type Part, partition, refuse, reply } from "./part.ts";
 
-const USAGE = "usage: /subagent stop <id> | steer <id> <text> | revive <id> <text>";
+const USAGE: string = "usage: /subagent stop <id> | steer <id> <text> | revive <id> <text>";
 
-/** Waits for the turn a command started, stopping it with `signal` (see `watch` of `project.ts`). */
 export type Wait = (turn: Handle<void>, signal?: AbortSignal) => Promise<void>;
 
-/**
- * No arguments: the chat's subagents with their ids. `stop`, `steer` and `revive` name one by
- * its id; the last two carry the words for it.
- */
+interface SubagentOrder {
+  readonly chat: string;
+  readonly id: string;
+  readonly text: string;
+  readonly kit: CommandCall["kit"];
+}
+
+type SubagentAct = (subagents: Subagents, order: SubagentOrder) => Answer | Promise<Answer>;
+
+const SUBAGENT_ACTS: Readonly<Record<string, SubagentAct>> = {
+  stop: (subagents: Subagents, { chat, id }: SubagentOrder): Promise<Answer> =>
+    subagents.stop(chat, id),
+  steer: (subagents: Subagents, { chat, id, text, kit }: SubagentOrder): Answer =>
+    subagents.steer(chat, id, text, kit),
+  revive: (subagents: Subagents, { chat, id, text, kit }: SubagentOrder): Answer =>
+    subagents.revive(chat, id, text, kit),
+};
+
+function listSubagents(subagents: Subagents, { chat, say }: CommandCall): Promise<boolean> {
+  const rows = subagents.list(chat);
+  return reply(
+    say,
+    rows.length > 0 ? `${rows.join("\n")}\n${USAGE}` : `no subagents in this chat\n${USAGE}`,
+  );
+}
+
+async function runSubagentCommand(
+  subagents: Subagents,
+  wait: Wait,
+  argument: string,
+  call: CommandCall,
+): Promise<boolean> {
+  if (argument === "") return listSubagents(subagents, call);
+  const { chat, kit, signal, say } = call;
+  const [verb, rest] = partition(argument);
+  const [id, said] = partition(rest.trim());
+  const text = said.trim();
+  if (id === "" || (verb !== "stop" && text === "") || !Object.hasOwn(SUBAGENT_ACTS, verb))
+    return refuse(say, USAGE);
+  const answer = await SUBAGENT_ACTS[verb](subagents, { chat, id, text, kit });
+  await say(answer.note);
+  if (answer.turn !== undefined) await wait(answer.turn, signal);
+  return answer.ok;
+}
+
 export function subagentCommands(subagents: Subagents, wait: Wait): Part {
   return {
-    "/subagent": async (arg, { chat, kit, signal, say }) => {
-      if (arg === "") {
-        const rows = subagents.list(chat);
-        return say(
-          rows.length > 0 ? `${rows.join("\n")}\n${USAGE}` : `no subagents in this chat\n${USAGE}`,
-        );
-      }
-      const [verb, rest] = partition(arg);
-      const [id, said] = partition(rest.trim());
-      const text = said.trim();
-      if (id === "" || (verb !== "stop" && text === "")) return say(USAGE);
-      let answer: Answer;
-      if (verb === "stop") answer = await subagents.stop(chat, id);
-      else if (verb === "steer") answer = subagents.steer(chat, id, text, kit);
-      else if (verb === "revive") answer = subagents.revive(chat, id, text, kit);
-      else return say(USAGE);
-      await say(answer.note);
-      if (answer.turn !== undefined) await wait(answer.turn, signal);
-    },
+    "/subagent": (argument: string, call: CommandCall): Promise<boolean> =>
+      runSubagentCommand(subagents, wait, argument, call),
   };
 }

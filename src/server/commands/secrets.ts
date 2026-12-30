@@ -1,28 +1,37 @@
-/** /secret: the keys and tokens luxebots keeps (`core/secrets.ts`); a value is never shown, and only the web UI types one. */
 import type { Secrets } from "../../core/secrets.ts";
-import { type Part, partition, unavailableCommands } from "./part.ts";
+import {
+  type CommandCall,
+  type Part,
+  partition,
+  refuse,
+  reply,
+  type Say,
+  unavailableCommands,
+} from "./part.ts";
 
-const USAGE = "usage: /secret [set <name> <value> | drop <name>]";
+const USAGE: string = "usage: /secret [set <name> <value> | drop <name>]";
 
-/** `/secret` lists what is kept (names, never values); `set` keeps a value once it is checked, `drop` forgets one. Null: none here (a company server). */
+async function runSecretCommand(secrets: Secrets, argument: string, say: Say): Promise<boolean> {
+  const [verb, rest] = partition(argument.trim());
+  if (verb === "") {
+    const rows = secrets.list().map((row) => `${row.name}: ${row.set ? "set" : "not set"}`);
+    return reply(say, rows.join("\n"));
+  }
+  const [name, value] = partition(rest.trim());
+  if (verb === "set" && name !== "" && value.trim() !== "") {
+    await secrets.put(name, value.trim());
+    return reply(say, `${name} kept`);
+  }
+  if (verb === "drop" && name !== "" && value === "") {
+    return secrets.drop(name) ? reply(say, `${name} dropped`) : refuse(say, `${name} was not set`);
+  }
+  return refuse(say, USAGE);
+}
+
 export function secretCommands(secrets: Secrets | null): Part {
   if (secrets === null) return unavailableCommands(["/secret"]);
   return {
-    "/secret": async (arg, { say }) => {
-      const [sub, rest] = partition(arg.trim());
-      if (sub === "") {
-        const rows = secrets.list().map((r) => `${r.name}: ${r.set ? "set" : "not set"}`);
-        return say(rows.join("\n"));
-      }
-      const [name, value] = partition(rest.trim());
-      if (sub === "set" && name !== "" && value.trim() !== "") {
-        await secrets.put(name, value.trim());
-        return say(`${name} kept`);
-      }
-      if (sub === "drop" && name !== "" && value === "") {
-        return say(secrets.drop(name) ? `${name} dropped` : `${name} was not set`);
-      }
-      return say(USAGE);
-    },
+    "/secret": (argument: string, { say }: CommandCall): Promise<boolean> =>
+      runSecretCommand(secrets, argument, say),
   };
 }
