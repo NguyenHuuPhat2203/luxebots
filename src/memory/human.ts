@@ -23,7 +23,7 @@ interface VaultFact {
   text: string;
   kind: string;
   source: string;
-  at: number;
+  writtenAt: number;
   state: FactState;
   until: number | null;
   why: string | null;
@@ -31,7 +31,7 @@ interface VaultFact {
 
 interface VaultLink {
   rel: string;
-  to: string;
+  target: string;
   label: string;
 }
 
@@ -70,7 +70,7 @@ function grouped<T>(
 
 function vaultFactOf(record: FactRecord): VaultFact {
   const { id, text, kind, source, state, until, why } = record;
-  return { id, text, kind, source, at: record.at, state, until, why };
+  return { id, text, kind, source, writtenAt: record.writtenAt, state, until, why };
 }
 
 export class HumanMemory {
@@ -205,7 +205,7 @@ export class HumanMemory {
         source: record.source,
         about: named.map(aboutLabel),
         by: Facts.authorLabel(record.role, record.feature),
-        at: record.at,
+        at: record.writtenAt,
         confirmed: record.confirmed,
         stale: this.staleOf(record, named, hashOf),
         waiting: record.state === "pending" || record.retiring !== null,
@@ -273,7 +273,7 @@ export class HumanMemory {
           .flatMap((group) => group.get(id) ?? [])
           .map(({ rel, other }) => ({
             rel,
-            to: other,
+            target: other,
             label: aboutLabel({ entity: other, line: null, name: names.get(other) ?? null }),
           })),
       };

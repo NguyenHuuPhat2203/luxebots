@@ -40,9 +40,9 @@ function drawPins(
   context.textAlign = "center";
   context.textBaseline = "middle";
   notes.forEach((note, index) => {
-    if (!note.at) return;
-    const x = note.at.x * size.width;
-    const y = note.at.y * size.height;
+    if (!note.spot) return;
+    const x = note.spot.x * size.width;
+    const y = note.spot.y * size.height;
     context.beginPath();
     context.arc(x, y, radius, 0, 2 * Math.PI);
     context.fillStyle = PIN_FILL;

@@ -52,7 +52,7 @@ export default function AppRail({ app }: { app: AppModel }): ReactNode {
   return (
     <>
       <ProjectRail
-        me={feed.me}
+        access={feed.access}
         waitingCount={feed.slips.length}
         isNewTask={fresh}
         onNew={tasks.startTask}

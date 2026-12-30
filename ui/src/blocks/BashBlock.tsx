@@ -34,10 +34,10 @@ function durationPart(block: ToolBlock, args: Args): ReactNode {
   const limit = timeout ? `/${formatDuration(timeout)}` : "";
   const durationMs = resultFacts(block.result).durationMs;
   if (durationMs !== undefined) return `t: ${formatDuration(durationMs)}${limit}`;
-  if (block.state !== "running" || !block.at) return null;
+  if (block.state !== "running" || !block.startedAt) return null;
   return (
     <>
-      t: <Elapsed sinceMs={block.at * 1000} />
+      t: <Elapsed sinceMs={block.startedAt * 1000} />
       {limit}
     </>
   );

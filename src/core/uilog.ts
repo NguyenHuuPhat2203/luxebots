@@ -134,7 +134,7 @@ export interface ChatHit {
   title: string;
   type: "human" | "trace" | "notify";
   role: string | null;
-  at: number | null;
+  sentAt: number | null;
   text: string;
 }
 
@@ -175,7 +175,7 @@ function matchedLine(
   return {
     type: message.type as ChatHit["type"],
     role: message.type === "trace" ? message.role : null,
-    at: time ?? null,
+    sentAt: time ?? null,
     text: snippet(text, {
       matchIndex: lowered.indexOf(words[0] ?? ""),
       length: FIND_SNIPPET_LENGTH,

@@ -11,9 +11,9 @@ const PAGE_MENTION = new RegExp(
 const QUOTED = /"([^"\n]{3,400})"|“([^”\n]{3,400})”|«([^»\n]{3,400})»/g;
 const QUOTES_KEPT = 4;
 
-type Span = { from: number; to: number };
+type Span = { from: number; end: number };
 
-function quotesNear(paragraph: string, { from: start, to: end }: Span): string[] {
+function quotesNear(paragraph: string, { from: start, end }: Span): string[] {
   return [...paragraph.matchAll(QUOTED)]
     .map((match) => {
       const quoteEnd = match.index + match[0].length;
@@ -34,7 +34,7 @@ function splitAtPages(text: string, offset: number, paragraph: Paragraph): Inlin
   let done = 0;
   for (const mention of text.matchAll(PAGE_MENTION)) {
     const from = offset + mention.index;
-    const near = quotesNear(paragraph.text, { from, to: from + mention[0].length });
+    const near = quotesNear(paragraph.text, { from, end: from + mention[0].length });
     let start = mention.index;
     for (const digits of mention[0].matchAll(/\d+/g)) {
       const page = Number(digits[0]);

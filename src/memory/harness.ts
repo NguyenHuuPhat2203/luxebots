@@ -17,7 +17,7 @@ export interface Decision {
   gate: string;
   task: string | null;
   approved: boolean;
-  by: string;
+  decidedBy: string;
   reason: string;
 }
 
@@ -108,7 +108,7 @@ export class HarnessMemory {
     files: readonly string[],
   ): void {
     const why: string = decision.reason.trim();
-    if (decision.by !== "human" || (decision.approved && why === "")) return;
+    if (decision.decidedBy !== "human" || (decision.approved && why === "")) return;
     const { gate, task } = decision;
     const verdict: Verdict = decision.approved ? "approved" : "rejected";
     this.store.transaction(() => {
@@ -123,7 +123,7 @@ export class HarnessMemory {
           role: "human",
           feature: featureId,
           task,
-          at: this.store.now(),
+          writtenAt: this.store.now(),
           state: "kept",
           verdict,
           confirmed: true,
@@ -169,7 +169,7 @@ export class HarnessMemory {
           source: "decided",
           role: "human",
           chat,
-          at: this.store.now(),
+          writtenAt: this.store.now(),
           state: "kept",
           verdict,
           confirmed: true,
@@ -237,7 +237,7 @@ export class HarnessMemory {
           source: "decided",
           role,
           chat,
-          at: this.store.now(),
+          writtenAt: this.store.now(),
           state: "kept",
           confirmed: true,
         },

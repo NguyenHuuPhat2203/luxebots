@@ -100,7 +100,7 @@ export function useWantedThread(options: WantedThreadOptions): void {
     if (!thread) return;
     shownFor.current = wantedSpot;
     setOpen(thread.spot);
-    const y = thread.spot.box[1] * sizes[thread.spot.page - 1].h;
+    const y = thread.spot.box[1] * sizes[thread.spot.page - 1].height;
     scrollToPage({ page: thread.spot.page, y, marginPx: ASKED_MARGIN_PX });
   }, [wanted, wantedSpot, isReady, threads, sizes, setOpen, scrollToPage]);
 }

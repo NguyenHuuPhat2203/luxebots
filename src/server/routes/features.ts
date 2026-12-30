@@ -16,7 +16,7 @@ interface FeatureActRequest {
   readonly project: Project;
   readonly featureId: string;
   readonly reason: string;
-  readonly on: boolean;
+  readonly isUrgent: boolean;
 }
 
 type FeatureAct = (request: FeatureActRequest) => Promise<void>;
@@ -28,8 +28,8 @@ const FEATURE_ACTS: Readonly<Record<string, FeatureAct>> = {
     project.orch.fix(featureId, reason),
   cancel: ({ project, featureId, reason }: FeatureActRequest): Promise<void> =>
     project.orch.cancel(featureId, reason),
-  urgent: ({ project, featureId, on }: FeatureActRequest): Promise<void> =>
-    project.orch.urgent(featureId, on),
+  urgent: ({ project, featureId, isUrgent }: FeatureActRequest): Promise<void> =>
+    project.orch.urgent(featureId, isUrgent),
 };
 
 const ERRORS_TOLD_TO_THE_HUMAN = [InvalidValueError, WorktreeError, GitHostError] as const;
@@ -110,7 +110,7 @@ export function featureRoutes({ projects }: Pick<AppContext, "projects">): HttpR
       const reason = field(body, "reason").trim();
       const project = projects.forRequest(request);
       try {
-        await run({ project, featureId: request.params.id, reason, on: body.on === true });
+        await run({ project, featureId: request.params.id, reason, isUrgent: body.on === true });
       } catch (error) {
         if (!isToldToTheHuman(error)) throw error;
         return sendJson(response, { error: errorText(error) }, 409);

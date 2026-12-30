@@ -7,7 +7,7 @@ type Column = TableShape["columns"][number];
 
 interface Link {
   readonly from: TableShape;
-  readonly to: TableShape;
+  readonly target: TableShape;
   readonly columns: readonly string[];
   readonly isGuess: boolean;
 }
@@ -57,7 +57,7 @@ function declaredLinks(from: TableShape, tables: readonly TableShape[]): Link[] 
     const target: TableShape | undefined = tables.find((table) =>
       isSameName(table.name, foreignKey.table),
     );
-    return target ? [{ from, to: target, columns: foreignKey.columns, isGuess: false }] : [];
+    return target ? [{ from, target, columns: foreignKey.columns, isGuess: false }] : [];
   });
 }
 
@@ -67,7 +67,7 @@ function guessedLinks(from: TableShape, keyed: readonly KeyedTable[]): Link[] {
     const target: TableShape | null = declared.has(column.name.toLowerCase())
       ? null
       : guessedTarget(column, from, keyed);
-    return target ? [{ from, to: target, columns: [column.name], isGuess: true }] : [];
+    return target ? [{ from, target, columns: [column.name], isGuess: true }] : [];
   });
 }
 
@@ -134,7 +134,7 @@ function relationLine(link: Link): string {
     UNREADABLE_IN_QUOTES,
     "_",
   );
-  return `  ${entityName(link.to.name)} ${line} ${entityName(link.from.name)} : "${label}"`;
+  return `  ${entityName(link.target.name)} ${line} ${entityName(link.from.name)} : "${label}"`;
 }
 
 export function erd(tables: readonly TableShape[]): { source: string; keysOnly: boolean } {

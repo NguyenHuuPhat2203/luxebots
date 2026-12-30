@@ -35,9 +35,9 @@ function ThoughtView({ thought }: ThoughtViewProps): ReactNode {
         aria-expanded={open}
         onClick={() => setOpenedHere(!openedHere)}
       >
-        {thought.ms === null
+        {thought.durationMs === null
           ? "Thought"
-          : `Thought for ${formatDuration(Math.max(SHORTEST_SHOWN_MS, thought.ms))}`}{" "}
+          : `Thought for ${formatDuration(Math.max(SHORTEST_SHOWN_MS, thought.durationMs))}`}{" "}
         <span className="thought-arrow" aria-hidden>
           ›
         </span>

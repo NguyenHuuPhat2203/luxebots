@@ -12,8 +12,8 @@ export const writtenNotes = (notes: readonly PartNote[]): PartNote[] =>
 
 export function withPointedNote(draft: PointingDraft, part: Part, id: string): PointingDraft {
   const kept = writtenNotes(draft.notes);
-  const number = Math.max(0, ...kept.map((note) => note.n)) + 1;
-  return { ...draft, notes: [...kept, { ...part, id, n: number, text: "" }] };
+  const number = Math.max(0, ...kept.map((note) => note.number)) + 1;
+  return { ...draft, notes: [...kept, { ...part, id, number, text: "" }] };
 }
 
 export function withShot(draft: PointingDraft, shot: PageShot): PointingDraft {

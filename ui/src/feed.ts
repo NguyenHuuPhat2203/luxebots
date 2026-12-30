@@ -310,7 +310,7 @@ export type RunGroup = {
   fid: string;
   role: string;
   rows: TraceMessage[];
-  at: number;
+  rowId: number;
   live: boolean;
   done: boolean;
 };
@@ -339,7 +339,7 @@ function groupRuns(rows: readonly TraceMessage[]): RunGroup[] {
         fid: message.channel,
         role: message.role,
         rows: [],
-        at: message.id ?? Number.POSITIVE_INFINITY,
+        rowId: message.id ?? Number.POSITIVE_INFINITY,
         live: false,
         done: false,
       };
@@ -396,7 +396,7 @@ function splitFeatureLines(lines: readonly ChannelMessage[]): FeatureLines {
 
 type Slotted = { from: number; item: Item };
 
-const itemRow = (item: Item): number => (item.type === "run" ? item.at : (item.id ?? -1));
+const itemRow = (item: Item): number => (item.type === "run" ? item.rowId : (item.id ?? -1));
 
 function slotIn(
   top: readonly ChannelMessage[],
@@ -405,7 +405,7 @@ function slotIn(
   const pending: Slotted[] = extras
     .map(
       (item): Slotted => ({
-        from: item.type === "run" ? item.at : (item.id ?? Number.POSITIVE_INFINITY),
+        from: item.type === "run" ? item.rowId : (item.id ?? Number.POSITIVE_INFINITY),
         item,
       }),
     )

@@ -117,7 +117,7 @@ function CommitFacts({ id, commit, onOpen }: CommitFactsProps): ReactNode {
     <dl>
       <dt>By</dt>
       <dd title={commit.email}>
-        {commit.author}, {new Date(commit.at * MS_PER_SECOND).toLocaleString()}
+        {commit.author}, {new Date(commit.committedAt * MS_PER_SECOND).toLocaleString()}
       </dd>
       <dt>Commit</dt>
       <dd>
@@ -263,10 +263,10 @@ export function FileDiff({ id, file }: { id: string; file: string }): ReactNode 
     <div className="diff still">
       {lines.map((row) => (
         <div
-          key={row.n === 0 ? row.text : spotOf(row)}
-          className={row.n === 0 ? "code-line diff-hunk" : `code-line diff-${row.kind}`}
+          key={row.lineNumber === 0 ? row.text : spotOf(row)}
+          className={row.lineNumber === 0 ? "code-line diff-hunk" : `code-line diff-${row.kind}`}
         >
-          {row.n > 0 && <span className="line-number">{row.n}</span>}
+          {row.lineNumber > 0 && <span className="line-number">{row.lineNumber}</span>}
           {row.text}
         </div>
       ))}

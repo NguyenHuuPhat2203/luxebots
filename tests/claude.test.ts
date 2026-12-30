@@ -824,8 +824,8 @@ test("test_what_a_request_asks_reaches_the_sdk_options_and_what_a_run_returns_re
     async () => {
       const asked: Options[] = [];
       const brain = new ClaudeBrain({ query: streaming([], (answer) => asked.push(answer)) });
-      await brain.run(ask({ sessionId: "s-old", fork: { at: "m-7" } }));
-      await brain.run(ask({ sessionId: "s-old", fork: { at: null } }));
+      await brain.run(ask({ sessionId: "s-old", fork: { messageId: "m-7" } }));
+      await brain.run(ask({ sessionId: "s-old", fork: { messageId: null } }));
       await brain.run(ask({ sessionId: "s-old" }));
       assert.deepEqual(
         asked.map((answer) => [answer.resume, answer.forkSession, answer.resumeSessionAt]),
@@ -841,7 +841,7 @@ test("test_what_a_request_asks_reaches_the_sdk_options_and_what_a_run_returns_re
   await scenario("a fork request without a session has nothing to copy", async () => {
     const asked: Options[] = [];
     const brain = new ClaudeBrain({ query: streaming([], (answer) => asked.push(answer)) });
-    await brain.run(ask({ fork: { at: "m-7" } }));
+    await brain.run(ask({ fork: { messageId: "m-7" } }));
     assert.deepEqual(
       [asked[0]?.resume, asked[0]?.forkSession, asked[0]?.resumeSessionAt],
       [undefined, undefined, undefined],

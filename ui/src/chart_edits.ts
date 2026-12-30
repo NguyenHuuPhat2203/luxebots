@@ -4,7 +4,7 @@ import { type Pen, RED } from "./picture_marks.ts";
 type PlotlyObject = Record<string, unknown>;
 export type PixelPoint = { x: number; y: number };
 export type Rule = {
-  at: (pixel: number) => unknown;
+  valueAt: (pixel: number) => unknown;
   toPixel: (value: unknown) => number;
   log: boolean;
 };
@@ -181,7 +181,7 @@ export const legendAt = (spec: ChartSpec, x: number, y: number): ChartSpec => {
 
 const HUMAN_SHAPE_NAME: string = "note";
 const shapeValue = (rule: Rule, pixel: number): unknown =>
-  rule.log ? 10 ** Number(rule.at(pixel)) : rule.at(pixel);
+  rule.log ? 10 ** Number(rule.valueAt(pixel)) : rule.valueAt(pixel);
 const shapePixel = (rule: Rule, value: unknown): number =>
   rule.toPixel(rule.log ? Math.log10(Number(value)) : value);
 const pathSafeValue = (value: unknown): string => String(value).replace(" ", "_");
@@ -219,8 +219,8 @@ type Ends = { start: PixelPoint; end: PixelPoint };
 
 function textMark(frame: Frame, { start }: Ends): PlotlyObject {
   return {
-    x: frame.x.at(start.x),
-    y: frame.y.at(start.y),
+    x: frame.x.valueAt(start.x),
+    y: frame.y.valueAt(start.y),
     text: "Note",
     showarrow: false,
     xanchor: "left",
@@ -236,12 +236,12 @@ function arrowMark(frame: Frame, { start, end }: Ends): PlotlyObject {
     : {
         axref: frame.xref,
         ayref: frame.yref,
-        ax: frame.x.at(start.x),
-        ay: frame.y.at(start.y),
+        ax: frame.x.valueAt(start.x),
+        ay: frame.y.valueAt(start.y),
       };
   return {
-    x: frame.x.at(end.x),
-    y: frame.y.at(end.y),
+    x: frame.x.valueAt(end.x),
+    y: frame.y.valueAt(end.y),
     ...tail,
     text: "",
     showarrow: true,
@@ -404,7 +404,7 @@ export const farFrom = (point: PixelPoint, line: readonly PixelPoint[]): number 
 
 function movedAnnotation(mark: PlotlyObject, drag: PixelPoint, frame: Frame): PlotlyObject {
   const shifted = (rule: Rule, value: unknown, by: number): unknown =>
-    rule.at(rule.toPixel(value) + by);
+    rule.valueAt(rule.toPixel(value) + by);
   return {
     x: shifted(frame.x, mark.x, drag.x),
     y: shifted(frame.y, mark.y, drag.y),

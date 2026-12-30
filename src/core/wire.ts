@@ -194,7 +194,7 @@ export interface ModelChoice {
 export interface ModelsBody {
   models: ModelChoice[];
   version: string | null;
-  at: number;
+  askedAt: number;
   why: string;
 }
 
@@ -610,7 +610,7 @@ export interface GitCommit {
   parents: string[];
   subject: string;
   author: string;
-  at: number;
+  committedAt: number;
 }
 
 export interface GitRef {
@@ -618,7 +618,7 @@ export interface GitRef {
   name: string;
   kind: "branch" | "remote" | "tag";
   id: string;
-  at: number;
+  committedAt: number;
   follows?: { name: string; ahead: number; behind: number };
   channel?: string;
   elsewhere?: string;

@@ -62,7 +62,7 @@ test("test_the_list_is_asked_again_after_an_hour_a_sign_in_or_on_demand_and_a_fa
   const [one, two] = await Promise.all([models.view(), models.view()]);
   assert.equal(asked, 1);
   assert.deepEqual(
-    [one.models[0].name, two.models[0].name, one.at],
+    [one.models[0].name, two.models[0].name, one.askedAt],
     ["Sonnet 9", "Sonnet 9", 1000],
   );
   now += 3599;

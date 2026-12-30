@@ -212,12 +212,12 @@ export function needsApproval(mode: Approval, tool: string, tier = tierOf(tool))
 
 export interface SessionFork {
   readonly session: string;
-  readonly at: string | null;
+  readonly messageId: string | null;
 }
 
 export interface RequestSession {
   readonly sessionId: string | null;
-  readonly fork: { readonly at: string | null } | null;
+  readonly fork: { readonly messageId: string | null } | null;
   readonly cacheTtl: CacheTtl | null;
   readonly stateless: boolean;
 }

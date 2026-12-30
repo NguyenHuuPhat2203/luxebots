@@ -15,7 +15,7 @@ export type SettingsSheet = {
   sheet: SettingsTab | null;
   setSheet: Dispatch<SetStateAction<SettingsTab | null>>;
   closeSheet: () => void;
-  ping: { to: "search" | "memory" } | null;
+  ping: { target: "search" | "memory" } | null;
   gear: RefObject<HTMLButtonElement | null>;
   hidden: SettingsTab[];
   open: (panel: Opens, text: string) => void;
@@ -41,7 +41,7 @@ export function useSettingsSheet(
   const open = useCallback(
     (panel: Opens, text: string): void => {
       if (panel === "search" || (panel === "memory" && !channel)) {
-        setPing({ to: panel });
+        setPing({ target: panel });
         return;
       }
       const unavailable = panel === "connections" && !connections;

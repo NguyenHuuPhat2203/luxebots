@@ -321,7 +321,7 @@ test("test_a_run_that_ended_shows_the_time_it_says_it_worked_not_the_whole_secon
           role: "tech-lead",
           id: 40,
           at: 130,
-          input: { durationMs: durationMs },
+          input: { durationMs },
         }),
       ]),
     ).find((r) => r.kind === "flow");
@@ -508,8 +508,8 @@ test("test_the_agents_table_the_header_counts_and_a_check_row_say_how_things_wen
       stepText({ name: "Read", target: "D:/repo/web/a.ts" }, undefined, "D:/repo"),
       "Read: web/a.ts",
     ],
-    [stepText({ name: "Read", target: "a.ts", at: 100 }, 99), "Read: a.ts - 0ms"],
-    [stepText({ name: "Read", target: "a.ts", at: 100 }), "Read: a.ts"],
+    [stepText({ name: "Read", target: "a.ts", startedAt: 100 }, 99), "Read: a.ts - 0ms"],
+    [stepText({ name: "Read", target: "a.ts", startedAt: 100 }), "Read: a.ts"],
   ];
   for (const [got, want] of STEPS) assert.equal(got, want);
   assert.deepEqual(

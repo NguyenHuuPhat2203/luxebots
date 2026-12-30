@@ -67,7 +67,7 @@ export const rowsOf = (text: string): Row[] =>
       kind: "context",
       text: ` ${line}`,
       side: "now",
-      n: index + 1,
+      lineNumber: index + 1,
     }),
   );
 

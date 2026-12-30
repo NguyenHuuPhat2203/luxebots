@@ -201,7 +201,7 @@ function taskOrFolder(title: string | undefined, elsewhere: string | undefined):
 
 function branchFacts({ gitRef, isCurrent, title }: BranchProps): string[] {
   const { ahead = 0, behind = 0 } = gitRef.follows ?? {};
-  const age = timeAgo(gitRef.at);
+  const age = timeAgo(gitRef.committedAt);
   return [
     isCurrent ? "your folder is on it" : "",
     taskOrFolder(title, gitRef.elsewhere),

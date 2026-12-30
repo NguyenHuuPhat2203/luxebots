@@ -32,7 +32,7 @@ type TranscriptProps = Pick<
 
 export default function Transcript(props: TranscriptProps): ReactNode {
   return (
-    <ExpandProvider on={props.isPaneVisible}>
+    <ExpandProvider isListening={props.isPaneVisible}>
       <TranscriptBody {...props} />
     </ExpandProvider>
   );
@@ -108,7 +108,7 @@ function TranscriptBody({
           {plan.rows.map(
             ({ key, line, heading, isLast }): ReactNode => (
               <Fragment key={key}>
-                {heading && <Speaker role={heading.role} at={heading.at} />}
+                {heading && <Speaker role={heading.role} sentAt={heading.sentAt} />}
                 <TranscriptRow line={line} isLast={isLast} context={context} />
               </Fragment>
             ),

@@ -22,7 +22,7 @@ export interface FactRecord {
   readonly feature: string;
   readonly task: string | null;
   readonly chat: string;
-  readonly at: number;
+  readonly writtenAt: number;
   readonly state: FactState;
   readonly until: number | null;
   readonly replacedBy: number | null;
@@ -108,7 +108,7 @@ export function factRecordOf(row: SqlRow): FactRecord {
     feature: textAt(row, "feature"),
     task: optionalTextAt(row, "task"),
     chat: textAt(row, "chat"),
-    at: numberAt(row, "at"),
+    writtenAt: numberAt(row, "at"),
     state: factStateAt(row, "state"),
     until: optionalNumberAt(row, "until"),
     replacedBy: optionalNumberAt(row, "replaced_by"),

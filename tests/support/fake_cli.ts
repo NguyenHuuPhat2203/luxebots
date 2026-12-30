@@ -34,11 +34,11 @@ console.log(${JSON.stringify(out)});
 process.exit(${exitCode});`;
 }
 
-export function fakeCli(options: { out?: string; exit?: number; js?: string } = {}): FakeCli {
+export function fakeCli(options: { out?: string; exit?: number; script?: string } = {}): FakeCli {
   const dir = temporaryFolder();
   const log = path.join(dir, "calls.log");
   const out = options.out ?? JSON.stringify({ loggedIn: true });
-  const body = options.js ?? loggingBody(log, out, options.exit ?? 0);
+  const body = options.script ?? loggingBody(log, out, options.exit ?? 0);
   const script = path.join(dir, "fake.js");
   writeFileSync(script, `${SKIP_LOADING_FIRST_ARGUMENT}\n${body}`);
   const nodeOptions = `--require "${script.replaceAll("\\", "/")}"`;

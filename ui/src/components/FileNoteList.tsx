@@ -23,16 +23,16 @@ function NoteItem({ note, number, file, onOpen, write, drop, send }: NoteItemPro
           className="file-spot"
           disabled={note.gone}
           title={note.quote.trim()}
-          onClick={(): void => onOpen({ file: note.file, line: note.n })}
+          onClick={(): void => onOpen({ file: note.file, line: note.lineNumber })}
         >
-          {note.file}, line {note.n}
+          {note.file}, line {note.lineNumber}
           {note.gone && " (this line is gone, the note can still be sent)"}
         </button>
         <textarea
           id={`note-${note.id}`}
           rows={1}
           ref={note.file === file ? focusIfEmpty : undefined}
-          aria-label={`Note ${number}, on line ${note.n} of ${note.file}`}
+          aria-label={`Note ${number}, on line ${note.lineNumber} of ${note.file}`}
           placeholder="What should change here?"
           value={note.text}
           onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>

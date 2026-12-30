@@ -37,7 +37,7 @@ export interface Retirement {
   readonly fact: number;
   readonly why: string;
   readonly replacedBy: number | null;
-  readonly at?: number;
+  readonly retiredAt?: number;
 }
 
 interface NewFact {
@@ -50,7 +50,7 @@ interface NewFact {
   feature?: string;
   task?: string | null;
   chat?: string;
-  at: number;
+  writtenAt: number;
   state: FactState;
   verdict?: Verdict;
   confirmed: boolean;
@@ -145,7 +145,7 @@ export class Facts {
       newFact.feature ?? "",
       newFact.task ?? null,
       newFact.chat ?? "",
-      newFact.at,
+      newFact.writtenAt,
       newFact.state,
       newFact.verdict ?? null,
       newFact.confirmed ? 1 : 0,
@@ -203,7 +203,7 @@ export class Facts {
     const tail: string = this.warnings(record, about)
       .map((warning) => ` · ${warning}`)
       .join("");
-    return `#${record.id} ${record.kind}: ${oneLine(record.text)} · about ${names} · ${who}, ${isoDay(record.at)} · ${record.source}${tail}`;
+    return `#${record.id} ${record.kind}: ${oneLine(record.text)} · about ${names} · ${who}, ${isoDay(record.writtenAt)} · ${record.source}${tail}`;
   }
 
   private warnings(record: FactRecord, about: readonly AboutName[]): string[] {
@@ -213,7 +213,7 @@ export class Facts {
     if (record.state === "pending") warnings.push("waiting for the next gate");
     if (record.retiring !== null) warnings.push("waiting to be retired");
     if (record.state === "retired") {
-      const gone: string = isoDay(record.until || record.at);
+      const gone: string = isoDay(record.until || record.writtenAt);
       const replaced: string = record.replacedBy ? `, replaced by #${record.replacedBy}` : "";
       warnings.push(`retired ${gone}: ${oneLine(record.why ?? "")}${replaced}`);
     }
@@ -237,7 +237,7 @@ export class Facts {
   }
 
   close(who: Caller, retirement: Retirement): WriteOutcome {
-    const { fact, why, replacedBy, at: retiredAt = this.store.now() } = retirement;
+    const { fact, why, replacedBy, retiredAt = this.store.now() } = retirement;
     if (why.length > MAX_TEXT) throw new InvalidValueError(`why is at most ${MAX_TEXT} characters`);
     const record: FactRecord | undefined = this.record(fact);
     if (record === undefined) throw new InvalidValueError(`no fact #${fact}`);
@@ -246,7 +246,7 @@ export class Facts {
       return forgotOutcome(fact);
     }
     if (!who.writesWaitForGate) {
-      this.retire({ fact, why, replacedBy, at: retiredAt });
+      this.retire({ fact, why, replacedBy, retiredAt });
       return forgotOutcome(fact);
     }
     const { feature, task, role } = who;
@@ -263,7 +263,7 @@ export class Facts {
     this.store.run("UPDATE fact SET retiring = ? WHERE id = ?", JSON.stringify(request), fact);
   }
 
-  retire({ fact, why, replacedBy, at: retiredAt = this.store.now() }: Retirement): void {
+  retire({ fact, why, replacedBy, retiredAt = this.store.now() }: Retirement): void {
     this.store.run(
       "UPDATE fact SET state = 'retired', until = ?, why = ?, replaced_by = ?, " +
         "retiring = NULL WHERE id = ?",

@@ -48,7 +48,7 @@ export function fileNotes(file: {
 export const changeSlip = (slips: readonly SlipMessage[], chat: string): SlipMessage | undefined =>
   slips.find((slip: SlipMessage): boolean => slip.kind === "change" && slip.channel === chat);
 
-export type Row = DiffLine & { side: "now" | "old"; n: number };
+export type Row = DiffLine & { side: "now" | "old"; lineNumber: number };
 
 export function numbered(lines: readonly DiffLine[]): Row[] {
   let oldNumber: number = 0;
@@ -58,11 +58,11 @@ export function numbered(lines: readonly DiffLine[]): Row[] {
       const head: RegExpExecArray | null = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line.text);
       oldNumber = Number(head?.[1] ?? 0);
       newNumber = Number(head?.[2] ?? 0);
-      return { ...line, side: "now", n: 0 };
+      return { ...line, side: "now", lineNumber: 0 };
     }
-    if (line.kind === "removed") return { ...line, side: "old", n: oldNumber++ };
+    if (line.kind === "removed") return { ...line, side: "old", lineNumber: oldNumber++ };
     if (line.kind === "context") oldNumber++;
-    return { ...line, side: "now", n: newNumber++ };
+    return { ...line, side: "now", lineNumber: newNumber++ };
   });
 }
 
@@ -70,14 +70,15 @@ export type LineNote = {
   id: string;
   file: string;
   side: Row["side"];
-  n: number;
-  at: number;
+  lineNumber: number;
+  rowIndex: number;
   quote: string;
   text: string;
   gone?: boolean;
 };
 
-export const spotOf = (line: Pick<Row, "side" | "n">): string => `${line.side}:${line.n}`;
+export const spotOf = (line: Pick<Row, "side" | "lineNumber">): string =>
+  `${line.side}:${line.lineNumber}`;
 
 export function hasNoteBeyondFold(
   fold: number,
@@ -92,8 +93,13 @@ export function hasNoteBeyondFold(
 function nearestRow(note: LineNote, rows: readonly Row[]): number {
   let best: number = -1;
   for (const [index, row] of rows.entries()) {
-    if (row.n === 0 || row.side !== note.side || row.text.slice(1) !== note.quote) continue;
-    if (best < 0 || Math.abs(row.n - note.n) < Math.abs(rows[best].n - note.n)) best = index;
+    if (row.lineNumber === 0 || row.side !== note.side || row.text.slice(1) !== note.quote)
+      continue;
+    if (
+      best < 0 ||
+      Math.abs(row.lineNumber - note.lineNumber) < Math.abs(rows[best].lineNumber - note.lineNumber)
+    )
+      best = index;
   }
   return best;
 }
@@ -102,7 +108,9 @@ export function follow(notes: readonly LineNote[], file: string, rows: readonly 
   return notes.map((note: LineNote): LineNote => {
     if (note.file !== file) return note;
     const best: number = nearestRow(note, rows);
-    return best < 0 ? { ...note, gone: true } : { ...note, n: rows[best].n, at: best, gone: false };
+    return best < 0
+      ? { ...note, gone: true }
+      : { ...note, lineNumber: rows[best].lineNumber, rowIndex: best, gone: false };
   });
 }
 
@@ -111,14 +119,15 @@ export function inOrder(notes: readonly LineNote[], files: readonly string[]): L
     files.includes(note.file) ? files.indexOf(note.file) : files.length;
   return [...notes].sort(
     (left: LineNote, right: LineNote): number =>
-      fileRank(left) - fileRank(right) || left.at - right.at,
+      fileRank(left) - fileRank(right) || left.rowIndex - right.rowIndex,
   );
 }
 
 const MAX_QUOTED_CHARS: number = 200;
 
 function noteText(note: LineNote, index: number): string {
-  const line: string = note.side === "old" ? `the removed line ${note.n}` : `line ${note.n}`;
+  const line: string =
+    note.side === "old" ? `the removed line ${note.lineNumber}` : `line ${note.lineNumber}`;
   const quote: string = note.quote.trim().slice(0, MAX_QUOTED_CHARS);
   return [
     `${index + 1}. ${note.file}, ${line}`,

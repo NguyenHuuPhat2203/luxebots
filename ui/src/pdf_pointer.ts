@@ -33,7 +33,7 @@ export function pointOnPage(
   const size = sizes[i];
   const x = (pointer.clientX - corner.left - pageLeft(size)) / scale;
   const y = (down - tops[i]) / scale;
-  const isOnPage = x >= 0 && x <= size.w && y >= 0 && y <= size.h;
+  const isOnPage = x >= 0 && x <= size.width && y >= 0 && y <= size.height;
   return { page: i + 1, x, y, isOnPage };
 }
 
@@ -44,26 +44,27 @@ export function boxBetween(
 ): Box {
   let endY = end.y;
   if (end.page < from.page) endY = 0;
-  if (end.page > from.page) endY = size.h;
+  if (end.page > from.page) endY = size.height;
   const x = Math.max(0, Math.min(from.x, end.x));
   const y = Math.max(0, Math.min(from.y, endY));
   return {
     x,
     y,
-    w: Math.min(size.w, Math.max(from.x, end.x)) - x,
-    h: Math.min(size.h, Math.max(from.y, endY)) - y,
+    width: Math.min(size.width, Math.max(from.x, end.x)) - x,
+    height: Math.min(size.height, Math.max(from.y, endY)) - y,
   };
 }
 
-export const isTooSmall = (box: Box): boolean => box.w < MIN_BOX_POINTS || box.h < MIN_BOX_POINTS;
+export const isTooSmall = (box: Box): boolean =>
+  box.width < MIN_BOX_POINTS || box.height < MIN_BOX_POINTS;
 
 export function boxTarget(pick: BoxPick, sheet: Sheet | undefined): PdfQuestionTarget {
   const { page, box } = pick;
   const inside = (sheet?.words ?? []).filter((word) => {
-    const middleX = word.x + word.w / 2;
-    const middleY = word.y + word.h / 2;
-    const isAcross = middleX > box.x && middleX < box.x + box.w;
-    return isAcross && middleY > box.y && middleY < box.y + box.h;
+    const middleX = word.x + word.width / 2;
+    const middleY = word.y + word.height / 2;
+    const isAcross = middleX > box.x && middleX < box.x + box.width;
+    return isAcross && middleY > box.y && middleY < box.y + box.height;
   });
   const text = inside.map((word) => word.text).join(" ");
   const label = "Marked area";
@@ -77,8 +78,8 @@ export function samePick(one: PdfSelection | null, other: PdfSelection | null): 
       "from" in other &&
       one.from.page === other.from.page &&
       one.from.i === other.from.i &&
-      one.to.page === other.to.page &&
-      one.to.i === other.to.i
+      one.end.page === other.end.page &&
+      one.end.i === other.end.i
     );
   return "part" in other && one.page === other.page && one.part === other.part;
 }

@@ -57,7 +57,7 @@ function rangeOf(args: Record<string, unknown>, now: () => number): Range | { er
 }
 
 function hitLines(hit: Hit): string[] {
-  const date: Date | null = hit.at === null ? null : new Date(hit.at * 1000);
+  const date: Date | null = hit.sentAt === null ? null : new Date(hit.sentAt * 1000);
   const when: string = date === null ? "" : ` · ${isoDate(date)} ${hourMinute(date)}`;
   const title: string = hit.title.replace(/\s+/g, " ").replace(/"/g, "'");
   return [

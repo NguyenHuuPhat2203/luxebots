@@ -41,7 +41,7 @@ export type Feed = {
   channels: ChannelLines;
   notes: (ChannelMessage & BellItem)[];
   rate: RateLimit | null;
-  me: ProjectAccess | null;
+  access: ProjectAccess | null;
   chats: ChatListing[];
   connections: Connections | null;
   checkJobs: JobsByKey[string][];
@@ -112,7 +112,7 @@ function useTranscript(): Transcript {
 
 type ServerLists = Omit<
   Feed,
-  "channels" | "notes" | "subscribe" | "load" | "notify" | "rate" | "me" | "ready"
+  "channels" | "notes" | "subscribe" | "load" | "notify" | "rate" | "access" | "ready"
 >;
 
 type ListSources = {
@@ -186,7 +186,7 @@ export function useFeed(status: StatusBody | null, onProject: (project: string) 
     resync,
   });
   return useMemo(
-    () => ({ ...lists, me: identity, subscribe, load, notify, channels, notes, rate, ready }),
+    () => ({ ...lists, access: identity, subscribe, load, notify, channels, notes, rate, ready }),
     [lists, identity, subscribe, load, notify, channels, notes, rate, ready],
   );
 }

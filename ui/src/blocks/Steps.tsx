@@ -6,10 +6,10 @@ import { useAnyExpanded } from "./expansion.tsx";
 import { ReadGroupView } from "./ReadBlock.tsx";
 import ThoughtView from "./Thought.tsx";
 
-type Step = FoldedCalls["of"][number];
+type Step = FoldedCalls["members"][number];
 
 const keysOf = (steps: FoldedCalls): string[] =>
-  steps.of.flatMap((step: Step) =>
+  steps.members.flatMap((step: Step) =>
     step.type === "reads" ? step.blocks.map((block) => block.key) : [step.key],
   );
 
@@ -29,8 +29,8 @@ function StepsView({ steps, live: isLive }: StepsViewProps): ReactNode {
   const [chosenByHuman, setChosenByHuman] = useState<boolean | null>(null);
   const isOpenedOutside = useAnyExpanded(keysOf(steps));
   const open = chosenByHuman ?? isOpenedOutside;
-  const stillShown = isLive ? steps.of.slice(-1) : [];
-  const shown = open ? steps.of : stillShown;
+  const stillShown = isLive ? steps.members.slice(-1) : [];
+  const shown = open ? steps.members : stillShown;
   return (
     <div className="steps-line" data-row={steps.row}>
       <button type="button" aria-expanded={open} onClick={() => setChosenByHuman(!open)}>
@@ -60,7 +60,9 @@ function sameStep(previous: Step, next: Step): boolean {
 
 const sameSteps = (previous: StepsViewProps, next: StepsViewProps): boolean =>
   previous.live === next.live &&
-  previous.steps.of.length === next.steps.of.length &&
-  previous.steps.of.every((step: Step, index: number) => sameStep(step, next.steps.of[index]));
+  previous.steps.members.length === next.steps.members.length &&
+  previous.steps.members.every((step: Step, index: number) =>
+    sameStep(step, next.steps.members[index]),
+  );
 
 export default memo(StepsView, sameSteps);

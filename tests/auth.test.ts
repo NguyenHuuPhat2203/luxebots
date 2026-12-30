@@ -23,7 +23,7 @@ function alive(pid: number): boolean {
 async function runStopsACliThatOutlivesItsTimeLimit(): Promise<void> {
   const pidFile = path.join(temporaryFolder(), "pid");
   const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
-  const cli = fakeCli({ js: script });
+  const cli = fakeCli({ script });
   const claudeAuth = cli.auth(path.join(temporaryFolder(), "claude"), { cliTimeoutMs: 1500 });
   await assert.rejects(claudeAuth.status(), (e) => (e as Error).name === "TimeoutError");
   if (existsSync(pidFile)) {
@@ -82,7 +82,7 @@ else {
     }
   }, 20);
 }`;
-  const claudeAuth = fakeCli({ js: script }).auth(path.join(dir, "claude"));
+  const claudeAuth = fakeCli({ script }).auth(path.join(dir, "claude"));
   const stale = claudeAuth.loggedIn();
   await eventually("the first ask's start", () => existsSync(started), 10_000);
   claudeAuth.dropApiKey();
@@ -112,7 +112,7 @@ async function setApiKeyThrowsWhenTheSubscriptionLogoutFailsAndWritesNoKey(): Pr
 }
 
 async function theCliExitCodeAndOutputReachTheErrorOfAFailedLogout(): Promise<void> {
-  const cli = fakeCli({ js: "console.log('nope'); console.error('sorry'); process.exit(3)" });
+  const cli = fakeCli({ script: "console.log('nope'); console.error('sorry'); process.exit(3)" });
   const dir = temporaryFolder();
   const claudeAuth = cli.auth(path.join(dir, "claude"));
   await assert.rejects(claudeAuth.setApiKey("sk-ant-good"), /exited with code 3: nope/);

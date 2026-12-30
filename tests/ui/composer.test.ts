@@ -26,11 +26,15 @@ test("test_history_the_at_list_and_a_draft_are_read_around_the_caret", () => {
   function historyWalksBackToOlderAndForwardToTheEmptyInput(): void {
     const history = ["one", "two", "three"];
     let step = stepHistory(history, history.length, -1);
-    assert.deepEqual(step, { at: 2, text: "three" });
-    step = stepHistory(history, step?.at ?? -1, -1);
-    assert.deepEqual(step, { at: 1, text: "two" });
+    assert.deepEqual(step, { position: 2, text: "three" });
+    step = stepHistory(history, step?.position ?? -1, -1);
+    assert.deepEqual(step, { position: 1, text: "two" });
     assert.deepEqual(stepHistory(history, 0, -1), null, "oldest: nowhere to go");
-    assert.deepEqual(stepHistory(history, 2, 1), { at: 3, text: "" }, "back to the empty input");
+    assert.deepEqual(
+      stepHistory(history, 2, 1),
+      { position: 3, text: "" },
+      "back to the empty input",
+    );
     assert.equal(stepHistory(history, 3, 1), null);
     assert.equal(stepHistory([], 0, -1), null);
   }
@@ -85,13 +89,13 @@ test("test_history_the_at_list_and_a_draft_are_read_around_the_caret", () => {
   aNewMessageJoinsWhatIsTypedAfterABlankLineAndEveryKeyOfTheSheetIsListed();
   assert.deepEqual(
     stepHistory(["only"], 1, -1),
-    { at: 0, text: "only" },
+    { position: 0, text: "only" },
     "history: one line walks both ways, a place outside the list goes nowhere useful",
   );
   assert.equal(stepHistory(["only"], 0, -1), null);
-  assert.deepEqual(stepHistory(["only"], 0, 1), { at: 1, text: "" });
+  assert.deepEqual(stepHistory(["only"], 0, 1), { position: 1, text: "" });
   assert.equal(stepHistory(["only"], 5, 1), null);
-  assert.deepEqual(stepHistory(["Tiếng Việt"], 1, -1), { at: 0, text: "Tiếng Việt" });
+  assert.deepEqual(stepHistory(["Tiếng Việt"], 1, -1), { position: 0, text: "Tiếng Việt" });
   const AT_WORDS: [string, number, ReturnType<typeof atWord>][] = [
     ["", 0, null],
     ["@a", 0, null],

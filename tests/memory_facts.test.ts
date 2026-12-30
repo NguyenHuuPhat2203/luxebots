@@ -84,7 +84,7 @@ test("test_retirements_are_cleared_or_handed_to_the_human", () => {
     kind: "project" as const,
     source: "inferred" as const,
     role: "r",
-    at: 1,
+    writtenAt: 1,
     state: "kept" as const,
     confirmed: false,
   };
@@ -95,7 +95,7 @@ test("test_retirements_are_cleared_or_handed_to_the_human", () => {
     writesWaitForGate: true,
   });
   const requested = (): unknown => store.getRequired("SELECT retiring FROM fact").retiring;
-  facts.close(who, { fact: id, why: "moved", replacedBy: null, at: 5 });
+  facts.close(who, { fact: id, why: "moved", replacedBy: null, retiredAt: 5 });
   const [waiting] = facts.retireRequests(FEATURE_A, "t1");
   assert.deepEqual(facts.unowned(), []);
   facts.releaseRequest(waiting);
@@ -111,7 +111,7 @@ test("test_retirements_are_cleared_or_handed_to_the_human", () => {
   );
   assert.equal(facts.declineRetirement(id), true);
   assert.equal(facts.declineRetirement(id), false);
-  facts.close(who, { fact: id, why: "moved", replacedBy: null, at: 5 });
+  facts.close(who, { fact: id, why: "moved", replacedBy: null, retiredAt: 5 });
   facts.clearRequests(FEATURE_B);
   assert.notEqual(requested(), null);
   facts.clearRequests(FEATURE_A);
@@ -173,7 +173,7 @@ test("test_facts_are_hashed_keyed_and_a_skill_saved_again_replaces_its_old_fact"
     text: "t",
     kind: "project" as const,
     role: "r",
-    at: 1,
+    writtenAt: 1,
     state: "kept" as const,
     confirmed: false,
   };
@@ -203,7 +203,7 @@ test("test_facts_are_hashed_keyed_and_a_skill_saved_again_replaces_its_old_fact"
       kind: "decision" as const,
       source: "decided" as const,
       role: "human",
-      at: 1,
+      writtenAt: 1,
       state: "kept" as const,
       confirmed: true,
     };

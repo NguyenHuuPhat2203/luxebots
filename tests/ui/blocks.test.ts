@@ -257,8 +257,8 @@ test("test_thinking_is_a_thought_apart_from_the_words_and_rows_point_at_their_bl
     );
     assert.deepEqual(kinds(out), ["human", "thought", "thought", "thought", "text"]);
     const [, live, done, redacted] = out as Extract<Entry, { type: "thought" }>[];
-    assert.ok(live.live && !live.redacted && live.ms === null);
-    assert.ok(!done.live && done.ms === 2400 && done.text === "t");
+    assert.ok(live.live && !live.redacted && live.durationMs === null);
+    assert.ok(!done.live && done.durationMs === 2400 && done.text === "t");
     assert.ok(redacted.redacted);
   }
   thinkingIsAThoughtAndStaysApartFromTheWords();
@@ -291,7 +291,7 @@ test("test_thinking_is_a_thought_apart_from_the_words_and_rows_point_at_their_bl
     );
     const index = entryIndexByRowId(grouped);
     assert.deepEqual(index.get(firstResult.id as number), {
-      at: firstRead.id as number,
+      rowId: firstRead.id as number,
       keys: ["a", "b"],
     });
     assert.deepEqual(index.get(secondRead.id as number)?.keys, ["a", "b"]);
@@ -353,7 +353,7 @@ test("test_a_block_a_group_or_a_thought_draws_again_only_when_what_it_shows_chan
       row: toolUse("Bash", "t") as never,
       text,
       live,
-      ms: null,
+      durationMs: null,
       redacted: false,
     });
     const row = toolUse("Bash", "t") as never;
@@ -540,18 +540,18 @@ test("test_durations_ranges_and_meters_read_short", () => {
   assert.equal(formatDuration(62_000), "1m02s");
   assert.equal(formatDuration(3_600_000), "60m00s");
   assert.equal(formatDuration(-5), "0ms");
-  assert.deepEqual(readRange({}, { fromLine: 437, lines: 12 }), { from: 437, to: 448 });
-  assert.deepEqual(readRange({ offset: 10, limit: 5 }, {}), { from: 10, to: 14 });
-  assert.deepEqual(readRange({ limit: 5 }, {}), { from: 1, to: 5 });
-  assert.deepEqual(readRange({ offset: 10 }, {}), { from: 10, to: undefined });
+  assert.deepEqual(readRange({}, { fromLine: 437, lines: 12 }), { from: 437, until: 448 });
+  assert.deepEqual(readRange({ offset: 10, limit: 5 }, {}), { from: 10, until: 14 });
+  assert.deepEqual(readRange({ limit: 5 }, {}), { from: 1, until: 5 });
+  assert.deepEqual(readRange({ offset: 10 }, {}), { from: 10, until: undefined });
   assert.deepEqual(readRange({}, {}), {});
-  assert.equal(rangeLabel({ from: 437, to: 448 }), ":437-448");
+  assert.equal(rangeLabel({ from: 437, until: 448 }), ":437-448");
   assert.equal(rangeLabel({ from: 10 }), ":10-");
   assert.equal(rangeLabel({}), "");
-  assert.deepEqual(meterBar(6, 12), { on: "██████", off: "░░░░░░" });
-  assert.deepEqual(meterBar(0, 10), { on: "", off: "░░░░░░░░░░░░" });
+  assert.deepEqual(meterBar(6, 12), { filled: "██████", empty: "░░░░░░" });
+  assert.deepEqual(meterBar(0, 10), { filled: "", empty: "░░░░░░░░░░░░" });
   assert.equal(meterBar(5, null), null, "an empty bar would read as 0 %");
-  assert.deepEqual(meterBar(20, 10), { on: "████████████", off: "" });
+  assert.deepEqual(meterBar(20, 10), { filled: "████████████", empty: "" });
   assert.equal(meterCount({ label: "tests passed", done: 11, total: null }), "11");
   assert.equal(meterCount({ label: "tests passed", done: 11, total: 40 }), "11/40");
   const DURS: [number, string][] = [
@@ -570,19 +570,19 @@ test("test_durations_ranges_and_meters_read_short", () => {
     readRange({ offset: 3 }, { fromLine: 9, lines: 0 }),
     {
       from: 3,
-      to: undefined,
+      until: undefined,
     },
     "a result that names no line count falls back to the call, and a zero count is no range",
   );
   assert.deepEqual(readRange({ offset: "3", limit: "9" }, {}), {}, "a string is no number");
-  assert.deepEqual(readRange({ limit: 0 }, {}), { from: 1, to: 0 });
+  assert.deepEqual(readRange({ limit: 0 }, {}), { from: 1, until: 0 });
   assert.deepEqual(
     meterBar(5, 0),
-    { on: "", off: "░░░░░░░░░░░░" },
+    { filled: "", empty: "░░░░░░░░░░░░" },
     "a bar over a total of zero is empty, and a negative count never draws below it",
   );
-  assert.deepEqual(meterBar(-3, 10), { on: "", off: "░░░░░░░░░░░░" });
-  assert.deepEqual(meterBar(1, 2, 4), { on: "██", off: "░░" });
+  assert.deepEqual(meterBar(-3, 10), { filled: "", empty: "░░░░░░░░░░░░" });
+  assert.deepEqual(meterBar(1, 2, 4), { filled: "██", empty: "░░" });
 });
 
 test("test_paths_targets_partial_input_and_spoken_text_read_plainly", () => {
@@ -728,7 +728,10 @@ test("test_what_an_agent_did_between_two_things_it_said_is_one_line_that_counts_
     ],
     "a file counts once, a kept todo list does not count, and another agent's steps make a line of their own",
   );
-  assert.equal(steps[0].row, steps[0].of[0].type === "thought" ? steps[0].of[0].row.id : -1);
+  assert.equal(
+    steps[0].row,
+    steps[0].members[0].type === "thought" ? steps[0].members[0].row.id : -1,
+  );
   const thought = foldSteps(entriesOf(items.slice(0, 2), false))[1] as FoldedCalls;
   assert.equal(stepsText(thought), "Thought");
   const crew = foldSteps(

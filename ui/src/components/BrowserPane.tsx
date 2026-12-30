@@ -238,13 +238,13 @@ function NoteItem({ note, onText, onDrop, onSend }: NoteItemProps): ReactNode {
   }, []);
   return (
     <li>
-      <b className="canvas-pin">{note.n}</b>
+      <b className="canvas-pin">{note.number}</b>
       <div>
         <small title={note.selector}>{note.what}</small>
         <textarea
           ref={field}
           rows={1}
-          aria-label={`Note ${note.n}, on ${note.what}`}
+          aria-label={`Note ${note.number}, on ${note.what}`}
           placeholder="What should change here?"
           value={note.text}
           onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => onText(event.target.value)}
@@ -256,8 +256,8 @@ function NoteItem({ note, onText, onDrop, onSend }: NoteItemProps): ReactNode {
       <button
         type="button"
         className="icon-button"
-        title={`Delete note ${note.n}`}
-        aria-label={`Delete note ${note.n}`}
+        title={`Delete note ${note.number}`}
+        aria-label={`Delete note ${note.number}`}
         onClick={onDrop}
       >
         <Icon name="x" />

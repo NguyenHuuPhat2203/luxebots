@@ -78,7 +78,7 @@ function rejected(memory: Memory, fid = FEATURE_A, decisionNumber = 0): void {
       gate: "change",
       task: "api",
       approved: false,
-      by: "human",
+      decidedBy: "human",
       reason: "do not call the API in the loop",
     },
     ["src/api.py"],
@@ -107,13 +107,13 @@ test("test_decisions_are_recalled_from_their_files_once_and_search_ignores_accen
     memory.harness.recordDecision(
       FEATURE_A,
       0,
-      { gate: "change", task: "api", approved: true, by: "human", reason: "" },
+      { gate: "change", task: "api", approved: true, decidedBy: "human", reason: "" },
       ["src/api.py"],
     );
     memory.harness.recordDecision(
       FEATURE_A,
       1,
-      { gate: "change", task: "api", approved: true, by: "checks", reason: "checks passed" },
+      { gate: "change", task: "api", approved: true, decidedBy: "checks", reason: "checks passed" },
       ["src/api.py"],
     );
     assert.equal(memory.agents.recall(DEVELOPER, { about: [FEATURE_A] }), NOTHING_RECALLED);
@@ -129,7 +129,13 @@ test("test_decisions_are_recalled_from_their_files_once_and_search_ignores_accen
     memory.harness.recordDecision(
       FEATURE_A,
       0,
-      { gate: "spec", task: null, approved: false, by: "human", reason: "thiếu font tiếng Việt" },
+      {
+        gate: "spec",
+        task: null,
+        approved: false,
+        decidedBy: "human",
+        reason: "thiếu font tiếng Việt",
+      },
       [],
     );
     assert.ok(
@@ -430,7 +436,7 @@ test("test_a_brief_leads_with_rejections_and_keeps_a_strangers_text_on_one_line"
       gate: "spec",
       task: null,
       approved: false,
-      by: "human",
+      decidedBy: "human",
       reason: "this feature's own rejection",
     },
     [],
@@ -510,7 +516,7 @@ test("test_a_brief_leads_with_rejections_and_keeps_a_strangers_text_on_one_line"
     memory.harness.recordDecision(
       FEATURE_B,
       0,
-      { gate: "change", task: null, approved: true, by: "human", reason: "fine" },
+      { gate: "change", task: null, approved: true, decidedBy: "human", reason: "fine" },
       ["src/api.py"],
     );
     second(memory, (database) => database.exec("ALTER TABLE fact DROP COLUMN verdict"));

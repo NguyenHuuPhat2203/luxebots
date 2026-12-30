@@ -16,9 +16,9 @@ function RoleTag({ role }: { role: string }): ReactNode {
   return <span className={`role role-${role}`}>{role}</span>;
 }
 
-type SpeakerProps = { role: string; at?: number };
+type SpeakerProps = { role: string; sentAt?: number };
 
-function SpeakerView({ role, at: startedAt }: SpeakerProps): ReactNode {
+function SpeakerView({ role, sentAt: startedAt }: SpeakerProps): ReactNode {
   return (
     <div className="speaker">
       <Face name={role} size={SPEAKER_FACE_PX} />

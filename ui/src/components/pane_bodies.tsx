@@ -83,7 +83,7 @@ function gitBody(app: AppModel): ReactNode {
   return (
     <Later box="git">
       <GitPane
-        key={workspace.feed.me?.project ?? ""}
+        key={workspace.feed.access?.project ?? ""}
         folder={workspace.hasFiles}
         subscribe={workspace.feed.subscribe}
         titles={app.titles}

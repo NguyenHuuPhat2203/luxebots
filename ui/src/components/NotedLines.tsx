@@ -31,9 +31,9 @@ function notesByLine(notes: readonly LineNote[], file: string): Map<string, Numb
 export default function NotedLines(props: NotedLinesProps): ReactNode {
   const { file, rows, notes, onNote, onText, onDrop, onSend } = props;
   const noted = notesByLine(notes, file);
-  const firstLine = rows.findIndex((row) => row.n > 0);
+  const firstLine = rows.findIndex((row) => row.lineNumber > 0);
   return rows.map((row, index) => {
-    const found = row.n > 0 ? noted.get(spotOf(row)) : undefined;
+    const found = row.lineNumber > 0 ? noted.get(spotOf(row)) : undefined;
     return (
       <Fragment key={index}>
         <Line
@@ -46,7 +46,7 @@ export default function NotedLines(props: NotedLinesProps): ReactNode {
         {found && (
           <NoteEditor
             numbered={found}
-            line={row.n}
+            line={row.lineNumber}
             onText={onText}
             onDrop={onDrop}
             onSend={onSend}
@@ -117,7 +117,7 @@ function walkLines(event: ReactKeyboardEvent<HTMLButtonElement>): void {
 }
 
 function NumberedLine({ row, rowIndex, first, noteNumber, onNote }: LineProps): ReactNode {
-  if (row.n === 0) return <div className="code-line diff-hunk">{row.text}</div>;
+  if (row.lineNumber === 0) return <div className="code-line diff-hunk">{row.text}</div>;
   return (
     <div
       className={`code-line diff-${row.kind}`}
@@ -128,12 +128,14 @@ function NumberedLine({ row, rowIndex, first, noteNumber, onNote }: LineProps): 
       <button
         type="button"
         className={noteNumber ? "line-number pin" : "line-number"}
-        data-n={row.n}
+        data-n={row.lineNumber}
         tabIndex={first ? 0 : -1}
         onKeyDown={walkLines}
-        aria-label={noteNumber ? `Go to note ${noteNumber}` : `Write a note on line ${row.n}`}
+        aria-label={
+          noteNumber ? `Go to note ${noteNumber}` : `Write a note on line ${row.lineNumber}`
+        }
       >
-        {noteNumber || row.n}
+        {noteNumber || row.lineNumber}
       </button>
       {row.text}
     </div>

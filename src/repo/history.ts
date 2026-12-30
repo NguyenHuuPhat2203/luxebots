@@ -75,7 +75,7 @@ function refOfLine(line: string): FolderRef | null {
     name,
     kind,
     id: type === "commit" ? id : peeled,
-    at: Number(createdAt),
+    committedAt: Number(createdAt),
     ...upstreamOf(follows, track),
     folder,
   };
@@ -103,7 +103,7 @@ function commitOfChunk(chunk: string): GitCommit {
     parents: parents.split(" ").filter(Boolean),
     subject: subject.replace(/\n$/, ""),
     author,
-    at: Number(createdAt),
+    committedAt: Number(createdAt),
   };
 }
 

@@ -35,14 +35,14 @@ const hub = (command: Hub["command"] = async () => {}): Hub => ({
 
 interface BotFileFixture {
   file: string;
-  told: { n: number };
+  told: { count: number };
   bot: BotFile<number>;
 }
 
 function botFile(): BotFileFixture {
   const file = path.join(temporaryFolder(), "bot.json");
-  const told = { n: 0 };
-  return { file, told, bot: new BotFile<number>(file, () => told.n++) };
+  const told = { count: 0 };
+  return { file, told, bot: new BotFile<number>(file, () => told.count++) };
 }
 
 const saved = (file: string): Record<string, unknown> => JSON.parse(readFileSync(file, "utf-8"));
@@ -95,10 +95,10 @@ test("test_the_bridge_commands_say_the_steps_the_owner_the_one_token_word_and_th
   }
   assert.ok((await one.command("token a")).startsWith("connected as"));
 
-  const told = { n: 0 };
+  const told = { count: 0 };
   const bridge = new NullBridge({
     root: temporaryFolder(),
-    hub: { ...hub(), changed: () => told.n++ },
+    hub: { ...hub(), changed: () => told.count++ },
   });
   assert.equal(
     bridge.status().owner,
@@ -165,7 +165,7 @@ test("test_a_stranger_is_asked_once_a_request_survives_a_restart_and_the_last_tw
   const { file, told, bot } = botFile();
   assert.equal(bot.admitOrRequest(5, "Eve", "  hello  ", "fake:5"), "asked");
   assert.equal(bot.admitOrRequest(5, "Eve", "again", "fake:5"), "quiet");
-  assert.equal(told.n, 1);
+  assert.equal(told.count, 1);
   assert.deepEqual(
     bot.requests.map((r) => [r.id, r.name, r.text, r.chat]),
     [["5", "Eve", "hello", "fake:5"]],
@@ -295,7 +295,7 @@ test("test_one_account_is_the_owner_it_is_allowed_too_and_a_dm_binding_and_a_map
     { "fake:D1": "5" },
     "a DM binding is kept in the file and read back after a restart",
   );
-  assert.equal(dms.told.n, 0, "the web card shows no chats");
+  assert.equal(dms.told.count, 0, "the web card shows no chats");
   assert.deepEqual(new BotFile<number>(dms.file, () => {}).chats, { "fake:D1": "5" });
   assert.deepEqual(
     new BotFile<number>(path.join(temporaryFolder(), "none.json"), () => {}).chats,
@@ -612,7 +612,7 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
     taskId: null,
   };
   const withSlip = Object.assign(whole.outboxOf("c"), {
-    slips: [{ project, ask: ask }] as ChatOutbox["slips"],
+    slips: [{ project, ask }] as ChatOutbox["slips"],
   });
   await whole.flush("c", withSlip);
   assert.equal(whole.slipped.length, 1);

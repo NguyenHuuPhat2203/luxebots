@@ -124,7 +124,7 @@ function startJobs(completion: Completion, start: TurnStart): StartedJobs {
     kit,
     editorContext: editorContext(completion.messages),
     images: images(completion.messages),
-    at: completion.created,
+    typedAt: completion.created,
   });
   if (!sent.told) jobs.push(sent.turn);
   return { queue, jobs };
@@ -150,9 +150,8 @@ export class EditorEndpoint {
 
   private lend(conversation: EditorConversation, tools: readonly ToolDef[]): Toolkit | null {
     const { bridge, note } = conversation;
-    if (!this.host.projects.remote)
-      return toolkitFor({ relay: bridge, tools: tools, mode: this.mode });
-    const kit: Toolkit | null = toolkitFor({ relay: bridge, tools: tools, mode: "mcp" });
+    if (!this.host.projects.remote) return toolkitFor({ relay: bridge, tools, mode: this.mode });
+    const kit: Toolkit | null = toolkitFor({ relay: bridge, tools, mode: "mcp" });
     if (kit === null || kit === ASK_MODE_TOOLKIT) return NO_TOOLS;
     return new Toolkit(kit.functions, kit.replacements, { readonly: kit.lendsNoWriters, note });
   }

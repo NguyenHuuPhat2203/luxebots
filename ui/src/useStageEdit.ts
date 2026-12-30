@@ -45,7 +45,7 @@ function chartEditOf({ content, tools }: StageArguments): ChartEdit | undefined 
   return {
     pen: isPen(tool) ? tool : null,
     onSpec: edits.put,
-    onPart: (part: ChartPart, sides: Sides): void => setOpenPart({ k: "chart", part, at: sides }),
+    onPart: (part: ChartPart, sides: Sides): void => setOpenPart({ kind: "chart", part, sides }),
     onDrawn: (): void => {
       if (tool !== "pen") setTool(null);
     },
@@ -56,7 +56,7 @@ function pickBox(wiring: Wiring, box: string, sides: Sides): void {
   const { content, tools, putFlow, newBox } = wiring;
   const { tool, setTool, setOpenPart, joinFrom, setJoinFrom } = tools;
   if (tool === "box") newBox(box, sides);
-  else if (tool !== "join") setOpenPart({ k: "flow", part: { k: "node", id: box }, at: sides });
+  else if (tool !== "join") setOpenPart({ kind: "flow", part: { kind: "node", id: box }, sides });
   else if (joinFrom === null) setJoinFrom(box);
   else {
     if (content.flow && joinFrom !== box) putFlow(joined(content.flow, joinFrom, box));
@@ -69,7 +69,7 @@ function pickPart(wiring: Wiring, name: string, sides: Sides): void {
   const { content, tools } = wiring;
   const { kind, id } = parsePartName(name);
   if (kind === "mark") {
-    tools.setOpenPart({ k: "drawn", i: Number(id), at: sides });
+    tools.setOpenPart({ kind: "drawn", i: Number(id), sides });
     return;
   }
   const arrows = content.drawing.drawn?.arrows;
@@ -80,14 +80,14 @@ function pickPart(wiring: Wiring, name: string, sides: Sides): void {
   }
   const edge = edgeOfArrow(content.flow, arrows, id);
   if (edge >= 0 && tools.tool === null)
-    tools.setOpenPart({ k: "flow", part: { k: "edge", i: edge }, at: sides });
+    tools.setOpenPart({ kind: "flow", part: { kind: "edge", i: edge }, sides });
 }
 
 function selectedNameOf({ content, tools }: StageArguments): string | null {
   const { openPart, joinFrom } = tools;
   if (joinFrom !== null) return boxName(joinFrom);
-  if (openPart?.k === "drawn") return markName(openPart.i);
-  if (openPart?.k !== "flow") return null;
+  if (openPart?.kind === "drawn") return markName(openPart.i);
+  if (openPart?.kind !== "flow") return null;
   return flowPartName(openPart.part, content.flow, content.drawing.drawn?.arrows);
 }
 
@@ -96,7 +96,7 @@ function stageEditOf(wiring: Wiring): MarkEdit | undefined {
   const { isEditable, marks, flow, drawing, words, edits } = content;
   const { tool, setTool } = tools;
   if (!isEditable) return undefined;
-  const isDrawnFromWords = flow !== null && drawing.of === words;
+  const isDrawnFromWords = flow !== null && drawing.source === words;
   return {
     pen: figure.kind === "image" && isPen(tool) ? tool : null,
     marks,
@@ -105,7 +105,7 @@ function stageEditOf(wiring: Wiring): MarkEdit | undefined {
       if (tool !== "pen") setTool(null);
     },
     drawn: isDrawnFromWords ? drawing.drawn : null,
-    on: selectedNameOf(wiring),
+    selectedPart: selectedNameOf(wiring),
     onPart: (name: string, sides: Sides): void => pickPart(wiring, name, sides),
     onSpot:
       tool === "box"
@@ -131,7 +131,7 @@ export function useStageEdit(args: StageArguments): StageEdits {
     const { flow: next, id } = added(content.flow, after, NEW_BOX_TEXT);
     putFlow(next, `node ${id}`);
     tools.setTool(null);
-    tools.setOpenPart({ k: "flow", part: { k: "node", id }, at: sides });
+    tools.setOpenPart({ kind: "flow", part: { kind: "node", id }, sides });
   };
   const wiring: Wiring = { ...args, putFlow, newBox };
   return { chartEdit: chartEditOf(args), stageEdit: stageEditOf(wiring), putFlow };

@@ -89,8 +89,8 @@ test("test_a_picture_zooms_about_the_pointer_and_never_leaves_its_box", () => {
 
 test("test_the_notes_say_where_they_stand_and_a_shown_figure_stands_alone_in_the_chat", () => {
   const notes = [
-    { id: "a", at: { x: 0.254, y: 0.5 }, text: " Thicker line\n" },
-    { id: "b", at: null, text: "Add a legend" },
+    { id: "a", spot: { x: 0.254, y: 0.5 }, text: " Thicker line\n" },
+    { id: "b", spot: null, text: "Add a legend" },
   ];
   assert.equal(
     notesText(figure(1, "web:1", "out/loss.png"), 2, notes),
@@ -110,7 +110,7 @@ test("test_the_notes_say_where_they_stand_and_a_shown_figure_stands_alone_in_the
     notesText(
       { ...figure(1, "web:1", "sales.json"), script: "plot.py", data: ["sales.csv", "D:/fx.csv"] },
       1,
-      [{ id: "a", at: null, pick, text: "" }],
+      [{ id: "a", spot: null, pick, text: "" }],
       "explain",
     ),
     "Explain this in the figure sales.json, version 1:\n\n" +

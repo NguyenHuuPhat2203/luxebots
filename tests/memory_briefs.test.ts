@@ -39,14 +39,14 @@ test("test_a_chats_answers_are_briefed_to_the_next_agent_only_with_a_reason", ()
     chat: "web:1",
     change: 12,
     verdict: "rejected",
-    reason: reason,
+    reason,
     files: ["src/api.py", "../outside.py"],
   });
   memory.harness.chatAnswered({
     chat: "web:1",
     change: 12,
     verdict: "rejected",
-    reason: reason,
+    reason,
     files: ["src/api.py"],
   });
   const brief = memory.agents.briefFiles(new Caller("developer", { chat: "web:2" }), [
@@ -194,7 +194,13 @@ test("test_a_request_brief_ranks_decisions_and_a_check_retires_the_decisions_it_
     memory.harness.recordDecision(
       FEATURE_A,
       0,
-      { gate: "change", task: "api", approved: false, by: "human", reason: "console.log left" },
+      {
+        gate: "change",
+        task: "api",
+        approved: false,
+        decidedBy: "human",
+        reason: "console.log left",
+      },
       ["src/api.py"],
     );
     memory.harness.chatAnswered({

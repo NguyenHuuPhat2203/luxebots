@@ -102,7 +102,7 @@ function usePdfTab(props: PdfFileProps, host: HTMLDivElement | null): PdfTab {
   const { scrollToPage, tops, room } = viewport;
   const jumps = usePdfJumps({ pdf, host, tops, readingPosition, scrollToPage });
   const questions = usePdfQuestions({ talk, file, pdf, sizes, open, setOpen });
-  const isReady = pdf !== null && room.w !== 0;
+  const isReady = pdf !== null && room.width !== 0;
   const { threads } = questions;
   useWantedThread({ wantedSpot, isReady, threads, sizes, setOpen, scrollToPage });
   const search = usePdfSearch({ pdf, pageCount: sizes.length, scrollToPage });

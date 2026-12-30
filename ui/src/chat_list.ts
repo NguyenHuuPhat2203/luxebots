@@ -73,7 +73,7 @@ export type ChatRow = {
   id: string;
   name: string;
   source: string;
-  at: number;
+  updatedAt: number;
   running: boolean;
   waiting: boolean;
   who: string;
@@ -129,7 +129,7 @@ function chatRow(chat: ChatListing, grouping: ChatGrouping): ChatRow {
     id: chat.id,
     name: chatName(chat),
     source,
-    at: chat.updatedAt,
+    updatedAt: chat.updatedAt,
     running,
     waiting: !!standing?.waiting,
     who: standing?.who ?? DEVELOPER,
@@ -151,8 +151,8 @@ function dayStarts(now: number): DayStarts {
 function sectionKey(row: ChatRow, days: DayStarts): Section["key"] {
   if (row.waiting) return "need";
   if (row.running) return "running";
-  if (row.at >= days.today) return "today";
-  return row.at >= days.yesterday ? "yesterday" : "earlier";
+  if (row.updatedAt >= days.today) return "today";
+  return row.updatedAt >= days.yesterday ? "yesterday" : "earlier";
 }
 
 export function groupChats(grouping: ChatGrouping): { sections: Section[]; pinned: ChatRow[] } {
@@ -162,7 +162,7 @@ export function groupChats(grouping: ChatGrouping): { sections: Section[]; pinne
   const days: DayStarts = dayStarts(grouping.now);
   const bySection: Map<Section["key"], ChatRow[]> = new Map<Section["key"], ChatRow[]>();
   const pinned: ChatRow[] = [];
-  for (const row of rows.sort((left, right) => right.at - left.at)) {
+  for (const row of rows.sort((left, right) => right.updatedAt - left.updatedAt)) {
     if (row.id in PINNED) {
       pinned.push(row);
       continue;

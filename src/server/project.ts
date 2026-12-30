@@ -132,7 +132,7 @@ interface PublishOptions {
 
 interface HumanOptions {
   told?: boolean;
-  at?: number;
+  sentAt?: number;
   images?: readonly Attachment[];
   client?: string;
   seat?: Seat;
@@ -210,7 +210,7 @@ export class Channels extends Humans {
   }
 
   human(chat: string, text: string, options: HumanOptions = {}): void {
-    const { at: typedAt = unixNow() } = options;
+    const { sentAt: typedAt = unixNow() } = options;
     this.publish({ type: "human", channel: chat, text, at: typedAt, ...humanFields(options) });
   }
 
@@ -400,9 +400,9 @@ export function steer(
   project: Pick<Project, "lobby" | "steering" | "channels" | "queue" | "log">,
   chat: string,
   text: string,
-  options: SayOptions & { shown?: string; at?: number; about?: PdfSpot } = {},
+  options: SayOptions & { shown?: string; typedAt?: number; about?: PdfSpot } = {},
 ): SteerResult {
-  const { id = randomUUID(), shown = text, at: typedAt, about, ...say } = options;
+  const { id = randomUUID(), shown = text, typedAt, about, ...say } = options;
   const images: readonly Attachment[] = options.images ?? [];
   const asked: string = askedText(project.log, chat, text, about);
   const read: string = options.editorContext ? `${asked}\n\n${options.editorContext}` : asked;
@@ -414,7 +414,7 @@ export function steer(
     client: id,
     seat: options.seat,
     fork: isForkPoint,
-    at: typedAt,
+    sentAt: typedAt,
     about,
   });
   if (told) return { told };

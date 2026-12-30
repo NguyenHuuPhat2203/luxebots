@@ -24,7 +24,7 @@ const answering = (text: string, status: number = 200): typeof fetch =>
 
 interface MachineSetup {
   version: string | null;
-  to?: string;
+  updatesTo?: string;
   exit?: number;
   stable?: string;
 }
@@ -55,8 +55,8 @@ function machine(init: MachineSetup): Machine {
       options: Parameters<typeof runToEnd>[2],
     ): Promise<{ exitCode: number; output: string }> => {
       ran.push({ args, env: options.env ?? {} });
-      if (args[0] === "update" && init.to && !init.exit) {
-        version = init.to;
+      if (args[0] === "update" && init.updatesTo && !init.exit) {
+        version = init.updatesTo;
         writeFileSync(bin, "updated");
         utimesSync(bin, 5, 5);
       }
@@ -196,7 +196,7 @@ test("test_a_missing_or_old_claude_code_refuses_runs_with_what_to_do_and_a_recen
 });
 
 test("test_an_update_runs_only_when_asked_and_no_agent_works_with_the_owners_environment_and_says_what_changed", async () => {
-  const installed = machine({ version: "2.1.340", to: "2.1.352", stable: "2.1.352" });
+  const installed = machine({ version: "2.1.340", updatesTo: "2.1.352", stable: "2.1.352" });
   await installed.cli.view();
   await settled();
   assert.deepEqual(await installed.cli.view(), {
@@ -225,7 +225,7 @@ test("test_an_update_runs_only_when_asked_and_no_agent_works_with_the_owners_env
 });
 
 test("test_the_page_is_told_of_an_update_and_the_button_waits_until_no_agent_works", async () => {
-  const installed = machine({ version: "2.1.340", to: "2.1.352", stable: "2.1.352" });
+  const installed = machine({ version: "2.1.340", updatesTo: "2.1.352", stable: "2.1.352" });
   const auth = new ClaudeAuth(path.join(temporaryFolder(), "claude"), {
     cli: installed.cli,
     secrets: Secrets.inHome(temporaryFolder()),

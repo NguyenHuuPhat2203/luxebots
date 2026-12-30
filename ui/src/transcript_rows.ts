@@ -1,7 +1,7 @@
 import type { Entry, FoldedCalls } from "./blocks.ts";
 
 export type TranscriptLine = Entry | FoldedCalls;
-export type Speaking = { role: string; at?: number };
+export type Speaking = { role: string; sentAt?: number };
 export type PlannedRow = {
   key: string | number;
   line: TranscriptLine;
@@ -17,17 +17,17 @@ const SENTENCE_END: RegExp = /(?<=[.!?])\s|\n/;
 const MAX_TICK_CHARS: number = 120;
 
 function speakerOf(line: TranscriptLine): SpeakerChange {
-  if (line.type === "run") return { role: line.role, at: line.rows[0]?.at };
+  if (line.type === "run") return { role: line.role, sentAt: line.rows[0]?.at };
   switch (line.type) {
     case "steps":
-      return { role: line.role, at: line.at };
+      return { role: line.role, sentAt: line.startedAt };
     case "tasks":
-      return { role: line.blocks[0].row.role, at: line.blocks[0].at };
+      return { role: line.blocks[0].row.role, sentAt: line.blocks[0].startedAt };
     case "block":
-      return { role: line.row.role, at: line.at };
+      return { role: line.row.role, sentAt: line.startedAt };
     case "trace":
       return line.kind === "text" || (line.kind === "delta" && !line.tool)
-        ? { role: line.role, at: line.at }
+        ? { role: line.role, sentAt: line.at }
         : "keeps";
     case "reads":
     case "thought":

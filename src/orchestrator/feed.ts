@@ -66,7 +66,7 @@ export class MemoryFeed {
     harness.recordDecision(
       feature.id,
       index,
-      { gate, task: taskId, approved, by: answeredBy, reason },
+      { gate, task: taskId, approved, decidedBy: answeredBy, reason },
       files,
     );
     if (shouldSettle) {

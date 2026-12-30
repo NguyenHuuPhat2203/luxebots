@@ -49,12 +49,12 @@ const FRAME: Frame = {
   xref: "x",
   yref: "y",
   x: {
-    at: (pixel: number): number => pixel / 10,
+    valueAt: (pixel: number): number => pixel / 10,
     toPixel: (value: unknown): number => Number(value) * 10,
     log: false,
   },
   y: {
-    at: (pixel: number): number => (500 - pixel) / 10,
+    valueAt: (pixel: number): number => (500 - pixel) / 10,
     toPixel: (value: unknown): number => 500 - Number(value) * 10,
     log: false,
   },
@@ -225,7 +225,7 @@ test("test_a_mark_on_a_log_scale_or_a_time_axis_comes_back_where_it_was", () => 
   const time: Frame = {
     ...FRAME,
     x: {
-      at: (pixel: number): string =>
+      valueAt: (pixel: number): string =>
         new Date(pixel * 6e4).toISOString().slice(0, 19).replace("T", " "),
       toPixel: (value: unknown): number => Date.parse(`${String(value).replace(" ", "T")}Z`) / 6e4,
       log: false,

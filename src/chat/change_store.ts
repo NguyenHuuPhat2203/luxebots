@@ -20,7 +20,7 @@ export interface ChatChange {
   id: number;
   chat: string;
   state: ChangeState;
-  by: ChangeCloser | null;
+  closedBy: ChangeCloser | null;
   reason: string;
   openedAt: number;
   closedAt: number | null;
@@ -100,7 +100,7 @@ export class ChangeStore {
       id: Number(inserted.lastInsertRowid),
       chat,
       state: "open",
-      by: null,
+      closedBy: null,
       reason: "",
       openedAt: openedAtUnixS,
       closedAt: null,
@@ -116,7 +116,7 @@ export class ChangeStore {
   save(record: ChatChange): void {
     this.updateRecord.run(
       record.state,
-      record.by,
+      record.closedBy,
       record.reason,
       record.closedAt,
       JSON.stringify(record.files),
@@ -143,7 +143,7 @@ function changeOf(row: SqlRow): ChatChange {
     id: Number(row.id),
     chat: String(row.chat),
     state: stateOf(row.state),
-    by: row.closed_by === "human" || row.closed_by === "checks" ? row.closed_by : null,
+    closedBy: row.closed_by === "human" || row.closed_by === "checks" ? row.closed_by : null,
     reason: String(row.reason),
     openedAt: Number(row.opened_at),
     closedAt: row.closed_at === null ? null : Number(row.closed_at),

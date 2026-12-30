@@ -48,7 +48,7 @@ export type MarkEdit = {
   onMarks: (marks: FigureMark[], group?: string) => void;
   drawn: Pick<Drawn, "boxes" | "arrows"> | null;
   onPart: (part: string, sides: Sides) => void;
-  on: string | null;
+  selectedPart: string | null;
   onSpot: (() => void) | null;
 };
 
@@ -177,12 +177,12 @@ function Undrawn({ figure, why, onFix }: UndrawnProps): ReactNode {
 function NotePins({ notes, view }: { notes: readonly FigureNote[]; view: View }): ReactNode {
   return notes.map(
     (note: FigureNote, index: number): ReactNode =>
-      note.at && (
+      note.spot && (
         <button
           key={note.id}
           type="button"
           className="canvas-pin"
-          style={placeOf(note.at, view)}
+          style={placeOf(note.spot, view)}
           aria-label={`Go to note ${index + 1}`}
           onClick={(): void => document.getElementById(`${NOTE_ID_PREFIX}${note.id}`)?.focus()}
         >
@@ -217,7 +217,7 @@ function MarkLayer({ edit, preview, picture, style }: MarkLayerProps): ReactNode
     >
       {edit.drawn?.arrows.map(
         (arrow: Drawn["arrows"][number]): ReactNode => (
-          <Part key={arrow.name} name={`arrow:${arrow.name}`} selected={edit.on}>
+          <Part key={arrow.name} name={`arrow:${arrow.name}`} selected={edit.selectedPart}>
             <path className="near" d={arrow.path} />
             {arrow.label && <HitArea box={arrow.label} />}
           </Part>
@@ -225,14 +225,14 @@ function MarkLayer({ edit, preview, picture, style }: MarkLayerProps): ReactNode
       )}
       {edit.drawn?.boxes.map(
         (drawnBox: Drawn["boxes"][number]): ReactNode => (
-          <Part key={drawnBox.id} name={`box:${drawnBox.id}`} selected={edit.on}>
+          <Part key={drawnBox.id} name={`box:${drawnBox.id}`} selected={edit.selectedPart}>
             <HitArea box={drawnBox} />
           </Part>
         ),
       )}
       {marksShown(edit.marks, preview).map(
         (mark: FigureMark, index: number): ReactNode => (
-          <Part key={index} name={`mark:${index}`} selected={edit.on}>
+          <Part key={index} name={`mark:${index}`} selected={edit.selectedPart}>
             <DrawnMark mark={mark} picture={picture} />
           </Part>
         ),
@@ -257,8 +257,8 @@ function HitArea({ box }: { box: Box }): ReactNode {
       className="veil"
       x={box.x}
       y={box.y}
-      width={box.w}
-      height={box.h}
+      width={box.width}
+      height={box.height}
       rx={PART_CORNER_RADIUS}
     />
   );

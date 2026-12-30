@@ -26,7 +26,7 @@ type PdfPageProps = {
   words: string;
   currentHitIndex: number;
   onPin: (thread: string) => void;
-  onLink: (target: NonNullable<PageLink["to"]>) => void;
+  onLink: (target: NonNullable<PageLink["destination"]>) => void;
 };
 
 type PlacedPin = { pin: PagePin; x: number; y: number };
@@ -34,18 +34,18 @@ type PlacedPin = { pin: PagePin; x: number; y: number };
 const boxStyle = (box: Box, scale: number): CSSProperties => ({
   left: box.x * scale,
   top: box.y * scale,
-  width: box.w * scale,
-  height: box.h * scale,
+  width: box.width * scale,
+  height: box.height * scale,
 });
 
 function placePins(pins: readonly PagePin[], parts: readonly Part[], scale: number): PlacedPin[] {
   const placed: PlacedPin[] = [];
   for (const pin of pins) {
     const { box } = pin;
-    const part = partAt(parts, box.x + box.w / 2, box.y + box.h / 2);
+    const part = partAt(parts, box.x + box.width / 2, box.y + box.height / 2);
     const edge = Math.min(part?.x ?? box.x, box.x) * scale;
     let x = Math.max(PIN_SIZE_PX / 2, edge - PIN_SIZE_PX / 2 - PIN_MARGIN_PX);
-    const y = (box.y + Math.min(box.h / 2, PIN_MAX_LINE_DROP_POINTS)) * scale;
+    const y = (box.y + Math.min(box.height / 2, PIN_MAX_LINE_DROP_POINTS)) * scale;
     const isTaken = (): boolean =>
       placed.some((other) => Math.hypot(other.x - x, other.y - y) < PIN_SIZE_PX);
     while (x > PIN_SIZE_PX && isTaken()) x -= PIN_SIZE_PX + PIN_GAP_PX;
@@ -93,7 +93,7 @@ function PageLinks({ reading, scale, onLink }: PageLinksProps): ReactNode {
         style={boxStyle(link, scale)}
         aria-label="Go to what this refers to"
         onClick={(): void => {
-          if (link.to) onLink(link.to);
+          if (link.destination) onLink(link.destination);
         }}
       />
     ),
@@ -137,8 +137,8 @@ function PdfPage(props: PdfPageProps): ReactNode {
     [pins, reading, scale],
   );
   const pageStyle = {
-    width: size.w * scale,
-    height: size.h * scale,
+    width: size.width * scale,
+    height: size.height * scale,
     "--total-scale-factor": scale,
   } as CSSProperties;
   return (

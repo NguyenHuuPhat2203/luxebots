@@ -441,7 +441,7 @@ export abstract class Agent<T> {
       instruction: task.instruction,
       cwd: task.cwd,
       sessionId: ownSession ?? copy?.session ?? null,
-      fork: copy === null ? null : { at: copy.at },
+      fork: copy === null ? null : { messageId: copy.messageId },
       tools: this.tools,
       outputSchema: this.outputSchema,
       maxCalls: this.limits.maxCalls,

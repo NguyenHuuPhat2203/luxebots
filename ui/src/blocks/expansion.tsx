@@ -29,12 +29,9 @@ export function useAnyExpanded(keys: readonly string[]): boolean {
   return useSyncExternalStore(expansion.subscribe, (): boolean => keys.some(expansion.isOpen));
 }
 
-type ExpandProviderProps = { children: ReactNode; on?: boolean };
+type ExpandProviderProps = { children: ReactNode; isListening?: boolean };
 
-export function ExpandProvider({
-  children,
-  on: isListening = true,
-}: ExpandProviderProps): ReactNode {
+export function ExpandProvider({ children, isListening = true }: ExpandProviderProps): ReactNode {
   const [store] = useState((): ExpansionStore => new ExpansionStore());
   useEffect((): (() => void) | undefined => {
     if (!isListening) return;

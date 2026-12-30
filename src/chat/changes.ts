@@ -505,7 +505,7 @@ export class Changes {
 
   private close({ change, state, closer, reason }: Decision): void {
     change.record.state = state;
-    change.record.by = closer;
+    change.record.closedBy = closer;
     change.record.reason = reason;
     change.record.closedAt = unixNow();
     this.open.delete(change.record.chat);

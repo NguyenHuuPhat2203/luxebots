@@ -119,13 +119,13 @@ test("test_a_sink_keeps_what_was_written_and_hands_a_character_cut_by_a_read_ove
   const out = outputFile();
   try {
     assert.equal(out.readNew(), "");
-    writeSync(out.fd, "abc ");
+    writeSync(out.descriptor, "abc ");
     assert.equal(out.readNew(), "abc ");
     const bytes = Buffer.from("é");
-    writeSync(out.fd, bytes.subarray(0, 1));
+    writeSync(out.descriptor, bytes.subarray(0, 1));
     assert.equal(out.readNew(), "");
-    writeSync(out.fd, bytes.subarray(1));
-    writeSync(out.fd, " tiếng Việt 😀");
+    writeSync(out.descriptor, bytes.subarray(1));
+    writeSync(out.descriptor, " tiếng Việt 😀");
     assert.equal(out.readNew(), "é tiếng Việt 😀");
     assert.equal(out.readNew(), "");
     assert.equal(out.readAll(), "abc é tiếng Việt 😀");

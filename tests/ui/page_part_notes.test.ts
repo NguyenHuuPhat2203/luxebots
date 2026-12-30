@@ -4,13 +4,13 @@ import { type PartNote, partNotesText } from "../../ui/src/page_part_notes.ts";
 
 const note = (n: number, text: string, more: Partial<PartNote> = {}): PartNote => ({
   id: String(n),
-  n,
+  number: n,
   text,
   what: 'button "Pay"',
   selector: "main > button.pay",
   html: '<button class="pay">',
-  w: 86,
-  h: 27,
+  width: 86,
+  height: 27,
   url: "http://localhost:5173/cart",
   ...more,
 });

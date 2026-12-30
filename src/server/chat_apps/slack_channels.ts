@@ -31,7 +31,7 @@ export interface Routed {
   readonly user: string;
   readonly chat: string;
   readonly text: string;
-  readonly dm: boolean;
+  readonly isDirect: boolean;
   readonly seat?: Seat;
 }
 
@@ -235,7 +235,7 @@ export class SlackChannels {
     if (!(isDm || isChannelMessage(message, channel))) return null;
     if (this.isRepeated(message)) return null;
     if (isDm) {
-      return { user, chat: this.host.prefix + channel, text: message.text ?? "", dm: true };
+      return { user, chat: this.host.prefix + channel, text: message.text ?? "", isDirect: true };
     }
     const target: { chat: string; seat: Seat } | null = await this.threadTarget({
       message,
@@ -245,7 +245,7 @@ export class SlackChannels {
     if (target === null) return null;
     if (target.seat === "guest" && !(await this.admitGuest(user, target.chat))) return null;
     const text: string = this.textWithoutMention(message);
-    return { user, chat: target.chat, text, dm: false, seat: target.seat };
+    return { user, chat: target.chat, text, isDirect: false, seat: target.seat };
   }
 
   private admitGuest(user: string, chat: string): Promise<boolean> {

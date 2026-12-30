@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { routineLine, settingsLine, type When, whenLine } from "../../ui/src/command_lines.ts";
 
-const daily: When = { every: "daily", day: "mon", time: "09:30", n: "30", unit: "m" };
+const daily: When = { every: "daily", day: "mon", time: "09:30", count: "30", unit: "m" };
 
 test("test_Settings_forms_send_the_lines_a_person_would_type", () => {
   assert.equal(settingsLine("review", "codex", "high"), "/settings review codex high");
   assert.equal(settingsLine("review", "opus", "default"), "/settings review opus");
   assert.equal(settingsLine("review", "default", "high"), "/settings review default");
   assert.equal(whenLine({ ...daily, every: "weekly" }), "weekly mon 09:30");
-  assert.equal(whenLine({ ...daily, every: "every", n: " 2 ", unit: "h" }), "every 2h");
+  assert.equal(whenLine({ ...daily, every: "every", count: " 2 ", unit: "h" }), "every 2h");
   assert.equal(
     routineLine("custom", daily, "default", " look at TODOs "),
     "/routine add daily 09:30 look at TODOs",
@@ -26,7 +26,7 @@ test("test_Settings_forms_send_the_lines_a_person_would_type", () => {
   assert.equal(settingsLine("review", "codex", ""), "/settings review codex");
   assert.equal(settingsLine("", "opus", "high"), "/settings  opus high");
   assert.equal(settingsLine("đánh-giá", "default", "default"), "/settings đánh-giá default");
-  assert.equal(whenLine({ ...daily, every: "every", n: "", unit: "m" }), "every m");
+  assert.equal(whenLine({ ...daily, every: "every", count: "", unit: "m" }), "every m");
   assert.equal(whenLine({ ...daily, every: "daily", time: "" }), "daily ");
   for (const day of ["mon", "tue", "wed", "thu", "fri", "sat", "sun"])
     assert.equal(whenLine({ ...daily, every: "weekly", day }), `weekly ${day} 09:30`);

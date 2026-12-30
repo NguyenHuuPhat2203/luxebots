@@ -79,7 +79,7 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
       gate: "change",
       task: "api",
       approved: false,
-      by: "human",
+      decidedBy: "human",
       reason: "do not call the API in the loop",
     },
     ["api.py"],
@@ -108,7 +108,7 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
     await orch.waitIdle();
     await orch.decide("F7", false, {
       reason: "wrong endpoint",
-      at: { gate: Gate.CHANGE, taskId: "api" },
+      expectedGate: { gate: Gate.CHANGE, taskId: "api" },
     });
     await orch.waitIdle();
 
@@ -136,7 +136,7 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
     await orch.waitIdle();
     const last = human.texts.at(-1) as string;
     assert.ok(last.includes(PENDING_HEAD) && last.includes("+ #"));
-    await orch.decide("F7", true, { at: { gate: Gate.CHANGE, taskId: "api" } });
+    await orch.decide("F7", true, { expectedGate: { gate: Gate.CHANGE, taskId: "api" } });
     await orch.waitIdle();
 
     assert.deepEqual(queryRows(tmp, "SELECT state, confirmed FROM fact"), [["kept", 1]]);
@@ -154,7 +154,7 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
   await orch.waitIdle();
   await orch.decide("F6", false, {
     reason: "wrong endpoint",
-    at: { gate: Gate.CHANGE, taskId: "api" },
+    expectedGate: { gate: Gate.CHANGE, taskId: "api" },
   });
   await orch.waitIdle();
   assert.ok(
@@ -181,7 +181,10 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
 
     await orch.handle(newEvent("F8", EventKind.REQUESTED, { request: "r", bypass: true }));
     await orch.waitIdle();
-    await orch.decide("F8", false, { reason: "no", at: { gate: Gate.CHANGE, taskId: "api" } });
+    await orch.decide("F8", false, {
+      reason: "no",
+      expectedGate: { gate: Gate.CHANGE, taskId: "api" },
+    });
     await orch.waitIdle();
 
     writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
@@ -223,7 +226,7 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
     await orch.waitIdle();
     await orch.decide("F9", false, {
       reason: "wrong endpoint",
-      at: { gate: Gate.CHANGE, taskId: "api" },
+      expectedGate: { gate: Gate.CHANGE, taskId: "api" },
     });
     await orch.waitIdle();
 

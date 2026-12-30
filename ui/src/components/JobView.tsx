@@ -14,8 +14,8 @@ function MeterLine({ meter }: { meter: Meter }): ReactNode {
       {bar && (
         <>
           <span className="job-bar" role="img" aria-label={`${meter.label} ${meterCount(meter)}`}>
-            <span className="filled">{bar.on}</span>
-            <span className="off">{bar.off}</span>
+            <span className="filled">{bar.filled}</span>
+            <span className="off">{bar.empty}</span>
           </span>{" "}
         </>
       )}

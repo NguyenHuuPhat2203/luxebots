@@ -204,7 +204,7 @@ async function answerGate(
   if (!project.orch.flowsOn) return { error: FLOWS_OFF, status: 409, flowsOff: true };
   const decided = await project.orch.decide(channel, approved, {
     reason,
-    at: { gate, taskId },
+    expectedGate: { gate, taskId },
     chat,
     editor: kit !== undefined,
     output,

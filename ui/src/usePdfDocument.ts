@@ -20,7 +20,7 @@ async function sizesOf(pdf: LoadedPdf): Promise<PageSize[]> {
   return Promise.all(
     numbers.map(async (pageNumber) => {
       const viewport = (await pdf.getPage(pageNumber)).getViewport({ scale: 1 });
-      return { w: viewport.width, h: viewport.height };
+      return { width: viewport.width, height: viewport.height };
     }),
   );
 }

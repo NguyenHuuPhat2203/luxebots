@@ -258,7 +258,7 @@ const PAPERS: Record<"Cream" | "Yellow" | "Green" | "Blue" | "Red", string> = {
   Red: "#fbe3dc",
 };
 
-export type FlowPart = { k: "node"; id: string } | { k: "edge"; i: number };
+export type FlowPart = { kind: "node"; id: string } | { kind: "edge"; i: number };
 
 type FlowPartControlsProps = {
   flow: Flow;
@@ -334,7 +334,9 @@ function EdgeControls({ flow, edgeIndex, put, onDone }: EdgeProps): ReactNode {
       <div className="part-row">
         <button
           type="button"
-          onClick={(): void => put(rewired(flow, edgeIndex, { from: edge.to, to: edge.from }))}
+          onClick={(): void =>
+            put(rewired(flow, edgeIndex, { from: edge.target, target: edge.from }))
+          }
         >
           Turn it around
         </button>
@@ -355,7 +357,7 @@ function EdgeControls({ flow, edgeIndex, put, onDone }: EdgeProps): ReactNode {
 
 export function FlowPartControls(props: FlowPartControlsProps): ReactNode {
   const { flow, part, put, onNew, onDone } = props;
-  if (part.k === "edge")
+  if (part.kind === "edge")
     return <EdgeControls flow={flow} edgeIndex={part.i} put={put} onDone={onDone} />;
   return <NodeControls flow={flow} nodeId={part.id} put={put} onNew={onNew} onDone={onDone} />;
 }

@@ -24,7 +24,7 @@ interface Lines {
   end: string[];
 }
 
-export type Endings = { from: string; to: string; lines: number }[];
+export type Endings = { from: string; into: string; lines: number }[];
 
 export type FileChange = FileDiff & { endings: Endings };
 
@@ -314,8 +314,8 @@ function endingChanges(before: Lines, after: Lines, edits: readonly Edit[]): End
       const oldEnding = before.end[oldStart + offset];
       const newEnding = after.end[newStart + offset];
       if (oldEnding === newEnding) continue;
-      const change = { from: endingName(oldEnding), to: endingName(newEnding), lines: 0 };
-      const key = `${change.from}>${change.to}`;
+      const change = { from: endingName(oldEnding), into: endingName(newEnding), lines: 0 };
+      const key = `${change.from}>${change.into}`;
       const entry = tally.get(key) ?? change;
       entry.lines += 1;
       tally.set(key, entry);
@@ -331,7 +331,7 @@ export function endingLines(endings: Endings): number {
 export function endingsText(endings: Endings): string {
   if (endings.length === 0) return "";
   const parts = endings.map(
-    ({ from, to, lines }) => `${from} to ${to}, ${lines} line${lines === 1 ? "" : "s"}`,
+    ({ from, into, lines }) => `${from} to ${into}, ${lines} line${lines === 1 ? "" : "s"}`,
   );
   return `Line endings changed: ${parts.join("; ")}`;
 }

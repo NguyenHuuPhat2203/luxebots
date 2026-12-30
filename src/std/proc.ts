@@ -52,7 +52,7 @@ export function launch(
 const READ_CHUNK_BYTES: number = 64 * 1024;
 
 export interface OutputFile {
-  readonly fd: number;
+  readonly descriptor: number;
   readonly readAll: () => string;
   readonly readNew: () => string;
   readonly dispose: () => void;
@@ -68,7 +68,7 @@ export function outputFile(): OutputFile {
   const decoder = new StringDecoder("utf8");
   let isOpen = true;
   return {
-    fd: descriptor,
+    descriptor,
     readAll: (): string => readFileSync(file).toString("utf-8"),
     readNew: (): string => {
       privateReader ??= openSync(file, "r");
@@ -257,7 +257,7 @@ export async function runToEnd(
     const child = await launch(program, args, {
       cwd: options.cwd,
       env: options.env,
-      stdio: ["ignore", file.fd, file.fd],
+      stdio: ["ignore", file.descriptor, file.descriptor],
     });
     await waitReportingOutput(child, file, options);
     return { exitCode: child.exitCode, output: file.readAll() };

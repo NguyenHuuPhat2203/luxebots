@@ -18,7 +18,7 @@ export type PdfJumps = {
   readonly returnPosition: number | null;
   readonly shownMarks: Mark[];
   readonly clearShownMarks: () => void;
-  readonly followLink: (link: NonNullable<PageLink["to"]>) => void;
+  readonly followLink: (link: NonNullable<PageLink["destination"]>) => void;
   readonly showAnswerPage: (page: number, near: string[]) => Promise<void>;
   readonly goBack: () => void;
 };
@@ -36,7 +36,7 @@ export function usePdfJumps(options: PdfJumpsOptions): PdfJumps {
     [readingPosition, scrollToPage],
   );
   const followLink = useCallback(
-    (link: NonNullable<PageLink["to"]>): void => {
+    (link: NonNullable<PageLink["destination"]>): void => {
       if (!pdf) return;
       const jumpThere = (place: { page: number; y: number } | null): void => {
         if (place) jump({ page: place.page, y: place.y });

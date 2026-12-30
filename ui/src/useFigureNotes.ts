@@ -34,10 +34,10 @@ export function useFigureNotes(key: string): FigureNotes {
     setNotes(next);
   };
   const add = (spot: Spot | null): void =>
-    keep([...notes, { id: crypto.randomUUID(), at: spot, text: "" }]);
+    keep([...notes, { id: crypto.randomUUID(), spot, text: "" }]);
   const onPick = (pick: Picked): void => {
     const marked = notes.find((note) => note.pick?.words === pick.words);
-    if (!marked) keep([...notes, { id: crypto.randomUUID(), at: null, pick, text: "" }]);
+    if (!marked) keep([...notes, { id: crypto.randomUUID(), spot: null, pick, text: "" }]);
     else if (marked.text.trim() === "") keep(notes.filter((note) => note !== marked));
   };
   const pins = useMemo((): (Pin | null)[] => notes.map((note) => note.pick?.pin ?? null), [notes]);

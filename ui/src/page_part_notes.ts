@@ -2,16 +2,16 @@ export type Part = {
   what: string;
   selector: string;
   html: string;
-  w: number;
-  h: number;
+  width: number;
+  height: number;
   url: string;
 };
-export type PartNote = Part & { id: string; n: number; text: string };
+export type PartNote = Part & { id: string; number: number; text: string };
 
 function noteText(note: PartNote, pageUrl: string): string {
   const elsewhere = note.url === pageUrl ? "" : `, on ${note.url}`;
   return [
-    `${note.n}. ${note.what} (${note.selector}, ${note.w} × ${note.h} px)${elsewhere}`,
+    `${note.number}. ${note.what} (${note.selector}, ${note.width} × ${note.height} px)${elsewhere}`,
     `\`${note.html.replaceAll("`", "'").replace(/\s+/g, " ")}\``,
     ...note.text.trim().split("\n"),
   ].join("\n   ");

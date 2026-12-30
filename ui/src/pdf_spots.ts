@@ -3,7 +3,7 @@ import type { Box } from "./pdf_layout.ts";
 import { labelOf, type Thread } from "./pdf_questions.ts";
 import type { Mark, PdfQuestionTarget } from "./pdf_words.ts";
 
-export type PageSize = { readonly w: number; readonly h: number };
+export type PageSize = { readonly width: number; readonly height: number };
 export type AskedThread = Thread & { marks: Mark[] };
 export type PagePin = {
   readonly thread: string;
@@ -32,19 +32,19 @@ const TALK_CARD_HEIGHT_SHARE: number = 0.75;
 export const clampShare = (value: number): number => Math.min(1, Math.max(0, value));
 
 export const boxOn = (spot: Pick<PdfSpot, "box">, size: PageSize): Box => ({
-  x: spot.box[0] * size.w,
-  y: spot.box[1] * size.h,
-  w: spot.box[2] * size.w,
-  h: spot.box[3] * size.h,
+  x: spot.box[0] * size.width,
+  y: spot.box[1] * size.height,
+  width: spot.box[2] * size.width,
+  height: spot.box[3] * size.height,
 });
 
 const rounded = (value: number): number => Number(clampShare(value).toFixed(SHARE_DECIMALS));
 
 export const sharesOf = (box: Box, size: PageSize): PdfSpot["box"] => [
-  rounded(box.x / size.w),
-  rounded(box.y / size.h),
-  rounded(box.w / size.w),
-  rounded(box.h / size.h),
+  rounded(box.x / size.width),
+  rounded(box.y / size.height),
+  rounded(box.width / size.width),
+  rounded(box.height / size.height),
 ];
 
 export const marksIn = (spot: PdfSpot, sizes: readonly PageSize[]): Mark[] =>
@@ -108,8 +108,8 @@ const samePin = (one: PagePin, other: PagePin): boolean =>
   one.works === other.works &&
   one.box.x === other.box.x &&
   one.box.y === other.box.y &&
-  one.box.w === other.box.w &&
-  one.box.h === other.box.h;
+  one.box.width === other.box.width &&
+  one.box.height === other.box.height;
 
 const samePins = (one: readonly PagePin[], other: readonly PagePin[]): boolean =>
   one.length === other.length && one.every((pin, i) => samePin(pin, other[i]));
@@ -142,7 +142,7 @@ export function pinsByPage(
 
 export function pageTops(sizes: readonly PageSize[], scale: number): number[] {
   const tops = [PAGE_GAP_PX];
-  for (const size of sizes) tops.push(tops[tops.length - 1] + size.h * scale + PAGE_GAP_PX);
+  for (const size of sizes) tops.push(tops[tops.length - 1] + size.height * scale + PAGE_GAP_PX);
   return tops;
 }
 
@@ -199,13 +199,13 @@ export function talkStyle(placement: TalkPlacement): TalkStyle {
   const end = lit.at(-1);
   if (!end) return {};
   const width = Math.min(TALK_CARD_WIDTH_PX, placement.viewWidth - 2 * TALK_CARD_EDGE_PX);
-  const x = handX ?? end.box.x + end.box.w / 2;
+  const x = handX ?? end.box.x + end.box.width / 2;
   const middle = pageLeft(sizes[end.page - 1]) + x * scale;
   const rightmost = placement.contentWidth - width - TALK_CARD_EDGE_PX;
   const viewRoom = placement.viewHeight - TALK_CARD_VIEW_MARGIN_PX;
   return {
     left: Math.max(TALK_CARD_EDGE_PX, Math.min(middle - width / 2, rightmost)),
-    top: tops[end.page - 1] + (end.box.y + end.box.h) * scale + TALK_CARD_BELOW_PX,
+    top: tops[end.page - 1] + (end.box.y + end.box.height) * scale + TALK_CARD_BELOW_PX,
     width,
     maxHeight: Math.max(MIN_TALK_CARD_HEIGHT_PX, viewRoom) * TALK_CARD_HEIGHT_SHARE,
   };

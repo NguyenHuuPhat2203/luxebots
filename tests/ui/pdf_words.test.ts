@@ -18,14 +18,14 @@ import {
 } from "../../ui/src/pdf_words.ts";
 
 const run = (x: number, y: number, w: number, text: string, more: Partial<Piece> = {}): Piece => ({
-  ...{ x, y, w, h: 10, text, size: 10, flat: true, font: "f" },
+  ...{ x, y, width: w, height: 10, text, size: 10, flat: true, font: "f" },
   ...more,
 });
 const part = (b: number[], more: Partial<Part> = {}): Part => ({
-  ...{ x: b[0], y: b[1], w: b[2], h: b[3], text: "", label: "", drawn: false },
+  ...{ x: b[0], y: b[1], width: b[2], height: b[3], text: "", label: "", drawn: false },
   ...more,
 });
-const box = ({ x, y, w, h }: Box): number[] => [x, y, w, h].map(Math.round);
+const box = ({ x, y, width: w, height: h }: Box): number[] => [x, y, w, h].map(Math.round);
 const letters = new Map([
   ["f", new Map([..."abcdefghjklmnopqrstuvwxyz=-1."].map((c) => [c, 0.5]))],
 ]);
@@ -104,9 +104,9 @@ test("test_the_words_of_a_line_stand_where_their_letters_are_wide", () => {
   assert.deepEqual(
     wordsAt([
       run(10, 10, 5, "d"),
-      run(15, 15, 4, "k", { size: 6, h: 6 }),
+      run(15, 15, 4, "k", { size: 6, height: 6 }),
       run(25, 10, 10, "of"),
-      run(40, 6, 4, "1", { size: 6, h: 6 }),
+      run(40, 6, 4, "1", { size: 6, height: 6 }),
       run(10, 24, 15, "end"),
     ]),
     [
@@ -146,12 +146,12 @@ test("test_a_point_takes_a_word_or_its_paragraph_and_a_figure_or_a_formula_whole
   assert.deepEqual(pickAt(12, 85, true), { page: 1, part: 3 });
   assert.deepEqual(choiceOf(sheets, { page: 1, part: 3 }), {
     page: 1,
-    box: { x: 10, y: 40, w: 200, h: 50 },
+    box: { x: 10, y: 40, width: 200, height: 50 },
     marks: null,
     label: "Figure 1",
     text: "Figure 1. big box",
     around: "",
-    picture: { x: 10, y: 40, w: 200, h: 50 },
+    picture: { x: 10, y: 40, width: 200, height: 50 },
   });
 });
 

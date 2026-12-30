@@ -111,7 +111,7 @@ export class SideQuestions {
     const speaker = sessionName(String(Role.SOFTWARE_ENGINEER), seat);
     const own = sessions.get(chat, speaker);
     const found: SessionFork | null =
-      own === null ? rewinds.copyOf(chat, speaker) : { session: own, at: null };
+      own === null ? rewinds.copyOf(chat, speaker) : { session: own, messageId: null };
     return found !== null && isClaudeSession(found.session) ? found : null;
   }
 }

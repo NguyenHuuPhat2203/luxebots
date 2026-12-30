@@ -30,14 +30,14 @@ export type When = {
   every: "daily" | "weekly" | "every";
   day: string;
   time: string;
-  n: string;
+  count: string;
   unit: "m" | "h";
 };
 
 const WHEN_LINES: Record<When["every"], (when: When) => string> = {
   daily: (when: When): string => `daily ${when.time}`,
   weekly: (when: When): string => `weekly ${when.day} ${when.time}`,
-  every: (when: When): string => `every ${when.n.trim()}${when.unit}`,
+  every: (when: When): string => `every ${when.count.trim()}${when.unit}`,
 };
 
 export const whenLine = (when: When): string => WHEN_LINES[when.every](when);

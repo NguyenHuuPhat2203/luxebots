@@ -47,7 +47,7 @@ export async function openPdf(
   return { doc: task.promise, stop: (): void => void task.destroy() };
 }
 
-export type PageLink = Box & { url: string | null; to: string | unknown[] | null };
+export type PageLink = Box & { url: string | null; destination: string | unknown[] | null };
 export type Reading = { pieces: Piece[]; parts: Part[]; words: Word[]; links: PageLink[] };
 
 const readings = new WeakMap<LoadedPdf, Map<number, Promise<Reading>>>();
@@ -82,10 +82,10 @@ function linkOf(annotation: Annotation, view: PageViewport): PageLink | null {
   return {
     x: Math.min(x0, x1),
     y: Math.min(y0, y1),
-    w: Math.abs(x1 - x0),
-    h: Math.abs(y1 - y0),
+    width: Math.abs(x1 - x0),
+    height: Math.abs(y1 - y0),
     url: url ?? null,
-    to: dest ?? null,
+    destination: dest ?? null,
   };
 }
 
@@ -100,7 +100,7 @@ async function read(doc: LoadedPdf, pageNumber: number): Promise<Reading> {
   const operatorNames = Object.fromEntries(
     Object.entries(library.OPS).map(([name, code]) => [code, name]),
   );
-  const area = { x: 0, y: 0, w: view.width, h: view.height };
+  const area = { x: 0, y: 0, width: view.width, height: view.height };
   const runs = content.items.filter((item): item is typeof item & PdfTextRun => "str" in item);
   const pieces = piecesOf(runs, view.transform);
   const steps = operators.fnArray.map((code, i) => ({
@@ -151,10 +151,10 @@ const MAX_CANVAS_PIXELS = 24_000_000;
 type CanvasDrawing = { canvas: HTMLCanvasElement; done: Promise<void>; stop: () => void };
 
 function draw(page: PDFPageProxy, box: Box, wantedScale: number): CanvasDrawing {
-  const scale = Math.min(wantedScale, Math.sqrt(MAX_CANVAS_PIXELS / (box.w * box.h)));
+  const scale = Math.min(wantedScale, Math.sqrt(MAX_CANVAS_PIXELS / (box.width * box.height)));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(box.w * scale));
-  canvas.height = Math.max(1, Math.round(box.h * scale));
+  canvas.width = Math.max(1, Math.round(box.width * scale));
+  canvas.height = Math.max(1, Math.round(box.height * scale));
   const viewport = page.getViewport({ scale, offsetX: -box.x * scale, offsetY: -box.y * scale });
   const task = page.render({ canvas, viewport });
   return { canvas, done: task.promise, stop: (): void => task.cancel() };
@@ -193,7 +193,7 @@ class PageDrawing implements Drawing {
     if (this.isStopped) return;
     const viewport = page.getViewport({ scale });
     const whole = page.getViewport({ scale: 1 });
-    const area = { x: 0, y: 0, w: whole.width, h: whole.height };
+    const area = { x: 0, y: 0, width: whole.width, height: whole.height };
     const picture = draw(page, area, scale * devicePixelRatio);
     this.cancel = picture.stop;
     await picture.done;
@@ -236,13 +236,13 @@ export async function pictureOf(
   const whole = page.getViewport({ scale: 1 });
   const x = Math.max(0, box.x - QUESTION_PICTURE_MARGIN_PT);
   const y = Math.max(0, box.y - QUESTION_PICTURE_MARGIN_PT);
-  const width = Math.min(whole.width, box.x + box.w + QUESTION_PICTURE_MARGIN_PT) - x;
-  const height = Math.min(whole.height, box.y + box.h + QUESTION_PICTURE_MARGIN_PT) - y;
+  const width = Math.min(whole.width, box.x + box.width + QUESTION_PICTURE_MARGIN_PT) - x;
+  const height = Math.min(whole.height, box.y + box.height + QUESTION_PICTURE_MARGIN_PT) - y;
   const scale = Math.min(
     QUESTION_PICTURE_MAX_SCALE,
     QUESTION_PICTURE_MAX_PX / Math.max(width, height),
   );
-  const picture = draw(page, { x, y, w: width, h: height }, scale);
+  const picture = draw(page, { x, y, width, height }, scale);
   await picture.done;
   const url = picture.canvas.toDataURL("image/jpeg", JPEG_QUALITY);
   return { mediaType: "image/jpeg", data: url.slice(url.indexOf(",") + 1), name };

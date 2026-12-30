@@ -9,17 +9,20 @@ const newChatId = (): string => {
   return `web:${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 };
 
-type Trail = { chats: string[]; at: number };
+type Trail = { chats: string[]; index: number };
 
 function trailWithout(trail: Trail, gone: string): Trail {
   const left = (chats: string[]): string[] => chats.filter((chat) => chat !== gone);
-  const before = left(trail.chats.slice(0, trail.at + 1));
-  return { chats: [...before, ...left(trail.chats.slice(trail.at + 1))], at: before.length - 1 };
+  const before = left(trail.chats.slice(0, trail.index + 1));
+  return {
+    chats: [...before, ...left(trail.chats.slice(trail.index + 1))],
+    index: before.length - 1,
+  };
 }
 
 function trailAt(trail: Trail, chat: string): Trail {
-  if (trail.chats[trail.at] === chat) return trail;
-  return { chats: [...trail.chats.slice(0, trail.at + 1), chat], at: trail.at + 1 };
+  if (trail.chats[trail.index] === chat) return trail;
+  return { chats: [...trail.chats.slice(0, trail.index + 1), chat], index: trail.index + 1 };
 }
 
 export type Nav = {
@@ -39,7 +42,7 @@ type Walk = Pick<Nav, "selected" | "setSelected" | "newChat" | "back" | "forward
 
 function useTrail(show: (id: PaneId) => void, repo: string): Walk {
   const [selected, pickChat] = useStoredText(`chat:${repo}`);
-  const [trail, setTrail] = useState<Trail>({ chats: [selected], at: 0 });
+  const [trail, setTrail] = useState<Trail>({ chats: [selected], index: 0 });
   const setSelected = useCallback(
     (chat: string): void => {
       pickChat(chat);
@@ -50,9 +53,9 @@ function useTrail(show: (id: PaneId) => void, repo: string): Walk {
   );
   const walk = useCallback(
     (offset: 1 | -1) => (): void => {
-      const position = trail.at + offset;
+      const position = trail.index + offset;
       pickChat(trail.chats[position]);
-      setTrail({ ...trail, at: position });
+      setTrail({ ...trail, index: position });
       show("chat");
     },
     [trail, pickChat, show],
@@ -70,8 +73,8 @@ function useTrail(show: (id: PaneId) => void, repo: string): Walk {
       selected,
       setSelected,
       newChat,
-      back: trail.at > 0 ? walk(-1) : null,
-      forward: trail.at < trail.chats.length - 1 ? walk(1) : null,
+      back: trail.index > 0 ? walk(-1) : null,
+      forward: trail.index < trail.chats.length - 1 ? walk(1) : null,
       forget,
     }),
     [selected, setSelected, newChat, trail, walk, forget],

@@ -8,15 +8,15 @@ import type { Pen } from "./picture_marks.ts";
 
 export type FigureTool = Pen | "area" | "box" | "join";
 
-export type FlowSelection = { k: "node"; id: string } | { k: "edge"; i: number };
+export type FlowSelection = { kind: "node"; id: string } | { kind: "edge"; i: number };
 
-export type OpenPart = { at: Sides } & (
-  | { k: "chart"; part: ChartPart }
-  | { k: "flow"; part: FlowSelection }
-  | { k: "drawn"; i: number }
+export type OpenPart = { sides: Sides } & (
+  | { kind: "chart"; part: ChartPart }
+  | { kind: "flow"; part: FlowSelection }
+  | { kind: "drawn"; i: number }
 );
 
-export type PartDescription = { label: string; words: string; pin: Pin | null; at: Spot | null };
+export type PartDescription = { label: string; words: string; pin: Pin | null; spot: Spot | null };
 
 type NamedArrow = { readonly name: string };
 
@@ -40,7 +40,7 @@ export function flowPartName(
   flow: Flow | null,
   arrows: readonly NamedArrow[] | undefined,
 ): string | null {
-  if (part.k === "node") return boxName(part.id);
+  if (part.kind === "node") return boxName(part.id);
   if (!flow || !arrows) return null;
   const position = edgeAt(flow, namesOf(arrows)).indexOf(part.i);
   return position < 0 ? null : `arrow:${arrows[position].name}`;
@@ -55,14 +55,14 @@ const plain = (label: string, words: string): PartDescription => ({
   label,
   words,
   pin: null,
-  at: null,
+  spot: null,
 });
 
 function describeSeries(
   part: Extract<ChartPart, { kind: "trace" }>,
   spec: ChartSpec | null,
 ): PartDescription {
-  if (part.point) return { ...part.point, at: null };
+  if (part.point) return { ...part.point, spot: null };
   const name = part.slice?.name ?? (spec ? nameOf(spec, part.index) : "") ?? "";
   const what = part.slice ? "the slice" : "the series";
   return plain(name || `Series ${part.index + 1}`, `${what} "${name || part.index}"`);
@@ -92,10 +92,10 @@ function describeFlowPart(
   flow: Flow | null,
 ): { label: string; words: string } {
   const boxText = (id: string): string => flow?.nodes.get(id)?.text ?? id;
-  if (part.k === "node") return { label: "Box", words: `the box "${boxText(part.id)}"` };
+  if (part.kind === "node") return { label: "Box", words: `the box "${boxText(part.id)}"` };
   const edge = flow ? edgesOf(flow)[part.i] : undefined;
   const words = edge
-    ? `the arrow from "${boxText(edge.from)}" to "${boxText(edge.to)}"`
+    ? `the arrow from "${boxText(edge.from)}" to "${boxText(edge.target)}"`
     : "an arrow";
   return { label: "Arrow", words };
 }
@@ -104,11 +104,11 @@ export function describePart(
   open: OpenPart,
   { spec, marks, flow, spot }: PartContext,
 ): PartDescription {
-  if (open.k === "chart") return describeChartPart(open.part, spec);
-  if (open.k === "flow") return { ...describeFlowPart(open.part, flow), pin: null, at: spot };
+  if (open.kind === "chart") return describeChartPart(open.part, spec);
+  if (open.kind === "flow") return { ...describeFlowPart(open.part, flow), pin: null, spot };
   const mark = marks[open.i];
   const written = mark?.k === "text" ? `: "${mark.t}"` : "";
-  return { label: "Drawn on it", words: `what I drew there${written}`, pin: null, at: spot };
+  return { label: "Drawn on it", words: `what I drew there${written}`, pin: null, spot };
 }
 
 const HINTS: Record<FigureTool, string> = {

@@ -24,7 +24,7 @@ export type EndedTurns = Readonly<Record<string, { ended: Ended; sequence: numbe
 type Change = <T>(chat: string, edit: (queue: QueueState) => { queue: QueueState; out: T }) => T;
 
 export type Queues = QueueOperations & {
-  of: (chat: string) => QueueState;
+  stateOf: (chat: string) => QueueState;
 };
 
 const unchanged = (queue: QueueState): { queue: QueueState; out: undefined } => ({
@@ -57,7 +57,7 @@ function useReadSteers(
   }, [marks, queues, change]);
 }
 
-type QueueActions = Omit<Queues, "of" | "now">;
+type QueueActions = Omit<Queues, "stateOf" | "now">;
 
 function queueActions(change: Change): QueueActions {
   const apply = (chat: string, edit: (queue: QueueState) => QueueState): void => {
@@ -109,5 +109,5 @@ export function useQueues(
     (chat: string) => shownQueue(local[chat], views[chat]),
     [local, views],
   );
-  return useMemo(() => ({ ...actions, of: queueOf, now }), [actions, queueOf, now]);
+  return useMemo(() => ({ ...actions, stateOf: queueOf, now }), [actions, queueOf, now]);
 }

@@ -86,7 +86,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
     await kit.turn({ "a.txt": "x\n" });
     const [change] = kit.changes.all();
     assert.equal(change.state, "auto");
-    assert.equal(change.by, "checks");
+    assert.equal(change.closedBy, "checks");
     assert.equal(change.reason, "checks passed: tests");
     assert.equal(change.rounds.length, 1);
     assert.deepEqual(kit.human.slips, [], "no slip");
@@ -246,7 +246,7 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
     });
     const [after] = kit.changes.all();
     assert.equal(after.state, "approved");
-    assert.equal(after.by, "human");
+    assert.equal(after.closedBy, "human");
     assert.equal(after.reason, "looks right");
     assert.notEqual(after.closedAt, null);
     assert.deepEqual(kit.human.settled.at(-1), [CHAT, "change", key, "approved"]);

@@ -32,7 +32,7 @@ function tellPageIfThere(webview: WebviewRef, code: string): void {
 }
 
 const noteNumbersJson = (notes: readonly PartNote[]): string =>
-  JSON.stringify(Object.fromEntries(notes.map((note) => [note.id, note.n])));
+  JSON.stringify(Object.fromEntries(notes.map((note) => [note.id, note.number])));
 
 async function pickUntilStopped(tab: string, webview: WebviewRef, keep: KeepDraft): Promise<void> {
   try {

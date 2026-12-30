@@ -27,7 +27,7 @@ function isSameRun(before: RunProps, after: RunProps): boolean {
   const next = after.run;
   return (
     run.key === next.key &&
-    run.at === next.at &&
+    run.rowId === next.rowId &&
     run.live === next.live &&
     run.done === next.done &&
     run.rows.length === next.rows.length &&

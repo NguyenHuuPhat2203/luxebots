@@ -2,7 +2,7 @@ import type { GitCommit, GitRef } from "../../src/core/wire.ts";
 
 const LANES_KEPT_APART: number = 6;
 
-export type GraphEdge = { from: number | null; to: number | null; hue: number };
+export type GraphEdge = { from: number | null; into: number | null; hue: number };
 export type GraphRow = { lane: number; hue: number; lines: GraphEdge[]; lanes: number };
 
 export const HUES: number = 6;
@@ -32,7 +32,7 @@ class Lanes {
     for (const [index, lane] of this.open.entries()) {
       if (lane === null) continue;
       const isHere: boolean = lane.id === id;
-      edges.push({ from: index, to: isHere ? null : index, hue: lane.hue });
+      edges.push({ from: index, into: isHere ? null : index, hue: lane.hue });
       if (isHere) this.open[index] = null;
     }
     return edges;
@@ -43,12 +43,12 @@ class Lanes {
       const isFirst: boolean = order === 0;
       const joined: number = isFirst && lane < LANES_KEPT_APART ? -1 : this.waitingFor(id);
       if (joined >= 0) {
-        return { from: null, to: joined, hue: isFirst ? hue : (this.open[joined]?.hue ?? hue) };
+        return { from: null, into: joined, hue: isFirst ? hue : (this.open[joined]?.hue ?? hue) };
       }
       const target: number = isFirst ? lane : this.firstFree();
       const targetHue: number = isFirst ? hue : this.freshHue();
       this.open[target] = { id, hue: targetHue };
-      return { from: null, to: target, hue: targetHue };
+      return { from: null, into: target, hue: targetHue };
     });
   }
 
@@ -90,12 +90,12 @@ export const laneAt = (lane: number, scale: Scale): number =>
 export function linePath(edge: GraphEdge, dot: number, scale: Scale): string {
   const middle: number = scale.row / 2;
   const start: number = laneAt(edge.from ?? dot, scale);
-  const end: number = laneAt(edge.to ?? dot, scale);
+  const end: number = laneAt(edge.into ?? dot, scale);
   if (start === end)
-    return `M${start} ${edge.from === null ? middle : 0}V${edge.to === null ? middle : scale.row}`;
+    return `M${start} ${edge.from === null ? middle : 0}V${edge.into === null ? middle : scale.row}`;
   const radius: number = Math.min(middle, scale.lane);
   const turn: number = Math.sign(end - start) * radius;
-  return edge.to === null
+  return edge.into === null
     ? `M${start} 0V${middle - radius}Q${start} ${middle} ${start + turn} ${middle}H${end}`
     : `M${start} ${middle}H${end - turn}Q${end} ${middle} ${end} ${middle + radius}V${scale.row}`;
 }

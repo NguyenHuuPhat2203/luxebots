@@ -4,12 +4,12 @@ import type { SessionFork } from "../core/domain.ts";
 export interface Point {
   readonly who: string;
   readonly session: string | null;
-  readonly at: string | null;
+  readonly messageId: string | null;
 }
 
 interface SessionPosition {
   session: string | null;
-  at: string | null;
+  messageId: string | null;
 }
 
 type SqlRow = Record<string, SQLOutputValue>;
@@ -80,12 +80,12 @@ export class Rewinds {
   copyOf(chat: string, who: string): SessionFork | null {
     const row: SqlRow | undefined = this.selectCopy.get(chat, who);
     if (row === undefined) return null;
-    const { session, at: messageId } = positionOf(row);
-    return session === null ? null : { session, at: messageId };
+    const { session, messageId } = positionOf(row);
+    return session === null ? null : { session, messageId };
   }
 
   fork(chat: string, who: string, copy: SessionFork): void {
-    this.insertCopy.run(chat, who, copy.session, copy.at);
+    this.insertCopy.run(chat, who, copy.session, copy.messageId);
   }
 
   settle(chat: string, who: string, session: string, tail: string | null): void {
@@ -101,7 +101,7 @@ export class Rewinds {
       tailRow === undefined ? null : positionOf(tailRow),
     );
     if (before === null) return;
-    this.insertPoint.run(chat, client, who, before.session, before.at);
+    this.insertPoint.run(chat, client, who, before.session, before.messageId);
   }
 
   point(chat: string, client: string): Point | null {
@@ -113,7 +113,7 @@ export class Rewinds {
     for (const client of clients) {
       const point: Point | null = this.point(from, client);
       if (point === null) continue;
-      this.insertPoint.run(target, client, point.who, point.session, point.at);
+      this.insertPoint.run(target, client, point.who, point.session, point.messageId);
     }
   }
 
@@ -130,14 +130,14 @@ export class Rewinds {
     tail: SessionPosition | null,
   ): SessionPosition | null {
     if (run.own !== null) {
-      return tail?.session === run.own ? { session: run.own, at: tail.at } : null;
+      return tail?.session === run.own ? { session: run.own, messageId: tail.messageId } : null;
     }
-    return this.copyOf(run.chat, run.who) ?? { session: null, at: null };
+    return this.copyOf(run.chat, run.who) ?? { session: null, messageId: null };
   }
 }
 
 function positionOf(row: SqlRow): SessionPosition {
-  return { session: textOrNull(row.session), at: textOrNull(row.at) };
+  return { session: textOrNull(row.session), messageId: textOrNull(row.at) };
 }
 
 function textOrNull(value: SQLOutputValue | undefined): string | null {

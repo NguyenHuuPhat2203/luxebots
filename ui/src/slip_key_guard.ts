@@ -1,8 +1,8 @@
-export type SlipKeys = { id: string; at: number; keyed: string };
-export const NO_KEY_GUARD: SlipKeys = { id: "", at: 0, keyed: "" };
+export type SlipKeys = { id: string; since: number; keyed: string };
+export const NO_KEY_GUARD: SlipKeys = { id: "", since: 0, keyed: "" };
 
 export const seeSlip = (keys: SlipKeys, id: string, now: number): SlipKeys =>
-  keys.id === id ? keys : { ...keys, id, at: now };
+  keys.id === id ? keys : { ...keys, id, since: now };
 
 export const canAnswer = (keys: SlipKeys): boolean => keys.id !== "" && keys.keyed !== keys.id;
 
