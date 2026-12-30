@@ -56,7 +56,7 @@ export default function CommitView(props: CommitViewProps): ReactNode {
   const closeButton = (
     <button
       type="button"
-      className="ib"
+      className="icon-button"
       title="Close the commit"
       aria-label="Close the commit"
       onClick={(): void => onOpen("")}
@@ -66,9 +66,9 @@ export default function CommitView(props: CommitViewProps): ReactNode {
   );
   if (!commit)
     return (
-      <section className="gt-commit">
+      <section className="git-commit">
         <header>
-          <p className="work-none fl-none" role="status">
+          <p className="work-none file-none" role="status">
             {error || "Loading…"}
           </p>
           {closeButton}
@@ -76,19 +76,19 @@ export default function CommitView(props: CommitViewProps): ReactNode {
       </section>
     );
   return (
-    <section className="gt-commit" aria-label={commit.subject}>
+    <section className="git-commit" aria-label={commit.subject}>
       <header>
         <h3>{commit.subject || "(no message)"}</h3>
         {closeButton}
       </header>
       {chips.length > 0 && (
-        <p className="gt-chips">
+        <p className="git-chips">
           {chips.map((chip) => (
             <RefChip key={chip.ref.ref} chip={chip} />
           ))}
         </p>
       )}
-      {commit.body && <p className="gt-body">{linkify(commit.body)}</p>}
+      {commit.body && <p className="git-commit-body">{linkify(commit.body)}</p>}
       <CommitFacts id={id} commit={commit} onOpen={onOpen} />
       <CommitActions {...props} />
       <CommitFiles id={id} commit={commit} openFile={file} onToggle={setFile} />
@@ -122,7 +122,7 @@ function CommitFacts({ id, commit, onOpen }: CommitFactsProps): ReactNode {
       <dt>Commit</dt>
       <dd>
         <code>{shortId(id)}</code>
-        <button type="button" className="gt-link" onClick={copyId}>
+        <button type="button" className="git-link" onClick={copyId}>
           {COPY_LABEL[copyState]}
         </button>
       </dd>
@@ -131,7 +131,12 @@ function CommitFacts({ id, commit, onOpen }: CommitFactsProps): ReactNode {
           <dt>{commit.parents.length > 1 ? "Merges" : "After"}</dt>
           <dd>
             {commit.parents.map((parent) => (
-              <button key={parent} type="button" className="gt-link" onClick={() => onOpen(parent)}>
+              <button
+                key={parent}
+                type="button"
+                className="git-link"
+                onClick={() => onOpen(parent)}
+              >
                 <code>{shortId(parent)}</code>
               </button>
             ))}
@@ -150,7 +155,7 @@ function CommitActions({ id, git, locked, act, onBranch }: CommitViewProps): Rea
     if (window.confirm(question)) void act({ do: action, id });
   };
   return (
-    <div className="gt-acts">
+    <div className="git-actions">
       <button type="button" disabled={locked} onClick={() => onBranch(id, name)}>
         New branch here
       </button>
@@ -195,12 +200,12 @@ function CommitFiles({ id, commit, openFile, onToggle }: CommitFilesProps): Reac
     <>
       <h4>
         Files<small>{commit.total}</small>
-        <small className="ch-sum">
+        <small className="changes-summary">
           <span className="add">+{lineTotals.added}</span>{" "}
-          <span className="del">−{lineTotals.removed}</span>
+          <span className="removed">−{lineTotals.removed}</span>
         </small>
       </h4>
-      <ul className="cfiles">
+      <ul className="changed-files">
         {commit.files.map((entry) => (
           <li key={entry.file}>
             <button
@@ -210,16 +215,16 @@ function CommitFiles({ id, commit, openFile, onToggle }: CommitFilesProps): Reac
               title={entry.was ? `${entry.was}\n→ ${entry.file}` : entry.file}
               onClick={() => onToggle(openFile === entry.file ? null : entry.file)}
             >
-              <span className="cf-name">
+              <span className="changed-file-name">
                 <Path path={entry.file} />
                 {STATUS_WORD[entry.status] && (
-                  <small className="cf-note">{STATUS_WORD[entry.status]}</small>
+                  <small className="changed-file-note">{STATUS_WORD[entry.status]}</small>
                 )}
               </span>
               {!entry.binary && (
-                <span className="cf-n">
+                <span className="changed-file-counts">
                   <span className="add">+{entry.added}</span>{" "}
-                  <span className="del">−{entry.removed}</span>
+                  <span className="removed">−{entry.removed}</span>
                 </span>
               )}
             </button>
@@ -255,18 +260,18 @@ export function FileDiff({ id, file }: { id: string; file: string }): ReactNode 
   if (rows.length === 0) return <p className="work-none">No line of text changed.</p>;
   const lines = showsAll ? rows : rows.slice(0, DIFF_FOLD_LINES);
   return (
-    <div className="cdiff still">
+    <div className="diff still">
       {lines.map((row) => (
         <div
           key={row.n === 0 ? row.text : spotOf(row)}
-          className={row.n === 0 ? "ln d-hunk" : `ln d-${row.kind}`}
+          className={row.n === 0 ? "code-line diff-hunk" : `code-line diff-${row.kind}`}
         >
-          {row.n > 0 && <span className="lno">{row.n}</span>}
+          {row.n > 0 && <span className="line-number">{row.n}</span>}
           {row.text}
         </div>
       ))}
       {lines.length < rows.length && (
-        <button type="button" className="cmore" onClick={() => setShowsAll(true)}>
+        <button type="button" className="diff-more" onClick={() => setShowsAll(true)}>
           {moreHead(rows.length - lines.length)}
         </button>
       )}

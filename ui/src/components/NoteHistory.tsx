@@ -50,7 +50,7 @@ function HistoryEntry({ diff, onRestore }: HistoryEntryProps): ReactNode {
       <pre>
         {placed(lines).map(
           ({ place, item }): ReactNode => (
-            <span key={place} className={item.sign === "+" ? "add" : "del"}>
+            <span key={place} className={item.sign === "+" ? "add" : "removed"}>
               {item.sign} {item.text}
               {"\n"}
             </span>

@@ -39,7 +39,7 @@ export function FileRow({ tree, path, name, depth }: FileRowProps): ReactNode {
     );
   return (
     <li>
-      <div className="fl-row">
+      <div className="file-tree-row">
         <button
           type="button"
           title={path}
@@ -58,7 +58,7 @@ export function FileRow({ tree, path, name, depth }: FileRowProps): ReactNode {
         </button>
         <button
           type="button"
-          className="fl-do"
+          className="file-tree-action"
           tabIndex={-1}
           title="Rename or move (F2)"
           aria-label={`Rename or move ${path}`}
@@ -68,7 +68,7 @@ export function FileRow({ tree, path, name, depth }: FileRowProps): ReactNode {
         </button>
         <button
           type="button"
-          className="fl-do"
+          className="file-tree-action"
           tabIndex={-1}
           title="Delete (Del)"
           aria-label={`Delete ${path}`}
@@ -95,7 +95,7 @@ function FolderRow({
   const open = tree.openFolders.has(node.path);
   return (
     <li>
-      <div className="fl-row">
+      <div className="file-tree-row">
         <button
           type="button"
           aria-expanded={open}
@@ -107,7 +107,7 @@ function FolderRow({
         </button>
         <button
           type="button"
-          className="fl-do"
+          className="file-tree-action"
           tabIndex={-1}
           title="New file in this folder"
           aria-label={`New file in ${node.path}`}

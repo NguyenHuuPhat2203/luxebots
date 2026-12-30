@@ -41,7 +41,7 @@ export default function Branches({
   const currentBranch = git.refs.find((ref) => ref.kind === "branch" && ref.name === git.branch);
   const newBranchBase = currentBranch ?? local[0];
   const branchRows = (refs: readonly GitRef[]): ReactNode => (
-    <ul className="gt-branches">
+    <ul className="git-branches">
       {refs.map((ref) => (
         <Branch
           key={ref.ref}
@@ -63,8 +63,8 @@ export default function Branches({
     </ul>
   );
   return (
-    <div className="gt-list">
-      <div className="gt-find">
+    <div className="git-list">
+      <div className="git-find">
         <input
           type="search"
           placeholder="Find a branch"
@@ -127,7 +127,7 @@ function NewBranch({ base, busy, locked, act, onClose }: NewBranchProps): ReactN
   const validName = branchName(name);
   return (
     <form
-      className="gt-new"
+      className="git-new"
       onSubmit={(event: FormEvent): void => {
         event.preventDefault();
         if (validName === "" || locked) return;
@@ -168,7 +168,7 @@ function NewBranch({ base, busy, locked, act, onClose }: NewBranchProps): ReactN
         />
         Switch my folder to it
       </label>
-      <div className="gt-acts">
+      <div className="git-actions">
         <button type="submit" className="primary" disabled={validName === "" || locked}>
           Create
         </button>
@@ -215,10 +215,10 @@ function Branch(props: BranchProps): ReactNode {
   const { gitRef, isCurrent, isExpanded, onToggle } = props;
   const follows = gitRef.follows?.name ?? "";
   return (
-    <li className={isCurrent ? "on" : undefined}>
+    <li className={isCurrent ? "current" : undefined}>
       <button
         type="button"
-        className="gt-branch"
+        className="git-branch"
         aria-expanded={isExpanded}
         title={follows ? `${gitRef.name}, follows ${follows}` : gitRef.name}
         onClick={onToggle}
@@ -250,7 +250,7 @@ function BranchActions({
   const isCheckedOutElsewhere = gitRef.elsewhere !== undefined;
   const isFolderLocked = locked || busy;
   return (
-    <div className="gt-acts">
+    <div className="git-actions">
       {title !== undefined && (
         <button type="button" onClick={onTask}>
           Open its task

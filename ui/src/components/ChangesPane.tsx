@@ -126,7 +126,7 @@ export default function ChangesPane(props: ChangesPaneProps): ReactNode {
         <NoteList id="ch-held" title="Held for a human" lines={change.held} />
         <NoteList id="ch-hints" title="Also worth a look" lines={change.hints} />
         {uncommitted && (
-          <details className="ch-left">
+          <details className="changes-left">
             <summary>
               Not committed in your folder<small>{uncommitted.files}</small>
             </summary>
@@ -201,12 +201,12 @@ function ChangedFiles({ change, notes, open, onFile }: ChangedFilesProps): React
     <>
       <h2 id="ch-files">
         Files<small>{change.files.length}</small>
-        <small className="ch-sum">
+        <small className="changes-summary">
           <span className="add">+{lineTotals.added}</span>{" "}
-          <span className="del">−{lineTotals.removed}</span>
+          <span className="removed">−{lineTotals.removed}</span>
         </small>
       </h2>
-      <ul className="cfiles">
+      <ul className="changed-files">
         {change.files.map((entry) => (
           <ChangedFile
             key={entry.file}
@@ -238,21 +238,22 @@ function ChangedFile({ entry, isOpen, noteCount, onFile }: ChangedFileProps): Re
         title={[entry.file, ...fileFlags.map((flag) => flag.title)].join("\n")}
         onClick={(): void => onFile(isOpen ? null : entry.file)}
       >
-        <span className="cf-name">
+        <span className="changed-file-name">
           <Path path={entry.file} />
           {fileFlags.map((flag) => (
-            <small key={flag.word} className="cf-note">
+            <small key={flag.word} className="changed-file-note">
               {flag.word}
             </small>
           ))}
           {noteCount > 0 && (
-            <small className="cf-mine">
+            <small className="changed-file-mine">
               {noteCount} {noteCount === 1 ? "note" : "notes"}
             </small>
           )}
         </span>
-        <span className="cf-n">
-          <span className="add">+{entry.added}</span> <span className="del">−{entry.removed}</span>
+        <span className="changed-file-counts">
+          <span className="add">+{entry.added}</span>{" "}
+          <span className="removed">−{entry.removed}</span>
         </span>
       </button>
     </li>
@@ -279,7 +280,7 @@ function OpenFileArea({ diff, loadError, notesEditor, onPutBack }: OpenFileAreaP
   const { file } = diff;
   return (
     <>
-      <div className="ch-hint">
+      <div className="changes-hint">
         {notesEditor.notes.length === 0 && diff.rows.length > 0 && (
           <p className="work-none">Click a line to write a note on it for the agent.</p>
         )}
@@ -305,7 +306,7 @@ function OpenFileArea({ diff, loadError, notesEditor, onPutBack }: OpenFileAreaP
 }
 
 function checkState(isOk: boolean | null | undefined): { className: string; icon: CheckIcon } {
-  if (isOk === true) return { className: "ok", icon: "circle-check" };
+  if (isOk === true) return { className: "passed", icon: "circle-check" };
   if (isOk === false) return { className: "bad", icon: "circle-x" };
   return { className: "", icon: "circle" };
 }
@@ -319,7 +320,7 @@ function ChangeChecks({ checks }: { checks: Change["checks"] }): ReactNode {
       {checks.length === 0 ? (
         <p className="work-none">No check has run on this change yet.</p>
       ) : (
-        <ul className="cchecks">
+        <ul className="changes-checks">
           {checks.map((check) => {
             const { className, icon } = checkState(check.ok);
             return (
@@ -342,7 +343,7 @@ function NoteList({ id, title, lines }: NoteListProps): ReactNode {
   return (
     <section aria-labelledby={id}>
       <h2 id={id}>{title}</h2>
-      <ul className="cnotes">
+      <ul className="changes-notes">
         {lines.map((line) => (
           <li key={line}>{line}</li>
         ))}

@@ -95,7 +95,7 @@ function FeatureRun({ run, gateTexts }: FeatureRunProps): ReactNode {
       </button>
       {facts.said && !open && <Markdown text={facts.said} />}
       {open && (
-        <div className="steps-of">
+        <div className="steps-detail">
           <Nested rows={openRows} live={run.live} />
         </div>
       )}

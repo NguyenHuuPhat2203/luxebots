@@ -50,7 +50,7 @@ function MiddleTab(props: MiddleTabProps): ReactNode {
     if (tab) onClose(tab.id);
   };
   return (
-    <div className="ptab" role="presentation" data-active={id === active || undefined}>
+    <div className="pane-tab" role="presentation" data-active={id === active || undefined}>
       <div
         role="tab"
         id={tabDomId(id)}
@@ -73,7 +73,7 @@ function MiddleTab(props: MiddleTabProps): ReactNode {
       {tab && (
         <button
           type="button"
-          className="mclose"
+          className="middle-close"
           tabIndex={-1}
           title={`Close ${name}`}
           aria-label={`Close ${name}`}
@@ -120,13 +120,13 @@ export default function Middle({
   useShownTabInView(list.ref, active, tabs);
   return (
     <div className="middle">
-      <div className="mstrip">
-        <div className="ptablist" role="tablist" aria-label="Chat, files and pages" {...list}>
+      <div className="middle-strip">
+        <div className="pane-tab-list" role="tablist" aria-label="Chat, files and pages" {...list}>
           <TabStrip middle={middle} dot={dot} />
         </div>
         <AddTabMenu onFind={onFind} onPage={onPage} />
       </div>
-      <div className="mbody">
+      <div className="middle-body">
         <Panel id={CHAT} isShown={active === CHAT}>
           {chat}
         </Panel>
@@ -156,7 +156,7 @@ function TabStrip({ middle, dot }: { middle: Tabs; dot: MiddleProps["dot"] }): R
         Chat
         {active !== CHAT && dot && (
           <span
-            className={`mdot ${dot}`}
+            className={`tab-dot ${dot}`}
             role="img"
             aria-label={dot === "waits" ? "waits for you" : "an agent works"}
           />
@@ -167,9 +167,11 @@ function TabStrip({ middle, dot }: { middle: Tabs; dot: MiddleProps["dot"] }): R
         return (
           <MiddleTab {...shared} key={tab.id} id={tab.id} tab={tab} name={name}>
             <Icon name={iconOf(tab)} />
-            <span className="mname">{name}</span>
+            <span className="middle-tab-name">{name}</span>
             {folder && <small>{folder}</small>}
-            {hasUnsaved(tab) && <span className="mdot typed" role="img" aria-label="not saved" />}
+            {hasUnsaved(tab) && (
+              <span className="tab-dot typed" role="img" aria-label="not saved" />
+            )}
           </MiddleTab>
         );
       })}
@@ -188,7 +190,7 @@ function Panel({
 }): ReactNode {
   return (
     <div
-      className="mpanel"
+      className="middle-panel"
       role="tabpanel"
       id={`mpanel-${id}`}
       aria-labelledby={tabDomId(id)}
@@ -218,11 +220,11 @@ function AddTabMenu({ onFind, onPage }: AddTabMenuProps): ReactNode {
   };
   const name = onFind ? "Open a file or a web page" : "Open a web page";
   return (
-    <div className="pop madd" ref={box}>
+    <div className="popover middle-add" ref={box}>
       <button
         type="button"
         ref={button}
-        className="ib"
+        className="icon-button"
         title={name}
         aria-label={name}
         aria-haspopup={onFind ? "menu" : undefined}
@@ -232,7 +234,7 @@ function AddTabMenu({ onFind, onPage }: AddTabMenuProps): ReactNode {
         <Icon name="plus" />
       </button>
       {isOpen && onFind && (
-        <div className="pop-panel menu" role="menu" aria-label={name} {...keys}>
+        <div className="popover-panel menu" role="menu" aria-label={name} {...keys}>
           <button type="button" role="menuitem" onClick={pick(onFind)}>
             <span>File</span>
             <small>Ctrl+P</small>

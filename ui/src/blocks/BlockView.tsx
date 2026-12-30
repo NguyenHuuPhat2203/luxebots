@@ -32,7 +32,7 @@ function BlockView({ b: block }: { b: ToolBlock }): ReactNode {
   const view = toolInfo(block.tool)?.view;
   const Renderer = view ? VIEWS[view] : Generic;
   return (
-    <div className="blk-wrap" data-row={block.row.id}>
+    <div className="block-wrap" data-row={block.row.id}>
       <Renderer b={block} />
     </div>
   );

@@ -69,7 +69,7 @@ function HiddenRows({ hidden, isOpen, onOpen }: HiddenProps): ReactNode {
   return (
     <TreeLine lead="'- ">
       {isOpen ? (
-        <span className="blk-dim">{moreHead(hidden, "rows")}</span>
+        <span className="block-dim">{moreHead(hidden, "rows")}</span>
       ) : (
         <ExpandButton text={moreHead(hidden, "rows")} onOpen={onOpen} />
       )}

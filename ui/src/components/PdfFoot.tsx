@@ -24,7 +24,7 @@ export default function PdfFoot({ jumps, take, setTake }: PdfFootProps): ReactNo
           <Icon name="chevron-left" /> Back to page {Math.floor(returnPosition) + 1}
         </button>
       )}
-      <fieldset className="seg" aria-label="What the mouse takes">
+      <fieldset className="segmented" aria-label="What the mouse takes">
         {TAKES.map((option) => (
           <label key={option}>
             <input type="radio" checked={take === option} onChange={(): void => setTake(option)} />

@@ -53,11 +53,11 @@ export default function ProjectEntry(props: ProjectEntryProps): ReactNode {
     small || !canAddProjects || !row.removable ? (
       button
     ) : (
-      <div className="has-do">
+      <div className="has-row-action">
         {button}
         <button
           type="button"
-          className="row-do"
+          className="row-action"
           title="Take off the list"
           aria-label={`Take ${repoName(row.project)} off the list`}
           onClick={(): void => void remove(row.project)}
@@ -74,7 +74,7 @@ export default function ProjectEntry(props: ProjectEntryProps): ReactNode {
         {onGit && (
           <button
             type="button"
-            className="ib"
+            className="icon-button"
             title="Git: branches and history"
             aria-label="Git: branches and history"
             aria-pressed={gitShown}

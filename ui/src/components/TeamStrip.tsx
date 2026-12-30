@@ -31,7 +31,7 @@ function TeamStrip({ activity, leadBusy }: TeamStripProps): ReactNode {
   return (
     <div className="team">
       <TeamChip name="software-engineer" state={leadBusy ? "running" : "idle"} />
-      {others.length > 0 && <span className="sep" />}
+      {others.length > 0 && <span className="separator" />}
       {others.map(
         (name): ReactNode => (
           <TeamChip key={name} name={name} state={activity[name] ?? "idle"} />

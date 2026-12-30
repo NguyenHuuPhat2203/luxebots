@@ -77,11 +77,11 @@ function DagBox({ node, position }: { node: DagNode; position: Position }): Reac
     >
       <title>{`${label} · ${node.role} · ${node.status}${node.meta ? ` · ${node.meta}` : ""}`}</title>
       <rect x="1" y="1" width={NODE_WIDTH_PX - 2} height={NODE_HEIGHT_PX - 2} rx="10" />
-      <text x="8" y="14" className="nid">
+      <text x="8" y="14" className="node-id">
         {label.length > LABEL_CHARS ? `${label.slice(0, LABEL_CHARS - 1)}…` : label}
       </text>
-      <text x="8" y="27" className="nmeta">
-        <tspan className={`r-${node.role}`}>{node.role}</tspan> {node.meta ?? node.status}
+      <text x="8" y="27" className="node-meta">
+        <tspan className={`role-${node.role}`}>{node.role}</tspan> {node.meta ?? node.status}
       </text>
     </svg>
   );

@@ -72,8 +72,8 @@ function Command({ lines, fold }: { lines: readonly string[]; fold: Fold<string>
   return (
     <BlockBody>
       {fold.shown.map((line: string, index: number) => (
-        <div key={keyOfPlace(index)} className="ln cmd">
-          {index === 0 ? <span className="sym">$ </span> : "  "}
+        <div key={keyOfPlace(index)} className="code-line command">
+          {index === 0 ? <span className="command-symbol">$ </span> : "  "}
           {line}
         </div>
       ))}
@@ -94,14 +94,17 @@ function Output({ block, lines, fold }: OutputProps): ReactNode {
     <>
       <SectionLabel>Output</SectionLabel>
       <BlockBody>
-        {isTailCut && <div className="ln blk-dim">{KEPT.tail(total - lines.length)}</div>}
+        {isTailCut && <div className="code-line block-dim">{KEPT.tail(total - lines.length)}</div>}
         {fold.hidden > 0 && (
           <ExpandButton
             text={moreTail(total - fold.shown.length, fold.shown.length, total)}
             onOpen={fold.expand}
           />
         )}
-        <TextLines lines={fold.shown} lineClass={block.state === "failed" ? "ln err" : "ln"} />
+        <TextLines
+          lines={fold.shown}
+          lineClass={block.state === "failed" ? "code-line error" : "code-line"}
+        />
         {facts.view && <JobView view={facts.view} />}
       </BlockBody>
     </>
@@ -129,7 +132,7 @@ export default function Bash({ b: block }: { b: ToolBlock }): ReactNode {
       )}
       {block.task && output.length === 0 && (
         <BlockBody>
-          <div className="ln blk-dim">{block.task.text}</div>
+          <div className="code-line block-dim">{block.task.text}</div>
         </BlockBody>
       )}
     </Frame>

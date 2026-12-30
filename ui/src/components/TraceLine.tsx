@@ -13,7 +13,7 @@ const SPEAKER_FACE_PX: number = 44;
 const MS_PER_SECOND: number = 1000;
 
 function RoleTag({ role }: { role: string }): ReactNode {
-  return <span className={`role r-${role}`}>{role}</span>;
+  return <span className={`role role-${role}`}>{role}</span>;
 }
 
 type SpeakerProps = { role: string; at?: number };
@@ -44,7 +44,7 @@ function CopyButton({ text }: { text: string }): ReactNode {
   return (
     <button
       type="button"
-      className="ghost msg-copy"
+      className="ghost message-copy"
       aria-label={label}
       title={label}
       onClick={(): void => copy(text)}
@@ -59,14 +59,14 @@ type ProseProps = { message: TraceMessage; hasHeader: boolean };
 function ProseView({ message, hasHeader }: ProseProps): ReactNode {
   const isStreaming = message.kind === "delta";
   return (
-    <div className={isStreaming ? "msg live" : "msg"} data-row={message.id}>
+    <div className={isStreaming ? "message live" : "message"} data-row={message.id}>
       {hasHeader && (
-        <div className="msg-head">
+        <div className="message-head">
           <Avatar name={message.role} />
-          <span className={`r-${message.role}`}>{message.role}</span>
+          <span className={`role-${message.role}`}>{message.role}</span>
         </div>
       )}
-      <div className="msg-body">
+      <div className="message-body">
         <Markdown text={message.text} />
         {!isStreaming && <CopyButton text={message.text} />}
       </div>
@@ -85,7 +85,7 @@ function TurnEnd({ message }: { message: TraceMessage }): ReactNode {
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className={info.isError ? "turn-end err" : "turn-end"} data-row={message.id}>
+    <div className={info.isError ? "turn-end error" : "turn-end"} data-row={message.id}>
       {info.isError && <Icon name="circle-x" />}
       {info.isError || !meta ? message.text : meta}
     </div>

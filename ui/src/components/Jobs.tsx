@@ -91,11 +91,11 @@ function JobLine({ row, now, onJump }: JobLineProps): ReactNode {
         onClick={jump}
       >
         <Glyph state={row.status} />
-        <span className="jr-head">{head}</span>
+        <span className="job-row-head">{head}</span>
         <time>{time}</time>
       </button>
       {step && (
-        <div className="jr-sub">
+        <div className="job-row-detail">
           {lead("'- ")}
           {step}
         </div>

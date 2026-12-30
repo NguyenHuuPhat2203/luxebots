@@ -112,7 +112,8 @@ function stageEditOf(wiring: Wiring): MarkEdit | undefined {
         ? (): void =>
             newBox(
               null,
-              root.current?.querySelector(".cv-stage")?.getBoundingClientRect() ?? new DOMRect(),
+              root.current?.querySelector(".canvas-stage")?.getBoundingClientRect() ??
+                new DOMRect(),
             )
         : null,
   };

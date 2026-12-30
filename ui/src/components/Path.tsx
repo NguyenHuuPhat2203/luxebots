@@ -6,8 +6,8 @@ export function Path({ path }: { path: string }): ReactNode {
   const { dir, name } = pathParts(useRel()(path));
   return (
     <>
-      <span className="blk-dim">{dir}</span>
-      <span className="fg">{name}</span>
+      <span className="block-dim">{dir}</span>
+      <span className="path-name">{name}</span>
     </>
   );
 }

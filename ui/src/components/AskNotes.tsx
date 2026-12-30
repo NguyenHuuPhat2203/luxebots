@@ -28,7 +28,7 @@ export default function AskNotes({
   onAsk,
 }: AskNotesProps): ReactNode {
   return (
-    <div className="cv-notes">
+    <div className="canvas-notes">
       {notes.length === 0 ? (
         <p>{hint}</p>
       ) : (
@@ -64,7 +64,7 @@ function focusIfEmpty(element: HTMLTextAreaElement | null): void {
 function NoteItem({ note, pin, onText, onDrop }: NoteItemProps): ReactNode {
   return (
     <li>
-      <b className="cv-pin">{pin}</b>
+      <b className="canvas-pin">{pin}</b>
       <div>
         {note.label && <small title={note.label}>{note.label}</small>}
         <textarea
@@ -81,7 +81,7 @@ function NoteItem({ note, pin, onText, onDrop }: NoteItemProps): ReactNode {
       </div>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title={`Delete note ${pin}`}
         aria-label={`Delete note ${pin}`}
         onClick={() => onDrop(note.id)}
@@ -109,7 +109,7 @@ function SendRow({ notes, isBusy, explainsWithoutNotes, onAdd, onAsk }: SendRowP
       chosen.map((note) => note.id),
     );
   return (
-    <div className="cv-send">
+    <div className="canvas-send">
       {onAdd && (
         <button type="button" onClick={onAdd}>
           Add a note

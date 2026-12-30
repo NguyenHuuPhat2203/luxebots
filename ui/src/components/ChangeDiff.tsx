@@ -20,11 +20,11 @@ export default function ChangeDiff({ diff, ...notedLines }: ChangeDiffProps): Re
   const showsAll = isUnfolded || hasNoteBeyondFold(fold, rows, notedLines.notes, file);
   const lines = showsAll ? rows : rows.slice(0, fold);
   return (
-    <div className="cdiff">
+    <div className="diff">
       {endings}
       <NotedLines {...notedLines} file={file} rows={lines} />
       {lines.length < rows.length && (
-        <button type="button" className="cmore" onClick={(): void => setUnfolded(true)}>
+        <button type="button" className="diff-more" onClick={(): void => setUnfolded(true)}>
           {moreHead(rows.length - lines.length)}
         </button>
       )}

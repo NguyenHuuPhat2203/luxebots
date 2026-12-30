@@ -28,7 +28,7 @@ function PageLink({ page, near, text }: PageLinkProps): ReactNode {
   return (
     <button
       type="button"
-      className="md-page"
+      className="markdown-page"
       title={`Show page ${page}`}
       onClick={(): void => show?.(page, near)}
     >
@@ -59,7 +59,7 @@ function LinkedText({ node }: LinkedTextProps): ReactNode {
       <a href={node.href} target="_blank" rel="noreferrer">
         <Inlines nodes={node.children} />
       </a>
-      {host && <span className="md-host"> ({host})</span>}
+      {host && <span className="markdown-host"> ({host})</span>}
     </Fragment>
   );
 }
@@ -98,7 +98,7 @@ function Code({ text }: { text: string }): ReactNode {
   return (
     <button
       type="button"
-      className="md-file"
+      className="markdown-file"
       title="Open the file"
       onClick={(): void => open(reference)}
     >
@@ -112,8 +112,8 @@ type CodeBlockProps = { language: string; text: string };
 function CodeBlock({ language, text }: CodeBlockProps): ReactNode {
   const { isCopied, copy } = useCopyFeedback();
   return (
-    <div className="md-code">
-      <div className="md-code-bar">
+    <div className="markdown-code">
+      <div className="markdown-code-bar">
         <span>{language}</span>
         <button type="button" className="ghost" onClick={(): void => copy(text)}>
           <Icon name="copy" />
@@ -182,7 +182,7 @@ function TableRow({ cells, align, Cell }: TableRowProps): ReactNode {
 
 function TableBlock({ table }: TableBlockProps): ReactNode {
   return (
-    <div className="md-table">
+    <div className="markdown-table">
       <table>
         <thead>
           <TableRow cells={table.head} align={table.align} Cell="th" />
@@ -252,7 +252,7 @@ function Markdown({ text, pdf }: MarkdownProps): ReactNode {
   }, [text, pages]);
   return (
     <PageContext value={pdf?.show ?? null}>
-      <div className="md">
+      <div className="markdown">
         <Blocks blocks={blocks} />
       </div>
     </PageContext>

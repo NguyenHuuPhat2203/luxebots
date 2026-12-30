@@ -45,7 +45,7 @@ function TintLayer({ kind, marks, layout }: TintLayerProps): ReactNode {
 
 function rootClass(hover: Hover | null): string {
   if (!hover) return "pdf-all";
-  return hover.words ? "pdf-all on-words" : "pdf-all on-part";
+  return hover.words ? "pdf-all over-words" : "pdf-all over-part";
 }
 
 export default function PdfPicker(props: PdfPickerProps): ReactNode {

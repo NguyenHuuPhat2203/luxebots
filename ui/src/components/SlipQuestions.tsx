@@ -13,7 +13,7 @@ function Question({ question, picked, onPick }: QuestionProps): ReactNode {
   return (
     <li>
       <span>{question.question}</span>
-      <span className="ask-opts" role="radiogroup" aria-label={question.question}>
+      <span className="ask-options" role="radiogroup" aria-label={question.question}>
         {question.options
           .map((text, place) => ({ text, place }))
           .map(
@@ -23,7 +23,7 @@ function Question({ question, picked, onPick }: QuestionProps): ReactNode {
                 key={place}
                 role="radio"
                 aria-checked={picked === place}
-                className={place === question.recommended ? "rec" : ""}
+                className={place === question.recommended ? "recommended" : ""}
                 title={place === question.recommended ? "Recommended" : undefined}
                 onClick={(): void => onPick(place)}
               >
@@ -48,7 +48,7 @@ export default function SlipQuestions({
   onPick,
 }: SlipQuestionsProps): ReactNode {
   return (
-    <ol className="ask-qs">
+    <ol className="ask-questions">
       {questions
         .map((question, place) => ({ question, place }))
         .map(

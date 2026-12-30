@@ -173,7 +173,7 @@ export function FileTree(props: FileTreeProps): ReactNode {
     remove,
   };
   return (
-    <nav className="fl-tree" aria-label="Files">
+    <nav className="file-tree" aria-label="Files">
       <Finder
         field={field}
         query={query}
@@ -181,7 +181,7 @@ export function FileTree(props: FileTreeProps): ReactNode {
         firstHit={hits?.[0]}
         onOpen={props.onOpen}
       />
-      <div className="fl-head">
+      <div className="file-tree-head">
         <p>{copy ? "This task's own copy of the code" : "Your project's folder"}</p>
         <button type="button" onClick={(): void => setNaming({ dir: "" })}>
           <Icon name="file-plus" />
@@ -199,7 +199,7 @@ export function FileTree(props: FileTreeProps): ReactNode {
         />
       )}
       {failed && (
-        <p className="fl-failed" role="alert">
+        <p className="file-failed" role="alert">
           {failed}
         </p>
       )}

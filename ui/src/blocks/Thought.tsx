@@ -11,13 +11,13 @@ function ThoughtView({ t: thought }: { t: Thought }): ReactNode {
   if (thought.redacted)
     return (
       <div className="thought" data-row={row}>
-        <span className="th-head">Thought (hidden by the provider)</span>
+        <span className="thought-head">Thought (hidden by the provider)</span>
       </div>
     );
   if (thought.live)
     return (
       <div className="thought live" data-row={row}>
-        <div className="th-text">
+        <div className="thought-text">
           {thought.text}
           <span className="cursor" aria-hidden />
         </div>
@@ -29,18 +29,18 @@ function ThoughtView({ t: thought }: { t: Thought }): ReactNode {
     <div className="thought" data-row={row}>
       <button
         type="button"
-        className="th-head"
+        className="thought-head"
         aria-expanded={open}
         onClick={() => setOpenedHere(!openedHere)}
       >
         {thought.ms === null
           ? "Thought"
           : `Thought for ${formatDuration(Math.max(SHORTEST_SHOWN_MS, thought.ms))}`}{" "}
-        <span className="th-arrow" aria-hidden>
+        <span className="thought-arrow" aria-hidden>
           ›
         </span>
       </button>
-      {open && <div className="th-text">{thought.text}</div>}
+      {open && <div className="thought-text">{thought.text}</div>}
     </div>
   );
 }

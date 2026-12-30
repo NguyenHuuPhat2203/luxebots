@@ -27,7 +27,7 @@ function Diff({ block }: { block: ToolBlock }): ReactNode {
   return (
     <>
       {shown.map((line: DiffLine, index: number) => (
-        <div key={keyOfPlace(index)} className={`ln d-${line.kind}`}>
+        <div key={keyOfPlace(index)} className={`code-line diff-${line.kind}`}>
           {line.text || " "}
         </div>
       ))}
@@ -60,7 +60,7 @@ function ChangeHead({ block, stat, hasDiff }: ChangeHeadProps): ReactNode {
       {hasDiff && (
         <>
           {" "}
-          [<span className="add">+{stat.add}</span>/<span className="del">-{stat.del}</span>]
+          [<span className="add">+{stat.add}</span>/<span className="removed">-{stat.del}</span>]
         </>
       )}
     </>

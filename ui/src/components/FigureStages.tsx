@@ -39,7 +39,7 @@ type ChartStageProps = {
 
 function ChartStage({ figure, spec, refusal, ...rest }: ChartStageProps): ReactNode {
   return (
-    <div className="cv-stage of-chart">
+    <div className="canvas-stage with-chart">
       {spec ? (
         <Chart title={figure.title} spec={spec} {...rest} />
       ) : (
@@ -80,7 +80,7 @@ function DiagramText({ content }: { content: FigureContent }): ReactNode {
   const { words, drawing, edits } = content;
   if (words === null) return null;
   return (
-    <div className="cv-words">
+    <div className="canvas-words">
       <textarea
         aria-label="The diagram as text"
         spellCheck={false}
@@ -139,7 +139,7 @@ function MainStage({
 export function FigureStages(props: FigureStagesProps): ReactNode {
   const { content, tools, edits, compared, look, setLook, root, onAsk } = props;
   return (
-    <div className="cv-stages">
+    <div className="canvas-stages">
       {tools.isAsText && <DiagramText content={content} />}
       <MainStage {...props} />
       {compared && <Compared figure={compared} look={look} setLook={setLook} />}

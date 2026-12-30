@@ -65,7 +65,7 @@ export default function ComposerBar({
       </button>
       <ModelPill pick={pick} onPick={onPick} />
       {onMode && (
-        <fieldset className="seg" aria-label="Who works on it">
+        <fieldset className="segmented" aria-label="Who works on it">
           {MODES.map((option) => (
             <label key={option.mode}>
               <input

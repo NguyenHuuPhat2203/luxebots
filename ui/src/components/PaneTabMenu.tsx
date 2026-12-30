@@ -82,11 +82,11 @@ export default function PaneTabMenu({
     };
   const label = `${PANES[group.active].title} pane menu`;
   return (
-    <div className="ptab-tools" ref={box}>
+    <div className="pane-tab-tools" ref={box}>
       <button
         type="button"
         ref={button}
-        className="ptab-menu"
+        className="pane-tab-menu"
         title={label}
         aria-label={label}
         aria-haspopup="menu"
@@ -99,7 +99,7 @@ export default function PaneTabMenu({
       </button>
       {menu && (
         <div
-          className="pmenu"
+          className="pane-menu"
           role="menu"
           aria-label={`${PANES[pane].title} pane`}
           style={{ left: menu.x, top: menu.y }}

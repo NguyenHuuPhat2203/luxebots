@@ -32,10 +32,10 @@ export default function AddProject({ pick, refused, clear }: AddProjectProps): R
   };
   const fieldProps = { autoFocus: true };
   return (
-    <div className="pop add" ref={box}>
+    <div className="popover add" ref={box}>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Add a project"
         aria-label="Add a project"
         aria-expanded={isOpen}
@@ -44,7 +44,7 @@ export default function AddProject({ pick, refused, clear }: AddProjectProps): R
         <Icon name="plus" />
       </button>
       {(isOpen || refused) && (
-        <div className="pop-panel">
+        <div className="popover-panel">
           {isOpen && (
             <form onSubmit={submit}>
               <input

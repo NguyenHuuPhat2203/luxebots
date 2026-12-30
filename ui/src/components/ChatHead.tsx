@@ -93,7 +93,7 @@ export default function ChatHead({
         <small title={copy?.dir}>{about}</small>
       </div>
       {copy?.pr && (
-        <a className="chat-pr" href={copy.pr.url} target="_blank" rel="noreferrer">
+        <a className="chat-pull-request" href={copy.pr.url} target="_blank" rel="noreferrer">
           <Icon name="git-branch" />
           {copy.pr.ref}
         </a>
@@ -103,11 +103,11 @@ export default function ChatHead({
           Stop
         </button>
       )}
-      <div className="pop" ref={menuRoot}>
+      <div className="popover" ref={menuRoot}>
         <button
           ref={menuButton}
           type="button"
-          className="ib"
+          className="icon-button"
           title="More"
           aria-label="Chat menu"
           aria-haspopup="menu"
@@ -117,8 +117,8 @@ export default function ChatHead({
           <Icon name="ellipsis" />
         </button>
         {menu.isOpen && (
-          <div className="pop-panel menu" role="menu" aria-label="This chat" {...menuKeys}>
-            <ul className="pop-list" role="none">
+          <div className="popover-panel menu" role="menu" aria-label="This chat" {...menuKeys}>
+            <ul className="popover-list" role="none">
               <CopyItems copy={copy} onCopy={onCopy} close={menu.close} />
               <CommandItems onSend={onSend} close={menu.close} />
               <ExportItems menu={menu} selected={selected} admin={admin} />
@@ -237,7 +237,7 @@ function ExportForm({ menu, selected, admin }: ExportItemsProps): ReactNode {
         </label>
       )}
       {keepSecrets && (
-        <p className="export-warn" role="alert">
+        <p className="export-warning" role="alert">
           Not redacted: the file may hold keys, tokens, addresses and phone numbers. Keep it to
           yourself.
         </p>

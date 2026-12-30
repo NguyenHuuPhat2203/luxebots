@@ -27,7 +27,7 @@ type PageFieldProps = { pageCount: number; viewport: PdfViewport };
 function PageField({ pageCount, viewport }: PageFieldProps): ReactNode {
   const page = viewport.shown.page;
   return (
-    <label className="pdf-at">
+    <label className="pdf-page-number">
       <input
         key={page}
         defaultValue={page + 1}
@@ -52,7 +52,7 @@ function ZoomButtons({ viewport, zoom, setZoom }: ZoomButtonsProps): ReactNode {
     <>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Zoom out"
         aria-label="Zoom out"
         onClick={(): void => viewport.zoomBy(1 / ZOOM_STEP)}
@@ -69,7 +69,7 @@ function ZoomButtons({ viewport, zoom, setZoom }: ZoomButtonsProps): ReactNode {
       </button>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Zoom in"
         aria-label="Zoom in"
         onClick={(): void => viewport.zoomBy(ZOOM_STEP)}
@@ -88,13 +88,13 @@ export default function PdfToolbar(props: PdfToolbarProps): ReactNode {
       ? document.exitFullscreen()
       : root.current?.requestFullscreen());
   return (
-    <div className="cv-bar">
+    <div className="canvas-bar">
       <h2 title={file}>{name}</h2>
       <PageField pageCount={pageCount} viewport={viewport} />
       <ZoomButtons viewport={viewport} zoom={props.zoom} setZoom={props.setZoom} />
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Find in the PDF (Ctrl+F)"
         aria-label="Find in the PDF"
         aria-pressed={isSearching}
@@ -104,7 +104,7 @@ export default function PdfToolbar(props: PdfToolbarProps): ReactNode {
       </button>
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title="Full screen (Esc leaves it)"
         aria-label="Full screen"
         onClick={toggleFullScreen}
@@ -112,7 +112,7 @@ export default function PdfToolbar(props: PdfToolbarProps): ReactNode {
         <Icon name="maximize" />
       </button>
       <a
-        className="ib"
+        className="icon-button"
         href={fileAt("picture", chat, file)}
         download={name}
         title="Save the file"

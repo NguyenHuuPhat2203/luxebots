@@ -62,7 +62,7 @@ function PartQuestion({ label, onAsk }: Pick<PartBoxProps, "label" | "onAsk">): 
         />
         <button
           type="button"
-          className="ib"
+          className="icon-button"
           title="Send it to the agent"
           aria-label="Send it to the agent"
           disabled={text.trim() === ""}
@@ -100,7 +100,7 @@ export default function PartBox(props: PartBoxProps): ReactNode {
         <b title={label}>{label}</b>
         <button
           type="button"
-          className="ib"
+          className="icon-button"
           title="Close (Esc)"
           aria-label="Close"
           onClick={onClose}
@@ -187,7 +187,7 @@ type SegmentedChoiceProps<T extends string> = {
 export function SegmentedChoice<T extends string>(props: SegmentedChoiceProps<T>): ReactNode {
   const { label, options, chosen, onPick } = props;
   return (
-    <fieldset className="seg" aria-label={label}>
+    <fieldset className="segmented" aria-label={label}>
       {(Object.entries(options) as [T, string][]).map(([value, name]) => (
         <label key={value}>
           <input

@@ -43,7 +43,7 @@ export default function FilesPane(props: FilesPaneProps): ReactNode {
   const { code, refusal, reload } = useCodeListing(chat, subscribe);
   if (code) return <FileTree {...props} code={code} reload={reload} />;
   return (
-    <p className="work-none fl-none" role="status">
+    <p className="work-none file-none" role="status">
       {refusal || "Loading…"}
     </p>
   );

@@ -25,8 +25,8 @@ export function drawNoteDots(
       range: new kit.Range(note.n, 1, note.n, 1),
       options: {
         isWholeLine: true,
-        className: "fl-noted",
-        glyphMarginClassName: "fl-dot",
+        className: "file-noted",
+        glyphMarginClassName: "file-dot",
         stickiness: kit.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
       },
     })),
@@ -52,7 +52,7 @@ export function plusAt(kit: MonacoModule, line: number): Parameters<Decorations[
   return {
     range: new kit.Range(line, 1, line, 1),
     options: {
-      glyphMarginClassName: "fl-plus",
+      glyphMarginClassName: "file-plus",
       stickiness: kit.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
       glyphMarginHoverMessage: { value: "Write a note on this line for the agent" },
     },

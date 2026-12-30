@@ -66,7 +66,7 @@ function NoteEditor({ numbered, line, onText, onDrop, onSend }: NoteEditorProps)
   const { note, noteNumber } = numbered;
   const fieldProps = { autoFocus: note.text === "" };
   return (
-    <div className="ln-note">
+    <div className="line-note">
       <textarea
         id={`note-${note.id}`}
         rows={1}
@@ -84,7 +84,7 @@ function NoteEditor({ numbered, line, onText, onDrop, onSend }: NoteEditorProps)
       />
       <button
         type="button"
-        className="ib"
+        className="icon-button"
         title={`Delete note ${noteNumber}`}
         aria-label={`Delete note ${noteNumber}`}
         onClick={(): void => onDrop(note.id)}
@@ -112,23 +112,23 @@ function walkLines(event: ReactKeyboardEvent<HTMLButtonElement>): void {
   const step = stepOfArrow(event.key);
   if (!step) return;
   event.preventDefault();
-  const diff = event.currentTarget.closest(".cdiff");
-  const numbers = Array.from(diff?.querySelectorAll<HTMLElement>(".lno") ?? []);
+  const diff = event.currentTarget.closest(".diff");
+  const numbers = Array.from(diff?.querySelectorAll<HTMLElement>(".line-number") ?? []);
   numbers[numbers.indexOf(event.currentTarget) + step]?.focus();
 }
 
 function NumberedLine({ row, rowIndex, first, noteNumber, onNote }: LineProps): ReactNode {
-  if (row.n === 0) return <div className="ln d-hunk">{row.text}</div>;
+  if (row.n === 0) return <div className="code-line diff-hunk">{row.text}</div>;
   const rowHandlers = {
     onClick: (): void => {
       if (getSelection()?.isCollapsed !== false) onNote(row, rowIndex);
     },
   };
   return (
-    <div className={`ln d-${row.kind}`} {...rowHandlers}>
+    <div className={`code-line diff-${row.kind}`} {...rowHandlers}>
       <button
         type="button"
-        className={noteNumber ? "lno pin" : "lno"}
+        className={noteNumber ? "line-number pin" : "line-number"}
         data-n={row.n}
         tabIndex={first ? 0 : -1}
         onKeyDown={walkLines}

@@ -20,7 +20,7 @@ export default function PictureFile(props: PictureFileProps): ReactNode {
   const { tag, why } = useFileTag({ chat, file, subscribe });
   if (tag === null || why)
     return (
-      <p className="work-none fl-none" role="status">
+      <p className="work-none file-none" role="status">
         {why || "Loading…"}
       </p>
     );

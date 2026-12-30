@@ -82,7 +82,7 @@ export default function Search({
   }, [openRequest]);
 
   return (
-    <div className="pop find" ref={box}>
+    <div className="popover find" ref={box}>
       <button
         type="button"
         aria-expanded={isShown}
@@ -92,7 +92,7 @@ export default function Search({
         <span>Search tasks and chats</span>
       </button>
       {isShown && (
-        <div className="pop-panel search">
+        <div className="popover-panel search">
           <input
             ref={focusOnMount}
             value={query}
@@ -100,7 +100,7 @@ export default function Search({
             placeholder="Search every chat and feature"
             aria-label="Search"
           />
-          <ul className="pop-list">
+          <ul className="popover-list">
             {query.trim().length >= MIN_QUERY_CHARS && hits.length === 0 && (
               <li className="none">No match.</li>
             )}

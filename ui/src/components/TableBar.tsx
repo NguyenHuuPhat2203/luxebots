@@ -60,7 +60,7 @@ export function TableBar({
 }: TableBarProps): ReactNode {
   const openFigure = useOpenFigure();
   return (
-    <div className="fl-bar">
+    <div className="file-bar">
       <p title={file}>
         <bdi>
           <Path path={file} />

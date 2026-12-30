@@ -26,7 +26,7 @@ function PaletteOption({ elementId, row, isActive, pick }: PaletteOptionProps): 
     },
   };
   return (
-    <li id={elementId} {...optionProps} className={isActive ? "cur" : ""}>
+    <li id={elementId} {...optionProps} className={isActive ? "active" : ""}>
       <b>{command}</b>
       <span>{args ? `${args} · ${about}` : about}</span>
     </li>

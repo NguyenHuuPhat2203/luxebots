@@ -66,7 +66,7 @@ function Answer({ block, text, isBad }: AnswerProps): ReactNode {
   if (isRecall) return foundCount(text) > 0 && <Facts total={lines.length} fold={fold} />;
   return (
     <>
-      <TextLines lines={fold.shown} lineClass="ln blk-dim" />
+      <TextLines lines={fold.shown} lineClass="code-line block-dim" />
       {fold.hidden > 0 && <ExpandButton text={moreHead(fold.hidden)} onOpen={fold.expand} />}
     </>
   );

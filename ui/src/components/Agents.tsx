@@ -140,7 +140,7 @@ function AgentRow({ job, actions, mayAct, onPick }: AgentRowProps): ReactNode {
           <button
             key={act}
             type="button"
-            className="ghost act"
+            className="ghost person-action"
             disabled={actions.isBusy}
             aria-pressed={asking === act}
             aria-label={`${ACT_LABEL[act]} ${roleName(job.name)}`}

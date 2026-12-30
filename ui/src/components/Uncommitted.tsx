@@ -36,7 +36,7 @@ function CommitForm({
 }: CommitFormProps): ReactNode {
   return (
     <form
-      className="gt-new"
+      className="git-new"
       onSubmit={(event: FormEvent): void => {
         event.preventDefault();
         onCommit();
@@ -56,7 +56,7 @@ function CommitForm({
           }}
         />
       </label>
-      <div className="gt-acts">
+      <div className="git-actions">
         <button type="submit" className="primary" disabled={!isReady} title="Ctrl+Enter">
           Commit {count(fileCount, "file")}
           {branch ? ` on ${branch}` : ""}
@@ -97,9 +97,9 @@ function ChangedFile({
         title={file.file}
         onClick={(): void => onToggleOpen(file.file)}
       >
-        <span className="cf-name">
+        <span className="changed-file-name">
           <Path path={file.file} />
-          {note && <small className="cf-note">{note}</small>}
+          {note && <small className="changed-file-note">{note}</small>}
         </span>
       </button>
       {isOpen && <FileDiff id="" file={file.file} />}
@@ -136,7 +136,7 @@ export default function Uncommitted({ git, locked, act }: UncommittedProps): Rea
     setExcluded(next);
   };
   return (
-    <div className="gt-left">
+    <div className="git-left">
       <CommitForm
         message={message}
         isReady={isReady}
@@ -145,7 +145,7 @@ export default function Uncommitted({ git, locked, act }: UncommittedProps): Rea
         onMessage={keepMessage}
         onCommit={commit}
       />
-      <ul className="cfiles gt-ticks">
+      <ul className="changed-files git-ticks">
         {left.map(
           (file): ReactNode => (
             <ChangedFile

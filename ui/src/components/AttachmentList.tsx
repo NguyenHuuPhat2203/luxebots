@@ -15,7 +15,7 @@ function keyedByName(images: readonly Pic[]): { key: string; image: Pic }[] {
 
 export default function AttachmentList({ images, onRemove }: AttachmentListProps): ReactNode {
   return (
-    <ul className="thumbs">
+    <ul className="thumbnails">
       {keyedByName(images).map(({ key, image }, i) => (
         <li key={key}>
           {image.mediaType === PDF ? (

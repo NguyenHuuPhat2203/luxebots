@@ -44,10 +44,10 @@ export default function GitGraph({
   useScrollToCommit(git, commit);
   if (!git) return <GitNotice read={read} busy={false} />;
   return (
-    <div className="git gg">
+    <div className="git git-graph">
       <GraphHeader read={{ ...read, git }} />
       <GitNotice read={read} busy={commit !== ""} />
-      <div className="gg-body">
+      <div className="git-graph-body">
         <CommitTable git={git} commit={commit} onCommit={onCommit} onMore={read.more} />
         {commit !== "" && (
           <CommitView
@@ -68,12 +68,12 @@ export default function GitGraph({
 function GraphHeader({ read }: { read: GitRead & { git: Git } }): ReactNode {
   const { git, act, doing } = read;
   return (
-    <header className="gt-tabs">
+    <header className="git-tabs">
       <HistoryBranchSelect read={read} />
       {git.remote && (
         <button
           type="button"
-          className="ib named"
+          className="icon-button named"
           disabled={doing !== null}
           title="Fetch: ask the remote what is new. Your files stay as they are."
           onClick={(): void => void act({ do: "fetch" })}
@@ -99,18 +99,18 @@ function CommitTable({ git, commit, onCommit, onMore }: CommitTableProps): React
   const width = graphWidth(Math.min(MAX_LANES, lanes), LARGE_GRAPH_SCALE);
   return (
     <nav
-      className="gg-list"
+      className="git-graph-list"
       aria-label="Commits"
       style={{ "--graph": `${width}px` } as CSSProperties}
     >
-      <div className="gg-head gg-cols" aria-hidden>
+      <div className="git-graph-head git-graph-columns" aria-hidden>
         <span>Branch / tag</span>
         <span>Graph</span>
         <span>Message</span>
         <span>Author</span>
         <span>Date</span>
       </div>
-      {git.commits.length === 0 && <p className="work-none fl-none">No commit yet.</p>}
+      {git.commits.length === 0 && <p className="work-none file-none">No commit yet.</p>}
       <ol>
         {git.commits.map(
           (entry: GitCommit, index: number): ReactNode => (
@@ -128,7 +128,7 @@ function CommitTable({ git, commit, onCommit, onMore }: CommitTableProps): React
         )}
       </ol>
       {git.more && (
-        <button type="button" className="gt-more" onClick={onMore}>
+        <button type="button" className="git-more" onClick={onMore}>
           Show older commits
         </button>
       )}
@@ -160,11 +160,11 @@ function LargeCommitRow({
       <button
         type="button"
         id={rowDomId(commit.id)}
-        className="gg-row gg-cols"
+        className="git-graph-row git-graph-columns"
         aria-current={open || undefined}
         onClick={(): void => onOpen(open ? "" : commit.id)}
       >
-        <span className="gg-refs">
+        <span className="git-graph-refs">
           <Chips chips={chips ?? []} most={MAX_CHIPS} />
         </span>
         <GraphCell
