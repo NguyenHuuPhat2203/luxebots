@@ -1,0 +1,81 @@
+import { InvalidValueError, readJson, writeJson } from "../std/compat.ts";
+import { KINDS, type MailboxConfig, type MailboxConfigs } from "./mailboxes.ts";
+import { isRecord } from "./oauth.ts";
+import type { McpServer } from "./source.ts";
+
+export interface InboxConfig {
+  mailboxes: MailboxConfigs;
+  on: boolean;
+  intervalS: number;
+  digestAt: string;
+  skip: string[];
+  keepDays: number;
+  mcp: McpServer;
+}
+
+const DEFAULT_INTERVAL_S: number = 300;
+const DEFAULT_KEEP_DAYS: number = 30;
+const DEFAULT_DIGEST_AT: string = "09:00";
+
+interface LegacySettings {
+  source?: "graph" | "mock" | "";
+  client_id?: string;
+  tenant_id?: string;
+  owner?: string;
+}
+
+type SavedSettings = Partial<Omit<InboxConfig, "mailboxes">> &
+  LegacySettings & { mailboxes?: Partial<Record<string, Partial<MailboxConfig>>> };
+
+const LEGACY_KEYS: readonly (keyof LegacySettings)[] = [
+  "source",
+  "client_id",
+  "tenant_id",
+  "owner",
+];
+
+function settingsObject(value: unknown, file: string): SavedSettings {
+  if (!isRecord(value)) throw new InvalidValueError(`${file}: not a JSON object`);
+  return value as SavedSettings;
+}
+
+function legacyMailboxes(saved: SavedSettings): Partial<Record<string, Partial<MailboxConfig>>> {
+  const { source, client_id: clientId, tenant_id: tenantId, owner } = saved;
+  if (source === "graph") return { outlook: { clientId, tenantId, owner } };
+  if (source === "mock") return { mock: { owner } };
+  return {};
+}
+
+function mailboxConfigs(named: Partial<Record<string, Partial<MailboxConfig>>>): MailboxConfigs {
+  const configs: MailboxConfigs = {};
+  for (const kind of KINDS) {
+    const given: Partial<MailboxConfig> | undefined = named[kind];
+    if (!given) continue;
+    configs[kind] = {
+      clientId: given.clientId ?? "",
+      tenantId: given.tenantId ?? "",
+      owner: given.owner ?? "",
+    };
+  }
+  return configs;
+}
+
+export function readInboxConfig(file: string): { config: InboxConfig; isLegacy: boolean } {
+  const saved: SavedSettings = settingsObject(readJson<unknown>(file, {}), file);
+  const { source: _source, client_id: _client, tenant_id: _tenant, owner: _owner, ...rest } = saved;
+  const config: InboxConfig = {
+    on: true,
+    intervalS: DEFAULT_INTERVAL_S,
+    digestAt: DEFAULT_DIGEST_AT,
+    skip: [],
+    keepDays: DEFAULT_KEEP_DAYS,
+    mcp: {},
+    ...rest,
+    mailboxes: mailboxConfigs(rest.mailboxes ?? legacyMailboxes(saved)),
+  };
+  return { config, isLegacy: LEGACY_KEYS.some((key) => key in saved) };
+}
+
+export function writeInboxConfig(file: string, config: InboxConfig): void {
+  writeJson(file, config, { mode: 0o600 });
+}
