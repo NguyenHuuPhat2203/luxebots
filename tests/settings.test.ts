@@ -17,44 +17,57 @@ test("test_a_settings_file_that_is_broken_names_itself_and_a_hand_edited_cache_t
     const file = fileWith(broken);
     assert.throws(
       () => new Settings(file).role("coder"),
-      (e) => e instanceof InvalidValueError && e.message.startsWith(file),
+      (error: unknown) => error instanceof InvalidValueError && error.message.startsWith(file),
       JSON.stringify(broken),
     );
   }
-  const CASES: [string, "5m" | "1h" | null][] = [
-    ['{"cache": {"ttl": "5m"}}', "5m"],
-    ['{"cache": {"ttl": "1h"}}', "1h"],
-    ['{"cache": {"ttl": "2h"}}', null], // an unknown one falls back to the default
-    ['{"cache": {"ttl": "5M"}}', null], // case counts
-    ['{"cache": {"ttl": 5}}', null], // not a string
+  const unknownTtlFallsBack: [string, null] = ['{"cache": {"ttl": "2h"}}', null];
+  const caseCounts: [string, null] = ['{"cache": {"ttl": "5M"}}', null];
+  const notAString: [string, null][] = [
+    ['{"cache": {"ttl": 5}}', null],
     ['{"cache": {"ttl": null}}', null],
+  ];
+  const wrongShape: [string, null][] = [
     ['{"cache": {}}', null],
-    ['{"cache": "5m"}', null], // the wrong shape
+    ['{"cache": "5m"}', null],
     ["{}", null],
   ];
-  for (const [text, want] of CASES) {
+  const cases: [string, "5m" | "1h" | null][] = [
+    ['{"cache": {"ttl": "5m"}}', "5m"],
+    ['{"cache": {"ttl": "1h"}}', "1h"],
+    unknownTtlFallsBack,
+    caseCounts,
+    ...notAString,
+    ...wrongShape,
+  ];
+  for (const [text, want] of cases) {
     assert.equal(new Settings(fileWith(text)).cacheTtl(), want, text);
   }
 });
 
 test("test_the_cost_limit_and_the_agents_at_once_are_kept_cleared_and_an_odd_value_is_the_default", () => {
   const file = path.join(tmpDir(), "settings.json");
-  const s = new Settings(file);
-  assert.deepEqual([s.costLimit(), s.dailyLimit(), s.parallel()], [null, null, null]);
-  s.setCostLimit(7.5);
-  s.setDailyLimit(20);
-  s.setParallel(2);
+  const settings = new Settings(file);
+  const limits = (of: Settings): (number | null)[] => [
+    of.costLimit(),
+    of.dailyLimit(),
+    of.parallel(),
+  ];
+  assert.deepEqual(limits(settings), [null, null, null]);
+  settings.setCostLimit(7.5);
+  settings.setDailyLimit(20);
+  settings.setParallel(2);
   assert.equal(new Settings(file).dailyLimit(), 20);
   assert.deepEqual([new Settings(file).costLimit(), new Settings(file).parallel()], [7.5, 2]);
   assert.match(
-    s.describe(),
+    settings.describe(),
     /cost: a feature halts over 7\.50 USD\ndaily: .* 20\.00 USD a day\nparallel: at most 2 of/,
   );
-  s.setCostLimit(null);
-  s.setDailyLimit(null);
-  s.setParallel(null);
-  assert.deepEqual([s.costLimit(), s.dailyLimit(), s.parallel()], [null, null, null]);
-  assert.doesNotMatch(s.describe(), /cost:|daily:|parallel:/);
+  settings.setCostLimit(null);
+  settings.setDailyLimit(null);
+  settings.setParallel(null);
+  assert.deepEqual(limits(settings), [null, null, null]);
+  assert.doesNotMatch(settings.describe(), /cost:|daily:|parallel:/);
   for (const [usd, agents] of [
     ["0", "0"],
     ["-1", "1.5"],
@@ -66,38 +79,66 @@ test("test_the_cost_limit_and_the_agents_at_once_are_kept_cleared_and_an_odd_val
         `{"roles": {}, "cost": {"usd": ${usd}}, "daily": {"usd": ${usd}}, "parallel": {"agents": ${agents}}}`,
       ),
     );
-    const read = [odd.costLimit(), odd.dailyLimit(), odd.parallel()];
-    assert.deepEqual(read, [null, null, null], `${usd} ${agents}`);
+    assert.deepEqual(limits(odd), [null, null, null], `${usd} ${agents}`);
   }
 });
 
 test("test_roles_the_watchdog_and_the_cache_are_kept_cleared_and_described", () => {
-  const s = new Settings(path.join(tmpDir(), "settings.json")); // no file yet
-  assert.deepEqual(s.role("coder"), { model: null, effort: null });
-  assert.equal(s.watchdog(), null);
-  assert.match(s.describe(), /^no overrides: every role uses the model picked in the composer\n/);
+  const settingsOfNoFile = new Settings(path.join(tmpDir(), "settings.json"));
+  assert.deepEqual(settingsOfNoFile.role("coder"), { model: null, effort: null });
+  assert.equal(settingsOfNoFile.watchdog(), null);
+  assert.match(
+    settingsOfNoFile.describe(),
+    /^no overrides: every role uses the model picked in the composer\n/,
+  );
 
-  s.set("coder", "sonnet", "high"); // an alias is kept, so it stays the newest of its name
-  s.set("qa", "my-own-model"); // a name that is no alias is kept as typed
-  assert.deepEqual(s.role("coder"), { model: "sonnet", effort: "high" });
-  assert.deepEqual(s.role("qa"), { model: "my-own-model", effort: null });
-  s.set("coder", null, "low"); // an effort alone is an override too
-  assert.deepEqual(s.role("coder"), { model: null, effort: "low" });
-  s.set("coder", null, null); // nothing left to override: the role is dropped
-  assert.deepEqual(s.role("coder"), { model: null, effort: null });
+  settingsOfNoFile.set("coder", "sonnet", "high");
+  settingsOfNoFile.set("qa", "my-own-model");
+  assert.deepEqual(
+    settingsOfNoFile.role("coder"),
+    { model: "sonnet", effort: "high" },
+    "an alias is kept, so it stays the newest of its name",
+  );
+  assert.deepEqual(
+    settingsOfNoFile.role("qa"),
+    { model: "my-own-model", effort: null },
+    "a name that is no alias is kept as typed",
+  );
+  settingsOfNoFile.set("coder", null, "low");
+  assert.deepEqual(
+    settingsOfNoFile.role("coder"),
+    { model: null, effort: "low" },
+    "an effort alone is an override too",
+  );
+  settingsOfNoFile.set("coder", null, null);
+  assert.deepEqual(
+    settingsOfNoFile.role("coder"),
+    { model: null, effort: null },
+    "nothing left to override: the role is dropped",
+  );
 
-  s.setWatchdog("haiku");
-  assert.equal(s.watchdog(), "haiku");
-  s.setCacheTtl("1h");
-  const text = s.describe();
+  settingsOfNoFile.setWatchdog("haiku");
+  assert.equal(settingsOfNoFile.watchdog(), "haiku");
+  settingsOfNoFile.setCacheTtl("1h");
+  const text = settingsOfNoFile.describe();
   assert.match(text, /^qa: my-own-model \/ -\n/);
   assert.match(text, /cache: conversations stay cached for 1h/);
   assert.match(text, /watchdog: reviews the developer's turns on haiku/);
-  s.setWatchdog("some-model");
-  assert.equal(s.watchdog(), "some-model");
-  s.setWatchdog(null);
-  s.setCacheTtl(null);
-  assert.equal(s.watchdog(), null);
-  assert.equal(s.cacheTtl(), null);
-  assert.doesNotMatch(s.describe(), /watchdog|cache:/);
+  settingsOfNoFile.setWatchdog("some-model");
+  assert.equal(settingsOfNoFile.watchdog(), "some-model");
+  settingsOfNoFile.setWatchdog(null);
+  settingsOfNoFile.setCacheTtl(null);
+  assert.equal(settingsOfNoFile.watchdog(), null);
+  assert.equal(settingsOfNoFile.cacheTtl(), null);
+  assert.doesNotMatch(settingsOfNoFile.describe(), /watchdog|cache:/);
+});
+
+test("test_an_edit_by_another_writer_is_read_and_a_roles_change_keeps_it", () => {
+  const file = fileWith('{"cache": {"ttl": "5m"}}');
+  const settings = new Settings(file);
+  assert.equal(settings.cacheTtl(), "5m");
+  writeFileSync(file, '{"cache": {"ttl": "1h"}, "flows": {"on": true}}');
+  assert.deepEqual([settings.cacheTtl(), settings.flowsOn()], ["1h", true]);
+  settings.set("qa", "haiku");
+  assert.deepEqual([settings.cacheTtl(), settings.flowsOn()], ["1h", true]);
 });

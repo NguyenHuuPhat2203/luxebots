@@ -20,14 +20,12 @@ function store(): { secrets: Secrets; file: string; dir: string } {
   return { secrets, file: secrets.file, dir };
 }
 
-/** What `on("*")` is told, in order. */
 function heard(secrets: Secrets): [string, string | null][] {
   const told: [string, string | null][] = [];
   secrets.on("*", (name, value) => void told.push([name, value]));
   return told;
 }
 
-/** Another process wrote the file: the contents change and the mtime moves on, as a real write moves it. */
 function editElsewhere(
   file: string,
   edit: (secrets: Record<string, { value: string }>) => void,
@@ -42,12 +40,12 @@ function editElsewhere(
 test("test_a_secret_is_kept_in_the_documented_json_listed_without_its_value_and_dropped", () => {
   const { secrets, file, dir } = store();
   assert.equal(secrets.get(NAME), null);
-  assert.equal(secrets.drop(NAME), false); // nothing to drop, no file made
+  assert.equal(secrets.drop(NAME), false);
   assert.ok(!existsSync(file));
   secrets.set(NAME, "tok-1", { verified: true });
   secrets.set("telegram.token", "tok-2");
   assert.equal(secrets.get(NAME), "tok-1");
-  assert.equal(Secrets.in(dir).get(NAME), "tok-1"); // it is in the file
+  assert.equal(Secrets.in(dir).get(NAME), "tok-1");
   const body = JSON.parse(readFileSync(file, "utf-8"));
   assert.equal(body.version, 1);
   assert.equal(body.secrets[NAME].value, "tok-1");
@@ -56,31 +54,28 @@ test("test_a_secret_is_kept_in_the_documented_json_listed_without_its_value_and_
   assert.equal(body.secrets["telegram.token"].verifiedAt, null);
   if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
 
-  // a value with spaces, newlines and diacritics is kept as it is
   secrets.set("github.token", " tok tiếng Việt\n2 ");
   assert.equal(Secrets.in(dir).get("github.token"), " tok tiếng Việt\n2 ");
 
-  // list: every known name, scoped ones once they have a scope, never a value
   secrets.set(
     "routines.slack_webhook:proj:ab12",
     "https://hooks.slack.com/services/T/B/hook-value",
   );
   secrets.set(NAME, "tok-secret-value", { verified: true });
   const rows = secrets.list();
-  const names = rows.map((r) => r.name);
+  const names = rows.map((row) => row.name);
   assert.ok(names.includes("anthropic.api_key") && names.includes("google.api_key"));
   assert.ok(names.includes("routines.slack_webhook:proj:ab12"));
-  assert.ok(!names.includes("routines.slack_webhook")); // a scoped one is listed once it has a scope
-  const row = rows.find((r) => r.name === NAME);
+  assert.ok(!names.includes("routines.slack_webhook"));
+  const row = rows.find((listed) => listed.name === NAME);
   assert.deepEqual([row?.set, row?.where], [true, "/discord token <token>"]);
-  assert.equal(rows.find((r) => r.name === "anthropic.api_key")?.set, false);
+  assert.equal(rows.find((listed) => listed.name === "anthropic.api_key")?.set, false);
   assert.ok(!JSON.stringify(rows).includes("tok-secret-value"));
   assert.ok(!JSON.stringify(rows).includes("hook-value"));
 
-  assert.equal(secrets.drop("github.token"), true); // more drops that find something than none
+  assert.equal(secrets.drop("github.token"), true);
   assert.equal(secrets.drop("telegram.token"), true);
 
-  // a write leaves no temp file beside the store
   for (let i = 0; i < 5; i++) secrets.set(NAME, `tok-${i}`);
   assert.equal(secrets.drop(NAME), true);
   assert.equal(secrets.drop(NAME), false);
@@ -105,17 +100,17 @@ test("test_a_name_that_is_not_known_or_a_value_that_is_empty_is_refused_and_list
 
   const told = heard(secrets);
   const named: (string | null)[] = [];
-  secrets.on(NAME, (_n, v) => void named.push(v));
+  secrets.on(NAME, (_name, value) => void named.push(value));
   const off = secrets.on("telegram.token", () => {
     throw new Error("a listener that is gone must not be called");
   });
-  off(); // an unsubscribed listener hears no more
+  off();
   secrets.set(NAME, "a");
   secrets.set("telegram.token", "t");
   secrets.set(NAME, "b");
-  secrets.set(NAME, "b"); // unchanged: nothing to tell
+  secrets.set(NAME, "b");
   secrets.drop(NAME);
-  secrets.drop(NAME); // already gone: nothing to tell
+  secrets.drop(NAME);
   assert.deepEqual(told, [
     [NAME, "a"],
     ["telegram.token", "t"],
@@ -132,39 +127,38 @@ test("test_an_edit_of_the_file_by_another_process_is_read_told_once_per_changed_
   secrets.set("slack.bot_token", "xoxb-gone");
   const told = heard(secrets);
 
-  editElsewhere(file, (s) => {
-    s["telegram.token"].value = "new"; // changed
-    delete s["slack.bot_token"]; // dropped
-    s["github.token"] = { value: "ghp_added" }; // added
+  editElsewhere(file, (saved) => {
+    saved["telegram.token"].value = "new";
+    delete saved["slack.bot_token"];
+    saved["github.token"] = { value: "ghp_added" };
   });
-  assert.equal(secrets.get("telegram.token"), "new"); // the cache is dropped when the file changed
-  assert.equal(told.length, 0); // nobody was told yet: `refresh` is what tells
+  assert.equal(secrets.get("telegram.token"), "new");
+  assert.equal(told.length, 0);
 
   secrets.refresh();
-  secrets.refresh(); // nothing changed since: nothing to tell
-  assert.deepEqual(told.map(([n]) => n).sort(), [
+  secrets.refresh();
+  assert.deepEqual(told.map(([name]) => name).sort(), [
     "github.token",
     "slack.bot_token",
     "telegram.token",
   ]);
   assert.deepEqual(
-    told.find(([n]) => n === "slack.bot_token"),
+    told.find(([name]) => name === "slack.bot_token"),
     ["slack.bot_token", null],
   );
   assert.deepEqual(
-    told.find(([n]) => n === "telegram.token"),
+    told.find(([name]) => name === "telegram.token"),
     ["telegram.token", "new"],
   );
 
-  // a write after an edit elsewhere keeps both
-  editElsewhere(file, (s) => {
-    s["gitlab.token"] = { value: "theirs" };
+  editElsewhere(file, (saved) => {
+    saved["gitlab.token"] = { value: "theirs" };
   });
-  secrets.set("slack.app_token", "xapp-new"); // re-reads, then writes the merge
+  secrets.set("slack.app_token", "xapp-new");
   const now = JSON.parse(readFileSync(file, "utf-8")).secrets;
   assert.deepEqual(
     Object.entries(now)
-      .map(([n, e]) => [n, (e as { value: string }).value])
+      .map(([name, entry]) => [name, (entry as { value: string }).value])
       .sort(),
     [
       [NAME, "keep"],
@@ -175,12 +169,11 @@ test("test_an_edit_of_the_file_by_another_process_is_read_told_once_per_changed_
     ],
   );
 
-  // a broken file is named and never overwritten
   const broken = path.join(tmpDir(), "secrets.json");
   writeFileSync(broken, "{ not json");
   assert.throws(
     () => Secrets.in(path.dirname(broken)),
-    (e) => e instanceof SecretError && e.message.includes(broken),
+    (error) => error instanceof SecretError && error.message.includes(broken),
   );
   assert.equal(readFileSync(broken, "utf-8"), "{ not json");
   assert.ok(existsSync(path.join(dir, "secrets.json")));
@@ -189,7 +182,7 @@ test("test_an_edit_of_the_file_by_another_process_is_read_told_once_per_changed_
 test("test_a_value_marked_unreadable_shows_so_until_set_and_put_runs_the_check_of_a_known_name_and_keeps_nothing_it_refuses", async () => {
   const { secrets } = store();
   secrets.markUnreadable("google.api_key");
-  assert.equal(secrets.list().find((r) => r.name === "google.api_key")?.needsReset, true);
+  assert.equal(secrets.list().find((listed) => listed.name === "google.api_key")?.needsReset, true);
   assert.equal(Secrets.in(path.dirname(secrets.file)).needsReset("google.api_key"), true);
   assert.equal(secrets.needsReset("anthropic.api_key"), false);
   secrets.set("google.api_key", "AIza-new");
@@ -209,18 +202,20 @@ test("test_a_value_marked_unreadable_shows_so_until_set_and_put_runs_the_check_o
   assert.equal(secrets.get("google.api_key"), null);
   await secrets.put("google.api_key", "AIza-good", { fetchFn });
   assert.equal(secrets.get("google.api_key"), "AIza-good");
-  assert.ok(secrets.list().find((r) => r.name === "google.api_key")?.verifiedAt);
+  assert.ok(secrets.list().find((listed) => listed.name === "google.api_key")?.verifiedAt);
   assert.equal(calls.length, 2);
 
   await assert.rejects(
     secrets.put("anthropic.api_key", "hello", { fetchFn }),
     /not an Anthropic API key/,
   );
-  await secrets.put("anthropic.api_key", "sk-ant-x", { check: false }); // `--no-check`
-  assert.equal(secrets.list().find((r) => r.name === "anthropic.api_key")?.verifiedAt, null);
+  await secrets.put("anthropic.api_key", "sk-ant-x", { check: false });
+  assert.equal(
+    secrets.list().find((listed) => listed.name === "anthropic.api_key")?.verifiedAt,
+    null,
+  );
   assert.equal(calls.length, 2);
 
-  // the checks of a JSON secret and a Slack webhook are local
   await assert.rejects(secrets.put("inbox.mcp_headers", "Bearer x"), /JSON object/);
   await assert.rejects(secrets.put("inbox.mcp_headers", '{"a": 1}'), /all strings/);
   await secrets.put("inbox.mcp_headers", '{"Authorization": "Bearer x"}');
@@ -229,5 +224,5 @@ test("test_a_value_marked_unreadable_shows_so_until_set_and_put_runs_the_check_o
     /Slack incoming webhook/,
   );
   await secrets.put("inbox.slack_webhook", "https://hooks.slack.com/services/T/B/x");
-  assert.equal(calls.length, 2); // none of them went to the network
+  assert.equal(calls.length, 2);
 });
