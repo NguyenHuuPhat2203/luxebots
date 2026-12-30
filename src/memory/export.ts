@@ -1,78 +1,93 @@
-/**
- * The graph written as an Obsidian vault: one page per entity with its facts and links, so the
- * human can browse it as a graph.
- */
 import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { relativeTo, resolveReal } from "../std/compat.ts";
 import { type HumanMemory, isoDay, normalizeName, splitId, type VaultEntity } from "./index.ts";
 
-// not allowed in a Windows file name
-// biome-ignore lint/suspicious/noControlCharactersInRegex: the control characters are the point
-const WINDOWS_UNSAFE_FILENAME_CHARS = /[<>:"\\|?*\x00-\x1f]/g;
+const WINDOWS_UNSAFE_FILENAME_CHARS: RegExp = new RegExp(
+  `[<>:"\\\\|?*${String.fromCharCode(0)}-${String.fromCharCode(31)}]`,
+  "g",
+);
 
-/**
- * Write the graph as a vault, rewritten whole each time. Returns the pages written.
- */
+const FOLDERS: Partial<Record<string, string>> = { file: "files", task: "tasks" };
+
+function safeName(name: string): string {
+  return name
+    .split("/")
+    .map((part) => part.replace(WINDOWS_UNSAFE_FILENAME_CHARS, "_"))
+    .filter((part) => part !== "" && part !== "." && part !== "..")
+    .map((part) => part.replace(/[ .]+$/, "") || "_")
+    .join("/");
+}
+
+function pageOf(root: string, entity: VaultEntity): string | null {
+  const { kind, rest } = splitId(entity.id);
+  const named: string =
+    kind === "topic" ? (normalizeName(entity.name) || rest).replaceAll(" ", "-") : rest;
+  const safe: string = safeName(named) || "_";
+  const page: string =
+    kind === "note"
+      ? path.join("notes", safe)
+      : path.join(FOLDERS[kind] ?? `${kind}s`, `${safe}.md`);
+  return relativeTo(root, resolveReal(path.join(root, page))) !== null ? page : null;
+}
+
+function factLines(entity: VaultEntity): string[] {
+  const lines: string[] = [];
+  for (const fact of entity.facts) {
+    if (fact.state === "retired") {
+      const end: string = isoDay(fact.until || fact.at);
+      lines.push(`- ~~[${fact.kind}] ${fact.text}~~ (#${fact.id}, retired ${end}: ${fact.why})`);
+    } else if (fact.state === "kept") {
+      lines.push(`- [${fact.kind}] ${fact.text} (#${fact.id}, ${fact.source}, ${isoDay(fact.at)})`);
+    }
+  }
+  return lines;
+}
+
+function linkLines(
+  entity: VaultEntity,
+  from: string,
+  targets: ReadonlyMap<string, string>,
+): string[] {
+  const lines: string[] = [];
+  for (const link of entity.links) {
+    const target: string | undefined = targets.get(link.to);
+    if (target === undefined) continue;
+    const relative: string = path.relative(path.dirname(from), target);
+    const url: string = relative.replaceAll("\\", "/").replaceAll(" ", "%20");
+    lines.push(`- ${link.rel} [${link.label}](${url})`);
+  }
+  return lines;
+}
+
 export function exportVault(human: HumanMemory, folder: string): number {
   const { entities, notes } = human.vault();
   rmSync(folder, { recursive: true, force: true });
-  const root = resolveReal(folder);
-
-  /** The page of an entity, built from a sanitized name; null if it would land outside the vault (a name is data, never a path). */
-  const pageOf = (e: VaultEntity): string | null => {
-    const { kind, rest } = splitId(e.id);
-    const named = kind === "topic" ? (normalizeName(e.name) || rest).replaceAll(" ", "-") : rest;
-    const safe = named
-      .split("/")
-      .map((p) => p.replace(WINDOWS_UNSAFE_FILENAME_CHARS, "_"))
-      .filter((s) => s !== "" && s !== "." && s !== "..")
-      .map((s) => s.replace(/[ .]+$/, "") || "_")
-      .join("/");
-    let rel: string;
-    if (kind === "note") {
-      rel = path.join("notes", safe || "_");
-    } else {
-      const folderName =
-        ({ file: "files", task: "tasks" } as Record<string, string>)[kind] ?? `${kind}s`;
-      rel = path.join(folderName, `${safe || "_"}.md`);
-    }
-    return relativeTo(root, resolveReal(path.join(root, rel))) !== null ? rel : null;
-  };
-
-  const pages = new Map<string, string>();
-  for (const e of entities) {
-    const rel = pageOf(e);
-    if (rel) pages.set(e.id, rel);
+  const root: string = resolveReal(folder);
+  const targets: Map<string, string> = new Map();
+  for (const entity of entities) {
+    const page: string | null = pageOf(root, entity);
+    if (page) targets.set(entity.id, path.join(folder, page));
   }
-  for (const e of entities) {
-    const rel = pages.get(e.id);
-    if (rel === undefined) continue;
-    const target = path.join(folder, rel);
+  for (const entity of entities) {
+    const target: string | undefined = targets.get(entity.id);
+    if (target === undefined) continue;
     mkdirSync(path.dirname(target), { recursive: true });
-    if (splitId(e.id).kind === "note") {
-      if (notes !== null) copyFileSync(path.join(notes, splitId(e.id).rest), target);
+    const { kind, rest } = splitId(entity.id);
+    if (kind === "note") {
+      if (notes !== null) copyFileSync(path.join(notes, rest), target);
       continue;
     }
-    const lines = [`# ${e.name}`, "", "## Facts"];
-    for (const f of e.facts) {
-      if (f.state === "retired") {
-        const end = isoDay(f.until || f.at);
-        lines.push(`- ~~[${f.kind}] ${f.text}~~ (#${f.id}, retired ${end}: ${f.why})`);
-      } else if (f.state === "kept") {
-        lines.push(`- [${f.kind}] ${f.text} (#${f.id}, ${f.source}, ${isoDay(f.at)})`);
-      }
-    }
-    lines.push("", "## Links");
-    for (const l of e.links) {
-      const otherPage = pages.get(l.to);
-      if (otherPage !== undefined) {
-        const p = path.relative(path.dirname(target), path.join(folder, otherPage));
-        const link = p.replaceAll("\\", "/").replaceAll(" ", "%20");
-        lines.push(`- ${l.rel} [${l.label}](${link})`);
-      }
-    }
+    const lines: string[] = [
+      `# ${entity.name}`,
+      "",
+      "## Facts",
+      ...factLines(entity),
+      "",
+      "## Links",
+      ...linkLines(entity, target, targets),
+    ];
     writeFileSync(target, `${lines.join("\n")}\n`, "utf-8");
   }
-  return pages.size;
+  return targets.size;
 }

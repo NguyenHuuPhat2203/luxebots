@@ -1,11 +1,7 @@
-/**
- * The memory's one SQLite file: the schema, the statements kept prepared, and a re-entrant
- * transaction. Used from one thread only, like `EventStore`; the parts of the memory share one
- * `Store`, so a transaction one opens holds for what the others do inside it.
- */
 import { existsSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { unixSeconds as clock } from "./model.ts";
+import { REJECTED_MARK, unixSeconds } from "./model.ts";
+import { type SqlRow, textAt } from "./rows.ts";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS entity (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
@@ -23,98 +19,110 @@ CREATE TABLE IF NOT EXISTS edge (src TEXT NOT NULL, rel TEXT NOT NULL, dst TEXT 
   PRIMARY KEY (src, rel, dst));
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(ref UNINDEXED, body,
   tokenize = 'unicode61 remove_diacritics 2');
+CREATE TABLE IF NOT EXISTS search_ref (ref TEXT PRIMARY KEY, row INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS proposal (n INTEGER PRIMARY KEY, op TEXT NOT NULL, ids TEXT NOT NULL,
   text TEXT, why TEXT NOT NULL, at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS about_entity ON about (entity, fact);
+CREATE INDEX IF NOT EXISTS edge_dst ON edge (dst, rel);
+CREATE INDEX IF NOT EXISTS fact_retiring ON fact (id) WHERE retiring IS NOT NULL;
+CREATE INDEX IF NOT EXISTS fact_decision ON fact (id) WHERE kind = 'decision' AND state = 'kept';
 `;
 
-type Param = string | number | null;
+const BRIEF_COUNTER_COLUMNS: readonly string[] = ["briefed", "passed", "rejected"];
+
+export type SqlParameter = string | number | null;
+
+export interface RunResult {
+  readonly changes: number;
+  readonly lastRowId: number;
+}
 
 export class MemoryStore {
-  /** The file is new, so the event log may be replayed into it once (later, what the human deleted must stay deleted). */
-  readonly fresh: boolean;
-  private readonly db: DatabaseSync;
-  private readonly stmts = new Map<string, StatementSync>();
-  private depth = 0;
-  /** The clock every part stamps its rows with: unix seconds. */
+  readonly isNewFile: boolean;
   readonly now: () => number;
+  private readonly database: DatabaseSync;
+  private readonly statements: Map<string, StatementSync> = new Map();
+  private transactionDepth: number = 0;
 
-  constructor(file: string, now: () => number = clock) {
+  constructor(file: string, now: () => number = unixSeconds) {
     this.now = now;
-    this.fresh = file === ":memory:" || !existsSync(file);
-    this.db = new DatabaseSync(file);
-    this.db.exec(SCHEMA);
-    this.addVerdict();
-    this.addBriefCounts();
+    this.isNewFile = file === ":memory:" || !existsSync(file);
+    this.database = new DatabaseSync(file);
+    this.database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
+    const hasSearchRefs: boolean =
+      this.get("SELECT 1 FROM sqlite_master WHERE name = 'search_ref'") !== undefined;
+    this.database.exec(SCHEMA);
+    if (!hasSearchRefs) {
+      this.run("INSERT OR REPLACE INTO search_ref (ref, row) SELECT ref, rowid FROM search");
+    }
+    this.addVerdictColumn();
+    this.addBriefCounterColumns();
   }
 
-  /**
-   * A file made before `fact.verdict` has no such column: add it, and fill it once from the text
-   * of the decisions a gate wrote (`HarnessMemory.decided`: "<gate> gate: approved|rejected ...").
-   */
-  private addVerdict(): void {
-    const cols = this.all<{ name: string }>("PRAGMA table_info(fact)");
-    if (cols.some((c) => c.name === "verdict")) return;
-    this.db.exec("ALTER TABLE fact ADD COLUMN verdict TEXT");
-    this.db.exec(
-      "UPDATE fact SET verdict = CASE WHEN instr(text, ': rejected') > 0 " +
-        "THEN 'rejected' ELSE 'approved' END WHERE key LIKE 'decision:%'",
+  private factColumns(): Set<string> {
+    return new Set(this.all("PRAGMA table_info(fact)").map((row) => textAt(row, "name")));
+  }
+
+  private addVerdictColumn(): void {
+    if (this.factColumns().has("verdict")) return;
+    this.database.exec("ALTER TABLE fact ADD COLUMN verdict TEXT");
+    this.run(
+      "UPDATE fact SET verdict = CASE WHEN instr(text, ?) > 0 THEN 'rejected' " +
+        "ELSE 'approved' END WHERE key LIKE 'decision:%'",
+      REJECTED_MARK,
     );
   }
 
-  /** A file made before the brief counters (`fact.briefed`, `passed`, `rejected`) has no such columns: add them, at 0. */
-  private addBriefCounts(): void {
-    const cols = this.all<{ name: string }>("PRAGMA table_info(fact)");
-    for (const name of ["briefed", "passed", "rejected"]) {
-      if (!cols.some((c) => c.name === name)) {
-        this.db.exec(`ALTER TABLE fact ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`);
+  private addBriefCounterColumns(): void {
+    const columns: Set<string> = this.factColumns();
+    for (const name of BRIEF_COUNTER_COLUMNS) {
+      if (!columns.has(name)) {
+        this.database.exec(`ALTER TABLE fact ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`);
       }
     }
   }
 
-  private st(sql: string): StatementSync {
-    let s = this.stmts.get(sql);
-    if (s === undefined) {
-      s = this.db.prepare(sql);
-      this.stmts.set(sql, s);
+  private prepared(sql: string): StatementSync {
+    let statement: StatementSync | undefined = this.statements.get(sql);
+    if (statement === undefined) {
+      statement = this.database.prepare(sql);
+      this.statements.set(sql, statement);
     }
-    return s;
+    return statement;
   }
 
-  /** The rows of a query, each read by column name as `T` says (the caller names what its SQL selects). */
-  all<T>(sql: string, ...p: Param[]): T[] {
-    return this.st(sql).all(...p) as unknown as T[];
+  all(sql: string, ...parameters: SqlParameter[]): SqlRow[] {
+    return this.prepared(sql).all(...parameters);
   }
 
-  get<T>(sql: string, ...p: Param[]): T | undefined {
-    return this.st(sql).get(...p) as T | undefined;
+  get(sql: string, ...parameters: SqlParameter[]): SqlRow | undefined {
+    return this.prepared(sql).get(...parameters);
   }
 
-  /** The row of a query that must have one (its key was just read, or written): an Error when it has none. */
-  one<T>(sql: string, ...p: Param[]): T {
-    const row = this.get<T>(sql, ...p);
-    if (row === undefined) throw new Error(`no row: ${sql} [${p.join(", ")}]`);
+  getRequired(sql: string, ...parameters: SqlParameter[]): SqlRow {
+    const row: SqlRow | undefined = this.get(sql, ...parameters);
+    if (row === undefined) throw new Error(`no row: ${sql} [${parameters.join(", ")}]`);
     return row;
   }
 
-  run(sql: string, ...p: Param[]): { changes: number; id: number } {
-    const r = this.st(sql).run(...p);
-    return { changes: Number(r.changes), id: Number(r.lastInsertRowid) };
+  run(sql: string, ...parameters: SqlParameter[]): RunResult {
+    const result = this.prepared(sql).run(...parameters);
+    return { changes: Number(result.changes), lastRowId: Number(result.lastInsertRowid) };
   }
 
-  /** A transaction: commit when `fn` returns, roll back when it throws; inside one, `fn` just runs. */
-  tx<T>(fn: () => T): T {
-    if (this.depth > 0) return fn();
-    this.depth++;
-    this.db.exec("BEGIN");
+  transaction<T>(work: () => T): T {
+    if (this.transactionDepth > 0) return work();
+    this.transactionDepth++;
+    this.database.exec("BEGIN");
     try {
-      const out = fn();
-      this.db.exec("COMMIT");
-      return out;
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
+      const result: T = work();
+      this.database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
     } finally {
-      this.depth--;
+      this.transactionDepth--;
     }
   }
 }
