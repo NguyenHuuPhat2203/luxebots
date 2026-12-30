@@ -84,7 +84,7 @@ A name says what the thing is or does to a reader who has not seen the code arou
 | A field of somebody else's payload (an SDK, GitHub, Slack, OAuth) | as its owner writes it, in a type that is named for that owner | `tool_use_id`, `thread_ts` |
 | State, event, kind | an `UPPER_SNAKE` constant with a `snake_case` value | `WAITING_MERGE: "waiting_merge"` |
 | React props | a named `<Component>Props` type, destructured in the signature | `function Sidebar({ chats, onPick }: SidebarProps)` |
-| CSS class | `kebab-case`, sharing its block's prefix; a state is an attribute, `aria-*` or a second class | `.gt-row`, `.ask-title`, `.ask.off` |
+| CSS class | `kebab-case` full words, starting with its component's block name; a state is an attribute or `aria-*`, not a class | `.git-graph-row`, `[aria-current]` |
 | Test | `test_` and one sentence that states one behaviour | `test_a_lock_lets_one_holder_in_at_a_time_in_arrival_order_and_is_freed_by_a_throw_or_an_abort` |
 | Test file | `<what it tests>.test.ts` | `worktree.test.ts` |
 
