@@ -1,9 +1,3 @@
-/**
- * What the terminal chat paints: the light markdown `Lines` emits and the model writes, as ANSI.
- * Pure. Gold is the human side only (the prompt mark, the slip's frame); `[+]` is green, `[-]` red.
- * With `color` off (not a terminal, or `NO_COLOR`) the same text comes out without a single escape.
- */
-
 export interface Look {
   readonly color: boolean;
 }
@@ -17,143 +11,155 @@ const CODES = {
   italic: "3",
 } as const;
 
-export type Paint = keyof typeof CODES;
+export type PaintKind = keyof typeof CODES;
 
 const RESET = "\x1b[0m";
 
-/** `text` in `kind`, and (inside a styled line) back to `base` afterwards. */
-export function paint(look: Look, kind: Paint, text: string, base: Paint | null = null): string {
-  if (!look.color || text === "") return text;
-  return `\x1b[${CODES[kind]}m${text}${RESET}${base === null ? "" : `\x1b[${CODES[base]}m`}`;
+export interface PaintStyle {
+  kind: PaintKind;
+  base?: PaintKind;
 }
 
-/** The prompt mark of the human's own lines. */
+export function paint(look: Look, text: string, { kind, base }: PaintStyle): string {
+  if (!look.color || text === "") return text;
+  const back: string = base === undefined ? "" : `\x1b[${CODES[base]}m`;
+  return `\x1b[${CODES[kind]}m${text}${RESET}${back}`;
+}
+
 export const MARK = "> ";
 
-/** A fence's opening or closing line. */
 const FENCE = /^\s*```/;
-/**
- * A tool line of `Lines`: `` `[+] Read src/a.ts - 0.4s` ``. Only `Lines` writes one: it changes any
- * line of model prose or of a slip that starts like it (`unmark`), so no such line from the
- * server is anything but a call, and the painter needs to know no more than the text.
- */
-const CALL = /^`\[([+\-#/])\] (.*)`$/;
-const CALL_PAINT: Record<string, Paint | null> = {
+const TOOL_LINE = /^`\[([+\-#/])\] (.*)`$/;
+const TOOL_MARK_PAINT: Record<string, PaintKind | undefined> = {
   "+": "green",
   "-": "red",
   "#": "dim",
   "/": "dim",
 };
 
-/**
- * Markdown, one whole line at a time (a code fence spans lines, so it is remembered between
- * calls). Headings and bold are bold, `*x*` italic, a fence dim, a bullet a dot, a link
- * `text (url)`, a tool line its mark in colour; the text of inline code stays as written.
- */
-export class Md {
-  private fenced = false;
+export class MarkdownPainter {
+  private fenced: boolean = false;
   readonly look: Look;
 
   constructor(look: Look) {
     this.look = look;
   }
 
-  /** Inside a code fence: its blank lines count. */
   get inFence(): boolean {
     return this.fenced;
   }
 
   line(text: string): string {
-    const { look } = this;
-    if (FENCE.test(text)) {
-      this.fenced = !this.fenced;
-      return paint(look, "dim", text);
-    }
-    if (this.fenced) return paint(look, "dim", text);
-    const call = CALL.exec(text);
-    if (call) {
-      const [, mark, rest] = call;
-      const kind = CALL_PAINT[mark];
-      return `${kind ? paint(look, kind, `[${mark}]`) : `[${mark}]`} ${rest}`;
-    }
-    const heading = /^#{1,6}\s+(.*)$/.exec(text);
-    if (heading) return paint(look, "bold", this.inline(heading[1], "bold"));
-    const quote = /^>\s?(.*)$/.exec(text);
-    if (quote) return `${paint(look, "dim", "│ ")}${this.inline(quote[1])}`;
-    const bullet = /^(\s*)[-*]\s+(.*)$/.exec(text);
+    const isFence: boolean = FENCE.test(text);
+    if (isFence) this.fenced = !this.fenced;
+    if (isFence || this.fenced) return paint(this.look, text, { kind: "dim" });
+    const call: RegExpExecArray | null = TOOL_LINE.exec(text);
+    if (call) return this.toolLine(call[1], call[2]);
+    return this.proseLine(text);
+  }
+
+  private toolLine(mark: string, rest: string): string {
+    const kind: PaintKind | undefined = TOOL_MARK_PAINT[mark];
+    const shown: string = kind ? paint(this.look, `[${mark}]`, { kind }) : `[${mark}]`;
+    return `${shown} ${rest}`;
+  }
+
+  private proseLine(text: string): string {
+    const heading: RegExpExecArray | null = /^#{1,6}\s+(.*)$/.exec(text);
+    if (heading) return paint(this.look, this.inline(heading[1], "bold"), { kind: "bold" });
+    const quote: RegExpExecArray | null = /^>\s?(.*)$/.exec(text);
+    if (quote) return `${paint(this.look, "│ ", { kind: "dim" })}${this.inline(quote[1])}`;
+    const bullet: RegExpExecArray | null = /^(\s*)[-*]\s+(.*)$/.exec(text);
     if (bullet) return `${bullet[1]}• ${this.inline(bullet[2])}`;
     return this.inline(text);
   }
 
-  /** Spans inside a line: code stays as written, then bold, italic and links. */
-  private inline(text: string, base: Paint | null = null): string {
-    const { look } = this;
+  private inline(text: string, base?: PaintKind): string {
     return text
       .split(/(`[^`]*`)/)
-      .map((part, i) => {
-        if (i % 2 === 1)
-          return `${paint(look, "dim", "`", base)}${part.slice(1, -1)}${paint(look, "dim", "`", base)}`;
-        return part
-          .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1 ($2)")
-          .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, (_, _m, s) => paint(look, "bold", s, base))
-          .replace(/(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])/g, (_, s) =>
-            paint(look, "italic", s, base),
-          )
-          .replace(/(?<![\w_])_(?=[^\s_])([^_]+?)(?<=[^\s_])_(?![\w_])/g, (_, s) =>
-            paint(look, "italic", s, base),
-          );
-      })
+      .map((part: string, index: number): string =>
+        index % 2 === 1 ? this.codeSpan(part, base) : this.emphasis(part, base),
+      )
       .join("");
+  }
+
+  private codeSpan(part: string, base: PaintKind | undefined): string {
+    const tick: string = paint(this.look, "`", { kind: "dim", base });
+    return `${tick}${part.slice(1, -1)}${tick}`;
+  }
+
+  private emphasis(part: string, base: PaintKind | undefined): string {
+    const bold = (inner: string): string => paint(this.look, inner, { kind: "bold", base });
+    const italic = (inner: string): string => paint(this.look, inner, { kind: "italic", base });
+    return part
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1 ($2)")
+      .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, (_match: string, _marker: string, inner: string) =>
+        bold(inner),
+      )
+      .replace(
+        /(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])/g,
+        (_match: string, inner: string) => italic(inner),
+      )
+      .replace(
+        /(?<![\w_])_(?=[^\s_])([^_]+?)(?<=[^\s_])_(?![\w_])/g,
+        (_match: string, inner: string) => italic(inner),
+      );
   }
 }
 
-/** What the human typed, as the transcript keeps it: the gold mark, then the lines. `told`: it went into a running turn. */
-export function human(look: Look, text: string, told: boolean): string[] {
-  const lines = text.split("\n");
-  return lines.map((l, i) => {
-    const head = i === 0 ? paint(look, "gold", MARK) : "  ";
-    const tail = told && i === lines.length - 1 ? paint(look, "dim", "  (steering)") : "";
-    return `${head}${l}${tail}`;
+export function humanLines(
+  look: Look,
+  text: string,
+  { isSteering }: { isSteering: boolean },
+): string[] {
+  const lines: string[] = text.split("\n");
+  return lines.map((line: string, index: number): string => {
+    const head: string = index === 0 ? paint(look, MARK, { kind: "gold" }) : "  ";
+    const isLast: boolean = index === lines.length - 1;
+    const tail: string = isSteering && isLast ? paint(look, "  (steering)", { kind: "dim" }) : "";
+    return `${head}${line}${tail}`;
   });
 }
 
-/** A slip: a gold bar down its left side, so it needs no width to be drawn right. */
-export function frame(look: Look, title: string, body: string[], foot: string): string[] {
-  const bar = paint(look, "gold", "│ ");
+export interface SlipFrame {
+  title: string;
+  body: string[];
+  foot: string;
+}
+
+export function slipFrame(look: Look, { title, body, foot }: SlipFrame): string[] {
+  const bar: string = paint(look, "│ ", { kind: "gold" });
   return [
-    `${paint(look, "gold", "╭─ ")}${paint(look, "bold", title)}`,
-    ...body.map((l) => `${bar}${l}`),
-    `${paint(look, "gold", "╰─ ")}${paint(look, "dim", foot)}`,
+    `${paint(look, "╭─ ", { kind: "gold" })}${paint(look, title, { kind: "bold" })}`,
+    ...body.map((line: string): string => `${bar}${line}`),
+    `${paint(look, "╰─ ", { kind: "gold" })}${paint(look, foot, { kind: "dim" })}`,
   ];
 }
 
-/** East Asian wide and fullwidth forms, and emoji: two cells each. */
-const WIDE =
+const WIDE_CHARACTER =
   /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f900}-\u{1faff}\u{20000}-\u{3fffd}]/u;
+const ZERO_WIDTH_CHARACTER = /[\p{Mn}\p{Me}\p{Cf}\p{Cc}]/u;
 
-/** How many cells of the terminal one character takes: none for a mark that combines, two for wide text. */
-export function cells(ch: string): number {
-  if (/[\p{Mn}\p{Me}\p{Cf}\p{Cc}]/u.test(ch)) return 0;
-  return WIDE.test(ch) ? 2 : 1;
+export function cellWidth(character: string): number {
+  if (ZERO_WIDTH_CHARACTER.test(character)) return 0;
+  return WIDE_CHARACTER.test(character) ? 2 : 1;
 }
 
-/** How many cells of the terminal `text` takes. */
-export function width(text: string): number {
-  let n = 0;
-  for (const ch of text) n += cells(ch);
-  return n;
+export function textWidth(text: string): number {
+  let total: number = 0;
+  for (const character of text) total += cellWidth(character);
+  return total;
 }
 
-/** `text` cut to `max` cells, its last one `…` when it was cut. */
-export function clip(text: string, max: number): string {
-  if (width(text) <= max) return text;
-  let out = "";
-  let used = 0;
-  for (const ch of text) {
-    const w = cells(ch);
-    if (used + w > max - 1) break;
-    out += ch;
-    used += w;
+export function clipToCells(text: string, maxCells: number): string {
+  if (textWidth(text) <= maxCells) return text;
+  let kept: string = "";
+  let used: number = 0;
+  for (const character of text) {
+    const cells: number = cellWidth(character);
+    if (used + cells > maxCells - 1) break;
+    kept += character;
+    used += cells;
   }
-  return `${out}…`;
+  return `${kept}…`;
 }

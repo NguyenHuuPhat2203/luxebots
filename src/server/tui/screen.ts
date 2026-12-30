@@ -1,64 +1,43 @@
-/**
- * The terminal: text that is done goes into the terminal's own scrollback; below it a live area
- * (a status row, the lines of a message being composed, and the input row) is redrawn each time
- * something is printed above it. The input is `node:readline`'s line editor (keys, cursor, wide
- * text) with its output thrown away: it only holds the line and where the cursor is in it, and the
- * screen draws them itself, because it is the only one that knows what else is on the terminal.
- * Its keys come through `Keys`, so the chat decides what each one does. Built on the streams it is
- * given. Without a terminal (`live` off) there is no live area and no input: text is only written.
- */
 import readline from "node:readline";
 import { PassThrough, type Readable, Writable } from "node:stream";
-import { clip, type Look, MARK, paint } from "./style.ts";
+import { clipToCells, type Look, MARK, paint } from "./style.ts";
 
-/** A stream that is a terminal when it has a width. */
 export type Terminal = Writable & { columns?: number; isTTY?: boolean };
 
-/** What the keys are read from: a terminal's input has a raw mode. */
 export type TerminalInput = Readable & { isTTY?: boolean; setRawMode?(mode: boolean): unknown };
 
-/** The line editor; its line and cursor are plain fields that are set to change the line (the types say read-only). */
-type Editor = readline.Interface & { line: string; cursor: number };
+type WritableLineEditor = readline.Interface & { line: string; cursor: number };
 
-/** What the keys do; the chat sets them. */
 export interface Keys {
-  /** Enter, with the line that was typed (the input is empty again). */
   enter(text: string): void;
-  /** Alt+Enter or Ctrl+Enter, with the line that was typed. */
   altEnter(text: string): void;
-  esc(): void;
-  /** Bracketed paste: all of it, line ends as `\n`. */
+  escape(): void;
   paste(text: string): void;
   tab(): void;
-  /** Ctrl+C. */
   interrupt(): void;
-  /** Ctrl+D on an empty line. */
-  eof(): void;
-  /** The input ended. */
-  end(): void;
+  endOfFile(): void;
+  inputEnded(): void;
 }
 
-const NOTHING: Keys = {
-  enter() {},
-  altEnter() {},
-  esc() {},
-  eof() {},
-  paste() {},
-  tab() {},
-  interrupt() {},
-  end() {},
+function ignore(): void {}
+
+const UNBOUND_KEYS: Keys = {
+  enter: ignore,
+  altEnter: ignore,
+  escape: ignore,
+  paste: ignore,
+  tab: ignore,
+  interrupt: ignore,
+  endOfFile: ignore,
+  inputEnded: ignore,
 };
 
-export interface ScreenOpts {
-  /** A terminal both ways: the live area and the keys. */
+export interface ScreenOptions {
   live: boolean;
-  /** Escape codes for colour and style. */
   color: boolean;
-  /** Where errors go without a live area (default: the output). */
-  err?: Writable;
+  errorOutput?: Writable;
 }
 
-/** What `readline` says of a key. */
 interface Key {
   name?: string;
   ctrl?: boolean;
@@ -66,294 +45,296 @@ interface Key {
   shift?: boolean;
 }
 
-/** Where the line editor writes: nowhere, but it still reads the terminal's width from here. */
-class Sink extends Writable {
-  private readonly tty: Terminal;
+class NullOutput extends Writable {
+  private readonly terminal: Terminal;
 
-  constructor(tty: Terminal) {
+  constructor(terminal: Terminal) {
     super();
-    this.tty = tty;
+    this.terminal = terminal;
   }
 
   get columns(): number | undefined {
-    return this.tty.columns;
+    return this.terminal.columns;
   }
 
-  override _write(_chunk: unknown, _enc: string, done: () => void): void {
+  override _write(_chunk: unknown, _encoding: string, done: () => void): void {
     done();
   }
 }
 
-const NL = "\r\n";
+const CRLF = "\r\n";
 const DRAFT_ROWS = 6;
-const HISTORY = 200;
+const HISTORY_LIMIT = 200;
+const DEFAULT_COLUMNS = 80;
+const ESCAPE_TIMEOUT_MS = 40;
+const CRLF_PAIR_MS = 80;
+const WRAP_PAD = " ";
+const PASTE_ON = "\x1b[?2004h";
+const PASTE_OFF = "\x1b[?2004l";
+const CLEAR_BELOW = "\r\x1b[J";
 
-/** Move the cursor up `n` rows (nothing for 0: the code would move one). */
-const up = (n: number): string => (n > 0 ? `\x1b[${n}A` : "");
+function cursorUp(rows: number): string {
+  return rows > 0 ? `\x1b[${rows}A` : "";
+}
 
 export class Screen {
   readonly look: Look;
   readonly live: boolean;
-  private keys: Keys = NOTHING;
-  private readonly out: Terminal;
-  private readonly err: Writable;
-  private readonly rl: Editor | null;
-  /** The rows between the scrollback and the input row: the status and the draft. */
-  private above = 0;
-  private statusText = "";
+  private keys: Keys = UNBOUND_KEYS;
+  private readonly output: Terminal;
+  private readonly errorOutput: Writable;
+  private readonly editor: WritableLineEditor | null;
+  private rowsAboveInput: number = 0;
+  private statusText: string = "";
   private draft: string[] = [];
-  private mark = MARK;
-  private closed = false;
-  /** Sent messages, oldest first; `at` is where Up and Down are in them. */
+  private mark: string = MARK;
+  private closed: boolean = false;
   private sent: string[] = [];
-  private at = 0;
-  private stash = "";
-  /** The text of a bracketed paste while it comes in. */
+  private historyIndex: number = 0;
+  private stash: string = "";
   private pasting: string | null = null;
-  private returnAt = 0;
+  private returnAt: number = 0;
   private readonly source: TerminalInput;
 
-  constructor(input: TerminalInput, output: Terminal, opts: ScreenOpts) {
-    this.look = { color: opts.color };
-    this.live = opts.live;
-    this.out = output;
-    this.err = opts.err ?? output;
+  constructor(input: TerminalInput, output: Terminal, options: ScreenOptions) {
+    this.look = { color: options.color };
+    this.live = options.live;
+    this.output = output;
+    this.errorOutput = options.errorOutput ?? output;
     this.source = input;
-    if (!opts.live) {
-      this.rl = null;
-      return;
-    }
-    // The editor reads nothing itself: the keys are read here (`keypress` events of the input,
-    // the public route) and what the chat does not take is handed to it with `write`.
-    const rl: Editor = readline.createInterface({
-      input: new PassThrough(),
-      output: new Sink(output),
-      terminal: true,
-      prompt: this.mark,
-      escapeCodeTimeout: 40,
-    });
-    this.rl = rl;
-    readline.emitKeypressEvents(input, rl);
-    input.on("keypress", this.onKeypress);
-    input.on("end", this.onEnd);
-    input.setRawMode?.(true);
-    input.resume();
-    output.on("resize", this.onResize);
-    process.once("exit", this.restore);
-    this.out.write("\x1b[?2004h"); // bracketed paste: a paste comes as one piece
-    this.out.write(this.area() + this.input());
+    this.editor = options.live ? this.startLineEditor() : null;
+    if (this.editor !== null) this.takeOverTerminal(this.editor);
   }
 
-  private readonly onKeypress = (s: string | undefined, key: Key | undefined): void =>
-    this.onKey(s, key ?? {});
+  private startLineEditor(): WritableLineEditor {
+    return readline.createInterface({
+      input: new PassThrough(),
+      output: new NullOutput(this.output),
+      terminal: true,
+      prompt: this.mark,
+      escapeCodeTimeout: ESCAPE_TIMEOUT_MS,
+    }) as WritableLineEditor;
+  }
+
+  private takeOverTerminal(editor: WritableLineEditor): void {
+    readline.emitKeypressEvents(this.source, editor);
+    this.source.on("keypress", this.onKeypress);
+    this.source.on("end", this.onEnd);
+    this.source.setRawMode?.(true);
+    this.source.resume();
+    this.output.on("resize", this.onResize);
+    process.once("exit", this.restore);
+    this.output.write(PASTE_ON);
+    this.output.write(this.area() + this.inputRow());
+  }
+
+  private readonly onKeypress = (text: string | undefined, key: Key | undefined): void =>
+    this.onKey(text, key ?? {});
   private readonly onEnd = (): void => {
-    if (!this.closed) this.keys.end();
+    if (!this.closed) this.keys.inputEnded();
   };
-  private readonly onResize = (): void => this.draw("", this.rows());
-  /** The process ends with the screen open: raw mode and bracketed paste do not outlive it. */
+  private readonly onResize = (): void => this.draw("", this.cursorRows());
   private readonly restore = (): void => {
-    this.out.write("\x1b[?2004l");
+    this.output.write(PASTE_OFF);
     this.source.setRawMode?.(false);
   };
 
   private get columns(): number {
-    return this.out.columns || 80;
+    return this.output.columns || DEFAULT_COLUMNS;
   }
 
-  /** How many rows below the input's first row the cursor is (a typed line can wrap). */
-  private rows(): number {
-    return this.rl?.getCursorPos().rows ?? 0;
+  private cursorRows(): number {
+    return this.editor?.getCursorPos().rows ?? 0;
   }
 
-  /** The status row and the draft rows, each ended; remembers how many rows they are. */
   private area(): string {
-    const width = Math.max(1, this.columns - 1);
-    const rows = [paint(this.look, "dim", clip(this.statusText, width))];
-    const draft = this.draft;
-    const hidden = draft.length > DRAFT_ROWS ? draft.length - (DRAFT_ROWS - 1) : 0;
-    if (hidden > 0) rows.push(paint(this.look, "dim", clip(`… ${hidden} earlier lines`, width)));
-    for (const l of draft.slice(hidden)) {
-      rows.push(paint(this.look, "dim", `│ ${clip(l, Math.max(1, width - 2))}`));
+    const width: number = Math.max(1, this.columns - 1);
+    const rows: string[] = [paint(this.look, clipToCells(this.statusText, width), { kind: "dim" })];
+    const hidden: number =
+      this.draft.length > DRAFT_ROWS ? this.draft.length - (DRAFT_ROWS - 1) : 0;
+    if (hidden > 0) {
+      const summary: string = clipToCells(`… ${hidden} earlier lines`, width);
+      rows.push(paint(this.look, summary, { kind: "dim" }));
     }
-    this.above = rows.length;
-    return rows.map((r) => r + NL).join("");
+    for (const line of this.draft.slice(hidden)) {
+      const clipped: string = clipToCells(line, Math.max(1, width - 2));
+      rows.push(paint(this.look, `│ ${clipped}`, { kind: "dim" }));
+    }
+    this.rowsAboveInput = rows.length;
+    return rows.map((row: string): string => row + CRLF).join("");
   }
 
-  /** What the keys do from now on: the chat's own, once it is built (the screen is made before it). */
   onKeys(keys: Keys): void {
     this.keys = keys;
   }
 
-  /** The input row: the mark and the line, and the cursor back where it is in them. */
-  private input(): string {
-    const rl = this.rl;
-    if (rl === null) return "";
-    const at = rl.cursor;
-    rl.cursor = rl.line.length;
-    const end = rl.getCursorPos();
-    rl.cursor = at;
-    const cur = rl.getCursorPos();
-    // a line that fills its last row exactly needs one more cell, or the terminal waits to wrap
-    const fill = end.cols === 0 ? " " : "";
-    return `${paint(this.look, "gold", this.mark)}${rl.line}${fill}\x1b[${cur.cols + 1}G${up(end.rows - cur.rows)}`;
+  private inputRow(): string {
+    const editor: WritableLineEditor | null = this.editor;
+    if (editor === null) return "";
+    const position: number = editor.cursor;
+    editor.cursor = editor.line.length;
+    const end = editor.getCursorPos();
+    editor.cursor = position;
+    const cursor = editor.getCursorPos();
+    const fillsLastRow: boolean = end.cols === 0;
+    const pad: string = fillsLastRow ? WRAP_PAD : "";
+    const mark: string = paint(this.look, this.mark, { kind: "gold" });
+    return `${mark}${editor.line}${pad}\x1b[${cursor.cols + 1}G${cursorUp(end.rows - cursor.rows)}`;
   }
 
-  /**
-   * Wipe the live area from its first row (`rows` is how far down the cursor is in the input),
-   * write `text` (whole lines) there, and draw the area under it again.
-   */
-  private draw(text: string, rows: number): void {
-    this.out.write(`${up(rows + this.above)}\r\x1b[J${text}${this.area()}${this.input()}`);
+  private draw(text: string, cursorRows: number): void {
+    const toTop: string = cursorUp(cursorRows + this.rowsAboveInput);
+    this.output.write(`${toTop}${CLEAR_BELOW}${text}${this.area()}${this.inputRow()}`);
   }
 
-  /** Draw the input row again; `rows` is how far down the cursor was in it. */
-  private redrawInput(rows: number): void {
-    this.out.write(`${up(rows)}\r\x1b[J${this.input()}`);
+  private redrawInput(cursorRows: number): void {
+    this.output.write(`${cursorUp(cursorRows)}${CLEAR_BELOW}${this.inputRow()}`);
   }
 
-  /** Whole lines of finished text. */
   print(text: string): void {
-    const t = text.endsWith("\n") ? text : `${text}\n`;
-    if (this.rl === null || this.closed) this.out.write(t);
-    else this.draw(t.replace(/\r?\n/g, NL), this.rows());
+    const whole: string = text.endsWith("\n") ? text : `${text}\n`;
+    if (this.editor === null || this.closed) this.output.write(whole);
+    else this.draw(whole.replace(/\r?\n/g, CRLF), this.cursorRows());
   }
 
-  /** An error: in the scrollback in red, or on the error stream without a live area. */
   error(text: string): void {
-    if (this.rl === null || this.closed) this.err.write(`${text}\n`);
-    else this.print(paint(this.look, "red", text));
+    if (this.editor === null || this.closed) this.errorOutput.write(`${text}\n`);
+    else this.print(paint(this.look, text, { kind: "red" }));
   }
 
-  /** The row above the input. */
   status(text: string): void {
     if (text === this.statusText) return;
     this.statusText = text;
-    if (this.rl !== null) this.draw("", this.rows());
+    if (this.editor !== null) this.draw("", this.cursorRows());
   }
 
-  /** The lines of the message being composed (all but the one in the input). */
   setDraft(lines: string[]): void {
     this.draft = lines;
-    if (this.rl !== null) this.draw("", this.rows());
+    if (this.editor !== null) this.draw("", this.cursorRows());
   }
 
-  /** The prompt mark, plain text; it is painted gold. */
   prompt(mark: string): void {
     this.mark = mark;
-    if (this.rl === null) return;
-    this.rl.setPrompt(mark);
-    this.draw("", this.rows());
+    if (this.editor === null) return;
+    this.editor.setPrompt(mark);
+    this.draw("", this.cursorRows());
   }
 
   get line(): string {
-    return this.rl?.line ?? "";
+    return this.editor?.line ?? "";
   }
 
   get cursor(): number {
-    return this.rl?.cursor ?? 0;
+    return this.editor?.cursor ?? 0;
   }
 
-  /** Replace the typed line (the cursor at `cursor`, default the end). */
-  setLine(text: string, cursor = text.length): void {
-    if (this.rl === null) return;
-    const rows = this.rows();
-    this.rl.line = text;
-    this.rl.cursor = cursor;
+  setLine(text: string, cursor: number = text.length): void {
+    if (this.editor === null) return;
+    const rows: number = this.cursorRows();
+    this.editor.line = text;
+    this.editor.cursor = cursor;
     this.redrawInput(rows);
   }
 
-  /** Type `text` at the cursor. */
   insert(text: string): void {
-    if (this.rl === null) return;
-    const rows = this.rows();
-    this.rl.write(text);
+    if (this.editor === null) return;
+    const rows: number = this.cursorRows();
+    this.editor.write(text);
     this.redrawInput(rows);
   }
 
-  /** A message that was sent, for Up. */
   remember(text: string): void {
     if (text !== "" && this.sent.at(-1) !== text) this.sent.push(text);
-    this.sent = this.sent.slice(-HISTORY);
-    this.at = this.sent.length;
+    this.sent = this.sent.slice(-HISTORY_LIMIT);
+    this.historyIndex = this.sent.length;
   }
 
-  /** Messages of an earlier time, oldest first, for Up. */
   seed(messages: string[]): void {
-    this.sent = messages.slice(-HISTORY);
-    this.at = this.sent.length;
+    this.sent = messages.slice(-HISTORY_LIMIT);
+    this.historyIndex = this.sent.length;
   }
 
-  /** Leave the live area: the rows of it are wiped, and the terminal is as it was. */
   close(): void {
-    if (this.rl === null || this.closed) return;
+    if (this.editor === null || this.closed) return;
     this.closed = true;
     process.off("exit", this.restore);
-    this.out.off("resize", this.onResize);
+    this.output.off("resize", this.onResize);
     this.source.off("keypress", this.onKeypress);
     this.source.off("end", this.onEnd);
     this.source.setRawMode?.(false);
     this.source.pause();
-    this.out.write(`${up(this.rows() + this.above)}\r\x1b[J\x1b[?2004l`);
-    this.rl.close();
+    const toTop: string = cursorUp(this.cursorRows() + this.rowsAboveInput);
+    this.output.write(`${toTop}${CLEAR_BELOW}${PASTE_OFF}`);
+    this.editor.close();
   }
 
-  /** The typed line, taken: the input is empty and the rows it filled are drawn again. */
-  private take(): string {
-    const text = this.line;
+  private takeLine(): string {
+    const text: string = this.line;
     this.setLine("");
     return text;
   }
 
-  /** Up and Down: the messages sent before; what was being typed comes back at the bottom. */
   private recall(step: -1 | 1): void {
-    const to = this.at + step;
-    if (to < 0 || to > this.sent.length) return;
-    if (this.at === this.sent.length) this.stash = this.line;
-    this.at = to;
-    this.setLine(to === this.sent.length ? this.stash : this.sent[to]);
+    const target: number = this.historyIndex + step;
+    if (target < 0 || target > this.sent.length) return;
+    if (this.historyIndex === this.sent.length) this.stash = this.line;
+    this.historyIndex = target;
+    this.setLine(target === this.sent.length ? this.stash : this.sent[target]);
   }
 
-  /** A key the line editor handles (a letter, the cursor keys, delete): then the input is drawn again. */
-  private edit(s: string | undefined, key: Key): void {
-    const rl = this.rl;
-    if (rl === null) return;
-    const rows = this.rows();
-    const was = rl.line;
-    const atEnd = rl.cursor === was.length;
-    rl.write(s, key);
-    // one more letter at the end of a line that stays on its row: only that letter is written
-    const typed = s !== undefined && !key.ctrl && !key.meta && rl.line === was + s && atEnd;
-    const end = rl.getCursorPos();
-    if (typed && end.cols !== 0 && end.rows === rows) this.out.write(s);
+  private editLine(text: string | undefined, key: Key): void {
+    const editor: WritableLineEditor | null = this.editor;
+    if (editor === null) return;
+    const rows: number = this.cursorRows();
+    const before: string = editor.line;
+    const wasAtEnd: boolean = editor.cursor === before.length;
+    editor.write(text, key);
+    const appended: boolean =
+      text !== undefined && !key.ctrl && !key.meta && editor.line === before + text && wasAtEnd;
+    const end = editor.getCursorPos();
+    if (appended && end.cols !== 0 && end.rows === rows) this.output.write(text as string);
     else this.redrawInput(rows);
   }
 
-  private onKey(s: string | undefined, key: Key): void {
-    if (this.pasting !== null) {
-      if (key.name === "paste-end") {
-        const text = this.pasting.replace(/\r\n?/g, "\n");
-        this.pasting = null;
-        this.keys.paste(text);
-      } else if (s !== undefined) this.pasting += s;
-      return;
-    }
-    const plain = !key.ctrl && !key.meta && !key.shift;
-    if (key.name === "paste-start") this.pasting = "";
-    else if (key.name === "escape") this.keys.esc();
-    else if (key.name === "return" || key.name === "enter") {
-      const now = Date.now();
-      // `\r\n` from one Enter: the `\n` is not another key
-      if (key.name === "enter" && now - this.returnAt < 80) return;
-      if (key.name === "return") this.returnAt = now;
-      const text = this.take();
-      if (key.name === "enter" || key.meta) this.keys.altEnter(text);
-      else this.keys.enter(text);
-    } else if (key.ctrl && key.name === "c") this.keys.interrupt();
-    else if (key.ctrl && key.name === "d" && this.line === "") this.keys.eof();
-    else if (key.ctrl && key.name === "l") this.draw("", this.rows());
-    else if (key.name === "tab") this.keys.tab();
-    else if (plain && (key.name === "up" || key.name === "down")) {
+  private onPasting(text: string | undefined, key: Key): void {
+    if (key.name === "paste-end") {
+      const pasted: string = (this.pasting ?? "").replace(/\r\n?/g, "\n");
+      this.pasting = null;
+      this.keys.paste(pasted);
+    } else if (text !== undefined) this.pasting += text;
+  }
+
+  private onReturn(key: Key): void {
+    const now: number = Date.now();
+    if (key.name === "enter" && now - this.returnAt < CRLF_PAIR_MS) return;
+    if (key.name === "return") this.returnAt = now;
+    const text: string = this.takeLine();
+    if (key.name === "enter" || key.meta) this.keys.altEnter(text);
+    else this.keys.enter(text);
+  }
+
+  private onControlKey(key: Key): boolean {
+    if (!key.ctrl) return false;
+    if (key.name === "c") this.keys.interrupt();
+    else if (key.name === "d" && this.line === "") this.keys.endOfFile();
+    else if (key.name === "l") this.draw("", this.cursorRows());
+    else return false;
+    return true;
+  }
+
+  private onKey(text: string | undefined, key: Key): void {
+    if (this.pasting !== null) this.onPasting(text, key);
+    else if (key.name === "paste-start") this.pasting = "";
+    else if (key.name === "escape") this.keys.escape();
+    else if (key.name === "return" || key.name === "enter") this.onReturn(key);
+    else if (!this.onControlKey(key)) this.onOtherKey(text, key);
+  }
+
+  private onOtherKey(text: string | undefined, key: Key): void {
+    const isPlain: boolean = !key.ctrl && !key.meta && !key.shift;
+    if (key.name === "tab") this.keys.tab();
+    else if (isPlain && (key.name === "up" || key.name === "down")) {
       this.recall(key.name === "up" ? -1 : 1);
-    } else this.edit(s, key);
+    } else this.editLine(text, key);
   }
 }

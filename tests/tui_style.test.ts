@@ -1,8 +1,15 @@
-/** What the terminal chat paints: the markdown as ANSI, gold for the human side only, `[+]` green and `[-]` red. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { clip, frame, human, MARK, Md, paint, width } from "../src/server/tui/style.ts";
+import {
+  clipToCells,
+  humanLines,
+  MARK,
+  MarkdownPainter,
+  paint,
+  slipFrame,
+  textWidth,
+} from "../src/server/tui/style.ts";
 
 const COLOR = { color: true };
 const PLAIN = { color: false };
@@ -33,10 +40,9 @@ const SAMPLE = [
   "plain words",
 ];
 
-/** Every line of `SAMPLE` through one `Md`. */
-const render = (look: { color: boolean }) => {
-  const md = new Md(look);
-  return SAMPLE.map((l) => md.line(l));
+const render = (look: { color: boolean }): string[] => {
+  const painter = new MarkdownPainter(look);
+  return SAMPLE.map((l) => painter.line(l));
 };
 
 test("test_markdown_becomes_bold_italic_dim_bullets_links_and_headings_and_a_fence_keeps_its_text", () => {
@@ -55,29 +61,28 @@ test("test_markdown_becomes_bold_italic_dim_bullets_links_and_headings_and_a_fen
     assert.equal(out[15], "plain words");
   }
   {
-    const md = new Md(COLOR);
-    assert.equal(md.inFence, false);
-    assert.equal(md.line("```ts"), `${DIM}\`\`\`ts${RESET}`);
-    assert.equal(md.inFence, true);
-    assert.equal(md.line("a **b** _c_"), `${DIM}a **b** _c_${RESET}`); // not markdown in there
-    assert.equal(md.line(""), ""); // blank: nothing to paint, and the chat keeps it
-    assert.equal(md.line("```"), `${DIM}\`\`\`${RESET}`);
-    assert.equal(md.inFence, false);
-    assert.equal(md.line("**b**"), `${BOLD}b${RESET}`);
+    const painter = new MarkdownPainter(COLOR);
+    assert.equal(painter.inFence, false);
+    assert.equal(painter.line("```ts"), `${DIM}\`\`\`ts${RESET}`);
+    assert.equal(painter.inFence, true);
+    assert.equal(painter.line("a **b** _c_"), `${DIM}a **b** _c_${RESET}`);
+    assert.equal(painter.line(""), "");
+    assert.equal(painter.line("```"), `${DIM}\`\`\`${RESET}`);
+    assert.equal(painter.inFence, false);
+    assert.equal(painter.line("**b**"), `${BOLD}b${RESET}`);
   }
   {
-    const md = new Md(PLAIN);
-    assert.equal(md.line("run `a **b** c` now"), "run `a **b** c` now");
-    assert.equal(md.line("2 * 3 * 4 and a_b_c"), "2 * 3 * 4 and a_b_c");
-    assert.equal(md.line("**one** and **two**"), "one and two");
+    const painter = new MarkdownPainter(PLAIN);
+    assert.equal(painter.line("run `a **b** c` now"), "run `a **b** c` now");
+    assert.equal(painter.line("2 * 3 * 4 and a_b_c"), "2 * 3 * 4 and a_b_c");
+    assert.equal(painter.line("**one** and **two**"), "one and two");
   }
 
-  // headings of every level, a quote without its space, a bullet with a star, and an open fence that never closes
-  const md = new Md(PLAIN);
+  const painter = new MarkdownPainter(PLAIN);
   const LINES: [string, string][] = [
     ["# h1", "h1"],
     ["###### h6", "h6"],
-    ["####### seven", "####### seven"], // past six levels it is text
+    ["####### seven", "####### seven"],
     ["#nospace", "#nospace"],
     [">tight quote", "│ tight quote"],
     ["* star bullet", "• star bullet"],
@@ -92,12 +97,12 @@ test("test_markdown_becomes_bold_italic_dim_bullets_links_and_headings_and_a_fen
     ["**", "**"],
     ["* ", "• "],
   ];
-  for (const [text, want] of LINES) assert.equal(md.line(text), want, JSON.stringify(text));
-  const open = new Md(PLAIN);
+  for (const [text, want] of LINES) assert.equal(painter.line(text), want, JSON.stringify(text));
+  const open = new MarkdownPainter(PLAIN);
   open.line("```");
   assert.equal(open.line("# not a heading in a fence"), "# not a heading in a fence");
-  assert.equal(open.inFence, true); // a fence nobody closed holds the rest
-  assert.equal(new Md(PLAIN).line("   ```js"), "   ```js"); // an indented fence is a fence
+  assert.equal(open.inFence, true);
+  assert.equal(new MarkdownPainter(PLAIN).line("   ```js"), "   ```js");
 });
 
 test("test_a_tool_line_keeps_its_text_and_marks_done_failed_and_the_rest_and_the_human_line_has_its_mark_and_steering_note", () => {
@@ -108,14 +113,13 @@ test("test_a_tool_line_keeps_its_text_and_marks_done_failed_and_the_rest_and_the
     assert.equal(out[12], `${DIM}[#]${RESET} Edit src/b.ts`);
     assert.equal(out[13], `${DIM}[/]${RESET} Agent reviewer - in background`);
   }
-  assert.deepEqual(human(COLOR, "a\nb", true), [
+  assert.deepEqual(humanLines(COLOR, "a\nb", { isSteering: true }), [
     `${GOLD}> ${RESET}a`,
     `  b${DIM}  (steering)${RESET}`,
   ]);
-  assert.deepEqual(human(PLAIN, "one", false), ["> one"]);
+  assert.deepEqual(humanLines(PLAIN, "one", { isSteering: false }), ["> one"]);
 
-  // a tool line is only a tool line whole: in backticks, one mark, then a space
-  const md = new Md(COLOR);
+  const painter = new MarkdownPainter(COLOR);
   for (const not of [
     "[+] Read a.ts",
     "`[+]Read`",
@@ -123,18 +127,24 @@ test("test_a_tool_line_keeps_its_text_and_marks_done_failed_and_the_rest_and_the
     "x `[+] Read a.ts`",
     "`[+] Read a.ts` x",
   ]) {
-    assert.ok(!md.line(not).startsWith(GREEN), not);
+    assert.ok(!painter.line(not).startsWith(GREEN), not);
   }
-  assert.equal(md.line("`[+] `"), `${GREEN}[+]${RESET} `); // nothing after the mark
-  assert.deepEqual(human(COLOR, "", false), [`${GOLD}> ${RESET}`]);
-  assert.deepEqual(human(PLAIN, "a\n\nb", true), ["> a", "  ", "  b  (steering)"]); // a blank line keeps its indent
+  assert.equal(painter.line("`[+] `"), `${GREEN}[+]${RESET} `);
+  assert.deepEqual(humanLines(COLOR, "", { isSteering: false }), [`${GOLD}> ${RESET}`]);
+  assert.deepEqual(humanLines(PLAIN, "a\n\nb", { isSteering: true }), [
+    "> a",
+    "  ",
+    "  b  (steering)",
+  ]);
 });
 
 test("test_gold_is_only_the_human_side_and_without_colour_the_text_is_the_same_with_not_one_escape_code", () => {
   {
     assert.ok(!render(COLOR).join("\n").includes(GOLD));
-    assert.ok(human(COLOR, "hi", false)[0].startsWith(`${GOLD}${MARK}${RESET}`));
-    const lines = frame(COLOR, "Allow Bash?", ["npm test"], "1-3");
+    assert.ok(
+      humanLines(COLOR, "hi", { isSteering: false })[0].startsWith(`${GOLD}${MARK}${RESET}`),
+    );
+    const lines = slipFrame(COLOR, { title: "Allow Bash?", body: ["npm test"], foot: "1-3" });
     assert.ok(
       lines.every((l) => l.startsWith(GOLD)),
       "each row of the frame starts gold",
@@ -147,9 +157,9 @@ test("test_gold_is_only_the_human_side_and_without_colour_the_text_is_the_same_w
       plain,
       render(COLOR).map((l) => stripVTControlCharacters(l)),
     );
-    assert.equal(paint(PLAIN, "gold", "x"), "x");
-    assert.deepEqual(human(PLAIN, "a\nb", true), ["> a", "  b  (steering)"]);
-    assert.deepEqual(frame(PLAIN, "T", ["one", "two"], "foot"), [
+    assert.equal(paint(PLAIN, "x", { kind: "gold" }), "x");
+    assert.deepEqual(humanLines(PLAIN, "a\nb", { isSteering: true }), ["> a", "  b  (steering)"]);
+    assert.deepEqual(slipFrame(PLAIN, { title: "T", body: ["one", "two"], foot: "foot" }), [
       "╭─ T",
       "│ one",
       "│ two",
@@ -159,27 +169,27 @@ test("test_gold_is_only_the_human_side_and_without_colour_the_text_is_the_same_w
 });
 
 test("test_clip_and_width_count_the_cells_of_the_terminal_not_the_characters", () => {
-  assert.equal(clip("short", 10), "short");
-  assert.equal(clip("exactly10!", 10), "exactly10!");
-  assert.equal(clip("this is too long", 10), "this is t…");
-  assert.equal(clip("ab", 1), "…");
-  assert.equal(clip("thư mục dài quá", 8), "thư mục…");
+  assert.equal(clipToCells("short", 10), "short");
+  assert.equal(clipToCells("exactly10!", 10), "exactly10!");
+  assert.equal(clipToCells("this is too long", 10), "this is t…");
+  assert.equal(clipToCells("ab", 1), "…");
+  assert.equal(clipToCells("thư mục dài quá", 8), "thư mục…");
 
   const WIDTHS: [string, number][] = [
     ["", 0],
     ["abc", 3],
     ["thư mục", 7],
-    ["日本語", 6], // wide: two cells each
-    ["e\u0301", 1], // a mark that combines takes none
+    ["日本語", 6],
+    ["e\u0301", 1],
     ["😀", 2],
-    ["a\u200Bb", 2], // a zero-width space takes none
-    ["\u001b[31m", 4], // a control character takes none: the rest of its text does
+    ["a\u200Bb", 2],
+    ["\u001b[31m", 4],
   ];
-  for (const [text, want] of WIDTHS) assert.equal(width(text), want, JSON.stringify(text));
-  assert.equal(clip("日本語日本語", 7), "日本語…"); // 6 cells and the ellipsis
-  assert.equal(clip("日本語", 6), "日本語"); // exactly fits
-  assert.equal(clip("日本語", 5), "日本…");
-  assert.equal(clip("", 3), "");
-  assert.equal(clip("abc", 0), "…"); // nothing fits but the ellipsis
-  assert.ok(width(clip("a😀b😀c😀d", 6)) <= 6);
+  for (const [text, want] of WIDTHS) assert.equal(textWidth(text), want, JSON.stringify(text));
+  assert.equal(clipToCells("日本語日本語", 7), "日本語…");
+  assert.equal(clipToCells("日本語", 6), "日本語");
+  assert.equal(clipToCells("日本語", 5), "日本…");
+  assert.equal(clipToCells("", 3), "");
+  assert.equal(clipToCells("abc", 0), "…");
+  assert.ok(textWidth(clipToCells("a😀b😀c😀d", 6)) <= 6);
 });
