@@ -1,6 +1,3 @@
-# The portable package: one file to open. The first time it unpacks the app into the folder luxebots-portable beside
-# itself and starts it; after that it only starts it. A file of another build replaces the app there and leaves its data.
-# build.ts passes APP (the packed app), OUT, BUILD (which build this is), VERSION and ICON.
 
 Unicode true
 Name "luxebots"
@@ -22,9 +19,10 @@ VIAddVersionKey LegalCopyright "luxebots"
 
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
-!include "${INSTALLED}" # removeInstalled, written by build.ts
+!include "${INSTALLED}"
 !define EXE "$INSTDIR\luxebots.exe"
-!define MARK "$INSTDIR\portable.build" # the build that is unpacked there; empty while one is being unpacked
+!define MARK "$INSTDIR\portable.build"
+!define ERROR_ALREADY_EXISTS 183
 
 Page instfiles
 
@@ -42,7 +40,7 @@ FunctionEnd
 Function .onInit
   System::Call 'kernel32::CreateMutex(p 0, i 0, t "luxebots-portable") p .r1 ?e'
   Pop $0
-  ${if} $0 = 183 # opened twice: the first one goes on
+  ${if} $0 = ${ERROR_ALREADY_EXISTS}
     Quit
   ${endIf}
   StrCpy $INSTDIR "$EXEDIR\luxebots-portable"

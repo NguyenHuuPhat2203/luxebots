@@ -1,18 +1,24 @@
 import { cpSync } from "node:fs";
-import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { defineConfig, type Plugin, type UserConfig } from "vite";
 
-/** What pdf.js reads by name while it runs: fonts, character maps and decoders a PDF may need. */
-const pdfExtras = {
-  name: "pdf-extras",
-  writeBundle: () => {
-    for (const dir of ["cmaps", "standard_fonts", "wasm", "iccs"])
-      cpSync(`node_modules/pdfjs-dist/${dir}`, `dist/assets/pdfjs/${dir}`, { recursive: true });
+const DEFAULT_API_PORT: number = 8765;
+const PDFJS_FOLDERS_READ_BY_NAME: readonly string[] = ["cmaps", "standard_fonts", "wasm", "iccs"];
+
+const copyPdfjsRuntimeFiles: Plugin = {
+  name: "copy-pdfjs-runtime-files",
+  writeBundle: (): void => {
+    for (const folder of PDFJS_FOLDERS_READ_BY_NAME) {
+      const target = `dist/assets/pdfjs/${folder}`;
+      cpSync(`node_modules/pdfjs-dist/${folder}`, target, { recursive: true });
+    }
   },
 };
 
-export default defineConfig({
-  plugins: [react(), pdfExtras],
+const config: UserConfig = {
+  plugins: [react(), copyPdfjsRuntimeFiles],
   build: { outDir: "dist", emptyOutDir: true },
-  server: { proxy: { "/api": `http://127.0.0.1:${process.env.API_PORT ?? 8765}` } },
-});
+  server: { proxy: { "/api": `http://127.0.0.1:${process.env.API_PORT ?? DEFAULT_API_PORT}` } },
+};
+
+export default defineConfig(config);

@@ -1,10 +1,9 @@
 import type { Unseal } from "../../src/std/seal.ts";
 
-/** What an older luxebots sealed its values with, as a migration test lays them out: reversible, never the identity, and it spawns nothing. */
-const xor = (b: Buffer) => Buffer.from(b.map((x) => x ^ 0x5a));
+const SEAL_MASK: number = 0x5a;
 
-/** `text` as an older luxebots kept it sealed. */
+const xor = (bytes: Buffer): Buffer => Buffer.from(bytes.map((byte) => byte ^ SEAL_MASK));
+
 export const sealedBy = (text: string): Buffer => xor(Buffer.from(text, "utf-8"));
 
-/** What reads those back (`migrateSecrets`' `unseal`). */
-export const UNSEAL: Unseal = async (blob) => xor(blob);
+export const UNSEAL: Unseal = async (blob: Buffer) => xor(blob);
