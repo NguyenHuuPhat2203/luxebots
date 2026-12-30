@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import type { ChannelMessage } from "../../../src/core/wire.ts";
+import type { ReactNode, ChangeEvent } from "react";
+import type { ChannelMessage, GitRef } from "../../../src/core/wire.ts";
 import { count } from "../format.ts";
 import { ALL, type Git, type GitRead, useGit } from "../useGit.ts";
 import Branches, { type Asked } from "./Branches.tsx";
@@ -11,132 +11,128 @@ import "../styles/files.css";
 import "../styles/git.css";
 
 export type GitTab = "changes" | "history" | "branches";
-const TABS = { changes: "Changes", history: "History", branches: "Branches" } as const;
+const GIT_TAB_LABELS: Record<GitTab, string> = {
+  changes: "Changes",
+  history: "History",
+  branches: "Branches",
+};
 
-/** What is not committed in the project's folder, for the Changes part: how many files, and the form that commits them. */
 export type Rest = { files: number; form: ReactNode };
 
-/** The Git pane: `Changes` (the open chat's, drawn by `changes`, with what is not committed in the folder), and of the
- *  project's folder the `History`, small, whose commits open in the Git graph (`onGraph`), and the `Branches`. The bar over
- *  them has the branch the folder is on, and Fetch, Pull and Push. A page whose code is elsewhere (`folder` false: a company
- *  server's) has the changes alone. */
-export default function GitPane(p: {
+type GitPaneProps = {
   folder: boolean;
-  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
+  subscribe: (listener: (message: ChannelMessage) => void) => () => void;
   titles: Record<string, string>;
-  /** opens the chat (or the feature) whose copy a branch is */
   onTask: (channel: string) => void;
   tab: GitTab;
   onTab: (tab: GitTab) => void;
-  /** the branch that is being named */
   asked: Asked;
-  setAsked: (a: Asked) => void;
-  /** opens the Git graph, at the commit `id` ("": at none) */
+  setAsked: (asked: Asked) => void;
   onGraph: (id: string) => void;
   changes: (rest: Rest | null) => ReactNode;
-}) {
-  return p.folder ? <Folder {...p} /> : <div className="git">{p.changes(null)}</div>;
+};
+
+export default function GitPane(props: GitPaneProps): ReactNode {
+  if (props.folder) return <FolderGitPane {...props} />;
+  return <div className="git">{props.changes(null)}</div>;
 }
 
-function Folder(p: Parameters<typeof GitPane>[0]) {
-  const { tab } = p;
-  const read = useGit(p.subscribe);
-  const { git, act } = read;
-  const locked = read.doing !== null;
-  const showBranch = (ref: string) => {
+function uncommittedOf(read: GitRead): Rest | null {
+  const { git, act, doing } = read;
+  if (!git || git.left.length === 0) return null;
+  return {
+    files: git.left.length,
+    form: <Uncommitted git={git} locked={doing !== null} act={act} />,
+  };
+}
+
+function FolderGitPane(props: GitPaneProps): ReactNode {
+  const { tab, onTab, onGraph, subscribe } = props;
+  const read = useGit(subscribe);
+  const { git } = read;
+  const showBranch = (ref: string): void => {
     read.show(ref);
-    p.onTab("history");
+    onTab("history");
   };
   return (
     <div className="git">
-      {git && <Bar read={read} git={git} />}
-      <div className="gt-tabs">
-        <fieldset className="seg" aria-label="What to show">
-          {(Object.keys(TABS) as GitTab[]).map((t) => (
-            <label key={t}>
-              <input type="radio" name="git-tab" checked={tab === t} onChange={() => p.onTab(t)} />
-              {TABS[t]}
-            </label>
-          ))}
-        </fieldset>
-        {git && (
-          <button
-            type="button"
-            className="ib"
-            title="Open the Git graph"
-            aria-label="Open the Git graph"
-            onClick={() => p.onGraph("")}
-          >
-            <Icon name="git-graph" />
-          </button>
-        )}
-      </div>
-      {(git || tab !== "changes") && <GitSay read={read} busy={tab === "branches"} />}
-      {tab === "changes" &&
-        p.changes(
-          git && git.left.length > 0
-            ? {
-                files: git.left.length,
-                form: <Uncommitted git={git} locked={locked} act={act} />,
-              }
-            : null,
-        )}
+      {git && <RemoteBar read={read} git={git} />}
+      <GitTabs tab={tab} onTab={onTab} onGraph={git ? onGraph : null} />
+      {(git || tab !== "changes") && <GitNotice read={read} busy={tab === "branches"} />}
+      {tab === "changes" && props.changes(uncommittedOf(read))}
       {git && tab === "history" && (
         <>
           <div className="gt-whose">
-            <WhoseHistory read={{ ...read, git }} />
+            <HistoryBranchSelect read={{ ...read, git }} />
           </div>
-          <History git={git} onOpen={p.onGraph} onMore={read.more} />
+          <History git={git} onOpen={onGraph} onMore={read.more} />
         </>
       )}
       {git && tab === "branches" && (
         <Branches
           git={git}
-          titles={p.titles}
-          locked={locked}
-          asked={p.asked}
-          setAsked={p.setAsked}
-          act={act}
+          titles={props.titles}
+          locked={read.doing !== null}
+          asked={props.asked}
+          setAsked={props.setAsked}
+          act={read.act}
           onShow={showBranch}
-          onTask={p.onTask}
+          onTask={props.onTask}
         />
       )}
     </div>
   );
 }
 
-/** The branch the folder is on, and Fetch, Pull and Push with how many commits each would move. */
-function Bar({ read, git }: { read: GitRead; git: Git }) {
-  const { act, doing } = read;
+type GitTabsProps = {
+  tab: GitTab;
+  onTab: (tab: GitTab) => void;
+  onGraph: ((id: string) => void) | null;
+};
+
+function GitTabs({ tab, onTab, onGraph }: GitTabsProps): ReactNode {
+  return (
+    <div className="gt-tabs">
+      <fieldset className="seg" aria-label="What to show">
+        {(Object.keys(GIT_TAB_LABELS) as GitTab[]).map(
+          (entry: GitTab): ReactNode => (
+            <label key={entry}>
+              <input
+                type="radio"
+                name="git-tab"
+                checked={tab === entry}
+                onChange={(): void => onTab(entry)}
+              />
+              {GIT_TAB_LABELS[entry]}
+            </label>
+          ),
+        )}
+      </fieldset>
+      {onGraph && (
+        <button
+          type="button"
+          className="ib"
+          title="Open the Git graph"
+          aria-label="Open the Git graph"
+          onClick={(): void => onGraph("")}
+        >
+          <Icon name="git-graph" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function confirmPush(branch: string | null, follows: string | undefined, ahead: number): boolean {
+  const target = follows ?? "the remote, as a new branch";
+  const what = follows ? count(ahead, "commit") : branch;
+  return window.confirm(`Push ${what} to ${target}? Everyone with access will see it.`);
+}
+
+function RemoteBar({ read, git }: { read: GitRead; git: Git }): ReactNode {
   const { branch } = git;
-  const here = git.refs.find((r) => r.kind === "branch" && r.name === branch);
-  const { ahead = 0, behind = 0, name: follows } = here?.follows ?? {};
-  const locked = doing !== null;
-  const push = () => {
-    const to = follows ?? "the remote, as a new branch";
-    const what = follows ? count(ahead, "commit") : branch;
-    if (window.confirm(`Push ${what} to ${to}? Everyone with access will see it.`))
-      void act({ do: "push" });
-  };
-  const button = (
-    icon: IconName,
-    name: string,
-    about: string,
-    n: number,
-    off: boolean,
-    run: () => void,
-  ) => (
-    <button
-      type="button"
-      className={n ? "ib named" : "ib"}
-      disabled={locked || off}
-      title={`${name}: ${about}`}
-      aria-label={n ? `${name} ${n}` : name}
-      onClick={run}
-    >
-      <Icon name={doing === name.toLowerCase() ? "loader-circle" : icon} />
-      {n > 0 && <span>{n}</span>}
-    </button>
+  const current = git.refs.find(
+    (ref: GitRef): boolean => ref.kind === "branch" && ref.name === branch,
   );
   return (
     <header className="gt-bar">
@@ -144,70 +140,121 @@ function Bar({ read, git }: { read: GitRead; git: Git }) {
         <Icon name="git-branch" />
         <span>{branch ?? (git.head ? "on no branch" : "no commit yet")}</span>
       </h2>
-      {git.remote && (
-        <>
-          {button(
-            "refresh-cw",
-            "Fetch",
-            "ask the remote what is new. Your files stay as they are.",
-            0,
-            false,
-            () => void act({ do: "fetch" }),
-          )}
-          {button(
-            "arrow-down",
-            "Pull",
-            follows
-              ? `take the new commits of ${follows}`
-              : "this branch follows no remote one yet",
-            behind,
-            !follows || git.busy,
-            () => void act({ do: "pull" }),
-          )}
-          {button(
-            "arrow-up",
-            "Push",
-            follows ? `send your new commits to ${follows}` : "send this branch to the remote",
-            ahead,
-            !branch || (!!follows && ahead === 0),
-            push,
-          )}
-        </>
-      )}
+      {git.remote && <RemoteButtons read={read} git={git} follows={current?.follows} />}
     </header>
   );
 }
 
-/** Whose history is shown: every branch's, or one's. */
-export function WhoseHistory({ read }: { read: GitRead & { git: Git } }) {
+type RemoteButtonsProps = { read: GitRead; git: Git; follows: GitRef["follows"] };
+
+function RemoteButtons({ read, git, follows }: RemoteButtonsProps): ReactNode {
+  const { act, doing } = read;
+  const { branch } = git;
+  const { ahead = 0, behind = 0, name: followed } = follows ?? {};
+  const push = (): void => {
+    if (confirmPush(branch, followed, ahead)) void act({ do: "push" });
+  };
+  const shared = { isLocked: doing !== null, doing };
+  return (
+    <>
+      <RemoteButton
+        {...shared}
+        action="fetch"
+        icon="refresh-cw"
+        about="ask the remote what is new. Your files stay as they are."
+        commits={0}
+        isOff={false}
+        onRun={(): void => void act({ do: "fetch" })}
+      />
+      <RemoteButton
+        {...shared}
+        action="pull"
+        icon="arrow-down"
+        about={
+          followed ? `take the new commits of ${followed}` : "this branch follows no remote one yet"
+        }
+        commits={behind}
+        isOff={!followed || git.busy}
+        onRun={(): void => void act({ do: "pull" })}
+      />
+      <RemoteButton
+        {...shared}
+        action="push"
+        icon="arrow-up"
+        about={followed ? `send your new commits to ${followed}` : "send this branch to the remote"}
+        commits={ahead}
+        isOff={!branch || (!!followed && ahead === 0)}
+        onRun={push}
+      />
+    </>
+  );
+}
+
+type RemoteAction = "fetch" | "pull" | "push";
+const REMOTE_LABELS: Record<RemoteAction, string> = { fetch: "Fetch", pull: "Pull", push: "Push" };
+
+type RemoteButtonProps = {
+  action: RemoteAction;
+  icon: IconName;
+  about: string;
+  commits: number;
+  isOff: boolean;
+  isLocked: boolean;
+  doing: GitRead["doing"];
+  onRun: () => void;
+};
+
+function RemoteButton(props: RemoteButtonProps): ReactNode {
+  const { action, icon, about, commits, isOff, isLocked, doing, onRun } = props;
+  const label = REMOTE_LABELS[action];
+  return (
+    <button
+      type="button"
+      className={commits ? "ib named" : "ib"}
+      disabled={isLocked || isOff}
+      title={`${label}: ${about}`}
+      aria-label={commits ? `${label} ${commits}` : label}
+      onClick={onRun}
+    >
+      <Icon name={doing === action ? "loader-circle" : icon} />
+      {commits > 0 && <span>{commits}</span>}
+    </button>
+  );
+}
+
+export function HistoryBranchSelect({ read }: { read: GitRead & { git: Git } }): ReactNode {
   return (
     <select
       aria-label="Whose history"
       value={read.only}
-      onChange={(e) => read.show(e.target.value)}
+      onChange={(event: ChangeEvent<HTMLSelectElement>): void => read.show(event.target.value)}
     >
       <option value={ALL}>All branches</option>
       {read.git.refs
-        .filter((r) => r.kind !== "tag")
-        .map((r) => (
-          <option key={r.ref} value={r.ref}>
-            {r.name}
-          </option>
-        ))}
+        .filter((ref: GitRef): boolean => ref.kind !== "tag")
+        .map(
+          (ref: GitRef): ReactNode => (
+            <option key={ref.ref} value={ref.ref}>
+              {ref.name}
+            </option>
+          ),
+        )}
     </select>
   );
 }
 
-/** What there is to say over the branches and commits: why there are none, that the folder is in use (where `busy` keeps
- *  something from being done), what the last act did. */
-export function GitSay({ read, busy }: { read: GitRead; busy: boolean }) {
+function noticeOfNoRepository(read: GitRead): string {
+  if (read.git === null)
+    return "This project's folder is not a git repository of its own, so it has no history to show.";
+  return read.why || "Loading…";
+}
+
+export function GitNotice({ read, busy }: { read: GitRead; busy: boolean }): ReactNode {
   const { git, why, said } = read;
   if (!git)
     return (
       <p className="work-none fl-none" role="status">
-        {git === null
-          ? "This project's folder is not a git repository of its own, so it has no history to show."
-          : why || "Loading…"}
+        {noticeOfNoRepository(read)}
       </p>
     );
   return (

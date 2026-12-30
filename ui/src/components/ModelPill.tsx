@@ -1,5 +1,15 @@
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
-import type { ModelChoice } from "../../../src/core/wire.ts";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+} from "react";
+import type { ModelChoice, ModelsBody } from "../../../src/core/wire.ts";
 import {
   AUTO,
   DEFAULTS,
@@ -15,88 +25,118 @@ import type { ModelPick } from "../types.ts";
 import { useModels } from "../useModels.ts";
 import Icon from "./Icon.tsx";
 
-/** One radio group of the popover: Up/Down move and choose, like native radios. `children` stand under the options. */
-function Group(p: {
+type RadioOption = { id: string; label: string; tag?: string; about?: string };
+
+type RadioGroupProps = {
   title: string;
-  options: { id: string; label: string; tag?: string; about?: string }[];
+  options: RadioOption[];
   value: string;
-  set: (id: string) => void;
+  onSet: (id: string) => void;
   children?: ReactNode;
-}) {
+};
+
+const radioState = (isChecked: boolean): ButtonHTMLAttributes<HTMLButtonElement> => ({
+  role: "radio",
+  "aria-checked": isChecked,
+  tabIndex: isChecked ? 0 : -1,
+});
+
+function moveChoice(event: ReactKeyboardEvent<HTMLDivElement>): void {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  const radios = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("[role=radio]"));
+  const current = radios.findIndex(
+    (radio: HTMLElement): boolean => radio === document.activeElement,
+  );
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  const next = radios[(current + step + radios.length) % radios.length];
+  next?.click();
+  next?.focus();
+}
+
+function RadioGroup({ title, options, value, onSet, children }: RadioGroupProps): ReactNode {
   return (
-    <div
-      role="radiogroup"
-      aria-label={p.title}
-      onKeyDown={(e) => {
-        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-        e.preventDefault();
-        const radios = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("[role=radio]"));
-        const at = radios.indexOf(document.activeElement as HTMLElement);
-        const d = e.key === "ArrowDown" ? 1 : -1;
-        radios[(at + d + radios.length) % radios.length]?.click();
-        radios[(at + d + radios.length) % radios.length]?.focus();
-      }}
-    >
-      <span className="pill-title">{p.title}</span>
-      {p.options.map((o) => (
-        // biome-ignore lint/a11y/useSemanticElements: a button that is a radio, so the popover keeps one look and roving focus
-        <button
-          key={o.id}
-          type="button"
-          role="radio"
-          aria-checked={o.id === p.value}
-          tabIndex={o.id === p.value ? 0 : -1}
-          onClick={() => p.set(o.id)}
-        >
-          <span>
-            {o.label}
-            {o.tag && <small className="pill-tag">{o.tag}</small>}
-            {o.about && <small>{o.about}</small>}
-          </span>
-          {o.id === p.value && <Icon name="check" />}
-        </button>
-      ))}
-      {p.children}
+    <div role="radiogroup" aria-label={title} onKeyDown={moveChoice}>
+      <span className="pill-title">{title}</span>
+      {options.map(
+        (option: RadioOption): ReactNode => (
+          <button
+            key={option.id}
+            type="button"
+            {...radioState(option.id === value)}
+            onClick={(): void => onSet(option.id)}
+          >
+            <span>
+              {option.label}
+              {option.tag && <small className="pill-tag">{option.tag}</small>}
+              {option.about && <small>{option.about}</small>}
+            </span>
+            {option.id === value && <Icon name="check" />}
+          </button>
+        ),
+      )}
+      {children}
     </div>
   );
 }
 
-/** The popover's height beside its lists: its foot, its padding and the gap to the pill. */
-const FOOT = 74;
+const POPOVER_CHROME_PX = 74;
+const MIN_LIST_ROOM_PX = 150;
+const MAX_LIST_ROOM_PX = 460;
 
-const row = (m: ModelChoice) => ({
-  id: m.id,
-  label: m.name,
-  about: m.about,
-  tag: m.alias === DEFAULTS.model ? "Default" : undefined,
+const modelOption = (model: ModelChoice): RadioOption => ({
+  id: model.id,
+  label: model.name,
+  about: model.about,
+  tag: model.alias === DEFAULTS.model ? "Default" : undefined,
 });
 
-/** The model and effort in one pill (`Sonnet 5.6 · medium`): a popover of two radio groups, the models as the machine's
- *  Claude Code offers them. */
-export default function ModelPill(p: { pick: ModelPick; onPick: (pick: ModelPick) => void }) {
-  const { body, models, load } = useModels();
-  const [open, setOpen] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const [room, setRoom] = useState(0); // px over the pill, for the two lists
-  const now = settled(p.pick);
-  const picked = modelNamed(models, now.model);
-  const older = models.filter((m) => m.alias === "");
-  const [all, setAll] = useState(false); // the older versions are shown
+function askedAgo(askedAt: number): string {
+  const ago = timeAgo(askedAt);
+  return ago === "now" ? "just now" : `${ago} ago`;
+}
+
+type Popover = {
+  isOpen: boolean;
+  listRoom: number;
+  box: RefObject<HTMLDivElement | null>;
+  button: RefObject<HTMLButtonElement | null>;
+  toggle: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+};
+
+function usePillPopover(load: () => Promise<void>): Popover {
+  const [isOpen, setIsOpen] = useState(false);
+  const [listRoom, setListRoom] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const close = () => {
+  const close = (): void => {
     if (box.current?.contains(document.activeElement)) button.current?.focus();
-    setOpen(false);
+    setIsOpen(false);
   };
-  useDismiss(open, box, close);
-  useEffect(() => {
-    if (!open) return;
-    void load(); // someone may have signed in, or Claude Code was updated
+  useDismiss(isOpen, box, close);
+  useEffect((): void => {
+    if (!isOpen) return;
+    void load();
     box.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]")?.focus();
-  }, [open, load]);
-  const name = nameOfModel(models, now.model);
-  const shown = all || (picked !== undefined && picked.alias === "") ? models : null;
-  const efforts = effortsOf(models, p.pick);
+  }, [isOpen, load]);
+  const toggle = (event: ReactMouseEvent<HTMLButtonElement>): void => {
+    const chatTop = event.currentTarget.closest(".chat")?.getBoundingClientRect().top ?? 0;
+    setListRoom(event.currentTarget.getBoundingClientRect().top - chatTop - POPOVER_CHROME_PX);
+    setIsOpen(!isOpen);
+  };
+  return { isOpen, listRoom, box, button, toggle };
+}
+
+type ModelPillProps = { pick: ModelPick; onPick: (pick: ModelPick) => void };
+
+export default function ModelPill({ pick, onPick }: ModelPillProps): ReactNode {
+  const { body, models, load } = useModels();
+  const { isOpen, listRoom, box, button, toggle } = usePillPopover(load);
+  const [isShowingOlder, setIsShowingOlder] = useState(false);
+  const effective = settled(pick);
+  const name = nameOfModel(models, effective.model);
+  const efforts = effortsOf(models, pick);
+  const room = Math.max(MIN_LIST_ROOM_PX, Math.min(MAX_LIST_ROOM_PX, listRoom));
   return (
     <div className="model-pill" ref={box}>
       <button
@@ -104,78 +144,112 @@ export default function ModelPill(p: { pick: ModelPick; onPick: (pick: ModelPick
         className="ghost pill"
         ref={button}
         aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={`Model and effort: ${name}, ${now.effort}`}
-        onClick={(e) => {
-          const top = e.currentTarget.closest(".chat")?.getBoundingClientRect().top ?? 0;
-          setRoom(e.currentTarget.getBoundingClientRect().top - top - FOOT);
-          setOpen(!open);
-        }}
+        aria-expanded={isOpen}
+        aria-label={`Model and effort: ${name}, ${effective.effort}`}
+        onClick={toggle}
       >
         {name}
-        {efforts.length > 0 && <span>· {now.effort}</span>}
+        {efforts.length > 0 && <span>· {effective.effort}</span>}
         <Icon name="chevron-down" />
       </button>
-      {open && (
+      {isOpen && (
         <div
           className="pill-pop"
           role="dialog"
           aria-label="Model and effort"
-          style={{ "--room": `${Math.max(150, Math.min(460, room))}px` } as CSSProperties}
+          style={{ "--room": `${room}px` } as CSSProperties}
         >
-          <div className="pill-groups">
-            <Group
-              title="Model"
-              options={[
-                { id: AUTO, label: "Auto", about: "luxebots picks for each message" },
-                ...(shown ?? models.filter((m) => m.alias !== "")).map(row),
-              ]}
-              value={picked?.id ?? now.model}
-              set={(id) => p.onPick(withModel(models, p.pick, id))}
-            >
-              {older.length > 0 && shown === null && (
-                <button type="button" className="pill-more" onClick={() => setAll(true)}>
-                  Older versions
-                  <Icon name="chevron-down" />
-                </button>
-              )}
-            </Group>
-            {efforts.length > 0 && (
-              <Group
-                title="Effort"
-                options={efforts.map((id) => ({ id, label: id }))}
-                value={now.effort}
-                set={(effort) => p.onPick(withEffort(p.pick, effort))}
-              />
-            )}
-          </div>
-          {body && (
-            <div className="pill-from">
-              <span role={body.why ? "alert" : undefined}>
-                {body.why || `From Claude Code ${body.version ?? ""}, asked ${since(body.at)}`}
-              </span>
-              <button
-                type="button"
-                className="ib"
-                title="Ask again"
-                aria-label="Ask Claude Code again"
-                disabled={asking}
-                onClick={() => {
-                  setAsking(true);
-                  void load(true).finally(() => setAsking(false));
-                }}
-              >
-                <Icon name="refresh-cw" />
-              </button>
-            </div>
-          )}
+          <PillGroups
+            models={models}
+            pick={pick}
+            onPick={onPick}
+            isShowingOlder={isShowingOlder}
+            onShowOlder={(): void => setIsShowingOlder(true)}
+          />
+          {body && <ModelsSource body={body} load={load} />}
         </div>
       )}
     </div>
   );
 }
 
-const since = (at: number) => {
-  const t = timeAgo(at);
-  return t === "now" ? "just now" : `${t} ago`;
+type PillGroupsProps = ModelPillProps & {
+  models: ModelChoice[];
+  isShowingOlder: boolean;
+  onShowOlder: () => void;
 };
+
+function PillGroups(props: PillGroupsProps): ReactNode {
+  const { models, pick, onPick } = props;
+  const effective = settled(pick);
+  const efforts = effortsOf(models, pick);
+  return (
+    <div className="pill-groups">
+      <ModelGroup {...props} />
+      {efforts.length > 0 && (
+        <RadioGroup
+          title="Effort"
+          options={efforts.map((id: string): RadioOption => ({ id, label: id }))}
+          value={effective.effort}
+          onSet={(effort: string): void => onPick(withEffort(pick, effort))}
+        />
+      )}
+    </div>
+  );
+}
+
+function ModelGroup(props: PillGroupsProps): ReactNode {
+  const { models, pick, onPick, isShowingOlder, onShowOlder } = props;
+  const effective = settled(pick);
+  const picked = modelNamed(models, effective.model);
+  const older = models.filter((model: ModelChoice): boolean => model.alias === "");
+  const isEveryModelShown = isShowingOlder || picked?.alias === "";
+  const listed = isEveryModelShown
+    ? models
+    : models.filter((model: ModelChoice): boolean => model.alias !== "");
+  return (
+    <RadioGroup
+      title="Model"
+      options={[
+        { id: AUTO, label: "Auto", about: "luxebots picks for each message" },
+        ...listed.map(modelOption),
+      ]}
+      value={picked?.id ?? effective.model}
+      onSet={(id: string): void => onPick(withModel(models, pick, id))}
+    >
+      {older.length > 0 && !isEveryModelShown && (
+        <button type="button" className="pill-more" onClick={onShowOlder}>
+          Older versions
+          <Icon name="chevron-down" />
+        </button>
+      )}
+    </RadioGroup>
+  );
+}
+
+type ModelsSourceProps = { body: ModelsBody; load: (again?: boolean) => Promise<void> };
+
+function ModelsSource({ body, load }: ModelsSourceProps): ReactNode {
+  const [isAsking, setIsAsking] = useState(false);
+  const askAgain = (): void => {
+    setIsAsking(true);
+    void load(true).finally((): void => setIsAsking(false));
+  };
+  return (
+    <div className="pill-from">
+      <span role={body.why ? "alert" : undefined}>
+        {body.why || `From Claude Code ${body.version ?? ""}, asked ${askedAgo(body.at)}`}
+      </span>
+      <button
+        type="button"
+        className="ib"
+        title="Ask again"
+        aria-label="Ask Claude Code again"
+        disabled={isAsking}
+        onClick={askAgain}
+      >
+        <Icon name="refresh-cw" />
+      </button>
+    </div>
+  );
+}

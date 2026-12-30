@@ -1,70 +1,106 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
-type Tick = { id: number; text: string; at: number };
+type Message = { id: number; text: string };
+type Tick = Message & { topShare: number };
 
-/** A 6px column beside the transcript with a tick for each message the human sent, at the place the message holds in the
- *  whole transcript. Hovering or focusing a tick shows the message's first sentence (`title`); a click goes to it. It shows
- *  with at least three messages and a transcript longer than its frame. `humans` are the messages, `log` the scroller. */
-export default function Rail(p: {
-  log: RefObject<HTMLDivElement | null>;
-  humans: { id: number; text: string }[];
-  onGo: (id: number) => void;
-}) {
+const MIN_MESSAGES = 3;
+const SAME_PLACE_SHARE = 0.002;
+
+function ticksOf(scroller: HTMLDivElement, messages: readonly Message[]): Tick[] {
+  if (messages.length < MIN_MESSAGES || scroller.scrollHeight <= scroller.clientHeight) return [];
+  const rows = new Map(
+    Array.from(scroller.querySelectorAll<HTMLElement>(":scope > .human")).map(
+      (row: HTMLElement): [string | undefined, HTMLElement] => [row.dataset.row, row],
+    ),
+  );
+  return messages.flatMap((message: Message): Tick[] => {
+    const row = rows.get(String(message.id));
+    return row ? [{ ...message, topShare: row.offsetTop / scroller.scrollHeight }] : [];
+  });
+}
+
+const areSameTicks = (previous: readonly Tick[], next: readonly Tick[]): boolean =>
+  previous.length === next.length &&
+  previous.every(
+    (tick: Tick, index: number): boolean =>
+      tick.id === next[index].id &&
+      Math.abs(tick.topShare - next[index].topShare) < SAME_PLACE_SHARE,
+  );
+
+function useTicks(log: RefObject<HTMLDivElement | null>, humans: readonly Message[]): Tick[] {
   const [ticks, setTicks] = useState<Tick[]>([]);
-  const humans = useRef(p.humans);
-  humans.current = p.humans;
-  const { log } = p;
-  const measure = useCallback(() => {
-    const el = log.current;
-    const list = humans.current;
-    const show = !!el && list.length >= 3 && el.scrollHeight > el.clientHeight;
-    const next = show
-      ? list.flatMap((h) => {
-          const row = el.querySelector<HTMLElement>(`:scope > .human[data-row="${h.id}"]`);
-          return row ? [{ ...h, at: row.offsetTop / el.scrollHeight }] : [];
-        })
-      : [];
-    setTicks((prev) =>
-      prev.length === next.length &&
-      prev.every((t, i) => t.id === next[i].id && Math.abs(t.at - next[i].at) < 0.002)
-        ? prev
-        : next,
-    );
+  const messages = useRef(humans);
+  messages.current = humans;
+  const measuredCount = useRef(-1);
+  const measure = useCallback((): void => {
+    const next = log.current ? ticksOf(log.current, messages.current) : [];
+    setTicks((previous: Tick[]): Tick[] => (areSameTicks(previous, next) ? previous : next));
   }, [log]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new human line is the trigger; the observers below cover resizes and groups opening
-  useLayoutEffect(measure, [p.humans.length, measure]);
-  useEffect(() => {
-    const el = log.current;
-    if (!el) return;
-    let raf = 0;
-    const again = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(measure);
+  useLayoutEffect((): void => {
+    if (measuredCount.current === humans.length) return;
+    measuredCount.current = humans.length;
+    measure();
+  });
+  useEffect((): (() => void) | undefined => {
+    const scroller = log.current;
+    if (!scroller) return;
+    let frame = 0;
+    const scheduleMeasure = (): void => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
     };
-    const size = new ResizeObserver(again); // the panel was resized
-    size.observe(el);
-    const grew = new MutationObserver(again); // a group opened or closed
-    grew.observe(el, { childList: true, subtree: true });
-    return () => {
-      size.disconnect();
-      grew.disconnect();
-      cancelAnimationFrame(raf);
+    const resizeObserver = new ResizeObserver(scheduleMeasure);
+    const observeSizes = (): void => {
+      resizeObserver.observe(scroller);
+      for (const child of Array.from(scroller.children)) resizeObserver.observe(child);
+    };
+    observeSizes();
+    const childObserver = new MutationObserver((): void => {
+      observeSizes();
+      scheduleMeasure();
+    });
+    childObserver.observe(scroller, { childList: true });
+    return (): void => {
+      resizeObserver.disconnect();
+      childObserver.disconnect();
+      cancelAnimationFrame(frame);
     };
   }, [log, measure]);
+  return ticks;
+}
+
+type MessageRailProps = {
+  log: RefObject<HTMLDivElement | null>;
+  humans: Message[];
+  onGo: (id: number) => void;
+};
+
+export default function MessageRail({ log, humans, onGo }: MessageRailProps): ReactNode {
+  const ticks = useTicks(log, humans);
   if (ticks.length === 0) return null;
   return (
     <div className="rail">
-      {ticks.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          className="rail-tick"
-          style={{ top: `${t.at * 100}%` }}
-          title={t.text}
-          aria-label={`Go to your message: ${t.text}`}
-          onClick={() => p.onGo(t.id)}
-        />
-      ))}
+      {ticks.map(
+        (tick: Tick): ReactNode => (
+          <button
+            key={tick.id}
+            type="button"
+            className="rail-tick"
+            style={{ top: `${tick.topShare * 100}%` }}
+            title={tick.text}
+            aria-label={`Go to your message: ${tick.text}`}
+            onClick={(): void => onGo(tick.id)}
+          />
+        ),
+      )}
     </div>
   );
 }

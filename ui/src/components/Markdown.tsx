@@ -1,237 +1,267 @@
-import {
-  createContext,
-  Fragment,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { createContext, Fragment, memo, type ReactNode, useContext, useMemo } from "react";
 import { useOpenFile, useRel } from "../blocks/Frame.tsx";
 import { fileRef } from "../file_tree.ts";
-import Icon from "./Icon";
+import {
+  type Inline,
+  linkHost,
+  type ListItem,
+  type MarkdownBlock,
+  parseMarkdown,
+  SAFE_HREF,
+} from "../markdown.ts";
 import { withPages } from "../pdf_citations.ts";
-import { type MarkdownBlock, type Inline, linkHost, parseMarkdown, SAFE_HREF } from "../markdown";
+import { placed } from "../rendering.ts";
+import { useCopyFeedback } from "../useCopyFeedback.ts";
+import Icon from "./Icon.tsx";
 
-/* The tree has no ids and never reorders under the reader: a node's place is its key. */
+type PictureRenderer = (source: string, alt: string) => ReactNode;
+const PictureContext = createContext<PictureRenderer | null>(null);
+export const Pictures: typeof PictureContext.Provider = PictureContext.Provider;
 
-/** Draws a picture the text names, or null when it will not. Where nothing does (a chat), a picture is a link or its words:
- *  one from the web would tell its server that the text was read. */
-const PictureOf = createContext<((src: string, alt: string) => ReactNode) | null>(null);
-export const Pictures = PictureOf.Provider;
+type PageShower = (page: number, near: string[]) => void;
+const PageContext = createContext<PageShower | null>(null);
 
-/** Shows a page of the PDF the text is about, and the first of `near` that stands on it. */
-type ShowPage = (page: number, near: string[]) => void;
-const PageOf = createContext<ShowPage | null>(null);
+type PageLinkProps = { page: number; near: string[]; text: string };
 
-function PageLink({ page, near, v }: { page: number; near: string[]; v: string }) {
-  const show = useContext(PageOf);
+function PageLink({ page, near, text }: PageLinkProps): ReactNode {
+  const show = useContext(PageContext);
   return (
     <button
       type="button"
       className="md-page"
       title={`Show page ${page}`}
-      onClick={() => show?.(page, near)}
+      onClick={(): void => show?.(page, near)}
     >
-      {v}
+      {text}
     </button>
   );
 }
 
-function Picture({ src, alt }: { src: string; alt: string }): ReactNode {
-  const drawn = useContext(PictureOf)?.(src, alt);
+type PictureProps = { source: string; alt: string };
+
+function Picture({ source, alt }: PictureProps): ReactNode {
+  const drawn = useContext(PictureContext)?.(source, alt);
   if (drawn) return drawn;
-  if (!SAFE_HREF.test(src)) return alt;
+  if (!SAFE_HREF.test(source)) return alt;
   return (
-    <a href={src} target="_blank" rel="noreferrer">
-      {alt || src}
+    <a href={source} target="_blank" rel="noreferrer">
+      {alt || source}
     </a>
   );
 }
 
-function Inlines(p: { nodes: Inline[] }): ReactNode {
-  return p.nodes.map((n, i) => {
-    switch (n.t) {
-      case "text":
-        // biome-ignore lint/suspicious/noArrayIndexKey: see above
-        return <span key={i}>{n.v}</span>;
-      case "code":
-        // biome-ignore lint/suspicious/noArrayIndexKey: see above
-        return <Code key={i} v={n.v} />;
-      case "link": {
-        const host = linkHost(n.href, n.c);
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: see above
-          <Fragment key={i}>
-            <a href={n.href} target="_blank" rel="noreferrer">
-              <Inlines nodes={n.c} />
-            </a>
-            {host && <span className="md-host"> ({host})</span>}
-          </Fragment>
-        );
-      }
-      case "page":
-        // biome-ignore lint/suspicious/noArrayIndexKey: see above
-        return <PageLink key={i} page={n.page} near={n.near} v={n.v} />;
-      case "image":
-        // biome-ignore lint/suspicious/noArrayIndexKey: see above
-        return <Picture key={i} src={n.src} alt={n.alt} />;
-      default: {
-        const Tag = n.t === "strong" ? "strong" : n.t === "em" ? "em" : "del";
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: see above
-          <Tag key={i}>
-            <Inlines nodes={n.c} />
-          </Tag>
-        );
-      }
-    }
-  });
+type LinkedTextProps = { node: Extract<Inline, { t: "link" }> };
+
+function LinkedText({ node }: LinkedTextProps): ReactNode {
+  const host = linkHost(node.href, node.c);
+  return (
+    <Fragment>
+      <a href={node.href} target="_blank" rel="noreferrer">
+        <Inlines nodes={node.c} />
+      </a>
+      {host && <span className="md-host"> ({host})</span>}
+    </Fragment>
+  );
 }
 
-/** Words in code marks; those that name a file of the repo, with its folder or a line, open it in the Files pane. */
-function Code({ v }: { v: string }) {
+function InlineNode({ node }: { node: Inline }): ReactNode {
+  switch (node.t) {
+    case "text":
+      return <span>{node.v}</span>;
+    case "code":
+      return <Code text={node.v} />;
+    case "link":
+      return <LinkedText node={node} />;
+    case "page":
+      return <PageLink page={node.page} near={node.near} text={node.v} />;
+    case "image":
+      return <Picture source={node.src} alt={node.alt} />;
+    default: {
+      const Tag = node.t;
+      return (
+        <Tag>
+          <Inlines nodes={node.c} />
+        </Tag>
+      );
+    }
+  }
+}
+
+function Inlines({ nodes }: { nodes: Inline[] }): ReactNode {
+  return placed(nodes).map(({ place, item }): ReactNode => <InlineNode key={place} node={item} />);
+}
+
+function Code({ text }: { text: string }): ReactNode {
   const open = useOpenFile();
-  const at = fileRef(useRel()(v));
-  if (!open || !at) return <code>{v}</code>;
+  const reference = fileRef(useRel()(text));
+  if (!open || !reference) return <code>{text}</code>;
   return (
-    <button type="button" className="md-file" title="Open the file" onClick={() => open(at)}>
-      <code>{v}</code>
+    <button
+      type="button"
+      className="md-file"
+      title="Open the file"
+      onClick={(): void => open(reference)}
+    >
+      <code>{text}</code>
     </button>
   );
 }
 
-/** A fenced block: its text as written, in mono, with a Copy button. */
-function CodeBlock(p: { lang: string; v: string }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef(0);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const copy = () => {
-    navigator.clipboard
-      ?.writeText(p.v)
-      .then(() => {
-        setCopied(true);
-        clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => setCopied(false), 1500);
-      })
-      .catch(() => {}); // the browser refused (no permission, insecure page): the label stays "Copy"
-  };
+type CodeBlockProps = { language: string; text: string };
+
+function CodeBlock({ language, text }: CodeBlockProps): ReactNode {
+  const { isCopied, copy } = useCopyFeedback();
   return (
     <div className="md-code">
       <div className="md-code-bar">
-        <span>{p.lang}</span>
-        <button type="button" className="ghost" onClick={copy}>
+        <span>{language}</span>
+        <button type="button" className="ghost" onClick={(): void => copy(text)}>
           <Icon name="copy" />
-          {copied ? "Copied" : "Copy"}
+          {isCopied ? "Copied" : "Copy"}
         </button>
       </div>
       <pre>
-        <code>{p.v}</code>
+        <code>{text}</code>
       </pre>
     </div>
   );
 }
 
-function Blocks(p: { blocks: MarkdownBlock[] }): ReactNode {
-  return p.blocks.map((b, i) => {
-    const key = i;
-    switch (b.t) {
-      case "heading": {
-        const Tag = `h${b.level}` as "h1";
-        return (
-          <Tag key={key}>
-            <Inlines nodes={b.c} />
-          </Tag>
-        );
-      }
-      case "p":
-        // a picture on a line of its own is no text: a chart may stand there, which no paragraph can hold
-        if (b.c.length === 1 && b.c[0].t === "image")
-          return (
-            <div key={key}>
-              <Inlines nodes={b.c} />
-            </div>
-          );
-        return (
-          <p key={key}>
-            <Inlines nodes={b.c} />
-          </p>
-        );
-      case "hr":
-        return <hr key={key} />;
-      case "code":
-        return <CodeBlock key={key} lang={b.lang} v={b.v} />;
-      case "quote":
-        return (
-          <blockquote key={key}>
-            <Blocks blocks={b.blocks} />
-          </blockquote>
-        );
-      case "list": {
-        const Tag = b.ordered ? "ol" : "ul";
-        return (
-          <Tag key={key} start={b.ordered && b.start !== 1 ? b.start : undefined}>
-            {b.items.map((it, j) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: see above
-              <li key={j} className={it.check === null ? undefined : "task"}>
-                {it.check !== null && (
-                  <input
-                    type="checkbox"
-                    checked={it.check}
-                    disabled
-                    aria-label={it.check ? "done" : "to do"}
-                  />
-                )}
-                <Inlines nodes={it.c} />
-                <Blocks blocks={it.blocks} />
-              </li>
-            ))}
-          </Tag>
-        );
-      }
-      default:
-        return (
-          <div key={key} className="md-table">
-            <table>
-              <thead>
-                <tr>
-                  {b.head.map((c, j) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                    <th key={j} style={{ textAlign: b.align[j] ?? undefined }}>
-                      <Inlines nodes={c} />
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {b.rows.map((r, j) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                  <tr key={j}>
-                    {r.map((c, k) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                      <td key={k} style={{ textAlign: b.align[k] ?? undefined }}>
-                        <Inlines nodes={c} />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-    }
-  });
-}
-
-/** An agent's prose as Markdown: React elements only, links open in a new tab, code blocks copy. `pdf`: it is about a PDF of
- *  so many pages, and the ones it names can be shown. */
-export default function Markdown(p: { text: string; pdf?: { pages: number; show: ShowPage } }) {
-  const blocks = parseMarkdown(p.text);
+function ListEntry({ entry }: { entry: ListItem }): ReactNode {
   return (
-    <PageOf value={p.pdf?.show ?? null}>
-      <div className="md">
-        <Blocks blocks={p.pdf ? withPages(blocks, p.pdf.pages) : blocks} />
-      </div>
-    </PageOf>
+    <li className={entry.check === null ? undefined : "task"}>
+      {entry.check !== null && (
+        <input
+          type="checkbox"
+          checked={entry.check}
+          disabled
+          aria-label={entry.check ? "done" : "to do"}
+        />
+      )}
+      <Inlines nodes={entry.c} />
+      <Blocks blocks={entry.blocks} />
+    </li>
   );
 }
+
+type ListBlockProps = { list: Extract<MarkdownBlock, { t: "list" }> };
+
+function ListBlock({ list }: ListBlockProps): ReactNode {
+  const Tag = list.ordered ? "ol" : "ul";
+  return (
+    <Tag start={list.ordered && list.start !== 1 ? list.start : undefined}>
+      {placed(list.items).map(
+        ({ place, item }): ReactNode => (
+          <ListEntry key={place} entry={item} />
+        ),
+      )}
+    </Tag>
+  );
+}
+
+type TableBlockProps = { table: Extract<MarkdownBlock, { t: "table" }> };
+type TableRowProps = {
+  cells: Inline[][];
+  align: TableBlockProps["table"]["align"];
+  Cell: "th" | "td";
+};
+
+function TableRow({ cells, align, Cell }: TableRowProps): ReactNode {
+  return (
+    <tr>
+      {placed(cells).map(
+        ({ place, item }, column: number): ReactNode => (
+          <Cell key={place} style={{ textAlign: align[column] ?? undefined }}>
+            <Inlines nodes={item} />
+          </Cell>
+        ),
+      )}
+    </tr>
+  );
+}
+
+function TableBlock({ table }: TableBlockProps): ReactNode {
+  return (
+    <div className="md-table">
+      <table>
+        <thead>
+          <TableRow cells={table.head} align={table.align} Cell="th" />
+        </thead>
+        <tbody>
+          {placed(table.rows).map(
+            ({ place, item }): ReactNode => (
+              <TableRow key={place} cells={item} align={table.align} Cell="td" />
+            ),
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Paragraph({ nodes }: { nodes: Inline[] }): ReactNode {
+  const isLonePicture = nodes.length === 1 && nodes[0].t === "image";
+  const Tag = isLonePicture ? "div" : "p";
+  return (
+    <Tag>
+      <Inlines nodes={nodes} />
+    </Tag>
+  );
+}
+
+function Block({ block }: { block: MarkdownBlock }): ReactNode {
+  switch (block.t) {
+    case "heading": {
+      const Tag = `h${block.level}` as "h1";
+      return (
+        <Tag>
+          <Inlines nodes={block.c} />
+        </Tag>
+      );
+    }
+    case "p":
+      return <Paragraph nodes={block.c} />;
+    case "hr":
+      return <hr />;
+    case "code":
+      return <CodeBlock language={block.lang} text={block.v} />;
+    case "quote":
+      return (
+        <blockquote>
+          <Blocks blocks={block.blocks} />
+        </blockquote>
+      );
+    case "list":
+      return <ListBlock list={block} />;
+    default:
+      return <TableBlock table={block} />;
+  }
+}
+
+function Blocks({ blocks }: { blocks: MarkdownBlock[] }): ReactNode {
+  return placed(blocks).map(({ place, item }): ReactNode => <Block key={place} block={item} />);
+}
+
+type MarkdownProps = { text: string; pdf?: { pages: number; show: PageShower } };
+
+function Markdown({ text, pdf }: MarkdownProps): ReactNode {
+  const pages = pdf?.pages;
+  const blocks = useMemo((): MarkdownBlock[] => {
+    const parsed = parseMarkdown(text);
+    return pages === undefined ? parsed : withPages(parsed, pages);
+  }, [text, pages]);
+  return (
+    <PageContext value={pdf?.show ?? null}>
+      <div className="md">
+        <Blocks blocks={blocks} />
+      </div>
+    </PageContext>
+  );
+}
+
+const isSameMarkdown = (previous: MarkdownProps, next: MarkdownProps): boolean =>
+  previous.text === next.text &&
+  previous.pdf?.pages === next.pdf?.pages &&
+  previous.pdf?.show === next.pdf?.show;
+
+export default memo(Markdown, isSameMarkdown);
