@@ -18,7 +18,7 @@ import { BrainError, costLine, FakeBrain } from "../src/brains/brain.ts";
 import { ClaudeBrain, type QueryFn } from "../src/brains/claude.ts";
 import { Budget, Crew } from "../src/brains/claude_hooks.ts";
 import { sdkServer } from "../src/brains/claude_sdk.ts";
-import { newRunTrace, traceMessage } from "../src/brains/claude_trace.ts";
+import { RunTrace, traceMessage } from "../src/brains/claude_trace.ts";
 import { MCP_PREFIX } from "../src/brains/claude_values.ts";
 import type { BrainRequest, HarnessTool, Steer, TraceEvent } from "../src/core/domain.ts";
 import {
@@ -32,23 +32,24 @@ import {
 import { isAbort, Queue } from "../src/std/aio.ts";
 import { tmpDir, withEnv } from "./support/helpers.ts";
 
-// The Python tests build claude_agent_sdk dataclasses (UserMessage, StreamEvent, ...). The TS
-// SDK's messages are the raw wire shapes, so these helpers build those instead:
-//   UserMessage(content=[...], tool_use_result=r)  -> {type:"user", message:{role,content}, tool_use_result}
-//   ToolResultBlock(id, text, is_error=)           -> {type:"tool_result", tool_use_id, content, is_error}
-//   StreamEvent(uuid, session_id, event)           -> {type:"stream_event", event, uuid, session_id}
-//   AssistantMessage(content, model, message_id=)  -> {type:"assistant", message:{id, model, content}}
-//   ResultMessage(...)                             -> {type:"result", ...} (same snake_case fields)
-const asMessage = (m: unknown) => m as SDKMessage; // test fixtures are partial SDK messages
+async function scenario(label: string, steps: () => unknown): Promise<void> {
+  try {
+    await steps();
+  } catch (error) {
+    throw new Error(`scenario failed: ${label}`, { cause: error });
+  }
+}
 
-const toolResult = (id: string, content: unknown, isError = false) => ({
+const asMessage = (message: unknown): SDKMessage => message as SDKMessage;
+
+const toolResult = (id: string, content: unknown, isError: boolean = false): object => ({
   type: "tool_result",
   tool_use_id: id,
   content,
   ...(isError ? { is_error: true } : {}),
 });
 
-const userMessage = (content: unknown, toolUseResult?: unknown) =>
+const userMessage = (content: unknown, toolUseResult?: unknown): SDKMessage =>
   asMessage({
     type: "user",
     message: { role: "user", content },
@@ -56,10 +57,10 @@ const userMessage = (content: unknown, toolUseResult?: unknown) =>
     ...(toolUseResult === undefined ? {} : { tool_use_result: toolUseResult }),
   });
 
-const streamEvent = (event: unknown) =>
+const streamEvent = (event: unknown): SDKMessage =>
   asMessage({ type: "stream_event", event, parent_tool_use_id: null, uuid: "u", session_id: "s" });
 
-const assistant = (content: unknown[], id: string, parent: string | null = null) =>
+const assistant = (content: unknown[], id: string, parent: string | null = null): SDKMessage =>
   asMessage({
     type: "assistant",
     message: { id, model: "m", role: "assistant", content },
@@ -68,8 +69,7 @@ const assistant = (content: unknown[], id: string, parent: string | null = null)
     session_id: "s",
   });
 
-/** The API usage a result carries: every counter, as the SDK types it. */
-const usageOf = (counted: Record<string, number> = {}) => ({
+const usageOf = (counted: Record<string, number> = {}): Record<string, unknown> => ({
   input_tokens: 0,
   cache_read_input_tokens: 0,
   cache_creation_input_tokens: 0,
@@ -78,7 +78,7 @@ const usageOf = (counted: Record<string, number> = {}) => ({
   ...counted,
 });
 
-const resultMessage = (extra: Record<string, unknown>) =>
+const resultMessage = (extra: Record<string, unknown>): SDKMessage =>
   asMessage({
     type: "result",
     subtype: "success",
@@ -99,8 +99,11 @@ function events(message: SDKMessage): TraceEvent[] {
   return out;
 }
 
-/** A PostToolUse event as the SDK hands it to a hook (`agent` set: a subagent's call). */
-function postToolUse(tool_name: string, tool_input: unknown = {}, agent?: string) {
+function postToolUse(
+  tool_name: string,
+  tool_input: unknown = {},
+  agent?: string,
+): PostToolUseHookInput {
   const input: PostToolUseHookInput = {
     session_id: "s",
     transcript_path: "",
@@ -114,10 +117,10 @@ function postToolUse(tool_name: string, tool_input: unknown = {}, agent?: string
   };
   return input;
 }
-const signal = new AbortController().signal;
-const send = (hook: HookCallback, input: HookInput) => hook(input, undefined, { signal });
+const signal: AbortSignal = new AbortController().signal;
+const send = (hook: HookCallback, input: HookInput): ReturnType<HookCallback> =>
+  hook(input, undefined, { signal });
 
-/** What `query(...)` of the SDK would give: a fake that records its options and prompt. */
 function fakeQuery(
   messages: (params: {
     prompt: string | AsyncIterable<SDKUserMessage>;
@@ -125,55 +128,55 @@ function fakeQuery(
   }) => AsyncGenerator<SDKMessage>,
   asked: Options[] = [],
 ): QueryFn {
-  return (params) => {
+  return (params: Parameters<QueryFn>[0]): ReturnType<QueryFn> => {
     asked.push(params.options);
     return messages(params);
   };
 }
 
 test("test_a_run_is_budgeted_crewed_and_charged_for_itself_and_remembers_its_calls", async () => {
-  {
-    // the main agent is told once to wrap up past its request budget
-    const b = new Budget(2);
-    const said = (tool: string, agent?: string) => send(b.hook, postToolUse(tool, {}, agent));
-    const call = (mid: string, parent: string | null = null) =>
+  await scenario("the main agent is told once to wrap up past its request budget", async () => {
+    const budget = new Budget(2);
+    const said = (tool: string, agent?: string): ReturnType<HookCallback> =>
+      send(budget.hook, postToolUse(tool, {}, agent));
+    const call = (mid: string, parent: string | null = null): SDKMessage =>
       assistant([{ type: "text", text: "x" }], mid, parent);
-    for (const m of [call("m1"), call("m1"), call("s1", "t1")]) b.count(m);
-    assert.deepEqual(await said("Read"), {}); // 1 call so far
-    b.count(call("m2"));
-    assert.deepEqual(await said("Read", "a1"), {}); // a subagent's
+    for (const message of [call("m1"), call("m1"), call("s1", "t1")]) budget.count(message);
+    assert.deepEqual(await said("Read"), {});
+    budget.count(call("m2"));
+    assert.deepEqual(await said("Read", "a1"), {});
     assert.deepEqual(await said("StructuredOutput"), {});
     const out = (await said("Read")) as {
       hookSpecificOutput: { additionalContext: string };
     };
     const notice = out.hookSpecificOutput.additionalContext;
     assert.ok(notice.includes("Wrap up now"));
-    assert.deepEqual(await said("Read"), {}); // once
-  }
+    assert.deepEqual(await said("Read"), {});
+  });
 
-  {
-    // a changed file sends the agent back once to spawn its missing crew
-    const c = new Crew(["review", "test"]);
-    const tool = (input: PostToolUseHookInput) => send(c.tool, input);
-    const spawn = (name: string) => postToolUse("Agent", { subagent_type: name });
+  await scenario("a changed file sends the agent back once to spawn its missing crew", async () => {
+    const crew = new Crew(["review", "test"]);
+    const tool = (input: PostToolUseHookInput): ReturnType<HookCallback> =>
+      send(crew.toolHook, input);
+    const spawn = (name: string): PostToolUseHookInput =>
+      postToolUse("Agent", { subagent_type: name });
     await tool(postToolUse("Write", {}, "a1"));
     await tool(postToolUse("Write", { file_path: "C:\\r\\.venv\\.gitignore" }));
-    assert.deepEqual(await c.stop(), {}); // nothing of its own changed (a venv's .gitignore is setup)
-    await tool(spawn("review")); // before any change: does not count
+    assert.deepEqual(await crew.stopReminder(), {});
+    await tool(spawn("review"));
     await tool(postToolUse(`${MCP_PREFIX}replace_string_in_file`));
     await tool(spawn("test"));
-    const back = (await c.stop()) as { decision: string; reason: string };
+    const back = (await crew.stopReminder()) as { decision: string; reason: string };
     assert.ok(back.decision === "block" && back.reason.includes("spawn review."));
-    assert.deepEqual(await c.stop(), {}); // once
+    assert.deepEqual(await crew.stopReminder(), {});
     const done = new Crew(["review", "test"]);
     for (const input of [postToolUse("Edit"), spawn("review"), spawn("test")]) {
-      await send(done.tool, input);
+      await send(done.toolHook, input);
     }
-    assert.deepEqual(await done.stop(), {});
-  }
+    assert.deepEqual(await done.stopReminder(), {});
+  });
 
-  {
-    // a resumed session is charged and budgeted for this run only
+  await scenario("a resumed session is charged and budgeted for this run only", async () => {
     const totals = [0.04, 0.1][Symbol.iterator]();
     const asked: Options[] = [];
     const query = fakeQuery(async function* () {
@@ -190,39 +193,39 @@ test("test_a_run_is_budgeted_crewed_and_charged_for_itself_and_remembers_its_cal
     const rows: TraceEvent[] = [];
     const restarted = new ClaudeBrain({ ledger, query });
     const second = await restarted.run({ ...ask, sessionId: "s1" }, (e) => rows.push(e));
-    const close = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+    const close = (actual: number, expected: number): boolean => Math.abs(actual - expected) < 1e-9;
     assert.ok(first.costUsd === 0.04 && close(second.costUsd, 0.06));
     const last = rows.at(-1);
     assert.ok(last?.kind === "result" && close(last.input?.costUsd as number, 0.06));
     assert.ok(close(asked[1]?.maxBudgetUsd as number, 2.04));
-  }
+  });
 
-  {
-    // a run remembers its calls so a result knows its tool and how long it ran
-    const query = fakeQuery(async function* () {
-      yield assistant(
-        [{ type: "tool_use", id: "b1", name: "Bash", input: { command: "npm test" } }],
-        "m1",
-      );
-      // (real elapsed time is not asserted: only that the run remembered the call)
-      const out = Array.from({ length: 60 }, (_, i) => `row ${i + 1}`).join("\n");
-      yield userMessage([toolResult("b1", out)], { stdout: out, stderr: "", interrupted: false });
-      yield resultMessage({});
-    });
-    const rows: TraceEvent[] = [];
-    const ask = newBrainRequest({ systemPrompt: "", instruction: "hi", cwd: tmpDir() });
-    await new ClaudeBrain({ query }).run(ask, (e) => rows.push(e));
-    const done = rows.find((e) => e.kind === "tool_result");
-    assert.equal(done?.call, "b1");
-    assert.equal(done?.tool, "Bash"); // a result names its tool, so a reader that missed the tool_use can still say it
-    const got = (done?.input ?? {}) as Record<string, unknown>;
-    assert.equal(typeof got.durationMs, "number");
-    assert.ok(done?.text.endsWith("row 60") && got.clip === "tail"); // Bash: its end
-  }
+  await scenario(
+    "a run remembers its calls so a result knows its tool and how long it ran",
+    async () => {
+      const query = fakeQuery(async function* () {
+        yield assistant(
+          [{ type: "tool_use", id: "b1", name: "Bash", input: { command: "npm test" } }],
+          "m1",
+        );
+        const out = Array.from({ length: 60 }, (_, i) => `row ${i + 1}`).join("\n");
+        yield userMessage([toolResult("b1", out)], { stdout: out, stderr: "", interrupted: false });
+        yield resultMessage({});
+      });
+      const rows: TraceEvent[] = [];
+      const ask = newBrainRequest({ systemPrompt: "", instruction: "hi", cwd: tmpDir() });
+      await new ClaudeBrain({ query }).run(ask, (e) => rows.push(e));
+      const done = rows.find((e) => e.kind === "tool_result");
+      assert.equal(done?.call, "b1");
+      assert.equal(done?.tool, "Bash");
+      const got = (done?.input ?? {}) as Record<string, unknown>;
+      assert.equal(typeof got.durationMs, "number");
+      assert.ok(done?.text.endsWith("row 60") && got.clip === "tail");
+    },
+  );
 });
 
-/** An assistant frame; `list`: the uuids it says were consumed (absent: the SDK stamps none); `parent`: from a subagent. */
-const frame = (id: string, opts: { list?: string[]; parent?: string } = {}) =>
+const frame = (id: string, opts: { list?: string[]; parent?: string } = {}): SDKMessage =>
   asMessage({
     type: "assistant",
     message: { id, model: "m", role: "assistant", content: [] },
@@ -232,59 +235,58 @@ const frame = (id: string, opts: { list?: string[]; parent?: string } = {}) =>
     ...(opts.list === undefined ? {} : { user_message_uuids: opts.list }),
   });
 
-/** A run whose stream yields the instruction and `n` follow-ups, then plays `frames(instruction uuid, follow-up uuids)`; returns what was delivered, when. */
 async function delivering(
   steers: Steer[],
   frames: (uuids: string[]) => Iterable<SDKMessage>,
 ): Promise<{
   delivered: string[];
   sent: SDKUserMessage[];
-  at: string[][];
+  deliveredAt: string[][];
   all: (string | typeof INSTRUCTION_READ)[];
 }> {
-  const all: (string | typeof INSTRUCTION_READ)[] = []; // everything `on_delivered` heard, the instruction's marker too
-  const at: string[][] = []; // what had been delivered when each frame was handed over
+  const all: (string | typeof INSTRUCTION_READ)[] = [];
+  const deliveredAt: string[][] = [];
   const sent: SDKUserMessage[] = [];
   const query = fakeQuery(async function* ({ prompt }) {
     assert.ok(typeof prompt !== "string");
     const stream = prompt[Symbol.asyncIterator]();
-    for (let n = 0; n <= steers.length; n++) {
+    for (let index = 0; index <= steers.length; index++) {
       sent.push((await stream.next()).value as SDKUserMessage);
     }
-    const said = () => all.filter((id) => typeof id === "string");
-    for (const m of frames(sent.map((s) => s.uuid ?? ""))) {
-      at.push(said());
-      yield m;
+    const said = (): string[] => all.filter((id) => typeof id === "string");
+    for (const message of frames(sent.map((sentMessage) => sentMessage.uuid ?? ""))) {
+      deliveredAt.push(said());
+      yield message;
     }
-    at.push(said());
+    deliveredAt.push(said());
     yield resultMessage({ total_cost_usd: 0.01, result: "done" });
   });
   const heard = new Queue<Steer>();
-  for (const s of steers) heard.put(s);
+  for (const sentMessage of steers) heard.put(sentMessage);
   await new ClaudeBrain({ query }).run(
     newBrainRequest({
       systemPrompt: "",
       instruction: "fix the login",
       cwd: tmpDir(),
-      steers: (signal) => heard.get(signal),
-      onDelivered: (id) => void all.push(id),
+      steers: (signal?: AbortSignal): Promise<Steer> => heard.get(signal),
+      onDelivered: (id: string | typeof INSTRUCTION_READ): void => void all.push(id),
     }),
   );
   const delivered = all.filter((id) => typeof id === "string");
-  return { delivered, sent, at, all };
+  return { delivered, sent, deliveredAt, all };
 }
 
 test("test_a_follow_up_streams_in_after_the_instruction_and_is_delivered_at_the_message_that_reads_it", async () => {
-  {
-    // follow ups stream in after the instruction until the runs result
+  await scenario("follow ups stream in after the instruction until the runs result", async () => {
     const sent: SDKUserMessage[] = [];
     const query = fakeQuery(async function* ({ prompt }) {
       assert.ok(typeof prompt !== "string");
       const stream = prompt[Symbol.asyncIterator]();
-      sent.push((await stream.next()).value as SDKUserMessage); // the instruction
-      sent.push((await stream.next()).value as SDKUserMessage); // typed while it worked
+      sent.push((await stream.next()).value as SDKUserMessage);
+      sent.push((await stream.next()).value as SDKUserMessage);
       yield resultMessage({ total_cost_usd: 0.01, result: "done" });
-      for (let r = await stream.next(); !r.done; r = await stream.next()) sent.push(r.value); // ends: nothing more was typed
+      for (let reply = await stream.next(); !reply.done; reply = await stream.next())
+        sent.push(reply.value);
     });
     const heard = new Queue<Steer>();
     heard.put({ id: "a", text: "use the new endpoint", images: [] });
@@ -292,94 +294,91 @@ test("test_a_follow_up_streams_in_after_the_instruction_and_is_delivered_at_the_
       systemPrompt: "",
       instruction: "fix the login",
       cwd: tmpDir(),
-      steers: (signal) => heard.get(signal),
+      steers: (signal?: AbortSignal): Promise<Steer> => heard.get(signal),
     });
     const result = await new ClaudeBrain({ query }).run(ask);
-    heard.put({ id: "b", text: "rename it", images: [] }); // after the run: the next turn's
+    heard.put({ id: "b", text: "rename it", images: [] });
     assert.equal(result.text, "done");
     assert.deepEqual(
-      sent.map((m) => m.message.content),
+      sent.map((message) => message.message.content),
       [[{ type: "text", text: "fix the login" }], "use the new endpoint"],
     );
     assert.equal(heard.size, 1);
-  }
+  });
 
-  {
-    // a follow up is delivered when an assistant message lists its uuid
+  await scenario("a follow up is delivered when an assistant message lists its uuid", async () => {
     const png = { mediaType: "image/png" as const, data: "AAAA" };
-    const { delivered, sent, at } = await delivering(
+    const { delivered, sent, deliveredAt } = await delivering(
       [{ id: "note-1", text: "use the new endpoint", images: [png] }],
       ([instruction, steer]) => [
-        frame("m1", { list: [instruction ?? ""] }), // the turn's first frame: the instruction only
-        frame("s1", { parent: "toolu_1" }), // a subagent's, no list: says nothing of the main agent
-        frame("m2", { list: [steer ?? "", "some other message"] }), // read it, and one we never sent
-        frame("m3", { list: [steer ?? ""] }), // later frames list it again: told once
+        frame("m1", { list: [instruction ?? ""] }),
+        frame("s1", { parent: "toolu_1" }),
+        frame("m2", { list: [steer ?? "", "some other message"] }),
+        frame("m3", { list: [steer ?? ""] }),
       ],
     );
-    assert.equal(typeof sent[0]?.uuid, "string"); // the instruction has one too, so the frames carry the list
+    assert.equal(typeof sent[0]?.uuid, "string");
     assert.equal(typeof sent[1]?.uuid, "string");
     assert.deepEqual(sent[1]?.message.content, [
       { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
       { type: "text", text: "use the new endpoint" },
-    ]); // its images go with it
-    assert.deepEqual(at.slice(0, 4), [[], [], [], ["note-1"]]); // not before m2 lists it
-    assert.deepEqual(delivered, ["note-1"]); // the sender's id, not the uuid, once
-  }
+    ]);
+    assert.deepEqual(deliveredAt.slice(0, 4), [[], [], [], ["note-1"]]);
+    assert.deepEqual(delivered, ["note-1"]);
+  });
 
-  {
-    // a follow up is delivered at the first main agent message after the one being written when the sdk stamps no list
-    const { delivered, at, all } = await delivering(
-      [
-        { id: "a", text: "first", images: [] },
-        { id: "b", text: "second", images: [] },
-      ],
-      () => [
-        frame("s1", { parent: "toolu_1" }), // a subagent's frame is no sign the main agent read it
-        frame("m1"), // written while they were yielded: the model has not seen them yet
-        frame("m2"), // the next request: Claude Code folded them in before it
-      ],
-    );
-    assert.deepEqual(at.slice(0, 4), [[], [], [], ["a", "b"]]); // at m2, in the order they were sent
-    assert.deepEqual(delivered, ["a", "b"]); // once each
-    assert.deepEqual(all, [INSTRUCTION_READ, "a", "b"]); // the instruction was read at the first main frame
-  }
+  await scenario(
+    "a follow up is delivered at the first main agent message after the one being written when the sdk stamps no list",
+    async () => {
+      const { delivered, deliveredAt, all } = await delivering(
+        [
+          { id: "a", text: "first", images: [] },
+          { id: "b", text: "second", images: [] },
+        ],
+        () => [frame("s1", { parent: "toolu_1" }), frame("m1"), frame("m2")],
+      );
+      assert.deepEqual(deliveredAt.slice(0, 4), [[], [], [], ["a", "b"]]);
+      assert.deepEqual(delivered, ["a", "b"]);
+      assert.deepEqual(all, [INSTRUCTION_READ, "a", "b"]);
+    },
+  );
 
-  {
-    // a later frame of the message being written when a follow up was yielded does not report it
-    const delivered: string[] = [];
-    const at: string[][] = [];
-    const query = fakeQuery(async function* ({ prompt }) {
-      assert.ok(typeof prompt !== "string");
-      const stream = prompt[Symbol.asyncIterator]();
-      await stream.next(); // the instruction
-      yield frame("m1"); // the model is writing message m1
-      await stream.next(); // the human typed meanwhile: yielded now
-      yield frame("m1"); // the next block of the same message: the model has not seen it
-      at.push([...delivered]);
-      yield frame("m2"); // the next request: it has
-      at.push([...delivered]);
-      yield resultMessage({ total_cost_usd: 0.01, result: "done" });
-    });
-    const heard = new Queue<Steer>();
-    heard.put({ id: "mid", text: "change course", images: [] });
-    await new ClaudeBrain({ query }).run(
-      newBrainRequest({
-        systemPrompt: "",
-        instruction: "fix the login",
-        cwd: tmpDir(),
-        steers: (signal) => heard.get(signal),
-        onDelivered: (id) => void (id !== INSTRUCTION_READ && delivered.push(id)),
-      }),
-    );
-    assert.deepEqual(at, [[], ["mid"]]);
-  }
+  await scenario(
+    "a later frame of the message being written when a follow up was yielded does not report it",
+    async () => {
+      const delivered: string[] = [];
+      const deliveredAt: string[][] = [];
+      const query = fakeQuery(async function* ({ prompt }) {
+        assert.ok(typeof prompt !== "string");
+        const stream = prompt[Symbol.asyncIterator]();
+        await stream.next();
+        yield frame("m1");
+        await stream.next();
+        yield frame("m1");
+        deliveredAt.push([...delivered]);
+        yield frame("m2");
+        deliveredAt.push([...delivered]);
+        yield resultMessage({ total_cost_usd: 0.01, result: "done" });
+      });
+      const heard = new Queue<Steer>();
+      heard.put({ id: "mid", text: "change course", images: [] });
+      await new ClaudeBrain({ query }).run(
+        newBrainRequest({
+          systemPrompt: "",
+          instruction: "fix the login",
+          cwd: tmpDir(),
+          steers: (signal?: AbortSignal): Promise<Steer> => heard.get(signal),
+          onDelivered: (id: string | typeof INSTRUCTION_READ): void =>
+            void (id !== INSTRUCTION_READ && delivered.push(id)),
+        }),
+      );
+      assert.deepEqual(deliveredAt, [[], ["mid"]]);
+    },
+  );
 });
 
-// --- TS-only seams: the SDK's shapes, the in-process MCP server, abort, env ---------------
-
-test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", () => {
-  {
-    // edit result becomes unified diff
+test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", async () => {
+  await scenario("edit result becomes unified diff", async () => {
     const msg = userMessage([toolResult("t1", "The file a.py has been updated")], {
       filePath: "a.py",
       structuredPatch: [
@@ -392,14 +391,13 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", ()
         },
       ],
     });
-    const [ev, ...rest] = events(msg);
+    const [event, ...rest] = events(msg);
     assert.equal(rest.length, 0);
-    assert.equal(ev?.kind, "diff");
-    assert.equal(ev?.text, "--- a.py\n+++ a.py\n@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3");
-  }
+    assert.equal(event?.kind, "diff");
+    assert.equal(event?.text, "--- a.py\n+++ a.py\n@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3");
+  });
 
-  {
-    // fresh write shows whole file as added
+  await scenario("fresh write shows whole file as added", async () => {
     const msg = userMessage([toolResult("t2", "File created")], {
       type: "create",
       filePath: "b.py",
@@ -407,30 +405,27 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", ()
       structuredPatch: [],
       originalFile: null,
     });
-    const [ev, ...rest] = events(msg);
+    const [event, ...rest] = events(msg);
     assert.equal(rest.length, 0);
-    assert.ok(ev?.kind === "diff" && ev.text.endsWith("@@ -0,0 +1,2 @@\n+z = 9\n+w = 0"));
-  }
+    assert.ok(event?.kind === "diff" && event.text.endsWith("@@ -0,0 +1,2 @@\n+z = 9\n+w = 0"));
+  });
 
-  {
-    // plain tool result stays tool result
+  await scenario("plain tool result stays tool result", async () => {
     const msg = userMessage([toolResult("t3", "1\tdef add(a, b):")], { type: "text" });
-    const [ev, ...rest] = events(msg);
+    const [event, ...rest] = events(msg);
     assert.equal(rest.length, 0);
-    assert.ok(ev?.kind === "tool_result" && ev.text.startsWith("1\tdef add"));
-  }
+    assert.ok(event?.kind === "tool_result" && event.text.startsWith("1\tdef add"));
+  });
 
-  {
-    // text delta streams as delta event
+  await scenario("text delta streams as delta event", async () => {
     const delta = { type: "text_delta", text: "Hel" };
     const [out, ...rest] = events(streamEvent({ type: "content_block_delta", index: 0, delta }));
     assert.equal(rest.length, 0);
     assert.ok(out?.kind === "delta" && out.text === "Hel");
     assert.deepEqual(events(streamEvent({ type: "message_stop" })), []);
-  }
+  });
 
-  {
-    // tool json and background agents are flagged not read from text
+  await scenario("tool json and background agents are flagged not read from text", async () => {
     const piece = { type: "input_json_delta", partial_json: '{"file' };
     const [j] = events(streamEvent({ type: "content_block_delta", index: 1, delta: piece }));
     assert.deepEqual([j?.kind, j?.text, j?.input], ["delta", '{"file', { json: true }]);
@@ -440,96 +435,95 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", ()
       status: "async_launched",
       agentId: "x",
     });
-    const [r] = events(launched);
-    assert.deepEqual([r?.kind, r?.input], ["tool_result", { async: true }]);
+    const [reply] = events(launched);
+    assert.deepEqual([reply?.kind, reply?.input], ["tool_result", { async: true }]);
 
-    const run = newRunTrace();
+    const run = new RunTrace();
     const out: TraceEvent[] = [];
-    const so = assistant(
+    const finalCall = assistant(
       [{ type: "tool_use", id: "so1", name: "StructuredOutput", input: {} }],
       "m",
     );
-    traceMessage(so, (e) => out.push(e), 0, 0, run);
-    traceMessage(userMessage([toolResult("so1", "any ack")]), (e) => out.push(e), 0, 0, run);
+    traceMessage(finalCall, (e) => out.push(e), { run });
+    traceMessage(userMessage([toolResult("so1", "any ack")]), (e) => out.push(e), { run });
     assert.deepEqual(out, []);
-  }
+  });
 
-  {
-    // a failed tool is flagged on its result
+  await scenario("a failed tool is flagged on its result", async () => {
     const msg = userMessage([toolResult("t4", "Exit code 1", true)]);
-    const [ev, ...rest] = events(msg);
+    const [event, ...rest] = events(msg);
     assert.equal(rest.length, 0);
-    assert.ok(ev?.kind === "tool_result");
-    assert.deepEqual(ev.input, { isError: true });
-  }
+    assert.ok(event?.kind === "tool_result");
+    assert.deepEqual(event.input, { isError: true });
+  });
 
-  {
-    // rate limit and task messages keep the traces snake case field names
-    const rate = asMessage({
-      type: "rate_limit_event",
-      rate_limit_info: {
-        status: "allowed_warning",
-        rateLimitType: "five_hour",
-        utilization: 0.8,
-        resetsAt: 123,
-      },
-      uuid: "u",
-      session_id: "s",
-    });
-    const [r] = events(rate);
-    assert.equal(r?.kind, "rate_limit");
-    assert.equal(r?.text, "allowed_warning (five_hour)");
-    assert.deepEqual(r?.input, {
-      status: "allowed_warning",
-      type: "five_hour",
-      utilization: 0.8,
-      resetsAt: 123,
-    });
-
-    const task = asMessage({
-      type: "system",
-      subtype: "task_progress",
-      task_id: "k",
-      tool_use_id: "call1",
-      description: "reviewing",
-      summary: "the SDK's own progress summary", // Python's progress message has none
-      usage: { total_tokens: 5, tool_uses: 2, duration_ms: 90 },
-      last_tool_name: "Read",
-      uuid: "u",
-      session_id: "s",
-    });
-    const [t] = events(task);
-    assert.equal(t?.kind, "task");
-    assert.equal(t?.text, "the SDK's own progress summary"); // over the description
-    assert.equal(t?.call, "call1");
-    assert.deepEqual(t?.input, {
-      status: "running",
-      taskId: "k", // what a stop names the subagent by
-      lastTool: "Read",
-      totalTokens: 5,
-      toolUses: 2,
-      durationMs: 90,
-    });
-
-    // Only the notification's summary replaces the description.
-    const [done] = events(
-      asMessage({
-        type: "system",
-        subtype: "task_notification",
-        task_id: "k",
-        tool_use_id: "call1",
-        status: "completed",
-        summary: "all reviewed",
-        description: "reviewing",
+  await scenario(
+    "rate limit and task messages keep the traces snake case field names",
+    async () => {
+      const rate = asMessage({
+        type: "rate_limit_event",
+        rate_limit_info: {
+          status: "allowed_warning",
+          rateLimitType: "five_hour",
+          utilization: 0.8,
+          resetsAt: 123,
+        },
         uuid: "u",
         session_id: "s",
-      }),
-    );
-    assert.equal(done?.text, "all reviewed");
-  }
+      });
+      const [reply] = events(rate);
+      assert.equal(reply?.kind, "rate_limit");
+      assert.equal(reply?.text, "allowed_warning (five_hour)");
+      assert.deepEqual(reply?.input, {
+        status: "allowed_warning",
+        type: "five_hour",
+        utilization: 0.8,
+        resetsAt: 123,
+      });
 
-  {
-    // a tool call and a result line read like the python ones
+      const task = asMessage({
+        type: "system",
+        subtype: "task_progress",
+        task_id: "k",
+        tool_use_id: "call1",
+        description: "reviewing",
+        summary: "the SDK's own progress summary",
+        usage: { total_tokens: 5, tool_uses: 2, duration_ms: 90 },
+        last_tool_name: "Read",
+        uuid: "u",
+        session_id: "s",
+      });
+      const [line] = events(task);
+      assert.equal(line?.kind, "task");
+      assert.equal(line?.text, "the SDK's own progress summary");
+      assert.equal(line?.call, "call1");
+      assert.deepEqual(line?.input, {
+        status: "running",
+        taskId: "k",
+        lastTool: "Read",
+        totalTokens: 5,
+        toolUses: 2,
+        durationMs: 90,
+      });
+
+      const [done] = events(
+        asMessage({
+          type: "system",
+          subtype: "task_notification",
+          task_id: "k",
+          tool_use_id: "call1",
+          status: "completed",
+          summary: "all reviewed",
+          description: "reviewing",
+          uuid: "u",
+          session_id: "s",
+        }),
+      );
+      assert.equal(done?.text, "all reviewed");
+    },
+  );
+
+  await scenario("a tool call and a result line read like the python ones", async () => {
     const [use] = events(
       assistant(
         [{ type: "tool_use", id: "c1", name: `${MCP_PREFIX}recall`, input: { query: "login" } }],
@@ -560,7 +554,7 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", ()
         "m3",
       ),
     );
-    assert.equal(odd?.text, `{'a': "it's", 'b': [1, True, None]}`); // str(dict), like Python
+    assert.equal(odd?.text, `{'a': "it's", 'b': [1, True, None]}`);
     const [done] = events(
       resultMessage({
         total_cost_usd: 0.04,
@@ -572,12 +566,11 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", ()
       costLine({ costUsd: 0.0625, tokens: 250, durationMs: 3999 }),
       "$0.062  0.2k tok  3s",
     );
-  }
+  });
 });
 
 test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk", async () => {
-  {
-    // the run options carry the request to the sdk
+  await scenario("the run options carry the request to the sdk", async () => {
     const cwd = tmpDir();
     mkdirSync(path.join(cwd, ".claude", "skills", "deploy"), { recursive: true });
     writeFileSync(path.join(cwd, ".claude", "skills", "deploy", "SKILL.md"), "x");
@@ -586,7 +579,7 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
     const query = fakeQuery(async function* () {
       yield resultMessage({ total_cost_usd: 0 });
     }, asked);
-    const fn = newHarnessTool({
+    const recall = newHarnessTool({
       name: "recall",
       description: "d",
       schema: { type: "object", properties: {} },
@@ -597,7 +590,7 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
       instruction: "go",
       cwd,
       tools: ["Read"],
-      functions: [fn],
+      functions: [recall],
       subagents: [
         newSubagent({ name: "review", description: "d", prompt: "p", tools: ["Read", "recall"] }),
       ],
@@ -626,34 +619,49 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
         () => {},
       );
     });
-    const [o, plain] = asked as [Options, Options];
-    assert.equal(o.env?.CLAUDECODE, undefined);
-    assert.equal(o.env?.LUXE_PROBE, "p");
-    assert.equal(o.env?.ANTHROPIC_API_KEY, ""); // a blank credential survives the merge
-    assert.equal(o.env?.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, "1");
-    assert.deepEqual(o.systemPrompt, { type: "preset", preset: "claude_code", append: "be brief" });
-    assert.deepEqual(o.tools, ["Read", "Skill"]);
-    assert.deepEqual(o.skills, ["deploy"]);
-    assert.deepEqual(o.allowedTools, ["Read", "mcp__luxebots__recall"]);
-    assert.deepEqual(o.agents?.review?.tools, ["Read", "mcp__luxebots__recall"]);
-    assert.equal(o.mcpServers?.luxebots?.type, "sdk");
-    assert.equal(o.maxTurns, 45);
-    assert.deepEqual(Object.keys(o.hooks ?? {}).sort(), ["PostToolUse", "PreToolUse", "Stop"]);
-    assert.equal(o.hooks?.Stop?.[0]?.timeout, 3600);
-    assert.equal(o.includePartialMessages, false);
-    assert.deepEqual(o.settingSources, ["project"]);
-    assert.equal(typeof o.settings === "object" && o.settings.disableClaudeAiConnectors, true);
-    assert.ok(o.disallowedTools?.includes("Bash") && o.disallowedTools.includes("Write"));
-    assert.ok(o.disallowedTools?.includes("WebFetch") && !o.disallowedTools.includes("WebSearch")); // a page is fetched from the server
-    assert.deepEqual(o.sandbox?.network?.allowedDomains, ["example.com"]);
-    assert.equal(o.sandbox?.failIfUnavailable, true);
-    assert.equal(o.permissionMode, "acceptEdits");
-    assert.ok(o.abortController instanceof AbortController);
+    const [options, plain] = asked as [Options, Options];
+    assert.equal(options.env?.CLAUDECODE, undefined);
+    assert.equal(options.env?.LUXE_PROBE, "p");
+    assert.equal(options.env?.ANTHROPIC_API_KEY, "");
+    assert.equal(options.env?.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, "1");
+    assert.deepEqual(options.systemPrompt, {
+      type: "preset",
+      preset: "claude_code",
+      append: "be brief",
+    });
+    assert.deepEqual(options.tools, ["Read", "Skill"]);
+    assert.deepEqual(options.skills, ["deploy"]);
+    assert.deepEqual(options.allowedTools, ["Read", "mcp__luxebots__recall"]);
+    assert.deepEqual(options.agents?.review?.tools, ["Read", "mcp__luxebots__recall"]);
+    assert.equal(options.mcpServers?.luxebots?.type, "sdk");
+    assert.equal(options.maxTurns, 45);
+    assert.deepEqual(Object.keys(options.hooks ?? {}).sort(), [
+      "PostToolUse",
+      "PreToolUse",
+      "Stop",
+    ]);
+    assert.equal(options.hooks?.Stop?.[0]?.timeout, 3600);
+    assert.equal(options.includePartialMessages, false);
+    assert.deepEqual(options.settingSources, ["project"]);
+    assert.equal(
+      typeof options.settings === "object" && options.settings.disableClaudeAiConnectors,
+      true,
+    );
+    assert.ok(
+      options.disallowedTools?.includes("Bash") && options.disallowedTools.includes("Write"),
+    );
+    assert.ok(
+      options.disallowedTools?.includes("WebFetch") &&
+        !options.disallowedTools.includes("WebSearch"),
+    );
+    assert.deepEqual(options.sandbox?.network?.allowedDomains, ["example.com"]);
+    assert.equal(options.sandbox?.failIfUnavailable, true);
+    assert.equal(options.permissionMode, "acceptEdits");
+    assert.ok(options.abortController instanceof AbortController);
     assert.equal(plain.systemPrompt, "be brief");
-    assert.equal(plain.maxTurns, 3); // one look that answers in a shape has room to hand it over
+    assert.equal(plain.maxTurns, 3);
     assert.deepEqual(plain.settingSources, []);
     assert.equal(plain.hooks, undefined);
-    // the login's claude.ai connectors stay off, and a run that is not Claude Code's keeps no notes
     assert.deepEqual(plain.settings, {
       disableClaudeAiConnectors: true,
       showThinkingSummaries: true,
@@ -661,184 +669,193 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
     });
     assert.equal(plain.includePartialMessages, true);
     assert.deepEqual(plain.mcpServers, {});
-  }
+  });
 
-  {
-    // the in process mcp server lists json schema as is and runs the handler
-    const schema = {
-      type: "object",
-      properties: { n: { type: "integer", maximum: 3 }, mode: { enum: ["a", "b"] } },
-      required: ["n"],
-    };
-    const calls: unknown[] = [];
-    const server = sdkServer([
-      newHarnessTool({
-        name: "add",
-        description: "adds",
-        schema,
-        readOnly: true,
-        handler: async (args) => {
-          calls.push(args);
-          return `got ${args.n}`;
-        },
-      }),
-      newHarnessTool({
-        name: "boom",
-        description: "fails",
-        schema: { type: "object", properties: {} },
-        handler: async () => {
-          throw new Error("nope");
-        },
-      }),
-    ]);
-    assert.equal(server.type, "sdk");
-    assert.equal(server.name, "luxebots");
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "t", version: "1" });
-    await Promise.all([server.instance.connect(b), client.connect(a)]);
-    const listed = await client.listTools();
-    assert.deepEqual(listed.tools[0]?.inputSchema, schema);
-    assert.deepEqual(listed.tools[0]?.annotations, { readOnlyHint: true });
-    assert.equal(listed.tools[1]?.annotations, undefined);
-    const ok = await client.callTool({ name: "add", arguments: { n: 2 } });
-    assert.deepEqual(ok.content, [{ type: "text", text: "got 2" }]);
-    assert.deepEqual(calls, [{ n: 2 }]);
-    const bad = await client.callTool({ name: "add", arguments: { n: 9 } });
-    assert.equal(bad.isError, true);
-    assert.equal(calls.length, 1); // the handler never saw the invalid arguments
-    const boom = await client.callTool({ name: "boom", arguments: {} });
-    assert.deepEqual([boom.isError, boom.content], [true, [{ type: "text", text: "nope" }]]);
-    await assert.rejects(client.callTool({ name: "missing", arguments: {} }), /not found/);
-    await client.close();
-  }
-
-  {
-    // an editor tool that writes hands its file to before write before the editor gets the call
-    const asked: Options[] = [];
-    const query = fakeQuery(async function* () {
-      yield resultMessage({ total_cost_usd: 0 });
-    }, asked);
-    const order: string[] = [];
-    const tool = (name: string, writes: HarnessTool["writes"]) =>
-      newHarnessTool({
-        name,
-        description: "d",
-        schema: { type: "object", properties: {} },
-        writes,
-        handler: async (args) => {
-          order.push(`${name} ${JSON.stringify(args)}`);
-          return "ok";
-        },
-      });
-    const named = (args: Record<string, unknown>) =>
-      typeof args.filePath === "string" ? args.filePath : null;
-    await new ClaudeBrain({ disk: false, query }).run(
-      newBrainRequest({
-        systemPrompt: "s",
-        instruction: "go",
-        cwd: tmpDir(),
-        functions: [tool("create_file", named), tool("read_file", null)],
-        beforeWrite: (file) => {
-          order.push(`kept ${file}`);
-          return null;
-        },
-      }),
-    );
-    const server = asked[0]?.mcpServers?.luxebots as McpSdkServerConfigWithInstance;
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "t", version: "1" });
-    await Promise.all([server.instance.connect(b), client.connect(a)]);
-    await client.callTool({ name: "create_file", arguments: { filePath: "D:/repo/a.ts" } });
-    await client.callTool({ name: "read_file", arguments: { filePath: "D:/repo/b.ts" } });
-    await client.callTool({ name: "create_file", arguments: {} }); // names no file: nothing to keep
-    assert.deepEqual(order, [
-      "kept D:/repo/a.ts",
-      'create_file {"filePath":"D:/repo/a.ts"}',
-      'read_file {"filePath":"D:/repo/b.ts"}',
-      "create_file {}",
-    ]);
-    await client.close();
-  }
-
-  {
-    // an editor write that before write refuses comes back as the calls error and never reaches the editor
-    const ran: string[] = [];
-    const server = sdkServer(
-      [
+  await scenario(
+    "the in process mcp server lists json schema as is and runs the handler",
+    async () => {
+      const schema = {
+        type: "object",
+        properties: { n: { type: "integer", maximum: 3 }, mode: { enum: ["a", "b"] } },
+        required: ["n"],
+      };
+      const calls: unknown[] = [];
+      const server = sdkServer([
         newHarnessTool({
-          name: "create_file",
-          description: "d",
-          schema: { type: "object", properties: {} },
-          writes: (args) => String(args.filePath),
-          handler: async (args) => {
-            ran.push(String(args.filePath));
-            return "ok";
+          name: "add",
+          description: "adds",
+          schema,
+          readOnly: true,
+          handler: async (args: Record<string, unknown>): Promise<string> => {
+            calls.push(args);
+            return `got ${args.n}`;
           },
         }),
-      ],
-      (file) => (file.endsWith("held.ts") ? "held.ts is held by chat web:2" : null),
-    );
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "t", version: "1" });
-    await Promise.all([server.instance.connect(b), client.connect(a)]);
-    const refused = await client.callTool({
-      name: "create_file",
-      arguments: { filePath: "held.ts" },
-    });
-    assert.deepEqual(
-      [refused.isError, refused.content],
-      [true, [{ type: "text", text: "held.ts is held by chat web:2" }]],
-    );
-    await client.callTool({ name: "create_file", arguments: { filePath: "free.ts" } });
-    assert.deepEqual(ran, ["free.ts"]);
-    await client.close();
-  }
+        newHarnessTool({
+          name: "boom",
+          description: "fails",
+          schema: { type: "object", properties: {} },
+          handler: async () => {
+            throw new Error("nope");
+          },
+        }),
+      ]);
+      assert.equal(server.type, "sdk");
+      assert.equal(server.name, "luxebots");
+      const [clientSide, budget] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "t", version: "1" });
+      await Promise.all([server.instance.connect(budget), client.connect(clientSide)]);
+      const listed = await client.listTools();
+      assert.deepEqual(listed.tools[0]?.inputSchema, schema);
+      assert.deepEqual(listed.tools[0]?.annotations, { readOnlyHint: true });
+      assert.equal(listed.tools[1]?.annotations, undefined);
+      const ok = await client.callTool({ name: "add", arguments: { n: 2 } });
+      assert.deepEqual(ok.content, [{ type: "text", text: "got 2" }]);
+      assert.deepEqual(calls, [{ n: 2 }]);
+      const bad = await client.callTool({ name: "add", arguments: { n: 9 } });
+      assert.equal(bad.isError, true);
+      assert.equal(calls.length, 1);
+      const boom = await client.callTool({ name: "boom", arguments: {} });
+      assert.deepEqual([boom.isError, boom.content], [true, [{ type: "text", text: "nope" }]]);
+      await assert.rejects(client.callTool({ name: "missing", arguments: {} }), /not found/);
+      await client.close();
+    },
+  );
+
+  await scenario(
+    "an editor tool that writes hands its file to before write before the editor gets the call",
+    async () => {
+      const asked: Options[] = [];
+      const query = fakeQuery(async function* () {
+        yield resultMessage({ total_cost_usd: 0 });
+      }, asked);
+      const order: string[] = [];
+      const tool = (name: string, writes: HarnessTool["writes"]): HarnessTool =>
+        newHarnessTool({
+          name,
+          description: "d",
+          schema: { type: "object", properties: {} },
+          writes,
+          handler: async (args: Record<string, unknown>): Promise<string> => {
+            order.push(`${name} ${JSON.stringify(args)}`);
+            return "ok";
+          },
+        });
+      const named = (args: Record<string, unknown>): string | null =>
+        typeof args.filePath === "string" ? args.filePath : null;
+      await new ClaudeBrain({ disk: false, query }).run(
+        newBrainRequest({
+          systemPrompt: "s",
+          instruction: "go",
+          cwd: tmpDir(),
+          functions: [tool("create_file", named), tool("read_file", null)],
+          beforeWrite: (file: string): null => {
+            order.push(`kept ${file}`);
+            return null;
+          },
+        }),
+      );
+      const server = asked[0]?.mcpServers?.luxebots as McpSdkServerConfigWithInstance;
+      const [clientSide, budget] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "t", version: "1" });
+      await Promise.all([server.instance.connect(budget), client.connect(clientSide)]);
+      await client.callTool({ name: "create_file", arguments: { filePath: "D:/repo/a.ts" } });
+      await client.callTool({ name: "read_file", arguments: { filePath: "D:/repo/b.ts" } });
+      await client.callTool({ name: "create_file", arguments: {} });
+      assert.deepEqual(order, [
+        "kept D:/repo/a.ts",
+        'create_file {"filePath":"D:/repo/a.ts"}',
+        'read_file {"filePath":"D:/repo/b.ts"}',
+        "create_file {}",
+      ]);
+      await client.close();
+    },
+  );
+
+  await scenario(
+    "an editor write that before write refuses comes back as the calls error and never reaches the editor",
+    async () => {
+      const ran: string[] = [];
+      const server = sdkServer(
+        [
+          newHarnessTool({
+            name: "create_file",
+            description: "d",
+            schema: { type: "object", properties: {} },
+            writes: (args: Record<string, unknown>): string => String(args.filePath),
+            handler: async (args: Record<string, unknown>): Promise<string> => {
+              ran.push(String(args.filePath));
+              return "ok";
+            },
+          }),
+        ],
+        (file) => (file.endsWith("held.ts") ? "held.ts is held by chat web:2" : null),
+      );
+      const [clientSide, budget] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "t", version: "1" });
+      await Promise.all([server.instance.connect(budget), client.connect(clientSide)]);
+      const refused = await client.callTool({
+        name: "create_file",
+        arguments: { filePath: "held.ts" },
+      });
+      assert.deepEqual(
+        [refused.isError, refused.content],
+        [true, [{ type: "text", text: "held.ts is held by chat web:2" }]],
+      );
+      await client.callTool({ name: "create_file", arguments: { filePath: "free.ts" } });
+      assert.deepEqual(ran, ["free.ts"]);
+      await client.close();
+    },
+  );
 });
 
 test("test_a_run_that_is_aborted_or_has_no_result_ends_in_the_error_that_says_so", async () => {
-  {
-    // an abort signal stops the sdk query and the run rejects with an abort error
-    for (const how of ["throws", "ends"]) {
-      let closed = false;
-      const started = Promise.withResolvers<void>();
-      const query: QueryFn = ({ options }) => {
-        const signal = options.abortController?.signal as AbortSignal;
-        // biome-ignore lint/correctness/useYield: a stream that ends or throws without a message
-        const gen = (async function* (): AsyncGenerator<SDKMessage> {
-          started.resolve();
-          await once(signal, "abort");
-          if (how === "throws") throw new Error("Claude Code process aborted by user");
-        })();
-        return Object.assign(gen, {
-          close() {
-            closed = true;
-          },
-        });
-      };
-      const stop = new AbortController();
-      const run = new ClaudeBrain({ query }).run(
-        newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() }),
-        undefined,
-        stop.signal,
+  await scenario(
+    "an abort signal stops the sdk query and the run rejects with an abort error",
+    async () => {
+      for (const how of ["throws", "ends"]) {
+        let closed = false;
+        const started = Promise.withResolvers<void>();
+        const query: QueryFn = ({ options }: Parameters<QueryFn>[0]): ReturnType<QueryFn> => {
+          const signal = options.abortController?.signal as AbortSignal;
+          return {
+            [Symbol.asyncIterator]: (): AsyncIterator<SDKMessage> => ({
+              next: async (): Promise<IteratorResult<SDKMessage>> => {
+                started.resolve();
+                await once(signal, "abort");
+                if (how === "throws") throw new Error("Claude Code process aborted by user");
+                return { done: true, value: undefined };
+              },
+            }),
+            close(): void {
+              closed = true;
+            },
+          };
+        };
+        const stop = new AbortController();
+        const run = new ClaudeBrain({ query }).run(
+          newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() }),
+          undefined,
+          stop.signal,
+        );
+        await started.promise;
+        stop.abort();
+        await assert.rejects(run, (e) => isAbort(e));
+        assert.ok(closed);
+      }
+      const gone = AbortSignal.abort();
+      await assert.rejects(
+        new ClaudeBrain({ query: async function* () {} as unknown as QueryFn }).run(
+          newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() }),
+          undefined,
+          gone,
+        ),
+        (e) => isAbort(e),
       );
-      await started.promise;
-      stop.abort();
-      await assert.rejects(run, (e) => isAbort(e));
-      assert.ok(closed);
-    }
-    const gone = AbortSignal.abort();
-    await assert.rejects(
-      new ClaudeBrain({ query: async function* () {} as unknown as QueryFn }).run(
-        newBrainRequest({ systemPrompt: "", instruction: "x", cwd: tmpDir() }),
-        undefined,
-        gone,
-      ),
-      (e) => isAbort(e),
-    );
-  }
+    },
+  );
 
-  {
-    // a run with no result is a brain error and fake brain runs dry
+  await scenario("a run with no result is a brain error and fake brain runs dry", async () => {
     const query = fakeQuery(async function* () {});
     await assert.rejects(
       new ClaudeBrain({ query }).run(
@@ -851,10 +868,10 @@ test("test_a_run_that_is_aborted_or_has_no_result_ends_in_the_error_that_says_so
     const ask = newBrainRequest({ systemPrompt: "", instruction: "x", cwd: "." });
     assert.equal((await fake.run(ask, (e) => rows.push(e))).text, "hi");
     assert.deepEqual(
-      rows.map((r) => [r.kind, r.text]),
+      rows.map((reply) => [reply.kind, reply.text]),
       [["result", "hi"]],
     );
     assert.deepEqual(fake.requests, [ask]);
     await assert.rejects(fake.run(ask), new BrainError("FakeBrain: no scripted result left"));
-  }
+  });
 });
