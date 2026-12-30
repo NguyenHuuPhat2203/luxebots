@@ -1,7 +1,7 @@
 import { InvalidValueError, readJson, writeJson } from "../std/compat.ts";
+import { redactTokens } from "../std/redact.ts";
 import { isJsonObject, isStringMap, type JsonObject } from "../std/stored_files.ts";
 import type { McpAccess } from "./domain.ts";
-import { redactTokens } from "./flow.ts";
 import type { Secrets } from "./secrets.ts";
 import type { McpServerView, McpStatus } from "./wire.ts";
 

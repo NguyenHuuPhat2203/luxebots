@@ -1,5 +1,5 @@
 import { type ReactNode, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import type { Chat } from "../../../src/core/wire.ts";
+import type { ChatListing } from "../../../src/core/wire.ts";
 import { type ChatRow, type ChatStanding, groupChats } from "../chat_list.ts";
 import { timeAgo } from "../shared.tsx";
 import Face, { type FaceState } from "./Face.tsx";
@@ -13,7 +13,7 @@ function faceStateOf(row: ChatRow): FaceState {
   return row.running ? "run" : "off";
 }
 
-function copyWarning(chats: readonly Chat[], chatId: string): string {
+function copyWarning(chats: readonly ChatListing[], chatId: string): string {
   const copy = chats.find((chat) => chat.id === chatId)?.copy;
   const isSharedWithAFork = chats.some(
     (chat) => chat.id !== chatId && chat.copy?.dir === copy?.dir,
@@ -65,7 +65,7 @@ function TaskRow({ row, isDeletable, onSelect, onRemove }: TaskRowProps): ReactN
 }
 
 type SidebarProps = {
-  chats: Chat[];
+  chats: ChatListing[];
   selected: string;
   fresh: boolean;
   standings: ReadonlyMap<string, ChatStanding>;

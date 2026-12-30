@@ -106,7 +106,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       newBrainResult({ sessionId: "s-dev", text: "done" }),
     );
     const settings = new Settings(path.join(tmp, "settings.json"));
-    settings.setRoleModel("review", "opus");
+    settings.setRoleModel("review", { model: "opus" });
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
     const store = new EventStore();
@@ -157,7 +157,9 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       "f2 · a human rejected the spec gate: cannot test these criteria",
     ]);
     const [asked, applied, learned] = brain.requests;
-    assert.ok(asked.instruction.includes("f1 · a human rejected") && asked.tools.length === 0);
+    assert.ok(
+      asked.instruction.includes("f1 · a human rejected") && asked.access.tools.length === 0,
+    );
     assert.ok(out.some((t) => t.includes("1. [rule · seen 2x] Criteria cannot be tested")));
     assert.ok(
       applied.instruction.includes("Given/When/Then") && applied.instruction.includes("CLAUDE.md"),
@@ -166,9 +168,9 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       learned.instruction.includes(".claude/skills/") &&
         learned.instruction.includes("how we run the tests"),
     );
-    assert.equal(learned.sessionId, "s-dev");
+    assert.equal(learned.session.sessionId, "s-dev");
     assert.equal(sessions.get("web:1", Role.SOFTWARE_ENGINEER), "s-dev");
-    assert.deepEqual(Object.fromEntries(applied.subagents.map((s) => [s.name, s.model])), {
+    assert.deepEqual(Object.fromEntries(applied.access.subagents.map((s) => [s.name, s.model])), {
       review: "opus",
       test: null,
     });
@@ -188,7 +190,7 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
   const sessions = new InMemorySessionStore();
   const dev = new DeveloperAgent(brain, sessions, { skillsIn: tmp });
   await dev.run(newAgentTask({ channel: "web:1", instruction: "go", cwd: tmp }));
-  const [save] = brain.requests[0].functions;
+  const [save] = brain.requests[0].access.functions;
   const skill = {
     name: "run-tests",
     description: "Use when: running tests",
@@ -227,7 +229,7 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
   await lobby.develop("hi").promise;
   await lobby.develop("hi", { kit: ASK_MODE_TOOLKIT }).promise;
   assert.deepEqual(
-    asked.requests.map((r) => r.functions.map((f) => f.name)),
+    asked.requests.map((r) => r.access.functions.map((f) => f.name)),
     [["save_skill", "read_pdf"], ["read_pdf"]],
   );
   {

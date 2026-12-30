@@ -199,6 +199,7 @@ function describeMap(entries: ReadonlyMap<string, string>): string {
 }
 
 export class RouterAgent extends Agent<RoutingDecision> {
+  protected override readonly liveText = false;
   protected override readonly rules: string;
   protected override readonly claudeCode = false;
   protected override readonly stateless = true;
@@ -269,6 +270,7 @@ export interface WatchdogVerdict {
 const SEVERITIES = ["none", "nit", "concern", "blocker"] as const;
 
 export class WatchdogAgent extends Agent<WatchdogVerdict> {
+  protected override readonly liveText = false;
   protected override readonly claudeCode = false;
   protected override readonly outputSchema = schema({
     severity: { type: "string", enum: [...SEVERITIES] },
@@ -294,6 +296,7 @@ export class WatchdogAgent extends Agent<WatchdogVerdict> {
 }
 
 export class AnswerCheckAgent extends Agent<string> {
+  protected override readonly liveText = false;
   protected override readonly claudeCode = false;
   protected override readonly stateless = true;
   protected override readonly outputSchema = schema({ wrong: { type: "string" } });

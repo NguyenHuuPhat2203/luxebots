@@ -65,7 +65,7 @@ function costUsdOf(model: string, usage: Usage): number {
 
 const NOTES: Notes = {
   ...READ_ONLY_NOTES,
-  web: (request: BrainRequest): string | null => noteIfSet("web", request.web !== null),
+  web: (request: BrainRequest): string | null => noteIfSet("web", request.hooks.web !== null),
   images: (request: BrainRequest): string | null => noteIfSet("images", request.images.length > 0),
 };
 

@@ -50,7 +50,7 @@ test("test_a_fake_brain_answers_in_order_traces_each_result_records_requests_and
       seen.map((e) => [e.kind, e.text]),
       [
         ["result", "first"],
-        ["result", "{'a': 1}"],
+        ["result", '{"a":1}'],
         ["result", "late"],
       ],
     );
@@ -143,15 +143,15 @@ test("test_by_model_sends_a_request_to_the_provider_its_model_names_and_never_ac
     await brain.run(ask(model, session === "" ? null : session));
   }
   assert.deepEqual(
-    main.requests.map((r) => r.sessionId),
+    main.requests.map((r) => r.session.sessionId),
     [null, "claude-1", null, null],
   );
   assert.deepEqual(
-    codex.requests.map((r) => r.sessionId),
+    codex.requests.map((r) => r.session.sessionId),
     [null, "openai:T1"],
   );
   assert.deepEqual(
-    google.requests.map((r) => r.sessionId),
+    google.requests.map((r) => r.session.sessionId),
     [null, "google:G1"],
   );
   assert.deepEqual(
@@ -190,11 +190,11 @@ test("test_a_shaped_brain_reshapes_every_request_and_words_the_refusals_it_gets"
   const inner = new FakeBrain(ok);
   const shaped = new Shaped(
     inner,
-    (r) => ({ ...r, trusted: false }),
+    (r) => ({ ...r, access: { ...r.access, trusted: false } }),
     (u) => new UnsupportedRequestError(u.reason, `project: ${u.message}`),
   );
   await shaped.run(newBrainRequest({ systemPrompt: "", instruction: "x", cwd: "." }));
-  assert.equal(inner.requests[0].trusted, false);
+  assert.equal(inner.requests[0].access.trusted, false);
   const refusing = new Shaped(
     new ByModel(new FakeBrain(), [openaiRoute(null)]),
     (r) => r,

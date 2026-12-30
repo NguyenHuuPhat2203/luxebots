@@ -18,13 +18,16 @@ import { localHostOf } from "../src/brains/claude_hooks.ts";
 import { sdkServer } from "../src/brains/claude_sdk.ts";
 import {
   type BrainRequest,
+  type BrainRequestFields,
   type BrainResult,
   type HarnessTool,
   newBrainRequest,
   newHarnessTool,
   newSubagent,
+  type RequestAccess,
   type RunControl,
   type ShellWatch,
+  type StopContext,
   type Tier,
   type TraceEvent,
 } from "../src/core/domain.ts";
@@ -54,8 +57,8 @@ interface Streamed {
   readonly seen: TraceEvent[];
 }
 
-const ask = (): BrainRequest =>
-  newBrainRequest({ systemPrompt: "", instruction: "x", cwd: temporaryFolder() });
+const ask = (fields: Partial<BrainRequestFields> = {}): BrainRequest =>
+  newBrainRequest({ systemPrompt: "", instruction: "x", cwd: temporaryFolder(), ...fields });
 
 const finished: QueryFunction = () =>
   (async function* (): AsyncGenerator<SDKMessage> {
@@ -156,18 +159,20 @@ test("test_a_run_that_fails_is_a_retryable_brain_error_or_not_by_where_it_failed
 const signal: AbortSignal = new AbortController().signal;
 const base = { session_id: "s", transcript_path: "", cwd: "" };
 
-async function optionsOf(request: Partial<BrainRequest>): Promise<Options> {
+async function optionsOf(request: Partial<BrainRequestFields>): Promise<Options> {
   let options: Options | undefined;
   const query: QueryFunction = (params: QueryParams): QueryStream => {
     options = params.options;
     return finished(params);
   };
-  await new ClaudeBrain({ query }).run({ ...ask(), tools: ["Read"], ...request });
+  await new ClaudeBrain({ query }).run(ask({ tools: ["Read"], ...request }));
   assert.ok(options);
   return options;
 }
 
-async function hooksOf(request: Partial<BrainRequest>): Promise<NonNullable<Options["hooks"]>> {
+async function hooksOf(
+  request: Partial<BrainRequestFields>,
+): Promise<NonNullable<Options["hooks"]>> {
   const { hooks } = await optionsOf(request);
   assert.ok(hooks);
   return hooks;
@@ -368,7 +373,7 @@ test("test_before_stop_and_the_crew_decide_whether_the_agent_may_stop", async ()
     const asked: [boolean, string?][] = [];
     const says = ["checks failed", null];
     const hooks = await hooksOf({
-      beforeStop: async (wroteFile: boolean, said?: string): Promise<string | null> => {
+      beforeStop: async ({ wroteFile, said }: StopContext): Promise<string | null> => {
         asked.push([wroteFile, said]);
         return says.shift() ?? null;
       },
@@ -410,10 +415,10 @@ function watching(): { calls: string[]; watch: ShellWatch } {
   return {
     calls,
     watch: {
-      before: async (id: string, background: boolean): Promise<void> =>
-        void calls.push(`before ${id} ${background}`),
-      after: async (id: string, over?: boolean): Promise<void> =>
-        void calls.push(over ? `after ${id} over` : `after ${id}`),
+      before: async (id: string, { isBackground }: { isBackground: boolean }): Promise<void> =>
+        void calls.push(`before ${id} ${isBackground}`),
+      after: async (id: string, command?: { ended: boolean }): Promise<void> =>
+        void calls.push(command?.ended ? `after ${id} over` : `after ${id}`),
     },
   };
 }
@@ -692,13 +697,14 @@ test("test_a_bash_call_is_watched_from_its_pre_hook_to_its_end_only_when_a_watch
       options = params.options;
       return finished(params);
     };
-    await new ClaudeBrain({ query }).run({
-      ...ask(),
-      tools: ["Read", "Bash"],
-      approval: "exec",
-      canUseTool: async () => verdict,
-      watchShell: watch,
-    });
+    await new ClaudeBrain({ query }).run(
+      ask({
+        tools: ["Read", "Bash"],
+        approval: "exec",
+        canUseTool: async () => verdict,
+        watchShell: watch,
+      }),
+    );
     const can = options?.canUseTool as CanUseTool;
     const extra = (toolUseID: string): Parameters<CanUseTool>[2] => ({
       signal,
@@ -740,7 +746,7 @@ test("test_a_live_request_lends_its_control_to_stop_a_subagent_and_its_task_line
   const controls: (RunControl | null)[] = [];
   const lines: TraceEvent[] = [];
   const run = new ClaudeBrain({ query }).run(
-    { ...ask(), onControl: (control: RunControl | null): number => controls.push(control) },
+    ask({ onControl: (control: RunControl | null): number => controls.push(control) }),
     (error) => lines.push(error),
   );
   while (lines.length === 0) await sleep(5);
@@ -753,12 +759,13 @@ test("test_a_live_request_lends_its_control_to_stop_a_subagent_and_its_task_line
 
   const plain = new ClaudeBrain({ query: finished });
   const held: { control: RunControl | null } = { control: null };
-  await plain.run({
-    ...ask(),
-    onControl: (control: RunControl | null): void => {
-      held.control ??= control;
-    },
-  });
+  await plain.run(
+    ask({
+      onControl: (control: RunControl | null): void => {
+        held.control ??= control;
+      },
+    }),
+  );
   await assert.rejects(async () => held.control?.stopTask("t1"), /cannot stop a task/);
 });
 
@@ -785,7 +792,7 @@ test("test_what_a_request_asks_reaches_the_sdk_options_and_what_a_run_returns_re
       newSubagent({ name: "b", description: "d", prompt: "p", effort: null }),
     ];
     for (const effort of ["high", "low"] as const) {
-      await brain.run({ ...ask(), effort, subagents }).catch(() => undefined);
+      await brain.run(ask({ effort, subagents })).catch(() => undefined);
     }
     assert.deepEqual(
       asked.map((answer) => answer.effort),
@@ -825,9 +832,9 @@ test("test_what_a_request_asks_reaches_the_sdk_options_and_what_a_run_returns_re
     async () => {
       const asked: Options[] = [];
       const brain = new ClaudeBrain({ query: streaming([], (answer) => asked.push(answer)) });
-      await brain.run({ ...ask(), sessionId: "s-old", fork: { at: "m-7" } });
-      await brain.run({ ...ask(), sessionId: "s-old", fork: { at: null } });
-      await brain.run({ ...ask(), sessionId: "s-old" });
+      await brain.run(ask({ sessionId: "s-old", fork: { at: "m-7" } }));
+      await brain.run(ask({ sessionId: "s-old", fork: { at: null } }));
+      await brain.run(ask({ sessionId: "s-old" }));
       assert.deepEqual(
         asked.map((answer) => [answer.resume, answer.forkSession, answer.resumeSessionAt]),
         [
@@ -842,7 +849,7 @@ test("test_what_a_request_asks_reaches_the_sdk_options_and_what_a_run_returns_re
   await scenario("a fork request without a session has nothing to copy", async () => {
     const asked: Options[] = [];
     const brain = new ClaudeBrain({ query: streaming([], (answer) => asked.push(answer)) });
-    await brain.run({ ...ask(), fork: { at: "m-7" } });
+    await brain.run(ask({ fork: { at: "m-7" } }));
     assert.deepEqual(
       [asked[0]?.resume, asked[0]?.forkSession, asked[0]?.resumeSessionAt],
       [undefined, undefined, undefined],
@@ -873,7 +880,7 @@ test("test_what_a_request_asks_reaches_the_sdk_options_and_what_a_run_returns_re
 async function mcpRun(
   servers: Record<string, object>,
   secrets: Record<string, string>,
-  request: Partial<BrainRequest>,
+  request: Partial<BrainRequestFields>,
   brain: { disk?: false } = {},
 ): Promise<Options> {
   const store = tmpSecrets(secrets);
@@ -885,7 +892,7 @@ async function mcpRun(
     options = params.options;
     return finished(params);
   };
-  await new ClaudeBrain({ query, mcp, ...brain }).run({ ...ask(), tools: ["Read"], ...request });
+  await new ClaudeBrain({ query, mcp, ...brain }).run(ask({ tools: ["Read"], ...request }));
   assert.ok(options);
   return options;
 }
@@ -968,7 +975,7 @@ test("test_the_options_of_a_run_follow_its_repo_its_asker_and_the_mcp_servers_it
   );
 
   await scenario("a run gets only the servers its role and read only state allow", async () => {
-    const names = async (mcp: BrainRequest["mcp"]): Promise<string[]> =>
+    const names = async (mcp: RequestAccess["mcp"]): Promise<string[]> =>
       Object.keys(
         (await mcpRun({ wiki: WIKI, files: FILES }, {}, { mcp })).mcpServers ?? {},
       ).sort();
@@ -1092,14 +1099,14 @@ const resultOf = (extra: object): object => ({
 
 async function streamed(
   messages: object[],
-  request: Partial<BrainRequest> = {},
+  request: Partial<BrainRequestFields> = {},
 ): Promise<Streamed> {
   const seen: TraceEvent[] = [];
   const query: QueryFunction = () =>
     (async function* (): AsyncGenerator<SDKMessage> {
       for (const message of messages) yield message as SDKMessage;
     })();
-  const result = await new ClaudeBrain({ query }).run({ ...ask(), ...request }, (error) =>
+  const result = await new ClaudeBrain({ query }).run(ask({ ...request }), (error) =>
     seen.push(error),
   );
   return { result, seen };
@@ -1170,10 +1177,10 @@ test("test_a_result_message_says_how_it_ended_what_it_structured_and_how_full_it
     return finished(params);
   };
   const brain = new ClaudeBrain({ query });
-  await brain.run({ ...ask(), outputSchema: { type: "object" }, cacheTtl: "1h" });
+  await brain.run(ask({ outputSchema: { type: "object" }, cacheTtl: "1h" }));
   assert.deepEqual(options?.outputFormat, { type: "json_schema", schema: { type: "object" } });
   assert.equal(options?.env?.CLAUDE_CODE_PROMPT_CACHE_TTL, "1h");
-  await brain.run({ ...ask(), outputSchema: {} });
+  await brain.run(ask({ outputSchema: {} }));
   assert.equal(options?.outputFormat, undefined);
   assert.ok(!("CLAUDE_CODE_PROMPT_CACHE_TTL" in (options?.env ?? {})));
 });
@@ -1200,4 +1207,12 @@ test("test_only_a_run_that_needs_its_edits_hooks_them_and_only_the_tools_that_ed
     }
     assert.ok(!matcher.includes("Read") && !matcher.includes("Bash"));
   }
+});
+
+test("test_a_run_whose_session_is_never_resumed_leaves_nothing_in_the_cost_ledger", async () => {
+  const file = path.join(temporaryFolder(), "costs.json");
+  await new ClaudeBrain({ query: finished, ledger: file }).run(ask({ stateless: true }));
+  assert.deepEqual(readJson(file, {}), {});
+  await new ClaudeBrain({ query: finished, ledger: file }).run(ask());
+  assert.deepEqual(readJson(file, {}), { s1: 0.5 });
 });

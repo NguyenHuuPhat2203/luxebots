@@ -1,6 +1,6 @@
 import { gateAnswerText } from "../chat/gate_answers.ts";
 import { parsePlan, type Toolkit } from "../core/domain.ts";
-import { gateKey, gateOfKey } from "../core/flow.ts";
+import { type GateOfTask, gateKey, gateOfKey } from "../core/flow.ts";
 import type { CopyTo, SlipMessage } from "../core/wire.ts";
 import { FLOWS_OFF } from "../orchestrator/orchestrator.ts";
 import { asGate, Gate, specFromDict, waitingGates } from "../orchestrator/state.ts";
@@ -215,9 +215,9 @@ export async function answer(
   reply: SlipAnswer,
 ): Promise<AnswerResult> {
   const { approved, reason = "", scope = "once", to: destination = "folder", kit } = reply;
-  const gateAndTask: [gate: string, taskId: string | null] | null = gateOfKey(key);
+  const gateAndTask: GateOfTask | null = gateOfKey(key);
   if (gateAndTask !== null) {
-    const [gateName, taskId] = gateAndTask;
+    const { gate: gateName, taskId } = gateAndTask;
     return answerGate(project, { channel, key, gateName, taskId }, reply);
   }
   if (approved && project.copies?.view(channel) && kindOf(project, channel, key) === "change") {

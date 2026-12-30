@@ -38,11 +38,11 @@ import { repoMap } from "../repo/repo.ts";
 import { TaskUndo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep, Slots } from "../std/aio.ts";
 import {
+  compactNumber,
   decimals,
   errorText,
   InvalidValueError,
   type Json,
-  pyG,
   relativeTo,
   resolveReal,
 } from "../std/compat.ts";
@@ -367,7 +367,7 @@ export class AgentRunner {
         return newEvent(featureId, EventKind.AGENT_FAILED, { role, taskId, reason, costUsd });
       }
       const retries = this.dependencies.limits.retryDelaysS.length;
-      const note = `${role} failed (${reason}); retry ${attempt + 1}/${retries} in ${pyG(delayS)}s`;
+      const note = `${role} failed (${reason}); retry ${attempt + 1}/${retries} in ${compactNumber(delayS)}s`;
       await this.dependencies.notify(featureId, note);
       await this.dependencies.sleep(delayS * MS_PER_SECOND, signal);
       const left = CODER_ROLES.has(role) && !asked.includes(RETRIED) ? RETRIED : "";
@@ -457,9 +457,7 @@ export class AgentRunner {
             throw error;
           }
         },
-        signal,
-        waits,
-        () => feature(featureId).urgent,
+        { signal, beforeWait: waits, isUrgent: () => feature(featureId).urgent },
       );
       if (ran !== null) return ran.result;
     }

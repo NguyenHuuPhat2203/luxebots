@@ -73,7 +73,7 @@ test("test_a_fetch_sums_up_mail_retries_a_failed_summary_and_the_digest_comes_on
 
   assert.equal(await inbox.sync(), 2);
   const asked = brain.requests[0];
-  assert.deepEqual(asked?.tools, []);
+  assert.deepEqual(asked?.access.tools, []);
   assert.equal(asked?.claudeCode, false);
   assert.ok(asked?.instruction.includes('<earlier of="1">'));
   assert.ok(asked?.instruction.includes("285m per server"));

@@ -253,7 +253,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
 
   await orch.handle(newEvent("F30", EventKind.REQUESTED, { request: "r" }));
   await orch.waitIdle();
-  settings.setRoleModel("business-analyst", "opus");
+  settings.setRoleModel("business-analyst", { model: "opus" });
   await orch.decide("F30", false, { reason: "shorter" });
   await orch.waitIdle();
 
@@ -262,7 +262,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
     first.instruction.includes("The repository's files") && first.instruction.includes("app.py"),
   );
   assert.ok(!again.instruction.includes("The repository's files"));
-  assert.ok(first.cacheTtl === "1h" && again.cacheTtl === "1h");
+  assert.ok(first.session.cacheTtl === "1h" && again.session.cacheTtl === "1h");
   const feature = orch.feature("F30");
   assert.deepEqual(
     feature.runs.map((r) => r.resumed),
@@ -356,7 +356,7 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
     assert.deepEqual(ctx.compact("F8"), [Role.BUSINESS_ANALYST]);
     await orch.waitIdle();
     assert.equal(brain.requests.at(-1)?.instruction, "/compact");
-    assert.equal(brain.requests.at(-1)?.sessionId, "s-ba");
+    assert.equal(brain.requests.at(-1)?.session.sessionId, "s-ba");
     assert.ok(
       sessions.get("F8", Role.BUSINESS_ANALYST) === "s-ba2" &&
         human.notices.at(-1)?.text.includes("compacted"),

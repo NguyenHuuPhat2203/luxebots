@@ -5,12 +5,6 @@ import type { Json } from "../std/compat.ts";
 export const MCP_PREFIX: string = "mcp__luxebots__";
 export const SHELL_TOOL: string = "Bash";
 export const STRUCTURED_OUTPUT_TOOL: string = "StructuredOutput";
-export const BUILTIN_WRITER_TOOLS: readonly string[] = [
-  "Edit",
-  "Write",
-  "MultiEdit",
-  "NotebookEdit",
-];
 
 export function holdsAnything(value: unknown): boolean {
   if (value === null || value === undefined || value === false || value === 0 || value === "") {
@@ -27,11 +21,6 @@ export function objectOf(raw: unknown): Json {
 
 export function unprefixed(toolName: string): string {
   return toolName.startsWith(MCP_PREFIX) ? toolName.slice(MCP_PREFIX.length) : toolName;
-}
-
-export function writtenFileOf(toolInput: Json): string {
-  const file = toolInput.file_path || toolInput.filePath || toolInput.notebook_path;
-  return typeof file === "string" ? file : "";
 }
 
 export function usageOf(apiUsage: NonNullableUsage, contextTokens: number): Usage {

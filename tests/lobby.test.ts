@@ -23,6 +23,7 @@ import {
   type BrainRequest,
   type BrainResult,
   newBrainResult,
+  type RequestHooks,
   type TraceListener,
 } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
@@ -47,7 +48,7 @@ const ROUTE: Readonly<Record<string, string | boolean>> = {
 };
 
 class Developer extends FakeBrain {
-  stop: BrainRequest["beforeStop"] = null;
+  stop: RequestHooks["beforeStop"] = null;
   said: string | null | undefined;
   atStop: (() => void) | null = null;
 
@@ -55,9 +56,9 @@ class Developer extends FakeBrain {
     if (!request.claudeCode) {
       return newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE });
     }
-    this.stop = request.beforeStop;
+    this.stop = request.hooks.beforeStop;
     this.atStop?.();
-    this.said = await request.beforeStop?.(true);
+    this.said = await request.hooks.beforeStop?.({ wroteFile: true });
     return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }

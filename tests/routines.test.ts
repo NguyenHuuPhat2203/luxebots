@@ -169,7 +169,7 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
   await scheduler.tick();
   assert.equal(brain.requests.length, 1);
   const first = brain.requests[0] as (typeof brain.requests)[number];
-  assert.deepEqual(first.tools, ["Read", "Glob", "Grep"]);
+  assert.deepEqual(first.access.tools, ["Read", "Glob", "Grep"]);
   assert.ok(first.instruction.includes("first run"));
   assert.ok(!first.instruction.includes("declared checks"));
   const rid = scheduler.status()[0].id;
@@ -328,11 +328,11 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
       (typeof brain.requests)[number],
       (typeof brain.requests)[number],
     ];
-    assert.deepEqual(news.tools, ["WebSearch", "WebFetch"]);
+    assert.deepEqual(news.access.tools, ["WebSearch", "WebFetch"]);
     assert.equal(news.claudeCode, false);
     assert.ok(news.instruction.includes("Look for news on: tin AI cho lập trình"));
     assert.ok(!news.instruction.includes("declared checks"));
-    assert.deepEqual(report.tools, ["Read", "Glob", "Grep"]);
+    assert.deepEqual(report.access.tools, ["Read", "Glob", "Grep"]);
     for (const fact of [
       "feat(api): export to CSV",
       "?? wip.py",

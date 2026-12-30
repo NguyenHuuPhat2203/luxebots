@@ -1,8 +1,9 @@
 import { type ChangeEvent, type ReactNode, useRef } from "react";
 import { ATTACH_LIMITS, ATTACH_TYPES, attachable } from "../composer.ts";
-import type { Mode, ModelPick } from "../types.ts";
+import type { ModelPick } from "../types.ts";
 import Icon from "./Icon.tsx";
 import ModelPill from "./ModelPill.tsx";
+import type { Mode } from "../../../src/core/wire.ts";
 
 const MODES: readonly { mode: Mode; label: string }[] = [
   { mode: "one", label: "One agent" },

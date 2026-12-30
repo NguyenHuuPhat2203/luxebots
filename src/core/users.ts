@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { statSync } from "node:fs";
 import {
   compareCodePoints,
   InvalidValueError,
+  isRecord,
   readJson,
   sha256Hex,
   writeJson,
 } from "../std/compat.ts";
+import { fileStamp } from "../std/stored_files.ts";
 
 const USER_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const KEY_PREFIX = "hc_";
@@ -32,14 +33,9 @@ interface LoadedUsers {
   readonly byHash: ReadonlyMap<string, User>;
 }
 
-function fileStamp(file: string): string | null {
-  const stats = statSync(file, { bigint: true, throwIfNoEntry: false });
-  return stats === undefined ? null : `${stats.mtimeNs}:${stats.size}:${stats.ino}`;
-}
-
 function storedUsers(file: string): UsersFile {
   const parsed: unknown = readJson<unknown>(file, {});
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  if (!isRecord(parsed)) {
     throw new InvalidValueError(`${file}: not an object of users`);
   }
   return Object.fromEntries(
@@ -83,7 +79,7 @@ export class Users {
     this.loaded = null;
   }
 
-  add(name: string, admin = false): string {
+  add(name: string, { admin = false }: { readonly admin?: boolean } = {}): string {
     if (!USER_NAME_PATTERN.test(name)) {
       throw new InvalidValueError(
         "name: lowercase letters, digits, . _ - (max 32, no leading symbol)",

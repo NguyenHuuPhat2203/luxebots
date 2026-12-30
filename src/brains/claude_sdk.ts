@@ -9,7 +9,7 @@ import {
   McpError,
 } from "@modelcontextprotocol/sdk/types.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv-provider.js";
-import type { BrainRequest, HarnessTool, ShellWatch } from "../core/domain.ts";
+import type { HarnessTool, RequestAccess, ShellWatch } from "../core/domain.ts";
 import { RESERVED } from "../core/mcp.ts";
 import { errorText, type Json } from "../std/compat.ts";
 
@@ -18,7 +18,7 @@ const SERVER_VERSION: string = "1.0.0";
 interface ToolGuards {
   readonly beforeWrite: ((path: string) => string | null) | null;
   readonly watch: ShellWatch | null;
-  readonly ask: BrainRequest["canUseTool"];
+  readonly ask: RequestAccess["canUseTool"];
   readonly validator: () => AjvJsonSchemaValidator;
 }
 
@@ -64,14 +64,14 @@ async function runWatched(call: ToolCall, watch: ShellWatch | null): Promise<str
   const isBackground = watch === null ? undefined : tool.shell?.(input);
   if (watch === null || isBackground === undefined) return await tool.handler(input);
   const callId = randomUUID();
-  await watch.before(callId, isBackground);
+  await watch.before(callId, { isBackground });
   let hasRun = false;
   try {
     const text = await tool.handler(input);
     hasRun = true;
     return text;
   } finally {
-    await watch.after(callId, !hasRun);
+    await watch.after(callId, { ended: !hasRun });
   }
 }
 

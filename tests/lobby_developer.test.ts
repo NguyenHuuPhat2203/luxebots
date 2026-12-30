@@ -95,14 +95,14 @@ class Refused extends FakeBrain {
   ): Promise<BrainResult> {
     if (!request.claudeCode) return route();
     for (const [rel, text] of Object.entries(this.writes)) {
-      request.beforeWrite?.(path.join(this.repo, rel));
+      request.hooks.beforeWrite?.(path.join(this.repo, rel));
       this.put(rel, text);
     }
-    await request.beforeStop?.(Object.keys(this.writes).length > 0);
+    await request.hooks.beforeStop?.({ wroteFile: Object.keys(this.writes).length > 0 });
     if (this.refuse !== null) {
       const file = path.join(this.repo, this.refuse);
-      request.beforeWrite?.(file);
-      const call = request.canUseTool?.(
+      request.hooks.beforeWrite?.(file);
+      const call = request.access.canUseTool?.(
         "Edit",
         { file_path: file },
         signal ?? new AbortController().signal,

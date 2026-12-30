@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import { redactTokens } from "../core/flow.ts";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
 import type { CopyView } from "../core/wire.ts";
@@ -26,7 +25,16 @@ import {
   WorktreeError,
 } from "../repo/worktree.ts";
 import { Lock } from "../std/aio.ts";
-import { errorText, isDir, readJson, unixNow, writeJson } from "../std/compat.ts";
+import {
+  errorText,
+  getOrCreate,
+  isDir,
+  listFiles,
+  readJson,
+  unixNow,
+  writeJson,
+} from "../std/compat.ts";
+import { redactTokens } from "../std/redact.ts";
 
 interface CopyRecord {
   readonly id: string;
@@ -73,16 +81,11 @@ interface PushTarget {
 
 type PullRequest = Awaited<ReturnType<Resolved["host"]["openMergeRequest"]>>;
 
-const FILES_NAMED = 5;
 const DEFAULT_REMOTE = "origin";
 const ID_BYTES = 4;
 const RETRY_TAG_BYTES = 2;
 const BRANCH_TAG_LENGTH = 4;
 const MAX_SUBJECT_LENGTH = 72;
-
-const listFiles = (files: readonly string[]): string =>
-  files.slice(0, FILES_NAMED).join(", ") +
-  (files.length > FILES_NAMED ? ` and ${files.length - FILES_NAMED} more` : "");
 
 const filesCount = (count: number): string => `${count} file${count === 1 ? "" : "s"}`;
 
@@ -405,11 +408,7 @@ export class Copies {
   }
 
   private lockOf(record: CopyRecord): Lock {
-    let lock = this.locks.get(record.id);
-    if (lock === undefined) {
-      lock = new Lock();
-      this.locks.set(record.id, lock);
-    }
+    const lock = getOrCreate(this.locks, record.id, () => new Lock());
     return lock;
   }
 

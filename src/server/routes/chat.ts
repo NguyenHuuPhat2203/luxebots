@@ -4,7 +4,7 @@ import { ForkRefused } from "../../chat/context.ts";
 import { type Attachment, AUTO, asEffort, asImageType, PDF } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
 import type {
-  Chat,
+  ChatListing,
   JobsBody,
   PdfSpot,
   QueuedMessage,
@@ -418,7 +418,7 @@ async function chatList(
   response: ServerResponse,
 ): Promise<void> {
   const project = projects.forRequest(request);
-  const rows: Chat[] = project.log.chats(apps.keys()).map((chat) => ({
+  const rows: ChatListing[] = project.log.chats(apps.keys()).map((chat) => ({
     ...chat,
     running: project.lobby.running(chat.id),
     copy: project.copies?.view(chat.id) ?? undefined,

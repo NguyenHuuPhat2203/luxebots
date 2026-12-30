@@ -253,6 +253,7 @@ export class Retro {
         maxCalls: RETRO_MAX_CALLS,
         maxBudgetUsd: RETRO_MAX_BUDGET_USD,
         claudeCode: false,
+        stateless: true,
       }),
     );
     if (result.isError) throw new Error(result.error || result.text);

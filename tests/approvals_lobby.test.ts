@@ -56,10 +56,12 @@ class Asker extends FakeBrain {
     const own = signal ?? new AbortController().signal;
     const calls = this.plan
       .splice(0)
-      .map(([tool, input]) => request.canUseTool?.(tool, input, own) ?? Promise.resolve(null));
+      .map(
+        ([tool, input]) => request.access.canUseTool?.(tool, input, own) ?? Promise.resolve(null),
+      );
     this.reached.resolve();
     this.told.push(...(await Promise.all(calls)));
-    if (this.hear) this.heard.push((await request.steers?.(own))?.text ?? "");
+    if (this.hear) this.heard.push((await request.live.steers?.(own))?.text ?? "");
     return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }
@@ -127,7 +129,7 @@ async function alwaysAskPutsWritesAndCommandsToTheHumanAndLetsReadsRun(): Promis
   }
   await done.promise;
   assert.deepEqual(brain.told, [null, null, null, null]);
-  assert.equal(brain.requests[0]?.approval, "always-ask");
+  assert.equal(brain.requests[0]?.access.approval, "always-ask");
   assert.deepEqual(waiting(project), []);
 }
 
@@ -148,8 +150,8 @@ async function yoloAsksNothingAndTheRequestSaysSo(): Promise<void> {
   await done.promise;
   assert.deepEqual(brain.told, [null, null, null, null]);
   assert.deepEqual(waiting(project), []);
-  assert.equal(brain.requests[0]?.approval, "yolo");
-  assert.equal(typeof brain.requests[0]?.canUseTool, "function");
+  assert.equal(brain.requests[0]?.access.approval, "yolo");
+  assert.equal(typeof brain.requests[0]?.access.canUseTool, "function");
 }
 
 async function settingsApprovalSetsTheModeAndTheModelsTabCarriesIt(): Promise<void> {

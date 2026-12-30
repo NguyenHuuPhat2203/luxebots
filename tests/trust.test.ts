@@ -45,7 +45,7 @@ const heard = (p: Project): string[] =>
 
 class Refusing extends Brain {
   override async run(request: BrainRequest): Promise<BrainResult> {
-    if (request.trusted === false)
+    if (request.access.trusted === false)
       throw new UnsupportedRequestError("untrusted", "google reads the repo");
     return newBrainResult({ sessionId: "s", text: "ok" });
   }

@@ -1,10 +1,8 @@
-import { errorText } from "../std/compat.ts";
+import { errorText, listFiles } from "../std/compat.ts";
 import type { Analyses } from "./analyses.ts";
 import type { Changes } from "./changes.ts";
 import type { Changed, DataTurn, Originals } from "./originals.ts";
 import type { Steering } from "./steering.ts";
-
-const UNCOPIED_NAMED: number = 5;
 
 const changedDataPrompt = (file: string, kept: string | null): string =>
   [
@@ -76,11 +74,9 @@ export class DataGuard {
     try {
       const turn = await originals.begin();
       if (turn.uncopied.length > 0) {
-        const hidden = turn.uncopied.length - UNCOPIED_NAMED;
-        const more = hidden > 0 ? ` and ${hidden} more` : "";
         await notify(
           chat,
-          `no copy is kept of ${turn.uncopied.slice(0, UNCOPIED_NAMED).join(", ")}${more} (too large, or in use):` +
+          `no copy is kept of ${listFiles(turn.uncopied)} (too large, or in use):` +
             " a script that writes over one cannot be undone here. Keep a copy yourself.",
         );
       }

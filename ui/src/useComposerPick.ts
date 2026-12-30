@@ -1,6 +1,7 @@
 import { type Dispatch, type SetStateAction, useCallback, useMemo } from "react";
-import type { Mode, ModelPick, TaskLocation } from "./types";
+import type { ModelPick, TaskLocation } from "./types";
 import { useStoredText } from "./useStored";
+import type { Mode } from "../../src/core/wire.ts";
 
 export function legacyPick(key: "model" | "effort"): string {
   const stored = localStorage.getItem(key);

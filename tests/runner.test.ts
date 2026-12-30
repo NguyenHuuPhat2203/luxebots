@@ -231,7 +231,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     );
   await start("a");
   await start("b");
-  settings.setRoleModel(Role.UI_ENGINEER, "sonnet");
+  settings.setRoleModel(Role.UI_ENGINEER, { model: "sonnet" });
   await start("a");
   assert.deepEqual(
     both.requests.map((r) => r.model),
@@ -255,7 +255,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
   await work("b");
   await work("a");
   assert.deepEqual(
-    pair.requests.map((r) => r.sessionId),
+    pair.requests.map((r) => r.session.sessionId),
     [null, null, "s2", "s1"],
   );
 
@@ -428,7 +428,7 @@ test("test_a_change_that_edits_the_checks_file_keeps_its_gate_and_a_said_fact_ma
     const memory = new Memory(path.join(temporaryFolder(), "memory.db"), null);
     const { runner, signal } = runnerOn(brain, feature, { memory });
     await runner.run("F", new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "go" }), signal);
-    const remember = brain.requests[0].functions.find((f) => f.name === "remember");
+    const remember = brain.requests[0].access.functions.find((f) => f.name === "remember");
     assert.ok(remember);
     const said = (quote: string): string | Promise<string> =>
       remember.handler({ text: "t", kind: "decision", about: ["notes.md"], source: "said", quote });

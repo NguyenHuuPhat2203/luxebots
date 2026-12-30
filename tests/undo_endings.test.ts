@@ -208,11 +208,11 @@ test("test_a_diff_says_every_ending_change_apart_from_the_edits_and_splits_edits
 });
 
 test("test_a_file_that_has_not_moved_is_not_compared_again_and_one_that_has_is", (context) => {
-  const opcodes = context.mock.method(SequenceMatcher.prototype, "getOpcodes");
+  const edits = context.mock.method(SequenceMatcher.prototype, "edits");
   const { undo, file } = rewrite("a\nb\n", "a\nc\n");
   const old = new Date(Date.now() - 60_000);
   utimesSync(file, old, old);
-  const calls = (): number => opcodes.mock.callCount();
+  const calls = (): number => edits.mock.callCount();
   const start = calls();
   assert.deepEqual(undo.diffs()[0].added, ["c"], "it has rested for a minute");
   assert.deepEqual(undo.diffs()[0].added, ["c"]);

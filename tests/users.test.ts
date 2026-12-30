@@ -13,7 +13,7 @@ test("test_users_are_kept_as_hashes_read_back_by_key_and_listed_removed_and_name
   assert.equal(users.userOfKey("hc_nothing"), null);
   assert.equal(users.remove("ann"), false, "nothing to remove, and no failure");
 
-  const key = users.add("ann", true);
+  const key = users.add("ann", { admin: true });
   assert.match(key, /^hc_[A-Za-z0-9_-]{43}$/);
   assert.deepEqual(readdirSync(dir), ["users.json"], "a write leaves no temp file");
   assert.ok(!readFileSync(file, "utf-8").includes(key), "the key is never kept in the clear");
@@ -30,7 +30,7 @@ test("test_users_are_kept_as_hashes_read_back_by_key_and_listed_removed_and_name
   const bobKey = users.add("bob");
   assert.deepEqual(users.userOfKey(bobKey), { name: "bob", admin: false });
   assert.notEqual(bobKey, key);
-  const fresh = users.add("bob", true);
+  const fresh = users.add("bob", { admin: true });
   assert.equal(users.userOfKey(bobKey), null);
   assert.deepEqual(users.userOfKey(fresh), { name: "bob", admin: true });
 

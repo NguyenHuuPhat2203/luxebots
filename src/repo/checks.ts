@@ -13,7 +13,7 @@ import {
 } from "../core/flow.ts";
 import type { JobMsg, JobView } from "../core/wire.ts";
 import { isAbort, sleep } from "../std/aio.ts";
-import { errorText, InvalidValueError, isFile, pyRepr, unixNow, which } from "../std/compat.ts";
+import { errorText, InvalidValueError, isFile, unixNow, which } from "../std/compat.ts";
 import { launch, type OutputFile, outputFile, runToEnd, stopProcessTree } from "../std/proc.ts";
 import { isJsonObject, type JsonObject } from "../std/stored_files.ts";
 import { parseToml } from "../std/toml.ts";
@@ -161,7 +161,8 @@ function tomlList(value: unknown, what: string): unknown[] {
 function assertAllKnown(picked: readonly unknown[], known: readonly unknown[], what: string): void {
   const unknownValue = picked.find((value) => !known.includes(value));
   if (unknownValue === undefined) return;
-  const shown = typeof unknownValue === "string" ? pyRepr(unknownValue) : String(unknownValue);
+  const shown =
+    typeof unknownValue === "string" ? JSON.stringify(unknownValue) : String(unknownValue);
   throw new InvalidValueError(`${what} ${shown} (one of ${known.join(", ")})`);
 }
 
@@ -207,10 +208,10 @@ function isNonEmptyTextList(value: unknown): value is string[] {
 
 function assertPatternCompiles(pattern: string): void {
   try {
-    fnmatch("", pattern, false);
+    fnmatch("", pattern);
   } catch (error) {
     throw new InvalidValueError(
-      `change_gate.paths: bad pattern ${pyRepr(pattern)}: ${errorText(error)}`,
+      `change_gate.paths: bad pattern ${JSON.stringify(pattern)}: ${errorText(error)}`,
     );
   }
 }

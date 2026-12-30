@@ -77,11 +77,11 @@ class Writing extends FakeBrain {
   }
 
   override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
-    if (request.beforeWrite) {
+    if (request.hooks.beforeWrite) {
       const files = this.writes.shift() ?? {};
       for (const [i, [name, text]] of Object.entries(files).entries()) {
         const file = path.join(this.repo, name);
-        request.beforeWrite(file);
+        request.hooks.beforeWrite(file);
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, text, "utf-8");
         trace?.(

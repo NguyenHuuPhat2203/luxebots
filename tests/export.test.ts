@@ -438,7 +438,7 @@ test("test_the_export_route_downloads_the_chat_redacted_and_refuses_what_it_cann
 
 test("test_a_company_server_and_the_export_command_keep_raw_to_the_admin", async () => {
   const users = new Users(path.join(temporaryFolder(), "users.json"));
-  const alice = users.add("alice", true);
+  const alice = users.add("alice", { admin: true });
   const bob = users.add("bob");
   const built = companyApp(users);
   built.projects

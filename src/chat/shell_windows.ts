@@ -46,11 +46,11 @@ export class ShellWindows {
 
   watch(chat: string): ShellWatch {
     return {
-      before: (commandId: string, isBackground: boolean): Promise<void> =>
+      before: (commandId: string, { isBackground }: { isBackground: boolean }): Promise<void> =>
         this.guarded(chat, () => this.openWindow({ chat, commandId, isBackground })),
-      after: (commandId: string, isOver: boolean = false): Promise<void> =>
+      after: (commandId: string, { ended } = { ended: false }): Promise<void> =>
         this.guarded(chat, async () => {
-          if (isOver || this.windows.get(commandId)?.isBackground === false) {
+          if (ended || this.windows.get(commandId)?.isBackground === false) {
             await this.release(commandId);
           }
         }),

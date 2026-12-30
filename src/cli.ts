@@ -10,6 +10,7 @@ import { VERSION } from "./core/release.ts";
 import { Secrets } from "./core/secrets.ts";
 import { migrateSecrets } from "./core/secrets_migration.ts";
 import { Users } from "./core/users.ts";
+import type { SecretRow } from "./core/wire.ts";
 import type * as Composition from "./server/compose.ts";
 import type { Composed, ComposeOptions, Parts } from "./server/compose.ts";
 import { EDITOR_TOOLS, type EditorTools } from "./server/editor/tools.ts";
@@ -111,7 +112,7 @@ interface UserCommand {
 
 function addUser(users: Users, name: string, isAdmin: boolean): string {
   try {
-    const key: string = users.add(name, isAdmin);
+    const key: string = users.add(name, { admin: isAdmin });
     return `${name}: ${key}\nShown once. It goes in \`apiKey\` of their VS Code model.`;
   } catch (error) {
     if (error instanceof InvalidValueError) throw new UsageError(error.message);
@@ -175,8 +176,6 @@ function promptHidden(input: SecretDeps["input"], err: Writable, label: string):
   input.on("data", onData);
   return promise;
 }
-
-type SecretRow = ReturnType<Secrets["list"]>[number];
 
 function secretState(row: SecretRow): string {
   if (row.needsReset) return "needs to be set again";

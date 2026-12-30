@@ -182,7 +182,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   assert.match(run.summary, new RegExp(`git log autoresearch/${run.id}`));
   assert.match(run.summary, /Nothing is merged or pushed/);
   assert.equal(brain.requests[0].cwd, run.dir);
-  assert.equal(brain.requests[0].sessionId, null);
+  assert.equal(brain.requests[0].session.sessionId, null);
   assert.match(brain.requests[0].instruction, /Goal: make the score smaller/);
   assert.match(brain.requests[0].instruction, /node metric\.js/);
   assert.match(brain.requests[0].instruction, /Baseline score=10\. Best so far score=10\./);
@@ -256,7 +256,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   assert.match(run.summary, /ended: the \$1\.00 budget is spent/);
   assert.match(run.summary, /\$1\.20 spent/);
   assert.deepEqual(
-    brain.requests.slice(from).map((q) => q.maxBudgetUsd),
+    brain.requests.slice(from).map((q) => q.limits.maxBudgetUsd),
     [1, 0.4],
   );
   brain.steps.length = 0;
@@ -269,7 +269,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   assert.ok(run.notes.includes(`#2 score=12 kept: change ${from + 2}`), run.notes.join("\n"));
   assert.match(run.summary, /score 10 -> 12 \(higher is better\); 1 of 2 tries kept/);
   const second = brain.requests[from + 1];
-  assert.equal(second.sessionId, "s1");
+  assert.equal(second.session.sessionId, "s1");
   assert.match(
     second.instruction,
     new RegExp(`\\| 1 \\| change ${from + 1} \\| 7 \\| reverted \\|`),

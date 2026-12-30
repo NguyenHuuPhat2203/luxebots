@@ -47,7 +47,7 @@ export class ScriptedWriter extends FakeBrain {
   private write(request: BrainRequest, files: Record<string, string>): void {
     for (const [relativePath, text] of Object.entries(files)) {
       const file = path.join(request.cwd, relativePath);
-      const refusal = request.beforeWrite?.(file) ?? null;
+      const refusal = request.hooks.beforeWrite?.(file) ?? null;
       if (refusal !== null) {
         this.refused.push(refusal);
         continue;
@@ -60,9 +60,9 @@ export class ScriptedWriter extends FakeBrain {
   private async runShells(request: BrainRequest): Promise<void> {
     for (const [index, shell] of this.shells.splice(0).entries()) {
       const id = `shell-${index}`;
-      await request.watchShell?.before(id, shell.background === true);
+      await request.hooks.watchShell?.before(id, { isBackground: shell.background === true });
       if (shell.denied !== true) shell.run?.();
-      await request.watchShell?.after(id);
+      await request.hooks.watchShell?.after(id);
       shell.later?.();
     }
   }
@@ -85,7 +85,7 @@ export class ScriptedWriter extends FakeBrain {
       this.hanging.resolve();
       await untilAborted(Promise.withResolvers<never>().promise, signal);
     }
-    await request.beforeStop?.(true);
+    await request.hooks.beforeStop?.({ wroteFile: true });
     this.write(request, this.after);
     this.after = {};
     return newBrainResult({ sessionId: "s-dev", text: "done", costUsd: this.cost });

@@ -1,5 +1,5 @@
 import { type HarnessTool, newHarnessTool } from "../core/domain.ts";
-import { InvalidValueError, type Json, pyType, textOf, toInteger } from "../std/compat.ts";
+import { InvalidValueError, type Json, textOf, toInteger } from "../std/compat.ts";
 import {
   type AgentMemory,
   type Caller,
@@ -13,7 +13,7 @@ function pythonIterable(value: unknown): unknown[] {
   if (value === undefined) return [];
   if (Array.isArray(value)) return value;
   if (typeof value === "string") return [...value];
-  throw new TypeError(`'${pyType(value)}' object is not iterable`);
+  throw new TypeError(`expected a list, not ${JSON.stringify(value)}`);
 }
 
 function argumentError(error: unknown): string {

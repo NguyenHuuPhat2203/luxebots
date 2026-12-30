@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import path from "node:path";
-import { redactTokens } from "../core/flow.ts";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
 import type { MergeRequest } from "../core/wire.ts";
@@ -21,6 +20,7 @@ import {
 } from "../repo/worktree.ts";
 import { isAbort, Lock } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
+import { redactTokens } from "../std/redact.ts";
 import type { Sleep } from "./runner.ts";
 import { featureTitle, oneLine, prBody } from "./slips.ts";
 import {

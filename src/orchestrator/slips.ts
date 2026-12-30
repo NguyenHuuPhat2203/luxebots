@@ -5,12 +5,16 @@ import {
   type Finding,
   Role,
 } from "../core/domain.ts";
-import { checksText, checkVerdict, redactTokens } from "../core/flow.ts";
+import { checksText, checkVerdict } from "../core/flow.ts";
 import type { Shots } from "../core/wire.ts";
-import { decimals, pyDumps, splitLines } from "../std/compat.ts";
+import { decimals, splitLines } from "../std/compat.ts";
+import { redactTokens } from "../std/redact.ts";
 import type { Feature, Limits, Review, TaskChange } from "./state.ts";
 
-export const promptJson = (value: unknown): string => pyDumps(value, 2);
+const mapsAsObjects = (_key: string, value: unknown): unknown =>
+  value instanceof Map ? Object.fromEntries(value) : value;
+
+export const promptJson = (value: unknown): string => JSON.stringify(value, mapsAsObjects, 2);
 
 const ONE_LINE_MAX_CHARACTERS = 200;
 const TITLE_MAX_CHARACTERS = 80;

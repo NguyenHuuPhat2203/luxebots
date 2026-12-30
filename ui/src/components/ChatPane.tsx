@@ -1,11 +1,11 @@
 import { type ReactNode, useMemo } from "react";
-import type { Approval, Chat, CopyTo, CopyView } from "../../../src/core/wire.ts";
+import type { Approval, ChatListing, CopyTo, CopyView, Mode } from "../../../src/core/wire.ts";
 import { post } from "../api";
 import { chatName, forkable, sourceLabel } from "../chat_list";
 import { contextOf, lastQueued, repoName } from "../dock";
 import { headFeature, slipId } from "../slips";
 import type { Draft } from "../composer";
-import type { Mode, ModelPick, Opens, TaskLocation } from "../types";
+import type { ModelPick, Opens, TaskLocation } from "../types";
 import type { ChatPaneView } from "../useChatView";
 import type { Feed } from "../useFeed";
 import type { Nav } from "../useNav";
@@ -87,7 +87,7 @@ type WorkSummaryFacts = {
   feature: { branch: string | null } | null;
   copy: CopyView | null;
   isStarting: boolean;
-  chat: Chat | undefined;
+  chat: ChatListing | undefined;
   repo: string;
 };
 
@@ -180,7 +180,7 @@ export default function ChatPane(props: ChatPaneProps): ReactNode {
   );
 }
 
-type ChatStreamProps = ChatPaneProps & { chat: Chat | undefined; isStarting: boolean };
+type ChatStreamProps = ChatPaneProps & { chat: ChatListing | undefined; isStarting: boolean };
 
 type CopyAction = (destination: CopyTo | "discard") => Promise<void>;
 

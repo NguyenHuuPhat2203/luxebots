@@ -17,7 +17,7 @@ import {
   type Pic,
   replaceAt,
 } from "../composer.ts";
-import type { CommandBoxName, Mode, ModelPick, Opens } from "../types.ts";
+import type { CommandBoxName, ModelPick, Opens } from "../types.ts";
 import { useCommands } from "../useCommands.ts";
 import { useComposerKeys } from "../useComposerKeys.ts";
 import { useDropTarget } from "../useDropTarget.ts";
@@ -32,6 +32,7 @@ import ComposerBar from "./ComposerBar.tsx";
 import ComposerNotes from "./ComposerNotes.tsx";
 import FilePicker from "./FilePicker.tsx";
 import Palette from "./Palette.tsx";
+import type { Mode } from "../../../src/core/wire.ts";
 import "../styles/composer.css";
 
 type ComposerProps = {

@@ -1,8 +1,8 @@
 import { memo, type ReactNode } from "react";
-import type { TaskSummary } from "../../../src/core/wire.ts";
+import type { TaskSummary, RunState } from "../../../src/core/wire.ts";
 import { agentInput, agentName, resultInput, subagentState, taskInput } from "../feed.ts";
 import { money, tokens } from "../format.ts";
-import type { RunState, TraceMessage } from "../types.ts";
+import type { TraceMessage } from "../types.ts";
 
 const NODE_WIDTH_PX = 190;
 const NODE_HEIGHT_PX = 34;

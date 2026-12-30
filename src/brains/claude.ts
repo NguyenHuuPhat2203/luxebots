@@ -8,8 +8,15 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
-import type { BrainRequest, BrainResult, CacheTtl, TraceListener } from "../core/domain.ts";
-import { needsApproval } from "../core/domain.ts";
+import {
+  type BrainRequest,
+  type BrainResult,
+  BUILTIN_WRITERS,
+  type CacheTtl,
+  needsApproval,
+  type RequestAccess,
+  type TraceListener,
+} from "../core/domain.ts";
 import { memoryDir } from "../core/home.ts";
 import { type McpConfig, RESERVED } from "../core/mcp.ts";
 import { abortError } from "../std/aio.ts";
@@ -29,7 +36,6 @@ import { FollowUps } from "./claude_prompt.ts";
 import { sdkServer } from "./claude_sdk.ts";
 import { RunTrace, traceMessage } from "./claude_trace.ts";
 import {
-  BUILTIN_WRITER_TOOLS,
   holdsAnything,
   MCP_PREFIX,
   objectOf,
@@ -95,7 +101,7 @@ const SIGNED_OUT_MESSAGE: string =
 
 const MACHINE_TOOLS: readonly string[] = [
   "Read",
-  ...BUILTIN_WRITER_TOOLS,
+  ...BUILTIN_WRITERS,
   "Glob",
   "Grep",
   SHELL_TOOL,
@@ -117,7 +123,7 @@ interface RunSetup {
 }
 
 interface ToolAccess {
-  readonly ask: BrainRequest["canUseTool"];
+  readonly ask: RequestAccess["canUseTool"];
   readonly writers: ReadonlySet<string>;
   readonly servers: readonly string[];
 }
@@ -143,15 +149,20 @@ export class ClaudeBrain extends Brain {
   }
 
   private processEnv(request: BrainRequest): Record<string, string | undefined> {
-    return { ...hostEnv(), ...this.env(), ...SPAWN_LIMIT_ENV, ...cacheTtlEnv(request.cacheTtl) };
+    return {
+      ...hostEnv(),
+      ...this.env(),
+      ...SPAWN_LIMIT_ENV,
+      ...cacheTtlEnv(request.session.cacheTtl),
+    };
   }
 
   private options(request: BrainRequest, setup: RunSetup): Options {
     const ownerServers =
-      request.mcp !== null && this.mcp !== null ? this.mcp.forRun(request.mcp) : {};
+      request.access.mcp !== null && this.mcp !== null ? this.mcp.forRun(request.access.mcp) : {};
     const access: ToolAccess = {
-      ask: request.approval !== "yolo" ? request.canUseTool : null,
-      writers: lentWriterNames(request, request.canUseTool),
+      ask: request.access.approval !== "yolo" ? request.access.canUseTool : null,
+      writers: lentWriterNames(request, request.access.canUseTool),
       servers: Object.keys(ownerServers),
     };
     const repo = repoOptions(request);
@@ -162,7 +173,9 @@ export class ClaudeBrain extends Brain {
       servers: access.servers,
     });
     const hasTools =
-      request.tools.length > 0 || request.functions.length > 0 || access.servers.length > 0;
+      request.access.tools.length > 0 ||
+      request.access.functions.length > 0 ||
+      access.servers.length > 0;
     return {
       ...repo.options,
       ...limitOptions(request, setup),
@@ -171,9 +184,9 @@ export class ClaudeBrain extends Brain {
       pathToClaudeCodeExecutable: this.cli?.programPath(),
       env: this.processEnv(request),
       cwd: request.cwd,
-      resume: request.sessionId ?? undefined,
+      resume: request.session.sessionId ?? undefined,
       ...(resumesACopy(request)
-        ? { forkSession: true, resumeSessionAt: request.fork?.at ?? undefined }
+        ? { forkSession: true, resumeSessionAt: request.session.fork?.at ?? undefined }
         : {}),
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
       hooks: hasTools ? hooks : undefined,
@@ -188,15 +201,16 @@ export class ClaudeBrain extends Brain {
     const isAsking = ask !== null;
     return {
       allowedTools: preallowedTools(request, access),
-      permissionMode: isAsking && request.approval === "always-ask" ? "default" : "acceptEdits",
+      permissionMode:
+        isAsking && request.access.approval === "always-ask" ? "default" : "acceptEdits",
       canUseTool:
         ask === null
           ? undefined
-          : permissionHandler({ ask, watch: request.watchShell, lentWriters: writers }),
+          : permissionHandler({ ask, watch: request.hooks.watchShell, lentWriters: writers }),
       disallowedTools: [
-        ...request.sandbox.deniedCommands,
+        ...request.access.sandbox.deniedCommands,
         ...this.deniedMachineTools,
-        ...(request.readRoot !== null ? sealedStateRules(request.cwd) : []),
+        ...(request.access.readRoot !== null ? sealedStateRules(request.cwd) : []),
       ],
       sandbox: this.sandbox ? sandboxOf(request, isAsking) : undefined,
     };
@@ -213,7 +227,9 @@ export class ClaudeBrain extends Brain {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     await this.requireClaudeCode();
-    const spentBeforeUsd = resumesACopy(request) ? 0 : this.ledger.spentBy(request.sessionId);
+    const spentBeforeUsd = resumesACopy(request)
+      ? 0
+      : this.ledger.spentBy(request.session.sessionId);
     const reading = new RunReading(request, trace, { ledger: this.ledger, spentBeforeUsd });
     const controller = new AbortController();
     const abort = (): void => controller.abort();
@@ -233,7 +249,7 @@ export class ClaudeBrain extends Brain {
       await drain(stream, reading, signal);
     } finally {
       reading.followUps.end();
-      request.onControl?.(null);
+      request.live.onControl?.(null);
       signal?.removeEventListener("abort", abort);
       stream.close?.();
     }
@@ -266,8 +282,8 @@ class RunReading {
     this.costs = costs;
     this.sessionTotalUsd = costs.spentBeforeUsd;
     this.counters = {
-      budget: new Budget(request.maxCalls),
-      crew: new Crew(request.afterEdits),
+      budget: new Budget(request.limits.maxCalls),
+      crew: new Crew(request.hooks.afterEdits),
     };
   }
 
@@ -304,7 +320,7 @@ class RunReading {
       tail: this.tail,
     };
     this.sessionTotalUsd = message.total_cost_usd;
-    ledger.record(message.session_id, this.sessionTotalUsd);
+    if (!this.request.session.stateless) ledger.record(message.session_id, this.sessionTotalUsd);
   }
 }
 
@@ -335,7 +351,7 @@ async function drain(
 }
 
 function lendControl(request: BrainRequest, stream: QueryStream): void {
-  request.onControl?.({
+  request.live.onControl?.({
     stopTask: async (taskId: string): Promise<void> => {
       if (stream.stopTask === undefined) throw new BrainError("this query cannot stop a task");
       await stream.stopTask(taskId);
@@ -350,9 +366,9 @@ interface RepoSetup {
 
 function repoOptions(request: BrainRequest): RepoSetup {
   const isClaudeCode = request.claudeCode;
-  const isRepoTrusted = isClaudeCode && request.trusted;
+  const isRepoTrusted = isClaudeCode && request.access.trusted;
   const skills = isRepoTrusted ? repoSkills(request.cwd) : [];
-  const isOwnersTurn = request.readRoot === null;
+  const isOwnersTurn = request.access.readRoot === null;
   const notes = isClaudeCode && isOwnersTurn ? memoryDir(request.cwd) : null;
   return {
     notes,
@@ -360,7 +376,7 @@ function repoOptions(request: BrainRequest): RepoSetup {
       systemPrompt: isClaudeCode
         ? { type: "preset", preset: "claude_code", append: request.systemPrompt }
         : request.systemPrompt,
-      tools: [...request.tools, ...(skills.length > 0 ? ["Skill"] : [])],
+      tools: [...request.access.tools, ...(skills.length > 0 ? ["Skill"] : [])],
       settingSources: isRepoTrusted ? ["project"] : [],
       skills,
       settings: settingsOf(isClaudeCode, notes),
@@ -373,11 +389,11 @@ function limitOptions(request: BrainRequest, setup: RunSetup): Partial<Options> 
   const structured = schema !== null && holdsAnything(schema) ? schema : null;
   return {
     maxTurns:
-      request.maxCalls +
-      Math.floor(request.maxCalls * HARD_STOP_EXTRA_SHARE) +
+      request.limits.maxCalls +
+      Math.floor(request.limits.maxCalls * HARD_STOP_EXTRA_SHARE) +
       (structured === null ? 0 : STRUCTURED_ANSWER_EXTRA_TURNS),
-    includePartialMessages: setup.trace !== undefined,
-    maxBudgetUsd: setup.spentBeforeUsd + request.maxBudgetUsd,
+    includePartialMessages: request.live.liveText,
+    maxBudgetUsd: setup.spentBeforeUsd + request.limits.maxBudgetUsd,
     outputFormat: structured === null ? undefined : { type: "json_schema", schema: structured },
   };
 }
@@ -387,12 +403,12 @@ function mcpOptions(
   ownerServers: NonNullable<Options["mcpServers"]>,
 ): Partial<Options> {
   const lentServer: NonNullable<Options["mcpServers"]> =
-    request.functions.length > 0
+    request.access.functions.length > 0
       ? {
-          [RESERVED]: sdkServer(request.functions, {
-            beforeWrite: request.beforeWrite,
-            watch: request.watchShell,
-            ask: request.canUseTool,
+          [RESERVED]: sdkServer(request.access.functions, {
+            beforeWrite: request.hooks.beforeWrite,
+            watch: request.hooks.watchShell,
+            ask: request.access.canUseTool,
           }),
         }
       : {};
@@ -406,8 +422,10 @@ function preallowedTools(request: BrainRequest, access: ToolAccess): string[] {
   const { ask, writers, servers } = access;
   const isAsking = ask !== null;
   return [
-    ...request.tools.filter((tool) => !isAsking || !needsApproval(request.approval, tool)),
-    ...request.functions
+    ...request.access.tools.filter(
+      (tool) => !isAsking || !needsApproval(request.access.approval, tool),
+    ),
+    ...request.access.functions
       .map((tool) => `${MCP_PREFIX}${tool.name}`)
       .filter((tool) => !writers.has(tool)),
     ...(isAsking ? [] : servers.map((server) => `mcp__${server}`)),
@@ -429,14 +447,14 @@ function sandboxOf(request: BrainRequest, isAsking: boolean): Options["sandbox"]
     failIfUnavailable: true,
     allowUnsandboxedCommands: false,
     autoAllowBashIfSandboxed: !isAsking,
-    network: { allowedDomains: [...request.sandbox.allowedDomains] },
+    network: { allowedDomains: [...request.access.sandbox.allowedDomains] },
   };
 }
 
 function sdkAgents(request: BrainRequest): Record<string, AgentDefinition> {
-  const lentToolNames = new Set(request.functions.map((tool) => tool.name));
+  const lentToolNames = new Set(request.access.functions.map((tool) => tool.name));
   const agents: Record<string, AgentDefinition> = {};
-  for (const subagent of request.subagents) {
+  for (const subagent of request.access.subagents) {
     agents[subagent.name] = {
       description: subagent.description,
       prompt: subagent.prompt,
@@ -451,7 +469,7 @@ function sdkAgents(request: BrainRequest): Record<string, AgentDefinition> {
 }
 
 function resumesACopy(request: BrainRequest): boolean {
-  return request.fork !== null && request.sessionId !== null;
+  return request.session.fork !== null && request.session.sessionId !== null;
 }
 
 function toResult(

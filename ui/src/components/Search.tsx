@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState, type ChangeEvent } from "react";
-import type { Chat, FeatureSummary, SearchHit } from "../../../src/core/wire.ts";
+import type { ChatListing, FeatureSummary, SearchHit } from "../../../src/core/wire.ts";
 import { request } from "../api.ts";
 import { timeAgo, useDismiss } from "../shared.tsx";
 import Icon from "./Icon.tsx";
@@ -26,7 +26,7 @@ function hitChat(hit: SearchHit, features: readonly FeatureSummary[]): string {
 
 function hitSource(
   hit: SearchHit,
-  chats: readonly Chat[],
+  chats: readonly ChatListing[],
   features: readonly FeatureSummary[],
 ): string {
   const feature = features.find((candidate) => candidate.id === hit.channel);
@@ -58,7 +58,7 @@ function useSearchHits(query: string): SearchHit[] {
 }
 
 type SearchProps = {
-  chats: Chat[];
+  chats: ChatListing[];
   features: FeatureSummary[];
   open: (chat: string, id: number) => void;
   openRequest: object | null;

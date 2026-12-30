@@ -1,6 +1,6 @@
-import type { PdfSpot } from "../../src/core/wire.ts";
+import type { PdfSpot, Mode } from "../../src/core/wire.ts";
 import { PDF, type Pic } from "./composer.ts";
-import type { Mode, TaskLocation } from "./types.ts";
+import type { TaskLocation } from "./types.ts";
 
 const SETTLE_POLL_MS = 20;
 const CALM_POLLS_WHEN_SETTLED = 2;

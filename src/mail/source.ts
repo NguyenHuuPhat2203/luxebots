@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Slots, withTimeout } from "../std/aio.ts";
-import { comparePaths, type Json, MissingKeyError } from "../std/compat.ts";
+import { comparePaths, type Json } from "../std/compat.ts";
 import { CALENDAR_API, GMAIL_API, GoogleError } from "./google.ts";
 import { GRAPH_API, type GraphPage } from "./microsoft_graph.ts";
 import { addresses, bytesText, decodeWords, htmlText } from "./mime.ts";
@@ -296,7 +296,8 @@ export class OutlookSource extends ApiMailSource {
       const delta: string | undefined = page["@odata.deltaLink"];
       if (delta) return { mails, cursor: delta };
       const next: string | undefined = page["@odata.nextLink"];
-      if (next === undefined) throw new MissingKeyError("'@odata.nextLink'");
+      if (next === undefined)
+        throw new InboxError("Microsoft Graph sent a page without @odata.nextLink");
       url = next;
     }
   }

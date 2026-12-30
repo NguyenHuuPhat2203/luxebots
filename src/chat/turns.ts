@@ -1,7 +1,7 @@
+import type { TurnEnding } from "../core/wire.ts";
 import { isAbort, Lock, type TaskHandle, untilAborted } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
-
-export type TurnEnding = "done" | "stopped" | "failed";
+import { getOrCreate } from "../std/compat.ts";
 
 const ENDED_SEVERITY: Readonly<Record<TurnEnding, number>> = { done: 0, stopped: 1, failed: 2 };
 
@@ -40,8 +40,7 @@ export class Turns {
 
   start(chat: string, turn: (signal: AbortSignal) => Promise<void>): TaskHandle<void> {
     const handle = this.background.spawn((signal) => this.runExclusive(chat, turn, signal));
-    const chatHandles = this.handles.get(chat) ?? new Set<TaskHandle<void>>();
-    this.handles.set(chat, chatHandles);
+    const chatHandles = getOrCreate(this.handles, chat, () => new Set<TaskHandle<void>>());
     chatHandles.add(handle);
     if (chatHandles.size === 1) this.onTurn?.({ chat, isRunning: true });
     const settle = (ended: TurnEnding): void => this.settled(chat, handle, ended);
@@ -81,11 +80,7 @@ export class Turns {
     turn: (signal: AbortSignal) => Promise<void>,
     signal: AbortSignal,
   ): Promise<void> {
-    let lock = this.locks.get(chat);
-    if (lock === undefined) {
-      lock = new Lock();
-      this.locks.set(chat, lock);
-    }
+    const lock = getOrCreate(this.locks, chat, () => new Lock());
     const started = Promise.withResolvers<void>();
     const run = lock.run(async () => {
       started.resolve();

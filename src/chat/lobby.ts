@@ -15,6 +15,7 @@ import {
 } from "../core/domain.ts";
 import { checksFileIn } from "../core/flow.ts";
 import type { Settings } from "../core/settings.ts";
+import type { Mode } from "../core/wire.ts";
 import { INBOX_CHAT, type InboxDesk } from "../mail/inbox.ts";
 import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
@@ -35,7 +36,6 @@ import {
   type Destination,
   destinationOf,
   MessageRouter,
-  type Mode,
   type ModelPick,
   type RunChoice,
   resolveRun,

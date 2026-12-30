@@ -92,8 +92,8 @@ test("test_roles_the_watchdog_and_the_cache_are_kept_cleared_and_described", () 
     /^no overrides: every role uses the model picked in the composer\n/,
   );
 
-  settingsOfNoFile.setRoleModel("coder", "sonnet", "high");
-  settingsOfNoFile.setRoleModel("qa", "my-own-model");
+  settingsOfNoFile.setRoleModel("coder", { model: "sonnet", effort: "high" });
+  settingsOfNoFile.setRoleModel("qa", { model: "my-own-model" });
   assert.deepEqual(
     settingsOfNoFile.role("coder"),
     { model: "sonnet", effort: "high" },
@@ -104,13 +104,13 @@ test("test_roles_the_watchdog_and_the_cache_are_kept_cleared_and_described", () 
     { model: "my-own-model", effort: null },
     "a name that is no alias is kept as typed",
   );
-  settingsOfNoFile.setRoleModel("coder", null, "low");
+  settingsOfNoFile.setRoleModel("coder", { model: null, effort: "low" });
   assert.deepEqual(
     settingsOfNoFile.role("coder"),
     { model: null, effort: "low" },
     "an effort alone is an override too",
   );
-  settingsOfNoFile.setRoleModel("coder", null, null);
+  settingsOfNoFile.setRoleModel("coder", { model: null, effort: null });
   assert.deepEqual(
     settingsOfNoFile.role("coder"),
     { model: null, effort: null },
@@ -139,6 +139,6 @@ test("test_an_edit_by_another_writer_is_read_and_a_roles_change_keeps_it", () =>
   assert.equal(settings.cacheTtl(), "5m");
   writeFileSync(file, '{"cache": {"ttl": "1h"}, "flows": {"on": true}}');
   assert.deepEqual([settings.cacheTtl(), settings.flowsOn()], ["1h", true]);
-  settings.setRoleModel("qa", "haiku");
+  settings.setRoleModel("qa", { model: "haiku" });
   assert.deepEqual([settings.cacheTtl(), settings.flowsOn()], ["1h", true]);
 });

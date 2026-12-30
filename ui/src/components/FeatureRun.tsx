@@ -5,10 +5,11 @@ import { Glyph } from "../blocks/Frame.tsx";
 import { useRel } from "../blocks/openers.ts";
 import { openStepOf, type RunGroup, resultInput } from "../feed.ts";
 import { count, money } from "../format.ts";
-import type { RunState, TraceMessage } from "../types.ts";
+import type { TraceMessage } from "../types.ts";
 import { Elapsed } from "./Elapsed.tsx";
 import Icon from "./Icon.tsx";
 import Markdown from "./Markdown.tsx";
+import type { RunState } from "../../../src/core/wire.ts";
 
 const RUN_STATE_LABEL: Record<RunState, string> = {
   running: "Working",

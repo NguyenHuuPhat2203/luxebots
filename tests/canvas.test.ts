@@ -26,8 +26,8 @@ class Artist extends ScriptedWriter {
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     if (request.claudeCode) {
-      this.tools = request.functions.map((f) => f.name);
-      const show = request.functions.find((f) => f.name === "show_figure");
+      this.tools = request.access.functions.map((f) => f.name);
+      const show = request.access.functions.find((f) => f.name === "show_figure");
       for (const shown of this.shows.splice(0))
         this.answers.push((await show?.handler(shown)) ?? "no tool");
     }

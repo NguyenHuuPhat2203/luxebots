@@ -46,10 +46,10 @@ class Listener extends FakeBrain {
   failOn: string | null = null;
 
   private async read(request: BrainRequest, signal?: AbortSignal): Promise<void> {
-    const steer = await request.steers?.(signal);
+    const steer = await request.live.steers?.(signal);
     if (!steer) return;
     this.heard.push(steer);
-    request.onDelivered?.(steer.id);
+    request.live.onDelivered?.(steer.id);
   }
 
   override async run(
@@ -63,13 +63,17 @@ class Listener extends FakeBrain {
     this.turns.push(request.instruction);
     if (request.instruction === this.failOn) throw new Error("provider down");
     if (request.instruction === this.hangOn) {
-      if (this.readInstruction) request.onDelivered?.(INSTRUCTION_READ);
+      if (this.readInstruction) request.live.onDelivered?.(INSTRUCTION_READ);
       this.hung.set();
       await untilAborted(new Promise<never>(() => {}), signal);
     }
     if (request.instruction !== "work") return newBrainResult({ sessionId: "s-dev", text: "ok" });
     if (this.command !== null) {
-      const call = request.canUseTool?.("Bash", { command: this.command }, signal as AbortSignal);
+      const call = request.access.canUseTool?.(
+        "Bash",
+        { command: this.command },
+        signal as AbortSignal,
+      );
       this.began.set();
       this.answer.resolve((await call) ?? null);
     } else {

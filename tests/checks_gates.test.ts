@@ -84,11 +84,11 @@ class Writing extends FakeBrain {
   }
 
   override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
-    if (request.beforeWrite) {
+    if (request.hooks.beforeWrite) {
       const files = this.writes.shift() ?? {};
       for (const [i, [name, text]] of Object.entries(files).entries()) {
         const file = path.join(this.repo, name);
-        request.beforeWrite(file);
+        request.hooks.beforeWrite(file);
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, text, "utf-8");
         trace?.(
@@ -408,7 +408,7 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
     const [listed, refused, started] = out;
     assert.ok(listed.includes("- default (built in): spec → plan → code → qa → security"));
     assert.ok(listed.includes("- docs: plan → code; a human signs at done (docs only)"));
-    assert.ok(refused.includes("no flow 'nope'") && refused.includes("docs"));
+    assert.ok(refused.includes('no flow "nope"') && refused.includes("docs"));
     const [feature, ...rest] = orch.features();
     assert.equal(rest.length, 0);
     assert.ok(started.includes(feature.id) && links.chatOf(feature.id) === "web:1");

@@ -78,11 +78,10 @@ function fenced(text: string): string {
 
 function lineChanges(before: string[], after: string[]): string[] {
   const changes: string[] = [];
-  const opcodes = new SequenceMatcher(before, after).getOpcodes();
-  for (const [tag, beforeStart, beforeEnd, afterStart, afterEnd] of opcodes) {
-    if (tag === "equal") continue;
-    for (const line of before.slice(beforeStart, beforeEnd)) changes.push(`-${line}`);
-    for (const line of after.slice(afterStart, afterEnd)) changes.push(`+${line}`);
+  for (const edit of new SequenceMatcher(before, after).edits()) {
+    if (edit.tag === "equal") continue;
+    for (const line of before.slice(edit.oldStart, edit.oldEnd)) changes.push(`-${line}`);
+    for (const line of after.slice(edit.newStart, edit.newEnd)) changes.push(`+${line}`);
   }
   return changes;
 }

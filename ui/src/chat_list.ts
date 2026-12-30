@@ -1,4 +1,4 @@
-import type { Chat, FeatureSummary, SlipMessage } from "../../src/core/wire.ts";
+import type { ChatListing, FeatureSummary, SlipMessage } from "../../src/core/wire.ts";
 import { stageOf } from "./feature_stage.ts";
 import { slipBrief, slipChat, slipId, slipRole, slipTitle } from "./slips.ts";
 import { INBOX, ROUTINES } from "./types.ts";
@@ -7,13 +7,13 @@ const PINNED: Record<string, string> = { [INBOX]: "Inbox", [ROUTINES]: "Routines
 
 export const DEVELOPER: string = "software-engineer";
 
-export const chatName = (chat: Pick<Chat, "id" | "title">): string =>
+export const chatName = (chat: Pick<ChatListing, "id" | "title">): string =>
   PINNED[chat.id] ?? (chat.title || (chat.id ? "Untitled" : "Web"));
 
 export const forkable = (chat: string): boolean => chat === "" || /^(web|tui):/.test(chat);
 
 export const unasked = (
-  known: Pick<Chat, "title" | "source"> | undefined,
+  known: Pick<ChatListing, "title" | "source"> | undefined,
   lines: readonly object[],
 ): boolean =>
   (known === undefined || (known.source === "web" && known.title === "")) &&
@@ -94,7 +94,7 @@ const LABELS: Record<Section["key"], string> = {
 };
 
 type ChatGrouping = {
-  chats: readonly Chat[];
+  chats: readonly ChatListing[];
   selected: string;
   fresh: boolean;
   standings: ReadonlyMap<string, ChatStanding>;
@@ -102,8 +102,8 @@ type ChatGrouping = {
   now: number;
 };
 
-function listedChats({ chats, selected, fresh, now }: ChatGrouping): Chat[] {
-  if (fresh || chats.some((chat: Chat): boolean => chat.id === selected)) return [...chats];
+function listedChats({ chats, selected, fresh, now }: ChatGrouping): ChatListing[] {
+  if (fresh || chats.some((chat: ChatListing): boolean => chat.id === selected)) return [...chats];
   return [
     ...chats,
     {
@@ -117,7 +117,7 @@ function listedChats({ chats, selected, fresh, now }: ChatGrouping): Chat[] {
   ];
 }
 
-function chatRow(chat: Chat, grouping: ChatGrouping): ChatRow {
+function chatRow(chat: ChatListing, grouping: ChatGrouping): ChatRow {
   const standing: ChatStanding | undefined = grouping.standings.get(chat.id);
   const running: boolean = chat.running || grouping.running.has(chat.id) || !!standing?.works;
   const source: string = sourceLabel(chat.source);
@@ -156,7 +156,7 @@ function sectionKey(row: ChatRow, days: DayStarts): Section["key"] {
 
 export function groupChats(grouping: ChatGrouping): { sections: Section[]; pinned: ChatRow[] } {
   const rows: ChatRow[] = listedChats(grouping).map(
-    (chat: Chat): ChatRow => chatRow(chat, grouping),
+    (chat: ChatListing): ChatRow => chatRow(chat, grouping),
   );
   const days: DayStarts = dayStarts(grouping.now);
   const bySection: Map<Section["key"], ChatRow[]> = new Map<Section["key"], ChatRow[]>();
@@ -193,11 +193,14 @@ export type WaitingSlip = {
 function slipSubject(
   slip: SlipMessage,
   chat: string | null,
-  lookup: { features: readonly FeatureSummary[]; chats: readonly Pick<Chat, "id" | "title">[] },
+  lookup: {
+    features: readonly FeatureSummary[];
+    chats: readonly Pick<ChatListing, "id" | "title">[];
+  },
 ): string {
   if (slip.kind === "gate")
     return lookup.features.find((item) => item.id === slip.channel)?.title || slip.channel;
-  const named: Pick<Chat, "id" | "title"> | undefined = lookup.chats.find(
+  const named: Pick<ChatListing, "id" | "title"> | undefined = lookup.chats.find(
     (item) => item.id === chat,
   );
   if (named) return chatName(named);
@@ -207,7 +210,7 @@ function slipSubject(
 export function waitingSlips(
   slips: readonly SlipMessage[],
   features: readonly FeatureSummary[],
-  chats: readonly Pick<Chat, "id" | "title">[],
+  chats: readonly Pick<ChatListing, "id" | "title">[],
 ): WaitingSlip[] {
   return slips.map((slip: SlipMessage): WaitingSlip => {
     const chat: string | null = slipChat(slip, features);

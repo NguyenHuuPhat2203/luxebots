@@ -5,7 +5,6 @@ import { memoryFiles, projectDir, removeMemoryFile } from "../../core/home.ts";
 import { SEARCH, type UiLog } from "../../core/uilog.ts";
 import { exportVault } from "../../memory/export.ts";
 import type { Memory } from "../../memory/index.ts";
-import { pyRepr } from "../../std/compat.ts";
 import { type CommandCall, type Part, splitFirstWord, splitWords } from "./part.ts";
 
 interface Outcome {
@@ -71,7 +70,7 @@ function removeFile(repo: string | null, name: string): Outcome {
   if (repo === null) return refused(ON_SERVER);
   return removeMemoryFile(repo, name) === "deleted"
     ? done(`deleted ${name}`)
-    : refused(`no memory file ${pyRepr(name)} (/memory lists them)`);
+    : refused(`no memory file ${JSON.stringify(name)} (/memory lists them)`);
 }
 
 function filesOnly(repo: string | null): Outcome {

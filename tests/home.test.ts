@@ -158,7 +158,7 @@ test("test_settings_keep_aliases_and_the_cache_ttl_background_waits_for_every_ta
   const settings = new Settings(path.join(temporaryFolder(), "s", "settings.json"));
   assert.match(settings.describe(), /^no overrides/);
   assert.ok(settings.describe().endsWith("flows: feature flow off"));
-  settings.setRoleModel("coder", "sonnet", "high");
+  settings.setRoleModel("coder", { model: "sonnet", effort: "high" });
   settings.setCacheTtl("1h");
   assert.deepEqual(settings.role("coder"), { model: "sonnet", effort: "high" });
   assert.equal(settings.cacheTtl(), "1h");
@@ -167,11 +167,11 @@ test("test_settings_keep_aliases_and_the_cache_ttl_background_waits_for_every_ta
     "coder: sonnet / high\ncache: conversations stay cached for 1h\n" +
       "approval: exec: the developer asks before it runs a command or starts a subagent\nflows: feature flow off",
   );
-  settings.setRoleModel("coder", null);
+  settings.setRoleModel("coder", { model: null });
   assert.deepEqual(settings.role("coder"), { model: null, effort: null });
 
   const users = new Users(path.join(temporaryFolder(), "users.json"));
-  const key = users.add("ann", true);
+  const key = users.add("ann", { admin: true });
   assert.deepEqual(users.userOfKey(key), { name: "ann", admin: true });
   assert.equal(users.userOfKey("hc_nope"), null);
   assert.throws(() => users.add("Bad Name"), /lowercase letters/);

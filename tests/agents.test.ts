@@ -8,7 +8,12 @@ import {
   ReviewAgent,
   TechLeadAgent,
 } from "../src/agents/agents.ts";
-import { DepartmentAgent, DeskAgent, DeveloperAgent } from "../src/agents/lobby_agents.ts";
+import {
+  DepartmentAgent,
+  DeskAgent,
+  DeveloperAgent,
+  RouterAgent,
+} from "../src/agents/lobby_agents.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import {
@@ -21,6 +26,7 @@ import {
   newBrainResult,
   newHarnessTool,
   newTraceEvent,
+  type RequestAccess,
   Role,
   Toolkit,
   type TraceListener,
@@ -92,10 +98,10 @@ test("test_the_qa_and_plan_agents_parse_their_answers_resume_their_session_and_r
     const found = first.findings[0];
     assert.ok(found.kind === BugKind.INTEGRATION && found.owner === Role.SOFTWARE_ENGINEER);
     assert.ok(costUsd === 0.5 && second.findings.length === 0);
-    assert.equal(brain.requests[0].sessionId, null);
-    assert.equal(brain.requests[1].sessionId, "s1");
-    assert.deepEqual(brain.requests[0].tools, ["Read", "Glob", "Grep"]);
-    assert.ok(brain.requests[0].sandbox.deniedCommands.includes("Bash(git push*)"));
+    assert.equal(brain.requests[0].session.sessionId, null);
+    assert.equal(brain.requests[1].session.sessionId, "s1");
+    assert.deepEqual(brain.requests[0].access.tools, ["Read", "Glob", "Grep"]);
+    assert.ok(brain.requests[0].access.sandbox.deniedCommands.includes("Bash(git push*)"));
   }
 
   {
@@ -176,7 +182,7 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
     assert.ok(!dev.tools.includes("Read"));
     await dev.run(newAgentTask({ channel: "web:1", instruction: "go", cwd: "." }));
     assert.deepEqual(
-      brain.requests[0].functions.map((f) => f.name),
+      brain.requests[0].access.functions.map((f) => f.name),
       ["read_file", "remember"],
     );
   }
@@ -192,9 +198,9 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
     );
     assert.deepEqual([done.output, done.costUsd], ["hello", 0.3]);
     const [request] = brain.requests;
-    assert.deepEqual(request.tools, ["Read", "Glob", "Grep", "Agent"]);
-    assert.deepEqual(request.subagents, []);
-    assert.deepEqual([request.maxCalls, request.maxBudgetUsd], [40, 2.0]);
+    assert.deepEqual(request.access.tools, ["Read", "Glob", "Grep", "Agent"]);
+    assert.deepEqual(request.access.subagents, []);
+    assert.deepEqual([request.limits.maxCalls, request.limits.maxBudgetUsd], [40, 2.0]);
     assert.equal(request.outputSchema, null);
     assert.ok(request.systemPrompt.startsWith("You are legal."));
     assert.ok(!request.systemPrompt.includes("Coder roles"));
@@ -203,12 +209,12 @@ test("test_a_planner_a_department_and_a_lent_kit_are_built_with_the_prompt_the_t
   {
     const asked = async (
       make: (brain: FakeBrain) => { run: (task: AgentAssignment) => Promise<unknown> },
-    ): Promise<BrainRequest["mcp"]> => {
+    ): Promise<RequestAccess["mcp"]> => {
       const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "t", structured: {} }));
       await make(brain)
         .run(newAgentTask({ channel: "c", instruction: "go", cwd: "." }))
         .catch(() => undefined);
-      return brain.requests[0].mcp;
+      return brain.requests[0].access.mcp;
     };
     const sessions = new InMemorySessionStore();
     assert.deepEqual(await asked((b) => new CoderAgent(b, sessions, Role.UI_ENGINEER)), {
@@ -350,5 +356,27 @@ test("test_an_answer_that_does_not_match_its_schema_is_an_agent_error_that_keeps
       error instanceof AgentError &&
       error.costUsd === 0.25 &&
       /does not match its schema: findings is not a list/.test(error.message),
+  );
+});
+
+test("test_only_a_run_whose_text_a_human_watches_arrive_asks_for_it_as_it_is_written", async () => {
+  const brain = new FakeBrain(
+    newBrainResult({ sessionId: "s1", text: "", structured: { department: "developer" } }),
+    newBrainResult({ sessionId: "s2", text: "done" }),
+  );
+  const task = newAgentTask({ channel: "web", instruction: "hi", cwd: "." });
+  const router = new RouterAgent(brain, new InMemorySessionStore(), {
+    departments: new Map(),
+    waiting: new Map(),
+    open: new Map(),
+  });
+  await router.run(task).catch(() => undefined);
+  await new DeveloperAgent(brain, new InMemorySessionStore(), {}).run(task);
+  assert.deepEqual(
+    brain.requests.map((request) => [request.live.liveText, request.session.stateless]),
+    [
+      [false, true],
+      [true, false],
+    ],
   );
 });

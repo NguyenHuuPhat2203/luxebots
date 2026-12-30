@@ -130,7 +130,7 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
 
     const first = await flow(tmp);
     assert.ok(first[0].state === State.DONE_GATE && first[0].reports[0][1].verified.length === 0);
-    assert.equal(first[1].requests[3].functions.length, 0);
+    assert.equal(first[1].requests[3].access.functions.length, 0);
     assert.ok(!first[1].requests[3].instruction.includes("browser_"));
     assert.ok(!first[1].requests[0].instruction.includes("QA opens it"));
 
@@ -142,7 +142,7 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
     );
     const [feature, brain, human] = await flow(tmp);
     assert.ok(feature.state === State.DONE_GATE && feature.reports[0][1].verified.length === 0);
-    assert.equal(brain.requests[3].functions.length, 0);
+    assert.equal(brain.requests[3].access.functions.length, 0);
     assert.ok(
       brain.requests[0].instruction.includes("QA opens it"),
       "With an app declared, whoever writes the spec knows QA can check a page by using it.",

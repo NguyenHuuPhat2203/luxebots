@@ -13,10 +13,6 @@ export class InvalidValueError extends Error {
   override name = "ValueError";
 }
 
-export class MissingKeyError extends Error {
-  override name = "KeyError";
-}
-
 export class SystemFailureError extends Error {
   override name = "OSError";
 }
@@ -30,6 +26,10 @@ export function isSystemFailure(error: unknown): boolean {
 
 export type Json = Record<string, unknown>;
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -42,38 +42,9 @@ export function splitLines(text: string): string[] {
   return lines;
 }
 
-export function pyRepr(text: string): string {
-  const quote = text.includes("'") && !text.includes('"') ? '"' : "'";
-  const body = text
-    .replaceAll("\\", "\\\\")
-    .replaceAll("\n", "\\n")
-    .replaceAll("\r", "\\r")
-    .replaceAll("\t", "\\t");
-  return quote + (quote === "'" ? body.replaceAll("'", "\\'") : body) + quote;
-}
-
-export function pyReprJson(value: unknown): string {
-  if (value === null || value === undefined) return "None";
-  if (typeof value === "boolean") return value ? "True" : "False";
-  if (typeof value === "string") return pyRepr(value);
-  if (Array.isArray(value)) return `[${value.map(pyReprJson).join(", ")}]`;
-  if (typeof value !== "object") return String(value);
-  const entries = Object.entries(value).map(([key, item]) => `${pyRepr(key)}: ${pyReprJson(item)}`);
-  return `{${entries.join(", ")}}`;
-}
-
 export function textOf(value: unknown): string {
   if (value === null || value === undefined) return "";
-  return typeof value === "string" ? value : pyReprJson(value);
-}
-
-export function pyType(value: unknown): string {
-  if (value === null || value === undefined) return "NoneType";
-  if (Array.isArray(value)) return "list";
-  if (typeof value === "object") return "dict";
-  if (typeof value === "boolean") return "bool";
-  if (typeof value === "number") return Number.isInteger(value) ? "int" : "float";
-  return "str";
+  return typeof value === "string" ? value : JSON.stringify(value);
 }
 
 function truncatedNumber(value: number): number {
@@ -85,7 +56,7 @@ function truncatedNumber(value: number): number {
 
 function parsedInteger(text: string): number {
   if (!/^\s*[+-]?\d+\s*$/.test(text)) {
-    throw new InvalidValueError(`invalid literal for int() with base 10: ${pyRepr(text)}`);
+    throw new InvalidValueError(`not a whole number: ${JSON.stringify(text)}`);
   }
   return Number(text);
 }
@@ -94,9 +65,7 @@ export function toInteger(value: unknown): number {
   if (typeof value === "boolean") return value ? 1 : 0;
   if (typeof value === "number") return truncatedNumber(value);
   if (typeof value === "string") return parsedInteger(value);
-  throw new TypeError(
-    `int() argument must be a string, a real number, or a bytes-like object, not '${pyType(value)}'`,
-  );
+  throw new TypeError(`expected a whole number, not ${JSON.stringify(value) ?? "nothing"}`);
 }
 
 function roundedToEvenInteger(value: number): number {
@@ -135,54 +104,28 @@ export function decimals(value: number, decimalPlaces: number): string {
 
 const SIGNIFICANT_DIGITS: number = 6;
 
-export function pyG(value: number): string {
-  const [mantissa, exponentText] = value.toExponential(SIGNIFICANT_DIGITS - 1).split("e");
-  const exponent = Number(exponentText);
-  if (exponent >= -4 && exponent < SIGNIFICANT_DIGITS) {
-    return String(roundedHalfEven(value, SIGNIFICANT_DIGITS - 1 - exponent));
-  }
-  const trimmed = mantissa.includes(".") ? mantissa.replace(/\.?0+$/, "") : mantissa;
-  const sign = exponent < 0 ? "-" : "+";
-  return `${trimmed}e${sign}${twoDigits(Math.abs(exponent))}`;
+export function compactNumber(value: number): string {
+  return String(Number(value.toPrecision(SIGNIFICANT_DIGITS)));
 }
 
-interface Layout {
-  readonly indent: number | undefined;
-  readonly depth: number;
+export function getOrCreate<Key, Value>(
+  map: Map<Key, Value>,
+  key: Key,
+  create: () => Value,
+): Value {
+  const known: Value | undefined = map.get(key);
+  if (known !== undefined) return known;
+  const made: Value = create();
+  map.set(key, made);
+  return made;
 }
 
-function lineBreak({ indent, depth }: Layout): string {
-  return indent === undefined ? "" : `\n${" ".repeat(indent * depth)}`;
-}
+const FILES_NAMED: number = 5;
 
-function wrapped(
-  items: readonly string[],
-  brackets: { open: string; close: string },
-  layout: Layout,
-): string {
-  if (items.length === 0) return `${brackets.open}${brackets.close}`;
-  const separator = layout.indent === undefined ? ", " : ",";
-  const inner = lineBreak({ indent: layout.indent, depth: layout.depth + 1 });
-  const body = items.map((item) => `${inner}${item}`).join(separator);
-  return `${brackets.open}${body}${lineBreak(layout)}${brackets.close}`;
-}
-
-function dumped(value: unknown, layout: Layout): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-  const deeper: Layout = { indent: layout.indent, depth: layout.depth + 1 };
-  if (Array.isArray(value)) {
-    const items = value.map((item) => dumped(item, deeper));
-    return wrapped(items, { open: "[", close: "]" }, layout);
-  }
-  const entries = value instanceof Map ? [...value] : Object.entries(value);
-  const fields = entries
-    .filter(([, item]) => item !== undefined)
-    .map(([key, item]) => `${JSON.stringify(String(key))}: ${dumped(item, deeper)}`);
-  return wrapped(fields, { open: "{", close: "}" }, layout);
-}
-
-export function pyDumps(value: unknown, indent?: number): string {
-  return dumped(value, { indent, depth: 0 });
+export function listFiles(files: readonly string[]): string {
+  const unnamed: number = files.length - FILES_NAMED;
+  const rest: string = unnamed > 0 ? ` and ${unnamed} more` : "";
+  return files.slice(0, FILES_NAMED).join(", ") + rest;
 }
 
 export function compareCodePoints(first: string, second: string): number {
@@ -301,14 +244,15 @@ export function readJson<Value>(file: string, fallback: Value): Value {
 
 const TEMPORARY_SUFFIX_BYTES: number = 4;
 
-export function writeJson(file: string, data: unknown, options: { mode?: number } = {}): void {
+export function writeTextAtomic(file: string, text: string, options: { mode?: number } = {}): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${randomBytes(TEMPORARY_SUFFIX_BYTES).toString("hex")}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(data, null, 2)}\n`, {
-    encoding: "utf-8",
-    mode: options.mode,
-  });
+  writeFileSync(temporary, text, { encoding: "utf-8", mode: options.mode });
   renameSync(temporary, file);
+}
+
+export function writeJson(file: string, data: unknown, options: { mode?: number } = {}): void {
+  writeTextAtomic(file, `${JSON.stringify(data, null, 2)}\n`, options);
 }
 
 export function readText(file: string): string {

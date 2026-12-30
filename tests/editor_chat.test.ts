@@ -8,6 +8,7 @@ import {
   type BrainResult,
   newBrainResult,
   newTraceEvent,
+  type RequestLive,
   type TraceListener,
 } from "../src/core/domain.ts";
 import { homeDir } from "../src/core/home.ts";
@@ -18,7 +19,7 @@ import { State } from "../src/orchestrator/state.ts";
 import { images } from "../src/server/editor/messages.ts";
 import { ASK_TOOL } from "../src/server/editor/picker.ts";
 import type { Project } from "../src/server/project.ts";
-import { type Json, MissingKeyError } from "../src/std/compat.ts";
+import type { Json } from "../src/std/compat.ts";
 import { companyApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
@@ -161,9 +162,9 @@ const said = (chunks: Chunk[]): string =>
 class EditorBrain extends FakeBrain {
   override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
     this.requests.push(request);
-    if (request.functions.length === 0) return result("s-route", "", ROUTE);
-    const read = request.functions.find((f) => f.name === "read_file");
-    if (read === undefined) throw new MissingKeyError("'read_file'");
+    if (request.access.functions.length === 0) return result("s-route", "", ROUTE);
+    const read = request.access.functions.find((f) => f.name === "read_file");
+    if (read === undefined) throw new Error("no read_file tool");
     const got = await read.handler({ filePath: "a.py" });
     trace?.(newTraceEvent({ kind: "result", text: `saw ${got}` }));
     return result("s-dev", `saw ${got}`);
@@ -186,11 +187,11 @@ async function personalServer(): Promise<PersonalServer> {
 class SteeredBrain extends FakeBrain {
   override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
     this.requests.push(request);
-    if (request.functions.length === 0) return result("s-route", "", ROUTE);
-    const read = request.functions.find((f) => f.name === "read_file");
-    if (read === undefined) throw new MissingKeyError("'read_file'");
+    if (request.access.functions.length === 0) return result("s-route", "", ROUTE);
+    const read = request.access.functions.find((f) => f.name === "read_file");
+    if (read === undefined) throw new Error("no read_file tool");
     const got = await read.handler({ filePath: "a.py" });
-    const { text: heard } = await (request.steers as NonNullable<BrainRequest["steers"]>)();
+    const { text: heard } = await (request.live.steers as NonNullable<RequestLive["steers"]>)();
     trace?.(newTraceEvent({ kind: "result", text: `saw ${got}; heard ${heard}` }));
     return result("s-dev", "");
   }
@@ -245,7 +246,7 @@ async function chatCompletionsStreamsOneLobbyTurn(): Promise<void> {
     const command = { ...body, stream: false, messages: [{ role: "user", content: "/status" }] };
     response = await post(server.url, complete, command);
     assert.ok(
-      ((await response.json()) as Completion).choices[0].message.content.includes("loggedIn: True"),
+      ((await response.json()) as Completion).choices[0].message.content.includes("loggedIn: yes"),
       "A /command from the editor runs in its chat and answers there; keys never do.",
     );
     for (const secret of ["/login api sk-ant-x", "here: sk-ant-x"]) {
@@ -366,7 +367,7 @@ async function agentModeRunsToolsInTheEditorAcrossRequests(): Promise<void> {
     assert.equal(first.at(-1)?.choices[0].finish_reason, "tool_calls");
     const developer = brain.requests.at(-1) as BrainRequest;
     assert.deepEqual(
-      developer.functions.map((f) => f.name),
+      developer.access.functions.map((f) => f.name),
       [
         "read_file",
         "run_in_terminal",
@@ -379,12 +380,12 @@ async function agentModeRunsToolsInTheEditorAcrossRequests(): Promise<void> {
       ],
     );
     assert.deepEqual(
-      developer.tools,
+      developer.access.tools,
       ["WebSearch", "WebFetch", "Agent", "SendMessage"],
       "every built-in file tool off; the crew borrows them too",
     );
     assert.deepEqual(
-      developer.subagents.map((s) => s.tools),
+      developer.access.subagents.map((s) => s.tools),
       [["read_file"], ["read_file"]],
     );
 
@@ -657,7 +658,7 @@ test("test_a_gate_in_agent_mode_is_answered_in_vscodes_question_picker", async (
 test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", async () => {
   const brain = new EditorBrain();
   const users = new Users(path.join(homeDir(), "users.json"));
-  const alice = users.add("alice", true);
+  const alice = users.add("alice", { admin: true });
   const bob = users.add("bob");
   assert.ok(
     !readFileSync(path.join(homeDir(), "users.json"), "utf-8").includes("hc_"),
@@ -702,12 +703,12 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
     const [call] = withCalls.choices[0].delta.tool_calls ?? [];
     let developer = brain.requests.at(-1) as BrainRequest;
     assert.deepEqual(
-      developer.tools,
+      developer.access.tools,
       ["WebSearch", "WebFetch", "Agent", "SendMessage"],
       "WebFetch: refused by the brain itself here (`disk: false`)",
     );
     assert.deepEqual(
-      developer.functions.map((f) => f.name),
+      developer.access.functions.map((f) => f.name),
       [
         "read_file",
         "run_in_terminal",
@@ -720,7 +721,10 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
       ],
       "the editor's tools, then the memory's",
     );
-    for (const prompt of [developer.systemPrompt, ...developer.subagents.map((s) => s.prompt)]) {
+    for (const prompt of [
+      developer.systemPrompt,
+      ...developer.access.subagents.map((s) => s.prompt),
+    ]) {
       assert.ok(
         prompt.includes("`C:\\Users\\dev\\app`") && prompt.includes("current OS is: Windows"),
       );
@@ -757,13 +761,13 @@ test("test_company_server_keeps_users_apart_and_its_own_disk_out_of_reach", asyn
         "Nothing lent (Ask mode; a request that cannot carry tool calls): no file tool at all.",
       );
       developer = brain.requests.at(-1) as BrainRequest;
-      assert.deepEqual(developer.tools, ["WebSearch", "WebFetch", "Agent", "SendMessage"]);
+      assert.deepEqual(developer.access.tools, ["WebSearch", "WebFetch", "Agent", "SendMessage"]);
       assert.deepEqual(
-        developer.functions.map((f) => f.name),
+        developer.access.functions.map((f) => f.name),
         ["recall", "search_chats", "read_pdf", "show_figure"],
       );
       assert.deepEqual(
-        developer.subagents.map((s) => s.tools),
+        developer.access.subagents.map((s) => s.tools),
         [[], []],
       );
       assert.ok(developer.systemPrompt.includes("no tool to reach it"));

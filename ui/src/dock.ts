@@ -1,10 +1,11 @@
 import type {
   ChannelMessage,
-  Chat,
+  ChatListing,
   QueueCard,
   QueuedMessage,
   QueuePause,
   QueueView,
+  TurnEnding,
 } from "../../src/core/wire.ts";
 import { type Todo, todosOf } from "./blocks.ts";
 import { DEVELOPER } from "./chat_list.ts";
@@ -13,7 +14,7 @@ import { resultInput } from "./feed.ts";
 import { tokens } from "./format.ts";
 import type { TraceMessage } from "./types.ts";
 
-export type Ended = "done" | "stopped" | "failed" | "unseen";
+export type Ended = TurnEnding | "unseen";
 export type ChatTurnStates = {
   running: ReadonlySet<string>;
   known: ReadonlySet<string>;
@@ -61,7 +62,7 @@ export function abortTurn(states: ChatTurnStates, chat: string): ChatTurnStates 
   return { ...states, running };
 }
 
-export function seedTurns(states: ChatTurnStates, chats: readonly Chat[]): ChatTurnStates {
+export function seedTurns(states: ChatTurnStates, chats: readonly ChatListing[]): ChatTurnStates {
   const running: Set<string> = new Set(states.running);
   for (const chat of chats) {
     if (states.known.has(chat.id)) continue;
@@ -73,7 +74,7 @@ export function seedTurns(states: ChatTurnStates, chats: readonly Chat[]): ChatT
   return isSame ? states : { ...states, running };
 }
 
-export function resyncTurns(states: ChatTurnStates, chats: readonly Chat[]): ChatTurnStates {
+export function resyncTurns(states: ChatTurnStates, chats: readonly ChatListing[]): ChatTurnStates {
   const running: Set<string> = new Set(chats.filter((chat) => chat.running).map((chat) => chat.id));
   const ended: Endings = { ...states.ended };
   for (const id of states.running) {

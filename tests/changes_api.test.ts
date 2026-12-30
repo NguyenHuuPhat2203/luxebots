@@ -25,7 +25,7 @@ class Remover extends ScriptedWriter {
     if (request.claudeCode && !this.removed) {
       this.removed = true;
       const file = path.join(this.repo, "gone.txt");
-      request.beforeWrite?.(file);
+      request.hooks.beforeWrite?.(file);
       rmSync(file);
     }
     return super.run(request, trace, signal);

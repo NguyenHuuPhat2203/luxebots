@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ChannelMessage, Chat, QueueCard, QueueView } from "../../src/core/wire.ts";
+import type { ChannelMessage, ChatListing, QueueCard, QueueView } from "../../src/core/wire.ts";
 import {
   abortTurn,
   applyQueue,
@@ -54,7 +54,7 @@ const turn = (
   running,
   ended,
 });
-const chat = (id: string, running: boolean): Chat => ({
+const chat = (id: string, running: boolean): ChatListing => ({
   id,
   title: id,
   updatedAt: 0,

@@ -297,7 +297,7 @@ class Coders extends FakeBrain {
       return newBrainResult({ sessionId: "s", text: "", structured, costUsd: 0.1 });
     }
     const file = path.join(this.repo, `${id}.txt`);
-    request.beforeWrite?.(file);
+    request.hooks.beforeWrite?.(file);
     writeFileSync(file, `${id} by the coder\n`, "utf-8");
     this.began.push(id);
     await this.hold.get(id)?.wait(signal);

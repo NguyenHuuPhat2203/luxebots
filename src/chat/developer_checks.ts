@@ -1,4 +1,4 @@
-import type { AgentAssignment, BrainRequest } from "../core/domain.ts";
+import type { AgentAssignment, RequestAccess, RequestHooks, StopContext } from "../core/domain.ts";
 import type { CheckResult } from "../core/flow.ts";
 import { chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
@@ -21,13 +21,13 @@ export interface DeveloperCheckDependencies {
 
 export interface CheckRequest {
   readonly task: AgentAssignment;
-  readonly ask: NonNullable<BrainRequest["canUseTool"]>;
+  readonly ask: NonNullable<RequestAccess["canUseTool"]>;
   readonly signal: AbortSignal;
   readonly beforeCommands: () => Promise<void>;
 }
 
 export interface StopCheck {
-  readonly beforeStop: NonNullable<BrainRequest["beforeStop"]>;
+  readonly beforeStop: NonNullable<RequestHooks["beforeStop"]>;
   noteFileWrite(): void;
   settled(): Promise<void>;
 }
@@ -52,9 +52,9 @@ export class DeveloperChecks {
       isFingerprintPending = false;
     });
     reportedWhenAwaited(start);
-    let check: ((edited: boolean) => Promise<string | null>) | null = null;
+    let check: ((context: StopContext) => Promise<string | null>) | null = null;
     return {
-      beforeStop: async (edited: boolean): Promise<string | null> => {
+      beforeStop: async (context: StopContext): Promise<string | null> => {
         const atStart = await start;
         check ??= turnChecks(
           task.cwd,
@@ -62,7 +62,7 @@ export class DeveloperChecks {
           this.hostFor(request),
           signal,
         );
-        return check(edited);
+        return check(context);
       },
       noteFileWrite: (): void => {
         if (isFingerprintPending) wroteWhilePending = true;

@@ -1,10 +1,10 @@
+import type { TurnEnding } from "../core/wire.ts";
 import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Canvas } from "./canvas.ts";
 import type { Changes } from "./changes.ts";
 import type { GuardedData } from "./data_guard.ts";
 import type { DeveloperMemory } from "./developer_memory.ts";
 import type { Seat } from "./seats.ts";
-import type { TurnEnding } from "./turns.ts";
 
 export interface TurnAftermathDependencies {
   readonly changes: Pick<Changes, "turnEnded" | "files"> | null;

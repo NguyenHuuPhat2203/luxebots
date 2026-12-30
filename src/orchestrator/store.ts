@@ -1,5 +1,5 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { pyDumps, readJson, writeJson } from "../std/compat.ts";
+import { readJson, writeJson } from "../std/compat.ts";
 import { asEventKind, type FeatureEvent } from "./state.ts";
 
 interface Link {
@@ -150,7 +150,11 @@ export class EventStore {
 
   append(event: FeatureEvent): void {
     const { featureId, kind, payload } = event;
-    const { lastInsertRowid } = this.statements.append.run(featureId, kind, pyDumps(payload));
+    const { lastInsertRowid } = this.statements.append.run(
+      featureId,
+      kind,
+      JSON.stringify(payload),
+    );
     const count = (this.versions.get(featureId)?.count ?? 0) + 1;
     this.versions.set(featureId, { count, lastId: Number(lastInsertRowid) });
   }

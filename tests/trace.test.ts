@@ -192,7 +192,10 @@ test("test_a_run_is_budgeted_crewed_and_charged_for_itself_and_remembers_its_cal
     const first = await new ClaudeBrain({ ledger, query }).run(ask);
     const rows: TraceEvent[] = [];
     const restarted = new ClaudeBrain({ ledger, query });
-    const second = await restarted.run({ ...ask, sessionId: "s1" }, (e) => rows.push(e));
+    const second = await restarted.run(
+      { ...ask, session: { ...ask.session, sessionId: "s1" } },
+      (e) => rows.push(e),
+    );
     const close = (actual: number, expected: number): boolean => Math.abs(actual - expected) < 1e-9;
     assert.ok(first.costUsd === 0.04 && close(second.costUsd, 0.06));
     const last = rows.at(-1);
@@ -554,7 +557,7 @@ test("test_tool_results_and_text_deltas_become_the_trace_lines_the_ui_reads", as
         "m3",
       ),
     );
-    assert.equal(odd?.text, `{'a': "it's", 'b': [1, True, None]}`);
+    assert.equal(odd?.text, `{"a":"it's","b":[1,true,null]}`);
     const [done] = events(
       resultMessage({
         total_cost_usd: 0.04,
@@ -610,10 +613,8 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
         {
           ...ask,
           claudeCode: false,
-          tools: [],
-          functions: [],
-          subagents: [],
-          maxCalls: 1,
+          access: { ...ask.access, tools: [], functions: [], subagents: [] },
+          limits: { ...ask.limits, maxCalls: 1 },
           outputSchema: { type: "object" },
         },
         () => {},
@@ -667,7 +668,7 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
       showThinkingSummaries: true,
       autoMemoryEnabled: false,
     });
-    assert.equal(plain.includePartialMessages, true);
+    assert.equal(plain.includePartialMessages, false);
     assert.deepEqual(plain.mcpServers, {});
   });
 

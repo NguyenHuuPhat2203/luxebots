@@ -1,6 +1,6 @@
-import { TOKEN_PREFIXES } from "../../core/flow.ts";
 import type { CommandRow } from "../../core/wire.ts";
 import { isProvider } from "../../integrations/git_contract.ts";
+import { TOKEN_PREFIXES } from "../../std/redact.ts";
 import type { AppCommand, Via } from "./part.ts";
 
 export const APP_ARGS: string =

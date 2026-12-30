@@ -1,7 +1,7 @@
 import type { ChangeEvent, ReactNode } from "react";
-import type { Approval } from "../../../src/core/wire.ts";
+import type { Approval, Mode } from "../../../src/core/wire.ts";
 import { DEVELOPER } from "../chat_list.ts";
-import { APPROVALS, type Mode, type TaskLocation, TEAM } from "../types.ts";
+import { APPROVALS, type TaskLocation, TEAM } from "../types.ts";
 import Avatar from "./Avatar.tsx";
 
 const AVATAR_SIZE_PX: number = 52;

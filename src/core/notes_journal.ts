@@ -1,16 +1,6 @@
-import { randomBytes } from "node:crypto";
-import {
-  appendFileSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { readText, sha256Hex, unixNow } from "../std/compat.ts";
+import { readText, sha256Hex, unixNow, writeTextAtomic } from "../std/compat.ts";
 import { isJsonObject, isMissingFile } from "../std/stored_files.ts";
 import type { NoteVersion } from "./wire.ts";
 
@@ -151,10 +141,7 @@ export class NotesJournal {
   private put(name: string, text: string | null, author: string): void {
     const before = this.text(name);
     if (text === null) rmSync(this.path(name), { force: true });
-    else {
-      mkdirSync(this.notesDir, { recursive: true });
-      writeFileSync(this.path(name), text, "utf-8");
-    }
+    else writeTextAtomic(this.path(name), text);
     if (text !== before) this.record({ name, by: author, before, after: text });
     this.seen.delete(name);
     this.look(name, author);
@@ -178,9 +165,7 @@ export class NotesJournal {
   }
 
   private rewrite(): void {
-    const temporaryFile = `${this.file}.${randomBytes(4).toString("hex")}.tmp`;
     const lines = [...this.versions.values()].flat().map(toLine);
-    writeFileSync(temporaryFile, lines.join(""), "utf-8");
-    renameSync(temporaryFile, this.file);
+    writeTextAtomic(this.file, lines.join(""));
   }
 }

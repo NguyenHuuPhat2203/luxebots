@@ -558,6 +558,7 @@ export class Routines {
         outputSchema: spec.schema,
         ...ROUTINE_RUN,
         claudeCode: spec.claudeCode,
+        stateless: true,
       }),
     );
     routine.costUsd += result.costUsd;

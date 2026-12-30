@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { AUTO, asEffort, DEFAULT_EFFORT, DEFAULT_MODEL, EFFORTS } from "../../core/domain.ts";
-import type { Chat } from "../../core/wire.ts";
+import type { ChatListing } from "../../core/wire.ts";
 import { COMMANDS } from "../commands/table.ts";
 import { asFormat, FORMATS } from "../export.ts";
 import type { Client, ExportedFile, ExportOptions } from "./client.ts";
@@ -182,13 +182,13 @@ export class OwnCommands {
     this.host.note(`model and effort: ${this.label}`);
   }
 
-  async earlier(): Promise<Chat[]> {
+  async earlier(): Promise<ChatListing[]> {
     return (await this.host.client.chats()).filter(
-      (chat: Chat): boolean => chat.source === "tui" && chat.title !== "",
+      (chat: ChatListing): boolean => chat.source === "tui" && chat.title !== "",
     );
   }
 
-  private chatRow(chat: Chat, index: number): string {
+  private chatRow(chat: ChatListing, index: number): string {
     const mark: string = chat.id === this.host.chat() ? "*" : " ";
     const number: string = String(index + 1).padStart(2);
     const running: string = chat.running ? " · running" : "";
@@ -196,15 +196,15 @@ export class OwnCommands {
   }
 
   private async chats(argument: string | undefined): Promise<void> {
-    const chats: Chat[] = (await this.earlier()).slice(0, LISTED_CHATS);
+    const chats: ChatListing[] = (await this.earlier()).slice(0, LISTED_CHATS);
     if (argument !== undefined) {
-      const chosen: Chat | undefined = chats[Number(argument) - 1];
+      const chosen: ChatListing | undefined = chats[Number(argument) - 1];
       if (chosen === undefined) {
         this.host.screen.error(`error: no chat ${argument}: /chats lists them`);
       } else await this.host.open(chosen.id);
       return;
     }
-    const rows: string[] = chats.map((chat: Chat, index: number): string =>
+    const rows: string[] = chats.map((chat: ChatListing, index: number): string =>
       this.chatRow(chat, index),
     );
     const listed: string[] = rows.length === 0 ? ["  no terminal chat in this folder yet"] : rows;

@@ -32,6 +32,29 @@ export interface FeatureSummary {
 
 export type Approval = "yolo" | "exec" | "always-ask";
 
+export type Mode = "one" | "analysis" | "team";
+
+export type TurnEnding = "done" | "stopped" | "failed";
+
+export type RunState = "running" | TurnEnding;
+
+export type TraceKind =
+  | "delta"
+  | "text"
+  | "tool_use"
+  | "tool_result"
+  | "diff"
+  | "result"
+  | "task"
+  | "rate_limit";
+
+export interface Question {
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly recommended: number;
+  readonly answer?: string;
+}
+
 export interface StatusBody {
   loggedIn: boolean;
   rateLimit: RateLimit | null;
@@ -79,7 +102,7 @@ export interface LuxebotsView {
   url: string;
 }
 
-export interface Chat {
+export interface ChatListing {
   id: string;
   title: string;
   updatedAt: number;
@@ -461,7 +484,7 @@ export type ChannelMessage =
       type: "trace";
       channel: string;
       role: string;
-      kind: "delta" | "text" | "tool_use" | "tool_result" | "diff" | "result" | "task";
+      kind: Exclude<TraceKind, "rate_limit">;
       text: string;
       tool?: string | null;
       input?: TraceInput | null;
@@ -489,7 +512,7 @@ export type ChannelMessage =
       type: "turn";
       channel: string;
       running: boolean;
-      ended?: "done" | "stopped" | "failed";
+      ended?: TurnEnding;
       id?: number;
     }
   | { type: "delivered"; channel: string; client: string; id?: number }
@@ -517,26 +540,34 @@ export type SlipKind = "gate" | "change" | "tool";
 
 export type SlipMessage = Extract<ChannelMessage, { type: "ask" }>;
 
-export type ChangeData = {
+export interface ChangedFile {
+  file: string;
+  removed: number;
+  added: number;
+  endings?: number;
+}
+
+export type ChangeSummary = {
   id: number;
-  files: { file: string; removed: number; added: number; endings?: number }[];
+  files: ChangedFile[];
+  checks: { name: string; ok: boolean | null }[];
   held: string[];
   hints: string[];
-  checks: { name: string; ok: boolean | null }[];
+};
+
+export type ChangeData = ChangeSummary & {
   rounds: number;
   turns: number;
   copy?: CopyView;
 };
 
 export interface ChangeBody {
-  change: {
-    id: number;
-    waiting: boolean;
-    files: { file: string; removed: number; added: number; endings: number; edited: boolean }[];
-    checks: { name: string; ok: boolean | null }[];
-    held: string[];
-    hints: string[];
-  } | null;
+  change:
+    | (Omit<ChangeSummary, "files"> & {
+        waiting: boolean;
+        files: (ChangedFile & { endings: number; edited: boolean })[];
+      })
+    | null;
 }
 
 export interface ChangeDiffBody {
@@ -691,12 +722,7 @@ export interface ForkBody {
 }
 
 export interface SpecData {
-  questions?: {
-    question: string;
-    options: string[];
-    recommended: number;
-    answer?: string;
-  }[];
+  questions?: Question[];
   [other: string]: unknown;
 }
 

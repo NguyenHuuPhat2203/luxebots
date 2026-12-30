@@ -1,4 +1,4 @@
-import type { FeatureSummary, JobMsg, JobView } from "../../src/core/wire.ts";
+import type { FeatureSummary, JobMsg, JobView, RunState } from "../../src/core/wire.ts";
 import { formatDuration, relPath, resultFacts } from "./blocks.ts";
 import { DEVELOPER } from "./chat_list.ts";
 import { minutesSeconds } from "./dock.ts";
@@ -13,7 +13,7 @@ import {
   subagentState,
 } from "./feed.ts";
 import { count, tokens, truncate } from "./format.ts";
-import type { RunState, TraceMessage } from "./types.ts";
+import type { TraceMessage } from "./types.ts";
 
 export type JobKind = "lead" | "agent" | "bash" | "flow" | "check";
 

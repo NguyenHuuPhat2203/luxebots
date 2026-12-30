@@ -5,13 +5,17 @@ import type { SessionStore } from "../brains/sessions.ts";
 import type {
   AgentAssignment,
   BrainRequest,
+  BrainRequestFields,
   BrainResult,
   Changeset,
   FeatureSpec,
   HarnessTool,
   Plan,
+  RequestAccess,
+  RequestHooks,
   ReviewReport,
   SessionFork,
+  StopContext,
   Subagent,
   Toolkit,
   TraceEvent,
@@ -28,7 +32,6 @@ import {
   CODER_ROLES,
   canWriteOrRun,
   DEFAULT_TASK_MODEL,
-  FILE_WRITERS,
   newBrainRequest,
   newChangeset,
   newSandboxPolicy,
@@ -37,13 +40,13 @@ import {
   Role,
   type SandboxPolicy,
   Verifier,
+  writtenPaths,
 } from "../core/domain.ts";
 import { sleep, untilAborted } from "../std/aio.ts";
 import {
+  compactNumber,
   compareCodePoints,
   InvalidValueError,
-  MissingKeyError,
-  pyG,
   readText,
   relativeTo,
   resolveReal,
@@ -116,9 +119,9 @@ const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
 
 function durationWords(seconds: number): string {
-  if (seconds >= SECONDS_PER_HOUR) return `${pyG(seconds / SECONDS_PER_HOUR)} h`;
-  if (seconds >= SECONDS_PER_MINUTE) return `${pyG(seconds / SECONDS_PER_MINUTE)} min`;
-  return `${pyG(seconds)} s`;
+  if (seconds >= SECONDS_PER_HOUR) return `${compactNumber(seconds / SECONDS_PER_HOUR)} h`;
+  if (seconds >= SECONDS_PER_MINUTE) return `${compactNumber(seconds / SECONDS_PER_MINUTE)} min`;
+  return `${compactNumber(seconds)} s`;
 }
 
 export const SPEND_LIMITS = {
@@ -150,7 +153,7 @@ export interface AgentOptions {
   confined?: boolean;
   isolated?: boolean;
   denied?: readonly string[];
-  web?: BrainRequest["web"];
+  web?: RequestHooks["web"];
   cacheTtl?: CacheTtl | null;
   hooks?: RunHooks;
   copy?: SessionFork | null;
@@ -162,7 +165,7 @@ export interface AgentOptions {
 
 export type RunHooks = Partial<
   Pick<
-    BrainRequest,
+    BrainRequestFields,
     | "steers"
     | "onDelivered"
     | "onControl"
@@ -286,12 +289,19 @@ class IdleClock {
   }
 
   lend(request: BrainRequest): BrainRequest {
-    const { beforeStop, canUseTool, web } = request;
+    const { canUseTool } = request.access;
+    const { beforeStop, web } = request.hooks;
     return {
       ...request,
-      ...(beforeStop !== null && { beforeStop: this.paused(beforeStop) }),
-      ...(canUseTool !== null && { canUseTool: this.held(canUseTool) }),
-      ...(web !== null && { web: { ...web, before: this.held(web.before) } }),
+      access: {
+        ...request.access,
+        ...(canUseTool !== null && { canUseTool: this.held(canUseTool) }),
+      },
+      hooks: {
+        ...request.hooks,
+        ...(beforeStop !== null && { beforeStop: this.paused(beforeStop) }),
+        ...(web !== null && { web: { ...web, before: this.held(web.before) } }),
+      },
     };
   }
 
@@ -309,12 +319,12 @@ class IdleClock {
   }
 
   private paused(
-    check: NonNullable<BrainRequest["beforeStop"]>,
-  ): NonNullable<BrainRequest["beforeStop"]> {
-    return async (edited: boolean, said?: string): Promise<string | null> => {
+    check: NonNullable<RequestHooks["beforeStop"]>,
+  ): NonNullable<RequestHooks["beforeStop"]> {
+    return async (context: StopContext): Promise<string | null> => {
       this.isChecking = true;
       try {
-        return await check(edited, said);
+        return await check(context);
       } finally {
         this.isChecking = false;
         this.lastSignAt = this.limits.now();
@@ -348,11 +358,12 @@ export abstract class Agent<T> {
   protected readonly outputSchema: Record<string, unknown> | null = null;
   protected readonly stateless: boolean = false;
   protected readonly claudeCode: boolean = true;
+  protected readonly liveText: boolean = true;
   private readonly equipment: Equipment;
   private readonly restrictions: Restrictions;
   private readonly limits: Limits;
   private readonly afterEdits: readonly string[];
-  private readonly web: BrainRequest["web"];
+  private readonly web: RequestHooks["web"];
   private readonly cacheTtl: CacheTtl | null;
   private readonly hooks: RunHooks;
   private readonly copy: SessionFork | null;
@@ -453,6 +464,8 @@ export abstract class Agent<T> {
       claudeCode: this.claudeCode,
       trusted: !this.restrictions.ignoresRepoSettings,
       cacheTtl: this.cacheTtl,
+      stateless: this.stateless,
+      liveText: this.liveText,
       readRoot: this.restrictions.confined ? task.cwd : null,
       web: this.web,
       ...this.hooks,
@@ -460,7 +473,7 @@ export abstract class Agent<T> {
     });
   }
 
-  private mcpAccess(): BrainRequest["mcp"] {
+  private mcpAccess(): RequestAccess["mcp"] {
     if (!this.claudeCode || this.restrictions.isGuest) return null;
     return {
       role: this.role ?? this.name,
@@ -590,29 +603,6 @@ class BusinessAnalystAgent extends Agent<FeatureSpec> {
       questions: recordListAt(spec, "questions").map(questionOf),
     };
   }
-}
-
-const PATCHED = /^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$/gm;
-const PATH_ARGUMENTS: readonly string[] = ["file_path", "filePath", "notebook_path"];
-
-function patchedPaths(input: unknown): string[] {
-  const patch = input === undefined ? "" : String(input);
-  return [...patch.matchAll(PATCHED)].map((found) => found[1]);
-}
-
-function replacementPaths(replacements: unknown): unknown[] {
-  if (!Array.isArray(replacements)) return [];
-  return replacements.map((replacement: unknown) => {
-    const isRecord = typeof replacement === "object" && replacement !== null;
-    return isRecord && "filePath" in replacement ? replacement.filePath : undefined;
-  });
-}
-
-function writtenPaths(tool: string, args: Record<string, unknown>): string[] {
-  if (!FILE_WRITERS.has(tool)) return [];
-  if (tool === "apply_patch") return patchedPaths(args.input);
-  const paths = [...PATH_ARGUMENTS.map((key) => args[key]), ...replacementPaths(args.replacements)];
-  return paths.filter((named): named is string => typeof named === "string" && named !== "");
 }
 
 const CODER_TOOLS: readonly string[] = WRITE_TOOLS;
@@ -841,6 +831,6 @@ export function agentFor(
   sessions: SessionStore,
   options: AgentOptions = {},
 ): Agent<FlowOutput> {
-  if (role === Role.ROUTER) throw new MissingKeyError(`'${role}'`);
+  if (role === Role.ROUTER) throw new InvalidValueError(`no agent works a feature as ${role}`);
   return AGENT_BY_ROLE[role]({ brain, sessions, role, options });
 }

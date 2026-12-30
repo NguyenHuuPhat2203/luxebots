@@ -12,7 +12,6 @@ import {
   Role,
   type TraceEvent,
 } from "../core/domain.ts";
-import { redactTokens } from "../core/flow.ts";
 import { projectDir } from "../core/home.ts";
 import type { Settings } from "../core/settings.ts";
 import { oneLine } from "../orchestrator/slips.ts";
@@ -29,6 +28,7 @@ import { isAbort, type Slots } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 import { decimals, errorText } from "../std/compat.ts";
 import { runToEnd } from "../std/proc.ts";
+import { redactTokens } from "../std/redact.ts";
 import type { Approvals } from "./approvals.ts";
 
 export const DEFAULT_MAX = 10;

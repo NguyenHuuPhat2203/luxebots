@@ -22,7 +22,7 @@ import { Originals } from "../chat/originals.ts";
 import { Rewinds } from "../chat/rewinds.ts";
 import type { Seat } from "../chat/seats.ts";
 import { Steering } from "../chat/steering.ts";
-import type { TurnEnding, TurnEvent } from "../chat/turns.ts";
+import type { TurnEvent } from "../chat/turns.ts";
 import { Watchdog } from "../chat/watchdog.ts";
 import { type Attachment, PDF, type Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
@@ -40,6 +40,7 @@ import type {
   LuxebotsView,
   PdfSpot,
   SlipMessage,
+  TurnEnding,
   WatchSeverity,
 } from "../core/wire.ts";
 import type { Inbox } from "../mail/inbox.ts";
@@ -537,7 +538,8 @@ interface Base {
 export function shapedBy(provider: Brain, trust: Trust): Brain {
   return new Shaped(
     provider,
-    (request) => (trust.isTrusted ? request : { ...request, trusted: false }),
+    (request) =>
+      trust.isTrusted ? request : { ...request, access: { ...request.access, trusted: false } },
     (error) => {
       if (error.reason === "over_budget") {
         const how: string = "it opens again tomorrow, or when /settings daily is raised";
