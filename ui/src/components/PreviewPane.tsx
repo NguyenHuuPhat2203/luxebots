@@ -1,55 +1,75 @@
-import { type FormEvent, useState } from "react";
-import { address } from "../preview_address";
+import { type ChangeEvent, type FormEvent, type ReactNode, useState } from "react";
+import { address } from "../preview_address.ts";
 import "../styles/preview.css";
 
-/** A web page in the middle column where luxebots itself runs in a browser (the desktop app has a browser of its own there, `BrowserPane`): the app
- *  the developer builds, running on this machine, in a frame. The address is typed (Enter loads
- *  it) and only an app on this machine loads (`address`); Reload loads the
- *  frame again, and the address opens in a tab of the browser for what a frame cannot show. */
-export default function PreviewPane(p: { url: string; onMoved: (to: { url: string }) => void }) {
-  const { url } = p;
-  const own = location.origin;
+type PreviewPaneProps = {
+  url: string;
+  onMoved: (moved: { url: string }) => void;
+};
+
+type AddressBarProps = PreviewPaneProps & {
+  addressError: string;
+  setAddressError: (error: string) => void;
+  onReload: () => void;
+};
+
+function AddressBar(props: AddressBarProps): ReactNode {
+  const { url, onMoved, addressError, setAddressError, onReload } = props;
   const [text, setText] = useState(url);
-  const [why, setWhy] = useState("");
-  const [round, setRound] = useState(0); // a new frame each time the same address is loaded again
-
-  const load = (e: FormEvent) => {
-    e.preventDefault();
-    const a = address(text, own);
-    if (!a.ok) return setWhy(a.why);
-    setWhy("");
-    setText(a.url);
-    p.onMoved({ url: a.url });
-    setRound((n) => n + 1);
+  const appOrigin = location.origin;
+  const load = (event: FormEvent): void => {
+    event.preventDefault();
+    const checked = address(text, appOrigin);
+    if (!checked.ok) {
+      setAddressError(checked.why);
+      return;
+    }
+    setAddressError("");
+    setText(checked.url);
+    onMoved({ url: checked.url });
+    onReload();
   };
+  return (
+    <form className="pv-bar" onSubmit={load}>
+      <input
+        type="text"
+        aria-label="Address of the app"
+        aria-invalid={addressError !== ""}
+        aria-describedby={addressError === "" ? undefined : "pv-why"}
+        placeholder="Address, for example localhost:5173"
+        inputMode="url"
+        autoComplete="off"
+        spellCheck={false}
+        value={text}
+        onChange={(event: ChangeEvent<HTMLInputElement>): void => setText(event.target.value)}
+      />
+      <button type="button" disabled={url === ""} onClick={onReload}>
+        Reload
+      </button>
+      {url !== "" && (
+        <a className="pv-open" href={url} target="_blank" rel="noopener noreferrer">
+          Open in a tab
+        </a>
+      )}
+    </form>
+  );
+}
 
+export default function PreviewPane({ url, onMoved }: PreviewPaneProps): ReactNode {
+  const [addressError, setAddressError] = useState("");
+  const [reloadCount, setReloadCount] = useState(0);
   return (
     <div className="preview">
-      <form className="pv-bar" onSubmit={load}>
-        <input
-          type="text"
-          aria-label="Address of the app"
-          aria-invalid={why !== ""}
-          aria-describedby={why === "" ? undefined : "pv-why"}
-          placeholder="Address, for example localhost:5173"
-          inputMode="url"
-          autoComplete="off"
-          spellCheck={false}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-        <button type="button" disabled={url === ""} onClick={() => setRound((n) => n + 1)}>
-          Reload
-        </button>
-        {url !== "" && (
-          <a className="pv-open" href={url} target="_blank" rel="noopener noreferrer">
-            Open in a tab
-          </a>
-        )}
-      </form>
-      {why !== "" && (
+      <AddressBar
+        url={url}
+        onMoved={onMoved}
+        addressError={addressError}
+        setAddressError={setAddressError}
+        onReload={(): void => setReloadCount((count: number): number => count + 1)}
+      />
+      {addressError !== "" && (
         <p id="pv-why" className="pv-why" role="alert">
-          {why}
+          {addressError}
         </p>
       )}
       {url === "" ? (
@@ -59,7 +79,7 @@ export default function PreviewPane(p: { url: string; onMoved: (to: { url: strin
         </p>
       ) : (
         <iframe
-          key={round}
+          key={reloadCount}
           title={`Preview of ${url}`}
           src={url}
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
