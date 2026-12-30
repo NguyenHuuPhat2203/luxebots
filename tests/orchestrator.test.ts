@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { AgentError } from "../src/agents/agents.ts";
@@ -19,6 +19,7 @@ import {
   Role,
   type TraceListener,
 } from "../src/core/domain.ts";
+import { projectDir } from "../src/core/home.ts";
 import { Settings } from "../src/core/settings.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
@@ -27,6 +28,7 @@ import {
   type Decision,
   EventKind,
   Feature,
+  type Event as FeatureEvent,
   type FinishedRun,
   Gate,
   inFlight,
@@ -72,15 +74,14 @@ function finished(
   output: Record<string, unknown>,
   taskId: string | null = null,
   cost = 1.0,
-) {
+): FeatureEvent {
   return newEvent(fid, EventKind.AGENT_FINISHED, { role, taskId, output, costUsd: cost });
 }
 
-function approved(fid: string, gate: Gate, taskId: string | null = null) {
+function approved(fid: string, gate: Gate, taskId: string | null = null): FeatureEvent {
   return newEvent(fid, EventKind.APPROVED, { gate, taskId });
 }
 
-/** Reports a quota hit on its first run, as the Claude brain does when the SDK says so. */
 class QuotaHit extends FakeBrain {
   private hit = false;
 
@@ -91,7 +92,7 @@ class QuotaHit extends FakeBrain {
   ): Promise<BrainResult> {
     if (!this.hit) {
       this.hit = true;
-      const resetsAt = Date.now() / 1000 + 3600; // far enough that no load can pass it
+      const resetsAt = Date.now() / 1000 + 3600;
       const input = { status: "rejected" as const, type: "five_hour", resetsAt: resetsAt };
       trace?.(newTraceEvent({ kind: "rate_limit", text: "", input }));
     }
@@ -100,7 +101,6 @@ class QuotaHit extends FakeBrain {
 }
 
 test("test_service_runs_agents_and_replays_from_store", async () => {
-  // Bypass mode: BA → plan → one SE task; humans only approve the change.
   const tmp = tmpDir();
   const brain = new QuotaHit(
     result(SPEC, { sessionId: "s-ba", costUsd: 0.1 }),
@@ -120,10 +120,9 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
     {
       [Role.SOFTWARE_ENGINEER]: tmp,
     },
-    { ...lobbyDeps(), meter, sleep: noWait }, // the reset is an hour away: the wait is skipped, not slept
+    { ...lobbyDeps(), meter, sleep: noWait },
   );
 
-  // Quota hit (the BA's run reports it): the plan waits for the reset instead of burning a retry.
   const req = { request: "r", bypass: true, model: "claude-opus-5-5", effort: "high" as const };
   await orch.handle(newEvent("F5", EventKind.REQUESTED, req));
   await orch.waitIdle();
@@ -132,7 +131,6 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
   await orch.handle(approved("F5", Gate.CHANGE, "api"));
   await orch.waitIdle();
 
-  // staging comes up once the change is approved, and the reviews follow it
   const kinds = store.load("F5").map((e) => e.kind);
   assert.equal(kinds.filter((k) => k === EventKind.STAGING_READY).length, 1);
   assert.ok(kinds.indexOf(EventKind.STAGING_READY) > kinds.indexOf(EventKind.APPROVED));
@@ -164,14 +162,12 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
 
     await orch.handle(newEvent("F6", EventKind.REQUESTED, { request: "r" }));
     await orch.waitIdle();
-    // BA: fail → retry → spec ok → gate 1.
     assert.deepEqual(human.asked, [["F6", Gate.SPEC, null]]);
     assert.ok(
       human.notices[0][1].startsWith(
         "business-analyst failed (business-analyst: rate limited); retry 1/1",
       ),
     );
-    // Plan: fail, retry, fail → HALTED.
     await orch.handle(approved("F6", Gate.SPEC));
     await orch.waitIdle();
 
@@ -179,19 +175,15 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     assert.equal(brain.requests.length, 4);
   }
   {
-    /**
-     * The log shows what was started and never answered. Of two coders running together
-     * only the one that was cut off runs again, and is told so; a feature waiting at a gate
-     * or halted has nothing to pick up.
-     */
     const tmp = tmpDir();
     const events = [
       newEvent("F20", EventKind.REQUESTED, { request: "r", bypass: true }),
       finished("F20", Role.BUSINESS_ANALYST, SPEC),
-      finished("F20", Role.TECH_LEAD, { tasks: PLAN.tasks.slice(0, 2) }), // api + model start
-      finished("F20", Role.SOFTWARE_ENGINEER, CHANGE, "api"), // model was still running
+      finished("F20", Role.TECH_LEAD, { tasks: PLAN.tasks.slice(0, 2) }),
+      finished("F20", Role.SOFTWARE_ENGINEER, CHANGE, "api"),
     ];
-    const left = (log: typeof events) => inFlight(Feature.replay("F20", log));
+    const left = (log: typeof events): ReturnType<typeof inFlight> =>
+      inFlight(Feature.replay("F20", log));
     assert.deepEqual(left(events.slice(0, 1)), [new RunAgent(Role.BUSINESS_ANALYST, "r")]);
     assert.deepEqual(
       left(events).map((a) => (a as RunAgent).taskId),
@@ -201,9 +193,9 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     assert.deepEqual(left([...events, failed]), []);
 
     const store = new EventStore(path.join(tmp, "events.db"));
-    for (const e of events) store.append(e);
+    for (const event of events) store.append(event);
     store.append(newEvent("F21", EventKind.REQUESTED, { request: "r" }));
-    store.append(finished("F21", Role.BUSINESS_ANALYST, SPEC)); // waits at its spec gate
+    store.append(finished("F21", Role.BUSINESS_ANALYST, SPEC));
     const brain = new FakeBrain(result(CHANGE, { sessionId: "s-ai", costUsd: 0.1 }));
     const human = new FakeChatHumans();
     const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
@@ -217,9 +209,9 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     );
 
     assert.equal(await orch.resume(), 1);
-    assert.equal(await orch.resume(), 0); // it is running again: not started twice
+    assert.equal(await orch.resume(), 0);
     await orch.waitIdle();
-    assert.equal(await orch.resume(), 0); // and now waits at its gate
+    assert.equal(await orch.resume(), 0);
 
     assert.equal(brain.requests.length, 1);
     const asked = brain.requests[0];
@@ -233,7 +225,7 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
   }
 });
 
-function usage(read: number, write: number, held: number) {
+function usage(read: number, write: number, held: number): FinishedRun["usage"] {
   return {
     input: 100,
     cacheRead: read,
@@ -266,7 +258,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
 
   await orch.handle(newEvent("F30", EventKind.REQUESTED, { request: "r" }));
   await orch.waitIdle();
-  settings.set("business-analyst", "opus"); // the next run comes back on another model
+  settings.set("business-analyst", "opus");
   await orch.decide("F30", false, { reason: "shorter" });
   await orch.waitIdle();
 
@@ -274,19 +266,18 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
   assert.ok(
     first.instruction.includes("The repository's files") && first.instruction.includes("app.py"),
   );
-  assert.ok(!again.instruction.includes("The repository's files")); // its session has seen them
+  assert.ok(!again.instruction.includes("The repository's files"));
   assert.ok(first.cacheTtl === "1h" && again.cacheTtl === "1h");
-  const f = orch.feature("F30");
+  const feature = orch.feature("F30");
   assert.deepEqual(
-    f.runs.map((r) => r.resumed),
+    feature.runs.map((r) => r.resumed),
     [false, true],
   );
-  assert.deepEqual(f.runs[0].usage, used);
-  assert.deepEqual(f.runs[1].changed, ["model (sonnet → opus)"]);
+  assert.deepEqual(feature.runs[0].usage, used);
+  assert.deepEqual(feature.runs[1].changed, ["model (sonnet → opus)"]);
   assert.ok(human.notices.some(([, t]) => t.includes("read again without the prompt cache")));
-  // The state is kept between events, and a log written by someone else is still seen.
-  assert.equal(orch.feature("F30"), f);
-  assert.ok(f instanceof Feature);
+  assert.equal(orch.feature("F30"), feature);
+  assert.ok(feature instanceof Feature);
   store.append(
     newEvent("F30", EventKind.AGENT_FAILED, { role: Role.AI_ENGINEER, reason: "elsewhere" }),
   );
@@ -295,7 +286,6 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
 
 test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_over_and_context_commands_keep_its_cost", async () => {
   {
-    /** A brain that never answers until its run is aborted (FakeBrain ignores the signal). */
     class Hanging extends FakeBrain {
       started = 0;
       stopped = 0;
@@ -334,8 +324,8 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
     assert.equal(await orch.restart(fid), true);
     await orch.waitIdle();
 
-    assert.equal(brain.stopped, 1); // the old run was stopped, not left to finish later
-    assert.equal(brain.started, 2); // and the feature began again from its request
+    assert.equal(brain.stopped, 1);
+    assert.equal(brain.started, 2);
     assert.deepEqual(human.asked, [[fid, Gate.SPEC, null]]);
     assert.equal(orch.feature(fid).state, State.SPEC_GATE);
     assert.ok(!human.notices.some(([, t]) => t.includes("failed")));
@@ -361,7 +351,6 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
       orch.feature("F8").costUsd === 0.3 && sessions.get("F8", Role.BUSINESS_ANALYST) === "s-ba",
     );
 
-    // compact: a "/compact" turn on the live session, session id refreshed, cost noted
     assert.deepEqual(ctx.compact("F8"), [Role.BUSINESS_ANALYST]);
     await orch.waitIdle();
     assert.equal(brain.requests.at(-1)?.instruction, "/compact");
@@ -371,27 +360,26 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
         human.notices.at(-1)?.[1].includes("compacted"),
     );
 
-    // new: sessions gone, history and cost stay
     assert.deepEqual(ctx.new("F8"), [Role.BUSINESS_ANALYST]);
     assert.ok(sessions.get("F8", Role.BUSINESS_ANALYST) === null && log.load("F8").length > 0);
     assert.equal(orch.feature("F8").costUsd, 0.3);
 
-    // clear: history gone too, cost stays
     ctx.clear("F8");
     assert.ok(log.load("F8").length === 0 && orch.feature("F8").costUsd === 0.3);
 
-    // delete: events gone, restarted in place from the original request → cost from 0
     assert.equal(await orch.restart("F8"), true);
     await orch.waitIdle();
-    const f = orch.feature("F8");
-    assert.ok(f.request === "r" && f.costUsd === 0.2 && f.state === State.SPEC_GATE);
+    const feature = orch.feature("F8");
+    assert.ok(
+      feature.request === "r" && feature.costUsd === 0.2 && feature.state === State.SPEC_GATE,
+    );
     assert.equal(await orch.restart("nope"), false);
   }
 });
 
 test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whether_an_hour_long_cache_would_pay", () => {
   {
-    const d = (
+    const decisionOf = (
       gate: Gate,
       ok: boolean,
       task: string | null = null,
@@ -399,15 +387,15 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
       role?: Role,
     ): Decision => ({ gate, taskId: task, approved: ok, reason: "", by, ...(role && { role }) });
     const answers = [
-      d("spec", false),
-      d("spec", true),
-      d("plan", true),
-      d("change", true, "api", "human", Role.SOFTWARE_ENGINEER),
-      d("change", true, "fix1-software-engineer", "checks"),
-      d("bugs", true),
-      d("done", true),
+      decisionOf("spec", false),
+      decisionOf("spec", true),
+      decisionOf("plan", true),
+      decisionOf("change", true, "api", "human", Role.SOFTWARE_ENGINEER),
+      decisionOf("change", true, "fix1-software-engineer", "checks"),
+      decisionOf("bugs", true),
+      decisionOf("done", true),
     ];
-    const a = new Feature("a", {
+    const deployed = new Feature("a", {
       state: State.DEPLOYED,
       costUsd: 0.4,
       fixRound: 1,
@@ -415,15 +403,15 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
       planned: planFromDict(PLAN),
       checkFailed: ["tests", "tests"],
     });
-    const b = new Feature("b", {
+    const planning = new Feature("b", {
       state: State.PLANNING,
       costUsd: 0.1,
-      decisions: [d("spec", true)],
+      decisions: [decisionOf("spec", true)],
     });
     const wednesday = Math.trunc(new Date(2026, 10, 4, 12, 0, 0).getTime() / 1000);
     const later = wednesday + 7 * 86400;
     const text = scorecard(
-      [a, b],
+      [deployed, planning],
       new Map([
         ["a", [wednesday, wednesday + 1800]],
         ["b", [later, later]],
@@ -431,10 +419,10 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
     );
     for (const line of [
       "stats: 2 features: 1 deployed, 0 halted, 1 open · $0.50",
-      "- spec · business-analyst: 1/2 (50%)", // the second answer to a's spec does not count
+      "- spec · business-analyst: 1/2 (50%)",
       "- change · software-engineer: 1/1 (100%)",
       "Gates that passed without a human: 1 by checks",
-      "Cost per approved change: $0.25 (2 approved, 0 sent back)", // all of $0.50 over 2
+      "Cost per approved change: $0.25 (2 approved, 0 sent back)",
       "A deployed feature: $0.40, 1.0 fix rounds, 30 min from request to deploy (median)",
       "Checks that failed on a coder's change: tests 2x",
       "- 2026-11-02: 1 started, 1 deployed, 80% signed first time, $0.40 each",
@@ -461,29 +449,26 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
       tools: [],
       changed: [],
     });
-    const f = new Feature("a", { state: State.SPEC_GATE });
-    f.runs = [
+    const resumedFeature = new Feature("a", { state: State.SPEC_GATE });
+    resumedFeature.runs = [
       run("business-analyst", 0, 100, false, usage(0, 10_000, 10_000)),
-      // back 20 minutes later: the 5-minute cache is gone, the whole session written again
       run("business-analyst", 1300, 1400, true, usage(30_000, 10_500, 11_000)),
     ];
-    const text = scorecard([f], new Map([["a", [0, 1400]]]));
+    const text = scorecard([resumedFeature], new Map([["a", [0, 1400]]]));
     assert.ok(text.includes("Prompt cache (2 agent runs): 59% of their input was read from it"));
     assert.ok(
       text.includes("Resumed sessions: 1; 1 found their cache expired and wrote 10k tokens"),
     );
-    // 10k read instead of rewritten saves 11.5k; 20.5k written at the dearer rate costs 15.4k
     assert.ok(
       text.includes("`/settings cache 1h` would have cost about 4k input-token equivalents"),
     );
-    // It pays once a session keeps coming back: two cold returns save 23k against 22.5k.
-    f.runs = [
+    resumedFeature.runs = [
       run("business-analyst", 0, 100, false, usage(0, 10_000, 10_000)),
       run("business-analyst", 1300, 1400, true, usage(0, 10_000, 10_000)),
       run("business-analyst", 2700, 2800, true, usage(0, 10_000, 10_000)),
     ];
     assert.ok(
-      scorecard([f], new Map([["a", [0, 2800]]])).includes(
+      scorecard([resumedFeature], new Map([["a", [0, 2800]]])).includes(
         "would have saved about 500 input-token",
       ),
     );
@@ -493,7 +478,6 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
 test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", async () => {
   const tmp = tmpDir();
 
-  /** Works for `beats` steps (a sign of work every 20 ms), then answers or hangs. */
   class Slow extends FakeBrain {
     private readonly beats: number;
     private readonly hang: boolean;
@@ -513,7 +497,7 @@ test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", asy
         await sleep(20, signal);
         trace?.(newTraceEvent({ kind: "delta", text: "x" }));
       }
-      if (this.hang) await new Latch().wait(signal); // a stuck tool: nothing ever comes again
+      if (this.hang) await new Latch().wait(signal);
       return super.run(request, trace);
     }
   }
@@ -527,14 +511,31 @@ test("test_a_run_is_stopped_once_it_shows_no_sign_of_work_or_runs_too_long", asy
     return (await dev.run(newAgentTask({ channel: "web:1", instruction: "go", cwd: tmp }))).output;
   }
 
-  // a beat is 20 ms against an idle limit of 0.5 s: a busy machine cannot make steady work look idle
-  assert.equal(await run(new Slow(15), 0.5, 5), "done"); // 0.3 s of steady work is not idle
+  assert.equal(await run(new Slow(15), 0.5, 5), "done");
   await assert.rejects(
     run(new Slow(2, true), 0.5, 5),
     (e) => e instanceof AgentError && /no sign of work for 0\.5 s: stopped/.test(e.message),
   );
   await assert.rejects(
-    run(new Slow(1000), 0.5, 0.5), // beats never stop, so only the total limit can stop it
+    run(new Slow(1000), 0.5, 0.5),
     (e) => e instanceof AgentError && /still running after 0\.5 s: stopped/.test(e.message),
   );
+});
+
+test("test_a_repo_bot_whose_file_is_torn_stays_off_and_is_written_anew_when_turned_on", async () => {
+  const repo = tmpDir();
+  const file = path.join(projectDir(repo), "bot.json");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, '{"on": tr', "utf-8");
+  const orch = new Orchestrator(
+    new EventStore(),
+    new FakeBrain(),
+    new InMemorySessionStore(),
+    new FakeChatHumans(),
+    { [Role.TECH_LEAD]: repo },
+    lobbyDeps(),
+  );
+  assert.equal(orch.bot.on(), false);
+  await orch.bot.setOn(true);
+  assert.equal(JSON.parse(readFileSync(file, "utf-8")).on, true);
 });
