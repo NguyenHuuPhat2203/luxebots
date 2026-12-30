@@ -1,245 +1,111 @@
 import * as THREE from "three";
-import { drawIcon } from "./badge";
-import type { Icon } from "./director";
-import { lookFor } from "./colors";
-import type { Kit, P } from "./world";
+import { drawIcon } from "./badge.ts";
+import {
+  type Canvas2D,
+  createCanvas,
+  drawPill,
+  drawSpeechBubble,
+  INK,
+  type PlaceLabel,
+  truncate,
+} from "./canvas.ts";
+import { buildChibiBody, type ChibiBody } from "./chibi_body.ts";
+import {
+  JOINTS,
+  type Limbs,
+  type Pose,
+  restingLimbs,
+  SEATED_LIFT,
+  writeTargetLimbs,
+} from "./chibi_poses.ts";
+import { lookFor } from "./colors.ts";
+import type { Icon } from "./director.ts";
+import type { FloorPoint } from "./floor_plan.ts";
+import type { Kit } from "./kit.ts";
 
-export type Pose =
-  | "idle"
-  | "walk"
-  | "sit"
-  | "read"
-  | "write"
-  | "type"
-  | "hold"
-  | "pick"
-  | "nod"
-  | "shrug";
-type C = CanvasRenderingContext2D;
+export type ChibiOptions = {
+  readonly kit: Kit;
+  readonly name: string;
+  readonly color: string;
+  readonly scale: number;
+  readonly reducedMotion: boolean;
+  readonly isSeated: boolean;
+};
 
-const INK = "#27323f",
-  PANTS = "#3f4d62",
-  FONT = "'Be Vietnam Pro', system-ui, sans-serif";
-const SIT = 0.2; // a seated figure's hips rest this much higher than a standing one's
-const TALL = 1.95; // where the labels start, above the feet
-const NECK = 0.95,
-  FACE = 0.36; // the head turns at the neck; its centre is `FACE` above
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+export type LabelAnchor = {
+  readonly x: number;
+  readonly y: number;
+  readonly pixelsPerUnit: number;
+};
 
-export function plate(c: C, x: number, y: number, w: number, h: number, r: number, fill: string) {
-  c.fillStyle = fill;
-  c.beginPath();
-  c.roundRect(x, y, w, h, r);
-  c.fill();
-}
+const WALK_SPEED_PER_SECOND = 2.4;
+const EASING_PER_SECOND = 12;
+const VISIBLE_CHANGE = 1e-4;
+const LABEL_BASE_Y = 1.95;
+const BLINK_PERIOD_SECONDS = 3.6;
+const BLINK_SECONDS = 0.12;
+const BUBBLE_SECONDS = 4;
+const FADE_SECONDS = 0.8;
+const MAX_BUBBLE_LENGTH = 30;
+const MAX_NAME_LENGTH = 18;
+const MAX_LABEL_LENGTH = 31;
+const STATUS_CANVAS_PX = 96;
+const STATUS_MARK_PX = 22;
+const SITTING_POSES: ReadonlySet<Pose> = new Set(["sit", "read", "write", "type"]);
 
-/** Where a label of that size may go: its bottom edge, moved up past the labels already placed this frame. */
-type Free = (left: number, bottom: number, w: number, h: number) => number;
-
-/** Rounded label centred on `x` with its bottom at `y` or above (CSS pixels); returns the y above it. */
-function pill(
-  c: C,
-  free: Free,
-  x: number,
-  y: number,
-  text: string,
-  size: number,
-  ink: string,
-  dot?: string,
-) {
-  c.font = `500 ${size}px ${FONT}`;
-  const pad = 7,
-    lead = dot ? 11 : 0,
-    w = c.measureText(text).width + pad * 2 + lead,
-    h = size + 7;
-  y = free(x - w / 2, y, w, h);
-  c.shadowColor = "rgba(30,50,70,.22)";
-  c.shadowBlur = 5;
-  c.shadowOffsetY = 1;
-  plate(c, x - w / 2, y - h, w, h, h / 2, "rgba(255,255,255,.94)");
-  c.shadowColor = "transparent";
-  if (dot) {
-    c.fillStyle = dot;
-    c.beginPath();
-    c.arc(x - w / 2 + pad + 3, y - h / 2, 3.5, 0, Math.PI * 2);
-    c.fill();
-  }
-  c.fillStyle = ink;
-  c.textAlign = "left";
-  c.textBaseline = "middle";
-  c.fillText(text, x - w / 2 + pad + lead, y - h / 2 + 0.5);
-  return y - h - 3;
-}
-
-/** A chibi made of soft shapes: a big round head on a small body in the role's colour, facing +z.
- *  `group` holds position and heading (the stage walks it); inside, the limbs ease toward the pose.
- *  The name tag, activity line, marker and speech bubble are drawn over the scene by `overlay`. */
 export class Chibi {
-  readonly group = new THREE.Group();
+  readonly group: THREE.Group = new THREE.Group();
   pose: Pose = "idle";
-  private readonly speed = 2.4;
-  tagged = true; // false: a neighbour in the same row already carries this name
-  grow = 1; // the stage shrinks a visitor where the lift-hut walk ends
-  yaw = 0; // the heading it turns toward
-  private t = 0;
-  private path: P[] = [];
-  private readonly rig = new THREE.Group(); // everything above the ground: lifts when seated, bobs when walking
-  private readonly head = new THREE.Group();
-  private readonly arms: THREE.Group[];
-  private readonly legs: THREE.Group[];
-  private readonly eyes: THREE.Mesh[];
-  private readonly eyeY: number; // the eyes' open height (they close to blink)
-  private readonly book = new THREE.Group();
-  private readonly paper = new THREE.Group();
-  private readonly cur = new Array<number>(11).fill(0); // see `aim`
+  isTagged: boolean = true;
+  grow: number = 1;
+  yaw: number = 0;
+  private elapsedSeconds: number = 0;
+  private path: FloorPoint[] = [];
+  private readonly rig: THREE.Group = new THREE.Group();
+  private readonly body: ChibiBody;
+  private readonly openEyeHeight: number;
+  private readonly limbs: Limbs = restingLimbs();
+  private readonly targetLimbs: Limbs = restingLimbs();
   private bubble: string | null = null;
-  private bubbleUntil = 0;
-  private readonly statusCanvas = document.createElement("canvas");
+  private bubbleUntil: number = 0;
+  private readonly statusCanvas: HTMLCanvasElement = createCanvas(
+    STATUS_CANVAS_PX,
+    STATUS_CANVAS_PX,
+  );
   private statusIcon: Icon | null = null;
-  private statusReady = false;
-  private statusUntil = Infinity;
+  private isStatusDrawn: boolean = false;
+  private statusUntil: number = Number.POSITIVE_INFINITY;
   private label: string | null = null;
-  private labelUntil = Infinity;
+  private labelUntil: number = Number.POSITIVE_INFINITY;
+  private shownPose: Pose | null = null;
+  private hasVisibleChange: boolean = true;
+  private readonly name: string;
+  private readonly color: string;
+  private readonly scale: number;
+  private readonly reducedMotion: boolean;
+  private readonly isSeated: boolean;
 
-  /** `still` = prefers-reduced-motion: walks are jumps, poses are still frames, no bobbing/fades; the scene still updates.
-   *  `seated` false: a visitor who reads/types standing beside a desk. */
-  constructor(
-    kit: Kit,
-    private readonly name: string,
-    private readonly color: string,
-    private readonly size = 1,
-    readonly still = false,
-    readonly seated = true,
-  ) {
-    this.statusCanvas.width = this.statusCanvas.height = 96;
-    const look = lookFor(name),
-      { skin, hair, style } = look,
-      robot = style === "robot";
-    const g = this.rig,
-      head = this.head,
-      y = FACE;
-    this.group.add(g);
-
-    this.legs = [-1, 1].map((s) => {
-      const leg = new THREE.Group();
-      leg.position.set(s * 0.11, 0.4, 0);
-      kit.pill(leg, 0.088, 0.36, [0, -0.19, 0], robot ? "#b9c3ce" : PANTS);
-      kit.ball(leg, 0.1, [0, -0.34, 0.035], robot ? "#8d99a6" : INK, [1, 0.6, 1.4]);
-      return leg;
-    });
-    this.arms = [-1, 1].map((s) => {
-      const arm = new THREE.Group();
-      arm.position.set(s * 0.27, 0.86, 0);
-      kit.pill(arm, 0.075, 0.34, [0, -0.13, 0], robot ? "#cfd8e1" : color);
-      kit.ball(arm, 0.085, [0, -0.32, 0], skin);
-      return arm;
-    });
-    if (robot) {
-      kit.box(g, [0.5, 0.54, 0.4], [0, 0.66, 0], "#e3e9ef", 0.15);
-      kit.box(g, [0.26, 0.17, 0.04], [0, 0.72, 0.2], color, 0.02);
-    } else kit.pill(g, 0.23, 0.6, [0, 0.66, 0], color).scale.z = 0.86;
-    head.position.y = NECK;
-    g.add(...this.legs, ...this.arms, head);
-
-    if (robot) {
-      kit.box(head, [0.8, 0.68, 0.7], [0, y, 0], skin, 0.24);
-      kit.box(head, [0.62, 0.36, 0.08], [0, y + 0.01, 0.325], INK, 0.04);
-      this.eyes = [-1, 1].map((s) =>
-        kit.ball(head, 0.065, [s * 0.15, y + 0.02, 0.365], kit.lit("#6fe3ff"), [1, 1, 0.3]),
-      );
-      for (const s of [-1, 1]) kit.ball(head, 0.1, [s * 0.4, y, 0], hair, [0.5, 1, 1]);
-      kit.rod(head, 0.016, 0.2, [0, y + 0.43, 0], hair);
-      kit.ball(head, 0.065, [0, y + 0.56, 0], color);
-    } else {
-      kit.ball(head, 0.4, [0, y, 0], skin, [1, 0.93, 0.95]);
-      for (const s of [-1, 1]) {
-        kit.ball(head, 0.075, [s * 0.385, y - 0.03, 0], skin, [0.6, 1, 0.9]);
-        kit.ball(
-          head,
-          0.07,
-          [s * 0.25, y - 0.11, 0.275],
-          kit.lit("#ffa3ad"),
-          [1, 0.6, 0.2],
-        ).rotation.y = s * 0.7;
-        kit.ball(head, 0.018, [s * 0.14 + 0.02, y + 0.015, 0.378], kit.lit("#ffffff"));
-      }
-      this.eyes = [-1, 1].map((s) =>
-        kit.ball(head, 0.055, [s * 0.14, y - 0.02, 0.35], kit.lit(INK), [1, 1.3, 0.5]),
-      );
-      kit.ring(head, 0.045, 0.012, [0, y - 0.115, 0.358], kit.lit("#b3554b"), Math.PI).rotation.z =
-        Math.PI; // the lower half: a smile
-      // hair: a cap of the ball, tipped back so the fringe sits high and the nape is covered
-      const hat = style === "hardhat";
-      const cap = kit.cap(
-        head,
-        0.425,
-        hat ? 1.5 : 1.78,
-        [0, y + (hat ? 0.07 : 0.012), hat ? 0 : -0.01],
-        hair,
-      );
-      cap.rotation.x = hat ? -0.12 : -0.52;
-      if (!hat) cap.scale.y *= 0.95;
-      if (hat) {
-        kit.rod(head, 0.5, 0.045, [0, y + 0.1, 0.03], "#f2b200").rotation.x = -0.12;
-        kit.ball(head, 0.07, [0, y + 0.44, -0.04], "#f2b200", [1, 1, 4]).rotation.x = -0.12;
-      } else if (style === "long") {
-        kit.ball(head, 0.36, [0, y - 0.2, -0.2], hair, [1.12, 1.25, 0.62]);
-        for (const s of [-1, 1]) kit.pill(head, 0.085, 0.42, [s * 0.37, y - 0.2, 0.03], hair);
-      } else if (style === "bun") kit.ball(head, 0.17, [0, y + 0.43, -0.12], hair);
-      else if (style === "curly")
-        for (let i = 0; i < 16; i++) {
-          const a = (Math.PI * ((i % 8) + 0.5)) / 8,
-            back = i < 8 ? 0 : 1; // two arcs from ear to ear over the top
-          kit.ball(
-            head,
-            0.14,
-            [
-              Math.cos(a) * (0.37 - back * 0.07),
-              y + 0.02 + Math.sin(a) * (0.36 - back * 0.1),
-              0.08 - back * 0.3,
-            ],
-            hair,
-          );
-        }
-      if (look.glasses) {
-        for (const s of [-1, 1]) kit.ring(head, 0.1, 0.014, [s * 0.14, y - 0.02, 0.385], INK);
-        kit.box(head, [0.09, 0.025, 0.02], [0, y - 0.02, 0.39], INK, 0.01);
-      }
-      if (look.phones) {
-        kit.ring(head, 0.45, 0.03, [0, y, 0], INK, Math.PI);
-        for (const s of [-1, 1]) kit.ball(head, 0.13, [s * 0.42, y - 0.03, 0], color, [0.45, 1, 1]);
-      }
-    }
-
-    // what the hands hold, cover toward the room: an open book (a notepad when writing), the gate paper
-    kit.box(this.book, [0.44, 0.3, 0.03], [0, 0, 0], color, 0.015);
-    kit.box(this.book, [0.4, 0.26, 0.03], [0, 0, -0.012], "#fffaf0", 0.01);
-    this.book.position.set(0, 0.84, 0.36);
-    kit.box(this.paper, [0.34, 0.44, 0.015], [0, 0, 0], "#ffffff", 0.007);
-    for (let i = 0; i < 3; i++)
-      kit.box(
-        this.paper,
-        [i === 1 ? 0.16 : 0.22, 0.02, 0.006],
-        [i === 1 ? -0.03 : 0, 0.1 - i * 0.07, 0.008],
-        "#c3ced8",
-        0.003,
-      );
-    kit.ball(this.paper, 0.035, [0.09, -0.14, 0.006], "#ffc531", [1, 1, 0.3]);
-    this.paper.position.set(0, 0.86, 0.39);
-    this.paper.rotation.x = 0.2;
-    g.add(this.book, this.paper);
-    this.eyeY = this.eyes[0].scale.y;
+  constructor({ kit, name, color, scale, reducedMotion, isSeated }: ChibiOptions) {
+    this.name = name;
+    this.color = color;
+    this.scale = scale;
+    this.reducedMotion = reducedMotion;
+    this.isSeated = isSeated;
+    this.group.add(this.rig);
+    this.body = buildChibiBody(kit, this.rig, { look: lookFor(name), color });
+    this.openEyeHeight = this.body.eyes[0].scale.y;
     this.update(0);
   }
 
-  teleport(p: P, yaw: number) {
-    this.group.position.set(p.x, 0, p.z);
+  teleport({ x, z }: FloorPoint, yaw: number): void {
+    this.group.position.set(x, 0, z);
     this.group.rotation.y = this.yaw = yaw;
+    this.hasVisibleChange = true;
   }
 
-  walk(path: P[]) {
-    if (this.still) {
-      // no walking: jump to the destination
+  walk(path: FloorPoint[]): void {
+    this.hasVisibleChange = true;
+    if (this.reducedMotion) {
       const end = path.at(-1);
       if (end) this.group.position.set(end.x, 0, end.z);
       this.pose = "idle";
@@ -249,231 +115,183 @@ export class Chibi {
     this.pose = "walk";
   }
 
-  /** The one marker beside the head (`null` clears it). `ttl` seconds, then it fades (reduced motion: just goes). */
-  setStatus(icon: Icon | null, ttl = Infinity) {
+  setStatus(icon: Icon | null, lifetimeSeconds: number = Number.POSITIVE_INFINITY): void {
     this.statusIcon = icon;
-    this.statusUntil = this.t + ttl;
-    this.statusReady = false;
+    this.statusUntil = this.elapsedSeconds + lifetimeSeconds;
+    this.isStatusDrawn = false;
+    this.hasVisibleChange = true;
     if (icon)
       void drawIcon(this.statusCanvas, icon).then(() => {
-        if (this.statusIcon === icon) this.statusReady = true; // else: replaced while the glyph loaded
+        if (this.statusIcon !== icon) return;
+        this.isStatusDrawn = true;
+        this.hasVisibleChange = true;
       });
   }
 
-  /** Quiet line above the name tag (`null` hides it); `ttl` seconds, then it fades. */
-  setLabel(text: string | null, ttl = Infinity) {
+  setLabel(text: string | null, lifetimeSeconds: number = Number.POSITIVE_INFINITY): void {
+    if (text !== this.label) this.hasVisibleChange = true;
     this.label = text;
-    this.labelUntil = this.t + ttl;
+    this.labelUntil = this.elapsedSeconds + lifetimeSeconds;
   }
 
-  get saying() {
+  get isSpeaking(): boolean {
     return this.bubble !== null;
   }
 
-  hush() {
+  hush(): void {
     this.bubble = null;
+    this.hasVisibleChange = true;
   }
 
-  say(text: string, seconds = 4) {
-    this.bubble = clip(text, 30);
-    this.bubbleUntil = this.t + seconds;
+  say(text: string): void {
+    this.bubble = truncate(text, MAX_BUBBLE_LENGTH);
+    this.bubbleUntil = this.elapsedSeconds + BUBBLE_SECONDS;
+    this.hasVisibleChange = true;
   }
 
-  private get sits() {
-    const p = this.pose;
-    return this.seated && (p === "sit" || p === "read" || p === "write" || p === "type");
+  takeVisibleChange(): boolean {
+    const changed = this.hasVisibleChange;
+    this.hasVisibleChange = false;
+    return changed;
   }
 
-  /** Where the labels start: above the head, in world units over the ground. */
-  get top() {
-    return (TALL + (this.sits ? SIT : 0)) * this.size;
+  get labelHeight(): number {
+    return (LABEL_BASE_Y + (this.isSitting ? SEATED_LIFT : 0)) * this.scale;
   }
 
-  /** The pose as numbers the limbs ease toward: left arm (forward, sideways), right arm, left leg,
-   *  right leg, head (nod, turn, tilt), lift, lean. Forward is negative; an arm's "sideways" is
-   *  positive toward +x. */
-  private aim(): number[] {
-    const t = this.still ? 0 : this.t,
-      leg = this.sits ? -1.45 : 0,
-      up = this.sits ? SIT : 0;
-    switch (this.pose) {
-      case "walk": {
-        const s = Math.sin(t * 10);
-        return [
-          s * 0.7,
-          -0.1,
-          -s * 0.7,
-          0.1,
-          -s * 0.6,
-          s * 0.6,
-          0,
-          0,
-          0,
-          Math.abs(Math.cos(t * 10)) * 0.04,
-          0.06,
-        ];
-      }
-      case "sit":
-        return [
-          leg ? -0.5 : 0,
-          -0.1,
-          leg ? -0.5 : 0,
-          0.1,
-          leg,
-          leg,
-          0,
-          Math.sin(t * 0.8) * 0.2,
-          0,
-          up,
-          0,
-        ];
-      case "type":
-        return [
-          -1.05 + Math.sin(t * 14) * 0.1,
-          0.25,
-          -1.05 + Math.cos(t * 13) * 0.1,
-          -0.25,
-          leg,
-          leg,
-          0.22,
-          0,
-          0,
-          up,
-          0.05,
-        ];
-      case "read":
-        return [-1.2, 0.4, -1.2, -0.4, leg, leg, 0.36 + Math.sin(t * 2) * 0.03, 0, 0, up, 0];
-      case "write":
-        return [
-          -1.2,
-          0.4,
-          -1.05 + Math.sin(t * 9) * 0.07,
-          -0.55 + Math.cos(t * 9) * 0.1,
-          leg,
-          leg,
-          0.4,
-          0,
-          0,
-          up,
-          0.05,
-        ];
-      case "hold":
-        return [-1.15, 0.35, -1.15, -0.35, 0, 0, 0, Math.sin(t * 1.5) * 0.35, 0, 0, 0]; // looking around for the human
-      case "pick":
-        return [-0.1, -0.1, -2.5, 0.1, 0, 0, -0.3, 0, 0, 0, 0];
-      case "nod":
-        return [0, -0.12, 0, 0.12, 0, 0, (Math.sin(t * 8) + 1) * 0.2, 0, 0, 0, 0];
-      case "shrug":
-        return [0, -1, 0, 1, 0, 0, 0, 0, Math.sin(t * 5) * 0.15, 0.03, 0];
-      default:
-        return [
-          0,
-          -0.12,
-          0,
-          0.12,
-          0,
-          0,
-          0,
-          Math.sin(t * 0.7) * 0.15,
-          0,
-          Math.sin(t * 2) * 0.008,
-          0,
-        ];
-    }
+  private get isSitting(): boolean {
+    return this.isSeated && SITTING_POSES.has(this.pose);
   }
 
-  /** Advance the walk and the limbs; `dt` in seconds. Returns true while a walk is still in progress. */
-  update(dt: number) {
-    this.t += dt;
-    if (this.bubble && this.t > this.bubbleUntil) this.bubble = null;
-    if (this.statusIcon && this.t > this.statusUntil) this.setStatus(null);
-    if (this.label !== null && this.t > this.labelUntil) this.label = null;
-    const at = this.group.position;
-    if (this.pose === "walk") {
-      const target = this.path[0];
-      if (!target) {
-        this.pose = "idle";
-      } else {
-        const dx = target.x - at.x,
-          dz = target.z - at.z,
-          dist = Math.hypot(dx, dz),
-          step = this.speed * dt;
-        if (dist <= step) {
-          at.set(target.x, 0, target.z);
-          this.path.shift();
-        } else {
-          at.x += (dx / dist) * step;
-          at.z += (dz / dist) * step;
-          this.yaw = Math.atan2(dx, dz);
-        }
-      }
-    }
-    const k = this.still ? 1 : Math.min(1, dt * 12),
-      c = this.cur;
-    const aim = this.aim();
-    for (let i = 0; i < aim.length; i++) c[i] += (aim[i] - c[i]) * k;
-    this.arms[0].rotation.set(c[0], 0, c[1]);
-    this.arms[1].rotation.set(c[2], 0, c[3]);
-    this.legs[0].rotation.x = c[4];
-    this.legs[1].rotation.x = c[5];
-    this.head.rotation.set(c[6], c[7], c[8]);
-    this.rig.position.y = c[9];
-    this.rig.rotation.x = c[10];
-    const turn = this.yaw - this.group.rotation.y;
-    this.group.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * k; // the short way round
-    this.group.scale.setScalar(this.size * this.grow);
-    const pose = this.pose;
-    this.book.visible = pose === "read" || pose === "write";
-    this.book.rotation.x = pose === "write" ? 1.1 : 0.5;
-    this.paper.visible = pose === "hold";
-    const blink = !this.still && this.t % 3.6 < 0.12;
-    for (const e of this.eyes) e.scale.y = this.eyeY * (blink ? 0.12 : 1);
+  update(seconds: number): boolean {
+    this.elapsedSeconds += seconds;
+    this.expireMarks();
+    if (this.pose === "walk") this.advanceWalk(seconds);
+    const easing = this.reducedMotion ? 1 : Math.min(1, seconds * EASING_PER_SECOND);
+    this.easeLimbs(easing);
+    this.easeBody(easing);
+    this.showProps();
     return this.pose === "walk";
   }
 
-  /** Name tag, activity line, marker and speech bubble, in CSS pixels: `x`, `y` = where `top` is on screen, `u` = pixels per world unit there. */
-  overlay(c: C, x: number, y: number, u: number, free: Free) {
-    const fade = (until: number) =>
-      this.still ? 1 : Math.max(0, Math.min(1, (until - this.t) / 0.8));
-    c.globalAlpha = this.grow;
-    let at = y;
-    if (this.tagged) at = pill(c, free, x, at, clip(this.name, 18), 11, INK, this.color);
+  private expireMarks(): void {
+    if (this.bubble && this.elapsedSeconds > this.bubbleUntil) this.hush();
+    if (this.statusIcon && this.elapsedSeconds > this.statusUntil) this.setStatus(null);
+    if (this.label !== null && this.elapsedSeconds > this.labelUntil) {
+      this.label = null;
+      this.hasVisibleChange = true;
+    }
+  }
+
+  private advanceWalk(seconds: number): void {
+    const target = this.path[0];
+    if (!target) {
+      this.pose = "idle";
+      return;
+    }
+    const position = this.group.position;
+    const deltaX = target.x - position.x;
+    const deltaZ = target.z - position.z;
+    const distance = Math.hypot(deltaX, deltaZ);
+    const stride = WALK_SPEED_PER_SECOND * seconds;
+    if (distance <= stride) {
+      position.set(target.x, 0, target.z);
+      this.path.shift();
+    } else {
+      position.x += (deltaX / distance) * stride;
+      position.z += (deltaZ / distance) * stride;
+      this.yaw = Math.atan2(deltaX, deltaZ);
+    }
+  }
+
+  private easeLimbs(easing: number): void {
+    const time = this.reducedMotion ? 0 : this.elapsedSeconds;
+    writeTargetLimbs(this.targetLimbs, this.pose, { time, isSitting: this.isSitting });
+    for (const joint of JOINTS) {
+      const change = (this.targetLimbs[joint] - this.limbs[joint]) * easing;
+      this.limbs[joint] += change;
+      if (Math.abs(change) > VISIBLE_CHANGE) this.hasVisibleChange = true;
+    }
+    const { limbs } = this;
+    const { arms, legs, head } = this.body;
+    arms[0].rotation.set(limbs.leftArmForward, 0, limbs.leftArmSide);
+    arms[1].rotation.set(limbs.rightArmForward, 0, limbs.rightArmSide);
+    legs[0].rotation.x = limbs.leftLeg;
+    legs[1].rotation.x = limbs.rightLeg;
+    head.rotation.set(limbs.headNod, limbs.headTurn, limbs.headTilt);
+    this.rig.position.y = limbs.lift;
+    this.rig.rotation.x = limbs.lean;
+  }
+
+  private easeBody(easing: number): void {
+    const turn = this.yaw - this.group.rotation.y;
+    const shortTurn = Math.atan2(Math.sin(turn), Math.cos(turn)) * easing;
+    this.group.rotation.y += shortTurn;
+    const size = this.scale * this.grow;
+    if (Math.abs(shortTurn) > VISIBLE_CHANGE || size !== this.group.scale.x)
+      this.hasVisibleChange = true;
+    this.group.scale.setScalar(size);
+  }
+
+  private showProps(): void {
+    const { pose } = this;
+    const { book, paper, eyes } = this.body;
+    if (pose !== this.shownPose) this.hasVisibleChange = true;
+    this.shownPose = pose;
+    book.visible = pose === "read" || pose === "write";
+    book.rotation.x = pose === "write" ? 1.1 : 0.5;
+    paper.visible = pose === "hold";
+    const isBlinking =
+      !this.reducedMotion && this.elapsedSeconds % BLINK_PERIOD_SECONDS < BLINK_SECONDS;
+    for (const eye of eyes) eye.scale.y = this.openEyeHeight * (isBlinking ? 0.12 : 1);
+  }
+
+  private fadeUntil(until: number): number {
+    if (this.reducedMotion) return 1;
+    return Math.max(0, Math.min(1, (until - this.elapsedSeconds) / FADE_SECONDS));
+  }
+
+  drawOverlay(context: Canvas2D, anchor: LabelAnchor, placeLabel: PlaceLabel): void {
+    context.globalAlpha = this.grow;
+    let bottom = anchor.y;
+    if (this.isTagged)
+      bottom = drawPill(context, placeLabel, {
+        centerX: anchor.x,
+        bottom,
+        text: truncate(this.name, MAX_NAME_LENGTH),
+        fontPx: 11,
+        ink: INK,
+        dotColor: this.color,
+      });
     if (this.label !== null) {
-      c.globalAlpha = this.grow * fade(this.labelUntil);
-      at = pill(c, free, x, at, clip(this.label, 31), 10.5, "#566373");
-      c.globalAlpha = this.grow;
+      context.globalAlpha = this.grow * this.fadeUntil(this.labelUntil);
+      bottom = drawPill(context, placeLabel, {
+        centerX: anchor.x,
+        bottom,
+        text: truncate(this.label, MAX_LABEL_LENGTH),
+        fontPx: 10.5,
+        ink: "#566373",
+      });
+      context.globalAlpha = this.grow;
     }
-    if (this.bubble) {
-      c.font = `500 12px ${FONT}`;
-      const w = c.measureText(this.bubble).width + 22;
-      at = free(x - w / 2, at, w, 33);
-      c.shadowColor = "rgba(30,50,70,.25)";
-      c.shadowBlur = 8;
-      c.shadowOffsetY = 2;
-      plate(c, x - w / 2, at - 33, w, 27, 11, "#fff");
-      c.shadowColor = "transparent";
-      c.beginPath();
-      c.moveTo(x - 6, at - 7);
-      c.lineTo(x + 6, at - 7);
-      c.lineTo(x, at);
-      c.fill();
-      c.fillStyle = INK;
-      c.textAlign = "center";
-      c.textBaseline = "middle";
-      c.fillText(this.bubble, x, at - 19);
-    }
-    if (this.statusReady) {
-      // the waiting hand bobs gently
-      const bob = this.still || this.statusIcon !== "wait" ? 0 : Math.sin(this.t * 2.5) * 2;
-      c.globalAlpha = this.grow * fade(this.statusUntil);
-      c.drawImage(
-        this.statusCanvas,
-        x + 0.5 * this.size * u - 11,
-        y + 0.3 * this.size * u - 11 + bob,
-        22,
-        22,
-      );
-    }
-    c.globalAlpha = 1;
+    if (this.bubble)
+      drawSpeechBubble(context, placeLabel, { tipX: anchor.x, tipY: bottom, text: this.bubble });
+    this.drawStatus(context, anchor);
+    context.globalAlpha = 1;
+  }
+
+  private drawStatus(context: Canvas2D, { x, y, pixelsPerUnit }: LabelAnchor): void {
+    if (!this.isStatusDrawn) return;
+    const isBobbing = !this.reducedMotion && this.statusIcon === "wait";
+    const bob = isBobbing ? Math.sin(this.elapsedSeconds * 2.5) * 2 : 0;
+    context.globalAlpha = this.grow * this.fadeUntil(this.statusUntil);
+    const halfMark = STATUS_MARK_PX / 2;
+    context.drawImage(
+      this.statusCanvas,
+      x + 0.5 * this.scale * pixelsPerUnit - halfMark,
+      y + 0.3 * this.scale * pixelsPerUnit - halfMark + bob,
+      STATUS_MARK_PX,
+      STATUS_MARK_PX,
+    );
   }
 }
