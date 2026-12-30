@@ -1,49 +1,112 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import type { ChannelMessage } from "../../../src/core/wire.ts";
-import { askText } from "../ask_text.ts";
+import { askText, type Intent } from "../ask_text.ts";
 import { Path } from "../blocks/Frame.tsx";
 import type { Draft } from "../composer.ts";
 import { type Cell, type Output, readNotebook } from "../notebook.ts";
+import { RecentMap } from "../recent_map.ts";
 import { useFileText } from "../useFileText.ts";
 import AskNotes from "./AskNotes.tsx";
 import Chart from "./Chart.tsx";
 import Markdown from "./Markdown.tsx";
 import "../styles/data.css";
 
-/** A cell the human marked, counted from 1. */
-type Note = { id: string; cell: number; text: string };
+type CellNote = { id: string; cell: number; text: string };
 
-/** What was marked in each notebook and not sent: kept for the tab picked again. */
-const drafts = new Map<string, Note[]>();
+const MAX_REMEMBERED_NOTEBOOKS: number = 50;
+const MAX_QUOTED_SOURCE_CHARS: number = 80;
+const unsentCellNotes: RecentMap<CellNote[]> = new RecentMap(MAX_REMEMBERED_NOTEBOOKS);
 
-/** A Jupyter notebook to read: its text, its code and what the last run left. Nothing runs here. A cell can be marked to ask
- *  about it. */
-export default function Notebook(p: {
+type NotebookProps = {
   chat: string;
   file: string;
-  /** the switch to the file's text */
   views: ReactNode;
-  subscribe: (fn: (m: ChannelMessage) => void) => () => void;
+  subscribe: (listener: (message: ChannelMessage) => void) => () => void;
   onSend: (draft: Draft) => void;
-}) {
-  const { chat, file } = p;
-  const key = `${chat}|${file}`;
-  const { text, why } = useFileText(chat, file, p.subscribe);
+};
+
+type CellNotes = {
+  notes: CellNote[];
+  saveNotes: (next: CellNote[]) => void;
+  toggleCellNote: (cell: number) => void;
+};
+
+function useCellNotes(key: string): CellNotes {
+  const [notes, setNotes] = useState(() => unsentCellNotes.get(key) ?? []);
+  const latest = useRef(notes);
+  latest.current = notes;
+  const saveNotes = useCallback(
+    (next: CellNote[]): void => {
+      unsentCellNotes.set(key, next);
+      latest.current = next;
+      setNotes(next);
+    },
+    [key],
+  );
+  const toggleCellNote = useCallback(
+    (cell: number): void => {
+      const marked = latest.current.find((note) => note.cell === cell);
+      if (marked) saveNotes(latest.current.filter((note) => note !== marked));
+      else saveNotes([...latest.current, { id: crypto.randomUUID(), cell, text: "" }]);
+    },
+    [saveNotes],
+  );
+  return { notes, saveNotes, toggleCellNote };
+}
+
+function placeOfNote(note: CellNote, cells: readonly Cell[] | null): string {
+  const firstLine = cells?.[note.cell - 1]?.source.trim().split("\n")[0] ?? "";
+  const beginning = firstLine && `, which begins "${firstLine.slice(0, MAX_QUOTED_SOURCE_CHARS)}"`;
+  return `cell ${note.cell}${beginning}`;
+}
+
+type CellNotesPanelProps = {
+  file: string;
+  cells: readonly Cell[];
+  cellNotes: CellNotes;
+  onSend: (draft: Draft) => void;
+};
+
+function CellNotesPanel({ file, cells, cellNotes, onSend }: CellNotesPanelProps): ReactNode {
+  const { notes, saveNotes } = cellNotes;
+  return (
+    <AskNotes
+      notes={notes.map((note) => ({
+        id: note.id,
+        label: `Cell ${note.cell}`,
+        placed: true,
+        text: note.text,
+      }))}
+      hint="Press Ask beside a cell to ask about it."
+      whole
+      onText={(id: string, text: string): void =>
+        saveNotes(notes.map((note) => (note.id === id ? { ...note, text } : note)))
+      }
+      onDrop={(id: string): void => saveNotes(notes.filter((note) => note.id !== id))}
+      onAdd={null}
+      onAsk={(intent: Intent, ids: readonly string[]): void => {
+        const marked = notes.filter((note) => ids.includes(note.id));
+        saveNotes(notes.filter((note) => !ids.includes(note.id)));
+        onSend({
+          text: askText(
+            intent,
+            `the notebook ${file}`,
+            marked.map((note) => ({ where: placeOfNote(note, cells), text: note.text })),
+            marked.length > 0 ? "Cells are counted from 1, text cells too." : "",
+          ),
+          images: [],
+        });
+      }}
+    />
+  );
+}
+
+export default function Notebook(props: NotebookProps): ReactNode {
+  const { chat, file, views, subscribe, onSend } = props;
+  const { text, why } = useFileText(chat, file, subscribe);
   const cells = useMemo(() => (text === null ? null : readNotebook(text)), [text]);
-  const [notes, setNotes] = useState(() => drafts.get(key) ?? []);
-  const keep = (next: Note[]) => {
-    drafts.set(key, next);
-    setNotes(next);
-  };
-  const mark = (cell: number) => {
-    const has = notes.find((x) => x.cell === cell);
-    if (has) keep(notes.filter((x) => x !== has));
-    else keep([...notes, { id: crypto.randomUUID(), cell, text: "" }]);
-  };
-  const where = (x: Note) => {
-    const first = cells?.[x.cell - 1]?.source.trim().split("\n")[0] ?? "";
-    return `cell ${x.cell}${first && `, which begins "${first.slice(0, 80)}"`}`;
-  };
+  const cellNotes = useCellNotes(`${chat}|${file}`);
+  const noteIndexByCell = new Map(cellNotes.notes.map((note, i) => [note.cell, i]));
   return (
     <section className="file-tab" aria-label={file}>
       <div className="fl-bar">
@@ -52,7 +115,7 @@ export default function Notebook(p: {
             <Path path={file} />
           </bdi>
         </p>
-        {p.views}
+        {views}
       </div>
       {cells === null ? (
         <p className="work-none fl-none" role="status">
@@ -61,78 +124,74 @@ export default function Notebook(p: {
       ) : (
         <>
           <div className="nb">
-            {cells.map((c, i) => (
-              <CellView
-                // biome-ignore lint/suspicious/noArrayIndexKey: a cell has no other name in older notebooks
-                key={i}
-                c={c}
-                n={i + 1}
-                at={notes.findIndex((x) => x.cell === i + 1)}
-                onMark={() => mark(i + 1)}
-              />
-            ))}
+            {cells.map((cell, index) => {
+              const cellNumber = index + 1;
+              return (
+                <CellView
+                  key={`cell ${cellNumber}`}
+                  cell={cell}
+                  cellNumber={cellNumber}
+                  noteIndex={noteIndexByCell.get(cellNumber) ?? -1}
+                  onMark={cellNotes.toggleCellNote}
+                />
+              );
+            })}
             {cells.length === 0 && <p className="work-none">This notebook is empty.</p>}
           </div>
-          <AskNotes
-            notes={notes.map((x) => ({
-              id: x.id,
-              label: `Cell ${x.cell}`,
-              placed: true,
-              text: x.text,
-            }))}
-            hint="Press Ask beside a cell to ask about it."
-            whole
-            onText={(id, t) => keep(notes.map((x) => (x.id === id ? { ...x, text: t } : x)))}
-            onDrop={(id) => keep(notes.filter((x) => x.id !== id))}
-            onAdd={null}
-            onAsk={(intent, ids) => {
-              const marks = notes.filter((x) => ids.includes(x.id));
-              keep(notes.filter((x) => !ids.includes(x.id)));
-              p.onSend({
-                text: askText(
-                  intent,
-                  `the notebook ${file}`,
-                  marks.map((x) => ({ where: where(x), text: x.text })),
-                  marks.length > 0 ? "Cells are counted from 1, text cells too." : "",
-                ),
-                images: [],
-              });
-            }}
-          />
+          <CellNotesPanel file={file} cells={cells} cellNotes={cellNotes} onSend={onSend} />
         </>
       )}
     </section>
   );
 }
 
-function CellView(p: { c: Cell; n: number; at: number; onMark: () => void }) {
-  const { c, n, at } = p;
+type CellViewProps = {
+  cell: Cell;
+  cellNumber: number;
+  noteIndex: number;
+  onMark: (cell: number) => void;
+};
+
+function CellCard(props: CellViewProps): ReactNode {
+  const { cell, cellNumber, noteIndex, onMark } = props;
   return (
-    <article className="nb-cell" aria-label={`Cell ${n}`} data-marked={at >= 0 || undefined}>
+    <article
+      className="nb-cell"
+      aria-label={`Cell ${cellNumber}`}
+      data-marked={noteIndex >= 0 || undefined}
+    >
       <div className="nb-side">
-        <span title={c.run === null ? undefined : `Run number ${c.run}`}>{n}</span>
-        <button type="button" aria-pressed={at >= 0} onClick={p.onMark}>
+        <span title={cell.run === null ? undefined : `Run number ${cell.run}`}>{cellNumber}</span>
+        <button
+          type="button"
+          aria-pressed={noteIndex >= 0}
+          onClick={(): void => onMark(cellNumber)}
+        >
           Ask
         </button>
       </div>
       <div className="nb-body">
-        {c.kind === "markdown" ? <Markdown text={c.source} /> : <pre>{c.source}</pre>}
-        {c.outputs.map((o, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: an output's place is what it is
-          <OutputView key={i} o={o} n={n} />
-        ))}
+        {cell.kind === "markdown" ? <Markdown text={cell.source} /> : <pre>{cell.source}</pre>}
+        {cell.outputs.map((output, index) => {
+          const outputKey = `output ${index}`;
+          return <OutputView key={outputKey} output={output} cellNumber={cellNumber} />;
+        })}
       </div>
     </article>
   );
 }
 
-function OutputView({ o, n }: { o: Output; n: number }) {
-  if (o.t === "image") return <img src={o.src} alt={`What cell ${n} drew`} />;
-  if (o.t === "chart")
+const CellView = memo(CellCard);
+
+type OutputViewProps = { output: Output; cellNumber: number };
+
+function OutputView({ output, cellNumber }: OutputViewProps): ReactNode {
+  if (output.t === "image") return <img src={output.src} alt={`What cell ${cellNumber} drew`} />;
+  if (output.t === "chart")
     return (
       <div className="page-chart">
-        <Chart title={`The chart of cell ${n}`} spec={o.spec} />
+        <Chart title={`The chart of cell ${cellNumber}`} spec={output.spec} />
       </div>
     );
-  return <pre className={o.failed ? "nb-out failed" : "nb-out"}>{o.v}</pre>;
+  return <pre className={output.failed ? "nb-out failed" : "nb-out"}>{output.v}</pre>;
 }

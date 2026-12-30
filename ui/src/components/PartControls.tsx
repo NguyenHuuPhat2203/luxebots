@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ChangeEvent, type ReactNode, useState } from "react";
 import type { FigureMark } from "../../../src/core/wire.ts";
 import type { ChartSpec } from "../chart.ts";
 import {
@@ -14,6 +14,7 @@ import {
   markText,
   markWritten,
   nameOf,
+  type PlotlySeriesStyle,
   ranged,
   recoloured,
   renamedTrace,
@@ -34,260 +35,100 @@ import {
   rewired,
   without,
 } from "../mermaid_flowchart.ts";
-import { Choice, Colours, Words } from "./PartBox.tsx";
+import { ColourPicker, PartTextField, SegmentedChoice } from "./PartBox.tsx";
 
-/** A change to a figure; with a `group`, it goes on with the change before it of the same one. */
-type Put<T> = (next: T, group?: string) => void;
+type PutFigure<T> = (next: T, group?: string) => void;
 
-/** What can be changed of a part of a chart. Its numbers cannot: they are the data's. */
-export function ChartPartControls(p: {
+const SCALES: Record<"linear" | "log", string> = { linear: "Even scale", log: "Log scale" };
+const AXIS_END_DIGITS: number = 6;
+
+type ControlsProps = {
   spec: ChartSpec;
-  part: ChartPart;
-  put: Put<ChartSpec>;
+  put: PutFigure<ChartSpec>;
   onDone: () => void;
-}) {
-  const { spec, part, put } = p;
+};
+type ChartPartControlsProps = ControlsProps & { part: ChartPart };
+type PartOfKind<Kind extends ChartPart["k"]> = Extract<ChartPart, { k: Kind }>;
+type TraceProps = ControlsProps & { part: PartOfKind<"trace"> };
+
+export function ChartPartControls(props: ChartPartControlsProps): ReactNode {
+  const { spec, part, put, onDone } = props;
   if (part.k === "title")
     return (
-      <Words
+      <PartTextField
         label="Title"
         value={titleOf(spec)}
-        onChange={(t) => put(titled(spec, t), "title")}
-        onDone={p.onDone}
+        onChange={(text: string): void => put(titled(spec, text), "title")}
+        onDone={onDone}
       />
     );
-  if (part.k === "axis") {
-    const { axis, type, ends } = part;
-    const now = spec.layout?.[axis] as { type?: string } | undefined;
-    const log = (now?.type ?? type) === "log";
-    return (
-      <>
-        <Words
-          label="Name of the axis"
-          value={axisTitle(spec, axis)}
-          onChange={(t) => put(axisNamed(spec, axis, t), axis)}
-          onDone={p.onDone}
-        />
-        {ends && (
-          <>
-            <Ends spec={spec} axis={axis} log={log} ends={ends} put={put} />
-            <Choice
-              label="Scale"
-              of={{ linear: "Even scale", log: "Log scale" }}
-              now={log ? "log" : "linear"}
-              onPick={(v) => put(scaled(spec, axis, v))}
-            />
-          </>
-        )}
-      </>
-    );
-  }
-  if (part.k === "mark") {
-    const { mark } = part;
-    const text = markText(spec, mark);
-    return (
-      <>
-        {text !== "" && (
-          <Words
-            label="Words"
-            value={text}
-            onChange={(t) => put(markWritten(spec, mark, t === "" ? " " : t), `mark ${mark.i}`)}
-            onDone={p.onDone}
-          />
-        )}
-        <Colours
-          now={markColour(spec, mark)}
-          onPick={(c, going) => put(markColoured(spec, mark, c), going)}
-        />
-        <div className="part-row">
-          <button
-            type="button"
-            className="part-delete"
-            onClick={() => {
-              put(unmarked(spec, mark));
-              p.onDone();
-            }}
-          >
-            Delete
-          </button>
-        </div>
-      </>
-    );
-  }
-  const { i } = part;
-  if (part.slice) {
-    const { n, colours } = part.slice;
-    const now =
-      (spec.data[i].marker as { colors?: (string | null)[] } | undefined)?.colors ?? colours;
-    return (
-      <Colours
-        now={now[n] ?? part.colour}
-        onPick={(c, going) => put(slice(spec, i, n, c, colours), going)}
-      />
-    );
-  }
-  const look = lookOf(spec, i);
-  const own = (spec.data[i].marker as { color?: unknown } | undefined)?.color;
-  const colour = typeof own === "string" ? own : part.colour;
+  if (part.k === "axis") return <AxisControls spec={spec} part={part} put={put} onDone={onDone} />;
+  if (part.k === "mark")
+    return <MarkAtControls spec={spec} part={part} put={put} onDone={onDone} />;
+  if (part.slice) return <SliceControls spec={spec} part={part} put={put} onDone={onDone} />;
+  return <TraceControls spec={spec} part={part} put={put} onDone={onDone} />;
+}
+
+type AxisProps = ControlsProps & { part: PartOfKind<"axis"> };
+
+function AxisControls({ spec, part, put, onDone }: AxisProps): ReactNode {
+  const { axis, type, ends } = part;
+  const current = spec.layout?.[axis] as { type?: string } | undefined;
+  const isLog = (current?.type ?? type) === "log";
   return (
     <>
-      <Words
-        label="Name"
-        value={nameOf(spec, i)}
-        auto={false}
-        onChange={(t) => put(renamedTrace(spec, i, t), `name ${i}`)}
-        onDone={p.onDone}
+      <PartTextField
+        label="Name of the axis"
+        value={axisTitle(spec, axis)}
+        onChange={(text: string): void => put(axisNamed(spec, axis, text), axis)}
+        onDone={onDone}
       />
-      {colour !== null && (
-        <Colours now={colour} onPick={(c, going) => put(recoloured(spec, i, c), going)} />
-      )}
-      {look !== null && (
-        <Choice
-          label="Drawn as"
-          of={LOOKS}
-          now={look}
-          onPick={(v) => put(drawnAs(spec, i, v, colour))}
-        />
-      )}
-      {spec.data.length > 1 && (
-        <div className="part-row">
-          <button type="button" onClick={() => put(hidden(spec, i, !isHidden(spec, i)))}>
-            {isHidden(spec, i) ? "Show it" : "Hide it"}
-          </button>
-        </div>
+      {ends && (
+        <>
+          <AxisEnds spec={spec} axis={axis} isLog={isLog} ends={ends} put={put} />
+          <SegmentedChoice
+            label="Scale"
+            options={SCALES}
+            chosen={isLog ? "log" : "linear"}
+            onPick={(value: "linear" | "log"): void => put(scaled(spec, axis, value))}
+          />
+        </>
       )}
     </>
   );
 }
 
-/** Where an axis starts and ends. */
-function Ends(p: {
-  spec: ChartSpec;
-  axis: string;
-  log: boolean;
-  ends: [number, number];
-  put: Put<ChartSpec>;
-}) {
-  const { spec, axis, log, put } = p;
-  const [fresh, setFresh] = useState(0); // the fields are written again when the chart chooses
-  const own = (spec.layout?.[axis] as { range?: number[] } | undefined)?.range;
-  const ends = own?.map((v) => (log ? 10 ** v : v)) ?? p.ends;
-  const end = (n: 0 | 1) => (
-    <label>
-      {n === 0 ? "From" : "To"}
-      <input
-        type="number"
-        step="any"
-        key={fresh}
-        defaultValue={Number(ends[n].toPrecision(6))}
-        onChange={(e) => {
-          const v = e.target.valueAsNumber;
-          if (!Number.isFinite(v) || v === ends[1 - n] || (log && v <= 0)) return;
-          put(ranged(spec, axis, n === 0 ? [v, ends[1]] : [ends[0], v], log), `${axis} ends`);
-        }}
-      />
-    </label>
-  );
-  return (
-    <div className="part-row">
-      {end(0)}
-      {end(1)}
-      <button
-        type="button"
-        disabled={!own}
-        onClick={() => {
-          put(ranged(spec, axis, null, log));
-          setFresh(fresh + 1);
-        }}
-      >
-        Automatic
-      </button>
-    </div>
-  );
-}
+type MarkAtProps = ControlsProps & { part: PartOfKind<"mark"> };
 
-/** A box or an arrow of a flowchart. */
-export type FlowPart = { k: "node"; id: string } | { k: "edge"; i: number };
-const PAPERS = {
-  Cream: "#f3efe6",
-  Yellow: "#fff2c6",
-  Green: "#dcefe0",
-  Blue: "#dcebfb",
-  Red: "#fbe3dc",
-};
-
-export function FlowPartControls(p: {
-  flow: Flow;
-  part: FlowPart;
-  put: Put<Flow>;
-  /** the new box, to be named */
-  onNew: (id: string) => void;
-  onDone: () => void;
-}) {
-  const { flow, part, put } = p;
-  const gone = (next: Flow) => {
-    put(next);
-    p.onDone();
-  };
-  if (part.k === "node") {
-    const node = flow.nodes.get(part.id);
-    if (!node) return null;
-    return (
-      <>
-        <Words
-          label="Words"
-          value={node.text.replace(/<br\s*\/?>/g, "\n")}
-          onChange={(t) => put(named(flow, part.id, t === "" ? " " : t), `node ${part.id}`)}
-          onDone={p.onDone}
-        />
-        <Colours
-          of={PAPERS}
-          now={fillOf(flow, part.id) ?? PAPERS.Cream}
-          onPick={(c, going) => put(filled(flow, part.id, c), going)}
-        />
-        <div className="part-row">
-          <button
-            type="button"
-            onClick={() => {
-              const { flow: next, id } = added(flow, part.id, "New step");
-              put(next, `node ${id}`); // its name goes with it
-              p.onNew(id);
-            }}
-          >
-            Add a box after it
-          </button>
-          <button
-            type="button"
-            className="part-delete"
-            onClick={() => gone(without(flow, part.id))}
-          >
-            Delete
-          </button>
-        </div>
-      </>
-    );
-  }
-  const edge = edgesOf(flow)[part.i];
-  if (!edge) return null;
+function MarkAtControls({ spec, part, put, onDone }: MarkAtProps): ReactNode {
+  const { mark } = part;
+  const text = markText(spec, mark);
   return (
     <>
-      <Words
-        label="Words on it"
-        value={edge.text}
-        onChange={(text) => put(rewired(flow, part.i, { text }), `edge ${part.i}`)}
-        onDone={p.onDone}
+      {text !== "" && (
+        <PartTextField
+          label="Words"
+          value={text}
+          onChange={(typed: string): void =>
+            put(markWritten(spec, mark, typed === "" ? " " : typed), `mark ${mark.i}`)
+          }
+          onDone={onDone}
+        />
+      )}
+      <ColourPicker
+        colour={markColour(spec, mark)}
+        onPick={(colour: string, undoGroup?: string): void =>
+          put(markColoured(spec, mark, colour), undoGroup)
+        }
       />
       <div className="part-row">
         <button
           type="button"
-          onClick={() => put(rewired(flow, part.i, { from: edge.to, to: edge.from }))}
-        >
-          Turn it around
-        </button>
-        <button
-          type="button"
           className="part-delete"
-          onClick={() => gone(rewired(flow, part.i, null))}
+          onClick={(): void => {
+            put(unmarked(spec, mark));
+            onDone();
+          }}
         >
           Delete
         </button>
@@ -296,33 +137,264 @@ export function FlowPartControls(p: {
   );
 }
 
-/** What was drawn on a picture. */
-export function MarkControls(p: {
-  marks: readonly FigureMark[];
-  i: number;
-  put: Put<FigureMark[]>;
-  onDone: () => void;
-}) {
-  const m = p.marks[p.i];
-  if (!m) return null;
+function SliceControls({ spec, part, put }: TraceProps): ReactNode {
+  const { i: traceIndex } = part;
+  if (!part.slice) return null;
+  const { n: sliceIndex, colours } = part.slice;
+  const marker = spec.data[traceIndex].marker as { colors?: (string | null)[] } | undefined;
+  const current = marker?.colors ?? colours;
+  return (
+    <ColourPicker
+      colour={current[sliceIndex] ?? part.colour}
+      onPick={(colour: string, undoGroup?: string): void =>
+        put(slice(spec, traceIndex, sliceIndex, colour, colours), undoGroup)
+      }
+    />
+  );
+}
+
+function TraceControls({ spec, part, put, onDone }: TraceProps): ReactNode {
+  const { i: traceIndex } = part;
+  const look = lookOf(spec, traceIndex);
+  const marker = spec.data[traceIndex].marker as { color?: unknown } | undefined;
+  const colour = typeof marker?.color === "string" ? marker.color : part.colour;
   return (
     <>
-      {m.k === "text" && (
-        <Words
-          label="Words"
-          value={m.t}
-          onChange={(t) => p.put(p.marks.with(p.i, { ...m, t: t === "" ? " " : t }), `mark ${p.i}`)}
-          onDone={p.onDone}
+      <PartTextField
+        label="Name"
+        value={nameOf(spec, traceIndex)}
+        takesFocus={false}
+        onChange={(text: string): void =>
+          put(renamedTrace(spec, traceIndex, text), `name ${traceIndex}`)
+        }
+        onDone={onDone}
+      />
+      {colour !== null && (
+        <ColourPicker
+          colour={colour}
+          onPick={(picked: string, undoGroup?: string): void =>
+            put(recoloured(spec, traceIndex, picked), undoGroup)
+          }
         />
       )}
-      <Colours now={m.c} onPick={(c, going) => p.put(p.marks.with(p.i, { ...m, c }), going)} />
+      {look !== null && (
+        <SegmentedChoice
+          label="Drawn as"
+          options={LOOKS}
+          chosen={look}
+          onPick={(value: PlotlySeriesStyle): void => put(drawnAs(spec, traceIndex, value, colour))}
+        />
+      )}
+      {spec.data.length > 1 && (
+        <div className="part-row">
+          <button
+            type="button"
+            onClick={(): void => put(hidden(spec, traceIndex, !isHidden(spec, traceIndex)))}
+          >
+            {isHidden(spec, traceIndex) ? "Show it" : "Hide it"}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+type AxisEndsProps = {
+  spec: ChartSpec;
+  axis: string;
+  isLog: boolean;
+  ends: [number, number];
+  put: PutFigure<ChartSpec>;
+};
+
+function AxisEnds({ spec, axis, isLog, ends, put }: AxisEndsProps): ReactNode {
+  const [fieldRevision, setFieldRevision] = useState(0);
+  const own = (spec.layout?.[axis] as { range?: number[] } | undefined)?.range;
+  const current = own?.map((value) => (isLog ? 10 ** value : value)) ?? ends;
+  const field = (side: 0 | 1): ReactNode => (
+    <label>
+      {side === 0 ? "From" : "To"}
+      <input
+        type="number"
+        step="any"
+        key={fieldRevision}
+        defaultValue={Number(current[side].toPrecision(AXIS_END_DIGITS))}
+        onChange={(event: ChangeEvent<HTMLInputElement>): void => {
+          const value = event.target.valueAsNumber;
+          if (!Number.isFinite(value) || value === current[1 - side]) return;
+          if (isLog && value <= 0) return;
+          const next: [number, number] = side === 0 ? [value, current[1]] : [current[0], value];
+          put(ranged(spec, axis, next, isLog), `${axis} ends`);
+        }}
+      />
+    </label>
+  );
+  return (
+    <div className="part-row">
+      {field(0)}
+      {field(1)}
+      <button
+        type="button"
+        disabled={!own}
+        onClick={(): void => {
+          put(ranged(spec, axis, null, isLog));
+          setFieldRevision(fieldRevision + 1);
+        }}
+      >
+        Automatic
+      </button>
+    </div>
+  );
+}
+
+const PAPERS: Record<"Cream" | "Yellow" | "Green" | "Blue" | "Red", string> = {
+  Cream: "#f3efe6",
+  Yellow: "#fff2c6",
+  Green: "#dcefe0",
+  Blue: "#dcebfb",
+  Red: "#fbe3dc",
+};
+
+export type FlowPart = { k: "node"; id: string } | { k: "edge"; i: number };
+
+type FlowPartControlsProps = {
+  flow: Flow;
+  part: FlowPart;
+  put: PutFigure<Flow>;
+  onNew: (id: string) => void;
+  onDone: () => void;
+};
+
+type NodeProps = Omit<FlowPartControlsProps, "part"> & { nodeId: string };
+
+function NodeControls({ flow, nodeId, put, onNew, onDone }: NodeProps): ReactNode {
+  const node = flow.nodes.get(nodeId);
+  if (!node) return null;
+  return (
+    <>
+      <PartTextField
+        label="Words"
+        value={node.text.replace(/<br\s*\/?>/g, "\n")}
+        onChange={(text: string): void =>
+          put(named(flow, nodeId, text === "" ? " " : text), `node ${nodeId}`)
+        }
+        onDone={onDone}
+      />
+      <ColourPicker
+        palette={PAPERS}
+        colour={fillOf(flow, nodeId) ?? PAPERS.Cream}
+        onPick={(colour: string, undoGroup?: string): void =>
+          put(filled(flow, nodeId, colour), undoGroup)
+        }
+      />
+      <div className="part-row">
+        <button
+          type="button"
+          onClick={(): void => {
+            const { flow: next, id } = added(flow, nodeId, "New step");
+            put(next, `node ${id}`);
+            onNew(id);
+          }}
+        >
+          Add a box after it
+        </button>
+        <button
+          type="button"
+          className="part-delete"
+          onClick={(): void => {
+            put(without(flow, nodeId));
+            onDone();
+          }}
+        >
+          Delete
+        </button>
+      </div>
+    </>
+  );
+}
+
+type EdgeProps = Pick<FlowPartControlsProps, "flow" | "put" | "onDone"> & { edgeIndex: number };
+
+function EdgeControls({ flow, edgeIndex, put, onDone }: EdgeProps): ReactNode {
+  const edge = edgesOf(flow)[edgeIndex];
+  if (!edge) return null;
+  return (
+    <>
+      <PartTextField
+        label="Words on it"
+        value={edge.text}
+        onChange={(text: string): void =>
+          put(rewired(flow, edgeIndex, { text }), `edge ${edgeIndex}`)
+        }
+        onDone={onDone}
+      />
+      <div className="part-row">
+        <button
+          type="button"
+          onClick={(): void => put(rewired(flow, edgeIndex, { from: edge.to, to: edge.from }))}
+        >
+          Turn it around
+        </button>
+        <button
+          type="button"
+          className="part-delete"
+          onClick={(): void => {
+            put(rewired(flow, edgeIndex, null));
+            onDone();
+          }}
+        >
+          Delete
+        </button>
+      </div>
+    </>
+  );
+}
+
+export function FlowPartControls(props: FlowPartControlsProps): ReactNode {
+  const { flow, part, put, onNew, onDone } = props;
+  if (part.k === "edge")
+    return <EdgeControls flow={flow} edgeIndex={part.i} put={put} onDone={onDone} />;
+  return <NodeControls flow={flow} nodeId={part.id} put={put} onNew={onNew} onDone={onDone} />;
+}
+
+type MarkControlsProps = {
+  marks: readonly FigureMark[];
+  i: number;
+  put: PutFigure<FigureMark[]>;
+  onDone: () => void;
+};
+
+export function MarkControls({ marks, i: markIndex, put, onDone }: MarkControlsProps): ReactNode {
+  const mark = marks[markIndex];
+  if (!mark) return null;
+  return (
+    <>
+      {mark.k === "text" && (
+        <PartTextField
+          label="Words"
+          value={mark.t}
+          onChange={(text: string): void =>
+            put(
+              marks.with(markIndex, { ...mark, t: text === "" ? " " : text }),
+              `mark ${markIndex}`,
+            )
+          }
+          onDone={onDone}
+        />
+      )}
+      <ColourPicker
+        colour={mark.c}
+        onPick={(colour: string, undoGroup?: string): void =>
+          put(marks.with(markIndex, { ...mark, c: colour }), undoGroup)
+        }
+      />
       <div className="part-row">
         <button
           type="button"
           className="part-delete"
-          onClick={() => {
-            p.put(p.marks.toSpliced(p.i, 1));
-            p.onDone();
+          onClick={(): void => {
+            put(marks.toSpliced(markIndex, 1));
+            onDone();
           }}
         >
           Delete

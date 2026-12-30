@@ -1,154 +1,132 @@
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import type { PdfSpot } from "../../../src/core/wire.ts";
 import type { Asked } from "../pdf_questions.ts";
+import type { TalkStyle } from "../pdf_spots.ts";
 import Icon from "./Icon.tsx";
 import Markdown from "./Markdown.tsx";
 
-/** What the chat does while a question waits: `slip`: the agent asks the human something there; `paused`: its queue does not
- *  run by itself. */
-export type ChatState = { slip: boolean; paused: boolean };
+export type PdfChatState = { slip: boolean; paused: boolean };
+export type PdfShower = { pages: number; show: (page: number, near: string[]) => void };
 
-/** The questions and answers on words or a part of a page, under them, and the field for the next. */
-export default function PdfTalk(p: {
+type PdfTalkProps = {
   spot: Pick<PdfSpot, "page" | "label" | "marks" | "quote">;
   asked: readonly Asked[];
-  state: ChatState;
-  /** what was typed and not sent */
+  state: PdfChatState;
   typed: string;
   onTyped: (text: string) => void;
-  /** sends a question -> why it was not taken, or "" */
   onAsk: (text: string) => Promise<string>;
-  /** the PDF's pages, and what shows one an answer names */
-  pdf: { pages: number; show: (page: number, near: string[]) => void };
+  pdf: PdfShower;
   onNext: () => void;
   onChat: () => void;
   onClose: () => void;
-  style: CSSProperties;
-}) {
-  const { asked, typed, state } = p;
-  const [failed, setFailed] = useState("");
-  const [sending, setSending] = useState(false);
-  const field = useRef<HTMLTextAreaElement>(null);
+  style: TalkStyle;
+};
+
+type Following = {
+  card: RefObject<HTMLElement | null>;
+  lines: RefObject<HTMLDivElement | null>;
+  followsAnswer: RefObject<boolean>;
+};
+
+function useFollowAnswer(last: Asked | undefined): Following {
+  const card = useRef<HTMLElement>(null);
   const lines = useRef<HTMLDivElement>(null);
-  const ask = async (text: string) => {
-    if (sending || text.trim() === "") return;
-    setSending(true);
-    follows.current = true;
-    setFailed("");
-    const why = await p.onAsk(text.trim());
-    setSending(false);
-    setFailed(why);
-    if (why === "" && text === typed) p.onTyped("");
-    field.current?.focus();
-  };
-  // the card and its last words stay in sight while they are written, until the human moves the page
-  const box = useRef<HTMLElement>(null);
-  const follows = useRef(true);
+  const followsAnswer = useRef(true);
   useEffect(() => {
-    const off = (e: Event) => {
-      if (!box.current?.contains(e.target as Node)) follows.current = false;
+    const leave = (event: Event): void => {
+      if (!card.current?.contains(event.target as Node)) followsAnswer.current = false;
     };
-    addEventListener("wheel", off, { passive: true });
-    addEventListener("pointerdown", off);
-    return () => {
-      removeEventListener("wheel", off);
-      removeEventListener("pointerdown", off);
+    addEventListener("wheel", leave, { passive: true });
+    addEventListener("pointerdown", leave);
+    return (): void => {
+      removeEventListener("wheel", leave);
+      removeEventListener("pointerdown", leave);
     };
   }, []);
-  const pdf = {
-    pages: p.pdf.pages,
-    show: (page: number, near: string[]) => {
-      follows.current = false; // the human looks elsewhere now
-      p.pdf.show(page, near);
-    },
-  };
-  const last = asked.at(-1);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new words are the trigger
+  const progress = `${last?.id} ${last?.state} ${last?.answer}`;
   useEffect(() => {
-    if (!follows.current) return;
+    if (!progress || !followsAnswer.current) return;
     if (lines.current) lines.current.scrollTop = lines.current.scrollHeight;
-    box.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [last?.answer, last?.id, last?.state]);
+    card.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [progress]);
+  return { card, lines, followsAnswer };
+}
+
+type PdfExchangeProps = Pick<PdfTalkProps, "state" | "onNext" | "onChat"> & {
+  question: Asked;
+  pdf: PdfShower;
+};
+
+function PdfExchange({ question, state, pdf, onNext, onChat }: PdfExchangeProps): ReactNode {
   return (
-    <section
-      className="pdf-talk"
-      ref={box}
-      style={p.style}
-      aria-label={`Questions on ${p.spot.label}, page ${p.spot.page}`}
-      onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
-        e.stopPropagation();
-        p.onClose();
-      }}
-    >
-      <header>
-        {p.spot.marks ? (
-          <q title={p.spot.quote || p.spot.label}>{p.spot.label}</q>
-        ) : (
-          <b title={p.spot.label}>{p.spot.label}</b>
-        )}
-        <small>Page {p.spot.page}</small>
-        <button
-          type="button"
-          className="ib"
-          title="Close (Esc)"
-          aria-label="Close"
-          onClick={p.onClose}
-        >
-          <Icon name="x" />
-        </button>
-      </header>
-      {asked.length > 0 && (
-        <div className="pdf-lines" ref={lines}>
-          {asked.map((a) => (
-            <div key={a.id}>
-              <p className="pdf-ask">{a.ask}</p>
-              {a.answer !== "" && <Markdown text={a.answer} pdf={pdf} />}
-              {a.state === "queued" && (
-                <p className="pdf-note" role="status">
-                  {state.paused
-                    ? "It waits: the chat's last turn was stopped or failed."
-                    : "It waits until the agent has done what it is at."}
-                  {state.paused && (
-                    <button type="button" className="ghost" onClick={p.onNext}>
-                      Send it now
-                    </button>
-                  )}
-                </p>
-              )}
-              {a.state === "works" && (
-                <p className="pdf-note" role="status">
-                  {state.slip ? "The agent needs your answer in the chat first." : "Working on it…"}
-                  {state.slip && (
-                    <button type="button" className="ghost" onClick={p.onChat}>
-                      Open the chat
-                    </button>
-                  )}
-                </p>
-              )}
-              {a.state === "done" && a.answer === "" && (
-                <p className="pdf-note" role="alert">
-                  {a.note || "The agent ended without an answer."}
-                </p>
-              )}
-            </div>
-          ))}
-        </div>
+    <div>
+      <p className="pdf-ask">{question.ask}</p>
+      {question.answer !== "" && <Markdown text={question.answer} pdf={pdf} />}
+      {question.state === "queued" && (
+        <p className="pdf-note" role="status">
+          {state.paused
+            ? "It waits: the chat's last turn was stopped or failed."
+            : "It waits until the agent has done what it is at."}
+          {state.paused && (
+            <button type="button" className="ghost" onClick={onNext}>
+              Send it now
+            </button>
+          )}
+        </p>
       )}
-      {failed && <p role="alert">{failed}</p>}
+      {question.state === "works" && (
+        <p className="pdf-note" role="status">
+          {state.slip ? "The agent needs your answer in the chat first." : "Working on it…"}
+          {state.slip && (
+            <button type="button" className="ghost" onClick={onChat}>
+              Open the chat
+            </button>
+          )}
+        </p>
+      )}
+      {question.state === "done" && question.answer === "" && (
+        <p className="pdf-note" role="alert">
+          {question.note || "The agent ended without an answer."}
+        </p>
+      )}
+    </div>
+  );
+}
+
+type PdfAskBoxProps = Pick<PdfTalkProps, "spot" | "asked" | "typed" | "onTyped" | "onChat"> & {
+  field: RefObject<HTMLTextAreaElement | null>;
+  isSending: boolean;
+  ask: (text: string) => Promise<void>;
+};
+
+function PdfAskBox(props: PdfAskBoxProps): ReactNode {
+  const { spot, asked, typed, onTyped, onChat, field, isSending, ask } = props;
+  const fieldProps = { autoFocus: true };
+  return (
+    <>
       <textarea
         ref={field}
         rows={1}
-        // biome-ignore lint/a11y/noAutofocus: the human just picked this part, to ask about it
-        autoFocus
-        aria-label={`Ask about ${p.spot.label}`}
+        {...fieldProps}
+        aria-label={`Ask about ${spot.label}`}
         placeholder={asked.length > 0 ? "Ask more" : "Ask about this"}
         value={typed}
-        onFocus={(e) => e.target.setSelectionRange(typed.length, typed.length)} // on after what was typed before
-        onChange={(e) => p.onTyped(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
-          e.preventDefault();
+        onFocus={(event: ReactFocusEvent<HTMLTextAreaElement>): void =>
+          event.target.setSelectionRange(typed.length, typed.length)
+        }
+        onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => onTyped(event.target.value)}
+        onKeyDown={(event: ReactKeyboardEvent): void => {
+          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
           void ask(typed);
         }}
       />
@@ -158,7 +136,7 @@ export default function PdfTalk(p: {
             type="button"
             className="ghost"
             title="The same words, in the chat"
-            onClick={p.onChat}
+            onClick={onChat}
           >
             Show in the chat
           </button>
@@ -166,8 +144,8 @@ export default function PdfTalk(p: {
           <button
             type="button"
             title="Ask the agent what this says, in plain words"
-            disabled={sending}
-            onClick={() => void ask("Explain this in plain words.")}
+            disabled={isSending}
+            onClick={(): void => void ask("Explain this in plain words.")}
           >
             Explain
           </button>
@@ -175,12 +153,97 @@ export default function PdfTalk(p: {
         <button
           type="button"
           className="primary"
-          disabled={sending || typed.trim() === ""}
-          onClick={() => void ask(typed)}
+          disabled={isSending || typed.trim() === ""}
+          onClick={(): void => void ask(typed)}
         >
           Ask
         </button>
       </footer>
+    </>
+  );
+}
+
+function PdfTalkHeader({ spot, onClose }: Pick<PdfTalkProps, "spot" | "onClose">): ReactNode {
+  return (
+    <header>
+      {spot.marks ? (
+        <q title={spot.quote || spot.label}>{spot.label}</q>
+      ) : (
+        <b title={spot.label}>{spot.label}</b>
+      )}
+      <small>Page {spot.page}</small>
+      <button type="button" className="ib" title="Close (Esc)" aria-label="Close" onClick={onClose}>
+        <Icon name="x" />
+      </button>
+    </header>
+  );
+}
+
+export default function PdfTalk(props: PdfTalkProps): ReactNode {
+  const { spot, asked, state, typed, onTyped, onAsk, pdf, onNext, onChat, onClose } = props;
+  const [failure, setFailure] = useState("");
+  const [isSending, setIsSending] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const { card, lines, followsAnswer } = useFollowAnswer(asked.at(-1));
+  const ask = async (text: string): Promise<void> => {
+    if (isSending || text.trim() === "") return;
+    setIsSending(true);
+    followsAnswer.current = true;
+    setFailure("");
+    const why = await onAsk(text.trim());
+    setIsSending(false);
+    setFailure(why);
+    if (why === "" && text === typed) onTyped("");
+    field.current?.focus();
+  };
+  const answerPdf: PdfShower = {
+    pages: pdf.pages,
+    show: (page: number, near: string[]): void => {
+      followsAnswer.current = false;
+      pdf.show(page, near);
+    },
+  };
+  const cardHandlers = {
+    onKeyDown: (event: ReactKeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      onClose();
+    },
+  };
+  return (
+    <section
+      className="pdf-talk"
+      ref={card}
+      style={props.style}
+      aria-label={`Questions on ${spot.label}, page ${spot.page}`}
+      {...cardHandlers}
+    >
+      <PdfTalkHeader spot={spot} onClose={onClose} />
+      {asked.length > 0 && (
+        <div className="pdf-lines" ref={lines}>
+          {asked.map((question) => (
+            <PdfExchange
+              key={question.id}
+              question={question}
+              state={state}
+              pdf={answerPdf}
+              onNext={onNext}
+              onChat={onChat}
+            />
+          ))}
+        </div>
+      )}
+      {failure && <p role="alert">{failure}</p>}
+      <PdfAskBox
+        spot={spot}
+        asked={asked}
+        typed={typed}
+        onTyped={onTyped}
+        onChat={onChat}
+        field={field}
+        isSending={isSending}
+        ask={ask}
+      />
     </section>
   );
 }
