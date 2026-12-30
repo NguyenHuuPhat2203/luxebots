@@ -1,120 +1,130 @@
-import { memo } from "react";
+import { keyOfPlace } from "../place_key.ts";
+import { memo, type ReactNode } from "react";
 import {
   argsOfBlock,
-  type ToolBlock,
-  clipRows,
-  traceInput,
-  KEPT,
-  splitLines,
+  type BlockState,
   moreHead,
   rangeLabel,
   readRange,
   sameReads,
+  splitLines,
+  type ToolBlock,
   target,
+  traceInput,
 } from "../blocks.ts";
-import { Body, Err, Frame, Glyph, lead, More, Path, useExpand } from "./Frame";
+import { Path } from "../components/Path.tsx";
+import { useExpand } from "./expansion.tsx";
+import { BlockBody, ErrorLines, ExpandButton, Frame, Glyph, KeptHead, lead } from "./Frame.tsx";
+import { useFold } from "./useFold.ts";
 
-const FILE = 12; // lines of a file before the fold
+const FILE_FOLD_LINES = 12;
 
-/** Code with a gutter of line numbers (none when the result did not say where it starts): the first `max` lines until
- *  the block `id` opens. `total` is how many lines the whole file had when the server kept only part of them. */
-export function Code(p: {
-  id: string;
-  lines: string[];
-  from?: number;
-  max: number;
-  total?: number;
-}) {
-  const { open, expand } = useExpand(p.id);
-  const rows = open ? p.lines : clipRows(p.lines, p.max).shown;
-  const last = p.from === undefined ? 0 : p.from + rows.length - 1;
-  const lost = p.total !== undefined && p.total > p.lines.length ? p.total - p.lines.length : 0;
+type CodeProps = { id: string; lines: string[]; from?: number; max: number; total?: number };
+
+export function Code({ id, lines, from, max, total }: CodeProps): ReactNode {
+  const { isOpen, shown, expand } = useFold(id, lines, max);
+  const last = from === undefined ? 0 : from + shown.length - 1;
+  const lost = total !== undefined && total > lines.length ? total - lines.length : 0;
   return (
     <>
-      {rows.map((l, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: lines repeat; their place is their identity
-        <div key={i} className="code-row">
-          {p.from !== undefined && (
+      {shown.map((line: string, index: number) => (
+        <div key={keyOfPlace(index)} className="code-row">
+          {from !== undefined && (
             <span className="gut" style={{ minWidth: `${String(last).length}ch` }}>
-              {p.from + i}
+              {from + index}
             </span>
           )}
-          <span className="code">{l || " "}</span>
+          <span className="code">{line || " "}</span>
         </div>
       ))}
-      {rows.length < p.lines.length && (
-        <More text={moreHead(p.lines.length - rows.length)} onOpen={expand} />
+      {shown.length < lines.length && (
+        <ExpandButton text={moreHead(lines.length - shown.length)} onOpen={expand} />
       )}
-      {open && lost > 0 && <div className="ln blk-dim">{KEPT.head(lost)}</div>}
+      {isOpen && <KeptHead lost={lost} />}
     </>
   );
 }
 
-const pathOf = (b: ToolBlock) => target("Read", argsOfBlock(b)) || b.use?.text.split("\n")[0] || "";
+const pathOf = (block: ToolBlock): string =>
+  target("Read", argsOfBlock(block)) || block.use?.text.split("\n")[0] || "";
 
-/** Read, one file: a frame whose bar names the file and the lines, the code with a gutter. */
-export default function Read({ b }: { b: ToolBlock }) {
-  const r = traceInput(b.result);
-  const range = rangeLabel(readRange(argsOfBlock(b), r));
-  const lines = splitLines(b.result?.text ?? "");
+function FileBody({ block }: { block: ToolBlock }): ReactNode {
+  const facts = traceInput(block.result);
+  const lines = splitLines(block.result?.text ?? "");
+  if (block.state === "failed") {
+    return (
+      <BlockBody>
+        <ErrorLines id={block.key} text={block.result?.text ?? ""} />
+      </BlockBody>
+    );
+  }
+  if (facts.image) {
+    return (
+      <BlockBody>
+        <div className="ln blk-dim">(image)</div>
+      </BlockBody>
+    );
+  }
+  return (
+    lines.length > 0 && (
+      <BlockBody>
+        <Code
+          id={block.key}
+          lines={lines}
+          from={facts.fromLine}
+          max={FILE_FOLD_LINES}
+          total={facts.totalLines}
+        />
+      </BlockBody>
+    )
+  );
+}
+
+export default function Read({ b: block }: { b: ToolBlock }): ReactNode {
+  const facts = traceInput(block.result);
   return (
     <Frame
-      state={b.state}
+      state={block.state}
       head={
         <>
-          Read <Path path={pathOf(b)} />
-          {range}
+          Read <Path path={pathOf(block)} />
+          {rangeLabel(readRange(argsOfBlock(block), facts))}
         </>
       }
-      foot={r.truncated ? "truncated" : undefined}
+      foot={facts.truncated ? "truncated" : undefined}
     >
-      {b.state === "failed" ? (
-        <Body>
-          <Err id={b.key} text={b.result?.text ?? ""} />
-        </Body>
-      ) : r.image ? (
-        <Body>
-          <div className="ln blk-dim">(image)</div>
-        </Body>
-      ) : (
-        lines.length > 0 && (
-          <Body>
-            <Code id={b.key} lines={lines} from={r.fromLine} max={FILE} total={r.totalLines} />
-          </Body>
-        )
-      )}
+      <FileBody block={block} />
     </Frame>
   );
 }
 
-/** A file of a group: its path and lines, a mark while it has not finished; it opens into its first 12 lines. */
-function Row({ b }: { b: ToolBlock }) {
-  const { open, expand } = useExpand(b.key);
-  const r = traceInput(b.result);
-  const lines = splitLines(b.result?.text ?? "");
-  const cut = b.state !== "done" && b.state !== "warning";
+function ReadRow({ block }: { block: ToolBlock }): ReactNode {
+  const { open, expand } = useExpand(block.key);
+  const facts = traceInput(block.result);
+  const lines = splitLines(block.result?.text ?? "");
+  const isUnfinished = block.state !== "done" && block.state !== "warning";
   return (
     <>
       <button type="button" className="row-toggle" aria-expanded={open} onClick={expand}>
-        {cut && (
+        {isUnfinished && (
           <>
-            <Glyph state={b.state} />{" "}
+            <Glyph state={block.state} />{" "}
           </>
         )}
-        <Path path={pathOf(b)} />
-        {rangeLabel(readRange(argsOfBlock(b), r))}
+        <Path path={pathOf(block)} />
+        {rangeLabel(readRange(argsOfBlock(block), facts))}
       </button>
-      {open && b.state === "failed" && (
-        <Err id={`${b.key}:err`} text={b.result?.text ?? ""} indent />
+      {open && block.state === "failed" && (
+        <ErrorLines id={`${block.key}:err`} text={block.result?.text ?? ""} indent />
       )}
-      {open && b.state !== "failed" && lines.length > 0 && (
+      {open && block.state !== "failed" && lines.length > 0 && (
         <div className="group-code">
           <Code
-            id={`${b.key}:all`}
+            id={`${block.key}:all`}
             lines={lines}
-            from={r.fromLine}
-            max={FILE}
-            total={r.totalLines}
+            from={facts.fromLine}
+            max={FILE_FOLD_LINES}
+            total={facts.totalLines}
           />
         </div>
       )}
@@ -122,25 +132,24 @@ function Row({ b }: { b: ToolBlock }) {
   );
 }
 
-/** Reads in a row: no card, `Read (N)` with the group's dot and a tree of `path:from-to`. */
-function ReadGroup({ blocks }: { blocks: ToolBlock[] }) {
-  const state = blocks.some((b) => b.state === "running")
-    ? "running"
-    : blocks.some((b) => b.state === "failed")
-      ? "failed"
-      : "done";
+function groupState(blocks: readonly ToolBlock[]): BlockState {
+  if (blocks.some((block: ToolBlock): boolean => block.state === "running")) return "running";
+  return blocks.some((block: ToolBlock): boolean => block.state === "failed") ? "failed" : "done";
+}
+
+function ReadGroup({ blocks }: { blocks: ToolBlock[] }): ReactNode {
   return (
     <div className="blk plain group">
       <div className="plain-head">
-        <Glyph state={state} /> Read ({blocks.length})
+        <Glyph state={groupState(blocks)} /> Read ({blocks.length})
       </div>
-      {blocks.map((b, i) => (
-        <div key={b.key} className="tree">
+      {blocks.map((block: ToolBlock, index: number) => (
+        <div key={block.key} className="tree">
           <span className="lead" aria-hidden>
-            {lead(i === blocks.length - 1 ? "'- " : "|- ")}
+            {lead(index === blocks.length - 1 ? "'- " : "|- ")}
           </span>
           <div className="tree-text">
-            <Row b={b} />
+            <ReadRow block={block} />
           </div>
         </div>
       ))}

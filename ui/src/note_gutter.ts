@@ -1,0 +1,60 @@
+import type { LineNote } from "./change_view.ts";
+import type { Editor, MonacoModule } from "./editor_buffers.ts";
+
+type Decorations = ReturnType<Editor["createDecorationsCollection"]>;
+export type NoteDots = { ids: string[]; drawn: Decorations };
+export type PlacedNote = { id: string; n: number };
+
+export const placedNotes = (places: string): PlacedNote[] =>
+  places
+    .split(",")
+    .filter(Boolean)
+    .map((place: string): PlacedNote => {
+      const colon = place.lastIndexOf(":");
+      return { id: place.slice(0, colon), n: Number(place.slice(colon + 1)) };
+    });
+
+export function drawNoteDots(
+  kit: MonacoModule,
+  dots: NoteDots,
+  notes: readonly PlacedNote[],
+): void {
+  dots.ids = notes.map((note) => note.id);
+  dots.drawn.set(
+    notes.map((note) => ({
+      range: new kit.Range(note.n, 1, note.n, 1),
+      options: {
+        isWholeLine: true,
+        className: "fl-noted",
+        glyphMarginClassName: "fl-dot",
+        stickiness: kit.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+      },
+    })),
+  );
+}
+
+export function movedNotes(
+  dots: NoteDots | null,
+  notes: readonly LineNote[],
+  lineText: (line: number) => string,
+): LineNote[] | null {
+  const ids = dots?.ids ?? [];
+  const ranges = dots?.drawn.getRanges() ?? [];
+  const lineById = new Map(ranges.map((range, index) => [ids[index], range.startLineNumber]));
+  if (lineById.size === 0) return null;
+  return notes.map((note) => {
+    const line = lineById.get(note.id);
+    return line ? { ...note, n: line, at: line - 1, quote: lineText(line) } : note;
+  });
+}
+
+export function plusAt(kit: MonacoModule, line: number): Parameters<Decorations["set"]>[0][number] {
+  return {
+    range: new kit.Range(line, 1, line, 1),
+    options: {
+      glyphMarginClassName: "fl-plus",
+      stickiness: kit.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+      glyphMarginHoverMessage: { value: "Write a note on this line for the agent" },
+    },
+  };
+}

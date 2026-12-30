@@ -1,31 +1,29 @@
-import { type ToolBlock, clipRows, moreHead } from "../blocks.ts";
-import { Body, Err, Frame, More, TreeLine, useExpand } from "./Frame";
+import type { ReactNode } from "react";
+import { moreHead, type ToolBlock } from "../blocks.ts";
+import { BlockBody, ErrorLines, ExpandButton, Frame, TreeLine } from "./Frame.tsx";
+import { useFold } from "./useFold.ts";
 
-const FOLD = 8; // paths before the fold
+const PATH_FOLD_COUNT = 8;
 
-/** Codex's FileChange: a frame, `~ Files: 3 changed`, the paths as a tree (the call's text lists them). */
-export default function Files({ b }: { b: ToolBlock }) {
-  const { open, expand } = useExpand(b.key);
-  const paths = (b.use?.text ?? b.row.text).split(", ").filter(Boolean);
-  const { shown } = clipRows(paths, open ? paths.length : FOLD);
+export default function Files({ b: block }: { b: ToolBlock }): ReactNode {
+  const paths = (block.use?.text ?? block.row.text).split(", ").filter(Boolean);
+  const { shown, hidden, expand } = useFold(block.key, paths, PATH_FOLD_COUNT);
   return (
-    <Frame state={b.state} head={`Files: ${paths.length} changed`}>
-      {b.state === "failed" ? (
-        <Body>
-          <Err id={b.key} text={b.result?.text ?? ""} />
-        </Body>
+    <Frame state={block.state} head={`Files: ${paths.length} changed`}>
+      {block.state === "failed" ? (
+        <BlockBody>
+          <ErrorLines id={block.key} text={block.result?.text ?? ""} />
+        </BlockBody>
       ) : (
         paths.length > 0 && (
-          <Body>
-            {shown.map((p, i) => (
-              <TreeLine key={p} lead={i === paths.length - 1 ? "'- " : "|- "}>
-                {p}
+          <BlockBody>
+            {shown.map((path: string, index: number) => (
+              <TreeLine key={path} lead={index === paths.length - 1 ? "'- " : "|- "}>
+                {path}
               </TreeLine>
             ))}
-            {shown.length < paths.length && (
-              <More text={moreHead(paths.length - shown.length, "paths")} onOpen={expand} />
-            )}
-          </Body>
+            {hidden > 0 && <ExpandButton text={moreHead(hidden, "paths")} onOpen={expand} />}
+          </BlockBody>
         )
       )}
     </Frame>

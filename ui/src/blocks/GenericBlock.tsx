@@ -1,31 +1,28 @@
+import type { ReactNode } from "react";
 import {
   argsOfBlock,
-  type ToolBlock,
-  clipRows,
-  traceInput,
-  KEPT,
-  splitLines,
   moreHead,
   paramsLine,
+  splitLines,
+  type ToolBlock,
+  traceInput,
 } from "../blocks.ts";
-import { Err, Lines, More, Plain, TreeLine, useExpand } from "./Frame";
+import { ErrorLines, ExpandButton, KeptHead, Plain, TextLines, TreeLine } from "./Frame.tsx";
+import { useFold } from "./useFold.ts";
 
-const RESULT = 4; // result lines before the fold
+const RESULT_FOLD_LINES = 4;
 
-/** Any tool without a block of its own, an MCP tool too: no frame, its name, its arguments on one line (all of them,
- *  wrapped, once opened) and the first lines of what it answered. */
-export default function Generic({ b }: { b: ToolBlock }) {
-  const { open, expand } = useExpand(b.key);
-  const params = paramsLine(argsOfBlock(b));
-  const text = b.result?.text ?? "";
+export default function Generic({ b: block }: { b: ToolBlock }): ReactNode {
+  const params = paramsLine(argsOfBlock(block));
+  const text = block.result?.text ?? "";
   const lines = splitLines(text);
-  const shown = open ? lines : clipRows(lines, RESULT).shown;
-  const lost = open ? (traceInput(b.result).totalLines ?? 0) - lines.length : 0;
+  const { isOpen, shown, hidden, expand } = useFold(block.key, lines, RESULT_FOLD_LINES);
+  const lost = isOpen ? (traceInput(block.result).totalLines ?? 0) - lines.length : 0;
   return (
-    <Plain state={b.state} head={b.tool}>
+    <Plain state={block.state} head={block.tool}>
       {params && (
         <TreeLine lead="'- " dim>
-          {open ? (
+          {isOpen ? (
             <span className="params open">{params}</span>
           ) : (
             <button type="button" className="row-toggle params" onClick={expand}>
@@ -34,15 +31,13 @@ export default function Generic({ b }: { b: ToolBlock }) {
           )}
         </TreeLine>
       )}
-      {b.state === "failed" ? (
-        <Err id={b.key} text={text} />
+      {block.state === "failed" ? (
+        <ErrorLines id={block.key} text={text} />
       ) : (
         <>
-          <Lines lines={shown} cls="ln out" />
-          {shown.length < lines.length && (
-            <More text={moreHead(lines.length - shown.length)} onOpen={expand} />
-          )}
-          {lost > 0 && <div className="ln blk-dim">{KEPT.head(lost)}</div>}
+          <TextLines lines={shown} lineClass="ln out" />
+          {hidden > 0 && <ExpandButton text={moreHead(hidden)} onOpen={expand} />}
+          <KeptHead lost={lost} />
         </>
       )}
     </Plain>

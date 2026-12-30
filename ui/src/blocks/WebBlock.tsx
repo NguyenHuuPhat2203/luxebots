@@ -1,97 +1,113 @@
+import type { ReactNode } from "react";
 import {
   argsOfBlock,
-  type ToolBlock,
-  clipRows,
   domainOf,
   formatBytes,
   formatDuration,
-  traceInput,
-  KEPT,
-  splitLines,
   moreHead,
+  splitLines,
+  type ToolBlock,
   target,
+  traceInput,
 } from "../blocks.ts";
-import { Bar, Body, dash, Err, Frame, Lines, More, TreeLine, useExpand } from "./Frame";
+import {
+  BlockBody,
+  ErrorLines,
+  ExpandButton,
+  Frame,
+  joinWithDashes,
+  KeptHead,
+  SectionLabel,
+  TextLines,
+  TreeLine,
+} from "./Frame.tsx";
+import { useFold } from "./useFold.ts";
 
-const SOURCES = 8; // sources shown, folded or open
-const SNIPPET = 3; // lines of a search's text when it named no source
-const PAGE = 12; // lines of a fetched page before the fold
+const MAX_SOURCES = 8;
+const SNIPPET_LINES = 3;
+const PAGE_FOLD_LINES = 12;
 
-/** WebSearch: a frame, `web Web Search: query - 5 sources`, and a `Sources` section (`|- title (domain)`); an answer
- *  without sources shows the first lines of its text. */
-export function WebSearch({ b }: { b: ToolBlock }) {
-  const { open, expand } = useExpand(b.key);
-  const sources = (traceInput(b.result).sources ?? []).slice(0, SOURCES);
-  const text = b.result?.text ?? "";
-  const lines = splitLines(text);
-  const shown = open ? lines : clipRows(lines, SNIPPET).shown;
-  const query = target("WebSearch", argsOfBlock(b)) || b.use?.text || "";
-  const head = dash([
-    `Web Search: ${query}`,
-    ...(b.result && sources.length
-      ? [`${sources.length} ${sources.length === 1 ? "source" : "sources"}`]
-      : []),
-  ]);
+type Source = NonNullable<ReturnType<typeof traceInput>["sources"]>[number];
+
+function Sources({ sources }: { sources: readonly Source[] }): ReactNode {
   return (
-    <Frame state={b.state} head={head}>
-      {b.state === "failed" ? (
-        <Body>
-          <Err id={b.key} text={text} />
-        </Body>
-      ) : sources.length > 0 ? (
-        <>
-          <Bar>Sources</Bar>
-          <Body>
-            {sources.map((s, i) => (
-              <TreeLine key={s.url} lead={i === sources.length - 1 ? "'- " : "|- "}>
-                {s.title || s.url} <span className="blk-dim">({domainOf(s.url)})</span>
-              </TreeLine>
-            ))}
-          </Body>
-        </>
+    <>
+      <SectionLabel>Sources</SectionLabel>
+      <BlockBody>
+        {sources.map((source: Source, index: number) => (
+          <TreeLine key={source.url} lead={index === sources.length - 1 ? "'- " : "|- "}>
+            {source.title || source.url} <span className="blk-dim">({domainOf(source.url)})</span>
+          </TreeLine>
+        ))}
+      </BlockBody>
+    </>
+  );
+}
+
+function headOfSearch(block: ToolBlock, sourceCount: number): ReactNode {
+  const query = target("WebSearch", argsOfBlock(block)) || block.use?.text || "";
+  const parts = [`Web Search: ${query}`];
+  if (block.result && sourceCount) {
+    parts.push(`${sourceCount} ${sourceCount === 1 ? "source" : "sources"}`);
+  }
+  return joinWithDashes(parts);
+}
+
+export function WebSearch({ b: block }: { b: ToolBlock }): ReactNode {
+  const sources = (traceInput(block.result).sources ?? []).slice(0, MAX_SOURCES);
+  const text = block.result?.text ?? "";
+  const lines = splitLines(text);
+  const { shown, hidden, expand } = useFold(block.key, lines, SNIPPET_LINES);
+  const snippet = lines.length > 0 && (
+    <BlockBody>
+      <TextLines lines={shown} />
+      {hidden > 0 && <ExpandButton text={moreHead(hidden)} onOpen={expand} />}
+    </BlockBody>
+  );
+  const answer = sources.length > 0 ? <Sources sources={sources} /> : snippet;
+  return (
+    <Frame state={block.state} head={headOfSearch(block, sources.length)}>
+      {block.state === "failed" ? (
+        <BlockBody>
+          <ErrorLines id={block.key} text={text} />
+        </BlockBody>
       ) : (
-        lines.length > 0 && (
-          <Body>
-            <Lines lines={shown} />
-            {shown.length < lines.length && (
-              <More text={moreHead(lines.length - shown.length)} onOpen={expand} />
-            )}
-          </Body>
-        )
+        answer
       )}
     </Frame>
   );
 }
 
-/** WebFetch: a frame, `[+] Fetch url`, the first lines of the page, and in the foot `200 - 12.3 KB - 0.8s`. */
-export function WebFetch({ b }: { b: ToolBlock }) {
-  const { open, expand } = useExpand(b.key);
-  const r = traceInput(b.result);
-  const text = b.result?.text ?? "";
+function footOfFetch(block: ToolBlock): ReactNode {
+  const facts = traceInput(block.result);
+  const parts = [
+    facts.httpStatus !== undefined && String(facts.httpStatus),
+    facts.bytes !== undefined && formatBytes(facts.bytes),
+    facts.durationMs !== undefined && formatDuration(facts.durationMs),
+  ].filter((part: string | false): part is string => !!part);
+  return parts.length ? joinWithDashes(parts) : undefined;
+}
+
+export function WebFetch({ b: block }: { b: ToolBlock }): ReactNode {
+  const facts = traceInput(block.result);
+  const text = block.result?.text ?? "";
   const lines = splitLines(text);
-  const shown = open ? lines : clipRows(lines, PAGE).shown;
-  const lost = open ? (r.totalLines ?? 0) - lines.length : 0;
-  const url = target("WebFetch", argsOfBlock(b)) || r.url || b.use?.text || "";
-  const foot = [
-    r.httpStatus !== undefined && String(r.httpStatus),
-    r.bytes !== undefined && formatBytes(r.bytes),
-    r.durationMs !== undefined && formatDuration(r.durationMs),
-  ].filter((x): x is string => !!x);
+  const { isOpen, shown, hidden, expand } = useFold(block.key, lines, PAGE_FOLD_LINES);
+  const lost = isOpen ? (facts.totalLines ?? 0) - lines.length : 0;
+  const url = target("WebFetch", argsOfBlock(block)) || facts.url || block.use?.text || "";
   return (
-    <Frame state={b.state} head={`Fetch ${url}`} foot={foot.length ? dash(foot) : undefined}>
-      {b.state === "failed" ? (
-        <Body>
-          <Err id={b.key} text={text} />
-        </Body>
+    <Frame state={block.state} head={`Fetch ${url}`} foot={footOfFetch(block)}>
+      {block.state === "failed" ? (
+        <BlockBody>
+          <ErrorLines id={block.key} text={text} />
+        </BlockBody>
       ) : (
         lines.length > 0 && (
-          <Body>
-            <Lines lines={shown} cls="ln muted" />
-            {shown.length < lines.length && (
-              <More text={moreHead(lines.length - shown.length)} onOpen={expand} />
-            )}
-            {lost > 0 && <div className="ln blk-dim">{KEPT.head(lost)}</div>}
-          </Body>
+          <BlockBody>
+            <TextLines lines={shown} lineClass="ln muted" />
+            {hidden > 0 && <ExpandButton text={moreHead(hidden)} onOpen={expand} />}
+            <KeptHead lost={lost} />
+          </BlockBody>
         )
       )}
     </Frame>
