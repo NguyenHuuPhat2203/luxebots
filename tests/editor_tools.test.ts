@@ -89,7 +89,7 @@ test("test_the_editor_lends_reads_together_and_edits_one_at_a_time_and_names_the
       "run_in_terminal",
     ];
     const offered = names.map((n) => ({ type: "function", function: { name: n, parameters: {} } }));
-    const kit = toolkitFor(new EditorCallRelay(), offered, "mcp");
+    const kit = toolkitFor({ relay: new EditorCallRelay(), tools: offered, mode: "mcp" });
     assert.ok(kit !== null);
     assert.deepEqual(Object.fromEntries(kit.functions.map((f) => [f.name, f.readOnly])), {
       read_file: true,
@@ -101,15 +101,22 @@ test("test_the_editor_lends_reads_together_and_edits_one_at_a_time_and_names_the
       run_in_terminal: false,
     });
   }
-  assert.equal(toolkitFor(new EditorCallRelay(), OFFERED.map(functionTool), "native"), null);
+  assert.equal(
+    toolkitFor({ relay: new EditorCallRelay(), tools: OFFERED.map(functionTool), mode: "native" }),
+    null,
+  );
   for (const mode of ["mcp", "wrap"] as const) {
-    const ask = toolkitFor(new EditorCallRelay(), [], mode);
+    const ask = toolkitFor({ relay: new EditorCallRelay(), tools: [], mode: mode });
     assert.ok(ask?.lendsNoWriters && ask.functions.length === 0, mode);
   }
   {
     freshHome();
     const writesIn = (mode: EditorTools, offered: string[]): ((name: string) => Writes) => {
-      const kit = toolkitFor(new EditorCallRelay(), offered.map(functionTool), mode);
+      const kit = toolkitFor({
+        relay: new EditorCallRelay(),
+        tools: offered.map(functionTool),
+        mode: mode,
+      });
       return (name: string): Writes => kit?.functions.find((f) => f.name === name)?.writes ?? null;
     };
     const mcp = writesIn("mcp", [...OFFERED, "insert_edit_into_file", "create_directory"]);
@@ -154,12 +161,12 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
     writeFileSync(file, "one two one", "utf-8");
     const bridge = new EditorCallRelay();
     const offered = OFFERED.map(functionTool);
-    const kit = toolkitFor(bridge, offered, "wrap");
+    const kit = toolkitFor({ relay: bridge, tools: offered, mode: "wrap" });
     assert.ok(kit !== null);
     const tool = (name: string): HarnessTool | undefined =>
       kit.functions.find((f) => f.name === name);
     const editorRuns = (back: string): { name: string; args: unknown } => {
-      const [call] = bridge.take(0);
+      const [call] = bridge.takeSettled(0);
       bridge.resolve({ [call.id]: back });
       return { name: call.name, args: JSON.parse(call.arguments) };
     };
@@ -204,7 +211,11 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
       Bash: ["run_in_terminal"],
     });
 
-    const readOnly = toolkitFor(new EditorCallRelay(), [functionTool("read_file")], "wrap");
+    const readOnly = toolkitFor({
+      relay: new EditorCallRelay(),
+      tools: [functionTool("read_file")],
+      mode: "wrap",
+    });
     assert.ok(readOnly?.lendsNoWriters && readOnly.functions.length === 0);
   }
   {
@@ -223,7 +234,7 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
       refusal: NEVER_REFUSED,
     });
     const bridge = new EditorCallRelay();
-    const kit = toolkitFor(bridge, OFFERED.map(functionTool), "wrap");
+    const kit = toolkitFor({ relay: bridge, tools: OFFERED.map(functionTool), mode: "wrap" });
     const server = sdkServer(kit?.functions ?? [], {
       beforeWrite: (file: string): null => {
         changes.beforeWrite(chat, file);
@@ -238,10 +249,10 @@ test("test_the_tools_mode_is_the_endpoints_option_and_a_file_the_editor_writes_i
       name: "vscode_edit",
       arguments: { file_path: file, old_string: "old", new_string: "new" },
     });
-    let sent = bridge.take(0);
+    let sent = bridge.takeSettled(0);
     for (let i = 0; sent.length === 0 && i < 400; i++) {
       await sleep(5);
-      sent = bridge.take(0);
+      sent = bridge.takeSettled(0);
     }
     assert.equal(sent.length, 1);
     writeFileSync(file, "new\n");

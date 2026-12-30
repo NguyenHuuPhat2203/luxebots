@@ -54,6 +54,7 @@ export interface Question {
   readonly recommended: number;
   readonly answer?: string;
 }
+export type SlipOutcome = "approved" | "rejected" | "withdrawn";
 
 export interface StatusBody {
   loggedIn: boolean;

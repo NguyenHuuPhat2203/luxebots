@@ -8,12 +8,12 @@ import {
   tierOf,
   type WebWatch,
 } from "../core/domain.ts";
-import type { SlipMessage, ToolData } from "../core/wire.ts";
+import type { SlipMessage, SlipOutcome, ToolData } from "../core/wire.ts";
 import { readJson, writeJson } from "../std/compat.ts";
 
 export interface ToolSlipSink {
   slip(chat: string, kind: "tool", key: string, text: string, data: ToolData): void;
-  slipClosed(chat: string, kind: "tool", key: string, approved: boolean | null): void;
+  slipClosed(chat: string, kind: "tool", key: string, outcome: SlipOutcome): void;
 }
 
 export type SlotLender = <Result>(wait: () => Promise<Result>) => Promise<Result>;
@@ -150,7 +150,8 @@ export class Approvals {
     const settle = (verdict: string | null, options = { withdrawn: false }): void => {
       if (!this.waiting.delete(key)) return;
       signal.removeEventListener("abort", stopped);
-      this.host.slipClosed(chat, "tool", key, options.withdrawn ? null : verdict === null);
+      const answered: SlipOutcome = verdict === null ? "approved" : "rejected";
+      this.host.slipClosed(chat, "tool", key, options.withdrawn ? "withdrawn" : answered);
       done.resolve(verdict);
     };
     const stopped = (): void => settle(STOPPED, { withdrawn: true });

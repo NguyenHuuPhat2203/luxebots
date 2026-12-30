@@ -8,6 +8,7 @@ import type {
   ChangeDiffBody,
   CopyView,
   SlipMessage,
+  SlipOutcome,
   TurnEnding,
 } from "../core/wire.ts";
 import * as checks from "../repo/checks.ts";
@@ -27,7 +28,7 @@ export type { ChatChange } from "./change_store.ts";
 
 export interface ChangeSlipSink {
   slip(chat: string, kind: "change", key: string, text: string, data: ChangeData): void;
-  slipClosed(chat: string, kind: "change", key: string, approved: boolean | null): void;
+  slipClosed(chat: string, kind: "change", key: string, outcome: SlipOutcome): void;
   notify(chat: string, text: string): Promise<void>;
 }
 
@@ -212,7 +213,7 @@ export class Changes {
     const change = this.open.get(chat);
     if (change?.isAsked) {
       change.isAsked = false;
-      this.withdrawSlip(change, null);
+      this.withdrawSlip(change, "withdrawn");
     }
   }
 
@@ -237,7 +238,7 @@ export class Changes {
     if (isWorking) return "done";
     if (this.refreshSummary(change) > 0) this.again(chat);
     else {
-      this.withdrawSlip(change, null);
+      this.withdrawSlip(change, "withdrawn");
       this.forget(change);
     }
     return "done";
@@ -291,7 +292,7 @@ export class Changes {
     if (change !== undefined) {
       change.undo.drop();
       this.close({ change, state: "rejected", closer: "human", reason: "its copy was discarded" });
-      if (change.isAsked) this.withdrawSlip(change, null);
+      if (change.isAsked) this.withdrawSlip(change, "withdrawn");
     }
     this.shellWindows.dropCopy(this.folderOf(chat));
   }
@@ -312,7 +313,7 @@ export class Changes {
   private approve(change: OpenChange, reason: string): ChangeOutcome {
     change.undo.drop();
     this.close({ change, state: "approved", closer: "human", reason });
-    this.withdrawSlip(change, true);
+    this.withdrawSlip(change, "approved");
     return { note: `change #${change.record.id} approved` };
   }
 
@@ -320,7 +321,7 @@ export class Changes {
     const restored: Restored = change.undo.restore();
     this.data?.back(restored.put);
     this.close({ change, state: "rejected", closer: "human", reason });
-    this.withdrawSlip(change, false);
+    this.withdrawSlip(change, "rejected");
     return rejectionOutcome(change.record.id, reason.trim(), restored);
   }
 
@@ -432,8 +433,8 @@ export class Changes {
     this.host.slip(change.record.chat, "change", changeKey(change.record.id), slip.text, slip.data);
   }
 
-  private withdrawSlip(change: OpenChange, approved: boolean | null): void {
-    this.host.slipClosed(change.record.chat, "change", changeKey(change.record.id), approved);
+  private withdrawSlip(change: OpenChange, outcome: SlipOutcome): void {
+    this.host.slipClosed(change.record.chat, "change", changeKey(change.record.id), outcome);
   }
 
   private seal(change: OpenChange): void {

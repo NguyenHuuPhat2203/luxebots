@@ -255,7 +255,7 @@ export class TuiChat {
   }
 
   private showLine(message: ChannelMessage): void {
-    const text: string | null = this.lines.call(message);
+    const text: string | null = this.lines.textOf(message);
     const asks: SlipMessage[] = this.lines.takeAsks();
     if (asks.length > 0) {
       for (const ask of asks) this.slipDock.add(ask);
@@ -305,7 +305,8 @@ export class TuiChat {
 
   protected ofChat(asks: SlipMessage[]): SlipMessage[] {
     return asks.filter(
-      (ask: SlipMessage): boolean => ask.channel === this.chat || this.lines.fids.has(ask.channel),
+      (ask: SlipMessage): boolean =>
+        ask.channel === this.chat || this.lines.featureIds.has(ask.channel),
     );
   }
 
@@ -338,7 +339,7 @@ export class TuiChat {
         const own: string[] = humanLines(this.look, message.text, { isSteering: false });
         replay.showLines(["", ...own, ""]);
       } else {
-        const text: string | null = this.lines.call(message);
+        const text: string | null = this.lines.textOf(message);
         this.lines.takeAsks();
         if (text) replay.showStreamed(text);
       }

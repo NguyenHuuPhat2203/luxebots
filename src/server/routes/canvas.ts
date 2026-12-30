@@ -1,12 +1,14 @@
 import type { ServerResponse } from "node:http";
 import type { CanvasBody } from "../../core/wire.ts";
-import { BadRequest, type HttpRoute, type Req, sendFile, sendJson } from "../http.ts";
+import {
+  BadRequest,
+  type HttpRoute,
+  type Req,
+  SANDBOXED_CSP,
+  sendFile,
+  sendJson,
+} from "../http.ts";
 import type { AppContext } from "../projects.ts";
-
-export const SANDBOXED_CSP: string =
-  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:;" +
-  " style-src 'unsafe-inline' https:; img-src https: data: blob:; font-src https: data:; media-src data: blob:;" +
-  " worker-src blob:";
 
 const HASH_NAMED_CACHE_CONTROL: string = "private, max-age=31536000, immutable";
 const SCRIPTABLE_FIGURE: RegExp = /\.(svg|html)$/;

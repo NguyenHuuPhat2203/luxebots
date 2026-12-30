@@ -75,7 +75,10 @@ function useColumn({ channel, repo }: Install): Column {
   );
 }
 
-export function useWorkspace(initial: StatusBody | null, onProject: () => void): Workspace {
+export function useWorkspace(
+  initial: StatusBody | null,
+  onProject: (project: string) => void,
+): Workspace {
   const status = useStatus(initial);
   const install = useMemo(() => installOf(initial), [initial]);
   const feed = useFeed(initial, onProject);

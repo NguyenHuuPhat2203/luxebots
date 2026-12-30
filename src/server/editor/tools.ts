@@ -72,7 +72,7 @@ export class EditorCallRelay {
     }
   }
 
-  take(quietMs: number = CALL_SETTLE_MS): OutCall[] {
+  takeSettled(quietMs: number = CALL_SETTLE_MS): OutCall[] {
     if (this.out.length === 0 || performance.now() - this.lastCallAtMs < quietMs) return [];
     const taken: OutCall[] = this.out;
     this.out = [];
@@ -154,17 +154,19 @@ function lendableFunctions(tools: readonly ToolDef[]): Map<string, EditorFunctio
   return lendable;
 }
 
-export function toolkitFor(
-  bridge: EditorCallRelay,
-  tools: readonly ToolDef[],
-  mode: EditorTools,
-): Toolkit | null {
+export interface ToolkitOptions {
+  readonly relay: EditorCallRelay;
+  readonly tools: readonly ToolDef[];
+  readonly mode: EditorTools;
+}
+
+export function toolkitFor({ relay, tools, mode }: ToolkitOptions): Toolkit | null {
   if (mode === "native") return null;
   const offered: Map<string, EditorFunction> = lendableFunctions(tools);
   if (offered.size === 0) return ASK_MODE_TOOLKIT;
-  if (mode === "mcp") return passthroughKit(bridge, offered);
+  if (mode === "mcp") return passthroughKit(relay, offered);
   if (offered.has("replace_string_in_file") && offered.has("create_file")) {
-    return wrappedKit(bridge, offered);
+    return wrappedKit(relay, offered);
   }
   return ASK_MODE_TOOLKIT;
 }

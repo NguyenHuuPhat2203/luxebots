@@ -10,9 +10,11 @@ import { chatSource } from "../src/core/uilog.ts";
 import { LOCAL_USER, type User, Users } from "../src/core/users.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
+import type { Hub } from "../src/server/chat_apps/hub.ts";
 import { BadRequest, PROJECT_HEADER, Req } from "../src/server/http.ts";
+import type { Project } from "../src/server/project.ts";
 import { resolveReal } from "../src/std/compat.ts";
-import { companyApp, personalApp, temporaryFolder } from "./support/helpers.ts";
+import { companyApp, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
 const SPEC = {
@@ -21,6 +23,12 @@ const SPEC = {
   acceptanceCriteria: [{ text: "ac1", verify: "read" }],
   questions: [],
 };
+
+interface TwoProjects {
+  readonly server: Awaited<ReturnType<typeof startServer>>;
+  readonly inA: Project;
+  readonly inB: Project;
+}
 
 function cutOff(repo: string, feature: string): void {
   mkdirSync(repo, { recursive: true });
@@ -51,22 +59,22 @@ async function workCutOffByARestartIsPickedUpInEveryKnownProjectAtStart(): Promi
   );
   const { app, projects } = personalApp(dir, brain, { repo: first });
   assert.deepEqual(
-    projects.all().map((p) => p.repo),
+    projects.builtProjects().map((p) => p.repo),
     [first],
   );
   await app.start();
   try {
     assert.deepEqual(
       projects
-        .all()
+        .builtProjects()
         .map((p) => p.repo)
         .sort(),
       [first, second],
     );
-    for (const built of projects.all()) await built.orch.waitIdle();
+    for (const built of projects.builtProjects()) await built.orch.waitIdle();
     assert.equal(brain.requests.length, 2);
     assert.ok(brain.requests.every((r) => r.instruction.includes("The harness restarted")));
-    for (const built of projects.all()) assert.equal(built.orch.featureIds().length, 1);
+    for (const built of projects.builtProjects()) assert.equal(built.orch.featureIds().length, 1);
   } finally {
     await app.stop();
   }
@@ -84,7 +92,7 @@ async function aProjectIsBuiltOnceAndARequestNamingNoWorkspaceGetsTheDefault(): 
   const built = projects.projectOf("", other);
   assert.notEqual(built, project);
   assert.equal(projects.projectOf("", other), built);
-  assert.deepEqual(projects.all(), [project, built]);
+  assert.deepEqual(projects.builtProjects(), [project, built]);
   assert.deepEqual(projects.workspacesOf(""), [repo, other].sort());
   assert.equal(projects.label(built), other);
 }
@@ -277,7 +285,7 @@ test("test_a_project_taken_off_the_list_rests_until_it_is_worked_in_again_and_lo
 
   await app.start();
   await app.stop();
-  assert.deepEqual(projects.all(), [project]);
+  assert.deepEqual(projects.builtProjects(), [project]);
   const again = personalApp(dir, new FakeBrain()).projects;
   assert.deepEqual(again.workspacesOf(""), [project.repo]);
 
@@ -309,6 +317,97 @@ test("test_the_default_project_is_found_whatever_the_letter_case_of_its_folder",
     project,
     "the picker's spelling is the default project",
   );
-  assert.equal(projects.all().length, 1);
+  assert.equal(projects.builtProjects().length, 1);
   assert.deepEqual(projects.workspacesOf(""), [real]);
+});
+
+async function twoProjects(): Promise<TwoProjects> {
+  freshHome();
+  const dir = realpathSync.native(temporaryFolder());
+  const [first, second] = [path.join(dir, "a"), path.join(dir, "b")];
+  mkdirSync(first);
+  mkdirSync(second);
+  const { app, projects } = personalApp(dir, new FakeBrain(), {
+    repo: first,
+    sendsRequestsAsWritten: true,
+  });
+  const [inA, inB] = [projects.projectOf("", first), projects.projectOf("", second)];
+  projects.showInWebUi(inB);
+  return { server: await startServer(app), inA, inB };
+}
+
+test("test_a_write_lands_in_the_project_it_names_and_one_that_names_none_is_refused", async () => {
+  const { server, inA, inB } = await twoProjects();
+  const write = (headers: Record<string, string>): Promise<Response> =>
+    fetch(`${server.url}/api/lobby`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ text: "/help", chat: "web:0123abcd" }),
+    });
+  try {
+    const refused = await write({});
+    assert.equal(refused.status, 400);
+    assert.match(((await refused.json()) as { error: string }).error, /names no project/);
+    assert.deepEqual([inA.log.chats([]), inB.log.chats([])], [[], []]);
+
+    assert.equal((await write({ [PROJECT_HEADER]: encodeURIComponent(inA.repo) })).status, 200);
+    assert.deepEqual(
+      inA.log.chats([]).map((chat) => chat.id),
+      ["web:0123abcd"],
+    );
+    assert.deepEqual(inB.log.chats([]), []);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_the_stream_says_which_project_it_is_for_and_carries_no_other_projects_lines", async () => {
+  const { server, inA, inB } = await twoProjects();
+  const stop = new AbortController();
+  try {
+    const response = await fetch(`${server.url}/api/stream?repo=${encodeURIComponent(inA.repo)}`, {
+      signal: stop.signal,
+    });
+    assert.ok(response.body);
+    const reader = response.body.getReader();
+    let received = "";
+    const until = async (text: string): Promise<void> => {
+      while (!received.includes(text)) {
+        const chunk = await reader.read();
+        assert.ok(!chunk.done, `the stream ended before ${text}`);
+        received += new TextDecoder().decode(chunk.value);
+      }
+    };
+    await until("\r\n\r\n");
+    const opening: unknown = JSON.parse(received.split("\r\n")[0].slice("data: ".length));
+    assert.deepEqual(opening, { type: "project", channel: "", repo: inA.repo });
+    await inB.channels.notify("web:b", "a line of b");
+    await inA.channels.notify("web:a", "a line of a");
+    await until("a line of a");
+    assert.ok(!received.includes("a line of b"));
+  } finally {
+    stop.abort();
+    await server.close();
+  }
+});
+
+test("test_a_chat_app_stays_in_the_project_it_picked_when_the_web_ui_shows_another", () => {
+  freshHome();
+  const dir = realpathSync.native(temporaryFolder());
+  const other = path.join(dir, "other");
+  mkdirSync(other);
+  const hubs: Hub[] = [];
+  const bots = (hub: Hub): [] => {
+    hubs.push(hub);
+    return [];
+  };
+  const { projects, project, repo } = personalApp(dir, new FakeBrain(), { bots });
+  const [hub] = hubs;
+  projects.showInWebUi(projects.projectOf("", other));
+  assert.equal(hub.currentProject(), project, "nothing picked: the folder it was started in");
+  hub.switchRepo(other);
+  projects.showInWebUi(project);
+  assert.equal(hub.currentProject().repo, other);
+  assert.equal(projects.remove(other), null);
+  assert.equal(hub.currentProject().repo, repo, "a project taken off the list is left");
 });

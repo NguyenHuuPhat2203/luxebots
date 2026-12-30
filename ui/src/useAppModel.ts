@@ -41,7 +41,10 @@ function useWaitingTitle(waiting: number): void {
   }, [waiting]);
 }
 
-export function useAppModel(initial: StatusBody | null, onProject: () => void): AppModel {
+export function useAppModel(
+  initial: StatusBody | null,
+  onProject: (project: string) => void,
+): AppModel {
   const workspace = useWorkspace(initial, onProject);
   const conversation = useConversation(workspace);
   useWaitingTitle(workspace.feed.slips.length);

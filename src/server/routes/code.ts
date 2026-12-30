@@ -17,10 +17,17 @@ import { SQLITE_FILE, shapeOf } from "../../repo/sqlite.ts";
 import { summaryOf } from "../../repo/summary.ts";
 import { readTable, TABLE_FILE } from "../../repo/tables.ts";
 import { errorText, isDir, type Json } from "../../std/compat.ts";
-import { field, type HttpRoute, type Req, type RouteHandler, sendFile, sendJson } from "../http.ts";
+import {
+  field,
+  type HttpRoute,
+  type Req,
+  type RouteHandler,
+  SANDBOXED_CSP,
+  sendFile,
+  sendJson,
+} from "../http.ts";
 import type { Project } from "../project.ts";
 import type { AppContext } from "../projects.ts";
-import { SANDBOXED_CSP } from "./canvas.ts";
 
 const MAX_TABLE_ROWS: number = 500;
 const DEFAULT_TABLE_ROWS: number = 100;

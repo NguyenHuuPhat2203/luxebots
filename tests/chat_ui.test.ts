@@ -271,8 +271,8 @@ async function checkATurnMessageIsLiveAndATraceIsStamped(): Promise<void> {
   const log = new UiLog();
   const channels = new Channels(log);
   const queue = channels.subscribe();
-  channels.turn("web:1", true);
-  channels.turn("web:1", false, "done");
+  channels.turnStarted("web:1");
+  channels.turnEnded("web:1", "done");
   channels.trace("web:1", "software-engineer", newTraceEvent({ kind: "text", text: "hi" }));
   assert.deepEqual(
     log.load("web:1").map((message) => message.type),

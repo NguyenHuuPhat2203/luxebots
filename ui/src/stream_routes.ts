@@ -85,7 +85,7 @@ export type StreamSetters = {
   applyJob: ListMoves["applyJob"];
   applySlipBatch: (batch: readonly ChannelMessage[]) => void;
   refreshFeatures: () => void | Promise<void>;
-  onProject: () => void;
+  onProject: (project: string) => void;
 };
 
 type RateLimitTrace = Extract<ChannelMessage, { kind: "rate_limit" }>;
@@ -94,7 +94,8 @@ const isRateLimitTrace = (message: ChannelMessage): message is RateLimitTrace =>
   message.type === "trace" && message.kind === "rate_limit";
 
 function applyLines(setters: StreamSetters, lines: ChannelMessage[]): void {
-  if (lines.some((message) => message.type === "project")) setters.onProject();
+  const moved = lines.findLast((message) => message.type === "project");
+  if (moved) setters.onProject(moved.repo);
   for (const channel of resetChannels(lines)) setters.loaded.current.delete(channel);
   setters.setMsgs((previous) => applyBatch(previous, lines));
   setters.applySlipBatch(lines);

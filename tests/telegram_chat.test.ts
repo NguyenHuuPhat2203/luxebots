@@ -325,7 +325,7 @@ test("test_a_reject_reason_denies_waiting_calls_is_not_spent_on_a_withdrawn_slip
     };
     await telegram.flush(
       CHAT,
-      Object.assign(telegram.box(CHAT), { slips: [[project, gate]] as ChatOutbox["slips"] }),
+      Object.assign(telegram.box(CHAT), { slips: [{ project, ask: gate }] as ChatOutbox["slips"] }),
     );
     await telegram.handle(buttonClick(sentSlips(bot)[0].buttons[1][1]));
     brain.plan = [BASH];

@@ -15,7 +15,7 @@ import "./styles/shell.css";
 import "./styles/canvas.css";
 import "./styles/dock.css";
 
-type AppProps = { status: StatusBody | null; onProject: () => void };
+type AppProps = { status: StatusBody | null; onProject: (project: string) => void };
 
 function slipAnnouncement({ workspace, conversation }: AppModel): string {
   const { slip } = conversation.dock;

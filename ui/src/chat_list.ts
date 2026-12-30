@@ -1,4 +1,5 @@
 import type { ChatListing, FeatureSummary, SlipMessage } from "../../src/core/wire.ts";
+import { projectUrl } from "./api.ts";
 import { stageOf } from "./feature_stage.ts";
 import { slipBrief, slipChat, slipId, slipRole, slipTitle } from "./slips.ts";
 import { INBOX, ROUTINES } from "./types.ts";
@@ -33,7 +34,7 @@ export function sourceLabel(source: string | null): string {
 }
 
 export const exportHref = (chat: string, format: "md" | "html", raw: boolean): string =>
-  `/api/export?channel=${encodeURIComponent(chat)}&format=${format}&raw=${raw ? 1 : 0}`;
+  projectUrl(`/api/export?channel=${encodeURIComponent(chat)}&format=${format}&raw=${raw ? 1 : 0}`);
 
 export type ChatStanding = { say: string; who: string; waiting: boolean; works: boolean };
 

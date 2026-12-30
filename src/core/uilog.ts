@@ -219,8 +219,8 @@ export class UiLog {
     );
   }
 
-  append(channel: string, message: Json): number {
-    const inserted = this.insertLine.run(channel, JSON.stringify(message));
+  append(channel: string, message: Json, json: string = JSON.stringify(message)): number {
+    const inserted = this.insertLine.run(channel, json);
     if (this.summaries !== null)
       summarise(this.summaries, channel, message as unknown as ChannelMessage);
     return Number(inserted.lastInsertRowid || 0);

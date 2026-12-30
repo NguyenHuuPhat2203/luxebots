@@ -765,7 +765,7 @@ test("test_a_slip_whose_answer_failed_stays_for_a_second_click_and_the_answered_
     taskId: null,
   };
   const out = Object.assign(discordBridge.box(CHAT), {
-    slips: [[project, ask]] as ChatOutbox["slips"],
+    slips: [{ project, ask: ask }] as ChatOutbox["slips"],
   });
   await discordBridge.flush(CHAT, out);
   const approve = (discordRest.posts().at(-1) as Json).components[0].components[0].custom_id;

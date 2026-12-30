@@ -197,10 +197,14 @@ export class BotFile<Id extends string | number> {
     return this.answer("allow", id);
   }
 
-  connected(name: string, link: string, keepOn = false): void {
+  connected(name: string, link: string): void {
+    this.config.on = true;
+    this.reconnected(name, link);
+  }
+
+  reconnected(name: string, link: string): void {
     this.config.name = name;
     this.config.link = link;
-    if (!keepOn) this.config.on = true;
     this.save();
   }
 
@@ -219,8 +223,8 @@ export class BotFile<Id extends string | number> {
     this.write();
   }
 
-  set(field: "on" | "reports", value: boolean): void {
-    this.config[field] = value;
+  turn(field: "on" | "reports", { isOn }: { readonly isOn: boolean }): void {
+    this.config[field] = isOn;
     this.save();
   }
 

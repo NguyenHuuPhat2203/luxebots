@@ -1446,7 +1446,9 @@ test("test_the_header_names_the_folder_and_the_client_streams_slips_and_fails_wi
       assert.equal(res.status, 200);
       assert.equal(body.project, "");
       assert.ok(
-        !projects.all().some((p) => p.workspace === resolveReal(folder) || p.workspace === folder),
+        !projects
+          .builtProjects()
+          .some((p) => p.workspace === resolveReal(folder) || p.workspace === folder),
       );
       const missing = await fetch(`${server.url}/api/status`, {
         headers: {
@@ -1734,9 +1736,7 @@ test("test_print_mode_that_loses_the_stream_reconnects_fails_with_a_reason_or_st
     try {
       const run = printVia(server, "work");
       await began.wait();
-      const subscribers = (): unknown[] => [
-        ...(Reflect.get(server.project.channels, "subscribers") as Set<unknown>),
-      ];
+      const subscribers = (): unknown[] => [...server.project.channels.subscriptions];
       const old = subscribers();
       drop();
       heal();
@@ -1793,9 +1793,7 @@ test("test_print_mode_that_loses_the_stream_reconnects_fails_with_a_reason_or_st
     try {
       const run = printVia(server, "work");
       await began.wait();
-      const subscribers = (): unknown[] => [
-        ...(Reflect.get(server.project.channels, "subscribers") as Set<unknown>),
-      ];
+      const subscribers = (): unknown[] => [...server.project.channels.subscriptions];
       const old = subscribers();
       drop();
       const fid = await server.project.orch.startFeature("build it", {

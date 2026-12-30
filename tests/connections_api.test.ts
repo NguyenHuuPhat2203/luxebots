@@ -133,7 +133,7 @@ test("test_the_personal_card_lists_both_apps_refuses_a_token_in_the_editor_runs_
 
       for (const chat of ["", "telegram:7", "vscode:x"]) {
         assert.equal(
-          new ChatTranscriber(new Set(), { chat, box: true }).call({
+          new ChatTranscriber(new Set(), { chat, box: true }).textOf({
             type: "connections",
             channel: "",
           }),

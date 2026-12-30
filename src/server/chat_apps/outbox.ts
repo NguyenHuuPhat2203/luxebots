@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
 import { INBOX_CHAT } from "../../mail/inbox.ts";
 import { ROUTINES_CHAT } from "../../reports/routines.ts";
@@ -15,7 +16,23 @@ export interface ChatOutbox {
   text: string;
   turn: TaskHandle<void> | null;
   live: boolean;
-  slips: [Project, SlipMessage][];
+  slips: PendingSlip[];
+}
+
+export interface PendingSlip {
+  readonly project: Project;
+  readonly ask: SlipMessage;
+}
+
+export interface OutboxOptions {
+  readonly now?: () => number;
+  readonly flushEveryMs?: number;
+}
+
+interface Follower {
+  readonly stop: AbortController;
+  queue: Queue<ChannelMessage> | null;
+  isRouting: boolean;
 }
 
 export interface TailPreview {
@@ -35,6 +52,10 @@ function writtenLink(whole: string, label: string, url: string): string {
   const name: string = label.trim();
   if (name === url) return whole;
   return name ? `${name} (${url})` : url;
+}
+
+function isBehind({ queue, isRouting }: Follower): boolean {
+  return isRouting || (queue !== null && !queue.empty());
 }
 
 export function plainLinks(text: string): string {
@@ -75,18 +96,20 @@ export class Outbox {
   private readonly routing: OutboxRouting;
   private readonly sending: OutboxSending;
   private readonly now: () => number;
+  private readonly flushEveryMs: number;
   private readonly outboxes = new Map<string, ChatOutbox>();
   private readonly lastUsedAt = new WeakMap<ChatOutbox, number>();
-  private readonly followers = new Map<Project, AbortController>();
+  private readonly followers = new Map<Project, Follower>();
 
   constructor(
     routing: OutboxRouting,
     sending: OutboxSending,
-    now: () => number = (): number => Date.now(),
+    { now = (): number => Date.now(), flushEveryMs = FLUSH_INTERVAL_MS }: OutboxOptions = {},
   ) {
     this.routing = routing;
     this.sending = sending;
     this.now = now;
+    this.flushEveryMs = flushEveryMs;
   }
 
   get(chat: string): ChatOutbox | undefined {
@@ -128,25 +151,34 @@ export class Outbox {
   startPumps(): void {
     for (const project of this.routing.projects()) {
       if (this.followers.has(project)) continue;
-      const follower = new AbortController();
+      const follower: Follower = { stop: new AbortController(), queue: null, isRouting: false };
       this.followers.set(project, follower);
-      this.follow(project, follower.signal).catch((error: unknown) => {
+      this.follow(project, follower).catch((error: unknown) => {
         this.sending.fail("pump", errorText(error));
       });
     }
   }
 
   stopPumps(): void {
-    for (const follower of this.followers.values()) follower.abort();
+    for (const follower of this.followers.values()) follower.stop.abort();
     this.followers.clear();
   }
 
-  private async follow(project: Project, signal: AbortSignal): Promise<void> {
+  async drained(): Promise<void> {
+    do await setImmediate();
+    while ([...this.followers.values()].some(isBehind));
+  }
+
+  private async follow(project: Project, follower: Follower): Promise<void> {
     const queue: Queue<ChannelMessage> = project.channels.subscribe();
+    follower.queue = queue;
+    follower.isRouting = true;
     try {
       await this.routeWaitingSlips(project);
       while (true) {
-        const message: ChannelMessage = await queue.get(signal);
+        follower.isRouting = false;
+        const message: ChannelMessage = await queue.get(follower.stop.signal);
+        follower.isRouting = true;
         try {
           await this.route(project, message);
         } catch (error) {
@@ -156,6 +188,7 @@ export class Outbox {
     } catch (error) {
       if (!isAbort(error)) throw error;
     } finally {
+      follower.isRouting = false;
       project.channels.unsubscribe(queue);
     }
   }
@@ -199,18 +232,18 @@ export class Outbox {
 
   private append(outbox: ChatOutbox, message: ChannelMessage): void {
     const asksBefore: number = outbox.lines.asks.length;
-    const line: string | null = outbox.lines.call(message);
+    const line: string | null = outbox.lines.textOf(message);
     if (line && outbox.lines.asks.length === asksBefore) outbox.text += line;
   }
 
   private withdrawSlips(outbox: ChatOutbox, channel: string, key: string): void {
-    outbox.slips = outbox.slips.filter(([, ask]) => !(ask.channel === channel && ask.key === key));
+    outbox.slips = outbox.slips.filter(({ ask }) => !(ask.channel === channel && ask.key === key));
   }
 
   private queueSlips(outbox: ChatOutbox, project: Project): void {
     for (const ask of outbox.lines.takeAsks()) {
       this.withdrawSlips(outbox, ask.channel, ask.key);
-      outbox.slips.push([project, ask]);
+      outbox.slips.push({ project, ask });
     }
   }
 
@@ -224,7 +257,7 @@ export class Outbox {
       while (true) {
         if (this.routing.connected()) this.startPumps();
         else this.stopPumps();
-        await sleep(FLUSH_INTERVAL_MS, signal);
+        await sleep(this.flushEveryMs, signal);
         if (this.routing.sending()) await this.flushEvery(signal);
       }
     } catch (error) {
@@ -273,7 +306,7 @@ export class Outbox {
 
   private async sendSlips(chat: string, outbox: ChatOutbox): Promise<void> {
     for (let next = outbox.slips.shift(); next !== undefined; next = outbox.slips.shift()) {
-      const [project, ask] = next;
+      const { project, ask } = next;
       const key: string = randomBytes(SLIP_KEY_BYTES).toString("hex");
       this.routing.book.hold(key, { project, chat, ask });
       const slip: string = slipText(ask);

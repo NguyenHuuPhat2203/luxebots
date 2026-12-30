@@ -24,7 +24,7 @@ import {
   tierOf,
 } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
-import type { ToolData } from "../src/core/wire.ts";
+import type { SlipOutcome, ToolData } from "../src/core/wire.ts";
 import { sleep } from "../src/std/aio.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
@@ -46,8 +46,8 @@ function host(): SinkFake {
       slips.push({ key, text, data });
       log.push(`slip ${chat}`);
     },
-    slipClosed(chat: string, _kind: "tool", _key: string, approved: boolean | null): void {
-      log.push(`settle ${chat} ${approved}`);
+    slipClosed(chat: string, _kind: "tool", _key: string, outcome: SlipOutcome): void {
+      log.push(`settle ${chat} ${outcome}`);
     },
   };
 }
@@ -173,7 +173,7 @@ test("test_a_waiting_call_is_a_tool_slip_and_a_call_the_mode_allows_never_reache
       "approved Write",
     );
     assert.equal(await call, null);
-    assert.deepEqual(sink.log, ["slip c", "settle c true"]);
+    assert.deepEqual(sink.log, ["slip c", "settle c approved"]);
     assert.equal(
       approvals.answer("c", sink.slips[0]?.key ?? "", { approved: true }),
       null,
@@ -249,7 +249,7 @@ test("test_an_answer_grants_or_denies_the_waiting_calls_and_a_stopped_run_withdr
     stop.abort();
     assert.equal(await call, "the run was stopped");
     assert.equal(approvals.slips().length, 0);
-    assert.deepEqual(sink.log, ["slip c", "settle c null"], "gone unanswered");
+    assert.deepEqual(sink.log, ["slip c", "settle c withdrawn"], "gone unanswered");
     const late = new AbortController();
     late.abort();
     assert.equal(
@@ -267,7 +267,7 @@ test("test_an_answer_grants_or_denies_the_waiting_calls_and_a_stopped_run_withdr
       reason: "the run was stopped",
     });
     assert.equal(await call, "the run was stopped");
-    assert.deepEqual(sink.log, ["slip c", "settle c false"], "answered, so not `null` (withdrawn)");
+    assert.deepEqual(sink.log, ["slip c", "settle c rejected"], "answered, so not `withdrawn`");
   }
 });
 

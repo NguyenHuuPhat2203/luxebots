@@ -81,8 +81,12 @@ export function sendPlain(
 
 const READ_METHODS: readonly string[] = ["GET", "HEAD", "OPTIONS"];
 
+export function isReadMethod(method: string): boolean {
+  return READ_METHODS.includes(method);
+}
+
 function isCrossOrigin(request: IncomingMessage): boolean {
-  if (READ_METHODS.includes(request.method ?? "GET")) return false;
+  if (isReadMethod(request.method ?? "GET")) return false;
   const origin: string | undefined = request.headers.origin;
   return origin !== undefined && netloc(origin) !== request.headers.host;
 }
@@ -149,6 +153,12 @@ export function adminOnly(handler: RouteHandler): RouteHandler {
 }
 
 export const PROJECT_HEADER: string = "x-luxebots-repo";
+export const PROJECT_QUERY: string = "repo";
+
+export function projectNamedBy(request: Req): string {
+  const sent: string = request.header(PROJECT_HEADER);
+  return sent === "" ? (request.query.get(PROJECT_QUERY) ?? "") : decodedOrAsSent(sent);
+}
 
 function sendFailure(response: ServerResponse, error: unknown): void {
   if (error instanceof BadRequest) sendJson(response, { error: error.message }, 400);
@@ -269,7 +279,7 @@ export class Req {
   }
 }
 
-const CONTENT_TYPES: Record<string, string> = {
+export const CONTENT_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
@@ -307,6 +317,11 @@ export function sendFile(
   });
   pipeline(createReadStream(file), response, reportBrokenSend);
 }
+
+export const SANDBOXED_CSP: string =
+  "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:;" +
+  " style-src 'unsafe-inline' https:; img-src https: data: blob:; font-src https: data:; media-src data: blob:;" +
+  " worker-src blob:";
 
 const SSE_PING_MS: number = 15_000;
 

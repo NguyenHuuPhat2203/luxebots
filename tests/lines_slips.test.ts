@@ -17,8 +17,8 @@ const ask = (fid: string, gate = "spec"): SlipMessage => ({
 test("test_lines_hand_over_the_slips_they_kept_follow_a_feature_and_set_the_editors_usage", () => {
   {
     const lines = new ChatTranscriber(["f1"], { box: true });
-    lines.call(ask("f1"));
-    lines.call(ask("f1", "plan"));
+    lines.textOf(ask("f1"));
+    lines.textOf(ask("f1", "plan"));
     assert.deepEqual(
       lines.asks.map((a) => a.gate),
       ["spec", "plan"],
@@ -35,9 +35,9 @@ test("test_lines_hand_over_the_slips_they_kept_follow_a_feature_and_set_the_edit
 
   {
     const lines = new ChatTranscriber([], { chat: "vscode:1" });
-    assert.equal(lines.call(ask("f1")), null);
+    assert.equal(lines.textOf(ask("f1")), null);
     lines.watch("f1");
-    assert.ok(lines.call(ask("f1"))?.includes("Gate `spec` · f1"));
+    assert.ok(lines.textOf(ask("f1"))?.includes("Gate `spec` · f1"));
     const state: ChannelMessage = {
       type: "state",
       channel: "f2",
@@ -45,8 +45,8 @@ test("test_lines_hand_over_the_slips_they_kept_follow_a_feature_and_set_the_edit
       costUsd: 0,
       chat: "vscode:1",
     };
-    lines.call(state);
-    assert.deepEqual([...lines.fids].sort(), ["f1", "f2"]);
+    lines.textOf(state);
+    assert.deepEqual([...lines.featureIds].sort(), ["f1", "f2"]);
   }
 
   {
@@ -58,7 +58,7 @@ test("test_lines_hand_over_the_slips_they_kept_follow_a_feature_and_set_the_edit
 
   {
     const lines = new ChatTranscriber([], { chat: "vscode:1" });
-    lines.call({
+    lines.textOf({
       type: "trace",
       channel: "vscode:1",
       role: "software-engineer",
@@ -93,12 +93,12 @@ const TOOL: SlipMessage = {
 test("test_a_slip_is_drawn_by_its_kind_cut_to_the_buttons_limit_and_never_passes_for_a_tool_line", () => {
   {
     const lines = new ChatTranscriber([], { chat: "vscode:1" });
-    const change = lines.call(CHANGE) ?? "";
+    const change = lines.textOf(CHANGE) ?? "";
     assert.ok(change.includes("**Change #2: 1 file (+1 -0), 1 turn**\n- a.txt (+1 -0)"), change);
     assert.ok(
       change.includes("`/approve` keeps it") && change.includes("`/reject <what to change>`"),
     );
-    const tool = lines.call(TOOL) ?? "";
+    const tool = lines.textOf(TOOL) ?? "";
     assert.ok(tool.includes("**Allow Bash?**\n```\nnpm test\n```"), tool);
     assert.ok(tool.includes("`/approve` lets it run") && tool.includes("`/reject <why>`"));
     for (const text of [change, tool]) {
@@ -107,15 +107,15 @@ test("test_a_slip_is_drawn_by_its_kind_cut_to_the_buttons_limit_and_never_passes
       assert.ok(!text.includes("Reply here"), text);
     }
     const boxed = new ChatTranscriber([], { chat: "vscode:1", box: true });
-    assert.ok(!(boxed.call(TOOL) as string).includes("/approve"));
+    assert.ok(!(boxed.textOf(TOOL) as string).includes("/approve"));
     assert.deepEqual(boxed.asks, [TOOL]);
   }
 
   {
     const lines = new ChatTranscriber([], { chat: "vscode:1", box: true });
-    lines.call(TOOL);
-    lines.call(CHANGE);
-    lines.call({
+    lines.textOf(TOOL);
+    lines.textOf(CHANGE);
+    lines.textOf({
       type: "decision",
       kind: "tool",
       key: TOOL.key,
@@ -151,20 +151,20 @@ test("test_a_fork_title_and_a_notice_are_italic_lines_a_list_stays_markdown_and_
   const lines = new ChatTranscriber(new Set(), { chat: "web:1" });
   const message = (fields: object): ChannelMessage => fields as ChannelMessage;
   assert.equal(
-    lines.call(message({ type: "fork", channel: "web:1", title: "fork: first" })),
+    lines.textOf(message({ type: "fork", channel: "web:1", title: "fork: first" })),
     "\n*fork: first*\n",
   );
   assert.equal(
-    lines.call(message({ type: "notify", channel: "web:1", text: "stopped" })),
+    lines.textOf(message({ type: "notify", channel: "web:1", text: "stopped" })),
     "\n*stopped*\n",
   );
-  assert.equal(lines.call(message({ type: "notify", channel: "web:1" })), "\n**\n");
+  assert.equal(lines.textOf(message({ type: "notify", channel: "web:1" })), "\n**\n");
   assert.equal(
-    lines.call(message({ type: "notify", channel: "web:1", text: "- a\n- b" })),
+    lines.textOf(message({ type: "notify", channel: "web:1", text: "- a\n- b" })),
     "\n- a\n- b\n",
   );
-  assert.equal(lines.call(message({ type: "fork", channel: "other", title: "not ours" })), null);
-  assert.equal(lines.call(message({ type: "unknown", channel: "web:1" })), null);
+  assert.equal(lines.textOf(message({ type: "fork", channel: "other", title: "not ours" })), null);
+  assert.equal(lines.textOf(message({ type: "unknown", channel: "web:1" })), null);
   for (const [verb, want] of [
     ["approve", { approved: true, scope: "once" }],
     ["chat", { approved: true, scope: "chat" }],

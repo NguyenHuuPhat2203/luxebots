@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { jsonInit, Latest, lobbyBody, post, request } from "../../ui/src/api.ts";
+import { PROJECT_HEADER } from "../../src/server/http.ts";
+import {
+  askingFor,
+  jsonInit,
+  Latest,
+  lobbyBody,
+  post,
+  projectUrl,
+  request,
+  showProject,
+} from "../../ui/src/api.ts";
 
 const answer =
   (body: string, status: number): (() => Promise<Response>) =>
@@ -110,4 +120,18 @@ test("test_only_the_newest_ask_of_a_latest_is_live", () => {
   const third = latest.start();
   assert.deepEqual([first(), second(), third()], [false, false, true]);
   assert.equal(first(), false);
+});
+
+test("test_the_page_names_the_project_it_shows_in_its_requests_and_addresses", async (context) => {
+  context.after(() => showProject(""));
+  const sent: (string | null)[] = [];
+  const recording = async (_url: unknown, init?: RequestInit): Promise<Response> => {
+    sent.push(new Headers(init?.headers).get(PROJECT_HEADER));
+    return new Response("{}", { status: 200 });
+  };
+  showProject("C:\\a b");
+  await request("/api/slips", undefined, recording);
+  await request("/api/status", askingFor("C:\\other"), recording);
+  assert.deepEqual(sent, [encodeURIComponent("C:\\a b"), encodeURIComponent("C:\\other")]);
+  assert.equal(projectUrl("/api/canvas/a.svg"), "/api/canvas/a.svg?repo=C%3A%5Ca%20b");
 });

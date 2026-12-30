@@ -218,10 +218,10 @@ test("test_connected_and_disconnected_write_the_bot_and_forget_the_requests_the_
   bot.admitOrRequest(3, "C", "hi", "c");
   bot.connected("crewbot", "https://t.me/crewbot");
   assert.deepEqual([bot.name, bot.link, bot.isOn], ["crewbot", "https://t.me/crewbot", true]);
-  bot.set("on", false);
-  bot.set("reports", false);
+  bot.turn("on", { isOn: false });
+  bot.turn("reports", { isOn: false });
   assert.deepEqual([saved(file).on, saved(file).reports], [false, false]);
-  bot.connected("crewbot2", "https://t.me/crewbot2", true);
+  bot.reconnected("crewbot2", "https://t.me/crewbot2");
   assert.equal(bot.isOn, false);
   bot.setBot("B1");
   assert.equal(new BotFile<number>(file, () => {}).bot, "B1");
@@ -481,12 +481,13 @@ test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_do
     const lines = bridge.outOf("c", root).lines;
     const traceMessage = (fields: Json): ChannelMessage =>
       ({ type: "trace", channel: "c", role: "software-engineer", ...fields }) as ChannelMessage;
-    lines.call(
+    lines.textOf(
       traceMessage({ kind: "tool_use", tool: "Read", call: "r", input: { file_path: file } }),
     );
     return (
-      lines.call(traceMessage({ kind: "tool_result", call: "r", text: "", input: { lines: 1 } })) ??
-      ""
+      lines.textOf(
+        traceMessage({ kind: "tool_result", call: "r", text: "", input: { lines: 1 } }),
+      ) ?? ""
     ).trim();
   };
   assert.equal(
@@ -504,7 +505,7 @@ test("test_a_chats_lines_follow_the_repo_the_project_in_view_has_and_a_report_do
 
   const lines = bridge.outOf("c").lines;
   const said = (message: Json): string | null =>
-    lines.call({ channel: "c", ...message } as ChannelMessage);
+    lines.textOf({ channel: "c", ...message } as ChannelMessage);
   assert.equal(
     said({ type: "notify", text: "one line" }),
     "\n*one line*\n",
@@ -596,7 +597,7 @@ test("test_text_written_while_a_whole_message_goes_out_follows_it_and_a_link_str
     taskId: null,
   };
   const withSlip = Object.assign(whole.box("c"), {
-    slips: [[project, ask]] as ChatOutbox["slips"],
+    slips: [{ project, ask: ask }] as ChatOutbox["slips"],
   });
   await whole.flush("c", withSlip);
   assert.equal(whole.slipped.length, 1);

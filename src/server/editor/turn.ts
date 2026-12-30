@@ -91,7 +91,7 @@ export class EditorTurn {
   }
 
   private isAFeatureRunning(): boolean {
-    return [...this.lines.fids].some((featureId: string): boolean =>
+    return [...this.lines.featureIds].some((featureId: string): boolean =>
       this.project.orch.running(featureId),
     );
   }
@@ -119,7 +119,7 @@ export class EditorTurn {
   }
 
   private dueCalls(): OutCall[] {
-    const calls: OutCall[] = this.offersTools ? this.bridge.take() : [];
+    const calls: OutCall[] = this.offersTools ? this.bridge.takeSettled() : [];
     for (const ask of this.lines.takeAsks()) calls.push(this.slipCall(ask));
     return calls;
   }
@@ -134,7 +134,7 @@ export class EditorTurn {
         }
         const message: ChannelMessage | null = await this.nextMessage();
         if (this.stopped.signal.aborted) return;
-        const line: string | null = message === null ? null : this.lines.call(message);
+        const line: string | null = message === null ? null : this.lines.textOf(message);
         if (line !== null) yield line;
         const calls: OutCall[] = this.dueCalls();
         if (calls.length > 0) {

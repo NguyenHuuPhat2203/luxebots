@@ -400,7 +400,7 @@ export class ChatTranscriber {
     this.calls = calls;
   }
 
-  get fids(): ReadonlySet<string> {
+  get featureIds(): ReadonlySet<string> {
     return this.followed;
   }
 
@@ -428,7 +428,7 @@ export class ChatTranscriber {
     this.slips.push(ask);
   }
 
-  call(message: ChannelMessage): string | null {
+  textOf(message: ChannelMessage): string | null {
     const shown: string | null = this.render(message);
     if (shown) this.isLineOpen = !shown.endsWith("\n");
     return shown;

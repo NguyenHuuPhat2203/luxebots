@@ -617,7 +617,7 @@ async function checkTheLightAppOfAChatTakesItsFolderOnly(): Promise<void> {
     const light = chatApp(cwd);
     await light.app.start();
     assert.deepEqual(
-      light.projects.all().map((p) => p.repo),
+      light.projects.builtProjects().map((p) => p.repo),
       [resolveReal(cwd)],
     );
     assert.ok(!existsSync(path.join(process.cwd(), "workspaces")));
@@ -625,7 +625,7 @@ async function checkTheLightAppOfAChatTakesItsFolderOnly(): Promise<void> {
     await light.app.stop();
     const full = personalApp(temporaryFolder(), new FakeBrain());
     await full.app.start();
-    assert.equal(full.projects.all().length, 3);
+    assert.equal(full.projects.builtProjects().length, 3);
     await full.app.stop();
   } finally {
     process.chdir(before);
