@@ -1,10 +1,7 @@
-// The pages of a PDF that an answer names ("page 5", "pages 4 and 5", "trang 5"), found in its Markdown tree, each with the
-// words quoted near it: pure, node checks it (tests/ui/pdf_citations.test.ts).
-import { type MarkdownBlock, type Inline, inlineText } from "./markdown.ts";
+import { type Inline, inlineText, type MarkdownBlock } from "./markdown.ts";
 
-const NUMBER = /\d{1,4}(?![\p{L}\d]|[.,]\d)/u.source;
-/** One page, or for a word that says there are more, a list. A page "of other.pdf" is not one of this PDF. */
-const NAMED = new RegExp(
+const NUMBER: string = /\d{1,4}(?![\p{L}\d]|[.,]\d)/u.source;
+const PAGE_MENTION = new RegExp(
   `(?<![\\p{L}\\p{N}])(?:(?:page|p\\.)\\s?${NUMBER}` +
     `|(?:pages|pp\\.)\\s?${NUMBER}(?:\\s*(?:,|-|–|&|and|to)\\s*(?:and\\s+)?${NUMBER})*` +
     `|trang\\s?(?:số\\s)?${NUMBER}(?:\\s*(?:-|–|và|đến)\\s*(?:trang\\s)?${NUMBER})*)` +
@@ -12,71 +9,82 @@ const NAMED = new RegExp(
   "giu",
 );
 const QUOTED = /"([^"\n]{3,400})"|“([^”\n]{3,400})”|«([^»\n]{3,400})»/g;
+const QUOTES_KEPT = 4;
 
-/** The words quoted in a paragraph, the nearest to `from`–`to` first. */
-function quotesNear(all: string, from: number, to: number): string[] {
-  return [...all.matchAll(QUOTED)]
-    .map((m) => {
-      const end = m.index + m[0].length;
-      return { said: m[1] ?? m[2] ?? m[3], far: m.index >= to ? m.index - to : from - end + 0.5 };
+type Span = { from: number; to: number };
+
+function quotesNear(paragraph: string, { from: start, to: end }: Span): string[] {
+  return [...paragraph.matchAll(QUOTED)]
+    .map((match) => {
+      const quoteEnd = match.index + match[0].length;
+      return {
+        words: match[1] ?? match[2] ?? match[3],
+        distance: match.index >= end ? match.index - end : start - quoteEnd + 0.5,
+      };
     })
-    .toSorted((a, b) => a.far - b.far)
-    .slice(0, 4)
-    .map((q) => q.said);
+    .toSorted((first, second) => first.distance - second.distance)
+    .slice(0, QUOTES_KEPT)
+    .map((quote) => quote.words);
 }
 
-/** The words of one paragraph with the pages they name as nodes of their own. `last`: how many pages the PDF has. */
-function inWords(nodes: Inline[], last: number): Inline[] {
-  const all = inlineText(nodes);
-  let at = 0;
-  const walk = (ns: Inline[]): Inline[] =>
-    ns.flatMap((n): Inline[] => {
-      const from = at;
-      if (n.t === "strong" || n.t === "em" || n.t === "del") return [{ ...n, c: walk(n.c) }];
-      at += inlineText([n]).length;
-      if (n.t !== "text") return [n];
-      const out: Inline[] = [];
-      let done = 0;
-      for (const m of n.v.matchAll(NAMED)) {
-        const near = quotesNear(all, from + m.index, from + m.index + m[0].length);
-        // the first number takes the word before it along; each other one stands alone
-        let start = m.index;
-        for (const d of m[0].matchAll(/\d+/g)) {
-          const [number, end] = [Number(d[0]), m.index + d.index + d[0].length];
-          if (start !== m.index) start = m.index + d.index;
-          if (number >= 1 && number <= last) {
-            if (start > done) out.push({ t: "text", v: n.v.slice(done, start) });
-            out.push({ t: "page", page: number, near, v: n.v.slice(start, end) });
-            done = end;
-          }
-          start = end;
-        }
+type Paragraph = { text: string; pageCount: number };
+
+function splitAtPages(text: string, offset: number, paragraph: Paragraph): Inline[] {
+  const out: Inline[] = [];
+  let done = 0;
+  for (const mention of text.matchAll(PAGE_MENTION)) {
+    const from = offset + mention.index;
+    const near = quotesNear(paragraph.text, { from, to: from + mention[0].length });
+    let start = mention.index;
+    for (const digits of mention[0].matchAll(/\d+/g)) {
+      const page = Number(digits[0]);
+      const end = mention.index + digits.index + digits[0].length;
+      if (start !== mention.index) start = mention.index + digits.index;
+      if (page >= 1 && page <= paragraph.pageCount) {
+        if (start > done) out.push({ t: "text", v: text.slice(done, start) });
+        out.push({ t: "page", page, near, v: text.slice(start, end) });
+        done = end;
       }
-      if (done < n.v.length) out.push({ t: "text", v: n.v.slice(done) });
-      return out;
+      start = end;
+    }
+  }
+  if (done < text.length) out.push({ t: "text", v: text.slice(done) });
+  return out;
+}
+
+function inWords(nodes: Inline[], pageCount: number): Inline[] {
+  const paragraph: Paragraph = { text: inlineText(nodes), pageCount };
+  let offset = 0;
+  const walk = (siblings: Inline[]): Inline[] =>
+    siblings.flatMap((node): Inline[] => {
+      const from = offset;
+      if (node.t === "strong" || node.t === "em" || node.t === "del")
+        return [{ ...node, c: walk(node.c) }];
+      offset += inlineText([node]).length;
+      return node.t === "text" ? splitAtPages(node.v, from, paragraph) : [node];
     });
   return walk(nodes);
 }
 
-/** The blocks of an answer with the pages they name as nodes of their own; code and links stay as they are. */
 export function withPages(blocks: MarkdownBlock[], last: number): MarkdownBlock[] {
-  return blocks.map((b): MarkdownBlock => {
-    if (b.t === "p" || b.t === "heading") return { ...b, c: inWords(b.c, last) };
-    if (b.t === "quote") return { ...b, blocks: withPages(b.blocks, last) };
-    if (b.t === "list") {
-      const items = b.items.map((i) => ({
-        ...i,
-        c: inWords(i.c, last),
-        blocks: withPages(i.blocks, last),
+  const cite = (nodes: Inline[]): Inline[] => inWords(nodes, last);
+  return blocks.map((block): MarkdownBlock => {
+    if (block.t === "p" || block.t === "heading") return { ...block, c: cite(block.c) };
+    if (block.t === "quote") return { ...block, blocks: withPages(block.blocks, last) };
+    if (block.t === "list") {
+      const items = block.items.map((item) => ({
+        ...item,
+        c: cite(item.c),
+        blocks: withPages(item.blocks, last),
       }));
-      return { ...b, items };
+      return { ...block, items };
     }
-    if (b.t === "table")
+    if (block.t === "table")
       return {
-        ...b,
-        head: b.head.map((c) => inWords(c, last)),
-        rows: b.rows.map((r) => r.map((c) => inWords(c, last))),
+        ...block,
+        head: block.head.map(cite),
+        rows: block.rows.map((row) => row.map(cite)),
       };
-    return b;
+    return block;
   });
 }

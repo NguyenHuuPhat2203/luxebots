@@ -1,10 +1,7 @@
-// The questions a human asked in a PDF and their answers, read out of the chat's own lines, and the search in a PDF's words:
-// pure, node checks it (tests/ui/pdf_questions.test.ts).
 import type { ChannelMessage, PdfSpot, QueueView } from "../../src/core/wire.ts";
 import type { Box, Piece } from "./pdf_layout.ts";
 import { bare } from "./pdf_words.ts";
 
-/** One question. `queued`: another turn of the chat runs first; `note`: what the chat said when no answer came. */
 export type Asked = {
   id: string;
   ask: string;
@@ -12,100 +9,128 @@ export type Asked = {
   state: "queued" | "works" | "done";
   note: string;
 };
-/** What was asked about one part, oldest first. */
 export type Thread = { spot: PdfSpot; asked: Asked[] };
 
-/** The threads of `file` in `chat`, the oldest first. `runs`: the chat's turn runs. An answer is what the agent wrote after
- *  its last tool call or the app's last note: what it says on the way there is for the chat. */
+type TraceStep = Extract<ChannelMessage, { type: "trace" }>;
+type HumanLine = Extract<ChannelMessage, { type: "human" }>;
+
+const isThinking = (input: unknown): boolean =>
+  typeof input === "object" && input !== null && "thinking" in input && Boolean(input.thinking);
+
+class ThreadReader {
+  readonly threads = new Map<string, Thread>();
+  private current: Asked | null = null;
+  private interim = "";
+  private readonly file: string;
+
+  constructor(file: string) {
+    this.file = file;
+  }
+
+  put(spot: PdfSpot, asked: Asked): void {
+    const thread = this.threads.get(spot.thread);
+    if (thread) thread.asked.push(asked);
+    else this.threads.set(spot.thread, { spot, asked: [asked] });
+  }
+
+  read(message: ChannelMessage): void {
+    if (message.type === "human") this.readHuman(message);
+    else if (!this.current) return;
+    else if (message.type === "notify") this.note(this.current, message.text);
+    else if (message.type === "trace" && !message.parent) this.readStep(this.current, message);
+  }
+
+  endTurn(): void {
+    if (this.current) {
+      this.current.answer ||= this.interim;
+      this.current.state = "done";
+    }
+    this.current = null;
+    this.interim = "";
+  }
+
+  private readHuman(line: HumanLine): void {
+    if (line.told && !line.about) return;
+    this.endTurn();
+    if (line.about?.file !== this.file) return;
+    this.current = { id: line.client ?? "", ask: line.text, answer: "", state: "works", note: "" };
+    this.put(line.about, this.current);
+  }
+
+  private note(asked: Asked, text: string): void {
+    asked.note = text;
+    this.interim = asked.answer || this.interim;
+    asked.answer = "";
+  }
+
+  private readStep(asked: Asked, step: TraceStep): void {
+    const { kind } = step;
+    if (kind === "tool_use" || (kind === "delta" && step.tool)) {
+      this.interim = asked.answer || this.interim;
+      asked.answer = "";
+    } else if ((kind === "text" || kind === "delta") && !isThinking(step.input))
+      asked.answer = [asked.answer, step.text.trim()].filter(Boolean).join("\n\n");
+    else if (kind === "result" && step.role !== "router") this.endTurn();
+  }
+}
+
 export function threadsOf(
-  msgs: readonly ChannelMessage[],
+  messages: readonly ChannelMessage[],
   queue: QueueView | undefined,
   chat: string,
   file: string,
   runs: boolean,
 ): Thread[] {
-  const out = new Map<string, Thread>();
-  const put = (spot: PdfSpot, asked: Asked) => {
-    const has = out.get(spot.thread);
-    if (has) has.asked.push(asked);
-    else out.set(spot.thread, { spot, asked: [asked] });
-  };
-  let now: Asked | null = null;
-  let kept = ""; // what it wrote before the last tool call: the answer when nothing comes after it
-  const end = () => {
-    if (now) {
-      now.answer ||= kept;
-      now.state = "done";
-    }
-    now = null;
-    kept = "";
-  };
-  for (const m of msgs) {
-    if (m.channel !== chat) continue;
-    if (m.type === "human") {
-      if (m.told && !m.about) continue; // a word to the turn that runs
-      end();
-      if (m.about?.file !== file) continue;
-      now = { id: m.client ?? "", ask: m.text, answer: "", state: "works", note: "" };
-      put(m.about, now);
-    } else if (!now) continue;
-    else if (m.type === "notify") {
-      now.note = m.text;
-      kept = now.answer || kept;
-      now.answer = "";
-    } else if (m.type === "trace" && !m.parent) {
-      if (m.kind === "tool_use" || (m.kind === "delta" && m.tool)) {
-        kept = now.answer || kept;
-        now.answer = "";
-      } else if (
-        (m.kind === "text" || m.kind === "delta") &&
-        !(m.input as { thinking?: boolean } | null)?.thinking
-      )
-        now.answer = [now.answer, m.text.trim()].filter(Boolean).join("\n\n");
-      else if (m.kind === "result" && m.role !== "router") end();
-    }
-  }
-  if (!runs) end();
-  for (const c of queue?.cards ?? [])
-    if (c.about?.file === file)
-      put(c.about, { id: c.id, ask: c.text, answer: "", state: "queued", note: "" });
-  return [...out.values()];
+  const reader = new ThreadReader(file);
+  for (const message of messages) if (message.channel === chat) reader.read(message);
+  if (!runs) reader.endTurn();
+  for (const card of queue?.cards ?? [])
+    if (card.about?.file === file)
+      reader.put(card.about, {
+        id: card.id,
+        ask: card.text,
+        answer: "",
+        state: "queued",
+        note: "",
+      });
+  return [...reader.threads.values()];
 }
 
-/** Where `words` stand among a page's runs, each place as the boxes that cover it. Spaces, line ends and hyphens do not count. */
+type PieceSpan = { piece: Piece; from: number; to: number };
+
+function coveredBox(span: PieceSpan, start: number, end: number): Box {
+  const { piece } = span;
+  if (!piece.flat) return piece;
+  const length = span.to - span.from;
+  const before = Math.max(0, start - span.from) / length;
+  const after = Math.min(1, (end - span.from) / length);
+  return { x: piece.x + piece.w * before, y: piece.y, w: piece.w * (after - before), h: piece.h };
+}
+
 export function findIn(pieces: readonly Piece[], words: string): Box[][] {
   const wanted = bare(words);
   if (wanted === "") return [];
-  let all = "";
-  const at: { piece: Piece; from: number; to: number }[] = [];
+  let text = "";
+  const spans: PieceSpan[] = [];
   for (const piece of pieces) {
-    const from = all.length;
-    all += bare(piece.text);
-    at.push({ piece, from, to: all.length });
+    const from = text.length;
+    text += bare(piece.text);
+    spans.push({ piece, from, to: text.length });
   }
-  const out: Box[][] = [];
-  for (let i = all.indexOf(wanted); i >= 0; i = all.indexOf(wanted, i + wanted.length)) {
+  const found: Box[][] = [];
+  for (let i = text.indexOf(wanted); i >= 0; i = text.indexOf(wanted, i + wanted.length)) {
     const end = i + wanted.length;
-    out.push(
-      at
-        .filter((a) => a.to > i && a.from < end)
-        .map(({ piece: p, from, to }) => {
-          if (!p.flat) return p;
-          // its letters are taken as equally wide
-          const [s, e] = [
-            Math.max(0, i - from) / (to - from),
-            Math.min(1, (end - from) / (to - from)),
-          ];
-          return { x: p.x + p.w * s, y: p.y, w: p.w * (e - s), h: p.h };
-        }),
-    );
+    const covering = spans.filter((span) => span.to > i && span.from < end);
+    found.push(covering.map((span) => coveredBox(span, i, end)));
   }
-  return out;
+  return found;
 }
 
-const LABEL = 60;
-/** What a part is called: the document's own name for it, or its first words. */
+const LABEL_MAX_CHARACTERS = 60;
+
 export const labelOf = (label: string, text: string, page: number): string =>
   label ||
-  (text.length > LABEL ? `${text.slice(0, LABEL).trimEnd()}…` : text.trim()) ||
+  (text.length > LABEL_MAX_CHARACTERS
+    ? `${text.slice(0, LABEL_MAX_CHARACTERS).trimEnd()}…`
+    : text.trim()) ||
   `Part of page ${page}`;

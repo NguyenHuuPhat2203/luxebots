@@ -1,9 +1,6 @@
-// What the human draws on a picture of the Canvas: pure, no React and no DOM, so node checks it (tests/ui/picture_marks.test.ts). A place is
-// a share of the picture's width and height, as a note's is.
 import type { FigureMark } from "../../src/core/wire.ts";
 import type { Size, Spot } from "./canvas_view.ts";
 
-/** What is drawn with: `area` picks the points of a chart, the others leave a mark. */
 export type Pen = "text" | "arrow" | "rect" | "oval" | "pen";
 export const PENS: Readonly<Record<Pen, string>> = {
   text: "Write on it",
@@ -13,8 +10,7 @@ export const PENS: Readonly<Record<Pen, string>> = {
   pen: "Draw by hand",
 };
 
-export const RED = "#c23a2c";
-/** What a part or a mark can be coloured with, by name. */
+export const RED: string = "#c23a2c";
 export const COLOURS: Readonly<Record<string, string>> = {
   Red: RED,
   Orange: "#dd6410",
@@ -24,77 +20,85 @@ export const COLOURS: Readonly<Record<string, string>> = {
   Grey: "#6b655a",
 };
 
-const side = (s: Size) => Math.max(s.w, s.h);
-/** How thick a line is and how large the words are on a picture of this size, in its pixels. */
-export const lineOf = (s: Size) => side(s) / 280;
-export const fontOf = (s: Size) => side(s) / 42;
+const LINE_WIDTHS_PER_SIDE = 280;
+const FONT_SIZES_PER_SIDE = 42;
+const SLIGHT_LENGTHS_PER_SIDE = 100;
+const SHORTEST_FREEHAND_POINTS = 3;
+const ARROW_BARB_LINE_WIDTHS = 5;
+const ARROW_BARB_ANGLE = 0.5;
 
-/** A mark begun at `at`; words are there at once, the others grow with `grown`. */
-export function begun(pen: Pen, at: Spot): FigureMark {
-  if (pen === "text") return { k: pen, c: RED, x: at.x, y: at.y, t: "Note" };
-  if (pen === "pen") return { k: pen, c: RED, p: [[at.x, at.y]] };
-  return { k: pen, c: RED, x: at.x, y: at.y, x2: at.x, y2: at.y };
+const longestSide = (size: Size): number => Math.max(size.w, size.h);
+export const lineOf = (size: Size): number => longestSide(size) / LINE_WIDTHS_PER_SIDE;
+export const fontOf = (size: Size): number => longestSide(size) / FONT_SIZES_PER_SIDE;
+
+export function begun(pen: Pen, spot: Spot): FigureMark {
+  if (pen === "text") return { k: pen, c: RED, x: spot.x, y: spot.y, t: "Note" };
+  if (pen === "pen") return { k: pen, c: RED, p: [[spot.x, spot.y]] };
+  return { k: pen, c: RED, x: spot.x, y: spot.y, x2: spot.x, y2: spot.y };
 }
 
-export const grown = (m: FigureMark, to: Spot): FigureMark =>
-  m.k === "pen"
-    ? { ...m, p: [...m.p, [to.x, to.y]] }
-    : m.k === "text"
-      ? m
-      : { ...m, x2: to.x, y2: to.y };
+export const grown = (mark: FigureMark, point: Spot): FigureMark => {
+  if (mark.k === "pen") return { ...mark, p: [...mark.p, [point.x, point.y]] };
+  return mark.k === "text" ? mark : { ...mark, x2: point.x, y2: point.y };
+};
 
-/** Too small to be meant: a click with a pen in the hand. */
-export const slight = (m: FigureMark, s: Size): boolean =>
-  m.k === "pen"
-    ? m.p.length < 3
-    : m.k !== "text" && Math.hypot((m.x2 - m.x) * s.w, (m.y2 - m.y) * s.h) < side(s) / 100;
+export const slight = (mark: FigureMark, size: Size): boolean => {
+  if (mark.k === "pen") return mark.p.length < SHORTEST_FREEHAND_POINTS;
+  if (mark.k === "text") return false;
+  const length = Math.hypot((mark.x2 - mark.x) * size.w, (mark.y2 - mark.y) * size.h);
+  return length < longestSide(size) / SLIGHT_LENGTHS_PER_SIDE;
+};
 
-export const shifted = (m: FigureMark, dx: number, dy: number): FigureMark =>
-  m.k === "pen"
-    ? { ...m, p: m.p.map(([x, y]) => [x + dx, y + dy]) }
-    : m.k === "text"
-      ? { ...m, x: m.x + dx, y: m.y + dy }
-      : { ...m, x: m.x + dx, y: m.y + dy, x2: m.x2 + dx, y2: m.y2 + dy };
+export const shifted = (mark: FigureMark, offsetX: number, offsetY: number): FigureMark => {
+  if (mark.k === "pen") return { ...mark, p: mark.p.map(([x, y]) => [x + offsetX, y + offsetY]) };
+  if (mark.k === "text") return { ...mark, x: mark.x + offsetX, y: mark.y + offsetY };
+  return {
+    ...mark,
+    x: mark.x + offsetX,
+    y: mark.y + offsetY,
+    x2: mark.x2 + offsetX,
+    y2: mark.y2 + offsetY,
+  };
+};
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+const roundToHundredths = (value: number): number => Math.round(value * 100) / 100;
+const pointText = (x: number, y: number): string =>
+  `${roundToHundredths(x)},${roundToHundredths(y)}`;
 
-/** The line of a mark on a picture of this size, as an SVG path; "" for words. */
-export function pathOf(m: FigureMark, s: Size): string {
-  if (m.k === "text") return "";
-  if (m.k === "pen")
-    return `M${m.p.map(([x, y]) => `${round2(x * s.w)},${round2(y * s.h)}`).join("L")}`;
-  const [x, y, a, b] = [m.x * s.w, m.y * s.h, m.x2 * s.w, m.y2 * s.h];
-  if (m.k === "rect") return `M${round2(x)},${round2(y)}H${round2(a)}V${round2(b)}H${round2(x)}Z`;
-  if (m.k === "oval") {
-    const [rx, ry] = [Math.abs(a - x) / 2, Math.abs(b - y) / 2];
-    const arc = `A${round2(rx)},${round2(ry)} 0 1 0 `;
-    const [left, right, mid] = [
-      round2((x + a) / 2 - rx),
-      round2((x + a) / 2 + rx),
-      round2((y + b) / 2),
-    ];
-    return `M${left},${mid}${arc}${right},${mid}${arc}${left},${mid}Z`;
-  }
-  const turn = Math.atan2(b - y, a - x);
-  const long = lineOf(s) * 5;
-  const barb = (d: number) =>
-    `${round2(a - long * Math.cos(turn + d))},${round2(b - long * Math.sin(turn + d))}`;
-  return (
-    "M" +
-    round2(x) +
-    "," +
-    round2(y) +
-    "L" +
-    round2(a) +
-    "," +
-    round2(b) +
-    "M" +
-    barb(0.5) +
-    "L" +
-    round2(a) +
-    "," +
-    round2(b) +
-    "L" +
-    barb(-0.5)
-  );
+type Ends = { x: number; y: number; x2: number; y2: number };
+
+const rectPath = ({ x, y, x2, y2 }: Ends): string =>
+  `M${pointText(x, y)}H${roundToHundredths(x2)}V${roundToHundredths(y2)}H${roundToHundredths(x)}Z`;
+
+function ovalPath({ x, y, x2, y2 }: Ends): string {
+  const radiusX = Math.abs(x2 - x) / 2;
+  const radiusY = Math.abs(y2 - y) / 2;
+  const arc = `A${pointText(radiusX, radiusY)} 0 1 0 `;
+  const middle = (y + y2) / 2;
+  const left = pointText((x + x2) / 2 - radiusX, middle);
+  const right = pointText((x + x2) / 2 + radiusX, middle);
+  return `M${left}${arc}${right}${arc}${left}Z`;
+}
+
+function arrowPath({ x, y, x2, y2 }: Ends, lineWidth: number): string {
+  const angle = Math.atan2(y2 - y, x2 - x);
+  const length = lineWidth * ARROW_BARB_LINE_WIDTHS;
+  const barb = (offset: number): string =>
+    pointText(x2 - length * Math.cos(angle + offset), y2 - length * Math.sin(angle + offset));
+  const head = pointText(x2, y2);
+  return `M${pointText(x, y)}L${head}M${barb(ARROW_BARB_ANGLE)}L${head}L${barb(-ARROW_BARB_ANGLE)}`;
+}
+
+export function pathOf(mark: FigureMark, size: Size): string {
+  if (mark.k === "text") return "";
+  if (mark.k === "pen")
+    return `M${mark.p.map(([x, y]) => pointText(x * size.w, y * size.h)).join("L")}`;
+  const ends: Ends = {
+    x: mark.x * size.w,
+    y: mark.y * size.h,
+    x2: mark.x2 * size.w,
+    y2: mark.y2 * size.h,
+  };
+  if (mark.k === "rect") return rectPath(ends);
+  return mark.k === "oval" ? ovalPath(ends) : arrowPath(ends, lineOf(size));
 }

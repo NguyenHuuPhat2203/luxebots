@@ -1,6 +1,3 @@
-// What the page knows of each tool, in one table: pure, no React and no DOM, so node checks it (tests/ui/blocks.test.ts).
-
-/** The renderers of a tool's block (`blocks/BlockView.tsx` maps each to its component). */
 export type View =
   | "bash"
   | "edit"
@@ -15,10 +12,7 @@ export type View =
   | "web-fetch"
   | "web-search";
 
-/** `view`: how its block is drawn (none: the generic one). `target`: the arguments the bar names, the first one set. `edit`:
- *  it writes files, so its call ends with a `diff` and the office types it as a write. `fetch`: it only reads or fetches,
- *  and the office shows a fetch. The VS Code tools have no view: the editor draws them. */
-type Tool = {
+type ToolInfo = {
   view?: View;
   target?: readonly string[];
   edit?: true;
@@ -27,7 +21,7 @@ type Tool = {
 
 const file = ["file_path"] as const;
 
-export const TOOLS: Readonly<Record<string, Tool>> = {
+export const TOOLS: Readonly<Record<string, ToolInfo>> = {
   Bash: { view: "bash", target: ["description"] },
   Read: { view: "read", target: file, fetch: true },
   Edit: { view: "edit", target: file, edit: true },
@@ -69,9 +63,13 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   vscode_write: { edit: true },
 };
 
-/** What a tool not in the table is about: whichever of these arguments it has. */
-export const TARGETS = ["file_path", "path", "url", "query", "pattern"] as const;
+export const TARGETS: readonly ["file_path", "path", "url", "query", "pattern"] = [
+  "file_path",
+  "path",
+  "url",
+  "query",
+  "pattern",
+];
 
-/** The table's entry for `name`, or nothing for a tool it does not know. */
-export const toolInfo = (name: string): Tool | undefined =>
+export const toolInfo = (name: string): ToolInfo | undefined =>
   Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;

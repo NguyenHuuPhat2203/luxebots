@@ -22,7 +22,7 @@ test("test_a_column_of_numbers_is_told_from_text_and_a_row_from_its_page", () =>
 });
 
 test("test_a_reports_picture_is_a_file_beside_it_and_never_one_of_the_web_or_outside", () => {
-  for (const [src, at] of [
+  for (const [src, expected] of [
     ["loss.plotly.json", "analysis/q1/loss.plotly.json"],
     ["./a/my%20plot.png", "analysis/q1/a/my plot.png"],
     ["../../logo.png", "logo.png"],
@@ -33,7 +33,7 @@ test("test_a_reports_picture_is_a_file_beside_it_and_never_one_of_the_web_or_out
     ["data:image/png;base64,AA", null],
     ["100%.png", "analysis/q1/100%.png"],
   ] as const)
-    assert.equal(beside("analysis/q1/report.md", src), at, src);
+    assert.equal(beside("analysis/q1/report.md", src), expected, src);
   assert.deepEqual(inline('See ![Loss *by* epoch](loss.png "t") and ![no'), [
     { t: "text", v: "See " },
     { t: "image", src: "loss.png", alt: "Loss by epoch" },

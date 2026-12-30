@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_EFFORT, DEFAULT_MODEL } from "../../src/core/domain.ts";
+import type { ModelChoice } from "../../src/core/wire.ts";
 import {
   DEFAULTS,
   effortsOf,
@@ -10,7 +11,7 @@ import {
   withModel,
 } from "../../ui/src/model_pick.ts";
 
-const of = (id: string, alias: string, name: string, efforts: string[]) => ({
+const modelChoice = (id: string, alias: string, name: string, efforts: string[]): ModelChoice => ({
   id,
   alias,
   name,
@@ -19,10 +20,10 @@ const of = (id: string, alias: string, name: string, efforts: string[]) => ({
 });
 const ALL = ["low", "medium", "high", "xhigh", "max"];
 const LIST = [
-  of("claude-opus-9", "opus", "Opus 9", ALL),
-  of("claude-sonnet-9", "sonnet", "Sonnet 9", ALL),
-  of("claude-sonnet-8", "", "Sonnet 8", ALL.slice(0, 3)),
-  of("claude-haiku-4", "", "Haiku 4", []),
+  modelChoice("claude-opus-9", "opus", "Opus 9", ALL),
+  modelChoice("claude-sonnet-9", "sonnet", "Sonnet 9", ALL),
+  modelChoice("claude-sonnet-8", "", "Sonnet 8", ALL.slice(0, 3)),
+  modelChoice("claude-haiku-4", "", "Haiku 4", []),
 ];
 
 test("test_the_default_follows_the_newest_and_a_picked_version_stays", () => {
@@ -30,13 +31,16 @@ test("test_the_default_follows_the_newest_and_a_picked_version_stays", () => {
   const none = { model: "", effort: "" };
   assert.deepEqual(settled(none), { model: "sonnet", effort: "medium" });
   assert.equal(nameOfModel(LIST, settled(none).model), "Sonnet 9");
-  assert.equal(nameOfModel([], "sonnet"), "sonnet"); // before the list is here
+  assert.equal(nameOfModel([], "sonnet"), "sonnet", "before the list is here");
   assert.deepEqual(withModel(LIST, none, "claude-opus-9"), { model: "claude-opus-9", effort: "" });
-  // the default's own row is no version picked for good
-  assert.deepEqual(withModel(LIST, { model: "claude-opus-9", effort: "high" }, "claude-sonnet-9"), {
-    model: "",
-    effort: "high",
-  });
+  assert.deepEqual(
+    withModel(LIST, { model: "claude-opus-9", effort: "high" }, "claude-sonnet-9"),
+    {
+      model: "",
+      effort: "high",
+    },
+    "the default's own row is no version picked for good",
+  );
 });
 
 test("test_efforts_are_the_models_own_and_one_it_does_not_take_goes", () => {
@@ -47,9 +51,12 @@ test("test_efforts_are_the_models_own_and_one_it_does_not_take_goes", () => {
     effort: "",
   });
   assert.deepEqual(effortsOf(LIST, { model: "claude-haiku-4", effort: "" }), []);
-  // left to the router, the effort is too unless one is picked
   const auto = withModel(LIST, max, "auto");
-  assert.deepEqual([auto, settled(auto).effort], [{ model: "auto", effort: "" }, "auto"]);
+  assert.deepEqual(
+    [auto, settled(auto).effort],
+    [{ model: "auto", effort: "" }, "auto"],
+    "left to the router, the effort is too unless one is picked",
+  );
   assert.deepEqual(withEffort(auto, "medium"), { model: "auto", effort: "medium" });
   assert.deepEqual(withEffort({ model: "", effort: "high" }, "medium"), { model: "", effort: "" });
 });
