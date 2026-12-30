@@ -1,10 +1,9 @@
-/** The HTTP server: the routes of the web UI and the editor endpoint, and what runs unasked (the lifespan). */
-import type { RequestListener } from "node:http";
+import type { RequestListener, ServerResponse } from "node:http";
 import type { Users } from "../core/users.ts";
 import { isAbort, sleep } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
 import type { EditorEndpoint } from "./editor/endpoint.ts";
-import { authed, type HttpRoute, OwnHostOnly, router, SameOrigin } from "./http.ts";
+import { authed, type HttpRoute, OwnHostOnly, type Req, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
 import { canvasRoutes } from "./routes/canvas.ts";
 import { changeRoutes } from "./routes/changes.ts";
@@ -20,103 +19,109 @@ import { settingsRoutes } from "./routes/settings.ts";
 import { slipRoutes } from "./routes/slips.ts";
 import { staticRoutes } from "./routes/static.ts";
 
-const CLOCK_PERIOD_S = 5; // seconds between two looks at what is due (the inbox's fetch, the routines)
+const CLOCK_PERIOD_S: number = 5;
 
 export interface App {
   readonly handler: RequestListener;
-  /** What runs unasked, as long as the server does (the lifespan). */
   start(): Promise<void>;
-  /** Ends the lifespan and aborts the turns and runs that requests started, waiting for all of them. */
   stop(): Promise<void>;
 }
 
-/**
- * What an app is told besides its routes. `users` = a company server: every request carries a
- * personal key (none: a personal install, where every request is the owner's). `period` =
- * seconds between two rounds of the clock. `light`: nothing runs unasked (no picking up of
- * cut-off work, no clock, no chat apps): the app of a terminal chat, which only answers requests.
- */
 export interface AppOptions {
   readonly users?: Users;
   readonly period?: number;
   readonly light?: boolean;
 }
 
-/** `s` = the registry of projects and what they share (`compose` builds it). `editor` = the endpoint VS Code talks to. */
-export function createApp(s: Server, editor: EditorEndpoint, opts: AppOptions = {}): App {
-  const { users = null, period = CLOCK_PERIOD_S, light = false } = opts;
-  const lifespan = new AbortController();
+function secretsRefresher(secrets: Server["secrets"]): () => void {
+  let lastProblem: string = "";
+  return (): void => {
+    try {
+      secrets.refresh();
+      lastProblem = "";
+    } catch (error) {
+      const problem: string = errorText(error);
+      if (problem !== lastProblem) console.error(`luxebots: ${problem}`);
+      lastProblem = problem;
+    }
+  };
+}
+
+type Job = () => Promise<unknown>;
+
+function dueJobs(context: Server, signal: AbortSignal): Job[] {
+  const inbox: Server["inbox"] = context.inbox;
+  const jobs: Job[] = inbox ? [(): Promise<unknown> => inbox.round()] : [];
+  for (const project of context.projects.all()) {
+    const routines = project.routines;
+    if (routines) jobs.push((): Promise<unknown> => routines.tick());
+    if (context.git) jobs.push((): Promise<unknown> => project.orch.pollPRs({ signal }));
+  }
+  return jobs;
+}
+
+async function runClock(
+  context: Server,
+  periodSeconds: number,
+  signal: AbortSignal,
+): Promise<void> {
+  const refreshSecrets: () => void = secretsRefresher(context.secrets);
+  try {
+    while (!signal.aborted) {
+      refreshSecrets();
+      await Promise.allSettled(dueJobs(context, signal).map(async (job: Job) => job()));
+      await sleep(periodSeconds * 1000, signal);
+    }
+  } catch (error) {
+    if (!isAbort(error)) throw error;
+  }
+}
+
+function routesOf(context: Server, editor: EditorEndpoint, users: Users | null): HttpRoute[] {
+  return [
+    ...staticRoutes(),
+    ...sessionRoutes(users),
+    ...authed(users, [
+      ...featureRoutes(context),
+      ...slipRoutes(context),
+      ...exportRoutes(context),
+      ...chatRoutes(context),
+      ...changeRoutes(context),
+      ...canvasRoutes(context),
+      ...codeRoutes(context),
+      ...repoRoutes(context),
+      ...machineRoutes(context),
+      ...settingsRoutes(context),
+      ...memoryRoutes(context),
+      [
+        ["POST"],
+        /^\/v1\/chat\/completions$/,
+        (request: Req, response: ServerResponse): Promise<void> =>
+          editor.completions(request, response),
+      ],
+    ]),
+  ];
+}
+
+export function createApp(context: Server, editor: EditorEndpoint, options: AppOptions = {}): App {
+  const { users = null, period = CLOCK_PERIOD_S, light = false } = options;
+  const lifespan: AbortController = new AbortController();
   let tasks: Promise<unknown>[] = [];
 
-  /**
-   * What runs unasked, as long as the server does. At the start: the work of every
-   * known project that the last run was stopped in the middle of. Then one clock for
-   * the inbox's fetch and the routines of every project, and the chat apps.
-   */
   async function start(): Promise<void> {
     if (light) return;
-    await s.projects.openKnown();
-
-    async function clock(signal: AbortSignal): Promise<void> {
-      let unreadable = ""; // the secrets file's last problem, said once
-      try {
-        while (!signal.aborted) {
-          // a key or token changed by `luxebots secret` reaches every consumer here, git on or off
-          try {
-            s.secrets.refresh();
-            unreadable = "";
-          } catch (e) {
-            const why = errorText(e);
-            if (why !== unreadable) console.error(`luxebots: ${why}`);
-            unreadable = why;
-          }
-          const inbox = s.inbox;
-          const jobs: (() => Promise<void>)[] = inbox ? [() => inbox.round()] : [];
-          for (const p of s.projects.all()) {
-            const r = p.routines;
-            if (r) jobs.push(() => r.tick());
-            if (s.git) jobs.push(async () => void (await p.orch.pollPRs({ signal })));
-          }
-          // ponytail: a round waits for its slowest job; a task per job if one stalls
-          await Promise.allSettled(jobs.map(async (job) => job()));
-          await sleep(period * 1000, signal);
-        }
-      } catch (e) {
-        if (!isAbort(e)) throw e;
-      }
-    }
-
-    tasks = [clock(lifespan.signal)];
-    for (const app of s.apps.values()) tasks.push(app.run(lifespan.signal));
-    // a bot or the clock that dies of a strange error leaves its line in the log
-    for (const t of tasks) t.catch((e) => console.error(e));
+    await context.projects.openKnown();
+    tasks = [runClock(context, period, lifespan.signal)];
+    for (const bridge of context.apps.values()) tasks.push(bridge.run(lifespan.signal));
+    for (const task of tasks) task.catch((error: unknown) => console.error(error));
   }
 
   async function stop(): Promise<void> {
     lifespan.abort();
-    // the runs are aborted while the clock ends; a round of it may start one more as it ends
-    await Promise.allSettled([...tasks, s.projects.stop()]);
-    await s.projects.stop();
+    await Promise.allSettled([...tasks, context.projects.stop()]);
+    await context.projects.stop();
   }
 
-  const routes: HttpRoute[] = [
-    ...staticRoutes(),
-    ...sessionRoutes(users),
-    ...authed(users, [
-      ...featureRoutes(s),
-      ...slipRoutes(s),
-      ...exportRoutes(s),
-      ...chatRoutes(s),
-      ...changeRoutes(s),
-      ...canvasRoutes(s),
-      ...codeRoutes(s),
-      ...repoRoutes(s),
-      ...machineRoutes(s),
-      ...settingsRoutes(s),
-      ...memoryRoutes(s),
-      [["POST"], /^\/v1\/chat\/completions$/, (req, res) => editor.completions(req, res)],
-    ]),
-  ];
-  const handler = SameOrigin(router(routes));
+  const handler = SameOrigin(router(routesOf(context, editor, users)));
   return { handler: users === null ? OwnHostOnly(handler) : handler, start, stop };
 }

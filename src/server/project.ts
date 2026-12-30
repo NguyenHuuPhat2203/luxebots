@@ -1,4 +1,3 @@
-/** One repository the agents work in: its event log, sessions, lobby, and the channels its UIs listen on. */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -16,13 +15,14 @@ import { Changes } from "../chat/changes.ts";
 import { Context } from "../chat/context.ts";
 import { Copies } from "../chat/copies.ts";
 import { Fleet } from "../chat/fleet.ts";
-import { FollowUpQueue } from "../chat/follow_up_queue.ts";
+import { FollowUpQueue, type QueueItem } from "../chat/follow_up_queue.ts";
 import { type ChatSlipKind, watchdogLine } from "../chat/humans.ts";
 import { Lobby, type SayOptions } from "../chat/lobby.ts";
 import { Originals } from "../chat/originals.ts";
 import { Rewinds } from "../chat/rewinds.ts";
 import type { Seat } from "../chat/seats.ts";
 import { Steering } from "../chat/steering.ts";
+import type { Ended } from "../chat/turns.ts";
 import { Watchdog } from "../chat/watchdog.ts";
 import { type Attachment, PDF, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
@@ -39,6 +39,7 @@ import type {
   JobMsg,
   LuxebotsView,
   PdfSpot,
+  SlipMessage,
   WatchSeverity,
 } from "../core/wire.ts";
 import type { Inbox } from "../mail/inbox.ts";
@@ -81,56 +82,105 @@ import { contextCommands, type SteerFn } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { subagentCommands } from "./commands/subagent.ts";
 import { updateCommands } from "./commands/update.ts";
-import { LIVE, SLIP } from "./lines.ts";
-import { Subagents } from "./subagents.ts";
+import { isLogged, SLIP } from "./lines.ts";
+import { Subagents, type Tell } from "./subagents.ts";
 
-/** How long a job that ended stays in the list of jobs. */
-const JOB_KEPT_S = 60;
+const ENDED_JOB_KEPT_S: number = 60;
 
-/**
- * A project's channels, all of them, and the only way to its humans: what the orchestrator, the
- * lobby and the contexts say goes to every subscriber (the stream of the web UI and the terminal
- * chat, the chat apps, the editor endpoint), each message naming its channel (a feature's id or a
- * chat's), and everything but the live messages is also kept in the UI log (with its row id) so
- * a UI can reload. A new surface subscribes; there is no second `Channels`.
- * No consumer reads a message's text for meaning: what happened is in fields.
- */
+const serializedMessages = new WeakMap<ChannelMessage, string>();
+
+export function serializedMessage(message: ChannelMessage): string {
+  let json: string | undefined = serializedMessages.get(message);
+  if (json === undefined) {
+    json = JSON.stringify(message);
+    serializedMessages.set(message, json);
+  }
+  return json;
+}
+
+class JobBoard {
+  private readonly latest = new Map<string, JobMsg>();
+
+  record(message: JobMsg): void {
+    this.forgetOld();
+    this.latest.set(`${message.channel}/${message.job}`, message);
+  }
+
+  current(): JobMsg[] {
+    this.forgetOld();
+    return [...this.latest.values()];
+  }
+
+  private forgetOld(): void {
+    const now: number = unixNow();
+    for (const [key, job] of this.latest) {
+      if (job.ended !== undefined && now - job.ended > ENDED_JOB_KEPT_S) {
+        this.latest.delete(key);
+      }
+    }
+  }
+}
+
+interface HumanOptions {
+  told?: boolean;
+  at?: number;
+  images?: readonly Attachment[];
+  client?: string;
+  seat?: Seat;
+  fork?: boolean;
+  about?: PdfSpot;
+}
+
+type HumanMessage = Extract<ChannelMessage, { type: "human" }>;
+
+function humanFields(options: HumanOptions): Partial<HumanMessage> {
+  const { told = false, images = [], client = "", seat, about } = options;
+  const pdfs: string[] = images
+    .filter((attachment) => attachment.mediaType === PDF)
+    .map((attachment) => attachment.name ?? "document.pdf");
+  const pictures: number = images.length - pdfs.length;
+  const fields: Partial<HumanMessage> = {};
+  if (told) fields.told = true;
+  if (pictures > 0) fields.images = pictures;
+  if (pdfs.length > 0) fields.pdfs = pdfs;
+  if (client !== "") fields.client = client;
+  if (seat) fields.seat = seat;
+  if (options.fork && client !== "") fields.fork = true;
+  if (about) fields.about = about;
+  return fields;
+}
+
 export class Channels extends Humans {
   private readonly log: UiLog | null;
-  private readonly subs = new Set<Queue<ChannelMessage>>();
-  /** feature/job -> its latest message: running, or ended within `JOB_KEPT_S` */
-  private readonly latest = new Map<string, JobMsg>();
+  private readonly subscribers = new Set<Queue<ChannelMessage>>();
+  private readonly jobBoard: JobBoard = new JobBoard();
+
   constructor(log: UiLog | null = null) {
     super();
     this.log = log;
   }
 
-  /** `keep`: also write it to the UI log (unless it is a live message by nature). */
-  push(msg: ChannelMessage, keep = true): void {
-    const live =
-      LIVE.includes(msg.type) ||
-      (msg.type === "trace" && msg.kind === "delta") ||
-      (msg.type === "ask" && !SLIP[msg.kind].kept); // a tool call waits only in this run
-    if (this.log && keep && !live) msg.id = this.log.append(msg.channel, msg);
-    for (const q of this.subs) q.put(msg);
+  push(message: ChannelMessage, keep: boolean = true): void {
+    if (this.log && keep && isLogged(message)) {
+      message.id = this.log.append(message.channel, message);
+    }
+    for (const subscriber of this.subscribers) subscriber.put(message);
   }
 
   subscribe(): Queue<ChannelMessage> {
-    const q = new Queue<ChannelMessage>();
-    this.subs.add(q);
-    return q;
+    const subscription = new Queue<ChannelMessage>();
+    this.subscribers.add(subscription);
+    return subscription;
   }
 
-  unsubscribe(q: Queue<ChannelMessage>): void {
-    this.subs.delete(q);
+  unsubscribe(subscription: Queue<ChannelMessage>): void {
+    this.subscribers.delete(subscription);
   }
 
-  /** A note that the web UI's bell lists too: `at` marks a message as a notification. */
   alert(channel: string, text: string): void {
     this.push({ type: "notify", channel, text, at: unixNow() });
   }
 
-  /** The watchdog's note on a running turn: a line of the chat, dated, so the bell can list a `blocker`. */
   watchdog(chat: string, severity: WatchSeverity, note: string): void {
     this.push({
       type: "notify",
@@ -141,67 +191,30 @@ export class Channels extends Humans {
     });
   }
 
-  /**
-   * What a human typed in `chat`, as the log keeps it. `told`: the chat's developer was at work
-   * and reads it at its next step instead of a new turn. `at`: when (default now). `images`: what
-   * it carried, kept as how many pictures and the PDFs' names. `client`: the id its sender gave it, if any. `seat`:
-   * who typed it when it was not the owner. `fork`: its turn keeps the point a new chat can be
-   * forked from (it needs `client`). `about`: the part of a PDF it asks about.
-   */
-  human(
-    chat: string,
-    text: string,
-    opts: {
-      told?: boolean;
-      at?: number;
-      images?: readonly Attachment[];
-      client?: string;
-      seat?: Seat;
-      fork?: boolean;
-      about?: PdfSpot;
-    } = {},
-  ): void {
-    const { told = false, at = unixNow(), images = [], client = "", seat, fork = false } = opts;
-    const pdfs = images.filter((i) => i.mediaType === PDF).map((i) => i.name ?? "document.pdf");
-    const pictures = images.length - pdfs.length;
-    this.push({
-      type: "human",
-      channel: chat,
-      text,
-      at,
-      ...(told ? { told: true } : {}),
-      ...(pictures > 0 ? { images: pictures } : {}),
-      ...(pdfs.length > 0 ? { pdfs } : {}),
-      ...(client !== "" ? { client } : {}),
-      ...(seat ? { seat } : {}),
-      ...(fork && client !== "" ? { fork: true as const } : {}),
-      ...(opts.about ? { about: opts.about } : {}),
-    });
+  human(chat: string, text: string, options: HumanOptions = {}): void {
+    const { at: typedAt = unixNow() } = options;
+    this.push({ type: "human", channel: chat, text, at: typedAt, ...humanFields(options) });
   }
 
-  /**
-   * What a UI needs to know happened to a feature, as fields: its state and the chat it
-   * answers to (`chat`), and a human's answer to a gate.
-   */
-  state(f: Feature, e: Event, chat: string | null): void {
+  state(feature: Feature, event: Event, chat: string | null): void {
     this.push({
       type: "state",
-      channel: f.id,
-      state: String(f.state),
-      costUsd: f.costUsd,
+      channel: feature.id,
+      state: String(feature.state),
+      costUsd: feature.costUsd,
       chat,
     });
-    if (e.kind === EventKind.APPROVED || e.kind === EventKind.REJECTED) {
-      const answered = payloadOf(e, e.kind);
-      const taskId = answered.taskId ?? null;
+    if (event.kind === EventKind.APPROVED || event.kind === EventKind.REJECTED) {
+      const answered = payloadOf(event, event.kind);
+      const taskId: string | null = answered.taskId ?? null;
       this.push({
         type: "decision",
         kind: "gate",
         key: gateKey(answered.gate, taskId),
-        channel: f.id,
+        channel: feature.id,
         gate: answered.gate,
         taskId,
-        approved: e.kind === EventKind.APPROVED,
+        approved: event.kind === EventKind.APPROVED,
       });
     }
   }
@@ -213,7 +226,7 @@ export class Channels extends Humans {
     taskId: string | null,
     data: Json | null = null,
   ): Promise<void> {
-    const key = gateKey(String(gate), taskId);
+    const key: string = gateKey(String(gate), taskId);
     this.push({
       type: "ask",
       kind: "gate",
@@ -226,23 +239,30 @@ export class Channels extends Humans {
     });
   }
 
-  /** A change or a tool call waits in `chat` (the editor's picker, a card, a slip in a chat app). */
   slip(chat: string, kind: ChatSlipKind, key: string, text: string, data: Json | null): void {
-    // The log keeps one copy of a slip's content: the same slip put up again (a turn that left
-    // the change as it was, a restart) reaches the live surfaces, which replace it by `key`, but
-    // is not logged twice. ponytail: `lastAsk` scans the chat's log; index asks if logs get big.
-    const last = SLIP[kind].kept ? (this.log?.lastSlip(chat, key) ?? null) : null;
-    const again =
+    const ask: SlipMessage = {
+      type: "ask",
+      kind,
+      key,
+      channel: chat,
+      gate: null,
+      text,
+      taskId: null,
+      data,
+    };
+    this.push(ask, !this.isLastLogged(ask));
+  }
+
+  private isLastLogged(ask: SlipMessage): boolean {
+    if (!SLIP[ask.kind].kept) return false;
+    const last: SlipMessage | null = this.log?.lastSlip(ask.channel, ask.key) ?? null;
+    return (
       last !== null &&
-      last.text === text &&
-      JSON.stringify(last.data ?? null) === JSON.stringify(data);
-    this.push(
-      { type: "ask", kind, key, channel: chat, gate: null, text, taskId: null, data },
-      !again,
+      last.text === ask.text &&
+      JSON.stringify(last.data ?? null) === JSON.stringify(ask.data)
     );
   }
 
-  /** The slip `key` of `chat` (a change or a tool call) is over; null: it went away unanswered. */
   settle(chat: string, kind: ChatSlipKind, key: string, approved: boolean | null): void {
     this.push({
       type: "decision",
@@ -275,8 +295,7 @@ export class Channels extends Humans {
     });
   }
 
-  /** A chat's turn started or ended; live, so no log keeps it. */
-  turn(chat: string, running: boolean, ended?: "done" | "stopped" | "failed"): void {
+  turn(chat: string, running: boolean, ended?: Ended): void {
     this.push({
       type: "turn",
       channel: chat,
@@ -285,287 +304,172 @@ export class Channels extends Humans {
     });
   }
 
-  /** The chat's developer read the message `id` it was told; live, so no log keeps it. */
   delivered(chat: string, id: string): void {
     this.push({ type: "delivered", channel: chat, client: id });
   }
 
-  /** A job's latest word, to every subscriber and the list of `jobs`; live, so no log keeps it. */
   override job(channel: string, job: JobUpdate): void {
-    const msg: JobMsg = { type: "job", channel, ...job };
-    this.jobs(); // forgets the old ones
-    this.latest.set(`${channel}/${job.job}`, msg);
-    this.push(msg);
+    const message: JobMsg = { type: "job", channel, ...job };
+    this.jobBoard.record(message);
+    this.push(message);
   }
 
-  /** The jobs running, and those that ended in the last minute. */
   jobs(): JobMsg[] {
-    const now = unixNow();
-    for (const [key, j] of this.latest) {
-      if (j.ended !== undefined && now - j.ended > JOB_KEPT_S) this.latest.delete(key);
-    }
-    return [...this.latest.values()];
+    return this.jobBoard.current();
   }
 }
 
-/**
- * One repository the agents work in, with its own feature events, UI log, sessions and lobby.
- * The CLI builds the default one (`workspaces/`); the editor endpoint builds more on demand,
- * keyed by the workspace the editor reports (VS Code's `Current working directory`). On a
- * company server it is one user's (`user`) and the repository is not here: `workspace` =
- * the folder as that user's editor names it, `repo` = an empty folder the agents start in.
- * `routines` is null on a company server: the repo is not on its disk.
- */
 export interface Project {
   readonly repo: string;
   readonly orch: Orchestrator;
-  /** The tasks of its agents (turns, runs, compactions): stopping the app aborts them (`Projects.stop`). */
   readonly background: Background;
   readonly lobby: Lobby;
-  /** What a human types while a chat's developer works: told to its run, taken back, given back on a Stop. */
   readonly steering: Steering;
-  /** The tool calls waiting for a human, and what each chat approved for itself. */
   readonly approvals: Approvals;
   readonly context: Context;
   readonly log: UiLog;
-  /** What the chats' developers left in the repo, to be decided (`/stats` and `/retro` read them). */
   readonly changes: Changes;
-  /** The figures its agents made (the Canvas pane). */
   readonly canvas: Canvas;
-  /** Which chats are analysis tasks. */
   readonly analyses: Analyses;
-  /** The copies of the code that tasks work in; null on a company server, whose repo is not on its disk. */
   readonly copies: Copies | null;
   readonly channels: Channels;
   readonly user: string;
   readonly workspace: string;
   readonly retro: Retro;
   readonly routines: Routines | null;
-  /** The follow-ups waiting for each chat's turn to end. */
   readonly queue: FollowUpQueue;
-  /** What the project's agents remember. */
   readonly memory: Memory;
-  /** The auto memory notes' journal: every version a run or a hand left, for History and Restore. */
   readonly journal: NotesJournal;
-  /** The model each role runs on (`/settings`). */
   readonly settings: Settings;
-  /** The custom agents of the roster folder. */
   readonly roster: Roster;
-  /** Which chat each feature answers to. */
   readonly links: Links;
-  /** Whether its human trusts the repo (`/trust`); always on for a company server's project. */
   readonly trust: Trust;
-  /** What a human does to one running agent: stop a subagent or a feature's task, steer or revive a subagent. */
   readonly subagents: Subagents;
-  /** The optimise loop (`/autoresearch`); null on a company server, whose repo is not on its disk. */
   readonly autoresearch: AutoResearch | null;
-  /** The slash commands of this project, built once; each call says where it was typed. */
   readonly commands: Commands;
 }
 
-/** A company server's project: where its log and sessions go, whose it is, and the workspace as that user's editor names it. */
 export interface UserWorkspace {
   readonly dir: string;
   readonly user: string;
   readonly workspace: string;
 }
 
-/**
- * What every project of one process shares, built once by the CLI (`compose`) and handed
- * to each project as it is built.
- */
 export interface Shared {
   readonly auth: ClaudeAuth;
-  /** a personal install's mailbox; null: none (a company server never has one) */
   readonly inbox: Inbox | null;
-  /** a personal install's git hosting config; null on company server or terminal light app */
   readonly git: GitConfig | null;
-  /** a personal install's MCP servers for the agents; null on a company server */
   readonly mcp: McpConfig | null;
-  /** the home's credentials (`core/secrets.ts`) */
   readonly secrets: Secrets;
-  /** the chat apps by name (none on a company server) */
   readonly apps: ReadonlyMap<string, ChatBridge<string | number>>;
-  /** chat -> the tools its editor lends, or null */
   readonly editorKit: (chat: string) => Toolkit | null;
-  /** What agents get when no editor lends tools. */
   readonly nothing: Toolkit | null;
-  /** how many agents work at once, over every project (`/settings parallel`); a chat's developer takes its place at once */
   readonly slots: Slots;
-  /** the provider's quota and what the day has cost, over every agent of the process */
   readonly meter: Meter;
-  /** which models the machine's Claude Code offers */
   readonly models: ClaudeModels;
-  /** what the agents use of this machine; null on a company server */
   readonly usage: MachineUsage | null;
-  /** which luxebots this is, and whether a newer one is out */
   readonly luxebots: () => LuxebotsView;
 }
 
-/** What `steer` did with the words: the running turn took them, or they started `turn`. */
 export type SteerResult = { told: true } | { told: false; turn: Handle<void> };
 
-/**
- * The human's words for the chat's developer, as the log keeps them: told to the running turn
- * (it reads them at its next step, and the channels say `delivered` with `id` then), else a
- * turn of their own (`opts` as `Lobby.say` takes them), which sets a paused follow-up queue
- * going again. `shown`: what the log keeps when the model reads more than the human typed (a
- * word for one subagent, wrapped in what the developer needs to pass it on). `at`: when it was
- * typed (default now). `about`: the part of a PDF it asks about, for the log. A told steer carries the `editorContext` too, which a turn reads with its words.
- */
+const SAID_LINES_FOR_PDF_QUESTION: number = 10;
+
+function askedText(log: UiLog, chat: string, text: string, about: PdfSpot | undefined): string {
+  return about ? askedIn(about, text, log.said(chat, SAID_LINES_FOR_PDF_QUESTION)) : text;
+}
+
 export function steer(
-  p: Pick<Project, "lobby" | "steering" | "channels" | "queue" | "log">,
+  project: Pick<Project, "lobby" | "steering" | "channels" | "queue" | "log">,
   chat: string,
   text: string,
-  opts: SayOptions & { shown?: string; at?: number; about?: PdfSpot } = {},
+  options: SayOptions & { shown?: string; at?: number; about?: PdfSpot } = {},
 ): SteerResult {
-  const { id = randomUUID(), shown = text, at, about, ...say } = opts;
-  const images = opts.images ?? [];
-  const asked = about ? askedIn(about, text, p.log.said(chat, 10)) : text;
-  const read = opts.editorContext ? `${asked}\n\n${opts.editorContext}` : asked;
-  const told = p.steering.tell(chat, read, { id, images });
-  // the owner's own turn keeps a point to fork from; a steer is read inside a turn that began before it
-  const fork = !told && opts.seat === undefined;
-  p.channels.human(chat, shown, {
+  const { id = randomUUID(), shown = text, at: typedAt, about, ...say } = options;
+  const images: readonly Attachment[] = options.images ?? [];
+  const asked: string = askedText(project.log, chat, text, about);
+  const read: string = options.editorContext ? `${asked}\n\n${options.editorContext}` : asked;
+  const told: boolean = project.steering.tell(chat, read, { id, images });
+  const isForkPoint: boolean = !told && options.seat === undefined;
+  project.channels.human(chat, shown, {
     told,
     images,
     client: id,
-    seat: opts.seat,
-    fork,
-    at,
+    seat: options.seat,
+    fork: isForkPoint,
+    at: typedAt,
     about,
   });
   if (told) return { told };
-  const turn = p.lobby.say(asked, { ...say, chat, id });
-  p.queue.resume(chat);
+  const turn: Handle<void> = project.lobby.say(asked, { ...say, chat, id });
+  project.queue.resume(chat);
   return { told, turn };
 }
 
-/** What the first line of a fork says when the chat it came from has a change open. */
-const FORK_LEAVES_CHANGE_NOTE =
+const FORK_LEAVES_CHANGE_NOTE: string =
   "this chat continues the conversation, not the work tree: the change open in the chat it was forked from stays there";
 
-/** What the first line of a fork says when the chat it came from works in a copy of the code. */
-const FORK_SHARES_COPY_NOTE =
+const FORK_SHARES_COPY_NOTE: string =
   "this chat works in the same copy of the code as the one it was forked from";
 
-/**
- * A new chat forked from `chat` at its message at log row `row` (`Context.fork`; a `ForkRefused` says why
- * it cannot be): when the chat has a change open, the new one says once that the change stays where it is.
- * A chat that works in a copy of the code shares it with its fork, and an analysis is forked into one.
- */
 export async function fork(
-  p: Pick<Project, "analyses" | "context" | "changes" | "channels" | "copies">,
+  project: Pick<Project, "analyses" | "context" | "changes" | "channels" | "copies">,
   chat: string,
   row: number,
 ): Promise<ForkBody> {
-  const forked = p.context.fork(chat, row);
-  if (p.analyses.has(chat)) p.analyses.add(forked.channel);
-  if (p.copies?.view(chat)) {
-    p.copies.share(chat, forked.channel);
-    await p.channels.notify(forked.channel, FORK_SHARES_COPY_NOTE);
+  const forked: ForkBody = project.context.fork(chat, row);
+  if (project.analyses.has(chat)) project.analyses.add(forked.channel);
+  if (project.copies?.view(chat)) {
+    project.copies.share(chat, forked.channel);
+    await project.channels.notify(forked.channel, FORK_SHARES_COPY_NOTE);
   }
-  if (p.changes.files(chat).length > 0)
-    await p.channels.notify(forked.channel, FORK_LEAVES_CHANGE_NOTE);
+  if (project.changes.files(chat).length > 0) {
+    await project.channels.notify(forked.channel, FORK_LEAVES_CHANGE_NOTE);
+  }
   return forked;
 }
 
-/**
- * Deletes `chat` for good -> why it cannot be, or null: its log and sessions, the follow-ups queued in it, and the copy
- * of the code it works in when no fork shares it. What waits or runs in it is ended by its human first. The project's
- * folder, the figures its agent made and what the project remembers stay.
- */
-export async function deleteChat(p: Project, chat: string): Promise<string | null> {
-  const { copies, changes, orch } = p;
-  if (p.lobby.running(chat) || p.autoresearch?.runsIn(chat)) {
+function deletionRefusal(project: Project, chat: string): string | null {
+  const { copies, changes, orch } = project;
+  if (project.lobby.running(chat) || project.autoresearch?.runsIn(chat)) {
     return "the agent is still at work in this task: stop it first";
   }
-  if (orch.flowsOn && p.links.features(chat).some((fid) => isOpen(orch.feature(fid)))) {
+  if (
+    orch.flowsOn &&
+    project.links.features(chat).some((featureId) => isOpen(orch.feature(featureId)))
+  ) {
     return "the team is still at work on this task: cancel its feature first";
   }
-  const alone = copies?.sharing(chat).length === 1;
-  // in the folder, or a copy a fork shares, the files stay changed: whether they should is its human's to say
-  if (!alone && changes.asking(chat) !== null) {
+  if (copies?.sharing(chat).length !== 1 && changes.asking(chat) !== null) {
     return "this task has a change you have not decided: approve or reject it first";
   }
-  if (alone) {
+  return null;
+}
+
+export async function deleteChat(project: Project, chat: string): Promise<string | null> {
+  const refused: string | null = deletionRefusal(project, chat);
+  if (refused !== null) return refused;
+  const { copies, changes } = project;
+  if (copies?.sharing(chat).length === 1) {
     try {
       await copies.discard(chat);
-    } catch (e) {
-      return errorText(e);
+    } catch (error) {
+      return errorText(error);
     }
     changes.discard(chat);
   }
   copies?.leave(chat);
-  p.queue.drain(chat);
-  p.steering.owed(chat);
-  p.context.clear(chat);
-  p.analyses.drop(chat);
-  p.channels.push({ type: "reset", channel: chat });
+  project.queue.drain(chat);
+  project.steering.owed(chat);
+  project.context.clear(chat);
+  project.analyses.drop(chat);
+  project.channels.push({ type: "reset", channel: chat });
   return null;
 }
 
-/** The slash commands of a built project: each area gets only what it touches (`place`: what its repo's disk lends). */
-function commandsOf(
-  p: Omit<Project, "commands">,
-  shared: Shared,
-  place: ProjectDisk,
-  onFlowsOn: () => Promise<void>,
-): Commands {
-  const apps = [...shared.apps.keys()];
-  const reset = (fid: string): void => p.channels.push({ type: "reset", channel: fid });
-  /** With a `signal` the call waits for `turn` (the editor's response stays open for it) and stops it with the signal; without, the turn runs on after the command returns. */
-  const watch = async (turn: Handle<void>, signal?: AbortSignal): Promise<void> => {
-    if (signal === undefined) return;
-    try {
-      await untilAborted(turn.promise, signal);
-    } catch (e) {
-      if (isAbort(e)) turn.abort();
-      throw e;
-    }
-  };
-  const develop: Develop = (chat, text, kit, signal) =>
-    watch(p.lobby.develop(text, { chat, kit }), signal);
-  const steering: SteerFn = async (chat, text, kit, signal) => {
-    const done = steer(p, chat, text, { kit });
-    if (!done.told) await watch(done.turn, signal);
-  };
-  const aside: Aside = (chat, question, signal) => watch(p.lobby.aside(chat, question), signal);
-  return new Commands(
-    [
-      authCommands(shared.auth, place.secrets),
-      updateCommands(shared.auth.cli, () => shared.meter.running()),
-      secretCommands(place.secrets),
-      setupCommands(p.settings, p.roster, onFlowsOn, p.trust),
-      contextCommands(p.context, reset, steering),
-      subagentCommands(p.subagents, watch),
-      exportCommands(),
-      featureCommands(p, p.context, reset),
-      forkCommands(p.log, (chat, row) => fork(p, chat, row), aside),
-      inboxCommands(shared.inbox, apps),
-      gitCommands(place.git, p.orch),
-      mcpCommands(place.mcp, p.roster),
-      routineCommands(p.routines),
-      retroCommands(p.orch, p.retro, p.changes, p.memory, develop),
-      autoresearchCommands(p.autoresearch),
-      memoryCommands(p.log, p.memory, place.memoryRepo, apps),
-      appCommands(shared.apps),
-      appChatCommands(),
-    ],
-    (chat, text) => p.channels.notify(chat, text),
-    shared.apps,
-  );
-}
-/**
- * What a project takes from the disk it is on. A personal install's repo is here, so it has
- * a trust file, a memory of the repo, shots, git hosting, MCP servers and the credentials; a
- * company server's project is one user's, its repo on the user's machine, and has none of them.
- */
 interface ProjectDisk {
   readonly remote: boolean;
-  /** where its state goes */
   readonly dir: string;
-  /** what its `repo.txt` says: the folder, as this project's own humans name it */
   readonly marker: string;
   readonly user: string;
   readonly workspace: string;
@@ -593,7 +497,7 @@ function projectDiskOf(repo: string, owner: UserWorkspace | null, shared: Shared
       secrets: null,
     };
   }
-  const dir = projectDir(repo);
+  const dir: string = projectDir(repo);
   return {
     remote: false,
     dir,
@@ -609,20 +513,12 @@ function projectDiskOf(repo: string, owner: UserWorkspace | null, shared: Shared
   };
 }
 
-/**
- * The one SQLite file of a project. Four stores keep their own tables in it and none reads
- * another's: the orchestrator's feature events (`EventStore`: `events`), what humans saw
- * (`UiLog`: `log`), the chats' changes (`Changes`) and where the chats' developers stood before
- * each message (`Rewinds`). It keeps its first name, from when it
- * held the events alone: `Projects.current` reads its date, and an older build opens it.
- */
-const STATE_DB = "events.db";
+export const STATE_DB: string = "events.db";
 
-/** What every part of a project is built over: where its state is, the stores they share and the brain. */
 interface Base {
   readonly repo: string;
   readonly place: ProjectDisk;
-  readonly db: string;
+  readonly stateFile: string;
   readonly trust: Trust;
   readonly brain: Brain;
   readonly sessions: JsonSessionStore;
@@ -638,170 +534,209 @@ interface Base {
   readonly roster: Roster;
 }
 
-/** The brain of a project: what a repo says of itself shapes no agent until its human trusts it, whoever builds the request (the lobby, a feature's run, a routine). Exported for its test only. */
 export function shapedBy(provider: Brain, trust: Trust): Brain {
   return new Shaped(
     provider,
-    (r) => (trust.on ? r : { ...r, trusted: false }),
-    (e) => {
-      if (e.reason === "over_budget") {
-        const how = "it opens again tomorrow, or when /settings daily is raised";
-        return new UnsupportedRequestError(e.reason, `${e.message}: ${how}`);
+    (request) => (trust.on ? request : { ...request, trusted: false }),
+    (error) => {
+      if (error.reason === "over_budget") {
+        const how: string = "it opens again tomorrow, or when /settings daily is raised";
+        return new UnsupportedRequestError(error.reason, `${error.message}: ${how}`);
       }
-      if (e.reason !== "untrusted") return e;
-      const how = "/trust this folder first, or put the role on a Claude model";
-      return new UnsupportedRequestError(e.reason, `${e.message}: ${how}`);
+      if (error.reason !== "untrusted") return error;
+      const how: string = "/trust this folder first, or put the role on a Claude model";
+      return new UnsupportedRequestError(error.reason, `${error.message}: ${how}`);
     },
   );
 }
 
-/** Makes the project's folder and opens the stores its parts share. */
+function memoryOf(repo: string, place: ProjectDisk): Memory {
+  const secrets: Secrets | null = place.secrets;
+  return new Memory(
+    path.join(place.dir, "memory.db"),
+    place.memoryRepo,
+    memoryDir(repo),
+    secrets === null ? {} : { secrets: () => secrets.redactable() },
+  );
+}
+
 function openProjectBase(repo: string, provider: Brain, place: ProjectDisk): Base {
   mkdirSync(place.dir, { recursive: true });
   writeFileSync(path.join(place.dir, "repo.txt"), place.marker, "utf-8");
-  const db = path.join(place.dir, STATE_DB);
-  const trust = new Trust(place.trustFile, repo);
-  const log = new UiLog(db);
-  const kept = place.secrets;
-  const links = new Links(path.join(place.dir, "links.json"));
+  const stateFile: string = path.join(place.dir, STATE_DB);
+  const trust: Trust = new Trust(place.trustFile, repo);
+  const log: UiLog = new UiLog(stateFile);
+  const links: Links = new Links(path.join(place.dir, "links.json"));
   return {
     repo,
     place,
-    db,
+    stateFile,
     trust,
     brain: shapedBy(provider, trust),
     sessions: new JsonSessionStore(path.join(place.dir, "sessions.json")),
     log,
-    rewinds: new Rewinds(db),
+    rewinds: new Rewinds(stateFile),
     channels: new Channels(log),
     background: new Background(),
     links,
     canvas: new Canvas({
       dir: path.join(place.dir, "canvas"),
       shots: place.shots,
-      chatOf: (fid) => links.chat(fid),
+      chatOf: (featureId: string) => links.chat(featureId),
     }),
-    // `remember` refuses the home's secret values (a credential's shape is refused anyway)
-    memory: new Memory(
-      path.join(place.dir, "memory.db"),
-      place.memoryRepo,
-      memoryDir(repo),
-      kept === null ? {} : { secrets: () => kept.redactable() },
-    ),
-    // outside the notes' folder, so an agent that writes a note cannot write its history
+    memory: memoryOf(repo, place),
     journal: new NotesJournal(memoryDir(repo), path.join(place.dir, "notes-journal.ndjson")),
-    // a company server lends no agent a command of its own to ask about
     settings: new Settings(path.join(homeDir(), "settings.json"), place.remote ? "yolo" : "exec"),
     roster: new Roster(),
   };
 }
 
-function orchestratorOf(w: Base, shared: Shared): Orchestrator {
-  const { channels, links } = w;
-  const orch = new Orchestrator(
-    new EventStore(w.db),
-    w.brain,
-    w.sessions,
+function orchestratorOf(base: Base, shared: Shared): Orchestrator {
+  const { channels, links } = base;
+  const orch: Orchestrator = new Orchestrator(
+    new EventStore(base.stateFile),
+    base.brain,
+    base.sessions,
     channels,
-    Object.fromEntries(Object.values(Role).map((r) => [r, w.repo])),
+    Object.fromEntries(Object.values(Role).map((role) => [role, base.repo])),
     {
-      shots: w.place.shots,
-      onTrace: (fid, role, ev, task) => channels.trace(fid, role, ev, task),
-      onState: (f, e) => channels.state(f, e, links.chat(f.id)),
-      remote: w.place.remote,
-      settings: w.settings,
+      shots: base.place.shots,
+      onTrace: (featureId: string, role: Role, event: TraceEvent, task: string | null) =>
+        channels.trace(featureId, role, event, task),
+      onState: (feature: Feature, event: Event) =>
+        channels.state(feature, event, links.chat(feature.id)),
+      remote: base.place.remote,
+      settings: base.settings,
       slots: shared.slots,
       meter: shared.meter,
-      roster: w.roster,
-      background: w.background,
+      roster: base.roster,
+      background: base.background,
       links,
-      memory: w.memory,
-      canvas: w.canvas,
-      journal: w.journal,
+      memory: base.memory,
+      canvas: base.canvas,
+      journal: base.journal,
       editorKit: shared.editorKit,
-      trust: w.trust,
-      git: w.place.git,
+      trust: base.trust,
+      git: base.place.git,
     },
   );
-  if (w.place.remote) orch.rememberAll(); // a company server never resumes: its graph is rebuilt from the log here
+  if (base.place.remote) orch.rememberAll();
   return orch;
 }
 
-/** The chat side of a project: what its developers changed, the calls that wait, the lobby, its follow-up queue, its subagents and the contexts. */
-function buildChatParts(w: Base, orch: Orchestrator, shared: Shared) {
-  const { channels, log, repo } = w;
-  const copies = w.place.remote
+interface ChatStores {
+  readonly copies: Copies | null;
+  readonly analyses: Analyses;
+  readonly originals: Originals | null;
+  readonly changes: Changes;
+}
+
+function copiesOf(base: Base): Copies | null {
+  if (base.place.remote) return null;
+  const { channels, log } = base;
+  return new Copies({
+    repo: base.repo,
+    file: path.join(base.place.dir, "copies.json"),
+    git: base.place.git,
+    trust: base.trust,
+    title: (chat: string) => log.title(chat),
+    asked: (chat: string) => log.load(chat).filter((message) => message.type === "human"),
+    notify: (chat: string, text: string) => channels.notify(chat, text),
+  });
+}
+
+function chatStoresOf(base: Base): ChatStores {
+  const copies: Copies | null = copiesOf(base);
+  const analyses: Analyses = new Analyses(path.join(base.place.dir, "analyses.json"));
+  const originals: Originals | null = base.place.remote
     ? null
-    : new Copies({
-        repo,
-        file: path.join(w.place.dir, "copies.json"),
-        git: w.place.git,
-        trust: w.trust,
-        title: (chat) => log.title(chat),
-        asked: (chat) => log.load(chat).filter((m) => m.type === "human"),
-        notify: (chat, text) => channels.notify(chat, text),
-      });
-  const analyses = new Analyses(path.join(w.place.dir, "analyses.json"));
-  // a company server's data is on its users' machines
-  const originals = w.place.remote
-    ? null
-    : new Originals(path.join(w.place.dir, "originals"), repo);
-  const changes = new Changes(
-    w.db,
-    w.place.dir,
-    repo,
-    channels,
-    w.memory.harness,
+    : new Originals(path.join(base.place.dir, "originals"), base.repo);
+  const changes: Changes = new Changes(
+    base.stateFile,
+    base.place.dir,
+    base.repo,
+    base.channels,
+    base.memory.harness,
     copies,
     originals && {
-      among: (chat, files) => (analyses.has(chat) ? originals.among(files) : []),
-      back: (files) => void w.background.spawn(() => originals.accept(files)),
+      among: (chat: string, files: string[]) => (analyses.has(chat) ? originals.among(files) : []),
+      back: (files: string[]) => void base.background.spawn(() => originals.accept(files)),
     },
   );
-  const approvals = new Approvals(channels, path.join(w.place.dir, "web.json"), (wait) =>
-    shared.slots.away(wait),
+  return { copies, analyses, originals, changes };
+}
+
+interface Attendance {
+  readonly approvals: Approvals;
+  readonly steering: Steering;
+  readonly fleet: Fleet;
+}
+
+function attendanceOf(base: Base, shared: Shared): Attendance {
+  const { channels, log } = base;
+  const approvals: Approvals = new Approvals(
+    channels,
+    path.join(base.place.dir, "web.json"),
+    <Result>(wait: () => Promise<Result>): Promise<Result> => shared.slots.away(wait),
   );
-  const steering = new Steering(channels, approvals);
-  const fleet = new Fleet((chat) => log.load(chat).flatMap((m) => (m.type === "trace" ? [m] : [])));
-  const lobby = new Lobby(orch, w.brain, w.sessions, channels, w.background, {
-    settings: w.settings,
+  const steering: Steering = new Steering(channels, approvals);
+  const fleet: Fleet = new Fleet((chat) =>
+    log.load(chat).flatMap((message) => (message.type === "trace" ? [message] : [])),
+  );
+  return { approvals, steering, fleet };
+}
+
+interface LobbyParts extends ChatStores, Attendance {
+  readonly onEnded: (chat: string, ended: Ended) => void;
+}
+
+function lobbyOf(base: Base, orch: Orchestrator, shared: Shared, parts: LobbyParts): Lobby {
+  const { channels, log, repo } = base;
+  const { changes, analyses, originals, copies, approvals, steering, fleet, onEnded } = parts;
+  return new Lobby(orch, base.brain, base.sessions, channels, base.background, {
+    settings: base.settings,
     changes,
-    canvas: w.canvas,
+    canvas: base.canvas,
     analyses,
     originals,
     copies,
     approvals,
-    rewinds: w.rewinds,
+    rewinds: base.rewinds,
     conductor: orch.conductor,
     slots: shared.slots,
     steering,
-    watchdog: new Watchdog(w.brain, w.sessions, w.background, w.settings),
-    trust: w.trust,
-    roster: w.roster,
-    memory: w.memory,
+    watchdog: new Watchdog(base.brain, base.sessions, base.background, base.settings),
+    trust: base.trust,
+    roster: base.roster,
+    memory: base.memory,
     chats: log,
-    journal: w.journal,
+    journal: base.journal,
     desk: shared.inbox?.desk ?? null,
     cwd: repo,
-    onTrace: (fid, role, ev) => channels.trace(fid, role, ev),
+    onTrace: (featureId: string, role: string, event: TraceEvent) =>
+      channels.trace(featureId, role, event),
     fleet,
-    onTurn: (chat, running, ended) => {
+    onTurn: (chat: string, running: boolean, ended?: Ended) => {
       channels.turn(chat, running, ended);
-      if (ended !== undefined) queue.ended(chat, ended); // after the `turn` message: the card it sends is a new turn
+      if (ended !== undefined) onEnded(chat, ended);
     },
-    said: (chat) => log.said(chat),
-    recent: (chat) => log.recent(chat),
+    said: (chat: string) => log.said(chat),
+    recent: (chat: string) => log.recent(chat),
   });
-  const queue = new FollowUpQueue(path.join(w.place.dir, "queue.json"), {
-    busy: (chat) => lobby.running(chat),
-    send: (chat, item) => {
+}
+
+function followUpQueueOf(base: Base, shared: Shared, lobby: Lobby): FollowUpQueue {
+  const { channels, log } = base;
+  const queue: FollowUpQueue = new FollowUpQueue(path.join(base.place.dir, "queue.json"), {
+    busy: (chat: string) => lobby.running(chat),
+    send: (chat: string, item: QueueItem) => {
       channels.human(chat, item.text, {
         images: item.images,
         client: item.id,
         fork: true,
         about: item.about,
       });
-      lobby.say(item.about ? askedIn(item.about, item.text, log.said(chat, 10)) : item.text, {
+      lobby.say(askedText(log, chat, item.text, item.about), {
         chat,
         id: item.id,
         model: item.model,
@@ -811,55 +746,167 @@ function buildChatParts(w: Base, orch: Orchestrator, shared: Shared) {
         followUp: true,
       });
     },
-    changed: (chat) => channels.push({ type: "queue", channel: chat, ...queue.view(chat) }),
+    changed: (chat: string) => channels.push({ type: "queue", channel: chat, ...queue.view(chat) }),
   });
-  const context = new Context(
-    w.sessions,
+  return queue;
+}
+
+interface ChatParts {
+  readonly analyses: Analyses;
+  readonly changes: Changes;
+  readonly copies: Copies | null;
+  readonly approvals: Approvals;
+  readonly steering: Steering;
+  readonly lobby: Lobby;
+  readonly queue: FollowUpQueue;
+  readonly context: Context;
+  readonly subagents: Subagents;
+}
+
+function buildChatParts(base: Base, orch: Orchestrator, shared: Shared): ChatParts {
+  const { channels, log, repo } = base;
+  const stores: ChatStores = chatStoresOf(base);
+  const attendance: Attendance = attendanceOf(base, shared);
+  const { copies, analyses, changes } = stores;
+  const { approvals, steering, fleet } = attendance;
+  const lobby: Lobby = lobbyOf(base, orch, shared, {
+    ...stores,
+    ...attendance,
+    onEnded: (chat: string, ended: Ended) => queue.ended(chat, ended),
+  });
+  const queue: FollowUpQueue = followUpQueueOf(base, shared, lobby);
+  const context: Context = new Context(
+    base.sessions,
     log,
-    w.brain,
+    base.brain,
     channels,
-    w.background,
-    (chat) => copies?.where(chat) ?? repo,
+    base.background,
+    (chat: string) => copies?.where(chat) ?? repo,
     approvals,
-    w.rewinds,
+    base.rewinds,
   );
-  const subagents = new Subagents(fleet, steering, orch, (chat, text, { shown, kit }) =>
-    steer({ lobby, steering, channels, queue, log }, chat, text, { kit, shown }),
-  );
+  const subagents: Subagents = new Subagents({
+    fleet,
+    steering,
+    orch,
+    tell: (chat: string, text: string, { shown, kit }: Parameters<Tell>[2]) =>
+      steer({ lobby, steering, channels, queue, log }, chat, text, { kit, shown }),
+  });
   return { analyses, changes, copies, approvals, steering, lobby, queue, context, subagents };
 }
 
-/** What only a personal install has, its repo being on its disk: the scheduled runs and the optimise loop. */
-function buildOwnerParts(w: Base, orch: Orchestrator, approvals: Approvals, shared: Shared) {
-  const { channels } = w;
+interface OwnerParts {
+  readonly routines: Routines | null;
+  readonly autoresearch: AutoResearch | null;
+}
+
+const NO_OWNER_PARTS: OwnerParts = { routines: null, autoresearch: null };
+
+function buildOwnerParts(
+  base: Base,
+  orch: Orchestrator,
+  approvals: Approvals,
+  shared: Shared,
+): OwnerParts {
+  const { channels } = base;
   return {
-    routines: new Routines(path.join(w.place.dir, "routines.json"), w.repo, w.brain, orch, {
-      memory: w.memory,
-      links: w.links,
-      notify: (text) => channels.alert(ROUTINES_CHAT, text),
-      secrets: shared.secrets,
-      scope: path.basename(w.place.dir),
-    }),
+    routines: new Routines(
+      path.join(base.place.dir, "routines.json"),
+      base.repo,
+      base.brain,
+      orch,
+      {
+        memory: base.memory,
+        links: base.links,
+        notify: (text: string) => channels.alert(ROUTINES_CHAT, text),
+        secrets: shared.secrets,
+        scope: path.basename(base.place.dir),
+      },
+    ),
     autoresearch: new AutoResearch({
-      repo: w.repo,
+      repo: base.repo,
       slots: shared.slots,
-      brain: w.brain,
-      sessions: w.sessions,
-      settings: w.settings,
+      brain: base.brain,
+      sessions: base.sessions,
+      settings: base.settings,
       approvals,
-      trust: w.trust,
-      background: w.background,
-      notify: (chat, text) => channels.notify(chat, text),
-      trace: (chat, role, ev) => channels.trace(chat, role, ev),
+      trust: base.trust,
+      background: base.background,
+      notify: (chat: string, text: string) => channels.notify(chat, text),
+      trace: (chat: string, role: string, event: TraceEvent) => channels.trace(chat, role, event),
     }),
   };
 }
 
-/**
- * `owner` = a company server's project: where its state goes (default: `projectDir(repo)`)
- * and whose it is (see `Project`); null: a personal install's. `onFlowsOn`: called when
- * `/settings flows on` turns the gated flow on (the work the switch froze is picked up).
- */
+type BuiltProject = Omit<Project, "commands">;
+
+interface CommandContext {
+  readonly project: BuiltProject;
+  readonly shared: Shared;
+  readonly place: ProjectDisk;
+  readonly onFlowsOn: () => Promise<void>;
+}
+
+async function waitForTurn(turn: Handle<void>, signal?: AbortSignal): Promise<void> {
+  if (signal === undefined) return;
+  try {
+    await untilAborted(turn.promise, signal);
+  } catch (error) {
+    if (isAbort(error)) turn.abort();
+    throw error;
+  }
+}
+
+interface TurnStarters {
+  readonly develop: Develop;
+  readonly steering: SteerFn;
+  readonly aside: Aside;
+}
+
+function turnStartersOf(project: BuiltProject): TurnStarters {
+  return {
+    develop: (chat: string, text: string, kit: Toolkit | null, signal?: AbortSignal) =>
+      waitForTurn(project.lobby.develop(text, { chat, kit }), signal),
+    steering: async (chat: string, text: string, kit: Toolkit | null, signal?: AbortSignal) => {
+      const sent: SteerResult = steer(project, chat, text, { kit });
+      if (!sent.told) await waitForTurn(sent.turn, signal);
+    },
+    aside: (chat: string, question: string, signal?: AbortSignal) =>
+      waitForTurn(project.lobby.aside(chat, question), signal),
+  };
+}
+
+function commandsOf({ project, shared, place, onFlowsOn }: CommandContext): Commands {
+  const apps: string[] = [...shared.apps.keys()];
+  const reset = (featureId: string): void =>
+    project.channels.push({ type: "reset", channel: featureId });
+  const { develop, steering, aside } = turnStartersOf(project);
+  return new Commands(
+    [
+      authCommands(shared.auth, place.secrets),
+      updateCommands(shared.auth.cli, () => shared.meter.running()),
+      secretCommands(place.secrets),
+      setupCommands(project.settings, project.roster, onFlowsOn, project.trust),
+      contextCommands(project.context, reset, steering),
+      subagentCommands(project.subagents, waitForTurn),
+      exportCommands(),
+      featureCommands(project, project.context, reset),
+      forkCommands(project.log, (chat, row) => fork(project, chat, row), aside),
+      inboxCommands(shared.inbox, apps),
+      gitCommands(place.git, project.orch),
+      mcpCommands(place.mcp, project.roster),
+      routineCommands(project.routines),
+      retroCommands(project.orch, project.retro, project.changes, project.memory, develop),
+      autoresearchCommands(project.autoresearch),
+      memoryCommands(project.log, project.memory, place.memoryRepo, apps),
+      appCommands(shared.apps),
+      appChatCommands(),
+    ],
+    (chat, text) => project.channels.notify(chat, text),
+    shared.apps,
+  );
+}
+
 export function buildProject(
   repo: string,
   provider: Brain,
@@ -867,20 +914,20 @@ export function buildProject(
   shared: Shared,
   onFlowsOn: () => Promise<void>,
 ): Project {
-  const place = projectDiskOf(repo, owner, shared);
-  const base = openProjectBase(repo, provider, place);
-  const orch = orchestratorOf(base, shared);
-  const talk = buildChatParts(base, orch, shared);
-  const retro = new Retro(orch, base.brain, repo, talk.changes);
-  const { routines, autoresearch } = place.remote
-    ? { routines: null, autoresearch: null }
-    : buildOwnerParts(base, orch, talk.approvals, shared);
+  const place: ProjectDisk = projectDiskOf(repo, owner, shared);
+  const base: Base = openProjectBase(repo, provider, place);
+  const orch: Orchestrator = orchestratorOf(base, shared);
+  const chatParts: ChatParts = buildChatParts(base, orch, shared);
+  const retro: Retro = new Retro(orch, base.brain, repo, chatParts.changes);
+  const ownerParts: OwnerParts = place.remote
+    ? NO_OWNER_PARTS
+    : buildOwnerParts(base, orch, chatParts.approvals, shared);
   const { background, log, channels, canvas, memory, journal, settings, roster, links, trust } =
     base;
-  const built = {
+  const built: BuiltProject = {
     repo,
     orch,
-    ...talk,
+    ...chatParts,
     background,
     log,
     channels,
@@ -894,8 +941,7 @@ export function buildProject(
     user: place.user,
     workspace: place.workspace,
     retro,
-    routines,
-    autoresearch,
+    ...ownerParts,
   };
-  return { ...built, commands: commandsOf(built, shared, place, onFlowsOn) };
+  return { ...built, commands: commandsOf({ project: built, shared, place, onFlowsOn }) };
 }

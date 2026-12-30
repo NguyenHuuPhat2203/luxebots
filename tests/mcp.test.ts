@@ -1,14 +1,15 @@
-/** The owner's MCP servers: `/mcp` and its file, who a server is for, and where its secrets stay. */
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { MAX_SERVERS, McpConfig } from "../src/core/mcp.ts";
+import type { Secrets } from "../src/core/secrets.ts";
 import { Users } from "../src/core/users.ts";
 import type { Project } from "../src/server/project.ts";
 import {
   companyApp,
+  type PersonalApp,
   personalApp,
   startServer,
   tmpDir,
@@ -19,7 +20,18 @@ import {
 const HEADERS = '{"Authorization": "Bearer HEADERVALUE"}';
 const ENV = '{"API_KEY": "ENVVALUE"}';
 
-function setup() {
+interface AreaAnswer {
+  reply: string;
+  status: { servers: { name: string; on: boolean }[]; limit: number };
+}
+
+interface McpRig extends Pick<PersonalApp, "app" | "project"> {
+  file: string;
+  mcp: McpConfig;
+  secrets: Secrets;
+}
+
+function setup(): McpRig {
   const dir = tmpDir();
   const secrets = tmpSecrets();
   const file = path.join(dir, "mcp.json");
@@ -28,10 +40,13 @@ function setup() {
   return { file, mcp, secrets, project, app };
 }
 
-async function typed(p: Project, text: string): Promise<string> {
-  const out: string[] = [];
-  await p.commands.run(text, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
-  return out.join("\n");
+async function typed(project: Project, text: string): Promise<string> {
+  const lines: string[] = [];
+  await project.commands.run(text, {
+    ...WEB_OWNER_CALL,
+    say: async (said: string): Promise<void> => void lines.push(said),
+  });
+  return lines.join("\n");
 }
 
 const LISTED = { role: "software-engineer", readOnly: false };
@@ -84,7 +99,6 @@ test("test_the_mcp_command_round_trips_through_its_file_refuses_a_bad_server_wri
     );
     assert.match(list, /- feed: sse .*, off,/);
     assert.match(list, /only Claude's agents get these servers/);
-    // a second process (the file, not this object's memory) is what a run reads
     assert.deepEqual(Object.keys(new McpConfig(file, tmpSecrets()).forRun(LISTED)), [
       "files",
       "wiki",
@@ -99,7 +113,7 @@ test("test_the_mcp_command_round_trips_through_its_file_refuses_a_bad_server_wri
   }
   {
     const { file, project } = setup();
-    const refused = async (line: string, why: RegExp) => {
+    const refused = async (line: string, why: RegExp): Promise<void> => {
       assert.match(await typed(project, line), why, line);
     };
     await refused("/mcp add Bad_Name npx x", /\/mcp failed: a name is 1 to 32/);
@@ -149,16 +163,16 @@ test("test_a_server_is_for_the_roles_it_lists_its_secrets_reach_only_the_run_and
     mcp.setReads("peek", true);
     mcp.add("off", { type: "http", url: "https://c.example.com" });
     mcp.setOn("off", false);
-    const names = (role: string, readOnly: boolean) =>
+    const names = (role: string, readOnly: boolean): string[] =>
       Object.keys(mcp.forRun({ role, readOnly })).sort();
     assert.deepEqual(names("software-engineer", false), ["all", "coders"]);
-    assert.deepEqual(names("ui-engineer", false), ["all"]); // not listed in `coders`
+    assert.deepEqual(names("ui-engineer", false), ["all"], "not listed in `coders`");
     assert.deepEqual(names("tech-lead", false), ["all", "peek"]);
-    assert.deepEqual(names("tech-lead", true), ["peek"]); // `all` does not say it only reads
-    assert.deepEqual(names("software-engineer", true), []); // listed, but it does not read only
+    assert.deepEqual(names("tech-lead", true), ["peek"], "`all` does not say it only reads");
+    assert.deepEqual(names("software-engineer", true), [], "listed, but it does not read only");
     assert.deepEqual(names("quality-assurance", true), []);
     mcp.setReads("all", true);
-    assert.deepEqual(names("quality-assurance", true), ["all"]); // reads + roles all: any reader
+    assert.deepEqual(names("quality-assurance", true), ["all"], "reads + roles all: any reader");
   }
   {
     const { file, mcp, secrets, project } = setup();
@@ -187,7 +201,6 @@ test("test_a_server_is_for_the_roles_it_lists_its_secrets_reach_only_the_run_and
     const shown = JSON.stringify(mcp.status()) + listed + readFileSync(file, "utf-8");
     assert.ok(!shown.includes("HEADERVALUE") && !shown.includes("ENVVALUE"));
 
-    // a value that is not the object it should be fails the run, naming the secret and not its text
     writeFileSync(
       secrets.file,
       JSON.stringify({ version: 1, secrets: { "mcp.env:files": { value: "SECRETTEXT" } } }),
@@ -239,17 +252,14 @@ test("test_the_web_ui_lists_and_changes_servers_through_the_mcp_area_and_a_compa
   const admin = { authorization: `Bearer ${users.add("alice", true)}` };
   const company = await startServer(companyApp(users).app);
   try {
-    const run = async (command: string) =>
+    const run = async (command: string): Promise<AreaAnswer> =>
       (await (
         await fetch(`${server.url}/api/mcp`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ command }),
         })
-      ).json()) as {
-        reply: string;
-        status: { servers: { name: string; on: boolean }[]; limit: number };
-      };
+      ).json()) as AreaAnswer;
     const added = await run("/mcp add wiki --url https://wiki.example.com/mcp");
     assert.match(added.reply, /^wiki added/);
     assert.deepEqual(
@@ -259,7 +269,6 @@ test("test_the_web_ui_lists_and_changes_servers_through_the_mcp_area_and_a_compa
     assert.equal((await run("/mcp off wiki")).status.servers[0]?.on, false);
     const read = (await (await fetch(`${server.url}/api/mcp`)).json()) as { limit: number };
     assert.equal(read.limit, MAX_SERVERS);
-    // a bare /mcp is what GET is for
     const bare = await fetch(`${server.url}/api/mcp`, {
       method: "POST",
       headers: { "content-type": "application/json" },
