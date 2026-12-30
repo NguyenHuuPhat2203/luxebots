@@ -68,6 +68,78 @@
           "suspicious": { "noShadow": "off" }
         }
       }
+    },
+    {
+      "includes": [
+        "ui/src/blocks/BashBlock.tsx",
+        "ui/src/blocks/EditBlock.tsx",
+        "ui/src/blocks/Frame.tsx",
+        "ui/src/blocks/MemoryBlock.tsx",
+        "ui/src/blocks/ProcessBlock.tsx",
+        "ui/src/blocks/ReadBlock.tsx",
+        "ui/src/blocks/SearchBlock.tsx",
+        "ui/src/blocks/TodoBlock.tsx",
+        "ui/src/components/HumanLine.tsx",
+        "ui/src/components/Markdown.tsx",
+        "ui/src/components/MarkedPicture.tsx",
+        "ui/src/components/NoteHistory.tsx",
+        "ui/src/components/Notebook.tsx",
+        "ui/src/components/NotedLines.tsx",
+        "ui/src/components/SlipQuestions.tsx",
+        "ui/src/components/TableGrid.tsx",
+        "ui/src/components/TodoPanel.tsx"
+      ],
+      "linter": { "rules": { "suspicious": { "noArrayIndexKey": "off" } } }
+    },
+    {
+      "includes": [
+        "ui/src/components/CommandBox.tsx",
+        "ui/src/components/FilePicker.tsx",
+        "ui/src/components/Palette.tsx",
+        "ui/src/components/SlipDecision.tsx"
+      ],
+      "linter": { "rules": { "a11y": { "noNoninteractiveElementToInteractiveRole": "off" } } }
+    },
+    {
+      "includes": [
+        "ui/src/components/CommandBox.tsx",
+        "ui/src/components/FilePicker.tsx",
+        "ui/src/components/Palette.tsx",
+        "ui/src/components/SlipDecision.tsx"
+      ],
+      "linter": { "rules": { "a11y": { "useFocusableInteractive": "off" } } }
+    },
+    {
+      "includes": [
+        "ui/src/components/MarkedPicture.tsx",
+        "ui/src/components/ModelPill.tsx",
+        "ui/src/components/SideGrip.tsx",
+        "ui/src/components/SlipQuestions.tsx",
+        "ui/src/components/Splitter.tsx"
+      ],
+      "linter": { "rules": { "a11y": { "useSemanticElements": "off" } } }
+    },
+    {
+      "includes": [
+        "ui/src/components/BrowserPane.tsx",
+        "ui/src/components/MountedPaneLayer.tsx",
+        "ui/src/components/NotedLines.tsx",
+        "ui/src/components/PaneGroup.tsx",
+        "ui/src/components/PdfFile.tsx"
+      ],
+      "linter": { "rules": { "a11y": { "noStaticElementInteractions": "off" } } }
+    },
+    {
+      "includes": [
+        "ui/src/components/MarkedPicture.tsx",
+        "ui/src/components/PaneGroup.tsx",
+        "ui/src/components/PdfFile.tsx"
+      ],
+      "linter": { "rules": { "a11y": { "noNoninteractiveTabindex": "off" } } }
+    },
+    {
+      "includes": ["ui/src/components/NotedLines.tsx"],
+      "linter": { "rules": { "a11y": { "useKeyWithClickEvents": "off" } } }
     }
   ]
 }

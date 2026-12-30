@@ -5,9 +5,9 @@ import {
   type ChangeEvent,
 } from "react";
 import type { ChannelMessage } from "../../../src/core/wire.ts";
-import { useOpenFile } from "../blocks/Frame.tsx";
+import { useOpenFile } from "../blocks/openers.ts";
 import { count } from "../format.ts";
-import { focusOnMount, placed } from "../rendering.ts";
+import { focusOnMount } from "../rendering.ts";
 import Icon, { type IconName } from "./Icon.tsx";
 
 type HumanMessage = Extract<ChannelMessage, { type: "human" }>;
@@ -30,10 +30,10 @@ function attachmentsOf(message: HumanMessage): Attachment[] {
 }
 
 function Attached({ message }: { message: HumanMessage }): ReactNode {
-  return placed(attachmentsOf(message)).map(
-    ({ place, item }): ReactNode => (
-      <span className="with" key={place}>
-        <Icon name={item.icon} /> {item.label}
+  return attachmentsOf(message).map(
+    (attachment: Attachment, index: number): ReactNode => (
+      <span className="with" key={index}>
+        <Icon name={attachment.icon} /> {attachment.label}
       </span>
     ),
   );

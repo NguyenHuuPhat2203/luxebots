@@ -1,7 +1,6 @@
 import { type ReactNode, useMemo } from "react";
 import type { NoteVersion } from "../../../src/core/wire.ts";
 import { type DiffLine, lineDiff } from "../memory_note.ts";
-import { placed } from "../rendering.ts";
 import { timeAgo, useResource } from "../shared.tsx";
 import { noteUrl } from "../useNoteEditor.ts";
 
@@ -48,10 +47,10 @@ function HistoryEntry({ diff, onRestore }: HistoryEntryProps): ReactNode {
         Restore before this
       </button>
       <pre>
-        {placed(lines).map(
-          ({ place, item }): ReactNode => (
-            <span key={place} className={item.sign === "+" ? "add" : "removed"}>
-              {item.sign} {item.text}
+        {lines.map(
+          (line: DiffLine, index: number): ReactNode => (
+            <span key={index} className={line.sign === "+" ? "add" : "removed"}>
+              {line.sign} {line.text}
               {"\n"}
             </span>
           ),

@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeDiffBody, GitAct, GitCommitBody } from "../../../src/core/wire.ts";
 import { Latest, request } from "../api.ts";
 import { diffLines, moreHead } from "../blocks.ts";
-import { Path } from "../blocks/Frame.tsx";
+import { Path } from "./Path.tsx";
 import { numbered, type Row, spotOf, totals } from "../change_view.ts";
 import { chipsAt, shortId } from "../commit_graph.ts";
 import { linkify } from "../shared.tsx";

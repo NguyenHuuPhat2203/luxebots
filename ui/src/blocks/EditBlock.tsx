@@ -1,4 +1,3 @@
-import { keyOfPlace } from "../place_key.ts";
 import type { ReactNode } from "react";
 import {
   argsOfBlock,
@@ -13,7 +12,7 @@ import {
 } from "../blocks.ts";
 import { Path } from "../components/Path.tsx";
 import { useExpand } from "./expansion.tsx";
-import { BlockBody, ErrorLines, ExpandButton, Frame, KeptHead } from "./Frame.tsx";
+import { BlockBody, ErrorLines, ExpandButton, Frame, KeptHead, type BlockProps } from "./Frame.tsx";
 import { Code } from "./ReadBlock.tsx";
 
 const NEW_FILE_FOLD_LINES = 6;
@@ -27,7 +26,7 @@ function Diff({ block }: { block: ToolBlock }): ReactNode {
   return (
     <>
       {shown.map((line: DiffLine, index: number) => (
-        <div key={keyOfPlace(index)} className={`code-line diff-${line.kind}`}>
+        <div key={index} className={`code-line diff-${line.kind}`}>
           {line.text || " "}
         </div>
       ))}
@@ -97,7 +96,7 @@ function EditBody({ block, isNewFile, lines, hasDiff }: EditBodyProps): ReactNod
   );
 }
 
-export default function Edit({ b: block }: { b: ToolBlock }): ReactNode {
+export default function Edit({ block }: BlockProps): ReactNode {
   const stat = editStat(block);
   const hasDiff = block.result?.kind === "diff";
   const isNewFile = block.tool === "Write" && !(hasDiff && !stat.create);

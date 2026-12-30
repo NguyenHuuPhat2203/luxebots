@@ -1,7 +1,6 @@
-import { keyOfPlace } from "../place_key.ts";
 import type { ReactNode } from "react";
 import { argsOfBlock, moreTail, splitLines, type ToolBlock, resultFacts } from "../blocks.ts";
-import { ErrorLines, ExpandButton, Plain, TreeLine } from "./Frame.tsx";
+import { ErrorLines, ExpandButton, Plain, TreeLine, type BlockProps } from "./Frame.tsx";
 import { useFold } from "./useFold.ts";
 
 const OUTPUT_FOLD_LINES = 3;
@@ -12,7 +11,7 @@ const processIdOf = (block: ToolBlock): string => {
   return String(args.task_id ?? args.shell_id ?? args.bash_id ?? args.id ?? "");
 };
 
-export function Proc({ b: block }: { b: ToolBlock }): ReactNode {
+export function Proc({ block }: BlockProps): ReactNode {
   const text = block.result?.text ?? "";
   const lines = splitLines(text);
   const total = resultFacts(block.result).totalLines ?? lines.length;
@@ -32,7 +31,7 @@ export function Proc({ b: block }: { b: ToolBlock }): ReactNode {
       ) : (
         <>
           {shown.map((line: string, index: number) => (
-            <TreeLine key={keyOfPlace(index)} lead="| ">
+            <TreeLine key={index} lead="| ">
               {line || " "}
             </TreeLine>
           ))}
@@ -48,7 +47,7 @@ export function Proc({ b: block }: { b: ToolBlock }): ReactNode {
   );
 }
 
-export function Kill({ b: block }: { b: ToolBlock }): ReactNode {
+export function Kill({ block }: BlockProps): ReactNode {
   const isFailed = block.state === "failed";
   return (
     <Plain state={isFailed ? "failed" : "stopped"} head={`Proc kill ${processIdOf(block)}`}>

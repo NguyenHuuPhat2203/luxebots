@@ -7,8 +7,6 @@ import type { Drawn } from "../chart_hit_test.ts";
 import { pictureOf, plotly, type SpecSource, specAt } from "../plotly.ts";
 import "../styles/data.css";
 
-export type { ChartEdit };
-
 type SpecLoad = { spec: ChartSpec | null; why: string };
 
 export function useChartSpec(url: string | null, { isFromCanvas }: SpecSource): SpecLoad {

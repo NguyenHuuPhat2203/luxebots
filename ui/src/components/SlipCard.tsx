@@ -22,7 +22,7 @@ import {
   useQuestionPicks,
   useSlipAnswer,
 } from "../useSlipAnswer.ts";
-import { GateShots, gateScreenshots } from "./GateRecord.tsx";
+import { GateShots, gateScreenshots } from "./GateShots.tsx";
 import { ChangeBody, PlanOrCriteria, ToolBody } from "./SlipBodies.tsx";
 import { ChoiceList, RejectBox } from "./SlipDecision.tsx";
 import SlipDetails from "./SlipDetails.tsx";
@@ -193,7 +193,7 @@ export default function SlipCard({
         />
       )}
       <SlipProblems isInvalid={edited.state === "invalid"} refusal={refusal} />
-      {isOpen && shots && <GateShots seen={shots} />}
+      {isOpen && shots && <GateShots screenshots={shots} />}
       {isOpen && isPending && <EditToggle slip={slip} edit={edit} onEdit={setEdit} />}
       {isPending && questions.length > 0 && (
         <SlipQuestions questions={questions} picked={picks.picked} onPick={picks.pick} />

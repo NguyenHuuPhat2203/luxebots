@@ -1,8 +1,6 @@
 import type { ReactNode } from "react";
 import type { SpecQuestion } from "../useSlipAnswer.ts";
 
-const RadioToggle = "button" as const;
-
 type QuestionProps = {
   question: SpecQuestion;
   picked: number;
@@ -14,23 +12,21 @@ function Question({ question, picked, onPick }: QuestionProps): ReactNode {
     <li>
       <span>{question.question}</span>
       <span className="ask-options" role="radiogroup" aria-label={question.question}>
-        {question.options
-          .map((text, place) => ({ text, place }))
-          .map(
-            ({ text, place }): ReactNode => (
-              <RadioToggle
-                type="button"
-                key={place}
-                role="radio"
-                aria-checked={picked === place}
-                className={place === question.recommended ? "recommended" : ""}
-                title={place === question.recommended ? "Recommended" : undefined}
-                onClick={(): void => onPick(place)}
-              >
-                {text}
-              </RadioToggle>
-            ),
-          )}
+        {question.options.map(
+          (text: string, index: number): ReactNode => (
+            <button
+              type="button"
+              key={index}
+              role="radio"
+              aria-checked={picked === index}
+              className={index === question.recommended ? "recommended" : ""}
+              title={index === question.recommended ? "Recommended" : undefined}
+              onClick={(): void => onPick(index)}
+            >
+              {text}
+            </button>
+          ),
+        )}
       </span>
     </li>
   );
@@ -49,18 +45,16 @@ export default function SlipQuestions({
 }: SlipQuestionsProps): ReactNode {
   return (
     <ol className="ask-questions">
-      {questions
-        .map((question, place) => ({ question, place }))
-        .map(
-          ({ question, place }): ReactNode => (
-            <Question
-              key={place}
-              question={question}
-              picked={picked[place]}
-              onPick={(option: number): void => onPick(place, option)}
-            />
-          ),
-        )}
+      {questions.map(
+        (question: SpecQuestion, index: number): ReactNode => (
+          <Question
+            key={index}
+            question={question}
+            picked={picked[index]}
+            onPick={(option: number): void => onPick(index, option)}
+          />
+        ),
+      )}
     </ol>
   );
 }

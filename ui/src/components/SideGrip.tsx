@@ -11,7 +11,6 @@ const ARROW_DIRECTIONS: ReadonlyMap<string, number> = new Map([
   ["ArrowLeft", -1],
   ["ArrowRight", 1],
 ]);
-const FocusableSeparator = "div" as const;
 
 type Drag = { startX: number; width: number };
 
@@ -45,7 +44,7 @@ export default function SideGrip({ width, onWidth }: SideGripProps): ReactNode {
     onWidth(sideWidth(width + direction * KEY_STEP_PX));
   };
   return (
-    <FocusableSeparator
+    <div
       className="side-grip"
       role="separator"
       tabIndex={0}

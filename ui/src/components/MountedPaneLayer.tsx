@@ -47,12 +47,16 @@ export default function MountedPaneLayer({
   children,
 }: MountedPaneLayerProps): ReactNode {
   const layer = useSlotOverlay(slot, layout);
-  const focusHandlers = {
-    onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>): void => leaveOnTab(event, slot.current),
-    onFocus: (event: ReactFocusEvent<HTMLDivElement>): void => passOverOnTab(event, slot.current),
-  };
   return (
-    <div className="pane-mounted-layer" id={MOUNTED_PANE_ELEMENT_ID} ref={layer} {...focusHandlers}>
+    <div
+      className="pane-mounted-layer"
+      id={MOUNTED_PANE_ELEMENT_ID}
+      ref={layer}
+      onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>): void =>
+        leaveOnTab(event, slot.current)
+      }
+      onFocus={(event: ReactFocusEvent<HTMLDivElement>): void => passOverOnTab(event, slot.current)}
+    >
       {children}
     </div>
   );

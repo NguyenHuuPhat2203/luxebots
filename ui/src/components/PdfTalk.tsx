@@ -5,6 +5,7 @@ import {
   type ReactNode,
   type RefObject,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -110,13 +111,12 @@ type PdfAskBoxProps = Pick<PdfTalkProps, "spot" | "asked" | "typed" | "onTyped" 
 
 function PdfAskBox(props: PdfAskBoxProps): ReactNode {
   const { spot, asked, typed, onTyped, onChat, field, isSending, ask } = props;
-  const fieldProps = { autoFocus: true };
+  useEffect(() => field.current?.focus(), [field]);
   return (
     <>
       <textarea
         ref={field}
         rows={1}
-        {...fieldProps}
         aria-label={`Ask about ${spot.label}`}
         placeholder={asked.length > 0 ? "Ask more" : "Ask about this"}
         value={typed}
@@ -202,27 +202,27 @@ export default function PdfTalk(props: PdfTalkProps): ReactNode {
     if (why === "" && text === typed) onTyped("");
     field.current?.focus();
   };
-  const answerPdf: PdfShower = {
-    pages: pdf.pages,
-    show: (page: number, near: string[]): void => {
-      followsAnswer.current = false;
-      pdf.show(page, near);
-    },
-  };
-  const cardHandlers = {
-    onKeyDown: (event: ReactKeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      onClose();
-    },
-  };
+  const answerPdf = useMemo(
+    (): PdfShower => ({
+      pages: pdf.pages,
+      show: (page: number, near: string[]): void => {
+        followsAnswer.current = false;
+        pdf.show(page, near);
+      },
+    }),
+    [pdf, followsAnswer],
+  );
   return (
     <section
       className="pdf-talk"
       ref={card}
       style={props.style}
       aria-label={`Questions on ${spot.label}, page ${spot.page}`}
-      {...cardHandlers}
+      onKeyDown={(event: ReactKeyboardEvent): void => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onClose();
+      }}
     >
       <PdfTalkHeader spot={spot} onClose={onClose} />
       {asked.length > 0 && (

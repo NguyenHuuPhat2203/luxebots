@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { argsOfBlock, type ToolBlock } from "../blocks.ts";
+import { argsOfBlock } from "../blocks.ts";
 import { shownBy } from "../canvas_view.ts";
 import { ChartPicture } from "../components/Chart.tsx";
 import DiagramPicture from "../components/DiagramPicture.tsx";
 import Icon from "../components/Icon.tsx";
-import { ErrorLines, Plain } from "./Frame.tsx";
+import { ErrorLines, Plain, type BlockProps } from "./Frame.tsx";
 import { useOpenFigure } from "./openers.ts";
 
 function Picture({ url }: { url: string }): ReactNode {
@@ -13,7 +13,7 @@ function Picture({ url }: { url: string }): ReactNode {
   return !/\.(pdf|html)$/.test(url) && <img src={url} alt="" />;
 }
 
-export default function Figure({ b: block }: { b: ToolBlock }): ReactNode {
+export default function Figure({ block }: BlockProps): ReactNode {
   const openFigure = useOpenFigure();
   const title = String(argsOfBlock(block).title ?? "");
   const text = block.result?.text ?? "";

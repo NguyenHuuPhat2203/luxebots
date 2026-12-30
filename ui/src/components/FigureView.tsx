@@ -18,14 +18,19 @@ import { FigureToolbar } from "./FigureToolbar.tsx";
 type FigureViewProps = {
   stack: Stack;
   shown: string;
+  canvas?: CanvasContext;
+  views?: ReactNode;
+  onSend: (draft: Draft) => void;
+};
+
+export type CanvasContext = {
   others: readonly Stack[];
   titles: Readonly<Record<string, string>>;
   onOpen: (url: string) => void;
-  isCanvas: boolean;
-  views?: ReactNode;
   onChanged: () => void;
-  onSend: (draft: Draft) => void;
 };
+
+const nothing = (): void => undefined;
 
 type NewerVersion = {
   newest: string;
@@ -56,7 +61,10 @@ type FigureModel = {
 };
 
 function useFigureModel(props: FigureViewProps): FigureModel {
-  const { stack, shown, isCanvas, onOpen, onChanged, onSend } = props;
+  const { stack, shown, canvas, onSend } = props;
+  const isCanvas = canvas !== undefined;
+  const onOpen = canvas?.onOpen ?? nothing;
+  const onChanged = canvas?.onChanged ?? nothing;
   const { versions } = stack;
   const versionIndex = versions.findLastIndex((version) => version.url === shown);
   const figure = versions[versionIndex];
@@ -126,27 +134,23 @@ function FigureQuestions({ model }: { model: FigureModel }): ReactNode {
 }
 
 export default function FigureView(props: FigureViewProps): ReactNode {
-  const { stack, others, titles, onOpen, isCanvas, views, onSend } = props;
+  const { stack, canvas, views, onSend } = props;
   const model = useFigureModel(props);
   const { figure, content, notes, tools, sender, root } = model;
   const [look, setLook] = useState<Look>(WHOLE);
   const [comparedUrl, setComparedUrl] = useState("");
   const [fit, setFit] = useState(0);
   const stageEdits = useStageEdit({ figure, content, tools, root });
-  const compared = [stack, ...others]
+  const compared = [stack, ...(canvas?.others ?? [])]
     .flatMap((other) => other.versions)
     .find((version) => version.url === comparedUrl);
   const isDrawingBroken = figure.kind === "diagram" && content.drawing.why !== "";
-  const askAbout = (note: FigureNote, isNow: boolean): void => {
-    if (isNow) void sender.send("change", [note]);
-    else notes.keep([...notes.notes, note]);
-  };
   return (
     <div className="canvas figure" ref={root}>
       <FigureBar
         figure={figure}
         versionCount={stack.versions.length}
-        isCanvas={isCanvas}
+        isCanvas={canvas !== undefined}
         spec={content.spec}
         src={content.src}
         isDirty={content.edits.dirty}
@@ -159,18 +163,18 @@ export default function FigureView(props: FigureViewProps): ReactNode {
         onRemove={(): void => void sender.remove()}
         views={views}
       />
-      {isCanvas && (
+      {canvas && (
         <FigureToolbar
           figure={figure}
           stack={stack}
-          others={others}
-          titles={titles}
+          others={canvas.others}
+          titles={canvas.titles}
           content={content}
           tools={tools}
           compared={comparedUrl}
           isComparing={compared !== undefined}
           onCompare={setComparedUrl}
-          onOpen={onOpen}
+          onOpen={canvas.onOpen}
         />
       )}
       {(figure.script || figure.data.length > 0) && (
@@ -190,7 +194,8 @@ export default function FigureView(props: FigureViewProps): ReactNode {
         onFix={(refusal: string): void =>
           onSend({ text: diagramFailure(figure.title, refusal), images: [] })
         }
-        onAsk={askAbout}
+        onSend={(note: FigureNote): void => void sender.send("change", [note])}
+        onKeep={(note: FigureNote): void => notes.keep([...notes.notes, note])}
       />
       <FigureQuestions model={model} />
     </div>

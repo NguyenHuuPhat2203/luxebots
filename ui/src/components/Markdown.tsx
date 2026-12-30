@@ -1,5 +1,5 @@
 import { createContext, Fragment, memo, type ReactNode, useContext, useMemo } from "react";
-import { useOpenFile, useRel } from "../blocks/Frame.tsx";
+import { useOpenFile, useRel } from "../blocks/openers.ts";
 import { fileRef } from "../file_tree.ts";
 import {
   type Inline,
@@ -10,7 +10,6 @@ import {
   SAFE_HREF,
 } from "../markdown.ts";
 import { withPages } from "../pdf_citations.ts";
-import { placed } from "../rendering.ts";
 import { useCopyFeedback } from "../useCopyFeedback.ts";
 import Icon from "./Icon.tsx";
 
@@ -88,7 +87,9 @@ function InlineNode({ node }: { node: Inline }): ReactNode {
 }
 
 function Inlines({ nodes }: { nodes: Inline[] }): ReactNode {
-  return placed(nodes).map(({ place, item }): ReactNode => <InlineNode key={place} node={item} />);
+  return nodes.map(
+    (node: Inline, index: number): ReactNode => <InlineNode key={index} node={node} />,
+  );
 }
 
 function Code({ text }: { text: string }): ReactNode {
@@ -150,9 +151,9 @@ function ListBlock({ list }: ListBlockProps): ReactNode {
   const Tag = list.ordered ? "ol" : "ul";
   return (
     <Tag start={list.ordered && list.start !== 1 ? list.start : undefined}>
-      {placed(list.items).map(
-        ({ place, item }): ReactNode => (
-          <ListEntry key={place} entry={item} />
+      {list.items.map(
+        (entry: ListItem, index: number): ReactNode => (
+          <ListEntry key={index} entry={entry} />
         ),
       )}
     </Tag>
@@ -169,10 +170,10 @@ type TableRowProps = {
 function TableRow({ cells, align, Cell }: TableRowProps): ReactNode {
   return (
     <tr>
-      {placed(cells).map(
-        ({ place, item }, column: number): ReactNode => (
-          <Cell key={place} style={{ textAlign: align[column] ?? undefined }}>
-            <Inlines nodes={item} />
+      {cells.map(
+        (nodes: Inline[], column: number): ReactNode => (
+          <Cell key={column} style={{ textAlign: align[column] ?? undefined }}>
+            <Inlines nodes={nodes} />
           </Cell>
         ),
       )}
@@ -188,9 +189,9 @@ function TableBlock({ table }: TableBlockProps): ReactNode {
           <TableRow cells={table.head} align={table.align} Cell="th" />
         </thead>
         <tbody>
-          {placed(table.rows).map(
-            ({ place, item }): ReactNode => (
-              <TableRow key={place} cells={item} align={table.align} Cell="td" />
+          {table.rows.map(
+            (cells: Inline[][], index: number): ReactNode => (
+              <TableRow key={index} cells={cells} align={table.align} Cell="td" />
             ),
           )}
         </tbody>
@@ -239,7 +240,9 @@ function Block({ block }: { block: MarkdownBlock }): ReactNode {
 }
 
 function Blocks({ blocks }: { blocks: MarkdownBlock[] }): ReactNode {
-  return placed(blocks).map(({ place, item }): ReactNode => <Block key={place} block={item} />);
+  return blocks.map(
+    (block: MarkdownBlock, index: number): ReactNode => <Block key={index} block={block} />,
+  );
 }
 
 type MarkdownProps = { text: string; pdf?: { pages: number; show: PageShower } };

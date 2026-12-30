@@ -1,4 +1,4 @@
-import type { RateLimit } from "../../src/core/wire.ts";
+import type { RateLimit, RunState } from "../../src/core/wire.ts";
 
 const ROLE_NAME: Record<string, string> = {
   "tech-lead": "Tech lead",
@@ -10,6 +10,13 @@ const ROLE_NAME: Record<string, string> = {
   "devops-engineer": "DevOps",
 };
 export const roleName = (role: string): string => ROLE_NAME[role] ?? role;
+
+export const RUN_STATE_LABEL: Record<RunState, string> = {
+  running: "Working",
+  done: "Finished",
+  failed: "Failed",
+  stopped: "Stopped",
+};
 
 export const count = (amount: number, what: string): string =>
   `${amount} ${what}${amount === 1 ? "" : "s"}`;

@@ -1,4 +1,3 @@
-import { keyOfPlace } from "../place_key.ts";
 import { memo, type ReactNode, type RefObject } from "react";
 import type { Summary } from "../useColumnSummary.ts";
 import { ColumnHolds, formatCount } from "./ColumnHolds.tsx";
@@ -48,10 +47,7 @@ function TableRowView({
         const value = values[index] ?? "";
         const pin = pins?.get(column);
         return (
-          <td
-            key={keyOfPlace(index)}
-            className={isRightAligned[index] ? "data-table-right" : undefined}
-          >
+          <td key={index} className={isRightAligned[index] ? "data-table-right" : undefined}>
             <button
               type="button"
               title={value.length > LONG_CELL_CHARS ? value : undefined}
@@ -81,7 +77,7 @@ function SummaryRow({ columns, summary }: SummaryRowProps): ReactNode {
         </th>
         {summary && "columns" in summary ? (
           columns.map((_, index: number) => (
-            <td key={keyOfPlace(index)}>
+            <td key={index}>
               {summary.columns[index] && (
                 <ColumnHolds column={summary.columns[index]} rows={summary.rows} />
               )}
@@ -112,7 +108,7 @@ function HeaderRow({
         </th>
         {columns.map((column: string, index: number) => (
           <th
-            key={keyOfPlace(index)}
+            key={index}
             scope="col"
             className={isRightAligned[index] ? "data-table-right" : undefined}
           >

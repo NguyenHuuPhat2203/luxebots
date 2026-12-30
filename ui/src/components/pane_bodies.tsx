@@ -12,6 +12,7 @@ import GitPane, { type UncommittedChanges } from "./GitPane.tsx";
 import Middle from "./Middle.tsx";
 import { middleTabBody } from "./middle_tab_body.tsx";
 import WorkPane from "./TeamPane.tsx";
+import type { FileOpenOptions } from "./FileTree.tsx";
 
 function chatBody(app: AppModel): ReactNode {
   const { workspace, conversation, middle } = app;
@@ -62,7 +63,9 @@ function filesBody(app: AppModel): ReactNode {
       chat={nav.selected}
       subscribe={feed.subscribe}
       openFile={openPath}
-      onOpen={(file: string, loose: boolean): void => middle.openFile({ file }, loose)}
+      onOpen={(file: string, { keepTab }: FileOpenOptions): void =>
+        middle.openFile({ file }, !keepTab)
+      }
       hasUnsaved={(file: string): boolean => unsaved.has(tabs.buffer(file))}
       onRenamed={tabs.renamed}
       onDeleted={(file: string): void => tabs.close(fileTab(file))}

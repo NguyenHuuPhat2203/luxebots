@@ -8,8 +8,6 @@ import {
 } from "react";
 import type { Choice } from "../slips.ts";
 
-const Listbox = "ul" as const;
-const ListboxOption = "li" as const;
 const CHOICE_STEPS: ReadonlyMap<string, number> = new Map([
   ["ArrowDown", 1],
   ["ArrowRight", 1],
@@ -45,7 +43,7 @@ export function ChoiceList({
     }
   };
   return (
-    <Listbox
+    <ul
       className="picks"
       role="listbox"
       tabIndex={0}
@@ -57,7 +55,7 @@ export function ChoiceList({
     >
       {options.map(
         (option, i): ReactNode => (
-          <ListboxOption
+          <li
             key={option.label}
             id={`${id}-${i}`}
             role="option"
@@ -71,10 +69,10 @@ export function ChoiceList({
             }}
           >
             {option.label}
-          </ListboxOption>
+          </li>
         ),
       )}
-    </Listbox>
+    </ul>
   );
 }
 

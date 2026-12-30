@@ -32,22 +32,19 @@ export default function Splitter(props: SplitterProps): ReactNode {
     else return;
     event.preventDefault();
   };
-  const separatorProps = {
-    role: "separator",
-    tabIndex: 0,
-    "aria-orientation": isRow ? ("vertical" as const) : ("horizontal" as const),
-    "aria-label": `Resize ${nameOfCell(position)} and ${nameOfCell(position + 1)}`,
-    "aria-valuenow": Math.round(split.sizes[position] * 100),
-    "aria-valuemin": Math.round(MIN_SHARE * 100),
-    "aria-valuemax": 100 - Math.round(MIN_SHARE * 100),
-    onKeyDown: keyDown,
-    onDoubleClick: even,
-    ...drag.handlers,
-  };
   return (
     <div
       className="pane-splitter"
-      {...separatorProps}
+      role="separator"
+      tabIndex={0}
+      aria-orientation={isRow ? "vertical" : "horizontal"}
+      aria-label={`Resize ${nameOfCell(position)} and ${nameOfCell(position + 1)}`}
+      aria-valuenow={Math.round(split.sizes[position] * 100)}
+      aria-valuemin={Math.round(MIN_SHARE * 100)}
+      aria-valuemax={100 - Math.round(MIN_SHARE * 100)}
+      onKeyDown={keyDown}
+      onDoubleClick={even}
+      {...drag.handlers}
       data-held={drag.isHeld || undefined}
       title="Drag to resize; double click to even out"
     />

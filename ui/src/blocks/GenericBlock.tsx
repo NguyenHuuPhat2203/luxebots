@@ -1,18 +1,19 @@
 import type { ReactNode } from "react";
+import { argsOfBlock, moreHead, paramsLine, splitLines, resultFacts } from "../blocks.ts";
 import {
-  argsOfBlock,
-  moreHead,
-  paramsLine,
-  splitLines,
-  type ToolBlock,
-  resultFacts,
-} from "../blocks.ts";
-import { ErrorLines, ExpandButton, KeptHead, Plain, TextLines, TreeLine } from "./Frame.tsx";
+  ErrorLines,
+  ExpandButton,
+  KeptHead,
+  Plain,
+  TextLines,
+  TreeLine,
+  type BlockProps,
+} from "./Frame.tsx";
 import { useFold } from "./useFold.ts";
 
 const RESULT_FOLD_LINES = 4;
 
-export default function Generic({ b: block }: { b: ToolBlock }): ReactNode {
+export default function Generic({ block }: BlockProps): ReactNode {
   const params = paramsLine(argsOfBlock(block));
   const text = block.result?.text ?? "";
   const lines = splitLines(text);

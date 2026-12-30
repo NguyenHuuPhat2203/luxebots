@@ -24,7 +24,8 @@ type FigurePartBoxProps = {
   setOpenPart: Dispatch<SetStateAction<OpenPart | null>>;
   putFlow: StageEdits["putFlow"];
   root: RefObject<HTMLDivElement | null>;
-  onAsk: (note: FigureNote, isNow: boolean) => void;
+  onSend: (note: FigureNote) => void;
+  onKeep: (note: FigureNote) => void;
 };
 
 type PartControlsProps = Pick<FigurePartBoxProps, "open" | "content" | "setOpenPart" | "putFlow">;
@@ -53,7 +54,7 @@ function Controls({ open, content, setOpenPart, putFlow }: PartControlsProps): R
 }
 
 export function FigurePartBox(props: FigurePartBoxProps): ReactNode {
-  const { open, content, setOpenPart, root, onAsk } = props;
+  const { open, content, setOpenPart, root, onSend, onKeep } = props;
   const describe = (): ReturnType<typeof describePart> =>
     describePart(open, {
       spec: content.spec,
@@ -61,17 +62,18 @@ export function FigurePartBox(props: FigurePartBoxProps): ReactNode {
       flow: content.flow,
       spot: open.k === "chart" ? null : spotOf(root.current, open.at),
     });
-  const ask = (text: string, isNow: boolean): void => {
+  const noteOf = (text: string): FigureNote => {
     const { at: spot, ...what } = describe();
     setOpenPart(null);
-    onAsk({ id: crypto.randomUUID(), at: spot, pick: what, text }, isNow);
+    return { id: crypto.randomUUID(), at: spot, pick: what, text };
   };
   return (
     <PartBox
       label={describe().label}
       partSides={open.at}
       onClose={(): void => setOpenPart(null)}
-      onAsk={ask}
+      onSend={(text: string): void => onSend(noteOf(text))}
+      onKeep={(text: string): void => onKeep(noteOf(text))}
     >
       <Controls {...props} />
     </PartBox>

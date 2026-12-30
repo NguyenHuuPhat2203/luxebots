@@ -20,6 +20,7 @@ import {
   SectionLabel,
   TextLines,
   TreeLine,
+  type BlockProps,
 } from "./Frame.tsx";
 import { useFold } from "./useFold.ts";
 
@@ -53,7 +54,7 @@ function headOfSearch(block: ToolBlock, sourceCount: number): ReactNode {
   return joinWithDashes(parts);
 }
 
-export function WebSearch({ b: block }: { b: ToolBlock }): ReactNode {
+export function WebSearch({ block }: BlockProps): ReactNode {
   const sources = (resultFacts(block.result).sources ?? []).slice(0, MAX_SOURCES);
   const text = block.result?.text ?? "";
   const lines = splitLines(text);
@@ -88,7 +89,7 @@ function footOfFetch(block: ToolBlock): ReactNode {
   return parts.length ? joinWithDashes(parts) : undefined;
 }
 
-export function WebFetch({ b: block }: { b: ToolBlock }): ReactNode {
+export function WebFetch({ block }: BlockProps): ReactNode {
   const facts = resultFacts(block.result);
   const text = block.result?.text ?? "";
   const lines = splitLines(text);

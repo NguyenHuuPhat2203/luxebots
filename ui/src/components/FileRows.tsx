@@ -2,6 +2,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import type { FileTreeNode } from "../file_tree.ts";
 import Icon from "./Icon.tsx";
 import { NameForm } from "./NameForm.tsx";
+import type { FileOpenOptions } from "./FileTree.tsx";
 
 const TREE_BASE_PX = 10;
 const TREE_INDENT_PX = 16;
@@ -16,7 +17,7 @@ export type TreeRows = {
   openFolders: ReadonlySet<string>;
   setNaming: (naming: Naming) => void;
   toggleFolder: (dir: string) => void;
-  onOpen: (file: string, loose: boolean) => void;
+  onOpen: (file: string, options: FileOpenOptions) => void;
   rename: (file: string, newPath: string) => Promise<string>;
   remove: (file: string) => Promise<void>;
 };
@@ -46,8 +47,8 @@ export function FileRow({ tree, path, name, depth }: FileRowProps): ReactNode {
           aria-current={path === tree.open || undefined}
           aria-keyshortcuts="F2 Delete"
           style={{ paddingLeft: indentOf(depth) }}
-          onClick={(): void => tree.onOpen(path, true)}
-          onDoubleClick={(): void => tree.onOpen(path, false)}
+          onClick={(): void => tree.onOpen(path, { keepTab: false })}
+          onDoubleClick={(): void => tree.onOpen(path, { keepTab: true })}
           onKeyDown={(event: KeyboardEvent): void => {
             if (event.key === "F2") setNaming({ file: path });
             if (event.key === "Delete") void remove(path);

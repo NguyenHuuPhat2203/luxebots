@@ -4,7 +4,7 @@ import {
   OpenFigureProvider,
   OpenFileProvider,
   RepoRootProvider,
-} from "../blocks/Frame";
+} from "../blocks/openers.ts";
 import type { AppModel } from "../useAppModel";
 
 export default function AppContexts({

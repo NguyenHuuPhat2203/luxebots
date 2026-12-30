@@ -65,7 +65,6 @@ function useDropZone(group: Group, context: PaneContext): DropZone {
 }
 
 function PaneBody({ group, context }: PaneGroupProps): ReactNode {
-  const slotProps = { tabIndex: 0, onFocus: focusIntoMountedPane };
   return (
     <div
       className="pane-body"
@@ -78,7 +77,8 @@ function PaneBody({ group, context }: PaneGroupProps): ReactNode {
         <div
           className="pane-slot"
           ref={context.slot}
-          {...slotProps}
+          tabIndex={0}
+          onFocus={focusIntoMountedPane}
           aria-owns={MOUNTED_PANE_ELEMENT_ID}
         />
       ) : (
@@ -97,12 +97,18 @@ export default function PaneGroup({ group, context }: PaneGroupProps): ReactNode
   }, [strip, group.active]);
   const [menu, setMenu] = useState<TabMenuAt | null>(null);
   const drop = useDropZone(group, context);
-  const stripHandlers = drop.isTarget ? drop.handlers((): Zone => "center") : {};
-  const layerHandlers = drop.handlers(zoneUnder);
+  const strips = drop.isTarget ? drop.handlers((): Zone => "center") : null;
+  const layer = drop.handlers(zoneUnder);
   const isChatAlone = group.ids.length === 1 && group.ids[0] === ALWAYS_MOUNTED_PANE;
   return (
     <section className="pane-group" aria-label={`${PANES[group.active].title} group`}>
-      <div className="pane-tabs" hidden={isChatAlone} {...stripHandlers}>
+      <div
+        className="pane-tabs"
+        hidden={isChatAlone}
+        onDragOver={strips?.onDragOver}
+        onDragLeave={strips?.onDragLeave}
+        onDrop={strips?.onDrop}
+      >
         <div className="pane-tab-list" role="tablist" aria-label="Panes" {...tabs}>
           {group.ids.map((pane) => (
             <PaneTab key={pane} pane={pane} group={group} context={context} onMenu={setMenu} />
@@ -112,7 +118,12 @@ export default function PaneGroup({ group, context }: PaneGroupProps): ReactNode
       </div>
       <PaneBody group={group} context={context} />
       {drop.isTarget && (
-        <div className="pane-drop" {...layerHandlers}>
+        <div
+          className="pane-drop"
+          onDragOver={layer.onDragOver}
+          onDragLeave={layer.onDragLeave}
+          onDrop={layer.onDrop}
+        >
           {drop.zone !== null && <div className="pane-zone" data-zone={drop.zone} />}
         </div>
       )}

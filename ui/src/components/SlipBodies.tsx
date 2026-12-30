@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ChangeData, SlipMessage } from "../../../src/core/wire.ts";
-import { useOpenChangedFile } from "../blocks/Frame.tsx";
+import { useOpenChangedFile } from "../blocks/openers.ts";
 import { fileNotes } from "../change_view.ts";
 import { checkText } from "../format.ts";
 import { changeOf, criteriaOf, oneLine, planOf, toolOf } from "../slips.ts";

@@ -1,6 +1,7 @@
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { PdfSearch } from "../usePdfSearch.ts";
 import Icon from "./Icon.tsx";
+import { focusOnMount } from "../rendering.ts";
 
 type PdfFindBarProps = { search: PdfSearch; query: string };
 
@@ -11,7 +12,6 @@ function statusOf(query: string, search: PdfSearch): string {
 }
 
 export default function PdfFindBar({ search, query }: PdfFindBarProps): ReactNode {
-  const fieldProps = { autoFocus: true };
   const hasNoHit = search.hits.length === 0;
   const keyDown = (event: ReactKeyboardEvent): void => {
     if (event.key === "Enter") search.step(event.shiftKey ? -1 : 1);
@@ -24,7 +24,7 @@ export default function PdfFindBar({ search, query }: PdfFindBarProps): ReactNod
     <search className="pdf-find">
       <input
         id="pdf-find"
-        {...fieldProps}
+        ref={focusOnMount}
         value={query}
         placeholder="Find in the PDF"
         aria-label="Find in the PDF"

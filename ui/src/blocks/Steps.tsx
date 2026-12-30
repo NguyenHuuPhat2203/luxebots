@@ -14,8 +14,8 @@ const keysOf = (steps: FoldedCalls): string[] =>
   );
 
 function StepView({ step }: { step: Step }): ReactNode {
-  if (step.type === "block") return <BlockView b={step} />;
-  if (step.type === "thought") return <ThoughtView t={step} />;
+  if (step.type === "block") return <BlockView block={step} />;
+  if (step.type === "thought") return <ThoughtView thought={step} />;
   return (
     <div className="block-wrap" data-row={step.blocks[0].row.id}>
       <ReadGroupView blocks={step.blocks} />

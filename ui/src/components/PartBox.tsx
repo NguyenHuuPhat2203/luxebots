@@ -11,6 +11,7 @@ import type { Sides } from "../chart_hit_test.ts";
 import { COLOURS } from "../picture_marks.ts";
 import { useDismiss } from "../shared.tsx";
 import Icon from "./Icon.tsx";
+import { focusOnMount } from "../rendering.ts";
 
 const PART_BOX_GAP_PX: number = 10;
 const FALLBACK_COLOUR: string = "#808080";
@@ -38,13 +39,16 @@ type PartBoxProps = {
   label: string;
   partSides: Sides;
   onClose: () => void;
-  onAsk: (text: string, send: boolean) => void;
+  onSend: (text: string) => void;
+  onKeep: (text: string) => void;
   children?: ReactNode;
 };
 
-function PartQuestion({ label, onAsk }: Pick<PartBoxProps, "label" | "onAsk">): ReactNode {
+type PartQuestionProps = Pick<PartBoxProps, "label" | "onSend" | "onKeep">;
+
+function PartQuestion({ label, onSend, onKeep }: PartQuestionProps): ReactNode {
   const [text, setText] = useState("");
-  const send = (): void => onAsk(text.trim(), true);
+  const send = (): void => onSend(text.trim());
   return (
     <>
       <div className="part-ask">
@@ -75,7 +79,7 @@ function PartQuestion({ label, onAsk }: Pick<PartBoxProps, "label" | "onAsk">): 
         type="button"
         className="ghost"
         title="Keep it as a numbered note under the figure, to send several at once"
-        onClick={(): void => onAsk(text.trim(), false)}
+        onClick={(): void => onKeep(text.trim())}
       >
         Add to my notes
       </button>
@@ -84,7 +88,7 @@ function PartQuestion({ label, onAsk }: Pick<PartBoxProps, "label" | "onAsk">): 
 }
 
 export default function PartBox(props: PartBoxProps): ReactNode {
-  const { label, partSides, onClose, onAsk, children } = props;
+  const { label, partSides, onClose, onSend, onKeep, children } = props;
   const box = useRef<HTMLElement>(null);
   const [place, setPlace] = useState<Placement | null>(null);
   useDismiss(true, box, onClose);
@@ -109,7 +113,7 @@ export default function PartBox(props: PartBoxProps): ReactNode {
         </button>
       </header>
       {children}
-      <PartQuestion label={label} onAsk={onAsk} />
+      <PartQuestion label={label} onSend={onSend} onKeep={onKeep} />
     </section>
   );
 }
@@ -124,11 +128,10 @@ type PartTextFieldProps = {
 
 export function PartTextField(props: PartTextFieldProps): ReactNode {
   const { label, value, onChange, onDone, takesFocus = true } = props;
-  const fieldProps = { autoFocus: takesFocus };
   return (
     <textarea
       rows={1}
-      {...fieldProps}
+      ref={takesFocus ? focusOnMount : undefined}
       aria-label={label}
       placeholder={label}
       value={value}

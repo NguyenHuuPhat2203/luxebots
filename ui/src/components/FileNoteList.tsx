@@ -2,6 +2,7 @@ import type { ChangeEvent, KeyboardEvent, ReactNode } from "react";
 import type { LineNote } from "../change_view.ts";
 import type { Spot } from "../file_tree.ts";
 import Icon from "./Icon.tsx";
+import { focusIfEmpty } from "../rendering.ts";
 
 type NoteActions = {
   onOpen: (spot: Spot) => void;
@@ -30,7 +31,7 @@ function NoteItem({ note, number, file, onOpen, write, drop, send }: NoteItemPro
         <textarea
           id={`note-${note.id}`}
           rows={1}
-          {...{ autoFocus: note.text === "" && note.file === file }}
+          ref={note.file === file ? focusIfEmpty : undefined}
           aria-label={`Note ${number}, on line ${note.n} of ${note.file}`}
           placeholder="What should change here?"
           value={note.text}

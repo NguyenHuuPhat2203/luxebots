@@ -5,10 +5,12 @@ import {
   type ReactNode,
   useState,
 } from "react";
-import { useClock, useRepoRoot } from "../blocks/Frame";
+import { useClock } from "../blocks/clock.ts";
+import { useRepoRoot } from "../blocks/openers.ts";
 import { roleName } from "../format";
 import { type Act, actsOn, agentCells, type JobRow } from "../job_rows";
 import Face from "./Face";
+import { RUN_STATE_LABEL } from "../format.ts";
 
 export type OnAct = (row: JobRow, act: Act, text: string) => Promise<string | null>;
 
@@ -18,12 +20,6 @@ const ACT_LABEL: Record<Act, string> = { stop: "Stop", steer: "Steer", revive: "
 const PROMPT: Record<AskingAct, string> = {
   steer: "Tell it something",
   revive: "What should it do next",
-};
-const RUN_STATE_LABEL: Record<JobRow["status"], string> = {
-  running: "Working",
-  done: "Finished",
-  failed: "Failed",
-  stopped: "Stopped",
 };
 const FACE_SIZE_PX = 42;
 const MS_PER_SECOND = 1000;
