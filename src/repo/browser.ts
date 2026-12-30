@@ -1,29 +1,25 @@
-/**
- * A browser on the app under test, lent to the QA agent for one run (`Browser.tools`).
- *
- * The agent never drives the browser itself: it calls a few typed tools, points at an
- * element by the `ref` the page tree gives it, and each action answers with what it changed
- * (the way Orca's embedded browser is driven).
- * The browser is an installed one, headless, with a fresh profile, and reaches one origin
- * only: the app's scheme, host and port. What a page shows is untrusted text: it goes back
- * to the agent between two marker lines.
- */
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { chromium, type Locator, type Page, type Browser as PwBrowser } from "playwright-core";
+import type { Locator, Page, Browser as PwBrowser } from "playwright-core";
 import { fenceUntrusted, type HarnessTool, newHarnessTool } from "../core/domain.ts";
 import { errorText, splitLines } from "../std/compat.ts";
 import { SequenceMatcher } from "../std/difflib.ts";
 
-// The installed browser Playwright drives (its "channel"): Edge ships with Windows. Elsewhere
-// set LUXEBOTS_BROWSER to `chrome`, or to `chromium` after `playwright install chromium`.
-const CHANNEL = process.env.LUXEBOTS_BROWSER ?? "msedge";
-const LIMIT = 40; // actions per run
-const PAGE = 20_000; // characters of a page tree handed back
+const DEFAULT_CHANNEL = "msedge";
+const MAX_ACTIONS = 40;
+const MAX_TREE_CHARS = 20_000;
+const MAX_CONSOLE_ERROR_CHARS = 300;
+const VIEWPORT: Readonly<{ width: number; height: number }> = { width: 1280, height: 800 };
+const ACTION_TIMEOUT_MS = 10_000;
+const TEXT_WAIT_TIMEOUT_MS = 25_000;
+const SETTLE_PAUSE_MS = 150;
+const SETTLE_LOOKS = 10;
+const FIRST_PAGE_LOOKS = 40;
+const ORIGIN_GATE_ERROR = "ERR_BLOCKED_BY_CLIENT";
 const REF = /\[ref=([\p{L}\p{N}_]+)\]/gu;
-const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SHOT_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-export const NOTE = [
+export const NOTE: string = [
   "\n\nFor this run the harness started the app and lends you a browser on it (`browser_*`",
   " tools).\n",
   '- Start with `browser_open` (a path inside the app, "/" for its first page). It returns',
@@ -41,256 +37,310 @@ export const NOTE = [
   " to you.\n",
 ].join("");
 
-/** The browser could not be started. */
 export class BrowserError extends Error {
-  override name = "BrowserError";
+  override readonly name: string = "BrowserError";
 }
 
-function origin(url: string): string {
-  const u = new URL(url);
-  return `${u.protocol}//${u.host}`;
+function originOf(url: string): string {
+  const { protocol, host } = new URL(url);
+  return `${protocol}//${host}`;
 }
 
 function stringArgsSchema(properties: Record<string, string>): Record<string, unknown> {
   return {
     type: "object",
     properties: Object.fromEntries(
-      Object.entries(properties).map(([k, v]) => [k, { type: "string", description: v }]),
+      Object.entries(properties).map(([name, description]) => [
+        name,
+        { type: "string", description },
+      ]),
     ),
     required: Object.keys(properties),
     additionalProperties: false,
   };
 }
 
-function firstLine(e: unknown): string {
-  return splitLines(errorText(e))[0] ?? "";
+function firstLine(error: unknown): string {
+  return splitLines(errorText(error))[0] ?? "";
 }
 
-/**
- * `const b = await Browser.open(url, shots)`, then `b.tools()`, and `await b.stop()`
- * (Python's `async with`). `shots` = the folder its screenshots go to; `b.shots` = the file
- * names it saved, in order.
- */
-export class Browser {
-  private saved: string[] = [];
-  private url: string;
-  private origin: string;
-  private dir: string;
-  private left: number;
-  private snap = ""; // the page tree the agent saw last: its refs are the valid ones
-  private errors: string[] = []; // console errors and uncaught exceptions, as they come
-  private browser: PwBrowser;
-  private page: Page;
+function fenced(text: string): string {
+  const shown =
+    text.length > MAX_TREE_CHARS
+      ? `${text.slice(0, MAX_TREE_CHARS)}\n(cut: the page is longer)`
+      : text;
+  return fenceUntrusted("page, data from the app under test", shown);
+}
 
-  private constructor(url: string, shots: string, limit: number, browser: PwBrowser, page: Page) {
+function lineChanges(before: string[], after: string[]): string[] {
+  const changes: string[] = [];
+  const opcodes = new SequenceMatcher(before, after).getOpcodes();
+  for (const [tag, beforeStart, beforeEnd, afterStart, afterEnd] of opcodes) {
+    if (tag === "equal") continue;
+    for (const line of before.slice(beforeStart, beforeEnd)) changes.push(`-${line}`);
+    for (const line of after.slice(afterStart, afterEnd)) changes.push(`+${line}`);
+  }
+  return changes;
+}
+
+interface TreeChange {
+  readonly before: string;
+  readonly after: string;
+  readonly isNewPage: boolean;
+}
+
+function changedPart({ before, after, isNewPage }: TreeChange): string {
+  const now = splitLines(after);
+  const changes = lineChanges(splitLines(before), now);
+  if (isNewPage || changes.length > now.length) return after;
+  if (changes.length === 0) return "(the page did not change)";
+  return `lines of the page tree removed (-) and added (+):\n${changes.join("\n")}`;
+}
+
+interface BrowserParts {
+  readonly url: string;
+  readonly shotsFolder: string;
+  readonly maxActions: number;
+  readonly browser: PwBrowser;
+  readonly page: Page;
+}
+
+interface Action {
+  readonly job: () => Promise<unknown>;
+  readonly answer?: "tree" | "changes";
+}
+
+export class Browser {
+  private savedShots: string[] = [];
+  private readonly url: string;
+  private readonly origin: string;
+  private readonly shotsFolder: string;
+  private actionsLeft: number;
+  private lastTree = "";
+  private readonly consoleErrors: string[] = [];
+  private readonly browser: PwBrowser;
+  private readonly page: Page;
+
+  private constructor({ url, shotsFolder, maxActions, browser, page }: BrowserParts) {
     this.url = url.replace(/\/+$/, "");
-    this.origin = origin(url);
-    this.dir = shots;
-    this.left = limit;
+    this.origin = originOf(url);
+    this.shotsFolder = shotsFolder;
+    this.actionsLeft = maxActions;
     this.browser = browser;
     this.page = page;
     page.on("console", (message) => {
-      // ERR_BLOCKED_BY_CLIENT is the gate at work (a font from a CDN), not the app's fault.
-      if (message.type() === "error" && !message.text().includes("ERR_BLOCKED_BY_CLIENT")) {
-        this.errors.push(message.text());
+      if (message.type() === "error" && !message.text().includes(ORIGIN_GATE_ERROR)) {
+        this.consoleErrors.push(message.text());
       }
     });
-    page.on("pageerror", (e) => this.errors.push(String(e.message)));
+    page.on("pageerror", (error) => this.consoleErrors.push(String(error.message)));
   }
 
-  /** Launches the browser on the app at `url`; a `BrowserError` when it will not start. */
-  static async open(url: string, shots: string, limit: number = LIMIT): Promise<Browser> {
-    const only = origin(url);
+  static async open(
+    url: string,
+    shotsFolder: string,
+    maxActions: number = MAX_ACTIONS,
+  ): Promise<Browser> {
+    const channel = process.env.LUXEBOTS_BROWSER ?? DEFAULT_CHANNEL;
+    const appOrigin = originOf(url);
+    const { chromium } = await import("playwright-core");
     let launched: PwBrowser | undefined;
     try {
-      launched = await chromium.launch({ channel: CHANNEL, headless: true });
-      const context = await launched.newContext({ viewport: { width: 1280, height: 800 } });
-      context.setDefaultTimeout(10_000);
-      await context.route("**/*", async (route) => {
-        if (origin(route.request().url()) === only) await route.continue();
-        else await route.abort("blockedbyclient");
+      launched = await chromium.launch({ channel, headless: true });
+      const page = await Browser.gatedPage(launched, appOrigin);
+      return new Browser({ url, shotsFolder, maxActions, browser: launched, page });
+    } catch (error) {
+      await launched?.close().catch(() => {});
+      throw new BrowserError(`browser \`${channel}\` did not start: ${firstLine(error)}`, {
+        cause: error,
       });
-      await context.routeWebSocket("**/*", async (ws) => {
-        if (new URL(ws.url()).host === new URL(only).host) {
-          ws.connectToServer(); // the app's own socket (a dev server's reload): passes
-        } else {
-          await ws.close();
-        }
-      });
-      return new Browser(url, shots, limit, launched, await context.newPage());
-    } catch (e) {
-      await launched?.close().catch(() => {}); // no `stop()` will come: do not leave it running
-      throw new BrowserError(`browser \`${CHANNEL}\` did not start: ${firstLine(e)}`, { cause: e });
     }
   }
 
-  /** The file names of the screenshots saved so far, in order. */
+  private static async gatedPage(launched: PwBrowser, appOrigin: string): Promise<Page> {
+    const context = await launched.newContext({ viewport: VIEWPORT });
+    context.setDefaultTimeout(ACTION_TIMEOUT_MS);
+    await context.route("**/*", async (route) => {
+      if (originOf(route.request().url()) === appOrigin) await route.continue();
+      else await route.abort("blockedbyclient");
+    });
+    await context.routeWebSocket("**/*", async (socket) => {
+      if (new URL(socket.url()).host === new URL(appOrigin).host) socket.connectToServer();
+      else await socket.close();
+    });
+    return await context.newPage();
+  }
+
   get shots(): string[] {
-    return [...this.saved];
+    return [...this.savedShots];
   }
 
   async stop(): Promise<void> {
     await this.browser.close();
   }
 
-  /**
-   * The page as a tree with refs, once it stopped changing: two equal looks 150 ms apart,
-   * `looks` at most (a page that never rests is returned as last seen).
-   */
-  private async look(looks = 10): Promise<string> {
+  private async look(maxLooks: number = SETTLE_LOOKS): Promise<string> {
     let last = "";
-    for (let n = 0; n < looks; n++) {
-      await this.page.waitForTimeout(150);
-      let snap: string;
+    for (let looks = 0; looks < maxLooks; looks++) {
+      await this.page.waitForTimeout(SETTLE_PAUSE_MS);
+      let tree: string;
       try {
-        snap = await this.page.ariaSnapshot({ mode: "ai" });
+        tree = await this.page.ariaSnapshot({ mode: "ai" });
       } catch {
-        continue; // mid-navigation
+        continue;
       }
-      if (snap !== "" && snap === last) break;
-      last = snap;
+      if (tree !== "" && tree === last) break;
+      last = tree;
     }
-    this.snap = last;
+    this.lastTree = last;
     return last;
   }
 
-  private static wrap(text: string): string {
-    if (text.length > PAGE) text = `${text.slice(0, PAGE)}\n(cut: the page is longer)`;
-    return fenceUntrusted("page, data from the app under test", text);
-  }
-
-  /**
-   * Do one thing, let the page settle, and say what it caused: where the browser is
-   * when that changed, console errors since, and the lines of the page tree that went or
-   * came (`whole`: the tree itself). A way out of the app is undone and said.
-   */
-  private async act(job: () => Promise<unknown>, whole = false): Promise<string> {
-    if (this.left <= 0) return "error: no browser actions left in this run. Report what you have.";
-    this.left -= 1;
-    const before = this.snap;
-    const url = this.page.url();
-    const heard = this.errors.length;
+  private async act({ job, answer = "changes" }: Action): Promise<string> {
+    if (this.actionsLeft <= 0) {
+      return "error: no browser actions left in this run. Report what you have.";
+    }
+    this.actionsLeft -= 1;
+    const before = this.lastTree;
+    const urlBefore = this.page.url();
+    const errorsBefore = this.consoleErrors.length;
     try {
       await job();
-    } catch (e) {
-      return `error: ${firstLine(e)}`;
+    } catch (error) {
+      return `error: ${firstLine(error)}`;
     }
-    let after = await this.look(whole ? 40 : 10);
-    const said: string[] = [];
-    if (origin(this.page.url()) !== this.origin) {
-      // blocked: the browser sits on an error page
-      await this.page.goto(origin(url) === this.origin ? url : this.url);
-      after = await this.look();
-      said.push(`refused: that leads outside the app under test. Back on ${this.page.url()}`);
-    } else if (this.page.url() !== url) {
-      said.push(`url: ${this.page.url()}`);
+    const wantsTree = answer === "tree";
+    let after = await this.look(wantsTree ? FIRST_PAGE_LOOKS : SETTLE_LOOKS);
+    const notes: string[] = [];
+    if (originOf(this.page.url()) !== this.origin) {
+      after = await this.returnInside(urlBefore);
+      notes.push(`refused: that leads outside the app under test. Back on ${this.page.url()}`);
+    } else if (this.page.url() !== urlBefore) {
+      notes.push(`url: ${this.page.url()}`);
     }
-    const errors = this.errors.slice(heard);
-    if (errors.length > 0) {
-      said.push(`console errors:\n${errors.map((e) => `- ${e.slice(0, 300)}`).join("\n")}`);
-    }
-    const was = splitLines(before);
-    const now = splitLines(after);
-    const diff: string[] = [];
-    for (const [tag, i1, i2, j1, j2] of new SequenceMatcher(was, now).getOpcodes()) {
-      if (tag === "equal") continue;
-      for (const ln of was.slice(i1, i2)) diff.push(`-${ln}`);
-      for (const ln of now.slice(j1, j2)) diff.push(`+${ln}`);
-    }
-    let page: string;
-    if (whole || this.page.url() !== url || diff.length > now.length) {
-      page = after;
-    } else if (diff.length > 0) {
-      page = `lines of the page tree removed (-) and added (+):\n${diff.join("\n")}`;
-    } else {
-      page = "(the page did not change)";
-    }
-    return [...said, Browser.wrap(page)].join("\n");
+    notes.push(...this.errorNotes(errorsBefore));
+    const isNewPage = wantsTree || this.page.url() !== urlBefore;
+    return [...notes, fenced(changedPart({ before, after, isNewPage }))].join("\n");
   }
 
-  private async on(input: Record<string, unknown>, doIt: (el: Locator) => Promise<unknown>) {
+  private async returnInside(urlBefore: string): Promise<string> {
+    await this.page.goto(originOf(urlBefore) === this.origin ? urlBefore : this.url);
+    return await this.look();
+  }
+
+  private errorNotes(since: number): string[] {
+    const errors = this.consoleErrors.slice(since);
+    if (errors.length === 0) return [];
+    const listed = errors.map((error) => `- ${error.slice(0, MAX_CONSOLE_ERROR_CHARS)}`);
+    return [`console errors:\n${listed.join("\n")}`];
+  }
+
+  private async actOnRef(
+    input: Record<string, unknown>,
+    action: (element: Locator) => Promise<unknown>,
+  ): Promise<string> {
     const ref = String(input.ref ?? "").replace(/^@+/, "");
-    if (!Array.from(this.snap.matchAll(REF), (m) => m[1]).includes(ref)) {
+    if (!Array.from(this.lastTree.matchAll(REF), (match) => match[1]).includes(ref)) {
       return (
         `error: no element '${ref}' in the page tree you saw last.` +
         " Take browser_snapshot and use a ref from it."
       );
     }
-    return await this.act(() => doIt(this.page.locator(`aria-ref=${ref}`)));
+    return await this.act({ job: () => action(this.page.locator(`aria-ref=${ref}`)) });
   }
 
-  tools(): HarnessTool[] {
-    const page = this.page;
-    const ref = "an element's ref from the page tree you saw last, like e12";
+  private async openPath(input: Record<string, unknown>): Promise<string> {
+    const target = String(input.path || "/");
+    if (!target.startsWith("/") || target.startsWith("//")) {
+      return 'error: a path inside the app, starting with "/"';
+    }
+    return await this.act({
+      job: () => this.page.goto(this.url + target, { waitUntil: "domcontentloaded" }),
+      answer: "tree",
+    });
+  }
+
+  private async saveShot(input: Record<string, unknown>): Promise<string> {
+    const name = String(input.name ?? "");
+    if (!SHOT_NAME.test(name)) return "error: name is lowercase-kebab-case, like bell-open";
+    mkdirSync(this.shotsFolder, { recursive: true });
+    await this.page.screenshot({ path: path.join(this.shotsFolder, `${name}.png`) });
+    this.savedShots = [...new Set([...this.savedShots, `${name}.png`])];
+    return `saved ${name}.png`;
+  }
+
+  private viewTools(): HarnessTool[] {
     return [
       newHarnessTool({
         name: "browser_open",
         description: "Open a page of the app under test and return it as a tree with element refs.",
         schema: stringArgsSchema({ path: 'path inside the app, like "/" or "/settings"' }),
-        handler: async (a) => {
-          const p = String(a.path || "/");
-          if (!p.startsWith("/") || p.startsWith("//")) {
-            return 'error: a path inside the app, starting with "/"';
-          }
-          return await this.act(
-            () => page.goto(this.url + p, { waitUntil: "domcontentloaded" }),
-            true,
-          );
-        },
+        handler: (input: Record<string, unknown>): Promise<string> => this.openPath(input),
       }),
       newHarnessTool({
         name: "browser_snapshot",
         description: "The current page as a tree with element refs.",
         schema: stringArgsSchema({}),
-        handler: async () => Browser.wrap(await this.look()),
+        handler: async (): Promise<string> => fenced(await this.look()),
         readOnly: true,
       }),
+    ];
+  }
+
+  private elementTools(): HarnessTool[] {
+    const ref = "an element's ref from the page tree you saw last, like e12";
+    return [
       newHarnessTool({
         name: "browser_click",
         description: "Click an element.",
         schema: stringArgsSchema({ ref }),
-        handler: (a) => this.on(a, (el) => el.click()),
+        handler: (input: Record<string, unknown>): Promise<string> =>
+          this.actOnRef(input, (element) => element.click()),
       }),
       newHarnessTool({
         name: "browser_fill",
         description:
           "Replace the value of a text field, or pick an option of a select (a combobox).",
         schema: stringArgsSchema({ ref, value: "the text to put in, or the option's label" }),
-        handler: (a) =>
-          this.on(a, async (el) => {
-            const value = String(a.value ?? "");
-            const select = await el.evaluate((node) => node.nodeName === "SELECT");
-            await (select ? el.selectOption(value) : el.fill(value));
+        handler: (input: Record<string, unknown>): Promise<string> =>
+          this.actOnRef(input, async (element) => {
+            const value = String(input.value ?? "");
+            const isSelect = await element.evaluate((node) => node.nodeName === "SELECT");
+            await (isSelect ? element.selectOption(value) : element.fill(value));
           }),
       }),
+    ];
+  }
+
+  private pageTools(): HarnessTool[] {
+    const page = this.page;
+    return [
       newHarnessTool({
         name: "browser_press",
         description: "Press a key where the focus is.",
         schema: stringArgsSchema({ key: "a key name: Enter, Escape, Tab, ArrowDown" }),
-        handler: (a) => this.act(() => page.keyboard.press(String(a.key ?? ""))),
+        handler: (input: Record<string, unknown>): Promise<string> =>
+          this.act({ job: () => page.keyboard.press(String(input.key ?? "")) }),
       }),
       newHarnessTool({
         name: "browser_wait",
         description: "Wait until a text shows on the page (25 s at most). No error: it is there.",
         schema: stringArgsSchema({ text: "text to wait for" }),
-        handler: (a) => {
-          const seen = page.getByText(String(a.text ?? "")).first();
-          return this.act(() => seen.waitFor({ timeout: 25_000 }));
+        handler: (input: Record<string, unknown>): Promise<string> => {
+          const wanted = page.getByText(String(input.text ?? "")).first();
+          return this.act({ job: () => wanted.waitFor({ timeout: TEXT_WAIT_TIMEOUT_MS }) });
         },
       }),
       newHarnessTool({
         name: "browser_shot",
         description: "Save a screenshot of the page as evidence; returns its file name.",
         schema: stringArgsSchema({ name: "lowercase-kebab-case, what it shows: bell-open" }),
-        handler: async (a) => {
-          const name = String(a.name ?? "");
-          if (!NAME.test(name)) return "error: name is lowercase-kebab-case, like bell-open";
-          mkdirSync(this.dir, { recursive: true });
-          await page.screenshot({ path: path.join(this.dir, `${name}.png`) });
-          this.saved = [...new Set([...this.saved, `${name}.png`])];
-          return `saved ${name}.png`;
-        },
+        handler: (input: Record<string, unknown>): Promise<string> => this.saveShot(input),
       }),
     ];
+  }
+
+  tools(): HarnessTool[] {
+    return [...this.viewTools(), ...this.elementTools(), ...this.pageTools()];
   }
 }

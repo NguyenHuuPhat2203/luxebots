@@ -8,11 +8,10 @@ import { chromium } from "playwright-core";
 import { Browser, BrowserError } from "../src/repo/browser.ts";
 import { tmpDir } from "./support/helpers.ts";
 
-/** `folder` served on a free port of this machine: its origin, and a way to stop it. */
 async function site(folder: string): Promise<{ origin: string; close: () => Promise<void> }> {
-  const server = http.createServer((_q, r) => {
-    r.setHeader("content-type", "text/html; charset=utf-8");
-    r.end(readFileSync(path.join(folder, "index.html")));
+  const server = http.createServer((_request, response) => {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(readFileSync(path.join(folder, "index.html")));
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   const port = (server.address() as AddressInfo).port;
@@ -48,7 +47,7 @@ test("test_a_failure_after_launch_closes_the_browser_and_raises_browser_error", 
   assert.equal(closed, 1);
 });
 
-test("test_the_browser_acts_by_ref_says_what_changed_and_stays_on_the_app", async (t) => {
+test("test_the_browser_acts_by_ref_says_what_changed_and_stays_on_the_app", async (context) => {
   const dir = tmpDir();
   const other = path.join(dir, "other");
   const app = path.join(dir, "app");
@@ -68,13 +67,14 @@ test("test_the_browser_acts_by_ref_says_what_changed_and_stays_on_the_app", asyn
     let browser: Browser;
     try {
       browser = await Browser.open(origin.origin, path.join(dir, "shots"), 5);
-    } catch (e) {
-      if (e instanceof BrowserError) return t.skip(e.message);
-      throw e;
+    } catch (error) {
+      if (error instanceof BrowserError) return context.skip(error.message);
+      throw error;
     }
     try {
       const use = Object.fromEntries(browser.tools().map((f) => [f.name, f.handler]));
-      const ref = (label: string, tree: string) => tree.split(`"${label}" [ref=`)[1].split("]")[0];
+      const ref = (label: string, tree: string): string =>
+        tree.split(`"${label}" [ref=`)[1].split("]")[0];
       const page = await use.browser_open({ path: "/" });
       assert.ok(page.includes("data from the app under test") && page.includes('button "Save"'));
       assert.ok((await use.browser_open({ path: elsewhere.origin })).startsWith("error: a path"));
@@ -87,9 +87,14 @@ test("test_the_browser_acts_by_ref_says_what_changed_and_stays_on_the_app", asyn
 
       const back = await use.browser_click({ ref: ref("out", page) });
       assert.ok(back.startsWith("refused: that leads outside the app under test"));
-      assert.ok(!back.includes('button "Saved"') && back.includes('button "Save"')); // the app, reloaded
-      // A reloaded page has new refs: one from the old tree is refused at once.
-      assert.ok((await use.browser_click({ ref: ref("Call", page) })).includes("no element"));
+      assert.ok(
+        !back.includes('button "Saved"') && back.includes('button "Save"'),
+        "the app, reloaded",
+      );
+      assert.ok(
+        (await use.browser_click({ ref: ref("Call", page) })).includes("no element"),
+        "A reloaded page has new refs: one from the old tree is refused at once.",
+      );
 
       said = await use.browser_click({ ref: ref("Call", back) });
       assert.ok(said.includes("stopped") && !said.includes("leaked"));

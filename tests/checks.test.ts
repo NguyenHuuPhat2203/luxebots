@@ -6,8 +6,10 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import type { CheckResult } from "../src/core/flow.ts";
 import { CHECKS_FILE, Flow, HoldRules, text } from "../src/core/flow.ts";
 import * as checks from "../src/repo/checks.ts";
+import { fingerprint } from "../src/repo/repo.ts";
 import { isAbort } from "../src/std/aio.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
 import { tmpDir } from "./support/helpers.ts";
@@ -21,7 +23,6 @@ function toml(repo: string, code: string, auto = false): void {
   writeFileSync(path.join(repo, CHECKS_FILE), text, "utf-8");
 }
 
-/** A free port of this machine: nothing listens on it once this returns. */
 async function freePort(): Promise<number> {
   const server = http.createServer();
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
@@ -30,7 +31,6 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-/** Whether something answers at `url`. */
 const answers = (url: string): Promise<boolean> =>
   fetch(url).then(
     async (res) => {
@@ -40,9 +40,9 @@ const answers = (url: string): Promise<boolean> =>
     () => false,
   );
 
-/** Poll `until` every 50 ms for at most `ms`. */
-async function within(ms: number, until: () => boolean): Promise<boolean> {
-  for (const end = Date.now() + ms; Date.now() < end; await delay(50)) if (until()) return true;
+async function within(timeoutMs: number, until: () => boolean): Promise<boolean> {
+  for (const end = Date.now() + timeoutMs; Date.now() < end; await delay(50))
+    if (until()) return true;
   return until();
 }
 
@@ -58,10 +58,10 @@ function alive(pid: number): boolean {
 test("test_declared_checks_run_from_the_repo_report_how_they_ended_and_a_passed_one_is_not_run_again_on_the_same_files", async () => {
   {
     const dir = tmpDir();
-    assert.equal(checks.load(dir).commands.size, 0); // nothing declared: nothing runs
+    assert.equal(checks.load(dir).commands.size, 0, "nothing declared: nothing runs");
     toml(dir, "console.log(require('fs').existsSync('.luxebots')); process.exit(3)");
     const [failed] = await checks.runChecks(dir);
-    assert.deepEqual(failed, { name: "tests", ok: false, output: "true" }); // cwd = the repo
+    assert.deepEqual(failed, { name: "tests", ok: false, output: "true" }, "cwd = the repo");
     const gone = checks.newChecks({
       commands: new Map([["lint", [["no-such-program-xyz"], 5]]]),
     });
@@ -70,24 +70,29 @@ test("test_declared_checks_run_from_the_repo_report_how_they_ended_and_a_passed_
   }
   {
     const root = tmpDir();
-    const runs = path.join(root, "runs.txt"); // outside the repo: counting does not change its files
+    const runs = path.join(root, "runs.txt");
     const code = `require('fs').appendFileSync(${JSON.stringify(runs.replaceAll("\\", "/"))}, 'x')`;
     const [repo, plain] = [path.join(root, "repo"), path.join(root, "plain")];
-    for (const d of [repo, plain]) {
-      mkdirSync(d);
-      writeFileSync(path.join(d, "a.py"), "x = 1\n", "utf-8");
-      toml(d, code);
+    for (const folder of [repo, plain]) {
+      mkdirSync(folder);
+      writeFileSync(path.join(folder, "a.py"), "x = 1\n", "utf-8");
+      toml(folder, code);
     }
     execFileSync("git", ["init", "-q", repo]);
-    const run = async (where: string) => (await checks.runChecks(where))[0];
+    const run = async (where: string): Promise<CheckResult> => (await checks.runChecks(where))[0];
 
     assert.ok(!("reused" in (await run(repo))));
     assert.equal((await run(repo)).reused, true);
     writeFileSync(path.join(repo, "a.py"), "x = 2\n", "utf-8");
-    assert.ok(!("reused" in (await run(repo)))); // the files changed: it runs again
+    assert.ok(!("reused" in (await run(repo))), "the files changed: it runs again");
     assert.equal(readFileSync(runs, "utf-8"), "xx");
-    // Outside git there is no fingerprint: it runs every time.
-    assert.ok(!("reused" in (await run(plain))) && !("reused" in (await run(plain))));
+    const before = await fingerprint(repo);
+    const [given] = await checks.runChecks(repo, undefined, undefined, undefined, { before });
+    assert.equal(given.reused, true, "the caller's fingerprint finds the earlier pass");
+    assert.ok(
+      !("reused" in (await run(plain))) && !("reused" in (await run(plain))),
+      "Outside git there is no fingerprint: it runs every time.",
+    );
     assert.equal(readFileSync(runs, "utf-8"), "xxxx");
     appendFileSync(runs, "");
   }
@@ -103,7 +108,11 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     writeFileSync(file, FLOW, "utf-8");
     const flow = checks.load(dir).flows.get("docs");
     assert.ok(flow);
-    assert.deepEqual([flow.steps, flow.gates], [["plan", "code"], ["done"]]); // in the order they run
+    assert.deepEqual(
+      [flow.steps, flow.gates],
+      [["plan", "code"], ["done"]],
+      "in the order they run",
+    );
     for (const bad of [
       'steps = ["code"]',
       'gates = ["plan"]',
@@ -130,15 +139,15 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
       file,
       `auto_approve_change = true\n[staging]\nrun = "npm run dev"\nurl = "http://127.0.0.1:5173"\nenv = { A = 1 }\n[change_gate]\npaths = ["auth/"]\nmax_files = 2\n`,
     );
-    const c = checks.load(dir);
-    assert.equal(c.autoApproveChange, true);
-    assert.deepEqual(c.staging, {
+    const declared = checks.load(dir);
+    assert.equal(declared.autoApproveChange, true);
+    assert.deepEqual(declared.staging, {
       argv: ["npm", "run", "dev"],
       url: "http://127.0.0.1:5173",
       env: { A: "1" },
       timeout: 60,
     });
-    assert.deepEqual(c.holdRules.held(["auth/x.py", "a", "b"]), [
+    assert.deepEqual(declared.holdRules.held(["auth/x.py", "a", "b"]), [
       "touches auth/x.py (auth/)",
       "changes 3 files (more than 2)",
     ]);
@@ -165,7 +174,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     }
   }
   {
-    const held = (file: string, pattern: string) =>
+    const held = (file: string, pattern: string): boolean =>
       new HoldRules([pattern]).held([file]).length === 1;
     assert.ok(held("a\\b\\.env.local", ".env*"));
     assert.ok(held("auth/deep/x.py", "auth/"));
@@ -188,7 +197,7 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     const dir = tmpDir();
     mkdirSync(path.join(dir, ".luxebots"));
     const file = path.join(dir, CHECKS_FILE);
-    const argv = (run: string) => {
+    const argv = (run: string): string[] | undefined => {
       writeFileSync(file, `[checks.t]\nrun = ${JSON.stringify(run)}\n`);
       return checks.load(dir).commands.get("t")?.[0];
     };
@@ -241,33 +250,38 @@ test("test_the_checks_file_is_read_into_flows_checks_staging_change_gate_and_git
     mkdirSync(path.join(dir, ".luxebots"));
     const file = path.join(dir, CHECKS_FILE);
 
-    // Full [git] section
     writeFileSync(
       file,
       `[git]\nbase = "develop"\nremote = "upstream"\ndraft = true\nlabels = ["luxebots", "auto"]\nsetup = ["npm", "ci"]\nsetup_timeout = 120\n`,
       "utf-8",
     );
-    assert.deepEqual(checks.load(dir).git, {
-      base: "develop",
-      remote: "upstream",
-      draft: true,
-      labels: ["luxebots", "auto"],
-      setup: ["npm", "ci"],
-      setupTimeout: 120,
-    });
+    assert.deepEqual(
+      checks.load(dir).git,
+      {
+        base: "develop",
+        remote: "upstream",
+        draft: true,
+        labels: ["luxebots", "auto"],
+        setup: ["npm", "ci"],
+        setupTimeout: 120,
+      },
+      "Full [git] section",
+    );
 
-    // Partial [git] section uses defaults
     writeFileSync(file, `[git]\nbase = "main"\n`, "utf-8");
-    assert.deepEqual(checks.load(dir).git, {
-      base: "main",
-      remote: "origin",
-      draft: false,
-      labels: [],
-      setup: null,
-      setupTimeout: 300,
-    });
+    assert.deepEqual(
+      checks.load(dir).git,
+      {
+        base: "main",
+        remote: "origin",
+        draft: false,
+        labels: [],
+        setup: null,
+        setupTimeout: 300,
+      },
+      "Partial [git] section uses defaults",
+    );
 
-    // Invalid values throw ValueError naming .luxebots/checks.toml: git.<field>
     for (const [bad, msg] of [
       ['[git]\ndraft = "yes"\n', ".luxebots/checks.toml: git.draft"],
       ["[git]\nlabels = [1]\n", ".luxebots/checks.toml: git.labels"],
@@ -328,7 +342,6 @@ test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer_and_an_abor
   {
     const dir = tmpDir();
     const pidFile = path.join(dir, "pid");
-    // The app never listens: serve sits in its wait for the url to answer.
     const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
     const stage: checks.Staging = {
       argv: [NODE, "-e", script],
@@ -336,8 +349,8 @@ test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer_and_an_abor
       env: {},
       timeout: 60,
     };
-    const ac = new AbortController();
-    const served = checks.serve(dir, stage, async () => {}, ac.signal);
+    const controller = new AbortController();
+    const served = checks.serve(dir, stage, async () => {}, controller.signal);
     const verdict = served.then(
       () => "resolved",
       (e) => (isAbort(e) ? "aborted" : `rejected: ${e}`),
@@ -346,14 +359,17 @@ test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer_and_an_abor
       await within(10_000, () => existsSync(pidFile) && readFileSync(pidFile, "utf-8") !== ""),
     );
     const pid = Number(readFileSync(pidFile, "utf-8"));
-    ac.abort();
-    // The boot timeout is 60 s: a serve that ignored the signal would still be waiting after 20 s.
+    controller.abort();
     const stopTimer = new AbortController();
     const waited = await Promise.race([
       verdict,
       delay(20_000, "still waiting", { signal: stopTimer.signal }),
     ]).finally(() => stopTimer.abort());
-    assert.equal(waited, "aborted");
+    assert.equal(
+      waited,
+      "aborted",
+      "The boot timeout is 60 s: a serve that ignored the signal would still be waiting after 20 s.",
+    );
     assert.ok(await within(15_000, () => !alive(pid)), "the app is still running");
   }
 });
