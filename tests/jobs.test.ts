@@ -31,7 +31,6 @@ const NODE = process.execPath.replaceAll("\\", "/");
 
 type Update = Parameters<NonNullable<Parameters<typeof checks.runChecks>[3]>>[0];
 
-/** A channel that keeps the jobs it was told of. */
 class Jobs extends FakeChatHumans {
   jobs: [string, Update][] = [];
 
@@ -40,23 +39,22 @@ class Jobs extends FakeChatHumans {
   }
 }
 
-const declare = (code: string, limit = 30) =>
+const declare = (code: string, limit = 30): checks.Checks =>
   checks.newChecks({ commands: new Map([["tests", [[NODE, "-e", code], limit]]]) });
 
-/** Prints a line every 250 ms, twelve of them: three seconds. */
 const SLOW =
   "let i = 0; const t = setInterval(() => { console.log('step ' + ++i); if (i === 12) clearInterval(t); }, 250);";
 
 test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_on_the_same_files_reports_done_at_once", async () => {
   {
     const seen: Update[] = [];
-    const at: number[] = []; // when each report came
+    const reportTimes: number[] = [];
     const out = await checks.runChecks(tmpDir(), declare(SLOW), undefined, (j) => {
       seen.push(j);
-      at.push(performance.now());
+      reportTimes.push(performance.now());
     });
     assert.equal(out[0].ok, true);
-    assert.equal(new Set(seen.map((j) => j.job)).size, 1); // one job
+    assert.equal(new Set(seen.map((j) => j.job)).size, 1, "one job");
     assert.deepEqual(
       [seen[0].kind, seen[0].label, seen[0].status, seen[0].ended],
       ["check", "tests", "running", undefined],
@@ -68,12 +66,10 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
     assert.equal(last?.view?.stage, "step 12");
     const midway = seen.filter((j) => j.status === "running" && j.view?.stage?.startsWith("step"));
     assert.ok(midway.length >= 1, "the view changed while it ran");
-    // at most one a second between the running reports (a slow machine only spreads them further)
-    const running = at.filter((_, i) => seen[i].status === "running");
+    const running = reportTimes.filter((_, i) => seen[i].status === "running");
     for (let i = 1; i < running.length; i++) assert.ok(running[i] - running[i - 1] >= 950);
   }
   {
-    // two lines 100 ms apart, then two silent seconds: the change must not wait for the end
     const code =
       "console.log('one'); setTimeout(() => console.log('two'), 100); setTimeout(() => {}, 2000);";
     const seen: Update[] = [];
@@ -84,7 +80,6 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
     assert.equal(seen.at(-1)?.status, "done");
   }
   {
-    // `npm test` in the command text makes it a test run; its summary has no newline at the end
     const code = "/* npm test */ process.stdout.write('✔ a (1ms)\\nℹ tests 1');";
     const seen: Update[] = [];
     await checks.runChecks(tmpDir(), declare(code), undefined, (j) => seen.push(j));
@@ -93,7 +88,7 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
   {
     const repo = tmpDir();
     const seen: Update[] = [];
-    const report = (j: Update) => seen.push(j);
+    const report = (j: Update): number => seen.push(j);
     await checks.runChecks(repo, declare("process.exit(3)"), undefined, report);
     assert.equal(seen.at(-1)?.status, "failed");
 
@@ -122,7 +117,7 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
     const repo = tmpDir();
     execFileSync("git", ["init", "-q"], { cwd: repo });
     const seen: Update[] = [];
-    const report = (j: Update) => seen.push(j);
+    const report = (j: Update): number => seen.push(j);
     await checks.runChecks(repo, declare("console.log('ok')"), undefined, report);
     seen.length = 0;
     await checks.runChecks(repo, declare("console.log('ok')"), undefined, report);
@@ -130,10 +125,10 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
       seen.map((j) => [j.status, j.view?.stage]),
       [["done", "not run again"]],
     );
-    // a reused check shows no reader stats
     assert.deepEqual(
       seen.map((j) => j.view),
       [{ stage: "not run again" }],
+      "a reused check shows no reader stats",
     );
   }
 });
@@ -143,7 +138,7 @@ test("test_a_job_is_live_the_list_keeps_running_ones_and_those_done_within_a_min
     assert.ok(LIVE.includes("job"));
     const log = new UiLog();
     const channels = new Channels(log);
-    const q = channels.subscribe();
+    const queue = channels.subscribe();
     channels.job("web:1", {
       job: "j1",
       kind: "check",
@@ -152,7 +147,7 @@ test("test_a_job_is_live_the_list_keeps_running_ones_and_those_done_within_a_min
       started: 5,
     });
     assert.deepEqual(log.load("web:1"), []);
-    const msg = await q.get();
+    const msg = await queue.get();
     assert.deepEqual(msg, {
       type: "job",
       channel: "web:1",
@@ -166,21 +161,21 @@ test("test_a_job_is_live_the_list_keeps_running_ones_and_those_done_within_a_min
   }
   {
     const channels = new Channels();
-    const at = unixNow();
-    const job = (id: string, status: JobMsg["status"], ended?: number) =>
+    const now = unixNow();
+    const job = (id: string, status: JobMsg["status"], ended?: number): void =>
       channels.job("web:1", {
         job: id,
         kind: "check",
         label: id,
         status,
-        started: at - 500,
+        started: now - 500,
         ...(ended === undefined ? {} : { ended }),
       });
     job("running", "running");
-    job("fresh", "done", at - 10);
-    job("old", "failed", at - 61);
+    job("fresh", "done", now - 10);
+    job("old", "failed", now - 61);
     job("changed", "running");
-    job("changed", "done", at); // one job, its latest word
+    job("changed", "done", now);
     assert.deepEqual(
       channels
         .jobs()
@@ -202,7 +197,7 @@ test("test_a_job_is_live_the_list_keeps_running_ones_and_those_done_within_a_min
     try {
       assert.deepEqual(await jobs(), []);
       const ran = project.orch.runChecks(repo, declare(SLOW), {
-        report: (j) => project.channels.job("web:1", j),
+        report: (update: Update): void => project.channels.job("web:1", update),
       });
       while ((await jobs()).length === 0) await sleep(10);
       const [running] = await jobs();
@@ -212,14 +207,13 @@ test("test_a_job_is_live_the_list_keeps_running_ones_and_those_done_within_a_min
       );
       await ran;
       const [done] = await jobs();
-      assert.deepEqual([done.job, done.status], [running.job, "done"]); // still listed for a minute
+      assert.deepEqual([done.job, done.status], [running.job, "done"], "still listed for a minute");
     } finally {
       await server.close();
     }
   }
 });
 
-/** Routes to the developer; at its stop it has just written a file, so its checks run. */
 class Developer extends FakeBrain {
   readonly repo: string;
 
@@ -276,7 +270,7 @@ test("test_the_checks_of_the_developer_and_of_a_features_change_gate_report_to_t
   {
     const repo = tmpDir();
     toml(repo, "console.log('2 passed')");
-    const res = (sessionId: string, structured: unknown) =>
+    const res = (sessionId: string, structured: unknown): BrainResult =>
       newBrainResult({ sessionId, text: "", structured, costUsd: 0.1 });
     const task = {
       id: "api",

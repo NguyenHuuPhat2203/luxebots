@@ -36,11 +36,9 @@ test("test_secretRefusal_blocks_a_git_token_outside_the_web_and_lets_the_git_com
       assert.equal(secretRefusal(text, via), null, `${via}: ${text}`);
     }
   }
-  // in the web a token goes through
   for (const text of ["/git gitlab glpat-123", "/git github ghp_abc", "token github_pat_123"]) {
     assert.equal(secretRefusal(text, "web"), null, text);
   }
-  // every prefix of the shared list is refused outside the web and not in it
   for (const prefix of Object.values(TOKEN_PREFIXES).flat()) {
     assert.ok(secretRefusal(`here is ${prefix}abc123`, "app") !== null, prefix);
     assert.equal(secretRefusal(`here is ${prefix}abc123`, "web"), null, prefix);
@@ -58,8 +56,17 @@ test("test_secretRefusal_blocks_a_git_token_outside_the_web_and_lets_the_git_com
 
 const TOKEN = "glpat-super-secret-xyz";
 
-/** A personal app over a repo whose origin is a self-hosted GitLab, with its HTTP server up: `/git` typed in its web chat (`run`) or posted to its API (`post`). */
-async function gitApp() {
+type GitReply = AreaReply & { status: GitStatus };
+interface GitApp {
+  git: GitConfig;
+  fake: FakeGitHost;
+  srv: Awaited<ReturnType<typeof startServer>>;
+  run: (cmd: string) => Promise<string>;
+  post: (command: string) => Promise<GitReply>;
+  status: () => Promise<GitStatus>;
+}
+
+async function gitApp(): Promise<GitApp> {
   const dir = tmpDir();
   const repo = path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
@@ -75,10 +82,13 @@ async function gitApp() {
   const srv = await startServer(app);
   const run = async (cmd: string): Promise<string> => {
     const out: string[] = [];
-    await project.commands.run(cmd, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
+    await project.commands.run(cmd, {
+      ...WEB_OWNER_CALL,
+      say: async (reply: string): Promise<void> => void out.push(reply),
+    });
     return out.join("\n");
   };
-  const post = async (command: string) =>
+  const post = async (command: string): Promise<GitReply> =>
     (await (
       await fetch(`${srv.url}/api/git`, {
         method: "POST",
@@ -86,7 +96,7 @@ async function gitApp() {
         body: JSON.stringify({ command }),
       })
     ).json()) as AreaReply & { status: GitStatus };
-  const status = async () => {
+  const status = async (): Promise<GitStatus> => {
     const res = await fetch(`${srv.url}/api/git`);
     assert.equal(res.status, 200);
     return (await res.json()) as GitStatus;
@@ -97,8 +107,7 @@ async function gitApp() {
 test("test_the_git_commands_connect_a_host_say_its_status_and_never_a_token_in_chat_or_api", async () => {
   const { git, fake, srv, run, post, status } = await gitApp();
   try {
-    // hosting and the poll interval
-    assert.ok((await run("/git off")).includes("off"));
+    assert.ok((await run("/git off")).includes("off"), "hosting and the poll interval");
     assert.equal(git.hostingOn(), false);
     assert.ok((await run("/git on")).includes("on"));
     assert.equal(git.hostingOn(), true);
@@ -109,12 +118,10 @@ test("test_the_git_commands_connect_a_host_say_its_status_and_never_a_token_in_c
     assert.equal(await run("/git interval 4.5"), "usage: /git interval <seconds>");
     assert.equal(git.pollIntervalS(), 45);
 
-    // not connected yet
     const before = await run("/git");
     assert.ok(before.includes("not connected"), before);
     assert.ok(before.includes("remote: none detected"), before);
 
-    // connect: whose the token is, and never the token said back
     const said = await run(`/git gitlab ${TOKEN} https://git.corp.local`);
     assert.ok(said.includes("connected as @alice"));
     assert.ok(!said.includes(TOKEN));
@@ -124,47 +131,44 @@ test("test_the_git_commands_connect_a_host_say_its_status_and_never_a_token_in_c
     assert.ok(text.includes("team/sub/app"));
     assert.ok(!text.includes(TOKEN));
 
-    // the bot switch is kept and shown
-    assert.ok(text.includes("bot off"));
+    assert.ok(text.includes("bot off"), "the bot switch is kept and shown");
     assert.ok((await run("/git bot on")).includes("git bot: on"));
     assert.ok((await run("/git")).includes("bot on"));
     assert.ok((await run("/git bot off")).includes("git bot: off"));
     assert.ok((await run("/git")).includes("bot off"));
     assert.ok((await run("/git bot")).startsWith("usage: /git bot on|off"));
 
-    // poll and the usage lines
-    assert.ok((await run("/git poll")).includes("0 update(s)"));
+    assert.ok((await run("/git poll")).includes("0 update(s)"), "poll and the usage lines");
     assert.equal(await run("/git disconnect"), "usage: /git disconnect <gitlab|github>");
     assert.equal(await run("/git disconnect nowhere"), "usage: /git disconnect <gitlab|github>");
     assert.ok((await run("/git frobnicate")).startsWith("usage: /git [gitlab|github <token>"));
 
-    // the API: a usage reply is not ok, the status shows hosting on and no token
     const usage = await post("/git gitlab");
     assert.equal(usage.ok, false);
     assert.equal(usage.reply, "usage: /git gitlab <token> [url]");
     assert.equal((await post("/git on")).ok, true);
-    const st = await status();
-    assert.ok(!JSON.stringify(st).includes(TOKEN));
-    assert.deepEqual([st.on, st.bot, st.hosts[0].connected], [true, false, true]);
-    assert.equal(st.remote?.projectPath, "team/sub/app");
+    const shown = await status();
+    assert.ok(!JSON.stringify(shown).includes(TOKEN));
+    assert.deepEqual([shown.on, shown.bot, shown.hosts[0].connected], [true, false, true]);
+    assert.equal(shown.remote?.projectPath, "team/sub/app");
     await post("/git bot on");
     assert.equal((await status()).bot, true);
 
-    // a connected host that refuses a new token: not ok, the old token stays
     fake.failNext(new GitHostError("GitLab HTTP 401", 401));
     const refused = await post("/git gitlab glpat-refused-000");
     assert.equal(refused.ok, false);
-    assert.equal(refused.status.hosts[0].connected, true); // status alone cannot tell
+    assert.equal(refused.status.hosts[0].connected, true, "status alone cannot tell");
     assert.ok(!JSON.stringify(refused).includes("glpat-refused-000"));
 
-    // a token with no url goes to the public host, and no token comes back in the reply
     const api = await post("/git gitlab glpat-api-secret-999");
     assert.ok(api.reply.includes("connected as @alice (https://gitlab.com)"), api.reply);
     assert.ok(!JSON.stringify(api).includes("glpat-api-secret-999"));
     assert.equal(api.status.hosts[0].connected, true);
 
-    // disconnect forgets the host
-    assert.ok((await run("/git disconnect gitlab")).includes("disconnected"));
+    assert.ok(
+      (await run("/git disconnect gitlab")).includes("disconnected"),
+      "disconnect forgets the host",
+    );
     assert.equal(git.status().hosts[0].connected, false);
     assert.equal(await git.resolve("git@git.corp.local:team/sub/app.git"), null);
     assert.equal(await run("/git disconnect gitlab"), "gitlab: not connected");
@@ -184,7 +188,7 @@ test("test_git_is_not_available_on_a_company_server_neither_its_api_nor_its_comm
     const out: string[] = [];
     await comp.projects.current("admin").commands.run("/git", {
       ...WEB_OWNER_CALL,
-      say: async (t) => void out.push(t),
+      say: async (reply: string): Promise<void> => void out.push(reply),
     });
     assert.ok(/not available/i.test(out.join("\n")));
   } finally {
@@ -252,17 +256,17 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
   try {
     const fid = await project.orch.startFeature("Ship API test");
     await project.orch.waitIdle();
-    // Write a change into the worktree so commitAndPush has a diff
     writeFileSync(path.join(project.orch.shipping.dir(fid), "a.txt"), "hello\n", "utf-8");
-    // Fail once non-transiently to test /retry through Commands too
     fakeHost.failNext(new GitHostError("GitLab HTTP 401", 401));
     await project.orch.decide(fid, true);
     await project.orch.waitIdle();
 
-    // the status names the feature that waits for a human
     const say = async (cmd: string): Promise<string> => {
       const out: string[] = [];
-      await project.commands.run(cmd, { ...WEB_OWNER_CALL, say: async (t) => void out.push(t) });
+      await project.commands.run(cmd, {
+        ...WEB_OWNER_CALL,
+        say: async (reply: string): Promise<void> => void out.push(reply),
+      });
       return out.join("\n");
     };
     const failed = await say("/git");
@@ -283,14 +287,14 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
     assert.equal(item.pr?.provider, "gitlab");
     assert.equal(item.pr?.state, "open");
 
-    // a fix says why it cannot start: nothing is wrong, or the host does not answer
     assert.equal(
       await say(`/fix ${fid}`),
       "/fix failed: nothing is wrong with !1: say what to fix",
+      "a fix says why it cannot start: nothing is wrong, or the host does not answer",
     );
     assert.equal(await say("/fix"), "usage: /fix <feature> [<what to fix>]");
     const { health } = fakeHost;
-    fakeHost.health = async () => {
+    fakeHost.health = async (): Promise<never> => {
       throw new GitHostError("GitLab HTTP 502: gateway", 502);
     };
     const refused = await fetch(`${srv.url}/api/features/${fid}/fix`, {
@@ -302,7 +306,6 @@ test("test_the_features_api_shows_the_branch_and_open_request_of_a_feature_whose
     assert.deepEqual(await refused.json(), { error: "GitLab HTTP 502: gateway" });
     fakeHost.health = health;
 
-    // the status lists it with its request
     const open = await say("/git");
     assert.ok(open.includes(`- ${fid} (waiting_merge): !1 `), open);
   } finally {
