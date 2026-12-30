@@ -8,7 +8,7 @@ import { CHECKS_FILE } from "../src/core/flow.ts";
 import { GitConfig } from "../src/core/git_config.ts";
 import { memoryDir } from "../src/core/home.ts";
 import type { ChangeData, Chat, SlipMessage, StatusBody } from "../src/core/wire.ts";
-import { FakeGitHost } from "../src/integrations/git_host.ts";
+import { FakeGitHost } from "../src/integrations/fake_git_host.ts";
 import { personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 import { AUTO_APPROVE_TOML, ScriptedWriter } from "./support/writer.ts";

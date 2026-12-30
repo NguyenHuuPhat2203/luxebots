@@ -119,7 +119,7 @@ export function writerLobby(toml: string = "", memory: ChangeMemory | null = nul
     brain,
     sessions,
     human,
-    {},
+    null,
     lobbyDependencies(),
   );
   const database = path.join(temporary, "events.db");

@@ -66,7 +66,7 @@ test("test_bot_calls_return_result_errors_name_telegrams_words_without_the_token
     return answers.shift();
   }) as unknown as typeof fetch;
   const bot = new TelegramBot(TOKEN, fake);
-  assert.deepEqual(await bot.call("getMe", 5, { a: 1 }), { id: 1 });
+  assert.deepEqual(await bot.call("getMe", { a: 1 }, { timeoutS: 5 }), { id: 1 });
   assert.equal(calls[0].url, `https://api.telegram.org/bot${TOKEN}/getMe`);
   assert.deepEqual(calls[0].body, { a: 1 });
   await assert.rejects(bot.call("getMe"), (error: Error) => {

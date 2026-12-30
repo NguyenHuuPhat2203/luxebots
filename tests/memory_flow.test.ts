@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
-import { type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
+import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { BRIEF_HEAD, Caller, Memory, NOTHING_RECALLED, PENDING_HEAD } from "../src/memory/index.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
@@ -52,9 +52,6 @@ interface MemoryFlow {
 }
 
 function flow(tmp: string, brain: FakeBrain, file = "memory.db", store?: EventStore): MemoryFlow {
-  const repos = Object.fromEntries(
-    [Role.SOFTWARE_ENGINEER, Role.TECH_LEAD, Role.BUSINESS_ANALYST].map((r) => [r, tmp]),
-  );
   const memory = new Memory(path.join(tmp, file), tmp);
   const human = new FakeChatHumans();
   const orch = new Orchestrator(
@@ -62,7 +59,7 @@ function flow(tmp: string, brain: FakeBrain, file = "memory.db", store?: EventSt
     brain,
     new InMemorySessionStore(),
     human,
-    repos,
+    tmp,
     { ...lobbyDependencies(), memory, sleep: noWait },
   );
   return { orch, memory, human };
@@ -112,7 +109,10 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
 
     await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "r", bypass: true }));
     await orch.waitIdle();
-    await orch.decide("F7", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
+    await orch.decide("F7", false, {
+      reason: "wrong endpoint",
+      at: { gate: Gate.CHANGE, taskId: "api" },
+    });
     await orch.waitIdle();
 
     assert.ok(memory.agents.recall(DEV, "", ["api.py"]).includes("rejected: wrong endpoint"));
@@ -137,7 +137,7 @@ test("test_gate_decisions_reach_a_coder_and_the_gate_slip", async () => {
     await orch.waitIdle();
     const last = human.texts.at(-1) as string;
     assert.ok(last.includes(PENDING_HEAD) && last.includes("+ #"));
-    await orch.decide("F7", true, { at: [Gate.CHANGE, "api"] });
+    await orch.decide("F7", true, { at: { gate: Gate.CHANGE, taskId: "api" } });
     await orch.waitIdle();
 
     assert.deepEqual(queryRows(tmp, "SELECT state, confirmed FROM fact"), [["kept", 1]]);
@@ -153,7 +153,10 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
 
   await orch.handle(newEvent("F6", EventKind.REQUESTED, { request: "r", bypass: true }));
   await orch.waitIdle();
-  await orch.decide("F6", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
+  await orch.decide("F6", false, {
+    reason: "wrong endpoint",
+    at: { gate: Gate.CHANGE, taskId: "api" },
+  });
   await orch.waitIdle();
   assert.ok(memory.agents.recall(DEV, "wrong endpoint").includes("rejected: wrong endpoint"));
 
@@ -175,7 +178,7 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
 
     await orch.handle(newEvent("F8", EventKind.REQUESTED, { request: "r", bypass: true }));
     await orch.waitIdle();
-    await orch.decide("F8", false, { reason: "no", at: [Gate.CHANGE, "api"] });
+    await orch.decide("F8", false, { reason: "no", at: { gate: Gate.CHANGE, taskId: "api" } });
     await orch.waitIdle();
 
     writeFileSync(path.join(tmp, "api.py"), "x = 1\n", "utf-8");
@@ -215,7 +218,10 @@ test("test_gate_answers_reach_the_memory_and_a_restart_rebuilds_them_without_old
 
     await orch.handle(newEvent("F9", EventKind.REQUESTED, { request: "r", bypass: true }));
     await orch.waitIdle();
-    await orch.decide("F9", false, { reason: "wrong endpoint", at: [Gate.CHANGE, "api"] });
+    await orch.decide("F9", false, {
+      reason: "wrong endpoint",
+      at: { gate: Gate.CHANGE, taskId: "api" },
+    });
     await orch.waitIdle();
 
     const graph = memory;
@@ -248,14 +254,10 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const graph = new Memory(path.join(temporaryFolder(), "memory.db"), null);
-  const orch = new Orchestrator(
-    new EventStore(),
-    brain,
-    sessions,
-    human,
-    {},
-    { ...lobbyDependencies(), memory: graph },
-  );
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, null, {
+    ...lobbyDependencies(),
+    memory: graph,
+  });
   const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDependencies(),
     memory: graph,

@@ -749,7 +749,7 @@ test("test_a_slip_whose_answer_failed_stays_for_a_second_click_and_the_answered_
   const decided: [string, boolean][] = [];
   project.orch.decide = (async (featureId: string, approved: boolean) => {
     decided.push([featureId, approved]);
-    return "done";
+    return { gate: "spec", taskId: null, approved };
   }) as typeof project.orch.decide;
   const [discordBridge, discordRest] = bridge(folder, project, [ME]);
   const ask = {

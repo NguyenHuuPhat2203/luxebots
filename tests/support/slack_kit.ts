@@ -138,7 +138,7 @@ export class FakeWeb implements WebApi {
     return { ok: true, ts: `s${++this.postedCount}`, channel: params.channel };
   }
 
-  async download(url: string, _signal?: AbortSignal, limit?: number): Promise<Uint8Array> {
+  async download(url: string, { limit }: { limit?: number } = {}): Promise<Uint8Array> {
     this.downloads.push(url);
     this.limits.push(limit);
     return new Uint8Array([1, 2, 3]);

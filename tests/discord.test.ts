@@ -281,7 +281,7 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
       return answers.shift();
     }) as unknown as typeof fetch;
     const rest = new Rest(TOKEN, fake);
-    const out = await rest.call("POST", "/channels/1/messages", { content: "hi" });
+    const out = await rest.call("POST", "/channels/1/messages", { body: { content: "hi" } });
     assert.deepEqual(out, { id: "1" });
     assert.equal(calls.length, 2);
     assert.equal(calls[0].url, "https://discord.com/api/v10/channels/1/messages");
@@ -314,11 +314,11 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
         (async () => new Response(new Uint8Array(size).fill(7))) as unknown as typeof fetch,
       );
     assert.deepEqual(
-      await sized(10).download("https://cdn/a.png", undefined, 10),
+      await sized(10).download("https://cdn/a.png", { limit: 10 }),
       new Uint8Array(10).fill(7),
     );
     assert.deepEqual(await sized(10).download("https://cdn/a.png"), new Uint8Array(10).fill(7));
-    await assert.rejects(sized(10).download("https://cdn/a.png", undefined, 9), (event: Error) => {
+    await assert.rejects(sized(10).download("https://cdn/a.png", { limit: 9 }), (event: Error) => {
       assert.ok(event instanceof SystemFailureError);
       assert.equal(event.message, "Discord file not downloaded: more than 9 bytes");
       return true;
@@ -340,7 +340,7 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
           ),
         )) as unknown as typeof fetch,
     );
-    await assert.rejects(endless.download("https://cdn/big", undefined, 6), SystemFailureError);
+    await assert.rejects(endless.download("https://cdn/big", { limit: 6 }), SystemFailureError);
     assert.ok(pulled <= 3, `pulled ${pulled} chunks`);
   }
 });

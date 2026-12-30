@@ -1,19 +1,17 @@
 import type { FeatureSpec, Plan, PlanTask } from "../core/domain.ts";
 import { checkVerdict, redactTokens } from "../core/flow.ts";
 import { decimals } from "../std/compat.ts";
-import { criterionLines, leftOpen, seenRunning } from "./slips.ts";
+import { criterionLines, featureTitle, leftOpen, oneLine, seenRunning } from "./slips.ts";
 import {
   DEFAULT_LIMITS,
   type Decision,
   DecisionSource,
   type Feature,
-  featureTitle,
   type Limits,
-  oneLine,
   type TaskChange,
 } from "./state.ts";
 
-export const PATH: string = "docs/features/{id}.md";
+export const recordPath = (featureId: string): string => `docs/features/${featureId}.md`;
 
 const SUMMARY_MAX_CHARACTERS = 400;
 

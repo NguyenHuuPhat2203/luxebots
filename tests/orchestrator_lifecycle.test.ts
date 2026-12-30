@@ -138,9 +138,9 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
     reason: "no",
   });
   const rework = [...PLANNED, done(Role.SOFTWARE_ENGINEER, changed(["api.txt"]), "api"), reject];
-  assert.equal(run(walk(rework).last).undo, true);
+  assert.equal(run(walk(rework).last).undoFirst, true);
   const redo = run(walk([...rework, failed(Role.SOFTWARE_ENGINEER, "api"), RETRY]).last, "api");
-  assert.equal(redo.undo, false);
+  assert.equal(redo.undoFirst, false);
   assert.ok(redo.instruction.startsWith("Rework. Lead feedback: no"));
 
   assert.deepEqual(
@@ -172,7 +172,7 @@ test("test_a_retry_puts_a_halted_feature_back_where_it_was_with_what_finished_af
     done(Role.TECH_LEAD, { tasks: 1 }),
   ]);
   assert.equal(broken.state, State.HALTED);
-  assert.equal(broken.stopped, null);
+  assert.deepEqual(broken.stopped, { kind: "unreplayable" });
   step(broken, RETRY);
   assert.equal(broken.state, State.HALTED);
 });
@@ -332,9 +332,8 @@ function service(...answers: unknown[]): Service {
   const brain = new Coders(repo, SPEC, ...answers);
   const human = new FakeHumans();
   const store = new EventStore(path.join(temporaryFolder(), "events.db"));
-  const repos = Object.fromEntries(Object.values(Role).map((r) => [r, repo]));
   const deps = { ...lobbyDependencies(), sleep: noWait, limits: newLimits({ retryDelaysS: [] }) };
-  const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, repos, deps);
+  const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, repo, deps);
   const text = (name: string): string | null => {
     const file = path.join(repo, `${name}.txt`);
     return existsSync(file) ? readFileSync(file, "utf-8") : null;
@@ -367,7 +366,7 @@ test("test_a_retry_runs_only_what_is_not_running_and_a_cancel_stops_the_agents_a
     message: `feature ${fid} is executing: nothing of it failed`,
   });
 
-  await orch.decide(fid, true, { at: [Gate.CHANGE, "api"] });
+  await orch.decide(fid, true, { at: { gate: Gate.CHANGE, taskId: "api" } });
   assert.equal(text("ui"), "ui by the coder\n");
   await orch.cancel(fid, "changed my mind");
   assert.equal(orch.running(fid), false);
@@ -376,7 +375,7 @@ test("test_a_retry_runs_only_what_is_not_running_and_a_cancel_stops_the_agents_a
   assert.equal(feature.stopReason, "cancelled: changed my mind");
   assert.equal(text("api"), "api by the coder\n");
   assert.equal(text("ui"), "ui before\n");
-  assert.ok(human.notices.some(([, t]) => t === "undecided work: ui.txt put back as before"));
+  assert.ok(human.notices.some(({ text: t }) => t === "undecided work: ui.txt put back as before"));
 
   await assert.rejects(orch.cancel(fid), { message: `feature ${fid} is declined already` });
   await assert.rejects(orch.retry(fid), {
@@ -404,7 +403,7 @@ test("test_a_change_at_its_gate_is_put_back_by_a_cancel_unless_someone_edited_it
     const said =
       "undecided work: api.txt put back as before; ui.txt left as is (changed after the coder's run)";
     assert.ok(
-      human.notices.some(([, t]) => t === said),
+      human.notices.some(({ text: t }) => t === said),
       JSON.stringify(human.notices),
     );
     assert.equal(brain.began.length, 2);
@@ -594,4 +593,15 @@ test("test_the_agents_of_every_project_share_one_count_of_those_at_work_an_urgen
     gate.set();
     await srv.close();
   }
+});
+
+test("test_a_chat_is_offered_only_the_features_it_started_and_keeps_one_that_is_started_anew", async () => {
+  const { orch } = service(SPEC);
+  const ids = (chat: string): string[] => orch.chatFeatures(chat).map((feature) => feature.id);
+  const fid = await orch.startFeature("export", { chat: "web:1" });
+  await orch.waitIdle();
+  assert.deepEqual([ids("web:1"), ids("web:2")], [[fid], []]);
+  await orch.startAnew(fid);
+  await orch.waitIdle();
+  assert.deepEqual(ids("web:1"), [fid]);
 });

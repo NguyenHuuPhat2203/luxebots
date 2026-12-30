@@ -68,7 +68,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     brain,
     new InMemorySessionStore(),
     new FakeChatHumans(),
-    {},
+    null,
     lobbyDependencies(),
   );
   const tmp = temporaryFolder();
@@ -112,14 +112,10 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       store.append(newEvent(fid, EventKind.AGENT_FINISHED, finished));
       store.append(newEvent(fid, EventKind.REJECTED, { gate: Gate.SPEC, reason: why }));
     }
-    const orch = new Orchestrator(
-      store,
-      brain,
-      sessions,
-      human,
-      {},
-      { ...lobbyDependencies(), settings },
-    );
+    const orch = new Orchestrator(store, brain, sessions, human, null, {
+      ...lobbyDependencies(),
+      settings,
+    });
     const lobby = newLobby(orch, brain, sessions, human, {
       ...lobbyDependencies(),
       settings,
@@ -207,7 +203,7 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
     asked,
     sessions,
     new FakeChatHumans(),
-    {},
+    null,
     lobbyDependencies(),
   );
   const lobby = newLobby(orch, asked, sessions, new FakeChatHumans(), {
@@ -298,7 +294,7 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
   }
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(store, brain, sessions, human, {}, lobbyDependencies());
+  const orch = new Orchestrator(store, brain, sessions, human, null, lobbyDependencies());
   const lobby = newLobby(orch, brain, sessions, human, { ...lobbyDependencies(), cwd: tmp });
   const develop = async (chat: string, text: string, kit: Toolkit | null): Promise<void> => {
     await lobby.develop(text, { chat, kit }).promise;

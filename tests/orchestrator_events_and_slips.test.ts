@@ -20,6 +20,7 @@ import { qaAppInstruction } from "../src/orchestrator/runner.ts";
 import {
   criterionLine,
   doneText,
+  featureTitle,
   leftOpen,
   promptJson,
   specText,
@@ -31,7 +32,6 @@ import {
   EventKind,
   Feature,
   type FeatureEvent,
-  featureTitle,
   Gate,
   isOpen,
   newEvent,
@@ -40,7 +40,7 @@ import {
   State,
   step,
 } from "../src/orchestrator/state.ts";
-import { EventStore, FeatureChats } from "../src/orchestrator/store.ts";
+import { EventStore, FeatureChats, type FeatureSpan } from "../src/orchestrator/store.ts";
 import { scorecard } from "../src/reports/stats.ts";
 import { InvalidValueError } from "../src/std/compat.ts";
 import { lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
@@ -108,10 +108,10 @@ test("test_rejecting_the_bugs_gate_goes_back_to_its_reviewer_qa_looks_again_afte
       reason: "works for me",
     });
     assert.deepEqual(step(feature, reject), [
-      new RunAgent(
-        reviewer,
-        `Review again. The human disagrees with these findings: works for me\n${promptJson([BUG])}`,
-      ),
+      new RunAgent({
+        role: reviewer,
+        instruction: `Review again. The human disagrees with these findings: works for me\n${promptJson([BUG])}`,
+      }),
     ]);
     assert.equal(feature.state, state);
     assert.deepEqual(feature.decisions, [
@@ -329,7 +329,9 @@ test("test_a_feature_is_called_by_its_spec_title_or_request_on_one_line_and_depl
   const features = [State.DEPLOYED, State.HALTED, State.PLANNING].map(
     (state, i) => new Feature(`f${i}`, { state }),
   );
-  const spans = new Map<string, [number, number]>(features.map((x) => [x.id, [0, 60]]));
+  const spans = new Map<string, FeatureSpan>(
+    features.map((x) => [x.id, { firstAt: 0, lastAt: 60 }]),
+  );
   assert.ok(
     scorecard(features, spans).startsWith("stats: 3 features: 1 deployed, 1 halted, 1 open"),
   );
@@ -415,7 +417,7 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
       role: "software-engineer",
     },
   ]);
-  const card = scorecard([old], new Map([["F", [0, 60]]]));
+  const card = scorecard([old], new Map([["F", { firstAt: 0, lastAt: 60 }]]));
   assert.ok(card.includes("- change · software-engineer: 1/1 (100%)"), card);
   assert.ok(card.includes("- bugs: 1/1 (100%)"), card);
 
@@ -428,7 +430,7 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
     new FakeBrain(),
     new InMemorySessionStore(),
     new FakeHumans(),
-    {},
+    null,
     lobbyDependencies(),
   );
   assert.equal(orch.feature("F").state, State.PLANNING);
@@ -457,7 +459,7 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
     new FakeBrain(),
     new InMemorySessionStore(),
     new FakeHumans(),
-    {},
+    null,
     lobbyDependencies(),
   );
   const [good, bad] = both.features();
@@ -468,14 +470,14 @@ test("test_the_event_log_replays_what_older_code_wrote_refuses_what_the_machine_
   assert.equal(bad.request, "bad", "what replayed before the refusal is kept");
   assert.equal(await both.resume(), 0, "neither feature has work in flight; nothing throws");
 
-  const marks = new EventStore();
-  assert.deepEqual(marks.mark("F"), [0, 0]);
-  marks.append(newEvent("F", EventKind.STAGING_READY));
-  marks.append(newEvent("G", EventKind.DEPLOYED));
-  marks.append(newEvent("F", EventKind.DEPLOYED));
-  assert.deepEqual(marks.mark("F"), [2, 3]);
-  marks.delete("F");
-  assert.deepEqual(marks.mark("F"), [0, 0]);
+  const versions = new EventStore();
+  assert.deepEqual(versions.version("F"), { count: 0, lastId: 0 });
+  versions.append(newEvent("F", EventKind.STAGING_READY));
+  versions.append(newEvent("G", EventKind.DEPLOYED));
+  versions.append(newEvent("F", EventKind.DEPLOYED));
+  assert.deepEqual(versions.version("F"), { count: 2, lastId: 3 });
+  versions.delete("F");
+  assert.deepEqual(versions.version("F"), { count: 0, lastId: 0 });
 });
 
 test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which_chat_a_feature_answers_to_survives_a_restart", async () => {
@@ -500,14 +502,14 @@ test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which
     new FakeBrain(result(PASS), result(PASS)),
     new InMemorySessionStore(),
     human,
-    {},
+    null,
     lobbyDependencies(),
   );
   assert.equal(await orch.resume(), 1);
   await orch.waitIdle();
   const kinds = staging.load("F").map((e) => e.kind);
   assert.equal(kinds[5], EventKind.STAGING_READY, "right after the approval that cut it off");
-  assert.ok(human.notices.some((n) => n[1] === "picking up after a restart: staging"));
+  assert.ok(human.notices.some((n) => n.text === "picking up after a restart: staging"));
 
   const deploy = new EventStore();
   for (const event of log(9)) deploy.append(event);
@@ -517,7 +519,7 @@ test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which
     new FakeBrain(),
     new InMemorySessionStore(),
     humans,
-    {},
+    null,
     lobbyDependencies(),
   );
   assert.equal(later.feature("F").state, State.DEPLOYING);
@@ -525,18 +527,18 @@ test("test_work_cut_off_by_a_restart_names_staging_and_deploy_in_words_and_which
   await later.waitIdle();
   assert.equal(deploy.load("F").at(-1)?.kind, EventKind.DEPLOYED);
   assert.equal(later.feature("F").state, State.DEPLOYED);
-  assert.ok(humans.notices.some((n) => n[1] === "picking up after a restart: deploy"));
+  assert.ok(humans.notices.some((n) => n.text === "picking up after a restart: deploy"));
 
   const linksFile = path.join(temporaryFolder(), "links.json");
   const links = new FeatureChats(linksFile);
-  links.touch("vscode:1", "aaaa0000", true);
-  links.touch("web:1", "bbbb0000", false);
-  links.touch("vscode:1", "cccc0000", true);
-  links.web("cccc0000");
+  links.touch("vscode:1", "aaaa0000", { editor: true });
+  links.touch("web:1", "bbbb0000", { editor: false });
+  links.touch("vscode:1", "cccc0000", { editor: true });
+  links.decidedOnWeb("cccc0000");
   const again = new FeatureChats(linksFile);
-  assert.deepEqual(again.features("vscode:1"), ["cccc0000", "aaaa0000"]);
-  assert.deepEqual([again.editor("aaaa0000"), again.editor("cccc0000")], ["vscode:1", null]);
-  assert.ok(again.chat("cccc0000") === "vscode:1" && again.features("web:2").length === 0);
+  assert.deepEqual(again.featuresOf("vscode:1"), ["cccc0000", "aaaa0000"]);
+  assert.deepEqual([again.editorOf("aaaa0000"), again.editorOf("cccc0000")], ["vscode:1", null]);
+  assert.ok(again.chatOf("cccc0000") === "vscode:1" && again.featuresOf("web:2").length === 0);
 
   writeFileSync(linksFile, '{"order": [', "utf-8");
   assert.throws(() => new FeatureChats(linksFile), /links\.json/, "a torn file is named");

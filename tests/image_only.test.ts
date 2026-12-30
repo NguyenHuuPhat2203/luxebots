@@ -28,7 +28,7 @@ test("test_a_message_of_images_only_reaches_the_developer_without_the_router_and
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
@@ -94,7 +94,7 @@ test("test_a_message_of_images_only_reaches_the_developer_without_the_router_and
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());

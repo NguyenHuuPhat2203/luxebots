@@ -12,7 +12,6 @@ import {
   type BrainRequest,
   type BrainResult,
   newBrainResult,
-  Role,
   type TraceListener,
 } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
@@ -269,9 +268,6 @@ const PLAN = {
   ],
 };
 const CHANGE = { status: "changed", summary: "done" };
-const everyRole = (dir: string): Record<string, string> =>
-  Object.fromEntries(Object.values(Role).map((r) => [r, dir]));
-
 test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and_its_task_waits_for_a_chats_file", async () => {
   {
     const repo = temporaryFolder();
@@ -285,33 +281,22 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
     );
     const human = new FakeChatHumans();
     const store = new EventStore();
-    const orch = new Orchestrator(
-      store,
-      brain,
-      new InMemorySessionStore(),
-      human,
-      everyRole(repo),
-      {
-        ...lobbyDependencies(),
-        sleep: noWait,
-      },
-    );
+    const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, repo, {
+      ...lobbyDependencies(),
+      sleep: noWait,
+    });
     await orch.handle(newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }));
     await orch.waitIdle();
-    assert.deepEqual(human.asked.at(-1), ["F", Gate.CHANGE, "api"]);
+    assert.deepEqual(human.asked.at(-1), { featureId: "F", gate: Gate.CHANGE, taskId: "api" });
     const chat = chatHolder("web:1");
     const held = (asked: Conductor): boolean[] =>
       ["api.py", "extra.py"].map((file) => asked.claimWrite(chat, file, repo) !== null);
     assert.deepEqual(held(orch.conductor), [true, true]);
 
-    const again = new Orchestrator(
-      store,
-      brain,
-      new InMemorySessionStore(),
-      human,
-      everyRole(repo),
-      { ...lobbyDependencies(), sleep: noWait },
-    );
+    const again = new Orchestrator(store, brain, new InMemorySessionStore(), human, repo, {
+      ...lobbyDependencies(),
+      sleep: noWait,
+    });
     assert.deepEqual(held(again.conductor), [false, false]);
     await again.resume();
     assert.deepEqual(held(again.conductor), [true, true]);
@@ -335,7 +320,7 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
       brain,
       new InMemorySessionStore(),
       human,
-      everyRole(repo),
+      repo,
       { ...lobbyDependencies(), sleep: noWait },
     );
     let open: ChatHold[] = [{ chat: "web:1", id: 1, cwd: repo, files: ["api.py"] }];
@@ -343,15 +328,15 @@ test("test_a_coders_change_holds_its_files_until_decided_and_after_a_restart_and
     await orch.handle(newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }));
     const waits =
       "task api of feature F waits: api.py is held by change #1 of chat web:1 until that change is approved or rejected";
-    await until(() => human.notices.some((n) => n[1] === waits));
+    await until(() => human.notices.some((n) => n.text === waits));
     const asked = brain.requests.length;
     await sleep(20);
     assert.equal(brain.requests.length, asked);
     open = [];
     orch.conductor.wake();
     await orch.waitIdle();
-    assert.ok(human.notices.some((n) => n[1] === "task api of feature F starts"));
-    assert.deepEqual(human.asked.at(-1), ["F", Gate.CHANGE, "api"]);
+    assert.ok(human.notices.some((n) => n.text === "task api of feature F starts"));
+    assert.deepEqual(human.asked.at(-1), { featureId: "F", gate: Gate.CHANGE, taskId: "api" });
     assert.equal(readFileSync(path.join(repo, "api.py"), "utf-8"), "new\n");
   }
 });
@@ -398,7 +383,7 @@ test("test_a_chat_cannot_write_a_file_another_chats_change_holds_and_red_checks_
       settings: new Settings(path.join(tmp, "settings.json")),
       memory: null,
       links: new FeatureChats(),
-      repos: {},
+      repo: null,
       conductor,
       limits: newLimits(),
       shots: null,

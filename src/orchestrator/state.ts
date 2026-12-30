@@ -23,7 +23,7 @@ import {
 } from "../core/domain.ts";
 import { type CheckResult, checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
 import type { GitProvider, MergeRequest, TaskSummary } from "../core/wire.ts";
-import { prLabel, prRef } from "../integrations/git_host.ts";
+import { prLabel, prRef } from "../integrations/git_contract.ts";
 import { decimals, errorText, InvalidValueError, type Json } from "../std/compat.ts";
 import {
   changeText,
@@ -31,6 +31,7 @@ import {
   earlierReviewNotes,
   findingsText,
   isBlocking,
+  oneLine,
   promptJson,
   reviewText,
   shotsOf,
@@ -178,23 +179,32 @@ export const RETRIED: string =
   "\n\n(Your last attempt on this ended early. Whatever it already wrote is still on disk:" +
   " read what is in place before you redo any of it.)";
 
+export interface AgentRunOrder {
+  readonly role: Role;
+  readonly instruction: string;
+  readonly taskId?: string | null;
+  readonly undoFirst?: boolean;
+}
+
 export class RunAgent {
   readonly kind = "run_agent";
   readonly role: Role;
   readonly instruction: string;
   readonly taskId: string | null;
-  readonly undo: boolean;
-  constructor(
-    role: Role,
-    instruction: string,
-    taskId: string | null = null,
-    undo: boolean = false,
-  ) {
+  readonly undoFirst: boolean;
+  constructor({ role, instruction, taskId = null, undoFirst = false }: AgentRunOrder) {
     this.role = role;
     this.instruction = instruction;
     this.taskId = taskId;
-    this.undo = undo;
+    this.undoFirst = undoFirst;
   }
+}
+
+export interface GateQuestion {
+  readonly gate: Gate;
+  readonly text: string;
+  readonly taskId?: string | null;
+  readonly editable?: Json | null;
 }
 
 export class AskHuman {
@@ -202,12 +212,12 @@ export class AskHuman {
   readonly gate: Gate;
   readonly text: string;
   readonly taskId: string | null;
-  readonly data: Json | null;
-  constructor(gate: Gate, text: string, taskId: string | null = null, data: Json | null = null) {
+  readonly editable: Json | null;
+  constructor({ gate, text, taskId = null, editable = null }: GateQuestion) {
     this.gate = gate;
     this.text = text;
     this.taskId = taskId;
-    this.data = data;
+    this.editable = editable;
   }
 }
 
@@ -273,7 +283,8 @@ export type Action =
   | Repushed;
 
 export function restartedRun(action: RunAgent, note: string): RunAgent {
-  return new RunAgent(action.role, action.instruction + note, action.taskId);
+  const { role, instruction, taskId } = action;
+  return new RunAgent({ role, instruction: instruction + note, taskId });
 }
 
 export interface Limits {
@@ -340,10 +351,10 @@ export interface FinishedRun extends RunRecord {
   taskId: string | null;
 }
 
-interface Stopped {
-  state: State;
-  late: FeatureEvent[];
-}
+export type Stopped =
+  | { readonly kind: "running" }
+  | { readonly kind: "halted"; readonly state: State; readonly late: FeatureEvent[] }
+  | { readonly kind: "unreplayable" };
 
 export class Feature {
   id: string;
@@ -383,7 +394,7 @@ export class Feature {
   budget: number | null = null;
   urgent: boolean = false;
   unanswered: Map<string, Action> = new Map();
-  stopped: Stopped | null = null;
+  stopped: Stopped = { kind: "running" };
 
   constructor(id: string, initial: Partial<Omit<Feature, "id">> = {}) {
     this.id = id;
@@ -401,7 +412,7 @@ export class Feature {
         step(feature, event, limits);
       } catch (error) {
         halt(feature, `its event log cannot be replayed: ${errorText(error)}`);
-        feature.stopped = null;
+        feature.stopped = { kind: "unreplayable" };
         break;
       }
     }
@@ -472,29 +483,22 @@ const GATE_AT: Partial<Record<State, Gate>> = {
   [State.DONE_GATE]: Gate.DONE,
 };
 
-export function waitingGates(feature: Feature): [Gate, string | null][] {
+export interface WaitingGate {
+  readonly gate: Gate;
+  readonly taskId: string | null;
+}
+
+export function waitingGates(feature: Feature): WaitingGate[] {
   const gate = GATE_AT[feature.state];
   if (gate === Gate.CHANGE) {
     return [...feature.changes.keys()]
       .filter((taskId) => !feature.doneTasks.has(taskId))
-      .map((taskId) => [gate, taskId]);
+      .map((taskId) => ({ gate, taskId }));
   }
-  return gate ? [[gate, null]] : [];
+  return gate ? [{ gate, taskId: null }] : [];
 }
 
-const ONE_LINE_MAX_CHARACTERS = 200;
-const TITLE_MAX_CHARACTERS = 80;
-
-export function oneLine(text: string, limit: number = ONE_LINE_MAX_CHARACTERS): string {
-  const line = text.split(/\s+/).filter(Boolean).join(" ");
-  return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
-}
-
-export function featureTitle(feature: Feature, limit: number = TITLE_MAX_CHARACTERS): string {
-  return oneLine(feature.spec?.title ?? "", limit) || oneLine(feature.request, limit) || feature.id;
-}
-
-export function waitingGate(feature: Feature): [Gate, string | null] | null {
+export function waitingGate(feature: Feature): WaitingGate | null {
   return waitingGates(feature)[0] ?? null;
 }
 
@@ -545,7 +549,7 @@ function accountRun(feature: Feature, event: FeatureEvent, limits: Limits): Acti
   if (payload.run) {
     feature.runs.push({ role: payload.role, taskId: payload.taskId ?? null, ...payload.run });
   }
-  if (feature.state === State.HALTED && feature.stopped !== null) {
+  if (feature.state === State.HALTED && feature.stopped.kind === "halted") {
     feature.stopped.late.push(event);
     return [new Notify(`${payload.role} finished after the halt: kept for /retry ${feature.id}`)];
   }
@@ -553,7 +557,7 @@ function accountRun(feature: Feature, event: FeatureEvent, limits: Limits): Acti
   const spent = decimals(feature.costUsd, 2);
   const limit = decimals(spendLimit(feature, limits), 2);
   const actions = halt(feature, `cost ${spent} USD over limit ${limit}`);
-  feature.stopped?.late.push(event);
+  if (feature.stopped.kind === "halted") feature.stopped.late.push(event);
   return actions;
 }
 
@@ -658,7 +662,9 @@ function passWithoutHuman(feature: Feature, passed: Omit<Decision, "approved" | 
 }
 
 function halt(feature: Feature, reason: string): Action[] {
-  if (feature.state !== State.HALTED) feature.stopped = { state: feature.state, late: [] };
+  if (feature.state !== State.HALTED) {
+    feature.stopped = { kind: "halted", state: feature.state, late: [] };
+  }
   feature.state = State.HALTED;
   feature.stopReason = reason;
   return [new Notify(`HALTED: ${reason}`)];
@@ -668,12 +674,12 @@ function decline(feature: Feature, ending: { reason: string; where?: string }): 
   const { reason, where = "" } = ending;
   feature.state = State.DECLINED;
   feature.stopReason = reason;
-  feature.stopped = null;
+  feature.stopped = { kind: "running" };
   return [new Notify(`DECLINED${where}: ${reason}`), new DropUndo(), new DropWorktree()];
 }
 
 function onRetry(feature: Feature, payload: Payloads["retry"], limits: Limits): Action[] {
-  if (feature.stopped === null) {
+  if (feature.stopped.kind !== "halted") {
     return [new Notify("ignored retry: its event log cannot be replayed")];
   }
   const { reason = "", budget = limits.maxCostUsd } = payload;
@@ -681,7 +687,7 @@ function onRetry(feature: Feature, payload: Payloads["retry"], limits: Limits): 
   const unanswered = [...feature.unanswered.values()];
   feature.state = state;
   feature.stopReason = "";
-  feature.stopped = null;
+  feature.stopped = { kind: "running" };
   const raised = raiseBudget(feature, limits, budget);
   const actions = [...raised, ...applyLate(feature, late, limits), ...unanswered.map(startedAgain)];
   return reason ? tellRuns(actions, reason) : actions;
@@ -713,7 +719,7 @@ function tellRuns(actions: readonly Action[], reason: string): Action[] {
   const told = `\n\nThe human says, before you go on: ${reason}`;
   return actions.map((action) =>
     action.kind === "run_agent"
-      ? new RunAgent(action.role, action.instruction + told, action.taskId, action.undo)
+      ? new RunAgent({ ...action, instruction: action.instruction + told })
       : action,
   );
 }
@@ -736,7 +742,8 @@ function sameFindingTitles(left: readonly Finding[], right: readonly Finding[]):
 
 function askDone(feature: Feature, limits: Limits): Action[] {
   feature.state = State.DONE_GATE;
-  return [new AskHuman(Gate.DONE, doneText(feature, limits), null, shotsOf(feature))];
+  const text = doneText(feature, limits);
+  return [new AskHuman({ gate: Gate.DONE, text, editable: shotsOf(feature) })];
 }
 
 function onRequested(feature: Feature, payload: Requested): Action[] {
@@ -750,7 +757,7 @@ function onRequested(feature: Feature, payload: Requested): Action[] {
     return startPlanning(feature, instruction);
   }
   feature.state = State.SPEC_DRAFTING;
-  return [new RunAgent(Role.BUSINESS_ANALYST, feature.request)];
+  return [new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: feature.request })];
 }
 
 function snapshotSettings(feature: Feature, payload: Requested): void {
@@ -883,7 +890,7 @@ function onSpecDone(feature: Feature, payload: Finished): Action[] {
     return startPlanning(feature, `Plan the approved spec:\n${promptJson(spec)}`);
   }
   feature.state = State.SPEC_GATE;
-  return [new AskHuman(Gate.SPEC, specText(spec), null, spec)];
+  return [new AskHuman({ gate: Gate.SPEC, text: specText(spec), editable: spec })];
 }
 
 function onSpecApproved(feature: Feature, payload: Payloads["approved"]): Action[] {
@@ -895,12 +902,12 @@ function onSpecApproved(feature: Feature, payload: Payloads["approved"]): Action
 function onSpecRejected(feature: Feature, payload: Payloads["rejected"]): Action[] {
   feature.state = State.SPEC_DRAFTING;
   const instruction = `Revise the spec. Reviewer feedback: ${payload.reason}`;
-  return [new RunAgent(Role.BUSINESS_ANALYST, instruction)];
+  return [new RunAgent({ role: Role.BUSINESS_ANALYST, instruction })];
 }
 
 function startPlanning(feature: Feature, instruction: string): Action[] {
   feature.state = State.PLANNING;
-  return [new RunAgent(Role.TECH_LEAD, instruction)];
+  return [new RunAgent({ role: Role.TECH_LEAD, instruction })];
 }
 
 function onPlanDone(feature: Feature, payload: Finished): Action[] {
@@ -908,7 +915,7 @@ function onPlanDone(feature: Feature, payload: Finished): Action[] {
   feature.plan = parsePlan(output);
   if (!humanSignsAt(feature, Gate.PLAN)) return startExecuting(feature);
   feature.state = State.PLAN_GATE;
-  return [new AskHuman(Gate.PLAN, describeForHumans(output), null, output)];
+  return [new AskHuman({ gate: Gate.PLAN, text: describeForHumans(output), editable: output })];
 }
 
 function onPlanApproved(feature: Feature, payload: Payloads["approved"]): Action[] {
@@ -961,7 +968,9 @@ function dispatchReady(feature: Feature): Action[] {
     starting.push(task);
   }
   for (const task of starting) feature.dispatched.add(task.id);
-  return starting.map((task) => new RunAgent(task.role, task.instruction, task.id));
+  return starting.map(
+    ({ role, instruction, id }) => new RunAgent({ role, instruction, taskId: id }),
+  );
 }
 
 function onChangeDone(feature: Feature, payload: Finished, limits: Limits): Action[] {
@@ -979,7 +988,7 @@ function onChangeDone(feature: Feature, payload: Finished, limits: Limits): Acti
     const instruction =
       "The repo's checks failed on your change. Fix the code so they pass; do not" +
       ` weaken, skip or delete a check.\n${checksText(failed)}`;
-    return [new RunAgent(task.role, instruction, taskId)];
+    return [new RunAgent({ role: task.role, instruction, taskId })];
   }
   feature.changes.set(taskId, change);
   return judgeChange(feature, { taskId, change, auto: payload.auto === true }, limits);
@@ -1007,7 +1016,7 @@ function judgeChange(feature: Feature, finished: FinishedChange, limits: Limits)
       ? `the ${feature.flow} flow keeps no change gate`
       : verdict.reason;
   if (passedBy === null || !verdict.pass) {
-    return [new AskHuman(Gate.CHANGE, changeText(change, why), taskId)];
+    return [new AskHuman({ gate: Gate.CHANGE, text: changeText(change, why), taskId })];
   }
   passWithoutHuman(feature, { gate: Gate.CHANGE, taskId, reason: why, passedBy: passedBy });
   const names = results.map((check) => check.name).join(", ");
@@ -1044,7 +1053,8 @@ function onChangeRejected(feature: Feature, payload: Payloads["rejected"]): Acti
   const task = taskOf(feature, taskId);
   feature.changes.delete(taskId);
   feature.checkRounds.delete(taskId);
-  return [new RunAgent(task.role, `Rework. Lead feedback: ${payload.reason}`, taskId, true)];
+  const instruction = `Rework. Lead feedback: ${payload.reason}`;
+  return [new RunAgent({ role: task.role, instruction, taskId, undoFirst: true })];
 }
 
 function onStagingReady(feature: Feature): Action[] {
@@ -1054,7 +1064,8 @@ function onStagingReady(feature: Feature): Action[] {
 
 function review(feature: Feature, role: Role): Action[] {
   feature.state = reviewState(role);
-  return [new RunAgent(role, reviewText(feature, role) + earlierReviewNotes(feature, role))];
+  const instruction = reviewText(feature, role) + earlierReviewNotes(feature, role);
+  return [new RunAgent({ role, instruction })];
 }
 
 interface Blocking {
@@ -1107,7 +1118,8 @@ function raiseBugs(feature: Feature, found: Blocking & { summary: string }): Act
   feature.state = State.BUGS_GATE;
   const head = summary ? `${summary}\n\n` : "";
   const shots = role === Role.QUALITY_ASSURANCE ? shotsOf(feature) : null;
-  return [new AskHuman(Gate.BUGS, head + findingsText(blocking), null, shots)];
+  const text = head + findingsText(blocking);
+  return [new AskHuman({ gate: Gate.BUGS, text, editable: shots })];
 }
 
 function afterReview(feature: Feature, role: Role, limits: Limits): Action[] {
@@ -1144,7 +1156,7 @@ function onBugsRejected(feature: Feature, payload: Payloads["rejected"]): Action
   const instruction =
     `Review again. The human disagrees with these findings: ${payload.reason}\n` +
     `${promptJson(feature.findings)}${earlierReviewNotes(feature, role)}`;
-  return [new RunAgent(role, instruction)];
+  return [new RunAgent({ role, instruction })];
 }
 
 function onDoneApproved(feature: Feature): Action[] {

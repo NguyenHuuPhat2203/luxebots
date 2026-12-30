@@ -49,31 +49,32 @@ test("test_deliver_hands_a_post_that_did_not_arrive_to_failed_and_connect_posts_
     async (): Promise<never> => {
       throw error;
     };
-  await deliver(
-    async (_url: string, text: string) => void sent.push(text),
-    URL,
-    "hi",
-    (why) => said.push(why),
-  );
-  await deliver(failing(new SystemFailureError("Slack answered 404 no_service")), URL, "x", (why) =>
-    said.push(why),
-  );
-  await deliver(failing(new InvalidValueError("not a Slack incoming webhook")), URL, "x", (why) =>
-    said.push(why),
-  );
+  const onFailure = (why: string): void => void said.push(why);
+  await deliver({
+    send: async (_url: string, text: string) => void sent.push(text),
+    url: URL,
+    text: "hi",
+    onFailure,
+  });
+  for (const error of [
+    new SystemFailureError("Slack answered 404 no_service"),
+    new InvalidValueError("not a Slack incoming webhook"),
+  ]) {
+    await deliver({ send: failing(error), url: URL, text: "x", onFailure });
+  }
   assert.deepEqual(sent, ["hi"]);
   assert.deepEqual(said, ["Slack answered 404 no_service", "not a Slack incoming webhook"]);
   await assert.rejects(
-    deliver(failing(new TypeError("bug")), URL, "x", () => {}),
+    deliver({ send: failing(new TypeError("bug")), url: URL, text: "x", onFailure }),
     TypeError,
   );
 
   const posted: [string, string][] = [];
   const send = async (url: string, text: string): Promise<void> => void posted.push([url, text]);
-  assert.equal(await connect(send, URL, "hello"), URL);
+  assert.equal(await connect({ send, url: URL, hello: "hello" }), URL);
   assert.deepEqual(posted, [[URL, "hello"]]);
   for (const other of ["https://example.com/hook", "", "http://hooks.slack.com/services/T0/B0/X"]) {
-    await assert.rejects(connect(send, other, "hello"), InvalidValueError, other);
+    await assert.rejects(connect({ send, url: other, hello: "hello" }), InvalidValueError, other);
   }
   assert.equal(posted.length, 1);
 });

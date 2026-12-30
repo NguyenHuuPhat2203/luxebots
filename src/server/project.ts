@@ -24,7 +24,7 @@ import type { Seat } from "../chat/seats.ts";
 import { Steering } from "../chat/steering.ts";
 import type { TurnEnding } from "../chat/turns.ts";
 import { Watchdog } from "../chat/watchdog.ts";
-import { type Attachment, PDF, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
+import { type Attachment, PDF, type Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
 import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { homeDir, memoryDir, projectDir } from "../core/home.ts";
@@ -436,7 +436,7 @@ function deletionRefusal(project: Project, chat: string): string | null {
   }
   if (
     orch.flowsOn &&
-    project.links.features(chat).some((featureId) => isOpen(orch.feature(featureId)))
+    project.links.featuresOf(chat).some((featureId) => isOpen(orch.feature(featureId)))
   ) {
     return "the team is still at work on this task: cancel its feature first";
   }
@@ -582,7 +582,7 @@ function openProjectBase(repo: string, provider: Brain, place: ProjectDisk): Bas
     canvas: new Canvas({
       dir: path.join(place.dir, "canvas"),
       shots: place.shots,
-      chatOf: (featureId: string) => links.chat(featureId),
+      chatOf: (featureId: string) => links.chatOf(featureId),
     }),
     memory: memoryOf(repo, place),
     journal: new NotesJournal(memoryDir(repo), path.join(place.dir, "notes-journal.ndjson")),
@@ -598,13 +598,13 @@ function orchestratorOf(base: Base, shared: Shared): Orchestrator {
     base.brain,
     base.sessions,
     channels,
-    Object.fromEntries(Object.values(Role).map((role) => [role, base.repo])),
+    base.repo,
     {
       shots: base.place.shots,
       onTrace: (featureId: string, role: Role, event: TraceEvent, task: string | null) =>
         channels.trace(featureId, role, event, task),
       onState: (feature: Feature, event: FeatureEvent) =>
-        channels.state(feature, event, links.chat(feature.id)),
+        channels.state(feature, event, links.chatOf(feature.id)),
       companyServer: base.place.remote,
       settings: base.settings,
       slots: shared.slots,

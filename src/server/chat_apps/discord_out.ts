@@ -63,17 +63,17 @@ export class DiscordOut implements LiveMessagePort<LiveDiscordMessage> {
 
   async post(chat: string, content: string, components?: Json[]): Promise<{ id: string }> {
     return (await this.host.api().call("POST", `/channels/${this.channel(chat)}/messages`, {
-      content,
-      allowed_mentions: NO_MENTION,
-      ...(components ? { components } : {}),
+      body: {
+        content,
+        allowed_mentions: NO_MENTION,
+        ...(components ? { components } : {}),
+      },
     })) as { id: string };
   }
 
   edit(chat: string, id: string, content: string, components: Json[]): Promise<Json | undefined> {
     return this.host.api().call("PATCH", `/channels/${this.channel(chat)}/messages/${id}`, {
-      content,
-      allowed_mentions: NO_MENTION,
-      components,
+      body: { content, allowed_mentions: NO_MENTION, components },
     });
   }
 

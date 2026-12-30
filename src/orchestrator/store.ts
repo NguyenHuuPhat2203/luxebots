@@ -40,13 +40,17 @@ export class FeatureChats {
     }
   }
 
-  touch(chat: string, featureId: string, editor: boolean): void {
+  touch(chat: string, featureId: string, { editor }: { editor: boolean }): void {
     this.byFeature.delete(featureId);
     this.byFeature.set(featureId, { chat, editor });
     this.save();
   }
 
-  web(featureId: string): void {
+  forget(featureId: string): void {
+    if (this.byFeature.delete(featureId)) this.save();
+  }
+
+  decidedOnWeb(featureId: string): void {
     const link = this.byFeature.get(featureId);
     if (link) {
       link.editor = false;
@@ -54,15 +58,15 @@ export class FeatureChats {
     }
   }
 
-  features(chat: string): string[] {
+  featuresOf(chat: string): string[] {
     return this.latestFirst().filter((featureId) => this.byFeature.get(featureId)?.chat === chat);
   }
 
-  chat(featureId: string): string | null {
+  chatOf(featureId: string): string | null {
     return this.byFeature.get(featureId)?.chat ?? null;
   }
 
-  editor(featureId: string): string | null {
+  editorOf(featureId: string): string | null {
     const link = this.byFeature.get(featureId);
     return link?.editor ? link.chat : null;
   }
@@ -84,10 +88,17 @@ const SCHEMA =
   " at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));" +
   "CREATE INDEX IF NOT EXISTS events_feature ON events(feature_id, id)";
 
-interface Version {
-  count: number;
-  lastId: number;
+export interface Version {
+  readonly count: number;
+  readonly lastId: number;
 }
+
+export interface FeatureSpan {
+  readonly firstAt: number;
+  readonly lastAt: number;
+}
+
+const NO_VERSION: Version = { count: 0, lastId: 0 };
 
 interface Statements {
   readonly append: StatementSync;
@@ -156,16 +167,18 @@ export class EventStore {
     return [...this.versions.keys()];
   }
 
-  mark(featureId: string): [number, number] {
-    const version = this.versions.get(featureId);
-    return version ? [version.count, version.lastId] : [0, 0];
+  version(featureId: string): Version {
+    return this.versions.get(featureId) ?? NO_VERSION;
   }
 
-  spans(): Map<string, [number, number]> {
+  spans(): Map<string, FeatureSpan> {
     return new Map(
       this.statements.spans
         .all()
-        .map((row) => [textColumn(row, "featureId"), [Number(row.firstAt), Number(row.lastAt)]]),
+        .map((row) => [
+          textColumn(row, "featureId"),
+          { firstAt: Number(row.firstAt), lastAt: Number(row.lastAt) },
+        ]),
     );
   }
 

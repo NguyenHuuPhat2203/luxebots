@@ -1,5 +1,5 @@
 import type { GitConfig, Resolved } from "../core/git_config.ts";
-import type { HostComment } from "../integrations/git_host.ts";
+import type { HostComment } from "../integrations/git_contract.ts";
 import { PROVIDERS } from "../integrations/git_host.ts";
 import { isAbort, Lock } from "../std/aio.ts";
 import { errorText, readJson, writeJson } from "../std/compat.ts";

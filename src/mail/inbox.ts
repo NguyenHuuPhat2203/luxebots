@@ -676,9 +676,13 @@ export class Inbox {
   private async slackNote(text: string): Promise<void> {
     const webhook: string | null = this.secrets.get(SLACK_WEBHOOK_SECRET);
     if (webhook === null) return;
-    await slack.deliver(this.post, webhook, text, (why) =>
-      this.notify(`inbox: the digest did not reach Slack: ${why}`),
-    );
+    await slack.deliver({
+      send: this.post,
+      url: webhook,
+      text,
+      onFailure: (why: string): void =>
+        this.notify(`inbox: the digest did not reach Slack: ${why}`),
+    });
   }
 
   async round(): Promise<void> {
@@ -780,11 +784,11 @@ export class Inbox {
       return;
     }
     const when: string = `daily digest (${this.config.digestAt})`;
-    const checked: string = await slack.connect(
-      this.post,
+    const checked: string = await slack.connect({
+      send: this.post,
       url,
-      `luxebots: the inbox's ${when} comes here.`,
-    );
+      hello: `luxebots: the inbox's ${when} comes here.`,
+    });
     this.secrets.set(SLACK_WEBHOOK_SECRET, checked, { verified: true });
   }
 }

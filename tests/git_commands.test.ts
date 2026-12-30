@@ -9,7 +9,8 @@ import { TOKEN_PREFIXES } from "../src/core/flow.ts";
 import { GitConfig } from "../src/core/git_config.ts";
 import { Users } from "../src/core/users.ts";
 import type { AreaReply, FeatureSummary, GitStatus } from "../src/core/wire.ts";
-import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
+import { FakeGitHost } from "../src/integrations/fake_git_host.ts";
+import { GitHostError } from "../src/integrations/git_contract.ts";
 import { secretRefusal } from "../src/server/commands/table.ts";
 import {
   companyApp,

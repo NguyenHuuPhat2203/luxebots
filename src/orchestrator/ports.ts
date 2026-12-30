@@ -16,9 +16,20 @@ export abstract class Humans {
   job(_channel: string, _job: JobUpdate): void {}
 }
 
+export interface AskedGate {
+  readonly featureId: string;
+  readonly gate: Gate;
+  readonly taskId: string | null;
+}
+
+export interface Notice {
+  readonly channel: string;
+  readonly text: string;
+}
+
 export class FakeHumans extends Humans {
-  readonly asked: [string, Gate, string | null][] = [];
-  readonly notices: [string, string][] = [];
+  readonly asked: AskedGate[] = [];
+  readonly notices: Notice[] = [];
   readonly texts: string[] = [];
 
   override async ask(
@@ -28,11 +39,11 @@ export class FakeHumans extends Humans {
     taskId: string | null,
     _data: Json | null = null,
   ): Promise<void> {
-    this.asked.push([featureId, gate, taskId]);
+    this.asked.push({ featureId, gate, taskId });
     this.texts.push(text);
   }
 
   override async notify(channel: string, text: string): Promise<void> {
-    this.notices.push([channel, text]);
+    this.notices.push({ channel, text });
   }
 }

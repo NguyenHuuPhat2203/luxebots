@@ -1,14 +1,13 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Role } from "../core/domain.ts";
 import { projectDir } from "../core/home.ts";
 import { errorText, isSystemFailure, relativeTo, resolveReal } from "../std/compat.ts";
-import { PATH, record } from "./record.ts";
+import { record, recordPath } from "./record.ts";
 import { FEATURE_ID } from "./ship.ts";
 import type { Feature, Limits } from "./state.ts";
 
 export interface FinishDependencies {
-  repos: Partial<Record<Role, string>>;
+  repo: string | null;
   limits: Limits;
   isCompanyServer: boolean;
   notify: (featureId: string, text: string) => Promise<void>;
@@ -22,17 +21,17 @@ export class Finish {
   }
 
   dropUndo(featureId: string): void {
-    for (const root of new Set(Object.values(this.dependencies.repos))) {
-      rmSync(path.join(projectDir(root), "undo", featureId), { recursive: true, force: true });
-    }
+    const { repo } = this.dependencies;
+    if (repo === null) return;
+    rmSync(path.join(projectDir(repo), "undo", featureId), { recursive: true, force: true });
   }
 
   async writeRecord(feature: Readonly<Feature>, targetRepo?: string): Promise<void> {
-    const { repos, limits, isCompanyServer, notify } = this.dependencies;
-    const repo = targetRepo ?? repos[Role.TECH_LEAD];
-    if (repo === undefined || isCompanyServer) return;
+    const { limits, isCompanyServer, notify } = this.dependencies;
+    const repo = targetRepo ?? this.dependencies.repo;
+    if (repo === null || isCompanyServer) return;
     if (!FEATURE_ID.test(feature.id)) return;
-    const relativePath = PATH.replace("{id}", feature.id);
+    const relativePath = recordPath(feature.id);
     const fullPath = path.join(repo, relativePath);
     if (relativeTo(resolveReal(repo), resolveReal(fullPath)) === null) return;
     try {

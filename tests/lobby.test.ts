@@ -72,7 +72,14 @@ interface LobbyFixture {
 function lobbyIn(repo: string, brain: Developer, deps = lobbyDependencies()): LobbyFixture {
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    null,
+    lobbyDependencies(),
+  );
   const approvals = new Approvals(human);
   const steering = new Steering(human, approvals);
   const lobby = newLobby(orch, brain, sessions, human, { ...deps, cwd: repo, steering, approvals });
@@ -169,13 +176,16 @@ test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () =
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
     await lobby.say("u2: build a login page", { chat: "discord:2", seat: "guest" }).promise;
     assert.deepEqual(human.notices, [
-      ["discord:2", "read-only here: a feature or a gate's answer is for the owner of this bot"],
+      {
+        channel: "discord:2",
+        text: "read-only here: a feature or a gate's answer is for the owner of this bot",
+      },
     ]);
     assert.deepEqual(orch.featureIds(), []);
   }
@@ -203,7 +213,7 @@ test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () =
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const broken = {
@@ -220,7 +230,9 @@ test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () =
       roster,
     });
     await lobby.say("hi", { chat: "web:1" }).promise;
-    assert.deepEqual(human.notices, [["web:1", "legal could not answer: persona unreadable"]]);
+    assert.deepEqual(human.notices, [
+      { channel: "web:1", text: "legal could not answer: persona unreadable" },
+    ]);
   }
   {
     freshHome();
@@ -245,7 +257,7 @@ test("test_a_checks_file_that_is_missing_or_broken_runs_nothing_and_says_why", a
     await orch.waitIdle();
     assert.equal(brain.said, null, "the hook lets it stop: the file is the human's to fix");
     assert.equal(human.notices.length, 1);
-    const [[chat, text]] = human.notices;
+    const [{ channel: chat, text }] = human.notices;
     assert.equal(chat, "web:1");
     assert.match(text, /^checks not run: \.luxebots\/checks\.toml: /);
   }
@@ -261,7 +273,7 @@ test("test_a_checks_file_that_is_missing_or_broken_runs_nothing_and_says_why", a
     await orch.waitIdle();
     assert.equal(brain.said, null, "the hook let it stop, with nothing to fix");
     assert.equal(human.notices.length, 1);
-    assert.match(human.notices[0][1], /^checks not run: \.luxebots\/checks\.toml: /);
+    assert.match(human.notices[0].text, /^checks not run: \.luxebots\/checks\.toml: /);
   }
   {
     freshHome();
@@ -305,7 +317,14 @@ test("test_a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still
   const brain = new Hanging();
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    null,
+    lobbyDependencies(),
+  );
   const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
 
   const first = lobby.say("hang", { chat: "web:1" });
@@ -318,8 +337,8 @@ test("test_a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still
   await other.promise;
   await second.promise;
   assert.deepEqual(
-    human.notices.filter(([c]) => c === "web:1"),
-    [["web:1", "stopped"]],
+    human.notices.filter(({ channel: c }) => c === "web:1"),
+    [{ channel: "web:1", text: "stopped" }],
   );
 
   brain.began = new Latch();
@@ -335,10 +354,10 @@ test("test_a_cancelled_turn_tells_its_chat_stopped_and_the_chats_next_turn_still
   await assert.rejects(third.promise, { name: "AbortError" });
   await orch.waitIdle();
   assert.deepEqual(
-    human.notices.filter(([c]) => c === "web:3"),
+    human.notices.filter(({ channel: c }) => c === "web:3"),
     [
-      ["web:3", "stopped"],
-      ["web:3", "stopped"],
+      { channel: "web:3", text: "stopped" },
+      { channel: "web:3", text: "stopped" },
     ],
   );
   assert.ok(!brain.requests.some((r) => r.instruction === "never"));
@@ -393,7 +412,7 @@ test("test_the_router_is_asked_only_when_its_answer_can_change_where_a_message_g
   const sessions = new InMemorySessionStore();
   const deps = lobbyDependencies();
   deps.settings.setFlows(false);
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, deps);
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, null, deps);
   const approvals = new Approvals(human);
   const steering = new Steering(human, approvals);
   const lobby = newLobby(orch, brain, sessions, human, { ...deps, steering, approvals });

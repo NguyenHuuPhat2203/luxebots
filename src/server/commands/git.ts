@@ -1,6 +1,6 @@
 import type { GitConfig } from "../../core/git_config.ts";
 import type { GitStatus } from "../../core/wire.ts";
-import { isProvider } from "../../integrations/git_host.ts";
+import { isProvider } from "../../integrations/git_contract.ts";
 import type { Orchestrator } from "../../orchestrator/orchestrator.ts";
 import { type Feature, State } from "../../orchestrator/state.ts";
 import {

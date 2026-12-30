@@ -10,6 +10,7 @@ import {
   isOpen,
   State,
 } from "../orchestrator/state.ts";
+import type { FeatureSpan } from "../orchestrator/store.ts";
 import { compareCodePoints, decimals, isoDate } from "../std/compat.ts";
 
 const AUTHOR_OF_GATE: Record<string, string> = { spec: "business-analyst", plan: "tech-lead" };
@@ -227,13 +228,13 @@ function cacheLines(numbers: CacheNumbers | null): string[] {
   return lines;
 }
 
-type Spans = ReadonlyMap<string, [number, number]>;
+type Spans = ReadonlyMap<string, FeatureSpan>;
 
 function deployedMeans(deployed: Feature[], spans: Spans): Scorecard["deployedMeans"] {
   if (deployed.length === 0) return null;
   const secondsTaken = (feature: Feature): number => {
-    const [first, last] = spans.get(feature.id) ?? [0, 0];
-    return last - first;
+    const span = spans.get(feature.id);
+    return span ? span.lastAt - span.firstAt : 0;
   };
   return {
     costUsd: sum(deployed.map((feature) => feature.costUsd)) / deployed.length,
@@ -278,7 +279,7 @@ function signedFirstPct(features: Feature[]): number | null {
 }
 
 function featureWeeks(features: Feature[], spans: Spans): Scorecard["weeks"] {
-  const startedAt = (feature: Feature): number => (spans.get(feature.id) ?? [0, 0])[0];
+  const startedAt = (feature: Feature): number => spans.get(feature.id)?.firstAt ?? 0;
   return latestWeeks(features, startedAt).map(({ week, items }) => ({
     week,
     started: items.length,

@@ -60,7 +60,7 @@ function isRedoUnderAskOnly({ host, call, approved }: SlipCommand, key: string):
   return (
     !approved &&
     call.kit?.lendsNoWriters === true &&
-    !host.orch.remote &&
+    !host.orch.companyServer &&
     kindOf(host, call.chat, key) === "change"
   );
 }
@@ -74,7 +74,7 @@ async function answerSlipByKey(command: SlipCommand, key: string): Promise<boole
 async function answerGate(command: SlipCommand): Promise<boolean> {
   const { host, call, first, isNamed, waiting } = command;
   const { orch } = host;
-  if (call.kit?.lendsNoWriters && !orch.remote) return refuse(call.say, ASK_ONLY);
+  if (call.kit?.lendsNoWriters && !orch.companyServer) return refuse(call.say, ASK_ONLY);
   const onlyWaiting = waiting.length === 1 ? waiting[0] : "";
   const featureId = isNamed ? first : onlyWaiting;
   if (!featureId) {
@@ -86,7 +86,7 @@ async function answerGate(command: SlipCommand): Promise<boolean> {
   if (!orch.flowsOn) return refuse(call.say, FLOWS_OFF);
   const gate = waitingGate(orch.feature(featureId));
   if (gate === null) return refuse(call.say, `feature ${featureId} is not waiting at a gate`);
-  const [name, taskId] = gate;
+  const { gate: name, taskId } = gate;
   const result = await answer(host, featureId, gateKey(name, taskId), slipAnswer(command));
   return replyWithResult(result, call.say, featureId);
 }

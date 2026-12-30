@@ -66,7 +66,7 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
     assert.ok(done.text.includes("- clicking the bell lists three tabs (tabs.png)"));
     const yourself = done.text.split("Check these yourself")[1];
     assert.ok(yourself.includes("the bell looks like a bell") && !yourself.includes("three tabs"));
-    assert.deepEqual(done.data, {
+    assert.deepEqual(done.editable, {
       feature: "F1",
       shots: [
         { name: "tabs.png", note: "clicking the bell lists three tabs" },
@@ -114,7 +114,7 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
         brain,
         new InMemorySessionStore(),
         human,
-        Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
+        repo,
         { ...lobbyDependencies(), shots: path.join(repo, "shots") },
       );
 
@@ -149,7 +149,7 @@ test("test_qa_shows_what_it_saw_in_the_app_at_the_done_gate_and_is_believed_only
     );
     assert.ok(!brain.requests[1].instruction.includes("QA opens it"));
     assert.ok(
-      human.notices.some(([, n]) =>
+      human.notices.some(({ text: n }) =>
         n.includes("QA reads only, the app was not started: not found"),
       ),
     );

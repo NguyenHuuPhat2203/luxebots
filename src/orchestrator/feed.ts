@@ -1,5 +1,6 @@
 import type { HarnessMemory, Memory } from "../memory/index.ts";
-import { type Decision, DecisionSource, type Feature, featureTitle, Gate } from "./state.ts";
+import { featureTitle } from "./slips.ts";
+import { type Decision, DecisionSource, type Feature, Gate } from "./state.ts";
 
 export interface FedSoFar {
   decisionCount: number;

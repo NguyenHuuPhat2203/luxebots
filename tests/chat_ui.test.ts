@@ -106,7 +106,14 @@ interface LobbyRig {
 function lobbyOf(brain: Hanging, human: FakeChatHumans = new FakeChatHumans()): LobbyRig {
   const turns: Turns = [];
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    null,
+    lobbyDependencies(),
+  );
   const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDependencies(),
     onTurn: (chat: string, running: boolean, ended?: string): void => {
@@ -186,8 +193,8 @@ async function checkStopEndsTheRunningAndTheQueuedTurn(): Promise<void> {
     ["c:1", false, "stopped"],
   ]);
   assert.deepEqual(
-    human.notices.filter(([chat, text]) => chat === "c:1" && text === "stopped"),
-    [["c:1", "stopped"]],
+    human.notices.filter(({ channel: chat, text }) => chat === "c:1" && text === "stopped"),
+    [{ channel: "c:1", text: "stopped" }],
     "one Stop, one line",
   );
   assert.ok(!brain.requests.some((request) => request.instruction === "never"));
@@ -212,7 +219,11 @@ async function checkAFailedTurnEndsFailed(): Promise<void> {
   const { lobby, turns } = lobbyOf(new Hanging(), human);
   await lobby.say("boom", { chat: "c:1" }).promise;
   assert.deepEqual(turns.at(-1), ["c:1", false, "failed"]);
-  assert.ok(human.notices.some(([chat, text]) => chat === "c:1" && text.includes("provider down")));
+  assert.ok(
+    human.notices.some(
+      ({ channel: chat, text }) => chat === "c:1" && text.includes("provider down"),
+    ),
+  );
   await lobby.say("fine", { chat: "c:1" }).promise;
   assert.deepEqual(turns.at(-1), ["c:1", false, "done"], "the failure does not leak on");
 }

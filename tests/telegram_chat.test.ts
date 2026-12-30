@@ -6,6 +6,7 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { Secrets } from "../src/core/secrets.ts";
 import type { ChannelMessage } from "../src/core/wire.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
+import type { GateAnswer } from "../src/orchestrator/orchestrator.ts";
 import { FLOWS_OFF } from "../src/orchestrator/orchestrator.ts";
 import { State } from "../src/orchestrator/state.ts";
 import type { Hub } from "../src/server/chat_apps/hub.ts";
@@ -151,9 +152,9 @@ test("test_the_bot_polls_and_answers_while_the_server_runs_and_stopping_does_not
     const project = repoProject(directory, new FakeBrain());
     const [telegram, bot] = bridge(directory, project, [ME]);
     const call = bot.call.bind(bot);
-    bot.call = async (method: string, wait?: number, params?: Json): Promise<Json> => {
+    bot.call = async (method: string, params?: Json): Promise<Json> => {
       if (method === "getUpdates") throw new SystemFailureError("Telegram unreachable: offline");
-      return call(method, wait, params);
+      return call(method, params);
     };
     const stop = new AbortController();
     const server: Promise<void> = telegram.run(stop.signal);
@@ -167,8 +168,8 @@ test("test_the_bot_polls_and_answers_while_the_server_runs_and_stopping_does_not
     const [telegram, bot] = bridge(directory, project, [ME]);
     const call = bot.call.bind(bot);
     let isSendStuck = false;
-    bot.call = async (method: string, wait?: number, params?: Json): Promise<Json> => {
-      if (method !== "sendMessage") return call(method, wait, params);
+    bot.call = async (method: string, params?: Json): Promise<Json> => {
+      if (method !== "sendMessage") return call(method, params);
       isSendStuck = true;
       return new Promise<Json>(() => {});
     };
@@ -308,9 +309,9 @@ test("test_a_reject_reason_denies_waiting_calls_is_not_spent_on_a_withdrawn_slip
       featureId: string,
       approved: boolean,
       options?: { reason?: string },
-    ): Promise<string> => {
+    ): Promise<GateAnswer> => {
       order.push([featureId, approved, options?.reason ?? "", asking(project, CHAT).tool]);
-      return "spec rejected";
+      return { gate: "spec", taskId: null, approved };
     }) as typeof project.orch.decide;
     const [telegram, bot] = bridge(dir, project, [ME]);
     const gate: ChannelMessage & { type: "ask" } = {

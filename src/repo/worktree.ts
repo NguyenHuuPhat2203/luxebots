@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { PROVIDERS, type PushAuth, scrubToken } from "../integrations/git_host.ts";
+import { type PushAuth, scrubToken } from "../integrations/git_contract.ts";
+import { PROVIDERS } from "../integrations/git_host.ts";
 import { isAbort } from "../std/aio.ts";
 import { errorText, isDir, isFile, relativeTo, resolveReal, which } from "../std/compat.ts";
 import { runToEnd } from "../std/proc.ts";

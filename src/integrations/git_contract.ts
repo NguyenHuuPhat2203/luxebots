@@ -42,7 +42,7 @@ export class GitHostError extends Error {
 }
 
 export class HostDownError extends GitHostError {
-  override name: string = "HostDown";
+  override name: string = "HostDownError";
 
   override get transient(): boolean {
     return true;

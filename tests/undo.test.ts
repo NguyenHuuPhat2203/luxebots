@@ -9,7 +9,6 @@ import {
   type BrainResult,
   newBrainResult,
   newTraceEvent,
-  Role,
   type TraceListener,
 } from "../src/core/domain.ts";
 import { signals } from "../src/core/flow.ts";
@@ -99,9 +98,6 @@ class Writing extends FakeBrain {
     return super.run(request, trace);
   }
 }
-
-const everyRole = (dir: string): Record<string, string> =>
-  Object.fromEntries(Object.values(Role).map((r) => [r, dir]));
 
 test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_left_and_follows_links", () => {
   {
@@ -261,13 +257,13 @@ test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () =>
     brain,
     new InMemorySessionStore(),
     human,
-    everyRole(tmp),
+    tmp,
     lobbyDependencies(),
   );
 
   await orch.handle(newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }));
   await orch.waitIdle();
-  assert.deepEqual(human.asked.at(-1), ["F", Gate.CHANGE, "api"]);
+  assert.deepEqual(human.asked.at(-1), { featureId: "F", gate: Gate.CHANGE, taskId: "api" });
   assert.ok(existsSync(path.join(tmp, "new.py")));
   await orch.decide("F", false, { reason: "not like this" });
   await orch.waitIdle();
@@ -280,7 +276,7 @@ test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () =>
     ),
   );
   const said = "change (task api) undone: api.py, new.py put back as before the task";
-  assert.ok(human.notices.some((n) => n[0] === "F" && n[1] === said));
+  assert.ok(human.notices.some((n) => n.channel === "F" && n.text === said));
   assert.equal(
     readFileSync(path.join(tmp, "api.py"), "utf-8"),
     "second\n",
@@ -289,7 +285,7 @@ test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () =>
   assert.ok(!existsSync(path.join(tmp, "new.py")));
   assert.deepEqual(
     human.asked.at(-1),
-    ["F", Gate.CHANGE, "api"],
+    { featureId: "F", gate: Gate.CHANGE, taskId: "api" },
     "the rework waits at the gate again",
   );
 });

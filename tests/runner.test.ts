@@ -65,7 +65,7 @@ function runnerOn(
     settings: new Settings(path.join(tmp, "settings.json")),
     memory: null,
     links: new FeatureChats(),
-    repos: { [Role.BUSINESS_ANALYST]: tmp, [Role.SOFTWARE_ENGINEER]: tmp },
+    repo: tmp,
     conductor: new Conductor(),
     limits: newLimits(),
     shots: null,
@@ -105,7 +105,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     const { runner, signal, notes } = runnerOn(brain);
     const event = await runner.run(
       "F",
-      new RunAgent(Role.BUSINESS_ANALYST, "write the spec"),
+      new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "write the spec" }),
       signal,
     );
     assert.equal(event.kind, EventKind.AGENT_FINISHED);
@@ -122,7 +122,11 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
   {
     const brain = new FakeBrain();
     const { runner, signal, notes, slept } = runnerOn(brain);
-    const event = await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+    const event = await runner.run(
+      "F",
+      new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "go" }),
+      signal,
+    );
     assert.deepEqual(slept, [5000, 20000, 60000]);
     assert.equal(notes.length, 3);
     assert.match(
@@ -140,7 +144,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     const { runner, signal, notes, slept } = runnerOn(brain);
     const event = await runner.run(
       "F",
-      new RunAgent(Role.SOFTWARE_ENGINEER, "add x", "api"),
+      new RunAgent({ role: Role.SOFTWARE_ENGINEER, instruction: "add x", taskId: "api" }),
       signal,
     );
     assert.equal(event.kind, EventKind.AGENT_FINISHED);
@@ -156,7 +160,11 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     const { runner, signal, slept, notes } = runnerOn(new FakeBrain(), new Feature("F"), {
       limits,
     });
-    const event = await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+    const event = await runner.run(
+      "F",
+      new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "go" }),
+      signal,
+    );
     assert.deepEqual(slept, [500]);
     assert.ok(notes[0].endsWith("retry 1/1 in 0.5s"));
     assert.equal(event.kind, EventKind.AGENT_FAILED);
@@ -173,7 +181,11 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
   ] as const) {
     const brain = new FakeBrain(failing(0.5), last);
     const { runner, signal } = runnerOn(brain, new Feature("F"), { limits });
-    const event = await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+    const event = await runner.run(
+      "F",
+      new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "go" }),
+      signal,
+    );
     assert.equal(event.kind, kind);
     assert.equal(event.payload.costUsd, 0.75, kind);
   }
@@ -184,7 +196,7 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
   const planning = runnerOn(lead);
   const planned = await planning.runner.run(
     "F",
-    new RunAgent(Role.TECH_LEAD, "plan it"),
+    new RunAgent({ role: Role.TECH_LEAD, instruction: "plan it" }),
     planning.signal,
   );
   assert.equal(planned.kind, EventKind.AGENT_FINISHED);
@@ -210,7 +222,11 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
     { settings },
   );
   const start = (id: string): Promise<unknown> =>
-    picked.runner.run("F", new RunAgent(Role.UI_ENGINEER, "go", id), picked.signal);
+    picked.runner.run(
+      "F",
+      new RunAgent({ role: Role.UI_ENGINEER, instruction: "go", taskId: id }),
+      picked.signal,
+    );
   await start("a");
   await start("b");
   settings.setRoleModel(Role.UI_ENGINEER, "sonnet");
@@ -228,7 +244,11 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
   const pair = new FakeBrain(said("s1"), said("s2"), said("s3"), said("s4"));
   const team = runnerOn(pair, new Feature("F", { plan: parsePlan({ tasks }), lanes }));
   const work = (id: string): Promise<unknown> =>
-    team.runner.run("F", new RunAgent(Role.UI_ENGINEER, "go", id), team.signal);
+    team.runner.run(
+      "F",
+      new RunAgent({ role: Role.UI_ENGINEER, instruction: "go", taskId: id }),
+      team.signal,
+    );
   await Promise.all([work("a"), work("b")]);
   await work("b");
   await work("a");
@@ -239,7 +259,11 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
 
   const costly = new FakeBrain(failing(3), failing(3), failing(3));
   const near = runnerOn(costly, new Feature("F", { costUsd: 5, budget: 10 }));
-  const stopped = await near.runner.run("F", new RunAgent(Role.TECH_LEAD, "go"), near.signal);
+  const stopped = await near.runner.run(
+    "F",
+    new RunAgent({ role: Role.TECH_LEAD, instruction: "go" }),
+    near.signal,
+  );
   assert.equal(stopped.kind, EventKind.AGENT_FAILED);
   assert.deepEqual([costly.requests.length, stopped.payload.costUsd], [2, 6]);
 });
@@ -267,9 +291,17 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a
     const one = runnerOn(new Metered(brain, meter), new Feature("F"), { meter, slots });
     const other = runnerOn(new Metered(brain, meter), new Feature("F"), { meter, slots });
     assert.equal(meter.quota(), null);
-    const first = one.runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "one"), one.signal);
+    const first = one.runner.run(
+      "F",
+      new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "one" }),
+      one.signal,
+    );
     await entered.promise;
-    const queued = other.runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "two"), other.signal);
+    const queued = other.runner.run(
+      "F",
+      new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "two" }),
+      other.signal,
+    );
     await first;
     assert.equal(meter.quota()?.status, "rejected");
     assert.deepEqual(one.slept, []);
@@ -294,7 +326,7 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a
       },
     });
     const runSpec = (): ReturnType<AgentRunner["run"]> =>
-      runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+      runner.run("F", new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "go" }), signal);
     await runSpec();
     assert.deepEqual(notes, []);
     assert.equal((await runSpec()).kind, EventKind.AGENT_FINISHED);
@@ -321,7 +353,7 @@ test("test_the_quota_wait_sleeps_until_the_window_resets_for_every_project_and_a
       journal,
     });
     const runSpec = (): ReturnType<AgentRunner["run"]> =>
-      runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+      runner.run("F", new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "go" }), signal);
     assert.equal((await runSpec()).kind, EventKind.AGENT_FINISHED);
     assert.deepEqual(syncedBy, ["business-analyst · feature F"]);
     assert.deepEqual(notes, []);
@@ -355,7 +387,11 @@ test("test_a_change_that_edits_the_checks_file_keeps_its_gate_and_a_said_fact_ma
     const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", "0"]);
     const declared = `auto_approve_change = true\n[checks.tests]\nrun = ${argv}\n`;
     writeFileSync(path.join(repo, CHECKS_FILE), declared, "utf-8");
-    const action = new RunAgent(Role.SOFTWARE_ENGINEER, "edit", "api");
+    const action = new RunAgent({
+      role: Role.SOFTWARE_ENGINEER,
+      instruction: "edit",
+      taskId: "api",
+    });
     const event = await runner.run("F", action, signal);
     const out = event.payload.output as { checks: { name: string; ok: boolean | null }[] };
     assert.deepEqual(
@@ -389,7 +425,7 @@ test("test_a_change_that_edits_the_checks_file_keeps_its_gate_and_a_said_fact_ma
     const brain = new FakeBrain(result(SPEC));
     const memory = new Memory(path.join(temporaryFolder(), "memory.db"), null);
     const { runner, signal } = runnerOn(brain, feature, { memory });
-    await runner.run("F", new RunAgent(Role.BUSINESS_ANALYST, "go"), signal);
+    await runner.run("F", new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "go" }), signal);
     const remember = brain.requests[0].functions.find((f) => f.name === "remember");
     assert.ok(remember);
     const said = (quote: string): string | Promise<string> =>
