@@ -1,94 +1,109 @@
-/** What each column of a data file holds, counted over all of its rows by the app itself: no model reads them. */
-import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import type { ColumnSummary, SummaryBody } from "../core/wire.ts";
 import type { RowSink } from "../std/xlsx.ts";
 import { readAll } from "./tables.ts";
 
-/** A number as data files write one: `-1.5`, `1e6`, `12,480`, `3%`. `1,5` is not one: it may be 1.5 or 15. */
-const NUMBER = /^[-+]?(\d+|\d{1,3}(,\d{3})+)?(\.\d*)?([eE][-+]?\d+)?\s*%?$/;
-const DATE = /^\d{4}-\d\d-\d\d([ T]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[-+]\d\d:?\d\d)?)?$/;
-/** How much of a column's cells must be numbers (or dates) for the rest to be the odd ones. */
-const MOSTLY = 0.9;
-/** The most different values counted, over all columns together and in one. */
-const DIFFERENT = 1_000_000;
-const DIFFERENT_IN_ONE = 100_000;
+const PLAIN_OR_GROUPED_NUMBER: RegExp =
+  /^[-+]?(\d+|\d{1,3}(,\d{3})+)?(\.\d*)?([eE][-+]?\d+)?\s*%?$/;
+const ISO_DATE: RegExp = /^\d{4}-\d\d-\d\d([ T]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[-+]\d\d:?\d\d)?)?$/;
+const TYPED_SHARE: number = 0.9;
+const MAX_DISTINCT_TOTAL: number = 1_000_000;
+const MAX_DISTINCT_PER_COLUMN: number = 100_000;
+const MAX_TOP_CHARS: number = 200;
+const MAX_CACHED_SUMMARIES: number = 20;
 
 const numberIn = (text: string): number | null =>
-  /\d/.test(text) && NUMBER.test(text) ? Number(text.replace(/,|\s*%$/g, "")) : null;
+  /\d/.test(text) && PLAIN_OR_GROUPED_NUMBER.test(text)
+    ? Number(text.replace(/,|\s*%$/g, ""))
+    : null;
 
-/** The lowest and the highest of what it is handed, with the text each was written as. */
-class Range<T extends number | string> {
-  count = 0;
-  low: { v: T; text: string } | null = null;
-  high: { v: T; text: string } | null = null;
+interface Extreme<T> {
+  readonly value: T;
+  readonly text: string;
+}
 
-  add(v: T, text: string): void {
+class ValueRange<T extends number | string> {
+  count: number = 0;
+  lowest: Extreme<T> | null = null;
+  highest: Extreme<T> | null = null;
+
+  add(value: T, text: string): void {
     this.count++;
-    if (this.low === null || v < this.low.v) this.low = { v, text };
-    if (this.high === null || v > this.high.v) this.high = { v, text };
+    if (this.lowest === null || value < this.lowest.value) this.lowest = { value, text };
+    if (this.highest === null || value > this.highest.value) this.highest = { value, text };
   }
 }
 
-class Column {
-  filled = 0;
-  private readonly most: number;
-  private readonly seen = new Map<string, number>();
-  private over = false;
-  private readonly numbers = new Range<number>();
-  private readonly dates = new Range<string>();
+class ColumnTally {
+  private filled: number = 0;
+  private readonly maxDistinct: number;
+  private readonly seen: Map<string, number> = new Map();
+  private isOverDistinct: boolean = false;
+  private readonly numbers: ValueRange<number> = new ValueRange();
+  private readonly dates: ValueRange<string> = new ValueRange();
 
-  constructor(most: number) {
-    this.most = most;
+  constructor(maxDistinct: number) {
+    this.maxDistinct = maxDistinct;
   }
 
   add(raw: string): void {
-    const text = raw.trim();
+    const text: string = raw.trim();
     if (text === "") return;
     this.filled++;
-    const had = this.seen.get(text);
-    if (had !== undefined) this.seen.set(text, had + 1);
-    else if (this.seen.size < this.most) this.seen.set(text, 1);
-    else this.over = true;
-    const n = numberIn(text);
-    if (n !== null) this.numbers.add(n, text);
-    else if (DATE.test(text)) this.dates.add(text, text);
+    this.countDistinct(text);
+    const parsed: number | null = numberIn(text);
+    if (parsed !== null) this.numbers.add(parsed, text);
+    else if (ISO_DATE.test(text)) this.dates.add(text, text);
+  }
+
+  private countDistinct(text: string): void {
+    const times: number | undefined = this.seen.get(text);
+    if (times !== undefined) this.seen.set(text, times + 1);
+    else if (this.seen.size < this.maxDistinct) this.seen.set(text, 1);
+    else this.isOverDistinct = true;
+  }
+
+  private kind(): ColumnSummary["kind"] {
+    if (this.filled === 0) return "empty";
+    if (this.numbers.count >= this.filled * TYPED_SHARE) return "number";
+    return this.dates.count >= this.filled * TYPED_SHARE ? "date" : "text";
+  }
+
+  private mostCommon(): string {
+    let top: string = "";
+    let most: number = 1;
+    for (const [text, times] of this.seen) {
+      if (times > most) {
+        top = text;
+        most = times;
+      }
+    }
+    return top.slice(0, MAX_TOP_CHARS);
   }
 
   view(rows: number): ColumnSummary {
-    const { filled, numbers, dates } = this;
-    const kind =
-      filled === 0
-        ? "empty"
-        : numbers.count >= filled * MOSTLY
-          ? "number"
-          : dates.count >= filled * MOSTLY
-            ? "date"
-            : "text";
-    const range = kind === "number" ? numbers : kind === "date" ? dates : null;
-    let top = "";
-    let times = 0;
-    if (kind === "text" && !this.over)
-      for (const [text, n] of this.seen) if (n > times) [top, times] = [text, n];
+    const kind: ColumnSummary["kind"] = this.kind();
+    const ranges: Partial<Record<ColumnSummary["kind"], ValueRange<number> | ValueRange<string>>> =
+      { number: this.numbers, date: this.dates };
+    const range = ranges[kind];
     return {
       kind,
-      empty: rows - filled,
-      odd: range === null ? 0 : filled - range.count,
+      empty: rows - this.filled,
+      odd: range === undefined ? 0 : this.filled - range.count,
       distinct: this.seen.size,
-      more: this.over,
-      low: range?.low?.text ?? "",
-      high: range?.high?.text ?? "",
-      // a column whose values are all different has no most common one
-      top: times > 1 ? top.slice(0, 200) : "",
+      more: this.isOverDistinct,
+      low: range?.lowest?.text ?? "",
+      high: range?.highest?.text ?? "",
+      top: kind === "text" && !this.isOverDistinct ? this.mostCommon() : "",
     };
   }
 }
 
-/** Takes a table's rows one by one, the columns' names first; `signal` ends the reading, from inside it. */
-class Summary implements RowSink {
+class TableSummary implements RowSink {
   private readonly signal: AbortSignal;
-  private columns: Column[] | null = null;
-  private rows = 0;
-  private most = 0;
+  private columns: ColumnTally[] | null = null;
+  private rows: number = 0;
+  private maxDistinct: number = 0;
 
   constructor(signal: AbortSignal) {
     this.signal = signal;
@@ -101,13 +116,16 @@ class Summary implements RowSink {
   add(row: string[]): void {
     this.signal.throwIfAborted();
     if (this.columns === null) {
-      this.most = Math.min(DIFFERENT_IN_ONE, Math.floor(DIFFERENT / Math.max(row.length, 1)));
-      this.columns = row.map(() => new Column(this.most));
+      this.maxDistinct = Math.min(
+        MAX_DISTINCT_PER_COLUMN,
+        Math.floor(MAX_DISTINCT_TOTAL / Math.max(row.length, 1)),
+      );
+      this.columns = row.map(() => new ColumnTally(this.maxDistinct));
       return;
     }
     this.rows++;
     for (let i = 0; i < row.length; i++) {
-      this.columns[i] ??= new Column(this.most); // past the last name
+      this.columns[i] ??= new ColumnTally(this.maxDistinct);
       this.columns[i].add(row[i]);
     }
   }
@@ -115,32 +133,38 @@ class Summary implements RowSink {
   pass(): void {}
 
   view(): SummaryBody {
-    return { rows: this.rows, columns: (this.columns ?? []).map((c) => c.view(this.rows)) };
+    return {
+      rows: this.rows,
+      columns: (this.columns ?? []).map((column) => column.view(this.rows)),
+    };
   }
 }
 
-/** The last ones worked out, by file, sheet, size and date: a tab picked again is not read again. */
-const known = new Map<string, SummaryBody>();
-const KEPT = 20;
+const summaries: Map<string, SummaryBody> = new Map();
 
-/**
- * What the columns of the table in the file `at` hold (`sheet` as `readTable` takes it). A string says why it is not known.
- * `signal`: nobody waits for it any more.
- */
+function remember(key: string, body: SummaryBody): void {
+  summaries.delete(key);
+  summaries.set(key, body);
+  const oldest: string | undefined = summaries.keys().next().value;
+  if (summaries.size > MAX_CACHED_SUMMARIES && oldest !== undefined) summaries.delete(oldest);
+}
+
 export async function summaryOf(
-  at: string,
+  file: string,
   sheet: string,
   signal: AbortSignal,
 ): Promise<SummaryBody | string> {
-  const { size, mtimeMs } = statSync(at);
-  const key = `${at}|${sheet}|${size}|${mtimeMs}`;
-  const had = known.get(key);
-  if (had) return had;
-  const summary = new Summary(signal);
-  const why = await readAll(at, summary, sheet);
-  if (why !== null) return why;
-  const body = summary.view();
-  known.set(key, body);
-  if (known.size > KEPT) known.delete(known.keys().next().value as string);
+  const { size, mtimeMs } = await stat(file);
+  const key: string = `${file}|${sheet}|${size}|${mtimeMs}`;
+  const cached: SummaryBody | undefined = summaries.get(key);
+  if (cached) {
+    remember(key, cached);
+    return cached;
+  }
+  const summary: TableSummary = new TableSummary(signal);
+  const refusal: string | null = await readAll(file, summary, sheet);
+  if (refusal !== null) return refusal;
+  const body: SummaryBody = summary.view();
+  remember(key, body);
   return body;
 }
