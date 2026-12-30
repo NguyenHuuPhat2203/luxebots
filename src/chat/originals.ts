@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants, createReadStream, type Stats } from "node:fs";
-import { copyFile, mkdir, readFile, rm, stat } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { dataFiles } from "../repo/repo.ts";
 import { Lock } from "../std/aio.ts";
@@ -58,9 +58,7 @@ async function hashOf(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
-function isWrittenAfter(state: FileState, startedAtMs: number): boolean {
-  return Math.floor(state.at) > startedAtMs;
-}
+const TURN_START_MARKER: string = "turn-start";
 
 export class Originals {
   private readonly folder: string;
@@ -103,7 +101,7 @@ export class Originals {
   }
 
   private async startTurn(): Promise<DataTurn> {
-    const turn: TurnStart = { since: Date.now() };
+    const turn: TurnStart = { since: await this.fileClockNow() };
     const mine = new Set<string>();
     this.turns.add(turn);
     let bare: string[];
@@ -139,6 +137,13 @@ export class Originals {
     };
   }
 
+  private async fileClockNow(): Promise<number> {
+    await mkdir(this.folder, { recursive: true });
+    const marker: string = path.join(this.folder, TURN_START_MARKER);
+    await writeFile(marker, String(Date.now()));
+    return (await stat(marker)).mtimeMs;
+  }
+
   private commandOver(mine: Set<string>, commandId: string): void {
     mine.delete(commandId);
     this.running.delete(commandId);
@@ -155,7 +160,7 @@ export class Originals {
     for (const file of await dataFiles(this.root)) {
       if (made.has(file) || Object.hasOwn(this.index.files, file)) continue;
       const now: FileState = await this.stateOf(file);
-      if (isWrittenAfter(now, oldestTurnStart)) made.add(file);
+      if (now.at > oldestTurnStart) made.add(file);
       else if (!(await this.renew(file, now))) bare.push(file);
     }
     this.index.made = [...made];
