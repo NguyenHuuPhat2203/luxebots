@@ -1,4 +1,3 @@
-/* A PDF to read and to ask about. The page is paper in both themes. What the mouse takes gets a clear layer, without a colour. */
 .pdf { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
 .pdf-at { display: flex; align-items: center; gap: 8px; margin-right: 8px; color: var(--muted); font-size: var(--t-label); white-space: nowrap; }
 .pdf-at input { width: 52px; height: 34px; padding: 0 8px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -15,7 +14,6 @@
 .pdf-all.on-part { cursor: pointer; }
 .pdf-picture, .pdf-picture canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .pdf-page > i { position: absolute; pointer-events: none; border-radius: 3px; }
-/* one layer, one opacity: where two lines touch it is not darker */
 .pdf-tint { position: absolute; inset: 0; pointer-events: none; }
 .pdf-tint i { position: absolute; border-radius: 3px; background: #000; }
 .pdf-tint.over { opacity: .13; }
@@ -31,7 +29,6 @@
 .pdf-link, button.pdf-link { position: absolute; z-index: 2; height: auto; min-width: 0; padding: 0; border-radius: 2px; background: none; }
 @media (hover: hover) { .pdf-link:hover, button.pdf-link:hover:not(:disabled) { background: rgba(30,90,200,.16); } }
 
-/* pdf.js puts each run of words here, unseen, over its picture (as its own pdf_viewer.css does) */
 .pdf .textLayer { position: absolute; inset: 0; z-index: 1; overflow: clip; line-height: 1; letter-spacing: normal; word-spacing: normal; text-align: initial; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
 .pdf .textLayer :is(span, br) { position: absolute; color: transparent; white-space: pre; transform-origin: 0 0; pointer-events: none; }
 .pdf .textLayer > :not(.markedContent), .pdf .textLayer .markedContent span:not(.markedContent) { --font-height: 0; --scale-x: 1; --rotate: 0deg; font-size: calc(var(--text-scale-factor) * var(--font-height)); transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }

@@ -1,5 +1,3 @@
-/* tool blocks: a card per call (a plain line and a tree for the light ones), a dot for its state, the card's left edge in
-   the state's colour. No gold (that is the human side), no bold: the gate slip is the one bold element. */
 .blk-wrap { margin: var(--s-2) 0; min-width: 0; }
 .blk { --bc: color-mix(in srgb, var(--success) 45%, var(--border2)); min-width: 0; color: var(--muted); font: var(--t-mono)/1.45 var(--mono); }
 .blk:not(.plain) { overflow: hidden; border: 1px solid var(--border); border-left: 2px solid var(--bc); border-radius: var(--r-sm); background: var(--wash, var(--surface)); }
@@ -11,14 +9,12 @@
 .blk .muted { color: var(--muted); }
 .blk-dim { color: var(--dim); }
 
-/* a card: its head (dot, label), sections on a rule, a foot in the dim colour */
 .blk-head { display: flex; align-items: center; gap: var(--s-2); min-width: 0; padding: 5px var(--s-3); color: var(--fg); }
 .blk-head-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .blk-body { padding: 0 var(--s-3) 6px calc(var(--s-3) + 7px + var(--s-2)); }
 .blk-sec { padding: 3px var(--s-3) 2px calc(var(--s-3) + 7px + var(--s-2)); border-top: 1px solid var(--border); color: var(--dim); font: var(--t-meta)/1.4 var(--sans); }
 .blk-foot { padding: 3px var(--s-3); border-top: 1px solid var(--border); color: var(--dim); font-size: var(--t-meta); }
 
-/* the state's dot; a turning ring while it runs */
 .gl { display: inline-block; flex: none; width: 7px; height: 7px; margin: 0 1px; border-radius: 50%; background: var(--dim); vertical-align: 1px; }
 .gl.done { background: var(--success); }
 .gl.failed { background: var(--danger); }
@@ -29,7 +25,6 @@
 @keyframes gl-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .gl.running { animation: none; border-right-color: var(--fg); } }
 
-/* rows */
 .ln { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ln.cmd { color: var(--fg); }
 .ln.cmd .sym { color: var(--muted); }
@@ -45,7 +40,6 @@
 .gut { flex: none; text-align: right; color: var(--dim); user-select: none; }
 .code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); }
 
-/* no card: a status line, then a tree */
 .plain-head { color: var(--fg); overflow-wrap: anywhere; }
 .tree { display: flex; }
 .tree .lead { flex: none; white-space: pre; color: var(--dim); }
@@ -53,7 +47,6 @@
 .group .tree { padding-left: 3ch; }
 .group-code { margin: 0 0 var(--s-1) 3ch; padding-left: 1ch; border-left: 1px solid var(--border); }
 
-/* the cut mark and the buttons that look like text */
 .blk .more, .blk .more:hover:not(:disabled), .blk .more:active:not(:disabled),
 .blk .row-toggle, .blk .row-toggle:hover:not(:disabled), .blk .row-toggle:active:not(:disabled) { height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; transform: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .blk .more { display: block; color: var(--dim); }
@@ -63,17 +56,14 @@
 .blk .row-toggle.params { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .blk .params.open { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* JetBrains Mono would join `|-` into a tee */
 .blk, .thought, .job { font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
 .job { font: var(--t-mono)/1.45 var(--mono); color: var(--muted); }
-/* what a known CLI's output says */
 .job-line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .job-label { color: var(--dim); }
 .job-bar .on { color: var(--muted); }
 .job-bar .off { color: var(--muted); }
 .job-stage { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 
-/* the model's thinking: grey italics while it streams, one folded line after */
 .thought { margin: var(--s-2) 0; color: var(--muted); font: var(--t-label)/1.5 var(--sans); }
 .th-text { padding-left: var(--s-3); border-left: 1px solid var(--border2); color: var(--muted); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
 .thought.live .th-text { color: var(--dim); }
@@ -84,7 +74,6 @@ span.th-head { color: var(--dim); }
 .th-head[aria-expanded=true] .th-arrow { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .th-arrow { transition: none; } }
 
-/* the Task block: a row for each subagent; its tool and its answer sit under the row, its own blocks one level in */
 .trow { margin: 0 0 var(--s-1); }
 .trow-sub { padding-left: 4ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trow-out { padding-left: 4ch; }
@@ -92,6 +81,5 @@ span.th-head { color: var(--dim); }
 .blk .row-toggle.fg { color: var(--fg); }
 .nest { margin: var(--s-1) 0 var(--s-1) 2ch; padding-left: 1ch; border-left: 1px solid var(--border); }
 .nest .blk-wrap { margin: var(--s-1) 0; }
-/* Todo: a done task is struck through and dim, the one in progress is in the main colour */
 .todo.completed { color: var(--dim); text-decoration: line-through; }
 .todo.in_progress { color: var(--fg); }

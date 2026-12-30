@@ -1,14 +1,11 @@
-/* The panes: a tree of splits and groups of tabs, each group a card on the shell. Tabs are pills; the gap between two cards
-   is where they are resized. No gold here: the human's side is marked where the human acts. */
-.panes { --gap: 10px; position: relative; min-width: 0; min-height: 0; display: flex; padding: 0 var(--gap) var(--gap) 0; } /* relative: the sheets sit over it */
+.panes { --gap: 10px; position: relative; min-width: 0; min-height: 0; display: flex; padding: 0 var(--gap) var(--gap) 0; }
 .app:not([data-side]) .panes { padding-left: 0; }
 .psplit { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
 .psplit[data-dir=col] { flex-direction: column; }
-.pcell { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; } /* the share of its split is the inline flex-grow */
+.pcell { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; }
 .psplit[data-dir=row] > .pcell { min-width: 280px; }
 .psplit[data-dir=col] > .pcell { min-height: 120px; }
 
-/* splitters: the gap itself, a short line in it while it is pointed at or held */
 .psep { position: relative; z-index: 2; flex: none; touch-action: none; }
 .psep::before { content: ""; position: absolute; margin: auto; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity var(--m-in) var(--m-ease); }
 .psplit[data-dir=row] > .psep { width: var(--gap); cursor: col-resize; }
@@ -18,7 +15,6 @@
 .psep:hover::before, .psep:focus-visible::before, .psep[data-held]::before { opacity: 1; }
 .psep:focus-visible { outline-offset: -2px; border-radius: 4px; }
 
-/* a group: its tab strip, then the shown pane */
 .pgroup { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
 .ptabs { flex: none; display: flex; align-items: center; gap: var(--s-1); padding: 10px 10px 6px; }
 .ptabs[hidden] { display: none; }
@@ -38,15 +34,11 @@
 @media (hover: none) { .ptab-menu { opacity: 1; } }
 .pbody { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .pslot { flex: 1; min-height: 0; }
-/* the kept pane (Chat): its content is always mounted and laid over the group's empty slot by PaneArea (inline left, top,
-   width, height); above the groups, under the splitters' drop layers and the sheets; hidden and inert while it has no slot */
 .pkeep { position: absolute; z-index: 1; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; visibility: hidden; background: var(--surface); border-radius: calc(var(--r-lg) - 1px); }
 
-/* the tab's menu: over everything, at its ⋯ button */
 .pmenu { position: fixed; z-index: 20; min-width: 188px; display: flex; flex-direction: column; padding: 6px; background: var(--surface-2); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); animation: rise var(--m-out); }
 @media (prefers-reduced-motion: reduce) { .pmenu { animation: none; } }
 
-/* dragging a tab: a layer over the body of every group it can land on, and the zone it would take (neutral) */
 .pdrop { position: absolute; z-index: 3; inset: 0; }
 .pzone { position: absolute; inset: 0; pointer-events: none; background: color-mix(in srgb, var(--fg) 9%, transparent); border: 1px solid var(--border2); }
 .pzone[data-zone=left] { right: 50%; }

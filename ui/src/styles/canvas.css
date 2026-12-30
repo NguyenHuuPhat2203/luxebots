@@ -1,5 +1,3 @@
-/* The Canvas pane: tiles of figures; and one figure in the middle column, with its tools and its notes. A figure sits on white in both themes: charts are drawn
-   for paper. The pins and the notes are the human's: gold. */
 .canvas { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; background: var(--surface); }
 .canvas > .work-none { padding: 24px 14px; }
 .cv-bar { flex: none; display: flex; align-items: center; gap: var(--s-1); padding: 4px 12px 8px; }
@@ -35,7 +33,6 @@
 .cv-stage:focus-visible { outline-offset: -2px; }
 .cv-stage img { position: absolute; max-width: none; background: #fff; user-select: none; }
 .cv-stage[data-pen], .cv-stage[data-pen]:active { cursor: crosshair; }
-/* what can be taken hold of: a clear layer without a colour over the part under the mouse, a little darker over the picked one */
 .cv-over { position: absolute; overflow: visible; user-select: none; pointer-events: none; font: 600 16px "Segoe UI", system-ui, sans-serif; }
 .cv-over [data-part] { pointer-events: auto; cursor: pointer; }
 .cv-over [data-part^=mark] { cursor: move; }
@@ -87,7 +84,6 @@
 .cv-send { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .cv-report { margin-left: auto; }
 
-/* a figure in the chat: the picture as the agent drew it; a click opens it */
 .fig { display: inline-grid; max-width: min(460px, 100%); height: auto; margin: 6px 0; padding: 8px; border-radius: var(--r-md); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); text-align: left; }
 a.fig { color: inherit; text-decoration: none; }
 .fig img { display: block; max-width: 100%; max-height: 300px; margin-bottom: 8px; border-radius: 7px; background: #fff; }
