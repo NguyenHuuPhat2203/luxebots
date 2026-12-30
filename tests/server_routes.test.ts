@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import path from "node:path";
-import { mock, type TestContext, test } from "node:test";
+import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
 import { homeDir } from "../src/core/home.ts";
@@ -102,7 +102,135 @@ async function personalServer(): Promise<PersonalServer> {
   return { project, server };
 }
 
-test("test_a_request_body_that_is_wrong_is_a_400_and_runs_nothing_and_a_hand_edited_plan_or_spec_never_poisons_the_log", async (context: TestContext) => {
+async function aBodyThatIsNotAJsonObjectIsA400AndRunsNothing(): Promise<void> {
+  freshHome();
+  const { project, server } = await personalServer();
+  try {
+    const routes: [string, string][] = [
+      ["POST", "/api/lobby"],
+      ["POST", "/api/project"],
+      ["POST", "/api/session"],
+      ["PUT", "/api/memory/notes.md"],
+      ["POST", "/api/slips/answer"],
+      ["POST", "/api/account"],
+    ];
+    for (const [method, route] of routes) {
+      for (const body of ["{broken", "", "[1]", "null", '"text"', "7"]) {
+        const response = await fetch(server.url + route, {
+          method,
+          headers: { "content-type": "application/json" },
+          body,
+        });
+        assert.equal(response.status, 400, `${method} ${route} ${body}`);
+        const error = ((await response.json()) as { error: string }).error;
+        assert.ok(error.startsWith("the body "), error);
+      }
+    }
+    assert.deepEqual(project.log.load(""), []);
+  } finally {
+    await server.close();
+  }
+}
+
+async function aLobbyRequestWithoutTextIsA400NotTheWordUndefined(): Promise<void> {
+  freshHome();
+  const { project, server } = await personalServer();
+  try {
+    for (const body of [{}, { text: 7 }, { text: null }]) {
+      const response = await fetch(`${server.url}/api/lobby`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 400);
+    }
+    assert.deepEqual(project.log.load(""), []);
+  } finally {
+    await server.close();
+  }
+}
+
+async function aHandEditedPlanWhoseTasksIsNullIsA400NotACrash(): Promise<void> {
+  freshHome();
+  const { server } = await personalServer();
+  try {
+    const files = {
+      id: "a",
+      role: "software-engineer",
+      instruction: "i",
+      dependsOn: [],
+      files: "a.ts",
+    };
+    for (const output of [
+      { tasks: null },
+      { tasks: "x" },
+      { tasks: [null] },
+      { tasks: [files] },
+      {},
+    ]) {
+      const response = await fetch(`${server.url}/api/slips/answer`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ channel: "abc", key: "gate:plan:", approved: true, output }),
+      });
+      assert.equal(response.status, 400, JSON.stringify(output));
+      const error = ((await response.json()) as { error: string }).error;
+      assert.ok(error.startsWith("invalid plan: "), error);
+    }
+  } finally {
+    await server.close();
+  }
+}
+
+async function aHandEditedSpecOfTheWrongTypeIsA400NotAPoisonedLog(): Promise<void> {
+  freshHome();
+  const { server } = await personalServer();
+  try {
+    for (const output of [
+      { acceptanceCriteria: "abc" },
+      { acceptanceCriteria: [{}] },
+      { userStories: 3 },
+      { userStories: [{}] },
+      { questions: {} },
+      { questions: [{ question: "q", options: ["a", "b"], recommended: 5 }] },
+      { questions: [{ question: "q", options: [1], recommended: 0 }] },
+    ]) {
+      const response = await fetch(`${server.url}/api/slips/answer`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ channel: "abc", key: "gate:spec:", approved: true, output }),
+      });
+      assert.equal(response.status, 400, JSON.stringify(output));
+      const error = ((await response.json()) as { error: string }).error;
+      assert.ok(error.startsWith("invalid spec: "), error);
+    }
+  } finally {
+    await server.close();
+  }
+}
+
+async function anOutputThatIsNotAnObjectIsA400AtAnyGate(): Promise<void> {
+  freshHome();
+  const { server } = await personalServer();
+  try {
+    for (const gate of ["spec", "plan", "change"]) {
+      for (const output of [[], [1], "x", 7, true]) {
+        const response = await fetch(`${server.url}/api/slips/answer`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ channel: "abc", key: `gate:${gate}:`, approved: true, output }),
+        });
+        assert.equal(response.status, 400, `${gate} ${JSON.stringify(output)}`);
+        const error = ((await response.json()) as { error: string }).error;
+        assert.equal(error, "output must be an object");
+      }
+    }
+  } finally {
+    await server.close();
+  }
+}
+
+test("test_a_request_body_that_is_wrong_is_a_400_and_runs_nothing_and_a_hand_edited_plan_or_spec_never_poisons_the_log", async () => {
   assert.equal(
     await developerEffort("turbo"),
     "medium",
@@ -115,313 +243,191 @@ test("test_a_request_body_that_is_wrong_is_a_400_and_runs_nothing_and_a_hand_edi
     assert.equal(developerRun?.model, "sonnet", JSON.stringify(model));
   }
   assert.equal((await developerRequest({ model: "opus" }))?.model, "opus");
-  await context.test("a body that is not a json object is a 400 and runs nothing", async () => {
-    freshHome();
-    const { project, server } = await personalServer();
-    try {
-      const routes: [string, string][] = [
-        ["POST", "/api/lobby"],
-        ["POST", "/api/project"],
-        ["POST", "/api/session"],
-        ["PUT", "/api/memory/notes.md"],
-        ["POST", "/api/slips/answer"],
-        ["POST", "/api/account"],
-      ];
-      for (const [method, route] of routes) {
-        for (const body of ["{broken", "", "[1]", "null", '"text"', "7"]) {
-          const response = await fetch(server.url + route, {
-            method,
-            headers: { "content-type": "application/json" },
-            body,
-          });
-          assert.equal(response.status, 400, `${method} ${route} ${body}`);
-          const error = ((await response.json()) as { error: string }).error;
-          assert.ok(error.startsWith("the body "), error);
-        }
-      }
-      assert.deepEqual(project.log.load(""), []);
-    } finally {
-      await server.close();
-    }
-  });
-  await context.test("a lobby request without text is a 400 not the word undefined", async () => {
-    freshHome();
-    const { project, server } = await personalServer();
-    try {
-      for (const body of [{}, { text: 7 }, { text: null }]) {
-        const response = await fetch(`${server.url}/api/lobby`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        assert.equal(response.status, 400);
-      }
-      assert.deepEqual(project.log.load(""), []);
-    } finally {
-      await server.close();
-    }
-  });
-  await context.test("a hand edited plan whose tasks is null is a 400 not a crash", async () => {
-    freshHome();
-    const { server } = await personalServer();
-    try {
-      const files = {
-        id: "a",
-        role: "software-engineer",
-        instruction: "i",
-        dependsOn: [],
-        files: "a.ts",
-      };
-      for (const output of [
-        { tasks: null },
-        { tasks: "x" },
-        { tasks: [null] },
-        { tasks: [files] },
-        {},
-      ]) {
-        const response = await fetch(`${server.url}/api/slips/answer`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ channel: "abc", key: "gate:plan:", approved: true, output }),
-        });
-        assert.equal(response.status, 400, JSON.stringify(output));
-        const error = ((await response.json()) as { error: string }).error;
-        assert.ok(error.startsWith("invalid plan: "), error);
-      }
-    } finally {
-      await server.close();
-    }
-  });
-  await context.test(
-    "a hand edited spec of the wrong type is a 400 not a poisoned log",
-    async () => {
-      freshHome();
-      const { server } = await personalServer();
-      try {
-        for (const output of [
-          { acceptanceCriteria: "abc" },
-          { acceptanceCriteria: [{}] },
-          { userStories: 3 },
-          { userStories: [{}] },
-          { questions: {} },
-          { questions: [{ question: "q", options: ["a", "b"], recommended: 5 }] },
-          { questions: [{ question: "q", options: [1], recommended: 0 }] },
-        ]) {
-          const response = await fetch(`${server.url}/api/slips/answer`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ channel: "abc", key: "gate:spec:", approved: true, output }),
-          });
-          assert.equal(response.status, 400, JSON.stringify(output));
-          const error = ((await response.json()) as { error: string }).error;
-          assert.ok(error.startsWith("invalid spec: "), error);
-        }
-      } finally {
-        await server.close();
-      }
-    },
-  );
-  await context.test("an output that is not an object is a 400 at any gate", async () => {
-    freshHome();
-    const { server } = await personalServer();
-    try {
-      for (const gate of ["spec", "plan", "change"]) {
-        for (const output of [[], [1], "x", 7, true]) {
-          const response = await fetch(`${server.url}/api/slips/answer`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ channel: "abc", key: `gate:${gate}:`, approved: true, output }),
-          });
-          assert.equal(response.status, 400, `${gate} ${JSON.stringify(output)}`);
-          const error = ((await response.json()) as { error: string }).error;
-          assert.equal(error, "output must be an object");
-        }
-      }
-    } finally {
-      await server.close();
-    }
-  });
+  await aBodyThatIsNotAJsonObjectIsA400AndRunsNothing();
+  await aLobbyRequestWithoutTextIsA400NotTheWordUndefined();
+  await aHandEditedPlanWhoseTasksIsNullIsA400NotACrash();
+  await aHandEditedSpecOfTheWrongTypeIsA400NotAPoisonedLog();
+  await anOutputThatIsNotAnObjectIsA400AtAnyGate();
 });
 
-test("test_a_bot_or_a_clock_job_that_throws_leaves_its_error_and_does_not_stop_the_rest", async (context: TestContext) => {
-  await context.test("a bot that dies leaves its error in the log", async () => {
-    freshHome();
-    const brain = new FakeBrain();
-    const boom = new Error("bot died");
-    const dies = {
-      name: "telegram",
-      run: async () => Promise.reject(boom),
-    } as unknown as ChatBridge<number>;
-    const idles = { name: "discord", run: async () => {} } as unknown as ChatBridge<string>;
-    const logged = mock.method(console, "error", () => {});
-    const { app } = personalApp(tmpDir(), brain, {
-      inbox: (note: ConstructorParameters<typeof Inbox>[2]): Inbox =>
-        new Inbox(homeDir(), brain, note),
-      bots: (): ChatBridge<string | number>[] => [dies, idles],
-    });
-    try {
-      await app.start();
-      await sleep(20);
-      assert.ok(logged.mock.calls.some((c) => c.arguments[0] === boom));
-    } finally {
-      logged.mock.restore();
-      await app.stop();
-    }
+async function aBotThatDiesLeavesItsErrorInTheLog(): Promise<void> {
+  freshHome();
+  const brain = new FakeBrain();
+  const boom = new Error("bot died");
+  const dies = {
+    name: "telegram",
+    run: async () => Promise.reject(boom),
+  } as unknown as ChatBridge<number>;
+  const idles = { name: "discord", run: async () => {} } as unknown as ChatBridge<string>;
+  const logged = mock.method(console, "error", () => {});
+  const { app } = personalApp(tmpDir(), brain, {
+    inbox: (note: ConstructorParameters<typeof Inbox>[2]): Inbox =>
+      new Inbox(homeDir(), brain, note),
+    bots: (): ChatBridge<string | number>[] => [dies, idles],
   });
-  await context.test("a job of the clock that throws does not stop the clock", async () => {
-    freshHome();
-    const brain = new FakeBrain();
-    let ticks = 0;
-    const { app, project } = personalApp(realDir(), brain, { period: 0.02 });
-    assert.ok(project.routines);
-    mock.method(project.routines, "tick", async () => {
-      ticks++;
-      if (ticks === 1) throw new Error("the model is down");
-    });
+  try {
     await app.start();
-    try {
-      for (let i = 0; i < 100 && ticks < 3; i++) await sleep(20);
-      assert.ok(ticks >= 3, `the clock ran ${ticks} rounds after a job threw`);
-    } finally {
-      await app.stop();
-    }
-    const seen = ticks;
-    await sleep(100);
-    assert.equal(ticks, seen, "stopped");
+    await sleep(20);
+    assert.ok(logged.mock.calls.some((c) => c.arguments[0] === boom));
+  } finally {
+    logged.mock.restore();
+    await app.stop();
+  }
+}
+
+async function aJobOfTheClockThatThrowsDoesNotStopTheClock(): Promise<void> {
+  freshHome();
+  const brain = new FakeBrain();
+  let ticks = 0;
+  const { app, project } = personalApp(realDir(), brain, { period: 0.02 });
+  assert.ok(project.routines);
+  mock.method(project.routines, "tick", async () => {
+    ticks++;
+    if (ticks === 1) throw new Error("the model is down");
   });
+  await app.start();
+  try {
+    for (let i = 0; i < 100 && ticks < 3; i++) await sleep(20);
+    assert.ok(ticks >= 3, `the clock ran ${ticks} rounds after a job threw`);
+  } finally {
+    await app.stop();
+  }
+  const seen = ticks;
+  await sleep(100);
+  assert.equal(ticks, seen, "stopped");
+}
+
+test("test_a_bot_or_a_clock_job_that_throws_leaves_its_error_and_does_not_stop_the_rest", async () => {
+  await aBotThatDiesLeavesItsErrorInTheLog();
+  await aJobOfTheClockThatThrowsDoesNotStopTheClock();
 });
 
-test("test_the_web_picker_the_host_check_and_the_static_routes_keep_to_their_folders", async (context: TestContext) => {
-  await context.test(
-    "a folder typed in the web picker must be a full path and may keep its quotes",
-    async () => {
-      freshHome();
-      const folder = realpathSync.native(tmpDir());
-      const other = path.join(folder, "other repo");
-      mkdirSync(other);
-      const { app } = personalApp(folder, new FakeBrain());
-      const server = await startServer(app);
-      const pick = (repo: string): Promise<Response> =>
-        fetch(`${server.url}/api/project`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ repo }),
-        });
-      try {
-        const relative = await pick("other repo");
-        assert.equal(relative.status, 400);
-        assert.deepEqual(await relative.json(), { error: "not a full path: other repo" });
-        const missing = await pick(path.join(folder, "nowhere"));
-        assert.equal(missing.status, 400);
-        const driveless = await pick("\\other repo");
-        assert.deepEqual(await driveless.json(), { error: "not a full path: \\other repo" });
-        const pasted = await pick(` "${other}" `);
-        assert.equal(pasted.status, 200);
-        const status = (await (await fetch(`${server.url}/api/status`)).json()) as {
-          repo: string;
-          repos: string[];
-        };
-        assert.equal(status.repo, other);
-        assert.ok(status.repos.includes(other), "offered by the picker from now on");
-      } finally {
-        await server.close();
-      }
-    },
-  );
-  await context.test(
-    "a personal app refuses a host that is not this machine and a company app does not",
-    async () => {
-      freshHome();
-      const { app } = personalApp(realDir(), new FakeBrain());
-      const server = await startServer(app);
-      const users = new Users(path.join(tmpDir(), "users.json"));
-      const key = users.add("alice");
-      const company = await startServer(companyApp(users).app);
-      const send = (
-        base: string,
-        method: string,
-        host: string,
-        headers: Record<string, string> = {},
-      ): Promise<number> =>
-        new Promise<number>((resolve, reject) => {
-          const { port } = new URL(base);
-          const outgoing = request(
-            { port, host: "127.0.0.1", path: "/api/status", method, headers: { host, ...headers } },
-            (response) => response.resume().on("end", () => resolve(response.statusCode ?? 0)),
-          );
-          outgoing.on("error", reject).end(method === "POST" ? "{}" : undefined);
-        });
-      try {
-        const port = new URL(server.url).port;
-        const rebind = { origin: `http://rebind.example:${port}` };
-        assert.equal(await send(server.url, "GET", `rebind.example:${port}`, rebind), 403);
-        assert.equal(await send(server.url, "POST", `rebind.example:${port}`, rebind), 403);
-        for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `LOCALHOST:${port}`]) {
-          assert.equal(await send(server.url, "GET", host), 200, host);
-        }
-        const auth = { authorization: `Bearer ${key}` };
-        assert.equal(await send(company.url, "GET", "luxe.example:8765", auth), 200);
-        assert.equal(await send(company.url, "GET", "luxe.example:8765"), 401);
-      } finally {
-        await server.close();
-        await company.close();
-      }
-    },
-  );
-  await context.test(
-    "the screenshot route serves only a png of a hex feature under the shots folder",
-    async () => {
-      freshHome();
-      const { project, server } = await personalServer();
-      try {
-        const shots = project.orch.shots as string;
-        mkdirSync(path.join(shots, "abc123"), { recursive: true });
-        writeFileSync(path.join(shots, "abc123", "home-1.png"), "PNG");
-        writeFileSync(path.join(shots, "abc123", "notes.txt"), "text");
-        writeFileSync(path.join(shots, "secret.png"), "SECRET");
-        const get = (id: string, name: string): Promise<Response> =>
-          fetch(`${server.url}/api/features/${id}/shots/${name}`);
+async function aFolderTypedInTheWebPickerMustBeAFullPathAndMayKeepItsQuotes(): Promise<void> {
+  freshHome();
+  const folder = realpathSync.native(tmpDir());
+  const other = path.join(folder, "other repo");
+  mkdirSync(other);
+  const { app } = personalApp(folder, new FakeBrain());
+  const server = await startServer(app);
+  const pick = (repo: string): Promise<Response> =>
+    fetch(`${server.url}/api/project`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ repo }),
+    });
+  try {
+    const relative = await pick("other repo");
+    assert.equal(relative.status, 400);
+    assert.deepEqual(await relative.json(), { error: "not a full path: other repo" });
+    const missing = await pick(path.join(folder, "nowhere"));
+    assert.equal(missing.status, 400);
+    const driveless = await pick("\\other repo");
+    assert.deepEqual(await driveless.json(), { error: "not a full path: \\other repo" });
+    const pasted = await pick(` "${other}" `);
+    assert.equal(pasted.status, 200);
+    const status = (await (await fetch(`${server.url}/api/status`)).json()) as {
+      repo: string;
+      repos: string[];
+    };
+    assert.equal(status.repo, other);
+    assert.ok(status.repos.includes(other), "offered by the picker from now on");
+  } finally {
+    await server.close();
+  }
+}
 
-        const ok = await get("abc123", "home-1.png");
-        assert.equal(ok.status, 200);
-        assert.equal(await ok.text(), "PNG");
-        for (const [id, name, why] of [
-          ["abc123", "gone.png", "not there"],
-          ["abc123", "notes.txt", "not a png"],
-          ["abc123", "HOME-1.png", "a name the shots never have"],
-          ["abc123", "..%2Fsecret.png", "out of the feature's folder"],
-          ["ABC123", "home-1.png", "not a lowercase hex id"],
-          ["zz", "home-1.png", "not a hex id"],
-          ["..%2F..", "secret.png", "a path as the id"],
-        ]) {
-          const response = await get(id, name);
-          assert.equal(response.status, 404, `${id}/${name}: ${why}`);
-          assert.ok(!(await response.text()).includes("SECRET"), `${id}/${name}`);
-        }
-      } finally {
-        await server.close();
-      }
-    },
-  );
-  await context.test("the assets route never leaves the assets folder", async () => {
-    freshHome();
-    const { server } = await personalServer();
-    try {
-      for (const out of [
-        "..%2F..%2Fpackage.json",
-        "..%2Findex.html",
-        "%2e%2e%2F..%2Fpackage.json",
-      ]) {
-        const response = await fetch(`${server.url}/assets/${out}`);
-        assert.equal(response.status, 404, out);
-        assert.equal(await response.text(), "Not Found");
-      }
-      assert.equal((await fetch(`${server.url}/assets/nothing-here.js`)).status, 404);
-      assert.equal((await fetch(`${server.url}/assets`)).status, 404);
-    } finally {
-      await server.close();
+async function aPersonalAppRefusesAHostThatIsNotThisMachineAndACompanyAppDoesNot(): Promise<void> {
+  freshHome();
+  const { app } = personalApp(realDir(), new FakeBrain());
+  const server = await startServer(app);
+  const users = new Users(path.join(tmpDir(), "users.json"));
+  const key = users.add("alice");
+  const company = await startServer(companyApp(users).app);
+  const send = (
+    base: string,
+    method: string,
+    host: string,
+    headers: Record<string, string> = {},
+  ): Promise<number> =>
+    new Promise<number>((resolve, reject) => {
+      const { port } = new URL(base);
+      const outgoing = request(
+        { port, host: "127.0.0.1", path: "/api/status", method, headers: { host, ...headers } },
+        (response) => response.resume().on("end", () => resolve(response.statusCode ?? 0)),
+      );
+      outgoing.on("error", reject).end(method === "POST" ? "{}" : undefined);
+    });
+  try {
+    const port = new URL(server.url).port;
+    const rebind = { origin: `http://rebind.example:${port}` };
+    assert.equal(await send(server.url, "GET", `rebind.example:${port}`, rebind), 403);
+    assert.equal(await send(server.url, "POST", `rebind.example:${port}`, rebind), 403);
+    for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `LOCALHOST:${port}`]) {
+      assert.equal(await send(server.url, "GET", host), 200, host);
     }
-  });
+    const auth = { authorization: `Bearer ${key}` };
+    assert.equal(await send(company.url, "GET", "luxe.example:8765", auth), 200);
+    assert.equal(await send(company.url, "GET", "luxe.example:8765"), 401);
+  } finally {
+    await server.close();
+    await company.close();
+  }
+}
+
+async function theScreenshotRouteServesOnlyAPngOfAHexFeatureUnderTheShotsFolder(): Promise<void> {
+  freshHome();
+  const { project, server } = await personalServer();
+  try {
+    const shots = project.orch.shots as string;
+    mkdirSync(path.join(shots, "abc123"), { recursive: true });
+    writeFileSync(path.join(shots, "abc123", "home-1.png"), "PNG");
+    writeFileSync(path.join(shots, "abc123", "notes.txt"), "text");
+    writeFileSync(path.join(shots, "secret.png"), "SECRET");
+    const get = (id: string, name: string): Promise<Response> =>
+      fetch(`${server.url}/api/features/${id}/shots/${name}`);
+
+    const ok = await get("abc123", "home-1.png");
+    assert.equal(ok.status, 200);
+    assert.equal(await ok.text(), "PNG");
+    for (const [id, name, why] of [
+      ["abc123", "gone.png", "not there"],
+      ["abc123", "notes.txt", "not a png"],
+      ["abc123", "HOME-1.png", "a name the shots never have"],
+      ["abc123", "..%2Fsecret.png", "out of the feature's folder"],
+      ["ABC123", "home-1.png", "not a lowercase hex id"],
+      ["zz", "home-1.png", "not a hex id"],
+      ["..%2F..", "secret.png", "a path as the id"],
+    ]) {
+      const response = await get(id, name);
+      assert.equal(response.status, 404, `${id}/${name}: ${why}`);
+      assert.ok(!(await response.text()).includes("SECRET"), `${id}/${name}`);
+    }
+  } finally {
+    await server.close();
+  }
+}
+
+async function theAssetsRouteNeverLeavesTheAssetsFolder(): Promise<void> {
+  freshHome();
+  const { server } = await personalServer();
+  try {
+    for (const out of ["..%2F..%2Fpackage.json", "..%2Findex.html", "%2e%2e%2F..%2Fpackage.json"]) {
+      const response = await fetch(`${server.url}/assets/${out}`);
+      assert.equal(response.status, 404, out);
+      assert.equal(await response.text(), "Not Found");
+    }
+    assert.equal((await fetch(`${server.url}/assets/nothing-here.js`)).status, 404);
+    assert.equal((await fetch(`${server.url}/assets`)).status, 404);
+  } finally {
+    await server.close();
+  }
+}
+
+test("test_the_web_picker_the_host_check_and_the_static_routes_keep_to_their_folders", async () => {
+  await aFolderTypedInTheWebPickerMustBeAFullPathAndMayKeepItsQuotes();
+  await aPersonalAppRefusesAHostThatIsNotThisMachineAndACompanyAppDoesNot();
+  await theScreenshotRouteServesOnlyAPngOfAHexFeatureUnderTheShotsFolder();
+  await theAssetsRouteNeverLeavesTheAssetsFolder();
 });
 
 test("test_ui_flow", async () => {
