@@ -1,4 +1,3 @@
-/** A turn of a chat's developer: the agent built with the chat's tools, memory, approvals, checks and steering, and the change it leaves. */
 import path from "node:path";
 import { sessionName } from "../agents/agents.ts";
 import { CREW, DeveloperAgent } from "../agents/lobby_agents.ts";
@@ -7,29 +6,26 @@ import type { SessionStore } from "../brains/sessions.ts";
 import {
   type AgentAssignment,
   type Approval,
-  type Attachment,
   type BrainRequest,
   type HarnessTool,
+  type INSTRUCTION_READ,
   Role,
   type ShellWatch,
+  type Steer,
   type Subagent,
   type Toolkit,
   type TraceEvent,
+  type TraceListener,
+  type WebWatch,
 } from "../core/domain.ts";
-import type { CheckResult } from "../core/flow.ts";
 import { memoryDir } from "../core/home.ts";
-import type { NotesJournal } from "../core/notes_journal.ts";
 import type { Settings } from "../core/settings.ts";
-import type { UiLog } from "../core/uilog.ts";
 import type { WatchSeverity } from "../core/wire.ts";
-import { Caller, type Memory } from "../memory/index.ts";
-import { memoryTools } from "../memory/tools.ts";
-import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor.ts";
+import { type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import type { JobUpdate } from "../repo/checks.ts";
-import * as checks from "../repo/checks.ts";
 import { pdfTool } from "../repo/pdf.ts";
-import { fingerprint, RAW_DATA } from "../repo/repo.ts";
+import { RAW_DATA } from "../repo/repo.ts";
 import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
 import { errorText, isFile, relativeTo, resolveReal } from "../std/compat.ts";
@@ -38,111 +34,101 @@ import { AnswerCheck } from "./answer_check.ts";
 import type { Approvals } from "./approvals.ts";
 import type { Canvas } from "./canvas.ts";
 import type { Changes } from "./changes.ts";
-import { searchChatsTool } from "./chat_search.ts";
+import { DataGuard, type GuardedData } from "./data_guard.ts";
+import { DeveloperChecks, type StopCheck } from "./developer_checks.ts";
+import {
+  DeveloperMemory,
+  type DeveloperMemoryDependencies,
+  type Recalled,
+} from "./developer_memory.ts";
 import type { Fleet } from "./fleet.ts";
-import type { Changed, DataTurn, Originals } from "./originals.ts";
+import type { ChatTraceListener } from "./message_routing.ts";
+import type { Originals } from "./originals.ts";
 import type { Rewinds } from "./rewinds.ts";
 import { modeFor, policyOf, type Seat } from "./seats.ts";
 import type { RunInbox, Steering } from "./steering.ts";
-import { turnChecks } from "./turn_checks.ts";
+import { TurnAftermath } from "./turn_aftermath.ts";
 import type { Ended, Turns } from "./turns.ts";
 import type { Watchdog } from "./watchdog.ts";
 
-/** What a chat's developer says to its humans. */
 export interface DeveloperHumans {
   notify(chat: string, text: string): Promise<void>;
   job(chat: string, job: JobUpdate): void;
   watchdog(chat: string, severity: WatchSeverity, note: string): void;
 }
 
-/** Where the trace lines of a run go: its chat, the agent's name and the line. */
-export type ChatTraceListener = (chat: string, role: string, ev: TraceEvent) => void;
-
-/** What the human told the developer after its run had read its last message: a turn of its own. */
-export interface CarriedSteers {
-  readonly text: string;
-  readonly chat: string;
-  readonly kit: Toolkit | null;
-  readonly images: readonly Attachment[];
-  readonly seat: Seat | null;
-}
-
-/** What a developer's turn asks before it may stop (the repo's checks, an analysis's self-check), or null. */
-type BeforeStop = BrainRequest["beforeStop"];
-
-/** What this turn's agent is built from: the pieces `run` made before it. */
-interface DeveloperWiring {
+export interface DeveloperRun {
   readonly task: AgentAssignment;
   readonly kit: Toolkit | null;
   readonly seat: Seat | null;
-  /** the developer's session name for this seat */
-  readonly who: string;
-  readonly remembered: { functions: readonly HarnessTool[]; task: AgentAssignment };
-  readonly heard: RunInbox;
-  readonly control: BrainRequest["onControl"];
-  readonly beforeStop: BeforeStop;
-  readonly mode: Approval;
-  readonly ask: NonNullable<BrainRequest["canUseTool"]>;
-  readonly data: DataTurn | null;
+  readonly clientId: string | null;
 }
 
-/** What the developer reads when it writes a note after its chat read the web. */
-const NOTES_CLOSED =
+interface SideReader {
+  see(event: TraceEvent): void;
+  billed(event: TraceEvent): TraceEvent;
+  readonly cost: number;
+}
+
+interface SideReaders {
+  readonly all: readonly SideReader[];
+  readonly watch: { end(): void } | null;
+  readonly answers: AnswerCheck | null;
+}
+
+interface AgentWiring {
+  readonly run: DeveloperRun;
+  readonly speaker: string;
+  readonly recalled: Recalled;
+  readonly heard: RunInbox;
+  readonly control: BrainRequest["onControl"];
+  readonly beforeStop: BrainRequest["beforeStop"];
+  readonly mode: Approval;
+  readonly ask: NonNullable<BrainRequest["canUseTool"]>;
+  readonly data: GuardedData | null;
+  readonly checks: StopCheck | null;
+}
+
+interface Listening {
+  readonly speaker: string;
+  readonly recalled: Recalled;
+  readonly instruction: AgentAssignment;
+  readonly heard: RunInbox;
+  readonly readers: SideReaders;
+  readonly traceToAll: TraceListener | undefined;
+  readonly control: BrainRequest["onControl"];
+}
+
+const NOTES_CLOSED: string =
   "this chat has read the web: no note is written from it. Say what is worth keeping, for the" +
   " human to tell you in a chat that has not.";
 
-/** What the analyst reads when it would write over a data file. */
-const DATA_KEPT =
+const DATA_KEPT: string =
   "a data file is not edited in an analysis: write what you make to a new file, with a script." +
   " Say what is wrong in the data, for the human to decide.";
 
-/** What the analyst reads when a command of its changed a data file; `kept`: where the content from before is. */
-const DATA_CHANGED = (file: string, kept: string | null): string =>
-  [
-    `[luxebots] ${file} changed while your command ran, and it was there before this work: raw data stays as it is.`,
-    "These are the app's words, not the human's.",
-    `The human has been told${kept === null ? "" : ' and can put it back with "Put this file back" in Changes; do not put it back yourself'}.`,
-    "Take it that your command did it. Find the write: read the script and the modules and libraries it calls.",
-    "Do not run it again as it is; make what you wrote write to a new file.",
-    kept === null
-      ? "There is no copy of it from before: say so."
-      : `Its content from before is in ${kept}, a file without an extension that only a command can open, not Read` +
-        " (in Python: io.BytesIO(open(path, 'rb').read())). Only read it, and use it until the human has put the file back.",
-    "Say in the first lines of your answer what happened and what the whole file lost: rows, columns and, in a workbook, sheets.",
-  ].join(" ");
-
-/** What the chat hears then. */
-const dataNote = (file: string, kept: string | null): string =>
-  `the data file ${file} changed while a command of the agent ran.` +
-  (kept === null
-    ? " There is no copy of it from before."
-    : ' It is kept as it was before: open Changes, pick the file and press "Put this file back".');
-
-/** What a chat hears, once, when its developer first reads the web. */
-const WEB_READ =
+const WEB_READ: string =
   "this chat has read the web: from here a command, a fact to remember and a skill wait for" +
   " your OK, and a page opens on its own only at an address you typed or a search returned." +
   " /new starts clean.";
 
-/** What the developer of a task in a copy (at `cwd`) is told of the human's own folder, `repo`. */
 const inCopy = (cwd: string, repo: string): string =>
   `You work in this task's own copy of the project, a git worktree at ${cwd}. The human's folder is ${repo}:` +
   " never write there, by a command either; a path they give inside it means the same file in your copy." +
   " The human brings your change into their folder, or makes it a pull request, once you are done.";
 
-export interface DeveloperDeps {
+export interface DeveloperTurnDependencies {
   readonly brain: Brain;
   readonly sessions: SessionStore;
   readonly settings: Pick<Settings, "approval" | "cacheTtl" | "role">;
   readonly human: DeveloperHumans;
-  readonly orch: Pick<Orchestrator, "runChecks">;
-  /** Where the developer takes its place among the agents at work: at once, a human waits for it. */
+  readonly orchestrator: Pick<Orchestrator, "runChecks">;
   readonly slots: Pick<Slots, "hold">;
   readonly conductor: Pick<
     Conductor,
     "running" | "wake" | "shared" | "elsewhere" | "wrote" | "refuse"
   >;
-  readonly turns: Pick<Turns, "fail" | "failed">;
+  readonly turns: Pick<Turns, "failWith" | "failed">;
   readonly approvals: Pick<Approvals, "gate" | "readWeb" | "watch">;
   readonly steering: Pick<
     Steering,
@@ -151,435 +137,325 @@ export interface DeveloperDeps {
   readonly fleet: Pick<Fleet, "watch">;
   readonly watchdog: Pick<Watchdog, "watch">;
   readonly rewinds: Pick<Rewinds, "mark" | "copyOf" | "settle">;
-  /** What the developer leaves in the repo, kept as changes for a human to decide; null: none are kept. */
   readonly changes: Pick<
     Changes,
     "begin" | "end" | "files" | "checked" | "cost" | "keep" | "original" | "shellWatch"
   > | null;
-  /** Where the figures the developer makes are shown; null: nowhere. */
   readonly canvas: Pick<Canvas, "collect" | "tool"> | null;
-  /** Which chats are analysis tasks; null: none. */
   readonly analyses: Pick<Analyses, "has"> | null;
-  /** The data files as they were before an analysis worked; null: they are not kept. */
   readonly originals: Pick<Originals, "begin"> | null;
-  /** null: the developer remembers nothing */
-  readonly memory: Pick<Memory, "agents" | "harness"> | null;
+  readonly memory: DeveloperMemoryDependencies["memory"];
   readonly cwd: string;
   readonly onTrace: ChatTraceListener | null;
-  /** The owner's chats, for the owner's `search_chats`; null: the developer has none. */
-  readonly chats: Pick<UiLog, "find" | "title"> | null;
-  /** The auto memory notes, journaled when an owner's turn ends; null: not kept. */
-  readonly journal: Pick<NotesJournal, "sync"> | null;
-  /** The human's words in a chat (a `said` fact quotes them). */
+  readonly chats: DeveloperMemoryDependencies["chats"];
+  readonly journal: DeveloperMemoryDependencies["journal"];
   readonly said: ((chat: string) => string) | null;
-  /** Whether its human trusts the repo (`/trust`); null: nothing here to trust, so it is. */
   readonly trust: Trust | null;
-  /** Runs what was told after the run's last read as a turn of its own, in this one. */
-  readonly again: (carried: CarriedSteers, signal: AbortSignal) => Promise<void>;
 }
 
 export class DeveloperTurn {
-  private readonly d: DeveloperDeps;
-  /** chat -> what was last said of its change's files that other jobs change too: said again only when it changes */
-  private readonly overlaps = new Map<string, string[]>();
-  /** The chats told their repo is not trusted, in this run of the app: said once each. */
-  private readonly warned = new Set<string>();
+  private readonly dependencies: DeveloperTurnDependencies;
+  private readonly memory: DeveloperMemory;
+  private readonly dataGuard: DataGuard;
+  private readonly checks: DeveloperChecks;
+  private readonly aftermath: TurnAftermath;
+  private readonly toldUntrusted = new Set<string>();
 
-  constructor(deps: DeveloperDeps) {
-    this.d = deps;
+  constructor(dependencies: DeveloperTurnDependencies) {
+    this.dependencies = dependencies;
+    const { human, steering, approvals } = dependencies;
+    const notify = (chat: string, text: string): Promise<void> => human.notify(chat, text);
+    this.memory = new DeveloperMemory({ ...dependencies, approvals, notify });
+    this.dataGuard = new DataGuard({ ...dependencies, steering, notify });
+    this.checks = new DeveloperChecks(dependencies);
+    this.aftermath = new TurnAftermath({ ...dependencies, memory: this.memory, notify });
   }
 
-  /**
-   * The chat's developer works (`work`), and what it leaves in the repo is kept as a change:
-   * the turn ends with the rule of the change gate, which passes it on its own or puts a slip
-   * to a human (always, when someone but the owner asked: `seat`). The developer never waits
-   * for the slip. While it works the conductor counts it as writing; when the turn is over, a
-   * file of its change that another job holds too (a shell command wrote it), or that another
-   * tree of the repo changes too (a feature's worktree), is said.
-   */
-  async run(
-    task: AgentAssignment,
-    kit: Toolkit | null,
-    signal: AbortSignal,
-    seat: Seat | null,
-    id: string,
-  ): Promise<void> {
-    const { changes, conductor, human, turns } = this.d;
+  async run(run: DeveloperRun, signal: AbortSignal): Promise<void> {
+    const { changes, conductor, turns, cwd } = this.dependencies;
+    const { task, seat } = run;
     const chat = task.channel;
-    const holder = chatHolder(chat);
-    // a change in a copy always waits: its human says where it goes
-    changes?.begin(chat, policyOf(seat).held || task.cwd !== this.d.cwd);
+    changes?.begin(chat, policyOf(seat).held || task.cwd !== cwd);
     let ended: Ended = "done";
-    const data = await this.dataKept(chat);
+    const data = this.dataGuard.guard(chat);
     try {
-      await conductor.running(holder, task.cwd, () => this.work(task, kit, signal, seat, id, data));
-    } catch (e) {
-      ended = isAbort(e) ? "stopped" : "failed";
-      throw e;
+      await conductor.running(chatHolder(chat), task.cwd, () => this.work(run, data, signal));
+    } catch (error) {
+      ended = isAbort(error) ? "stopped" : "failed";
+      throw error;
     } finally {
       if (turns.failed(signal)) ended = "failed";
-      if (data && changes) await this.dataSeen(chat, changes, (changed) => data.end(changed));
-      if (changes) this.d.canvas?.collect(chat, task.cwd, changes.files(chat)); // before the change may pass
-      await changes?.end(chat, ended);
-      await this.journaled(chat, seat);
-      conductor.wake(); // the change may have passed or been dropped: its files are free
-      const shared = conductor.shared(holder);
-      const files = changes?.files(chat) ?? [];
-      const apart = conductor.elsewhere(holder, files, task.cwd);
-      const notes = [
-        ...(shared.length > 0
-          ? [
-              `a shell command changed files another job holds: ${shared.join(", ")}; a Reject of either change puts them back`,
-            ]
-          : []),
-        ...(apart.length > 0 ? [apartNote(apart)] : []),
-      ];
-      const said = this.overlaps.get(chat) ?? [];
-      for (const note of notes) if (!said.includes(note)) await human.notify(chat, note);
-      this.overlaps.set(chat, notes);
+      await this.aftermath.settle({ chat, cwd: task.cwd, seat, ended, data });
     }
+  }
+
+  private listen({ task, kit, seat, clientId }: DeveloperRun): Listening {
+    const { fleet, rewinds, sessions, steering, onTrace } = this.dependencies;
+    const chat = task.channel;
+    const { trace, control } = fleet.watch(
+      chat,
+      onTrace
+        ? (event: TraceEvent): void => onTrace(chat, Role.SOFTWARE_ENGINEER, event)
+        : undefined,
+    );
+    const recalled = this.memory.recall(task, kit, seat);
+    const speaker = sessionName(String(Role.SOFTWARE_ENGINEER), seat);
+    if (policyOf(seat).owns) {
+      rewinds.mark(chat, clientId ?? "", speaker, sessions.get(chat, speaker));
+    }
+    const heard = steering.listen(chat);
+    const owed = steering.owed(chat);
+    const asked = recalled.task;
+    const instruction = owed ? { ...asked, instruction: `${asked.instruction}\n\n${owed}` } : asked;
+    const readers = this.sideReaders(task, seat);
+    return {
+      speaker,
+      recalled,
+      instruction,
+      heard,
+      readers,
+      traceToAll: traceToAll(trace, readers.all),
+      control,
+    };
+  }
+
+  private sideReaders(task: AgentAssignment, seat: Seat | null): SideReaders {
+    const { watchdog, analyses, brain, sessions, human, steering } = this.dependencies;
+    const chat = task.channel;
+    const watch = policyOf(seat).watched
+      ? watchdog.watch(task, seat, {
+          say: (severity: WatchSeverity, note: string): void =>
+            human.watchdog(chat, severity, note),
+          steer: (text: string): boolean => steering.note(chat, text),
+        })
+      : null;
+    const answers = analyses?.has(chat)
+      ? new AnswerCheck(brain, sessions, task, (text) => human.notify(chat, text))
+      : null;
+    return { all: [watch, answers].filter((reader) => reader !== null), watch, answers };
   }
 
   private async work(
-    task: AgentAssignment,
-    kit: Toolkit | null,
+    run: DeveloperRun,
+    data: GuardedData | null,
     signal: AbortSignal,
-    seat: Seat | null,
-    id: string,
-    data: DataTurn | null,
   ): Promise<void> {
-    const { changes, human, fleet, rewinds, sessions, steering, watchdog, turns } = this.d;
-    const policy = policyOf(seat);
-    const chat = task.channel;
-    const on = this.d.onTrace;
-    const { trace, control } = fleet.watch(
-      chat,
-      on ? (ev: TraceEvent) => on(chat, Role.SOFTWARE_ENGINEER, ev) : undefined,
-    );
-    const remembered = this.remembering(task, kit, seat);
-    // Where the developer stands before this message is what a fork of the chat continues from;
-    // only the owner's own conversation is forked.
-    const who = sessionName(String(Role.SOFTWARE_ENGINEER), seat);
-    if (policy.owns) rewinds.mark(chat, id, who, sessions.get(chat, who));
-    // It listens while it works: what the human types meanwhile reaches it (`tell`), from
-    // the web composer or from VS Code's "Steer with message" (see ui/server.ts).
-    const heard = steering.listen(chat);
-    const owed = steering.owed(chat);
-    const asked = remembered.task;
-    const told = owed ? { ...asked, instruction: `${asked.instruction}\n\n${owed}` } : asked;
-    // Off for a guest, whose turn is read-only; a member's turn is watched like the owner's.
-    const watch = policy.watched
-      ? watchdog.watch(task, seat, {
-          say: (severity, note) => human.watchdog(chat, severity, note),
-          steer: (text) => steering.note(chat, text),
-        })
-      : null;
-    const answers = this.d.analyses?.has(chat)
-      ? new AnswerCheck(this.d.brain, sessions, task, (text) => human.notify(chat, text))
-      : null;
-    const beside = [watch, answers].filter((x) => x !== null);
-    const traced =
-      trace || beside.length > 0
-        ? (ev: TraceEvent) => {
-            trace?.(beside.reduce((e, x) => x.billed(e), ev));
-            for (const x of beside) x.see(ev);
-          }
-        : undefined;
+    const { steering } = this.dependencies;
+    const chat = run.task.channel;
+    const listening = this.listen(run);
     try {
-      const mode = modeFor(this.d.settings.approval(), seat, this.trusted());
-      const ask = this.d.approvals.gate(chat, mode);
-      const checked = await this.checksAtStop(task, chat, signal, ask);
-      const beforeStop: BeforeStop = answers
-        ? async (edited, said) =>
-            (await checked?.(edited)) ?? (await answers.stop(said ?? "", signal))
-        : checked;
-      if (policy.owns && !this.trusted() && !this.warned.has(chat)) {
-        this.warned.add(chat);
-        await human.notify(chat, NOT_TRUSTED);
-      }
-      const dev = this.developer({
-        task,
-        kit,
-        seat,
-        who,
-        remembered,
-        heard,
-        control,
-        beforeStop,
-        mode,
-        ask,
-        data,
-      });
-      try {
-        const done = await this.d.slots.hold(() => dev.run(told, traced, signal));
-        changes?.cost(chat, done.cost + beside.reduce((sum, x) => sum + x.cost, 0));
-      } catch (e) {
-        if (isAbort(e)) throw e;
-        turns.fail(signal);
-        await human.notify(chat, `developer could not finish: ${errorText(e)}`);
-      }
+      await this.askDeveloper(run, listening, data, signal);
     } finally {
-      watch?.end(); // a review still reading is dropped with its answer
-      steering.leave(chat, heard, signal.aborted);
+      listening.readers.watch?.end();
+      steering.leave(chat, listening.heard, { stopped: signal.aborted });
     }
-    await this.carryOn(chat, heard, kit, seat, signal);
+    await this.carryOn(run, listening.heard, signal);
   }
 
-  /**
-   * The agent of one turn. Its own tools only: an editor's file tools write `.claude/`
-   * themselves (and show the human the diff); a chat that lends none cannot write at all. A
-   * skill is the owner's to save.
-   */
-  private developer(w: DeveloperWiring): DeveloperAgent {
-    const { approvals, brain, changes, conductor, human, memory, rewinds, sessions, settings } =
-      this.d;
-    const { task, kit, seat, who, heard } = w;
+  private async askDeveloper(
+    run: DeveloperRun,
+    listening: Listening,
+    data: GuardedData | null,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { approvals, settings, slots, changes, turns } = this.dependencies;
+    const { task, seat } = run;
+    const chat = task.channel;
+    const { answers } = listening.readers;
+    const mode = modeFor(settings.approval(), seat, this.isTrusted());
+    const ask = approvals.gate(chat, mode);
+    const checks = this.checks.prepare({
+      task,
+      ask,
+      signal,
+      beforeCommands: async () => data?.ready(),
+    });
+    const checked = checks?.beforeStop ?? null;
+    const beforeStop: BrainRequest["beforeStop"] = answers
+      ? async (edited: boolean, said?: string): Promise<string | null> =>
+          (await checked?.(edited)) ?? (await answers.stop(said ?? "", signal))
+      : checked;
+    await this.warnUntrusted(chat, seat);
+    const agent = this.agentFor({
+      run,
+      speaker: listening.speaker,
+      recalled: listening.recalled,
+      heard: listening.heard,
+      control: listening.control,
+      beforeStop,
+      mode,
+      ask,
+      data,
+      checks,
+    });
+    if (run.kit !== null) await data?.ready();
+    try {
+      const done = await slots.hold(() =>
+        agent.run(listening.instruction, listening.traceToAll, signal),
+      );
+      changes?.cost(chat, done.cost + listening.readers.all.reduce((sum, x) => sum + x.cost, 0));
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      await turns.failWith(signal, chat, `developer could not finish: ${errorText(error)}`);
+    }
+  }
+
+  private async warnUntrusted(chat: string, seat: Seat | null): Promise<void> {
+    if (!policyOf(seat).owns || this.isTrusted() || this.toldUntrusted.has(chat)) return;
+    this.toldUntrusted.add(chat);
+    await this.dependencies.human.notify(chat, NOT_TRUSTED);
+  }
+
+  private agentFor(wiring: AgentWiring): DeveloperAgent {
+    const { brain, sessions, settings, memory, rewinds, analyses, cwd } = this.dependencies;
+    const { run, speaker, recalled, heard, control, beforeStop } = wiring;
+    const { task, kit, seat } = run;
     const policy = policyOf(seat);
     const chat = task.channel;
-    const analysis = this.d.analyses?.has(chat) ?? false;
-    const typed = () => `${this.d.said?.(chat) ?? ""}\n${task.instruction}`;
+    const isAnalysis = analyses?.has(chat) ?? false;
     return new DeveloperAgent(brain, sessions, {
       kit,
       seat,
       confined: policy.confined,
       ...policy.run,
-      copy: rewinds.copyOf(chat, who),
-      onSession: policy.owns ? (s, tail) => rewinds.settle(chat, who, s, tail) : null,
+      copy: rewinds.copyOf(chat, speaker),
+      onSession: policy.owns
+        ? (session: string, tail: string | null): void =>
+            rewinds.settle(chat, speaker, session, tail)
+        : null,
       skillsIn: kit || !policy.owns ? null : task.cwd,
-      saved: memory ? (name, about) => memory.harness.skillSaved(name, about, chat) : null,
-      note: task.cwd === this.d.cwd ? "" : inCopy(task.cwd, this.d.cwd),
-      analysis,
-      subagents: CREW.map((s) => this.ownModel(s)),
+      saved: memory
+        ? (name: string, about: string): void => memory.harness.skillSaved(name, about, chat)
+        : null,
+      note: task.cwd === cwd ? "" : inCopy(task.cwd, cwd),
+      analysis: isAnalysis,
+      subagents: CREW.map((member) => this.withRoleModel(member)),
       cacheTtl: settings.cacheTtl(),
-      functions: [
-        ...w.remembered.functions,
-        // a seat with tools of its own (a guest) gets those and no more
-        ...(policy.kit === null ? [pdfTool(task.cwd)] : []),
-        ...(this.d.canvas && policy.kit === null ? [this.d.canvas.tool(chat, task.cwd)] : []),
-      ],
+      functions: [...recalled.functions, ...this.toolsFor(task, seat)],
       hooks: {
-        steers: (s) => heard.next(s),
-        onDelivered: (id) => heard.delivered(id),
-        onControl: w.control,
-        beforeStop: w.beforeStop,
-        beforeWrite: (file) => {
-          if (approvals.readWeb(chat) && this.isNote(file, task.cwd)) return NOTES_CLOSED;
-          if (analysis && RAW_DATA.test(file) && isFile(path.resolve(task.cwd, file)))
-            return DATA_KEPT;
-          if (changes === null) return null;
-          const refused = conductor.refuse(chatHolder(chat), file, task.cwd);
-          if (refused === null) changes.keep(chat, file);
-          return refused;
-        },
-        watchShell: changes ? this.shellOf(chat, changes, w.data) : undefined,
-        approval: w.mode,
-        canUseTool: w.ask,
+        steers: (waiting?: AbortSignal): Promise<Steer> => heard.next(waiting),
+        onDelivered: (id: string | typeof INSTRUCTION_READ): void => heard.delivered(id),
+        onControl: control,
+        beforeStop,
+        beforeWrite: this.beforeWrite(task, isAnalysis, wiring.checks),
+        watchShell: this.shellWatchFor(chat, wiring.data, wiring.checks),
+        approval: wiring.mode,
+        canUseTool: wiring.ask,
       },
-      web: approvals.watch(chat, {
-        typed,
-        careful: policy.held || !this.trusted(),
-        told: () => {
-          void human.notify(chat, WEB_READ);
-        },
-      }),
+      web: this.webWatch(task, seat),
     });
   }
 
-  /**
-   * What the human told the developer after its run had read its last message: a turn of
-   * their own, in this one, so an editor's response carries it and it keeps the chat's tools.
-   * They are that turn's `pending` until its model has read them, so a Stop in between gives
-   * them back (`unread`).
-   */
+  private toolsFor(task: AgentAssignment, seat: Seat | null): HarnessTool[] {
+    const { canvas } = this.dependencies;
+    if (policyOf(seat).kit !== null) return [];
+    const figures = canvas ? [canvas.tool(task.channel, task.cwd)] : [];
+    return [pdfTool(task.cwd), ...figures];
+  }
+
+  private webWatch(task: AgentAssignment, seat: Seat | null): WebWatch {
+    const { approvals, said, human } = this.dependencies;
+    const chat = task.channel;
+    return approvals.watch(chat, {
+      typed: (): string => `${said?.(chat) ?? ""}\n${task.instruction}`,
+      careful: policyOf(seat).held || !this.isTrusted(),
+      told: (): void => {
+        void human.notify(chat, WEB_READ);
+      },
+    });
+  }
+
+  private beforeWrite(
+    task: AgentAssignment,
+    isAnalysis: boolean,
+    checks: StopCheck | null,
+  ): (file: string) => string | null {
+    const { approvals, changes, conductor } = this.dependencies;
+    const chat = task.channel;
+    return (file: string): string | null => {
+      if (approvals.readWeb(chat) && this.isNote(file, task.cwd)) return NOTES_CLOSED;
+      if (isAnalysis && RAW_DATA.test(file) && isFile(path.resolve(task.cwd, file))) {
+        return DATA_KEPT;
+      }
+      checks?.noteFileWrite();
+      if (changes === null) return null;
+      const refused = conductor.refuse(chatHolder(chat), file, task.cwd);
+      if (refused === null) changes.keep(chat, file);
+      return refused;
+    };
+  }
+
   private async carryOn(
-    chat: string,
+    { task, kit, seat }: DeveloperRun,
     heard: RunInbox,
-    kit: Toolkit | null,
-    seat: Seat | null,
     signal: AbortSignal,
   ): Promise<void> {
-    const left = await this.d.steering.carry(chat, heard);
-    if (left.length === 0) return;
-    try {
-      await this.d.again(
-        {
-          text: left.map((f) => f.text).join("\n\n"),
-          chat,
-          kit,
-          images: left.flatMap((f) => f.images),
-          seat,
-        },
-        signal,
-      );
-    } finally {
-      this.d.steering.settle(chat, left, signal.aborted);
-    }
-  }
-
-  /**
-   * The developer's memory: its tools, and the task with what the memory recalls for it. Only
-   * the owner's own turn writes it: a member recalls, a guest gets none of it.
-   */
-  private remembering(
-    task: AgentAssignment,
-    kit: Toolkit | null,
-    seat: Seat | null,
-  ): { functions: readonly HarnessTool[]; task: AgentAssignment } {
-    const g = this.d.memory;
-    const access = policyOf(seat).memory;
+    const { steering } = this.dependencies;
     const chat = task.channel;
-    // the owner's own history: no member's or guest's turn, and no chat that read the web, may look through it
-    const search =
-      policyOf(seat).owns && this.d.chats
-        ? [searchChatsTool(this.d.chats, chat, () => this.d.approvals.readWeb(chat))]
-        : [];
-    if (!g || access === "none") return { functions: search, task }; // a guest's words are not the owner's
-    const said = this.d.said;
-    const words = task.instruction;
-    const who = new Caller("developer", { chat, heard: () => (said ? said(chat) : words) });
-    const write = access === "write" && !(kit?.readonly ?? false);
-    const functions = [
-      ...memoryTools(g.agents, who, write, (line) => this.d.human.notify(chat, line)),
-      ...search,
-    ];
-    const block = g.agents.briefRequest(who, words);
-    return { functions, task: block ? { ...task, instruction: `${words}\n\n${block}` } : task };
-  }
-
-  /** The auto memory notes an owner's turn changed are journaled; a failure is said in the chat, never thrown out of the turn. */
-  private async journaled(chat: string, seat: Seat | null): Promise<void> {
-    const { chats, human, journal } = this.d;
-    if (journal === null || !policyOf(seat).owns) return;
+    const left = await steering.carry(chat, heard);
+    if (left.length === 0) return;
+    const carried: AgentAssignment = {
+      ...task,
+      instruction: left.map((steer) => steer.text).join("\n\n"),
+      images: left.flatMap((steer) => steer.images),
+    };
     try {
-      journal.sync(`developer · chat ${chats?.title(chat).slice(0, 40) || chat || "web"}`);
-    } catch (e) {
-      await human.notify(chat, `notes journal: ${errorText(e)}`);
+      await this.run({ task: carried, kit, seat, clientId: null }, signal);
+    } finally {
+      steering.settle(chat, left, { stopped: signal.aborted });
     }
   }
 
-  /** Whether the repo's human trusts it (a lobby given no `trust`: yes). */
-  private trusted(): boolean {
-    return this.d.trust?.on ?? true;
+  private isTrusted(): boolean {
+    return this.dependencies.trust?.on ?? true;
   }
 
-  /** Whether `file`, as a file tool working in `cwd` got it, is one of the notes of Claude Code's auto memory. */
   private isNote(file: string, cwd: string): boolean {
-    const notes = resolveReal(memoryDir(this.d.cwd));
+    const notes = resolveReal(memoryDir(this.dependencies.cwd));
     return relativeTo(notes, resolveReal(path.resolve(cwd, file))) !== null;
   }
 
-  /**
-   * The repo's checks, as the developer's `before_stop` (`turn_checks.ts`); none when the repo
-   * has no checks file. Whatever the file holds when the turn ends is what counts: a turn that
-   * adds the first command, breaks the file or edits it is told so in the chat. The checks
-   * execute what the turn wrote: `ask` (the chat's handler) hears of them first, as it does of
-   * a command.
-   */
-  private async checksAtStop(
-    task: AgentAssignment,
+  private shellWatchFor(
     chat: string,
-    signal: AbortSignal,
-    ask: NonNullable<BrainRequest["canUseTool"]>,
-  ): Promise<BeforeStop> {
-    if (checks.fileOf(task.cwd) === null) return null;
-    const { changes, human, orch } = this.d;
-    const start = await fingerprint(task.cwd);
-    const host = {
-      notify: (text: string) => human.notify(chat, text),
-      allowed: (declared: checks.Checks, s?: AbortSignal) => {
-        const lines = [...declared.commands].map(([name, [argv]]) => `${name}: ${argv.join(" ")}`);
-        return ask("checks", { command: lines.join("\n") }, s ?? signal, "exec");
-      },
-      run: (declared: checks.Checks, s?: AbortSignal) =>
-        orch.runChecks(task.cwd, declared, {
-          signal: s,
-          report: (j) => human.job(chat, j),
-          holder: chatHolder(chat),
-          say: (text) => human.notify(chat, text),
-        }),
-      files: () => changes?.files(chat) ?? [],
-      checked: (results: CheckResult[]) => changes?.checked(chat, results),
-    };
-    return turnChecks(task.cwd, start, host, signal);
-  }
-
-  /**
-   * The chat's shell commands, watched by its change (`Changes.shellWatch`); one that ran may have
-   * written files no file tool announced, which the checks of other jobs need to know (`Conductor.wrote`).
-   */
-  private shellOf(
-    chat: string,
-    changes: NonNullable<DeveloperDeps["changes"]>,
-    data: DataTurn | null,
-  ): ShellWatch {
+    data: GuardedData | null,
+    checks: StopCheck | null,
+  ): ShellWatch | undefined {
+    const { changes, conductor } = this.dependencies;
+    if (changes === null) return undefined;
     const watch = changes.shellWatch(chat);
     const background = new Set<string>();
     return {
-      before: async (id, apart) => {
-        if (apart) background.add(id);
-        if (data) await this.dataSeen(chat, changes, () => data.before(id));
-        await watch.before(id, apart);
+      before: async (id: string, isApart: boolean): Promise<void> => {
+        if (isApart) background.add(id);
+        await checks?.settled();
+        await data?.before(id);
+        await watch.before(id, isApart);
       },
-      after: async (id, over) => {
-        if (data) {
-          const ended = over === true || !background.has(id);
-          await this.dataSeen(chat, changes, (changed) => data.after(id, ended, changed));
-        }
-        await watch.after(id, over);
-        if (over !== true) this.d.conductor.wrote(chatHolder(chat));
+      after: async (id: string, isOver?: boolean): Promise<void> => {
+        await data?.after(id, { ended: isOver === true || !background.has(id) });
+        await watch.after(id, isOver);
+        if (isOver !== true) conductor.wrote(chatHolder(chat));
       },
     };
   }
 
-  /** The data files of an analysis are kept as they are now; null: this chat is none, or they could not be (which is said). */
-  private async dataKept(chat: string): Promise<DataTurn | null> {
-    const { analyses, changes, human, originals } = this.d;
-    if (!analyses?.has(chat) || changes === null || originals === null) return null;
-    try {
-      const turn = await originals.begin();
-      if (turn.bare.length > 0) {
-        const more = turn.bare.length > 5 ? ` and ${turn.bare.length - 5} more` : "";
-        await human.notify(
-          chat,
-          `no copy is kept of ${turn.bare.slice(0, 5).join(", ")}${more} (too large, or in use):` +
-            " a script that writes over one cannot be undone here. Keep a copy yourself.",
-        );
-      }
-      return turn;
-    } catch (e) {
-      await human.notify(chat, `the data files are not kept in this turn: ${errorText(e)}`);
-      return null;
-    }
+  private withRoleModel(member: Subagent): Subagent {
+    const override = this.dependencies.settings.role(member.name);
+    return {
+      ...member,
+      model: override.model || member.model,
+      effort: override.effort || member.effort,
+    };
   }
+}
 
-  /** `look` finds which data files a command changed: each enters the chat's change, and the human and the agent are told, once while it stays changed. */
-  private async dataSeen(
-    chat: string,
-    changes: NonNullable<DeveloperDeps["changes"]>,
-    look: (changed: Changed) => Promise<void>,
-  ): Promise<void> {
-    const { human, steering } = this.d;
-    const seen: [file: string, kept: string | null][] = [];
-    try {
-      await look((file, before) => {
-        if (changes.files(chat).includes(file)) return;
-        seen.push([file, before === null ? null : changes.original(chat, file, before)]);
-      });
-    } catch (e) {
-      await human.notify(chat, `the data files could not be looked at: ${errorText(e)}`);
-    }
-    for (const [file, kept] of seen) {
-      steering.word(chat, DATA_CHANGED(file, kept));
-      await human.notify(chat, dataNote(file, kept));
-    }
-  }
-
-  /**
-   * `/settings review <model>` (or `test`): that crew member on a model of its own,
-   * so the one that reads a change is not the one that wrote it. Unset: the developer's.
-   */
-  private ownModel(s: Subagent): Subagent {
-    const o = this.d.settings.role(s.name);
-    return { ...s, model: o.model || s.model, effort: o.effort || s.effort };
-  }
+function traceToAll(
+  trace: TraceListener | undefined,
+  readers: readonly SideReader[],
+): TraceListener | undefined {
+  if (!trace && readers.length === 0) return undefined;
+  return (event: TraceEvent) => {
+    trace?.(readers.reduce((current, reader) => reader.billed(current), event));
+    for (const reader of readers) reader.see(event);
+  };
 }
