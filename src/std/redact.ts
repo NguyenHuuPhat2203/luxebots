@@ -1,17 +1,4 @@
-/**
- * Text with the secrets and personal data taken out of it, for what leaves the machine (an
- * export): `Redactor` finds them, replaces each with a placeholder (`[email-1]`,
- * `[secret:github.token]`) and keeps one numbering, so a value is the same placeholder in
- * every string it is given. Pure: what the machine knows (its secrets, its user) is passed in.
- *
- * ponytail: it lowers the risk and is no guarantee. A name of a person the context does not
- * hold, a postal address and anything said in free words are not found; a secret that is
- * neither known to the store nor shaped like a credential is not found either. A value split
- * over two strings, or written in another encoding than the ones listed, is kept.
- */
-
-/** What kind of thing a placeholder stands for. */
-export type Kind =
+type RedactionKind =
   | "secret"
   | "credential"
   | "path"
@@ -25,33 +12,40 @@ export type Kind =
   | "name"
   | "host";
 
-/** What this machine knows that must not leave it; every field is optional. */
 export interface RedactContext {
-  /** the store's secrets: name -> value; only a value of 8 characters or more is looked for */
   readonly secrets?: Readonly<Record<string, string>>;
-  /** the people and accounts this machine knows: the signed-in account's email and name, a git host's login, the OS user */
   readonly identities?: readonly string[];
-  /** the machine's host name */
   readonly host?: string;
 }
 
-/** The number of replacements made, by kind (a kind with none is absent). */
-export type Counts = Partial<Record<Kind, number>>;
+export type Counts = Partial<Record<RedactionKind, number>>;
 
-const MIN_SECRET = 8;
-const MIN_NAME = 3;
+const MIN_SECRET_CHARS: number = 8;
+const MIN_NAME_CHARS: number = 3;
+const TOKEN_LIKE_USER_CHARS: number = 20;
 
-/** A found piece of text: the lower `prio`, the sooner it keeps what it covers when two overlap. */
 interface Span {
   start: number;
   end: number;
-  prio: number;
-  kind: Kind;
-  /** what makes two spans the same value (numbering); a secret: its name, a path: unused */
+  priority: number;
+  kind: RedactionKind;
   key: string;
 }
 
-const PRIO: Record<Kind, number> = {
+interface Found {
+  readonly start: number;
+  readonly end: number;
+  readonly key: string;
+}
+
+interface Rule {
+  readonly kind: RedactionKind;
+  readonly pattern: RegExp;
+  readonly spanOf: (match: RegExpExecArray) => Found | null;
+  readonly retriesRefused?: boolean;
+}
+
+const OVERLAP_PRIORITY: Record<RedactionKind, number> = {
   secret: 0,
   credential: 1,
   path: 2,
@@ -66,89 +60,78 @@ const PRIO: Record<Kind, number> = {
   host: 10,
 };
 
-// ---------------------------------------------------------------------------------------------
-// checks that tell a number from a lookalike
-
-/** Luhn's check of a run of digits (a payment card). */
 export function luhn(digits: string): boolean {
   let sum = 0;
-  let double = false;
+  let isDoubled = false;
   for (let i = digits.length - 1; i >= 0; i--) {
-    let d = digits.charCodeAt(i) - 48;
-    if (double) {
-      d *= 2;
-      if (d > 9) d -= 9;
+    let digit = digits.charCodeAt(i) - 48;
+    if (isDoubled) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
     }
-    sum += d;
-    double = !double;
+    sum += digit;
+    isDoubled = !isDoubled;
   }
   return digits.length > 0 && sum % 10 === 0;
 }
 
-/** The mod-97 check of an IBAN written without spaces. */
-// ponytail: the check is mod 97 and a length of 15 to 34, not the length of each country's IBAN; a wrong
-// string that passes mod 97 (1 in 97) is taken for one, so add the country table if that is ever seen.
 export function ibanValid(iban: string): boolean {
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) return false;
-  let rest = 0;
-  for (const c of iban.slice(4) + iban.slice(0, 4)) {
-    const v = /\d/.test(c) ? c : String(c.charCodeAt(0) - 55);
-    for (const d of v) rest = (rest * 10 + (d.charCodeAt(0) - 48)) % 97;
+  let remainder = 0;
+  for (const character of iban.slice(4) + iban.slice(0, 4)) {
+    const value = /\d/.test(character) ? character : String(character.charCodeAt(0) - 55);
+    for (const digit of value) remainder = (remainder * 10 + (digit.charCodeAt(0) - 48)) % 97;
   }
-  return rest === 1;
+  return remainder === 1;
 }
 
-/** Whether an IPv4 address (no leading zeros) is one that can be anybody's: not loopback, private, link-local or reserved. */
-function publicV4(ip: string): boolean {
-  const [a, b] = ip.split(".").map(Number);
-  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
-  if (a === 172 && b >= 16 && b <= 31) return false;
-  if (a === 192 && b === 168) return false;
-  return !(a === 169 && b === 254);
+function isPublicV4(address: string): boolean {
+  const [first, second] = address.split(".").map(Number);
+  if (first === 0 || first === 10 || first === 127 || first >= 224) return false;
+  if (first === 172 && second >= 16 && second <= 31) return false;
+  if (first === 192 && second === 168) return false;
+  return !(first === 169 && second === 254);
 }
 
-/** An IPv6 address of the global unicast range (`2000::/3`), the only one that is somebody's own: loopback, link-local and unique-local ones stay. */
-function globalV6(s: string): boolean {
-  const groups = (part: string): string[] | null => {
-    if (part === "") return [];
-    const g = part.split(":");
-    return g.every((x) => /^[0-9a-f]{1,4}$/i.test(x)) ? g : null;
-  };
-  const halves = s.split("::");
+function groupsOf(part: string): string[] | null {
+  if (part === "") return [];
+  const groups = part.split(":");
+  return groups.every((group) => /^[0-9a-f]{1,4}$/i.test(group)) ? groups : null;
+}
+
+function isGlobalV6(address: string): boolean {
+  const halves = address.split("::");
   if (halves.length > 2) return false;
-  const left = groups(halves[0]);
-  const right = halves.length === 2 ? groups(halves[1]) : [];
+  const isShortened = halves.length === 2;
+  const left = groupsOf(halves[0]);
+  const right = isShortened ? groupsOf(halves[1]) : [];
   if (left === null || right === null) return false;
   const count = left.length + right.length;
-  if (halves.length === 2 ? count > 7 || count < 2 : count !== 8) return false;
-  return /^[23][0-9a-f]{3}$/i.test(left[0] ?? "");
+  const hasValidCount = isShortened ? count >= 2 && count <= 7 : count === 8;
+  return hasValidCount && /^[23][0-9a-f]{3}$/i.test(left[0] ?? "");
 }
 
-/** The longest start of `s` (an IBAN as written, with its groups) that is an IBAN, or null. */
-function ibanPrefix(s: string): string | null {
-  for (let end = s.length; end >= 15; end--) {
-    const candidate = s.slice(0, end);
-    if (candidate.endsWith(" ") || /[A-Z0-9]/.test(s[end] ?? " ")) continue;
+const SHORTEST_IBAN_CHARS: number = 15;
+
+function ibanPrefix(written: string): string | null {
+  for (let end = written.length; end >= SHORTEST_IBAN_CHARS; end--) {
+    const candidate = written.slice(0, end);
+    if (candidate.endsWith(" ") || /[A-Z0-9]/.test(written[end] ?? " ")) continue;
     if (ibanValid(candidate.replaceAll(" ", ""))) return candidate;
   }
   return null;
 }
 
-const CARD_START = /^(?:4|5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720|3\d|6)/;
+const CARD_START: RegExp = /^(?:4|5[1-5]|222[1-9]|22[3-9]|2[3-6]|27[01]|2720|3\d|6)/;
 
-/** A run of digits with spaces or dashes: a card when it has a card's length and Luhn's check, and its grouping or its first digits are a card's. */
-function cardNumber(text: string): boolean {
+function isCardNumber(text: string): boolean {
   const digits = text.replace(/\D/g, "");
   if (digits.length < 13 || digits.length > 19 || !luhn(digits)) return false;
   const groups = text.split(/[ -]/);
-  if (groups.length > 1) return groups.every((g) => g.length >= 4);
+  if (groups.length > 1) return groups.every((group) => group.length >= 4);
   return CARD_START.test(digits);
 }
 
-// ---------------------------------------------------------------------------------------------
-// credentials
-
-/** One credential pattern: the whole match is the credential. */
 const CREDENTIALS: readonly RegExp[] = [
   /(?<![\w-])sk-ant-[A-Za-z0-9_-]{8,}/g,
   /(?<![\w-])sk-(?:proj-)?[A-Za-z0-9_-]{20,}/g,
@@ -165,20 +148,16 @@ const CREDENTIALS: readonly RegExp[] = [
   /(?<![A-Z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])/g,
   /(?<![\w-])(?:sk|rk)_live_[A-Za-z0-9]{16,}/g,
   /(?<![\w-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g,
-  // a key that was cut short (a clipped output) has no end: it runs to the end of the text
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
   /(?<![\w-])hc_[A-Za-z0-9_-]{40,}/g,
 ];
 
-/** `Authorization: Bearer <value>`: the value is the credential. */
-const AUTHORIZATION =
+const AUTHORIZATION: RegExp =
   /(?<=authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:bearer|basic|token)[ \t]+)[A-Za-z0-9._~+/=-]{8,}/gi;
 
-/** `scheme://user:password@`: the userinfo is the credential. */
-const USERINFO = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/@:'"<>]+)(:[^\s/@'"<>]*)?(?=@)/gi;
+const USERINFO: RegExp = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/@:'"<>]+)(:[^\s/@'"<>]*)?(?=@)/gi;
 
-/** A word of a key's name that makes the key name a secret; `strong`: whatever its value, a short number too. */
-const SECRET_WORDS = new Map<string, boolean>([
+const HOLDS_SECRET_WHATEVER_ITS_VALUE: ReadonlyMap<string, boolean> = new Map([
   ["password", true],
   ["passwd", true],
   ["pwd", true],
@@ -192,38 +171,41 @@ const SECRET_WORDS = new Map<string, boolean>([
   ["authorization", false],
 ]);
 
-/** Two words in a row that make a key's name a secret's. */
-const SECRET_PAIRS = ["api key", "access key", "private key", "client secret"];
+const SECRET_WORD_PAIRS: readonly string[] = [
+  "api key",
+  "access key",
+  "private key",
+  "client secret",
+];
 
-/** Whether `key` names a secret: `strong`, `weak` (its value must not be a short number: a count) or null. */
-function secretKey(key: string): "strong" | "weak" | null {
-  const words = key
+type SecretKeyStrength = "strong" | "weak";
+
+function wordsOfKey(key: string): string[] {
+  return key
     .replace(/^-+/, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .toLowerCase()
     .split(/[_.-]+/)
     .filter(Boolean);
-  let found: "strong" | "weak" | null = null;
-  const note = (strong: boolean) => {
-    found = strong || found === "strong" ? "strong" : "weak";
-  };
-  for (let i = 0; i < words.length; i++) {
-    const w = SECRET_WORDS.get(words[i]);
-    if (w !== undefined) note(w);
-    if (i > 0 && SECRET_PAIRS.includes(`${words[i - 1]} ${words[i]}`)) note(false);
-  }
-  return found;
 }
 
-/** `key = `, `"key": `, `KEY=`, `?key=`, `--key=`: the key, and what sits between it and its value. */
-const KEY = /(?<![\w.-])(-{0,2}[A-Za-z_][\w.-]{0,63})(\\?["']?[ \t]*[:=][ \t]*)/g;
+function secretKeyStrength(key: string): SecretKeyStrength | null {
+  const words = wordsOfKey(key);
+  if (words.some((word) => HOLDS_SECRET_WHATEVER_ITS_VALUE.get(word) === true)) return "strong";
+  const isNamed = words.some(
+    (word, index) =>
+      HOLDS_SECRET_WHATEVER_ITS_VALUE.has(word) ||
+      (index > 0 && SECRET_WORD_PAIRS.includes(`${words[index - 1]} ${word}`)),
+  );
+  return isNamed ? "weak" : null;
+}
 
-/** A value, at the place it starts: quoted (a quoted one of at most 400 characters), or up to a space, a quote or a stop. */
-// ponytail: a quoted value is looked for up to 400 characters, so that one pass over a text stays linear;
-// a longer one goes only when its own pattern (JWT, PEM, vendor key) or the store finds it.
-const VALUE = /\\"[^"\n]{0,400}?\\"|"[^"\n]{0,400}"|'[^'\n]{0,400}'|[^\s"',;&(){}[\]\\]+/y;
+const KEY: RegExp = /(?<![\w.-])(-{0,2}[A-Za-z_][\w.-]{0,63})(\\?["']?[ \t]*[:=][ \t]*)/g;
 
-const NOT_SECRETS = new Set([
+const KEY_VALUE: RegExp =
+  /\\"[^"\n]{0,400}?\\"|"[^"\n]{0,400}"|'[^'\n]{0,400}'|[^\s"',;&(){}[\]\\]+/y;
+
+const NOT_SECRETS: ReadonlySet<string> = new Set([
   "",
   "null",
   "none",
@@ -241,280 +223,341 @@ const NOT_SECRETS = new Set([
   "enabled",
   "disabled",
   "empty",
-  "bearer", // `Authorization: Bearer <value>`: the value is what the key names, and its own pattern finds it
+  "bearer",
   "basic",
   "token",
 ]);
 
-/** The pairs `PAIR` finds whose key names a secret and whose value is one: the value's place in `text`. */
-function pairs(text: string, found: (start: number, end: number) => void): void {
+interface KeyValue {
+  readonly value: string;
+  readonly start: number;
+}
+
+function isCodeExpression(text: string, value: string, start: number): boolean {
+  return (
+    text[start + value.length] === "(" || /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(value)
+  );
+}
+
+function literalValue(text: string, match: RegExpExecArray): KeyValue | null {
+  const [value] = match;
+  if (!/^\\?["']/.test(value)) {
+    return isCodeExpression(text, value, match.index) ? null : { value, start: match.index };
+  }
+  const quoteLength = value.startsWith('\\"') ? 2 : 1;
+  return { value: value.slice(quoteLength, -quoteLength), start: match.index + quoteLength };
+}
+
+function isPlaceholderValue(value: string): boolean {
+  return NOT_SECRETS.has(value.toLowerCase()) || /^[[{<$%*(…]/.test(value);
+}
+
+function isCountOrPort(value: string, strength: SecretKeyStrength, separator: string): boolean {
+  return /^\d{1,6}$/.test(value) && (strength === "weak" || separator.endsWith(":"));
+}
+
+function secretValueAt(
+  text: string,
+  keyMatch: RegExpExecArray,
+  match: RegExpExecArray,
+): KeyValue | null {
+  const [, key, separator] = keyMatch;
+  const strength = secretKeyStrength(key);
+  const found = literalValue(text, match);
+  if (strength === null || found === null) return null;
+  if (isPlaceholderValue(found.value) || isCountOrPort(found.value, strength, separator)) {
+    return null;
+  }
+  return found;
+}
+
+function findSecretAssignments(text: string, found: (start: number, end: number) => void): void {
   KEY.lastIndex = 0;
-  for (let m = KEY.exec(text); m !== null; m = KEY.exec(text)) {
-    const strength = secretKey(m[1]);
-    if (strength === null) continue;
-    VALUE.lastIndex = KEY.lastIndex;
-    const v = VALUE.exec(text);
-    if (v === null) continue;
-    // what the value holds is not looked at again for keys: one scan of the text stays linear
-    KEY.lastIndex += v[0].length;
-    let value = v[0];
-    let start = v.index;
-    if (/^\\?["']/.test(value)) {
-      const open = value.startsWith('\\"') ? 2 : 1;
-      value = value.slice(open, -open);
-      start += open;
-    } else if (
-      text[start + value.length] === "(" ||
-      /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/.test(value)
-    ) {
-      continue; // a call or a reference in code (`opts.password`), not a value
-    }
-    if (NOT_SECRETS.has(value.toLowerCase()) || /^[[{<$%*(…]/.test(value)) continue;
-    // a count (`token_count: 55`) and a port (`auth-service:8080`) are not what the key names
-    if (/^\d{1,6}$/.test(value) && (strength === "weak" || m[2].endsWith(":"))) continue;
-    found(start, start + value.length);
+  for (let keyMatch = KEY.exec(text); keyMatch !== null; keyMatch = KEY.exec(text)) {
+    if (secretKeyStrength(keyMatch[1]) === null) continue;
+    KEY_VALUE.lastIndex = KEY.lastIndex;
+    const match = KEY_VALUE.exec(text);
+    if (match === null) continue;
+    KEY.lastIndex += match[0].length;
+    const secret = secretValueAt(text, keyMatch, match);
+    if (secret) found(secret.start, secret.start + secret.value.length);
   }
 }
 
-// ---------------------------------------------------------------------------------------------
-// personal data
-
-const EMAIL =
+const EMAIL: RegExp =
   /(?<![A-Za-z0-9_.+%-])([A-Za-z0-9._%+-]+)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![A-Za-z0-9_-])/g;
 
-/** Where an `@` is no mail address: a file's name (`logo@2x.png`), an address that only exists as an example. */
-const NOT_MAIL_TLD = new Set(
+const FILE_EXTENSIONS_AFTER_AT: ReadonlySet<string> = new Set(
   "png jpg jpeg gif svg webp ico css js mjs ts tsx jsx json html htm txt woff woff2 map lock yml yaml toml xml pdf".split(
     " ",
   ),
 );
 
-/** Whether `local@domain` is somebody's address. `git@github.com` is the user of a git remote (ssh), not a mail. */
-function mail(local: string, domain: string): boolean {
-  const d = domain.toLowerCase();
-  if (/(?:^|\.)example\.(?:com|org|net)$/.test(d) || d === "localhost") return false;
-  if (NOT_MAIL_TLD.has(d.slice(d.lastIndexOf(".") + 1))) return false;
+function isPersonalEmail(local: string, domain: string): boolean {
+  const lowered = domain.toLowerCase();
+  if (/(?:^|\.)example\.(?:com|org|net)$/.test(lowered) || lowered === "localhost") return false;
+  if (FILE_EXTENSIONS_AFTER_AT.has(lowered.slice(lowered.lastIndexOf(".") + 1))) return false;
   return local !== "git";
 }
 
-/** `+<country code> …`: 8 to 15 digits with spaces, dots or dashes between. */
-const E164 = /(?<![\w+])\+[1-9](?:[ .-]?\d){7,14}(?!\d)/g;
-/** A Vietnamese mobile number: `0` then 3, 5, 7, 8 or 9, then 8 digits. */
-const VN_PHONE = /(?<![\w.+-])0[35789]\d(?:[ .-]?\d){7}(?![\d]|[.-]\d)/g;
-/** A US number: `(415) 555-2671`, `415-555-2671`, `415.555.2671`. */
-const US_PHONE = /(?<![\w.+-])(?:\(\d{3}\)[ .-]?|[2-9]\d{2}[.-])\d{3}[ .-]\d{4}(?![\d]|[.-]\d)/g;
+const E164: RegExp = /(?<![\w+])\+[1-9](?:[ .-]?\d){7,14}(?!\d)/g;
+const VN_PHONE: RegExp = /(?<![\w.+-])0[35789]\d(?:[ .-]?\d){7}(?![\d]|[.-]\d)/g;
+const US_PHONE: RegExp =
+  /(?<![\w.+-])(?:\(\d{3}\)[ .-]?|[2-9]\d{2}[.-])\d{3}[ .-]\d{4}(?![\d]|[.-]\d)/g;
 
-const CARD = /(?<!\w|\d[.,-])\d(?:[ -]?\d){12,18}(?!\w|[.,-]\d)/g;
-const IBAN = /(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?/g;
-const IPV4 =
+const CARD: RegExp = /(?<!\w|\d[.,-])\d(?:[ -]?\d){12,18}(?!\w|[.,-]\d)/g;
+const IBAN: RegExp = /(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?/g;
+const IPV4: RegExp =
   /(?<![\w.-])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\d|\.\d)/g;
-const IPV6 = /(?<![\w:.])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?![\w:])/gi;
-const MAC = /(?<![\w:-])[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}(?![\w:-])/gi;
+const IPV6: RegExp = /(?<![\w:.])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?![\w:])/gi;
+const MAC: RegExp = /(?<![\w:-])[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}(?![\w:-])/gi;
 
-/**
- * A national id or a social security number, which is only one next to the word for it (a bare
- * 9 or 12 digits is as likely a hash or an id): the context word, a few words, the number.
- */
-const NATIONAL_ID =
+const NATIONAL_ID: RegExp =
   /(?<![\p{L}\p{N}])(?:CCCD|CMND|căn cước(?: công dân)?|chứng minh(?: nhân dân| thư)?|SSN|social security(?: number)?)([^\d\n]{0,25}?)(\d{12}|\d{3}[ -]\d{2}[ -]\d{4}|\d{9})(?!\d)/giu;
 
-/** A person's home folder in a path: only its first part is the user's name. */
-const HOME_PATH =
+const HOME_PATH: RegExp =
   /(?<![\w.~-])(?:[A-Za-z]:(?:\\\\?|\/)Users(?:\\\\?|\/)|(?:\/mnt\/[a-z])?\/(?:home|Users)\/)(?!(?:Public|Default|Shared)(?![\w~-]))[^\\/\s"'<>|:*?]+/g;
 
-const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+interface MatchChecks {
+  readonly accepts?: (match: RegExpExecArray) => boolean;
+  readonly keyOf?: (text: string) => string;
+}
 
-/** Every form `value` takes in a text: as is, in JSON, in a URL, in base64 (padded or not, URL-safe or not). */
-// ponytail: base64 is matched where the whole value starts on a 3-byte boundary of what is encoded (the value alone
-// or after a prefix of 3n bytes); at another offset the credential patterns are the only net.
-function forms(value: string): string[] {
-  const b64 = Buffer.from(value, "utf-8").toString("base64");
-  const all = new Set([
+const asWritten = (text: string): string => text;
+const lowered = (text: string): string => text.toLowerCase();
+const digitsOf = (text: string): string => text.replace(/\D/g, "");
+
+function wholeMatch(kind: RedactionKind, pattern: RegExp, checks: MatchChecks = {}): Rule {
+  const { accepts, keyOf = asWritten } = checks;
+  return {
+    kind,
+    pattern,
+    spanOf: (match: RegExpExecArray): Found | null => {
+      if (accepts && !accepts(match)) return null;
+      return { start: match.index, end: match.index + match[0].length, key: keyOf(match[0]) };
+    },
+  };
+}
+
+const CREDENTIAL_RULES: readonly Rule[] = [
+  ...CREDENTIALS.map((pattern) => wholeMatch("credential", pattern)),
+  wholeMatch("credential", AUTHORIZATION),
+  wholeMatch("credential", USERINFO, {
+    accepts: (match: RegExpExecArray): boolean =>
+      match[2] !== undefined || match[1].length >= TOKEN_LIKE_USER_CHARS,
+  }),
+];
+
+const PERSONAL_RULES: readonly Rule[] = [
+  wholeMatch("path", HOME_PATH),
+  {
+    kind: "iban",
+    pattern: IBAN,
+    retriesRefused: true,
+    spanOf: (match: RegExpExecArray): Found | null => {
+      const iban = ibanPrefix(match[0]);
+      if (iban === null) return null;
+      return { start: match.index, end: match.index + iban.length, key: iban.replaceAll(" ", "") };
+    },
+  },
+  {
+    ...wholeMatch("card", CARD, {
+      accepts: (match: RegExpExecArray): boolean => isCardNumber(match[0]),
+      keyOf: digitsOf,
+    }),
+    retriesRefused: true,
+  },
+  {
+    kind: "id",
+    pattern: NATIONAL_ID,
+    spanOf: (match: RegExpExecArray): Found => {
+      const end = match.index + match[0].length;
+      return { start: end - match[2].length, end, key: digitsOf(match[2]) };
+    },
+  },
+  wholeMatch("ip", IPV4, { accepts: (match: RegExpExecArray): boolean => isPublicV4(match[0]) }),
+  wholeMatch("ip", IPV6, {
+    accepts: (match: RegExpExecArray): boolean => isGlobalV6(match[0]),
+    keyOf: lowered,
+  }),
+  wholeMatch("mac", MAC, {
+    keyOf: (text: string): string => text.toLowerCase().replaceAll("-", ":"),
+  }),
+  wholeMatch("phone", E164, { keyOf: digitsOf }),
+  wholeMatch("phone", VN_PHONE, { keyOf: digitsOf }),
+  wholeMatch("phone", US_PHONE, { keyOf: digitsOf }),
+  wholeMatch("email", EMAIL, {
+    accepts: (match: RegExpExecArray): boolean => isPersonalEmail(match[1], match[2]),
+    keyOf: lowered,
+  }),
+];
+
+const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function encodingsOf(value: string): string[] {
+  const base64 = Buffer.from(value, "utf-8").toString("base64");
+  const unpadded = base64.replace(/=+$/, "");
+  const forms = new Set([
     value,
     JSON.stringify(value).slice(1, -1),
     encodeURIComponent(value),
-    b64,
-    b64.replace(/=+$/, ""),
-    b64.replace(/=+$/, "").replaceAll("+", "-").replaceAll("/", "_"),
-    encodeURIComponent(b64),
+    base64,
+    unpadded,
+    unpadded.replaceAll("+", "-").replaceAll("/", "_"),
+    encodeURIComponent(base64),
   ]);
-  return [...all].filter((f) => f.length >= MIN_SECRET);
+  return [...forms].filter((form) => form.length >= MIN_SECRET_CHARS);
 }
 
-/** One alternation of `words`, longest first so that a longer one is not cut by a shorter; null for none. */
-function alternation(words: Iterable<string>, flags: string, bound: boolean): RegExp | null {
-  const list = [...new Set(words)].sort((a, b) => b.length - a.length).map(escapeRegex);
-  if (list.length === 0) return null;
-  const body = list.join("|");
-  return new RegExp(
-    bound ? `(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])` : body,
-    `${flags}u`,
+function alternation(
+  words: Iterable<string>,
+  { flags, isWholeWord }: { flags: string; isWholeWord: boolean },
+): RegExp | null {
+  const escaped = [...new Set(words)]
+    .sort((first, second) => second.length - first.length)
+    .map(escapeRegex);
+  if (escaped.length === 0) return null;
+  const body = escaped.join("|");
+  const bounded = `(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])`;
+  return new RegExp(isWholeWord ? bounded : body, `${flags}u`);
+}
+
+function secretNamesByForm(secrets: Readonly<Record<string, string>>): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const [name, value] of Object.entries(secrets)) {
+    if (value.length < MIN_SECRET_CHARS) continue;
+    for (const form of encodingsOf(value)) if (!names.has(form)) names.set(form, name);
+  }
+  return names;
+}
+
+function secretRules(secrets: Readonly<Record<string, string>>): Rule[] {
+  const nameByForm = secretNamesByForm(secrets);
+  const pattern = alternation(nameByForm.keys(), { flags: "g", isWholeWord: false });
+  if (pattern === null) return [];
+  return [
+    wholeMatch("secret", pattern, {
+      keyOf: (form: string): string => nameByForm.get(form) ?? form,
+    }),
+  ];
+}
+
+function peopleRules(identities: readonly string[]): Rule[] {
+  const names = identities
+    .map((identity) => identity.trim())
+    .filter((identity) => identity.length >= MIN_NAME_CHARS);
+  const pattern = alternation(names, { flags: "gi", isWholeWord: true });
+  return pattern === null ? [] : [wholeMatch("name", pattern, { keyOf: lowered })];
+}
+
+function hostRules(host: string): Rule[] {
+  if (host.length < MIN_NAME_CHARS || host.toLowerCase() === "localhost") return [];
+  const pattern = alternation([host], { flags: "gi", isWholeWord: true });
+  return pattern === null ? [] : [wholeMatch("host", pattern, { keyOf: lowered })];
+}
+
+function spanFound(kind: RedactionKind, found: Found): Span {
+  return { ...found, kind, priority: OVERLAP_PRIORITY[kind] };
+}
+
+function collectSpans(text: string, rule: Rule, spans: Span[]): void {
+  const { pattern, spanOf, kind, retriesRefused } = rule;
+  pattern.lastIndex = 0;
+  for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
+    const found = spanOf(match);
+    if (found) spans.push(spanFound(kind, found));
+    else if (retriesRefused) pattern.lastIndex = match.index + 1;
+  }
+}
+
+function isFree(taken: Uint8Array, { start, end }: Span): boolean {
+  for (let i = start; i < end; i++) if (taken[i] !== 0) return false;
+  return true;
+}
+
+function nonOverlapping(spans: Span[], length: number): Span[] {
+  spans.sort(
+    (first, second) =>
+      first.priority - second.priority ||
+      first.start - second.start ||
+      second.end - second.start - (first.end - first.start),
   );
+  const taken = new Uint8Array(length);
+  const kept: Span[] = [];
+  for (const span of spans) {
+    if (!isFree(taken, span)) continue;
+    taken.fill(1, span.start, span.end);
+    kept.push(span);
+  }
+  return kept.sort((first, second) => first.start - second.start);
 }
 
-/**
- * Takes the secrets and personal data out of every text it is given, one numbering for all
- * of them: the same value is the same placeholder wherever it comes (`[email-1]`), two
- * values are two (`[email-1]`, `[email-2]`). A secret of the store is `[secret:<its name>]`.
- */
 export class Redactor {
-  private readonly known: RegExp | null;
-  private readonly named = new Map<string, string>();
-  private readonly people: RegExp | null;
-  private readonly machine: RegExp | null;
-  private readonly numbers = new Map<string, number>();
-  private readonly seen = new Map<string, number>();
-  private readonly made: Counts = {};
+  private readonly rules: readonly Rule[];
+  private readonly numberByValue: Map<string, number> = new Map<string, number>();
+  private readonly lastNumberByKind: Map<string, number> = new Map<string, number>();
+  private readonly replacementCounts: Counts = {};
 
-  constructor(ctx: RedactContext = {}) {
-    for (const [name, value] of Object.entries(ctx.secrets ?? {})) {
-      if (value.length < MIN_SECRET) continue;
-      for (const f of forms(value)) if (!this.named.has(f)) this.named.set(f, name);
-    }
-    this.known = alternation(this.named.keys(), "g", false);
-    const names = (ctx.identities ?? []).map((s) => s.trim()).filter((s) => s.length >= MIN_NAME);
-    this.people = alternation(names, "gi", true);
-    const host = ctx.host?.trim() ?? "";
-    this.machine =
-      host.length >= MIN_NAME && host.toLowerCase() !== "localhost"
-        ? alternation([host], "gi", true)
-        : null;
+  constructor(context: RedactContext = {}) {
+    this.rules = [
+      ...secretRules(context.secrets ?? {}),
+      ...CREDENTIAL_RULES,
+      ...PERSONAL_RULES,
+      ...peopleRules(context.identities ?? []),
+      ...hostRules(context.host?.trim() ?? ""),
+    ];
   }
 
-  /** How many replacements were made so far, by kind. */
   get counts(): Counts {
-    return { ...this.made };
+    return { ...this.replacementCounts };
   }
 
-  /** `text` with what is secret or personal in it replaced by placeholders. */
   redact(text: string): string {
     if (text === "") return text;
     const spans = this.find(text);
     if (spans.length === 0) return text;
-    let out = "";
-    let at = 0;
-    for (const s of spans) {
-      out += text.slice(at, s.start) + this.placeholder(s);
-      at = s.end;
+    let redacted = "";
+    let position = 0;
+    for (const span of spans) {
+      redacted += text.slice(position, span.start) + this.placeholder(span);
+      position = span.end;
     }
-    return out + text.slice(at);
+    return redacted + text.slice(position);
   }
 
-  private placeholder(s: Span): string {
-    this.made[s.kind] = (this.made[s.kind] ?? 0) + 1;
-    if (s.kind === "secret") return `[secret:${s.key}]`;
-    if (s.kind === "path") return "~";
-    const id = `${s.kind}:${s.key}`;
-    let n = this.numbers.get(id);
-    if (n === undefined) {
-      n = (this.seen.get(s.kind) ?? 0) + 1;
-      this.seen.set(s.kind, n);
-      this.numbers.set(id, n);
-    }
-    return `[${s.kind}-${n}]`;
+  private placeholder({ kind, key }: Span): string {
+    this.replacementCounts[kind] = (this.replacementCounts[kind] ?? 0) + 1;
+    if (kind === "secret") return `[secret:${key}]`;
+    if (kind === "path") return "~";
+    return `[${kind}-${this.numberOf(kind, key)}]`;
   }
 
-  /** The spans to replace, in the order of the text: where two overlap the one of the lower `prio` stays, then the first, then the longer. */
+  private numberOf(kind: RedactionKind, key: string): number {
+    const value = `${kind}:${key}`;
+    let number = this.numberByValue.get(value);
+    if (number === undefined) {
+      number = (this.lastNumberByKind.get(kind) ?? 0) + 1;
+      this.lastNumberByKind.set(kind, number);
+      this.numberByValue.set(value, number);
+    }
+    return number;
+  }
+
   private find(text: string): Span[] {
-    const all: Span[] = [];
-    const add = (kind: Kind, start: number, end: number, key = text.slice(start, end)): void => {
-      all.push({ start, end, prio: PRIO[kind], kind, key });
-    };
-    if (this.known) {
-      for (const m of text.matchAll(this.known)) {
-        add("secret", m.index, m.index + m[0].length, this.named.get(m[0]));
-      }
-    }
-    for (const re of CREDENTIALS) {
-      for (const m of text.matchAll(re)) add("credential", m.index, m.index + m[0].length);
-    }
-    for (const m of text.matchAll(AUTHORIZATION)) {
-      add("credential", m.index, m.index + m[0].length);
-    }
-    for (const m of text.matchAll(USERINFO)) {
-      // `ssh://git@host` names no one's secret: a name alone is one only when it is long like a token
-      if (m[2] !== undefined || m[1].length >= 20)
-        add("credential", m.index, m.index + m[0].length);
-    }
-    pairs(text, (start, end) => add("credential", start, end));
-    for (const m of text.matchAll(HOME_PATH)) add("path", m.index, m.index + m[0].length);
-    each(IBAN, text, (m) => {
-      const iban = ibanPrefix(m[0]);
-      if (iban === null) return false;
-      add("iban", m.index, m.index + iban.length, iban.replaceAll(" ", ""));
-      return true;
+    const spans: Span[] = [];
+    for (const rule of this.rules) collectSpans(text, rule, spans);
+    findSecretAssignments(text, (start: number, end: number): void => {
+      spans.push(spanFound("credential", { start, end, key: text.slice(start, end) }));
     });
-    each(CARD, text, (m) => {
-      if (!cardNumber(m[0])) return false;
-      add("card", m.index, m.index + m[0].length, m[0].replace(/\D/g, ""));
-      return true;
-    });
-    for (const m of text.matchAll(NATIONAL_ID)) {
-      const end = m.index + m[0].length;
-      add("id", end - m[2].length, end, m[2].replace(/\D/g, ""));
-    }
-    for (const m of text.matchAll(IPV4)) {
-      if (publicV4(m[0])) add("ip", m.index, m.index + m[0].length);
-    }
-    for (const m of text.matchAll(IPV6)) {
-      if (globalV6(m[0])) add("ip", m.index, m.index + m[0].length, m[0].toLowerCase());
-    }
-    for (const m of text.matchAll(MAC)) {
-      add("mac", m.index, m.index + m[0].length, m[0].toLowerCase().replaceAll("-", ":"));
-    }
-    for (const re of [E164, VN_PHONE, US_PHONE]) {
-      for (const m of text.matchAll(re)) {
-        add("phone", m.index, m.index + m[0].length, m[0].replace(/\D/g, ""));
-      }
-    }
-    for (const m of text.matchAll(EMAIL)) {
-      if (mail(m[1], m[2])) {
-        add("email", m.index, m.index + m[0].length, m[0].toLowerCase());
-      }
-    }
-    if (this.people) {
-      for (const m of text.matchAll(this.people)) {
-        add("name", m.index, m.index + m[0].length, m[0].toLowerCase());
-      }
-    }
-    if (this.machine) {
-      for (const m of text.matchAll(this.machine)) {
-        add("host", m.index, m.index + m[0].length, m[0].toLowerCase());
-      }
-    }
-    return keep(all, text.length);
+    return nonOverlapping(spans, text.length);
   }
 }
 
-/**
- * Every match of `re` in `text` that `take` accepts. One it refuses may hide the real one
- * (`12 4111 1111 1111 1111`), so the search goes on from the next character.
- */
-function each(re: RegExp, text: string, take: (m: RegExpExecArray) => boolean): void {
-  re.lastIndex = 0;
-  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
-    if (!take(m)) re.lastIndex = m.index + 1;
-  }
-}
-
-/** The spans of `all` that stay, in the order of the text. */
-function keep(all: Span[], length: number): Span[] {
-  all.sort((a, b) => a.prio - b.prio || a.start - b.start || b.end - b.start - (a.end - a.start));
-  const taken = new Uint8Array(length);
-  const kept: Span[] = [];
-  for (const s of all) {
-    let free = true;
-    for (let i = s.start; i < s.end && free; i++) free = taken[i] === 0;
-    if (!free) continue;
-    taken.fill(1, s.start, s.end);
-    kept.push(s);
-  }
-  return kept.sort((a, b) => a.start - b.start);
-}
-
-/** One text redacted on its own: the text and what was replaced. */
-export function redact(text: string, ctx: RedactContext = {}): { text: string; counts: Counts } {
-  const r = new Redactor(ctx);
-  const out = r.redact(text);
-  return { text: out, counts: r.counts };
+export function redact(
+  text: string,
+  context: RedactContext = {},
+): { text: string; counts: Counts } {
+  const redactor = new Redactor(context);
+  const redacted = redactor.redact(text);
+  return { text: redacted, counts: redactor.counts };
 }

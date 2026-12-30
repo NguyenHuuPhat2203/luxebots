@@ -1,4 +1,3 @@
-/** What the agents use of the machine, from a list of its processes. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
@@ -10,44 +9,45 @@ import {
   usageOf,
 } from "../src/std/processes.ts";
 
-const MB = 1024 ** 2;
-const proc = (pid: number, parent: number, ram: number, ms: number, line: string): ProcessInfo => ({
-  pid,
-  parent,
-  ram: ram * MB,
-  ms,
-  line,
-});
+const MEGABYTE: number = 1024 ** 2;
+
+const processOf = (
+  [pid, parentPid, megabytes]: readonly [number, number, number],
+  cpuMs: number,
+  commandLine: string,
+): ProcessInfo => ({ pid, parentPid, ramBytes: megabytes * MEGABYTE, cpuMs, commandLine });
 
 test("test_only_what_the_server_started_counts_and_each_command_is_one_row", () => {
   const all = [
-    proc(1, 0, 900, 0, "explorer.exe"),
-    proc(10, 1, 200, 0, "node src/cli.ts"),
-    proc(11, 10, 120, 500, '"C:\\Users\\x y\\claude.exe" --output-format stream-json'),
-    proc(12, 10, 110, 500, "C:/bin/claude.exe --resume 1"),
-    proc(13, 11, 8, 0, 'bash.exe -c "python hog.py"'),
-    proc(14, 13, 1500, 4000, "D:\\Py\\python.exe hog.py"),
-    proc(15, 1, 3000, 9000, "game.exe"),
+    processOf([1, 0, 900], 0, "explorer.exe"),
+    processOf([10, 1, 200], 0, "node src/cli.ts"),
+    processOf([11, 10, 120], 500, '"C:\\Users\\x y\\claude.exe" --output-format stream-json'),
+    processOf([12, 10, 110], 500, "C:/bin/claude.exe --resume 1"),
+    processOf([13, 11, 8], 0, 'bash.exe -c "python hog.py"'),
+    processOf([14, 13, 1500], 4000, "D:\\Py\\python.exe hog.py"),
+    processOf([15, 1, 3000], 9000, "game.exe"),
   ];
   const before = {
-    ms: new Map([
+    cpuMsByPid: new Map([
       [11, 400],
       [12, 500],
       [14, 2000],
     ]),
-    elapsed: 1000,
+    elapsedMs: 1000,
     cores: 4,
   };
   const used = usageOf(all, 10, before);
   assert.deepEqual(used?.rows, [
-    { name: "python hog.py", cpu: 50, ram: 1500 * MB },
-    { name: "Claude Code", cpu: 2.5, ram: 230 * MB },
+    { name: "python hog.py", cpu: 50, ram: 1500 * MEGABYTE },
+    { name: "Claude Code", cpu: 2.5, ram: 230 * MEGABYTE },
   ]);
-  assert.deepEqual([used?.more, used?.cpu, used?.ram], [1, 52.5, 1738 * MB]);
-  assert.equal(usageOf(all, 10, null)?.cpu, null); // the first look tells no share
+  assert.deepEqual([used?.more, used?.cpu, used?.ram], [1, 52.5, 1738 * MEGABYTE]);
+  assert.equal(usageOf(all, 10, null)?.cpu, null);
   assert.equal(usageOf(all, 15, before), null);
-  // a pid that was given out again can make a circle
-  assert.equal(usageOf([proc(2, 3, 1, 0, "a"), proc(3, 2, 1, 0, "b")], 2, null)?.more, 1);
+  assert.equal(
+    usageOf([processOf([2, 3, 1], 0, "a"), processOf([3, 2, 1], 0, "b")], 2, null)?.more,
+    1,
+  );
 });
 
 test("test_a_command_line_is_named_by_its_program_and_ps_times_are_read", () => {

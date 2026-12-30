@@ -2,14 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SequenceMatcher } from "../src/std/difflib.ts";
 
-// Expected values come from Python's difflib (3.12), run read-only.
-const words = (s: string): string[] => (s === "" ? [] : s.split(" "));
+const words = (text: string): string[] => (text === "" ? [] : text.split(" "));
 const junkA = Array.from({ length: 60 }, (_, i) => (i % 2 === 0 ? "x" : `a${i}`));
 const junkB = Array.from({ length: 250 }, (_, i) =>
   i % 2 === 0 ? "x" : `a${i + (i % 7 === 0 ? 1 : 0)}`,
 );
 const farA = Array.from({ length: 30 }, (_, i) => `l${i}`);
-const farB = [...farA.slice(0, 10), "new", ...farA.slice(10, 25), ...farA.slice(27)];
+const farB: string[] = [...farA.slice(0, 10), "new", ...farA.slice(10, 25), ...farA.slice(27)];
 const CASES: Record<string, [string[], string[]]> = {
   repeat: [words("a b a b a c a b"), words("a b a c a b b a")],
   insert: [words("one two three"), words("one two new three")],
@@ -180,11 +179,11 @@ const EXPECTED: Record<string, { ops: unknown; nj: unknown }> = {
 };
 
 test("test_difflib_matches_Python_with_and_without_autojunk", () => {
-  for (const [name, [a, b]] of Object.entries(CASES)) {
+  for (const [name, [oldLines, newLines]] of Object.entries(CASES)) {
     const want = EXPECTED[name];
-    assert.deepEqual(new SequenceMatcher(a, b).getOpcodes(), want.ops, name);
+    assert.deepEqual(new SequenceMatcher(oldLines, newLines).getOpcodes(), want.ops, name);
     assert.deepEqual(
-      new SequenceMatcher(a, b, false).getOpcodes(),
+      new SequenceMatcher(oldLines, newLines, false).getOpcodes(),
       want.nj,
       `${name} without autojunk`,
     );

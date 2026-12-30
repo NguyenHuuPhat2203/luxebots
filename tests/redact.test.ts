@@ -1,46 +1,50 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ibanValid, luhn, Redactor, redact } from "../src/std/redact.ts";
+import { ibanValid, luhn, type RedactContext, Redactor, redact } from "../src/std/redact.ts";
 
-const A = (n: number, c = "a") => c.repeat(n);
-/** `prefix` and the digit that makes it pass Luhn's check. */
+const repeated = (count: number, unit: string = "a"): string => unit.repeat(count);
 const withLuhn = (prefix: string): string => {
-  for (let d = 0; d < 10; d++) if (luhn(`${prefix}${d}`)) return `${prefix}${d}`;
+  for (let digit = 0; digit < 10; digit++)
+    if (luhn(`${prefix}${digit}`)) return `${prefix}${digit}`;
   throw new Error("no check digit");
 };
-const same = (text: string, ctx = {}) => redact(text, ctx).text;
+const same = (text: string, context: RedactContext = {}): string => redact(text, context).text;
 
 type Row = [what: string, text: string, want: string];
 
-function table(rows: readonly Row[], ctx = {}): void {
-  for (const [what, text, want] of rows) assert.equal(same(text, ctx), want, what);
+function table(rows: readonly Row[], context: RedactContext = {}): void {
+  for (const [what, text, want] of rows) assert.equal(same(text, context), want, what);
 }
 
 test("test_credentials_keys_and_headers_are_replaced_and_the_words_around_them_stay", () => {
   table([
-    ["anthropic", `key sk-ant-api03-${A(30, "Ab1")} end`, "key [credential-1] end"],
-    ["openai project key", `sk-proj-${A(30, "x9")}`, "[credential-1]"],
-    ["openai key", `OPENAI=sk-${A(40, "q7")}`, "OPENAI=[credential-1]"],
-    ["github classic", `ghp_${A(36, "A1")}`, "[credential-1]"],
+    ["anthropic", `key sk-ant-api03-${repeated(30, "Ab1")} end`, "key [credential-1] end"],
+    ["openai project key", `sk-proj-${repeated(30, "x9")}`, "[credential-1]"],
+    ["openai key", `OPENAI=sk-${repeated(40, "q7")}`, "OPENAI=[credential-1]"],
+    ["github classic", `ghp_${repeated(36, "A1")}`, "[credential-1]"],
     [
       "github oauth, user, server, refresh",
-      `gho_${A(36)} ghu_${A(36)} ghs_${A(36)} ghr_${A(36)}`,
+      `gho_${repeated(36)} ghu_${repeated(36)} ghs_${repeated(36)} ghr_${repeated(36)}`,
       "[credential-1] [credential-2] [credential-3] [credential-4]",
     ],
-    ["github fine-grained", `github_pat_11${A(30, "B2")}`, "[credential-1]"],
-    ["gitlab", `glpat-${A(20, "z")}`, "[credential-1]"],
-    ["slack bot token", `xoxb-1234567890-${A(12, "k")}`, "[credential-1]"],
-    ["slack user token", `xoxp-1234567890-${A(12, "k")}`, "[credential-1]"],
+    ["github fine-grained", `github_pat_11${repeated(30, "B2")}`, "[credential-1]"],
+    ["gitlab", `glpat-${repeated(20, "z")}`, "[credential-1]"],
+    ["slack bot token", `xoxb-1234567890-${repeated(12, "k")}`, "[credential-1]"],
+    ["slack user token", `xoxp-1234567890-${repeated(12, "k")}`, "[credential-1]"],
     [
       "slack webhook",
       "post to https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXX now",
       "post to [credential-1] now",
     ],
-    ["discord bot", `Bot M${A(23, "Q")}.${A(6, "w")}.${A(27, "e")}`, "Bot [credential-1]"],
-    ["telegram bot", `123456789:${A(35, "T")}`, "[credential-1]"],
-    ["google api key", `AIza${A(35, "G")}`, "[credential-1]"],
-    ["google oauth access token", `ya29.${A(40, "o")}`, "[credential-1]"],
-    ["google client secret", `GOCSPX-${A(28, "S")}`, "[credential-1]"],
+    [
+      "discord bot",
+      `Bot M${repeated(23, "Q")}.${repeated(6, "w")}.${repeated(27, "e")}`,
+      "Bot [credential-1]",
+    ],
+    ["telegram bot", `123456789:${repeated(35, "T")}`, "[credential-1]"],
+    ["google api key", `AIza${repeated(35, "G")}`, "[credential-1]"],
+    ["google oauth access token", `ya29.${repeated(40, "o")}`, "[credential-1]"],
+    ["google client secret", `GOCSPX-${repeated(28, "S")}`, "[credential-1]"],
     [
       "aws access key id",
       "AKIAIOSFODNN7EXAMPLE and ASIAIOSFODNN7EXAMPLE",
@@ -51,15 +55,18 @@ test("test_credentials_keys_and_headers_are_replaced_and_the_words_around_them_s
       "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
       "aws_secret_access_key = [credential-1]",
     ],
-    ["stripe", `sk_live_${A(24, "s1")} rk_live_${A(24, "r2")}`, "[credential-1] [credential-2]"],
+    [
+      "stripe",
+      `sk_live_${repeated(24, "s1")} rk_live_${repeated(24, "r2")}`,
+      "[credential-1] [credential-2]",
+    ],
     [
       "jwt",
       "t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbU",
       "t=[credential-1]",
     ],
-    ["luxebots personal key", `hc_${A(43, "k9")}`, "[credential-1]"],
+    ["luxebots personal key", `hc_${repeated(43, "k9")}`, "[credential-1]"],
   ]);
-  // a private key block goes whole over many lines and a cut one goes to the end
   const pem =
     "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nxyz/+abc==\n-----END RSA PRIVATE KEY-----";
   assert.equal(same(`before\n${pem}\nafter`), "before\n[credential-1]\nafter");
@@ -124,8 +131,7 @@ test("test_a_value_whose_key_names_a_secret_goes_and_one_that_only_looks_like_it
     "password: opts.password,",
     "token: getToken(),",
     "auth-service:8080",
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of an env reference
-    "password: ${DB_PASSWORD}",
+    `password: \${DB_PASSWORD}`,
     "secret: <your secret>",
     "api_key: $KEY",
     "pwd: [credential-9]",
@@ -148,16 +154,15 @@ test("test_urls_and_emails_are_cleaned", () => {
     ],
     [
       "token as the user",
-      `https://${A(24, "t1")}@github.com/o/r`,
+      `https://${repeated(24, "t1")}@github.com/o/r`,
       "https://[credential-1]@github.com/o/r",
     ],
     ["ssh git user", "ssh://git@github.com/org/repo.git", "ssh://git@github.com/org/repo.git"],
     ["scp style remote", "git@github.com:org/repo.git", "git@github.com:org/repo.git"],
   ]);
-  // an email inside a url with userinfo gives one clean result
-  const r = redact("clone https://user:pw@host.com/x?e=a@b.co ok");
-  assert.equal(r.text, "clone https://[credential-1]@host.com/x?e=[email-1] ok");
-  assert.deepEqual(r.counts, { credential: 1, email: 1 });
+  const result = redact("clone https://user:pw@host.com/x?e=a@b.co ok");
+  assert.equal(result.text, "clone https://[credential-1]@host.com/x?e=[email-1] ok");
+  assert.deepEqual(result.counts, { credential: 1, email: 1 });
   assert.equal(same("password=jane@corp.io"), "password=[credential-1]");
   table([
     ["plain", "mail jane.doe+x@gmail.com.", "mail [email-1]."],
@@ -193,7 +198,7 @@ test("test_phone_numbers_go_and_other_numbers_stay", () => {
   ]);
   assert.equal(same("+84 912 345 678 then +84912345678"), "[phone-1] then [phone-1]");
   for (const keep of [
-    "0412345678", // 04 is no mobile prefix
+    "0412345678",
     "1733400000000",
     "a0912345678b",
     "2026-12-05",
@@ -210,7 +215,6 @@ test("test_phone_numbers_go_and_other_numbers_stay", () => {
 });
 
 test("test_cards_and_ibans_go_only_when_their_checks_pass", () => {
-  // a card number goes only when it passes luhn
   table([
     ["visa with spaces", "card 4111 1111 1111 1111 ok", "card [card-1] ok"],
     ["visa with dashes", "4111-1111-1111-1111", "[card-1]"],
@@ -227,10 +231,10 @@ test("test_cards_and_ibans_go_only_when_their_checks_pass", () => {
   ]);
   assert.equal(luhn("4111111111111111"), true);
   assert.equal(luhn("4111111111111112"), false);
-  const digits = "9999999999999995"; // passes luhn, starts like no card and has no groups: an id
+  const digits = "9999999999999995";
   assert.equal(luhn(digits), true);
   assert.equal(same(digits), digits);
-  assert.equal(same("1234 5678 9012 3452"), "[card-1]"); // grouped like a card and valid
+  assert.equal(same("1234 5678 9012 3452"), "[card-1]");
   table([
     ["gb with spaces", "pay GB82 WEST 1234 5698 7654 32 today", "pay [iban-1] today"],
     ["gb compact", "GB82WEST12345698765432", "[iban-1]"],
@@ -249,7 +253,7 @@ test("test_cards_and_ibans_go_only_when_their_checks_pass", () => {
     "GB82WEST1234569876543",
     `GB82${"W".repeat(31)}`,
   ]) {
-    assert.equal(ibanValid(bad), false, bad); // empty, short, lowercase, 21 characters of it, one too long
+    assert.equal(ibanValid(bad), false, bad);
   }
 });
 
@@ -276,11 +280,11 @@ test("test_ip_mac_and_national_ids_go_only_in_their_forms", () => {
     "::1",
     "fe80::1",
     "fd00::1",
-    "2001:db8:::1", // three colons
-    "2001:zz::1", // not hex
-    "2001:1:2:3:4:5:6:7::8", // :: for nothing
-    "2001:1:2:3:4:5:6", // seven groups, no ::
-    "4001::1", // outside 2000::/3
+    "2001:db8:::1",
+    "2001:zz::1",
+    "2001:1:2:3:4:5:6:7::8",
+    "2001:1:2:3:4:5:6",
+    "4001::1",
     "12:30:45",
     "std::vector",
     "a::b",
@@ -329,8 +333,7 @@ test("test_home_folders_and_the_machines_identities_go", () => {
     ["shared windows folder", String.raw`C:\Users\Public\Docs`, String.raw`C:\Users\Public\Docs`],
     ["a path of the project", "src/home/page.ts", "src/home/page.ts"],
   ]);
-  // identities the machine knows go in any case and only as whole words
-  const ctx = {
+  const context = {
     identities: ["Phat Nguyen", "phatng", "me@corp.io", "ab", "  "],
     host: "WORKSTATION-7",
   };
@@ -344,16 +347,15 @@ test("test_home_folders_and_the_machines_identities_go", () => {
       ["too short to be one", "ab and cd", "ab and cd"],
       ["a vietnamese sentence around a name", "Cảm ơn phatng nhé", "Cảm ơn [name-1] nhé"],
     ],
-    ctx,
+    context,
   );
   assert.equal(same("it runs on localhost", { host: "localhost" }), "it runs on localhost");
 });
 
 test("test_the_secrets_of_the_store_are_found_in_every_encoding_and_a_value_is_one_placeholder", () => {
-  // a secret of the store is found raw url encoded json escaped and in base64
   const value = 'p@ss/w0rd+1234"x';
   const b64 = Buffer.from(value).toString("base64");
-  const ctx = {
+  const context = {
     secrets: { "github.token": value, "slack.bot:T1": "abcdEFGH12345678", short: "1234567" },
   };
   table(
@@ -375,30 +377,27 @@ test("test_the_secrets_of_the_store_are_found_in_every_encoding_and_a_value_is_o
         "password=[secret:slack.bot:T1]",
       ],
     ],
-    ctx,
+    context,
   );
-  // `me:` is three bytes, so the secret's base64 sits whole inside the header's
   const aligned = same(
     `Authorization: Basic ${Buffer.from(`me:${value}`).toString("base64")}`,
-    ctx,
+    context,
   );
   assert.equal(aligned, "Authorization: Basic bWU6[secret:github.token]");
-  // `bob:` shifts it: no form lists that alignment, and the credential pattern of the header takes the whole value
   const shifted = same(
     `Authorization: Basic ${Buffer.from(`bob:${value}`).toString("base64")}`,
-    ctx,
+    context,
   );
   assert.equal(shifted, "Authorization: Basic [credential-1]");
-  // a value is one placeholder across a whole export and two values are two
-  const r = new Redactor({ identities: ["Jane Roe"] });
-  assert.equal(r.redact("a@x.io and b@x.io"), "[email-1] and [email-2]");
+  const redactor = new Redactor({ identities: ["Jane Roe"] });
+  assert.equal(redactor.redact("a@x.io and b@x.io"), "[email-1] and [email-2]");
   assert.equal(
-    r.redact("later B@x.io, a@x.io, +84 912 345 678"),
+    redactor.redact("later B@x.io, a@x.io, +84 912 345 678"),
     "later [email-2], [email-1], [phone-1]",
   );
-  assert.equal(r.redact("and jane roe, then c@x.io"), "and [name-1], then [email-3]");
-  assert.deepEqual(r.counts, { email: 5, phone: 1, name: 1 });
-  assert.equal(r.redact("nothing here"), "nothing here");
+  assert.equal(redactor.redact("and jane roe, then c@x.io"), "and [name-1], then [email-3]");
+  assert.deepEqual(redactor.counts, { email: 5, phone: 1, name: 1 });
+  assert.equal(redactor.redact("nothing here"), "nothing here");
 });
 
 test("test_what_is_not_secret_stays_and_redacting_is_idempotent_and_linear", () => {
@@ -421,11 +420,9 @@ test("test_what_is_not_secret_stays_and_redacting_is_idempotent_and_linear", () 
   ]) {
     assert.equal(same(keep), keep, keep);
   }
-  // vietnamese text around a match is left as it was
-  const r = redact("Liên hệ: Nguyễn Văn A, email an@x.vn, sđt 0912 345 678 — cảm ơn ạ! ✓");
-  assert.equal(r.text, "Liên hệ: Nguyễn Văn A, email [email-1], sđt [phone-1] — cảm ơn ạ! ✓");
-  assert.deepEqual(r.counts, { email: 1, phone: 1 });
-  // redacting a redacted text changes nothing and a clean text is the same string
+  const result = redact("Liên hệ: Nguyễn Văn A, email an@x.vn, sđt 0912 345 678 — cảm ơn ạ! ✓");
+  assert.equal(result.text, "Liên hệ: Nguyễn Văn A, email [email-1], sđt [phone-1] — cảm ơn ạ! ✓");
+  assert.deepEqual(result.counts, { email: 1, phone: 1 });
   const text =
     "mail a@x.io, call +84 912 345 678, card 4111 1111 1111 1111, password=hunter2, /home/phat/x";
   const once = same(text);
@@ -433,7 +430,6 @@ test("test_what_is_not_secret_stays_and_redacting_is_idempotent_and_linear", () 
   const clean = "nothing to see";
   assert.equal(redact(clean).text, clean);
   assert.equal(redact("").text, "");
-  // long hostile text is scanned in linear time
   const started = performance.now();
   for (const text of [
     "1 ".repeat(40_000),
