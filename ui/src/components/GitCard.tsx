@@ -1,24 +1,31 @@
-// The Git hosting card of the Connections tab: the repo's remote, the hosts, shipping and the repo bot.
-import { useState } from "react";
-import type { GitProvider, GitStatus } from "../../../src/core/wire.ts";
+import { type ReactNode, useState } from "react";
+import type {
+  GitHostStatus,
+  GitProvider,
+  GitRemoteView,
+  GitStatus,
+} from "../../../src/core/wire.ts";
 import { HOSTS, shipsThrough } from "../git_hosts.ts";
 import { type CardAction, TabStatus, useCard, useRun } from "../shared.tsx";
+import CommandButton from "./CommandButton.tsx";
 import FieldForm from "./FieldForm.tsx";
 import GitConnect from "./GitConnect.tsx";
 
-type CardSectionProps = { data: GitStatus; ctl: CardAction };
+type CardSectionProps = { data: GitStatus; commands: CardAction };
 
-/** What shipping asks of a repo's remote: its name for a merge request on its host. */
-const mergeRequestWord = (data: GitStatus) =>
+const mergeRequestWord = (data: GitStatus): string =>
   data.remote ? HOSTS[data.remote.provider].request : "request to merge";
 
-/** Git hosting: this repo's remote and whether features ship there, the hosts (no token ever comes back from GET
- *  /api/git), then, once one is connected, shipping, the repo bot and how often merges are looked for. The connect
- *  panel of the remote's host is open while that host is not connected; `open` is the one a button opened (null:
- *  the human closed it). Asked again only while the card is open. */
-export default function GitCard() {
+function connectionSummary(connected: readonly GitHostStatus[]): string {
+  if (connected.length === 0) return "not connected";
+  return connected
+    .map((host: GitHostStatus): string => `${HOSTS[host.provider].name} @${host.user}`)
+    .join(", ");
+}
+
+export default function GitCard(): ReactNode {
   const { props, data, error, gone, loading, load } = useCard<GitStatus>("/api/git");
-  const ctl = useRun("/api/git", load);
+  const commands = useRun("/api/git", load);
   if (gone) return null;
   if (!data) {
     return (
@@ -26,39 +33,43 @@ export default function GitCard() {
         <summary>
           <h3>Git hosting</h3>
         </summary>
-        <TabStatus error={error} loading={loading} reply={ctl.reply} />
+        <TabStatus error={error} loading={loading} reply={commands.reply} />
       </details>
     );
   }
-  const connected = data.hosts.filter((h) => h.connected);
+  const connected = data.hosts.filter((host: GitHostStatus): boolean => host.connected);
   return (
     <details className="card" {...props}>
       <summary>
         <h3>
-          Git hosting{" "}
-          <small>
-            {connected.length > 0
-              ? connected.map((h) => `${HOSTS[h.provider].name} @${h.user}`).join(", ")
-              : "not connected"}
-          </small>
+          Git hosting <small>{connectionSummary(connected)}</small>
         </h3>
       </summary>
       <RepoLine data={data} />
-      <Hosts data={data} ctl={ctl} reload={load} />
-      {connected.length > 0 && <Shipping data={data} ctl={ctl} />}
-      <TabStatus error={error} loading={false} reply={ctl.reply} />
+      <Hosts data={data} commands={commands} reload={load} />
+      {connected.length > 0 && <Shipping data={data} commands={commands} />}
+      <TabStatus error={error} loading={false} reply={commands.reply} />
     </details>
   );
 }
 
-/** What the repo's remote is and whether features ship through it. */
-function RepoLine({ data }: { data: GitStatus }) {
+function shippingText(data: GitStatus, remote: GitRemoteView): string {
+  const host = shipsThrough(data);
+  const word = mergeRequestWord(data);
+  if (!host) return `Connect ${HOSTS[remote.provider].name} to ship features here as ${word}s.`;
+  if (!data.on) return "Shipping is off: features stay in the repo.";
+  return `A feature you approve at the done gate is pushed to its own branch and opened as a ${word}, as @${host.user}.`;
+}
+
+function repoState(data: GitStatus): "none" | "ready" | "wait" {
+  if (!data.remote) return "none";
+  return shipsThrough(data) ? "ready" : "wait";
+}
+
+function RepoLine({ data }: { data: GitStatus }): ReactNode {
   const { remote } = data;
-  const at = shipsThrough(data);
-  const request = mergeRequestWord(data);
-  const state = !remote ? "none" : at ? "ready" : "wait";
   return (
-    <p className="git-repo" data-state={state}>
+    <p className="git-repo" data-state={repoState(data)}>
       {!remote ? (
         <>
           This repo has no remote on GitHub or GitLab, so features stay in the repo and nothing is
@@ -67,104 +78,129 @@ function RepoLine({ data }: { data: GitStatus }) {
       ) : (
         <>
           <code>{remote.projectPath}</code> on {HOSTS[remote.provider].name}
-          <small>
-            {!at
-              ? `Connect ${HOSTS[remote.provider].name} to ship features here as ${request}s.`
-              : data.on
-                ? `A feature you approve at the done gate is pushed to its own branch and opened as a ${request}, as @${at.user}.`
-                : "Shipping is off: features stay in the repo."}
-          </small>
+          <small>{shippingText(data, remote)}</small>
         </>
       )}
     </p>
   );
 }
 
-/** The hosts, each with its Connect, New token and Disconnect, and the panel that connects the one that is open. */
-function Hosts({ data, ctl, reload }: CardSectionProps & { reload: () => void }) {
-  const { busy, run, label } = ctl;
-  const { remote } = data;
-  const [open, setOpen] = useState<GitProvider | null | undefined>(undefined);
-  const remoteHost = remote ? data.hosts.find((h) => h.provider === remote.provider) : undefined;
-  const shown =
-    open !== undefined ? open : remoteHost && !remoteHost.connected ? remoteHost.provider : null;
+function shownPanel(data: GitStatus, opened: GitProvider | null | undefined): GitProvider | null {
+  if (opened !== undefined) return opened;
+  const provider = data.remote?.provider;
+  const host = data.hosts.find((entry: GitHostStatus): boolean => entry.provider === provider);
+  return host && !host.connected ? host.provider : null;
+}
+
+type HostsProps = CardSectionProps & { reload: () => void };
+
+function Hosts({ data, commands, reload }: HostsProps): ReactNode {
+  const [opened, setOpened] = useState<GitProvider | null | undefined>(undefined);
+  const shown = shownPanel(data, opened);
+  const closePanel = (): void => setOpened(null);
+  const connectionDone = (): void => {
+    closePanel();
+    void reload();
+  };
   return (
     <>
       <ul className="card-list">
-        {data.hosts.map((h) => (
-          <li key={h.provider}>
-            <span>{HOSTS[h.provider].name}</span>
-            <small>
-              {h.connected ? (
-                <>
-                  as{" "}
-                  <a href={`${h.url}/${h.user}`} target="_blank" rel="noreferrer">
-                    @{h.user}
-                  </a>{" "}
-                  on {new URL(h.url).host}
-                </>
-              ) : (
-                "not connected"
-              )}
-            </small>
-            {h.error && <small className="git-error">{h.error}</small>}
-            {shown !== h.provider && (
-              <div>
-                {h.connected ? (
-                  <>
-                    <button type="button" disabled={!!busy} onClick={() => setOpen(h.provider)}>
-                      New token
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!!busy}
-                      onClick={() =>
-                        confirm(
-                          `Disconnect ${HOSTS[h.provider].name}? Its token is dropped; features stop shipping there.`,
-                        ) && run(`/git disconnect ${h.provider}`, `disconnect ${h.provider}`)
-                      }
-                    >
-                      {label(`disconnect ${h.provider}`, "Disconnect")}
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className={remote?.provider === h.provider ? "primary" : undefined}
-                    disabled={!!busy}
-                    onClick={() => setOpen(h.provider)}
-                  >
-                    Connect
-                  </button>
-                )}
-              </div>
-            )}
-          </li>
-        ))}
+        {data.hosts.map(
+          (host: GitHostStatus): ReactNode => (
+            <HostRow
+              key={host.provider}
+              host={host}
+              isPanelShown={shown === host.provider}
+              isRemote={data.remote?.provider === host.provider}
+              commands={commands}
+              onConnect={(): void => setOpened(host.provider)}
+            />
+          ),
+        )}
       </ul>
       {data.hosts
-        .filter((h) => h.provider === shown)
-        .map((h) => (
-          <GitConnect
-            key={h.provider}
-            host={h}
-            remote={remote}
-            busy={!!busy}
-            done={() => {
-              setOpen(null);
-              void reload();
-            }}
-            cancel={open === h.provider ? () => setOpen(null) : null}
-          />
-        ))}
+        .filter((host: GitHostStatus): boolean => host.provider === shown)
+        .map(
+          (host: GitHostStatus): ReactNode => (
+            <GitConnect
+              key={host.provider}
+              host={host}
+              remote={data.remote}
+              busy={!!commands.busy}
+              done={connectionDone}
+              cancel={opened === host.provider ? closePanel : null}
+            />
+          ),
+        )}
     </>
   );
 }
 
-/** Once a host is connected: whether features ship, the repo bot, and how often merges are looked for. */
-function Shipping({ data, ctl }: CardSectionProps) {
-  const { busy, run, label } = ctl;
-  const request = mergeRequestWord(data);
+type HostRowProps = {
+  host: GitHostStatus;
+  isPanelShown: boolean;
+  isRemote: boolean;
+  commands: CardAction;
+  onConnect: () => void;
+};
+
+function HostRow({ host, isPanelShown, isRemote, commands, onConnect }: HostRowProps): ReactNode {
+  const name = HOSTS[host.provider].name;
+  return (
+    <li>
+      <span>{name}</span>
+      <small>
+        {host.connected ? (
+          <>
+            as{" "}
+            <a href={`${host.url}/${host.user}`} target="_blank" rel="noreferrer">
+              @{host.user}
+            </a>{" "}
+            on {new URL(host.url).host}
+          </>
+        ) : (
+          "not connected"
+        )}
+      </small>
+      {host.error && <small className="git-error">{host.error}</small>}
+      {!isPanelShown && (
+        <div>
+          {host.connected ? (
+            <>
+              <button type="button" disabled={!!commands.busy} onClick={onConnect}>
+                New token
+              </button>
+              <CommandButton
+                action={commands}
+                command={`/git disconnect ${host.provider}`}
+                commandKey={`disconnect ${host.provider}`}
+                text="Disconnect"
+                confirmText={`Disconnect ${name}? Its token is dropped; features stop shipping there.`}
+              />
+            </>
+          ) : (
+            <button
+              type="button"
+              className={isRemote ? "primary" : undefined}
+              disabled={!!commands.busy}
+              onClick={onConnect}
+            >
+              Connect
+            </button>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+const INTERVAL_FIELDS: readonly { label: string; placeholder: string; type: "number" }[] = [
+  { label: "Seconds between looks (10 to 3600)", placeholder: "Seconds", type: "number" },
+];
+
+function Shipping({ data, commands }: CardSectionProps): ReactNode {
+  const { busy, run, label } = commands;
+  const word = mergeRequestWord(data);
   return (
     <>
       <label>
@@ -172,16 +208,16 @@ function Shipping({ data, ctl }: CardSectionProps) {
           type="checkbox"
           checked={data.on}
           disabled={!!busy}
-          onChange={() => run(data.on ? "/git off" : "/git on", "on")}
+          onChange={(): void => void run(data.on ? "/git off" : "/git on", "on")}
         />
-        Ship approved features as {request}s
+        Ship approved features as {word}s
       </label>
       <label>
         <input
           type="checkbox"
           checked={data.bot}
           disabled={!!busy || !data.on}
-          onChange={() => run(data.bot ? "/git bot off" : "/git bot on", "bot")}
+          onChange={(): void => void run(data.bot ? "/git bot off" : "/git bot on", "bot")}
         />
         Answer @luxebots in this repo's issues and reviews
       </label>
@@ -192,20 +228,14 @@ function Shipping({ data, ctl }: CardSectionProps) {
       </p>
       <p className="note">luxebots looks for merged requests every {data.pollIntervalS} s.</p>
       <FieldForm
-        fields={[
-          {
-            label: "Seconds between looks (10 to 3600)",
-            placeholder: "Seconds",
-            type: "number",
-          },
-        ]}
+        fields={[...INTERVAL_FIELDS]}
         submit={label("interval", "Set")}
         busy={!!busy}
-        send={([secs]) => run(`/git interval ${secs}`, "interval")}
+        send={([seconds]: string[]): Promise<boolean> =>
+          run(`/git interval ${seconds}`, "interval")
+        }
       >
-        <button type="button" disabled={!!busy} onClick={() => run("/git poll", "poll")}>
-          {label("poll", "Look now")}
-        </button>
+        <CommandButton action={commands} command="/git poll" commandKey="poll" text="Look now" />
       </FieldForm>
     </>
   );

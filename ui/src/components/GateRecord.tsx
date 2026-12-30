@@ -1,21 +1,29 @@
-import { useState } from "react";
+import { memo, type ReactNode, useState } from "react";
 import type { Shots, SlipKind } from "../../../src/core/wire.ts";
 import { slipBrief } from "../slips.ts";
 import Icon from "./Icon.tsx";
 
-/** The screenshots a gate's `data` carries (only a done or bugs gate has any). */
-export const shotsOf = (gate: string | null, data?: object | null) =>
-  gate === "done" || gate === "bugs" ? (data as Shots | null | undefined) : null;
+const isShots = (data: object): data is Shots =>
+  "feature" in data && "shots" in data && Array.isArray(data.shots);
 
-export function GateShots({ seen }: { seen: Shots }) {
+export const shotsOf = (gate: string | null, data?: object | null): Shots | null =>
+  (gate === "done" || gate === "bugs") && data && isShots(data) ? data : null;
+
+export function GateShots({ seen }: { seen: Shots }): ReactNode {
   return (
     <div className="ask-shots">
-      {seen.shots.map((s) => {
-        const src = `/api/features/${seen.feature}/shots/${s.name}`;
+      {seen.shots.map((shot: Shots["shots"][number]): ReactNode => {
+        const source = `/api/features/${seen.feature}/shots/${shot.name}`;
         return (
-          <a key={s.name} href={src} target="_blank" rel="noreferrer" title="Open the screenshot">
-            <img src={src} alt={s.note || s.name} loading="lazy" />
-            <span>{s.note || s.name}</span>
+          <a
+            key={shot.name}
+            href={source}
+            target="_blank"
+            rel="noreferrer"
+            title="Open the screenshot"
+          >
+            <img src={source} alt={shot.note || shot.name} loading="lazy" />
+            <span>{shot.note || shot.name}</span>
           </a>
         );
       })}
@@ -23,30 +31,32 @@ export function GateShots({ seen }: { seen: Shots }) {
   );
 }
 
-/** A slip in the transcript, as a receipt: one line that says what was asked, and opens into its text; the live slip
- *  (SlipCard) is where it is signed. */
-export default function GateRecord(p: {
+type GateRecordProps = {
   kind: SlipKind;
   gate: string | null;
   text: string;
   data?: object | null;
   id?: number;
-}) {
-  const [open, setOpen] = useState(false);
-  const seen = shotsOf(p.gate, p.data);
+};
+
+function GateRecord({ kind, gate, text, data, id }: GateRecordProps): ReactNode {
+  const [isOpen, setIsOpen] = useState(false);
+  const screenshots = shotsOf(gate, data);
   return (
-    <div className="receipt" data-row={p.id}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <div className="receipt" data-row={id}>
+      <button type="button" aria-expanded={isOpen} onClick={(): void => setIsOpen(!isOpen)}>
         <Icon name="file-pen" />
-        {slipBrief(p)}
+        {slipBrief({ kind, gate })}
         <Icon name="chevron-right" />
       </button>
-      {open && (
+      {isOpen && (
         <>
-          <pre>{p.text}</pre>
-          {seen && <GateShots seen={seen} />}
+          <pre>{text}</pre>
+          {screenshots && <GateShots seen={screenshots} />}
         </>
       )}
     </div>
   );
 }
+
+export default memo(GateRecord);
