@@ -102,7 +102,7 @@ class Transcript {
   }
 
   add(item: Item, index: number): void {
-    if ("rows" in item) {
+    if (item.type === "run") {
       this.entries.push(item);
       return;
     }
@@ -199,9 +199,7 @@ class Transcript {
 }
 
 export function entriesOf(items: readonly Item[], live: boolean, ctx?: BlockContext): Entry[] {
-  const lastHuman: number = items.findLastIndex(
-    (item) => !("rows" in item) && item.type === "human",
-  );
+  const lastHuman: number = items.findLastIndex((item) => item.type === "human");
   const transcript: Transcript = new Transcript(live, lastHuman);
   for (const [index, item] of items.entries()) transcript.add(item, index);
   transcript.settle(ctx);
@@ -393,7 +391,7 @@ export function entryIndexByRowId(
         if (line?.id !== undefined) out.set(line.id, { at: drawnAt, keys });
   };
   for (const entry of source) {
-    if ("rows" in entry || !("type" in entry)) continue;
+    if (entry.type === "run" || !("type" in entry)) continue;
     if (entry.type === "block") add([entry], entry.row.id);
     else if (entry.type === "reads" || entry.type === "tasks")
       add(entry.blocks, entry.blocks[0].row.id);
@@ -632,7 +630,7 @@ export interface TaskRow {
   tokens?: number;
   start?: number;
   durationMs?: number;
-  tool?: { name: string; target: string; ms?: number };
+  tool?: { name: string; target: string; ageMs?: number };
   text: string;
 }
 const HAND_STOPPED: Record<string, true> = { killed: true, stopped: true };
@@ -664,7 +662,7 @@ function openTool(steps: readonly TraceMessage[], now: number): TaskRow["tool"] 
   return {
     name: open.tool ?? "",
     target: targetOf(open.tool ?? "", argsOf(open)),
-    ms: age !== undefined && age > SLOW_TOOL_MS ? age : undefined,
+    ageMs: age !== undefined && age > SLOW_TOOL_MS ? age : undefined,
   };
 }
 

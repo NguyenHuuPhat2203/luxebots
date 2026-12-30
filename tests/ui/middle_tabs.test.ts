@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CHAT,
+  type ColumnTab,
   fileTab,
   keepTab,
   moved,
@@ -11,17 +12,21 @@ import {
   openView,
   readTabs,
   renamed,
-  type Tab,
   tabAfterClosing,
 } from "../../ui/src/middle_tabs.ts";
 
-const page = (id: string, url: string, title?: string): Tab => ({ kind: "web", id, url, title });
-function labelOf(tab: Tab): string {
+const page = (id: string, url: string, title?: string): ColumnTab => ({
+  kind: "web",
+  id,
+  url,
+  title,
+});
+function labelOf(tab: ColumnTab): string {
   if (tab.kind === "view") return tab.id;
   if (tab.kind !== "file") return tab.url;
   return tab.loose ? `(${tab.file})` : tab.file;
 }
-const show = (tabs: readonly Tab[]): string => tabs.map(labelOf).join(" ");
+const show = (tabs: readonly ColumnTab[]): string => tabs.map(labelOf).join(" ");
 
 test("test_a_file_looked_at_gives_its_tab_to_the_next_one_until_it_is_kept", () => {
   let tabs = openFile([], "a.ts", true);
@@ -67,7 +72,7 @@ test("test_a_file_looked_at_gives_its_tab_to_the_next_one_until_it_is_kept", () 
 });
 
 test("test_closing_shows_the_next_tab_and_two_files_of_one_name_say_their_folder", () => {
-  const tabs = ["src/index.ts", "a.md", "index.ts"].reduce<Tab[]>(
+  const tabs = ["src/index.ts", "a.md", "index.ts"].reduce<ColumnTab[]>(
     (now, f) => openFile(now, f, false),
     [],
   );

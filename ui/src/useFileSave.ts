@@ -62,7 +62,10 @@ export function useFileSave({
     setFailed("");
     setDirty(!isClean(open));
     if (isClean(open)) unsaved.drop(id);
-    else unsaved.put(id, { text: textOf(monaco.kit, open), base: open.base });
+    else {
+      const { base } = open;
+      unsaved.put(id, () => ({ text: textOf(monaco.kit, open), base }));
+    }
     disk.setDisk({ text, hash: open.base });
   };
   const showTheirs = (): void => {

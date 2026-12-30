@@ -5,7 +5,7 @@ import type { Pic } from "./composer.ts";
 import type { Spot } from "./file_tree.ts";
 import type { Box } from "./pdf_layout.ts";
 import { type Thread, threadsOf } from "./pdf_questions.ts";
-import { type Doc, pictureOf } from "./pdf_reader.ts";
+import { type LoadedPdf, pictureOf } from "./pdf_reader.ts";
 import { boxOn, type PageSize, samePlace, spotOfChoice } from "./pdf_spots.ts";
 import type { PdfQuestionTarget } from "./pdf_words.ts";
 import type { ScrollTarget } from "./usePdfViewport.ts";
@@ -20,9 +20,8 @@ export type FreshPick = {
 
 export type PdfQuestionsOptions = {
   readonly talk: PdfChatPort;
-  readonly chat: string;
   readonly file: string;
-  readonly pdf: Doc | null;
+  readonly pdf: LoadedPdf | null;
   readonly sizes: readonly PageSize[];
   readonly open: PdfSpot | null;
   readonly setOpen: (open: PdfSpot | null) => void;
@@ -38,11 +37,11 @@ export type PdfQuestions = {
 };
 
 export function usePdfQuestions(options: PdfQuestionsOptions): PdfQuestions {
-  const { talk, chat, file, pdf, sizes, open, setOpen } = options;
+  const { talk, file, pdf, sizes, open, setOpen } = options;
   const { messages, queue, runs } = talk;
   const threads = useMemo(
-    () => threadsOf(messages, queue, chat, file, runs),
-    [messages, queue, chat, file, runs],
+    () => threadsOf({ lines: messages, queue, file, isRunning: runs }),
+    [messages, queue, file, runs],
   );
   const current = threads.find((thread) => thread.spot.thread === open?.thread);
   const [fresh, setFresh] = useState<FreshPick | null>(null);

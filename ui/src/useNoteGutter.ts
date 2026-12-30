@@ -48,8 +48,9 @@ function onTyping({ id, monaco, live, dots, keep }: Wiring, clearPlus: () => voi
   live.current.onTyped(!clean);
   if (clean) unsaved.drop(id);
   else {
-    if (!unsaved.get(id)) live.current.onChange();
-    unsaved.put(id, { text: textOf(monaco.kit, buffer), base: buffer.base });
+    if (!unsaved.has(id)) live.current.onChange();
+    const { base } = buffer;
+    unsaved.put(id, () => ({ text: textOf(monaco.kit, buffer), base }));
   }
   const lineText = (line: number): string => buffer.model.getLineContent(line);
   keep((notes: LineNote[]) => movedNotes(dots.current, notes, lineText) ?? notes);

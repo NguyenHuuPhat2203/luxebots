@@ -1,35 +1,8 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import type { UsageBody } from "../../../src/core/wire.ts";
-import { request } from "../api.ts";
 import { memory, memoryHog, percent } from "../machine_usage.ts";
 import { useDismiss } from "../shared.tsx";
 import Icon from "./Icon.tsx";
-
-const REFRESH_DELAY_MS: number = 3000;
-
-export function useUsage(isAsked: boolean): UsageBody | null {
-  const [usage, setUsage] = useState<UsageBody | null>(null);
-  useEffect(() => {
-    if (!isAsked) return;
-    let isOver = false;
-    let timer = 0;
-    const refreshThenSchedule = async (): Promise<void> => {
-      if (!document.hidden) {
-        const reply = await request<UsageBody | null>("/api/usage");
-        if (isOver) return;
-        setUsage(reply.ok ? reply.body : null);
-      }
-      timer = window.setTimeout(refreshThenSchedule, REFRESH_DELAY_MS);
-    };
-    void refreshThenSchedule();
-    return (): void => {
-      isOver = true;
-      clearTimeout(timer);
-      setUsage(null);
-    };
-  }, [isAsked]);
-  return usage;
-}
 
 export function UsageChip({ usage }: { usage: UsageBody }): ReactNode {
   const [isOpen, setOpen] = useState(false);

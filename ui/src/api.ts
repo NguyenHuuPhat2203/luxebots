@@ -1,4 +1,4 @@
-import type { PdfSpot, Mode } from "../../src/core/wire.ts";
+import type { ChannelMessage, PdfSpot, Mode } from "../../src/core/wire.ts";
 import { PDF, type Pic } from "./composer.ts";
 import type { TaskLocation } from "./types.ts";
 
@@ -13,6 +13,13 @@ export const shownProject = (): string => projectOnScreen;
 
 export function showProject(project: string): void {
   projectOnScreen = project;
+}
+
+export type StreamStep = "drop" | "deliver" | "deliver_last";
+
+export function streamStep(message: ChannelMessage): StreamStep {
+  if (message.type !== "project") return "deliver";
+  return message.repo === projectOnScreen ? "drop" : "deliver_last";
 }
 
 export function projectUrl(url: string): string {

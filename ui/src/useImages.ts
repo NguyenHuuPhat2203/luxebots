@@ -18,7 +18,7 @@ export type Images = {
   images: Pic[];
   note: string;
   add: (list: File[]) => Promise<void>;
-  restore: (pics: readonly Pic[]) => void;
+  restore: (attachments: readonly Pic[]) => void;
   remove: (index: number) => void;
   clear: () => void;
   clearNote: () => void;
@@ -46,16 +46,16 @@ export function useImages(): Images {
     setNote(refusal);
     held.current += files.length;
     try {
-      const pics = await Promise.all(files.map(readPic));
-      setImages((current) => [...current, ...pics]);
+      const attachments = await Promise.all(files.map(readPic));
+      setImages((current) => [...current, ...attachments]);
     } catch {
       held.current -= files.length;
       setNote("A file could not be read.");
     }
   }, []);
-  const restore = useCallback((pics: readonly Pic[]): void => {
-    held.current += pics.length;
-    setImages((current) => [...current, ...pics]);
+  const restore = useCallback((attachments: readonly Pic[]): void => {
+    held.current += attachments.length;
+    setImages((current) => [...current, ...attachments]);
   }, []);
   const remove = useCallback((index: number): void => {
     held.current -= 1;

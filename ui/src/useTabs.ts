@@ -10,19 +10,20 @@ import {
   moved,
   openFigure,
   openFile,
+  names,
   openView,
   readTabs,
   renamed,
-  type Tab,
+  type ColumnTab,
   tabsKey,
 } from "./middle_tabs.ts";
 import { unsaved } from "./unsaved_text.ts";
 import { useStored } from "./useStored.ts";
 
-const NO_TABS: Tab[] = [];
+const NO_TABS: ColumnTab[] = [];
 
 export type Tabs = {
-  tabs: Tab[];
+  tabs: ColumnTab[];
   forget: (chat: string) => void;
   active: string;
   show: (id: string) => void;
@@ -35,17 +36,22 @@ export type Tabs = {
   moved: (id: string, target: { url?: string; title?: string }) => void;
   renamed: (file: string, newName: string) => void;
   close: (id: string) => void;
+  requestClose: (id: string) => void;
 };
 
 type TabStore = {
-  tabs: Tab[];
-  change: (update: (tabs: Tab[]) => Tab[]) => void;
+  tabs: ColumnTab[];
+  change: (update: (tabs: ColumnTab[]) => ColumnTab[]) => void;
   forget: (chat: string) => void;
 };
 
 const bufferKey = (chatKey: string, file: string): string => `${chatKey}|${file}`;
 
-function closeBuffers(chatKey: string, closed: readonly Tab[], kept: readonly Tab[]): void {
+function closeBuffers(
+  chatKey: string,
+  closed: readonly ColumnTab[],
+  kept: readonly ColumnTab[],
+): void {
   for (const tab of closed)
     if (tab.kind === "file" && !kept.some((other) => other.id === tab.id))
       closeBuffer(bufferKey(chatKey, tab.file));
@@ -55,7 +61,7 @@ function useTabStore(repo: string, chat: string): TabStore {
   const [all, setAll] = useStored("tabs", readTabs, JSON.stringify);
   const key = tabsKey(repo, chat);
   const change = useCallback(
-    (update: (tabs: Tab[]) => Tab[]): void =>
+    (update: (tabs: ColumnTab[]) => ColumnTab[]): void =>
       setAll((every) => {
         const current = every[key] ?? NO_TABS;
         const next = update(current);
@@ -108,22 +114,33 @@ function openers({ change, setFront }: Wiring): Openers {
   };
 }
 
-type Changers = Pick<Tabs, "keep" | "moved" | "renamed" | "close">;
+type Changers = Pick<Tabs, "keep" | "moved" | "renamed" | "close" | "requestClose">;
 
 function changers({ tabs, change, front, setFront, chatKey }: Wiring): Changers {
+  const close = (id: string): void => {
+    if (front === id) setFront(tabAfterClosing(tabs, id));
+    change((current) => current.filter((tab) => tab.id !== id));
+  };
+  const requestClose = (id: string): void => {
+    const position = tabs.findIndex((candidate) => candidate.id === id);
+    const tab = tabs[position];
+    if (!tab) return;
+    const isUnsaved = tab.kind === "file" && unsaved.has(bufferKey(chatKey, tab.file));
+    const warning = `Close ${names(tabs)[position].name} and lose what you typed? It is not saved.`;
+    if (isUnsaved && !window.confirm(warning)) return;
+    close(id);
+  };
   return {
+    close,
+    requestClose,
     keep: (id: string) => change((current) => keepTab(current, id)),
     moved: (id: string, target: { url?: string; title?: string }) =>
       change((current) => moved(current, id, target)),
     renamed: (file: string, newName: string) => {
       const typed = unsaved.get(bufferKey(chatKey, file));
-      if (typed) unsaved.put(bufferKey(chatKey, newName), typed);
+      if (typed) unsaved.put(bufferKey(chatKey, newName), () => typed);
       change((current) => renamed(current, file, newName));
       if (front === fileTab(file)) setFront(fileTab(newName));
-    },
-    close: (id: string) => {
-      if (front === id) setFront(tabAfterClosing(tabs, id));
-      change((current) => current.filter((tab) => tab.id !== id));
     },
   };
 }

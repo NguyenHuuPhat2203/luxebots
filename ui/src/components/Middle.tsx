@@ -8,27 +8,27 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { CHAT, names, type Tab } from "../middle_tabs.ts";
+import { CHAT, names, type ColumnTab } from "../middle_tabs.ts";
 import { useDismiss, useMenuKeys, useTablist } from "../shared.tsx";
 import { unsaved } from "../unsaved_text.ts";
 import type { Tabs } from "../useTabs.ts";
 import Icon, { type IconName } from "./Icon.tsx";
 import "../styles/middle.css";
 
-const TAB_ICONS: Record<Exclude<Tab["kind"], "view">, IconName> = {
+const TAB_ICONS: Record<Exclude<ColumnTab["kind"], "view">, IconName> = {
   file: "file",
   web: "globe",
   figure: "chart-line",
 };
 
-function iconOf(tab: Tab): IconName {
+function iconOf(tab: ColumnTab): IconName {
   if (tab.kind !== "view") return TAB_ICONS[tab.kind];
   return tab.id === "graph" ? "git-graph" : "building-2";
 }
 
 const tabDomId = (id: string): string => `mtab-${id}`;
 
-function titleOf(tab: Tab | null): string | undefined {
+function titleOf(tab: ColumnTab | null): string | undefined {
   if (tab?.kind === "file") return tab.file;
   return tab?.kind === "web" ? tab.url : undefined;
 }
@@ -36,18 +36,18 @@ function titleOf(tab: Tab | null): string | undefined {
 type MiddleTabProps = {
   id: string;
   active: string;
-  tab: Tab | null;
+  tab: ColumnTab | null;
   name: string;
   onShow: (id: string) => void;
   onKeep: (id: string) => void;
-  onClose: (tab: Tab, name: string) => void;
+  onClose: (id: string) => void;
   children: ReactNode;
 };
 
 function MiddleTab(props: MiddleTabProps): ReactNode {
   const { id, active, tab, name, onShow, onKeep, onClose, children } = props;
   const closeThis = (): void => {
-    if (tab) onClose(tab, name);
+    if (tab) onClose(tab.id);
   };
   return (
     <div className="ptab" role="presentation" data-active={id === active || undefined}>
@@ -73,7 +73,6 @@ function MiddleTab(props: MiddleTabProps): ReactNode {
       {tab && (
         <button
           type="button"
-          id={`mclose-${tab.id}`}
           className="mclose"
           tabIndex={-1}
           title={`Close ${name}`}
@@ -90,10 +89,10 @@ function MiddleTab(props: MiddleTabProps): ReactNode {
 function useShownTabInView(
   strip: RefObject<HTMLDivElement | null>,
   active: string,
-  tabs: readonly Tab[],
+  tabs: readonly ColumnTab[],
 ): void {
   useEffect((): void => {
-    const position = tabs.findIndex((tab: Tab): boolean => tab.id === active) + 1;
+    const position = tabs.findIndex((tab: ColumnTab): boolean => tab.id === active) + 1;
     strip.current?.children[position]?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [strip, active, tabs]);
 }
@@ -104,7 +103,7 @@ type MiddleProps = {
   onFind: (() => void) | null;
   onPage: () => void;
   chat: ReactNode;
-  view: (tab: Tab) => ReactNode;
+  view: (tab: ColumnTab) => ReactNode;
 };
 
 export default function Middle({
@@ -116,7 +115,7 @@ export default function Middle({
   view,
 }: MiddleProps): ReactNode {
   const { tabs, active, show } = middle;
-  const ids = [CHAT, ...tabs.map((tab: Tab): string => tab.id)];
+  const ids = [CHAT, ...tabs.map((tab: ColumnTab): string => tab.id)];
   const list = useTablist(ids, active, show, tabDomId);
   useShownTabInView(list.ref, active, tabs);
   return (
@@ -132,7 +131,7 @@ export default function Middle({
           {chat}
         </Panel>
         {tabs.map(
-          (tab: Tab): ReactNode =>
+          (tab: ColumnTab): ReactNode =>
             (tab.kind === "web" || tab.id === active) && (
               <Panel key={tab.id} id={tab.id} isShown={tab.id === active}>
                 {view(tab)}
@@ -145,16 +144,12 @@ export default function Middle({
 }
 
 function TabStrip({ middle, dot }: { middle: Tabs; dot: MiddleProps["dot"] }): ReactNode {
-  const { tabs, active, show, close, keep, buffer } = middle;
+  const { tabs, active, show, requestClose, keep, buffer } = middle;
   const unsavedIds = useSyncExternalStore(unsaved.subscribe, unsaved.ids);
   const tabNames = names(tabs);
-  const hasUnsaved = (tab: Tab): boolean => tab.kind === "file" && unsavedIds.has(buffer(tab.file));
-  const closeTab = (tab: Tab, name: string): void => {
-    const warning = `Close ${name} and lose what you typed? It is not saved.`;
-    if (hasUnsaved(tab) && !window.confirm(warning)) return;
-    close(tab.id);
-  };
-  const shared = { active, onShow: show, onKeep: keep, onClose: closeTab };
+  const hasUnsaved = (tab: ColumnTab): boolean =>
+    tab.kind === "file" && unsavedIds.has(buffer(tab.file));
+  const shared = { active, onShow: show, onKeep: keep, onClose: requestClose };
   return (
     <>
       <MiddleTab {...shared} id={CHAT} tab={null} name="Chat">
@@ -167,7 +162,7 @@ function TabStrip({ middle, dot }: { middle: Tabs; dot: MiddleProps["dot"] }): R
           />
         )}
       </MiddleTab>
-      {tabs.map((tab: Tab, index: number): ReactNode => {
+      {tabs.map((tab: ColumnTab, index: number): ReactNode => {
         const { name, folder } = tabNames[index];
         return (
           <MiddleTab {...shared} key={tab.id} id={tab.id} tab={tab} name={name}>

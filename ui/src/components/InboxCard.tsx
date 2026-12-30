@@ -5,6 +5,7 @@ import { type CardAction, TabStatus, useCard, useLock, useRun } from "../shared.
 import { MAILBOX_NAMES } from "../types.ts";
 import CommandButton from "./CommandButton.tsx";
 import FieldForm from "./FieldForm.tsx";
+import { commandLine } from "../command_lines.ts";
 
 type CardSectionProps = { data: InboxStatus; commands: CardAction };
 
@@ -80,7 +81,7 @@ function MailboxRow({ mailbox, commands }: MailboxRowProps): ReactNode {
         {kind !== "mock" && (
           <CommandButton
             action={commands}
-            command={`/inbox login ${kind}`}
+            command={commandLine("/inbox", "login", kind)}
             commandKey={`login ${kind}`}
             text="Sign in"
             title="Opens the browser on the machine that runs the server"
@@ -88,7 +89,7 @@ function MailboxRow({ mailbox, commands }: MailboxRowProps): ReactNode {
         )}
         <CommandButton
           action={commands}
-          command={`/inbox remove ${kind}`}
+          command={commandLine("/inbox", "remove", kind)}
           commandKey={`remove ${kind}`}
           text="Remove"
           confirmText={
@@ -202,12 +203,12 @@ function AddMailboxes({ data, commands }: CardSectionProps): ReactNode {
   const addOutlook = async ([client, tenant]: string[]): Promise<boolean> => {
     const isReplacing = hasMailbox(data, "outlook");
     if (isReplacing && !window.confirm(withForgetWarning("Replace Outlook?"))) return false;
-    return run(`/inbox outlook ${client} ${tenant}`, "outlook");
+    return run(commandLine("/inbox", "outlook", client, tenant), "outlook");
   };
   const addGmail = async ([client, secret]: string[]): Promise<boolean> => {
     const isReplacing = hasMailbox(data, "gmail");
     if (isReplacing && !window.confirm(withForgetWarning("Replace Gmail?"))) return false;
-    return run(`/inbox gmail ${client} ${secret}`, "gmail");
+    return run(commandLine("/inbox", "gmail", client, secret), "gmail");
   };
   return (
     <>
@@ -248,7 +249,7 @@ function Skipped({ data, commands }: CardSectionProps): ReactNode {
               <div>
                 <CommandButton
                   action={commands}
-                  command={`/inbox unskip ${sender}`}
+                  command={commandLine("/inbox", "unskip", sender)}
                   commandKey={`unskip ${sender}`}
                   text="Remove"
                 />
@@ -261,13 +262,17 @@ function Skipped({ data, commands }: CardSectionProps): ReactNode {
         fields={[{ label: "Sender to skip", placeholder: "Sender to skip" }]}
         submit={label("skip", "Skip")}
         busy={!!busy}
-        send={([sender]: string[]): Promise<boolean> => run(`/inbox skip ${sender}`, "skip")}
+        send={([sender]: string[]): Promise<boolean> =>
+          run(commandLine("/inbox", "skip", sender), "skip")
+        }
       />
       <FieldForm
         fields={[{ label: "Days to keep mail", placeholder: "Days to keep mail", type: "number" }]}
         submit={label("keep", "Keep")}
         busy={!!busy}
-        send={([days]: string[]): Promise<boolean> => run(`/inbox keep ${days}`, "keep")}
+        send={([days]: string[]): Promise<boolean> =>
+          run(commandLine("/inbox", "keep", days), "keep")
+        }
       />
       <FieldForm
         fields={[
@@ -275,7 +280,9 @@ function Skipped({ data, commands }: CardSectionProps): ReactNode {
         ]}
         submit={label("slack", "Set Slack")}
         busy={!!busy}
-        send={([webhook]: string[]): Promise<boolean> => run(`/inbox slack ${webhook}`, "slack")}
+        send={([webhook]: string[]): Promise<boolean> =>
+          run(commandLine("/inbox", "slack", webhook), "slack")
+        }
       >
         {data.slack && (
           <button

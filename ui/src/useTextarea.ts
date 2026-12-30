@@ -63,7 +63,7 @@ export function useTextarea(text: string): Textarea {
 }
 
 export function useRefill(
-  refill: { text: string; images: readonly Pic[]; n: number } | null,
+  refill: { text: string; images: readonly Pic[]; sequence: number } | null,
   textarea: Textarea,
   apply: (next: string, images: readonly Pic[]) => void,
 ): void {

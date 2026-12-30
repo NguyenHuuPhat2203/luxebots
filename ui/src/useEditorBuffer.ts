@@ -27,7 +27,7 @@ export function useEditorBuffer({
   settle,
 }: EditorBufferArguments): BufferState {
   const [theirs, setTheirs] = useState<OnDisk | null>(null);
-  const [dirty, setDirty] = useState((): boolean => unsaved.get(id) !== undefined);
+  const [dirty, setDirty] = useState((): boolean => unsaved.has(id));
   useEffect((): void => {
     if (!monaco || !disk) return;
     const { kit, editor } = monaco;

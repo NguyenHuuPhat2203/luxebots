@@ -13,8 +13,8 @@ import {
 } from "./pdf_layout.ts";
 import { lettersOf, type Word, wordsOf } from "./pdf_words.ts";
 
-export type Doc = PDFDocumentProxy;
-type PageReference = Parameters<Doc["getPageIndex"]>[0];
+export type LoadedPdf = PDFDocumentProxy;
+type PageReference = Parameters<LoadedPdf["getPageIndex"]>[0];
 
 let loading: Promise<typeof Pdfjs> | null = null;
 export function pdfjs(): Promise<typeof Pdfjs> {
@@ -33,7 +33,7 @@ const PDFJS_ASSETS_URL = `${location.origin}/assets/pdfjs`;
 export async function openPdf(
   url: string,
   ask: (answer: (password: string) => void, wrong: boolean) => void,
-): Promise<{ doc: Promise<Doc>; stop: () => void }> {
+): Promise<{ doc: Promise<LoadedPdf>; stop: () => void }> {
   const library = await pdfjs();
   const task = library.getDocument({
     url,
@@ -50,9 +50,9 @@ export async function openPdf(
 export type PageLink = Box & { url: string | null; to: string | unknown[] | null };
 export type Reading = { pieces: Piece[]; parts: Part[]; words: Word[]; links: PageLink[] };
 
-const readings = new WeakMap<Doc, Map<number, Promise<Reading>>>();
+const readings = new WeakMap<LoadedPdf, Map<number, Promise<Reading>>>();
 
-export function readPage(doc: Doc, pageNumber: number): Promise<Reading> {
+export function readPage(doc: LoadedPdf, pageNumber: number): Promise<Reading> {
   let pageReadings = readings.get(doc);
   if (!pageReadings) {
     pageReadings = new Map();
@@ -89,7 +89,7 @@ function linkOf(annotation: Annotation, view: PageViewport): PageLink | null {
   };
 }
 
-async function read(doc: Doc, pageNumber: number): Promise<Reading> {
+async function read(doc: LoadedPdf, pageNumber: number): Promise<Reading> {
   const [library, page] = await Promise.all([pdfjs(), doc.getPage(pageNumber)]);
   const view = page.getViewport({ scale: 1 });
   const [content, operators, annotations] = await Promise.all([
@@ -119,7 +119,7 @@ async function read(doc: Doc, pageNumber: number): Promise<Reading> {
 const isPageReference = (value: unknown): value is PageReference =>
   typeof value === "object" && value !== null && "num" in value && "gen" in value;
 
-function pageIndexOf(doc: Doc, reference: unknown): number | Promise<number> {
+function pageIndexOf(doc: LoadedPdf, reference: unknown): number | Promise<number> {
   if (typeof reference === "number") return reference;
   if (!isPageReference(reference)) throw new Error("the link names no page");
   return doc.getPageIndex(reference);
@@ -133,7 +133,7 @@ function topOf([, kind, ...numbers]: Destination): unknown {
 }
 
 export async function placeOf(
-  doc: Doc,
+  doc: LoadedPdf,
   target: string | unknown[],
 ): Promise<{ page: number; y: number } | null> {
   const destination = typeof target === "string" ? await doc.getDestination(target) : target;
@@ -163,7 +163,7 @@ function draw(page: PDFPageProxy, box: Box, wantedScale: number): CanvasDrawing 
 export type Drawing = { stop: () => void };
 
 type PageTarget = {
-  doc: Doc;
+  doc: LoadedPdf;
   pageNumber: number;
   scale: number;
   host: HTMLElement;
@@ -212,7 +212,7 @@ class PageDrawing implements Drawing {
 }
 
 export function drawPage(
-  doc: Doc,
+  doc: LoadedPdf,
   pageNumber: number,
   scale: number,
   host: HTMLElement,
@@ -227,7 +227,7 @@ const QUESTION_PICTURE_MAX_SCALE = 3;
 const JPEG_QUALITY = 0.9;
 
 export async function pictureOf(
-  doc: Doc,
+  doc: LoadedPdf,
   pageNumber: number,
   box: Box,
   name: string,

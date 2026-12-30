@@ -42,7 +42,7 @@ type ComposerProps = {
   onPick: (pick: ModelPick) => void;
   turnRuns: boolean;
   history: readonly string[];
-  refill: { text: string; images: readonly Pic[]; n: number } | null;
+  refill: { text: string; images: readonly Pic[]; sequence: number } | null;
   queued: boolean;
   slip: { tool: string; since: number } | null;
   start: { mode: Mode; onMode: ((mode: Mode) => void) | null } | null;

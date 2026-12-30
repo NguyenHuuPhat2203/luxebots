@@ -10,6 +10,7 @@ import { type CardAction, TabStatus, useCard, useRun } from "../shared.tsx";
 import CommandButton from "./CommandButton.tsx";
 import FieldForm from "./FieldForm.tsx";
 import GitConnect from "./GitConnect.tsx";
+import { commandLine } from "../command_lines.ts";
 
 type CardSectionProps = { data: GitStatus; commands: CardAction };
 
@@ -172,7 +173,7 @@ function HostRow({ host, isPanelShown, isRemote, commands, onConnect }: HostRowP
               </button>
               <CommandButton
                 action={commands}
-                command={`/git disconnect ${host.provider}`}
+                command={commandLine("/git", "disconnect", host.provider)}
                 commandKey={`disconnect ${host.provider}`}
                 text="Disconnect"
                 confirmText={`Disconnect ${name}? Its token is dropped; features stop shipping there.`}
@@ -232,7 +233,7 @@ function Shipping({ data, commands }: CardSectionProps): ReactNode {
         submit={label("interval", "Set")}
         busy={!!busy}
         send={([seconds]: string[]): Promise<boolean> =>
-          run(`/git interval ${seconds}`, "interval")
+          run(commandLine("/git", "interval", seconds), "interval")
         }
       >
         <CommandButton action={commands} command="/git poll" commandKey="poll" text="Look now" />

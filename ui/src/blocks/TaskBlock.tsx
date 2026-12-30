@@ -57,7 +57,7 @@ export function Nested({ rows, live: isLive }: NestedProps): ReactNode {
   return (
     <div className="nest">
       {entryList.map((entry: Entry, index: number) => {
-        if ("rows" in entry) return null;
+        if (entry.type === "run") return null;
         if (entry.type === "trace" && entry.kind === "text") {
           const head = speaker !== entry.role;
           speaker = entry.role;

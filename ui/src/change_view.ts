@@ -79,6 +79,16 @@ export type LineNote = {
 
 export const spotOf = (line: Pick<Row, "side" | "n">): string => `${line.side}:${line.n}`;
 
+export function hasNoteBeyondFold(
+  fold: number,
+  rows: readonly Row[],
+  notes: readonly LineNote[],
+  file: string,
+): boolean {
+  const spots = new Set(notes.filter((note) => note.file === file && !note.gone).map(spotOf));
+  return spots.size > 0 && rows.slice(fold).some((row) => spots.has(spotOf(row)));
+}
+
 function nearestRow(note: LineNote, rows: readonly Row[]): number {
   let best: number = -1;
   for (const [index, row] of rows.entries()) {

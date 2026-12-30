@@ -1,12 +1,12 @@
 import { type CSSProperties, type ReactNode, useRef } from "react";
-import type { Doc } from "../pdf_reader.ts";
+import type { LoadedPdf } from "../pdf_reader.ts";
 import type { PageLayout } from "../pdf_pointer.ts";
 import type { Mark, PdfQuestionTarget } from "../pdf_words.ts";
 import { type Hover, usePdfPointer } from "../usePdfPointer.ts";
 import { useSheets } from "../useSheets.ts";
 
 type PdfPickerProps = PageLayout & {
-  pdf: Doc;
+  pdf: LoadedPdf;
   first: number;
   last: number;
   takesParagraphs: boolean;

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChannelMessage, FeatureSummary, JobMsg } from "../../src/core/wire.ts";
-import { readTranscriptView } from "../../ui/src/feed.ts";
 import {
   actsOn,
   agentCells,
@@ -21,6 +20,7 @@ import {
   summary,
 } from "../../ui/src/job_rows.ts";
 import type { TraceMessage } from "../../ui/src/types.ts";
+import { transcriptOf } from "../support/transcript.ts";
 
 const CHAT = "web:c1";
 const trace = (kind: TraceMessage["kind"], extra: Record<string, unknown> = {}): TraceMessage =>
@@ -63,7 +63,7 @@ const check = (over: Partial<JobMsg> = {}): JobMsg => ({
 const source = (messages: ChannelMessage[], over: Partial<JobSource> = {}): JobSource => {
   const features = over.features ?? [feature()];
   return {
-    view: readTranscriptView(messages, features, CHAT),
+    view: transcriptOf(messages, features, CHAT),
     features,
     checks: [],
     chat: CHAT,

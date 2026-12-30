@@ -28,7 +28,7 @@ export function useBottomStick(
   const last = items[lineCount - 1];
   useLayoutEffect(() => {
     if (lineCount === 0) return;
-    if (last && !("rows" in last) && last.type === "human") isStuck.current = true;
+    if (last?.type === "human") isStuck.current = true;
     const element = log.current;
     if (element && isStuck.current) element.scrollTop = element.scrollHeight;
   }, [log, lineCount, last]);

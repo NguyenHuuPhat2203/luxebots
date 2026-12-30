@@ -1,7 +1,7 @@
 import type { Ended } from "./dock.ts";
 import type { BellOpen, BellRow } from "./feed.ts";
 
-export type EndedTurns = Readonly<Record<string, { ended: Ended; n: number }>>;
+export type EndedTurns = Readonly<Record<string, { ended: Ended; sequence: number }>>;
 export type Alert = { tag: string; head: string; body: string; open: BellOpen };
 export type Seen = { rows: ReadonlySet<string>; turns: Readonly<Record<string, number>> } | null;
 
@@ -16,7 +16,10 @@ function turnAlerts(
   seenTurns: Readonly<Record<string, number>>,
 ): Alert[] {
   return Object.entries(ended).flatMap(([chat, turn]): Alert[] => {
-    if (turn.n <= (seenTurns[chat] ?? 0) || (turn.ended !== "done" && turn.ended !== "failed"))
+    if (
+      turn.sequence <= (seenTurns[chat] ?? 0) ||
+      (turn.ended !== "done" && turn.ended !== "failed")
+    )
       return [];
     return [
       {
@@ -37,7 +40,7 @@ export function newAlerts(
 ): { raise: Alert[]; seen: NonNullable<Seen> } {
   const next: NonNullable<Seen> = {
     rows: new Set(need.map((row: BellRow): string => row.key)),
-    turns: Object.fromEntries(Object.entries(ended).map(([chat, turn]) => [chat, turn.n])),
+    turns: Object.fromEntries(Object.entries(ended).map(([chat, turn]) => [chat, turn.sequence])),
   };
   if (!seen) return { raise: [], seen: next };
   const rowAlerts: Alert[] = need

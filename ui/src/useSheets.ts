@@ -1,9 +1,9 @@
 import { type RefObject, useEffect, useRef } from "react";
-import { type Doc, readPage } from "./pdf_reader.ts";
+import { type LoadedPdf, readPage } from "./pdf_reader.ts";
 import type { Sheet } from "./pdf_words.ts";
 
 export type SheetsOptions = {
-  readonly pdf: Doc;
+  readonly pdf: LoadedPdf;
   readonly first: number;
   readonly last: number;
   readonly pageCount: number;

@@ -9,9 +9,9 @@ import {
   marksOf,
   type PdfQuestionTarget,
   type PdfSelection,
+  pickBeneath,
   type Sheet,
   startAt,
-  under,
   whereSaid,
   wordAt,
   wordsOf,
@@ -121,7 +121,7 @@ test("test_the_words_of_a_line_stand_where_their_letters_are_wide", () => {
 
 test("test_a_point_takes_a_word_or_its_paragraph_and_a_figure_or_a_formula_whole", () => {
   const pickAt = (x: number, y: number, whole = false): PdfSelection | null =>
-    under(SHEET, 1, x, y, whole);
+    pickBeneath(SHEET, 1, x, y, whole);
   assert.equal(words(pickAt(12, 14)), "one");
   assert.equal(words(pickAt(12, 21)), "one", "between two lines");
   const all = pickAt(12, 14, true);

@@ -1,21 +1,21 @@
 export type Inline =
-  | { t: "text"; v: string }
-  | { t: "code"; v: string }
-  | { t: "strong" | "em" | "del"; c: Inline[] }
-  | { t: "link"; href: string; c: Inline[] }
-  | { t: "image"; src: string; alt: string }
-  | { t: "page"; page: number; near: string[]; v: string };
+  | { type: "text"; text: string }
+  | { type: "code"; text: string }
+  | { type: "strong" | "em" | "del"; children: Inline[] }
+  | { type: "link"; href: string; children: Inline[] }
+  | { type: "image"; src: string; alt: string }
+  | { type: "page"; page: number; near: string[]; text: string };
 
 export type Align = "left" | "center" | "right" | null;
 export type ListItem = { check: boolean | null; children: Inline[]; blocks: MarkdownBlock[] };
 export type MarkdownBlock =
-  | { t: "heading"; level: number; c: Inline[] }
-  | { t: "p"; c: Inline[] }
-  | { t: "list"; ordered: boolean; start: number; items: ListItem[] }
-  | { t: "quote"; blocks: MarkdownBlock[] }
-  | { t: "code"; lang: string; v: string }
-  | { t: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
-  | { t: "hr" };
+  | { type: "heading"; level: number; children: Inline[] }
+  | { type: "p"; children: Inline[] }
+  | { type: "list"; ordered: boolean; start: number; items: ListItem[] }
+  | { type: "quote"; blocks: MarkdownBlock[] }
+  | { type: "code"; lang: string; text: string }
+  | { type: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
+  | { type: "hr" };
 
 const FENCE: RegExp = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/;
 const RULE_LINE: RegExp = /^ {0,3}([-*_])( *\1){2,} *$/;
@@ -72,19 +72,19 @@ const readFence: BlockReader = (lines: string[], position: number): BlockRead | 
   let end: number = position + 1;
   while (end < lines.length && !closesFence(lines[end], fence[1])) end++;
   const body: string = lines.slice(position + 1, end).join("\n");
-  return { block: { t: "code", lang: fence[2], v: body }, next: end + 1 };
+  return { block: { type: "code", lang: fence[2], text: body }, next: end + 1 };
 };
 
 const readRule: BlockReader = (lines: string[], position: number): BlockRead | null =>
-  RULE_LINE.test(lines[position]) ? { block: { t: "hr" }, next: position + 1 } : null;
+  RULE_LINE.test(lines[position]) ? { block: { type: "hr" }, next: position + 1 } : null;
 
 const readHeading: BlockReader = (lines: string[], position: number): BlockRead | null => {
   const heading: RegExpExecArray | null = HEADING.exec(lines[position]);
   if (!heading) return null;
   const block: MarkdownBlock = {
-    t: "heading",
+    type: "heading",
     level: heading[1].length,
-    c: inline(heading[2] ?? ""),
+    children: inline(heading[2] ?? ""),
   };
   return { block, next: position + 1 };
 };
@@ -95,7 +95,7 @@ const readQuote: BlockReader = (lines: string[], position: number): BlockRead | 
   let next: number = position;
   while (next < lines.length && QUOTE.test(lines[next]))
     body.push(lines[next++].replace(/^ {0,3}> ?/, ""));
-  return { block: { t: "quote", blocks: blocksOf(body) }, next };
+  return { block: { type: "quote", blocks: blocksOf(body) }, next };
 };
 
 const readTable: BlockReader = (lines: string[], position: number): BlockRead | null => {
@@ -108,7 +108,7 @@ const readTable: BlockReader = (lines: string[], position: number): BlockRead | 
     const row: string[] = cellsOf(lines[next++]);
     rows.push(align.map((_, column) => inline(row[column] ?? "")));
   }
-  return { block: { t: "table", align, head, rows }, next };
+  return { block: { type: "table", align, head, rows }, next };
 };
 
 const readList: BlockReader = (lines: string[], position: number): BlockRead | null =>
@@ -120,7 +120,7 @@ const readParagraph = (lines: string[], position: number): BlockRead => {
   while (next < lines.length && lines[next].trim() && !startsBlock(lines, next))
     paragraph.push(lines[next++]);
   const text: string = paragraph.map((line) => line.trim()).join("\n");
-  return { block: { t: "p", c: inline(text) }, next };
+  return { block: { type: "p", children: inline(text) }, next };
 };
 
 const BLOCK_READERS: readonly BlockReader[] = [
@@ -193,8 +193,8 @@ function listItem(body: readonly string[]): ListItem {
   const task: RegExpExecArray | null = /^\[( |x|X)\]\s+(.*)$/.exec(body[0]);
   const inner: MarkdownBlock[] = blocksOf([task ? task[2] : body[0], ...rest]);
   const top: MarkdownBlock | undefined = inner[0];
-  const lead: Inline[] = top?.t === "p" ? top.c : [];
-  if (top?.t === "p") inner.shift();
+  const lead: Inline[] = top?.type === "p" ? top.children : [];
+  if (top?.type === "p") inner.shift();
   return { check: task ? task[1] !== " " : null, children: lead, blocks: inner };
 }
 
@@ -213,7 +213,7 @@ function listAt(lines: string[], from: number): BlockRead {
     position = hasSibling ? filled : next;
   }
   const start: number = shape.ordered ? Number.parseInt(first[2], 10) : 1;
-  return { block: { t: "list", ordered: shape.ordered, start, items }, next: position };
+  return { block: { type: "list", ordered: shape.ordered, start, items }, next: position };
 }
 
 function cellsOf(line: string): string[] {
@@ -306,7 +306,7 @@ const readCodeSpan: InlineReader = (text: string, position: number): Step | null
   if (end === -1) return { end: position + ticks, literal: "`".repeat(ticks) };
   let code: string = text.slice(position + ticks, end);
   if (code.length > 2 && code.startsWith(" ") && code.endsWith(" ")) code = code.slice(1, -1);
-  return { end: end + ticks, nodes: [{ t: "code", v: code }] };
+  return { end: end + ticks, nodes: [{ type: "code", text: code }] };
 };
 
 type Labelled = { label: string; address: string; end: number };
@@ -326,7 +326,7 @@ const readImage: InlineReader = (text: string, position: number): Step | null =>
   const image: Labelled | null = text[position + 1] === "[" ? labelledAt(text, position + 1) : null;
   if (!image) return null;
   const alt: string = inlineText(inline(image.label));
-  return { end: image.end, nodes: [{ t: "image", src: image.address, alt }] };
+  return { end: image.end, nodes: [{ type: "image", src: image.address, alt }] };
 };
 
 const readLink: InlineReader = (text: string, position: number): Step | null => {
@@ -334,12 +334,16 @@ const readLink: InlineReader = (text: string, position: number): Step | null => 
   if (!link) return null;
   const label: Inline[] = inline(link.label);
   const nodes: Inline[] = SAFE_HREF.test(link.address)
-    ? [{ t: "link", href: link.address, c: label }]
+    ? [{ type: "link", href: link.address, children: label }]
     : label;
   return { end: link.end, nodes };
 };
 
-const linkTo = (url: string): Inline => ({ t: "link", href: url, c: [{ t: "text", v: url }] });
+const linkTo = (url: string): Inline => ({
+  type: "link",
+  href: url,
+  children: [{ type: "text", text: url }],
+});
 
 const ANGLE_URL: RegExp = /<(https?:\/\/[^\s<>]+)>/iy;
 const BARE_URL_START: RegExp = /https?:\/\//iy;
@@ -370,9 +374,9 @@ function emphasisMark(char: string, length: number): string {
 }
 
 function emphasis(mark: string, children: Inline[]): Inline {
-  if (mark === "***") return { t: "strong", c: [{ t: "em", c: children }] };
-  if (mark === "~~") return { t: "del", c: children };
-  return { t: mark.length === 2 ? "strong" : "em", c: children };
+  if (mark === "***") return { type: "strong", children: [{ type: "em", children: children }] };
+  if (mark === "~~") return { type: "del", children: children };
+  return { type: mark.length === 2 ? "strong" : "em", children: children };
 }
 
 const readEmphasis: InlineReader = (text: string, position: number): Step | null => {
@@ -405,7 +409,7 @@ export function inline(text: string): Inline[] {
   const nodes: Inline[] = [];
   let pending: string = "";
   const flush = (): void => {
-    if (pending) nodes.push({ t: "text", v: pending });
+    if (pending) nodes.push({ type: "text", text: pending });
     pending = "";
   };
   for (let position: number = 0; position < text.length; ) {
@@ -424,17 +428,17 @@ export function inline(text: string): Inline[] {
 }
 
 function inlineWords(node: Inline): string {
-  switch (node.t) {
+  switch (node.type) {
     case "text":
     case "code":
     case "page":
-      return node.v;
+      return node.text;
     case "image":
       return node.alt;
     case "link":
       return "";
     default:
-      return inlineText(node.c);
+      return inlineText(node.children);
   }
 }
 

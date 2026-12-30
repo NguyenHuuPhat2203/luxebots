@@ -6,7 +6,7 @@ import {
   markAt,
   marksOf,
   outline,
-  type Px,
+  type PixelPoint,
   type Rule,
 } from "./chart_edits.ts";
 
@@ -16,15 +16,15 @@ export type Slice = { slot: number; name: string; colours: (string | null)[] };
 
 export type ChartPart =
   | {
-      k: "trace";
-      i: number;
+      kind: "trace";
+      index: number;
       colour: string | null;
       point: Picked | null;
       slice: Slice | null;
     }
-  | { k: "title" }
-  | { k: "axis"; axis: string; type: string; ends: [number, number] | null }
-  | { k: "mark"; mark: MarkAt };
+  | { kind: "title" }
+  | { kind: "axis"; axis: string; type: string; ends: [number, number] | null }
+  | { kind: "mark"; mark: MarkAt };
 export type Hit = { part: ChartPart | null; sides: Sides; moves: "mark" | "legend" | null };
 
 type Axis = RawPoint["xaxis"] & {
@@ -107,7 +107,7 @@ function frameFor(element: Drawn, xref: string, yref: string): Frame | null {
 const isOnAxis = (axis: Axis | undefined, pixel: number): boolean =>
   axis !== undefined && pixel >= axis._offset && pixel <= axis._offset + axis._length;
 
-export function frameAt(element: Drawn, point: Px): Frame | null {
+export function frameAt(element: Drawn, point: PixelPoint): Frame | null {
   for (const id of element._fullLayout?._subplots?.cartesian ?? []) {
     const [, xref, yref] = /^(x\d*)(y\d*)$/.exec(id) ?? [];
     const isHere: boolean =
@@ -143,7 +143,7 @@ export function sliceOf(element: Drawn, index: number, slot: number, name: unkno
   };
 }
 
-const holds = (rect: DOMRect, point: Px, margin = 0): boolean =>
+const holds = (rect: DOMRect, point: PixelPoint, margin = 0): boolean =>
   rect.width > 0 &&
   point.x >= rect.left - margin &&
   point.x <= rect.right + margin &&
@@ -153,7 +153,7 @@ const holds = (rect: DOMRect, point: Px, margin = 0): boolean =>
 const rectOf = (element: Element, selector: string): DOMRect | undefined =>
   element.querySelector(selector)?.getBoundingClientRect();
 
-function enclosing(line: readonly Px[], origin: DOMRect): Sides {
+function enclosing(line: readonly PixelPoint[], origin: DOMRect): Sides {
   const horizontals: number[] = line.map((point) => point.x + origin.left);
   const verticals: number[] = line.map((point) => point.y + origin.top);
   return {
@@ -164,10 +164,10 @@ function enclosing(line: readonly Px[], origin: DOMRect): Sides {
   };
 }
 
-type Probe = { element: Drawn; spec: ChartSpec; pointer: Px; origin: DOMRect };
+type Probe = { element: Drawn; spec: ChartSpec; pointer: PixelPoint; origin: DOMRect };
 
 function markHit({ element, spec, pointer, origin }: Probe, mark: MarkAt): Hit | null {
-  const part: ChartPart = { k: "mark", mark };
+  const part: ChartPart = { kind: "mark", mark };
   if (mark.list === "annotations" && markAt(spec, mark).text !== "") {
     const rect: DOMRect | undefined = rectOf(
       element,
@@ -177,8 +177,8 @@ function markHit({ element, spec, pointer, origin }: Probe, mark: MarkAt): Hit |
       return { part, sides: rect, moves: "mark" };
   }
   const frame: Frame | null = frameOf(element, mark);
-  const line: Px[] = frame ? outline(spec, mark, frame) : [];
-  const local: Px = { x: pointer.x - origin.left, y: pointer.y - origin.top };
+  const line: PixelPoint[] = frame ? outline(spec, mark, frame) : [];
+  const local: PixelPoint = { x: pointer.x - origin.left, y: pointer.y - origin.top };
   if (farFrom(local, line) > HIT_RADIUS_PX) return null;
   return { part, sides: enclosing(line, origin), moves: "mark" };
 }
@@ -202,7 +202,7 @@ function legendRowHit(element: Drawn, row: Element, rect: DOMRect): Hit | null {
       : null;
   const colour: string | null = slice ? slice.colours[slice.slot] : colourOf(element, index);
   return {
-    part: { k: "trace", i: index, colour, point: null, slice },
+    part: { kind: "trace", index, colour, point: null, slice },
     sides: rect,
     moves: "legend",
   };
@@ -223,7 +223,7 @@ function legendHit({ element, pointer }: Probe): Hit | null {
 function titleHit({ element, pointer }: Probe): Hit | null {
   const title: DOMRect | undefined = rectOf(element, ".g-gtitle");
   if (!title || !holds(title, pointer, TITLE_MARGIN_PX)) return null;
-  return { part: { k: "title" }, sides: title, moves: null };
+  return { part: { kind: "title" }, sides: title, moves: null };
 }
 
 function axisHit(element: Drawn, reference: string, sides: Sides): Hit {
@@ -234,7 +234,7 @@ function axisHit(element: Drawn, reference: string, sides: Sides): Hit {
   const ends: number[] = range ?? [];
   return {
     part: {
-      k: "axis",
+      kind: "axis",
       axis: axisKey(reference),
       type,
       ends: type === "linear" || type === "log" ? [ends[0], ends[1]] : null,
@@ -282,7 +282,7 @@ function axisDragHit(probe: Probe): Hit | null {
   return null;
 }
 
-export function partAt(element: Drawn, spec: ChartSpec, pointer: Px): Hit | null {
+export function partAt(element: Drawn, spec: ChartSpec, pointer: PixelPoint): Hit | null {
   const probe: Probe = { element, spec, pointer, origin: element.getBoundingClientRect() };
   return (
     marksHit(probe) ??

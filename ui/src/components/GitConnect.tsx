@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useState, type ChangeEvent } from "reac
 import type { AreaReply, GitHostStatus, GitRemoteView, GitStatus } from "../../../src/core/wire.ts";
 import { post } from "../api.ts";
 import { HOSTS, tokenPage } from "../git_hosts.ts";
+import { commandLine } from "../command_lines.ts";
 
 type GitConnectProps = {
   host: GitHostStatus;
@@ -34,7 +35,7 @@ function useTokenSender(
     if (!trimmedToken || isSending) return;
     setIsSending(true);
     const reply = await post<AreaReply<GitStatus | null>>("/api/git", {
-      command: `/git ${provider} ${trimmedToken}${serverUrl ? ` ${serverUrl}` : ""}`,
+      command: commandLine("/git", provider, trimmedToken, serverUrl),
     });
     setIsSending(false);
     if (reply.ok && reply.body.ok) {

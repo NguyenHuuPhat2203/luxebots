@@ -1,9 +1,9 @@
 import type { ChartSpec } from "./chart.ts";
 
 export type Output =
-  | { t: "text"; v: string; failed: boolean }
-  | { t: "image"; src: string }
-  | { t: "chart"; spec: ChartSpec };
+  | { kind: "text"; text: string; failed: boolean }
+  | { kind: "image"; src: string }
+  | { kind: "chart"; spec: ChartSpec };
 export type Cell = {
   kind: "markdown" | "code" | "raw";
   source: string;
@@ -29,32 +29,32 @@ function imageOf(data: JsonObject): Output | null {
   for (const type of ["image/png", "image/jpeg", "image/gif"])
     if (data[type]) {
       const base64 = textOfLines(data[type]).replace(/\s/g, "");
-      return { t: "image", src: `data:${type};base64,${base64}` };
+      return { kind: "image", src: `data:${type};base64,${base64}` };
     }
   const svg = data["image/svg+xml"];
   if (!svg) return null;
-  return { t: "image", src: `data:image/svg+xml,${encodeURIComponent(textOfLines(svg))}` };
+  return { kind: "image", src: `data:image/svg+xml,${encodeURIComponent(textOfLines(svg))}` };
 }
 
 function bestOutput(data: JsonObject): Output | null {
   const chart = data["application/vnd.plotly.v1+json"];
-  if (isChartSpec(chart)) return { t: "chart", spec: chart };
+  if (isChartSpec(chart)) return { kind: "chart", spec: chart };
   const image = imageOf(data);
   if (image) return image;
   const text = textOfLines(data["text/plain"]);
-  return text ? { t: "text", v: text, failed: false } : null;
+  return text ? { kind: "text", text, failed: false } : null;
 }
 
 function outputOf(raw: unknown): Output | null {
   const output = objectOf(raw);
   if (output.output_type === "stream") {
     const text = textOfLines(output.text).replace(TERMINAL_COLOURS, "");
-    return { t: "text", v: text, failed: false };
+    return { kind: "text", text, failed: false };
   }
   if (output.output_type !== "error") return bestOutput(objectOf(output.data));
   const trace = Array.isArray(output.traceback) ? output.traceback.join("\n") : "";
   const failure = trace || `${output.ename}: ${output.evalue}`;
-  return { t: "text", v: failure.replace(TERMINAL_COLOURS, ""), failed: true };
+  return { kind: "text", text: failure.replace(TERMINAL_COLOURS, ""), failed: true };
 }
 
 function cellOf(raw: unknown): Cell {

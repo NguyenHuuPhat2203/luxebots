@@ -1,5 +1,5 @@
 import type { ChannelMessage } from "../../src/core/wire.ts";
-import { projectUrl, shownProject } from "./api.ts";
+import { projectUrl, streamStep } from "./api.ts";
 
 export type StreamListeners = {
   onMessage: (message: ChannelMessage) => void;
@@ -27,10 +27,9 @@ export function openStream({ onMessage, onReopen }: StreamListeners): () => void
   };
   source.onmessage = (event: MessageEvent<string>): void => {
     const message = channelMessageOf(event.data);
-    if (message.type === "project") {
-      if (message.repo === shownProject()) return;
-      source.close();
-    }
+    const step = streamStep(message);
+    if (step === "drop") return;
+    if (step === "deliver_last") source.close();
     onMessage(message);
   };
   return (): void => source.close();

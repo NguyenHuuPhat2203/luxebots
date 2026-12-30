@@ -76,9 +76,9 @@ export function useMiddleColumn(workspace: Workspace): MiddleColumn {
   const opening = useOpening(workspace);
   const finding = useFinding(workspace);
   useCtrlKey("p", finding.find);
-  const { active, openView } = tabs;
+  const { active, openView, requestClose } = tabs;
   useCtrlKey("w", () => {
-    if (desktop && active !== CHAT) document.getElementById(`mclose-${active}`)?.click();
+    if (desktop && active !== CHAT) requestClose(active);
   });
   const officeOn = active === "office" && panes.visible.has("chat");
   const { show: showPane } = panes;

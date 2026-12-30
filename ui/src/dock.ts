@@ -18,16 +18,20 @@ export type Ended = TurnEnding | "unseen";
 export type ChatTurnStates = {
   running: ReadonlySet<string>;
   known: ReadonlySet<string>;
-  ended: Readonly<Record<string, { ended: Ended; n: number }>>;
+  ended: Readonly<Record<string, { ended: Ended; sequence: number }>>;
 };
 export const NO_TURNS: ChatTurnStates = { running: new Set(), known: new Set(), ended: {} };
 
 type TurnMessage = Extract<ChannelMessage, { type: "turn" }>;
-type Endings = Record<string, { ended: Ended; n: number }>;
+type Endings = Record<string, { ended: Ended; sequence: number }>;
 
-const nextEnding = (endings: Endings, chat: string, ended: Ended): { ended: Ended; n: number } => ({
+const nextEnding = (
+  endings: Endings,
+  chat: string,
+  ended: Ended,
+): { ended: Ended; sequence: number } => ({
   ended,
-  n: (endings[chat]?.n ?? 0) + 1,
+  sequence: (endings[chat]?.sequence ?? 0) + 1,
 });
 
 function applyTurn(states: ChatTurnStates, message: TurnMessage): ChatTurnStates {
@@ -213,25 +217,23 @@ export function dropOldQueues(store: Pick<Storage, "length" | "key" | "removeIte
 const MAX_SENT_LINES: number = 100;
 
 export function sentLines(
-  messages: readonly ChannelMessage[],
-  chat: string,
+  lines: readonly ChannelMessage[],
   max: number = MAX_SENT_LINES,
 ): string[] {
   const limit: number = max > 0 ? max : Number.POSITIVE_INFINITY;
   const newestFirst: string[] = [];
-  for (let i: number = messages.length - 1; i >= 0 && newestFirst.length < limit; i--) {
-    const message: ChannelMessage = messages[i];
-    if (message.type !== "human" || message.channel !== chat || !message.text) continue;
+  for (let i: number = lines.length - 1; i >= 0 && newestFirst.length < limit; i--) {
+    const message: ChannelMessage = lines[i];
+    if (message.type !== "human" || !message.text) continue;
     if (newestFirst.at(-1) !== message.text) newestFirst.push(message.text);
   }
   return newestFirst.reverse();
 }
 
-export function latestTodos(messages: readonly ChannelMessage[], chat: string): Todo[] | null {
-  const call: TraceMessage | undefined = messages.findLast(
+export function latestTodos(lines: readonly ChannelMessage[]): Todo[] | null {
+  const call: TraceMessage | undefined = lines.findLast(
     (message): message is TraceMessage =>
       message.type === "trace" &&
-      message.channel === chat &&
       message.kind === "tool_use" &&
       message.tool === "TodoWrite" &&
       !message.parent,
@@ -253,11 +255,10 @@ export const minutesSeconds = (seconds: number): string => {
 
 export type Context = { used: number; window?: number };
 
-export function contextOf(messages: readonly ChannelMessage[], chat: string): Context | null {
-  const result: TraceMessage | undefined = messages.findLast(
+export function contextOf(lines: readonly ChannelMessage[]): Context | null {
+  const result: TraceMessage | undefined = lines.findLast(
     (message): message is TraceMessage =>
       message.type === "trace" &&
-      message.channel === chat &&
       message.kind === "result" &&
       message.role === DEVELOPER &&
       !message.parent &&

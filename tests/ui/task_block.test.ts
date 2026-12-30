@@ -95,14 +95,14 @@ test("test_a_task_row_says_how_its_subagent_went_from_what_the_server_sent_and_t
     assert.equal(taskRow.state, "running");
     assert.deepEqual([taskRow.tools, taskRow.requests, taskRow.tokens], [7, 9, 32100]);
     assert.equal(taskRow.durationMs, 50_000, "running: counted from the call");
-    assert.deepEqual(taskRow.tool, { name: "Read", target: "src/a.ts", ms: undefined });
+    assert.deepEqual(taskRow.tool, { name: "Read", target: "src/a.ts", ageMs: undefined });
     const slow = subagentRow(
       group(call, progress).blocks[0],
       [step("a", "s1", "Read")],
       120_000,
       true,
     );
-    assert.equal(slow.tool?.ms, 10_000, "a tool open for more than 5 s shows its time");
+    assert.equal(slow.tool?.ageMs, 10_000, "a tool open for more than 5 s shows its time");
   }
   aTaskRowReadsTheProgressTheServerSent();
   function aFinishedTaskRowHasItsStateItsTimeAndItsWords(): void {

@@ -50,14 +50,14 @@ function Picture({ source, alt }: PictureProps): ReactNode {
   );
 }
 
-type LinkedTextProps = { node: Extract<Inline, { t: "link" }> };
+type LinkedTextProps = { node: Extract<Inline, { type: "link" }> };
 
 function LinkedText({ node }: LinkedTextProps): ReactNode {
-  const host = linkHost(node.href, node.c);
+  const host = linkHost(node.href, node.children);
   return (
     <Fragment>
       <a href={node.href} target="_blank" rel="noreferrer">
-        <Inlines nodes={node.c} />
+        <Inlines nodes={node.children} />
       </a>
       {host && <span className="md-host"> ({host})</span>}
     </Fragment>
@@ -65,22 +65,22 @@ function LinkedText({ node }: LinkedTextProps): ReactNode {
 }
 
 function InlineNode({ node }: { node: Inline }): ReactNode {
-  switch (node.t) {
+  switch (node.type) {
     case "text":
-      return <span>{node.v}</span>;
+      return <span>{node.text}</span>;
     case "code":
-      return <Code text={node.v} />;
+      return <Code text={node.text} />;
     case "link":
       return <LinkedText node={node} />;
     case "page":
-      return <PageLink page={node.page} near={node.near} text={node.v} />;
+      return <PageLink page={node.page} near={node.near} text={node.text} />;
     case "image":
       return <Picture source={node.src} alt={node.alt} />;
     default: {
-      const Tag = node.t;
+      const Tag = node.type;
       return (
         <Tag>
-          <Inlines nodes={node.c} />
+          <Inlines nodes={node.children} />
         </Tag>
       );
     }
@@ -144,7 +144,7 @@ function ListEntry({ entry }: { entry: ListItem }): ReactNode {
   );
 }
 
-type ListBlockProps = { list: Extract<MarkdownBlock, { t: "list" }> };
+type ListBlockProps = { list: Extract<MarkdownBlock, { type: "list" }> };
 
 function ListBlock({ list }: ListBlockProps): ReactNode {
   const Tag = list.ordered ? "ol" : "ul";
@@ -159,7 +159,7 @@ function ListBlock({ list }: ListBlockProps): ReactNode {
   );
 }
 
-type TableBlockProps = { table: Extract<MarkdownBlock, { t: "table" }> };
+type TableBlockProps = { table: Extract<MarkdownBlock, { type: "table" }> };
 type TableRowProps = {
   cells: Inline[][];
   align: TableBlockProps["table"]["align"];
@@ -200,7 +200,7 @@ function TableBlock({ table }: TableBlockProps): ReactNode {
 }
 
 function Paragraph({ nodes }: { nodes: Inline[] }): ReactNode {
-  const isLonePicture = nodes.length === 1 && nodes[0].t === "image";
+  const isLonePicture = nodes.length === 1 && nodes[0].type === "image";
   const Tag = isLonePicture ? "div" : "p";
   return (
     <Tag>
@@ -210,21 +210,21 @@ function Paragraph({ nodes }: { nodes: Inline[] }): ReactNode {
 }
 
 function Block({ block }: { block: MarkdownBlock }): ReactNode {
-  switch (block.t) {
+  switch (block.type) {
     case "heading": {
       const Tag = `h${block.level}` as "h1";
       return (
         <Tag>
-          <Inlines nodes={block.c} />
+          <Inlines nodes={block.children} />
         </Tag>
       );
     }
     case "p":
-      return <Paragraph nodes={block.c} />;
+      return <Paragraph nodes={block.children} />;
     case "hr":
       return <hr />;
     case "code":
-      return <CodeBlock language={block.lang} text={block.v} />;
+      return <CodeBlock language={block.lang} text={block.text} />;
     case "quote":
       return (
         <blockquote>

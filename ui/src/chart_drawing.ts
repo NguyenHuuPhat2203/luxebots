@@ -95,7 +95,7 @@ function onPointClick(element: Drawn, { onPick, edit }: ChartHandlers, click: Cl
     top: clientY - CLICK_REACH_PX,
     bottom: clientY + CLICK_REACH_PX,
   };
-  edit.current.onPart({ k: "trace", i: curveNumber, colour, point: picked, slice }, sides);
+  edit.current.onPart({ kind: "trace", index: curveNumber, colour, point: picked, slice }, sides);
 }
 
 function listen(element: Drawn, handlers: ChartHandlers): void {
@@ -128,7 +128,7 @@ export async function drawChart({
   if (!isLive()) return;
   const isFirst = element.on === undefined;
   const traces = drawing.spec.data.map((trace) => ({ ...trace }));
-  await library.react(element, traces as never, chartLayout(drawing) as never, {
+  await library.react(element, traces, chartLayout(drawing), {
     displayModeBar: false,
     displaylogo: false,
     showTips: false,

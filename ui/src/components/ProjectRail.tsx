@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { ProjectRow } from "../../../src/core/wire.ts";
 import { desktop } from "../desktop.ts";
 import { tints } from "../project_tile.ts";
-import type { Me } from "../types.ts";
+import type { ProjectAccess } from "../types.ts";
 import { useProjects } from "../useProjects.ts";
 import AddProject from "./AddProject.tsx";
 import Mark from "./LogoMark.tsx";
@@ -12,7 +12,7 @@ const SMALL_MARK_SIZE_PX: number = 48;
 const MARK_SIZE_PX: number = 32;
 
 type ProjectRailProps = {
-  me: Me | null;
+  me: ProjectAccess | null;
   waitingCount: number;
   isNewTask: boolean;
   onNew: () => void;

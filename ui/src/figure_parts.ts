@@ -59,19 +59,19 @@ const plain = (label: string, words: string): PartDescription => ({
 });
 
 function describeSeries(
-  part: Extract<ChartPart, { k: "trace" }>,
+  part: Extract<ChartPart, { kind: "trace" }>,
   spec: ChartSpec | null,
 ): PartDescription {
   if (part.point) return { ...part.point, at: null };
-  const name = part.slice?.name ?? (spec ? nameOf(spec, part.i) : "") ?? "";
+  const name = part.slice?.name ?? (spec ? nameOf(spec, part.index) : "") ?? "";
   const what = part.slice ? "the slice" : "the series";
-  return plain(name || `Series ${part.i + 1}`, `${what} "${name || part.i}"`);
+  return plain(name || `Series ${part.index + 1}`, `${what} "${name || part.index}"`);
 }
 
 function describeChartPart(part: ChartPart, spec: ChartSpec | null): PartDescription {
-  if (part.k === "trace") return describeSeries(part, spec);
-  if (part.k === "title") return plain("Title", "its title");
-  if (part.k === "axis") {
+  if (part.kind === "trace") return describeSeries(part, spec);
+  if (part.kind === "title") return plain("Title", "its title");
+  if (part.kind === "axis") {
     const name = spec ? axisTitle(spec, part.axis) : "";
     const which = `${part.axis.replace("axis", "").toUpperCase()} axis`;
     return plain(which, `the ${which.toLowerCase()}${name && ` "${name}"`}`);

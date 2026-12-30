@@ -9,7 +9,7 @@ import {
 } from "react";
 import { type Box, type Part, partAt } from "../pdf_layout.ts";
 import { findIn } from "../pdf_questions.ts";
-import { type Doc, drawPage, type PageLink, type Reading, readPage } from "../pdf_reader.ts";
+import { type LoadedPdf, drawPage, type PageLink, type Reading, readPage } from "../pdf_reader.ts";
 import type { PagePin, PageSize } from "../pdf_spots.ts";
 
 const PIN_SIZE_PX: number = 28;
@@ -18,7 +18,7 @@ const PIN_MARGIN_PX: number = 6;
 const PIN_MAX_LINE_DROP_POINTS: number = 8;
 
 type PdfPageProps = {
-  pdf: Doc;
+  pdf: LoadedPdf;
   pageNumber: number;
   size: PageSize;
   scale: number;
@@ -54,7 +54,7 @@ function placePins(pins: readonly PagePin[], parts: readonly Part[], scale: numb
   return placed;
 }
 
-function useReading(pdf: Doc, pageNumber: number): Reading | null {
+function useReading(pdf: LoadedPdf, pageNumber: number): Reading | null {
   const [reading, setReading] = useState<Reading | null>(null);
   useEffect(() => {
     let isLeft = false;

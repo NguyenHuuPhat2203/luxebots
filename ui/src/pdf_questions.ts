@@ -74,16 +74,17 @@ class ThreadReader {
   }
 }
 
-export function threadsOf(
-  messages: readonly ChannelMessage[],
-  queue: QueueView | undefined,
-  chat: string,
-  file: string,
-  runs: boolean,
-): Thread[] {
+export type ThreadSource = {
+  lines: readonly ChannelMessage[];
+  queue: QueueView | undefined;
+  file: string;
+  isRunning: boolean;
+};
+
+export function threadsOf({ lines, queue, file, isRunning }: ThreadSource): Thread[] {
   const reader = new ThreadReader(file);
-  for (const message of messages) if (message.channel === chat) reader.read(message);
-  if (!runs) reader.endTurn();
+  for (const message of lines) reader.read(message);
+  if (!isRunning) reader.endTurn();
   for (const card of queue?.cards ?? [])
     if (card.about?.file === file)
       reader.put(card.about, {

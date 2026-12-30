@@ -2,8 +2,7 @@ import type { ChartSpec } from "./chart.ts";
 import { type Pen, RED } from "./picture_marks.ts";
 
 type PlotlyObject = Record<string, unknown>;
-type PixelPoint = { x: number; y: number };
-export type { PixelPoint as Px };
+export type PixelPoint = { x: number; y: number };
 export type Rule = {
   at: (pixel: number) => unknown;
   toPixel: (value: unknown) => number;

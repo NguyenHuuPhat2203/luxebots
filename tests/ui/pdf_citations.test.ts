@@ -12,16 +12,16 @@ type Mention = { clicked: string; page: number; near: string | undefined };
 
 function mentionsIn(nodes: Inline[]): Mention[] {
   return nodes.flatMap((node): Mention[] => {
-    if (node.t === "page") return [{ clicked: node.v, page: node.page, near: node.near[0] }];
-    return "c" in node ? mentionsIn(node.c) : [];
+    if (node.type === "page") return [{ clicked: node.text, page: node.page, near: node.near[0] }];
+    return "children" in node ? mentionsIn(node.children) : [];
   });
 }
 
 function mentionsOfBlock(block: MarkdownBlock): Mention[] {
-  if (block.t === "p" || block.t === "heading") return mentionsIn(block.c);
-  if (block.t === "quote") return block.blocks.flatMap(mentionsOfBlock);
-  if (block.t === "table") return block.rows.flat().flatMap(mentionsIn);
-  if (block.t !== "list") return [];
+  if (block.type === "p" || block.type === "heading") return mentionsIn(block.children);
+  if (block.type === "quote") return block.blocks.flatMap(mentionsOfBlock);
+  if (block.type === "table") return block.rows.flat().flatMap(mentionsIn);
+  if (block.type !== "list") return [];
   return block.items.flatMap((item) => [
     ...mentionsIn(item.children),
     ...item.blocks.flatMap(mentionsOfBlock),
@@ -76,7 +76,7 @@ test("test_the_pages_an_answer_names_can_be_clicked_whatever_way_they_are_writte
   const text = "So **page 5**, then pages 6 and 7 end.";
   const [paragraph] = withPages(parseMarkdown(text), 15);
   assert.equal(
-    paragraph.t === "p" && inlineText(paragraph.c),
+    paragraph.type === "p" && inlineText(paragraph.children),
     "So page 5, then pages 6 and 7 end.",
     "the words stay as they were",
   );

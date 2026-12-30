@@ -4,26 +4,26 @@ import type { ChartSpec, Picked, Pin } from "../chart.ts";
 import { type ChartDrawing, type ChartEdit, drawChart } from "../chart_drawing.ts";
 import { ChartHandEditing } from "../chart_hand_editing.ts";
 import type { Drawn } from "../chart_hit_test.ts";
-import { pictureOf, plotly, specAt } from "../plotly.ts";
+import { pictureOf, plotly, type SpecSource, specAt } from "../plotly.ts";
 import "../styles/data.css";
 
 export type { ChartEdit };
 
 type SpecLoad = { spec: ChartSpec | null; why: string };
 
-export function useChartSpec(url: string | null, kept: boolean): SpecLoad {
+export function useChartSpec(url: string | null, { isFromCanvas }: SpecSource): SpecLoad {
   const [loaded, setLoaded] = useState<(SpecLoad & { url: string }) | null>(null);
   const latest = useRef(new Latest());
   useEffect(() => {
     if (url === null) return;
     const isLive = latest.current.start();
-    specAt(url, kept).then(
+    specAt(url, { isFromCanvas }).then(
       (spec) => isLive() && setLoaded({ url, spec, why: "" }),
       (error: unknown) =>
         isLive() &&
         setLoaded({ url, spec: null, why: error instanceof Error ? error.message : String(error) }),
     );
-  }, [url, kept]);
+  }, [url, isFromCanvas]);
   return loaded?.url === url ? loaded : { spec: null, why: "" };
 }
 
@@ -121,7 +121,7 @@ export default function Chart(props: ChartProps): ReactNode {
 function ignoreUndrawable(): void {}
 
 export function ChartPicture({ url }: { url: string }): ReactNode {
-  const { spec } = useChartSpec(url, true);
+  const { spec } = useChartSpec(url, { isFromCanvas: true });
   const [source, setSource] = useState("");
   const latest = useRef(new Latest());
   useEffect(() => {

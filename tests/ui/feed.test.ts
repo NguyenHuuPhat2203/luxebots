@@ -12,13 +12,16 @@ import {
   type BellItem,
   type BellRow,
   type BellTab,
+  bellNotes,
   bellRows,
+  byChannel,
   diffStat,
   isBellItem,
+  linesOf,
   loadHistory,
   mergeLiveBatch,
+  type RunGroup,
   readAcked,
-  readTranscriptView,
   resultInput,
   runLive,
   subagentDone,
@@ -30,6 +33,8 @@ import {
   withHistory,
 } from "../../ui/src/feed.ts";
 import type { TraceMessage } from "../../ui/src/types.ts";
+import { INBOX, ROUTINES } from "../../ui/src/types.ts";
+import { transcriptOf } from "../support/transcript.ts";
 
 const trace = (kind: TraceMessage["kind"], extra: Partial<TraceMessage> = {}): TraceMessage =>
   ({
@@ -125,9 +130,33 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
       },
       { ...human(3), channel: "f1" },
     ];
+    const after = applyBatch(byChannel(prev), batch);
     assert.deepEqual(
-      applyBatch(prev, batch).map((m) => m.id),
-      [2, 3],
+      ["f1", "f2"].flatMap((channel) => linesOf(after, channel).map((m) => m.id)),
+      [3, 2],
+    );
+  })();
+  (function aBatchTouchesOnlyItsChannelsAndTheBellReadsThemAll(): void {
+    const note = (channel: string, at: number): ChannelMessage => ({
+      type: "notify",
+      channel,
+      text: channel,
+      at,
+      id: at,
+    });
+    const before = applyBatch(new Map(), [note(ROUTINES, 2), human(1)]);
+    const after = applyBatch(before, [note(INBOX, 1)]);
+    assert.equal(linesOf(after, ROUTINES), linesOf(before, ROUTINES));
+    assert.equal(linesOf(after, ""), linesOf(before, ""));
+    assert.deepEqual(
+      bellNotes(after).map((line) => line.channel),
+      [INBOX, ROUTINES],
+      "oldest first across channels",
+    );
+    assert.equal(
+      applyBatch(after, [{ type: "state", channel: "f", state: "x", costUsd: 0, chat: null }]),
+      after,
+      "nothing for a transcript keeps the same map",
     );
   })();
   assert.deepEqual(mergeLiveBatch([], []), []);
@@ -173,7 +202,7 @@ test("test_a_live_stream_grows_into_its_final_line_and_history_and_batches_keep_
   );
   const odd: ChannelMessage[] = [{ type: "notify", channel: "", text: "n" }];
   assert.deepEqual(mergeLiveBatch(odd, odd), [odd[0], odd[0]]);
-  assert.deepEqual(applyBatch(odd, []), odd);
+  assert.deepEqual(linesOf(applyBatch(byChannel(odd), []), ""), odd);
   assert.equal(withHistory([], []).length, 0);
   assert.deepEqual(
     withHistory([], [human(1)]).map((m) => m.id),
@@ -322,14 +351,14 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
       line(3, "F", "result", { input: { costUsd: 0.1 } }),
       { type: "human", channel: "web:a", text: "and?", id: 5 },
     ];
-    const view = readTranscriptView(msgs, [feature("F", { chat: "web:a" })], "web:a");
+    const view = transcriptOf(msgs, [feature("F", { chat: "web:a" })], "web:a");
     assert.deepEqual(
-      view.items.map((m) => ("rows" in m ? `run ${m.fid}` : m.id)),
+      view.items.map((m) => (m.type === "run" ? `run ${m.fid}` : m.id)),
       [1, "run F", 5],
     );
-    const other = readTranscriptView(msgs, [feature("F", { chat: "web:b" })], "web:a");
+    const other = transcriptOf(msgs, [feature("F", { chat: "web:b" })], "web:a");
     assert.deepEqual(
-      other.items.map((m) => ("rows" in m ? "run" : m.id)),
+      other.items.map((m) => (m.type === "run" ? "run" : m.id)),
       [1, 5],
     );
   })();
@@ -338,9 +367,9 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
       { type: "human", channel: "web:a", text: "go", id: 1 },
       line(9, "F", "text", { text: "hi" }),
     ];
-    const view = readTranscriptView(msgs, [feature("F", { chat: "web:a" })], "web:a");
+    const view = transcriptOf(msgs, [feature("F", { chat: "web:a" })], "web:a");
     assert.deepEqual(
-      view.items.map((m) => ("rows" in m ? "run" : m.id)),
+      view.items.map((m) => (m.type === "run" ? "run" : m.id)),
       [1, "run"],
     );
   })();
@@ -354,8 +383,8 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
     ];
     const live = (list: FeatureSummary[]): Record<string, boolean> =>
       Object.fromEntries(
-        readTranscriptView(msgs, list, "web:a")
-          .items.flatMap((m) => ("rows" in m ? [m] : []))
+        transcriptOf(msgs, list, "web:a")
+          .items.flatMap((m) => (m.type === "run" ? [m] : []))
           .map((r) => [`${r.fid}/${r.role}`, r.live]),
       );
     const mine = { chat: "web:a" };
@@ -383,8 +412,8 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
     ];
     const ends = (list: FeatureSummary[]): Record<string, boolean> =>
       Object.fromEntries(
-        readTranscriptView(msgs, list, "web:a")
-          .items.flatMap((m) => ("rows" in m ? [m] : []))
+        transcriptOf(msgs, list, "web:a")
+          .items.flatMap((m) => (m.type === "run" ? [m] : []))
           .map((r) => [r.fid, r.done]),
       );
     const mine = { chat: "web:a" };
@@ -411,16 +440,16 @@ test("test_a_feature_run_is_slotted_among_the_chats_lines_and_is_live_or_done_by
     line(6, "F", "text", { text: "b", task: "model" }),
     trace("text", { channel: "F", id: undefined, text: "no id" }),
   ];
-  const mixedView = readTranscriptView(mixed, [feature("F", { chat: "web:a" })], "web:a");
-  const runs = mixedView.items.flatMap((m) => ("rows" in m ? [m] : []));
+  const mixedView = transcriptOf(mixed, [feature("F", { chat: "web:a" })], "web:a");
+  const runs = mixedView.items.flatMap((m) => (m.type === "run" ? [m] : []));
   assert.deepEqual(
     runs.map((r) => r.rows.map((x) => x.text)),
     [["a"], ["b"], ["no id"]],
   );
   assert.equal(mixedView.items.at(-1) === runs[2], true);
-  assert.deepEqual(readTranscriptView([], [], "web:a").items, []);
+  assert.deepEqual(transcriptOf([], [], "web:a").items, []);
   assert.deepEqual(
-    readTranscriptView(mixed, [], "web:a").items.map((m) => ("rows" in m ? "run" : m.id)),
+    transcriptOf(mixed, [], "web:a").items.map((m) => (m.type === "run" ? "run" : m.id)),
     [1],
   );
 });
@@ -431,7 +460,7 @@ test("test_the_chat_view_reads_its_gate_texts_its_turn_and_whether_the_developer
       asking(1, "F", "plan", "the plan\n\nMemory (kept if you approve):\n- a fact"),
       asking(2, "G", "plan", "not mine"),
     ];
-    const view = readTranscriptView(
+    const view = transcriptOf(
       msgs,
       [feature("F", { chat: "web:a" }), feature("G", { chat: "web:b" })],
       "web:a",
@@ -448,7 +477,7 @@ test("test_the_chat_view_reads_its_gate_texts_its_turn_and_whether_the_developer
       line(4, "", "tool_use", { tool: "Read", call: "r" }),
       line(5, "", "result", { input: { costUsd: 1 } }),
     ];
-    const view = readTranscriptView(msgs, [], "");
+    const view = transcriptOf(msgs, [], "");
     assert.deepEqual(
       view.turnCalls.map((c) => c.call),
       ["new"],
@@ -456,11 +485,11 @@ test("test_the_chat_view_reads_its_gate_texts_its_turn_and_whether_the_developer
     assert.equal(view.turnResult?.id, 5);
   })();
   (function chatViewSaysTheDeveloperIsBusyWhileItStreamsOrASubagentRuns(): void {
-    const streaming = readTranscriptView([line(1, "", "delta", { text: "x" })], [], "");
+    const streaming = transcriptOf([line(1, "", "delta", { text: "x" })], [], "");
     assert.equal(streaming.leadBusy, true);
-    const quiet = readTranscriptView([line(1, "", "text", { text: "x" })], [], "");
+    const quiet = transcriptOf([line(1, "", "text", { text: "x" })], [], "");
     assert.equal(quiet.leadBusy, false);
-    const running = readTranscriptView(
+    const running = transcriptOf(
       [
         line(1, "", "tool_use", { tool: "Agent", call: "c", input: { subagent_type: "review" } }),
         line(2, "", "text", { text: "x" }),
@@ -709,7 +738,16 @@ test("test_the_bell_sorts_what_needs_the_human_into_tabs_and_opens_what_each_row
       acked: [],
     });
     assert.deepEqual(rows, { need: [], info: [], done: [] });
-    const run = { key: "k", fid: "n1", role: "qa", rows: [], at: 0, live: false, done: false };
+    const run: RunGroup = {
+      type: "run",
+      key: "k",
+      fid: "n1",
+      role: "qa",
+      rows: [],
+      at: 0,
+      live: false,
+      done: false,
+    };
     assert.equal(runLive(run, features[0]), false);
   })();
 });

@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
-import { CHAT, FIGURE, type Tab as MiddleTab } from "../middle_tabs";
+import { linesOf } from "../feed";
+import { CHAT, FIGURE, type ColumnTab } from "../middle_tabs";
 import { storeKey } from "../preview_address";
 import type { AppModel } from "../useAppModel";
 import BrowserPane from "./BrowserPane.tsx";
@@ -11,13 +12,13 @@ import PreviewPane from "./PreviewPane.tsx";
 import { desktop } from "../desktop";
 
 type PdfChat = ComponentProps<typeof FileView>["talk"];
-type OfTab<Kind extends MiddleTab["kind"]> = Extract<MiddleTab, { kind: Kind }>;
+type OfTab<Kind extends ColumnTab["kind"]> = Extract<ColumnTab, { kind: Kind }>;
 
 function pdfChat({ workspace, conversation }: AppModel): PdfChat {
   const { feed, nav, setFront } = workspace;
   const { view, sending } = conversation;
   return {
-    messages: feed.messages,
+    messages: linesOf(feed.channels, nav.selected),
     queue: feed.queues[nav.selected],
     runs: view.turnRuns,
     slip: feed.slips.some((slip) => slip.kind === "tool" && slip.channel === nav.selected),
@@ -88,7 +89,7 @@ function webTab(tab: OfTab<"web">, { workspace, conversation }: AppModel): React
   );
 }
 
-export function middleTabBody(tab: MiddleTab, app: AppModel): ReactNode {
+export function middleTabBody(tab: ColumnTab, app: AppModel): ReactNode {
   if (tab.kind === "view") return viewTab(tab, app);
   if (tab.kind === "file") return fileView(tab, app);
   if (tab.kind === "figure") return figureTab(tab, app);

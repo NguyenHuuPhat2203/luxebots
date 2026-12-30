@@ -41,14 +41,14 @@ function splitAtPages(text: string, offset: number, paragraph: Paragraph): Inlin
       const end = mention.index + digits.index + digits[0].length;
       if (start !== mention.index) start = mention.index + digits.index;
       if (page >= 1 && page <= paragraph.pageCount) {
-        if (start > done) out.push({ t: "text", v: text.slice(done, start) });
-        out.push({ t: "page", page, near, v: text.slice(start, end) });
+        if (start > done) out.push({ type: "text", text: text.slice(done, start) });
+        out.push({ type: "page", page, near, text: text.slice(start, end) });
         done = end;
       }
       start = end;
     }
   }
-  if (done < text.length) out.push({ t: "text", v: text.slice(done) });
+  if (done < text.length) out.push({ type: "text", text: text.slice(done) });
   return out;
 }
 
@@ -58,10 +58,10 @@ function inWords(nodes: Inline[], pageCount: number): Inline[] {
   const walk = (siblings: Inline[]): Inline[] =>
     siblings.flatMap((node): Inline[] => {
       const from = offset;
-      if (node.t === "strong" || node.t === "em" || node.t === "del")
-        return [{ ...node, c: walk(node.c) }];
+      if (node.type === "strong" || node.type === "em" || node.type === "del")
+        return [{ ...node, children: walk(node.children) }];
       offset += inlineText([node]).length;
-      return node.t === "text" ? splitAtPages(node.v, from, paragraph) : [node];
+      return node.type === "text" ? splitAtPages(node.text, from, paragraph) : [node];
     });
   return walk(nodes);
 }
@@ -69,9 +69,10 @@ function inWords(nodes: Inline[], pageCount: number): Inline[] {
 export function withPages(blocks: MarkdownBlock[], last: number): MarkdownBlock[] {
   const cite = (nodes: Inline[]): Inline[] => inWords(nodes, last);
   return blocks.map((block): MarkdownBlock => {
-    if (block.t === "p" || block.t === "heading") return { ...block, c: cite(block.c) };
-    if (block.t === "quote") return { ...block, blocks: withPages(block.blocks, last) };
-    if (block.t === "list") {
+    if (block.type === "p" || block.type === "heading")
+      return { ...block, children: cite(block.children) };
+    if (block.type === "quote") return { ...block, blocks: withPages(block.blocks, last) };
+    if (block.type === "list") {
       const items = block.items.map((item) => ({
         ...item,
         children: cite(item.children),
@@ -79,7 +80,7 @@ export function withPages(blocks: MarkdownBlock[], last: number): MarkdownBlock[
       }));
       return { ...block, items };
     }
-    if (block.t === "table")
+    if (block.type === "table")
       return {
         ...block,
         head: block.head.map(cite),

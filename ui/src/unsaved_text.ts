@@ -1,4 +1,5 @@
 export type Unsaved = { text: string; base: string };
+type ReadUnsaved = () => Unsaved;
 
 const PREFIX = "unsaved:";
 const SAVE_DELAY_MS = 400;
@@ -18,8 +19,8 @@ function savedAt(key: string): Unsaved | null {
   }
 }
 
-function restored(): Map<string, Unsaved> {
-  const texts = new Map<string, Unsaved>();
+function restored(): Map<string, Unsaved | ReadUnsaved> {
+  const texts = new Map<string, Unsaved | ReadUnsaved>();
   for (const key of Object.keys(localStorage)) {
     if (!key.startsWith(PREFIX)) continue;
     const saved = savedAt(key);
@@ -30,18 +31,26 @@ function restored(): Map<string, Unsaved> {
 }
 
 class UnsavedTexts {
-  private texts: Map<string, Unsaved> | null = null;
+  private texts: Map<string, Unsaved | ReadUnsaved> | null = null;
   private idSet: ReadonlySet<string> | null = null;
   private readonly watchers = new Set<() => void>();
   private readonly pendingWrites = new Map<string, ReturnType<typeof setTimeout>>();
   private isFlushingOnHide = false;
 
-  readonly get = (id: string): Unsaved | undefined => this.loaded().get(id);
+  readonly has = (id: string): boolean => this.loaded().has(id);
 
-  readonly put = (id: string, now: Unsaved): void => {
+  readonly get = (id: string): Unsaved | undefined => {
+    const held = this.loaded().get(id);
+    if (typeof held !== "function") return held;
+    const read = held();
+    this.loaded().set(id, read);
+    return read;
+  };
+
+  readonly put = (id: string, read: ReadUnsaved): void => {
     const texts = this.loaded();
     const isNew = !texts.has(id);
-    texts.set(id, now);
+    texts.set(id, read);
     this.flushOnHide();
     clearTimeout(this.pendingWrites.get(id));
     this.pendingWrites.set(
@@ -68,7 +77,7 @@ class UnsavedTexts {
     return () => this.watchers.delete(watcher);
   };
 
-  private loaded(): Map<string, Unsaved> {
+  private loaded(): Map<string, Unsaved | ReadUnsaved> {
     this.texts ??= restored();
     return this.texts;
   }
@@ -81,7 +90,7 @@ class UnsavedTexts {
   private write(id: string): void {
     this.cancelWrite(id);
     try {
-      localStorage.setItem(PREFIX + id, JSON.stringify(this.loaded().get(id)));
+      localStorage.setItem(PREFIX + id, JSON.stringify(this.get(id)));
     } catch (error) {
       console.warn("unsaved text kept only while the page lives", error);
     }
