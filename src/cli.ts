@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { CORE_STOP_MS, DEFAULT_PORT } from "./core/defaults.ts";
 import { AUTO, asEffort, EFFORTS } from "./core/domain.ts";
-import { migrateFieldNames } from "./core/field_names_migration.ts";
+import { holdsOlderFieldNames, migrateFieldNames } from "./core/field_names_migration.ts";
 import { homeDir, sealHome } from "./core/home.ts";
 import { VERSION } from "./core/release.ts";
 import { Secrets } from "./core/secrets.ts";
@@ -22,6 +22,7 @@ import {
   dropRecord,
   holder,
   liveRecord,
+  recordOfOlderVersion,
   type ServerRecord,
 } from "./server/server_record.ts";
 import type { ApiError } from "./server/tui/client.ts";
@@ -70,6 +71,10 @@ const RIVAL_POLL_MS: number = 100;
 const INTERRUPTED_EXIT_CODE: number = 130;
 
 class UsageError extends Error {}
+
+class StartRefused extends Error {}
+
+const START_REFUSED_EXIT_CODE: number = 1;
 
 export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
   return composition().compose(parts, options);
@@ -511,8 +516,18 @@ function parse(argv: string[]): ParsedArgs {
   }
 }
 
+async function refuseBesideAnOlderVersion(root: string): Promise<void> {
+  if (!holdsOlderFieldNames(root)) return;
+  const older: ServerRecord | null = await recordOfOlderVersion();
+  if (older === null) return;
+  throw new StartRefused(
+    `an older luxebots still works in this home: ${holder(older)}. Quit it first, then start again: its data is brought to this version's form at the next start`,
+  );
+}
+
 async function migratedSecrets(): Promise<Secrets> {
   const root: string = homeDir();
+  await refuseBesideAnOlderVersion(root);
   migrateFieldNames(root);
   const secrets: Secrets = Secrets.inHome(root);
   await migrateSecrets(root, secrets);
@@ -690,6 +705,10 @@ export async function main(argv: string[]): Promise<number> {
   try {
     return await run(argv);
   } catch (error) {
+    if (error instanceof StartRefused) {
+      console.error(`luxebots: ${error.message}`);
+      return START_REFUSED_EXIT_CODE;
+    }
     if (!(error instanceof UsageError)) throw error;
     console.error(`${USAGE}\nluxebots: error: ${error.message}`);
     return 2;

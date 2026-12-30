@@ -310,6 +310,10 @@ function recordedFormat(homeFolder: string): number {
   return existsSync(file) ? Number(readFileSync(file, "utf-8").trim()) : 0;
 }
 
+export function holdsOlderFieldNames(homeFolder: string): boolean {
+  return existsSync(homeFolder) && recordedFormat(homeFolder) < CAMEL_CASE_FORMAT;
+}
+
 export function migrateFieldNames(
   homeFolder: string,
   now: () => Date = (): Date => new Date(),

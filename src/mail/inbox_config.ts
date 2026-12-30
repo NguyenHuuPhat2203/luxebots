@@ -20,6 +20,8 @@ const DEFAULT_DIGEST_AT: string = "09:00";
 
 interface LegacySettings {
   source?: "graph" | "mock" | "";
+  clientId?: string;
+  tenantId?: string;
   client_id?: string;
   tenant_id?: string;
   owner?: string;
@@ -30,6 +32,8 @@ type SavedSettings = Partial<Omit<InboxConfig, "mailboxes">> &
 
 const LEGACY_KEYS: readonly (keyof LegacySettings)[] = [
   "source",
+  "clientId",
+  "tenantId",
   "client_id",
   "tenant_id",
   "owner",
@@ -41,7 +45,9 @@ function settingsObject(value: unknown, file: string): SavedSettings {
 }
 
 function legacyMailboxes(saved: SavedSettings): Partial<Record<string, Partial<MailboxConfig>>> {
-  const { source, client_id: clientId, tenant_id: tenantId, owner } = saved;
+  const { source, owner } = saved;
+  const clientId: string | undefined = saved.clientId ?? saved.client_id;
+  const tenantId: string | undefined = saved.tenantId ?? saved.tenant_id;
   if (source === "graph") return { outlook: { clientId, tenantId, owner } };
   if (source === "mock") return { mock: { owner } };
   return {};
@@ -63,7 +69,8 @@ function mailboxConfigs(named: Partial<Record<string, Partial<MailboxConfig>>>):
 
 export function readInboxConfig(file: string): { config: InboxConfig; isLegacy: boolean } {
   const saved: SavedSettings = settingsObject(readJson<unknown>(file, {}), file);
-  const { source: _source, client_id: _client, tenant_id: _tenant, owner: _owner, ...rest } = saved;
+  const rest: SavedSettings = { ...saved };
+  for (const key of LEGACY_KEYS) delete rest[key];
   const config: InboxConfig = {
     on: true,
     intervalS: DEFAULT_INTERVAL_S,

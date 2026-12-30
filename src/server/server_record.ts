@@ -39,17 +39,38 @@ export function dropRecord(pid: number): void {
   if (readRecord()?.pid === pid) rmSync(recordFile(), { force: true });
 }
 
-export async function luxebotsAt(port: number): Promise<boolean> {
+type Answer = "this-version" | "older-version" | "needs-a-key" | "none";
+
+const STATUS_KEY: string = "project";
+const OLDER_STATUS_KEY: string = "repo";
+
+function answerOf(body: unknown): Answer {
+  if (typeof body !== "object" || body === null) return "none";
+  if (STATUS_KEY in body) return "this-version";
+  return OLDER_STATUS_KEY in body ? "older-version" : "none";
+}
+
+async function answerAt(port: number): Promise<Answer> {
   try {
     const response: Response = await fetch(`http://127.0.0.1:${port}/api/status`, {
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
-    if (response.status === 401) return true;
-    const body: unknown = response.ok ? await response.json() : null;
-    return typeof body === "object" && body !== null && "project" in body;
+    if (response.status === 401) return "needs-a-key";
+    return answerOf(response.ok ? await response.json() : null);
   } catch {
-    return false;
+    return "none";
   }
+}
+
+export async function luxebotsAt(port: number): Promise<boolean> {
+  return (await answerAt(port)) !== "none";
+}
+
+export async function recordOfOlderVersion(): Promise<ServerRecord | null> {
+  const record: ServerRecord | null = readRecord();
+  if (record === null || !processExists(record.pid)) return null;
+  const answer: Answer = await answerAt(record.port);
+  return answer === "older-version" || answer === "needs-a-key" ? record : null;
 }
 
 function processExists(pid: number): boolean {

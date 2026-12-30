@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -846,6 +846,50 @@ async function checkTheNextStartMovesOldKeyFiles(): Promise<void> {
   assert.equal(unknown.code, 2);
   assert.match(unknown.stderr, /unknown secret made\.up/);
 }
+
+async function serverAnswering(
+  status: object,
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const server = createServer((_request, response): void => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify(status));
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const { port } = server.address() as AddressInfo;
+  return {
+    port,
+    close: async (): Promise<void> => {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+test("test_a_start_beside_an_older_luxebots_on_the_same_home_changes_nothing_and_says_to_quit_it", async (): Promise<void> => {
+  freshHome();
+  const root = homeDir();
+  mkdirSync(root, { recursive: true });
+  const olderGitFile = JSON.stringify({ hosts: { github: { poll_s: 60 } } });
+  writeFileSync(path.join(root, "git.json"), olderGitFile);
+  const older = await serverAnswering({ repo: "/somewhere", repos: [] });
+  try {
+    writeRecord({ pid: process.ppid, port: older.port, kind: "server" });
+    const refused = await run("secret", "list");
+    assert.equal(refused.code, 1);
+    assert.match(
+      refused.stderr,
+      /an older luxebots still works in this home: a server \(pid \d+\)/,
+    );
+    assert.equal(readFileSync(path.join(root, "git.json"), "utf-8"), olderGitFile);
+    assert.equal(existsSync(path.join(root, "data-format")), false, "nothing was converted");
+  } finally {
+    await older.close();
+  }
+  dropRecord(process.ppid);
+  const afterItQuit = await run("secret", "list");
+  assert.equal(afterItQuit.code, 0);
+  assert.equal(existsSync(path.join(root, "data-format")), true, "converted once it is alone");
+});
 
 test("test_the_secret_commands_set_check_list_and_drop_without_ever_printing_a_value_and_every_start_moves_the_old_files", async (): Promise<void> => {
   await checkSetKeepsAValueWithoutPrintingIt();

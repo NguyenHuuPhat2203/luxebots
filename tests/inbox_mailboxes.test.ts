@@ -120,6 +120,22 @@ test("test_an_old_inbox_json_and_db_are_read_as_mailboxes", async () => {
     mock: { clientId: "", tenantId: "", owner: "you@hrst.example" },
   });
 
+  const converted = old({
+    source: "graph",
+    clientId: "cid",
+    tenantId: "tid",
+    owner: "me@corp.example",
+  });
+  new Inbox(converted, new FakeBrain(), () => {});
+  assert.deepEqual(
+    read(converted).mailboxes,
+    { outlook: { clientId: "cid", tenantId: "tid", owner: "me@corp.example" } },
+    "an old file whose keys a start already converted keeps its ids",
+  );
+  for (const gone of ["source", "clientId", "tenantId", "owner"]) {
+    assert.equal(gone in read(converted), false, gone);
+  }
+
   const none = old({ source: "", client_id: "", tenant_id: "", owner: "" });
   assert.equal(new Inbox(none, new FakeBrain(), () => {}).ready(), false);
   assert.deepEqual(read(none).mailboxes, {});
