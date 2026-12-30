@@ -117,17 +117,15 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
     new Metered(brain, meter),
     new InMemorySessionStore(),
     human,
-    {
-      [Role.SOFTWARE_ENGINEER]: tmp,
-    },
+    tmp,
     { ...lobbyDependencies(), meter, sleep: noWait },
   );
 
   const req = { request: "r", bypass: true, model: "claude-opus-5-5", effort: "high" as const };
   await orch.handle(newEvent("F5", EventKind.REQUESTED, req));
   await orch.waitIdle();
-  assert.ok(human.notices[0][1].startsWith("rate limit hit"));
-  assert.deepEqual(human.asked, [["F5", Gate.CHANGE, "api"]]);
+  assert.ok(human.notices[0].text.startsWith("rate limit hit"));
+  assert.deepEqual(human.asked, [{ featureId: "F5", gate: Gate.CHANGE, taskId: "api" }]);
   await orch.handle(approved("F5", Gate.CHANGE, "api"));
   await orch.waitIdle();
 
@@ -135,7 +133,7 @@ test("test_service_runs_agents_and_replays_from_store", async () => {
   assert.equal(kinds.filter((k) => k === EventKind.STAGING_READY).length, 1);
   assert.ok(kinds.indexOf(EventKind.STAGING_READY) > kinds.indexOf(EventKind.APPROVED));
   assert.equal(kinds.at(-1), EventKind.AGENT_FINISHED);
-  assert.deepEqual(human.asked.at(-1), ["F5", Gate.DONE, null]);
+  assert.deepEqual(human.asked.at(-1), { featureId: "F5", gate: Gate.DONE, taskId: null });
   const replayed = orch.feature("F5");
   assert.ok(replayed.state === State.DONE_GATE && Math.abs(replayed.costUsd - 0.5) < 1e-9);
   assert.equal(brain.requests[2].cwd, tmp);
@@ -156,15 +154,15 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
       brain,
       new InMemorySessionStore(),
       human,
-      {},
+      null,
       { ...lobbyDependencies(), limits: newLimits({ retryDelaysS: [0.0] }) },
     );
 
     await orch.handle(newEvent("F6", EventKind.REQUESTED, { request: "r" }));
     await orch.waitIdle();
-    assert.deepEqual(human.asked, [["F6", Gate.SPEC, null]]);
+    assert.deepEqual(human.asked, [{ featureId: "F6", gate: Gate.SPEC, taskId: null }]);
     assert.ok(
-      human.notices[0][1].startsWith(
+      human.notices[0].text.startsWith(
         "business-analyst failed (business-analyst: rate limited); retry 1/1",
       ),
     );
@@ -184,7 +182,9 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     ];
     const left = (log: typeof events): ReturnType<typeof inFlight> =>
       inFlight(Feature.replay("F20", log));
-    assert.deepEqual(left(events.slice(0, 1)), [new RunAgent(Role.BUSINESS_ANALYST, "r")]);
+    assert.deepEqual(left(events.slice(0, 1)), [
+      new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "r" }),
+    ]);
     assert.deepEqual(
       left(events).map((a) => (a as RunAgent).taskId),
       ["model"],
@@ -198,13 +198,12 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     store.append(finished("F21", Role.BUSINESS_ANALYST, SPEC));
     const brain = new FakeBrain(result(CHANGE, { sessionId: "s-ai", costUsd: 0.1 }));
     const human = new FakeChatHumans();
-    const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
     const orch = new Orchestrator(
       store,
       brain,
       new InMemorySessionStore(),
       human,
-      repos,
+      tmp,
       lobbyDependencies(),
     );
 
@@ -216,10 +215,10 @@ test("test_a_provider_error_is_retried_then_halts_and_work_cut_off_by_a_restart_
     assert.equal(brain.requests.length, 1);
     const asked = brain.requests[0];
     assert.ok(asked.instruction.startsWith("model") && asked.instruction.includes("restarted"));
-    assert.deepEqual(human.asked, [["F20", Gate.CHANGE, "model"]]);
+    assert.deepEqual(human.asked, [{ featureId: "F20", gate: Gate.CHANGE, taskId: "model" }]);
     assert.ok(
       human.notices.some(
-        (n) => n[0] === "F20" && n[1] === "picking up after a restart: ai-engineer",
+        (n) => n.channel === "F20" && n.text === "picking up after a restart: ai-engineer",
       ),
     );
   }
@@ -247,14 +246,10 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
   settings.setCacheTtl("1h");
   const human = new FakeChatHumans();
   const store = new EventStore();
-  const orch = new Orchestrator(
-    store,
-    brain,
-    new InMemorySessionStore(),
-    human,
-    Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
-    { ...lobbyDependencies(), settings },
-  );
+  const orch = new Orchestrator(store, brain, new InMemorySessionStore(), human, tmp, {
+    ...lobbyDependencies(),
+    settings,
+  });
 
   await orch.handle(newEvent("F30", EventKind.REQUESTED, { request: "r" }));
   await orch.waitIdle();
@@ -275,7 +270,7 @@ test("test_agent_runs_record_their_cache_use_and_a_first_turn_gets_the_repo_map"
   );
   assert.deepEqual(feature.runs[0].usage, used);
   assert.deepEqual(feature.runs[1].changed, ["model (sonnet → opus)"]);
-  assert.ok(human.notices.some(([, t]) => t.includes("read again without the prompt cache")));
+  assert.ok(human.notices.some(({ text: t }) => t.includes("read again without the prompt cache")));
   assert.equal(orch.feature("F30"), feature);
   assert.ok(feature instanceof Feature);
   store.append(
@@ -314,7 +309,7 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
       brain,
       new InMemorySessionStore(),
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
 
@@ -326,9 +321,9 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
 
     assert.equal(brain.stopped, 1);
     assert.equal(brain.started, 2);
-    assert.deepEqual(human.asked, [[fid, Gate.SPEC, null]]);
+    assert.deepEqual(human.asked, [{ featureId: fid, gate: Gate.SPEC, taskId: null }]);
     assert.equal(orch.feature(fid).state, State.SPEC_GATE);
-    assert.ok(!human.notices.some(([, t]) => t.includes("failed")));
+    assert.ok(!human.notices.some(({ text: t }) => t.includes("failed")));
   }
   {
     const tmp = temporaryFolder();
@@ -341,7 +336,7 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
     const store = new EventStore(`${tmp}/e.db`);
     const sessions = new InMemorySessionStore();
     const log = new UiLog();
-    const orch = new Orchestrator(store, brain, sessions, human, {}, lobbyDependencies());
+    const orch = new Orchestrator(store, brain, sessions, human, null, lobbyDependencies());
     const ctx = new Context({
       sessions,
       log,
@@ -364,7 +359,7 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
     assert.equal(brain.requests.at(-1)?.sessionId, "s-ba");
     assert.ok(
       sessions.get("F8", Role.BUSINESS_ANALYST) === "s-ba2" &&
-        human.notices.at(-1)?.[1].includes("compacted"),
+        human.notices.at(-1)?.text.includes("compacted"),
     );
 
     assert.deepEqual(ctx.new("F8"), [Role.BUSINESS_ANALYST]);
@@ -427,8 +422,8 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
     const text = scorecard(
       [deployed, planning],
       new Map([
-        ["a", [wednesday, wednesday + 1800]],
-        ["b", [later, later]],
+        ["a", { firstAt: wednesday, lastAt: wednesday + 1800 }],
+        ["b", { firstAt: later, lastAt: later }],
       ]),
     );
     for (const line of [
@@ -468,7 +463,7 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
       run("business-analyst", 0, 100, false, usage(0, 10_000, 10_000)),
       run("business-analyst", 1300, 1400, true, usage(30_000, 10_500, 11_000)),
     ];
-    const text = scorecard([resumedFeature], new Map([["a", [0, 1400]]]));
+    const text = scorecard([resumedFeature], new Map([["a", { firstAt: 0, lastAt: 1400 }]]));
     assert.ok(text.includes("Prompt cache (2 agent runs): 59% of their input was read from it"));
     assert.ok(
       text.includes("Resumed sessions: 1; 1 found their cache expired and wrote 10k tokens"),
@@ -482,7 +477,7 @@ test("test_the_scorecard_counts_a_humans_first_answer_at_each_gate_and_tells_whe
       run("business-analyst", 2700, 2800, true, usage(0, 10_000, 10_000)),
     ];
     assert.ok(
-      scorecard([resumedFeature], new Map([["a", [0, 2800]]])).includes(
+      scorecard([resumedFeature], new Map([["a", { firstAt: 0, lastAt: 2800 }]])).includes(
         "would have saved about 500 input-token",
       ),
     );
@@ -546,7 +541,7 @@ test("test_a_repo_bot_whose_file_is_torn_stays_off_and_is_written_anew_when_turn
     new FakeBrain(),
     new InMemorySessionStore(),
     new FakeChatHumans(),
-    { [Role.TECH_LEAD]: repo },
+    repo,
     lobbyDependencies(),
   );
   assert.equal(orch.bot.isOn(), false);

@@ -141,7 +141,14 @@ function setup(isOn: boolean): Scenario {
   const sessions = new InMemorySessionStore();
   const deps = lobbyDependencies();
   deps.settings.setWatchdog(isOn ? "haiku" : null);
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    null,
+    lobbyDependencies(),
+  );
   const traced: TraceEvent[] = [];
   const approvals = new Approvals(human);
   const steering = new Steering(human, approvals);

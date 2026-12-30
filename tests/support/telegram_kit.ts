@@ -30,7 +30,7 @@ export class FakeBot implements BotApi {
     return this;
   };
 
-  async call(method: string, _wait: number = 30, params: Json = {}): Promise<Json> {
+  async call(method: string, params: Json = {}): Promise<Json> {
     if (method === "getMe" && this.token === "bad") {
       throw new SystemFailureError("Telegram answered 401 Unauthorized");
     }

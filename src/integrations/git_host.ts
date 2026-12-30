@@ -11,28 +11,6 @@ import {
 import { GitHubHost, githubAccount } from "./github_host.ts";
 import { GitLabHost, gitlabAccount } from "./gitlab_host.ts";
 
-export { FakeGitHost } from "./fake_git_host.ts";
-export {
-  type ConnectedHosts,
-  type FailedRun,
-  type GitHost,
-  GitHostError,
-  type HostComment,
-  HostDownError,
-  type HostIssue,
-  isProvider,
-  type MergeRequestHealth,
-  type NewMergeRequest,
-  PROVIDER_NAMES,
-  type PushAuth,
-  prLabel,
-  prRef,
-  type RemoteRef,
-  scrubToken,
-} from "./git_contract.ts";
-export { GitHubHost } from "./github_host.ts";
-export { GitLabHost } from "./gitlab_host.ts";
-
 interface Provider extends ProviderFacts {
   account(baseUrl: string, token: string, fetchFn: typeof fetch): Promise<string>;
   host(remote: RemoteRef, token: string, fetchFn: typeof fetch): GitHost;

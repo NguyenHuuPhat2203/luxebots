@@ -1,3 +1,4 @@
+import { gateAnswerText } from "../chat/gate_answers.ts";
 import { parsePlan, type Toolkit } from "../core/domain.ts";
 import { gateKey, gateOfKey } from "../core/flow.ts";
 import type { CopyTo, SlipMessage } from "../core/wire.ts";
@@ -41,7 +42,7 @@ function gateSlips(project: Pick<Project, "orch" | "log">): SlipMessage[] {
   const slips: SlipMessage[] = [];
   if (!project.orch.flowsOn) return slips;
   for (const featureId of project.orch.featureIds()) {
-    for (const [gate, taskId] of waitingGates(project.orch.feature(featureId))) {
+    for (const { gate, taskId } of waitingGates(project.orch.feature(featureId))) {
       const ask: SlipMessage | null = project.log.lastSlip(featureId, gateKey(gate, taskId));
       if (ask !== null) slips.push(ask);
     }
@@ -76,7 +77,7 @@ export function asking(
 }
 
 export function chatOf(project: Pick<Project, "links">, channel: string): string {
-  return project.links.chat(channel) ?? channel;
+  return project.links.chatOf(channel) ?? channel;
 }
 
 export function chatSlips(
@@ -196,14 +197,15 @@ async function answerGate(
     if (refused !== null) return { error: refused, status: 400 };
   }
   if (!project.orch.flowsOn) return { error: FLOWS_OFF, status: 409, flowsOff: true };
-  const note: string | null = await project.orch.decide(channel, approved, {
+  const decided = await project.orch.decide(channel, approved, {
     reason,
-    at: [gate, taskId],
+    at: { gate, taskId },
     chat,
     editor: kit !== undefined,
     output,
   });
-  return note === null ? nothingWaits(channel, key) : { note };
+  if (decided === null) return nothingWaits(channel, key);
+  return { note: gateAnswerText(decided, reason) };
 }
 
 export async function answer(

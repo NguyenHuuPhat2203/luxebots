@@ -48,11 +48,7 @@ const OWN_USER_ID = 42;
 
 class FakeBot implements BotApi {
   calls: [string, Record<string, unknown>][] = [];
-  async call(
-    method: string,
-    _wait: number = 30,
-    params: Record<string, unknown> = {},
-  ): Promise<unknown> {
+  async call(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
     this.calls.push([method, params]);
     if (method === "getUpdates") await sleep(10);
     return method === "getUpdates" ? [] : { message_id: this.calls.length };

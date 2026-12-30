@@ -44,7 +44,7 @@ export class FakeRest implements RestApi {
     return client;
   };
 
-  async call(method: string, path: string, body: Json = {}): Promise<Json> {
+  async call(method: string, path: string, { body = {} }: { body?: Json } = {}): Promise<Json> {
     if (this.failPosts && path.includes("/messages")) {
       throw new SystemFailureError("Discord answered 500 down");
     }
@@ -76,7 +76,7 @@ export class FakeRest implements RestApi {
     return { id: `m${++this.postedCount}` };
   }
 
-  async download(url: string, _signal?: AbortSignal, limit?: number): Promise<Uint8Array> {
+  async download(url: string, { limit }: { limit?: number } = {}): Promise<Uint8Array> {
     this.downloads.push(url);
     this.limits.push(limit);
     return new Uint8Array([1, 2, 3]);

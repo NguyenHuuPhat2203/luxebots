@@ -317,7 +317,7 @@ export class DiscordChat extends ChatBridge<string> {
       const thread = (await this.api().call(
         "POST",
         `/channels/${channel}/messages/${message.id}/threads`,
-        { name, auto_archive_duration: ARCHIVE_AFTER_MINUTES },
+        { body: { name, auto_archive_duration: ARCHIVE_AFTER_MINUTES } },
       )) as { id: string };
       this.places.set(String(thread.id), { isOwnThread: true, parent });
       return String(thread.id);
@@ -382,7 +382,7 @@ export class DiscordChat extends ChatBridge<string> {
       guest,
       oversize: "skip",
       download: (url: string): Promise<Uint8Array> =>
-        this.api().download(url, undefined, MAX_IMAGE_BYTES),
+        this.api().download(url, { limit: MAX_IMAGE_BYTES }),
     });
   }
 
@@ -394,7 +394,7 @@ export class DiscordChat extends ChatBridge<string> {
     return this.api().call(
       "POST",
       `/interactions/${interaction.id}/${interaction.token}/callback`,
-      { type, data },
+      { body: { type, data } },
     );
   }
 
@@ -568,7 +568,7 @@ export class DiscordChat extends ChatBridge<string> {
 
   private async openDirectMessage(user: string): Promise<string> {
     const opened = (await this.api().call("POST", "/users/@me/channels", {
-      recipient_id: user,
+      body: { recipient_id: user },
     })) as { id: string };
     return this.chatIn(String(opened.id));
   }

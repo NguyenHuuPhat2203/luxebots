@@ -94,7 +94,7 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
@@ -141,7 +141,7 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
       brain,
       sessions,
       human,
-      {},
+      null,
       { ...lobbyDependencies(), settings },
     );
     const lobby = newLobby(orch, brain, sessions, human, {
@@ -170,7 +170,7 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
@@ -179,7 +179,7 @@ test("test_the_lobby_sends_it_work_to_the_developer_and_its_crew_settings_beat_t
     await orch.waitIdle();
 
     assert.deepEqual(orch.featureIds(), []);
-    assert.ok((human.notices.at(-1) as [string, string])[1].includes("Agent mode"));
+    assert.ok(human.notices.at(-1)?.text.includes("Agent mode"));
     const crew = new FakeBrain(newBrainResult({ sessionId: "s", text: "ok" }));
     const dev = new DeveloperAgent(crew, sessions, { kit: ASK_MODE_TOOLKIT });
     assert.deepEqual(
@@ -223,7 +223,7 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
@@ -269,7 +269,7 @@ test("test_a_chat_takes_one_turn_at_a_time_while_others_run_alongside_and_its_de
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const approvals = new Approvals(human);
@@ -350,7 +350,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
         brain,
         sessions,
         human,
-        {},
+        null,
         lobbyDependencies(),
       );
       const lobby = newLobby(orch, brain, sessions, human, {
@@ -360,7 +360,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
 
       lobby.say("fix it", { chat: "web:1" });
       await orch.waitIdle();
-      return [brain.told, human.notices.at(-1)?.[1] ?? ""];
+      return [brain.told, human.notices.at(-1)?.text ?? ""];
     }
 
     let [told, said] = await turn(["0", "1", "2"]);
@@ -409,7 +409,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, {
@@ -423,7 +423,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
     await assert.rejects(turn.promise, { name: "AbortError" });
     await orch.waitIdle();
     assert.equal((brain.ended as Error).name, "AbortError");
-    assert.ok(!human.notices.some(([, said]) => said.startsWith("checks passed")));
+    assert.ok(!human.notices.some(({ text: said }) => said.startsWith("checks passed")));
 
     const ok = checks.load(repo, { refusal: checks.NEVER_REFUSED });
     ok.commands.set("ok", {
@@ -449,7 +449,7 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
@@ -482,7 +482,9 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
       "the BA redoes with the reason",
     );
     assert.equal(orch.feature(fid).state, State.PLAN_GATE, "spec approved, plan drafted");
-    const notes = human.notices.filter(([c]) => c === "vscode:1").map(([, t]) => t);
+    const notes = human.notices
+      .filter(({ channel: c }) => c === "vscode:1")
+      .map(({ text: t }) => t);
     assert.ok(notes[0].startsWith(`feature ${fid} started`));
     assert.equal(notes.at(-1), `feature ${fid} spec approved`);
   }
@@ -498,14 +500,11 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
     const links = new FeatureChats();
-    const orch = new Orchestrator(
-      new EventStore(),
-      brain,
-      sessions,
-      human,
-      {},
-      { ...lobbyDependencies(), links, sleep: noWait },
-    );
+    const orch = new Orchestrator(new EventStore(), brain, sessions, human, null, {
+      ...lobbyDependencies(),
+      links,
+      sleep: noWait,
+    });
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
     const said: string[] = [];
     const say = async (_chat: string, text: string): Promise<void> => {
@@ -516,7 +515,7 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
       await lobby.say(request, { chat: "web:1" }).promise;
       await orch.waitIdle();
     }
-    const [logout, login] = links.features("web:1");
+    const [logout, login] = links.featuresOf("web:1");
     const ok = { ...ROUTE, flow: "decide", approved: true };
     brain.queue(result({ ...ok, featureId: logout }, { sessionId: "s-r3" }));
     await lobby.say("ok", { chat: "web:1" }).promise;
@@ -525,7 +524,7 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
       new Set([login, logout].map((f) => orch.feature(f).state)),
       new Set([State.SPEC_GATE]),
     );
-    assert.ok((human.notices.at(-1) as [string, string])[1].startsWith("Which gate?"));
+    assert.ok(human.notices.at(-1)?.text.startsWith("Which gate?"));
     brain.queue(
       result({ ...ok, featureId: login }, { sessionId: "s-r4" }),
       result(plan, { sessionId: "s-plan", costUsd: 0.1 }),
@@ -556,18 +555,14 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
     const links = new FeatureChats();
-    const orch = new Orchestrator(
-      new EventStore(),
-      brain,
-      sessions,
-      human,
-      {},
-      { ...lobbyDependencies(), links },
-    );
+    const orch = new Orchestrator(new EventStore(), brain, sessions, human, null, {
+      ...lobbyDependencies(),
+      links,
+    });
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
     await lobby.say("u1: build a login API", { chat: "discord:7", seat: "member" }).promise;
     await orch.waitIdle();
-    const [fid] = links.features("discord:7");
+    const [fid] = links.featuresOf("discord:7");
     assert.equal(orch.feature(fid).state, State.SPEC_GATE);
     brain.queue(
       result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r2" }),
@@ -575,10 +570,10 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
     await lobby.say("u1: ok", { chat: "discord:7", seat: "member" }).promise;
     await orch.waitIdle();
     assert.equal(orch.feature(fid).state, State.SPEC_GATE);
-    assert.deepEqual(human.notices.at(-1), [
-      "discord:7",
-      "a gate is answered by the owner of this bot, in the web UI",
-    ]);
+    assert.deepEqual(human.notices.at(-1), {
+      channel: "discord:7",
+      text: "a gate is answered by the owner of this bot, in the web UI",
+    });
   }
 });
 
@@ -607,23 +602,20 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
-    const orch = new Orchestrator(
-      new EventStore(),
-      brain,
-      sessions,
-      human,
-      {},
-      {
-        ...lobbyDependencies(),
-        editorKit: (chat: string): Toolkit | null => (chat === "vscode:1" ? kit : null),
-      },
-    );
+    const orch = new Orchestrator(new EventStore(), brain, sessions, human, null, {
+      ...lobbyDependencies(),
+      editorKit: (chat: string): Toolkit | null => (chat === "vscode:1" ? kit : null),
+    });
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
 
     await lobby.say("build a login API", { chat: "vscode:1", kit }).promise;
     await orch.waitIdle();
     const [fid] = orch.featureIds();
-    assert.equal(await orch.decide(fid, true), "spec approved", "on the web card");
+    assert.deepEqual(
+      await orch.decide(fid, true),
+      { gate: "spec", taskId: null, approved: true },
+      "on the web card",
+    );
     await orch.waitIdle();
     brain.queue(
       result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r2" }),
@@ -659,24 +651,21 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
     );
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();
-    const orch = new Orchestrator(
-      new EventStore(),
-      brain,
-      sessions,
-      human,
-      {},
-      {
-        ...lobbyDependencies(),
-        companyServer: true,
-        editorKit: (chat: string): Toolkit => (chat === "vscode:1" ? kit : NO_TOOLS),
-      },
-    );
+    const orch = new Orchestrator(new EventStore(), brain, sessions, human, null, {
+      ...lobbyDependencies(),
+      companyServer: true,
+      editorKit: (chat: string): Toolkit => (chat === "vscode:1" ? kit : NO_TOOLS),
+    });
     const lobby = newLobby(orch, brain, sessions, human, lobbyDependencies());
 
     await lobby.say("build a login API", { chat: "vscode:1", kit }).promise;
     await orch.waitIdle();
     const [fid] = orch.featureIds();
-    assert.equal(await orch.decide(fid, true), "spec approved", "on the web card");
+    assert.deepEqual(
+      await orch.decide(fid, true),
+      { gate: "spec", taskId: null, approved: true },
+      "on the web card",
+    );
     await orch.waitIdle();
     brain.queue(
       result({ ...ROUTE, flow: "decide", featureId: fid, approved: true }, { sessionId: "s-r2" }),
@@ -699,6 +688,6 @@ test("test_agents_use_the_tools_of_where_their_request_came_from_and_on_a_compan
     );
     assert.equal(brain.requests.length, 6);
     assert.equal(orch.featureIds().length, 1);
-    assert.ok((human.notices.at(-1) as [string, string])[1].includes("Agent mode"));
+    assert.ok(human.notices.at(-1)?.text.includes("Agent mode"));
   }
 });

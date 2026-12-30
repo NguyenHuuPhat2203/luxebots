@@ -106,9 +106,6 @@ class Writing extends FakeBrain {
   }
 }
 
-const everyRole = (dir: string): Record<string, string> =>
-  Object.fromEntries(Object.values(Role).map((role) => [role, dir]));
-
 function changed(
   results: unknown[],
   files: string[] = [],
@@ -129,7 +126,10 @@ test("test_checks_gate_a_change_by_their_result_the_repos_opt_in_what_it_touches
   {
     const feature = executing();
     const [again] = step(feature, changed(RED, ["api.py"])) as RunAgent[];
-    assert.deepEqual(again, new RunAgent(Role.SOFTWARE_ENGINEER, again.instruction, "api"));
+    assert.deepEqual(
+      again,
+      new RunAgent({ role: Role.SOFTWARE_ENGINEER, instruction: again.instruction, taskId: "api" }),
+    );
     assert.ok(again.instruction.includes("1 failed") && waitingGates(feature).length === 0);
     step(feature, changed(RED, ["test_api.py"]));
     let [ask] = step(feature, changed(RED)) as AskHuman[];
@@ -315,15 +315,19 @@ async function bypassFeatureInARepoThatOptedInTheCodersChangePassesItsChecksSoTh
     brain,
     new InMemorySessionStore(),
     human,
-    Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
+    tmp,
     lobbyDependencies(),
   );
 
   await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "export", bypass: true }));
   await orch.waitIdle();
-  assert.deepEqual(human.asked, [["F7", Gate.DONE, null]]);
+  assert.deepEqual(human.asked, [{ featureId: "F7", gate: Gate.DONE, taskId: null }]);
   assert.ok(brain.requests[3].instruction.includes("2 passed"), "QA reads what the checks said");
-  assert.equal(await orch.decide("F7", true), "done approved");
+  assert.deepEqual(await orch.decide("F7", true), {
+    gate: Gate.DONE,
+    taskId: null,
+    approved: true,
+  });
   await orch.waitIdle();
   assert.equal(orch.feature("F7").state, State.DEPLOYED);
   const text = readFileSync(path.join(tmp, "docs", "features", "F7.md"), "utf-8");
@@ -349,19 +353,11 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
       newBrainResult({ sessionId: "s-se", text: "", structured: CHANGE, costUsd: 0.1 }),
     );
     const human = new FakeChatHumans();
-    const repos = Object.fromEntries(Object.values(Role).map((r) => [r, tmp]));
     const links = new FeatureChats();
-    const orch = new Orchestrator(
-      new EventStore(),
-      brain,
-      new InMemorySessionStore(),
-      human,
-      repos,
-      {
-        ...lobbyDependencies(),
-        links,
-      },
-    );
+    const orch = new Orchestrator(new EventStore(), brain, new InMemorySessionStore(), human, tmp, {
+      ...lobbyDependencies(),
+      links,
+    });
     const out: string[] = [];
     const say = async (_chat: string, text: string): Promise<void> => {
       out.push(text);
@@ -415,10 +411,10 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
     assert.ok(refused.includes("no flow 'nope'") && refused.includes("docs"));
     const [feature, ...rest] = orch.features();
     assert.equal(rest.length, 0);
-    assert.ok(started.includes(feature.id) && links.chat(feature.id) === "web:1");
+    assert.ok(started.includes(feature.id) && links.chatOf(feature.id) === "web:1");
     assert.deepEqual(
       human.asked,
-      [[feature.id, Gate.DONE, null]],
+      [{ featureId: feature.id, gate: Gate.DONE, taskId: null }],
       "no spec, no review, one signature",
     );
   }
@@ -447,14 +443,18 @@ test("test_a_feature_runs_the_repos_checks_leaves_its_record_starts_on_a_declare
       brain,
       new InMemorySessionStore(),
       human,
-      everyRole(tmp),
+      tmp,
       lobbyDependencies(),
     );
 
     await orch.handle(newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }));
     await orch.waitIdle();
 
-    assert.deepEqual(human.asked, [["F", Gate.CHANGE, "api"]], "green and opted in, yet held");
+    assert.deepEqual(
+      human.asked,
+      [{ featureId: "F", gate: Gate.CHANGE, taskId: "api" }],
+      "green and opted in, yet held",
+    );
     const change = orch.feature("F").changes.get("api");
     assert.equal(change?.checks?.[0].ok, true);
     assert.deepEqual(change?.held, [

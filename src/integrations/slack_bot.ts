@@ -56,9 +56,14 @@ export class SlackError extends SystemFailureError {
   }
 }
 
+export interface DownloadOptions {
+  readonly signal?: AbortSignal;
+  readonly limit?: number;
+}
+
 export interface WebApi {
-  call(method: string, params?: Json, signal?: AbortSignal): Promise<Json>;
-  download(url: string, signal?: AbortSignal, limit?: number): Promise<Uint8Array>;
+  call(method: string, params?: Json, options?: { signal?: AbortSignal }): Promise<Json>;
+  download(url: string, options?: DownloadOptions): Promise<Uint8Array>;
   respond(url: string, body: Json, signal?: AbortSignal): Promise<void>;
 }
 
@@ -123,7 +128,11 @@ export class Web {
     this.fetchFn = fetchFn;
   }
 
-  async call(method: string, params: Json = {}, signal?: AbortSignal): Promise<Json> {
+  async call(
+    method: string,
+    params: Json = {},
+    { signal }: { signal?: AbortSignal } = {},
+  ): Promise<Json> {
     const isForm: boolean = FORM_METHODS.has(method);
     const { response, json } = await jsonCall({
       fetchFn: this.fetchFn,
@@ -149,8 +158,7 @@ export class Web {
 
   async download(
     url: string,
-    signal?: AbortSignal,
-    limit: number = Number.POSITIVE_INFINITY,
+    { signal, limit = Number.POSITIVE_INFINITY }: DownloadOptions = {},
   ): Promise<Uint8Array> {
     if (!hasOrigin(url, FILES_ORIGIN))
       throw new SystemFailureError("Slack file not downloaded: not a Slack file url");
@@ -285,7 +293,7 @@ export class Socket {
     while (!isStopped && !signal.aborted) {
       let url: string;
       try {
-        url = String((await this.web.call("apps.connections.open", {}, signal)).url ?? "");
+        url = String((await this.web.call("apps.connections.open", {}, { signal })).url ?? "");
       } catch (error) {
         isStopped = await this.stopsAfterRefusal(error, signal);
         continue;

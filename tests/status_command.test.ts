@@ -16,6 +16,7 @@ import {
   type Gate,
   State,
 } from "../src/orchestrator/state.ts";
+import type { FeatureSpan } from "../src/orchestrator/store.ts";
 import { NEVER_REFUSED } from "../src/repo/checks.ts";
 import { Retro } from "../src/reports/retro.ts";
 import { computeScorecard, renderScorecard, scorecard } from "../src/reports/stats.ts";
@@ -47,9 +48,9 @@ test("test_the_stats_card_matches_the_stats_text_and_median_minutes_survive_the_
       decisions: [dec("spec", true)],
     });
     const wed = Math.trunc(new Date(2026, 10, 4, 12).getTime() / 1000);
-    const spans = new Map<string, [number, number]>([
-      ["a", [wed, wed + 1800]],
-      ["b", [wed + 7 * 86400, wed + 7 * 86400]],
+    const spans = new Map<string, FeatureSpan>([
+      ["a", { firstAt: wed, lastAt: wed + 1800 }],
+      ["b", { firstAt: wed + 7 * 86400, lastAt: wed + 7 * 86400 }],
     ]);
     assert.equal(computeScorecard([], spans), null);
     const card = computeScorecard([deployed, planning], spans);
@@ -77,7 +78,7 @@ test("test_the_stats_card_matches_the_stats_text_and_median_minutes_survive_the_
     [3930, "66 min"],
   ] as [number, string][]) {
     const feature = new Feature("a", { state: State.DEPLOYED });
-    const out = scorecard([feature], new Map([["a", [0, secs]]]));
+    const out = scorecard([feature], new Map([["a", { firstAt: 0, lastAt: secs }]]));
     assert.ok(out.includes(` ${text} from request to deploy`), `${secs}: ${out}`);
   }
 });

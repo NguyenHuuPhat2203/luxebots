@@ -15,7 +15,7 @@ import {
 import { redactTokens } from "../core/flow.ts";
 import { projectDir } from "../core/home.ts";
 import type { Settings } from "../core/settings.ts";
-import { oneLine } from "../orchestrator/state.ts";
+import { oneLine } from "../orchestrator/slips.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
 import {

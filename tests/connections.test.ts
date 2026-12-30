@@ -59,7 +59,7 @@ function openTelegramApp(
   const count = { calls: 0 };
   const calls: Json[] = [];
   const bot: BotApi = {
-    call: async (method: string, _wait?: number, params: Json = {}): Promise<unknown> => {
+    call: async (method: string, params: Json = {}): Promise<unknown> => {
       if (method === "getMe") return { username: "crewbot" };
       if (method === "sendMessage") calls.push(params);
       return {};
@@ -95,7 +95,11 @@ function openDiscordApp(directory: string, saved: Json = { token: "t0k3n", name:
   const count = { calls: 0 };
   const calls: { channel: string; text: string }[] = [];
   const rest: RestApi = {
-    call: async (method: string, route: string, body: Json = {}): Promise<Json> => {
+    call: async (
+      method: string,
+      route: string,
+      { body = {} }: { body?: Json } = {},
+    ): Promise<Json> => {
       if (route === "/users/@me") return { username: "crewbot" };
       if (route === "/applications/@me") return { id: "4242" };
       if (method === "POST" && route.endsWith("/messages")) {

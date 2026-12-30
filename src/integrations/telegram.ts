@@ -51,8 +51,8 @@ export class TelegramBot {
 
   async call(
     method: string,
-    waitSeconds: number = DEFAULT_WAIT_S,
     params: Record<string, unknown> = {},
+    { timeoutS = DEFAULT_WAIT_S }: { timeoutS?: number } = {},
   ): Promise<unknown> {
     let response: Response;
     try {
@@ -60,7 +60,7 @@ export class TelegramBot {
         method: "POST",
         body: JSON.stringify(params),
         headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(waitSeconds * MS_PER_SECOND),
+        signal: AbortSignal.timeout(timeoutS * MS_PER_SECOND),
       });
     } catch (error) {
       throw new SystemFailureError(`Telegram unreachable: ${networkFailureText(error)}`);
@@ -72,10 +72,11 @@ export class TelegramBot {
     return telegramAnswerOf(await response.json()).result;
   }
 
-  async download(fileId: string, limit: number = Number.POSITIVE_INFINITY): Promise<Uint8Array> {
-    const file: TelegramFile = telegramFileOf(
-      await this.call("getFile", DEFAULT_WAIT_S, { file_id: fileId }),
-    );
+  async download(
+    fileId: string,
+    { limit = Number.POSITIVE_INFINITY }: { limit?: number } = {},
+  ): Promise<Uint8Array> {
+    const file: TelegramFile = telegramFileOf(await this.call("getFile", { file_id: fileId }));
     try {
       const response: Response = await this.fetchFn(
         `${API}/file/bot${this.token}/${file.file_path}`,

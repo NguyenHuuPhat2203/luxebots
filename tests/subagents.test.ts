@@ -10,7 +10,6 @@ import {
   type BrainResult,
   newBrainResult,
   newTraceEvent,
-  Role,
   type Steer,
   type TraceEvent,
   type TraceListener,
@@ -454,7 +453,7 @@ async function checkOneTaskOfAFeatureIsStoppedAlone(): Promise<void> {
     brain,
     new InMemorySessionStore(),
     human,
-    { [Role.SOFTWARE_ENGINEER]: dir, [Role.AI_ENGINEER]: dir },
+    dir,
     {
       ...lobbyDependencies(),
       onTrace: (

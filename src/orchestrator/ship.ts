@@ -4,7 +4,7 @@ import { redactTokens } from "../core/flow.ts";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
 import type { MergeRequest } from "../core/wire.ts";
-import { GitHostError } from "../integrations/git_host.ts";
+import { GitHostError } from "../integrations/git_contract.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
 import {
@@ -22,16 +22,14 @@ import {
 import { isAbort, Lock } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
 import type { Sleep } from "./runner.ts";
-import { prBody } from "./slips.ts";
+import { featureTitle, oneLine, prBody } from "./slips.ts";
 import {
   EventKind,
   type Feature,
   type FeatureEvent,
   type FeatureGit,
-  featureTitle,
   type Limits,
   newEvent,
-  oneLine,
   State,
 } from "./state.ts";
 

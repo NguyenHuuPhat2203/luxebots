@@ -8,9 +8,33 @@ import {
 import { checksText, checkVerdict, redactTokens } from "../core/flow.ts";
 import type { Shots } from "../core/wire.ts";
 import { decimals, pyDumps, splitLines } from "../std/compat.ts";
-import { type Feature, type Limits, oneLine, type Review, type TaskChange } from "./state.ts";
+import type { Feature, Limits, Review, TaskChange } from "./state.ts";
 
 export const promptJson = (value: unknown): string => pyDumps(value, 2);
+
+const ONE_LINE_MAX_CHARACTERS = 200;
+const TITLE_MAX_CHARACTERS = 80;
+
+export function oneLine(text: string, limit: number = ONE_LINE_MAX_CHARACTERS): string {
+  const line = text.split(/\s+/).filter(Boolean).join(" ");
+  return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
+}
+
+export function featureTitle(feature: Feature, limit: number = TITLE_MAX_CHARACTERS): string {
+  return oneLine(feature.spec?.title ?? "", limit) || oneLine(feature.request, limit) || feature.id;
+}
+
+export function undoneText(
+  undone: { put: readonly string[]; left: readonly string[] },
+  putBackAs: string,
+): string {
+  const said: string[] = [];
+  if (undone.put.length > 0) said.push(`${undone.put.join(", ")} put back as ${putBackAs}`);
+  if (undone.left.length > 0) {
+    said.push(`${undone.left.join(", ")} left as is (changed after the coder's run)`);
+  }
+  return said.join("; ");
+}
 
 export function criterionLine(criterion: Criterion, bullet: string = "-"): string {
   return `${bullet} [${criterion.verify}] ${criterion.text}`;

@@ -63,7 +63,14 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
     });
   const sessions = new InMemorySessionStore();
   const human = new FakeChatHumans();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    null,
+    lobbyDependencies(),
+  );
   const lobbyOf = (inbox: Inbox): Lobby =>
     newLobby(orch, brain, sessions, human, { ...lobbyDependencies(), desk: inbox.desk });
   const first = inboxOf();
@@ -141,7 +148,7 @@ test("test_mail_questions_go_to_an_agent_that_only_reads_mail_and_no_one_in_disc
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, {

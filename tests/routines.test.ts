@@ -53,7 +53,7 @@ function wiring(
     brain,
     new InMemorySessionStore(),
     new FakeHumans(),
-    {},
+    null,
     { ...lobbyDependencies(), links },
   );
   const secrets = Secrets.inHome(homeDir());
@@ -204,7 +204,7 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
       brain,
       new InMemorySessionStore(),
       new FakeHumans(),
-      {},
+      null,
       lobbyDependencies(),
     );
     const links = new FeatureChats();
@@ -233,7 +233,7 @@ test("test_a_report_reports_only_what_is_new_and_is_told_why_git_gave_nothing_or
       brain,
       new InMemorySessionStore(),
       new FakeHumans(),
-      {},
+      null,
       lobbyDependencies(),
     );
     const notes: string[] = [];
@@ -282,7 +282,7 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
   );
   const f0 = features[0] as (typeof features)[number];
   assert.ok(f0.request.includes("remove unused foo()"));
-  assert.equal(wired.links.chat(f0.id), ROUTINES_CHAT);
+  assert.equal(wired.links.chatOf(f0.id), ROUTINES_CHAT);
   const [n0, n1] = notes as [string, string];
   assert.equal(n0.split("→ feature").length - 1, 3);
   assert.ok(n0.includes("(1 more left for a later run"));
@@ -371,7 +371,7 @@ test("test_cleanup_and_news_routines_open_features_and_read_only_the_web", async
       brain,
       new InMemorySessionStore(),
       new FakeHumans(),
-      {},
+      null,
       lobbyDependencies(),
     );
     const notes: string[] = [];
@@ -582,7 +582,7 @@ test("test_a_routines_json_loads_the_four_booleans_as_one_kind_and_the_list_prin
       brain,
       new InMemorySessionStore(),
       new FakeHumans(),
-      {},
+      null,
       lobbyDependencies(),
     );
     const routines = new Routines(file, tmp, brain, orch, {

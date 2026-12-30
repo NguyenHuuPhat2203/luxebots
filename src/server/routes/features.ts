@@ -2,8 +2,9 @@ import type { ServerResponse } from "node:http";
 import path from "node:path";
 import { Role } from "../../core/domain.ts";
 import type { FeatureSummary, TaskSummary } from "../../core/wire.ts";
-import { GitHostError } from "../../integrations/git_host.ts";
-import { type Feature, featureTitle, taskStatus, waitingGate } from "../../orchestrator/state.ts";
+import { GitHostError } from "../../integrations/git_contract.ts";
+import { featureTitle } from "../../orchestrator/slips.ts";
+import { type Feature, taskStatus, waitingGate } from "../../orchestrator/state.ts";
 import { WorktreeError } from "../../repo/worktree.ts";
 import { errorText, InvalidValueError, isFile } from "../../std/compat.ts";
 import { field, type HttpRoute, type Req, type RouteHandler, sendFile, sendJson } from "../http.ts";
@@ -62,8 +63,8 @@ function summary(project: Project, featureId: string, sessionOf: SessionOf): Fea
     title: featureTitle(feature),
     state: String(feature.state),
     stopReason: feature.stopReason,
-    waiting: waiting ? { gate: String(waiting[0]), taskId: waiting[1] } : null,
-    chat: project.links.chat(featureId),
+    waiting: waiting ? { gate: String(waiting.gate), taskId: waiting.taskId } : null,
+    chat: project.links.chatOf(featureId),
     costUsd: feature.costUsd,
     fixRound: feature.fixRound,
     model: feature.model,

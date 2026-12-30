@@ -106,11 +106,11 @@ const _BUG: Finding = {
 test("test_gated_happy_path_with_dag_parallelism_and_service_fix_loop", () => {
   const feature = new Feature("F1");
   assert.deepEqual(step(feature, newEvent("F1", EventKind.REQUESTED, { request: "add X" })), [
-    new RunAgent(Role.BUSINESS_ANALYST, "add X"),
+    new RunAgent({ role: Role.BUSINESS_ANALYST, instruction: "add X" }),
   ]);
   const [ask] = step(feature, finished("F1", Role.BUSINESS_ANALYST, SPEC)) as AskHuman[];
-  assert.ok(ask.gate === Gate.SPEC && ask.data === feature.spec);
-  assert.deepEqual(ask.data, SPEC);
+  assert.ok(ask.gate === Gate.SPEC && ask.editable === feature.spec);
+  assert.deepEqual(ask.editable, SPEC);
   assert.equal(feature.state, State.SPEC_GATE);
 
   const edited = { ...SPEC, title: "T2" };
@@ -126,7 +126,7 @@ test("test_gated_happy_path_with_dag_parallelism_and_service_fix_loop", () => {
 
   step(feature, finished("F1", Role.SOFTWARE_ENGINEER, CHANGE, "api"));
   assert.deepEqual(step(feature, approved("F1", Gate.CHANGE, "api")), [
-    new RunAgent(Role.UI_ENGINEER, "ui", "screen"),
+    new RunAgent({ role: Role.UI_ENGINEER, instruction: "ui", taskId: "screen" }),
   ]);
   step(feature, finished("F1", Role.AI_ENGINEER, CHANGE, "model"));
   assert.deepEqual(step(feature, approved("F1", Gate.CHANGE, "model")), []);
@@ -145,7 +145,11 @@ test("test_gated_happy_path_with_dag_parallelism_and_service_fix_loop", () => {
   const fix = step(feature, approved("F1", Gate.BUGS)) as [DropUndo, RunAgent];
   assert.deepEqual(fix, [
     new DropUndo(),
-    new RunAgent(Role.SOFTWARE_ENGINEER, fix[1].instruction, "fix1-software-engineer"),
+    new RunAgent({
+      role: Role.SOFTWARE_ENGINEER,
+      instruction: fix[1].instruction,
+      taskId: "fix1-software-engineer",
+    }),
   ]);
   assert.equal(feature.fixRound, 1);
   step(feature, finished("F1", Role.SOFTWARE_ENGINEER, CHANGE, "fix1-software-engineer"));

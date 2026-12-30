@@ -10,7 +10,8 @@ import type { RoutineKind, RoutineStatus } from "../core/wire.ts";
 import * as slack from "../integrations/slack.ts";
 import type { Memory } from "../memory/index.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
-import { type Feature, featureTitle, isOpen, State, waitingGate } from "../orchestrator/state.ts";
+import { featureTitle } from "../orchestrator/slips.ts";
+import { type Feature, isOpen, State, waitingGate } from "../orchestrator/state.ts";
 import type { FeatureChats } from "../orchestrator/store.ts";
 import * as checks from "../repo/checks.ts";
 import { gitRead } from "../repo/repo.ts";
@@ -357,7 +358,7 @@ async function gitOutput(repo: string, args: string[]): Promise<string> {
 function whereOf(feature: Feature): string {
   const waiting = waitingGate(feature);
   if (waiting !== null) {
-    const [gate, taskId] = waiting;
+    const { gate, taskId } = waiting;
     return `waiting for a human at the ${gate} gate${taskId ? ` (task ${taskId})` : ""}`;
   }
   if (feature.state === State.HALTED) return `halted: ${feature.stopReason}`;
@@ -395,7 +396,7 @@ async function workSince(
   const sinceSeconds = since.getTime() / MS_PER_SECOND;
   const moved = orchestrator
     .features()
-    .filter((feature) => (spans.get(feature.id) ?? [0, 0])[1] >= sinceSeconds);
+    .filter((feature) => (spans.get(feature.id)?.lastAt ?? 0) >= sinceSeconds);
   return [
     `Commits since then (git log):\n${log || "(none)"}`,
     `Uncommitted changes (git status):\n${status.join("\n") || "(none)"}`,
@@ -581,9 +582,13 @@ export class Routines {
     this.notify(text);
     const url = this.secrets.get(this.webhookName(routine));
     if (url === null) return;
-    await slack.deliver(this.post, url, text, (why) =>
-      this.notify(`routine ${routine.id}: the report did not reach Slack: ${why}`),
-    );
+    await slack.deliver({
+      send: this.post,
+      url,
+      text,
+      onFailure: (why: string): void =>
+        this.notify(`routine ${routine.id}: the report did not reach Slack: ${why}`),
+    });
   }
 
   title(routine: Pick<Routine, "kind" | "prompt">): string {
@@ -592,7 +597,7 @@ export class Routines {
 
   private async openFeatures(requests: readonly string[]): Promise<string[]> {
     const mine = this.links
-      .features(ROUTINES_CHAT)
+      .featuresOf(ROUTINES_CHAT)
       .map((featureId) => this.orchestrator.feature(featureId));
     const room = MAX_OPEN_CLEANUP_FEATURES - mine.filter(isOpen).length;
     const lines: string[] = [];
@@ -646,7 +651,7 @@ export class Routines {
       return;
     }
     const hello = `luxebots: routine ${routine.id} (${this.title(routine)}) posts its reports here.`;
-    const webhook = await slack.connect(this.post, url, hello);
+    const webhook = await slack.connect({ send: this.post, url, hello });
     this.secrets.set(this.webhookName(routine), webhook, { verified: true });
   }
 

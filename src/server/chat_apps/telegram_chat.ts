@@ -41,8 +41,8 @@ interface TelegramChatDependencies extends BridgeTiming {
 }
 
 export interface BotApi {
-  call(method: string, wait?: number, params?: Json): Promise<unknown>;
-  download(fileId: string, limit?: number): Promise<Uint8Array>;
+  call(method: string, params?: Json, options?: { timeoutS?: number }): Promise<unknown>;
+  download(fileId: string, options?: { limit?: number }): Promise<Uint8Array>;
 }
 
 type TelegramUser = { id: number; first_name?: string; last_name?: string; username?: string };
@@ -131,7 +131,7 @@ export class TelegramChat extends ChatBridge<number> {
     params: Json,
     timeoutSeconds: number = CALL_TIMEOUT_S,
   ): Promise<Reply> {
-    return (await this.api().call(method, timeoutSeconds, params)) as Reply;
+    return (await this.api().call(method, params, { timeoutS: timeoutSeconds })) as Reply;
   }
 
   protected get connected(): boolean {
@@ -215,7 +215,9 @@ export class TelegramChat extends ChatBridge<number> {
   private async photoOf(message: TelegramMessage): Promise<Attachment[]> {
     const largest: { file_id: string } | undefined = message.photo?.at(-1);
     if (!largest) return [];
-    const bytes: Uint8Array = await this.api().download(largest.file_id, MAX_IMAGE_BYTES);
+    const bytes: Uint8Array = await this.api().download(largest.file_id, {
+      limit: MAX_IMAGE_BYTES,
+    });
     return [{ mediaType: "image/jpeg", data: Buffer.from(bytes).toString("base64") }];
   }
 

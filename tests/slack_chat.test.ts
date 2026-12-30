@@ -844,7 +844,7 @@ test("test_a_slip_whose_edit_failed_stays_a_decided_one_is_forgotten_and_the_sam
   const decided: [string, boolean][] = [];
   project.orch.decide = (async (featureId: string, approved: boolean) => {
     decided.push([featureId, approved]);
-    return "done";
+    return { gate: "spec", taskId: null, approved };
   }) as typeof project.orch.decide;
   const ask = (featureId: string): SlipMessage => ({
     type: "ask" as const,

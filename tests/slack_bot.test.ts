@@ -258,7 +258,7 @@ test("test_web_download_sends_the_token_only_to_slacks_files_and_stops_reading_p
     ]);
     const web = new Web(BOT, fetchFn);
     await assert.rejects(
-      web.download("https://files.slack.com/files-pri/T-F/big.png", undefined, 5),
+      web.download("https://files.slack.com/files-pri/T-F/big.png", { limit: 5 }),
       (error: Error) =>
         error instanceof SystemFailureError &&
         error.message === "Slack file not downloaded: more than 5 bytes",

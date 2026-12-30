@@ -238,7 +238,11 @@ async function approveWithNoIdTakesAWaitingToolCallFirstThenTheChangeThenTheGate
   assert.equal(await typed(project, "/approve"), "answered change:2");
   assert.equal(await typed(project, "/approve change:2"), "answered change:2", "named: same");
   pending = { tool: null, change: null };
-  mock.method(project.orch, "decide", async () => "spec approved");
+  mock.method(project.orch, "decide", async () => ({
+    gate: "spec",
+    taskId: null,
+    approved: true,
+  }));
   assert.equal(await typed(project, "/approve"), `feature ${fid} spec approved`);
   assert.deepEqual(calls, [
     "tool:7 true ",

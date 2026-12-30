@@ -121,7 +121,7 @@ export interface LobbyOptions {
   onTurn?: (event: TurnEvent) => void;
 }
 
-type OrchestratorNeeds = "startFeature" | "decide" | "chatFeatures" | "remote" | "runChecks";
+type OrchestratorNeeds = "startFeature" | "decide" | "chatFeatures" | "companyServer" | "runChecks";
 
 interface LobbyParts {
   readonly orchestrator: Pick<Orchestrator, OrchestratorNeeds>;
@@ -368,7 +368,7 @@ export class Lobby {
     const routed = await this.routeMessage(message, desk !== null, signal);
     const destination = destinationOf(routed.route, desk, {
       readonly: routed.kit?.lendsNoWriters ?? false,
-      remote: this.orchestrator.remote,
+      remote: this.orchestrator.companyServer,
       flows: this.options.settings.flowsOn(),
     });
     await this.dispatch(destination, routed, signal);

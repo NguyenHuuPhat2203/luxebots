@@ -102,7 +102,7 @@ test("test_retro_apply_records_the_fact_even_when_develop_does_nothing", async (
     new FakeBrain(),
     new InMemorySessionStore(),
     new FakeChatHumans(),
-    {},
+    null,
     { ...lobbyDependencies(), memory },
   );
   const pattern = { kind: "check", problem: "lint drift", seen: 1, proposal: "run ruff" };
@@ -140,7 +140,7 @@ function memoryRoutine(tmp: string, brain: FakeBrain, memory: Memory): RoutineRi
     brain,
     new InMemorySessionStore(),
     new FakeChatHumans(),
-    {},
+    null,
     { ...lobbyDependencies(), memory },
   );
   const notes: string[] = [];

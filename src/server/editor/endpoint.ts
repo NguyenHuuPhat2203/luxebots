@@ -97,7 +97,7 @@ function followedFeatures(completion: Completion, start: TurnStart): Set<string>
   const running: string[] =
     completion.tools.length > 0
       ? project.links
-          .features(chat)
+          .featuresOf(chat)
           .filter((featureId: string): boolean => project.orch.running(featureId))
       : [];
   return new Set([

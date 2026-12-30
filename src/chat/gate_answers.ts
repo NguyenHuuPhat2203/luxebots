@@ -1,9 +1,14 @@
 import type { RoutingDecision } from "../agents/lobby_agents.ts";
 import type { Toolkit } from "../core/domain.ts";
-import type { Orchestrator } from "../orchestrator/orchestrator.ts";
+import type { GateAnswer, Orchestrator } from "../orchestrator/orchestrator.ts";
 import { isOpen, waitingGate } from "../orchestrator/state.ts";
 
 const REQUEST_SHOWN_CHARS: number = 100;
+
+export function gateAnswerText({ gate, taskId, approved }: GateAnswer, reason: string): string {
+  const what = `${gate}${taskId ? ` (task ${taskId})` : ""}`;
+  return approved ? `${what} approved` : `${what} rejected: ${reason}`;
+}
 
 export interface GateLines {
   readonly waiting: ReadonlyMap<string, string>;
@@ -37,7 +42,7 @@ export class GateAnswers {
       const found = waitingGate(feature);
       const request = feature.request.slice(0, REQUEST_SHOWN_CHARS);
       if (found) {
-        const [gate, taskId] = found;
+        const { gate, taskId } = found;
         const task = taskId ? ` (task ${taskId})` : "";
         waiting.set(feature.id, `gate ${gate}${task}: ${request}`);
       }
@@ -58,14 +63,14 @@ export class GateAnswers {
       );
       return;
     }
-    const note = await this.orchestrator.decide(featureId, route.approved, {
+    const decided = await this.orchestrator.decide(featureId, route.approved, {
       reason: route.reason,
       chat,
       editor: kit !== null,
     });
-    await this.notify(
-      chat,
-      note ? `feature ${featureId} ${note}` : `feature ${featureId} is not waiting at a gate`,
-    );
+    const said = decided
+      ? `feature ${featureId} ${gateAnswerText(decided, route.reason)}`
+      : `feature ${featureId} is not waiting at a gate`;
+    await this.notify(chat, said);
   }
 }

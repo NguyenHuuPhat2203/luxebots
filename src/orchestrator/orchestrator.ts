@@ -9,7 +9,7 @@ import {
   CODER_ROLES,
   type Effort,
   FEATURE_ID_BYTES,
-  Role,
+  type Role,
   type Toolkit,
   type TraceEvent,
 } from "../core/domain.ts";
@@ -30,15 +30,9 @@ import { Conductor, taskHolder } from "./conductor.ts";
 import { MemoryFeed } from "./feed.ts";
 import { Finish } from "./finish.ts";
 import type { Humans } from "./ports.ts";
-import {
-  AgentRunner,
-  type AgentWorkplace,
-  type ChecksRun,
-  cutOff,
-  type Sleep,
-  undoneText,
-} from "./runner.ts";
+import { AgentRunner, type AgentWorkplace, type ChecksRun, cutOff, type Sleep } from "./runner.ts";
 import { Shipping } from "./ship.ts";
+import { featureTitle, undoneText } from "./slips.ts";
 import {
   type Action,
   DEFAULT_LIMITS,
@@ -46,7 +40,6 @@ import {
   Feature,
   type FeatureEvent,
   FROZEN_WHILE_OFF,
-  featureTitle,
   Gate,
   holding,
   type IssueRef,
@@ -59,9 +52,10 @@ import {
   type RunAgent,
   State,
   step,
+  type WaitingGate,
   waitingGates,
 } from "./state.ts";
-import { type EventStore, FeatureChats } from "./store.ts";
+import { type EventStore, FeatureChats, type FeatureSpan } from "./store.ts";
 
 const STOPPED_REASON = "stopped by the human";
 const DEFAULT_FLOW = "default";
@@ -114,7 +108,7 @@ interface StartOptions {
 
 interface DecideOptions {
   reason?: string;
-  at?: [Gate, string | null];
+  at?: WaitingGate;
   chat?: string;
   editor?: boolean;
   output?: Json;
@@ -125,7 +119,7 @@ interface OrchestratorDependencies extends OrchestratorOptions {
   brain: Brain;
   sessions: SessionStore;
   human: Humans;
-  repos: Partial<Record<Role, string>>;
+  repo: string | null;
   limits: Limits;
   links: FeatureChats;
   sleep: Sleep;
@@ -142,9 +136,8 @@ interface RunStop {
   controller: AbortController;
 }
 
-interface Gating {
-  gate: Gate;
-  taskId: string | null;
+export interface GateAnswer extends WaitingGate {
+  readonly approved: boolean;
 }
 
 export const FLOWS_OFF = "the feature flow is off: turn it on with /settings flows on";
@@ -152,15 +145,16 @@ export const FLOWS_OFF = "the feature flow is off: turn it on with /settings flo
 const actionName = (action: Action): string =>
   action.kind === "run_agent" ? action.role : action.kind;
 
-function answeredGate(feature: Readonly<Feature>, requested: DecideOptions["at"]): Gating | null {
+function answeredGate(
+  feature: Readonly<Feature>,
+  requested: DecideOptions["at"],
+): WaitingGate | null {
   const waiting = waitingGates(feature);
-  if (
-    requested &&
-    !waiting.some(([gate, taskId]) => gate === requested[0] && taskId === requested[1])
-  )
-    return null;
-  const found = requested ?? waiting[0];
-  return found === undefined ? null : { gate: found[0], taskId: found[1] };
+  if (!requested) return waiting[0] ?? null;
+  const isWaiting = waiting.some(
+    ({ gate, taskId }) => gate === requested.gate && taskId === requested.taskId,
+  );
+  return isWaiting ? requested : null;
 }
 
 export class Orchestrator {
@@ -170,8 +164,9 @@ export class Orchestrator {
   readonly shipping: Shipping;
   readonly bot: RepoBot;
 
+  readonly companyServer: boolean;
+
   private readonly dependencies: OrchestratorDependencies;
-  private readonly companyServer: boolean;
   private readonly runner: AgentRunner;
   private readonly locks = new Map<string, Lock>();
   private readonly heldWhileOff = new Map<string, Action[]>();
@@ -190,7 +185,7 @@ export class Orchestrator {
     brain: Brain,
     sessions: SessionStore,
     human: Humans,
-    repos: Partial<Record<Role, string>>,
+    repo: string | null,
     options: OrchestratorOptions,
   ) {
     this.dependencies = {
@@ -199,7 +194,7 @@ export class Orchestrator {
       brain,
       sessions,
       human,
-      repos,
+      repo,
       limits: options.limits ?? DEFAULT_LIMITS,
       links: options.links ?? new FeatureChats(),
       sleep: options.sleep ?? realSleep,
@@ -210,7 +205,7 @@ export class Orchestrator {
     this.conductor = new Conductor({ off: this.companyServer, now: options.now });
     this.memoryFeed = options.memory ? new MemoryFeed(options.memory) : null;
     this.finish = new Finish({
-      repos,
+      repo,
       limits: this.dependencies.limits,
       isCompanyServer: this.companyServer,
       notify: this.notify,
@@ -221,7 +216,7 @@ export class Orchestrator {
   }
 
   private createRunner(): AgentRunner {
-    const { human, repos, links, memory, onTrace, journal, sleep, ...rest } = this.dependencies;
+    const { human, repo, links, memory, onTrace, journal, sleep, ...rest } = this.dependencies;
     return new AgentRunner({
       refusal: rest.trust?.refusal ?? checks.NEVER_REFUSED,
       brain: rest.brain,
@@ -232,7 +227,7 @@ export class Orchestrator {
       canvas: rest.canvas,
       journal: journal ?? null,
       links,
-      repos,
+      repo,
       conductor: this.conductor,
       limits: rest.limits,
       slots: rest.slots,
@@ -246,12 +241,8 @@ export class Orchestrator {
       sleep,
       now: rest.now,
       editorKit: rest.editorKit,
-      place: async (
-        featureId: string,
-        role: Role,
-        signal?: AbortSignal,
-      ): Promise<AgentWorkplace> => {
-        const place = this.workplace(this.feature(featureId), role);
+      place: async (featureId: string, signal?: AbortSignal): Promise<AgentWorkplace> => {
+        const place = this.workplace(this.feature(featureId));
         if (place.isOwnWorktree) await this.shipping.worktree(featureId, signal);
         return place;
       },
@@ -262,7 +253,7 @@ export class Orchestrator {
     const { git, limits, sleep, now, trust } = this.dependencies;
     return new Shipping({
       git: this.companyServer ? null : (git ?? null),
-      repo: this.companyServer ? null : this.mainRepo(),
+      repo: this.companyServer ? null : this.dependencies.repo,
       feature: this.readFeature,
       features: this.readFeatures,
       notify: this.notify,
@@ -276,8 +267,7 @@ export class Orchestrator {
   }
 
   private createBot(): RepoBot {
-    const { git, now } = this.dependencies;
-    const repo = this.mainRepo();
+    const { git, now, repo } = this.dependencies;
     const hasFile = !this.companyServer && repo !== null;
     return new RepoBot({
       git: this.companyServer ? null : (git ?? null),
@@ -297,10 +287,6 @@ export class Orchestrator {
     return this.dependencies.settings.flowsOn();
   }
 
-  get remote(): boolean {
-    return this.companyServer;
-  }
-
   runChecks(repo: string, declared: checks.Checks, run: ChecksRun = {}): Promise<CheckResult[]> {
     return this.runner.runChecks(repo, declared, run);
   }
@@ -315,7 +301,7 @@ export class Orchestrator {
 
   feature(featureId: string): Readonly<Feature> {
     const { store, limits } = this.dependencies;
-    const [eventCount, lastEventId] = store.mark(featureId);
+    const { count: eventCount, lastId: lastEventId } = store.version(featureId);
     let hit = this.cache.get(featureId);
     if (hit?.eventCount !== eventCount || hit.lastEventId !== lastEventId) {
       const feature = Feature.replay(featureId, store.load(featureId), limits);
@@ -329,12 +315,12 @@ export class Orchestrator {
     return this.featureIds().map((featureId) => this.feature(featureId));
   }
 
-  spans(): Map<string, [number, number]> {
+  spans(): Map<string, FeatureSpan> {
     return this.dependencies.store.spans();
   }
 
   declaredFlows(): Map<string, Flow> {
-    const repo = this.dependencies.repos[Role.TECH_LEAD];
+    const { repo } = this.dependencies;
     const refusal = this.dependencies.trust?.refusal ?? checks.NEVER_REFUSED;
     return repo ? checks.load(repo, { refusal }).flows : new Map();
   }
@@ -386,7 +372,7 @@ export class Orchestrator {
       const tasks = holding(feature);
       for (const task of feature.plan?.tasks ?? []) {
         if (!tasks.has(task.id) || !CODER_ROLES.has(task.role)) continue;
-        const { cwd, state } = this.workplace(feature, task.role);
+        const { cwd, state } = this.workplace(feature);
         const kept = new TaskUndo(path.join(state, "undo", feature.id, task.id), cwd).files();
         const wrote = [...kept, ...(feature.touched.get(task.id) ?? [])];
         if (wrote.length > 0) {
@@ -428,7 +414,7 @@ export class Orchestrator {
     const requestBefore = feature.request;
     const actions = step(feature, event, limits);
     store.append(event);
-    const [eventCount, lastEventId] = store.mark(event.featureId);
+    const { count: eventCount, lastId: lastEventId } = store.version(event.featureId);
     this.cache.set(event.featureId, { eventCount, lastEventId, feature });
     const isRenamed = featureTitle(feature) !== titleBefore || feature.request !== requestBefore;
     return { feature, decisionCount, isPlanFed, isRenamed, actions };
@@ -438,17 +424,12 @@ export class Orchestrator {
     this.memoryFeed?.rebuild(this.features());
   }
 
-  private mainRepo(): string | null {
-    const { repos } = this.dependencies;
-    return repos[Role.TECH_LEAD] ?? Object.values(repos)[0] ?? null;
-  }
-
-  private workplace(feature: Readonly<Feature>, role: Role): AgentWorkplace {
-    const repo = this.dependencies.repos[role] ?? process.cwd();
+  private workplace(feature: Readonly<Feature>): AgentWorkplace {
+    const repo = this.dependencies.repo ?? process.cwd();
+    const state = projectDir(repo);
     if (feature.git === null || this.companyServer) {
-      return { cwd: repo, state: projectDir(repo), isOwnWorktree: false };
+      return { cwd: repo, state, isOwnWorktree: false };
     }
-    const state = projectDir(this.mainRepo() ?? repo);
     return { cwd: this.shipping.dir(feature.id), state, isOwnWorktree: true };
   }
 
@@ -457,8 +438,7 @@ export class Orchestrator {
   }
 
   private hasFeature(featureId: string): boolean {
-    const [eventCount] = this.dependencies.store.mark(featureId);
-    return eventCount > 0;
+    return this.dependencies.store.version(featureId).count > 0;
   }
 
   private commandedFeature(featureId: string): Readonly<Feature> {
@@ -477,7 +457,7 @@ export class Orchestrator {
     if (feature.state !== State.HALTED) {
       throw new InvalidValueError(`feature ${featureId} is ${feature.state}: nothing of it failed`);
     }
-    if (feature.stopped === null) {
+    if (feature.stopped.kind !== "halted") {
       throw new InvalidValueError(
         `feature ${featureId} cannot go on (${feature.stopReason}): /delete starts it anew`,
       );
@@ -526,7 +506,7 @@ export class Orchestrator {
     for (const task of feature.plan?.tasks ?? []) {
       const isUndecided = feature.dispatched.has(task.id) && !feature.doneTasks.has(task.id);
       if (!isUndecided || !CODER_ROLES.has(task.role)) continue;
-      const { cwd, state } = this.workplace(feature, task.role);
+      const { cwd, state } = this.workplace(feature);
       const kept = new TaskUndo(path.join(state, "undo", feature.id, task.id), cwd);
       if (!feature.changes.has(task.id)) kept.recordAfterRun();
       const undone = kept.restore();
@@ -588,9 +568,7 @@ export class Orchestrator {
   }
 
   chatFeatures(chat: string): Readonly<Feature>[] {
-    const own = this.dependencies.links.features(chat);
-    const ids = own.length > 0 ? own : [...this.featureIds()].reverse();
-    return ids.map((featureId) => this.feature(featureId));
+    return this.dependencies.links.featuresOf(chat).map((featureId) => this.feature(featureId));
   }
 
   private pickFlow(name: string): { flow?: Payloads["requested"]["flow"]; broken: string } {
@@ -617,7 +595,7 @@ export class Orchestrator {
     const { model = null, effort = null, bypass = false, chat = "", editor = false } = options;
     const { flow, broken } = this.pickFlow(options.flow ?? "");
     const featureId = randomBytes(FEATURE_ID_BYTES).toString("hex");
-    this.dependencies.links.touch(chat, featureId, editor);
+    this.dependencies.links.touch(chat, featureId, { editor });
     const payload: Payloads["requested"] = { request, bypass, model, effort, ...this.budget() };
     if (flow) payload.flow = flow;
     const git = await this.shipping.snapshot(request, featureId);
@@ -630,13 +608,13 @@ export class Orchestrator {
 
   private relink(featureId: string, chat: string | undefined, editor: boolean): void {
     if (this.companyServer) return;
-    if (chat === undefined) this.dependencies.links.web(featureId);
-    else this.dependencies.links.touch(chat, featureId, editor);
+    if (chat === undefined) this.dependencies.links.decidedOnWeb(featureId);
+    else this.dependencies.links.touch(chat, featureId, { editor });
   }
 
   private answerEvent(
     featureId: string,
-    gating: Gating,
+    gating: WaitingGate,
     approved: boolean,
     options: DecideOptions,
   ): FeatureEvent {
@@ -651,7 +629,7 @@ export class Orchestrator {
 
   private pinEditedChecks(featureId: string, files: readonly string[]): void {
     if (checksFileIn(files) === null) return;
-    const { cwd, isOwnWorktree } = this.workplace(this.feature(featureId), Role.TECH_LEAD);
+    const { cwd, isOwnWorktree } = this.workplace(this.feature(featureId));
     this.dependencies.trust?.pin(isOwnWorktree ? cwd : undefined);
   }
 
@@ -659,9 +637,9 @@ export class Orchestrator {
     featureId: string,
     approved: boolean,
     options: DecideOptions = {},
-  ): Promise<string | null> {
+  ): Promise<GateAnswer | null> {
     this.requireFlowsOn();
-    const { reason = "", at: answeredAt, chat, editor = false } = options;
+    const { at: answeredAt, chat, editor = false } = options;
     const gating = answeredGate(this.feature(featureId), answeredAt);
     if (gating === null) return null;
     const { gate, taskId } = gating;
@@ -670,8 +648,7 @@ export class Orchestrator {
     const files = taskId ? (this.feature(featureId).changes.get(taskId)?.files ?? []) : [];
     await this.handle(event);
     if (approved && gate === Gate.CHANGE) this.pinEditedChecks(featureId, files);
-    const what = `${gate}${taskId ? ` (task ${taskId})` : ""}`;
-    return approved ? `${what} approved` : `${what} rejected: ${reason}`;
+    return { gate, taskId, approved };
   }
 
   async startAnew(featureId: string): Promise<boolean> {
@@ -684,11 +661,13 @@ export class Orchestrator {
     await this.stopJobs(featureId);
     this.conductor.settle(featureId, new Set());
     if (current) await this.shipping.drop(current);
-    const first = this.dependencies.store
-      .load(featureId)
-      .find((event) => event.kind === EventKind.REQUESTED);
+    const { store, links } = this.dependencies;
+    const first = store.load(featureId).find((event) => event.kind === EventKind.REQUESTED);
+    const chat = links.chatOf(featureId);
+    const editor = links.editorOf(featureId) !== null;
     this.forget(featureId);
     if (first === undefined) return false;
+    if (chat !== null) links.touch(chat, featureId, { editor });
     await this.requestAgain(featureId, first);
     return true;
   }
@@ -699,6 +678,7 @@ export class Orchestrator {
     store.delete(featureId);
     this.heldWhileOff.delete(featureId);
     this.cache.delete(featureId);
+    this.dependencies.links.forget(featureId);
     this.finish.dropUndo(featureId);
     memory?.harness.dropFeature(featureId);
   }
@@ -797,7 +777,7 @@ export class Orchestrator {
     const { memory, human } = this.dependencies;
     const pending = memory?.harness.pendingText(featureId, action.taskId);
     const text = pending ? `${action.text}\n\n${pending}` : action.text;
-    await human.ask(featureId, action.gate, text, action.taskId, action.data);
+    await human.ask(featureId, action.gate, text, action.taskId, action.editable);
   }
 
   private async execute(feature: Readonly<Feature>, action: Action): Promise<void> {

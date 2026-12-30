@@ -56,7 +56,7 @@ function taskChats(project: Project): Map<string, string> {
   for (const { branch, chat } of project.copies?.branches() ?? []) chats.set(branch, chat);
   for (const feature of project.orch.features())
     if (feature.git?.branch)
-      chats.set(feature.git.branch, project.links.chat(feature.id) ?? feature.id);
+      chats.set(feature.git.branch, project.links.chatOf(feature.id) ?? feature.id);
   return chats;
 }
 

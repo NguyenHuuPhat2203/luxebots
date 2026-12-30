@@ -4,7 +4,7 @@ import path from "node:path";
 import { mock, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
-import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
+import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
 import { projectDir } from "../src/core/home.ts";
 import { Secrets } from "../src/core/secrets.ts";
@@ -56,14 +56,10 @@ async function typed(project: Project, text: string): Promise<string> {
 
 function orchOn(brain: FakeBrain, store = new EventStore()): [Orchestrator, Settings] {
   const deps = lobbyDependencies();
-  const orch = new Orchestrator(
-    store,
-    brain,
-    new InMemorySessionStore(),
-    new FakeHumans(),
-    {},
-    { ...deps, links: new FeatureChats() },
-  );
+  const orch = new Orchestrator(store, brain, new InMemorySessionStore(), new FakeHumans(), null, {
+    ...deps,
+    links: new FeatureChats(),
+  });
   return [orch, deps.settings];
 }
 
@@ -219,7 +215,7 @@ test("test_nothing_starts_while_the_flow_is_off_and_turning_it_on_picks_up_cut_o
       new FakeBrain(spec(), spec()),
       new InMemorySessionStore(),
       new FakeHumans(),
-      {},
+      null,
       { ...deps, links: new FeatureChats() },
     );
     const replayed = mock.method(memory.harness, "recordFeature");
@@ -343,14 +339,10 @@ async function frozenWhileRunning(brain: Parallel, red: boolean): Promise<Frozen
   }
   const deps = lobbyDependencies();
   const human = new FakeHumans();
-  const orch = new Orchestrator(
-    new EventStore(),
-    brain,
-    new InMemorySessionStore(),
-    human,
-    Object.fromEntries(Object.values(Role).map((r) => [r, tmp])),
-    { ...deps, links: new FeatureChats() },
-  );
+  const orch = new Orchestrator(new EventStore(), brain, new InMemorySessionStore(), human, tmp, {
+    ...deps,
+    links: new FeatureChats(),
+  });
   const req = { request: "r", bypass: true, model: null, effort: null };
   const seen = (mark: string): boolean => brain.requests.some((r) => r.instruction.includes(mark));
   try {
@@ -388,7 +380,7 @@ test("test_work_and_slips_dropped_while_off_run_and_are_raised_when_on_even_if_a
       assert.deepEqual(human.asked, []);
       settings.setFlows(true);
       await orch.resume();
-      assert.deepEqual(human.asked, [["F1", "change", "api"]]);
+      assert.deepEqual(human.asked, [{ featureId: "F1", gate: "change", taskId: "api" }]);
     } finally {
       brain.release();
     }

@@ -70,7 +70,7 @@ export class SlackPeople {
       guest,
       oversize: "refuse",
       download: (url: string): Promise<Uint8Array> =>
-        this.api().download(url, undefined, MAX_IMAGE_BYTES),
+        this.api().download(url, { limit: MAX_IMAGE_BYTES }),
     });
   }
 }

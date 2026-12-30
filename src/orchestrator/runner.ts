@@ -47,7 +47,7 @@ import {
   resolveReal,
 } from "../std/compat.ts";
 import { apartNote, type Conductor, type Holder, taskHolder } from "./conductor.ts";
-import { criterionLine } from "./slips.ts";
+import { criterionLine, undoneText } from "./slips.ts";
 import {
   DecisionSource,
   EventKind,
@@ -58,8 +58,9 @@ import {
   overCost,
   RETRIED,
   type Review,
-  RunAgent,
+  type RunAgent,
   type RunRecord,
+  restartedRun,
   type TaskChange,
   taskFiles,
 } from "./state.ts";
@@ -68,9 +69,9 @@ import type { FeatureChats } from "./store.ts";
 const CUT_OFF_NOTE =
   "\n\n(The harness restarted while you were on this. Whatever you already wrote is still" +
   " on disk: read what is in place before you redo any of it.)";
-const REPO_MAP_NOTE =
+const repoMapNote = (files: string): string =>
   "\n\nThe repository's files, listed by the harness (no need to list folders yourself;" +
-  " ignored files such as dependencies are left out):\n```\n{files}\n```";
+  ` ignored files such as dependencies are left out):\n\`\`\`\n${files}\n\`\`\``;
 const QA_APP_NOTE =
   "\n\n(This repository declares its app, so QA opens it in a browser and checks every verify=run" +
   " criterion by using the page, with a screenshot. Here a criterion about what a page shows or" +
@@ -84,19 +85,7 @@ const SECONDS_PER_MINUTE = 60;
 const SHELL_TOOLS: readonly string[] = ["Bash", "PowerShell"];
 
 export function cutOff(action: RunAgent): RunAgent {
-  return new RunAgent(action.role, action.instruction + CUT_OFF_NOTE, action.taskId, false);
-}
-
-export function undoneText(
-  undone: { put: readonly string[]; left: readonly string[] },
-  putBackAs: string,
-): string {
-  const said: string[] = [];
-  if (undone.put.length > 0) said.push(`${undone.put.join(", ")} put back as ${putBackAs}`);
-  if (undone.left.length > 0) {
-    said.push(`${undone.left.join(", ")} left as is (changed after the coder's run)`);
-  }
-  return said.join("; ");
+  return restartedRun(action, CUT_OFF_NOTE);
 }
 
 function declaredIn(
@@ -232,7 +221,7 @@ export interface AgentRunnerDependencies {
   canvas?: Pick<Canvas, "tool"> | null;
   journal?: Pick<NotesJournal, "sync"> | null;
   links: FeatureChats;
-  repos: Partial<Record<Role, string>>;
+  repo: string | null;
   conductor: Conductor;
   limits: Limits;
   slots?: Slots;
@@ -248,7 +237,7 @@ export interface AgentRunnerDependencies {
   sleep?: Sleep;
   now?: () => number;
   editorKit?: (chat: string) => Toolkit | null;
-  place?: (featureId: string, role: Role, signal?: AbortSignal) => Promise<AgentWorkplace>;
+  place?: (featureId: string, signal?: AbortSignal) => Promise<AgentWorkplace>;
 }
 
 type DefaultedDependency = "slots" | "meter" | "sleep" | "now" | "editorKit" | "place";
@@ -257,7 +246,7 @@ type ResolvedDependencies = AgentRunnerDependencies &
   Required<Pick<AgentRunnerDependencies, DefaultedDependency>>;
 
 function withDefaults(dependencies: AgentRunnerDependencies): ResolvedDependencies {
-  const { repos } = dependencies;
+  const { repo } = dependencies;
   return {
     ...dependencies,
     slots: dependencies.slots ?? new Slots(() => Number.POSITIVE_INFINITY),
@@ -267,8 +256,8 @@ function withDefaults(dependencies: AgentRunnerDependencies): ResolvedDependenci
     editorKit: dependencies.editorKit ?? ((): null => null),
     place:
       dependencies.place ??
-      (async (_featureId: string, role: Role): Promise<AgentWorkplace> => {
-        const cwd = repos[role] ?? process.cwd();
+      (async (): Promise<AgentWorkplace> => {
+        const cwd = repo ?? process.cwd();
         return { cwd, state: projectDir(cwd), isOwnWorktree: false };
       }),
   };
@@ -330,7 +319,7 @@ export class AgentRunner {
     const { role, taskId } = action;
     let place: AgentWorkplace;
     try {
-      place = await this.dependencies.place(featureId, role, signal);
+      place = await this.dependencies.place(featureId, signal);
     } catch (error) {
       if (isAbort(error)) throw error;
       const reason = errorText(error);
@@ -514,7 +503,7 @@ export class AgentRunner {
     const { role, featureId, taskId, isOwnWorktree } = build;
     const { roster, links, editorKit, memory, brain, sessions, settings } = this.dependencies;
     const { name, prompt } = roster.persona(role);
-    const chat = isOwnWorktree ? null : links.editor(featureId);
+    const chat = isOwnWorktree ? null : links.editorOf(featureId);
     const kit = chat ? editorKit(chat) : null;
     const caller = new Caller(role, {
       feature: featureId,
@@ -637,13 +626,13 @@ export class AgentRunner {
   }
 
   private async brief(featureId: string, action: RunAgent, place: AgentWorkplace): Promise<Brief> {
-    const { role, taskId, undo } = action;
+    const { role, taskId, undoFirst } = action;
     const { isCompanyServer, sessions } = this.dependencies;
     let task = this.agentTask(featureId, action, place.cwd);
     let kept: TaskUndo | null = null;
     if (CODER_ROLES.has(role) && taskId && !isCompanyServer) {
       kept = new TaskUndo(path.join(place.state, "undo", featureId, taskId), task.cwd);
-      if (undo) {
+      if (undoFirst) {
         const told = await this.undoRejected(featureId, taskId, kept);
         task = { ...task, instruction: task.instruction + told };
       }
@@ -660,11 +649,10 @@ export class AgentRunner {
   }
 
   private async firstTurnNotes(featureId: string, role: Role, cwd: string): Promise<string> {
-    const { repos, isCompanyServer, feature } = this.dependencies;
+    const { repo, isCompanyServer, feature } = this.dependencies;
     let notes = "";
-    if (repos[role] !== undefined && !isCompanyServer) {
-      const files = await repoMap(cwd);
-      notes += REPO_MAP_NOTE.replace("{files}", () => files);
+    if (repo !== null && !isCompanyServer) {
+      notes += repoMapNote(await repoMap(cwd));
     }
     if (
       role === Role.BUSINESS_ANALYST &&
@@ -685,11 +673,11 @@ export class AgentRunner {
   private memoryBrief(featureId: string, action: RunAgent, isResumed: boolean): string {
     const { memory } = this.dependencies;
     if (!memory) return "";
-    const { role, taskId, undo } = action;
+    const { role, taskId, undoFirst } = action;
     const feature = this.dependencies.feature(featureId);
     const caller = new Caller(role, { feature: featureId, task: taskId });
     if (CODER_ROLES.has(role)) {
-      if (!taskId || feature.touched.has(taskId) || undo) return "";
+      if (!taskId || feature.touched.has(taskId) || undoFirst) return "";
       const planned = feature.plan?.tasks.find((task) => task.id === taskId);
       return memory.agents.briefFiles(caller, planned?.files ?? []);
     }

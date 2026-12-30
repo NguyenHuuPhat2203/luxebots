@@ -94,7 +94,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
     assert.deepEqual(kit.changes.slips(), []);
     assert.ok(
       kit.human.notices.some(
-        ([, text]) => text === `change #${change.id}: checks passed: tests; kept on its own`,
+        ({ text }) => text === `change #${change.id}: checks passed: tests; kept on its own`,
       ),
     );
     assert.ok(
@@ -161,7 +161,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
     freshHome();
     const kit = writerLobby(PASSING_CHECKS_TOML);
     const ran = (): boolean => existsSync(path.join(kit.repo, "ran.txt"));
-    const said = (): string[] => kit.human.notices.map(([, text]) => text);
+    const said = (): string[] => kit.human.notices.map(({ text }) => text);
     const own = `[checks.tests]\nrun = ${nodeCommandJson("require('fs').writeFileSync('ran.txt', 'x')")}\n`;
     await kit.turn({ [CHECKS_FILE]: own });
     assert.ok(!ran());
@@ -181,7 +181,7 @@ test("test_a_first_write_opens_a_change_that_waits_or_passes_on_its_own_only_on_
     freshHome();
     const kit = writerLobby("[checks.tests]\ntimeout = 5\n");
     await kit.turn({ "a.txt": "x\n" });
-    const said = kit.human.notices.map(([, text]) => text);
+    const said = kit.human.notices.map(({ text }) => text);
     assert.ok(
       said.includes(`checks not run: ${CHECKS_FILE}: checks.tests: no run`),
       said.join("\n"),

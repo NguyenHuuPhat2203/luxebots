@@ -173,7 +173,7 @@ test("test_only_the_owners_developer_turn_is_offered_search_chats_and_it_quotes_
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, {

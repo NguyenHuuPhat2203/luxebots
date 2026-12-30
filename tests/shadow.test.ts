@@ -488,7 +488,7 @@ test("test_a_chats_shell_commands_are_one_change_and_a_reject_puts_them_back_byt
     ];
     await lobby.turn({});
     assert.deepEqual(lobby.changes.all(), [], "the shadow's folder cannot be made under a file");
-    const said = lobby.human.notices.filter(([, text]) =>
+    const said = lobby.human.notices.filter(({ text }) =>
       text.startsWith("shell changes not kept: "),
     );
     assert.equal(said.length, 1);
@@ -594,9 +594,9 @@ test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn",
     writeFileSync(path.join(dir, "state"), "");
     for (const chat of ["a", "b"]) changes.turnBegan(chat);
     for (const chat of ["a", "b", "a", "b"]) await changes.shellWatch(chat).before("x", false);
-    const said = human.notices.filter(([, text]) => text.startsWith("shell changes not kept: "));
+    const said = human.notices.filter(({ text }) => text.startsWith("shell changes not kept: "));
     assert.deepEqual(
-      said.map(([chat]) => chat).sort(),
+      said.map(({ channel }) => channel).sort(),
       ["a", "b"],
       "a shell command that cannot be watched is said in each chat once; the shadow's folder cannot be made under a file",
     );

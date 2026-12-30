@@ -57,14 +57,19 @@ const DEFAULT_BACKOFF_MS = 1000;
 const DEFAULT_INVALID_SESSION_MS = 1000;
 const INVALID_SESSION_JITTER = 4;
 
+export interface RequestOptions {
+  readonly body?: unknown;
+  readonly signal?: AbortSignal;
+}
+
+export interface DownloadOptions {
+  readonly signal?: AbortSignal;
+  readonly limit?: number;
+}
+
 export interface RestApi {
-  call(
-    method: string,
-    path: string,
-    body?: unknown,
-    signal?: AbortSignal,
-  ): Promise<Json | undefined>;
-  download(url: string, signal?: AbortSignal, limit?: number): Promise<Uint8Array>;
+  call(method: string, path: string, options?: RequestOptions): Promise<Json | undefined>;
+  download(url: string, options?: DownloadOptions): Promise<Uint8Array>;
 }
 
 export interface GatewayApi {
@@ -138,8 +143,7 @@ export class Rest {
   async call(
     method: string,
     path: string,
-    body?: unknown,
-    signal?: AbortSignal,
+    { body, signal }: RequestOptions = {},
   ): Promise<Json | undefined> {
     const { response, text, json } = await jsonCall({
       fetchFn: this.fetchFn,
@@ -166,8 +170,7 @@ export class Rest {
 
   async download(
     url: string,
-    signal?: AbortSignal,
-    limit: number = Number.POSITIVE_INFINITY,
+    { signal, limit = Number.POSITIVE_INFINITY }: DownloadOptions = {},
   ): Promise<Uint8Array> {
     try {
       const response: Response = await this.fetchFn(url, {

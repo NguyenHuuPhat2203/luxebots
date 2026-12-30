@@ -2,21 +2,20 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
+import { FakeGitHost } from "../src/integrations/fake_git_host.ts";
 import {
-  FakeGitHost,
   GitHostError,
-  GitHubHost,
-  GitLabHost,
   type HostComment,
   HostDownError,
   type MergeRequestHealth,
-  parseRemote,
   prLabel,
   prRef,
   type RemoteRef,
-  realHosts,
   scrubToken,
-} from "../src/integrations/git_host.ts";
+} from "../src/integrations/git_contract.ts";
+import { parseRemote, realHosts } from "../src/integrations/git_host.ts";
+import { GitHubHost } from "../src/integrations/github_host.ts";
+import { GitLabHost } from "../src/integrations/gitlab_host.ts";
 
 const gitlabRemote = (baseUrl: string, projectPath: string): RemoteRef => ({
   provider: "gitlab",
@@ -457,7 +456,7 @@ test("test_the_fake_git_host_finds_an_open_request_by_its_branch_and_no_longer_o
   assert.equal((await fake.findOpenMergeRequest("b1", "main"))?.number, request.number);
   assert.equal(await fake.findOpenMergeRequest("other", "main"), null);
 
-  fake.markMerged(request.number, "owner", "abc123");
+  fake.markMerged(request.number, { mergedBy: "owner", mergeCommit: "abc123" });
   assert.equal((await fake.mergeRequest(request.number)).state, "merged");
   assert.equal(await fake.findOpenMergeRequest("b1", "main"), null);
 

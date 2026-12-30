@@ -19,9 +19,11 @@ import {
 import { GitConfig } from "../src/core/git_config.ts";
 import { projectDir } from "../src/core/home.ts";
 import { Settings } from "../src/core/settings.ts";
-import { FakeGitHost, GitHostError } from "../src/integrations/git_host.ts";
+import { FakeGitHost } from "../src/integrations/fake_git_host.ts";
+import { GitHostError } from "../src/integrations/git_contract.ts";
 import { BOT_MARKER, BOT_SIGN } from "../src/orchestrator/bot.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
+import type { Notice } from "../src/orchestrator/ports.ts";
 import { record } from "../src/orchestrator/record.ts";
 import { commitText, luxebotsSection, withLuxebotsSection } from "../src/orchestrator/ship.ts";
 import { prBody } from "../src/orchestrator/slips.ts";
@@ -498,10 +500,6 @@ function makeGitEnv(opts: { git?: string } = {}): GitEnv {
   const humans = new FakeChatHumans();
   const settings = flowsOn(new Settings(path.join(root, "settings.json")));
   const agentsRoster = new Roster(path.join(root, "agents"));
-  const repos: Partial<Record<Role, string>> = Object.fromEntries(
-    Object.values(Role).map((r) => [r, repo]),
-  );
-
   return {
     root,
     bare,
@@ -514,7 +512,6 @@ function makeGitEnv(opts: { git?: string } = {}): GitEnv {
     humans,
     settings,
     agentsRoster,
-    repos,
     coder,
     coderCwds,
     coderTrusted,
@@ -533,7 +530,6 @@ interface GitEnv {
   humans: FakeChatHumans;
   settings: Settings;
   agentsRoster: Roster;
-  repos: Partial<Record<Role, string>>;
   coder: Coder;
   coderCwds: string[];
   coderTrusted: boolean[];
@@ -558,7 +554,7 @@ async function orchestrate(
   opts: Partial<NonNullable<ConstructorParameters<typeof Orchestrator>[5]>> = {},
 ): Promise<Orchestrator> {
   await env.gitCfg.connect("gitlab", "glpat-test-token", "https://gitlab.com");
-  return new Orchestrator(env.store, env.brain, env.sessions, env.humans, env.repos, {
+  return new Orchestrator(env.store, env.brain, env.sessions, env.humans, env.repo, {
     settings: env.settings,
     roster: env.agentsRoster,
     git: env.gitCfg,
@@ -586,7 +582,7 @@ const markerOf = (orch: Orchestrator, fid: string): string =>
   path.join(orch.shipping.root(), `${fid}.ready`);
 
 const pollNotices = (env: GitEnv): string[] =>
-  env.humans.notices.map(([, text]) => text).filter((t) => t.includes("could not poll MR/PR"));
+  env.humans.notices.map(({ text }) => text).filter((t) => t.includes("could not poll MR/PR"));
 
 test("test_a_feature_with_a_git_side_works_in_its_worktree_and_ends_deployed_once_its_request_is_merged", async () => {
   const env = makeGitEnv();
@@ -717,11 +713,13 @@ test("test_a_feature_with_a_git_side_works_in_its_worktree_and_ends_deployed_onc
   assert.equal(pollNotices(env).length, 3);
 
   gitSync(env.repo, ["worktree", "add", "--force", path.join(env.root, "held"), branch]);
-  env.fakeHost.markMerged(1, "owner", "cafe1234");
+  env.fakeHost.markMerged(1, { mergedBy: "owner", mergeCommit: "cafe1234" });
   assert.equal(await orch.pollPRs({ force: true }), 1);
   await orch.waitIdle();
   assert.ok(
-    env.humans.notices.some(([, said]) => said.includes(`would not delete the branch ${branch}`)),
+    env.humans.notices.some((notice) =>
+      notice.text.includes(`would not delete the branch ${branch}`),
+    ),
     "a branch git keeps is said to the human",
   );
 
@@ -896,7 +894,7 @@ test("test_a_feature_worktree_runs_only_the_checks_its_human_read", async () => 
   gitSync(env.repo, ["commit", "-am", "a check"]);
   gitSync(env.repo, ["push", env.bare, "main"]);
   const trust = new Trust(path.join(env.root, "trust.json"), env.repo);
-  const orch = new Orchestrator(env.store, env.brain, env.sessions, env.humans, env.repos, {
+  const orch = new Orchestrator(env.store, env.brain, env.sessions, env.humans, env.repo, {
     settings: env.settings,
     roster: env.agentsRoster,
     git: env.gitCfg,
@@ -1236,8 +1234,8 @@ test("test_a_review_and_a_mention_on_the_bots_own_request_make_one_fix_round_pus
     body: "@luxebots go",
     createdAt: afterBotOn(300),
   });
-  const told = (): [string, string][] =>
-    env.humans.notices.filter(([, t]) => t.includes("could not read the repo's comments"));
+  const told = (): Notice[] =>
+    env.humans.notices.filter(({ text: t }) => t.includes("could not read the repo's comments"));
   env.fakeHost.failNext(new GitHostError("GitLab HTTP 502: gateway", 502));
   env.fakeHost.failNext(new GitHostError("GitLab HTTP 502: gateway", 502));
   assert.equal(await orch.pollPRs({ force: true }), 0);
@@ -1245,7 +1243,7 @@ test("test_a_review_and_a_mention_on_the_bots_own_request_make_one_fix_round_pus
   env.fakeHost.failNext(new GitHostError("GitLab HTTP 502: gateway", 502));
   assert.equal(await orch.pollPRs({ force: true }), 0);
   assert.equal(told().length, 1);
-  assert.equal(told()[0][0], fid);
+  assert.equal(told()[0].channel, fid);
   assert.equal(await orch.pollPRs({ force: true }), 1);
   await orch.waitIdle();
 });
@@ -1257,7 +1255,7 @@ test("test_an_open_requests_failed_ci_and_conflicts_are_told_once_and_fixed_on_i
   const branch = orch.feature(fid).git?.branch ?? "";
   const url = orch.feature(fid).mergeRequest?.url;
   const notes = (text: string): number =>
-    env.humans.notices.filter(([, t]) => t.includes(text)).length;
+    env.humans.notices.filter(({ text: t }) => t.includes(text)).length;
   const look = (): Promise<number> => orch.pollPRs({ force: true });
   const red = { checks: "failed" as const, failed: [{ id: 1, name: "CI", url: "" }] };
   const plans = (): string[] =>

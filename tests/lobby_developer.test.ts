@@ -427,7 +427,14 @@ test("test_an_owners_developer_turn_journals_the_notes_by_its_chat_and_a_members
   const brain = new FakeBrain(done(), route(), done());
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
+  const orch = new Orchestrator(
+    new EventStore(),
+    brain,
+    sessions,
+    human,
+    null,
+    lobbyDependencies(),
+  );
   const chats = new UiLog();
   chats.append("web:1", { type: "human", channel: "web:1", text: "fix the flaky test", at: 1 });
   const synced: string[] = [];

@@ -45,21 +45,29 @@ export async function postNote(
 
 export type Post = (url: string, text: string) => Promise<void>;
 
-export async function deliver(
-  send: Post,
-  url: string,
-  text: string,
-  failed: (why: string) => void,
-): Promise<void> {
+export interface Delivery {
+  readonly send: Post;
+  readonly url: string;
+  readonly text: string;
+  readonly onFailure: (why: string) => void;
+}
+
+export async function deliver({ send, url, text, onFailure }: Delivery): Promise<void> {
   try {
     await send(url, text);
   } catch (error) {
     if (!(isSystemFailure(error) || error instanceof InvalidValueError)) throw error;
-    failed(errorText(error));
+    onFailure(errorText(error));
   }
 }
 
-export async function connect(send: Post, url: string, hello: string): Promise<string> {
+export interface Connection {
+  readonly send: Post;
+  readonly url: string;
+  readonly hello: string;
+}
+
+export async function connect({ send, url, hello }: Connection): Promise<string> {
   await send(checkedWebhook(url), hello);
   return url;
 }

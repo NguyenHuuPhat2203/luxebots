@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
-import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
+import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
 import { UiLog } from "../src/core/uilog.ts";
 import type { JobMsg, JobsBody } from "../src/core/wire.ts";
@@ -272,7 +272,7 @@ test("test_the_checks_of_the_developer_and_of_a_features_change_gate_report_to_t
       brain,
       sessions,
       human,
-      {},
+      null,
       lobbyDependencies(),
     );
     const lobby = newLobby(orch, brain, sessions, human, {
@@ -315,7 +315,7 @@ test("test_the_checks_of_the_developer_and_of_a_features_change_gate_report_to_t
       brain,
       new InMemorySessionStore(),
       human,
-      Object.fromEntries(Object.values(Role).map((r) => [r, repo])),
+      repo,
       lobbyDependencies(),
     );
     await orch.handle(newEvent("F7", EventKind.REQUESTED, { request: "export", bypass: true }));

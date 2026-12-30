@@ -3,13 +3,11 @@ import {
   type ConnectedHosts,
   type GitHost,
   PROVIDER_NAMES,
-  PROVIDERS,
   type PushAuth,
-  parseRemote,
   type RemoteRef,
-  realHosts,
   scrubToken,
-} from "../integrations/git_host.ts";
+} from "../integrations/git_contract.ts";
+import { PROVIDERS, parseRemote, realHosts } from "../integrations/git_host.ts";
 import { InvalidValueError, isFile, readJson, writeJson } from "../std/compat.ts";
 import { isJsonObject } from "../std/stored_files.ts";
 import { Secrets } from "./secrets.ts";

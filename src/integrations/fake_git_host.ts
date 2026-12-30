@@ -26,6 +26,12 @@ interface Reply {
   readonly body: string;
 }
 
+interface MergeFacts {
+  readonly mergedBy?: string;
+  readonly mergeCommit?: string;
+  readonly mergedAt?: string;
+}
+
 export class FakeGitHost implements GitHost {
   readonly provider: GitProvider;
   private readonly baseUrl: string;
@@ -190,12 +196,12 @@ export class FakeGitHost implements GitHost {
     this.replies.push({ number, target: target, body });
   }
 
-  markMerged(
-    number: number,
-    mergedBy: string = "owner",
-    mergeCommit: string = "deadbeef",
-    mergedAt: string = "2026-12-03T12:00:00Z",
-  ): void {
+  markMerged(number: number, merge: MergeFacts = {}): void {
+    const {
+      mergedBy = "owner",
+      mergeCommit = "deadbeef",
+      mergedAt = "2026-12-03T12:00:00Z",
+    } = merge;
     this.change(number, { state: "merged", mergedBy, mergedAt, mergeCommit });
   }
 

@@ -94,7 +94,10 @@ async function routerRequest(roster: Roster): Promise<BrainRequest> {
   const sessions = new InMemorySessionStore();
   const settings = new Settings(path.join(temporaryFolder(), "settings.json"));
   settings.setFlows(true);
-  const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { roster, settings });
+  const orch = new Orchestrator(new EventStore(), brain, sessions, human, null, {
+    roster,
+    settings,
+  });
   const lobby = newLobby(orch, brain, sessions, human, {
     roster,
     settings,
@@ -173,14 +176,10 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
 
     const brain = new FakeBrain(newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC }));
     const sessions = new InMemorySessionStore();
-    const orch = new Orchestrator(
-      new EventStore(),
-      brain,
-      sessions,
-      new FakeChatHumans(),
-      {},
-      { ...lobbyDependencies(), roster },
-    );
+    const orch = new Orchestrator(new EventStore(), brain, sessions, new FakeChatHumans(), null, {
+      ...lobbyDependencies(),
+      roster,
+    });
 
     await orch.startFeature("r");
     await orch.waitIdle();
@@ -215,14 +214,10 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     );
     const sessions = new InMemorySessionStore();
     const human = new FakeChatHumans();
-    const orch = new Orchestrator(
-      new EventStore(),
-      brain,
-      sessions,
-      human,
-      {},
-      { ...lobbyDependencies(), roster },
-    );
+    const orch = new Orchestrator(new EventStore(), brain, sessions, human, null, {
+      ...lobbyDependencies(),
+      roster,
+    });
     const lobby = newLobby(orch, brain, sessions, human, {
       ...lobbyDependencies(),
       roster,
