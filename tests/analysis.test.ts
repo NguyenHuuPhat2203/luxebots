@@ -214,7 +214,10 @@ test("test_a_data_file_made_while_the_copies_are_taken_is_the_turns_own_and_neve
   const dir = temporaryFolder();
   const root = path.join(dir, "root");
   mkdirSync(root);
-  writeFileSync(path.join(root, "raw.csv"), "1");
+  const raw = path.join(root, "raw.csv");
+  writeFileSync(raw, "1");
+  const earlier = new Date(Date.now() - 60_000);
+  utimesSync(raw, earlier, earlier);
   const data = new Originals(path.join(dir, "kept"), root);
   const copying = data.begin();
   await Promise.resolve();
