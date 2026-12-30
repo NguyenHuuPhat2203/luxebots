@@ -20,7 +20,7 @@ test("test_the_notes_on_a_page_name_each_part_as_the_code_does_and_keep_their_nu
     partNotesText(
       [
         note(1, " bigger\nand green "),
-        note(3, "why?", { html: '<p\n  title="`x`">', url: "http://localhost:5173/" }), // 2 was deleted
+        note(3, "why?", { html: '<p\n  title="`x`">', url: "http://localhost:5173/" }),
       ],
       2,
     ),
@@ -37,7 +37,7 @@ test("test_the_notes_on_a_page_name_each_part_as_the_code_does_and_keep_their_nu
       "   why?",
     ].join("\n"),
   );
-  const head = (pictures: number) => partNotesText([note(1, "x")], pictures).split("\n")[0];
+  const head = (pictures: number): string => partNotesText([note(1, "x")], pictures).split("\n")[0];
   assert.equal(
     head(1),
     "My notes on the page http://localhost:5173/cart. The numbers are on the picture.",
@@ -46,16 +46,24 @@ test("test_the_notes_on_a_page_name_each_part_as_the_code_does_and_keep_their_nu
 });
 
 test("test_what_runs_in_the_page_uses_nothing_of_the_module_it_is_written_in", async () => {
-  // by its address: the page's types are the web's, not these tests'
   const { overlay } = await import(new URL("../../ui/src/page_overlay.ts", import.meta.url).href);
-  // its text alone, run where only a page's globals are: a name of the module would throw here
   const page: Record<string, unknown> = {};
-  const el = { style: {}, attachShadow: () => ({ append() {} }), popover: "" };
+  type ShadowStub = { append(): void };
+  const attach = (): ShadowStub => ({ append(): void {} });
+  const element = {
+    style: {},
+    attachShadow: attach,
+    popover: "",
+  };
   const run = new Function("window", "document", "addEventListener", `(${overlay})()`);
   const heard: string[] = [];
-  run(page, { createElement: () => el }, (type: string) => heard.push(type));
-  assert.deepEqual(Object.keys(page.__luxebots as object), ["pick", "show", "stop"]);
+  run(page, { createElement: () => element }, (type: string) => heard.push(type));
+  assert.deepEqual(
+    Object.keys(page.__luxebots as object),
+    ["pick", "show", "stop"],
+    "its text alone, run where only a page's globals are: a name of the module would throw here",
+  );
   const once = heard.length;
-  run(page, { createElement: () => el }, (type: string) => heard.push(type));
-  assert.equal(heard.length, once); // asked again on the same page: it is there already
+  run(page, { createElement: () => element }, (type: string) => heard.push(type));
+  assert.equal(heard.length, once, "asked again on the same page: it is there already");
 });

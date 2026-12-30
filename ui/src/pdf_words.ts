@@ -1,23 +1,23 @@
-// The words of a PDF's pages where they stand, in the order they are read, and what the mouse picks among them: pure, node
-// checks it (tests/ui/pdf_words.test.ts). Boxes are in points, from the top left of their page.
-import { type Box, type Part, type Piece, partAt, type PdfOperator, union } from "./pdf_layout.ts";
+import {
+  bottomOf,
+  type Box,
+  holdsPoint,
+  type Part,
+  partAt,
+  type PdfOperator,
+  type Piece,
+  rightOf,
+  union,
+} from "./pdf_layout.ts";
 
-/** How wide each letter of each font is, for letters 1 high. */
 export type Letters = ReadonlyMap<string, ReadonlyMap<string, number>>;
 
-/** A word. `y` and `h` are its line's, so words side by side make an even band; `row`: its line, counted down the page;
- *  `part`: its place in the page's parts, -1 for none. */
 export type Word = Box & { text: string; row: number; part: number };
-/** What a page is made of, as far as picking needs it. */
 export type Sheet = { parts: readonly Part[]; words: readonly Word[] };
-/** A box on a page (from 1). */
 export type Mark = { page: number; box: Box };
-/** A word: its page and its place in the page's words. */
-export type At = { page: number; i: number };
-/** What the mouse is on or has gone over: words, the first and the last of them, or a part that is taken whole. */
-export type PdfPick = { from: At; to: At } | { page: number; part: number };
-/** What a question is about. `marks`: the lines of its words, null when it is the whole `box`; `around`: what the words stand
- *  in, when that says more; `picture`: what to show of its page. */
+type WordPlace = { page: number; i: number };
+export type { WordPlace as At };
+export type PdfPick = { from: WordPlace; to: WordPlace } | { page: number; part: number };
 export type PdfQuestionTarget = {
   page: number;
   box: Box;
@@ -28,141 +28,207 @@ export type PdfQuestionTarget = {
   picture: Box;
 };
 
-/** The widths of the letters a page writes, as pdf.js says them (`getOperatorList`). */
+const GLYPH_UNITS_PER_EM = 1000;
+
+type Glyph = { unicode: string; width: number };
+const isGlyph = (value: unknown): value is Glyph => {
+  if (typeof value !== "object" || value === null) return false;
+  const glyph = value as Partial<Record<keyof Glyph, unknown>>;
+  return typeof glyph.unicode === "string" && typeof glyph.width === "number";
+};
+
+function addWidths(widths: Map<string, number>, glyphs: readonly unknown[]): void {
+  for (const glyph of glyphs.filter(isGlyph))
+    widths.set(glyph.unicode.normalize("NFKC"), glyph.width / GLYPH_UNITS_PER_EM);
+}
+
 export function lettersOf(steps: readonly PdfOperator[]): Letters {
-  const all = new Map<string, Map<string, number>>();
-  const kept: string[] = [];
+  const fonts = new Map<string, Map<string, number>>();
+  const saved: string[] = [];
   let font = "";
   for (const { name, args } of steps) {
-    const a = Array.isArray(args) ? args : [];
-    if (name === "save") kept.push(font);
-    else if (name === "restore") font = kept.pop() ?? font;
-    else if (name === "setFont") font = String(a[0]);
-    else if (name === "showText" && Array.isArray(a[0])) {
-      const of = all.get(font) ?? new Map<string, number>();
-      all.set(font, of);
-      for (const g of a[0])
-        if (typeof g?.unicode === "string" && typeof g.width === "number")
-          of.set(g.unicode.normalize("NFKC"), g.width / 1000);
+    const values: unknown[] = Array.isArray(args) ? args : [];
+    if (name === "save") saved.push(font);
+    else if (name === "restore") font = saved.pop() ?? font;
+    else if (name === "setFont") font = String(values[0]);
+    else if (name === "showText" && Array.isArray(values[0])) {
+      const widths = fonts.get(font) ?? new Map<string, number>();
+      fonts.set(font, widths);
+      addWidths(widths, values[0]);
     }
   }
-  return all;
+  return fonts;
 }
 
 type Bit = { text: string; x: number; end: number; size: number };
+type Sign = { text: string; width: number | null };
 
-/** The words of one run. Its letters have their own widths; what is left of the run's is between its words. */
-function bitsOf(p: Piece, letters: Letters): Bit[] {
-  const widths = letters.get(p.font ?? "");
-  const signs: { text: string; w: number }[] = []; // w: -1 for a space
-  for (let i = 0; i < p.text.length; ) {
-    // letters written as one ("ffi") have one width
-    const n = [3, 2].find((k) => widths?.has(p.text.slice(i, i + k))) ?? 1;
-    const text = p.text.slice(i, i + n);
-    signs.push({ text, w: /^\s/.test(text) ? -1 : (widths?.get(text) ?? 0.5) * p.size });
-    i += n;
+const UNKNOWN_LETTER_WIDTH = 0.5;
+const SPACE_WIDTH = 0.25;
+const LIGATURE_LENGTHS = [3, 2];
+
+function signsOf(piece: Piece, widths: ReadonlyMap<string, number> | undefined): Sign[] {
+  const signs: Sign[] = [];
+  for (let i = 0; i < piece.text.length; ) {
+    const length =
+      LIGATURE_LENGTHS.find((count) => widths?.has(piece.text.slice(i, i + count))) ?? 1;
+    const text = piece.text.slice(i, i + length);
+    const width = (widths?.get(text) ?? UNKNOWN_LETTER_WIDTH) * piece.size;
+    signs.push({ text, width: /^\s/.test(text) ? null : width });
+    i += length;
   }
-  const spaces = signs.filter((s) => s.w < 0).length;
-  const inked = signs.reduce((sum, s) => sum + Math.max(0, s.w), 0);
-  const left = p.w - inked;
-  const fits = spaces > 0 && left > 0;
-  const space = fits ? left / spaces : 0.25 * p.size;
-  const by = fits ? 1 : p.w / (inked + space * spaces);
-  const out: Bit[] = [];
-  let x = p.x;
-  let open: Bit | null = null;
-  for (const s of signs) {
-    const next = x + (s.w < 0 ? space : s.w) * by;
-    if (s.w < 0) open = null;
-    else if (open) {
-      open.text += s.text;
-      open.end = next;
+  return signs;
+}
+
+type Spacing = { space: number; scale: number };
+
+function spacingOf(piece: Piece, signs: readonly Sign[]): Spacing {
+  const spaces = signs.filter((sign) => sign.width === null).length;
+  const inked = signs.reduce((sum, sign) => sum + (sign.width ?? 0), 0);
+  const unfilled = piece.w - inked;
+  if (spaces > 0 && unfilled > 0) return { space: unfilled / spaces, scale: 1 };
+  const space = SPACE_WIDTH * piece.size;
+  return { space, scale: piece.w / (inked + space * spaces) };
+}
+
+function bitsOf(piece: Piece, letters: Letters): Bit[] {
+  const signs = signsOf(piece, letters.get(piece.font ?? ""));
+  const { space, scale } = spacingOf(piece, signs);
+  const bits: Bit[] = [];
+  let x = piece.x;
+  let current: Bit | null = null;
+  for (const { text, width } of signs) {
+    const next = x + (width ?? space) * scale;
+    if (width === null) current = null;
+    else if (current) {
+      current.text += text;
+      current.end = next;
     } else {
-      open = { text: s.text, x, end: next, size: p.size };
-      out.push(open);
+      current = { text, x, end: next, size: piece.size };
+      bits.push(current);
     }
     x = next;
   }
-  return out;
+  return bits;
 }
 
-const right = (b: Box) => b.x + b.w;
-const foot = (b: Box) => b.y + b.h;
-const level = (a: Box, b: Box) =>
-  (Math.min(foot(a), foot(b)) - Math.max(a.y, b.y)) / Math.min(a.h, b.h);
+const sharedLevel = (first: Box, second: Box): number =>
+  (Math.min(bottomOf(first), bottomOf(second)) - Math.max(first.y, second.y)) /
+  Math.min(first.h, second.h);
 
-/** The lines of a part. What is raised, lowered or small in a line (an index, a fraction) belongs to it. */
+type Row = { core: Box; pieces: Piece[] };
+
+const FULL_SIZE_SHARE = 0.85;
+const FULL_SIZE_LEVEL_SHARE = 0.45;
+const SMALL_LEVEL_SHARE = 0.2;
+
+function placeInRow(rows: Row[], piece: Piece, leastShare: number): void {
+  let best: Row | null = null;
+  let bestShare = leastShare;
+  for (const row of rows) {
+    const share = sharedLevel(piece, row.core);
+    if (share > bestShare) {
+      best = row;
+      bestShare = share;
+    }
+  }
+  if (best) best.pieces.push(piece);
+  else rows.push({ core: piece, pieces: [piece] });
+}
+
 function rowsOf(pieces: readonly Piece[]): Piece[][] {
-  const most = Math.max(...pieces.map((p) => p.size));
-  const rows: { core: Box; pieces: Piece[] }[] = [];
-  const put = (p: Piece, least: number) => {
-    let best: (typeof rows)[number] | null = null;
-    let over = least;
-    for (const r of rows) if (level(p, r.core) > over) [best, over] = [r, level(p, r.core)];
-    if (best) best.pieces.push(p);
-    else rows.push({ core: p, pieces: [p] });
-  };
-  for (const p of pieces) if (p.size > 0.85 * most) put(p, 0.45);
-  for (const p of pieces) if (p.size <= 0.85 * most) put(p, 0.2);
-  return rows.toSorted((a, b) => a.core.y - b.core.y).map((r) => r.pieces);
+  const smallestFull = FULL_SIZE_SHARE * Math.max(...pieces.map((piece) => piece.size));
+  const rows: Row[] = [];
+  for (const piece of pieces)
+    if (piece.size > smallestFull) placeInRow(rows, piece, FULL_SIZE_LEVEL_SHARE);
+  for (const piece of pieces)
+    if (piece.size <= smallestFull) placeInRow(rows, piece, SMALL_LEVEL_SHARE);
+  return rows.toSorted((first, second) => first.core.y - second.core.y).map((row) => row.pieces);
 }
 
-/** The words of a page in reading order: part by part as the PDF writes them, line by line. */
+type PartPieces = { part: number; pieces: Piece[] };
+
+function groupByPart(pieces: readonly Piece[], parts: readonly Part[]): PartPieces[] {
+  const groups = new Map<string, PartPieces>();
+  pieces.forEach((piece, i) => {
+    if (!piece.flat) return;
+    const x = piece.x + piece.w / 2;
+    const y = piece.y + piece.h / 2;
+    const part = parts.findIndex((candidate) => holdsPoint(candidate, x, y));
+    const key = part < 0 ? `alone ${i}` : String(part);
+    const group = groups.get(key);
+    if (group) group.pieces.push(piece);
+    else groups.set(key, { part, pieces: [piece] });
+  });
+  return [...groups.values()];
+}
+
+const SAME_WORD_GAP_SHARE = 0.12;
+
+type LinePlace = { row: number; part: number };
+
+function joinWords(
+  words: Word[],
+  line: readonly Piece[],
+  letters: Letters,
+  place: LinePlace,
+): void {
+  const { y, h: height } = union(line);
+  const bits = line
+    .flatMap((piece) => bitsOf(piece, letters))
+    .toSorted((first, second) => first.x - second.x);
+  let previous: Bit | null = null;
+  for (const bit of bits) {
+    const word = words.at(-1);
+    const gapLimit = SAME_WORD_GAP_SHARE * Math.max(bit.size, previous?.size ?? 0);
+    if (previous && word && bit.x - previous.end < gapLimit) {
+      word.text += bit.text;
+      word.w = Math.max(rightOf(word), bit.end) - word.x;
+      previous = { ...bit, end: rightOf(word) };
+    } else {
+      words.push({ x: bit.x, y, w: bit.end - bit.x, h: height, text: bit.text, ...place });
+      previous = bit;
+    }
+  }
+}
+
 export function wordsOf(
   pieces: readonly Piece[],
   parts: readonly Part[],
   letters: Letters,
 ): Word[] {
-  const groups = new Map<string, { part: number; pieces: Piece[] }>();
-  pieces.forEach((p, i) => {
-    if (!p.flat) return;
-    const [x, y] = [p.x + p.w / 2, p.y + p.h / 2];
-    const part = parts.findIndex((b) => x >= b.x && x <= right(b) && y >= b.y && y <= foot(b));
-    const key = part < 0 ? `alone ${i}` : String(part);
-    const group = groups.get(key);
-    if (group) group.pieces.push(p);
-    else groups.set(key, { part, pieces: [p] });
-  });
   const words: Word[] = [];
   let row = 0;
-  for (const { part, pieces: all } of groups.values())
-    for (const line of rowsOf(all)) {
-      const { y, h } = union(line);
-      let last: Bit | null = null;
-      for (const bit of line.flatMap((p) => bitsOf(p, letters)).toSorted((a, b) => a.x - b.x)) {
-        const word = words.at(-1);
-        // a word may be written in pieces: other letters, an index
-        if (last && word && bit.x - last.end < 0.12 * Math.max(bit.size, last.size)) {
-          word.text += bit.text;
-          word.w = Math.max(right(word), bit.end) - word.x;
-          last = { ...bit, end: right(word) };
-        } else {
-          words.push({ x: bit.x, y, w: bit.end - bit.x, h, text: bit.text, row, part });
-          last = bit;
-        }
-      }
+  for (const { part, pieces: inPart } of groupByPart(pieces, parts))
+    for (const line of rowsOf(inPart)) {
+      joinWords(words, line, letters, { row, part });
       row++;
     }
   return words;
 }
 
-/** The word nearest to a point: its line first, then along the line. -1: the page has none (`only`: the part has none). */
+const ROW_DISTANCE_WEIGHT = 50;
+
 export function wordAt(words: readonly Word[], x: number, y: number, only?: number): number {
   let best = -1;
-  let far = Number.POSITIVE_INFINITY;
-  words.forEach((w, i) => {
-    if (only !== undefined && w.part !== only) return;
-    const d = Math.max(w.y - y, y - foot(w), 0) * 50 + Math.max(w.x - x, x - right(w), 0);
-    if (d < far) [best, far] = [i, d];
+  let bestDistance = Number.POSITIVE_INFINITY;
+  words.forEach((word, i) => {
+    if (only !== undefined && word.part !== only) return;
+    const vertical = Math.max(word.y - y, y - bottomOf(word), 0);
+    const horizontal = Math.max(word.x - x, x - rightOf(word), 0);
+    const distance = vertical * ROW_DISTANCE_WEIGHT + horizontal;
+    if (distance < bestDistance) {
+      best = i;
+      bestDistance = distance;
+    }
   });
   return best;
 }
 
-const holds = (b: Box, x: number, y: number) =>
-  x >= b.x && x <= right(b) && y >= b.y && y <= foot(b);
+const isTakenWhole = (part: Part, x: number, y: number, whole: boolean): boolean =>
+  Boolean(part.formula) ||
+  (part.drawn && (whole || !part.caption || !holdsPoint(part.caption, x, y)));
 
-/** What a click at a point takes: a word, or all words of its part (`whole`). A figure, a table and a formula are taken
- *  whole; the words under a figure are words. */
 export function under(
   sheet: Sheet,
   page: number,
@@ -172,143 +238,173 @@ export function under(
 ): PdfPick | null {
   const part = partAt(sheet.parts, x, y);
   if (!part) return null;
-  const n = sheet.parts.indexOf(part);
-  const one =
-    part.formula || (part.drawn && (whole || !part.caption || !holds(part.caption, x, y)));
-  const i = one ? -1 : wordAt(sheet.words, x, y, n);
-  if (i < 0) return { page, part: n };
+  const partIndex = sheet.parts.indexOf(part);
+  const i = isTakenWhole(part, x, y, whole) ? -1 : wordAt(sheet.words, x, y, partIndex);
+  if (i < 0) return { page, part: partIndex };
   if (!whole) return { from: { page, i }, to: { page, i } };
   return {
-    from: { page, i: sheet.words.findIndex((w) => w.part === n) },
-    to: { page, i: sheet.words.findLastIndex((w) => w.part === n) },
+    from: { page, i: sheet.words.findIndex((word) => word.part === partIndex) },
+    to: { page, i: sheet.words.findLastIndex((word) => word.part === partIndex) },
   };
 }
 
-const BESIDE = 14; // a hand that begins this near a line, beside it, means the line
+const LINE_GRAB_MARGIN_PT = 14;
+const FIGURE_GRAB_MARGIN_PT = 1;
 
-/** The word a drag from a point begins at; -1: it begins on no words, so it draws a box. */
 export function startAt(sheet: Sheet, x: number, y: number): number {
   const part = partAt(sheet.parts, x, y);
   const i = wordAt(sheet.words, x, y);
-  if (i < 0 || (part && !part.drawn)) return i; // between two lines of a paragraph is no empty spot
-  const w = sheet.words[i];
-  const by = part ? 1 : BESIDE;
-  return holds({ x: w.x - by, y: w.y, w: w.w + 2 * by, h: w.h }, x, y) ? i : -1;
+  if (i < 0 || (part && !part.drawn)) return i;
+  const word = sheet.words[i];
+  const margin = part ? FIGURE_GRAB_MARGIN_PT : LINE_GRAB_MARGIN_PT;
+  const reach = { x: word.x - margin, y: word.y, w: word.w + 2 * margin, h: word.h };
+  return holdsPoint(reach, x, y) ? i : -1;
 }
 
-/** Two words, the one read first first. */
-export const inOrder = (a: At, b: At): { from: At; to: At } =>
-  a.page < b.page || (a.page === b.page && a.i <= b.i) ? { from: a, to: b } : { from: b, to: a };
+export const inOrder = (first: WordPlace, second: WordPlace): { from: WordPlace; to: WordPlace } =>
+  first.page < second.page || (first.page === second.page && first.i <= second.i)
+    ? { from: first, to: second }
+    : { from: second, to: first };
 
 type Sheets = ReadonlyMap<number, Sheet>;
+type PageWord = { page: number; word: Word };
 
-function* wordsIn(sheets: Sheets, from: At, to: At): Generator<[page: number, word: Word]> {
-  for (let page = from.page; page <= to.page; page++) {
+const isPageNumber = (parts: readonly Part[], word: Word): boolean =>
+  /^\d+$/.test(parts[word.part]?.text.trim() ?? "");
+
+function* wordsIn(sheets: Sheets, start: WordPlace, end: WordPlace): Generator<PageWord> {
+  const spansPages = start.page !== end.page;
+  for (let page = start.page; page <= end.page; page++) {
     const { words, parts } = sheets.get(page) ?? { words: [], parts: [] };
-    const last = page === to.page ? to.i : words.length - 1;
-    for (let i = page === from.page ? from.i : 0; i <= last; i++) {
-      const number = from.page !== to.page && /^\d+$/.test(parts[words[i].part]?.text.trim() ?? "");
-      if (!number) yield [page, words[i]]; // the page's number is no word of what goes on over it
-    }
+    const last = page === end.page ? end.i : words.length - 1;
+    for (let i = page === start.page ? start.i : 0; i <= last; i++)
+      if (!spansPages || !isPageNumber(parts, words[i])) yield { page, word: words[i] };
   }
 }
 
-/** What to lay over the pages for a pick: a band for each line of its words. A formula is covered whole. */
 export function marksOf(sheets: Sheets, pick: PdfPick): Mark[] {
   if ("part" in pick) {
     const box = sheets.get(pick.page)?.parts[pick.part];
     return box ? [{ page: pick.page, box }] : [];
   }
-  const out: Mark[] = [];
-  let last = "";
-  for (const [page, w] of wordsIn(sheets, pick.from, pick.to)) {
-    const part = sheets.get(page)?.parts[w.part];
-    const key = part?.formula ? `${page} part ${w.part}` : `${page} ${w.row}`;
-    const { x, y, w: wide, h } = part?.formula ? part : w;
-    const mark = out.at(-1);
-    if (mark && key === last) mark.box = union([mark.box, { x, y, w: wide, h }]);
-    else out.push({ page, box: { x, y, w: wide, h } });
-    last = key;
+  const marks: Mark[] = [];
+  let lastKey = "";
+  for (const { page, word } of wordsIn(sheets, pick.from, pick.to)) {
+    const part = sheets.get(page)?.parts[word.part];
+    const key = part?.formula ? `${page} part ${word.part}` : `${page} ${word.row}`;
+    const { x, y, w: width, h: height } = part?.formula ? part : word;
+    const box = { x, y, w: width, h: height };
+    const mark = marks.at(-1);
+    if (mark && key === lastKey) mark.box = union([mark.box, box]);
+    else marks.push({ page, box });
+    lastKey = key;
   }
-  return out;
+  return marks;
 }
 
-/** Words as they are looked for: spaces, line ends, hyphens and the shape of a quotation mark do not count. */
-export const bare = (s: string): string =>
-  s
+export const bare = (text: string): string =>
+  text
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[\s\u00ad\u2010-\u2015-]/g, "");
 
-/** Where words said to stand on a page do; of words with a gap ("…") the longest stretch counts. */
-export function whereSaid(sheet: Sheet, page: number, said: string): PdfPick | null {
-  const wanted = said
+const SHORTEST_SEARCH_LENGTH = 3;
+
+const longestStretch = (said: string): string =>
+  said
     .split(/…|\.\.\.|\[…\]/)
-    .map((s) => bare(s).replace(/^[.,;:]+|[.,;:]+$/g, ""))
-    .reduce((a, b) => (b.length > a.length ? b : a), "");
-  if (wanted.length < 3) return null;
-  let all = "";
-  const starts = sheet.words.map((w) => {
-    const from = all.length;
-    all += bare(w.text);
+    .map((stretch) => bare(stretch).replace(/^[.,;:]+|[.,;:]+$/g, ""))
+    .reduce((longest, stretch) => (stretch.length > longest.length ? stretch : longest), "");
+
+export function whereSaid(sheet: Sheet, page: number, said: string): PdfPick | null {
+  const wanted = longestStretch(said);
+  if (wanted.length < SHORTEST_SEARCH_LENGTH) return null;
+  let text = "";
+  const starts = sheet.words.map((word) => {
+    const from = text.length;
+    text += bare(word.text);
     return from;
   });
-  const at = all.indexOf(wanted);
-  if (at < 0) return null;
-  const word = (n: number) => ({ page, i: starts.findLastIndex((s) => s <= n) });
-  return { from: word(at), to: word(at + wanted.length - 1) };
+  const found = text.indexOf(wanted);
+  if (found < 0) return null;
+  const wordHolding = (offset: number): WordPlace => ({
+    page,
+    i: starts.findLastIndex((start) => start <= offset),
+  });
+  return { from: wordHolding(found), to: wordHolding(found + wanted.length - 1) };
 }
 
-/** What a question about a pick carries. */
-export function choiceOf(sheets: Sheets, pick: PdfPick): PdfQuestionTarget | null {
-  if ("part" in pick) {
-    const part = sheets.get(pick.page)?.parts[pick.part];
-    if (!part) return null;
-    const { x, y, w, h, label, text } = part;
-    const box = { x, y, w, h };
-    return { page: pick.page, box, marks: null, label, text, around: "", picture: box };
-  }
-  const { from, to } = pick;
-  const all = [...wordsIn(sheets, from, to)];
-  if (all.length === 0) return null;
-  const one = all[0][1].part;
-  if (from.page === to.page && all.every(([, w]) => w.part === one))
-    if (sheets.get(from.page)?.parts[one]?.formula)
-      return choiceOf(sheets, { page: from.page, part: one });
+function choiceOfPart(sheets: Sheets, page: number, index: number): PdfQuestionTarget | null {
+  const part = sheets.get(page)?.parts[index];
+  if (!part) return null;
+  const { x, y, w: width, h: height, label, text } = part;
+  const box = { x, y, w: width, h: height };
+  return { page, box, marks: null, label, text, around: "", picture: box };
+}
+
+function textOfWords(words: readonly PageWord[]): string {
   let text = "";
   let row = -1;
-  for (const [, w] of all) {
-    // a word cut at the end of a line
-    if (w.row !== row && /\p{Ll}-$/u.test(text) && /^\p{Ll}/u.test(w.text))
-      text = text.slice(0, -1) + w.text;
-    else text += (text && " ") + w.text;
-    row = w.row;
+  for (const { word } of words) {
+    const isCut = word.row !== row && /\p{Ll}-$/u.test(text) && /^\p{Ll}/u.test(word.text);
+    text = isCut ? text.slice(0, -1) + word.text : text + (text && " ") + word.text;
+    row = word.row;
   }
-  if (all.length === 1) text = text.replace(/[.,;:]+$/, "") || text; // a word alone, without what follows it
-  const marks = marksOf(sheets, pick);
-  const here = marks.filter((m) => m.page === from.page).map((m) => m.box);
-  // the parts the words are of: all but the first and the last are chosen whole
-  const parts = new Map<Part, { page: number; left: number }>();
-  for (const [page, w] of all) {
+  return words.length === 1 ? text.replace(/[.,;:]+$/, "") || text : text;
+}
+
+type Touched = { part: Part; page: number; wordsLeft: number };
+
+function touchedParts(sheets: Sheets, words: readonly PageWord[]): Touched[] {
+  const touched = new Map<Part, Touched>();
+  for (const { page, word } of words) {
     const sheet = sheets.get(page);
-    const part = sheet?.parts[w.part];
+    const part = sheet?.parts[word.part];
     if (!sheet || !part) continue;
-    const has = parts.get(part);
-    if (has) has.left--;
-    else parts.set(part, { page, left: sheet.words.filter((o) => o.part === w.part).length - 1 });
+    const known = touched.get(part);
+    if (known) known.wordsLeft--;
+    else {
+      const inPart = sheet.words.filter((other) => other.part === word.part).length;
+      touched.set(part, { part, page, wordsLeft: inPart - 1 });
+    }
   }
-  const touched = [...parts];
-  const cut = touched.some(([, { left }]) => left > 0);
+  return [...touched.values()];
+}
+
+function textAround(touched: readonly Touched[]): string {
+  if (!touched.some(({ wordsLeft }) => wordsLeft > 0)) return "";
   const ends = touched.length > 1 ? [touched[0], touched[touched.length - 1]] : touched;
+  return ends.map(({ part }) => part.text).join("\n\n");
+}
+
+function formulaHolding(sheets: Sheets, words: readonly PageWord[]): PageWord | null {
+  const [first] = words;
+  const isOnePart = words.every(
+    ({ page, word }) => page === first.page && word.part === first.word.part,
+  );
+  return isOnePart && sheets.get(first.page)?.parts[first.word.part]?.formula ? first : null;
+}
+
+export function choiceOf(sheets: Sheets, pick: PdfPick): PdfQuestionTarget | null {
+  if ("part" in pick) return choiceOfPart(sheets, pick.page, pick.part);
+  const { from: start, to: end } = pick;
+  const words = [...wordsIn(sheets, start, end)];
+  if (words.length === 0) return null;
+  const formula = start.page === end.page ? formulaHolding(sheets, words) : null;
+  if (formula) return choiceOfPart(sheets, formula.page, formula.word.part);
+  const marks = marksOf(sheets, pick);
+  const here = marks.filter((mark) => mark.page === start.page).map((mark) => mark.box);
+  const touched = touchedParts(sheets, words);
+  const partsHere = touched.filter(({ page }) => page === start.page).map(({ part }) => part);
   return {
-    page: from.page,
+    page: start.page,
     box: union(here),
     marks,
     label: "",
-    text,
-    around: cut ? ends.map(([p]) => p.text).join("\n\n") : "",
-    picture: union([...here, ...touched.filter(([, o]) => o.page === from.page).map(([p]) => p)]),
+    text: textOfWords(words),
+    around: textAround(touched),
+    picture: union([...here, ...partsHere]),
   };
 }

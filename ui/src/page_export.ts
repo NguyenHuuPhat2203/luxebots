@@ -1,4 +1,3 @@
-// A page of the app made one HTML file that needs nothing else: its charts and pictures inside it.
 import { pictureOf, specAt } from "./plotly.ts";
 
 const STYLE = `body{margin:0;background:#fff;color:#1d1a16;font:16px/1.65 system-ui,sans-serif}
@@ -11,35 +10,47 @@ pre{overflow-x:auto;padding:12px 14px;border-radius:8px;background:#f5f2ec;font-
 code{font-family:ui-monospace,Consolas,monospace;font-size:.92em}
 blockquote{margin:16px 0;padding-left:16px;border-left:3px solid #ddd6ca;color:#57514a}a{color:#7a5600}`;
 
-const escaped = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const escaped = (text: string): string =>
+  text.replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`);
 
-async function dataUrl(src: string): Promise<string> {
-  const r = await fetch(src);
-  if (!r.ok) throw new Error(src);
-  const bytes = await r.blob();
-  return new Promise((done, fail) => {
-    const read = new FileReader();
-    read.onload = () => done(String(read.result));
-    read.onerror = () => fail(read.error);
-    read.readAsDataURL(bytes);
+async function dataUrl(address: string): Promise<string> {
+  const response = await fetch(address);
+  if (!response.ok) throw new Error(address);
+  const bytes = await response.blob();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (): void => resolve(String(reader.result));
+    reader.onerror = (): void => reject(reader.error);
+    reader.readAsDataURL(bytes);
   });
 }
 
-/** What `root` shows as a document of its own; throws when one of its pictures cannot be had. */
+async function replaceChartsWithPictures(page: HTMLElement): Promise<void> {
+  for (const chart of Array.from(page.querySelectorAll<HTMLElement>("[data-chart]"))) {
+    const picture = document.createElement("img");
+    picture.src = await pictureOf(await specAt(chart.dataset.chart ?? "", false));
+    picture.alt = chart.querySelector("figcaption")?.textContent ?? "";
+    chart.replaceChildren(picture, ...Array.from(chart.querySelectorAll("figcaption")));
+    delete chart.dataset.chart;
+  }
+}
+
+async function inlinePictures(page: HTMLElement): Promise<void> {
+  for (const picture of Array.from(page.querySelectorAll("img")))
+    if (!picture.src.startsWith("data:")) picture.src = await dataUrl(picture.src);
+}
+
+function removeControls(page: HTMLElement): void {
+  for (const bar of Array.from(page.querySelectorAll(".md-code-bar"))) bar.remove();
+  for (const button of Array.from(page.querySelectorAll("button")))
+    button.replaceWith(...Array.from(button.childNodes));
+}
+
 export async function pageHtml(root: HTMLElement, title: string): Promise<string> {
   const copy = root.cloneNode(true) as HTMLElement;
-  for (const el of Array.from(copy.querySelectorAll<HTMLElement>("[data-chart]"))) {
-    const img = document.createElement("img");
-    img.src = await pictureOf(await specAt(el.dataset.chart as string, false));
-    img.alt = el.querySelector("figcaption")?.textContent ?? "";
-    el.replaceChildren(img, ...Array.from(el.querySelectorAll("figcaption")));
-    delete el.dataset.chart;
-  }
-  for (const img of Array.from(copy.querySelectorAll("img")))
-    if (!img.src.startsWith("data:")) img.src = await dataUrl(img.src);
-  for (const bar of Array.from(copy.querySelectorAll(".md-code-bar"))) bar.remove();
-  for (const b of Array.from(copy.querySelectorAll("button")))
-    b.replaceWith(...Array.from(b.childNodes)); // a file's name is a button here
+  await replaceChartsWithPictures(copy);
+  await inlinePictures(copy);
+  removeControls(copy);
   return `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escaped(title)}</title>
 <style>${STYLE}</style></head><body><main>${copy.innerHTML}</main></body></html>

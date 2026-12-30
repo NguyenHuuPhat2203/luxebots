@@ -1,182 +1,234 @@
-// What runs inside a web page tab while the human points at its parts (`BrowserPane.tsx` sends it there).
 import type { Part } from "./page_part_notes.ts";
 
-/** What `overlay` leaves in the page as `window.__luxebots`. */
 export type Pointer = {
-  /** the next part clicked, marked as `id`; null: Esc, or `stop` */
   pick(id: string): Promise<Part | null>;
-  /** draws the number of each mark, takes the other marks away -> the ids whose part is in view */
   show(numbers: Record<string, number>): Promise<string[]>;
   stop(): void;
 };
 
-/** Runs inside the page (its text is sent there, so it uses nothing of this module): an outline on the part under the mouse,
- *  and a numbered dot on each part that has a note. While it picks, the page gets no click. */
-export function overlay(): void {
-  const page = window as unknown as { __luxebots?: Pointer };
-  if (page.__luxebots) return;
-  const host = document.createElement("div");
-  host.popover = "manual"; // over an open dialog too
-  host.style.cssText =
-    "all:initial;position:fixed;inset:0;width:100vw;height:100vh;border:0;padding:0;margin:0;background:none;overflow:hidden;pointer-events:none;z-index:2147483647";
-  const root = host.attachShadow({ mode: "closed" });
-  const add = (css: string) => {
-    const el = document.createElement("div");
-    el.style.cssText = `position:fixed;box-sizing:border-box;display:none;${css}`;
-    root.append(el);
-    return el;
-  };
-  const outline = add("border:2px solid #ffcb47;background:#ffcb4733;border-radius:4px");
-  const marks = new Map<string, { el: Element; dot: HTMLElement; ring: HTMLElement }>();
-  let over: Element | null = null;
-  let settle: ((part: Part | null) => void) | null = null;
-  let id = "";
-  let held = false; // this press picked: the click it ends in is not the page's either
-  const inView = (r: DOMRect) =>
-    r.width > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
-  const place = (at: HTMLElement, r: DOMRect | null) => {
-    at.style.display = r ? "block" : "none";
-    if (r)
-      Object.assign(at.style, {
-        left: `${r.left}px`,
-        top: `${r.top}px`,
-        width: `${r.width}px`,
-        height: `${r.height}px`,
+type Mark = { element: Element; dot: HTMLElement; ring: HTMLElement };
+type PointerWindow = { __luxebots?: Pointer };
+
+class PageOverlay {
+  private readonly host: HTMLDivElement;
+  private readonly root: ShadowRoot;
+  private readonly outline: HTMLElement;
+  private readonly marks: Map<string, Mark>;
+  private hovered: Element | null;
+  private settle: ((part: Part | null) => void) | null;
+  private pickId: string;
+  private hasPickedThisPress: boolean;
+
+  constructor() {
+    this.host = document.createElement("div");
+    this.host.popover = "manual";
+    this.host.style.cssText =
+      "all:initial;position:fixed;inset:0;width:100vw;height:100vh;border:0;padding:0;margin:0;background:none;overflow:hidden;pointer-events:none;z-index:2147483647";
+    this.root = this.host.attachShadow({ mode: "closed" });
+    this.outline = this.addBox("border:2px solid #ffcb47;background:#ffcb4733;border-radius:4px");
+    this.marks = new Map();
+    this.hovered = null;
+    this.settle = null;
+    this.pickId = "";
+    this.hasPickedThisPress = false;
+    this.listen();
+  }
+
+  pointer(): Pointer {
+    return {
+      pick: (id: string): Promise<Part | null> => this.pick(id),
+      show: (numbers: Record<string, number>): Promise<string[]> => this.show(numbers),
+      stop: (): void => this.end(null),
+    };
+  }
+
+  private addBox(css: string): HTMLDivElement {
+    const box = document.createElement("div");
+    box.style.cssText = `position:fixed;box-sizing:border-box;display:none;${css}`;
+    this.root.append(box);
+    return box;
+  }
+
+  private isInView(area: DOMRect): boolean {
+    return (
+      area.width > 0 &&
+      area.bottom > 0 &&
+      area.right > 0 &&
+      area.top < innerHeight &&
+      area.left < innerWidth
+    );
+  }
+
+  private place(box: HTMLElement, area: DOMRect | null): void {
+    box.style.display = area ? "block" : "none";
+    if (area)
+      Object.assign(box.style, {
+        left: `${area.left}px`,
+        top: `${area.top}px`,
+        width: `${area.width}px`,
+        height: `${area.height}px`,
       });
-  };
-  const draw = () => {
-    place(outline, settle && over?.isConnected ? over.getBoundingClientRect() : null);
-    for (const { el, dot, ring } of marks.values()) {
-      const r = el.isConnected ? el.getBoundingClientRect() : null;
-      const seen = r && inView(r) ? r : null;
-      place(ring, seen);
-      dot.style.display = seen ? "block" : "none";
-      dot.style.left = `${Math.max(0, (seen?.left ?? 0) - 20)}px`;
-      dot.style.top = `${Math.max(0, (seen?.top ?? 0) - 20)}px`;
-    }
-    if (settle || marks.size > 0) requestAnimationFrame(draw);
-    else host.remove();
-  };
-  const wake = () => {
-    if (!host.isConnected) {
-      document.documentElement.append(host);
-      requestAnimationFrame(draw);
-    } else host.hidePopover();
-    host.showPopover(); // again on top of what the page opened since
-  };
-  const one = (selector: string) => document.querySelectorAll(selector).length === 1;
-  const selectorOf = (el: Element) => {
-    const parts: string[] = [];
-    for (let e: Element | null = el; e; e = e.parentElement) {
-      if (e.id && one(`#${CSS.escape(e.id)}`)) {
-        parts.unshift(`#${CSS.escape(e.id)}`);
+  }
+
+  private draw(): void {
+    const hovered = this.settle && this.hovered?.isConnected ? this.hovered : null;
+    this.place(this.outline, hovered?.getBoundingClientRect() ?? null);
+    for (const mark of this.marks.values()) this.drawMark(mark);
+    if (this.settle || this.marks.size > 0) requestAnimationFrame(() => this.draw());
+    else this.host.remove();
+  }
+
+  private drawMark({ element, dot, ring }: Mark): void {
+    const area = element.isConnected ? element.getBoundingClientRect() : null;
+    const seen = area && this.isInView(area) ? area : null;
+    this.place(ring, seen);
+    dot.style.display = seen ? "block" : "none";
+    dot.style.left = `${Math.max(0, (seen?.left ?? 0) - 20)}px`;
+    dot.style.top = `${Math.max(0, (seen?.top ?? 0) - 20)}px`;
+  }
+
+  private wake(): void {
+    if (!this.host.isConnected) {
+      document.documentElement.append(this.host);
+      requestAnimationFrame(() => this.draw());
+    } else this.host.hidePopover();
+    this.host.showPopover();
+  }
+
+  private isUnique(selector: string): boolean {
+    return document.querySelectorAll(selector).length === 1;
+  }
+
+  private stepOf(element: Element): string {
+    const classes = Array.from(element.classList)
+      .slice(0, 2)
+      .map((name) => `.${CSS.escape(name)}`);
+    const step = element.localName + classes.join("");
+    const siblings = Array.from(element.parentElement?.children ?? []);
+    if (siblings.filter((sibling) => sibling.matches(step)).length <= 1) return step;
+    return `${step}:nth-child(${siblings.indexOf(element) + 1})`;
+  }
+
+  private selectorOf(target: Element): string {
+    const steps: string[] = [];
+    for (let element: Element | null = target; element; element = element.parentElement) {
+      if (element.id && this.isUnique(`#${CSS.escape(element.id)}`)) {
+        steps.unshift(`#${CSS.escape(element.id)}`);
         break;
       }
-      const names = Array.from(e.classList)
-        .slice(0, 2)
-        .map((c) => `.${CSS.escape(c)}`);
-      let said = e.localName + names.join("");
-      const kids = Array.from(e.parentElement?.children ?? []);
-      if (kids.filter((k) => k.matches(said)).length > 1)
-        said += `:nth-child(${kids.indexOf(e) + 1})`;
-      parts.unshift(said);
-      if (one(parts.join(" > "))) break;
+      steps.unshift(this.stepOf(element));
+      if (this.isUnique(steps.join(" > "))) break;
     }
-    return parts.join(" > ");
-  };
-  const partOf = (el: Element): Part => {
-    const r = el.getBoundingClientRect();
-    const named =
-      el.getAttribute("aria-label") ||
-      el.getAttribute("alt") ||
-      el.getAttribute("placeholder") ||
-      // biome-ignore lint/performance/useDomNodeTextContent: the words as they show, with a space between two blocks
-      (el as HTMLElement).innerText ||
-      "";
-    const words = named.replace(/\s+/g, " ").trim();
+    return steps.join(" > ");
+  }
+
+  private partOf(element: Element): Part {
+    const area = element.getBoundingClientRect();
+    const spoken =
+      element.getAttribute("aria-label") ||
+      element.getAttribute("alt") ||
+      element.getAttribute("placeholder") ||
+      String(Reflect.get(element, "innerText") ?? "");
+    const words = spoken.replace(/\s+/g, " ").trim();
     const short = words.length > 60 ? `${words.slice(0, 60)}…` : words;
+    const openingTag = (element.cloneNode(false) as Element).outerHTML.replace(/<\/[^<>]*>$/, "");
     return {
-      what: el.localName + (short ? ` "${short}"` : ""),
-      selector: selectorOf(el).slice(0, 300),
-      html: (el.cloneNode(false) as Element).outerHTML.replace(/<\/[^<>]*>$/, "").slice(0, 300),
-      w: Math.round(r.width),
-      h: Math.round(r.height),
+      what: element.localName + (short ? ` "${short}"` : ""),
+      selector: this.selectorOf(element).slice(0, 300),
+      html: openingTag.slice(0, 300),
+      w: Math.round(area.width),
+      h: Math.round(area.height),
       url: location.href,
     };
-  };
-  const end = (part: Part | null) => {
-    const done = settle;
-    settle = null;
-    done?.(part);
-  };
-  const under = (e: Event) => {
-    const el = e.composedPath()[0];
-    return el instanceof Element ? el : null;
-  };
-  addEventListener(
-    "pointermove",
-    (e) => {
-      if (settle) over = under(e);
-    },
-    true,
-  );
-  // `pointerup`: a disabled button gets no click
-  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"])
+  }
+
+  private end(part: Part | null): void {
+    const settle = this.settle;
+    this.settle = null;
+    settle?.(part);
+  }
+
+  private elementUnder(event: Event): Element | null {
+    const target = event.composedPath()[0];
+    return target instanceof Element ? target : null;
+  }
+
+  private listen(): void {
     addEventListener(
-      type,
-      (e) => {
-        if (type === "pointerdown") held = settle !== null;
-        if (!held && !settle) return;
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        const el = under(e);
-        if (type !== "pointerup" || !settle || !el || (e as PointerEvent).button !== 0) return;
-        const ring = add("border:2px solid #ffcb47;border-radius:4px");
-        const dot = add(
-          "width:24px;height:24px;border-radius:50%;background:#ffcb47;color:#2a1e00;font:700 13px/24px sans-serif;text-align:center;box-shadow:0 0 0 2px #2a1e00",
-        );
-        marks.set(id, { el, dot, ring });
-        end(partOf(el));
+      "pointermove",
+      (event: Event) => {
+        if (this.settle) this.hovered = this.elementUnder(event);
       },
       true,
     );
-  addEventListener(
-    "keydown",
-    (e) => {
-      held = false;
-      if (!settle || e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      end(null);
-    },
-    true,
-  );
-  page.__luxebots = {
-    pick: (as) => {
-      end(null);
-      id = as;
-      wake();
-      return new Promise((resolve) => {
-        settle = resolve;
-      });
-    },
-    show: (numbers) => {
-      for (const [key, { dot, ring }] of marks) {
-        if (key in numbers) dot.textContent = String(numbers[key]);
-        else {
-          dot.remove();
-          ring.remove();
-          marks.delete(key);
-        }
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"])
+      addEventListener(type, (event: Event) => this.press(type, event), true);
+    addEventListener("keydown", (event: KeyboardEvent) => this.pressKey(event), true);
+  }
+
+  private press(type: string, event: Event): void {
+    if (type === "pointerdown") this.hasPickedThisPress = this.settle !== null;
+    if (!this.hasPickedThisPress && !this.settle) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const element = this.elementUnder(event);
+    const isPick = type === "pointerup" && (event as PointerEvent).button === 0;
+    if (!isPick || !this.settle || !element) return;
+    this.mark(element);
+    this.end(this.partOf(element));
+  }
+
+  private mark(element: Element): void {
+    const ring = this.addBox("border:2px solid #ffcb47;border-radius:4px");
+    const dot = this.addBox(
+      "width:24px;height:24px;border-radius:50%;background:#ffcb47;color:#2a1e00;font:700 13px/24px sans-serif;text-align:center;box-shadow:0 0 0 2px #2a1e00",
+    );
+    this.marks.set(this.pickId, { element, dot, ring });
+  }
+
+  private pressKey(event: KeyboardEvent): void {
+    this.hasPickedThisPress = false;
+    if (!this.settle || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    this.end(null);
+  }
+
+  private pick(id: string): Promise<Part | null> {
+    this.end(null);
+    this.pickId = id;
+    this.wake();
+    return new Promise((resolve) => {
+      this.settle = resolve;
+    });
+  }
+
+  private show(numbers: Record<string, number>): Promise<string[]> {
+    for (const [id, { dot, ring }] of this.marks) {
+      if (id in numbers) dot.textContent = String(numbers[id]);
+      else {
+        dot.remove();
+        ring.remove();
+        this.marks.delete(id);
       }
-      const seen = [...marks].filter(
-        ([, { el }]) => el.isConnected && inView(el.getBoundingClientRect()),
-      );
-      over = null; // the picture shows the marks, not where the mouse is
-      return new Promise((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve(seen.map(([key]) => key)))),
-      );
-    },
-    stop: () => end(null),
-  };
+    }
+    const inView = [...this.marks].filter(
+      ([, { element }]) => element.isConnected && this.isInView(element.getBoundingClientRect()),
+    );
+    this.hovered = null;
+    const seen = inView.map(([id]) => id);
+    return new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(seen))),
+    );
+  }
 }
+
+export const overlay: () => void = Object.assign(
+  (): void => {
+    const page = window as unknown as PointerWindow;
+    page.__luxebots ||= new PageOverlay().pointer();
+  },
+  {
+    toString: (): string => `() => { window.__luxebots ||= new (${PageOverlay})().pointer(); }`,
+  },
+);

@@ -1,284 +1,384 @@
-// A flowchart of Mermaid, changed box by box: read, changed and written again. Pure, node checks it (tests/ui/mermaid_flowchart.test.ts). It reads
-// what agents write; with anything it does not know (`linkStyle`, `click`, `@{…}`) the chart is no `Flow`, and its words are changed instead.
-
-/** A box: its words, and the brackets that give it its shape ("" for none: its name is its words). */
 export type FlowNode = { id: string; text: string; open: string; close: string; cls: string };
 export type FlowEdge = { k: "edge"; from: string; to: string; link: string; text: string };
+type NodesItem = { k: "nodes"; ids: string[] };
+type StyleItem = { k: "style"; ids: string[]; css: string };
+type ClassItem = { k: "class"; ids: string[]; name: string };
 type Item =
   | FlowEdge
-  | { k: "nodes"; ids: string[] }
+  | NodesItem
   | { k: "sub" | "end" | "raw"; line: string }
-  | { k: "style"; ids: string[]; css: string }
-  | { k: "class"; ids: string[]; name: string };
+  | StyleItem
+  | ClassItem;
 export type Flow = { head: string; items: Item[]; nodes: Map<string, FlowNode>; subs: Set<string> };
 
-const HEAD = /^\s*(?:flowchart|graph)(?:\s+(?:TB|TD|BT|RL|LR))?\s*;?\s*$/;
-const ID = /[\p{L}\p{N}_]+(?:[-.][\p{L}\p{N}_]+)*/uy;
-/** The longest first: `((` is no `(`. */
-const SHAPES: readonly (readonly [string, readonly string[]])[] = [
-  ["(((", [")))"]],
-  ["((", ["))"]],
-  ["([", ["])"]],
-  ["[[", ["]]"]],
-  ["[(", [")]"]],
-  ["{{", ["}}"]],
-  ["[/", ["/]", "\\]"]],
-  ["[\\", ["\\]", "/]"]],
-  ["(", [")"]],
-  ["[", ["]"]],
-  ["{", ["}"]],
-  [">", ["]"]],
+const HEAD_LINE = /^\s*(?:flowchart|graph)(?:\s+(?:TB|TD|BT|RL|LR))?\s*;?\s*$/;
+const NODE_ID = /[\p{L}\p{N}_]+(?:[-.][\p{L}\p{N}_]+)*/uy;
+const SHAPES_LONGEST_FIRST: readonly { open: string; closes: readonly string[] }[] = [
+  { open: "(((", closes: [")))"] },
+  { open: "((", closes: ["))"] },
+  { open: "([", closes: ["])"] },
+  { open: "[[", closes: ["]]"] },
+  { open: "[(", closes: [")]"] },
+  { open: "{{", closes: ["}}"] },
+  { open: "[/", closes: ["/]", "\\]"] },
+  { open: "[\\", closes: ["\\]", "/]"] },
+  { open: "(", closes: [")"] },
+  { open: "[", closes: ["]"] },
+  { open: "{", closes: ["}"] },
+  { open: ">", closes: ["]"] },
 ];
-/** An arrow with its words inside (`-- yes -->`), and one without. */
-const SAID: readonly (readonly [RegExp, string])[] = [
-  [/--\s+([^\n|]+?)\s+(--+[->xo])/y, ""],
-  [/-\.\s+([^\n|]+?)\s+(\.-+>?)/y, "-"],
-  [/==\s+([^\n|]+?)\s+(==+[=>xo])/y, ""],
+const ARROWS_WITH_WORDS_INSIDE: readonly { pattern: RegExp; linkStart: string }[] = [
+  { pattern: /--\s+([^\n|]+?)\s+(--+[->xo])/y, linkStart: "" },
+  { pattern: /-\.\s+([^\n|]+?)\s+(\.-+>?)/y, linkStart: "-" },
+  { pattern: /==\s+([^\n|]+?)\s+(==+[=>xo])/y, linkStart: "" },
 ];
-const LINK = /(?:<(?=[-=])|[xo](?=--|==|-\.))?(?:-\.+-[>xo]?|--+[->xo]|==+[=>xo]|~~~+)/y;
+const PLAIN_ARROW = /(?:<(?=[-=])|[xo](?=--|==|-\.))?(?:-\.+-[>xo]?|--+[->xo]|==+[=>xo]|~~~+)/y;
 
-const plain = (s: string) =>
-  s
+const unquoted = (words: string): string =>
+  words
     .trim()
     .replace(/^"([\s\S]*)"$/, "$1")
     .replaceAll("#quot;", '"');
-const quoted = (s: string) => `"${s.replaceAll('"', "#quot;").replaceAll("\n", "<br>")}"`;
+const quoted = (words: string): string =>
+  `"${words.replaceAll('"', "#quot;").replaceAll("\n", "<br>")}"`;
 
-/** `source` as a flowchart that can be changed box by box; null: it is another kind, or holds what this does not read. */
+type Arrow = { link: string; text: string };
+
+class FlowLineReader {
+  private position = 0;
+  private readonly line: string;
+  private readonly flow: Flow;
+
+  constructor(line: string, flow: Flow) {
+    this.line = line;
+    this.flow = flow;
+  }
+
+  read(): boolean {
+    let left = this.boxes();
+    if (!left) return false;
+    this.flow.items.push({ k: "nodes", ids: left });
+    while (this.position < this.line.length && this.line[this.position] !== ";") {
+      const arrow = this.arrow();
+      if (!arrow) return false;
+      const right = this.boxes();
+      if (!right) return false;
+      for (const from of left)
+        for (const target of right) this.flow.items.push({ k: "edge", from, to: target, ...arrow });
+      left = right;
+    }
+    return this.line.slice(this.position + 1).trim() === "";
+  }
+
+  private skipBlanks(): void {
+    while (this.line[this.position] === " " || this.line[this.position] === "\t") this.position++;
+  }
+
+  private take(pattern: RegExp): RegExpExecArray | null {
+    pattern.lastIndex = this.position;
+    const match = pattern.exec(this.line);
+    if (match) this.position = pattern.lastIndex;
+    return match;
+  }
+
+  private arrow(): Arrow | null {
+    let inside: Arrow | null = null;
+    for (const { pattern, linkStart } of ARROWS_WITH_WORDS_INSIDE) {
+      const match = this.take(pattern);
+      if (match) inside = { link: linkStart + match[2], text: unquoted(match[1]) };
+    }
+    if (inside) return inside;
+    const link = this.take(PLAIN_ARROW)?.[0];
+    if (!link) return null;
+    this.skipBlanks();
+    return { link, text: unquoted(this.take(/\|([^|]*)\|/y)?.[1] ?? "") };
+  }
+
+  private boxes(): string[] | null {
+    const ids: string[] = [];
+    do {
+      this.skipBlanks();
+      const id = this.box();
+      if (id === null) return null;
+      ids.push(id);
+      this.skipBlanks();
+    } while (this.line[this.position] === "&" && ++this.position);
+    return ids;
+  }
+
+  private box(): string | null {
+    const id = this.take(NODE_ID)?.[0];
+    if (!id || this.line.startsWith("@", this.position)) return null;
+    const known = this.flow.nodes.get(id) ?? { id, text: id, open: "", close: "", cls: "" };
+    const node = this.shaped(known);
+    if (!node) return null;
+    const cls = this.take(/:::([\w-]+)/y)?.[1];
+    this.flow.nodes.set(id, cls ? { ...node, cls } : node);
+    return id;
+  }
+
+  private shaped(node: FlowNode): FlowNode | null {
+    const shape = SHAPES_LONGEST_FIRST.find((candidate) =>
+      this.line.startsWith(candidate.open, this.position),
+    );
+    if (!shape) return node;
+    const { open, closes } = shape;
+    const textStart = this.position + open.length;
+    const inQuotes = /^\s*"[^"]*"\s*/.exec(this.line.slice(textStart))?.[0];
+    const ends = closes
+      .map((closing) => ({
+        end: this.line.indexOf(closing, textStart + (inQuotes?.length ?? 0)),
+        close: closing,
+      }))
+      .filter((found) => found.end >= 0)
+      .sort((first, second) => first.end - second.end);
+    const { end, close } = ends[0] ?? { end: -1, close: "" };
+    if (end < 0 || (inQuotes && end !== textStart + inQuotes.length)) return null;
+    this.position = end + close.length;
+    return { ...node, text: unquoted(this.line.slice(textStart, end)), open, close };
+  }
+}
+
+type FlowReading = { flow: Flow; depth: number };
+type Statement = { line: string; word: string; rest: string };
+type StatementReader = (statement: Statement, reading: FlowReading) => boolean;
+
+const readChain = ({ line }: Statement, { flow }: FlowReading): boolean =>
+  new FlowLineReader(line, flow).read();
+
+function keepRaw({ line }: Statement, { flow }: FlowReading): boolean {
+  flow.items.push({ k: "raw", line });
+  return true;
+}
+
+const keepRawWithArguments = (statement: Statement, reading: FlowReading): boolean =>
+  statement.rest === "" ? readChain(statement, reading) : keepRaw(statement, reading);
+
+function openSubgraph({ line, rest }: Statement, reading: FlowReading): boolean {
+  const id = /^("[^"]*"|[^\s[]+)/.exec(rest)?.[0];
+  if (!id) return false;
+  reading.flow.subs.add(id);
+  reading.depth++;
+  reading.flow.items.push({ k: "sub", line });
+  return true;
+}
+
+function closeSubgraph({ rest }: Statement, reading: FlowReading): boolean {
+  if (rest !== "" || reading.depth === 0) return false;
+  reading.depth--;
+  reading.flow.items.push({ k: "end", line: "end" });
+  return true;
+}
+
+function readStyling({ word, rest }: Statement, { flow }: FlowReading): boolean {
+  const [, targets, value] = /^(\S+)\s+(.+)$/.exec(rest) ?? [];
+  if (!targets) return false;
+  const ids = targets.split(",");
+  flow.items.push(
+    word === "style" ? { k: "style", ids, css: value } : { k: "class", ids, name: value },
+  );
+  return true;
+}
+
+const refuse = (): boolean => false;
+
+const STATEMENT_READERS: Readonly<Record<string, StatementReader>> = {
+  direction: keepRawWithArguments,
+  classDef: keepRawWithArguments,
+  subgraph: openSubgraph,
+  end: closeSubgraph,
+  style: readStyling,
+  class: readStyling,
+  linkStyle: refuse,
+  click: refuse,
+  accTitle: refuse,
+  accDescr: refuse,
+};
+
+function readStatement(line: string, reading: FlowReading): boolean {
+  const word = /^[a-zA-Z]+(?=\s|;|$)/.exec(line)?.[0] ?? "";
+  const rest = line.slice(word.length).replace(/;$/, "").trim();
+  const statement = { line, word, rest };
+  if (line.startsWith("%%")) return keepRaw(statement, reading);
+  const reader = Object.hasOwn(STATEMENT_READERS, word) ? STATEMENT_READERS[word] : readChain;
+  return reader(statement, reading);
+}
+
 export function readFlow(source: string): Flow | null {
   const lines = source.replaceAll("\r", "").split("\n");
-  const first = lines.findIndex((l) => l.trim() !== "" && !l.trim().startsWith("%%"));
-  if (first < 0 || !HEAD.test(lines[first])) return null;
-  const f: Flow = {
+  const first = lines.findIndex((line) => line.trim() !== "" && !line.trim().startsWith("%%"));
+  if (first < 0 || !HEAD_LINE.test(lines[first])) return null;
+  const flow: Flow = {
     head: lines.slice(0, first + 1).join("\n"),
     items: [],
     nodes: new Map(),
     subs: new Set(),
   };
-  let depth = 0;
-  for (const whole of lines.slice(first + 1)) {
-    const line = whole.trim();
-    const word = /^[a-zA-Z]+(?=\s|;|$)/.exec(line)?.[0] ?? "";
-    const rest = line.slice(word.length).replace(/;$/, "").trim();
-    if (line === "") continue;
-    if (line.startsWith("%%") || ((word === "direction" || word === "classDef") && rest !== ""))
-      f.items.push({ k: "raw", line });
-    else if (word === "subgraph") {
-      const id = /^("[^"]*"|[^\s[]+)/.exec(rest)?.[0];
-      if (!id) return null;
-      f.subs.add(id);
-      depth++;
-      f.items.push({ k: "sub", line });
-    } else if (word === "end" && rest === "") {
-      if (--depth < 0) return null;
-      f.items.push({ k: "end", line: "end" });
-    } else if (word === "style" || word === "class") {
-      const [, ids, more] = /^(\S+)\s+(.+)$/.exec(rest) ?? [];
-      if (!ids) return null;
-      const of = ids.split(",");
-      f.items.push(
-        word === "style" ? { k: "style", ids: of, css: more } : { k: "class", ids: of, name: more },
-      );
-    } else if (
-      ["linkStyle", "click", "accTitle", "accDescr", "end"].includes(word) ||
-      !chain(line, f)
-    )
-      return null;
+  const reading: FlowReading = { flow, depth: 0 };
+  for (const raw of lines.slice(first + 1)) {
+    const line = raw.trim();
+    if (line !== "" && !readStatement(line, reading)) return null;
   }
-  return depth === 0 ? f : null;
+  return reading.depth === 0 ? flow : null;
 }
 
-/** One line of boxes and arrows, put into `f`; false: it is not one. */
-function chain(line: string, f: Flow): boolean {
-  let at = 0;
-  const skip = () => {
-    while (line[at] === " " || line[at] === "\t") at++;
-  };
-  const take = (re: RegExp): RegExpExecArray | null => {
-    re.lastIndex = at;
-    const m = re.exec(line);
-    if (m) at = re.lastIndex;
-    return m;
-  };
-  const box = (): string | null => {
-    const id = take(ID)?.[0];
-    if (!id || line.startsWith("@", at)) return null;
-    const known = f.nodes.get(id);
-    const shape = SHAPES.find(([open]) => line.startsWith(open, at));
-    let node: FlowNode = known ?? { id, text: id, open: "", close: "", cls: "" };
-    if (shape) {
-      const [open, closes] = shape;
-      const from = at + open.length;
-      const inner = /^\s*"[^"]*"\s*/.exec(line.slice(from))?.[0];
-      const ends = closes
-        .map((c) => [line.indexOf(c, from + (inner?.length ?? 0)), c] as const)
-        .filter(([i]) => i >= 0);
-      const [end, close] = ends.sort((a, b) => a[0] - b[0])[0] ?? [-1, ""];
-      if (end < 0 || (inner && end !== from + inner.length)) return null;
-      node = { ...node, text: plain(line.slice(from, end)), open, close };
-      at = end + close.length;
-    }
-    const cls = take(/:::([\w-]+)/y)?.[1];
-    f.nodes.set(id, cls ? { ...node, cls } : node);
-    return id;
-  };
-  const boxes = (): string[] | null => {
-    const ids: string[] = [];
-    do {
-      skip();
-      const id = box();
-      if (id === null) return null;
-      ids.push(id);
-      skip();
-    } while (line[at] === "&" && ++at);
-    return ids;
-  };
-  let left = boxes();
-  if (!left) return false;
-  f.items.push({ k: "nodes", ids: left });
-  while (at < line.length && line[at] !== ";") {
-    let [link, text] = ["", ""];
-    for (const [re, start] of SAID) {
-      const m = take(re);
-      if (m) [link, text] = [start + m[2], plain(m[1])];
-    }
-    if (link === "") {
-      link = take(LINK)?.[0] ?? "";
-      if (link === "") return false;
-      skip();
-      text = plain(take(/\|([^|]*)\|/y)?.[1] ?? "");
-    }
-    const right = boxes();
-    if (!right) return false;
-    for (const from of left)
-      for (const to of right) f.items.push({ k: "edge", from, to, link, text });
-    left = right;
+class FlowWriter {
+  private readonly written = new Set<string>();
+  private readonly scopes: Set<string>[] = [new Set<string>()];
+  private readonly lines: string[];
+  private readonly flow: Flow;
+
+  constructor(flow: Flow) {
+    this.flow = flow;
+    this.lines = [flow.head];
   }
-  return line.slice(at + 1).trim() === "";
-}
 
-/** `f` as Mermaid's words: a box says its own where it comes first. */
-export function writeFlow(f: Flow): string {
-  const said = new Set<string>();
-  const scopes = [new Set<string>()];
-  const name = (id: string): string => {
-    scopes[scopes.length - 1].add(id);
-    const n = f.nodes.get(id);
-    if (!n || said.has(id)) return id;
-    said.add(id);
-    return id + (n.open ? n.open + quoted(n.text) + n.close : "") + (n.cls ? `:::${n.cls}` : "");
-  };
-  const out = [f.head];
-  for (const i of f.items) {
-    const pad = "  ".repeat(scopes.length - (i.k === "end" ? 1 : 0));
-    if (i.k === "sub") scopes.push(new Set());
-    if (i.k === "end") scopes.pop();
-    if (i.k === "nodes") {
-      // one that an arrow here names needs no line of its own
-      const here = scopes[scopes.length - 1];
-      const alone = i.ids.filter((id) => !f.subs.has(id) && !here.has(id) && !linked(f, i, id));
-      if (alone.length > 0) out.push(pad + alone.map(name).join(" & "));
-    } else if (i.k === "edge")
-      out.push(`${pad}${name(i.from)} ${i.link}${i.text && `|${quoted(i.text)}|`} ${name(i.to)}`);
-    else if (i.k === "style") out.push(`${pad}style ${i.ids.join(",")} ${i.css}`);
-    else if (i.k === "class") out.push(`${pad}class ${i.ids.join(",")} ${i.name}`);
-    else out.push(pad + i.line);
+  write(): string {
+    for (const [index, item] of this.flow.items.entries()) this.writeItem(item, index);
+    return `${this.lines.join("\n")}\n`;
   }
-  return `${out.join("\n")}\n`;
+
+  private writeItem(item: Item, index: number): void {
+    const indent = "  ".repeat(this.scopes.length - (item.k === "end" ? 1 : 0));
+    if (item.k === "sub") this.scopes.push(new Set());
+    if (item.k === "end") this.scopes.pop();
+    if (item.k === "nodes") this.writeLoneNodes(item, index, indent);
+    else if (item.k === "edge") this.writeEdge(item, indent);
+    else if (item.k === "style")
+      this.lines.push(`${indent}style ${item.ids.join(",")} ${item.css}`);
+    else if (item.k === "class")
+      this.lines.push(`${indent}class ${item.ids.join(",")} ${item.name}`);
+    else this.lines.push(indent + item.line);
+  }
+
+  private writeEdge(edge: FlowEdge, indent: string): void {
+    const label = edge.text && `|${quoted(edge.text)}|`;
+    const from = this.nameOf(edge.from);
+    this.lines.push(`${indent}${from} ${edge.link}${label} ${this.nameOf(edge.to)}`);
+  }
+
+  private writeLoneNodes(item: NodesItem, index: number, indent: string): void {
+    const here = this.scopes[this.scopes.length - 1];
+    const next = this.flow.items[index + 1];
+    const isNamedByNextArrow = (id: string): boolean =>
+      item.ids.length === 1 && next?.k === "edge" && next.from === id;
+    const alone = item.ids.filter(
+      (id) => !this.flow.subs.has(id) && !here.has(id) && !isNamedByNextArrow(id),
+    );
+    if (alone.length > 0) this.lines.push(indent + alone.map((id) => this.nameOf(id)).join(" & "));
+  }
+
+  private nameOf(id: string): string {
+    this.scopes[this.scopes.length - 1].add(id);
+    const node = this.flow.nodes.get(id);
+    if (!node || this.written.has(id)) return id;
+    this.written.add(id);
+    const shape = node.open ? node.open + quoted(node.text) + node.close : "";
+    return id + shape + (node.cls ? `:::${node.cls}` : "");
+  }
 }
 
-/** Whether the line after `item` is an arrow that starts at `id`, so that the order of the boxes stays. */
-function linked(f: Flow, item: Item, id: string): boolean {
-  const next = f.items[f.items.indexOf(item) + 1];
-  return item.k === "nodes" && item.ids.length === 1 && next?.k === "edge" && next.from === id;
+export function writeFlow(flow: Flow): string {
+  return new FlowWriter(flow).write();
 }
 
-export const edgesOf = (f: Flow): FlowEdge[] => f.items.filter((i) => i.k === "edge");
+export const edgesOf = (flow: Flow): FlowEdge[] => flow.items.filter((item) => item.k === "edge");
 
-/** Which arrow of `f` each arrow of the drawing is, by the name Mermaid gives it (`L_<from>_<to>_<n>`, n growing); -1: none. */
-export function edgeAt(f: Flow, names: readonly string[]): number[] {
-  const edges = edgesOf(f);
-  const n = (s: string) => Number(/\d+$/.exec(s)?.[0] ?? 0);
+const serialOf = (drawnName: string): number => Number(/\d+$/.exec(drawnName)?.[0] ?? 0);
+const endsOf = (drawnName: string): string => drawnName.replace(/_\d+$/, "");
+
+export function edgeAt(flow: Flow, names: readonly string[]): number[] {
+  const edges = edgesOf(flow);
   return names.map((name) => {
-    const of = name.replace(/_\d+$/, "");
-    const twins = names.filter((o) => o.replace(/_\d+$/, "") === of).sort((a, b) => n(a) - n(b));
-    const mine = edges.flatMap((e, i) => (`L_${e.from}_${e.to}` === of ? [i] : []));
-    return mine[twins.indexOf(name)] ?? -1;
+    const ends = endsOf(name);
+    const twins = names
+      .filter((other) => endsOf(other) === ends)
+      .sort((first, second) => serialOf(first) - serialOf(second));
+    const matching = edges.flatMap((edge, index) =>
+      `L_${edge.from}_${edge.to}` === ends ? [index] : [],
+    );
+    return matching[twins.indexOf(name)] ?? -1;
   });
 }
 
 const FILL = /(^|,)\s*fill:\s*([^,;]+)/;
-/** The colour of a box that has one of its own. */
-export const fillOf = (f: Flow, id: string): string | null =>
-  f.items.reduce<string | null>(
-    (c, i) => (i.k === "style" && i.ids.includes(id) ? (FILL.exec(i.css)?.[2].trim() ?? c) : c),
+
+export const fillOf = (flow: Flow, id: string): string | null =>
+  flow.items.reduce<string | null>(
+    (colour, item) =>
+      item.k === "style" && item.ids.includes(id)
+        ? (FILL.exec(item.css)?.[2].trim() ?? colour)
+        : colour,
     null,
   );
 
-export function filled(f: Flow, id: string, colour: string): Flow {
-  // a line for several boxes stays theirs
-  const at = f.items.findLastIndex((i) => i.k === "style" && i.ids.length === 1 && i.ids[0] === id);
-  const now = f.items[at];
-  const css = now?.k === "style" ? now.css.replace(FILL, "").replace(/^,/, "") : "";
+export function filled(flow: Flow, id: string, colour: string): Flow {
+  const index = flow.items.findLastIndex(
+    (candidate) => candidate.k === "style" && candidate.ids.length === 1 && candidate.ids[0] === id,
+  );
+  const current = flow.items[index];
+  const kept = current?.k === "style" ? current.css.replace(FILL, "").replace(/^,/, "") : "";
   const item: Item = {
     k: "style",
     ids: [id],
-    css: [`fill:${colour}`, css].filter(Boolean).join(","),
+    css: [`fill:${colour}`, kept].filter(Boolean).join(","),
   };
-  return { ...f, items: at < 0 ? [...f.items, item] : f.items.with(at, item) };
+  return { ...flow, items: index < 0 ? [...flow.items, item] : flow.items.with(index, item) };
 }
 
-export function named(f: Flow, id: string, text: string): Flow {
-  const n = f.nodes.get(id);
-  if (!n) return f;
-  const shape = n.open ? {} : { open: "[", close: "]" };
-  return { ...f, nodes: new Map(f.nodes).set(id, { ...n, ...shape, text }) };
+export function named(flow: Flow, id: string, text: string): Flow {
+  const node = flow.nodes.get(id);
+  if (!node) return flow;
+  const shape = node.open ? {} : { open: "[", close: "]" };
+  return { ...flow, nodes: new Map(flow.nodes).set(id, { ...node, ...shape, text }) };
 }
 
-/** A new box, after `from` or (null) by itself -> with its name. */
-export function added(f: Flow, from: string | null, text: string): { flow: Flow; id: string } {
-  let n = 1;
-  while (f.nodes.has(`n${n}`) || f.subs.has(`n${n}`)) n++;
-  const id = `n${n}`;
-  const nodes = new Map(f.nodes).set(id, { id, text, open: "[", close: "]", cls: "" });
-  const flow = { ...f, nodes, items: [...f.items, { k: "nodes" as const, ids: [id] }] };
-  return { id, flow: from === null ? flow : joined({ ...f, nodes }, from, id) };
+export function added(flow: Flow, from: string | null, text: string): { flow: Flow; id: string } {
+  let serial = 1;
+  while (flow.nodes.has(`n${serial}`) || flow.subs.has(`n${serial}`)) serial++;
+  const id = `n${serial}`;
+  const nodes = new Map(flow.nodes).set(id, { id, text, open: "[", close: "]", cls: "" });
+  const grown = { ...flow, nodes, items: [...flow.items, { k: "nodes" as const, ids: [id] }] };
+  return { id, flow: from === null ? grown : joined({ ...flow, nodes }, from, id) };
 }
 
-export const joined = (f: Flow, from: string, to: string): Flow => ({
-  ...f,
-  items: [...f.items, { k: "edge", from, to, link: "-->", text: "" }],
+export const joined = (flow: Flow, from: string, to: string): Flow => ({
+  ...flow,
+  items: [...flow.items, { k: "edge", from, to, link: "-->", text: "" }],
 });
 
-/** The arrow `at` changed; null: gone, its boxes stay. */
-export function rewired(f: Flow, at: number, to: Partial<Omit<FlowEdge, "k">> | null): Flow {
-  const e = edgesOf(f)[at];
-  if (!e) return f;
-  const stay = [e.from, e.to].filter((id) => !f.subs.has(id));
+export function rewired(
+  flow: Flow,
+  edgeIndex: number,
+  change: Partial<Omit<FlowEdge, "k">> | null,
+): Flow {
+  const edge = edgesOf(flow)[edgeIndex];
+  if (!edge) return flow;
+  const replacement = (): Item[] => {
+    if (change) return [{ ...edge, ...change }];
+    return [edge.from, edge.to]
+      .filter((id) => !flow.subs.has(id))
+      .map((id) => ({ k: "nodes", ids: [id] }));
+  };
   return {
-    ...f,
-    items: f.items.flatMap((i): Item[] =>
-      i !== e ? [i] : to ? [{ ...e, ...to }] : stay.map((id) => ({ k: "nodes", ids: [id] })),
-    ),
+    ...flow,
+    items: flow.items.flatMap((item): Item[] => (item === edge ? replacement() : [item])),
   };
 }
 
-/** `f` without the box `id` and its arrows. */
-export function without(f: Flow, id: string): Flow {
-  const nodes = new Map(f.nodes);
+function withoutNode(item: Item, id: string, subs: ReadonlySet<string>): Item[] {
+  if (item.k === "edge") {
+    if (item.from !== id && item.to !== id) return [item];
+    const other = item.from === id ? item.to : item.from;
+    return other === id || subs.has(other) ? [] : [{ k: "nodes", ids: [other] }];
+  }
+  if (item.k !== "nodes" && item.k !== "style" && item.k !== "class") return [item];
+  const ids = item.ids.filter((other) => other !== id);
+  return ids.length > 0 ? [{ ...item, ids }] : [];
+}
+
+export function without(flow: Flow, id: string): Flow {
+  const nodes = new Map(flow.nodes);
   nodes.delete(id);
-  return {
-    ...f,
-    nodes,
-    items: f.items.flatMap((i): Item[] => {
-      if (i.k === "edge") {
-        if (i.from !== id && i.to !== id) return [i];
-        const other = i.from === id ? i.to : i.from;
-        return other === id || f.subs.has(other) ? [] : [{ k: "nodes", ids: [other] }];
-      }
-      if (i.k !== "nodes" && i.k !== "style" && i.k !== "class") return [i];
-      const ids = i.ids.filter((x) => x !== id);
-      return ids.length > 0 ? [{ ...i, ids }] : [];
-    }),
-  };
+  return { ...flow, nodes, items: flow.items.flatMap((item) => withoutNode(item, id, flow.subs)) };
 }

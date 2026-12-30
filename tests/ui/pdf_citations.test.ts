@@ -8,31 +8,32 @@ import {
 } from "../../ui/src/markdown.ts";
 import { withPages } from "../../ui/src/pdf_citations.ts";
 
-/** The pages a text names, as [what is clicked, page, the words quoted nearest]. */
-function pages(md: string, last = 15): [string, number, string | undefined][] {
-  const of = (ns: Inline[]): [string, number, string | undefined][] =>
-    ns.flatMap((n) =>
-      n.t === "page"
-        ? [[n.v, n.page, n.near[0]] as [string, number, string | undefined]]
-        : "c" in n
-          ? of(n.c)
-          : [],
-    );
-  const inBlocks = (bs: MarkdownBlock[]): [string, number, string | undefined][] =>
-    bs.flatMap((b) =>
-      b.t === "p" || b.t === "heading"
-        ? of(b.c)
-        : b.t === "list"
-          ? b.items.flatMap((i) => [...of(i.c), ...inBlocks(i.blocks)])
-          : b.t === "quote"
-            ? inBlocks(b.blocks)
-            : b.t === "table"
-              ? b.rows.flat().flatMap(of)
-              : [],
-    );
-  return inBlocks(withPages(parseMarkdown(md), last));
+type Mention = { clicked: string; page: number; near: string | undefined };
+
+function mentionsIn(nodes: Inline[]): Mention[] {
+  return nodes.flatMap((node): Mention[] => {
+    if (node.t === "page") return [{ clicked: node.v, page: node.page, near: node.near[0] }];
+    return "c" in node ? mentionsIn(node.c) : [];
+  });
 }
-const named = (md: string) => pages(md).map(([v, n]) => [v, n]);
+
+function mentionsOfBlock(block: MarkdownBlock): Mention[] {
+  if (block.t === "p" || block.t === "heading") return mentionsIn(block.c);
+  if (block.t === "quote") return block.blocks.flatMap(mentionsOfBlock);
+  if (block.t === "table") return block.rows.flat().flatMap(mentionsIn);
+  if (block.t !== "list") return [];
+  return block.items.flatMap((item) => [
+    ...mentionsIn(item.c),
+    ...item.blocks.flatMap(mentionsOfBlock),
+  ]);
+}
+
+const pages = (markdown: string, last = 15): [string, number, string | undefined][] =>
+  withPages(parseMarkdown(markdown), last)
+    .flatMap(mentionsOfBlock)
+    .map(({ clicked, page, near }) => [clicked, page, near]);
+const named = (markdown: string): [string, number][] =>
+  pages(markdown).map(([clicked, page]) => [clicked, page]);
 
 test("test_the_pages_an_answer_names_can_be_clicked_whatever_way_they_are_written", () => {
   assert.deepEqual(named("See page 5, section 3.2, and Page 7."), [
@@ -62,7 +63,6 @@ test("test_the_pages_an_answer_names_can_be_clicked_whatever_way_they_are_writte
       ["page 5", 5],
     ],
   );
-  // no page, no page of this PDF, or not the answer's own words
   for (const other of [
     "homepage 5",
     "page 16",
@@ -73,10 +73,13 @@ test("test_the_pages_an_answer_names_can_be_clicked_whatever_way_they_are_writte
     "[page 5](https://a.example)",
   ])
     assert.deepEqual(named(other), [], other);
-  // the words stay as they were
   const text = "So **page 5**, then pages 6 and 7 end.";
-  const [p] = withPages(parseMarkdown(text), 15);
-  assert.equal(p.t === "p" && inlineText(p.c), "So page 5, then pages 6 and 7 end.");
+  const [paragraph] = withPages(parseMarkdown(text), 15);
+  assert.equal(
+    paragraph.t === "p" && inlineText(paragraph.c),
+    "So page 5, then pages 6 and 7 end.",
+    "the words stay as they were",
+  );
 });
 
 test("test_a_page_leads_to_the_words_quoted_nearest_to_it", () => {
@@ -96,5 +99,5 @@ test("test_a_page_leads_to_the_words_quoted_nearest_to_it", () => {
       [2, "the second"],
     ],
   );
-  assert.equal(pages('A "quote".\n\nThen page 4.')[0][2], undefined); // another paragraph's
+  assert.equal(pages('A "quote".\n\nThen page 4.')[0][2], undefined, "another paragraph's");
 });

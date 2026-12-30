@@ -1,12 +1,5 @@
-// What a page of a PDF is made of, read from where its words and drawings are: paragraphs, headings, formulas, figures and
-// tables with their captions. Pure, node checks it (tests/ui/pdf_layout.test.ts). Boxes are in points, from the top left.
-
 export type Box = { x: number; y: number; w: number; h: number };
-/** A run of words. `size`: its letters' height; `flat`: it is written from left to right; `font`: pdf.js's name for its font. */
 export type Piece = Box & { text: string; size: number; flat: boolean; font?: string };
-/** Something on a page that can be pointed at. `label`: how the document calls it ("Figure 1"), else ""; `drawn`: it is a
- *  figure, a table or a picture, whose words alone do not say what it shows; `caption`: where the words under or over it are;
- *  `formula`: it is one, named by its number. */
 export type Part = Box & {
   text: string;
   label: string;
@@ -15,403 +8,704 @@ export type Part = Box & {
   formula?: boolean;
 };
 
-/** A text run as pdf.js gives it (`getTextContent`). */
 export type PdfTextRun = {
   str: string;
   transform: readonly number[];
   width: number;
   fontName?: string;
 };
-/** What a page draws, step by step, as pdf.js gives it (`getOperatorList`): the step's name and its arguments. */
 export type PdfOperator = { name: string; args: unknown };
 
 type Matrix = readonly number[];
-const times = (a: Matrix, b: Matrix): Matrix => [
-  a[0] * b[0] + a[2] * b[1],
-  a[1] * b[0] + a[3] * b[1],
-  a[0] * b[2] + a[2] * b[3],
-  a[1] * b[2] + a[3] * b[3],
-  a[0] * b[4] + a[2] * b[5] + a[4],
-  a[1] * b[4] + a[3] * b[5] + a[5],
+type Point = { x: number; y: number };
+type Corners = { from: Point; to: Point };
+
+const times = (outer: Matrix, inner: Matrix): Matrix => [
+  outer[0] * inner[0] + outer[2] * inner[1],
+  outer[1] * inner[0] + outer[3] * inner[1],
+  outer[0] * inner[2] + outer[2] * inner[3],
+  outer[1] * inner[2] + outer[3] * inner[3],
+  outer[0] * inner[4] + outer[2] * inner[5] + outer[4],
+  outer[1] * inner[4] + outer[3] * inner[5] + outer[5],
 ];
 
-const right = (b: Box) => b.x + b.w;
-const foot = (b: Box) => b.y + b.h;
-const shared = (a0: number, a1: number, b0: number, b1: number) =>
-  Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
-/** How far `a` and `b` lie side by side, and one above the other. */
-const across = (a: Box, b: Box) => shared(a.x, right(a), b.x, right(b));
-const down = (a: Box, b: Box) => shared(a.y, foot(a), b.y, foot(b));
+export const rightOf = (box: Box): number => box.x + box.w;
+export const bottomOf = (box: Box): number => box.y + box.h;
+export const holdsPoint = (box: Box, x: number, y: number, margin: number = 0): boolean =>
+  x >= box.x - margin &&
+  x <= rightOf(box) + margin &&
+  y >= box.y - margin &&
+  y <= bottomOf(box) + margin;
+
+type Range = { from: number; to: number };
+const overlapLength = (first: Range, second: Range): number =>
+  Math.max(0, Math.min(first.to, second.to) - Math.max(first.from, second.from));
+const sharedWidth = (first: Box, second: Box): number =>
+  overlapLength({ from: first.x, to: rightOf(first) }, { from: second.x, to: rightOf(second) });
+const sharedHeight = (first: Box, second: Box): number =>
+  overlapLength({ from: first.y, to: bottomOf(first) }, { from: second.y, to: bottomOf(second) });
 
 export function union(boxes: readonly Box[]): Box {
-  const x = Math.min(...boxes.map((b) => b.x));
-  const y = Math.min(...boxes.map((b) => b.y));
-  return { x, y, w: Math.max(...boxes.map(right)) - x, h: Math.max(...boxes.map(foot)) - y };
+  const x = Math.min(...boxes.map((box) => box.x));
+  const y = Math.min(...boxes.map((box) => box.y));
+  return {
+    x,
+    y,
+    w: Math.max(...boxes.map(rightOf)) - x,
+    h: Math.max(...boxes.map(bottomOf)) - y,
+  };
 }
 
-const around = (points: readonly (readonly [number, number])[]): Box => {
-  const xs = points.map((p) => p[0]);
-  const ys = points.map((p) => p[1]);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-};
+const boxAround = (points: readonly Point[]): Box =>
+  union(points.map((point) => ({ ...point, w: 0, h: 0 })));
 
-/** The page's words where they stand. `view`: the page's own transform to points from its top left. */
-export function piecesOf(runs: readonly PdfTextRun[], view: Matrix): Piece[] {
-  return runs.flatMap((r) => {
-    if (r.str.trim() === "") return [];
-    const m = times(view, r.transform);
-    const size = Math.hypot(m[2], m[3]);
-    const along = Math.hypot(m[0], m[1]);
-    if (!(size > 0) || !(along > 0)) return [];
-    const [dx, dy] = [(m[0] / along) * r.width, (m[1] / along) * r.width];
-    const at = (up: number, end: 0 | 1) =>
-      [m[4] + m[2] * up + dx * end, m[5] + m[3] * up + dy * end] as const;
-    const box = around([at(-0.22, 0), at(-0.22, 1), at(0.78, 0), at(0.78, 1)]);
-    const flat = m[0] > 0 && Math.abs(m[1]) < 0.02 * along;
-    return [{ ...box, text: r.str, size, flat, font: r.fontName }];
+const DESCENT_SHARE = -0.22;
+const ASCENT_SHARE = 0.78;
+const LEVEL_SLOPE_LIMIT = 0.02;
+
+function pieceOf(run: PdfTextRun, view: Matrix): Piece | null {
+  if (run.str.trim() === "") return null;
+  const matrix = times(view, run.transform);
+  const size = Math.hypot(matrix[2], matrix[3]);
+  const along = Math.hypot(matrix[0], matrix[1]);
+  if (!(size > 0) || !(along > 0)) return null;
+  const stepX = (matrix[0] / along) * run.width;
+  const stepY = (matrix[1] / along) * run.width;
+  const corner = (up: number, end: 0 | 1): Point => ({
+    x: matrix[4] + matrix[2] * up + stepX * end,
+    y: matrix[5] + matrix[3] * up + stepY * end,
   });
+  const box = boxAround([
+    corner(DESCENT_SHARE, 0),
+    corner(DESCENT_SHARE, 1),
+    corner(ASCENT_SHARE, 0),
+    corner(ASCENT_SHARE, 1),
+  ]);
+  const flat = matrix[0] > 0 && Math.abs(matrix[1]) < LEVEL_SLOPE_LIMIT * along;
+  return { ...box, text: run.str, size, flat, font: run.fontName };
 }
 
-/** Boxes that touch, or nearly (`gap`), as one. */
+export function piecesOf(runs: readonly PdfTextRun[], view: Matrix): Piece[] {
+  return runs.flatMap((run) => pieceOf(run, view) ?? []);
+}
+
+const areNear = (first: Box, second: Box, gap: number): boolean =>
+  first.x < rightOf(second) + gap &&
+  rightOf(first) > second.x - gap &&
+  first.y < bottomOf(second) + gap &&
+  bottomOf(first) > second.y - gap;
+
 function clustered(boxes: readonly Box[], gap: number): Box[] {
-  let out: Box[] = [];
-  for (const b of boxes) {
-    let all = b;
+  let clusters: Box[] = [];
+  for (const box of boxes) {
+    let grown = box;
     for (;;) {
-      const near = out.filter(
-        (o) =>
-          o.x < right(all) + gap &&
-          right(o) > all.x - gap &&
-          o.y < foot(all) + gap &&
-          foot(o) > all.y - gap,
-      );
+      const near = clusters.filter((cluster) => areNear(cluster, grown, gap));
       if (near.length === 0) break;
-      out = out.filter((o) => !near.includes(o));
-      all = union([all, ...near]);
+      clusters = clusters.filter((cluster) => !near.includes(cluster));
+      grown = union([grown, ...near]);
     }
-    out.push(all);
+    clusters.push(grown);
   }
-  return out;
+  return clusters;
 }
 
-const NUMBERS = (v: unknown): v is ArrayLike<number> =>
-  typeof v === "object" && v !== null && typeof (v as ArrayLike<number>)[0] === "number";
+const startsWithNumber = (value: unknown): value is ArrayLike<number> =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as ArrayLike<number>)[0] === "number";
 
-/** Where the page draws: its pictures and lines, those that touch as one. A drawing as large as the page is its paper. */
+const PAPER_AREA_SHARE = 0.8;
+const DRAWING_JOIN_GAP_PT = 3;
+
+class DrawingCollector {
+  readonly boxes: Box[] = [];
+  private matrix: Matrix;
+  private readonly saved: Matrix[] = [];
+  private readonly page: Box;
+  private readonly noPaint: number;
+
+  constructor(view: Matrix, page: Box, noPaint: number) {
+    this.matrix = view;
+    this.page = page;
+    this.noPaint = noPaint;
+  }
+
+  take({ name, args }: PdfOperator): void {
+    const values: unknown[] = Array.isArray(args) ? args : [];
+    if (name === "save") this.saved.push(this.matrix);
+    else if (name === "restore" || name === "paintFormXObjectEnd") this.restore();
+    else if (name === "transform") this.transform(values);
+    else if (name === "paintFormXObjectBegin") this.beginForm(values[0]);
+    else if (name === "constructPath") this.takePath(values);
+    else if (/^paint.*(Image|Mask)/.test(name))
+      this.add({ from: { x: 0, y: 0 }, to: { x: 1, y: 1 } });
+  }
+
+  private restore(): void {
+    this.matrix = this.saved.pop() ?? this.matrix;
+  }
+
+  private transform(values: unknown): void {
+    if (startsWithNumber(values)) this.matrix = times(this.matrix, Array.from(values));
+  }
+
+  private beginForm(formMatrix: unknown): void {
+    this.saved.push(this.matrix);
+    this.transform(formMatrix);
+  }
+
+  private takePath(values: unknown[]): void {
+    const [paint, , bounds] = values;
+    if (paint === this.noPaint || !startsWithNumber(bounds)) return;
+    this.add({ from: { x: bounds[0], y: bounds[1] }, to: { x: bounds[2], y: bounds[3] } });
+  }
+
+  private placed({ x, y }: Point): Point {
+    const [scaleX, skewY, skewX, scaleY, offsetX, offsetY] = this.matrix;
+    return {
+      x: scaleX * x + skewX * y + offsetX,
+      y: skewY * x + scaleY * y + offsetY,
+    };
+  }
+
+  private add({ from: start, to: end }: Corners): void {
+    const drawn = boxAround([
+      this.placed(start),
+      this.placed({ x: end.x, y: start.y }),
+      this.placed({ x: start.x, y: end.y }),
+      this.placed(end),
+    ]);
+    const x = Math.max(drawn.x, this.page.x);
+    const y = Math.max(drawn.y, this.page.y);
+    const width = Math.min(rightOf(drawn), this.page.w) - x;
+    const height = Math.min(bottomOf(drawn), this.page.h) - y;
+    const isPaper = width * height >= PAPER_AREA_SHARE * this.page.w * this.page.h;
+    if (width >= 0 && height >= 0 && !isPaper) this.boxes.push({ x, y, w: width, h: height });
+  }
+}
+
 export function drawingsOf(
   steps: readonly PdfOperator[],
   view: Matrix,
   page: Box,
   noPaint: number,
 ): Box[] {
-  const out: Box[] = [];
-  let m: Matrix = view;
-  const kept: Matrix[] = [];
-  const add = (x0: number, y0: number, x1: number, y1: number) => {
-    const at = (x: number, y: number) =>
-      [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]] as const;
-    const b = around([at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1)]);
-    const x = Math.max(b.x, page.x);
-    const y = Math.max(b.y, page.y);
-    const cut = { x, y, w: Math.min(right(b), page.w) - x, h: Math.min(foot(b), page.h) - y };
-    if (cut.w >= 0 && cut.h >= 0 && cut.w * cut.h < 0.8 * page.w * page.h) out.push(cut);
-  };
-  for (const { name, args } of steps) {
-    const a = Array.isArray(args) ? args : [];
-    if (name === "save") kept.push(m);
-    else if (name === "restore") m = kept.pop() ?? m;
-    else if (name === "transform" && NUMBERS(a)) m = times(m, a as unknown as number[]);
-    else if (name === "paintFormXObjectBegin") {
-      kept.push(m);
-      if (NUMBERS(a[0])) m = times(m, Array.from(a[0]));
-    } else if (name === "paintFormXObjectEnd") m = kept.pop() ?? m;
-    else if (name === "constructPath") {
-      const box = a[2];
-      if (a[0] !== noPaint && NUMBERS(box)) add(box[0], box[1], box[2], box[3]);
-    } else if (/^paint.*(Image|Mask)/.test(name)) add(0, 0, 1, 1);
-  }
-  return clustered(out, 3);
+  const collector = new DrawingCollector(view, page, noPaint);
+  for (const step of steps) collector.take(step);
+  return clustered(collector.boxes, DRAWING_JOIN_GAP_PT);
 }
 
 type Line = Box & { text: string; size: number };
 type Block = { lines: Line[]; box: Box; size: number; text: string; number?: string };
 
-const median = (all: readonly number[], none: number): number =>
-  all.length === 0 ? none : all.toSorted((a, b) => a - b)[Math.floor(all.length / 2)];
+const median = (values: readonly number[], whenEmpty: number): number =>
+  values.length === 0
+    ? whenEmpty
+    : values.toSorted((first, second) => first - second)[Math.floor(values.length / 2)];
 
-/** The runs that stand on one line with no gap as wide as a column's between them. */
+const WORD_GAP_MAX_SHARE = 1.2;
+const OVERLAP_BACK_MAX_SHARE = 2;
+const SAME_LINE_HEIGHT_SHARE = 0.45;
+const SPACE_GAP_SHARE = 0.12;
+const SIGN_MAX_LENGTH = 2;
+
+function lineFor(lines: readonly Line[], piece: Piece): Line | null {
+  let best: Line | null = null;
+  let bestShare = 0;
+  for (const line of lines) {
+    const gap = piece.x - rightOf(line);
+    const tooFar = gap > WORD_GAP_MAX_SHARE * Math.max(piece.size, line.size);
+    if (tooFar || gap < -OVERLAP_BACK_MAX_SHARE * piece.size) continue;
+    const share = sharedHeight(piece, line) / Math.min(piece.h, line.h);
+    if (share > SAME_LINE_HEIGHT_SHARE && share > bestShare) {
+      best = line;
+      bestShare = share;
+    }
+  }
+  return best;
+}
+
+function appendToLine(line: Line, piece: Piece): void {
+  const apart = piece.x - rightOf(line) > SPACE_GAP_SHARE * piece.size && !/\s$/.test(line.text);
+  line.text += (apart && !/^\s/.test(piece.text) ? " " : "") + piece.text;
+  if (piece.size > line.size) {
+    line.y = piece.y;
+    line.h = piece.h;
+    line.size = piece.size;
+  }
+  line.w = Math.max(rightOf(line), rightOf(piece)) - line.x;
+}
+
+function mergeSigns(lines: readonly Line[]): Line[] {
+  const signs = new Set(lines.filter((line) => line.text.trim().length <= SIGN_MAX_LENGTH));
+  return lines.filter((sign) => {
+    if (!signs.has(sign)) return true;
+    const host = lines.find(
+      (line) =>
+        !signs.has(line) &&
+        sharedWidth(sign, line) > 0.9 * sign.w &&
+        sharedHeight(sign, line) > 0.1 * sign.h,
+    );
+    if (host) host.text += sign.text;
+    return !host;
+  });
+}
+
 function textLinesOf(pieces: readonly Piece[]): Line[] {
   const lines: Line[] = [];
-  for (const p of pieces.toSorted((a, b) => a.x - b.x)) {
-    let best: Line | null = null;
-    let most = 0;
-    for (const l of lines) {
-      const gap = p.x - right(l);
-      if (gap > 1.2 * Math.max(p.size, l.size) || gap < -2 * p.size) continue;
-      const over = down(p, l) / Math.min(p.h, l.h);
-      if (over > 0.45 && over > most) [best, most] = [l, over];
-    }
-    if (!best) {
-      lines.push({ x: p.x, y: p.y, w: p.w, h: p.h, text: p.text, size: p.size });
-      continue;
-    }
-    const apart = p.x - right(best) > 0.12 * p.size && !/\s$/.test(best.text);
-    best.text += (apart && !/^\s/.test(p.text) ? " " : "") + p.text;
-    if (p.size > best.size) {
-      // the largest letters say where the line is: what is raised or lowered beside them does not
-      best.y = p.y;
-      best.h = p.h;
-      best.size = p.size;
-    }
-    best.w = Math.max(right(best), right(p)) - best.x;
+  for (const piece of pieces.toSorted((first, second) => first.x - second.x)) {
+    const line = lineFor(lines, piece);
+    if (line) appendToLine(line, piece);
+    else
+      lines.push({
+        x: piece.x,
+        y: piece.y,
+        w: piece.w,
+        h: piece.h,
+        text: piece.text,
+        size: piece.size,
+      });
   }
-  // a root or a sum sign hangs between two lines: it is no line of its own
-  const signs = lines.filter((l) => l.text.trim().length < 3);
-  return lines.filter((l) => {
-    if (!signs.includes(l)) return true;
-    const in_ = lines.find(
-      (o) => !signs.includes(o) && across(l, o) > 0.9 * l.w && down(l, o) > 0.1 * l.h,
-    );
-    if (in_) in_.text += l.text;
-    return !in_;
-  });
+  return mergeSigns(lines);
 }
 
 const blockOf = (lines: Line[]): Block => ({
   lines,
   box: union(lines),
   size: median(
-    lines.map((l) => l.size),
+    lines.map((line) => line.size),
     0,
   ),
   text: lines
-    .map((l) => l.text.trim())
+    .map((line) => line.text.trim())
     .join("\n")
-    .replace(/(\p{Ll})-\n(?=\p{Ll})/gu, "$1") // a word cut at the end of a line
+    .replace(/(\p{Ll})-\n(?=\p{Ll})/gu, "$1")
     .replaceAll("\n", " "),
 });
 
-const NAME =
+const CAPTION_NAME =
   /^(fig(?:ure|\.)?|table|tab\.|algorithm|listing|scheme|chart|hình|bảng|biểu đồ|sơ đồ)\s*([A-Z]?\d+(?:[.-]\d+)*[a-z]?)(?!\w)/iu;
-const TITLE = /^\s*(?:[.:|(–—-]|\p{Lu}|$)/u; // what follows the name in a caption; "Figure 1 shows" is a sentence
-const TABLE = /^(tab|bảng|algorithm|listing)/i; // its caption may stand above it
+const AFTER_CAPTION_NAME = /^\s*(?:[.:|(–—-]|\p{Lu}|$)/u;
+const CAPTION_MAY_BE_ABOVE = /^(tab|bảng|algorithm|listing)/i;
 const SECTION = /^(\d+(\.\d+)*|[A-Z](\.\d+)+)\.?\s+\p{Lu}/u;
-const EQUATION = /^\(\s*([A-Z]?\d+(?:\.\d+)*[a-z]?)\s*\)$/;
+const EQUATION_NUMBER = /^\(\s*([A-Z]?\d+(?:\.\d+)*[a-z]?)\s*\)$/;
 const MATHS = /[=<>≤≥≈∈∑∏∫√±∝]/;
 
-/** "Figure 1", when the words are its caption; else "". */
-const named = (text: string): string => {
-  const m = NAME.exec(text);
-  if (!m || !TITLE.test(text.slice(m[0].length))) return "";
-  const word = m[1].replace(/^fig\.?$/i, "Figure").replace(/^tab\.$/i, "Table");
-  return `${word[0].toUpperCase()}${word.slice(1).toLowerCase()} ${m[2]}`;
+const captionLabelOf = (text: string): string => {
+  const match = CAPTION_NAME.exec(text);
+  if (!match || !AFTER_CAPTION_NAME.test(text.slice(match[0].length))) return "";
+  const word = match[1].replace(/^fig\.?$/i, "Figure").replace(/^tab\.$/i, "Table");
+  return `${word[0].toUpperCase()}${word.slice(1).toLowerCase()} ${match[2]}`;
 };
 
-/** Lines that follow each other as a paragraph's do: a wider gap, other letters or an indent begin another. */
-function blocksOf(lines: readonly Line[]): Block[] {
-  const sorted = lines.toSorted((a, b) => a.y - b.y || a.x - b.x);
-  const fits = (l: Line, above: Line) =>
-    across(l, above) > 0.5 * Math.min(l.w, above.w) &&
-    Math.abs(l.size - above.size) < 0.12 * Math.max(l.size, above.size);
+const FITS_WIDTH_SHARE = 0.5;
+const FITS_SIZE_SHARE = 0.12;
+const DEFAULT_LINE_GAP_SHARE = 0.2;
+const PARAGRAPH_GAP_MAX_SHARE = 1.5;
+const EXTRA_GAP_SHARE = 0.35;
+const OVERLAP_GAP_SHARE = -0.5;
+const INDENT_SHARE = 0.7;
+const SHORT_LINE_SHARE = 2;
+const ALIGNED_SHARE = 0.1;
+const LABEL_BLOCK_MAX_CHARACTERS = 40;
+
+const continues = (line: Line, above: Line): boolean =>
+  sharedWidth(line, above) > FITS_WIDTH_SHARE * Math.min(line.w, above.w) &&
+  Math.abs(line.size - above.size) < FITS_SIZE_SHARE * Math.max(line.size, above.size);
+
+function usualGapOf(sorted: readonly Line[]): number {
   const gaps: number[] = [];
-  sorted.forEach((l, i) => {
-    const next = sorted.slice(i + 1).find((n) => n.y > l.y + 0.5 * l.h && across(n, l) > 0);
-    if (next && fits(next, l) && next.y - foot(l) < 1.5 * l.size)
-      gaps.push((next.y - foot(l)) / l.size);
+  sorted.forEach((line, i) => {
+    const next = sorted.find(
+      (other, j) => j > i && other.y > line.y + 0.5 * line.h && sharedWidth(other, line) > 0,
+    );
+    if (!next || !continues(next, line)) return;
+    const gap = next.y - bottomOf(line);
+    if (gap < PARAGRAPH_GAP_MAX_SHARE * line.size) gaps.push(gap / line.size);
   });
-  const usual = median(gaps, 0.2);
-  const blocks: Line[][] = [];
-  for (const l of sorted) {
-    const at = blocks.findLast((b) => {
-      const last = b[b.length - 1];
-      const gap = (l.y - foot(last)) / l.size;
-      if (gap > usual + 0.35 || gap < -0.5 || !fits(l, last)) return false;
-      const shift = (l.x - last.x) / l.size;
-      const short = right(last) < Math.max(...b.map(right), right(l)) - 2 * l.size;
-      if (shift > 0.7 && (b.length > 1 || short))
-        return Math.abs(l.x - b[0].x) < 0.1 * l.size && b.length === 1;
-      return !(shift < -0.7 && b.length > 1);
-    });
-    // the last words in a figure are no part of the caption under it
-    const labels = at && named(l.text) !== "" && at.reduce((n, o) => n + o.text.length, 0) < 40;
-    if (at && !labels) at.push(l);
-    else blocks.push([l]);
-  }
-  return blocks.map(blockOf);
+  return median(gaps, DEFAULT_LINE_GAP_SHARE);
 }
 
-/** Everything on the page that can be pointed at, the smallest first where two overlap. */
-export function partsOf(pieces: readonly Piece[], drawings: readonly Box[], page: Box): Part[] {
-  const flat = pieces.filter((p) => p.flat);
-  const letters = new Map<number, number>();
-  for (const p of flat) {
-    const size = Math.round(p.size * 2) / 2;
-    letters.set(size, (letters.get(size) ?? 0) + p.text.length);
-  }
-  const usual = [...letters].reduce((a, b) => (b[1] > a[1] ? b : a), [10, 0])[0];
-  let blocks = blocksOf(textLinesOf(flat));
-  const near = (b: Block) => Math.abs(b.size - usual) < 0.15 * usual;
-  const prose = (b: Block) => {
-    const each = b.text.length / b.lines.length;
-    const left = median(
-      b.lines.map((l) => l.x),
-      0,
-    );
-    // the cells of a column are centred: they start anywhere
-    if (b.lines.filter((l) => Math.abs(l.x - left) < l.size).length < 0.6 * b.lines.length)
-      return false;
-    return near(b) && b.text.length > 60 && each > 28 && /\p{Ll}{3}/u.test(b.text);
-  };
-  const heading = (b: Block) =>
-    b.lines.length < 4 &&
-    b.box.x < page.w * 0.7 &&
-    (SECTION.test(b.text) || b.size > usual * 1.15) &&
-    b.text.length < 160;
-  const within = (b: Box, all: Box) =>
-    across(b, all) >= 0.6 * b.w && down(b, all) >= 0.6 * b.h && b.w * b.h <= all.w * all.h;
-  const turned = clustered(
-    pieces.filter((p) => !p.flat),
-    2,
-  );
+type OpenBlock = { lines: Line[]; right: number };
 
-  const captions = blocks.filter((b) => named(b.text) !== "");
-  const inDrawing = (b: Block) => drawings.some((d) => d.h > 40 && within(b.box, d));
-  const walls = blocks.filter(
-    (b) => prose(b) || captions.includes(b) || (heading(b) && !inDrawing(b)),
+function takesLine(block: OpenBlock, line: Line, usualGap: number): boolean {
+  const last = block.lines[block.lines.length - 1];
+  const gap = (line.y - bottomOf(last)) / line.size;
+  if (gap > usualGap + EXTRA_GAP_SHARE || gap < OVERLAP_GAP_SHARE) return false;
+  if (!continues(line, last)) return false;
+  const shift = (line.x - last.x) / line.size;
+  const lineCount = block.lines.length;
+  const short = rightOf(last) < Math.max(block.right, rightOf(line)) - SHORT_LINE_SHARE * line.size;
+  if (shift > INDENT_SHARE && (lineCount > 1 || short))
+    return lineCount === 1 && Math.abs(line.x - block.lines[0].x) < ALIGNED_SHARE * line.size;
+  return !(shift < -INDENT_SHARE && lineCount > 1);
+}
+
+const isLabelAboveCaption = (block: OpenBlock, line: Line): boolean =>
+  captionLabelOf(line.text) !== "" &&
+  block.lines.reduce((total, other) => total + other.text.length, 0) < LABEL_BLOCK_MAX_CHARACTERS;
+
+function blocksOf(lines: readonly Line[]): Block[] {
+  const sorted = lines.toSorted((first, second) => first.y - second.y || first.x - second.x);
+  const usualGap = usualGapOf(sorted);
+  const blocks: OpenBlock[] = [];
+  for (const line of sorted) {
+    const block = blocks.findLast((open) => takesLine(open, line, usualGap));
+    if (block && !isLabelAboveCaption(block, line)) {
+      block.lines.push(line);
+      block.right = Math.max(block.right, rightOf(line));
+    } else blocks.push({ lines: [line], right: rightOf(line) });
+  }
+  return blocks.map((block) => blockOf(block.lines));
+}
+
+const DEFAULT_LETTER_SIZE_PT = 10;
+
+function usualSizeOf(pieces: readonly Piece[]): number {
+  const characters = new Map<number, number>();
+  for (const piece of pieces) {
+    const size = Math.round(piece.size * 2) / 2;
+    characters.set(size, (characters.get(size) ?? 0) + piece.text.length);
+  }
+  return [...characters].reduce(
+    (best, next) => (next[1] > best[1] ? next : best),
+    [DEFAULT_LETTER_SIZE_PT, 0],
+  )[0];
+}
+
+type PageContext = { page: Box; usualSize: number };
+
+const COLUMN_CELLS_ALIGNED_SHARE = 0.6;
+const PROSE_MIN_CHARACTERS = 61;
+const PROSE_MIN_CHARACTERS_PER_LINE = 28;
+const HEADING_MAX_LINES = 3;
+const HEADING_MAX_LEFT_SHARE = 0.7;
+const HEADING_SIZE_RATIO = 1.15;
+const HEADING_MAX_CHARACTERS = 159;
+const USUAL_SIZE_TOLERANCE_SHARE = 0.15;
+
+function isProse(block: Block, { usualSize }: PageContext): boolean {
+  const left = median(
+    block.lines.map((line) => line.x),
+    0,
   );
-  // what may belong to a figure: not the line that runs over or under every page
-  const loose = [
-    ...drawings,
-    ...turned,
-    ...blocks.filter((b) => !walls.includes(b)).map((b) => b.box),
-  ].filter((b) => foot(b) > 0.065 * page.h && b.y < 0.95 * page.h);
+  const aligned = block.lines.filter((line) => Math.abs(line.x - left) < line.size);
+  if (aligned.length < COLUMN_CELLS_ALIGNED_SHARE * block.lines.length) return false;
+  return (
+    Math.abs(block.size - usualSize) < USUAL_SIZE_TOLERANCE_SHARE * usualSize &&
+    block.text.length >= PROSE_MIN_CHARACTERS &&
+    block.text.length / block.lines.length > PROSE_MIN_CHARACTERS_PER_LINE &&
+    /\p{Ll}{3}/u.test(block.text)
+  );
+}
+
+const isHeading = (block: Block, { page, usualSize }: PageContext): boolean =>
+  block.lines.length <= HEADING_MAX_LINES &&
+  block.box.x < page.w * HEADING_MAX_LEFT_SHARE &&
+  (SECTION.test(block.text) || block.size > usualSize * HEADING_SIZE_RATIO) &&
+  block.text.length <= HEADING_MAX_CHARACTERS;
+
+const WITHIN_SHARE = 0.6;
+const isWithin = (box: Box, outer: Box): boolean =>
+  sharedWidth(box, outer) >= WITHIN_SHARE * box.w &&
+  sharedHeight(box, outer) >= WITHIN_SHARE * box.h &&
+  box.w * box.h <= outer.w * outer.h;
+
+const TALL_DRAWING_MIN_PT = 40;
+const PAGE_HEADER_SHARE = 0.065;
+const PAGE_FOOTER_SHARE = 0.95;
+
+type Surroundings = PageContext & { walls: Block[]; loose: Box[]; captions: Block[] };
+
+function surroundingsOf(
+  blocks: readonly Block[],
+  drawings: readonly Box[],
+  turned: readonly Box[],
+  context: PageContext,
+): Surroundings {
+  const captions = blocks.filter((block) => captionLabelOf(block.text) !== "");
+  const isInDrawing = (block: Block): boolean =>
+    drawings.some((drawing) => drawing.h > TALL_DRAWING_MIN_PT && isWithin(block.box, drawing));
+  const walls = blocks.filter(
+    (block) =>
+      isProse(block, context) ||
+      captions.includes(block) ||
+      (isHeading(block, context) && !isInDrawing(block)),
+  );
+  const notWalls = blocks.filter((block) => !walls.includes(block)).map((block) => block.box);
+  const loose = [...drawings, ...turned, ...notWalls].filter(
+    (box) =>
+      bottomOf(box) > PAGE_HEADER_SHARE * context.page.h &&
+      box.y < PAGE_FOOTER_SHARE * context.page.h,
+  );
+  return { ...context, walls, loose, captions };
+}
+
+const WALL_OVERLAP_SHARE = 0.15;
+const EDGE_SLACK_PT = 2;
+const FIGURE_SEARCH_TURNS = 4;
+const FIGURE_MIN_HEIGHT_PT = 14;
+const FIGURE_MIN_WIDTH_PT = 40;
+
+type Gap = Range & { across: Box };
+
+function gapBesideCaption(
+  caption: Block,
+  isAbove: boolean,
+  across: Box,
+  found: readonly Box[],
+  { walls, page }: Surroundings,
+): Gap {
+  const ends = walls.filter(
+    (wall) =>
+      wall !== caption &&
+      sharedWidth(wall.box, across) > WALL_OVERLAP_SHARE * Math.min(wall.box.w, across.w) &&
+      !found.some((box) => isWithin(wall.box, box)),
+  );
+  const top = caption.box.y + EDGE_SLACK_PT;
+  const bottom = bottomOf(caption.box) - EDGE_SLACK_PT;
+  if (isAbove) {
+    const above = ends.map((wall) => bottomOf(wall.box)).filter((y) => y <= top);
+    return { from: Math.max(0, ...above), to: top, across };
+  }
+  const below = ends.map((wall) => wall.box.y).filter((y) => y >= bottom);
+  return { from: bottom, to: Math.min(page.h, ...below), across };
+}
+
+const standsIn = (box: Box, { from: start, to: end, across }: Gap): boolean => {
+  const middle = box.y + box.h / 2;
+  return (
+    middle > start &&
+    middle < end &&
+    sharedWidth(box, across) > 0 &&
+    sharedHeight(box, { ...box, y: start, h: end - start }) >= WITHIN_SHARE * box.h
+  );
+};
+
+function withoutStrays(found: readonly Box[], usualSize: number): Box[] {
+  const reach = 2 * usualSize;
+  return found.filter(
+    (box) =>
+      box.h > 1.5 * usualSize ||
+      found.some(
+        (other) =>
+          other !== box && other.y < bottomOf(box) + reach && bottomOf(other) > box.y - reach,
+      ),
+  );
+}
+
+type CaptionSide = { isAbove: boolean; candidates: readonly Box[] };
+
+function figureBeside(
+  caption: Block,
+  { isAbove, candidates }: CaptionSide,
+  surroundings: Surroundings,
+): Box | null {
+  let found: Box[] = [];
+  let across: Box = caption.box;
+  for (let turn = 0; turn < FIGURE_SEARCH_TURNS; turn++) {
+    const gap = gapBesideCaption(caption, isAbove, across, found, surroundings);
+    const next = candidates.filter((candidate) => standsIn(candidate, gap));
+    if (next.length === found.length) break;
+    found = next;
+    across = union([caption.box, ...found]);
+  }
+  const kept = withoutStrays(found, surroundings.usualSize);
+  if (kept.length === 0) return null;
+  const box = union(kept);
+  return box.h > FIGURE_MIN_HEIGHT_PT && box.w > FIGURE_MIN_WIDTH_PT ? box : null;
+}
+
+type TableSide = { caption: Block; above: Box | null; below: Box | null };
+
+function areTablesCaptionedBelow(surroundings: Surroundings): boolean {
+  const { captions, loose, page } = surroundings;
+  const sides: TableSide[] = captions
+    .filter((caption) => CAPTION_MAY_BE_ABOVE.test(caption.text))
+    .map((caption) => ({
+      caption,
+      above: figureBeside(caption, { isAbove: true, candidates: loose }, surroundings),
+      below: figureBeside(caption, { isAbove: false, candidates: loose }, surroundings),
+    }));
+  const aboveCount = sides.filter((side) => side.above !== null).length;
+  const belowCount = sides.filter((side) => side.below !== null).length;
+  if (aboveCount !== belowCount) return aboveCount > belowCount;
+  const distanceDifference = ({ caption, above, below }: TableSide): number =>
+    (above ? caption.box.y - bottomOf(above) : page.h) -
+    (below ? below.y - bottomOf(caption.box) : page.h);
+  return sides.reduce((sum, side) => sum + distanceDifference(side), 0) < 0;
+}
+
+type Captioned = { parts: Part[]; taken: Set<Block> };
+
+function captionedParts(surroundings: Surroundings): Captioned {
+  const tablesAreUp = areTablesCaptionedBelow(surroundings);
   const parts: Part[] = [];
   const taken = new Set<Block>();
-
-  /** What stands between the caption and the next words above it (`up`) or below it. */
-  const beside = (c: Block, up: boolean, all: readonly Box[]): Box | null => {
-    let found: Box[] = [];
-    let wide: Box = c.box;
-    for (let turn = 0; turn < 4; turn++) {
-      const ends = walls
-        .filter((w) => w !== c && across(w.box, wide) > 0.15 * Math.min(w.box.w, wide.w))
-        .filter((w) => !found.some((f) => within(w.box, f)));
-      const from = up
-        ? Math.max(0, ...ends.map((w) => foot(w.box)).filter((y) => y <= c.box.y + 2))
-        : foot(c.box) - 2;
-      const to = up
-        ? c.box.y + 2
-        : Math.min(page.h, ...ends.map((w) => w.box.y).filter((y) => y >= foot(c.box) - 2));
-      const next = all.filter((b) => {
-        const middle = b.y + b.h / 2;
-        return (
-          middle > from &&
-          middle < to &&
-          across(b, wide) > 0 &&
-          down(b, { ...b, y: from, h: to - from }) >= 0.6 * b.h
-        );
-      });
-      if (next.length === found.length) break;
-      found = next;
-      wide = union([c.box, ...found]);
-    }
-    // a line of words that stands apart from all the rest (an address, a page's head) is not the figure's
-    const kept = found.filter(
-      (b) =>
-        b.h > 1.5 * usual ||
-        found.some((o) => o !== b && o.y < foot(b) + 2 * usual && foot(o) > b.y - 2 * usual),
+  for (const caption of surroundings.captions) {
+    const label = captionLabelOf(caption.text);
+    const candidates = surroundings.loose.filter(
+      (candidate) => !parts.some((part) => isWithin(candidate, part)),
     );
-    if (kept.length === 0) return null;
-    const box = union(kept);
-    return box.h > 14 && box.w > 40 ? box : null;
-  };
-  // the tables of a page have their captions on one side: the one where most of them stand next to something
-  const sides = captions
-    .filter((c) => TABLE.test(c.text))
-    .map((c) => ({ c, above: beside(c, true, loose), below: beside(c, false, loose) }));
-  const count = (side: "above" | "below") => sides.filter((s) => s[side] !== null).length;
-  const far = (s: (typeof sides)[number]) =>
-    (s.above ? s.c.box.y - foot(s.above) : page.h) - (s.below ? s.below.y - foot(s.c.box) : page.h);
-  const up =
-    count("above") !== count("below")
-      ? count("above") > count("below")
-      : sides.reduce((sum, s) => sum + far(s), 0) < 0;
-  for (const c of captions) {
-    const label = named(c.text);
-    const all = loose.filter((b) => !parts.some((p) => within(b, p)));
-    const first = TABLE.test(c.text) ? up : true;
-    const box = beside(c, first, all) ?? beside(c, !first, all);
-    if (box === null) continue; // the words say "Figure 2 shows", or it was drawn in a way that is not seen
-    taken.add(c);
-    parts.push({ ...union([box, c.box]), text: c.text, label, drawn: true, caption: c.box });
+    const isAbove = CAPTION_MAY_BE_ABOVE.test(caption.text) ? tablesAreUp : true;
+    const box =
+      figureBeside(caption, { isAbove, candidates }, surroundings) ??
+      figureBeside(caption, { isAbove: !isAbove, candidates }, surroundings);
+    if (box === null) continue;
+    taken.add(caption);
+    parts.push({
+      ...union([box, caption.box]),
+      text: caption.text,
+      label,
+      drawn: true,
+      caption: caption.box,
+    });
   }
-  for (const d of drawings) {
-    if (d.w < 36 || d.h < 24 || parts.some((p) => within(d, p))) continue;
-    if (blocks.some((b) => prose(b) && within(b.box, d))) continue; // a frame around words
-    parts.push({ ...d, text: "", label: "", drawn: true });
-  }
-  const inside = (b: Box) => parts.find((p) => p.drawn && within(b, p));
-  for (const b of blocks) {
-    const p = taken.has(b) ? undefined : inside(b.box);
-    if (!p) continue;
-    taken.add(b);
-    if (p.text.length < 1500) p.text = `${p.text} ${b.text}`.trim();
-  }
-  blocks = blocks.filter((b) => !taken.has(b));
-
-  // a formula comes in pieces: what stands beside it on its line, its number, and stray signs go together
-  const small = (b: Block) =>
-    (b.text.match(/\p{L}{3,}/gu) ?? []).length < 5 &&
-    !prose(b) &&
-    !heading(b) &&
-    named(b.text) === "";
-  for (let again = true; again; ) {
-    again = false;
-    for (const b of blocks) {
-      if (!small(b)) continue;
-      const number = EQUATION.exec(b.text.trim())?.[1];
-      const tiny = !number && b.text.replace(/\s/g, "").length < 4;
-      const to = blocks.find((o) => {
-        if (o === b || (!tiny && !small(o))) return false;
-        const level = down(b.box, o.box) > 0.4 * Math.min(b.box.h, o.box.h);
-        const gap = Math.max(b.box.x, o.box.x) - Math.min(right(b.box), right(o.box));
-        if (level) return number ? o.box.x < b.box.x && gap < page.w / 2 : gap < 1.5 * usual;
-        const rise = Math.max(b.box.y, o.box.y) - Math.min(foot(b.box), foot(o.box));
-        return tiny && rise < 0.5 * usual && across(b.box, o.box) > 0;
-      });
-      if (!to) continue;
-      const [first, second] = to.box.x <= b.box.x ? [to, b] : [b, to];
-      // its number stands at the edge of the column: it names the formula and is no part of its box
-      const box = number ? to.box : union([to.box, b.box]);
-      const both = {
-        ...to,
-        box,
-        text: `${first.text} ${second.text}`,
-        number: number ?? to.number ?? b.number,
-      };
-      blocks = [...blocks.filter((o) => o !== b && o !== to), both];
-      again = true;
-      break;
-    }
-  }
-  for (const b of blocks) {
-    const formula = small(b) && (b.number !== undefined || MATHS.test(b.text));
-    const label = formula ? `Formula ${b.number ?? ""}`.trim() : "";
-    parts.push({ ...b.box, text: b.text, label, drawn: false, formula });
-  }
-  for (const t of turned) {
-    if (inside(t)) continue;
-    const words = pieces.filter((p) => !p.flat && within(p, t)).map((p) => p.text);
-    parts.push({ ...t, text: words.join(" "), label: "", drawn: false });
-  }
-  return parts.toSorted((a, b) => a.w * a.h - b.w * b.h);
+  return { parts, taken };
 }
 
-/** The part at a point: the smallest that holds it, or one a few points away. */
+const DRAWING_MIN_WIDTH_PT = 36;
+const DRAWING_MIN_HEIGHT_PT = 24;
+const ABSORB_MAX_CHARACTERS = 1500;
+
+function addFramedDrawings(
+  parts: Part[],
+  drawings: readonly Box[],
+  blocks: readonly Block[],
+  context: PageContext,
+): void {
+  for (const drawing of drawings) {
+    if (drawing.w < DRAWING_MIN_WIDTH_PT || drawing.h < DRAWING_MIN_HEIGHT_PT) continue;
+    if (parts.some((part) => isWithin(drawing, part))) continue;
+    if (blocks.some((block) => isProse(block, context) && isWithin(block.box, drawing))) continue;
+    parts.push({ ...drawing, text: "", label: "", drawn: true });
+  }
+}
+
+const drawnPartAround = (parts: readonly Part[], box: Box): Part | undefined =>
+  parts.find((part) => part.drawn && isWithin(box, part));
+
+function absorbIntoDrawings(blocks: readonly Block[], { parts, taken }: Captioned): Block[] {
+  for (const block of blocks) {
+    const part = taken.has(block) ? undefined : drawnPartAround(parts, block.box);
+    if (!part) continue;
+    taken.add(block);
+    if (part.text.length < ABSORB_MAX_CHARACTERS) part.text = `${part.text} ${block.text}`.trim();
+  }
+  return blocks.filter((block) => !taken.has(block));
+}
+
+const FORMULA_PIECE_MAX_WORDS = 4;
+const STRAY_SIGN_MAX_CHARACTERS = 3;
+const SAME_LEVEL_SHARE = 0.4;
+const FORMULA_GAP_SHARE = 1.5;
+const STRAY_RISE_SHARE = 0.5;
+
+const isFormulaPiece = (block: Block, context: PageContext): boolean =>
+  (block.text.match(/\p{L}{3,}/gu) ?? []).length <= FORMULA_PIECE_MAX_WORDS &&
+  !isProse(block, context) &&
+  !isHeading(block, context) &&
+  captionLabelOf(block.text) === "";
+
+type Fragment = { block: Block; number: string | undefined; isStray: boolean };
+
+function canJoin(fragment: Fragment, other: Block, context: PageContext): boolean {
+  const { block, number, isStray } = fragment;
+  if (other === block || (!isStray && !isFormulaPiece(other, context))) return false;
+  const lowest = Math.min(block.box.h, other.box.h);
+  const gap = Math.max(block.box.x, other.box.x) - Math.min(rightOf(block.box), rightOf(other.box));
+  if (sharedHeight(block.box, other.box) > SAME_LEVEL_SHARE * lowest) {
+    if (number) return other.box.x < block.box.x && gap < context.page.w / 2;
+    return gap < FORMULA_GAP_SHARE * context.usualSize;
+  }
+  const rise =
+    Math.max(block.box.y, other.box.y) - Math.min(bottomOf(block.box), bottomOf(other.box));
+  return (
+    isStray && rise < STRAY_RISE_SHARE * context.usualSize && sharedWidth(block.box, other.box) > 0
+  );
+}
+
+function joinedBlock(fragment: Fragment, host: Block): Block {
+  const { block, number } = fragment;
+  const [first, second] = host.box.x <= block.box.x ? [host, block] : [block, host];
+  return {
+    ...host,
+    box: number ? host.box : union([host.box, block.box]),
+    text: `${first.text} ${second.text}`,
+    number: number ?? host.number ?? block.number,
+  };
+}
+
+function mergeOnce(blocks: readonly Block[], context: PageContext): Block[] | null {
+  for (const block of blocks) {
+    if (!isFormulaPiece(block, context)) continue;
+    const number = EQUATION_NUMBER.exec(block.text.trim())?.[1];
+    const isStray = !number && block.text.replace(/\s/g, "").length <= STRAY_SIGN_MAX_CHARACTERS;
+    const fragment: Fragment = { block, number, isStray };
+    const host = blocks.find((other) => canJoin(fragment, other, context));
+    if (!host) continue;
+    const rest = blocks.filter((other) => other !== block && other !== host);
+    return [...rest, joinedBlock(fragment, host)];
+  }
+  return null;
+}
+
+function mergedFormulas(blocks: Block[], context: PageContext): Block[] {
+  let current = blocks;
+  for (let next = mergeOnce(current, context); next; next = mergeOnce(current, context))
+    current = next;
+  return current;
+}
+
+function blockPart(block: Block, context: PageContext): Part {
+  const formula =
+    isFormulaPiece(block, context) && (block.number !== undefined || MATHS.test(block.text));
+  const label = formula ? `Formula ${block.number ?? ""}`.trim() : "";
+  return { ...block.box, text: block.text, label, drawn: false, formula };
+}
+
+function turnedParts(
+  turned: readonly Box[],
+  pieces: readonly Piece[],
+  parts: readonly Part[],
+): Part[] {
+  return turned
+    .filter((box) => !drawnPartAround(parts, box))
+    .map((box) => {
+      const words = pieces.filter((piece) => !piece.flat && isWithin(piece, box));
+      return {
+        ...box,
+        text: words.map((piece) => piece.text).join(" "),
+        label: "",
+        drawn: false,
+      };
+    });
+}
+
+const TURNED_JOIN_GAP_PT = 2;
+
+export function partsOf(pieces: readonly Piece[], drawings: readonly Box[], page: Box): Part[] {
+  const flat = pieces.filter((piece) => piece.flat);
+  const context: PageContext = { page, usualSize: usualSizeOf(flat) };
+  const blocks = blocksOf(textLinesOf(flat));
+  const turned = clustered(
+    pieces.filter((piece) => !piece.flat),
+    TURNED_JOIN_GAP_PT,
+  );
+  const captioned = captionedParts(surroundingsOf(blocks, drawings, turned, context));
+  const { parts } = captioned;
+  addFramedDrawings(parts, drawings, blocks, context);
+  const remaining = absorbIntoDrawings(blocks, captioned);
+  for (const block of mergedFormulas(remaining, context)) parts.push(blockPart(block, context));
+  parts.push(...turnedParts(turned, pieces, parts));
+  return parts.toSorted((first, second) => first.w * first.h - second.w * second.h);
+}
+
+const PART_GRAB_MARGIN_PT = 5;
+
 export function partAt(parts: readonly Part[], x: number, y: number): Part | null {
-  const holds = (by: number) =>
-    parts.find((p) => x >= p.x - by && x <= right(p) + by && y >= p.y - by && y <= foot(p) + by);
-  return holds(0) ?? holds(5) ?? null;
+  const near = (margin: number): Part | undefined =>
+    parts.find((part) => holdsPoint(part, x, y, margin));
+  return near(0) ?? near(PART_GRAB_MARGIN_PT) ?? null;
 }
