@@ -45,7 +45,7 @@ const source = (msgs: ChannelMessage[], over: Partial<JobSource> = {}): JobSourc
   };
 };
 const human: ChannelMessage = { type: "human", channel: CHAT, text: "go", id: 1, at: 90 };
-const agent = (call: string, id: number) =>
+const agent = (call: string, id: number): TraceMessage =>
   trace("tool_use", {
     tool: "Agent",
     call,
@@ -63,10 +63,9 @@ const check = (): JobMsg => ({
   status: "running",
   started: 112,
 });
-const row = (rows: JobRow[], kind: string) => rows.find((r) => r.kind === kind) as JobRow;
+const row = (rows: JobRow[], kind: string): JobRow => rows.find((r) => r.kind === kind) as JobRow;
 
 test("test_a_subagent_a_feature_run_and_a_shell_take_the_acts_they_can_and_a_check_none", () => {
-  // a subagent row names its task and takes stop and steer while it runs and revive after
   {
     const msgs = [
       human,
@@ -77,7 +76,6 @@ test("test_a_subagent_a_feature_run_and_a_shell_take_the_acts_they_can_and_a_che
     assert.deepEqual(running.act, { channel: CHAT, id: "t1" });
     assert.deepEqual(actsOn(running), ["steer", "stop"]);
 
-    // the turn is over: a Stop or the end of the turn cut it short, so it can be revived
     const cut = row(jobRows(source(msgs, { turnRuns: false })), "agent");
     assert.deepEqual(actsOn(cut), ["revive"]);
     const done = [
@@ -86,14 +84,12 @@ test("test_a_subagent_a_feature_run_and_a_shell_take_the_acts_they_can_and_a_che
     ];
     assert.deepEqual(actsOn(row(jobRows(source(done)), "agent")), ["revive"]);
 
-    // no task line yet: nothing to name, so no buttons
     const early = row(jobRows(source([human, agent("r", 10)])), "agent");
     assert.equal(early.act, undefined);
     assert.deepEqual(actsOn(early), []);
   }
-  // a feature runs task is a run of its own and takes stop only while it works
   {
-    const line = (role: string, task: string | undefined, id: number) =>
+    const line = (role: string, task: string | undefined, id: number): TraceMessage =>
       trace("text", { channel: "f1", role, task, id, at: 110 + id });
     const msgs = [
       human,
@@ -108,21 +104,18 @@ test("test_a_subagent_a_feature_run_and_a_shell_take_the_acts_they_can_and_a_che
         { channel: "f1", id: "api" },
         { channel: "f1", id: "model" },
       ],
-    ); // two parallel coders are two rows, not one card
+    );
     assert.ok(flows.every((r) => actsOn(r).join() === "stop"));
 
-    // a run that is no plan task is named by its role
     const lone = row(jobRows(source([human, line("tech-lead", undefined, 50)])), "flow");
     assert.deepEqual(lone.act, { channel: "f1", id: "tech-lead" });
 
-    // its feature halted: nothing runs, nothing to stop
     const halted = jobRows(source(msgs, { features: [feature({ state: "halted" })] }));
     assert.deepEqual(
       halted.filter((r) => r.kind === "flow"),
       [],
     );
   }
-  // a shell and a check take no act
   {
     const msgs = [
       human,
@@ -138,7 +131,6 @@ test("test_a_subagent_a_feature_run_and_a_shell_take_the_acts_they_can_and_a_che
         call: "b",
         input: { status: "running", taskType: "local_bash", taskId: "sh1" },
       }),
-      // a tool of the lead and an Agent line that names no call are no jobs
       trace("tool_use", { tool: "Read", call: "rd", id: 22, at: 106, text: "a.ts" }),
       trace("tool_use", { tool: "Agent", id: 23, at: 107, text: "x", input: {} }),
     ];
@@ -149,10 +141,10 @@ test("test_a_subagent_a_feature_run_and_a_shell_take_the_acts_they_can_and_a_che
       rows.filter((r) => r.kind === "agent"),
       [],
     );
-    for (const r of rows.filter(
+    for (const still of rows.filter(
       (r) => r.kind === "bash" || r.kind === "check" || r.kind === "lead",
     )) {
-      assert.deepEqual(actsOn(r), [], r.kind);
+      assert.deepEqual(actsOn(still), [], still.kind);
     }
   }
 });

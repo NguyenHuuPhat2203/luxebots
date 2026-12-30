@@ -7,7 +7,7 @@ import { Roster } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
-import { type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
+import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
@@ -23,12 +23,11 @@ function agentDir(root: string, name: string, meta: string | null): void {
 
 test("test_agents_are_loaded_from_their_folders_in_python_sort_order_and_a_broken_one_is_skipped_and_described", () => {
   {
-    // copy template makes a live editable persona
     const roster = new Roster(tmpDir());
     const before = roster.persona(Role.SOFTWARE_ENGINEER);
     const dst = roster.copyTemplate("software-engineer");
     assert.ok(existsSync(path.join(dst, "SOUL.md")) && existsSync(path.join(dst, "BEHAVIOR.md")));
-    assert.deepEqual(roster.persona(Role.SOFTWARE_ENGINEER), before); // 1:1 copy: nothing changes until edited
+    assert.deepEqual(roster.persona(Role.SOFTWARE_ENGINEER), before);
     writeFileSync(path.join(dst, "SOUL.md"), "You are the Go backend engineer.", "utf-8");
     assert.ok(
       roster.persona(Role.SOFTWARE_ENGINEER)[1].startsWith("You are the Go backend engineer."),
@@ -39,11 +38,10 @@ test("test_agents_are_loaded_from_their_folders_in_python_sort_order_and_a_broke
   }
 
   {
-    // folders load in the order python sorts paths
     const dir = tmpDir();
-    for (const n of ["b", "A", "a2", "C"]) {
-      mkdirSync(path.join(dir, n));
-      writeFileSync(path.join(dir, n, "SOUL.md"), `You are ${n}.`, "utf-8");
+    for (const folder of ["b", "A", "a2", "C"]) {
+      mkdirSync(path.join(dir, folder));
+      writeFileSync(path.join(dir, folder, "SOUL.md"), `You are ${folder}.`, "utf-8");
     }
     const want = process.platform === "win32" ? ["A", "a2", "b", "C"] : ["A", "C", "a2", "b"];
     assert.deepEqual(
@@ -53,15 +51,13 @@ test("test_agents_are_loaded_from_their_folders_in_python_sort_order_and_a_broke
   }
 
   {
-    // a broken agent json skips its folder and describe says why
     const root = tmpDir();
     agentDir(root, "good", '{"department": "billing"}');
-    agentDir(root, "comma", '{"department": "x",}'); // a trailing comma
-    agentDir(root, "stranger", '{"role": "wizard"}'); // no such role
-    agentDir(root, "list", "[1, 2]"); // JSON, but not an object
+    agentDir(root, "comma", '{"department": "x",}');
+    agentDir(root, "stranger", '{"role": "wizard"}');
+    agentDir(root, "list", "[1, 2]");
     const roster = new Roster(root);
 
-    // nothing throws: a turn of any agent, and the router, read the roster
     assert.deepEqual(
       roster.load().map((a) => a.name),
       ["good"],
@@ -76,12 +72,11 @@ test("test_agents_are_loaded_from_their_folders_in_python_sort_order_and_a_broke
     for (const name of ["comma", "stranger", "list"]) {
       assert.match(said, new RegExp(`${name}: skipped, agent\\.json`));
     }
-    assert.match(said, /wizard/); // the reason names the bad role
+    assert.match(said, /wizard/);
   }
 });
 
-/** The request the router makes for one message typed in a lobby that works from `roster`. */
-async function routerRequest(roster: Roster) {
+async function routerRequest(roster: Roster): Promise<BrainRequest> {
   const route = {
     department: "it-department",
     model: "sonnet",
@@ -130,23 +125,20 @@ const routed = (structured: unknown): BrainResult =>
 
 test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_agents_come_from_files", async () => {
   {
-    // a copied router persona is the prompt the router runs with
     const roster = new Roster(path.join(tmpDir(), "agents"));
     const copy = roster.copyTemplate(Role.ROUTER);
     writeFileSync(path.join(copy, "SOUL.md"), "You are the custom front desk.", "utf-8");
     const mine = await routerRequest(roster);
     assert.ok(mine.systemPrompt.startsWith("You are the custom front desk."), mine.systemPrompt);
 
-    // the schema and the routing rules are the harness's, whatever the persona says
     const plain = await routerRequest(new Roster(path.join(tmpDir(), "agents")));
     assert.deepEqual(mine.outputSchema, plain.outputSchema);
-    const rules = (system: string) => system.slice(system.indexOf(" Departments:"));
+    const rules = (system: string): string => system.slice(system.indexOf(" Departments:"));
     assert.equal(rules(mine.systemPrompt), rules(plain.systemPrompt));
     assert.ok(mine.systemPrompt.includes(" Departments: it-department:"));
   }
 
   {
-    // a router without a copy runs on the built in persona
     const request = await routerRequest(new Roster(path.join(tmpDir(), "agents")));
     assert.ok(request.systemPrompt.startsWith(promptFor(Role.ROUTER)));
     assert.equal(request.claudeCode, false);
@@ -154,21 +146,19 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
   }
 
   {
-    // custom persona and consultant from files
     const tmp = tmpDir();
-    const write = (rel: string, text: string) => {
-      mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true });
-      writeFileSync(path.join(tmp, rel), text, "utf-8");
+    const write = (relative: string, text: string): void => {
+      mkdirSync(path.dirname(path.join(tmp, relative)), { recursive: true });
+      writeFileSync(path.join(tmp, relative), text, "utf-8");
     };
     write("ba-vn/SOUL.md", "Bạn là BA nói tiếng Việt.");
     write("ba-vn/BEHAVIOR.md", "Luôn hỏi lại khi mơ hồ.");
     write("ba-vn/agent.json", '{"role": "business-analyst"}');
     write("writer/SOUL.md", "You write release notes.");
     write("writer/agent.json", '{"description": "release notes", "tools": ["Read"]}');
-    mkdirSync(path.join(tmp, "empty")); // no .md → ignored
+    mkdirSync(path.join(tmp, "empty"));
     const roster = new Roster(tmp);
 
-    // persona: SOUL first, then the rest by name; replaces the built-in BA prompt
     const [name, prompt] = roster.persona(Role.BUSINESS_ANALYST);
     assert.ok(
       name === "ba-vn" && prompt === "Bạn là BA nói tiếng Việt.\n\nLuôn hỏi lại khi mơ hồ.",
@@ -180,7 +170,6 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     assert.equal(team.get("writer")?.description, "release notes");
     assert.ok(roster.describe().includes("ba-vn") && roster.describe().includes("consultant"));
 
-    // the flow uses the persona
     const brain = new FakeBrain(newBrainResult({ sessionId: "s-ba", text: "", structured: SPEC }));
     const sessions = new InMemorySessionStore();
     const orch = new Orchestrator(
@@ -195,13 +184,14 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     await orch.startFeature("r");
     await orch.waitIdle();
     assert.equal(brain.requests.length, 1);
-    const ba = brain.requests[0];
+    const analystRequest = brain.requests[0];
     const [fid] = orch.featureIds();
-    assert.ok(ba.systemPrompt.startsWith(prompt) && sessions.get(fid, Role.BUSINESS_ANALYST));
+    assert.ok(
+      analystRequest.systemPrompt.startsWith(prompt) && sessions.get(fid, Role.BUSINESS_ANALYST),
+    );
   }
 
   {
-    // router picks department and model silently
     const dir = tmpDir();
     mkdirSync(path.join(dir, "hr"));
     writeFileSync(path.join(dir, "hr", "SOUL.md"), "You are HR.", "utf-8");
@@ -247,28 +237,27 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
       await orch.waitIdle();
     }
 
-    const r = brain.requests;
-    assert.equal(r.length, 8);
-    const router = r[0];
+    const asked = brain.requests;
+    assert.equal(asked.length, 8);
+    const router = asked[0];
     assert.deepEqual([router.model, router.effort, router.tools], ["haiku", "low", []]);
     assert.ok(router.systemPrompt.includes("hr: HR: leave"));
     assert.equal(router.sessionId, null);
-    assert.deepEqual([r[1].model, r[1].effort], ["opus", "high"]); // left to the router
-    assert.deepEqual([r[3].model, r[3].effort], ["claude-haiku-5-5", "medium"]); // the human's pick, the default effort
-    assert.ok(r[5].systemPrompt.startsWith("You are HR."));
-    assert.deepEqual(r[5].subagents, []);
-    assert.ok(r[7].tools.includes("Edit")); // unknown department: IT
-    assert.deepEqual([r[7].model, r[7].effort], ["sonnet", "medium"]); // nobody picked: the default
+    assert.deepEqual([asked[1].model, asked[1].effort], ["opus", "high"]);
+    assert.deepEqual([asked[3].model, asked[3].effort], ["claude-haiku-5-5", "medium"]);
+    assert.ok(asked[5].systemPrompt.startsWith("You are HR."));
+    assert.deepEqual(asked[5].subagents, []);
+    assert.ok(asked[7].tools.includes("Edit"));
+    assert.deepEqual([asked[7].model, asked[7].effort], ["sonnet", "medium"]);
     assert.equal(sessions.get("", Role.ROUTER), null);
     assert.equal(sessions.get("", "department:hr"), "s-hr");
-    assert.deepEqual(human.notices, []); // the router says nothing
+    assert.deepEqual(human.notices, []);
   }
 });
 
 test("test_every_way_an_agent_json_can_be_wrong_skips_its_folder_with_a_reason_and_a_folder_without_persona_is_ignored", () => {
   const root = path.join(tmpDir(), "agents");
-  const describe = () => new Roster(root).describe();
-  // no custom agents at all: the hint says where to add one
+  const describe = (): string => new Roster(root).describe();
   assert.match(describe(), /no custom agents yet; or add .*\/<name>\/SOUL\.md \(\+ agent\.json\)$/);
   agentDir(root, "array", "[1]");
   agentDir(root, "null", "null");
@@ -278,9 +267,9 @@ test("test_every_way_an_agent_json_can_be_wrong_skips_its_folder_with_a_reason_a
   agentDir(root, "tools-mixed", '{"tools": ["Read", 3]}');
   agentDir(root, "syntax", "{nope");
   agentDir(root, "role", '{"role": "not-a-role"}');
-  mkdirSync(path.join(root, "empty"), { recursive: true }); // no SOUL.md: nothing to run
+  mkdirSync(path.join(root, "empty"), { recursive: true });
   writeFileSync(path.join(root, "stray.txt"), "a file, not a folder");
-  agentDir(root, "fine", '{"tools": []}'); // no tools named: the read tools
+  agentDir(root, "fine", '{"tools": []}');
   const said = describe();
   for (const [name, why] of [
     ["array", "agent.json is not an object"],

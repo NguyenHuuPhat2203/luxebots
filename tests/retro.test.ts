@@ -12,6 +12,7 @@ import {
   type Finding,
   newAgentTask,
   newBrainResult,
+  type ReviewReport,
   Role,
   type Toolkit,
 } from "../src/core/domain.ts";
@@ -38,7 +39,7 @@ const finding = (title: string, priority: number): Finding => ({
   owner: Role.SOFTWARE_ENGINEER,
 });
 
-const review = (...findings: Finding[]) => ({
+const review = (...findings: Finding[]): ReviewReport => ({
   findings,
   unverified: [],
   summary: "",
@@ -46,23 +47,21 @@ const review = (...findings: Finding[]) => ({
 });
 
 test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_developer", async () => {
-  // evidence names a review finding a failed check and a halt
-  const f = new Feature("f1", {
+  const halted = new Feature("f1", {
     reports: [
       [Role.TECH_LEAD, review(finding("No test for export", 1))],
-      [Role.SOFTWARE_ENGINEER, review(finding("No test for export", 2))], // the same finding, said again
+      [Role.SOFTWARE_ENGINEER, review(finding("No test for export", 2))],
     ],
     checkFailed: ["tests", "lint", "tests"],
     state: State.HALTED,
     halted: "out of budget",
   });
-  assert.deepEqual(evidence([f]), [
+  assert.deepEqual(evidence([halted]), [
     "f1 · software-engineer found (P2): No test for export",
     "f1 · check `tests` failed 2x on a coder's change",
     "f1 · check `lint` failed 1x on a coder's change",
     "f1 · halted: out of budget",
   ]);
-  // a report with too little to compare says so without asking the model
   const brain = new FakeBrain();
   const orch = new Orchestrator(
     new EventStore(),
@@ -81,7 +80,6 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
       " review findings, failed checks and halts.",
   );
   assert.equal(brain.requests.length, 0);
-  // retro groups what went wrong and the pick goes to the developer
   {
     const tmp = tmpDir();
     const pattern = {
@@ -124,7 +122,7 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     const say = async (_chat: string, text: string): Promise<void> => {
       out.push(text);
     };
-    const develop = async (chat: string, text: string, kit: Toolkit | null) => {
+    const develop = async (chat: string, text: string, kit: Toolkit | null): Promise<void> => {
       await lobby.develop(text, { chat, kit }).promise;
     };
     const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
@@ -145,7 +143,6 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     const [asked, applied, learned] = brain.requests;
     assert.ok(asked.instruction.includes("f1 · a human rejected") && asked.tools.length === 0);
     assert.ok(out.some((t) => t.includes("1. [rule · seen 2x] Criteria cannot be tested")));
-    // The pick and /learn are turns of this chat's developer: no router, its own session.
     assert.ok(
       applied.instruction.includes("Given/When/Then") && applied.instruction.includes("CLAUDE.md"),
     );
@@ -155,7 +152,6 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     );
     assert.equal(learned.sessionId, "s-dev");
     assert.equal(sessions.get("web:1", Role.SOFTWARE_ENGINEER), "s-dev");
-    // /settings review opus: the reviewer is not on the model that wrote the change.
     assert.deepEqual(Object.fromEntries(applied.subagents.map((s) => [s.name, s.model])), {
       review: "opus",
       test: null,
@@ -171,9 +167,6 @@ const SPEC = {
 };
 
 test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_are_read_and_counted", async () => {
-  // a skill is saved only inside the repos skills folder
-  // `.claude/` is where Claude Code refuses an unattended write, so the developer saves
-  // a skill through the harness; the name cannot point anywhere else.
   const tmp = tmpDir();
   const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "ok" }));
   const sessions = new InMemorySessionStore();
@@ -185,8 +178,6 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
     description: "Use when: running tests",
     body: "1. make check",
   };
-  // a write like a file tool's, of something every later session reads: the brain puts it to
-  // the chat's change and to the human before it runs
   assert.equal(save.writes?.(skill), path.join(tmp, ".claude", "skills", "run-tests", "SKILL.md"));
   assert.equal(save.writes?.({ ...skill, name: "../../evil" }), null);
   assert.equal(save.keeps, true);
@@ -200,7 +191,6 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
     assert.ok((await save.handler({ ...skill, name })).startsWith("error"));
   }
   assert.deepEqual(readdirSync(tmp), [".claude"]);
-  // A chat that lends no writes (Ask mode) gets no such tool.
   const asked = new FakeBrain(
     newBrainResult({ sessionId: "s", text: "ok" }),
     newBrainResult({ sessionId: "s", text: "ok" }),
@@ -224,10 +214,9 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
     asked.requests.map((r) => r.functions.map((f) => f.name)),
     [["save_skill", "read_pdf"], ["read_pdf"]],
   );
-  // retro reads a chats reject reason and failed check
   {
-    const e = await twoChanges();
-    const lines = evidence([], e.changes.all());
+    const sent = await twoChanges();
+    const lines = evidence([], sent.changes.all());
     assert.deepEqual(lines, [
       "change #1 · a human sent it back: too big",
       "change #1 · check `tests` failed 1x on the developer's change",
@@ -237,18 +226,17 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
     const brain = new FakeBrain(
       newBrainResult({ sessionId: "s", text: "", structured: { patterns: [pattern] } }),
     );
-    const said = await new Retro(e.orch, brain, e.repo, e.changes).report();
+    const said = await new Retro(sent.orch, brain, sent.repo, sent.changes).report();
     assert.ok(said.startsWith("retro: 3 events in 0 features and 2 changes"));
     assert.ok(brain.requests[0].instruction.includes("change #1 · a human sent it back: too big"));
   }
-  // stats counts a chats changes even with no feature
   {
-    const e = await twoChanges();
+    const sent = await twoChanges();
     assert.equal(compute([], new Map(), []), null);
-    const c = compute([], new Map(), e.changes.all());
-    assert.equal(c?.features, 0);
+    const card = compute([], new Map(), sent.changes.all());
+    assert.equal(card?.features, 0);
     assert.deepEqual(
-      { ...c?.changes, weeks: undefined },
+      { ...card?.changes, weeks: undefined },
       {
         total: 2,
         open: 0,
@@ -261,7 +249,7 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
         weeks: undefined,
       },
     );
-    const text = render(c);
+    const text = render(card);
     assert.ok(text.includes("Changes: 2: 0 approved by the checks, 1 by a human, 1 sent back"));
     assert.ok(text.includes("Approved the first time: 1/2 (50%)"));
     assert.ok(text.includes("Cost per approved change: $0.75"));
@@ -269,23 +257,21 @@ test("test_a_skill_is_saved_inside_the_repos_skills_folder_and_a_chats_changes_a
   }
 });
 
-/** A chat whose first change failed a check and was sent back, and whose second was approved anyway. */
-async function twoChanges() {
-  const e = writerLobby(`[checks.tests]\nrun = ${nodeCommandJson("process.exit(1)")}\n`);
-  await e.turn({ "a.txt": "one\n" }, 0.5);
-  const [first] = e.changes.all();
-  e.changes.answer(CHAT, changeKey(first.id), false, "too big");
-  await e.turn({ "b.txt": "two\n" }, 0.25);
-  const second = e.changes.all()[1];
-  e.changes.answer(CHAT, changeKey(second.id), true, "fine");
-  return e;
+async function twoChanges(): Promise<ReturnType<typeof writerLobby>> {
+  const written = writerLobby(`[checks.tests]\nrun = ${nodeCommandJson("process.exit(1)")}\n`);
+  await written.turn({ "a.txt": "one\n" }, 0.5);
+  const [first] = written.changes.all();
+  written.changes.answer(CHAT, changeKey(first.id), false, "too big");
+  await written.turn({ "b.txt": "two\n" }, 0.25);
+  const second = written.changes.all()[1];
+  written.changes.answer(CHAT, changeKey(second.id), true, "fine");
+  return written;
 }
 
 test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async () => {
-  // applying a check retires the decisions its proposal cited and a rule retires none
   const tmp = tmpDir();
   const patterns = [
-    { problem: "p1", seen: 2, kind: "check", proposal: "run the tests", evidence: [1, 2, 9] }, // 9: no such line
+    { problem: "p1", seen: 2, kind: "check", proposal: "run the tests", evidence: [1, 2, 9] },
     { problem: "p2", seen: 2, kind: "rule", proposal: "say why", evidence: [1] },
   ];
   const brain = new FakeBrain(
@@ -307,7 +293,7 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
   const sessions = new InMemorySessionStore();
   const orch = new Orchestrator(store, brain, sessions, human, {}, lobbyDeps());
   const lobby = newLobby(orch, brain, sessions, human, { ...lobbyDeps(), cwd: tmp });
-  const develop = async (chat: string, text: string, kit: Toolkit | null) => {
+  const develop = async (chat: string, text: string, kit: Toolkit | null): Promise<void> => {
     await lobby.develop(text, { chat, kit }).promise;
   };
   const enforced: unknown[][] = [];
@@ -330,16 +316,14 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
   assert.deepEqual(enforced, [
     [["decision:f1:0", "decision:f2:0"], "enforced by check: run the tests", 7],
   ]);
-  // a rejected chat change is cited by the key its decision fact has
   {
-    const e = await twoChanges();
+    const sent = await twoChanges();
     const pattern = { problem: "p", seen: 2, kind: "check", proposal: "run x", evidence: [1, 2] };
     const brain = new FakeBrain(
       newBrainResult({ sessionId: "s", text: "", structured: { patterns: [pattern] } }),
     );
-    const retro = new Retro(e.orch, brain, e.repo, e.changes);
+    const retro = new Retro(sent.orch, brain, sent.repo, sent.changes);
     await retro.report();
-    // line 1 is change #1's reject reason, line 2 a failed check (no decision behind it)
     assert.deepEqual(retro.decisions("1"), ["chat-decision:1"]);
   }
 });

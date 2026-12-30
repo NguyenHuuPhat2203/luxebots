@@ -1,192 +1,217 @@
-/**
- * Custom agents as files: `<home>/agents/<name>/` (see `home`).
- *
- *     SOUL.md, BEHAVIOR.md, …   SOUL.md then every other *.md by name, joined = the system prompt
- *     agent.json (optional)     {"role": "software-engineer"}  → this persona replaces the
- *                               built-in role's
- *                               {"description": "…", "tools": [...]}  → a consultant the
- *                               tech-lead can spawn (no role: not in the gated flow)
- *                               {"department": "…"}  → a department of its own: the
- *                               router sends matching messages here instead of IT
- *
- * Built-in roles ship the same shape under `src/agents/personas/<role>/`; `/agents copy <role>`
- * duplicates one into `<home>/agents/<role>/` to customise it 1:1. Nothing else is
- * special: the prompt is whatever the files say, in full.
- */
-
-import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { asRole, newSubagent, Role, type Subagent } from "../core/domain.ts";
 import { homeDir } from "../core/home.ts";
-import { compareCodePoints, comparePaths, InvalidValueError } from "../std/compat.ts";
+import { compareCodePoints, comparePaths, InvalidValueError, writeJson } from "../std/compat.ts";
 import { CONSULTANTS, loadPersona, PERSONAS, promptFor, READ_TOOLS } from "./agents.ts";
 
-export const IT = "it-department";
+const IT_DEPARTMENT = "it-department";
+
+export { IT_DEPARTMENT as IT };
+
 const IT_DESCRIPTION =
   "software: this repo and product, features, bugs, code, deploy, technical questions";
 
-/** agent.json: user-written, read at the boundary */
-interface Meta {
+interface AgentFile {
   role?: string;
   description?: string;
   tools?: string[];
   department?: string;
 }
 
+const AGENT_FILE = "agent.json";
 const TEXT_FIELDS = ["role", "description", "department"] as const;
 
 interface CustomAgent {
   readonly name: string;
   readonly prompt: string;
-  /** replaces this role's persona; null = consultant only */
   readonly role: Role | null;
   readonly description: string;
   readonly tools: readonly string[];
-  /** routing description; null = not a department */
   readonly department: string | null;
 }
 
+interface Broken {
+  readonly broken: string;
+}
+
+interface Skipped {
+  readonly folder: string;
+  readonly why: string;
+}
+
+interface Scan {
+  readonly agents: CustomAgent[];
+  readonly skipped: Skipped[];
+}
+
+type Loaded = { readonly agent: CustomAgent } | Broken | null;
+
 const ROLES = Object.values(Role).sort(compareCodePoints);
 
-function asSubagent(a: CustomAgent): Subagent {
+function asSubagent(custom: CustomAgent): Subagent {
   return newSubagent({
-    name: a.name,
-    description: a.description,
-    prompt: a.prompt,
-    tools: a.tools,
+    name: custom.name,
+    description: custom.description,
+    prompt: custom.prompt,
+    tools: custom.tools,
   });
 }
 
-/**
- * One folder as an agent: null when it holds no persona (nothing to run); a string is why
- * its `agent.json` cannot be used.
- */
-function readAgent(dir: string, name: string): CustomAgent | string | null {
-  const prompt = loadPersona(dir);
-  if (!prompt) return null;
-  const cfg = path.join(dir, "agent.json");
-  let meta: Meta = {};
-  let role: Role | null = null;
-  if (existsSync(cfg)) {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(cfg, "utf-8"));
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return "agent.json is not an object";
-      }
-      meta = parsed as Meta;
-      const field = TEXT_FIELDS.find((k) => meta[k] !== undefined && typeof meta[k] !== "string");
-      if (field) return `agent.json: ${field} is not text`;
-      const tools: unknown = meta.tools;
-      if (
-        tools !== undefined &&
-        !(Array.isArray(tools) && tools.every((t) => typeof t === "string"))
-      ) {
-        return "agent.json: tools is not a list of names";
-      }
-      role = meta.role ? asRole(meta.role) : null;
-    } catch (e) {
-      if (!(e instanceof SyntaxError || e instanceof InvalidValueError)) throw e;
-      return `agent.json: ${e.message}`;
-    }
+function isNameList(value: unknown): boolean {
+  return Array.isArray(value) && value.every((name) => typeof name === "string");
+}
+
+function checkedAgentFile(parsed: unknown): { meta: AgentFile } | Broken {
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { broken: `${AGENT_FILE} is not an object` };
   }
+  const meta = parsed as AgentFile;
+  const field = TEXT_FIELDS.find((key) => meta[key] !== undefined && typeof meta[key] !== "string");
+  if (field) return { broken: `${AGENT_FILE}: ${field} is not text` };
+  if (meta.tools !== undefined && !isNameList(meta.tools)) {
+    return { broken: `${AGENT_FILE}: tools is not a list of names` };
+  }
+  return { meta };
+}
+
+function readAgentFile(file: string): { meta: AgentFile; role: Role | null } | Broken {
+  if (!existsSync(file)) return { meta: {}, role: null };
+  try {
+    const checked = checkedAgentFile(JSON.parse(readFileSync(file, "utf-8")));
+    if ("broken" in checked) return checked;
+    return { meta: checked.meta, role: checked.meta.role ? asRole(checked.meta.role) : null };
+  } catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof InvalidValueError)) throw error;
+    return { broken: `${AGENT_FILE}: ${error.message}` };
+  }
+}
+
+function readAgent(folder: string, name: string): Loaded {
+  const prompt = loadPersona(folder);
+  if (!prompt) return null;
+  const file = readAgentFile(path.join(folder, AGENT_FILE));
+  if ("broken" in file) return file;
+  const { meta, role } = file;
   return {
-    name,
-    prompt,
-    role,
-    description: meta.description || `${name}: consult for questions in its area`,
-    tools: meta.tools?.length ? [...meta.tools] : READ_TOOLS,
-    department: meta.department ?? null,
+    agent: {
+      name,
+      prompt,
+      role,
+      description: meta.description || `${name}: consult for questions in its area`,
+      tools: meta.tools?.length ? [...meta.tools] : READ_TOOLS,
+      department: meta.department ?? null,
+    },
   };
+}
+
+function stampOf(folder: string): string {
+  return readdirSync(folder)
+    .filter((name) => name.endsWith(".md") || name === AGENT_FILE)
+    .sort(compareCodePoints)
+    .map((name) => {
+      const { mtimeMs, size } = statSync(path.join(folder, name));
+      return `${name}:${mtimeMs}:${size}`;
+    })
+    .join("|");
+}
+
+function kindOf(custom: CustomAgent): string {
+  if (custom.role) return `persona for ${custom.role}`;
+  return custom.department ? "department" : "consultant";
 }
 
 export class Roster {
   private readonly path: string;
+  private readonly cache = new Map<string, { stamp: string; loaded: Loaded }>();
 
   constructor(dir?: string) {
     this.path = dir || path.join(homeDir(), "agents");
   }
 
-  /** The agents of the folders that load. */
   load(): CustomAgent[] {
-    return this.scan()[0];
+    return this.scan().agents;
   }
 
-  /**
-   * Every folder of the roster: the agents that load, and `[folder, why]` for each whose
-   * `agent.json` is broken. One bad file costs its own folder, not every turn of the team.
-   */
-  private scan(): [CustomAgent[], [string, string][]] {
+  private folders(): string[] {
+    if (!existsSync(this.path)) return [];
+    return readdirSync(this.path)
+      .filter((name) => statSync(path.join(this.path, name)).isDirectory())
+      .sort(comparePaths);
+  }
+
+  private loadedOf(name: string): Loaded {
+    const folder = path.join(this.path, name);
+    const stamp = stampOf(folder);
+    const known = this.cache.get(name);
+    if (known?.stamp === stamp) return known.loaded;
+    const loaded = readAgent(folder, name);
+    this.cache.set(name, { stamp, loaded });
+    return loaded;
+  }
+
+  private scan(): Scan {
     const agents: CustomAgent[] = [];
-    const skipped: [string, string][] = [];
-    const dirs = existsSync(this.path)
-      ? readdirSync(this.path)
-          .filter((n) => statSync(path.join(this.path, n)).isDirectory())
-          .sort(comparePaths)
-      : [];
-    for (const name of dirs) {
-      const found = readAgent(path.join(this.path, name), name);
-      if (typeof found === "string") skipped.push([name, found]);
-      else if (found !== null) agents.push(found);
+    const skipped: Skipped[] = [];
+    for (const folder of this.folders()) {
+      const loaded = this.loadedOf(folder);
+      if (loaded === null) continue;
+      if ("broken" in loaded) skipped.push({ folder, why: loaded.broken });
+      else agents.push(loaded.agent);
     }
-    return [agents, skipped];
+    return { agents, skipped };
   }
 
-  /** `[name, system prompt]` for a flow role: the custom override if one exists. */
   persona(role: Role): [string, string] {
-    for (const a of this.load()) if (a.role === role) return [a.name, a.prompt];
-    return [role, promptFor(role)];
+    const custom = this.load().find((agent) => agent.role === role);
+    return custom ? [custom.name, custom.prompt] : [role, promptFor(role)];
   }
 
-  /** Built-in consultants (with custom personas applied) plus custom consultants. */
   consultants(): Subagent[] {
     const custom = this.load();
     const byRole = new Map<Role, CustomAgent>();
-    for (const a of custom) if (a.role) byRole.set(a.role, a);
-    const team = CONSULTANTS.map((s) => {
-      const a = byRole.get(asRole(s.name));
-      return a ? asSubagent(a) : s;
+    for (const agent of custom) if (agent.role) byRole.set(agent.role, agent);
+    const team = CONSULTANTS.map((subagent) => {
+      const replacement = byRole.get(asRole(subagent.name));
+      return replacement ? asSubagent(replacement) : subagent;
     });
-    return [...team, ...custom.filter((a) => a.role === null && !a.department).map(asSubagent)];
+    const extras = custom.filter((agent) => agent.role === null && !agent.department);
+    return [...team, ...extras.map(asSubagent)];
   }
 
-  /** name → what to route there. IT (the developer) first, then custom departments. */
   departments(): Map<string, string> {
-    const out = new Map([[IT, IT_DESCRIPTION]]);
-    for (const a of this.load()) if (a.department) out.set(a.name, a.department);
-    return out;
+    const departments = new Map([[IT_DEPARTMENT, IT_DESCRIPTION]]);
+    for (const agent of this.load()) {
+      if (agent.department) departments.set(agent.name, agent.department);
+    }
+    return departments;
   }
 
   department(name: string): CustomAgent | null {
-    return this.load().find((a) => a.department && a.name === name) ?? null;
+    return this.load().find((agent) => agent.department && agent.name === name) ?? null;
   }
 
-  /** Duplicate a built-in persona into the roster so the human can edit it. */
   copyTemplate(role: string): string {
-    if (!ROLES.some((r) => r === role)) {
+    if (!ROLES.some((known) => known === role)) {
       throw new InvalidValueError(`no template ${role}; templates: ${ROLES.join(", ")}`);
     }
-    const src = path.join(PERSONAS, role);
-    const dst = path.join(this.path, role);
-    if (existsSync(dst)) {
-      throw new InvalidValueError(`${dst} already exists; edit it or delete it first`);
+    const source = path.join(PERSONAS, role);
+    const target = path.join(this.path, role);
+    if (existsSync(target)) {
+      throw new InvalidValueError(`${target} already exists; edit it or delete it first`);
     }
-    cpSync(src, dst, { recursive: true });
-    writeFileSync(path.join(dst, "agent.json"), JSON.stringify({ role }, null, 2), "utf-8");
-    return dst;
+    cpSync(source, target, { recursive: true });
+    writeJson(path.join(target, AGENT_FILE), { role });
+    return target;
   }
 
   describe(): string {
-    const [custom, skipped] = this.scan();
+    const { agents, skipped } = this.scan();
     const here = this.path.replaceAll("\\", "/");
     const head = `templates: /agents copy <${ROLES.join("|")}> → ${here}/<role>/`;
     const lines = [
-      ...custom.map(
-        (a) =>
-          `${a.name}: ` +
-          (a.role ? `persona for ${a.role}` : a.department ? "department" : "consultant") +
-          `, ${[...a.prompt].length}ch`,
-      ),
-      ...skipped.map(([name, why]) => `${name}: skipped, ${why}`),
+      ...agents.map((agent) => `${agent.name}: ${kindOf(agent)}, ${[...agent.prompt].length}ch`),
+      ...skipped.map(({ folder, why }) => `${folder}: skipped, ${why}`),
     ];
     if (lines.length === 0) {
       return `${head}\nno custom agents yet; or add ${here}/<name>/SOUL.md (+ agent.json)`;
