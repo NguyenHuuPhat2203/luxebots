@@ -175,7 +175,7 @@ function brokenImports(pathInSrc: string, source: string): string[] {
     const importedRank: number | undefined = RANK.get(name);
     if ((importedRank ?? LAYERS.length) < rank) return [];
     return [
-      `src/${pathInSrc} (layer ${rank}) imports ${name} (layer ${importedRank ?? "?"}): move the shared piece into an inner layer, or have the outer layer pass it in`,
+      `src/${pathInSrc} (layer ${rank + 1}) imports ${name} (layer ${importedRank === undefined ? "?" : importedRank + 1}): move the shared piece into an inner layer, or have the outer layer pass it in`,
     ];
   });
 }
