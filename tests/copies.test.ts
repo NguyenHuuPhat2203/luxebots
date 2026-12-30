@@ -7,7 +7,7 @@ import type { BrainRequest } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
 import { GitConfig } from "../src/core/git_config.ts";
 import { memoryDir } from "../src/core/home.ts";
-import type { ChangeData, Chat, StatusBody } from "../src/core/wire.ts";
+import type { ChangeData, Chat, SlipMessage, StatusBody } from "../src/core/wire.ts";
 import { FakeGitHost } from "../src/integrations/git_host.ts";
 import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
@@ -22,9 +22,37 @@ function git(cwd: string, ...args: string[]): string {
   }).trimEnd();
 }
 
-const LONG = `and ${"every other button ".repeat(12)}too`; // more than a chat's title keeps
+const LONG = `and ${"every other button ".repeat(12)}too`;
 
-/** A developer that keeps what each of its runs was asked and where. */
+interface Reply {
+  status: number;
+  body: Record<string, string>;
+}
+
+interface Session {
+  project: ReturnType<typeof personalApp>["project"];
+  server: Awaited<ReturnType<typeof startServer>>;
+  get<T>(url: string): Promise<T>;
+  post(url: string, body: object): Promise<Reply>;
+  turn(files: Record<string, string>, text?: string, more?: object): Promise<Reply>;
+  slip(): SlipMessage | undefined;
+  change(): ChangeData;
+  answer(approved: boolean, more?: object): Promise<Reply>;
+  row(): Promise<Chat | undefined>;
+}
+
+interface RepoKit {
+  dir: string;
+  repo: string;
+  bare: string;
+  host: FakeGitHost;
+  hosts: GitConfig;
+  brain: Watched;
+  put(file: string, text: string | Buffer): void;
+  read(file: string): string;
+  open(): Promise<Session>;
+}
+
 class Watched extends ScriptedWriter {
   readonly runs: BrainRequest[] = [];
 
@@ -33,12 +61,11 @@ class Watched extends ScriptedWriter {
   ): ReturnType<ScriptedWriter["run"]> {
     if (args[0].claudeCode) this.runs.push(args[0]);
     const done = await super.run(...args);
-    return { ...done, tail: `t${this.runs.length}` }; // where a fork continues from
+    return { ...done, tail: `t${this.runs.length}` };
   }
 }
 
-/** A repo on a (fake) GitHub, its bare remote beside it, and the server of a personal install over it. */
-async function setUp() {
+async function setUp(): Promise<RepoKit> {
   freshHome();
   const dir = tmpDir();
   const repo = path.join(dir, "repo");
@@ -46,9 +73,9 @@ async function setUp() {
   mkdirSync(path.join(repo, ".luxebots"), { recursive: true });
   git(dir, "init", "-q", "--bare", bare);
   git(repo, "init", "-q");
-  git(repo, "config", "core.autocrlf", "true"); // as Git for Windows sets it: the folder has CRLF, the commits LF
+  git(repo, "config", "core.autocrlf", "true");
   git(repo, "remote", "add", "origin", "https://github.com/acme/app.git");
-  const put = (file: string, text: string | Buffer) => {
+  const put = (file: string, text: string | Buffer): void => {
     mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
     writeFileSync(path.join(repo, file), text);
   };
@@ -63,52 +90,60 @@ async function setUp() {
   const hosts = new GitConfig(path.join(dir, "git.json"), { hosts: host.hosts() });
   await hosts.connect("github", "ghp_test");
   const brain = new Watched(repo);
-  const open = async () => {
+  const open = async (): Promise<Session> => {
     const { app, project } = personalApp(dir, brain, { repo, git: hosts });
     const server = await startServer(app);
-    const get = async <T>(url: string) => (await (await fetch(`${server.url}${url}`)).json()) as T;
-    const post = async (url: string, body: object) => {
-      const r = await fetch(`${server.url}${url}`, {
+    const get = async <T>(url: string): Promise<T> =>
+      (await (await fetch(`${server.url}${url}`)).json()) as T;
+    const post = async (url: string, body: object): Promise<Reply> => {
+      const response = await fetch(`${server.url}${url}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-      return { status: r.status, body: (await r.json()) as Record<string, string> };
+      return { status: response.status, body: (await response.json()) as Record<string, string> };
     };
-    /** The human types `text`; the developer writes `files`; over when its work is. */
-    const turn = async (files: Record<string, string>, text = "đổi màu nút", more: object = {}) => {
+    const turn = async (
+      files: Record<string, string>,
+      text: string = "đổi màu nút",
+      more: object = {},
+    ): Promise<Reply> => {
       brain.script = files;
-      const r = await post("/api/lobby", { text, chat: CHAT, ...more });
+      const response = await post("/api/lobby", { text, chat: CHAT, ...more });
       await project.orch.waitIdle();
-      return r;
+      return response;
     };
-    const slip = () => project.changes.slips().find((s) => s.channel === CHAT);
-    const answer = (approved: boolean, more: object = {}) =>
+    const slip = (): SlipMessage | undefined =>
+      project.changes.slips().find((slipUp) => slipUp.channel === CHAT);
+    const answer = (approved: boolean, more: object = {}): Promise<Reply> =>
       post("/api/slips/answer", { channel: CHAT, key: slip()?.key ?? "none", approved, ...more });
-    /** What the slip up says of its change. */
-    const change = () => (slip()?.data ?? {}) as ChangeData;
-    const row = async () => (await get<Chat[]>("/api/chats")).find((c) => c.id === CHAT);
+    const change = (): ChangeData => (slip()?.data ?? {}) as ChangeData;
+    const row = async (): Promise<Chat | undefined> =>
+      (await get<Chat[]>("/api/chats")).find((chat) => chat.id === CHAT);
     return { project, server, get, post, turn, slip, change, answer, row };
   };
-  const read = (file: string) => readFileSync(path.join(repo, file), "utf-8");
+  const read = (file: string): string => readFileSync(path.join(repo, file), "utf-8");
   return { dir, repo, bare, host, hosts, brain, put, read, open };
 }
 
 test("test_a_task_in_its_own_copy_leaves_the_folder_alone_until_its_human_brings_it_in_beside_their_own_edits", async () => {
-  const e = await setUp();
-  const s = await e.open();
+  const world = await setUp();
+  const session = await world.open();
   try {
-    assert.equal((await s.get<StatusBody>("/api/status")).copies, true);
-    assert.equal((await s.turn({}, "x", { place: "moon" })).status, 400);
-    assert.equal((await s.post("/api/copy", { chat: CHAT, to: "folder" })).status, 409); // it has none
-    e.put("mine.txt", "not committed\r\n");
-    e.put("staged.txt", "staged\r\n");
-    git(e.repo, "add", "staged.txt");
-    const head = git(e.repo, "rev-parse", "HEAD");
-    const before = git(e.repo, "status", "--porcelain");
+    assert.equal((await session.get<StatusBody>("/api/status")).copies, true);
+    assert.equal((await session.turn({}, "x", { place: "moon" })).status, 400);
+    assert.equal(
+      (await session.post("/api/copy", { chat: CHAT, to: "folder" })).status,
+      409,
+      "it has none",
+    );
+    world.put("mine.txt", "not committed\r\n");
+    world.put("staged.txt", "staged\r\n");
+    git(world.repo, "add", "staged.txt");
+    const head = git(world.repo, "rev-parse", "HEAD");
+    const before = git(world.repo, "status", "--porcelain");
 
-    // the developer works in the copy, which the folder does not see; the change waits though the repo lets green ones pass
-    await s.turn(
+    await session.turn(
       { "a.txt": "one\r\nTWO\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\n", "new/b.txt": "b\r\n" },
       undefined,
       {
@@ -116,23 +151,25 @@ test("test_a_task_in_its_own_copy_leaves_the_folder_alone_until_its_human_brings
         place: "copy",
       },
     );
-    const copy = (await s.row())?.copy;
+    const copy = (await session.row())?.copy;
     assert.ok(copy);
     assert.match(copy.branch, /^luxebots\/task-[0-9a-f]{4}-doi-mau-nut$/);
-    const [run] = e.brain.runs;
+    const [run] = world.brain.runs;
     assert.equal(run.cwd, copy.dir);
-    assert.ok(run.systemPrompt.includes(e.repo)); // told whose folder the other one is
-    assert.equal(memoryDir(copy.dir), memoryDir(e.repo)); // one memory for the project
-    assert.equal(git(e.repo, "status", "--porcelain"), before);
+    assert.ok(run.systemPrompt.includes(world.repo), "told whose folder the other one is");
+    assert.equal(memoryDir(copy.dir), memoryDir(world.repo), "one memory for the project");
+    assert.equal(git(world.repo, "status", "--porcelain"), before);
     assert.ok(!existsSync(path.join(copy.dir, "mine.txt")));
-    const said = s.project.log.load(CHAT).flatMap((m) => (m.type === "notify" ? [m.text] : []));
+    const said = session.project.log
+      .load(CHAT)
+      .flatMap((message) => (message.type === "notify" ? [message.text] : []));
     assert.match(
       said[0],
       /own copy of the code, on branch .*the 2 files you have not committed are not in it/,
     );
-    const data = s.change();
+    const data = session.change();
     assert.deepEqual(
-      data.files.map((f) => f.file),
+      data.files.map((changed) => changed.file),
       ["a.txt", "new/b.txt"],
     );
     assert.deepEqual(
@@ -140,247 +177,251 @@ test("test_a_task_in_its_own_copy_leaves_the_folder_alone_until_its_human_brings
       [copy.branch, true, null],
     );
 
-    // brought in beside what the human changed in the same file meanwhile: nothing committed, their index as it was
-    e.put("a.txt", "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nSEVEN\r\n");
-    const done = await s.answer(true);
+    world.put("a.txt", "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nSEVEN\r\n");
+    const done = await session.answer(true);
     assert.equal(done.status, 200, JSON.stringify(done));
     assert.match(
       done.body.note,
       /approved; brought 2 files into your folder, not committed: a\.txt, new\/b\.txt/,
     );
-    assert.equal(e.read("a.txt"), "one\r\nTWO\r\nthree\r\nfour\r\nfive\r\nsix\r\nSEVEN\r\n");
-    assert.equal(e.read("new/b.txt"), "b\r\n");
-    assert.equal(e.read("mine.txt"), "not committed\r\n");
-    assert.equal(git(e.repo, "rev-parse", "HEAD"), head);
-    assert.equal(git(e.repo, "diff", "--cached", "--name-only"), "staged.txt");
-    assert.equal(s.slip(), undefined);
+    assert.equal(world.read("a.txt"), "one\r\nTWO\r\nthree\r\nfour\r\nfive\r\nsix\r\nSEVEN\r\n");
+    assert.equal(world.read("new/b.txt"), "b\r\n");
+    assert.equal(world.read("mine.txt"), "not committed\r\n");
+    assert.equal(git(world.repo, "rev-parse", "HEAD"), head);
+    assert.equal(git(world.repo, "diff", "--cached", "--name-only"), "staged.txt");
+    assert.equal(session.slip(), undefined);
     assert.match(
-      (await s.post("/api/copy", { chat: CHAT, to: "folder" })).body.note,
+      (await session.post("/api/copy", { chat: CHAT, to: "folder" })).body.note,
       /has all of it already/,
     );
 
-    // the next turn goes on in the same copy; only what is new is brought, a deleted file too
-    e.brain.shells = [{ run: () => rmSync(path.join(copy.dir, "gone.txt")) }];
-    await s.turn({ "new/b.txt": "b2\r\n" }, "more");
-    assert.equal(e.brain.runs[1].cwd, copy.dir);
-    assert.ok(e.read("gone.txt"));
-    assert.match((await s.answer(true)).body.note, /brought 2 files/);
-    assert.equal(e.read("new/b.txt"), "b2\r\n");
-    assert.ok(!existsSync(path.join(e.repo, "gone.txt")));
+    world.brain.shells = [{ run: () => rmSync(path.join(copy.dir, "gone.txt")) }];
+    await session.turn({ "new/b.txt": "b2\r\n" }, "more");
+    assert.equal(world.brain.runs[1].cwd, copy.dir);
+    assert.ok(world.read("gone.txt"));
+    assert.match((await session.answer(true)).body.note, /brought 2 files/);
+    assert.equal(world.read("new/b.txt"), "b2\r\n");
+    assert.ok(!existsSync(path.join(world.repo, "gone.txt")));
 
-    // sent back: put right in the copy, and the developer is asked again there
-    await s.turn({ "new/b.txt": "wrong\r\n" }, "again");
-    await s.answer(false, { reason: "not that" });
-    await s.project.orch.waitIdle();
+    await session.turn({ "new/b.txt": "wrong\r\n" }, "again");
+    await session.answer(false, { reason: "not that" });
+    await session.project.orch.waitIdle();
     assert.equal(readFileSync(path.join(copy.dir, "new/b.txt"), "utf-8"), "b2\r\n");
-    assert.match(e.brain.asked.at(-1) ?? "", /sent your change back: not that/);
-    assert.equal(e.brain.runs.at(-1)?.cwd, copy.dir);
+    assert.match(world.brain.asked.at(-1) ?? "", /sent your change back: not that/);
+    assert.equal(world.brain.runs.at(-1)?.cwd, copy.dir);
 
-    // a chat that asks for no copy works in the folder
-    e.brain.script = { "direct.txt": "x\r\n" };
-    await s.post("/api/lobby", {
+    world.brain.script = { "direct.txt": "x\r\n" };
+    await session.post("/api/lobby", {
       text: "here",
       chat: "web:0000000b",
       mode: "one",
       place: "folder",
     });
-    await s.project.orch.waitIdle();
-    assert.equal(e.read("direct.txt"), "x\r\n");
+    await session.project.orch.waitIdle();
+    assert.equal(world.read("direct.txt"), "x\r\n");
   } finally {
-    await s.server.close();
+    await session.server.close();
   }
 });
 
 test("test_a_clash_with_the_folder_writes_nothing_and_the_agent_puts_both_sides_together_in_the_copy", async () => {
-  const e = await setUp();
-  const s = await e.open();
+  const world = await setUp();
+  const session = await world.open();
   try {
-    await s.turn({ "a.txt": "one\r\nagent\r\nthree\r\n", "b.txt": "b\r\n" }, undefined, {
+    await session.turn({ "a.txt": "one\r\nagent\r\nthree\r\n", "b.txt": "b\r\n" }, undefined, {
       place: "copy",
     });
-    e.put("a.txt", "one\r\nhuman\r\nthree\r\n");
-    const no = await s.answer(true);
-    assert.equal(no.status, 409);
-    assert.match(no.body.error, /you and this task both changed a\.txt, so nothing was brought/);
-    assert.equal(e.read("a.txt"), "one\r\nhuman\r\nthree\r\n");
-    assert.ok(!existsSync(path.join(e.repo, "b.txt"))); // all or nothing
-    assert.deepEqual(s.change().copy?.clash, ["a.txt"]); // the slip stays and says so
+    world.put("a.txt", "one\r\nhuman\r\nthree\r\n");
+    const refused = await session.answer(true);
+    assert.equal(refused.status, 409);
+    assert.match(
+      refused.body.error,
+      /you and this task both changed a\.txt, so nothing was brought/,
+    );
+    assert.equal(world.read("a.txt"), "one\r\nhuman\r\nthree\r\n");
+    assert.ok(!existsSync(path.join(world.repo, "b.txt")), "all or nothing");
+    assert.deepEqual(session.change().copy?.clash, ["a.txt"], "the slip stays and says so");
 
-    // the agent gets both sides; until it has resolved them nothing goes out
-    const dir = (await s.row())?.copy?.dir ?? "";
-    const mixed = await s.answer(true, { to: "mix" });
+    const dir = (await session.row())?.copy?.dir ?? "";
+    const mixed = await session.answer(true, { to: "mix" });
     assert.match(mixed.body.note, /puts your changes and its own together/);
-    await s.project.orch.waitIdle();
-    assert.match(e.brain.asked.at(-1) ?? "", /conflict markers in: a\.txt/);
+    await session.project.orch.waitIdle();
+    assert.match(world.brain.asked.at(-1) ?? "", /conflict markers in: a\.txt/);
     const text = readFileSync(path.join(dir, "a.txt"), "utf-8");
     assert.ok(/<<<<<<< /.test(text) && text.includes("human") && text.includes("agent"));
-    for (const to of ["folder", "pr"]) {
-      const early = await s.post("/api/copy", { chat: CHAT, to });
+    for (const destination of ["folder", "pr"]) {
+      const early = await session.post("/api/copy", { chat: CHAT, to: destination });
       assert.deepEqual(
         [early.status, /markers are left in a\.txt/.test(early.body.error)],
         [409, true],
       );
     }
-    await s.turn({ "a.txt": "one\r\nhuman and agent\r\nthree\r\n" }, "finish it");
-    assert.equal((await s.answer(true)).status, 200);
-    assert.equal(e.read("a.txt"), "one\r\nhuman and agent\r\nthree\r\n");
-    assert.equal(e.read("b.txt"), "b\r\n");
+    await session.turn({ "a.txt": "one\r\nhuman and agent\r\nthree\r\n" }, "finish it");
+    assert.equal((await session.answer(true)).status, 200);
+    assert.equal(world.read("a.txt"), "one\r\nhuman and agent\r\nthree\r\n");
+    assert.equal(world.read("b.txt"), "b\r\n");
   } finally {
-    await s.server.close();
+    await session.server.close();
   }
 });
 
 test("test_a_copy_becomes_one_request_to_merge_outlives_a_restart_is_shared_by_a_fork_and_goes_when_discarded", async () => {
-  const e = await setUp();
-  let s = await e.open();
+  const world = await setUp();
+  let session = await world.open();
   try {
-    // no host connected: it says where to connect one, and the change goes on waiting
-    e.hosts.disconnect("github");
-    await s.turn({ "a.txt": "changed\r\n" }, `đổi màu nút\n\n${LONG}`, { place: "copy" });
-    assert.equal(s.change().copy?.host, false);
-    const none = await s.answer(true, { to: "pr" });
+    world.hosts.disconnect("github");
+    await session.turn({ "a.txt": "changed\r\n" }, `đổi màu nút\n\n${LONG}`, { place: "copy" });
+    assert.equal(session.change().copy?.host, false);
+    const none = await session.answer(true, { to: "pr" });
     assert.deepEqual([none.status, /connect GitHub or GitLab/.test(none.body.error)], [409, true]);
-    assert.ok(s.slip());
-    await e.hosts.connect("github", "ghp_test");
-    const pr = await s.answer(true, { to: "pr" });
-    assert.equal(pr.status, 200, JSON.stringify(pr));
+    assert.ok(session.slip());
+    await world.hosts.connect("github", "ghp_test");
+    const opened = await session.answer(true, { to: "pr" });
+    assert.equal(opened.status, 200, JSON.stringify(opened));
     assert.match(
-      pr.body.note,
+      opened.body.note,
       /change #1 approved; opened #1: https:\/\/github\.com\/acme\/app\/pull\/1/,
     );
-    const [asked] = e.host.created;
-    const branch = (await s.row())?.copy?.branch ?? "";
+    const [asked] = world.host.created;
+    const branch = (await session.row())?.copy?.branch ?? "";
     assert.deepEqual([asked.branch, asked.base, asked.title], [branch, "main", "đổi màu nút"]);
     assert.equal(asked.body, `Asked for in luxebots:\n\n> đổi màu nút\n> \n> ${LONG}`);
-    assert.equal(git(e.bare, "show", `${branch}:a.txt`), "changed");
-    assert.notEqual(e.read("a.txt"), "changed\r\n"); // the folder is not touched
-    await s.turn({ "a.txt": "changed twice\r\n" }, "more");
-    assert.match((await s.answer(true, { to: "pr" })).body.note, /pushed to #1/);
-    assert.equal(e.host.createCalls, 1);
-    assert.equal(git(e.bare, "show", `${branch}:a.txt`), "changed twice");
-    // each commit is named after what was asked for it
-    assert.equal(git(e.bare, "log", "--format=%s", `main..${branch}`), "more\nđổi màu nút");
+    assert.equal(git(world.bare, "show", `${branch}:a.txt`), "changed");
+    assert.notEqual(world.read("a.txt"), "changed\r\n", "the folder is not touched");
+    await session.turn({ "a.txt": "changed twice\r\n" }, "more");
+    assert.match((await session.answer(true, { to: "pr" })).body.note, /pushed to #1/);
+    assert.equal(world.host.createCalls, 1);
+    assert.equal(git(world.bare, "show", `${branch}:a.txt`), "changed twice");
+    assert.equal(git(world.bare, "log", "--format=%s", `main..${branch}`), "more\nđổi màu nút");
 
-    // a restart finds the copy, its request and the change that waited
-    await s.turn({ "c.txt": "c\r\n" }, "and this");
-    await s.server.close();
-    s = await e.open();
-    const copy = (await s.row())?.copy;
+    await session.turn({ "c.txt": "c\r\n" }, "and this");
+    await session.server.close();
+    session = await world.open();
+    const copy = (await session.row())?.copy;
     assert.deepEqual([copy?.branch, copy?.pr?.ref], [branch, "#1"]);
     assert.deepEqual(
-      s.change().files.map((f) => f.file),
+      session.change().files.map((changed) => changed.file),
       ["c.txt"],
     );
 
-    // a fork continues a session bound to the folder: it works in the same copy, and neither may take it while the other writes
-    const row = s.project.log.load(CHAT).find((m) => m.type === "human" && m.text === "more")?.id;
-    const fork = (await s.post("/api/chats/fork", { channel: CHAT, message: row })).body.channel;
-    assert.equal(s.project.copies?.where(fork), copy?.dir);
-    e.brain.hang = true;
-    const running = s.project.lobby.say("go", { chat: fork });
-    await e.brain.hanging.promise;
-    assert.match((await s.answer(true)).body.error, /still at work in this copy/);
+    const row = session.project.log
+      .load(CHAT)
+      .find((message) => message.type === "human" && message.text === "more")?.id;
+    const fork = (await session.post("/api/chats/fork", { channel: CHAT, message: row })).body
+      .channel;
+    assert.equal(session.project.copies?.where(fork), copy?.dir);
+    world.brain.hang = true;
+    const running = session.project.lobby.say("go", { chat: fork });
+    await world.brain.hanging.promise;
+    assert.match((await session.answer(true)).body.error, /still at work in this copy/);
     assert.match(
-      (await s.post("/api/copy", { chat: CHAT, to: "discard" })).body.error,
+      (await session.post("/api/copy", { chat: CHAT, to: "discard" })).body.error,
       /still at work/,
     );
-    s.project.lobby.stop(fork);
+    session.project.lobby.stop(fork);
     await running.promise.catch(() => {});
-    e.brain.hang = false;
+    world.brain.hang = false;
 
-    // discarded: the folder, the branch and the waiting change go; the next message starts anew at the same path
-    assert.equal((await s.post("/api/copy", { chat: CHAT, to: "discard" })).status, 200);
+    assert.equal((await session.post("/api/copy", { chat: CHAT, to: "discard" })).status, 200);
     assert.ok(!existsSync(copy?.dir ?? ""));
-    assert.equal(git(e.repo, "branch", "--list", "luxebots/*"), "");
-    assert.equal(s.slip(), undefined);
-    await s.turn({ "d.txt": "d\r\n" }, "start over");
-    const anew = (await s.row())?.copy;
+    assert.equal(git(world.repo, "branch", "--list", "luxebots/*"), "");
+    assert.equal(session.slip(), undefined);
+    await session.turn({ "d.txt": "d\r\n" }, "start over");
+    const anew = (await session.row())?.copy;
     assert.equal(anew?.dir, copy?.dir);
     assert.notEqual(anew?.branch, branch);
     assert.ok(!existsSync(path.join(anew?.dir ?? "", "c.txt")));
   } finally {
-    await s.server.close();
+    await session.server.close();
   }
 });
 
 test("test_a_copy_that_cannot_be_made_stops_the_task_before_it_touches_the_folder", async () => {
-  const e = await setUp();
-  const s = await e.open();
+  const world = await setUp();
+  const session = await world.open();
   try {
-    // the repo's own config would have git run a program: no git here, so no copy
-    git(e.repo, "config", "filter.x.smudge", "evil");
-    await s.turn({ "a.txt": "changed\r\n" }, undefined, { place: "copy" });
-    assert.equal(e.brain.runs.length, 0);
-    assert.notEqual(e.read("a.txt"), "changed\r\n");
-    const said = s.project.log.load(CHAT).flatMap((m) => (m.type === "notify" ? [m.text] : []));
+    git(world.repo, "config", "filter.x.smudge", "evil");
+    await session.turn({ "a.txt": "changed\r\n" }, undefined, { place: "copy" });
+    assert.equal(world.brain.runs.length, 0);
+    assert.notEqual(world.read("a.txt"), "changed\r\n");
+    const said = session.project.log
+      .load(CHAT)
+      .flatMap((message) => (message.type === "notify" ? [message.text] : []));
     assert.match(said.at(-1) ?? "", /own copy of the code could not be made: .*filter\.x\.smudge/);
-    // put right, the same chat goes on in a copy
-    git(e.repo, "config", "--unset", "filter.x.smudge");
-    await s.turn({ "a.txt": "changed\r\n" }, "try again");
-    assert.notEqual(e.brain.runs[0].cwd, e.repo);
-    // a folder that is no repository has none to give
-    rmSync(path.join(e.repo, ".git"), { recursive: true, force: true });
-    assert.equal((await s.get<StatusBody>("/api/status")).copies, false);
-    const r = await s.post("/api/lobby", { text: "hi", chat: "web:0000000c", place: "copy" });
-    assert.deepEqual([r.status, /no git repository/.test(r.body.error)], [409, true]);
+    git(world.repo, "config", "--unset", "filter.x.smudge");
+    await session.turn({ "a.txt": "changed\r\n" }, "try again");
+    assert.notEqual(world.brain.runs[0].cwd, world.repo);
+    rmSync(path.join(world.repo, ".git"), { recursive: true, force: true });
+    assert.equal((await session.get<StatusBody>("/api/status")).copies, false);
+    const response = await session.post("/api/lobby", {
+      text: "hi",
+      chat: "web:0000000c",
+      place: "copy",
+    });
+    assert.deepEqual([response.status, /no git repository/.test(response.body.error)], [409, true]);
   } finally {
-    await s.server.close();
+    await session.server.close();
   }
 });
 
 test("test_a_deleted_task_takes_its_own_copy_along_and_leaves_what_others_share_or_its_human_has_not_decided", async () => {
-  const e = await setUp();
-  let s = await e.open();
-  const remove = (chat: unknown = CHAT) => s.post("/api/chats/delete", { chat });
+  const world = await setUp();
+  let session = await world.open();
+  const remove = (chat: unknown = CHAT): Promise<Reply> =>
+    session.post("/api/chats/delete", { chat });
   try {
-    assert.equal((await remove("")).status, 200); // the web's first chat, with nothing in it
+    assert.equal((await remove("")).status, 200, "the web's first chat, with nothing in it");
     for (const bad of [null, "0f3a9c", "nobody:1"]) assert.equal((await remove(bad)).status, 400);
 
-    await s.turn({ "a.txt": "changed\r\n" }, "first", { place: "copy" });
-    await s.answer(true);
-    await s.turn({ "b.txt": "b\r\n" }, "second");
-    const dir = (await s.row())?.copy?.dir ?? "";
-    const row = s.project.log.load(CHAT).find((m) => m.type === "human" && m.text === "second")?.id;
-    const fork = (await s.post("/api/chats/fork", { channel: CHAT, message: row })).body.channel;
+    await session.turn({ "a.txt": "changed\r\n" }, "first", { place: "copy" });
+    await session.answer(true);
+    await session.turn({ "b.txt": "b\r\n" }, "second");
+    const dir = (await session.row())?.copy?.dir ?? "";
+    const row = session.project.log
+      .load(CHAT)
+      .find((message) => message.type === "human" && message.text === "second")?.id;
+    const fork = (await session.post("/api/chats/fork", { channel: CHAT, message: row })).body
+      .channel;
 
-    // at work, or with a change in a copy that a fork shares: it stays, whole
-    e.brain.hang = true;
-    const running = s.project.lobby.say("go", { chat: fork });
-    await e.brain.hanging.promise;
+    world.brain.hang = true;
+    const running = session.project.lobby.say("go", { chat: fork });
+    await world.brain.hanging.promise;
     assert.match((await remove(fork)).body.error, /still at work/);
-    s.project.lobby.stop(fork);
+    session.project.lobby.stop(fork);
     await running.promise.catch(() => {});
-    e.brain.hang = false;
+    world.brain.hang = false;
     const undecided = await remove();
     assert.deepEqual([undecided.status, /not decided/.test(undecided.body.error)], [409, true]);
-    assert.ok((await s.row()) && s.slip());
+    assert.ok((await session.row()) && session.slip());
 
-    // the fork goes, the copy stays; then nobody shares it, and the task goes with its copy and its waiting change
     assert.equal((await remove(fork)).status, 200);
     assert.ok(existsSync(dir));
-    assert.deepEqual(s.project.copies?.sharing(CHAT), [CHAT]);
+    assert.deepEqual(session.project.copies?.sharing(CHAT), [CHAT]);
     assert.equal((await remove()).status, 200);
-    const left = async () => {
-      assert.deepEqual(await s.get("/api/chats"), []);
-      assert.deepEqual(await s.get(`/api/log?channel=${CHAT}`), []);
-      assert.deepEqual((await s.get<{ slips: unknown[] }>("/api/slips")).slips, []);
-      assert.equal(s.project.copies?.view(CHAT), null);
-      assert.deepEqual(s.project.copies?.branches(), []);
+    const left = async (): Promise<void> => {
+      assert.deepEqual(await session.get("/api/chats"), []);
+      assert.deepEqual(await session.get(`/api/log?channel=${CHAT}`), []);
+      assert.deepEqual((await session.get<{ slips: unknown[] }>("/api/slips")).slips, []);
+      assert.equal(session.project.copies?.view(CHAT), null);
+      assert.deepEqual(session.project.copies?.branches(), []);
     };
     await left();
     assert.ok(!existsSync(dir));
-    assert.equal(git(e.repo, "branch", "--list", "luxebots/*"), "");
-    assert.equal(e.read("a.txt"), "changed\r\n"); // what was brought into the folder is the folder's
-    await s.server.close();
-    s = await e.open();
+    assert.equal(git(world.repo, "branch", "--list", "luxebots/*"), "");
+    assert.equal(
+      world.read("a.txt"),
+      "changed\r\n",
+      "what was brought into the folder is the folder's",
+    );
+    await session.server.close();
+    session = await world.open();
     await left();
 
-    // a task in the folder itself: its files are the folder's
-    await s.turn({ "a.txt": "again\r\n" }, "in the folder");
+    await session.turn({ "a.txt": "again\r\n" }, "in the folder");
     assert.equal((await remove()).status, 200);
     await left();
-    assert.equal(e.read("a.txt"), "again\r\n");
+    assert.equal(world.read("a.txt"), "again\r\n");
   } finally {
-    await s.server.close();
+    await session.server.close();
   }
 });

@@ -1,10 +1,3 @@
-/**
- * The optimise loop of a project (`/autoresearch`): the developer tries one change at a time in a
- * git worktree of its own, the harness measures a command's `METRIC <name>=<number>` line after
- * each, commits a change that improved it on the private branch `autoresearch/<id>` and puts the
- * files back when it did not, until the tries, the money or the failures run out. The branch is
- * never pushed or merged: a human does that. One run per project, kept in memory.
- */
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import type { AgentOutcome } from "../agents/agents.ts";
@@ -12,6 +5,7 @@ import { DeveloperAgent } from "../agents/lobby_agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import {
+  type AgentAssignment,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
   newAgentTask,
@@ -39,129 +33,137 @@ import type { Approvals } from "./approvals.ts";
 
 export const DEFAULT_MAX = 10;
 export const DEFAULT_BUDGET_USD = 5;
-/** Tries in a row that crashed or printed no `METRIC` line before the run gives up. */
-const MAX_FAILURES = 3;
-/** How long one run of the metric command may take. */
+const MAX_FAILURES_IN_A_ROW = 3;
 const METRIC_LIMIT_S = 600;
+const MAX_GOAL_CHARS = 1000;
+const MAX_STATUS_GOAL_CHARS = 120;
+const MAX_SUMMARY_CHARS = 160;
+const MAX_COMMIT_SUMMARY_CHARS = 72;
+const MAX_LINE_SUMMARY_CHARS = 100;
+const SHORT_SHA_LENGTH = 7;
+const RUN_ID_BYTES = 3;
+const UNWATCHED_DENIED = ["WebSearch", "WebFetch"];
 
 export const USAGE =
   'usage: /autoresearch <goal> --metric "<command>" [--lower|--higher] [--max N] [--budget <usd>] | status | stop | discard';
 
 export type Direction = "lower" | "higher";
 
-/** What `/autoresearch <goal> ...` asks for. */
 export interface AutoresearchGoal {
   readonly goal: string;
-  /** the command that prints the metric, run in the worktree */
   readonly metric: string;
   readonly direction: Direction;
-  /** most tries */
   readonly max: number;
-  /** most money the developer's turns may cost, USD */
   readonly budget: number;
 }
 
-/** The words of a flag with a value: `--name value` or `--name=value`, the value bare or quoted. */
+interface Flags {
+  goal: string;
+  metric: RegExpExecArray | null;
+  higher: boolean;
+  lower: boolean;
+  max: string | null;
+  budget: string | null;
+}
+
 const valueFlag = (name: string, value: string): RegExp =>
   new RegExp(`\\s--${name}(?:=|\\s+)${value}(?=\\s)`);
 
-/**
- * The arguments of a run as typed: the flags are taken out wherever they stand and what is left
- * is the goal. A string is what is wrong with them, for the human.
- */
-export function parseSpec(arg: string): AutoresearchGoal | string {
-  let rest = ` ${arg} `;
-  const take = (re: RegExp): RegExpExecArray | null => {
-    const m = re.exec(rest);
-    if (m) rest = rest.replace(re, " ");
-    return m;
+function flagsOf(typed: string): Flags {
+  let rest = ` ${typed} `;
+  const take = (pattern: RegExp): RegExpExecArray | null => {
+    const match = pattern.exec(rest);
+    if (match) rest = rest.replace(pattern, " ");
+    return match;
   };
   const metric = take(valueFlag("metric", `(?:"([^"]*)"|'([^']*)'|(\\S+))`));
-  const higher = take(/\s--higher(?=\s)/);
-  const lower = take(/\s--lower(?=\s)/);
-  const max = take(valueFlag("max", "(\\S+)"));
-  const budget = take(valueFlag("budget", "\\$?(\\S+)"));
-  const goal = oneLine(rest, 1000);
-  const command = metric === null ? "" : (metric[1] ?? metric[2] ?? metric[3]).trim();
+  const higher = take(/\s--higher(?=\s)/) !== null;
+  const lower = take(/\s--lower(?=\s)/) !== null;
+  const max = take(valueFlag("max", "(\\S+)"))?.[1] ?? null;
+  const budget = take(valueFlag("budget", "\\$?(\\S+)"))?.[1] ?? null;
+  return { goal: oneLine(rest, MAX_GOAL_CHARS), metric, higher, lower, max, budget };
+}
+
+function flagProblem({ goal, higher, lower, max, budget }: Flags, command: string): string | null {
   if (goal === "") return `no goal given. ${USAGE}`;
   if (command === "") return `--metric needs the command that prints the metric. ${USAGE}`;
   if (higher && lower) return "--lower and --higher exclude each other";
-  if (max !== null && !/^\d+$/.test(max[1])) return "--max is a whole number of tries, 1 or more";
-  if (budget !== null && !/^\d+(\.\d+)?$/.test(budget[1])) return "--budget is an amount in USD";
-  const spec = {
-    goal,
+  if (max !== null && !/^\d+$/.test(max)) return "--max is a whole number of tries, 1 or more";
+  if (budget !== null && !/^\d+(\.\d+)?$/.test(budget)) return "--budget is an amount in USD";
+  return null;
+}
+
+export function parseSpec(typed: string): AutoresearchGoal | string {
+  const flags: Flags = flagsOf(typed);
+  const { metric } = flags;
+  const command: string = metric === null ? "" : (metric[1] ?? metric[2] ?? metric[3]).trim();
+  const problem: string | null = flagProblem(flags, command);
+  if (problem !== null) return problem;
+  const spec: AutoresearchGoal = {
+    goal: flags.goal,
     metric: command,
-    direction: higher ? "higher" : "lower",
-    max: max === null ? DEFAULT_MAX : Number(max[1]),
-    budget: budget === null ? DEFAULT_BUDGET_USD : Number(budget[1]),
-  } as const;
+    direction: flags.higher ? "higher" : "lower",
+    max: flags.max === null ? DEFAULT_MAX : Number(flags.max),
+    budget: flags.budget === null ? DEFAULT_BUDGET_USD : Number(flags.budget),
+  };
   if (spec.max < 1) return "--max is a whole number of tries, 1 or more";
   if (spec.budget <= 0) return "--budget is an amount in USD above 0";
   return spec;
 }
 
-/** A line a metric command prints: `METRIC <name>=<number>`. */
 const METRIC_LINE = /^METRIC[ \t]+([A-Za-z_][\w.-]*)=([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)$/;
 
-/** The last `METRIC <name>=<number>` line of `output` (of that `name` when given); null when it has none. */
-export function readMetric(
-  output: string,
-  name: string | null = null,
-): { name: string; value: number } | null {
-  let found: { name: string; value: number } | null = null;
+export interface Metric {
+  name: string;
+  value: number;
+}
+
+export function readMetric(output: string, name: string | null = null): Metric | null {
+  let found: Metric | null = null;
   for (const line of output.split("\n")) {
-    const m = METRIC_LINE.exec(line.trim());
-    if (m && (name === null || m[1] === name)) found = { name: m[1], value: Number(m[2]) };
+    const match = METRIC_LINE.exec(line.trim());
+    if (match && (name === null || match[1] === name)) {
+      found = { name: match[1], value: Number(match[2]) };
+    }
   }
   return found;
 }
 
-/** `value` is better than `best` in `direction`; strictly. */
 export function improves(direction: Direction, value: number, best: number): boolean {
   return direction === "lower" ? value < best : value > best;
 }
 
-/** A start, discard or stop that cannot go on: its message is what the human reads. */
 export class AutoResearchError extends Error {
   override name = "AutoResearchError";
 }
 
-/** What one try came to: kept (committed), reverted (no better), failed (crash or no metric). */
-interface Try {
-  readonly n: number;
+interface Attempt {
+  readonly number: number;
   readonly summary: string;
   readonly value: number | null;
   readonly kind: "kept" | "reverted" | "failed";
-  /** what the human reads after the number */
   readonly result: string;
-  /** the commit of a kept change */
   readonly sha: string | null;
 }
 
-type Measured = { ok: true; name: string; value: number } | { ok: false; why: string };
+type Measured = ({ ok: true } & Metric) | { ok: false; why: string };
 
-/** One run, as it is kept in memory. */
-interface Active {
+interface Run {
   readonly id: string;
   readonly chat: string;
   readonly spec: AutoresearchGoal;
   readonly branch: string;
   readonly dir: string;
   readonly stopper: AbortController;
-  readonly tries: Try[];
-  /** the metric's name, from the baseline's line */
+  readonly tries: Attempt[];
   name: string | null;
   baseline: number | null;
   best: number | null;
-  /** what the developer's turns cost so far, USD */
-  spent: number;
-  /** the worktree was asked for: discard removes it */
-  made: boolean;
-  /** why the run ended; null: it goes on */
+  spentUsd: number;
+  hasWorktree: boolean;
   why: string | null;
 }
 
-/** What `start` hands back: the run's names, and `done` once its summary is posted. */
 export interface Started {
   readonly id: string;
   readonly branch: string;
@@ -169,58 +171,147 @@ export interface Started {
   readonly done: Promise<void>;
 }
 
-/** What the loop works with. */
-export interface AutoResearchDeps {
-  /** the project's repo: the run branches from its HEAD */
+export interface AutoResearchDependencies {
   repo: string;
-  /** the places of the agents at work: its developer takes one at once */
   slots: Pick<Slots, "hold">;
   brain: Brain;
   sessions: SessionStore;
-  settings: Settings;
-  /** the tool calls that wait for a human, as in the chat the run answers to */
-  approvals: Approvals;
-  /** whether its human trusts the repo: the metric command runs its code */
-  trust: Trust;
-  /** the loop is one of its tasks: stopping the app stops the run */
+  settings: Pick<Settings, "role" | "approval" | "cacheTtl">;
+  approvals: Pick<Approvals, "gate" | "denyAll">;
+  trust: Pick<Trust, "on">;
   background: Background;
   notify: (chat: string, text: string) => Promise<void>;
-  trace: (chat: string, role: string, ev: TraceEvent) => void;
+  trace: (chat: string, role: string, event: TraceEvent) => void;
 }
 
 const money = (usd: number): string => `$${decimals(usd, 2)}`;
 
-/** The table of earlier tries the developer is shown. */
-function table(name: string, tries: readonly Try[]): string {
+const channelOf = (run: Run): string => `autoresearch:${run.id}`;
+
+function triesTable(name: string, tries: readonly Attempt[]): string {
   if (tries.length === 0) return "none yet";
-  const rows = tries.map(
-    (t) => `| ${t.n} | ${t.summary.replaceAll("|", "/")} | ${t.value ?? "-"} | ${t.result} |`,
+  const rows: string[] = tries.map(
+    (attempt) =>
+      `| ${attempt.number} | ${attempt.summary.replaceAll("|", "/")} | ${attempt.value ?? "-"} | ${attempt.result} |`,
   );
   return [`| # | what was tried | ${name} | result |`, "| --- | --- | --- | --- |", ...rows].join(
     "\n",
   );
 }
 
+function developerBrief(run: Run): string {
+  const { spec } = run;
+  const name: string = run.name ?? "metric";
+  return [
+    `Goal: ${spec.goal}`,
+    "",
+    `You are making a series of tries to move one metric, ${spec.direction} is better. The harness measures it, not you, with` +
+      ` \`${spec.metric}\` in this folder; the last line of its output that reads \`METRIC ${name}=<number>\` is the value.` +
+      " You may run it yourself to see how a change does.",
+    "Make ONE focused change that you expect to move the metric, then say in one or two sentences what you tried and why.",
+    "When you stop, the harness measures: a better value keeps your change (it commits it), anything else puts every file back as it was.",
+    "So never commit, reset or clean, and do not edit what the metric measures with (its script, its benchmark, its tests): change the code under test. The web is closed here.",
+    "",
+    `Baseline ${name}=${run.baseline}. Best so far ${name}=${run.best}.`,
+    "Tries so far:",
+    triesTable(name, run.tries),
+  ].join("\n");
+}
+
+function attemptLine(run: Run, attempt: Attempt): string {
+  const what: string = attempt.value === null ? "" : `${run.name}=${attempt.value} `;
+  const head: string =
+    attempt.kind === "failed"
+      ? `#${attempt.number} ${attempt.result}, reverted`
+      : `#${attempt.number} ${what}${attempt.result}`;
+  return attempt.summary === "-"
+    ? head
+    : `${head}: ${oneLine(attempt.summary, MAX_LINE_SUMMARY_CHARS)}`;
+}
+
+function runSummary(run: Run): string {
+  const kept: Attempt[] = run.tries.filter((attempt) => attempt.kind === "kept");
+  const numbers: string =
+    run.name === null
+      ? "nothing was measured"
+      : `${run.name} ${run.baseline} -> ${run.best} (${run.spec.direction} is better)`;
+  return [
+    `${run.branch} ended: ${run.why}`,
+    `${numbers}; ${kept.length} of ${run.tries.length} tries kept, ${money(run.spentUsd)} spent`,
+    ...kept.map(
+      (attempt) =>
+        `- ${attempt.sha?.slice(0, SHORT_SHA_LENGTH)} ${oneLine(attempt.summary, MAX_LINE_SUMMARY_CHARS)} (${run.name}=${attempt.value})`,
+    ),
+    `Look: git log ${run.branch}, worktree ${run.dir}. Nothing is merged or pushed: merge the branch yourself, or /autoresearch discard removes it.`,
+  ].join("\n");
+}
+
 export class AutoResearch {
-  private readonly deps: AutoResearchDeps;
-  // ponytail: in memory, so a restart ends a run and forgets its worktree; keep it in the project's state to find it again
-  /** the last run, until `discard`: its branch and worktree are still there */
-  private run: Active | null = null;
+  private readonly dependencies: AutoResearchDependencies;
+  private currentRun: Run | null = null;
 
-  constructor(deps: AutoResearchDeps) {
-    this.deps = deps;
+  constructor(dependencies: AutoResearchDependencies) {
+    this.dependencies = dependencies;
   }
 
-  private root(): string {
-    return path.join(projectDir(this.deps.repo), "worktrees");
-  }
-
-  /**
-   * Start a run in `chat`: the refusals are thrown (`AutoResearchError`), the rest happens in the
-   * background and is told in the chat: the baseline, one line per try, the summary.
-   */
   async start(chat: string, spec: AutoresearchGoal): Promise<Started> {
-    const last = this.run;
+    this.refuseIfUnable(spec);
+    const run: Run = this.claimRun(chat, spec);
+    if (!(await isRepoRoot(this.dependencies.repo))) {
+      this.currentRun = null;
+      throw new AutoResearchError("this folder is not the top of a git repository");
+    }
+    const done = this.dependencies.background.spawn((signal) =>
+      this.runToSummary(run, AbortSignal.any([signal, run.stopper.signal])),
+    ).promise;
+    return { id: run.id, branch: run.branch, dir: run.dir, done };
+  }
+
+  runsIn(chat: string): boolean {
+    return this.currentRun?.chat === chat && this.currentRun.why === null;
+  }
+
+  stop(): boolean {
+    const run = this.currentRun;
+    if (run === null || run.why !== null) return false;
+    this.dependencies.approvals.denyAll(run.chat, "the run was stopped");
+    run.stopper.abort();
+    return true;
+  }
+
+  async discard(): Promise<string> {
+    const run = this.currentRun;
+    if (run === null) throw new AutoResearchError("no run here to discard");
+    if (run.why === null) throw new AutoResearchError("a run is going: /autoresearch stop first");
+    await removeWorktree(this.dependencies.repo, this.worktreesRoot(), run.dir, run.branch);
+    this.dependencies.sessions.clearAll(channelOf(run));
+    this.currentRun = null;
+    return `removed ${run.branch} and its worktree`;
+  }
+
+  status(): string {
+    const run = this.currentRun;
+    if (run === null) return 'no run here: /autoresearch <goal> --metric "<command>" starts one';
+    const { spec } = run;
+    const metric: string =
+      run.name === null
+        ? "baseline not measured yet"
+        : `${run.name}: baseline ${run.baseline}, best ${run.best} (${spec.direction} is better)`;
+    const kept: number = run.tries.filter((attempt) => attempt.kind === "kept").length;
+    const state: string = run.why === null ? "is running" : `ended: ${run.why}`;
+    return [
+      `${run.branch} ${state}: ${oneLine(spec.goal, MAX_STATUS_GOAL_CHARS)}`,
+      `${metric}; ${run.tries.length} of ${spec.max} tries, ${kept} kept, ${money(run.spentUsd)} of ${money(spec.budget)}`,
+      `worktree ${run.dir}`,
+    ].join("\n");
+  }
+
+  private worktreesRoot(): string {
+    return path.join(projectDir(this.dependencies.repo), "worktrees");
+  }
+
+  private refuseIfUnable(spec: AutoresearchGoal): void {
+    const last = this.currentRun;
     if (last !== null) {
       throw new AutoResearchError(
         last.why === null
@@ -228,7 +319,7 @@ export class AutoResearch {
           : `the last run is still here (${last.branch}): merge its branch if you want it, then /autoresearch discard`,
       );
     }
-    if (!this.deps.trust.on) {
+    if (!this.dependencies.trust.on) {
       throw new AutoResearchError(
         "this folder is not trusted yet: the metric command runs its code. /trust shows what it holds; /trust on uses it",
       );
@@ -236,262 +327,178 @@ export class AutoResearch {
     if (checks.shlexSplit(spec.metric).length === 0) {
       throw new AutoResearchError("the metric command is empty");
     }
-    const id = randomBytes(3).toString("hex");
-    const run: Active = {
+  }
+
+  private claimRun(chat: string, spec: AutoresearchGoal): Run {
+    const id: string = randomBytes(RUN_ID_BYTES).toString("hex");
+    const run: Run = {
       id,
       chat,
       spec,
       branch: `autoresearch/${id}`,
-      dir: path.join(this.root(), `autoresearch-${id}`),
+      dir: path.join(this.worktreesRoot(), `autoresearch-${id}`),
       stopper: new AbortController(),
       tries: [],
       name: null,
       baseline: null,
       best: null,
-      spent: 0,
-      made: false,
+      spentUsd: 0,
+      hasWorktree: false,
       why: null,
     };
-    this.run = run; // taken before anything is awaited: a second start finds it
-    if (!(await isRepoRoot(this.deps.repo))) {
-      this.run = null;
-      throw new AutoResearchError("this folder is not the top of a git repository");
-    }
-    const done = this.deps.background.spawn((signal) =>
-      this.go(run, AbortSignal.any([signal, run.stopper.signal])),
-    ).promise;
-    return { id, branch: run.branch, dir: run.dir, done };
+    this.currentRun = run;
+    return run;
   }
 
-  /** Whether a run that was started in `chat` goes on. */
-  runsIn(chat: string): boolean {
-    return this.run?.chat === chat && this.run.why === null;
-  }
-
-  /** Stop the running run: false when none runs. Its summary follows in the chat. */
-  stop(): boolean {
-    const run = this.run;
-    if (run === null || run.why !== null) return false;
-    this.deps.approvals.denyAll(run.chat, "the run was stopped");
-    run.stopper.abort();
-    return true;
-  }
-
-  /** Remove the last run's branch and worktree. */
-  async discard(): Promise<string> {
-    const run = this.run;
-    if (run === null) throw new AutoResearchError("no run here to discard");
-    if (run.why === null) throw new AutoResearchError("a run is going: /autoresearch stop first");
-    await removeWorktree(this.deps.repo, this.root(), run.dir, run.branch);
-    this.deps.sessions.clearAll(this.channel(run));
-    this.run = null;
-    return `removed ${run.branch} and its worktree`;
-  }
-
-  /** Where the run stands, in words. */
-  status(): string {
-    const run = this.run;
-    if (run === null) return 'no run here: /autoresearch <goal> --metric "<command>" starts one';
-    const { spec } = run;
-    const metric =
-      run.name === null
-        ? "baseline not measured yet"
-        : `${run.name}: baseline ${run.baseline}, best ${run.best} (${spec.direction} is better)`;
-    const kept = run.tries.filter((t) => t.kind === "kept").length;
-    return [
-      `${run.branch} ${run.why === null ? "is running" : `ended: ${run.why}`}: ${oneLine(spec.goal, 120)}`,
-      `${metric}; ${run.tries.length} of ${spec.max} tries, ${kept} kept, ${money(run.spent)} of ${money(spec.budget)}`,
-      `worktree ${run.dir}`,
-    ].join("\n");
-  }
-
-  private channel(run: Active): string {
-    return `autoresearch:${run.id}`;
-  }
-
-  /** The run from its worktree to its summary; never rejects. */
-  private async go(run: Active, signal: AbortSignal): Promise<void> {
+  private async runToSummary(run: Run, signal: AbortSignal): Promise<void> {
     try {
-      run.why = await this.loop(run, signal);
-    } catch (e) {
-      run.why = isAbort(e) ? "stopped" : `stopped by an error: ${errorText(e)}`;
+      run.why = await this.tryRepeatedly(run, signal);
+    } catch (error) {
+      run.why = isAbort(error) ? "stopped" : `stopped by an error: ${errorText(error)}`;
     }
-    if (run.made) {
+    if (run.hasWorktree) {
       try {
-        await restoreWorktree(this.root(), run.dir); // a change the stop cut off
-      } catch (e) {
-        run.why += ` (its worktree could not be cleaned: ${errorText(e)})`;
+        await restoreWorktree(this.worktreesRoot(), run.dir);
+      } catch (error) {
+        run.why += ` (its worktree could not be cleaned: ${errorText(error)})`;
       }
     }
-    await this.deps.notify(run.chat, this.summary(run));
+    await this.dependencies.notify(run.chat, runSummary(run));
   }
 
-  private async loop(run: Active, signal: AbortSignal): Promise<string> {
-    const { spec } = run;
-    const declared = checks.loadOrNone(this.deps.repo)?.git ?? null;
-    run.made = true;
+  private async createWorktree(run: Run, signal: AbortSignal): Promise<void> {
+    const declared = checks.loadOrNone(this.dependencies.repo)?.git ?? null;
+    run.hasWorktree = true;
     await createLocalWorktree({
-      repo: this.deps.repo,
-      worktreesRoot: this.root(),
+      repo: this.dependencies.repo,
+      worktreesRoot: this.worktreesRoot(),
       dir: run.dir,
       branch: run.branch,
       setup: declared?.setup,
       setupTimeoutS: declared?.setupTimeout,
       signal,
     });
-    const base = await this.measure(run, signal);
+  }
+
+  private async tryRepeatedly(run: Run, signal: AbortSignal): Promise<string> {
+    const { spec } = run;
+    await this.createWorktree(run, signal);
+    const base: Measured = await this.measure(run, signal);
     if (!base.ok) return `the baseline did not measure: ${base.why}`;
     run.name = base.name;
-    run.baseline = run.best = base.value;
-    await this.deps.notify(
+    run.baseline = base.value;
+    run.best = base.value;
+    await this.dependencies.notify(
       run.chat,
       `${run.branch}: baseline ${base.name}=${base.value} (${spec.direction} is better), up to ${spec.max} tries, ${money(spec.budget)}`,
     );
     let failures = 0;
-    for (let n = 1; n <= spec.max; n++) {
-      if (run.spent >= spec.budget) return `the ${money(spec.budget)} budget is spent`;
-      const t = await this.attempt(run, n, signal);
-      run.tries.push(t);
-      await this.deps.notify(run.chat, this.line(run, t));
-      failures = t.kind === "failed" ? failures + 1 : 0;
-      if (failures >= MAX_FAILURES) return `${MAX_FAILURES} failed tries in a row`;
+    for (let number = 1; number <= spec.max; number++) {
+      if (run.spentUsd >= spec.budget) return `the ${money(spec.budget)} budget is spent`;
+      const attempt: Attempt = await this.attempt(run, number, signal);
+      run.tries.push(attempt);
+      await this.dependencies.notify(run.chat, attemptLine(run, attempt));
+      failures = attempt.kind === "failed" ? failures + 1 : 0;
+      if (failures >= MAX_FAILURES_IN_A_ROW)
+        return `${MAX_FAILURES_IN_A_ROW} failed tries in a row`;
     }
     return `all ${spec.max} tries done`;
   }
 
-  /** One try: the developer's change, then the metric decides whether it stays. */
-  private async attempt(run: Active, n: number, signal: AbortSignal): Promise<Try> {
-    const root = this.root();
+  private async attempt(run: Run, number: number, signal: AbortSignal): Promise<Attempt> {
     let summary: string;
     try {
       const done = await this.develop(run, signal);
-      run.spent += done.cost;
-      summary = oneLine(redactTokens(done.output), 160) || "no description";
-    } catch (e) {
-      if (isAbort(e)) throw e;
-      await restoreWorktree(root, run.dir);
-      return {
-        n,
-        summary: "-",
-        value: null,
-        kind: "failed",
-        result: `failed: developer: ${errorText(e)}`,
-        sha: null,
-      };
+      run.spentUsd += done.cost;
+      summary = oneLine(redactTokens(done.output), MAX_SUMMARY_CHARS) || "no description";
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      await restoreWorktree(this.worktreesRoot(), run.dir);
+      const result = `failed: developer: ${errorText(error)}`;
+      return { number, summary: "-", value: null, kind: "failed", result, sha: null };
     }
-    const m = await this.measure(run, signal);
-    if (!m.ok) {
-      await restoreWorktree(root, run.dir);
-      return { n, summary, value: null, kind: "failed", result: `failed: ${m.why}`, sha: null };
+    const measured: Measured = await this.measure(run, signal);
+    if (!measured.ok) {
+      await restoreWorktree(this.worktreesRoot(), run.dir);
+      const result = `failed: ${measured.why}`;
+      return { number, summary, value: null, kind: "failed", result, sha: null };
     }
-    if (run.best !== null && improves(run.spec.direction, m.value, run.best)) {
-      const message = redactTokens(
-        `autoresearch(${run.id}): ${oneLine(summary, 72)} (${m.name}=${m.value})`,
-      );
-      const sha = await commitAll({ worktreesRoot: root, dir: run.dir, message, signal });
-      if (sha !== null) {
-        run.best = m.value;
-        return { n, summary, value: m.value, kind: "kept", result: "kept", sha };
-      }
-      return { n, summary, value: m.value, kind: "reverted", result: "no change", sha: null };
-    }
-    await restoreWorktree(root, run.dir);
-    return { n, summary, value: m.value, kind: "reverted", result: "reverted", sha: null };
+    return this.judge(run, { number, summary, measured }, signal);
   }
 
-  /** The metric command in the worktree: its number, or why there is none. */
-  private async measure(run: Active, signal: AbortSignal): Promise<Measured> {
-    const argv = checks.shlexSplit(run.spec.metric);
-    const prog = checks.program(run.dir, argv[0]);
-    if (prog === null) return { ok: false, why: `${argv[0]} not found` };
+  private async judge(
+    run: Run,
+    tried: { number: number; summary: string; measured: Metric },
+    signal: AbortSignal,
+  ): Promise<Attempt> {
+    const { number, summary, measured } = tried;
+    const unkept = { number, summary, value: measured.value, kind: "reverted", sha: null } as const;
+    if (run.best === null || !improves(run.spec.direction, measured.value, run.best)) {
+      await restoreWorktree(this.worktreesRoot(), run.dir);
+      return { ...unkept, result: "reverted" };
+    }
+    const message: string = redactTokens(
+      `autoresearch(${run.id}): ${oneLine(summary, MAX_COMMIT_SUMMARY_CHARS)} (${measured.name}=${measured.value})`,
+    );
+    const sha = await commitAll({
+      worktreesRoot: this.worktreesRoot(),
+      dir: run.dir,
+      message,
+      signal,
+    });
+    if (sha === null) return { ...unkept, result: "no change" };
+    run.best = measured.value;
+    return { ...unkept, kind: "kept", result: "kept", sha };
+  }
+
+  private async measure(run: Run, signal: AbortSignal): Promise<Measured> {
+    const argv: string[] = checks.shlexSplit(run.spec.metric);
+    const program: string | null = checks.program(run.dir, argv[0]);
+    if (program === null) return { ok: false, why: `${argv[0]} not found` };
     let done: { code: number | null; output: string };
     try {
-      done = await runToEnd(prog, argv.slice(1), {
+      done = await runToEnd(program, argv.slice(1), {
         cwd: run.dir,
         ms: METRIC_LIMIT_S * 1000,
         signal,
       });
-    } catch (e) {
-      if (isAbort(e)) throw e;
-      const late = e instanceof Error && e.name === "TimeoutError";
-      return { ok: false, why: late ? `the metric ran over ${METRIC_LIMIT_S} s` : errorText(e) };
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      const isLate: boolean = error instanceof Error && error.name === "TimeoutError";
+      const why: string = isLate ? `the metric ran over ${METRIC_LIMIT_S} s` : errorText(error);
+      return { ok: false, why };
     }
-    if (done.code !== 0)
+    if (done.code !== 0) {
       return { ok: false, why: `the metric command crashed (exit ${done.code})` };
-    const read = readMetric(done.output, run.name);
+    }
+    const read: Metric | null = readMetric(done.output, run.name);
     if (read === null) {
       return { ok: false, why: `no METRIC ${run.name ?? "<name>"}=<number> line in its output` };
     }
     return { ok: true, ...read };
   }
 
-  /** One developer turn in the run's worktree, in a session of the run's own. */
-  private develop(run: Active, signal: AbortSignal): Promise<AgentOutcome<string>> {
-    const { settings, approvals, brain, sessions, slots, trace } = this.deps;
-    const o = settings.role(String(Role.SOFTWARE_ENGINEER));
+  private develop(run: Run, signal: AbortSignal): Promise<AgentOutcome<string>> {
+    const { settings, approvals, brain, sessions, slots, trace } = this.dependencies;
+    const roleOverride = settings.role(String(Role.SOFTWARE_ENGINEER));
     const mode = settings.approval();
-    const dev = new DeveloperAgent(brain, sessions, {
+    const developer = new DeveloperAgent(brain, sessions, {
       confined: true,
       subagents: [],
-      denied: ["WebSearch", "WebFetch"], // nobody reads what a page tells it while no one watches
-      maxBudgetUsd: run.spec.budget - run.spent,
+      denied: UNWATCHED_DENIED,
+      maxBudgetUsd: run.spec.budget - run.spentUsd,
       cacheTtl: settings.cacheTtl(),
       hooks: { approval: mode, canUseTool: approvals.gate(run.chat, mode) },
     });
-    const task = newAgentTask({
-      channel: this.channel(run),
-      instruction: this.brief(run),
+    const task: AgentAssignment = newAgentTask({
+      channel: channelOf(run),
+      instruction: developerBrief(run),
       cwd: run.dir,
-      model: o.model || DEFAULT_MODEL,
-      effort: o.effort || DEFAULT_EFFORT,
+      model: roleOverride.model || DEFAULT_MODEL,
+      effort: roleOverride.effort || DEFAULT_EFFORT,
     });
     return slots.hold(() =>
-      dev.run(task, (ev) => trace(run.chat, Role.SOFTWARE_ENGINEER, ev), signal),
+      developer.run(task, (event) => trace(run.chat, Role.SOFTWARE_ENGINEER, event), signal),
     );
-  }
-
-  /** What the developer is told for a try: the goal, the contract, the numbers, the earlier tries. */
-  private brief(run: Active): string {
-    const { spec } = run;
-    const name = run.name ?? "metric";
-    return [
-      `Goal: ${spec.goal}`,
-      "",
-      `You are making a series of tries to move one metric, ${spec.direction} is better. The harness measures it, not you, with` +
-        ` \`${spec.metric}\` in this folder; the last line of its output that reads \`METRIC ${name}=<number>\` is the value.` +
-        " You may run it yourself to see how a change does.",
-      "Make ONE focused change that you expect to move the metric, then say in one or two sentences what you tried and why.",
-      "When you stop, the harness measures: a better value keeps your change (it commits it), anything else puts every file back as it was.",
-      "So never commit, reset or clean, and do not edit what the metric measures with (its script, its benchmark, its tests): change the code under test. The web is closed here.",
-      "",
-      `Baseline ${name}=${run.baseline}. Best so far ${name}=${run.best}.`,
-      "Tries so far:",
-      table(name, run.tries),
-    ].join("\n");
-  }
-
-  /** `#3 latency_ms=812 kept: what it tried`: the line one try posts. */
-  private line(run: Active, t: Try): string {
-    const what = t.value === null ? "" : `${run.name}=${t.value} `;
-    const head =
-      t.kind === "failed" ? `#${t.n} ${t.result}, reverted` : `#${t.n} ${what}${t.result}`;
-    return t.summary === "-" ? head : `${head}: ${oneLine(t.summary, 100)}`;
-  }
-
-  /** What the end posts: the numbers, the commits, the branch, and who merges. */
-  private summary(run: Active): string {
-    const kept = run.tries.filter((t) => t.kind === "kept");
-    const numbers =
-      run.name === null
-        ? "nothing was measured"
-        : `${run.name} ${run.baseline} -> ${run.best} (${run.spec.direction} is better)`;
-    return [
-      `${run.branch} ended: ${run.why}`,
-      `${numbers}; ${kept.length} of ${run.tries.length} tries kept, ${money(run.spent)} spent`,
-      ...kept.map(
-        (t) => `- ${t.sha?.slice(0, 7)} ${oneLine(t.summary, 100)} (${run.name}=${t.value})`,
-      ),
-      `Look: git log ${run.branch}, worktree ${run.dir}. Nothing is merged or pushed: merge the branch yourself, or /autoresearch discard removes it.`,
-    ].join("\n");
   }
 }
