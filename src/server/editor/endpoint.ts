@@ -2,7 +2,7 @@ import type { ServerResponse } from "node:http";
 import { asEffort, Toolkit } from "../../core/domain.ts";
 import type { ChannelMessage, SlipMessage, SpecData } from "../../core/wire.ts";
 import { type Queue, spawn, untilAborted } from "../../std/aio.ts";
-import { trim } from "../chat_apps/bounded.ts";
+import { dropOldest } from "../chat_apps/bounded.ts";
 import { secretRefusal } from "../commands/table.ts";
 import { type Req, sendJson, sse } from "../http.ts";
 import { answerOf, Calls, Lines, SLIP, type Verb, verbs } from "../lines.ts";
@@ -343,7 +343,7 @@ export class EditorEndpoint {
       this.conversations.get(chat) ?? new EditorConversation();
     this.conversations.delete(chat);
     this.conversations.set(chat, conversation);
-    trim(this.conversations);
+    dropOldest(this.conversations);
     if (completion.tools.length > 0) {
       const note: string = this.host.projects.remote
         ? remoteNote({

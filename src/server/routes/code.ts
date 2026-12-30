@@ -5,8 +5,8 @@ import type { CodeBody, CodeFileBody, ErdBody, SummaryBody, TableBody } from "..
 import { erd } from "../../repo/erd.ts";
 import {
   deleteFile,
+  type FileOutcome,
   locate,
-  type Moved,
   makeFile,
   readSource,
   renameFile,
@@ -171,7 +171,7 @@ interface FileRequest {
   readonly body: Json;
 }
 
-type FileActOutcome = Moved | null;
+type FileActOutcome = FileOutcome | null;
 type FileAct = (request: FileRequest) => Promise<FileActOutcome>;
 
 const FILE_ACTS: ReadonlyMap<unknown, FileAct> = new Map<unknown, FileAct>([
