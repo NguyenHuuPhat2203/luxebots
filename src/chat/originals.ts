@@ -101,10 +101,16 @@ export class Originals {
   private async startTurn(): Promise<DataTurn> {
     const turn: TurnStart = { since: Date.now() };
     const mine = new Set<string>();
-    const bare: string[] = await this.listNewFiles();
-    await this.lookWhenIdle();
     this.turns.add(turn);
-    this.save();
+    let bare: string[];
+    try {
+      bare = await this.listNewFiles();
+      await this.lookWhenIdle();
+      this.save();
+    } catch (error) {
+      this.turns.delete(turn);
+      throw error;
+    }
     return {
       uncopied: bare,
       before: (commandId: string): Promise<void> =>

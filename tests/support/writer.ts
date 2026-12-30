@@ -124,7 +124,13 @@ export function writerLobby(toml: string = "", memory: ChangeMemory | null = nul
   );
   const database = path.join(temporary, "events.db");
   const state = path.join(temporary, "state");
-  const changes = new Changes(database, state, repo, human, memory);
+  const changes = new Changes({
+    databaseFile: database,
+    stateDir: state,
+    repoDir: repo,
+    host: human,
+    memory,
+  });
   const approvals = new Approvals(human);
   const lobby = newLobby(orchestrator, brain, sessions, human, {
     ...lobbyDependencies(),

@@ -5,7 +5,7 @@ import { type AgentAssignment, newAgentTask, type TraceEvent } from "../core/dom
 import { ANSWER_CHECK_MODEL } from "../core/settings.ts";
 import { isAbort } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
-import { type ClipLimits, clip, ReaderBill, TraceTail } from "./turn_reader.ts";
+import { type ClipLimits, clip, ReaderBill, TraceTail, type TurnReader } from "./turn_reader.ts";
 
 const SHOWN_LINES = 1000;
 const SHOWN_BYTES = 48 * 1024;
@@ -21,7 +21,7 @@ const sentBack = (wrong: string): string =>
     "If the check is mistaken, say in one sentence why the answer stands.",
   ].join("\n");
 
-export class AnswerCheck {
+export class AnswerCheck implements TurnReader {
   private readonly agent: AnswerCheckAgent;
   private readonly task: AgentAssignment;
   private readonly say: (text: string) => Promise<void>;

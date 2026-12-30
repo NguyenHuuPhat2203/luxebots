@@ -48,6 +48,7 @@ import type { Rewinds } from "./rewinds.ts";
 import { modeFor, policyOf, type Seat } from "./seats.ts";
 import type { RunInbox, Steering } from "./steering.ts";
 import { TurnAftermath } from "./turn_aftermath.ts";
+import type { TurnReader } from "./turn_reader.ts";
 import type { TurnEnding, Turns } from "./turns.ts";
 import type { Watchdog } from "./watchdog.ts";
 
@@ -64,14 +65,8 @@ export interface DeveloperRun {
   readonly clientId: string | null;
 }
 
-interface SideReader {
-  see(event: TraceEvent): void;
-  billed(event: TraceEvent): TraceEvent;
-  readonly cost: number;
-}
-
 interface SideReaders {
-  readonly all: readonly SideReader[];
+  readonly all: readonly TurnReader[];
   readonly watch: { end(): void } | null;
   readonly answers: AnswerCheck | null;
 }
@@ -182,7 +177,7 @@ export class DeveloperTurn {
     const { changes, conductor, turns, cwd } = this.dependencies;
     const { task, seat } = run;
     const chat = task.channel;
-    changes?.turnBegan(chat, policyOf(seat).held || task.cwd !== cwd);
+    changes?.turnBegan(chat, { isHeld: policyOf(seat).held || task.cwd !== cwd });
     let ended: TurnEnding = "done";
     const data = this.dataGuard.guard(chat);
     try {
@@ -458,7 +453,7 @@ export class DeveloperTurn {
 
 function traceToAll(
   trace: TraceListener | undefined,
-  readers: readonly SideReader[],
+  readers: readonly TurnReader[],
 ): TraceListener | undefined {
   if (!trace && readers.length === 0) return undefined;
   return (event: TraceEvent) => {

@@ -226,9 +226,20 @@ export class Copies {
     if (record === null) return;
     await this.lockOf(record).run(async () => {
       const dir: string = this.dirOf(record);
-      await removeWorktree(this.dependencies.repo, this.worktreesRoot(), dir, record.branch);
+      const { leftBranch } = await removeWorktree(
+        this.dependencies.repo,
+        this.worktreesRoot(),
+        dir,
+        record.branch,
+      );
       if (isDir(dir)) {
         throw new WorktreeError(`${dir} could not be removed: a program has a file open in it`);
+      }
+      if (leftBranch) {
+        await this.dependencies.notify(
+          chat,
+          `git could not delete the branch ${record.branch}: it is still in your repository`,
+        );
       }
       const freshBranchTag: string = randomBytes(RETRY_TAG_BYTES).toString("hex");
       const branch = makeBranchName("task", freshBranchTag, this.dependencies.title(chat));

@@ -72,7 +72,12 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     lobbyDependencies(),
   );
   const tmp = temporaryFolder();
-  const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
+  const changes = new Changes({
+    databaseFile: ":memory:",
+    stateDir: tmp,
+    repoDir: tmp,
+    host: new FakeChatHumans(),
+  });
   const said = await new Retro(orch, brain, tmp, changes).report();
   assert.equal(
     said,
@@ -132,7 +137,12 @@ test("test_evidence_and_a_report_name_what_went_wrong_and_the_pick_goes_to_the_d
     const develop = async (chat: string, text: string, kit: Toolkit | null): Promise<void> => {
       await lobby.develop(text, { chat, kit }).promise;
     };
-    const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
+    const changes = new Changes({
+      databaseFile: ":memory:",
+      stateDir: tmp,
+      repoDir: tmp,
+      host: new FakeChatHumans(),
+    });
     const retro = new Retro(orch, brain, tmp, changes);
     const cmds = new Commands([retroCommands(orch, retro, changes, null, develop)], say);
     const web = { ...WEB_OWNER_CALL, chat: "web:1" };
@@ -310,7 +320,12 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
       enforced: (...args: unknown[]) => void enforced.push(args),
     },
   } as unknown as Memory;
-  const changes = new Changes(":memory:", tmp, tmp, new FakeChatHumans());
+  const changes = new Changes({
+    databaseFile: ":memory:",
+    stateDir: tmp,
+    repoDir: tmp,
+    host: new FakeChatHumans(),
+  });
   const retro = new Retro(orch, brain, tmp, changes);
   const cmds = new Commands([retroCommands(orch, retro, changes, memory, develop)], async () => {});
   const web = { ...WEB_OWNER_CALL, chat: "web:1" };

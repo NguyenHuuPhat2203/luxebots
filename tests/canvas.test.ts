@@ -179,7 +179,7 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
   writeFileSync(path.join(repo, "a.plotly.json"), '{"data": []}');
   writeFileSync(path.join(repo, "b.plotly.json"), "{}");
   const change = ["a.plotly.json", "b.plotly.json", "settings.json", "bad.mmd", "flow.mmd"];
-  canvas.collect("f1", repo, change);
+  await canvas.collect("f1", repo, change);
   assert.deepEqual(
     canvas.list().flatMap((f) => (f.kind === "chart" ? [f.file] : [])),
     ["a.plotly.json"],
@@ -218,7 +218,7 @@ test("test_a_figure_is_a_file_of_the_repo_or_a_drawing_and_qas_screenshots_are_l
       ["bell open", "image", CHAT, false],
     ],
   );
-  after.collect(CHAT, repo, ["deleted.png"]);
+  await after.collect(CHAT, repo, ["deleted.png"]);
   assert.equal(after.list().length, 4);
   rmSync(shots, { recursive: true });
   assert.equal(after.list().length, 3);

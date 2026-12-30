@@ -96,7 +96,12 @@ test("test_status_lines_of_retro_inbox_and_api_key_name_no_secret", async () => 
       orch as never,
       brain,
       tmp,
-      new Changes(":memory:", tmp, tmp, new FakeChatHumans()),
+      new Changes({
+        databaseFile: ":memory:",
+        stateDir: tmp,
+        repoDir: tmp,
+        host: new FakeChatHumans(),
+      }),
     );
     assert.deepEqual(retro.status(), []);
     await retro.report();

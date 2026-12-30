@@ -98,9 +98,11 @@ export class DataGuard {
   ): Promise<void> {
     const { notify, steering } = this.dependencies;
     const found: { file: string; kept: string | null }[] = [];
+    let inChange: Set<string> | null = null;
     try {
       await look((file, before) => {
-        if (changes.files(chat).includes(file)) return;
+        inChange ??= new Set<string>(changes.files(chat));
+        if (inChange.has(file)) return;
         const kept = before === null ? null : changes.original(chat, file, before);
         found.push({ file, kept });
       });

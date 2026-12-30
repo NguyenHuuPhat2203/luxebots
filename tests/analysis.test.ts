@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { BrainError } from "../src/brains/brain.ts";
@@ -209,6 +209,23 @@ test("test_a_data_file_too_large_to_copy_is_named_and_a_change_of_it_is_still_se
   put("a.csv", "4");
   await later.end(changed);
   assert.deepEqual(seen, [["a.csv", "mine"]]);
+});
+
+test("test_a_data_file_made_while_the_copies_are_taken_is_the_turns_own_and_never_an_original", async () => {
+  const dir = temporaryFolder();
+  const root = path.join(dir, "root");
+  mkdirSync(root);
+  writeFileSync(path.join(root, "raw.csv"), "1");
+  const data = new Originals(path.join(dir, "kept"), root);
+  const copying = data.begin();
+  await Promise.resolve();
+  const made = path.join(root, "made.csv");
+  writeFileSync(made, "2");
+  const later = new Date(Date.now() + 60_000);
+  utimesSync(made, later, later);
+  const turn = await copying;
+  await turn.end((): void => {});
+  assert.deepEqual(data.among(["raw.csv", "made.csv"]), ["raw.csv"]);
 });
 
 test("test_an_analysis_task_works_as_an_analyst_for_good_and_leaves_the_raw_data_alone", async () => {

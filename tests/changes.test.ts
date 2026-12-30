@@ -299,7 +299,12 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
     kit.put("a.txt", "before\n");
     await kit.turn({ "a.txt": "after\n" }, 0.25);
     const [change] = kit.changes.all();
-    const again = new Changes(kit.database, kit.state, kit.repo, new FakeChatHumans());
+    const again = new Changes({
+      databaseFile: kit.database,
+      stateDir: kit.state,
+      repoDir: kit.repo,
+      host: new FakeChatHumans(),
+    });
     assert.equal(again.slips().length, 1);
     assert.equal(again.slips()[0].key, changeKey(change.id));
     assert.equal(again.slipKeyOf(CHAT), changeKey(change.id));
@@ -308,7 +313,12 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
     assert.equal(kit.read("a.txt"), "before\n", "the snapshot outlived the process");
     assert.match(done?.note ?? "", /put back: a\.txt/);
     assert.equal(
-      new Changes(kit.database, kit.state, kit.repo, new FakeChatHumans()).slips().length,
+      new Changes({
+        databaseFile: kit.database,
+        stateDir: kit.state,
+        repoDir: kit.repo,
+        host: new FakeChatHumans(),
+      }).slips().length,
       0,
     );
   })();
@@ -348,7 +358,12 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
     await kit.brain.hanging.promise;
     assert.deepEqual(kit.changes.all()[0].files, []);
     const human = new FakeChatHumans();
-    const again = new Changes(kit.database, kit.state, kit.repo, human);
+    const again = new Changes({
+      databaseFile: kit.database,
+      stateDir: kit.state,
+      repoDir: kit.repo,
+      host: human,
+    });
     const [ask] = again.slips();
     assert.match(ask.text, /^Change #1: 2 files \(\+2 -1\)/);
     assert.deepEqual(again.all()[0].files, [
@@ -372,7 +387,12 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
     kit.put("a.txt", "before\n");
     await kit.turn({ "a.txt": "after\n" });
     kit.put("a.txt", "edited by hand\n");
-    const again = new Changes(kit.database, kit.state, kit.repo, new FakeChatHumans());
+    const again = new Changes({
+      databaseFile: kit.database,
+      stateDir: kit.state,
+      repoDir: kit.repo,
+      host: new FakeChatHumans(),
+    });
     const done = again.answer(CHAT, changeKey(1), false, "no");
     assert.match(done?.note ?? "", /changed since, left as they are: a\.txt$/);
     assert.equal(kit.read("a.txt"), "edited by hand\n");
@@ -383,7 +403,12 @@ test("test_a_change_cut_off_mid_turn_is_sealed_and_a_reload_never_seals_over_a_h
     kit.brain.after = { "late.txt": "written after the checks\n" };
     await kit.turn({ "a.txt": "x\n" });
     assert.equal(kit.changes.all()[0].state, "open", "the green round is older than late.txt");
-    const again = new Changes(kit.database, kit.state, kit.repo, new FakeChatHumans());
+    const again = new Changes({
+      databaseFile: kit.database,
+      stateDir: kit.state,
+      repoDir: kit.repo,
+      host: new FakeChatHumans(),
+    });
     again.turnBegan(CHAT);
     await again.turnEnded(CHAT, "done");
     assert.equal(again.all()[0].state, "open");

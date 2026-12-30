@@ -87,6 +87,16 @@ const CHAT_KEEPS_GATE = true;
 export const MAX_DIFF_LINES = 2000;
 export const changeKey = (id: number): string => `change:${id}`;
 
+export interface ChangesOptions {
+  readonly databaseFile: string;
+  readonly stateDir: string;
+  readonly repoDir: string;
+  readonly host: ChangeSlipSink;
+  readonly memory?: ChangeMemory | null;
+  readonly places?: Places | null;
+  readonly data?: DataFiles | null;
+}
+
 export class Changes {
   private readonly store: ChangeStore;
   private readonly stateDir: string;
@@ -100,21 +110,14 @@ export class Changes {
   private readonly shellWindows: ShellWindows;
   private slipNotesFromOtherJobs: (chat: string, files: string[]) => string[] = () => [];
 
-  constructor(
-    databaseFile: string,
-    stateDir: string,
-    repoDir: string,
-    host: ChangeSlipSink,
-    memory: ChangeMemory | null = null,
-    places: Places | null = null,
-    data: DataFiles | null = null,
-  ) {
+  constructor(options: ChangesOptions) {
+    const { databaseFile, stateDir, repoDir } = options;
     this.stateDir = stateDir;
     this.repoDir = repoDir;
-    this.host = host;
-    this.memory = memory;
-    this.places = places;
-    this.data = data;
+    this.host = options.host;
+    this.memory = options.memory ?? null;
+    this.places = options.places ?? null;
+    this.data = options.data ?? null;
     this.store = new ChangeStore(databaseFile);
     this.shellWindows = new ShellWindows(stateDir, repoDir, {
       folderOf: (chat: string): string => this.folderOf(chat),
@@ -196,7 +199,7 @@ export class Changes {
     };
   }
 
-  turnBegan(chat: string, isHeld: boolean = false): void {
+  turnBegan(chat: string, { isHeld = false }: { isHeld?: boolean } = {}): void {
     const turn = this.runningTurns.get(chat);
     if (turn !== undefined) {
       turn.depth += 1;
@@ -261,9 +264,10 @@ export class Changes {
     this.store.save(change.record);
   }
 
-  async turnEnded(chat: string, ended: TurnEnd): Promise<void> {
+  async turnEnded(chat: string, ended: TurnEnd): Promise<string[]> {
     await this.finishTurn(chat, ended);
     await this.shellWindows.settle(chat);
+    return this.open.get(chat)?.record.files.map((changed) => changed.file) ?? [];
   }
 
   resume(): void {

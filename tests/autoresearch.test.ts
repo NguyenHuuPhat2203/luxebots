@@ -285,6 +285,18 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   assert.match(run.summary, /ended: the baseline did not measure: no METRIC/);
 });
 
+test("test_a_discarded_run_says_that_git_could_not_delete_its_branch", async () => {
+  const brain = new Developer();
+  const harness = rig(brain);
+  brain.queue({ edit: value(7) });
+  const run = await finish(harness, spec({ maxTries: 1 }));
+  writeFileSync(path.join(harness.repo, ".git", "refs", "heads", `${run.branch}.lock`), "");
+  assert.equal(
+    await harness.research.discard(),
+    `removed the worktree of ${run.branch}; git could not delete the branch, it is still in your repository`,
+  );
+});
+
 test("test_stop_ends_a_running_try_and_puts_its_files_back_and_a_second_run_is_refused_while_one_runs_and_until_the_last_is_discarded", async () => {
   const brain = new Stuck();
   const harness = rig(brain);

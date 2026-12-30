@@ -342,7 +342,14 @@ test("test_a_feature_deleted_while_an_agent_works_stops_that_agent_and_starts_ov
     const sessions = new InMemorySessionStore();
     const log = new UiLog();
     const orch = new Orchestrator(store, brain, sessions, human, {}, lobbyDependencies());
-    const ctx = new Context(sessions, log, brain, human, orch.background);
+    const ctx = new Context({
+      sessions,
+      log,
+      brain,
+      human,
+      background: orch.background,
+      where: () => process.cwd(),
+    });
 
     await orch.handle(newEvent("F8", EventKind.REQUESTED, { request: "r" }));
     await orch.waitIdle();

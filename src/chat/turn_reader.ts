@@ -40,6 +40,12 @@ export class TraceTail {
   }
 }
 
+export interface TurnReader {
+  see(event: TraceEvent): void;
+  billed(event: TraceEvent): TraceEvent;
+  readonly cost: number;
+}
+
 export class ReaderBill {
   private billedUsd: number = 0;
   private spentUsd: number = 0;

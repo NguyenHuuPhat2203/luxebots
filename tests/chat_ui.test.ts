@@ -9,6 +9,7 @@ import { traceMessage } from "../src/brains/claude_trace.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import type { Lobby } from "../src/chat/lobby.ts";
+import type { TurnEvent } from "../src/chat/turns.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -109,8 +110,8 @@ function lobbyOf(brain: Hanging, human: FakeChatHumans = new FakeChatHumans()): 
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, lobbyDependencies());
   const lobby = newLobby(orch, brain, sessions, human, {
     ...lobbyDependencies(),
-    onTurn: (chat: string, running: boolean, ended?: string): void => {
-      turns.push([chat, running, ended]);
+    onTurn: ({ chat, isRunning, ended }: TurnEvent): void => {
+      turns.push([chat, isRunning, ended]);
     },
   });
   return { lobby, turns };
