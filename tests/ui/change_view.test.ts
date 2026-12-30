@@ -51,19 +51,18 @@ test("test_the_change_is_asked_again_when_a_turn_a_slip_or_a_written_file_says_s
   );
   assert.equal(touches({ type: "turn", channel: "web:2", running: true }, "web:1"), false);
   assert.equal(touches(slip("change"), "web:1"), true);
-  assert.equal(touches(decision("change"), "web:1"), true); // approved, rejected or withdrawn
+  assert.equal(touches(decision("change"), "web:1"), true, "approved, rejected or withdrawn");
   assert.equal(touches(slip("tool"), "web:1"), false);
   assert.equal(touches(slip("gate"), "web:1"), false);
   assert.equal(touches(decision("tool"), "web:1"), false);
-  assert.equal(touches(slip("change", "web:2"), "web:1"), false); // another chat's change
-  assert.equal(touches(trace("diff"), "web:1"), true); // an Edit or Write result
+  assert.equal(touches(slip("change", "web:2"), "web:1"), false, "another chat's change");
+  assert.equal(touches(trace("diff"), "web:1"), true, "an Edit or Write result");
   for (const kind of ["tool_result", "tool_use", "text", "delta"] as const) {
     assert.equal(touches(trace(kind), "web:1"), false, kind);
   }
   assert.equal(touches(trace("diff", "web:2"), "web:1"), false);
   assert.equal(touches({ type: "notify", channel: "web:1", text: "hi" }, "web:1"), false);
   assert.equal(touches({ type: "human", channel: "web:1", text: "hi" }, "web:1"), false);
-  // no other kind of line asks again, in this chat or another
   const others: ChannelMessage[] = [
     { type: "state", channel: "web:1", state: "x", costUsd: 0, chat: null },
     { type: "reset", channel: "web:1" },
@@ -77,8 +76,12 @@ test("test_the_change_is_asked_again_when_a_turn_a_slip_or_a_written_file_says_s
       started: 1,
     },
   ];
-  for (const m of others) assert.equal(touches(m, "web:1"), false, m.type);
-  assert.equal(touches({ type: "turn", channel: "", running: true }, ""), true); // the chat with no name
+  for (const other of others) assert.equal(touches(other, "web:1"), false, other.type);
+  assert.equal(
+    touches({ type: "turn", channel: "", running: true }, ""),
+    true,
+    "the chat with no name",
+  );
 });
 
 test("test_a_change_says_its_totals_checks_and_the_notes_its_counts_leave_out", () => {
@@ -90,8 +93,7 @@ test("test_a_change_says_its_totals_checks_and_the_notes_its_counts_leave_out", 
   assert.equal(checkText({ name: "tests", ok: true }), "tests passed");
   assert.equal(checkText({ name: "lint", ok: false }), "lint failed");
   assert.equal(checkText({ name: "build", ok: null }), "build not run");
-  // a file row says what its counts leave out
-  {
+  function aFileRowSaysWhatItsCountsLeaveOut(): void {
     assert.deepEqual(fileNotes(file({ added: 2 })), []);
     const [eol, ...rest] = fileNotes(file({ endings: 240 }));
     assert.equal(eol.word, "line endings");
@@ -106,11 +108,14 @@ test("test_a_change_says_its_totals_checks_and_the_notes_its_counts_leave_out", 
       ["line endings", "edited since"],
     );
   }
-  // the change slips file rows get the same notes as the pane
-  {
-    // a row of `ChangeData.files`: no `edited`, and no `endings` unless some ending changed
+  aFileRowSaysWhatItsCountsLeaveOut();
+  function theChangeSlipsFileRowsGetTheSameNotesAsThePane(): void {
     const row: ChangeData["files"][number] = { file: "crlf.txt", added: 0, removed: 0, endings: 3 };
-    assert.deepEqual(fileNotes(row), fileNotes(file({ endings: 3 })));
+    assert.deepEqual(
+      fileNotes(row),
+      fileNotes(file({ endings: 3 })),
+      "a row of `ChangeData.files`: no `edited`, and no `endings` unless some ending changed",
+    );
     assert.equal(fileNotes(row)[0].word, "line endings");
     assert.deepEqual(
       fileNotes({ file: "a.txt", added: 1, removed: 0 } as ChangeData["files"][number]),
@@ -118,8 +123,12 @@ test("test_a_change_says_its_totals_checks_and_the_notes_its_counts_leave_out", 
     );
     assert.deepEqual(fileNotes({}), []);
   }
-  // edges: no ending change is no note, a negative or fractional count is read as it is, a huge one is not cut
-  assert.deepEqual(fileNotes(file({ endings: 0 })), []);
+  theChangeSlipsFileRowsGetTheSameNotesAsThePane();
+  assert.deepEqual(
+    fileNotes(file({ endings: 0 })),
+    [],
+    "edges: no ending change is no note, a negative or fractional count is read as it is, a huge one is not cut",
+  );
   assert.deepEqual(fileNotes(file({ endings: -2 })), []);
   assert.match(fileNotes(file({ endings: 1_000_000 }))[0].title, /of 1000000 lines changed/);
   assert.deepEqual(totals([file({ added: 0, removed: 0 })]), { added: 0, removed: 0 });
@@ -143,146 +152,175 @@ const file = (over: Partial<Change["files"][number]> = {}): Change["files"][numb
 });
 
 test("test_the_row_that_leads_to_the_slip_needs_the_slip_to_be_there", () => {
-  const asMsg = (kind: "change" | "tool" | "gate", chat: string): SlipMessage =>
+  const asSlip = (kind: "change" | "tool" | "gate", chat: string): SlipMessage =>
     slip(kind, chat) as SlipMessage;
-  assert.equal(changeSlip([], "web:1"), undefined); // the change waits, the slip has not reached the page
-  assert.equal(changeSlip([asMsg("tool", "web:1"), asMsg("gate", "web:1")], "web:1"), undefined);
-  assert.equal(changeSlip([asMsg("change", "web:2")], "web:1"), undefined);
+  assert.equal(
+    changeSlip([], "web:1"),
+    undefined,
+    "the change waits, the slip has not reached the page",
+  );
+  assert.equal(changeSlip([asSlip("tool", "web:1"), asSlip("gate", "web:1")], "web:1"), undefined);
+  assert.equal(changeSlip([asSlip("change", "web:2")], "web:1"), undefined);
   const mine = slip("change", "web:1");
   assert.equal(changeSlip([slip("change", "web:2"), slip("tool", "web:1"), mine], "web:1"), mine);
 });
 
-/** A loader over a `get` that the test answers by hand. */
-function loader(ms = 500) {
+type HandAnsweredLoader = {
+  loader: Loader<number>;
+  asked: PromiseWithResolvers<number>[];
+  shown: number[];
+  failed: string[];
+};
+
+function handAnsweredLoader(coolDownMs = 500): HandAnsweredLoader {
   const asked: PromiseWithResolvers<number>[] = [];
   const shown: number[] = [];
   const failed: string[] = [];
-  const l = new Loader<number>(
+  const loader = new Loader<number>(
     () => {
-      const r = Promise.withResolvers<number>();
-      asked.push(r);
-      return r.promise;
+      const reply = Promise.withResolvers<number>();
+      asked.push(reply);
+      return reply.promise;
     },
-    (v) => shown.push(v),
+    (value) => shown.push(value),
     (why) => failed.push(why),
-    ms,
+    coolDownMs,
   );
-  return { l, asked, shown, failed };
+  return { loader, asked, shown, failed };
 }
-const settle = () => setImmediate();
+const settle = (): Promise<void> => setImmediate();
 
-test("test_a_loader_asks_once_per_burst_and_drops_late_replies_and_failures", async (t) => {
-  // pokes inside 500 ms make one ask and one more when the time is up
-  {
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    t.mock.timers.reset();
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const { l, asked } = loader();
-    l.poke(); // the first goes at once
+test("test_a_loader_asks_once_per_burst_and_drops_late_replies_and_failures", async (context) => {
+  function pokesInside500MsMakeOneAskAndOneMoreWhenTheTimeIsUp(): void {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    context.mock.timers.reset();
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const { loader, asked } = handAnsweredLoader();
+    loader.poke();
+    assert.equal(asked.length, 1, "the first poke asks at once");
+    for (let i = 0; i < 20; i++) loader.poke();
     assert.equal(asked.length, 1);
-    for (let i = 0; i < 20; i++) l.poke(); // a burst of file writes
+    context.mock.timers.tick(499);
     assert.equal(asked.length, 1);
-    t.mock.timers.tick(499);
-    assert.equal(asked.length, 1);
-    t.mock.timers.tick(1);
-    assert.equal(asked.length, 2); // one ask for the whole burst
-    t.mock.timers.tick(500);
-    assert.equal(asked.length, 2); // nothing was poked since: no third
-    l.poke(); // a quiet time later, at once again
-    assert.equal(asked.length, 3);
-    l.stop();
+    context.mock.timers.tick(1);
+    assert.equal(asked.length, 2, "one ask for the whole burst");
+    context.mock.timers.tick(500);
+    assert.equal(asked.length, 2, "nothing was poked since: no third");
+    loader.poke();
+    assert.equal(asked.length, 3, "a quiet time later a poke asks at once again");
+    loader.stop();
   }
-  // a reply that comes after a newer ask was sent is dropped
-  {
-    t.mock.timers.reset();
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const { l, asked, shown } = loader();
-    l.poke();
-    l.poke();
-    t.mock.timers.tick(500); // the second ask goes while the first is still out
+  pokesInside500MsMakeOneAskAndOneMoreWhenTheTimeIsUp();
+  async function aReplyThatComesAfterANewerAskWasSentIsDropped(): Promise<void> {
+    context.mock.timers.reset();
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const { loader, asked, shown } = handAnsweredLoader();
+    loader.poke();
+    loader.poke();
+    context.mock.timers.tick(500);
     assert.equal(asked.length, 2);
-    asked[1].resolve(2); // the newer answer arrives first
+    asked[1].resolve(2);
     await settle();
-    asked[0].resolve(1); // the older one is late: it must not replace the newer
+    asked[0].resolve(1);
     await settle();
-    assert.deepEqual(shown, [2]);
-    l.stop();
+    assert.deepEqual(shown, [2], "the older reply came late and must not replace the newer");
+    loader.stop();
   }
-  // a reply after stop is dropped and a failed ask leaves what is shown
-  {
-    t.mock.timers.reset();
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const { l, asked, shown, failed } = loader();
-    l.poke();
-    asked[0].reject(new Error("The server did not answer.")); // the server did not answer
+  await aReplyThatComesAfterANewerAskWasSentIsDropped();
+  async function aReplyAfterStopIsDroppedAndAFailedAskLeavesWhatIsShown(): Promise<void> {
+    context.mock.timers.reset();
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const { loader, asked, shown, failed } = handAnsweredLoader();
+    loader.poke();
+    asked[0].reject(new Error("The server did not answer."));
     await settle();
     assert.deepEqual(shown, []);
-    assert.deepEqual(failed, ["The server did not answer."]); // the pane says why, in place of its loading line
-    t.mock.timers.tick(500);
-    l.poke();
-    l.stop(); // the chat changed
+    assert.deepEqual(
+      failed,
+      ["The server did not answer."],
+      "the pane says why, in place of its loading line",
+    );
+    context.mock.timers.tick(500);
+    loader.poke();
+    loader.stop();
     asked[1].resolve(7);
     await settle();
     assert.deepEqual(shown, []);
-    l.poke();
-    assert.equal(asked.length, 2); // a stopped loader asks nothing more
+    loader.poke();
+    assert.equal(asked.length, 2, "a stopped loader asks nothing more");
   }
-  // a failure that comes late or after stop is not told and a later reply is shown
-  {
-    t.mock.timers.reset();
-    t.mock.timers.enable({ apis: ["setTimeout"] });
-    const { l, asked, shown, failed } = loader();
-    l.poke();
-    l.poke();
-    t.mock.timers.tick(500); // the second ask goes while the first is still out
+  await aReplyAfterStopIsDroppedAndAFailedAskLeavesWhatIsShown();
+  async function aFailureThatComesLateOrAfterStopIsNotToldAndALaterReplyIsShown(): Promise<void> {
+    context.mock.timers.reset();
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const { loader, asked, shown, failed } = handAnsweredLoader();
+    loader.poke();
+    loader.poke();
+    context.mock.timers.tick(500);
     asked[1].resolve(2);
     await settle();
-    asked[0].reject(new Error("old failure")); // older than what is shown: dropped
+    asked[0].reject(new Error("old failure"));
     await settle();
-    assert.deepEqual(failed, []);
+    assert.deepEqual(failed, [], "a failure older than what is shown is dropped");
     assert.deepEqual(shown, [2]);
-    l.poke();
-    t.mock.timers.tick(500);
+    loader.poke();
+    context.mock.timers.tick(500);
     asked[2].reject(new Error("later failure"));
     await settle();
     assert.deepEqual(failed, ["later failure"]);
-    l.poke();
-    t.mock.timers.tick(500);
-    asked[3].resolve(3); // the next change that comes is put: where the pane forgets the failure
+    loader.poke();
+    context.mock.timers.tick(500);
+    asked[3].resolve(3);
     await settle();
-    assert.deepEqual(shown, [2, 3]);
-    l.poke();
-    t.mock.timers.tick(500);
-    l.stop(); // the ask is out when the chat changes
+    assert.deepEqual(
+      shown,
+      [2, 3],
+      "the next reply is put after a failure, which is where the pane forgets it",
+    );
+    loader.poke();
+    context.mock.timers.tick(500);
+    loader.stop();
     asked[4].reject(new Error("after stop"));
     await settle();
-    assert.deepEqual(failed, ["later failure"]);
+    assert.deepEqual(
+      failed,
+      ["later failure"],
+      "an ask that is out when the loader stops tells nothing, and a second stop is harmless",
+    );
   }
-  // a failure that is no Error is told as text, and a longer cool-down holds a poke for as long
-  t.mock.timers.reset();
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const slow = loader(2000);
-  slow.l.poke();
-  slow.l.poke();
-  t.mock.timers.tick(1999);
-  assert.equal(slow.asked.length, 1);
-  t.mock.timers.tick(1);
+  await aFailureThatComesLateOrAfterStopIsNotToldAndALaterReplyIsShown();
+  context.mock.timers.reset();
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = handAnsweredLoader(2000);
+  slow.loader.poke();
+  slow.loader.poke();
+  context.mock.timers.tick(1999);
+  assert.equal(
+    slow.asked.length,
+    1,
+    "a failure that is no Error is told as text, and a longer cool-down holds a poke for as long",
+  );
+  context.mock.timers.tick(1);
   assert.equal(slow.asked.length, 2);
   slow.asked[1].reject("plain text");
   await settle();
   assert.deepEqual(slow.failed, ["plain text"]);
-  // a failure after a failure is told again, and an Error with no message tells nothing but is still told
-  slow.l.poke();
-  t.mock.timers.tick(2000);
+  slow.loader.poke();
+  context.mock.timers.tick(2000);
   slow.asked[2].reject(new Error(""));
   await settle();
-  assert.deepEqual(slow.failed, ["plain text", ""]);
-  slow.l.stop();
-  slow.l.stop(); // a second stop is harmless
+  assert.deepEqual(
+    slow.failed,
+    ["plain text", ""],
+    "a failure after a failure is told again, and an Error with no message tells nothing but is still told",
+  );
+  slow.loader.stop();
+  slow.loader.stop();
 });
 
 test("test_a_note_on_a_line_follows_it_through_later_writes_and_is_sent_with_its_place_and_text", () => {
-  const diff = (...lines: string[]) => numbered(diffLines(lines.join("\n")));
+  const diff = (...lines: string[]): ReturnType<typeof numbered> =>
+    numbered(diffLines(lines.join("\n")));
   const rows = diff(
     "--- a.js",
     "+++ a.js",
@@ -295,20 +333,36 @@ test("test_a_note_on_a_line_follows_it_through_later_writes_and_is_sent_with_its
     " }",
     "+end",
   );
-  // the numbers of the file now, or (a removed line) as it was; a hunk's head has none
   assert.deepEqual(
     rows.map((r) => (r.n ? spotOf(r) : r.t)),
     ["@@ -1,3 +1,3 @@", "now:1", "old:2", "now:2", "now:3", "@@ -9 +9,2 @@", "now:9", "now:10"],
+    "the numbers of the file now, or (a removed line) as it was; a hunk's head has none",
   );
-  const note = (at: number, text: string, f = "a.js"): LineNote => {
-    const { side, n, t } = rows[at];
-    return { id: text, file: f, side, n, at, quote: t.slice(1), text };
+  const note = (rowIndex: number, text: string, fileName = "a.js"): LineNote => {
+    const { side, n: lineNumber, t: lineText } = rows[rowIndex];
+    return {
+      id: text,
+      file: fileName,
+      side,
+      n: lineNumber,
+      at: rowIndex,
+      quote: lineText.slice(1),
+      text,
+    };
   };
   const notes = [note(6, "brace"), note(3, "two\nlines"), note(2, "why"), note(1, "b", "b.js")];
-  // down the file as it is drawn (a removed line above the one that took its place), by the order of the files
-  const order = (n: LineNote[], files = ["b.js", "a.js"]) => inOrder(n, files).map((x) => x.text);
-  assert.deepEqual(order(notes), ["b", "why", "two\nlines", "brace"]);
-  assert.deepEqual(order(notes, ["a.js"]), ["why", "two\nlines", "brace", "b"]); // a file no longer in the change: last
+  const order = (unordered: LineNote[], files = ["b.js", "a.js"]): string[] =>
+    inOrder(unordered, files).map((x) => x.text);
+  assert.deepEqual(
+    order(notes),
+    ["b", "why", "two\nlines", "brace"],
+    "down the file as it is drawn (a removed line above the one that took its place), by the order of the files",
+  );
+  assert.deepEqual(
+    order(notes, ["a.js"]),
+    ["why", "two\nlines", "brace", "b"],
+    "a file no longer in the change: last",
+  );
   assert.equal(
     lineNotesText(inOrder(notes, ["a.js", "b.js"])),
     [
@@ -332,7 +386,6 @@ test("test_a_note_on_a_line_follows_it_through_later_writes_and_is_sent_with_its
       "   b",
     ].join("\n"),
   );
-  // two lines came in above: each note goes with its line, of two alike the nearer; the line written over keeps its words
   const later = diff(
     "@@ -1,3 +1,5 @@",
     "+a",
@@ -353,14 +406,21 @@ test("test_a_note_on_a_line_follows_it_through_later_writes_and_is_sent_with_its
       ["why", 2],
       ["b", 1],
     ],
+    "two lines came in above: each note goes with its line, of two alike the nearer; the line written over keeps its words",
   );
-  // and it stands on its line again when that comes back
-  assert.equal(follow(moved, "a.js", rows)[1].gone, false);
-  // an empty line has no text to quote, a long one is quoted in part
-  const one = (quote: string) =>
+  assert.equal(
+    follow(moved, "a.js", rows)[1].gone,
+    false,
+    "and it stands on its line again when that comes back",
+  );
+  const one = (quote: string): string[] =>
     lineNotesText([{ ...notes[0], quote }])
       .split("\n")
       .slice(3);
-  assert.deepEqual(one("  "), ["   brace"]);
+  assert.deepEqual(
+    one("  "),
+    ["   brace"],
+    "an empty line has no text to quote, a long one is quoted in part",
+  );
   assert.equal(one("x".repeat(900))[0].length, 205);
 });
