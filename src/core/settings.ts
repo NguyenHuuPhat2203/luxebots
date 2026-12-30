@@ -1,12 +1,5 @@
-/**
- * What `/settings` keeps, edited from the chat box: per-role model/effort overrides, how long
- * agents' conversations stay cached, whether the gated flow is on, which tool calls ask a
- * human first, whether a watchdog reviews the chat developer's turns (and on which model), what a
- * feature may cost, what all agents together may cost in a day, and how many work at once.
- *
- * Precedence when a role is spawned: this file > the feature's (or lobby's) picked model.
- */
 import { decimals, readJson, writeJson } from "../std/compat.ts";
+import { fileStamp, isJsonObject, type JsonObject } from "../std/stored_files.ts";
 import {
   type Alias,
   type Approval,
@@ -17,16 +10,12 @@ import {
   type Ttl,
 } from "./domain.ts";
 
-/** The model the watchdog runs on unless `/settings watchdog on <model>` names another. */
 export const WATCHDOG_MODEL: Alias = "haiku";
 
-/** The model an analysis's answer is checked on before it is given. */
 export const ANSWER_CHECK_MODEL: Alias = "haiku";
 
-/** How many agents work at once on a personal install unless `/settings parallel` says otherwise. */
-export const DEFAULT_PARALLEL = 4;
+export const DEFAULT_PARALLEL: number = 4;
 
-/** What an approval mode means, as `/settings` says it. */
 export const APPROVAL_NOTE: Record<Approval, string> = {
   yolo: "every tool call runs without asking",
   exec: "the developer asks before it runs a command or starts a subagent",
@@ -38,211 +27,236 @@ interface RoleModel {
   readonly effort: Effort | null;
 }
 
-/** settings.json: the roles' overrides under a key of their own, beside the switches. */
-interface Data {
-  /** a role's or a subagent's name -> its override */
-  roles: Record<string, { model: string | null; effort: string | null }>;
-  cache?: { ttl: string };
-  flows?: { on: boolean };
-  approval?: { mode: string };
-  watchdog?: { model: string };
-  cost?: { usd: number };
-  daily?: { usd: number };
-  parallel?: { agents: number };
+interface SavedRole {
+  readonly model: string | null;
+  readonly effort: string | null;
 }
 
-const SWITCHES = ["cache", "flows", "approval"];
+interface SettingsData {
+  readonly roles: Readonly<Record<string, SavedRole>>;
+  readonly cache?: { readonly ttl: string };
+  readonly flows?: { readonly on: boolean };
+  readonly approval?: { readonly mode: string };
+  readonly watchdog?: { readonly model: string };
+  readonly cost?: { readonly usd: number };
+  readonly daily?: { readonly usd: number };
+  readonly parallel?: { readonly agents: number };
+}
 
-const isObject = (x: unknown): x is Record<string, unknown> =>
-  typeof x === "object" && x !== null && !Array.isArray(x);
+interface CachedSettings {
+  readonly stamp: string | null;
+  readonly data: SettingsData;
+}
 
-/**
- * The file's content as `Data`. A build from before the roles had a key of their own kept each
- * role beside the switches (so none could be called `cache`, `flows` or `approval`), wrote
- * `flows.on` as the text "true" and called the approval mode `exec` `write`: all still read.
- */
-function read(held: Record<string, unknown>): Data {
-  const under = held.roles;
-  const named = isObject(under) && Object.values(under).every(isObject);
-  const overrides = named
-    ? under
-    : Object.fromEntries(Object.entries(held).filter(([k]) => !SWITCHES.includes(k)));
-  const data: Data = { roles: {} };
-  for (const [name, v] of Object.entries(overrides)) {
-    if (!isObject(v)) continue;
-    data.roles[name] = {
-      model: typeof v.model === "string" ? v.model : null,
-      effort: typeof v.effort === "string" ? v.effort : null,
-    };
+const LEGACY_SWITCH_NAMES: ReadonlySet<string> = new Set(["cache", "flows", "approval"]);
+
+const LEGACY_EXEC_MODE: string = "write";
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function roleEntries(contents: JsonObject): [string, unknown][] {
+  const rolesEntry: unknown = contents.roles;
+  if (isJsonObject(rolesEntry) && Object.values(rolesEntry).every(isJsonObject)) {
+    return Object.entries(rolesEntry);
   }
-  const { cache, flows, approval } = held;
-  if (isObject(cache) && typeof cache.ttl === "string") data.cache = { ttl: cache.ttl };
-  if (isObject(flows) && (flows.on === true || flows.on === "true")) data.flows = { on: true };
-  if (isObject(approval) && typeof approval.mode === "string") {
-    data.approval = { mode: approval.mode === "write" ? "exec" : approval.mode };
+  return Object.entries(contents).filter(([name]) => !LEGACY_SWITCH_NAMES.has(name));
+}
+
+function parseRoles(contents: JsonObject): Record<string, SavedRole> {
+  const roles: Record<string, SavedRole> = {};
+  for (const [name, saved] of roleEntries(contents)) {
+    if (!isJsonObject(saved)) continue;
+    roles[name] = { model: textOrNull(saved.model), effort: textOrNull(saved.effort) };
   }
-  const { watchdog } = held;
-  if (isObject(watchdog) && typeof watchdog.model === "string") {
-    data.watchdog = { model: watchdog.model };
+  return roles;
+}
+
+function fieldOf(contents: JsonObject, section: string, field: string): unknown {
+  const value: unknown = contents[section];
+  return isJsonObject(value) ? value[field] : undefined;
+}
+
+function textField(contents: JsonObject, section: string, field: string): string | null {
+  return textOrNull(fieldOf(contents, section, field));
+}
+
+function positiveField(contents: JsonObject, section: string, field: string): number | null {
+  const value: unknown = fieldOf(contents, section, field);
+  return typeof value === "number" && value > 0 ? value : null;
+}
+
+function flowsSection(contents: JsonObject): SettingsData["flows"] {
+  const saved: unknown = fieldOf(contents, "flows", "on");
+  return saved === true || saved === "true" ? { on: true } : undefined;
+}
+
+function approvalSection(contents: JsonObject): SettingsData["approval"] {
+  const mode = textField(contents, "approval", "mode");
+  if (mode === null) return undefined;
+  return { mode: mode === LEGACY_EXEC_MODE ? "exec" : mode };
+}
+
+function parallelSection(contents: JsonObject): SettingsData["parallel"] {
+  const agents = positiveField(contents, "parallel", "agents");
+  return agents !== null && Number.isInteger(agents) ? { agents } : undefined;
+}
+
+function parseSwitches(contents: JsonObject): Omit<SettingsData, "roles"> {
+  const ttl = textField(contents, "cache", "ttl");
+  const model = textField(contents, "watchdog", "model");
+  return {
+    cache: ttl === null ? undefined : { ttl },
+    flows: flowsSection(contents),
+    approval: approvalSection(contents),
+    watchdog: model === null ? undefined : { model },
+    parallel: parallelSection(contents),
+  };
+}
+
+function parseSettings(contents: JsonObject): SettingsData {
+  const cost = positiveField(contents, "cost", "usd");
+  const daily = positiveField(contents, "daily", "usd");
+  return {
+    roles: parseRoles(contents),
+    ...parseSwitches(contents),
+    cost: cost === null ? undefined : { usd: cost },
+    daily: daily === null ? undefined : { usd: daily },
+  };
+}
+
+function limitLines(data: SettingsData): string[] {
+  const lines: string[] = [];
+  if (data.watchdog) {
+    lines.push(`watchdog: reviews the developer's turns on ${data.watchdog.model}`);
   }
-  const { cost, daily, parallel } = held;
-  if (isObject(cost) && typeof cost.usd === "number" && cost.usd > 0) data.cost = { usd: cost.usd };
-  if (isObject(daily) && typeof daily.usd === "number" && daily.usd > 0) {
-    data.daily = { usd: daily.usd };
+  if (data.cost) lines.push(`cost: a feature halts over ${decimals(data.cost.usd, 2)} USD`);
+  if (data.daily) {
+    lines.push(`daily: all agents together may cost ${decimals(data.daily.usd, 2)} USD a day`);
   }
-  if (isObject(parallel) && Number.isInteger(parallel.agents) && Number(parallel.agents) > 0) {
-    data.parallel = { agents: Number(parallel.agents) };
+  if (data.parallel) {
+    lines.push(`parallel: at most ${data.parallel.agents} of the agents work at once`);
   }
-  return data;
+  return lines;
+}
+
+function overrideLines(data: SettingsData): string[] {
+  const lines: string[] = Object.entries(data.roles).map(
+    ([name, saved]) => `${name}: ${saved.model || "-"} / ${saved.effort || "-"}`,
+  );
+  if (data.cache) lines.push(`cache: conversations stay cached for ${data.cache.ttl}`);
+  return lines;
 }
 
 export class Settings {
-  private path: string;
+  private readonly file: string;
   private readonly unpicked: Approval;
+  private cached: CachedSettings | null = null;
 
-  /** `unpicked`: the approval mode until a human picks one. */
   constructor(file: string, unpicked: Approval = "exec") {
-    this.path = file;
+    this.file = file;
     this.unpicked = unpicked;
   }
 
   role(name: string): RoleModel {
-    const d = this.load().roles[name];
-    return { model: d?.model ?? null, effort: asEffort(d?.effort) };
+    const saved: SavedRole | undefined = this.load().roles[name];
+    return { model: saved?.model ?? null, effort: asEffort(saved?.effort) };
   }
 
   set(name: string, model: string | null, effort: Effort | null = null): void {
-    const data = this.load();
-    if (model === null && effort === null) {
-      delete data.roles[name];
-    } else {
-      data.roles[name] = { model, effort };
-    }
-    this.save(data);
+    const roles: Record<string, SavedRole> = { ...this.load().roles };
+    if (model === null && effort === null) delete roles[name];
+    else roles[name] = { model, effort };
+    this.save({ roles });
   }
 
-  /**
-   * How long an agent's conversation stays in the prompt cache: "5m", "1h", or null for
-   * Claude Code's default (an hour on a subscription within its usage, else 5m).
-   */
   cacheTtl(): Ttl | null {
     return asTtl(this.load().cache?.ttl);
   }
 
   setCacheTtl(ttl: Ttl | null): void {
-    const data = this.load();
-    if (ttl === null) delete data.cache;
-    else data.cache = { ttl };
-    this.save(data);
+    this.save({ cache: ttl === null ? undefined : { ttl } });
   }
 
-  /** Whether the gated feature flow is on: only when saved so, off when the file says nothing. */
   flowsOn(): boolean {
     return this.load().flows?.on === true;
   }
 
-  setFlows(on: boolean): void {
-    const data = this.load();
-    if (on) data.flows = { on: true };
-    else delete data.flows;
-    this.save(data);
+  setFlows(enabled: boolean): void {
+    this.save({ flows: enabled ? { on: true } : undefined });
   }
 
-  /** Which tool calls of a chat's developer wait for a human: as picked, else `unpicked`. */
   approval(): Approval {
     return this.pickedApproval() ?? this.unpicked;
   }
 
-  /** The mode a human picked; null: none yet. */
   pickedApproval(): Approval | null {
     return asApproval(this.load().approval?.mode);
   }
 
   setApproval(mode: Approval): void {
-    this.save({ ...this.load(), approval: { mode } });
+    this.save({ approval: { mode } });
   }
 
-  /** The model the watchdog reviews the chat developer's turns on; null: it is off (the default). */
   watchdog(): string | null {
     return this.load().watchdog?.model ?? null;
   }
 
-  /** `model` (an alias or a model's name) turns the watchdog on, null off. */
   setWatchdog(model: string | null): void {
-    const data = this.load();
-    if (model === null) delete data.watchdog;
-    else data.watchdog = { model };
-    this.save(data);
+    this.save({ watchdog: model === null ? undefined : { model } });
   }
 
-  /** What a feature may cost in USD before it halts; null: the default (`Limits.max_cost_usd`). */
   costLimit(): number | null {
     return this.load().cost?.usd ?? null;
   }
 
   setCostLimit(usd: number | null): void {
-    const data = this.load();
-    if (usd === null) delete data.cost;
-    else data.cost = { usd };
-    this.save(data);
+    this.save({ cost: usd === null ? undefined : { usd } });
   }
 
-  /** What every agent of the process may cost together in a day, in USD; null: no limit. */
   dailyLimit(): number | null {
     return this.load().daily?.usd ?? null;
   }
 
   setDailyLimit(usd: number | null): void {
-    const data = this.load();
-    if (usd === null) delete data.daily;
-    else data.daily = { usd };
-    this.save(data);
+    this.save({ daily: usd === null ? undefined : { usd } });
   }
 
-  /** How many agents work at once, over every project; null: the default. */
   parallel(): number | null {
     return this.load().parallel?.agents ?? null;
   }
 
   setParallel(agents: number | null): void {
-    const data = this.load();
-    if (agents === null) delete data.parallel;
-    else data.parallel = { agents };
-    this.save(data);
+    this.save({ parallel: agents === null ? undefined : { agents } });
   }
 
   describe(): string {
-    const data = this.load();
-    const lines = Object.entries(data.roles).map(
-      ([r, v]) => `${r}: ${v.model || "-"} / ${v.effort || "-"}`,
-    );
-    if (data.cache) lines.push(`cache: conversations stay cached for ${data.cache.ttl}`);
-    const mode = this.approval();
-    const tail = [
-      `approval: ${mode}: ${APPROVAL_NOTE[mode]}`,
-      `flows: feature flow ${this.flowsOn() ? "on" : "off"}`,
-      ...(data.watchdog
-        ? [`watchdog: reviews the developer's turns on ${data.watchdog.model}`]
-        : []),
-      ...(data.cost ? [`cost: a feature halts over ${decimals(data.cost.usd, 2)} USD`] : []),
-      ...(data.daily
-        ? [`daily: all agents together may cost ${decimals(data.daily.usd, 2)} USD a day`]
-        : []),
-      ...(data.parallel
-        ? [`parallel: at most ${data.parallel.agents} of the agents work at once`]
-        : []),
-    ];
-    if (lines.length === 0) {
-      return ["no overrides: every role uses the model picked in the composer", ...tail].join("\n");
+    const data: SettingsData = this.load();
+    const mode: Approval = asApproval(data.approval?.mode) ?? this.unpicked;
+    const overrides: string[] = overrideLines(data);
+    if (overrides.length === 0) {
+      overrides.push("no overrides: every role uses the model picked in the composer");
     }
-    return [...lines, ...tail].join("\n");
+    return [
+      ...overrides,
+      `approval: ${mode}: ${APPROVAL_NOTE[mode]}`,
+      `flows: feature flow ${data.flows?.on === true ? "on" : "off"}`,
+      ...limitLines(data),
+    ].join("\n");
   }
 
-  private save(data: Data): void {
-    writeJson(this.path, data);
+  private save(changes: Partial<SettingsData>): void {
+    writeJson(this.file, { ...this.load(), ...changes });
+    this.cached = null;
   }
 
-  private load(): Data {
-    return read(readJson<Record<string, unknown>>(this.path, {}));
+  private load(): SettingsData {
+    const stamp: string | null = fileStamp(this.file);
+    if (this.cached !== null && this.cached.stamp === stamp) return this.cached.data;
+    const contents: unknown = readJson<unknown>(this.file, {});
+    const data: SettingsData = parseSettings(isJsonObject(contents) ? contents : {});
+    this.cached = { stamp, data };
+    return data;
   }
 }
