@@ -19,7 +19,7 @@ import {
 const CHAT = "web:ab12cd34";
 const TOKEN = `ghp_${"A1".repeat(18)}`;
 const NOW = new Date(2026, 11, 5, 10, 30);
-const REPO = String.raw`C:\Users\phat\proj`;
+const REPO: string = String.raw`C:\Users\phat\proj`;
 
 const trace = (
   kind: Extract<ChannelMessage, { type: "trace" }>["kind"],
@@ -30,7 +30,6 @@ const trace = (
 
 const outputLines = Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\n");
 
-/** A chat as the log keeps it: every kind of line, and in each one something to take out or to escape. */
 const LOG: ChannelMessage[] = [
   {
     type: "human",
@@ -80,12 +79,11 @@ const LOG: ChannelMessage[] = [
   { type: "human", channel: CHAT, text: "second: JANE@corp.io again", told: true },
 ];
 
-const redacted = () =>
+const redacted = (): ReturnType<typeof exportLog> =>
   exportLog(LOG, { format: "md", channel: CHAT, repo: REPO, now: NOW, redactor: new Redactor() });
 
-/** The `Redacted:` line of a Markdown export as an object: what it counted, never a value. */
-function counted(md: string): Record<string, number> {
-  const line = /^- Redacted: (.*)$/m.exec(md)?.[1] ?? "";
+function counted(markdown: string): Record<string, number> {
+  const line = /^- Redacted: (.*)$/m.exec(markdown)?.[1] ?? "";
   return Object.fromEntries(
     line
       .split(" ")
@@ -95,9 +93,12 @@ function counted(md: string): Record<string, number> {
 }
 
 test("test_a_markdown_or_raw_export_has_its_header_lines_names_and_nothing_secret", () => {
-  // a markdown export has its header the lines in order and nothing secret
   const { name, type, body } = redacted();
-  assert.equal(name, "luxebots-Mail-email-1-call-phone-1-2026-12-05.md");
+  assert.equal(
+    name,
+    "luxebots-Mail-email-1-call-phone-1-2026-12-05.md",
+    "a markdown export has its header the lines in order and nothing secret",
+  );
   assert.match(type, /^text\/markdown/);
   const lines = body.split("\n");
   assert.equal(lines[0], "# Mail [email-1], call [phone-1]");
@@ -108,10 +109,9 @@ test("test_a_markdown_or_raw_export_has_its_header_lines_names_and_nothing_secre
   assert.ok(body.includes("- Cost: $0.50"), "the router's cost is not the chat's");
   assert.deepEqual(counted(body), { email: 5, phone: 2, path: 2, credential: 2 });
   assert.ok(body.includes("is no guarantee"));
-  // the order of the log
-  const at = (s: string) => {
-    const i = body.indexOf(s);
-    assert.ok(i >= 0, s);
+  const positionOf = (fragment: string): number => {
+    const i = body.indexOf(fragment);
+    assert.ok(i >= 0, fragment);
     return i;
   };
   const order = [
@@ -123,12 +123,12 @@ test("test_a_markdown_or_raw_export_has_its_header_lines_names_and_nothing_secre
     "**Answer:** change slip approved",
     "> Note for [email-2]",
     "### You (steered)",
-  ].map(at);
+  ].map(positionOf);
   assert.deepEqual(
     order,
     [...order].sort((a, b) => a - b),
+    "the blocks follow the order of the log",
   );
-  // what each kind shows
   assert.ok(body.includes("```ts\nconst a = 1;\n```"), "a reply keeps its markdown");
   assert.ok(body.includes('**Bash** `curl -H "Authorization: Bearer [credential-1]" x`'));
   assert.ok(body.includes("```diff\n@@ -1 +1 @@\n-old\n+new password=[credential-2]\n```"));
@@ -142,16 +142,18 @@ test("test_a_markdown_or_raw_export_has_its_header_lines_names_and_nothing_secre
   for (const secret of ["jane", "JANE", "hunter2", "phat", "+84", "k9k9", "bob@"]) {
     assert.ok(!body.includes(secret), `${secret} is not in the file`);
   }
-  // the same value is the same placeholder in every line of the export
-  {
+  function theSameValueIsTheSamePlaceholderInEveryLineOfTheExport(): void {
     const { body } = redacted();
-    // the title, the first message, an output and the last message: one address, written three ways
-    assert.equal(body.match(/\[email-1\]/g)?.length, 4);
-    assert.equal(body.match(/\[email-2\]/g)?.length, 1); // bob's, in a note
+    assert.equal(
+      body.match(/\[email-1\]/g)?.length,
+      4,
+      "the title, the first message, an output and the last message: one address, written three ways",
+    );
+    assert.equal(body.match(/\[email-2\]/g)?.length, 1, "bob's, in a note");
     assert.equal(body.match(/\[phone-1\]/g)?.length, 2);
   }
-  // a raw export keeps everything and says so
-  {
+  theSameValueIsTheSamePlaceholderInEveryLineOfTheExport();
+  function aRawExportKeepsEverythingAndSaysSo(): void {
     const { name, body } = exportLog(LOG, {
       format: "md",
       channel: CHAT,
@@ -166,8 +168,8 @@ test("test_a_markdown_or_raw_export_has_its_header_lines_names_and_nothing_secre
     assert.ok(body.includes(String.raw`C:\Users\phat\proj`));
     assert.equal(name, "luxebots-Mail-jane-corp-io-call-84-912-345-678-2026-12-05.md");
   }
-  // the file name comes from the redacted title and falls back to the channel
-  const only = (text: string, channel = CHAT) =>
+  aRawExportKeepsEverythingAndSaysSo();
+  const only = (text: string, channel = CHAT): string =>
     exportLog([{ type: "human", channel, text }], {
       format: "md",
       channel,
@@ -175,7 +177,11 @@ test("test_a_markdown_or_raw_export_has_its_header_lines_names_and_nothing_secre
       now: NOW,
       redactor: new Redactor(),
     }).name;
-  assert.equal(only("Chào bạn, đây là Đức"), "luxebots-Chao-ban-day-la-Duc-2026-12-05.md");
+  assert.equal(
+    only("Chào bạn, đây là Đức"),
+    "luxebots-Chao-ban-day-la-Duc-2026-12-05.md",
+    "the file name comes from the redacted title and falls back to the channel",
+  );
   assert.equal(only("a".repeat(100)).length, "luxebots-".length + 40 + "-2026-12-05.md".length);
   assert.equal(only("???"), "luxebots-chat-2026-12-05.md");
   const none = exportLog([{ type: "notify", channel: "ab12cd34", text: "x" }], {
@@ -189,7 +195,6 @@ test("test_a_markdown_or_raw_export_has_its_header_lines_names_and_nothing_secre
 });
 
 test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () => {
-  // an html export is one page with no script no address to load and every string escaped
   const { name, type, body } = exportLog(LOG, {
     format: "html",
     channel: CHAT,
@@ -197,7 +202,11 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
     now: NOW,
     redactor: new Redactor(),
   });
-  assert.equal(name, "luxebots-Mail-email-1-call-phone-1-2026-12-05.html");
+  assert.equal(
+    name,
+    "luxebots-Mail-email-1-call-phone-1-2026-12-05.html",
+    "an html export is one page with no script no address to load and every string escaped",
+  );
   assert.match(type, /^text\/html/);
   assert.ok(body.startsWith("<!doctype html>\n"));
   assert.ok(body.includes("<title>Mail [email-1], call [phone-1]</title>"));
@@ -218,8 +227,11 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
   assert.ok(body.includes("Done &lt;script&gt;alert(1)&lt;/script&gt;"));
   assert.ok(body.includes("&lt;/details&gt;&lt;script&gt;alert(2)&lt;/script&gt;"));
   assert.ok(body.includes("Keep it? &lt;/details&gt;"));
-  // the transcript opens and closes no element of its own: one `details` per tool output
-  assert.equal(body.match(/<details/g)?.length, body.match(/<\/details>/g)?.length);
+  assert.equal(
+    body.match(/<details/g)?.length,
+    body.match(/<\/details>/g)?.length,
+    "the transcript opens and closes no element of its own: one `details` per tool output",
+  );
   assert.equal(body.match(/<details/g)?.length, 1);
   assert.ok(body.includes("<summary>output (31 lines)</summary>"));
   assert.ok(body.includes('<pre class="diff">'));
@@ -228,15 +240,14 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
   for (const secret of ["jane", "hunter2", "phat", "+84"]) {
     assert.ok(!body.includes(secret), `${secret} is not in the page`);
   }
-  // an unclosed fence in a reply does not swallow the page and a role cannot inject
-  {
-    const msgs: ChannelMessage[] = [
+  function anUnclosedFenceInAReplyDoesNotSwallowThePageAndARoleCannotInject(): void {
+    const messages: ChannelMessage[] = [
       trace("text", "start\n```\nnever closed </pre><b>x</b>", {
         role: "<img src=x onerror=alert(1)>",
       }),
       trace("tool_use", "</code><script>x()</script>", { tool: "<b>Tool</b>" }),
     ];
-    const { body } = exportLog(msgs, {
+    const { body } = exportLog(messages, {
       format: "html",
       channel: CHAT,
       repo: "r",
@@ -249,13 +260,13 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
     assert.ok(body.includes("<pre>never closed &lt;/pre&gt;&lt;b&gt;x&lt;/b&gt;</pre>"));
     assert.equal(body.match(/<pre/g)?.length, body.match(/<\/pre>/g)?.length);
   }
-  // backticks in a tool summary and an output cannot break the markdown
-  {
-    const msgs: ChannelMessage[] = [
+  anUnclosedFenceInAReplyDoesNotSwallowThePageAndARoleCannotInject();
+  function backticksInAToolSummaryAndAnOutputCannotBreakTheMarkdown(): void {
+    const messages: ChannelMessage[] = [
       trace("tool_use", "echo `date`", { tool: "Bash", call: "c" }),
       trace("tool_result", "a\n`````\nb", { call: "c" }),
     ];
-    const { body } = exportLog(msgs, {
+    const { body } = exportLog(messages, {
       format: "md",
       channel: CHAT,
       repo: "r",
@@ -265,11 +276,10 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
     assert.ok(body.includes("**Bash** `` echo `date` ``"));
     assert.ok(body.includes("``````text\na\n`````\nb\n``````"), "six ticks around five");
   }
-  // the kinds a log rarely holds: a result with no call, a failed one, a slip with its gate, a note
-  // with a time, a seat and images, a rate limit (left out) and a subagent's reply
+  backticksInAToolSummaryAndAnOutputCannotBreakTheMarkdown();
   {
-    const at = Math.floor(NOW.getTime() / 1000);
-    const msgs: ChannelMessage[] = [
+    const sentAt = Math.floor(NOW.getTime() / 1000);
+    const messages: ChannelMessage[] = [
       trace("rate_limit", "slow down"),
       {
         type: "ask",
@@ -308,15 +318,23 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
         taskId: null,
         approved: true,
       },
-      { type: "notify", channel: CHAT, text: "timed", at },
-      { type: "human", channel: CHAT, text: "look", seat: "guest", images: 2, pdfs: ["a.pdf"], at },
+      { type: "notify", channel: CHAT, text: "timed", at: sentAt },
+      {
+        type: "human",
+        channel: CHAT,
+        text: "look",
+        seat: "guest",
+        images: 2,
+        pdfs: ["a.pdf"],
+        at: sentAt,
+      },
       trace("tool_result", "orphan out", { tool: "Read" }),
       trace("tool_result", "", { call: "gone", input: { isError: true } }),
       trace("text", "   "),
       trace("text", "sub reply", { parent: "p1" }),
     ];
-    const opts = { channel: CHAT, repo: "/r", now: NOW, redactor: null };
-    const md = exportLog(msgs, { ...opts, format: "md" }).body;
+    const options = { channel: CHAT, repo: "/r", now: NOW, redactor: null };
+    const markdown = exportLog(messages, { ...options, format: "md" }).body;
     for (const want of [
       "# look\n",
       "### Slip (change)\n\nok?",
@@ -329,11 +347,11 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
       "**tool** ``\n\n_no output_",
       "### developer (subagent)\n\nsub reply",
     ]) {
-      assert.ok(md.includes(want), want);
+      assert.ok(markdown.includes(want), want);
     }
-    assert.ok(!md.includes("slow down"), "a rate limit is not part of the chat");
-    assert.equal(md.match(/### developer/g)?.length, 1, "a blank reply is not a block");
-    const page = exportLog(msgs, { ...opts, format: "html" }).body;
+    assert.ok(!markdown.includes("slow down"), "a rate limit is not part of the chat");
+    assert.equal(markdown.match(/### developer/g)?.length, 1, "a blank reply is not a block");
+    const page = exportLog(messages, { ...options, format: "html" }).body;
     for (const want of [
       '<section class="slip"><h3>Slip <small>change</small></h3>',
       '<p class="note"><small>2026-12-05 10:30</small> timed</p>',
@@ -347,15 +365,16 @@ test("test_an_html_export_is_safe_and_fences_and_backticks_cannot_break_it", () 
   }
 });
 
-// ---- the route and the command -----------------------------------------------------------
+type Served = ReturnType<typeof personalApp> & {
+  server: Awaited<ReturnType<typeof startServer>>;
+};
 
-/** A personal server whose store holds a token, signed in as "Zed Quill", with `lines` in the chat. */
-async function served(lines: string[]) {
+async function served(lines: string[]): Promise<Served> {
   const dir = tmpDir();
   const secrets = Secrets.in(dir);
   secrets.set("github.token", TOKEN);
   const auth = new (class extends FakeAuth {
-    override async status() {
+    override async status(): Promise<{ loggedIn: boolean; name: string }> {
       return { loggedIn: true, name: "Zed Quill" };
     }
   })();
@@ -365,40 +384,45 @@ async function served(lines: string[]) {
   return { ...built, server };
 }
 
-const get = (url: string, route: string, headers: Record<string, string> = {}) =>
+const get = (url: string, route: string, headers: Record<string, string> = {}): Promise<Response> =>
   fetch(`${url}/api/export?${route}`, { headers });
 
 test("test_the_export_route_downloads_the_chat_redacted_and_refuses_what_it_cannot_serve", async () => {
-  // the export route downloads the chat redacted with the stores secrets and the account taken out
-  const s = await served([
+  const app = await served([
     "hi zed quill, jane@corp.io",
     `token ${TOKEN}`,
     `again ${encodeURIComponent(TOKEN)} 8.8.8.8`,
   ]);
   try {
-    const res = await get(s.server.url, `channel=${encodeURIComponent(CHAT)}&format=md&raw=0`);
-    assert.equal(res.status, 200);
-    assert.match(res.headers.get("content-type") ?? "", /^text\/markdown/);
+    const response = await get(
+      app.server.url,
+      `channel=${encodeURIComponent(CHAT)}&format=md&raw=0`,
+    );
+    assert.equal(
+      response.status,
+      200,
+      "the export route downloads the chat redacted with the stores secrets and the account taken out",
+    );
+    assert.match(response.headers.get("content-type") ?? "", /^text\/markdown/);
     assert.match(
-      res.headers.get("content-disposition") ?? "",
+      response.headers.get("content-disposition") ?? "",
       /^attachment; filename="luxebots-hi-name-1-email-1-\d{4}-\d{2}-\d{2}\.md"$/,
     );
-    const body = await res.text();
+    const body = await response.text();
     assert.ok(body.includes("hi [name-1], [email-1]"));
     assert.ok(body.includes("token [secret:github.token]"));
     assert.ok(body.includes("again [secret:github.token] [ip-1]"));
     assert.ok(!body.includes(TOKEN));
-    const html = await get(s.server.url, `channel=${encodeURIComponent(CHAT)}&format=html`);
+    const html = await get(app.server.url, `channel=${encodeURIComponent(CHAT)}&format=html`);
     assert.match(html.headers.get("content-security-policy") ?? "", /default-src 'none'/);
     assert.match(await html.text(), /^<!doctype html>/);
   } finally {
-    await s.server.close();
+    await app.server.close();
   }
-  // the export route refuses what it cannot serve and raw keeps the owners data
-  {
-    const s = await served([`mail jane@corp.io`]);
+  async function theExportRouteRefusesWhatItCannotServeAndRawKeepsTheOwnersData(): Promise<void> {
+    const app = await served([`mail jane@corp.io`]);
     try {
-      const ask = (q: string) => get(s.server.url, q);
+      const ask = (query: string): Promise<Response> => get(app.server.url, query);
       assert.equal((await ask(`channel=${encodeURIComponent(CHAT)}&format=pdf`)).status, 400);
       assert.equal((await ask(`channel=${encodeURIComponent(CHAT)}&raw=yes`)).status, 400);
       assert.equal((await ask(`channel=web%3Aunknown`)).status, 404);
@@ -406,13 +430,13 @@ test("test_the_export_route_downloads_the_chat_redacted_and_refuses_what_it_cann
       assert.equal(raw.status, 200);
       assert.ok((await raw.text()).includes("jane@corp.io"));
     } finally {
-      await s.server.close();
+      await app.server.close();
     }
   }
+  await theExportRouteRefusesWhatItCannotServeAndRawKeepsTheOwnersData();
 });
 
 test("test_a_company_server_and_the_export_command_keep_raw_to_the_admin", async () => {
-  // on a company server raw is the admins and each user exports only their own chats
   const users = new Users(path.join(tmpDir(), "users.json"));
   const alice = users.add("alice", true);
   const bob = users.add("bob");
@@ -425,37 +449,49 @@ test("test_a_company_server_and_the_export_command_keep_raw_to_the_admin", async
     .log.append("web:bb", { type: "human", channel: "web:bb", text: "b@corp.io" });
   const server = await startServer(built.app);
   try {
-    const as = (key: string, q: string) => get(server.url, q, { authorization: `Bearer ${key}` });
-    assert.equal((await get(server.url, `channel=${CHAT}`)).status, 401);
-    const raw = await as(alice, `channel=${encodeURIComponent(CHAT)}&raw=1`);
+    const requestAs = (key: string, query: string): Promise<Response> =>
+      get(server.url, query, { authorization: `Bearer ${key}` });
+    assert.equal(
+      (await get(server.url, `channel=${CHAT}`)).status,
+      401,
+      "on a company server raw is the admins and each user exports only their own chats",
+    );
+    const raw = await requestAs(alice, `channel=${encodeURIComponent(CHAT)}&raw=1`);
     assert.equal(raw.status, 200);
     assert.ok((await raw.text()).includes("a@corp.io"));
-    const refused = await as(bob, "channel=web%3Abb&raw=1");
+    const refused = await requestAs(bob, "channel=web%3Abb&raw=1");
     assert.equal(refused.status, 403);
     assert.ok(!(await refused.text()).includes("b@corp.io"));
-    const own = await as(bob, "channel=web%3Abb");
+    const own = await requestAs(bob, "channel=web%3Abb");
     assert.equal(own.status, 200);
     assert.ok((await own.text()).includes("[email-1]"));
-    assert.equal((await as(bob, `channel=${encodeURIComponent(CHAT)}`)).status, 404); // alice's chat
+    assert.equal(
+      (await requestAs(bob, `channel=${encodeURIComponent(CHAT)}`)).status,
+      404,
+      "alice's chat",
+    );
   } finally {
     await server.close();
   }
-  // the export command answers with a link and keeps raw for the admin and the web
-  const s = await served([]);
+  const app = await served([]);
   try {
     const said: string[] = [];
-    const run = (text: string, call: Partial<typeof WEB_OWNER_CALL> & { origin?: string } = {}) =>
-      s.project.commands.run(text, {
+    const run = (
+      text: string,
+      call: Partial<typeof WEB_OWNER_CALL> & { origin?: string } = {},
+    ): Promise<unknown> =>
+      app.project.commands.run(text, {
         ...WEB_OWNER_CALL,
         chat: CHAT,
         origin: "http://127.0.0.1:1",
         ...call,
-        say: async (t) => void said.push(t),
+        say: async (reply: string): Promise<void> => void said.push(reply),
       });
     await run("/export");
     assert.match(
       said.pop() ?? "",
       /redacted .* no guarantee.*: http:\/\/127\.0\.0\.1:1\/api\/export\?channel=web%3Aab12cd34&format=md&raw=0$/,
+      "the export command answers with a link and keeps raw for the admin and the web",
     );
     await run("/export html");
     assert.ok((said.pop() ?? "").endsWith("&format=html&raw=0"));
@@ -470,6 +506,6 @@ test("test_a_company_server_and_the_export_command_keep_raw_to_the_admin", async
     await run("/export", { origin: undefined });
     assert.ok((said.pop() ?? "").includes(": /api/export?channel="));
   } finally {
-    await s.server.close();
+    await app.server.close();
   }
 });
