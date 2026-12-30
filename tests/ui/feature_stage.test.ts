@@ -2,22 +2,36 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FeaturePR, TaskSummary } from "../../src/core/wire.ts";
 import { State } from "../../src/orchestrator/state.ts";
-import { stageOf, WAY } from "../../ui/src/feature_stage.ts";
+import { isFeatureEnded, isFeatureWorking, stageOf, WAY } from "../../ui/src/feature_stage.ts";
 
-const at = (state: string, more: Partial<Parameters<typeof stageOf>[0]> = {}) =>
-  stageOf({ state, tasks: [], pr: null, waiting: null, ...more });
+const stage = (
+  state: string,
+  more: Partial<Parameters<typeof stageOf>[0]> = {},
+): ReturnType<typeof stageOf> => stageOf({ state, tasks: [], pr: null, waiting: null, ...more });
+
+test("test_a_new_and_a_shipping_feature_are_at_work_and_an_ended_one_is_not", () => {
+  for (const state of ["new", "shipping", "executing"])
+    assert.equal(isFeatureWorking(state), true, state);
+  for (const state of ["spec_gate", "waiting_merge", "halted", "brand_new"])
+    assert.equal(isFeatureWorking(state), false, state);
+  assert.deepEqual(["deployed", "declined", "halted", "qa"].map(isFeatureEnded), [
+    true,
+    true,
+    true,
+    false,
+  ]);
+});
 
 test("test_every_state_of_a_feature_has_its_step_its_words_and_its_face", () => {
   for (const state of Object.values(State)) {
-    const s = at(state);
-    assert.doesNotMatch(s.say, /_/, state); // its own words, not the state's name
-    assert.ok(s.at === null || (s.at >= 0 && s.at <= WAY.length), state);
+    const found = stage(state);
+    assert.doesNotMatch(found.say, /_/, state);
+    assert.ok(found.at === null || (found.at >= 0 && found.at <= WAY.length), state);
   }
   const merged = { state: "merged", ref: "#42" } as FeaturePR;
-  assert.equal(at("deployed", { pr: merged }).say, "Merged, #42");
-  assert.equal(at("deployed").say, "Done");
-  // the code step has the face of who works, or of whose part waits; a part that waits is no work
-  const task = (role: string, status: TaskSummary["status"]) => ({
+  assert.equal(stage("deployed", { pr: merged }).say, "Merged, #42");
+  assert.equal(stage("deployed").say, "Done");
+  const task = (role: string, status: TaskSummary["status"]): TaskSummary => ({
     id: role,
     role,
     status,
@@ -29,10 +43,10 @@ test("test_every_state_of_a_feature_has_its_step_its_words_and_its_face", () => 
     task("devops-engineer", "running"),
   ];
   assert.deepEqual(
-    [at("executing", { tasks }).who, at("executing", { tasks }).works],
+    [stage("executing", { tasks }).who, stage("executing", { tasks }).works],
     ["devops-engineer", true],
   );
-  const waits = at("executing", { tasks, waiting: { gate: "change", taskId: "ui-engineer" } });
+  const waits = stage("executing", { tasks, waiting: { gate: "change", taskId: "ui-engineer" } });
   assert.deepEqual([waits.who, waits.works], ["ui-engineer", undefined]);
-  assert.equal(at("brand_new").say, "brand new"); // a state this page does not know
+  assert.equal(stage("brand_new").say, "brand new", "a state this page does not know");
 });

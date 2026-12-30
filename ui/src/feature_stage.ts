@@ -1,15 +1,17 @@
-// Where a feature stands, as people say it: pure, so node checks it (tests/ui/feature_stage.test.ts).
 import type { FeatureSummary } from "../../src/core/wire.ts";
 
-/** The way of a feature, as the bar over its chat draws it. */
-export const WAY = ["Requirements", "Plan", "Code", "Test", "Ship"] as const;
+export const WAY: readonly ["Requirements", "Plan", "Code", "Test", "Ship"] = [
+  "Requirements",
+  "Plan",
+  "Code",
+  "Test",
+  "Ship",
+] as const;
 
 type Stage = {
-  /** the step of `WAY` it is at; `WAY.length`: past the last; null: its state does not say */
   at: number | null;
   say: string;
   who: string;
-  /** agents are at work (else it waits, or is over) */
   works?: true;
 };
 
@@ -34,13 +36,27 @@ const STAGE: Record<string, Stage> = {
   declined: { at: null, say: "Ended by you", who: "tech-lead" },
 };
 
-/** Where `f` stands. The one at work in the code step is a role with a running task; a merged request says its number. */
-export function stageOf(f: Pick<FeatureSummary, "state" | "tasks" | "pr" | "waiting">): Stage {
-  const s = STAGE[f.state] ?? { at: null, say: f.state.replaceAll("_", " "), who: "tech-lead" };
-  if (f.state === "deployed" && f.pr?.state === "merged")
-    return { ...s, say: `Merged, ${f.pr.ref}` };
-  if (f.state !== "executing") return s;
-  const at = f.tasks.find((t) => t.status === (f.waiting ? "gate" : "running"));
-  const { works: _, ...waits } = s;
-  return { ...(f.waiting ? waits : s), who: at?.role ?? s.who };
+const ENDED_STATES: ReadonlySet<string> = new Set(["deployed", "declined", "halted"]);
+
+export const isFeatureWorking = (state: string): boolean => STAGE[state]?.works === true;
+
+export const isFeatureEnded = (state: string): boolean => ENDED_STATES.has(state);
+
+const unknownStage = (state: string): Stage => ({
+  at: null,
+  say: state.replaceAll("_", " "),
+  who: "tech-lead",
+});
+
+export function stageOf(
+  feature: Pick<FeatureSummary, "state" | "tasks" | "pr" | "waiting">,
+): Stage {
+  const stage: Stage = STAGE[feature.state] ?? unknownStage(feature.state);
+  if (feature.state === "deployed" && feature.pr?.state === "merged")
+    return { ...stage, say: `Merged, ${feature.pr.ref}` };
+  if (feature.state !== "executing") return stage;
+  const wantedStatus: string = feature.waiting ? "gate" : "running";
+  const role: string | undefined = feature.tasks.find((task) => task.status === wantedStatus)?.role;
+  const { works, ...waits } = stage;
+  return { ...(feature.waiting ? waits : stage), who: role ?? stage.who };
 }

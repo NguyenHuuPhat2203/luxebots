@@ -1,47 +1,57 @@
-// What the Git hosting card knows of GitHub and GitLab, pure so node's tests check it.
-
 import type { GitHostStatus, GitProvider, GitStatus } from "../../src/core/wire.ts";
 
-/** A host's name, what it calls a request to merge, and the field of an address of its own server. */
 export const HOSTS: Record<GitProvider, { name: string; request: string; server: string }> = {
   github: { name: "GitHub", request: "pull request", server: "GitHub Enterprise" },
   gitlab: { name: "GitLab", request: "merge request", server: "self-managed GitLab" },
 };
 
-const NOTE = "luxebots: push feature branches, open requests to merge, answer @luxebots";
+const TOKEN_NAME: string = "luxebots";
+const TOKEN_NOTE: string =
+  "luxebots: push feature branches, open requests to merge, answer @luxebots";
+const WRITE_RIGHTS: readonly string[] = ["contents", "pull_requests", "issues", "workflows"];
+const CI_READ_RIGHT: string = "actions";
 
-const origin = (url: string): string => {
+function originOf(url: string): string {
   try {
     return new URL(url).origin;
   } catch {
     return "";
   }
-};
+}
 
-/** The connected host this repo's remote is on: features ship only through it (null: none). */
-export function shipsThrough(s: GitStatus): GitHostStatus | null {
-  const r = s.remote;
-  if (r === null) return null;
+export function shipsThrough(status: GitStatus): GitHostStatus | null {
+  const { remote } = status;
+  if (remote === null) return null;
   return (
-    s.hosts.find(
-      (h) => h.provider === r.provider && h.connected && origin(h.url) === origin(r.baseUrl),
+    status.hosts.find(
+      (host: GitHostStatus): boolean =>
+        host.provider === remote.provider &&
+        host.connected &&
+        originOf(host.url) === originOf(remote.baseUrl),
     ) ?? null
   );
 }
 
-/** The page of the host at `url` that makes a token for luxebots, its name and the rights it needs filled in. GitHub's
- *  is a fine-grained token owned by `owner` when given; `classic` is its older kind, the one a repo where its human is
- *  an outside collaborator takes. */
+function gitlabTokenPage(base: string): string {
+  const query: URLSearchParams = new URLSearchParams({
+    name: TOKEN_NAME,
+    description: TOKEN_NOTE,
+    scopes: "api",
+  });
+  return `${base}/-/user_settings/personal_access_tokens?${query}`;
+}
+
+function fineGrainedTokenPage(base: string, owner: string): string {
+  const query: URLSearchParams = new URLSearchParams({ name: TOKEN_NAME, description: TOKEN_NOTE });
+  if (owner) query.set("target_name", owner);
+  for (const right of WRITE_RIGHTS) query.set(right, "write");
+  query.set(CI_READ_RIGHT, "read");
+  return `${base}/settings/personal-access-tokens/new?${query}`;
+}
+
 export function tokenPage(provider: GitProvider, url: string, owner = "", classic = false): string {
-  const base = url.replace(/\/+$/, "");
-  if (provider === "gitlab") {
-    const q = new URLSearchParams({ name: "luxebots", description: NOTE, scopes: "api" });
-    return `${base}/-/user_settings/personal_access_tokens?${q}`;
-  }
-  if (classic) return `${base}/settings/tokens/new?scopes=repo,workflow&description=luxebots`;
-  const q = new URLSearchParams({ name: "luxebots", description: NOTE });
-  if (owner) q.set("target_name", owner);
-  for (const right of ["contents", "pull_requests", "issues", "workflows"]) q.set(right, "write");
-  q.set("actions", "read"); // whether the CI of a pull request passed
-  return `${base}/settings/personal-access-tokens/new?${q}`;
+  const base: string = url.replace(/\/+$/, "");
+  if (provider === "gitlab") return gitlabTokenPage(base);
+  if (classic) return `${base}/settings/tokens/new?scopes=repo,workflow&description=${TOKEN_NAME}`;
+  return fineGrainedTokenPage(base, owner);
 }

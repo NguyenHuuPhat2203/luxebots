@@ -1,15 +1,12 @@
-/** The command lines the Settings forms send: the same text a person would type. */
 import type { RoutineKind } from "../../src/core/wire.ts";
 
-/** `/settings <role> <model> [effort]`, or `/settings <role> default`; "default" is the empty pick. */
 export function settingsLine(role: string, model: string, effort: string): string {
-  const m = model === "default" ? "" : model;
-  return m
-    ? `/settings ${role} ${m}${effort && effort !== "default" ? ` ${effort}` : ""}`
-    : `/settings ${role} default`;
+  if (model === "default" || !model) return `/settings ${role} default`;
+  const suffix: string = effort && effort !== "default" ? ` ${effort}` : "";
+  return `/settings ${role} ${model}${suffix}`;
 }
 
-export const KINDS = [
+export const KINDS: readonly ["custom", "cleanup", "report", "news", "memory"] = [
   "custom",
   "cleanup",
   "report",
@@ -17,7 +14,15 @@ export const KINDS = [
   "memory",
 ] as const satisfies readonly RoutineKind[];
 export type Kind = RoutineKind;
-export const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+export const DAYS: readonly ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] = [
+  "mon",
+  "tue",
+  "wed",
+  "thu",
+  "fri",
+  "sat",
+  "sun",
+] as const;
 export type When = {
   every: "daily" | "weekly" | "every";
   day: string;
@@ -26,23 +31,23 @@ export type When = {
   unit: "m" | "h";
 };
 
-/** `daily HH:MM`, `weekly mon HH:MM` or `every 30m`. */
-export const whenLine = (w: When): string =>
-  w.every === "daily"
-    ? `daily ${w.time}`
-    : w.every === "weekly"
-      ? `weekly ${w.day} ${w.time}`
-      : `every ${w.n.trim()}${w.unit}`;
+const WHEN_LINES: Record<When["every"], (when: When) => string> = {
+  daily: (when: When): string => `daily ${when.time}`,
+  weekly: (when: When): string => `weekly ${when.day} ${when.time}`,
+  every: (when: When): string => `every ${when.n.trim()}${when.unit}`,
+};
 
-/** `/routine <add|cleanup|report|news|memory> <when> [model] [what]`; "default" model is left out. */
+export const whenLine = (when: When): string => WHEN_LINES[when.every](when);
+
+const KINDS_WITHOUT_TEXT: ReadonlySet<Kind> = new Set<Kind>(["cleanup", "memory"]);
+
 export function routineLine(kind: Kind, when: When, model: string, what: string): string {
-  const text = kind === "cleanup" || kind === "memory" ? "" : what.trim(); // those two take no text
   return [
     "/routine",
     kind === "custom" ? "add" : kind,
     whenLine(when),
     model === "default" ? "" : model,
-    text,
+    KINDS_WITHOUT_TEXT.has(kind) ? "" : what.trim(),
   ]
     .filter(Boolean)
     .join(" ");

@@ -1,5 +1,4 @@
-// What of a drawn chart is under the pointer: read off the elements Plotly made.
-import type { Picked, RawPoint, ChartSpec } from "./chart.ts";
+import type { ChartSpec, Picked, RawPoint } from "./chart.ts";
 import {
   farFrom,
   type Frame,
@@ -11,13 +10,10 @@ import {
   type Rule,
 } from "./chart_edits.ts";
 
-/** A side of what was picked, in the window's pixels. */
 export type Sides = { left: number; top: number; right: number; bottom: number };
 
-/** A slice of a pie: its place among the values, and the colour each of them has. */
 export type Slice = { n: number; name: string; colours: (string | null)[] };
 
-/** A part of a chart that can be changed. */
 export type ChartPart =
   | {
       k: "trace";
@@ -29,7 +25,6 @@ export type ChartPart =
   | { k: "title" }
   | { k: "axis"; axis: string; type: string; ends: [number, number] | null }
   | { k: "mark"; mark: MarkAt };
-/** `moves`: what a drag of it moves. */
 export type Hit = { part: ChartPart | null; sides: Sides; moves: "mark" | "legend" | null };
 
 type Axis = RawPoint["xaxis"] & {
@@ -37,8 +32,8 @@ type Axis = RawPoint["xaxis"] & {
   _length: number;
   type?: string;
   range?: unknown[];
-  p2r: (px: number) => unknown;
-  r2p: (v: unknown) => number;
+  p2r: (pixel: number) => unknown;
+  r2p: (value: unknown) => number;
 };
 type Trace = {
   index?: number;
@@ -46,9 +41,8 @@ type Trace = {
   marker?: { color?: unknown };
   line?: { color?: unknown };
 };
-/** What Plotly adds to the element it draws in. */
 export type Drawn = HTMLDivElement & {
-  on?: (event: string, fn: (e: never) => void) => void;
+  on?: (event: string, listener: (payload: never) => void) => void;
   _fullData?: Trace[];
   _fullLayout?: Record<string, unknown> & {
     _size: { l: number; t: number; w: number; h: number };
@@ -58,152 +52,239 @@ export type Drawn = HTMLDivElement & {
   };
   calcdata?: { i?: number; color?: string }[][];
 };
+type LegendRowData = {
+  trace?: { index?: number; type?: string };
+  i?: number;
+  label?: unknown;
+};
 
-const HIT_RADIUS_PX = 8; // px
-const axisKey = (ref: string) => `${ref[0]}axis${ref.slice(1)}`;
+const HIT_RADIUS_PX: number = 8;
+const MARK_TEXT_MARGIN_PX: number = 4;
+const TITLE_MARGIN_PX: number = 6;
+const axisKey = (reference: string): string => `${reference[0]}axis${reference.slice(1)}`;
+const layoutAxis = (element: Drawn, reference: string): Axis | undefined =>
+  element._fullLayout?.[axisKey(reference)] as Axis | undefined;
 
-/** One side of a frame: an axis by its short name (`x2`), or the paper; null: a place Plotly alone knows (`x domain`). */
-function rule(el: Drawn, ref: string): Rule | null {
-  const l = el._fullLayout;
-  if (!l) return null;
-  const { l: left, t, w, h } = l._size;
-  if (ref === "paper")
-    return { at: (px) => (px - left) / w, px: (v) => left + Number(v) * w, log: false };
-  if (ref === "paper-y")
-    return { at: (px) => 1 - (px - t) / h, px: (v) => t + (1 - Number(v)) * h, log: false };
-  const a = l[axisKey(ref)] as Axis | undefined;
-  if (!/^[xy]\d*$/.test(ref) || !a?.p2r) return null;
+function paperRule(
+  reference: string,
+  size: { l: number; t: number; w: number; h: number },
+): Rule | null {
+  const { l: left, t: top, w: width, h: height } = size;
+  if (reference === "paper")
+    return {
+      at: (pixel: number): number => (pixel - left) / width,
+      px: (value: unknown): number => left + Number(value) * width,
+      log: false,
+    };
+  if (reference === "paper-y")
+    return {
+      at: (pixel: number): number => 1 - (pixel - top) / height,
+      px: (value: unknown): number => top + (1 - Number(value)) * height,
+      log: false,
+    };
+  return null;
+}
+
+function ruleOf(element: Drawn, reference: string): Rule | null {
+  if (!element._fullLayout) return null;
+  const paper: Rule | null = paperRule(reference, element._fullLayout._size);
+  if (paper) return paper;
+  const axis: Axis | undefined = layoutAxis(element, reference);
+  if (!/^[xy]\d*$/.test(reference) || !axis?.p2r) return null;
   return {
-    at: (px) => a.p2r(px - a._offset),
-    px: (v) => a.r2p(v) + a._offset,
-    log: a.type === "log",
+    at: (pixel: number): unknown => axis.p2r(pixel - axis._offset),
+    px: (value: unknown): number => axis.r2p(value) + axis._offset,
+    log: axis.type === "log",
   };
 }
-function frame(el: Drawn, xref: string, yref: string): Frame | null {
-  const [x, y] = [rule(el, xref), rule(el, yref === "paper" ? "paper-y" : yref)];
+
+function frameFor(element: Drawn, xref: string, yref: string): Frame | null {
+  const x: Rule | null = ruleOf(element, xref);
+  const y: Rule | null = ruleOf(element, yref === "paper" ? "paper-y" : yref);
   return x && y ? { xref, yref, x, y } : null;
 }
 
-/** Where a mark begun at `p` belongs: the axes there, so that it stays on the values when the chart is zoomed; else the paper. */
-export function frameAt(el: Drawn, p: Px): Frame | null {
-  for (const id of el._fullLayout?._subplots?.cartesian ?? []) {
+const isOnAxis = (axis: Axis | undefined, pixel: number): boolean =>
+  axis !== undefined && pixel >= axis._offset && pixel <= axis._offset + axis._length;
+
+export function frameAt(element: Drawn, point: Px): Frame | null {
+  for (const id of element._fullLayout?._subplots?.cartesian ?? []) {
     const [, xref, yref] = /^(x\d*)(y\d*)$/.exec(id) ?? [];
-    const [x, y] = [el._fullLayout?.[axisKey(xref)], el._fullLayout?.[axisKey(yref)]] as (
-      | Axis
-      | undefined
-    )[];
-    const on = (a: Axis | undefined, v: number) =>
-      a !== undefined && v >= a._offset && v <= a._offset + a._length;
-    if (on(x, p.x) && on(y, p.y)) return frame(el, xref, yref);
+    const isHere: boolean =
+      isOnAxis(layoutAxis(element, xref), point.x) && isOnAxis(layoutAxis(element, yref), point.y);
+    if (isHere) return frameFor(element, xref, yref);
   }
-  return frame(el, "paper", "paper");
-}
-export function frameOf(el: Drawn, m: MarkAt): Frame | null {
-  const full = el._fullLayout?.[m.list]?.[m.i];
-  return full ? frame(el, full.xref, full.yref) : null;
+  return frameFor(element, "paper", "paper");
 }
 
-/** The colour a trace is drawn with; null: it has several. */
-export function colourOf(el: Drawn, i: number): string | null {
-  const t = el._fullData?.find((x) => x.index === i);
-  const c =
-    t?.type === "scatter" || t?.type === "scattergl"
-      ? (t.line?.color ?? t.marker?.color)
-      : t?.marker?.color;
-  return typeof c === "string" ? c : null;
+export function frameOf(element: Drawn, mark: MarkAt): Frame | null {
+  const full: { xref: string; yref: string } | undefined =
+    element._fullLayout?.[mark.list]?.[mark.i];
+  return full ? frameFor(element, full.xref, full.yref) : null;
 }
-export function sliceOf(el: Drawn, i: number, n: number, name: unknown): Slice {
+
+export function colourOf(element: Drawn, index: number): string | null {
+  const trace: Trace | undefined = element._fullData?.find((item) => item.index === index);
+  const isLine: boolean = trace?.type === "scatter" || trace?.type === "scattergl";
+  const colour: unknown = isLine
+    ? (trace?.line?.color ?? trace?.marker?.color)
+    : trace?.marker?.color;
+  return typeof colour === "string" ? colour : null;
+}
+
+export function sliceOf(element: Drawn, index: number, slot: number, name: unknown): Slice {
   const colours: (string | null)[] = [];
-  for (const p of el.calcdata?.[i] ?? []) if (p.i !== undefined) colours[p.i] = p.color ?? null;
-  return { n, name: String(name), colours: Array.from(colours, (c) => c ?? null) };
+  for (const piece of element.calcdata?.[index] ?? [])
+    if (piece.i !== undefined) colours[piece.i] = piece.color ?? null;
+  return { n: slot, name: String(name), colours: Array.from(colours, (colour) => colour ?? null) };
 }
 
-const holds = (r: DOMRect, e: Px, by = 0) =>
-  r.width > 0 &&
-  e.x >= r.left - by &&
-  e.x <= r.right + by &&
-  e.y >= r.top - by &&
-  e.y <= r.bottom + by;
+const holds = (rect: DOMRect, point: Px, margin = 0): boolean =>
+  rect.width > 0 &&
+  point.x >= rect.left - margin &&
+  point.x <= rect.right + margin &&
+  point.y >= rect.top - margin &&
+  point.y <= rect.bottom + margin;
 
-/** The part under `at` (the window's pixels) that is no point of the data: those Plotly names itself. */
-export function partAt(el: Drawn, spec: ChartSpec, at: Px): Hit | null {
-  const own = el.getBoundingClientRect();
-  const p = { x: at.x - own.left, y: at.y - own.top };
-  for (const mark of marksOf(spec).toReversed()) {
-    const part = { k: "mark", mark } as const;
-    if (mark.list === "annotations" && markAt(spec, mark).text !== "") {
-      const r = el
-        .querySelector(`.annotation[data-index="${mark.i}"] .annotation-text-g`)
-        ?.getBoundingClientRect();
-      if (r && holds(r, at, 4)) return { part, sides: r, moves: "mark" };
-    }
-    const f = frameOf(el, mark);
-    const line = f ? outline(spec, mark, f) : [];
-    if (farFrom(p, line) > HIT_RADIUS_PX) continue;
-    const [xs, ys] = [line.map((q) => q.x + own.left), line.map((q) => q.y + own.top)];
-    const sides = {
-      left: Math.min(...xs),
-      top: Math.min(...ys),
-      right: Math.max(...xs),
-      bottom: Math.max(...ys),
-    };
-    return { part, sides, moves: "mark" };
+const rectOf = (element: Element, selector: string): DOMRect | undefined =>
+  element.querySelector(selector)?.getBoundingClientRect();
+
+function enclosing(line: readonly Px[], origin: DOMRect): Sides {
+  const horizontals: number[] = line.map((point) => point.x + origin.left);
+  const verticals: number[] = line.map((point) => point.y + origin.top);
+  return {
+    left: Math.min(...horizontals),
+    top: Math.min(...verticals),
+    right: Math.max(...horizontals),
+    bottom: Math.max(...verticals),
+  };
+}
+
+type Probe = { element: Drawn; spec: ChartSpec; pointer: Px; origin: DOMRect };
+
+function markHit({ element, spec, pointer, origin }: Probe, mark: MarkAt): Hit | null {
+  const part: ChartPart = { k: "mark", mark };
+  if (mark.list === "annotations" && markAt(spec, mark).text !== "") {
+    const rect: DOMRect | undefined = rectOf(
+      element,
+      `.annotation[data-index="${mark.i}"] .annotation-text-g`,
+    );
+    if (rect && holds(rect, pointer, MARK_TEXT_MARGIN_PX))
+      return { part, sides: rect, moves: "mark" };
   }
-  const legend = el.querySelector(".legend")?.getBoundingClientRect();
-  if (legend && holds(legend, at)) {
-    for (const row of Array.from(el.querySelectorAll(".legend .traces"))) {
-      const r = row.getBoundingClientRect();
-      if (at.y < r.top || at.y > r.bottom || at.x < r.left) continue;
-      const d = (
-        row as Element & {
-          __data__?: { trace?: { index?: number; type?: string }; i?: number; label?: unknown }[];
-        }
-      ).__data__?.[0];
-      const i = d?.trace?.index;
-      if (i === undefined) continue;
-      const slice =
-        d?.trace?.type === "pie" && d.i !== undefined ? sliceOf(el, i, d.i, d.label) : null;
-      const colour = slice ? slice.colours[slice.n] : colourOf(el, i);
-      return { part: { k: "trace", i, colour, point: null, slice }, sides: r, moves: "legend" };
-    }
-    return { part: null, sides: legend, moves: "legend" };
-  }
-  const name = el.querySelector(".g-gtitle")?.getBoundingClientRect();
-  if (name && holds(name, at, 6)) return { part: { k: "title" }, sides: name, moves: null };
-  for (const t of Array.from(el.querySelectorAll("[class^='g-x'], [class^='g-y']"))) {
-    const ref = /^g-([xy]\d*)title/.exec(t.getAttribute("class") ?? "")?.[1];
-    const r = t.getBoundingClientRect();
-    if (ref && holds(r, at, 6)) return axisHit(el, ref, r);
-  }
-  for (const t of Array.from(el.querySelectorAll("rect.drag[data-subplot]"))) {
-    const way = /\b(?:ew|[ew]|ns|[ns])drag\b/.exec(t.getAttribute("class") ?? "")?.[0];
-    const [, x, y] = /^(x\d*)(y\d*)$/.exec(t.getAttribute("data-subplot") ?? "") ?? [];
-    const r = t.getBoundingClientRect();
-    if (!way || !x || !holds(r, at)) continue;
-    // the numbers of the whole side, not the third of it the pointer is on
-    const up = /[ns]/.test(way.slice(0, -4));
-    const a = el._fullLayout?.[axisKey(up ? y : x)] as Axis;
-    const start = a._offset + (up ? own.top : own.left);
-    const sides = up
-      ? { left: r.left, right: r.right, top: start, bottom: start + a._length }
-      : { left: start, right: start + a._length, top: r.top, bottom: r.bottom };
-    return axisHit(el, up ? y : x, sides);
+  const frame: Frame | null = frameOf(element, mark);
+  const line: Px[] = frame ? outline(spec, mark, frame) : [];
+  const local: Px = { x: pointer.x - origin.left, y: pointer.y - origin.top };
+  if (farFrom(local, line) > HIT_RADIUS_PX) return null;
+  return { part, sides: enclosing(line, origin), moves: "mark" };
+}
+
+function marksHit(probe: Probe): Hit | null {
+  for (const mark of marksOf(probe.spec).toReversed()) {
+    const hit: Hit | null = markHit(probe, mark);
+    if (hit) return hit;
   }
   return null;
 }
 
-function axisHit(el: Drawn, ref: string, sides: Sides): Hit {
-  const a = el._fullLayout?.[axisKey(ref)] as Axis;
-  const type = a.type ?? "linear";
-  const ends = (type === "log" ? a.range?.map((v) => 10 ** Number(v)) : a.range?.map(Number)) ?? [];
+function legendRowHit(element: Drawn, row: Element, rect: DOMRect): Hit | null {
+  const data: LegendRowData | undefined = (row as Element & { __data__?: LegendRowData[] })
+    .__data__?.[0];
+  const index: number | undefined = data?.trace?.index;
+  if (index === undefined) return null;
+  const slice: Slice | null =
+    data?.trace?.type === "pie" && data.i !== undefined
+      ? sliceOf(element, index, data.i, data.label)
+      : null;
+  const colour: string | null = slice ? slice.colours[slice.n] : colourOf(element, index);
+  return {
+    part: { k: "trace", i: index, colour, point: null, slice },
+    sides: rect,
+    moves: "legend",
+  };
+}
+
+function legendHit({ element, pointer }: Probe): Hit | null {
+  const legend: DOMRect | undefined = rectOf(element, ".legend");
+  if (!legend || !holds(legend, pointer)) return null;
+  for (const row of Array.from(element.querySelectorAll(".legend .traces"))) {
+    const rect: DOMRect = row.getBoundingClientRect();
+    if (pointer.y < rect.top || pointer.y > rect.bottom || pointer.x < rect.left) continue;
+    const hit: Hit | null = legendRowHit(element, row, rect);
+    if (hit) return hit;
+  }
+  return { part: null, sides: legend, moves: "legend" };
+}
+
+function titleHit({ element, pointer }: Probe): Hit | null {
+  const title: DOMRect | undefined = rectOf(element, ".g-gtitle");
+  if (!title || !holds(title, pointer, TITLE_MARGIN_PX)) return null;
+  return { part: { k: "title" }, sides: title, moves: null };
+}
+
+function axisHit(element: Drawn, reference: string, sides: Sides): Hit {
+  const axis: Axis = layoutAxis(element, reference) as Axis;
+  const type: string = axis.type ?? "linear";
+  const range: number[] | undefined =
+    type === "log" ? axis.range?.map((value) => 10 ** Number(value)) : axis.range?.map(Number);
+  const ends: number[] = range ?? [];
   return {
     part: {
       k: "axis",
-      axis: axisKey(ref),
+      axis: axisKey(reference),
       type,
       ends: type === "linear" || type === "log" ? [ends[0], ends[1]] : null,
     },
     sides,
     moves: null,
   };
+}
+
+function axisTitleHit({ element, pointer }: Probe): Hit | null {
+  for (const title of Array.from(element.querySelectorAll("[class^='g-x'], [class^='g-y']"))) {
+    const reference: string | undefined = /^g-([xy]\d*)title/.exec(
+      title.getAttribute("class") ?? "",
+    )?.[1];
+    const rect: DOMRect = title.getBoundingClientRect();
+    if (reference && holds(rect, pointer, TITLE_MARGIN_PX))
+      return axisHit(element, reference, rect);
+  }
+  return null;
+}
+
+function axisDragHandleHit({ element, pointer, origin }: Probe, handle: Element): Hit | null {
+  const way: string | undefined = /\b(?:ew|[ew]|ns|[ns])drag\b/.exec(
+    handle.getAttribute("class") ?? "",
+  )?.[0];
+  const [, x, y] = /^(x\d*)(y\d*)$/.exec(handle.getAttribute("data-subplot") ?? "") ?? [];
+  const rect: DOMRect = handle.getBoundingClientRect();
+  if (!way || !x || !holds(rect, pointer)) return null;
+  const isVertical: boolean = /[ns]/.test(way.slice(0, -4));
+  const reference: string = isVertical ? y : x;
+  const axis: Axis = layoutAxis(element, reference) as Axis;
+  const start: number = axis._offset + (isVertical ? origin.top : origin.left);
+  const sides: Sides = isVertical
+    ? { left: rect.left, right: rect.right, top: start, bottom: start + axis._length }
+    : { left: start, right: start + axis._length, top: rect.top, bottom: rect.bottom };
+  return axisHit(element, reference, sides);
+}
+
+function axisDragHit(probe: Probe): Hit | null {
+  const handles: Element[] = Array.from(probe.element.querySelectorAll("rect.drag[data-subplot]"));
+  for (const handle of handles) {
+    const hit: Hit | null = axisDragHandleHit(probe, handle);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+export function partAt(element: Drawn, spec: ChartSpec, pointer: Px): Hit | null {
+  const probe: Probe = { element, spec, pointer, origin: element.getBoundingClientRect() };
+  return (
+    marksHit(probe) ??
+    legendHit(probe) ??
+    titleHit(probe) ??
+    axisTitleHit(probe) ??
+    axisDragHit(probe)
+  );
 }

@@ -1,19 +1,20 @@
-// What the agents use of the machine, in words: pure, no React and no DOM, so node checks it (tests/ui/machine_usage.test.ts).
 import type { UsageBody } from "../../src/core/wire.ts";
 
-const GB = 1024 ** 3;
+const BYTES_PER_MEGABYTE: number = 1024 ** 2;
+const BYTES_PER_GIGABYTE: number = 1024 ** 3;
+const LOW_FREE_SHARE_DIVISOR: number = 10;
 
-/** `1.9 GB`, or `410 MB` under one. */
 export const memory = (bytes: number): string =>
-  bytes >= GB ? `${(bytes / GB).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+  bytes >= BYTES_PER_GIGABYTE
+    ? `${(bytes / BYTES_PER_GIGABYTE).toFixed(1)} GB`
+    : `${Math.round(bytes / BYTES_PER_MEGABYTE)} MB`;
 
-export const percent = (n: number): string => (n > 0 && n < 1 ? "<1%" : `${Math.round(n)}%`);
+export const percent = (value: number): string =>
+  value > 0 && value < 1 ? "<1%" : `${Math.round(value)}%`;
 
-/**
- * What to warn of: the machine is almost out of memory (under a tenth is free) and a command of the agents holds a gigabyte
- * or more. Null: nothing. A machine that is full of other things is not the agents' doing.
- */
-export function memoryHog(u: UsageBody): { name: string; ram: number } | null {
-  if (u.free >= u.total / 10) return null;
-  return u.rows.find((r) => r.name !== "Claude Code" && r.ram >= GB) ?? null;
+export function memoryHog(usage: UsageBody): { name: string; ram: number } | null {
+  if (usage.free >= usage.total / LOW_FREE_SHARE_DIVISOR) return null;
+  return (
+    usage.rows.find((row) => row.name !== "Claude Code" && row.ram >= BYTES_PER_GIGABYTE) ?? null
+  );
 }

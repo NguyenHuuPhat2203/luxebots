@@ -4,7 +4,10 @@ import { spotOf } from "../../ui/src/change_view.ts";
 import { above, fileRef, found, type Node, rowsOf, treeOf } from "../../ui/src/file_tree.ts";
 
 const drawn = (nodes: readonly Node[], pad = ""): string[] =>
-  nodes.flatMap((n) => [`${pad}${n.name}${n.kids ? "/" : ""}`, ...drawn(n.kids ?? [], `${pad}  `)]);
+  nodes.flatMap((node) => [
+    `${pad}${node.name}${node.kids ? "/" : ""}`,
+    ...drawn(node.kids ?? [], `${pad}  `),
+  ]);
 
 test("test_the_files_are_a_tree_with_folders_first_and_lone_folders_on_one_row", () => {
   const files = [
@@ -27,7 +30,6 @@ test("test_the_files_are_a_tree_with_folders_first_and_lone_folders_on_one_row",
     "A.md",
     "b.txt",
   ]);
-  // a joined row answers to the folder that holds the files, which is one of those a file is in
   assert.equal(tree[1].path, "src/main/java");
   assert.deepEqual(above("src/main/java/App.java"), ["src", "src/main", "src/main/java"]);
   assert.deepEqual(above("A.md"), []);
@@ -42,7 +44,7 @@ test("test_a_file_is_found_by_words_of_its_path_and_its_lines_take_notes_by_thei
   assert.deepEqual(found(files, "zz"), []);
   const rows = rowsOf("one\r\n\nthree\n");
   assert.deepEqual(
-    rows.map((r) => [spotOf(r), r.t]),
+    rows.map((row) => [spotOf(row), row.t]),
     [
       ["now:1", " one"],
       ["now:2", " "],
@@ -54,7 +56,7 @@ test("test_a_file_is_found_by_words_of_its_path_and_its_lines_take_notes_by_thei
 });
 
 test("test_only_code_that_reads_as_a_file_of_the_repo_is_a_link_to_one", () => {
-  for (const [said, at] of [
+  for (const [said, wanted] of [
     ["src/cart.js", { file: "src/cart.js" }],
     ["src/cart.js:20", { file: "src/cart.js", line: 20 }],
     ["cart.js:12-20", { file: "cart.js", line: 12 }],
@@ -62,7 +64,7 @@ test("test_only_code_that_reads_as_a_file_of_the_repo_is_a_link_to_one", () => {
     ["src\\repo\\files.ts", { file: "src/repo/files.ts" }],
     [".luxebots/checks.toml", { file: ".luxebots/checks.toml" }],
     ["tệp/đây.md", { file: "tệp/đây.md" }],
-    ["cart.js", null], // as likely `Math.floor`
+    ["cart.js", null],
     ["Math.floor", null],
     ["src/cart", null],
     ["npm run a/b.js", null],
@@ -71,5 +73,5 @@ test("test_only_code_that_reads_as_a_file_of_the_repo_is_a_link_to_one", () => {
     ["src/*.ts", null],
     ["", null],
   ] as const)
-    assert.deepEqual(fileRef(said), at, said);
+    assert.deepEqual(fileRef(said), wanted, said);
 });

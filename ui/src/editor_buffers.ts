@@ -1,64 +1,60 @@
-// The texts open in the file tabs: Monaco's model of each (the text, its undo) lives as long as its tab, the editor only while
-// the tab is shown.
 import type { monaco as Monaco } from "./monaco.ts";
-import { unsaved } from "./unsaved_text.ts";
+import { type Unsaved, unsaved } from "./unsaved_text.ts";
 
 export type MonacoModule = typeof Monaco;
 export type Editor = Monaco.editor.IStandaloneCodeEditor;
-/** `base`: the hash of the text on the disk it was made from; `clean`: the version of the model that is that text. */
 export type Buffer = {
   model: Monaco.editor.ITextModel;
   base: string;
   clean: number;
   view: Monaco.editor.ICodeEditorViewState | null;
 };
+type DiskText = { text: string; hash: string };
 
-let kit: Promise<MonacoModule> | null = null;
-/** Monaco, loaded once. */
+const NEVER_CLEAN_VERSION: number = -1;
+
+let loadingEditorKit: Promise<MonacoModule> | null = null;
 export const editorKit = (): Promise<MonacoModule> => {
-  kit ??= import("./monaco.ts").then((m) => m.monaco);
-  return kit;
+  loadingEditorKit ??= import("./monaco.ts").then((module): MonacoModule => module.monaco);
+  return loadingEditorKit;
 };
 
-const openBuffers = new Map<string, Buffer>();
-export const bufferOf = (id: string) => openBuffers.get(id);
+const openBuffers: Map<string, Buffer> = new Map<string, Buffer>();
+export const bufferOf = (id: string): Buffer | undefined => openBuffers.get(id);
 
-/** The text as it is typed and compared: every line ends in LF. */
-export const withLfEndings = (text: string) => text.replaceAll("\r\n", "\n");
+export const withLfEndings = (text: string): string => text.replaceAll("\r\n", "\n");
 
-export const isClean = (b: Buffer) => b.model.getAlternativeVersionId() === b.clean;
+export const isClean = (buffer: Buffer): boolean =>
+  buffer.model.getAlternativeVersionId() === buffer.clean;
 
-/** The buffer of a file just opened: what was typed and not saved, else its text on the disk (`now`). */
-export function openBuffer(
-  monaco: MonacoModule,
-  id: string,
-  file: string,
-  now: { text: string; hash: string },
-): Buffer {
-  const kept = unsaved.get(id);
-  const model = monaco.editor.createModel(
-    kept?.text ?? now.text,
-    undefined, // the language goes by the file's name
+export function openBuffer(monaco: MonacoModule, id: string, file: string, disk: DiskText): Buffer {
+  const kept: Unsaved | undefined = unsaved.get(id);
+  const model: Monaco.editor.ITextModel = monaco.editor.createModel(
+    kept?.text ?? disk.text,
+    undefined,
     monaco.Uri.from({ scheme: "luxebots", path: `/${id}/${file}` }),
   );
-  const b: Buffer = { model, base: now.hash, clean: model.getAlternativeVersionId(), view: null };
-  if (kept && kept.text !== withLfEndings(now.text))
-    Object.assign(b, { base: kept.base, clean: -1 });
+  const buffer: Buffer = {
+    model,
+    base: disk.hash,
+    clean: model.getAlternativeVersionId(),
+    view: null,
+  };
+  if (kept && kept.text !== withLfEndings(disk.text))
+    Object.assign(buffer, { base: kept.base, clean: NEVER_CLEAN_VERSION });
   else unsaved.drop(id);
-  openBuffers.set(id, b);
-  return b;
+  openBuffers.set(id, buffer);
+  return buffer;
 }
 
-/** The buffer holds what is on the disk; its undo starts afresh. */
-export function reloadFromDisk(id: string, b: Buffer, now: { text: string; hash: string }) {
-  b.model.setValue(now.text);
-  b.base = now.hash;
-  b.clean = b.model.getAlternativeVersionId();
+export function reloadFromDisk(id: string, buffer: Buffer, disk: DiskText): void {
+  buffer.model.setValue(disk.text);
+  buffer.base = disk.hash;
+  buffer.clean = buffer.model.getAlternativeVersionId();
   unsaved.drop(id);
 }
 
-/** Its tab is closed: what was typed goes with it. */
-export function closeBuffer(id: string) {
+export function closeBuffer(id: string): void {
   openBuffers.get(id)?.model.dispose();
   openBuffers.delete(id);
   unsaved.drop(id);

@@ -1,84 +1,71 @@
-// What the Changes pane reads and when it asks again: pure, no React and no DOM, so node checks it (tests/ui/change_view.test.ts).
-import type { SlipMessage, ChangeBody, ChannelMessage } from "../../src/core/wire.ts";
+import type { ChangeBody, ChannelMessage, SlipMessage } from "../../src/core/wire.ts";
 import { Latest } from "./api.ts";
 import type { DiffLine } from "./blocks.ts";
+import { count } from "./format.ts";
 
-/** The open change of a chat, as `GET /api/changes` gives it. */
 export type Change = NonNullable<ChangeBody["change"]>;
 
-/** Whether `m` may have changed the open change of `chat`: its turn starts or ends, its slip comes or goes (an `ask` or a
- *  `decision` of kind `change`), or a tool wrote a file (the `diff` of an Edit or a Write result). */
-export function touches(m: ChannelMessage, chat: string): boolean {
-  if (m.channel !== chat) return false;
-  switch (m.type) {
+export function touches(message: ChannelMessage, chat: string): boolean {
+  if (message.channel !== chat) return false;
+  switch (message.type) {
     case "turn":
       return true;
     case "ask":
-      return m.kind === "change";
     case "decision":
-      return m.kind === "change";
+      return message.kind === "change";
     case "trace":
-      return m.kind === "diff";
+      return message.kind === "diff";
     default:
       return false;
   }
 }
 
-/** The lines added and removed over every file of the change. */
-export const totals = (files: Change["files"]) =>
-  files.reduce((n, f) => ({ added: n.added + f.added, removed: n.removed + f.removed }), {
-    added: 0,
-    removed: 0,
-  });
+export const totals = (files: Change["files"]): { added: number; removed: number } =>
+  files.reduce(
+    (sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }),
+    { added: 0, removed: 0 },
+  );
 
-/** What a file's `+A -R` does not say, as a quiet word on its row and the sentence that explains it (its title): lines
- *  whose ending changed (CRLF to LF) count in neither number, and a file the human changed after the turn is left as it
- *  is by a Reject. Both the pane's rows and the change slip's (`ChangeData`, which has no `edited`) read it. */
-export function fileNotes(f: {
+export function fileNotes(file: {
   endings?: number;
   edited?: boolean;
 }): { word: string; title: string }[] {
-  const out: { word: string; title: string }[] = [];
-  const lines = f.endings ?? 0;
-  if (lines > 0)
-    out.push({
+  const notes: { word: string; title: string }[] = [];
+  const changedEndings: number = file.endings ?? 0;
+  if (changedEndings > 0)
+    notes.push({
       word: "line endings",
-      title: `The line endings of ${lines} line${lines === 1 ? "" : "s"} changed`,
+      title: `The line endings of ${count(changedEndings, "line")} changed`,
     });
-  if (f.edited)
-    out.push({
+  if (file.edited)
+    notes.push({
       word: "edited since",
       title: "You changed this file after the turn: a Reject leaves it as it is now",
     });
-  return out;
+  return notes;
 }
 
-/** The slip of the chat's change among the slips waiting, the one the row of the pane opens; undefined when it is not there
- *  (the change says it waits a moment before the slip reaches the page). */
-export const changeSlip = (slips: readonly SlipMessage[], chat: string) =>
-  slips.find((a) => a.kind === "change" && a.channel === chat);
+export const changeSlip = (slips: readonly SlipMessage[], chat: string): SlipMessage | undefined =>
+  slips.find((slip: SlipMessage): boolean => slip.kind === "change" && slip.channel === chat);
 
-/** A line of a diff with its number: `n` in the file as it is now, or as it was for a line taken away (`side` "old"); a
- *  hunk's head has none (0). */
 export type Row = DiffLine & { side: "now" | "old"; n: number };
 
-/** The lines of a diff numbered from their hunks' heads. */
 export function numbered(lines: readonly DiffLine[]): Row[] {
-  let [old, now] = [0, 0];
-  return lines.map((l) => {
-    if (l.k === "hunk") {
-      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l.t);
-      [old, now] = [Number(m?.[1] ?? 0), Number(m?.[2] ?? 0)];
-      return { ...l, side: "now", n: 0 };
+  let oldNumber: number = 0;
+  let newNumber: number = 0;
+  return lines.map((line: DiffLine): Row => {
+    if (line.k === "hunk") {
+      const head: RegExpExecArray | null = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line.t);
+      oldNumber = Number(head?.[1] ?? 0);
+      newNumber = Number(head?.[2] ?? 0);
+      return { ...line, side: "now", n: 0 };
     }
-    if (l.k === "del") return { ...l, side: "old", n: old++ };
-    if (l.k === "ctx") old++;
-    return { ...l, side: "now", n: now++ };
+    if (line.k === "del") return { ...line, side: "old", n: oldNumber++ };
+    if (line.k === "ctx") oldNumber++;
+    return { ...line, side: "now", n: newNumber++ };
   });
 }
 
-/** What the human wrote on one line of the change, not sent yet. `quote`: the line's own text, which finds it again when the
- *  file moved on; `at`: its place in the diff, removed lines counted; `gone`: the diff no longer has it. */
 export type LineNote = {
   id: string;
   file: string;
@@ -90,74 +77,75 @@ export type LineNote = {
   gone?: boolean;
 };
 
-/** Where a line is, as one word: a file has one line of each. */
-export const spotOf = (l: Pick<Row, "side" | "n">) => `${l.side}:${l.n}`;
+export const spotOf = (line: Pick<Row, "side" | "n">): string => `${line.side}:${line.n}`;
 
-/** The notes after `file`'s diff was read again: each stands on the line with its text, the nearest to where it was; one
- *  whose line is no more keeps its words and is `gone`.
- *  ponytail: a line that repeats (a lone brace) may be taken for its twin when lines moved; the message quotes the line */
+function nearestRow(note: LineNote, rows: readonly Row[]): number {
+  let best: number = -1;
+  for (const [index, row] of rows.entries()) {
+    if (row.n === 0 || row.side !== note.side || row.t.slice(1) !== note.quote) continue;
+    if (best < 0 || Math.abs(row.n - note.n) < Math.abs(rows[best].n - note.n)) best = index;
+  }
+  return best;
+}
+
 export function follow(notes: readonly LineNote[], file: string, rows: readonly Row[]): LineNote[] {
-  return notes.map((note) => {
+  return notes.map((note: LineNote): LineNote => {
     if (note.file !== file) return note;
-    let best = -1;
-    for (const [i, r] of rows.entries()) {
-      if (r.n === 0 || r.side !== note.side || r.t.slice(1) !== note.quote) continue;
-      if (best < 0 || Math.abs(r.n - note.n) < Math.abs(rows[best].n - note.n)) best = i;
-    }
+    const best: number = nearestRow(note, rows);
     return best < 0 ? { ...note, gone: true } : { ...note, n: rows[best].n, at: best, gone: false };
   });
 }
 
-/** The notes in the order the pane shows their lines: by file, then down the file. */
 export function inOrder(notes: readonly LineNote[], files: readonly string[]): LineNote[] {
-  const at = (n: LineNote) => (files.includes(n.file) ? files.indexOf(n.file) : files.length);
-  return [...notes].sort((a, b) => at(a) - at(b) || a.at - b.at);
+  const fileRank = (note: LineNote): number =>
+    files.includes(note.file) ? files.indexOf(note.file) : files.length;
+  return [...notes].sort(
+    (left: LineNote, right: LineNote): number =>
+      fileRank(left) - fileRank(right) || left.at - right.at,
+  );
 }
 
-const QUOTE = 200; // a line longer than this is quoted in part
+const MAX_QUOTED_CHARS: number = 200;
 
-/** The notes as one message to the chat's developer: each with its file, its line and the line's own text. `on`: what lines
- *  they are. */
-export function lineNotesText(notes: readonly LineNote[], on = "the lines of your change"): string {
-  const said = notes.map((n, i) => {
-    const line = n.side === "old" ? `the removed line ${n.n}` : `line ${n.n}`;
-    const quote = n.quote.trim().slice(0, QUOTE);
-    return [
-      `${i + 1}. ${n.file}, ${line}`,
-      ...(quote ? [`> ${quote}`] : []),
-      ...n.text.trim().split("\n"),
-    ].join("\n   ");
-  });
-  return `My notes on ${on}:\n\n${said.join("\n\n")}`;
+function noteText(note: LineNote, index: number): string {
+  const line: string = note.side === "old" ? `the removed line ${note.n}` : `line ${note.n}`;
+  const quote: string = note.quote.trim().slice(0, MAX_QUOTED_CHARS);
+  return [
+    `${index + 1}. ${note.file}, ${line}`,
+    ...(quote ? [`> ${quote}`] : []),
+    ...note.text.trim().split("\n"),
+  ].join("\n   ");
 }
 
-/** The two asks a pane may make at most once in `COOLDOWN` ms: the first goes at once, the rest wait and go as one. */
-export const COOLDOWN = 500;
+export function lineNotesText(
+  notes: readonly LineNote[],
+  subject = "the lines of your change",
+): string {
+  return `My notes on ${subject}:\n\n${notes.map(noteText).join("\n\n")}`;
+}
 
-/** One thing shown and kept current. `poke()` asks again, at most once every `ms` (a poke while one is cooling down waits and
- *  goes as a single ask when it ends), and a reply that comes after a newer ask was sent is dropped, as is any reply after
- *  `stop()`. `get` throws when the server did not answer: its message goes to `fail` and what is shown stays; the next
- *  reply that is shown goes to `put`, which is where a pane forgets the failure. */
+export const COOLDOWN: number = 500;
+
 export class Loader<T> {
-  private readonly latest = new Latest();
+  private readonly latest: Latest = new Latest();
   private cooling: ReturnType<typeof setTimeout> | undefined;
-  private again = false;
-  private done = false;
+  private again: boolean = false;
+  private done: boolean = false;
   private readonly get: () => Promise<T>;
   private readonly put: (value: T) => void;
   private readonly fail: (why: string) => void;
-  private readonly ms: number;
+  private readonly cooldownMs: number;
 
   constructor(
     get: () => Promise<T>,
     put: (value: T) => void,
     fail: (why: string) => void,
-    ms = COOLDOWN,
+    cooldownMs: number = COOLDOWN,
   ) {
     this.get = get;
     this.put = put;
     this.fail = fail;
-    this.ms = ms;
+    this.cooldownMs = cooldownMs;
   }
 
   poke(): void {
@@ -167,13 +155,13 @@ export class Loader<T> {
       return;
     }
     void this.ask();
-    this.cooling = setTimeout(() => {
+    this.cooling = setTimeout((): void => {
       this.cooling = undefined;
       if (this.again) {
         this.again = false;
         this.poke();
       }
-    }, this.ms);
+    }, this.cooldownMs);
   }
 
   stop(): void {
@@ -183,14 +171,15 @@ export class Loader<T> {
   }
 
   private async ask(): Promise<void> {
-    const live = this.latest.start();
+    const isLatest: () => boolean = this.latest.start();
     let value: T;
     try {
       value = await this.get();
-    } catch (e) {
-      if (!this.done && live()) this.fail(e instanceof Error ? e.message : String(e));
+    } catch (error) {
+      if (!this.done && isLatest())
+        this.fail(error instanceof Error ? error.message : String(error));
       return;
     }
-    if (!this.done && live()) this.put(value);
+    if (!this.done && isLatest()) this.put(value);
   }
 }
