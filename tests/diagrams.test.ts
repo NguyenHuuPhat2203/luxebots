@@ -1,8 +1,3 @@
-/**
- * The diagrams of `docs/diagrams/` keep the conventions of `docs/architecture/core.md`
- * ("Diagram conventions") that a machine can check: the index lists them all, each is one
- * self-contained page sized to its viewBox, and the source files it names exist.
- */
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -17,16 +12,17 @@ const slugs = readdirSync(DIAGRAMS)
   .sort();
 const page = (slug: string): string => readFileSync(path.join(DIAGRAMS, `${slug}.html`), "utf8");
 
-/** The diagrams a markdown text links to. */
-function linked(markdown: string): string[] {
-  return [...markdown.matchAll(/\]\(\.\.\/diagrams\/([\w-]+)\.html\)/g)].map((m) => m[1] as string);
+function linkedDiagrams(markdown: string): string[] {
+  return [...markdown.matchAll(/\]\(\.\.\/diagrams\/([\w-]+)\.html\)/g)].map(
+    (match) => match[1] as string,
+  );
 }
 
 test("test_the_index_in_core_md_lists_every_diagram_and_no_doc_links_to_one_that_is_gone", () => {
   const core = readFileSync(path.join(DOCS, "core.md"), "utf8");
-  assert.deepEqual([...new Set(linked(core))].sort(), slugs);
+  assert.deepEqual([...new Set(linkedDiagrams(core))].sort(), slugs);
   for (const doc of readdirSync(DOCS).filter((f) => f.endsWith(".md"))) {
-    const gone = linked(readFileSync(path.join(DOCS, doc), "utf8")).filter(
+    const gone = linkedDiagrams(readFileSync(path.join(DOCS, doc), "utf8")).filter(
       (s) => !slugs.includes(s),
     );
     assert.deepEqual(gone, [], `${doc} links to a diagram that does not exist`);

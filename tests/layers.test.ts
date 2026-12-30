@@ -3,8 +3,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
-// Inner -> outer. A module imports only from layers before its own. A module is one file
-// (`<folder>/<file>`), or one whole package: files of a package may import each other.
 const PACKAGES = new Set(["memory", "orchestrator", "server"]);
 const LAYERS: Set<string>[] = [
   new Set([
@@ -147,59 +145,58 @@ const LAYERS: Set<string>[] = [
   new Set(["chat/lobby"]),
   new Set(["server"]),
 ];
-const RANK = new Map(LAYERS.flatMap((names, i) => [...names].map((n) => [n, i] as const)));
-const SRC = path.resolve(import.meta.dirname, "..", "src");
+const RANK: Map<string, number> = new Map(
+  LAYERS.flatMap((names, layer) => [...names].map((name) => [name, layer] as const)),
+);
+const SRC: string = path.resolve(import.meta.dirname, "..", "src");
 
-/** The module the file at `src/<rel>` belongs to: its package, or itself; cli.ts is the ui layer. */
-function moduleOf(rel: string): string {
-  const [top, file] = rel.replace(/\.ts$/, "").split("/");
-  if (top === "cli") return "server";
-  return PACKAGES.has(top) ? top : `${top}/${file}`;
+function moduleOf(pathInSrc: string): string {
+  const [folder, file] = pathInSrc.replace(/\.ts$/, "").split("/");
+  if (folder === "cli") return "server";
+  return PACKAGES.has(folder) ? folder : `${folder}/${file}`;
 }
 
-const IMPORT =
+const IMPORT: RegExp =
   /\b(?:import|export)\s+(?:type\s+)?[\w$*{},\s]*?\sfrom\s*["']([^"']+)["']|\bimport\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
 
-/** The modules under `src` that the file imports. */
-function importsOf(file: string, source: string): Set<string> {
+function importedModules(file: string, source: string): Set<string> {
   const found = new Set<string>();
-  for (const m of source.matchAll(IMPORT)) {
-    const spec = m[1] ?? m[2] ?? m[3];
-    if (!spec.startsWith(".")) continue;
-    const rel = path.relative(SRC, path.resolve(path.dirname(file), spec));
-    if (rel.startsWith("..")) continue;
-    found.add(moduleOf(rel.split(path.sep).join("/")));
+  for (const match of source.matchAll(IMPORT)) {
+    const specifier: string = match[1] ?? match[2] ?? match[3];
+    if (!specifier.startsWith(".")) continue;
+    const pathInSrc: string = path.relative(SRC, path.resolve(path.dirname(file), specifier));
+    if (pathInSrc.startsWith("..")) continue;
+    found.add(moduleOf(pathInSrc.split(path.sep).join("/")));
   }
   return found;
 }
 
-function tsFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    const p = path.join(dir, e.name);
-    return e.isDirectory() ? tsFiles(p) : e.name.endsWith(".ts") ? [p] : [];
+function typeScriptFiles(folder: string): string[] {
+  return readdirSync(folder, { withFileTypes: true }).flatMap((entry): string[] => {
+    const entryPath: string = path.join(folder, entry.name);
+    if (entry.isDirectory()) return typeScriptFiles(entryPath);
+    return entry.name.endsWith(".ts") ? [entryPath] : [];
   });
 }
 
-/** Layer violations of the file at `src/<rel>` whose text is `source`. */
-function brokenImports(rel: string, source: string): string[] {
-  const mine = moduleOf(rel);
-  const rank = RANK.get(mine);
-  assert.ok(rank !== undefined, `src/${rel} is in no layer: add it to LAYERS`);
-  const broken: string[] = [];
-  const deps = [...importsOf(path.join(SRC, rel), source)].filter((d) => d !== mine).sort();
-  for (const dep of deps) {
-    const depRank = RANK.get(dep);
-    if ((depRank ?? LAYERS.length) >= rank) {
-      broken.push(
-        `src/${rel} (layer ${rank}) imports ${dep} (layer ${depRank ?? "?"}): move the shared piece into an inner layer, or have the outer layer pass it in`,
-      );
-    }
-  }
-  return broken;
+function brokenImports(pathInSrc: string, source: string): string[] {
+  const importer: string = moduleOf(pathInSrc);
+  const rank: number | undefined = RANK.get(importer);
+  assert.ok(rank !== undefined, `src/${pathInSrc} is in no layer: add it to LAYERS`);
+  const imported: string[] = [...importedModules(path.join(SRC, pathInSrc), source)]
+    .filter((name) => name !== importer)
+    .sort();
+  return imported.flatMap((name): string[] => {
+    const importedRank: number | undefined = RANK.get(name);
+    if ((importedRank ?? LAYERS.length) < rank) return [];
+    return [
+      `src/${pathInSrc} (layer ${rank}) imports ${name} (layer ${importedRank ?? "?"}): move the shared piece into an inner layer, or have the outer layer pass it in`,
+    ];
+  });
 }
 
 test("test_an_inner_layer_never_imports_an_outer_one", () => {
-  const broken = tsFiles(SRC).flatMap((file) =>
+  const broken: string[] = typeScriptFiles(SRC).flatMap((file) =>
     brokenImports(path.relative(SRC, file).split(path.sep).join("/"), readFileSync(file, "utf8")),
   );
   assert.ok(broken.length === 0, broken.join("\n"));
@@ -214,8 +211,11 @@ test("test_cli_ts_is_in_the_ui_layer_it_may_import_ui_and_every_inner_layer_and_
     1,
   );
   assert.equal(brokenImports("chat/lobby.ts", `import { c } from "../cli.ts";`).length, 1);
-  // one folder is not one layer: a file may not import a later file of its own folder
-  assert.equal(brokenImports("std/aio.ts", `import { b } from "./background.ts";`).length, 1);
+  assert.equal(
+    brokenImports("std/aio.ts", `import { b } from "./background.ts";`).length,
+    1,
+    "one folder is not one layer: a file may not import a later file of its own folder",
+  );
   assert.deepEqual(brokenImports("memory/facts.ts", `import { t } from "./tools.ts";`), []);
 });
 
@@ -236,7 +236,7 @@ test("test_the_import_scan_sees_static_type_re_export_side_effect_and_dynamic_im
     import z from "zod";
     export const f = () => 1;
   `;
-  assert.deepEqual([...importsOf(file, source)].sort(), [
+  assert.deepEqual([...importedModules(file, source)].sort(), [
     "brains/brain",
     "chat/lobby",
     "core/domain",
