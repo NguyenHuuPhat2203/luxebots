@@ -2,9 +2,12 @@ import type { ReactNode, RefObject } from "react";
 import type { RateLimit } from "../../../src/core/wire.ts";
 import { request } from "../api.ts";
 import { quotaLeft } from "../format.ts";
+import { AppSettings } from "./deferred_views.ts";
 import Icon from "./Icon.tsx";
 
 const MAX_BADGE_COUNT: number = 9;
+
+const preloadSettings = (): void => void AppSettings.preload();
 
 type ChatAppsBadge = { waiting: number; open: boolean; onOpen: () => void };
 
@@ -53,6 +56,8 @@ export default function UserCorner({
           aria-label={settingsText}
           aria-expanded={isSheetOpen}
           onClick={onSettings}
+          onPointerEnter={preloadSettings}
+          onFocus={preloadSettings}
         >
           <Icon name="settings" />
           {hasUpdate && <b className="badge">1</b>}
@@ -104,6 +109,8 @@ function ConnectionsButton({ apps }: { apps: ChatAppsBadge }): ReactNode {
       aria-label={apps.waiting ? `Connections, ${apps.waiting} waiting` : "Connections"}
       aria-expanded={apps.open}
       onClick={apps.onOpen}
+      onPointerEnter={preloadSettings}
+      onFocus={preloadSettings}
     >
       <Icon name="plug" />
       {apps.waiting > 0 && (

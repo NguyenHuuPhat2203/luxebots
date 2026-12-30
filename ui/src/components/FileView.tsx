@@ -1,18 +1,22 @@
 import { type ComponentProps, type ReactNode, useState } from "react";
 import { unsaved } from "../unsaved_text.ts";
-import DataTable from "./DataTable.tsx";
-import FileTab from "./FileTab.tsx";
-import MarkdownPage from "./MarkdownPage.tsx";
-import Notebook from "./Notebook.tsx";
-import PdfFile, { type PdfChatPort } from "./PdfFile.tsx";
-import PictureFile from "./PictureFile.tsx";
+import {
+  DataTable,
+  FileTab,
+  MarkdownPage,
+  Notebook,
+  PdfFile,
+  PictureFile,
+} from "./deferred_views.ts";
+import Later from "./Later.tsx";
+import type { PdfChatPort } from "./PdfFile.tsx";
 
 type FormProps = Pick<
-  ComponentProps<typeof DataTable>,
+  ComponentProps<typeof import("./DataTable.tsx").default>,
   "chat" | "file" | "subscribe" | "onSend"
 > & {
   views: ReactNode;
-  openedAt: ComponentProps<typeof FileTab>["openedAt"];
+  openedAt: ComponentProps<typeof import("./FileTab.tsx").default>["openedAt"];
   talk: PdfChatPort;
 };
 
@@ -82,18 +86,29 @@ function useTextView(
   return { isText, pick };
 }
 
-type FileViewProps = Omit<ComponentProps<typeof FileTab>, "views"> & { talk: PdfChatPort };
+type FileViewProps = Omit<ComponentProps<typeof import("./FileTab.tsx").default>, "views"> & {
+  talk: PdfChatPort;
+};
 
 export default function FileView(props: FileViewProps): ReactNode {
   const { id, chat, file, openedAt: shownAt, subscribe, onSend, talk } = props;
   const shownForm = FORMS.find(({ matches }: Form) => matches.test(file));
   const { isText, pick } = useTextView(id, shownAt);
-  if (!shownForm) return <FileTab {...props} />;
+  const asText = (switcher?: ReactNode): ReactNode => (
+    <Later box="file-tab">
+      <FileTab {...props} views={switcher} />
+    </Later>
+  );
+  if (!shownForm) return asText();
   const { textSwitchLabel, render } = shownForm;
   const views =
     textSwitchLabel === null ? null : (
       <ViewSwitch id={id} label={textSwitchLabel} isText={isText} onPick={pick} />
     );
-  if (isText && views) return <FileTab {...props} views={views} />;
-  return render({ chat, file, subscribe, onSend, views, openedAt: shownAt, talk });
+  if (isText && views) return asText(views);
+  return (
+    <Later box="file-tab">
+      {render({ chat, file, subscribe, onSend, views, openedAt: shownAt, talk })}
+    </Later>
+  );
 }
