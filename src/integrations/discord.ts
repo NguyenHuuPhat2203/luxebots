@@ -1,23 +1,62 @@
-/**
- * Discord as a chat transport: REST calls over fetch, the Gateway (heartbeat, identify,
- * resume) over the platform WebSocket, and the cut of a reply into 2000-character
- * messages. The token is the secret (whoever holds it is the bot): it stays out of every error.
- */
 import { type Json, networkFailureText, OperatingSystemError } from "../std/compat.ts";
 import { backoff, CALL_TIMEOUT_MS, jsonCall, readCapped, sleepQuietly } from "../std/web_call.ts";
+import {
+  awaitCloseAfterSocketError,
+  type HandlerFailureReport,
+  logHandlerFailure,
+  NORMAL_CLOSE_CODE,
+  platformSocket,
+  RECONNECT_CLOSE_CODE,
+  type WebSocketLike,
+} from "./chat_transport.ts";
+
+export type { WebSocketLike } from "./chat_transport.ts";
 
 const API = "https://discord.com/api/v10";
-const GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
-export const DIRECT_MESSAGES = 1 << 12;
-export const GUILD_MESSAGES = 1 << 9;
-/** Privileged: a server's messages come with their words only when the owner turned it on (a mention always does). */
-export const MESSAGE_CONTENT = 1 << 15;
-export const LIMIT = 2000; // characters per message
+const GATEWAY_QUERY = "?v=10&encoding=json";
+const GATEWAY = `wss://gateway.discord.gg/${GATEWAY_QUERY}`;
+export const DIRECT_MESSAGES: number = 1 << 12;
+export const GUILD_MESSAGES: number = 1 << 9;
+export const MESSAGE_CONTENT: number = 1 << 15;
+export const LIMIT = 2000;
 
-const FATAL = new Set([4004, 4010, 4011, 4012, 4013, 4014]); // the token or the request is wrong: retrying cannot help
-const NOT_RESUMABLE = new Set([4007, 4009]);
+const CLOSE = {
+  AUTHENTICATION_FAILED: 4004,
+  INVALID_SEQUENCE: 4007,
+  SESSION_TIMED_OUT: 4009,
+  INVALID_SHARD: 4010,
+  SHARDING_REQUIRED: 4011,
+  INVALID_API_VERSION: 4012,
+  INVALID_INTENTS: 4013,
+  DISALLOWED_INTENTS: 4014,
+} as const;
+const FATAL_CLOSES: ReadonlySet<number> = new Set([
+  CLOSE.AUTHENTICATION_FAILED,
+  CLOSE.INVALID_SHARD,
+  CLOSE.SHARDING_REQUIRED,
+  CLOSE.INVALID_API_VERSION,
+  CLOSE.INVALID_INTENTS,
+  CLOSE.DISALLOWED_INTENTS,
+]);
+const NOT_RESUMABLE_CLOSES: ReadonlySet<number> = new Set([
+  CLOSE.INVALID_SEQUENCE,
+  CLOSE.SESSION_TIMED_OUT,
+]);
+const OPCODE = {
+  DISPATCH: 0,
+  HEARTBEAT: 1,
+  IDENTIFY: 2,
+  RESUME: 6,
+  RECONNECT: 7,
+  INVALID_SESSION: 9,
+  HELLO: 10,
+  HEARTBEAT_ACK: 11,
+} as const;
+const DEFAULT_HEARTBEAT_MS = 41_250;
+const DEFAULT_BACKOFF_MS = 1000;
+const DEFAULT_INVALID_SESSION_MS = 1000;
+const INVALID_SESSION_JITTER = 4;
 
-/** What a chat bridge needs of the REST client: `Rest` is one, tests pass a fake. */
 export interface RestApi {
   call(
     method: string,
@@ -28,10 +67,63 @@ export interface RestApi {
   download(url: string, signal?: AbortSignal, limit?: number): Promise<Uint8Array>;
 }
 
-/** What a chat bridge needs of the Gateway: `Gateway` is one, tests pass a fake that feeds events. */
 export interface GatewayApi {
   readonly error: string;
   run(signal: AbortSignal): Promise<void>;
+}
+
+interface DiscordError {
+  readonly message: string;
+  readonly retry_after: number;
+}
+
+interface DiscordFrame {
+  readonly op: number;
+  readonly t: string;
+  readonly s: number | null;
+  readonly d: unknown;
+}
+
+interface DiscordReady {
+  readonly session_id: string;
+  readonly resume_gateway_url: string;
+}
+
+function jsonObjectOf(value: unknown): Json {
+  return typeof value === "object" && value !== null ? (value as Json) : {};
+}
+
+function discordErrorOf(body: unknown): DiscordError {
+  const answer: Json = jsonObjectOf(body);
+  return {
+    message: String(answer.message ?? ""),
+    retry_after: Number(answer.retry_after ?? 1),
+  };
+}
+
+function discordReadyOf(data: unknown): DiscordReady {
+  const ready: Json = jsonObjectOf(data);
+  return {
+    session_id: String(ready.session_id ?? ""),
+    resume_gateway_url: String(ready.resume_gateway_url ?? ""),
+  };
+}
+
+function discordFrameOf(text: string): DiscordFrame | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const frame: Json = jsonObjectOf(parsed);
+  if (typeof frame.op !== "number") return null;
+  return {
+    op: frame.op,
+    t: typeof frame.t === "string" ? frame.t : "",
+    s: typeof frame.s === "number" ? frame.s : null,
+    d: frame.d,
+  };
 }
 
 export class Rest {
@@ -43,17 +135,17 @@ export class Rest {
     this.fetchFn = fetchFn;
   }
 
-  /**
-   * The JSON `path` answers (`undefined` for an empty reply). A 429 waits `retry_after`
-   * and tries once more. OSError says why it failed, in Discord's words when it answered.
-   */
   async call(
     method: string,
     path: string,
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<Json | undefined> {
-    const { res, text, json } = await jsonCall({
+    const {
+      res: response,
+      text,
+      json,
+    } = await jsonCall({
       fetchFn: this.fetchFn,
       url: `${API}${path}`,
       init: {
@@ -67,219 +159,238 @@ export class Rest {
       },
       service: "Discord",
       signal,
-      retryAfter: (_, said) => Number(said.retry_after ?? 1),
+      retryAfter: (_: Response, answer: Json): number => discordErrorOf(answer).retry_after,
     });
-    if (!res.ok)
-      throw new OperatingSystemError(`Discord answered ${res.status} ${json.message ?? ""}`.trim());
+    if (!response.ok) {
+      const { message } = discordErrorOf(json);
+      throw new OperatingSystemError(`Discord answered ${response.status} ${message}`.trim());
+    }
     return text ? json : undefined;
   }
 
-  /** The bytes at `url` (an attachment of the CDN, which wants no token); reading stops, with an error, past `limit` bytes. */
   async download(
     url: string,
     signal?: AbortSignal,
-    limit = Number.POSITIVE_INFINITY,
+    limit: number = Number.POSITIVE_INFINITY,
   ): Promise<Uint8Array> {
     try {
-      const res = await this.fetchFn(url, {
+      const response: Response = await this.fetchFn(url, {
         signal: signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
-      if (!res.ok) throw new Error(res.statusText);
-      return await readCapped(res, limit);
-    } catch (e) {
-      throw new OperatingSystemError(`Discord file not downloaded: ${networkFailureText(e)}`);
+      if (!response.ok) throw new Error(response.statusText);
+      return await readCapped(response, limit);
+    } catch (error) {
+      throw new OperatingSystemError(`Discord file not downloaded: ${networkFailureText(error)}`);
     }
   }
 }
 
-/** The part of WebSocket the Gateway uses; tests pass a fake. */
-export interface WebSocketLike {
-  send(data: string): void;
-  close(code?: number): void;
-  addEventListener(type: "message", fn: (e: { data: unknown }) => void): void;
-  addEventListener(type: "close", fn: (e: { code: number }) => void): void;
-  addEventListener(type: "error", fn: (e: unknown) => void): void;
+class Heartbeat {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private isAcknowledged: boolean = true;
+  private readonly beat: () => void;
+  private readonly onSilence: () => void;
+
+  constructor(beat: () => void, onSilence: () => void) {
+    this.beat = beat;
+    this.onSilence = onSilence;
+  }
+
+  start(periodMs: number): void {
+    this.schedule(periodMs, periodMs * Math.random());
+  }
+
+  acknowledge(): void {
+    this.isAcknowledged = true;
+  }
+
+  stop(): void {
+    clearTimeout(this.timer);
+  }
+
+  private schedule(periodMs: number, delayMs: number): void {
+    this.timer = setTimeout(() => this.tick(periodMs), delayMs);
+  }
+
+  private tick(periodMs: number): void {
+    if (!this.isAcknowledged) {
+      this.onSilence();
+      return;
+    }
+    this.isAcknowledged = false;
+    this.beat();
+    this.schedule(periodMs, periodMs);
+  }
 }
 
-/** Timing knobs: Discord's own by default; tests make them short. */
+interface Connection {
+  readonly socket: WebSocketLike;
+  readonly heartbeat: Heartbeat;
+  send(opcode: number, data: unknown): void;
+  end(code: number): void;
+}
+
 export interface GatewayTiming {
-  /** Heartbeat period in ms in place of Discord's. */
-  interval?: number;
-  /** First wait in ms before a reconnect (doubles up to 30 s). */
-  backoff?: number;
-  /** Base ms of the 1-5x wait before identifying again after an invalid session. */
-  invalidMs?: number;
+  readonly heartbeatMs?: number;
+  readonly backoffMs?: number;
+  readonly invalidSessionMs?: number;
 }
 
-/** A frame from Discord: `op` says what it is. */
-interface Frame {
-  op: number;
-  t?: string;
-  s?: number | null;
-  d: Json;
+export interface GatewayOptions {
+  readonly socket?: (url: string) => WebSocketLike;
+  readonly timing?: GatewayTiming;
+  readonly onError?: HandlerFailureReport;
 }
 
 export class Gateway {
-  private failure = "";
+  private failure: string = "";
   private readonly token: string;
   private readonly intents: number;
   private readonly onEvent: (type: string, data: Json) => void | Promise<void>;
   private readonly socket: (url: string) => WebSocketLike;
-  private readonly interval?: number;
-  private readonly backoff: number;
-  private readonly invalidMs: number;
-  private period = 41_250;
-  private sessionId = "";
-  private resumeUrl = "";
-  private seq: number | null = null;
-  private failures = 0;
-  private queue: Promise<void> = Promise.resolve(); // events reach onEvent one at a time, in order
-  private invalid = false;
+  private readonly onError: HandlerFailureReport;
+  private readonly fixedHeartbeatMs: number | undefined;
+  private readonly backoffMs: number;
+  private readonly invalidSessionMs: number;
+  private announcedHeartbeatMs: number = DEFAULT_HEARTBEAT_MS;
+  private sessionId: string = "";
+  private resumeUrl: string = "";
+  private sequence: number | null = null;
+  private failures: number = 0;
+  private delivery: Promise<void> = Promise.resolve();
+  private isSessionInvalid: boolean = false;
 
   constructor(
     token: string,
     intents: number,
     onEvent: (type: string, data: Json) => void | Promise<void>,
-    socket: (url: string) => WebSocketLike = (url) => new WebSocket(url) as WebSocketLike,
-    timing: GatewayTiming = {},
+    options: GatewayOptions = {},
   ) {
+    const { socket = platformSocket, timing = {}, onError } = options;
     this.token = token;
     this.intents = intents;
     this.onEvent = onEvent;
     this.socket = socket;
-    this.interval = timing.interval;
-    this.backoff = timing.backoff ?? 1000;
-    this.invalidMs = timing.invalidMs ?? 1000;
+    this.onError = onError ?? logHandlerFailure("Discord");
+    this.fixedHeartbeatMs = timing.heartbeatMs;
+    this.backoffMs = timing.backoffMs ?? DEFAULT_BACKOFF_MS;
+    this.invalidSessionMs = timing.invalidSessionMs ?? DEFAULT_INVALID_SESSION_MS;
   }
 
-  /** Why the Gateway is not connected: a wrong token (it stopped for good) or a drop it retries; "" while it runs. */
   get error(): string {
     return this.failure;
   }
 
-  /** Connects and stays connected until `signal` aborts or Discord refuses the token. */
   async run(signal: AbortSignal): Promise<void> {
     this.failure = "";
     while (!signal.aborted) {
-      const url =
-        this.sessionId && this.resumeUrl ? `${this.resumeUrl}/?v=10&encoding=json` : GATEWAY;
-      const code = await this.session(url, signal);
+      const url: string =
+        this.sessionId && this.resumeUrl ? `${this.resumeUrl}/${GATEWAY_QUERY}` : GATEWAY;
+      const code: number = await this.connect(url, signal);
       if (signal.aborted) return;
-      if (FATAL.has(code)) {
+      if (FATAL_CLOSES.has(code)) {
         this.failure = `Discord closed the connection with ${code}`;
         return;
       }
-      // run only returns for good on abort or a fatal code, so a text here means "trying again"
-      this.failure = `closed ${code}, reconnecting`; // 1006 when Discord could not be reached
-      if (NOT_RESUMABLE.has(code)) this.forget();
-      if (this.invalid) {
-        this.invalid = false; // Discord asks for 1-5 s before identifying again
-        await sleepQuietly(this.invalidMs + Math.random() * 4 * this.invalidMs, signal);
-      }
-      await backoff(this.backoff, this.failures, signal);
-      this.failures++;
+      await this.waitToReconnect(code, signal);
     }
   }
 
-  private forget(): void {
+  private async waitToReconnect(code: number, signal: AbortSignal): Promise<void> {
+    this.failure = `closed ${code}, reconnecting`;
+    if (NOT_RESUMABLE_CLOSES.has(code)) this.forgetSession();
+    if (this.isSessionInvalid) {
+      this.isSessionInvalid = false;
+      const jitterMs: number = Math.random() * INVALID_SESSION_JITTER * this.invalidSessionMs;
+      await sleepQuietly(this.invalidSessionMs + jitterMs, signal);
+    }
+    await backoff(this.backoffMs, this.failures, signal);
+    this.failures++;
+  }
+
+  private forgetSession(): void {
     this.sessionId = "";
     this.resumeUrl = "";
-    this.seq = null;
+    this.sequence = null;
   }
 
-  /** One connection; resolves with its close code. */
-  private session(url: string, signal: AbortSignal): Promise<number> {
-    return new Promise((resolve) => {
-      const ws = this.socket(url);
-      let beat: ReturnType<typeof setTimeout> | undefined;
-      let acked = true;
-      const end = (code: number) => {
-        clearTimeout(beat);
-        signal.removeEventListener("abort", onAbort);
-        resolve(code);
-      };
-      const onAbort = () => {
-        ws.close(1000);
-        end(1000);
-      };
-      const send = (op: number, d: unknown) => ws.send(JSON.stringify({ op, d }));
-      const heartbeat = () => {
-        if (!acked) {
-          ws.close(4000); // no ACK: the link is dead, reconnect (and resume)
-          return end(4000);
-        }
-        acked = false;
-        send(1, this.seq);
-        beat = setTimeout(heartbeat, this.interval ?? this.period);
-      };
-      signal.addEventListener("abort", onAbort);
-      ws.addEventListener("close", (e) => end(e.code));
-      ws.addEventListener("error", () => {});
-      ws.addEventListener("message", (e) => {
-        let p: Frame;
-        try {
-          p = JSON.parse(String(e.data));
-        } catch {
-          ws.close(4000); // a frame we cannot read: reconnect (and resume)
-          return end(4000);
-        }
-        this.frame(p, ws, end, send, {
-          hello: () => {
-            beat = setTimeout(heartbeat, (this.interval ?? this.period) * Math.random());
-          },
-          ack: () => {
-            acked = true;
-          },
-        });
-      });
+  private connect(url: string, signal: AbortSignal): Promise<number> {
+    const { promise, resolve } = Promise.withResolvers<number>();
+    const socket: WebSocketLike = this.socket(url);
+    const send = (opcode: number, data: unknown): void => {
+      socket.send(JSON.stringify({ op: opcode, d: data }));
+    };
+    const end = (code: number): void => {
+      heartbeat.stop();
+      signal.removeEventListener("abort", onAbort);
+      resolve(code);
+    };
+    const reconnect = (): void => {
+      socket.close(RECONNECT_CLOSE_CODE);
+      end(RECONNECT_CLOSE_CODE);
+    };
+    const heartbeat: Heartbeat = new Heartbeat(
+      () => send(OPCODE.HEARTBEAT, this.sequence),
+      reconnect,
+    );
+    const onAbort = (): void => {
+      socket.close(NORMAL_CLOSE_CODE);
+      end(NORMAL_CLOSE_CODE);
+    };
+    signal.addEventListener("abort", onAbort);
+    socket.addEventListener("close", (event) => end(event.code));
+    socket.addEventListener("error", awaitCloseAfterSocketError);
+    socket.addEventListener("message", (event) => {
+      const frame: DiscordFrame | null = discordFrameOf(String(event.data));
+      if (frame === null) reconnect();
+      else this.receive(frame, { socket, heartbeat, send, end });
     });
+    return promise;
   }
 
-  /** One frame from Discord; `on` is what the connection does for hello and for a heartbeat ACK. */
-  private frame(
-    p: Frame,
-    ws: WebSocketLike,
-    end: (code: number) => void,
-    send: (op: number, d: unknown) => void,
-    on: { hello: () => void; ack: () => void },
-  ): void {
-    if (typeof p.s === "number") this.seq = p.s;
-    switch (p.op) {
-      case 10:
-        this.period = p.d.heartbeat_interval as number;
-        on.hello();
-        this.hello(send);
+  private receive(frame: DiscordFrame, connection: Connection): void {
+    if (frame.s !== null) this.sequence = frame.s;
+    switch (frame.op) {
+      case OPCODE.HELLO:
+        this.greet(frame.d, connection);
         break;
-      case 11:
-        on.ack();
+      case OPCODE.HEARTBEAT_ACK:
+        connection.heartbeat.acknowledge();
         break;
-      case 1:
-        send(1, this.seq);
+      case OPCODE.HEARTBEAT:
+        connection.send(OPCODE.HEARTBEAT, this.sequence);
         break;
-      case 7:
-        ws.close(4000);
-        end(4000);
+      case OPCODE.RECONNECT:
+      case OPCODE.INVALID_SESSION:
+        this.drop(frame, connection);
         break;
-      case 9:
-        if (!p.d) {
-          this.forget();
-          this.invalid = true;
-        }
-        ws.close(4000);
-        end(4000);
-        break;
-      case 0:
-        this.dispatch(p.t as string, p.d);
+      case OPCODE.DISPATCH:
+        this.dispatch(frame.t, jsonObjectOf(frame.d));
         break;
     }
   }
 
-  /** Discord said hello: resume the session when there is one, else identify. */
-  private hello(send: (op: number, d: unknown) => void): void {
+  private drop(frame: DiscordFrame, connection: Connection): void {
+    if (frame.op === OPCODE.INVALID_SESSION && !frame.d) {
+      this.forgetSession();
+      this.isSessionInvalid = true;
+    }
+    connection.socket.close(RECONNECT_CLOSE_CODE);
+    connection.end(RECONNECT_CLOSE_CODE);
+  }
+
+  private greet(data: unknown, connection: Connection): void {
+    const { heartbeat_interval: announced } = jsonObjectOf(data);
+    if (typeof announced === "number") this.announcedHeartbeatMs = announced;
+    connection.heartbeat.start(this.fixedHeartbeatMs ?? this.announcedHeartbeatMs);
     if (this.sessionId) {
-      send(6, { token: this.token, session_id: this.sessionId, seq: this.seq });
+      connection.send(OPCODE.RESUME, {
+        token: this.token,
+        session_id: this.sessionId,
+        seq: this.sequence,
+      });
     } else {
-      send(2, {
+      connection.send(OPCODE.IDENTIFY, {
         token: this.token,
         intents: this.intents,
         properties: { os: process.platform, browser: "luxebots", device: "luxebots" },
@@ -287,16 +398,16 @@ export class Gateway {
     }
   }
 
-  /** An event: READY and RESUMED mean connected; every event reaches `onEvent`. */
-  private dispatch(t: string, d: Json): void {
-    if (t === "READY") {
-      this.sessionId = d.session_id as string;
-      this.resumeUrl = d.resume_gateway_url as string;
+  private dispatch(type: string, data: Json): void {
+    if (type === "READY") {
+      const ready: DiscordReady = discordReadyOf(data);
+      this.sessionId = ready.session_id;
+      this.resumeUrl = ready.resume_gateway_url;
     }
-    if (t === "READY" || t === "RESUMED") {
+    if (type === "READY" || type === "RESUMED") {
       this.failures = 0;
-      this.failure = ""; // connected again
+      this.failure = "";
     }
-    this.queue = this.queue.then(() => this.onEvent(t, d)).catch(() => {}); // a handler's failure must not drop the connection
+    this.delivery = this.delivery.then(() => this.onEvent(type, data)).catch(this.onError);
   }
 }
