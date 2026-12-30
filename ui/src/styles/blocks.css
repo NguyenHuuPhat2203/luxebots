@@ -32,7 +32,7 @@
 .error.indent { padding-left: 2ch; }
 .block .add { color: var(--success); }
 .block .removed { color: var(--danger); }
-.diff-add { color: var(--success); }
+.diff-added { color: var(--success); }
 .diff-removed { color: var(--danger); }
 .diff-context { color: var(--muted); }
 .diff-hunk { color: var(--dim); }

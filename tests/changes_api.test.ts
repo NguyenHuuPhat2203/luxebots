@@ -279,7 +279,17 @@ test("test_a_changed_file_is_listed_with_its_diff_as_a_reject_puts_it_back_and_t
       );
       assert.deepEqual(
         diffLines(edit.body.diff).map((l) => l.kind),
-        ["hunk", "ctx", "ctx", "ctx", "del", "add", "ctx", "ctx", "ctx"],
+        [
+          "hunk",
+          "context",
+          "context",
+          "context",
+          "removed",
+          "added",
+          "context",
+          "context",
+          "context",
+        ],
         "the web reads it with the transcript's own `diffLines`",
       );
       const { files } = (await app.change()).body.change ?? { files: [] };

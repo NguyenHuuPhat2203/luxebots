@@ -533,10 +533,10 @@ export function treeRows(groups: TreeGroup[], max: number): { rows: TreeRow[]; h
 export const globPaths = (text: string): string[] =>
   splitLines(text).filter((line) => line.trim() && !/^no files found/i.test(line.trim()));
 
-export type DiffLine = { kind: "hunk" | "add" | "removed" | "context"; text: string };
+export type DiffLine = { kind: "hunk" | "added" | "removed" | "context"; text: string };
 
 function diffKind(line: string): DiffLine["kind"] {
-  if (line.startsWith("+")) return "add";
+  if (line.startsWith("+")) return "added";
   return line.startsWith("-") ? "removed" : "context";
 }
 

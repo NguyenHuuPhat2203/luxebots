@@ -46,7 +46,7 @@
 .changes-unsent li small { display: block; color: var(--muted); font: 400 var(--t-meta)/1.5 var(--mono); }
 .changes-unsent .canvas-send { flex-wrap: wrap; align-items: center; }
 .changes-unsent .canvas-send b { flex: 1 0 auto; font: 500 var(--t-label)/1.4 var(--sans); color: var(--muted); }
-.diff .diff-add { background: var(--add-bg); color: var(--add-fg); }
+.diff .diff-added { background: var(--add-bg); color: var(--add-fg); }
 .diff .diff-removed { background: var(--del-bg); color: var(--del-fg); }
 .diff .work-none { margin-top: var(--s-2); font-family: var(--sans); }
 .diff > .work-none:first-child { margin: 0 0 var(--s-2); }

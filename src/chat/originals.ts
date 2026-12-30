@@ -58,6 +58,10 @@ async function hashOf(file: string): Promise<string> {
   return hash.digest("hex");
 }
 
+function isWrittenAfter(state: FileState, startedAtMs: number): boolean {
+  return Math.floor(state.at) > startedAtMs;
+}
+
 export class Originals {
   private readonly folder: string;
   private readonly root: string;
@@ -151,7 +155,7 @@ export class Originals {
     for (const file of await dataFiles(this.root)) {
       if (made.has(file) || Object.hasOwn(this.index.files, file)) continue;
       const now: FileState = await this.stateOf(file);
-      if (now.at >= oldestTurnStart) made.add(file);
+      if (isWrittenAfter(now, oldestTurnStart)) made.add(file);
       else if (!(await this.renew(file, now))) bare.push(file);
     }
     this.index.made = [...made];
