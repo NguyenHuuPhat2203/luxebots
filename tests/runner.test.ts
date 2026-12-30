@@ -251,7 +251,9 @@ test("test_a_run_gives_back_its_event_and_a_failing_one_is_retried_after_each_ba
       new RunAgent({ role: Role.UI_ENGINEER, instruction: "go", taskId: id }),
       team.signal,
     );
-  await Promise.all([work("a"), work("b")]);
+  const laneA = work("a");
+  await eventually("lane a has asked the model", () => pair.requests.length === 1);
+  await Promise.all([laneA, work("b")]);
   await work("b");
   await work("a");
   assert.deepEqual(
