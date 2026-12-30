@@ -5,7 +5,14 @@ import type { Brain } from "../brains/brain.ts";
 import type { Meter } from "../brains/meter.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import type { Canvas } from "../chat/canvas.ts";
-import { CODER_ROLES, type Effort, Role, type Toolkit, type TraceEvent } from "../core/domain.ts";
+import {
+  CODER_ROLES,
+  type Effort,
+  FEATURE_ID_BYTES,
+  Role,
+  type Toolkit,
+  type TraceEvent,
+} from "../core/domain.ts";
 import { type CheckResult, checksFileIn, type Flow } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
@@ -57,7 +64,6 @@ import {
 import { type EventStore, FeatureChats } from "./store.ts";
 
 const STOPPED_REASON = "stopped by the human";
-const FEATURE_ID_BYTES = 4;
 const DEFAULT_FLOW = "default";
 
 function deepCopy<T>(value: T): T {
@@ -302,8 +308,8 @@ export class Orchestrator {
     return this.dependencies.store.featureIds();
   }
 
-  session(featureId: string, role: Role): string | null {
-    return this.dependencies.sessions.get(featureId, role);
+  sessionSnapshot(): (featureId: string, role: Role) => string | null {
+    return this.dependencies.sessions.snapshot();
   }
 
   feature(featureId: string): Readonly<Feature> {

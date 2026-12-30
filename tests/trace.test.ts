@@ -789,7 +789,10 @@ test("test_the_run_options_and_the_in_process_tools_carry_the_request_to_the_sdk
             },
           }),
         ],
-        (file) => (file.endsWith("held.ts") ? "held.ts is held by chat web:2" : null),
+        {
+          beforeWrite: (file: string) =>
+            file.endsWith("held.ts") ? "held.ts is held by chat web:2" : null,
+        },
       );
       const [clientSide, budget] = InMemoryTransport.createLinkedPair();
       const client = new Client({ name: "t", version: "1" });

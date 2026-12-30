@@ -217,7 +217,7 @@ interface Schedule {
 }
 
 function schedule(argument: string): Schedule {
-  const [when, rest] = splitWhen(argument);
+  const { when, rest } = splitWhen(argument);
   const [first, more] = splitFirstWord(rest);
   const aliased = asAlias(first);
   const [model, prompt] = aliased === undefined ? ["", rest] : [aliased, more.trim()];

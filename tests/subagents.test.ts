@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
-import { IT } from "../src/agents/roster.ts";
+import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Fleet } from "../src/chat/fleet.ts";
@@ -34,7 +34,7 @@ import {
 import { CHAT } from "./support/writer.ts";
 
 const ROUTE: Record<string, string | boolean> = {
-  department: IT,
+  department: IT_DEPARTMENT,
   model: "sonnet",
   effort: "low",
   flow: "none",

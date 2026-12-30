@@ -26,11 +26,11 @@ test("test_recall_finds_an_identifier_or_a_file_by_the_words_it_is_made_of", () 
     about: ["src/ship.ts"],
     source: "read",
   });
-  const found = memory.agents.recall(DEVELOPER, "drop worktree");
+  const found = memory.agents.recall(DEVELOPER, { query: "drop worktree" });
   assert.ok(found.includes(text), `the fact's own text is as it was written: ${found}`);
-  assert.equal(memory.agents.recall(DEVELOPER, "shipment worker"), NOTHING_RECALLED);
+  assert.equal(memory.agents.recall(DEVELOPER, { query: "shipment worker" }), NOTHING_RECALLED);
   assert.ok(
-    memory.agents.recall(DEVELOPER, "dropWorktree").includes(text),
+    memory.agents.recall(DEVELOPER, { query: "dropWorktree" }).includes(text),
     "and the whole word still works",
   );
   const recallFindsAFactByTheWordsOfItsFilesName = (): void => {
@@ -41,7 +41,9 @@ test("test_recall_finds_an_identifier_or_a_file_by_the_words_it_is_made_of", () 
       about: ["src/webCall.ts"],
       source: "read",
     });
-    assert.ok(memory.agents.recall(DEVELOPER, "web call").includes("retries stop after three"));
+    assert.ok(
+      memory.agents.recall(DEVELOPER, { query: "web call" }).includes("retries stop after three"),
+    );
   };
   recallFindsAFactByTheWordsOfItsFilesName();
 });

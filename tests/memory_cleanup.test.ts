@@ -131,18 +131,22 @@ test("test_proposals_retire_rewrite_and_merge_when_applied_and_a_stale_one_says_
       memory.human.show("#2").includes("replaced by #9") &&
         memory.human.show("#3").includes("replaced by #9"),
     );
-    const created = memory.agents.recall(DEVELOPER, "", ["billing"]);
+    const created = memory.agents.recall(DEVELOPER, { about: ["billing"] });
     assert.ok(created.includes("#9 project: Billing runs nightly"));
     assert.ok(created.includes("human, ") && created.includes("· inferred"));
     assert.ok(memory.cleanup.apply(3).startsWith("applied 3: merge"));
     assert.ok(
-      memory.agents.recall(DEVELOPER, "", ["pdf exports"]).includes("#5 project: PDF fonts"),
+      memory.agents.recall(DEVELOPER, { about: ["pdf exports"] }).includes("#5 project: PDF fonts"),
     );
     assert.ok(
-      memory.agents.recall(DEVELOPER, "", ["pdf exports"]).includes("#4 project: PDF is built"),
+      memory.agents
+        .recall(DEVELOPER, { about: ["pdf exports"] })
+        .includes("#4 project: PDF is built"),
     );
     assert.ok(
-      memory.agents.recall(DEVELOPER, "", ["pdf export"]).includes("#4 project: PDF is built"),
+      memory.agents
+        .recall(DEVELOPER, { about: ["pdf export"] })
+        .includes("#4 project: PDF is built"),
     );
     assert.ok(!memory.cleanup.lint().some((f) => f.line.includes("close topics")));
     assert.equal(memory.cleanup.apply(3), "no proposal #3 (run the memory routine first)");

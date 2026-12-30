@@ -44,6 +44,10 @@ export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 export const DEFAULT_EFFORT: Effort = "medium";
 
+export const KEBAB_CASE_NAME: RegExp = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const FEATURE_ID_BYTES: number = 4;
+export const FEATURE_ID_PATTERN: string = `[0-9a-f]{${FEATURE_ID_BYTES * 2}}`;
+
 export const AUTO = "auto" as const;
 
 export function asEffort(value: unknown): Effort | null {

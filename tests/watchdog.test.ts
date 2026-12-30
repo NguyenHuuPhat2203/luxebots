@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { IT } from "../src/agents/roster.ts";
+import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { BrainError, FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Approvals } from "../src/chat/approvals.ts";
@@ -22,7 +22,7 @@ import { lobbyDependencies, newLobby, personalApp, temporaryFolder } from "./sup
 
 const CHAT = "web:wd";
 const ROUTE: Record<string, string | boolean> = {
-  department: IT,
+  department: IT_DEPARTMENT,
   model: "sonnet",
   effort: "low",
   flow: "none",

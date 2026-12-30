@@ -13,6 +13,7 @@ import { GraphAuth } from "../src/mail/microsoft_graph.ts";
 import {
   InboxError,
   type Mail,
+  type MailChanges,
   type McpServer,
   type Meeting,
   MOCK_OWNER,
@@ -286,7 +287,7 @@ test("test_the_mock_stands_in_and_graph_pages_through_the_delta_and_the_meetings
     return pages.shift() as Record<string, unknown>;
   };
   const outlookSource = new OutlookSource(get, () => new Date(Date.UTC(2026, 10, 16, 9)));
-  const [mails, cursor] = await outlookSource.changes(null);
+  const { mails, cursor } = await outlookSource.changes(null);
   assert.deepEqual(
     mails.map((served) => served.id),
     ["1", "2"],
@@ -298,7 +299,7 @@ test("test_the_mock_stands_in_and_graph_pages_through_the_delta_and_the_meetings
   );
   assert.ok(calls[0]?.includes("/me/mailFolders/inbox/messages/delta?") && calls[1] === "next");
   assert.ok(calls[0]?.includes("$filter=receivedDateTime+ge+2026-11-13T09:00:00Z"));
-  assert.deepEqual(await outlookSource.changes("delta-1"), [[], "delta-2"]);
+  assert.deepEqual(await outlookSource.changes("delta-1"), { mails: [], cursor: "delta-2" });
   assert.equal(calls[2], "delta-1");
   assert.deepEqual(
     (await outlookSource.thread("AAQ=")).map((served) => served.id),
@@ -691,7 +692,7 @@ class Slow extends ScriptedMailSource {
   readonly entered = Promise.withResolvers<void>();
   readonly release = Promise.withResolvers<void>();
 
-  override async changes(cursor: string | null): Promise<[Mail[], string]> {
+  override async changes(cursor: string | null): Promise<MailChanges> {
     this.entered.resolve();
     await this.release.promise;
     return super.changes(cursor);
@@ -739,9 +740,9 @@ function microsoft(): PretendMicrosoft {
 class FlakyHistory extends ScriptedMailSource {
   isDown: boolean = true;
 
-  override async changes(cursor: string | null): Promise<[Mail[], string]> {
+  override async changes(cursor: string | null): Promise<MailChanges> {
     this.cursors.push(cursor);
-    return [this.inbox, "c1"];
+    return { mails: this.inbox, cursor: "c1" };
   }
 
   override async thread(thread: string): Promise<Mail[]> {

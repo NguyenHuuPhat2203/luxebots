@@ -155,7 +155,7 @@ async function apiKeyReplacesTheSubscriptionAndMasksHostCredentials(): Promise<v
   assert.deepEqual(cli.calls(), [["auth", "logout"]]);
   assert.equal(shared.get()[KEY_ENV], "sk-ant-good");
   assert.equal(
-    new ClaudeAuth(path.join(tmp, "claude")).runEnv()[KEY_ENV],
+    new ClaudeAuth(path.join(tmp, "claude"), { secrets: Secrets.inHome(tmp) }).runEnv()[KEY_ENV],
     "sk-ant-good",
     "survives restart",
   );

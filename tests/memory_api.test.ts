@@ -28,7 +28,9 @@ const CHAT_ID = "aaaaaaaa";
 
 function seed(memory: Memory): void {
   memory.harness.recordFeature(CHAT_ID, "Export PDF", "export the report as PDF");
-  memory.harness.recordPlan(CHAT_ID, [["api", "software-engineer", ["src/api.py"]]]);
+  memory.harness.recordPlan(CHAT_ID, [
+    { id: "api", role: "software-engineer", files: ["src/api.py"] },
+  ]);
   memory.harness.recordDecision(
     CHAT_ID,
     0,

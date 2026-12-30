@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { RoutingDecision } from "../src/agents/lobby_agents.ts";
 import { newRouterVerdict } from "../src/agents/lobby_agents.ts";
-import { IT, Roster } from "../src/agents/roster.ts";
+import { IT_DEPARTMENT, Roster } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Approvals } from "../src/chat/approvals.ts";
@@ -33,11 +33,11 @@ import { Latch } from "../src/std/aio.ts";
 import { lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
 import { freshHome } from "./support/lobby_kit.ts";
 
-const route = (department: string, flow = "none"): RoutingDecision =>
+const route = (department: string, flow: RoutingDecision["flow"] = "none"): RoutingDecision =>
   newRouterVerdict({ department, flow, model: "sonnet", effort: "low" });
 
 const ROUTE: Readonly<Record<string, string | boolean>> = {
-  department: IT,
+  department: IT_DEPARTMENT,
   model: "sonnet",
   effort: "low",
   flow: "none",
@@ -98,9 +98,9 @@ test("test_classify_says_where_a_message_goes_without_a_brain", () => {
   {
     freshHome();
     const flowsUp = { readonly: false, remote: false, flows: true };
-    assert.equal(destinationOf(route(IT), null, flowsUp), "developer");
-    assert.equal(destinationOf(route(IT, "start"), null, flowsUp), "start");
-    assert.equal(destinationOf(route(IT, "decide"), null, flowsUp), "decide");
+    assert.equal(destinationOf(route(IT_DEPARTMENT), null, flowsUp), "developer");
+    assert.equal(destinationOf(route(IT_DEPARTMENT, "start"), null, flowsUp), "start");
+    assert.equal(destinationOf(route(IT_DEPARTMENT, "decide"), null, flowsUp), "decide");
     assert.equal(destinationOf(route("legal"), null, flowsUp), "department");
     const desk = "the inbox's agent";
     assert.deepEqual(destinationOf(route(DESK), desk, flowsUp), { desk });
@@ -115,24 +115,28 @@ test("test_classify_says_where_a_message_goes_without_a_brain", () => {
   {
     freshHome();
     const off = { readonly: false, remote: false, flows: false };
-    assert.equal(destinationOf(route(IT, "start"), null, off), "developer");
-    assert.equal(destinationOf(route(IT, "decide"), null, off), "developer");
+    assert.equal(destinationOf(route(IT_DEPARTMENT, "start"), null, off), "developer");
+    assert.equal(destinationOf(route(IT_DEPARTMENT, "decide"), null, off), "developer");
     assert.equal(destinationOf(route("legal", "decide"), null, off), "department");
     const askOff = { readonly: true, remote: true, flows: false };
-    assert.equal(destinationOf(route(IT, "start"), null, askOff), "developer", "not even ask-only");
+    assert.equal(
+      destinationOf(route(IT_DEPARTMENT, "start"), null, askOff),
+      "developer",
+      "not even ask-only",
+    );
   }
   {
     freshHome();
     const ask = (remote: boolean): RoutingContext => ({ readonly: true, remote, flows: true });
-    assert.equal(destinationOf(route(IT, "start"), null, ask(true)), "ask_only");
-    assert.equal(destinationOf(route(IT, "decide"), null, ask(false)), "ask_only");
+    assert.equal(destinationOf(route(IT_DEPARTMENT, "start"), null, ask(true)), "ask_only");
+    assert.equal(destinationOf(route(IT_DEPARTMENT, "decide"), null, ask(false)), "ask_only");
     assert.equal(
-      destinationOf(route(IT, "decide"), null, ask(true)),
+      destinationOf(route(IT_DEPARTMENT, "decide"), null, ask(true)),
       "decide",
       "a company server's feature keeps its own chat's tools",
     );
     assert.equal(
-      destinationOf(route(IT), null, ask(false)),
+      destinationOf(route(IT_DEPARTMENT), null, ask(false)),
       "developer",
       "a question is still answered",
     );
@@ -142,25 +146,36 @@ test("test_classify_says_where_a_message_goes_without_a_brain", () => {
     "start",
     "who the human asked for goes over the router: the whole team starts a feature, one agent never does",
   );
-  assert.equal(routeForMode(route("legal"), "team").department, IT);
-  assert.equal(routeForMode(route(IT, "start"), "one").flow, "none");
+  assert.equal(routeForMode(route("legal"), "team").department, IT_DEPARTMENT);
+  assert.equal(routeForMode(route(IT_DEPARTMENT, "start"), "one").flow, "none");
   assert.equal(
-    routeForMode(route(IT, "decide"), "one").flow,
+    routeForMode(route(IT_DEPARTMENT, "decide"), "one").flow,
     "decide",
     "an answer to a gate stays one",
   );
   assert.equal(routeForMode(route("legal"), "one").department, "legal");
-  for (const [department, flow] of [["legal"], [IT, "start"], [IT, "decide"]] as const) {
+  for (const [department, flow] of [
+    ["legal"],
+    [IT_DEPARTMENT, "start"],
+    [IT_DEPARTMENT, "decide"],
+  ] as const) {
     const adjusted = routeForMode(route(department, flow), "analysis");
-    assert.deepEqual([adjusted.department, adjusted.flow], [IT, "none"]);
+    assert.deepEqual([adjusted.department, adjusted.flow], [IT_DEPARTMENT, "none"]);
   }
-  assert.deepEqual(routeForMode(route(IT, "start"), null), route(IT, "start"));
+  assert.deepEqual(
+    routeForMode(route(IT_DEPARTMENT, "start"), null),
+    route(IT_DEPARTMENT, "start"),
+  );
 });
 
 test("test_a_turn_that_cannot_go_ahead_ends_in_a_notice_to_its_chat", async () => {
   {
     freshHome();
-    const routed = newBrainResult({ sessionId: "s-r", text: "", structured: route(IT, "start") });
+    const routed = newBrainResult({
+      sessionId: "s-r",
+      text: "",
+      structured: route(IT_DEPARTMENT, "start"),
+    });
     const brain = new FakeBrain(routed);
     const human = new FakeChatHumans();
     const sessions = new InMemorySessionStore();

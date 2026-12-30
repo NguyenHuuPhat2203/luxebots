@@ -45,7 +45,10 @@ export class DeveloperMemory {
     });
     const canWrite = policy.memory === "write" && !(kit?.lendsNoWriters ?? false);
     const functions = [
-      ...memoryTools(memory.agents, caller, canWrite, (line) => notify(chat, line)),
+      ...memoryTools(memory.agents, caller, {
+        canWrite,
+        told: (line: string) => notify(chat, line),
+      }),
       ...search,
     ];
     const brief = memory.agents.briefRequest(caller, words);

@@ -7,7 +7,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { mock, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { IT } from "../src/agents/roster.ts";
+import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { chat, chatApp, editorToolsOf, main, runSecret, shutdown } from "../src/cli.ts";
 import {
@@ -64,7 +64,7 @@ async function run(...argv: string[]): Promise<CommandOutcome> {
 }
 
 const ROUTE: Record<string, string | boolean> = {
-  department: IT,
+  department: IT_DEPARTMENT,
   model: "sonnet",
   effort: "low",
   flow: "none",

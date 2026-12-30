@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { FEATURE_ID_PATTERN } from "../core/domain.ts";
 import { isDir, isFile, isSystemFailure, splitLines } from "../std/compat.ts";
 import type { Entities } from "./entities.ts";
 import type { MemoryStore } from "./memory_store.ts";
@@ -8,6 +9,10 @@ import { optionalNumberAt, textAt } from "./rows.ts";
 
 const FRONT_MATTER_FENCE: string = "---";
 const MILLISECONDS_PER_SECOND: number = 1000;
+const CITED_FEATURE_ID: RegExp = new RegExp(
+  `(?<![\\p{L}\\p{N}_])${FEATURE_ID_PATTERN}(?![\\p{L}\\p{N}_])`,
+  "gu",
+);
 
 interface NoteContent {
   readonly modifiedAt: number;
@@ -126,7 +131,7 @@ export class Notes {
   }
 
   private linkFeatures(note: string, body: string): void {
-    const cited = body.matchAll(/(?<![\p{L}\p{N}_])[0-9a-f]{8}(?![\p{L}\p{N}_])/gu);
+    const cited = body.matchAll(CITED_FEATURE_ID);
     for (const featureId of unique([...cited].map((match) => match[0]))) {
       const feature: string = entityId("feature", featureId);
       if (this.entities.has(feature)) this.entities.link(note, "mentions", feature);

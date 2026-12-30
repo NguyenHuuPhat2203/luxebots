@@ -30,7 +30,7 @@ test("test_agents_are_loaded_from_their_folders_in_python_sort_order_and_a_broke
     assert.deepEqual(roster.persona(Role.SOFTWARE_ENGINEER), before);
     writeFileSync(path.join(dst, "SOUL.md"), "You are the Go backend engineer.", "utf-8");
     assert.ok(
-      roster.persona(Role.SOFTWARE_ENGINEER)[1].startsWith("You are the Go backend engineer."),
+      roster.persona(Role.SOFTWARE_ENGINEER).prompt.startsWith("You are the Go backend engineer."),
     );
     for (const bad of ["software-engineer", "nope", "", "developer"]) {
       assert.throws(() => roster.copyTemplate(bad), InvalidValueError);
@@ -62,7 +62,7 @@ test("test_agents_are_loaded_from_their_folders_in_python_sort_order_and_a_broke
       roster.load().map((a) => a.name),
       ["good"],
     );
-    assert.equal(roster.persona(Role.SOFTWARE_ENGINEER)[0], Role.SOFTWARE_ENGINEER);
+    assert.equal(roster.persona(Role.SOFTWARE_ENGINEER).name, Role.SOFTWARE_ENGINEER);
     assert.ok(roster.consultants().length > 0);
     assert.deepEqual([...roster.departments().keys()], ["it-department", "good"]);
     assert.equal(roster.department("comma"), null);
@@ -160,11 +160,11 @@ test("test_the_router_runs_on_its_copied_persona_or_the_built_in_one_and_custom_
     mkdirSync(path.join(tmp, "empty"));
     const roster = new Roster(tmp);
 
-    const [name, prompt] = roster.persona(Role.BUSINESS_ANALYST);
+    const { name, prompt } = roster.persona(Role.BUSINESS_ANALYST);
     assert.ok(
       name === "ba-vn" && prompt === "Bạn là BA nói tiếng Việt.\n\nLuôn hỏi lại khi mơ hồ.",
     );
-    assert.equal(roster.persona(Role.SOFTWARE_ENGINEER)[0], "software-engineer");
+    assert.equal(roster.persona(Role.SOFTWARE_ENGINEER).name, "software-engineer");
     const team = new Map(roster.consultants().map((s) => [s.name, s]));
     assert.ok(!team.has("business-analyst") && team.get("ba-vn")?.prompt === prompt);
     assert.deepEqual(team.get("writer")?.tools, ["Read"]);

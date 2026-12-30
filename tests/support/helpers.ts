@@ -28,7 +28,7 @@ import { UiLog } from "../../src/core/uilog.ts";
 import type { Users } from "../../src/core/users.ts";
 import type { MailboxKind } from "../../src/core/wire.ts";
 import { Inbox } from "../../src/mail/inbox.ts";
-import { type Mail, MailSource } from "../../src/mail/source.ts";
+import { type Mail, type MailChanges, MailSource } from "../../src/mail/source.ts";
 import type { Orchestrator } from "../../src/orchestrator/orchestrator.ts";
 import type { Humans } from "../../src/orchestrator/ports.ts";
 import { FeatureChats } from "../../src/orchestrator/store.ts";
@@ -382,12 +382,12 @@ export class ScriptedMailSource extends MailSource {
     return this.cursors.length;
   }
 
-  async changes(cursor: string | null): Promise<[Mail[], string]> {
+  async changes(cursor: string | null): Promise<MailChanges> {
     this.cursors.push(cursor);
     if (this.failureText) throw new Error(this.failureText);
     const arrived = this.inbox;
     this.inbox = [];
-    return [arrived, `c${this.cursors.length}`];
+    return { mails: arrived, cursor: `c${this.cursors.length}` };
   }
 
   async thread(thread: string): Promise<Mail[]> {

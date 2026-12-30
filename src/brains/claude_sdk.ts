@@ -22,6 +22,8 @@ interface ToolGuards {
   readonly validator: () => AjvJsonSchemaValidator;
 }
 
+type LentToolHooks = Partial<Pick<ToolGuards, "beforeWrite" | "watch" | "ask">>;
+
 interface ToolCall {
   readonly tool: HarnessTool;
   readonly input: Json;
@@ -85,9 +87,7 @@ async function callLentTool(call: ToolCall, guards: ToolGuards): Promise<CallToo
 
 export function sdkServer(
   functions: readonly HarnessTool[],
-  beforeWrite: ((path: string) => string | null) | null = null,
-  watch: ShellWatch | null = null,
-  ask: BrainRequest["canUseTool"] = null,
+  { beforeWrite = null, watch = null, ask = null }: LentToolHooks = {},
 ): McpSdkServerConfigWithInstance {
   const server = new McpServer(
     { name: RESERVED, version: SERVER_VERSION },

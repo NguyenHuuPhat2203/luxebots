@@ -15,7 +15,7 @@ import { type McpConfig, RESERVED } from "../core/mcp.ts";
 import { abortError } from "../std/aio.ts";
 import { errorText, readJson, writeJson } from "../std/compat.ts";
 import { Brain, BrainError, UnsupportedRequestError } from "./brain.ts";
-import type { ClaudeCli } from "./claude_cli.ts";
+import { type ClaudeCli, hostEnv } from "./claude_cli.ts";
 import {
   Budget,
   Crew,
@@ -143,8 +143,7 @@ export class ClaudeBrain extends Brain {
   }
 
   private processEnv(request: BrainRequest): Record<string, string | undefined> {
-    const { CLAUDECODE: _nestedSessionMarker, ...hostEnv } = process.env;
-    return { ...hostEnv, ...this.env(), ...SPAWN_LIMIT_ENV, ...cacheTtlEnv(request.cacheTtl) };
+    return { ...hostEnv(), ...this.env(), ...SPAWN_LIMIT_ENV, ...cacheTtlEnv(request.cacheTtl) };
   }
 
   private options(request: BrainRequest, setup: RunSetup): Options {
@@ -390,12 +389,11 @@ function mcpOptions(
   const lentServer: NonNullable<Options["mcpServers"]> =
     request.functions.length > 0
       ? {
-          [RESERVED]: sdkServer(
-            request.functions,
-            request.beforeWrite,
-            request.watchShell,
-            request.canUseTool,
-          ),
+          [RESERVED]: sdkServer(request.functions, {
+            beforeWrite: request.beforeWrite,
+            watch: request.watchShell,
+            ask: request.canUseTool,
+          }),
         }
       : {};
   return {

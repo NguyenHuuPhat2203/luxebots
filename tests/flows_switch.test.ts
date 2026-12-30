@@ -7,6 +7,7 @@ import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { type BrainRequest, type BrainResult, newBrainResult, Role } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
 import { projectDir } from "../src/core/home.ts";
+import { Secrets } from "../src/core/secrets.ts";
 import { Settings } from "../src/core/settings.ts";
 import { Memory } from "../src/memory/index.ts";
 import { FLOWS_OFF, Orchestrator } from "../src/orchestrator/orchestrator.ts";
@@ -239,6 +240,7 @@ test("test_a_cleanup_routine_is_refused_and_the_features_route_hides_old_feature
     const routines = new Routines(path.join(tmp, "routines.json"), tmp, brain, orch, {
       memory: null,
       links: new FeatureChats(),
+      secrets: Secrets.inHome(temporaryFolder()),
       notify: (note: string): number => notes.push(note),
     });
     settings.setFlows(false);

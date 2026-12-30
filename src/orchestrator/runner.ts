@@ -505,7 +505,7 @@ export class AgentRunner {
   private buildAgent(build: AgentBuild): Agent<FlowOutput> {
     const { role, featureId, taskId, isOwnWorktree } = build;
     const { roster, links, editorKit, memory, brain, sessions, settings } = this.dependencies;
-    const [name, prompt] = roster.persona(role);
+    const { name, prompt } = roster.persona(role);
     const chat = isOwnWorktree ? null : links.editor(featureId);
     const kit = chat ? editorKit(chat) : null;
     const caller = new Caller(role, {
@@ -515,7 +515,7 @@ export class AgentRunner {
       humanWords: (): string => this.humanWords(featureId),
     });
     const remembering = memory
-      ? memoryTools(memory.agents, caller, !kit?.lendsNoWriters, null)
+      ? memoryTools(memory.agents, caller, { canWrite: !kit?.lendsNoWriters, told: null })
       : [];
     return agentFor(role, brain, sessions, {
       name,

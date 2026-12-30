@@ -83,7 +83,7 @@ test("test_the_first_fetch_reads_the_profile_the_pages_and_each_mail_in_full_wit
     if (route === "/messages") return { messages: [{ id: "m2" }] };
     return route === "/messages/m1" ? full : gmailMessage("m2");
   });
-  const [mails, cursor] = await gmail.changes(null);
+  const { mails, cursor } = await gmail.changes(null);
   assert.equal(cursor, "500");
   assert.deepEqual(
     calls.map((requested) => path(requested)),
@@ -131,7 +131,9 @@ function mailboxOfOne(mail: Json): (requested: URL) => Json {
 }
 
 async function onlyMailOf(mail: Json): Promise<Mail | undefined> {
-  const [[read]] = await source(mailboxOfOne(mail)).gmail.changes(null);
+  const {
+    mails: [read],
+  } = await source(mailboxOfOne(mail)).gmail.changes(null);
   return read;
 }
 
@@ -226,7 +228,7 @@ const history = (requested: URL): Json => {
 
 test("test_a_cursor_reads_the_history_and_a_quiet_history_keeps_it", async () => {
   const { gmail, calls } = source(history);
-  const [mails, cursor] = await gmail.changes("600");
+  const { mails, cursor } = await gmail.changes("600");
   assert.equal(cursor, "800");
   assert.deepEqual(
     mails.map((mail) => mail.id),
@@ -250,9 +252,9 @@ test("test_a_cursor_reads_the_history_and_a_quiet_history_keeps_it", async () =>
 
 async function aHistoryWithNothingNewKeepsTheCursorItWasGiven(): Promise<void> {
   const { gmail } = source(() => ({ historyId: "650" }));
-  assert.deepEqual(await gmail.changes("600"), [[], "650"]);
+  assert.deepEqual(await gmail.changes("600"), { mails: [], cursor: "650" });
   const none = source(() => ({}));
-  assert.deepEqual(await none.gmail.changes("600"), [[], "600"]);
+  assert.deepEqual(await none.gmail.changes("600"), { mails: [], cursor: "600" });
 }
 
 test("test_a_cursor_too_old_starts_again_and_another_history_error_is_not_one", async () => {
@@ -263,7 +265,7 @@ test("test_a_cursor_too_old_starts_again_and_another_history_error_is_not_one", 
     if (route === "/messages") return { messages: [{ id: "m1" }] };
     return gmailMessage("m1");
   });
-  const [mails, cursor] = await gmail.changes("1");
+  const { mails, cursor } = await gmail.changes("1");
   assert.equal(cursor, "900");
   assert.deepEqual(
     mails.map((mail) => mail.id),
@@ -356,7 +358,7 @@ test("test_mails_are_read_a_few_at_a_time_and_stay_in_the_order_of_the_list", as
     inFlight -= 1;
     return gmailMessage(id);
   });
-  const [mails] = await gmail.changes(null);
+  const { mails } = await gmail.changes(null);
   assert.equal(most, 4);
   assert.deepEqual(
     mails.map((mail) => mail.id),

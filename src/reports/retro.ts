@@ -187,6 +187,12 @@ interface CitedProposal {
   readonly decisionKeys: readonly string[];
 }
 
+export function noSuchProposal(typed: string): InvalidValueError {
+  return new InvalidValueError(
+    `no proposal #${typed}: run /retro first, then pick one of its numbers`,
+  );
+}
+
 export class Retro {
   private readonly orchestrator: FeatureSource;
   private readonly brain: Brain;
@@ -263,28 +269,22 @@ export class Retro {
     }));
   }
 
-  decisions(numberText: string): readonly string[] {
-    return this.picked(numberText).decisionKeys;
+  decisions(number: number): readonly string[] {
+    return this.picked(number).decisionKeys;
   }
 
-  proposal(numberText: string): Proposal {
-    return this.picked(numberText).proposal;
+  proposal(number: number): Proposal {
+    return this.picked(number).proposal;
   }
 
-  private picked(numberText: string): CitedProposal {
-    const picked = /^[0-9]+$/.test(numberText)
-      ? this.lastProposals[Number(numberText) - 1]
-      : undefined;
-    if (picked === undefined) {
-      throw new InvalidValueError(
-        `no proposal #${numberText}: run /retro first, then pick one of its numbers`,
-      );
-    }
+  private picked(number: number): CitedProposal {
+    const picked = this.lastProposals[number - 1];
+    if (picked === undefined) throw noSuchProposal(String(number));
     return picked;
   }
 
-  request(numberText: string): string {
-    const proposal = this.proposal(numberText);
+  request(number: number): string {
+    const proposal = this.proposal(number);
     return (
       "The human picked this proposal from the retro (problems that kept" +
       ` repeating in review, at the gates and in changes): ${proposal.problem}\n\n${APPLY[proposal.kind]}\n\n` +

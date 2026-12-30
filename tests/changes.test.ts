@@ -328,12 +328,24 @@ test("test_a_change_is_closed_by_approve_or_reject_and_the_answer_reaches_the_me
       reason: "again",
       scope: "once",
     });
-    assert.deepEqual(told, [[CHAT, change.id, false, "too big", ["a.txt", "b.txt"]]]);
+    assert.deepEqual(told, [
+      [
+        {
+          chat: CHAT,
+          change: change.id,
+          verdict: "rejected",
+          reason: "too big",
+          files: ["a.txt", "b.txt"],
+        },
+      ],
+    ]);
     await kit.orchestrator.waitIdle();
     await kit.turn({ "c.txt": "z\n" });
     const [, second] = kit.changes.all();
     kit.lobby.answerSlip(CHAT, changeKey(second.id), { approved: true, reason: "", scope: "once" });
-    assert.deepEqual(told.at(-1), [CHAT, second.id, true, "", ["c.txt"]]);
+    assert.deepEqual(told.at(-1), [
+      { chat: CHAT, change: second.id, verdict: "approved", reason: "", files: ["c.txt"] },
+    ]);
   })();
 });
 

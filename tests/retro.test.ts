@@ -316,7 +316,7 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
   const web = { ...WEB_OWNER_CALL, chat: "web:1" };
   await cmds.run("/retro", web);
   assert.match(brain.requests[0].instruction, /1\. f1 · a human rejected the spec gate/);
-  assert.deepEqual(retro.decisions("1"), ["decision:f1:0", "decision:f2:0"]);
+  assert.deepEqual(retro.decisions(1), ["decision:f1:0", "decision:f2:0"]);
   await cmds.run("/retro apply 2", web);
   assert.deepEqual(enforced, []);
   await cmds.run("/retro apply 1", web);
@@ -331,6 +331,6 @@ test("test_applying_a_check_retires_the_decisions_it_cited_by_their_keys", async
     );
     const retro = new Retro(sent.orchestrator, brain, sent.repo, sent.changes);
     await retro.report();
-    assert.deepEqual(retro.decisions("1"), ["chat-decision:1"]);
+    assert.deepEqual(retro.decisions(1), ["chat-decision:1"]);
   }
 });

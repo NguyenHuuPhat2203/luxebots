@@ -11,7 +11,13 @@ import { GoogleAuth } from "../src/mail/google.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import type { MailboxConfig } from "../src/mail/mailboxes.ts";
 import type { OAuth } from "../src/mail/oauth.ts";
-import { InboxError, type Mail, type Meeting, utcIso } from "../src/mail/source.ts";
+import {
+  InboxError,
+  type Mail,
+  type MailChanges,
+  type Meeting,
+  utcIso,
+} from "../src/mail/source.ts";
 import { inboxCommand } from "../src/server/commands/inbox.ts";
 import { type Json, readJson } from "../src/std/compat.ts";
 import { homeWith, ScriptedMailSource, temporaryFolder } from "./support/helpers.ts";
@@ -488,7 +494,7 @@ async function aMailboxChangeWaitsForTheFetchInFlightAndKeepsTheOthersMail(): Pr
   class Slow extends ScriptedMailSource {
     readonly entered = Promise.withResolvers<void>();
     readonly release = Promise.withResolvers<void>();
-    override async changes(cursor: string | null): Promise<[Mail[], string]> {
+    override async changes(cursor: string | null): Promise<MailChanges> {
       this.entered.resolve();
       await this.release.promise;
       return super.changes(cursor);

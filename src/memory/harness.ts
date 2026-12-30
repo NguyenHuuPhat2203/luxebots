@@ -21,6 +21,20 @@ export interface Decision {
   reason: string;
 }
 
+export interface PlannedTask {
+  readonly id: string;
+  readonly role: string;
+  readonly files: readonly string[];
+}
+
+export interface ChatAnswer {
+  readonly chat: string;
+  readonly change: number;
+  readonly verdict: Verdict;
+  readonly reason: string;
+  readonly files: readonly string[];
+}
+
 interface AboutEntity {
   readonly entity: string;
   readonly kind: EntityKind;
@@ -62,12 +76,9 @@ export class HarnessMemory {
     });
   }
 
-  recordPlan(
-    featureId: string,
-    tasks: readonly (readonly [string, string, readonly string[]])[],
-  ): void {
+  recordPlan(featureId: string, tasks: readonly PlannedTask[]): void {
     this.store.transaction(() => {
-      for (const [taskId, role, files] of tasks) {
+      for (const { id: taskId, role, files } of tasks) {
         const task: string = entityId("task", `${featureId}/${taskId}`);
         this.store.run(
           "INSERT INTO entity(id, kind, name) VALUES (?, 'task', ?) " +
@@ -142,15 +153,8 @@ export class HarnessMemory {
     return about;
   }
 
-  chatAnswered(
-    chat: string,
-    change: number,
-    approved: boolean,
-    reason: string,
-    files: readonly string[],
-  ): void {
+  chatAnswered({ chat, change, verdict, reason, files }: ChatAnswer): void {
     const why: string = reason.trim();
-    const verdict: Verdict = approved ? "approved" : "rejected";
     this.store.transaction(() => {
       this.facts.countAnswer(entityId("chat", chat), verdict);
       if (why === "") return;

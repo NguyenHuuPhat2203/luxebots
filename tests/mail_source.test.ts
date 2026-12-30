@@ -12,7 +12,7 @@ const answering = (...pages: object[]): OutlookSource =>
   new OutlookSource(async () => pages.shift() as Record<string, unknown>);
 
 test("test_a_mail_missing_what_graph_may_leave_out_is_read_with_plain_fallbacks_and_a_fetch_without_a_link_is_an_error", async () => {
-  const [mails, cursor] = await answering({
+  const { mails, cursor } = await answering({
     value: [
       { id: "1", receivedDateTime: RECEIVED_AT, from: { emailAddress: { address: "o@x" } } },
       { id: "2", receivedDateTime: RECEIVED_AT, "@removed": { reason: "deleted" } },
@@ -69,7 +69,7 @@ test("test_a_conversation_a_meeting_and_the_mock_mailbox_read_without_their_opti
   const mail = { thread: "t", subject: "S", sender: "A <a@x>", received: RECEIVED_AT, body: "b" };
   writeFileSync(path.join(folder, "a.json"), JSON.stringify(mail), "utf-8");
   const mock = new MockSource(folder);
-  const [mails] = await mock.changes(null);
+  const { mails } = await mock.changes(null);
   assert.deepEqual(mails, [{ id: "a", ...mail, recipients: "" }]);
   assert.deepEqual(await mock.thread("t"), []);
   assert.deepEqual(await mock.events(new Date(RECEIVED_AT), new Date(RECEIVED_AT)), []);

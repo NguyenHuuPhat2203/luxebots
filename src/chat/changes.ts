@@ -31,13 +31,13 @@ export interface ChangeSlipSink {
 }
 
 export interface ChangeMemory {
-  chatAnswered(
-    chat: string,
-    change: number,
-    approved: boolean,
-    reason: string,
-    files: readonly string[],
-  ): void;
+  chatAnswered(answer: {
+    chat: string;
+    change: number;
+    verdict: "approved" | "rejected";
+    reason: string;
+    files: readonly string[];
+  }): void;
 }
 
 export interface Places {
@@ -293,13 +293,13 @@ export class Changes {
   answer(chat: string, key: string, approved: boolean, reason: string): ChangeOutcome | null {
     const change = this.open.get(chat);
     if (change === undefined || !change.isAsked || key !== changeKey(change.record.id)) return null;
-    this.memory?.chatAnswered(
+    this.memory?.chatAnswered({
       chat,
-      change.record.id,
-      approved,
-      reason.trim(),
-      change.record.files.map((changed) => changed.file),
-    );
+      change: change.record.id,
+      verdict: approved ? "approved" : "rejected",
+      reason: reason.trim(),
+      files: change.record.files.map((changed) => changed.file),
+    });
     return approved ? this.approve(change, reason) : this.reject(change, reason);
   }
 

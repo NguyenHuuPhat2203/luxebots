@@ -108,7 +108,7 @@ async function terminal(background: boolean): Promise<{ repo: string; changes: C
     [{ function: { name: "run_in_terminal", parameters: {} } }],
     "mcp",
   );
-  const server = sdkServer(kit?.functions ?? [], null, changes.shellWatch("vscode:1"));
+  const server = sdkServer(kit?.functions ?? [], { watch: changes.shellWatch("vscode:1") });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "1" });
   await Promise.all([server.instance.connect(serverSide), client.connect(clientSide)]);
@@ -534,7 +534,7 @@ test("test_a_command_of_the_editors_terminal_is_in_the_change_like_bash", async 
         throw new Error("the editor is gone");
       },
     });
-    const server = sdkServer([term], null, changes.shellWatch("vscode:1"));
+    const server = sdkServer([term], { watch: changes.shellWatch("vscode:1") });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "t", version: "1" });
     await Promise.all([server.instance.connect(serverSide), client.connect(clientSide)]);

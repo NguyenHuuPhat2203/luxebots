@@ -99,11 +99,6 @@ export class HumanMemory {
     if (top.length > 0) lines.push(`most current facts: ${top.join(", ")}`);
     const held: string[] = this.unownedRequests();
     if (held.length > 0) lines.push(`waiting: ${held.join("; ")}`);
-    lines.push(
-      "/memory <file|feature id|topic|#id> shows one · /memory forget <id> [why] · " +
-        "/memory keep <id> · /memory apply <n> (a clean-up the memory routine proposed) · " +
-        "/memory export (an Obsidian vault)",
-    );
     return lines.join("\n");
   }
 

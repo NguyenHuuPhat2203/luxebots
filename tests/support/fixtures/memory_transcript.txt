@@ -61,7 +61,6 @@ Memory (kept if you approve):
 ## overview
 memory: 10 current facts (project 2, reference 3, decision 5), 0 changed since written, 3 waiting for a human
 most current facts: src/api.py (5), aaaaaaaa (2), vendor API (2), bbbbbbbb (1), CLAUDE.md (1)
-/memory <file|feature id|topic|#id> shows one · /memory forget <id> [why] · /memory keep <id> · /memory apply <n> (a clean-up the memory routine proposed) · /memory export (an Obsidian vault)
 ## show #1
 #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired · briefed 2 · passed 0 · rejected 0
 about:
@@ -106,7 +105,6 @@ nothing called nope in the memory
 ## overview stale
 memory: 10 current facts (project 2, reference 3, decision 5), 2 changed since written, 3 waiting for a human
 most current facts: src/api.py (5), aaaaaaaa (2), vendor API (2), bbbbbbbb (1), CLAUDE.md (1)
-/memory <file|feature id|topic|#id> shows one · /memory forget <id> [why] · /memory keep <id> · /memory apply <n> (a clean-up the memory routine proposed) · /memory export (an Obsidian vault)
 ## recall stale
 #1 decision: change gate (task api): rejected: do not call the API in the loop · about aaaaaaaa, aaaaaaaa/api, src/api.py · human, DATE · decided · waiting to be retired
 #4 project: LIMIT is 10 · about src/api.py:1 · developer in chat, DATE · read · src/api.py changed since: check it before relying on it

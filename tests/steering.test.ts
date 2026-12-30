@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { IT } from "../src/agents/roster.ts";
+import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import type { BrainResult } from "../src/core/domain.ts";
 import {
@@ -18,7 +18,7 @@ import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT } from "./support/writer.ts";
 
 const ROUTE: Readonly<Record<string, string | boolean>> = {
-  department: IT,
+  department: IT_DEPARTMENT,
   model: "sonnet",
   effort: "low",
   flow: "none",

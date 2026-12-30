@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { IT } from "../src/agents/roster.ts";
+import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import {
   type Approval,
@@ -26,7 +26,7 @@ import { freshHome } from "./support/lobby_kit.ts";
 import { CHAT } from "./support/writer.ts";
 
 const ROUTE: Record<string, string | boolean> = {
-  department: IT,
+  department: IT_DEPARTMENT,
   model: "sonnet",
   effort: "low",
   flow: "none",

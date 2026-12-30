@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { IT } from "../src/agents/roster.ts";
+import { IT_DEPARTMENT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
@@ -16,7 +16,7 @@ import { PASSING_CHECKS_TOML } from "./support/writer.ts";
 
 const CHAT = "discord:77";
 const ROUTE: Record<string, string | boolean> = {
-  department: IT,
+  department: IT_DEPARTMENT,
   model: "opus",
   effort: "high",
   flow: "none",
