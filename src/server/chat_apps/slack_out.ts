@@ -1,257 +1,278 @@
-/** What Slack's bridge says out: messages and edits in a chat's channel or thread, and a running turn's live message (a native stream, else a message edited in place). */
 import { SlackError, type WebApi } from "../../integrations/slack_bot.ts";
 import { errorText, isOSError, type Json } from "../../std/compat.ts";
-import { trim } from "./bounded.ts";
-import { LiveMessage } from "./live_message.ts";
+import { dropOldest } from "./bounded.ts";
+import { LiveMessage, type LiveMessagePort, LiveMessages, STOP_BUTTON_ID } from "./live_message.ts";
 
-const STREAM_MAX_MS = 9 * 60 * 1000; // close native streams before Slack's 10-minute cap
-const STREAM_PERMANENT = new Set(["unknown_method", "missing_scope", "not_allowed_token_type"]);
-
-export const text = (t: string) => ({ type: "plain_text", text: t });
-/** Slack's special mentions (`<!channel>`, `<!here>`, `<!everyone>`, `<!subteam^…>`) written out, so a reply cannot ping a channel. */
-export const plain = (t: string) => t.replaceAll("<!", "&lt;!");
-const STOP = [
-  { type: "actions", elements: [{ type: "button", text: text("Stop"), action_id: "stop" }] },
+const STREAM_MAX_MS = 9 * 60 * 1000;
+const STREAM_PERMANENT: readonly string[] = [
+  "unknown_method",
+  "missing_scope",
+  "not_allowed_token_type",
 ];
 
-/** The message a running turn is shown in, and whether it uses native streaming. */
-class Live extends LiveMessage {
-  readonly ts: string;
-  stream: boolean;
-  readonly startedAt: number;
-  stop?: string; // a stream's Stop button, a message of its own (a stream's message takes no blocks): its ts
+export interface PlainText {
+  readonly type: "plain_text";
+  readonly text: string;
+}
 
-  constructor(ts: string, text: string, now: number, stream: boolean) {
+export function plainText(text: string): PlainText {
+  return { type: "plain_text", text };
+}
+
+export function withoutChannelPings(text: string): string {
+  return text.replaceAll("<!", "&lt;!");
+}
+
+const STOP_BLOCKS: Json[] = [
+  {
+    type: "actions",
+    elements: [{ type: "button", text: plainText("Stop"), action_id: STOP_BUTTON_ID }],
+  },
+];
+
+class LiveSlackMessage extends LiveMessage {
+  readonly messageTs: string;
+  isStream: boolean;
+  readonly startedAt: number;
+  stopTs?: string;
+
+  constructor(messageTs: string, text: string, now: number, isStream: boolean) {
     super(text, now);
-    this.ts = ts;
-    this.stream = stream;
+    this.messageTs = messageTs;
+    this.isStream = isStream;
     this.startedAt = now;
   }
 }
 
-/** What `SlackOut` needs of the bridge it speaks for. */
+export interface SlackTarget {
+  readonly channel: string;
+  readonly thread_ts?: string;
+}
+
 export interface SlackOutHost {
-  /** `slack:`, the chats' prefix */
   readonly prefix: string;
   api(): WebApi;
   clock(): number;
-  /** the workspace team id, once known ("" when it cannot be found: a stream then goes without a recipient) */
   team(): Promise<string>;
   fail(kind: "send", text: string): void;
 }
 
-export class SlackOut {
+export class SlackOut implements LiveMessagePort<LiveSlackMessage> {
   private readonly host: SlackOutHost;
-  private readonly lives = new Map<string, Live>();
-  private readonly lastSpeaker = new Map<string, string>(); // chat -> last user who spoke (for stream recipient)
-  private streamSupported = true; // cleared when Slack permanently refuses `chat.startStream`
+  private readonly messages: LiveMessages<LiveSlackMessage> = new LiveMessages(this);
+  private readonly lastSpeaker = new Map<string, string>();
+  private isStreamSupported = true;
 
   constructor(host: SlackOutHost) {
     this.host = host;
   }
 
-  /** A new bot, or none: nothing that was shown is live any more. */
   reset(): void {
-    this.lives.clear();
+    this.messages.reset();
     this.lastSpeaker.clear();
-    this.streamSupported = true;
+    this.isStreamSupported = true;
   }
 
-  /** `user` spoke last in `chat`: a stream is shown to them. */
   spoke(chat: string, user: string): void {
-    this.lastSpeaker.delete(chat); // the newest speaker last, so the oldest go first when `MAX_CACHE` is passed
+    this.lastSpeaker.delete(chat);
     this.lastSpeaker.set(chat, user);
-    trim(this.lastSpeaker);
+    dropOldest(this.lastSpeaker);
   }
 
-  /** Splits `slack:<channel>` or `slack:<channel>:<thread_ts>` into target channel and optional thread_ts. */
-  targetOf(chat: string): { channel: string; thread_ts?: string } {
-    const rest = chat.slice(this.host.prefix.length);
-    const i = rest.indexOf(":");
-    return i < 0 ? { channel: rest } : { channel: rest.slice(0, i), thread_ts: rest.slice(i + 1) };
+  clock(): number {
+    return this.host.clock();
   }
 
-  /** `said` as a markdown block (and as the notification text), with `more` blocks after it. */
-  private blocks(said: string, more: Json[] = []): { text: string; blocks: Json[] } {
-    const safe = plain(said);
+  fail(kind: "send", text: string): void {
+    this.host.fail(kind, text);
+  }
+
+  targetOf(chat: string): SlackTarget {
+    const rest: string = chat.slice(this.host.prefix.length);
+    const colon: number = rest.indexOf(":");
+    return colon < 0
+      ? { channel: rest }
+      : { channel: rest.slice(0, colon), thread_ts: rest.slice(colon + 1) };
+  }
+
+  private blocks(text: string, more: Json[] = []): { text: string; blocks: Json[] } {
+    const safe: string = withoutChannelPings(text);
     return { text: safe, blocks: [{ type: "markdown", text: safe }, ...more] };
   }
 
-  async post(chat: string, said: string, more?: Json[]): Promise<{ ts: string }> {
+  async post(chat: string, text: string, more?: Json[]): Promise<{ ts: string }> {
     const { channel, thread_ts } = this.targetOf(chat);
     return (await this.host.api().call("chat.postMessage", {
       channel,
       ...(thread_ts ? { thread_ts } : {}),
-      ...this.blocks(said, more),
+      ...this.blocks(text, more),
       unfurl_links: false,
       unfurl_media: false,
     })) as { ts: string };
   }
 
-  edit(channel: string, ts: string, said: string, more: Json[]): Promise<Json> {
-    return this.host.api().call("chat.update", { channel, ts, ...this.blocks(said, more) });
+  edit(channel: string, messageTs: string, text: string, more: Json[]): Promise<Json> {
+    return this.host
+      .api()
+      .call("chat.update", { channel, ts: messageTs, ...this.blocks(text, more) });
   }
 
-  /** A message only `user` sees. */
-  ephemeral(channel: string, user: string, said: string, threadTs?: string): Promise<Json> {
+  ephemeral(channel: string, user: string, text: string, threadTs?: string): Promise<Json> {
     return this.host.api().call("chat.postEphemeral", {
       channel,
       user,
-      text: said,
+      text,
       ...(threadTs ? { thread_ts: threadTs } : {}),
     });
   }
 
-  /**
-   * Starts a Slack native stream (`chat.startStream`) for `chat` if supported; returns null when
-   * streaming is unavailable or rejected so the caller falls back to `chat.postMessage` + `chat.update`.
-   * Only a thread streams (a DM has no `thread_ts`, which Slack requires), and a streamed turn gets
-   * its own Stop message in the thread.
-   */
-  private async tryStartStream(chat: string, tail: string, now: number): Promise<Live | null> {
-    const { channel, thread_ts } = this.targetOf(chat);
-    if (!(this.streamSupported && thread_ts)) return null;
-    const params: Json = { channel, thread_ts, markdown_text: tail };
-    const recipient = this.lastSpeaker.get(chat);
-    if (recipient) {
-      const team = await this.host.team();
-      if (team) {
-        params.recipient_user_id = recipient;
-        params.recipient_team_id = team;
+  finish(chat: string, text: string): Promise<void> {
+    return this.messages.finish(chat, withoutChannelPings(text));
+  }
+
+  show(chat: string, tail: string, isRunning: boolean): Promise<void> {
+    return this.messages.show(chat, withoutChannelPings(tail), isRunning);
+  }
+
+  async openLive(chat: string, tail: string, now: number): Promise<LiveSlackMessage> {
+    const streamed: LiveSlackMessage | null = await this.tryStartStream(chat, tail, now);
+    if (streamed !== null) return streamed;
+    const message: { ts: string } = await this.post(chat, tail, STOP_BLOCKS);
+    return new LiveSlackMessage(message.ts, tail, now, false);
+  }
+
+  async updateLive(chat: string, live: LiveSlackMessage, tail: string, now: number): Promise<void> {
+    if (live.isStream && now - live.startedAt >= STREAM_MAX_MS) {
+      await this.switchToEdit(chat, live, tail, now);
+    } else if (live.isEditDue(tail, now)) {
+      await this.extend(chat, live, tail, now);
+    }
+  }
+
+  private async extend(
+    chat: string,
+    live: LiveSlackMessage,
+    tail: string,
+    now: number,
+  ): Promise<void> {
+    const { channel } = this.targetOf(chat);
+    if (!live.isStream) {
+      await this.edit(channel, live.messageTs, tail, STOP_BLOCKS);
+    } else if (tail.startsWith(live.text)) {
+      await this.host.api().call("chat.appendStream", {
+        channel,
+        ts: live.messageTs,
+        markdown_text: tail.slice(live.text.length),
+      });
+    } else {
+      await this.switchToEdit(chat, live, tail, now);
+      return;
+    }
+    live.markSent(tail, now);
+  }
+
+  private async switchToEdit(
+    chat: string,
+    live: LiveSlackMessage,
+    tail: string,
+    now: number,
+  ): Promise<void> {
+    await this.stopStream(chat, live);
+    live.isStream = false;
+    await this.edit(this.targetOf(chat).channel, live.messageTs, tail, STOP_BLOCKS);
+    live.markSent(tail, now);
+  }
+
+  async finishLive(chat: string, live: LiveSlackMessage, text: string): Promise<void> {
+    if (live.isStream) {
+      if (text.startsWith(live.text)) {
+        await this.stopStream(chat, live, text.slice(live.text.length));
+        return;
       }
+      await this.stopStream(chat, live);
     }
-    let res: { ts?: string };
+    await this.edit(this.targetOf(chat).channel, live.messageTs, text, []);
+  }
+
+  async closeLive(chat: string, live: LiveSlackMessage): Promise<void> {
+    if (live.isStream) await this.stopStream(chat, live);
+    else await this.edit(this.targetOf(chat).channel, live.messageTs, live.text, []);
+  }
+
+  private async tryStartStream(
+    chat: string,
+    tail: string,
+    now: number,
+  ): Promise<LiveSlackMessage | null> {
+    const { channel, thread_ts } = this.targetOf(chat);
+    if (!(this.isStreamSupported && thread_ts)) return null;
+    const params: Json = { channel, thread_ts, markdown_text: tail };
+    await this.addRecipient(chat, params);
+    const messageTs: string | null = await this.startStream(params);
+    if (messageTs === null) return null;
+    const live = new LiveSlackMessage(messageTs, tail, now, true);
     try {
-      res = (await this.host.api().call("chat.startStream", params)) as typeof res;
-    } catch (e) {
-      if (!isOSError(e)) throw e;
-      if (e instanceof SlackError && STREAM_PERMANENT.has(e.code)) this.streamSupported = false;
-      return null;
-    }
-    if (typeof res.ts !== "string" || res.ts === "") return null;
-    const live = new Live(res.ts, tail, now, true);
-    try {
-      live.stop = (await this.post(chat, "Working…", STOP)).ts;
-    } catch (e) {
-      if (!isOSError(e)) throw e;
-      this.host.fail("send", errorText(e)); // the stream runs without its button
+      live.stopTs = (await this.post(chat, "Working…", STOP_BLOCKS)).ts;
+    } catch (error) {
+      if (!isOSError(error)) throw error;
+      this.host.fail("send", errorText(error));
     }
     return live;
   }
 
-  /** Closes an active native stream, appending `rest` if any, and takes its Stop message off. */
-  private async stopStream(chat: string, live: Live, rest = ""): Promise<void> {
+  private async addRecipient(chat: string, params: Json): Promise<void> {
+    const recipient: string | undefined = this.lastSpeaker.get(chat);
+    if (!recipient) return;
+    const team: string = await this.host.team();
+    if (!team) return;
+    params.recipient_user_id = recipient;
+    params.recipient_team_id = team;
+  }
+
+  private async startStream(params: Json): Promise<string | null> {
+    try {
+      const reply = (await this.host.api().call("chat.startStream", params)) as { ts?: string };
+      return typeof reply.ts === "string" && reply.ts !== "" ? reply.ts : null;
+    } catch (error) {
+      if (!isOSError(error)) throw error;
+      if (error instanceof SlackError && STREAM_PERMANENT.includes(error.code)) {
+        this.isStreamSupported = false;
+      }
+      return null;
+    }
+  }
+
+  private async stopStream(chat: string, live: LiveSlackMessage, rest = ""): Promise<void> {
     const { channel } = this.targetOf(chat);
     try {
       await this.host.api().call("chat.stopStream", {
         channel,
-        ts: live.ts,
+        ts: live.messageTs,
         ...(rest ? { markdown_text: rest } : {}),
       });
     } finally {
-      await this.dropStop(chat, live);
+      await this.dropStopMessage(chat, live);
     }
   }
 
-  /** The Stop message of a stream that ended: deleted, or its button taken off when Slack will not delete it. */
-  private async dropStop(chat: string, live: Live): Promise<void> {
-    const ts = live.stop;
-    if (ts === undefined) return;
-    live.stop = undefined;
+  private async dropStopMessage(chat: string, live: LiveSlackMessage): Promise<void> {
+    const messageTs: string | undefined = live.stopTs;
+    if (messageTs === undefined) return;
+    live.stopTs = undefined;
     const { channel } = this.targetOf(chat);
     try {
-      await this.host.api().call("chat.delete", { channel, ts });
-    } catch (e) {
-      if (!isOSError(e)) throw e;
-      try {
-        await this.edit(channel, ts, "Finished.", []);
-      } catch (again) {
-        if (!isOSError(again)) throw again;
-      }
+      await this.host.api().call("chat.delete", { channel, ts: messageTs });
+    } catch (error) {
+      if (!isOSError(error)) throw error;
+      await this.tryRetireStopButton(channel, messageTs);
     }
   }
 
-  /** The text finalizes the live message (closing the stream or editing without the Stop button). */
-  async finish(chat: string, raw: string): Promise<void> {
-    const said = plain(raw);
-    const live = this.lives.get(chat);
-    this.lives.delete(chat);
-    if (live !== undefined) {
-      const { channel } = this.targetOf(chat);
-      try {
-        if (live.stream) {
-          if (said.startsWith(live.text)) {
-            await this.stopStream(chat, live, said.slice(live.text.length));
-            return;
-          }
-          await this.stopStream(chat, live);
-          await this.edit(channel, live.ts, said, []);
-          return;
-        }
-        await this.edit(channel, live.ts, said, []);
-        return;
-      } catch (e) {
-        if (!isOSError(e)) throw e;
-        // the live message is gone: post a fresh one
-      }
-    }
-    await this.post(chat, said);
-  }
-
-  /** What a running turn shows while it is written: `raw` is its unfinished tail; `running` false: it ended. */
-  async show(chat: string, raw: string, running: boolean): Promise<void> {
-    const tail = plain(raw);
-    const live = this.lives.get(chat);
-    const now = this.host.clock();
-    const { channel } = this.targetOf(chat);
+  private async tryRetireStopButton(channel: string, messageTs: string): Promise<void> {
     try {
-      if (running && tail !== "") {
-        if (live === undefined) {
-          const streamed = await this.tryStartStream(chat, tail, now);
-          if (streamed !== null) {
-            this.lives.set(chat, streamed);
-          } else {
-            const m = await this.post(chat, tail, STOP);
-            this.lives.set(chat, new Live(m.ts, tail, now, false));
-          }
-        } else if (live.stream) {
-          if (now - live.startedAt >= STREAM_MAX_MS) {
-            // close before Slack's 10-minute stream cap and continue updating the same message (no duplicate)
-            await this.stopStream(chat, live);
-            live.stream = false;
-            await this.edit(channel, live.ts, tail, STOP);
-            live.sent(tail, now);
-          } else if (live.due(tail, now)) {
-            if (tail.startsWith(live.text)) {
-              const delta = tail.slice(live.text.length);
-              await this.host.api().call("chat.appendStream", {
-                channel,
-                ts: live.ts,
-                markdown_text: delta,
-              });
-              live.sent(tail, now);
-            } else {
-              // text shifted (e.g. a link was rewritten): close stream and switch to edit
-              await this.stopStream(chat, live);
-              live.stream = false;
-              await this.edit(channel, live.ts, tail, STOP);
-              live.sent(tail, now);
-            }
-          }
-        } else if (live.due(tail, now)) {
-          await this.edit(channel, live.ts, tail, STOP);
-          live.sent(tail, now);
-        }
-      } else if (live !== undefined) {
-        // nothing left to show (the turn ended, or a slip is next): close the live message as it stands
-        this.lives.delete(chat);
-        if (live.stream) await this.stopStream(chat, live);
-        else await this.edit(channel, live.ts, live.text, []);
-      }
-    } catch (e) {
-      // a preview: the messages themselves come later
-      if (!isOSError(e)) throw e;
-      this.host.fail("send", errorText(e));
+      await this.edit(channel, messageTs, "Finished.", []);
+    } catch (error) {
+      if (!isOSError(error)) throw error;
     }
   }
 }

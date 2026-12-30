@@ -1,9 +1,8 @@
-/** What a chat app's bridge says to its chats: one outbox for each, filled by a follower of every project's channel and sent once a second. */
 import { randomBytes } from "node:crypto";
 import type { ChannelMessage, SlipMessage } from "../../core/wire.ts";
 import { INBOX_CHAT } from "../../mail/inbox.ts";
 import { ROUTINES_CHAT } from "../../reports/routines.ts";
-import { type Handle, isAbort, sleep } from "../../std/aio.ts";
+import { type Handle, isAbort, type Queue, sleep } from "../../std/aio.ts";
 import { errorText } from "../../std/compat.ts";
 import { Lines, SLIP, slipText } from "../lines.ts";
 import type { Project } from "../project.ts";
@@ -11,255 +10,276 @@ import { chatOf, listSlips } from "../slips.ts";
 import type { SavedSlip } from "./bot_file.ts";
 import type { SlipBook } from "./slip_book.ts";
 
-/** One chat's outbox, sent once a second. */
 export interface ChatOutbox {
   lines: Lines;
   text: string;
-  turn: Handle<void> | null; // its lobby turn, while one runs
-  live: boolean; // its developer is writing (a turn a command started too)
+  turn: Handle<void> | null;
+  live: boolean;
   slips: [Project, SlipMessage][];
 }
 
-/** How often every chat's outbox is sent. */
-const FLUSH_EVERY_MS = 1000;
+export interface TailPreview {
+  readonly tail: string;
+  readonly isRunning: boolean;
+  readonly isSlipNext: boolean;
+}
 
-// A fenced or inline code span (left alone), or a markdown link `[label](url "title")`; the url may hold one level of parentheses.
+const FLUSH_INTERVAL_MS = 1000;
+export const OUTBOX_IDLE_MS = 10 * 60 * 1000;
+const SLIP_KEY_BYTES = 4;
+
 const CODE_OR_LINK =
   /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]*`)|\[([^[\]]*)\]\(\s*((?:[^\s()]|\([^\s()]*\))+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
 
-/**
- * `text` with each markdown link `[label](url)` whose label is not the URL itself written `label
- * (url)`: Discord and Slack render a masked link as its label alone, which can hide where it goes.
- * Code is left alone; a link still being streamed (no closing `)`) is left until it is whole;
- * text already rewritten comes out as it went in.
- */
-export function plainLinks(text: string): string {
-  let out = text;
-  for (let before = ""; before !== out; ) {
-    before = out;
-    out = before.replace(CODE_OR_LINK, (all, code?: string, label?: string, url?: string) => {
-      if (code !== undefined) return code;
-      const l = (label as string).trim();
-      return l === url ? all : l ? `${l} (${url})` : (url as string);
-    });
-  }
-  return out;
+function writtenLink(whole: string, label: string, url: string): string {
+  const name: string = label.trim();
+  if (name === url) return whole;
+  return name ? `${name} (${url})` : url;
 }
 
-/** What the outbox asks of the bridge to route a project's messages: whose they are, and when they may go. */
+export function plainLinks(text: string): string {
+  let rewritten: string = text;
+  for (let before = ""; before !== rewritten; ) {
+    before = rewritten;
+    rewritten = before.replace(
+      CODE_OR_LINK,
+      (whole: string, code?: string, label?: string, url?: string): string =>
+        code ?? writtenLink(whole, label ?? "", url ?? ""),
+    );
+  }
+  return rewritten;
+}
+
 export interface OutboxRouting {
-  /** `telegram:`, the chats' prefix */
   readonly prefix: string;
   readonly book: SlipBook;
   projects(): Iterable<Project>;
-  /** whether the inbox digest and the routines' reports go to the owner's chat now */
   reporting(): boolean;
-  /** the owner's chat, which reports go to; null: no owner */
   reportChat(): Promise<string | null>;
-  /** whether the bot may send now (connected and on) */
+  connected(): boolean;
   sending(): boolean;
-  /** whether `chat` may hear what project `p` says: on a company server, the DM of the user it belongs to */
-  mine(chat: string, p: Project): boolean;
-  /** the slip `key` of `channel` is over: a Reject reason waiting for it goes nowhere */
-  decided(chat: string, p: Project, channel: string, key: string): void;
+  mine(chat: string, project: Project): boolean;
+  decided(chat: string, project: Project, channel: string, key: string): void;
 }
 
-/** What the outbox asks of the bridge to put a message out: the transport's hooks. */
 export interface OutboxSending {
   fail(kind: "pump" | "send", text: string): void;
   split(text: string): string[];
   sendText(chat: string, text: string): Promise<void>;
-  writing(chat: string, slipNext: boolean, tail: string, running: boolean): Promise<void>;
+  writing(chat: string, preview: TailPreview): Promise<void>;
   sendSlip(chat: string, parts: string[], key: string, ask: SlipMessage): Promise<void>;
   slipMeta(key: string): SavedSlip["posted"];
 }
 
 export class Outbox {
-  private readonly route: OutboxRouting;
-  private readonly send: OutboxSending;
-  private readonly outs = new Map<string, ChatOutbox>();
-  private readonly pumps = new Map<Project, AbortController>(); // a project -> its follower
+  private readonly routing: OutboxRouting;
+  private readonly sending: OutboxSending;
+  private readonly now: () => number;
+  private readonly outboxes = new Map<string, ChatOutbox>();
+  private readonly lastUsedAt = new WeakMap<ChatOutbox, number>();
+  private readonly followers = new Map<Project, AbortController>();
 
-  constructor(route: OutboxRouting, send: OutboxSending) {
-    this.route = route;
-    this.send = send;
+  constructor(
+    routing: OutboxRouting,
+    sending: OutboxSending,
+    now: () => number = (): number => Date.now(),
+  ) {
+    this.routing = routing;
+    this.sending = sending;
+    this.now = now;
   }
 
-  /** The chat's outbox, if it has one. */
   get(chat: string): ChatOutbox | undefined {
-    return this.outs.get(chat);
+    return this.outboxes.get(chat);
   }
 
-  /** Every chat's outbox. */
   all(): [string, ChatOutbox][] {
-    return [...this.outs];
+    return [...this.outboxes];
   }
 
-  /** True while the chat's turn runs. */
   running(chat: string): boolean {
-    return this.outs.get(chat)?.turn?.done === false;
+    return this.outboxes.get(chat)?.turn?.done === false;
   }
 
-  /** Cancel the chat's running turn; false when none runs. */
   stopTurn(chat: string): boolean {
-    const turn = this.outs.get(chat)?.turn;
+    const turn: Handle<void> | null | undefined = this.outboxes.get(chat)?.turn;
     if (!turn || turn.done) return false;
     turn.abort();
     return true;
   }
 
-  /** The chat's outbox, made when it has none. */
   out(chat: string, root?: string): ChatOutbox {
-    let out = this.outs.get(chat);
-    if (out === undefined) {
-      out = {
+    let outbox: ChatOutbox | undefined = this.outboxes.get(chat);
+    if (outbox === undefined) {
+      outbox = {
         lines: new Lines(new Set(), { chat, box: true }),
         text: "",
         turn: null,
         live: false,
         slips: [],
       };
-      this.outs.set(chat, out);
+      this.outboxes.set(chat, outbox);
     }
-    if (root !== undefined) out.lines.inRepo(root); // the project in view now (`/repo` switches it)
-    return out;
+    this.lastUsedAt.set(outbox, this.now());
+    if (root !== undefined) outbox.lines.inRepo(root);
+    return outbox;
   }
 
-  /** A follower for every project built since the last look. */
   startPumps(): void {
-    for (const p of this.route.projects()) {
-      if (!this.pumps.has(p)) {
-        const c = new AbortController();
-        this.pumps.set(p, c);
-        this.pump(p, c.signal).catch((e) => {
-          this.send.fail("pump", errorText(e));
-        });
-      }
+    for (const project of this.routing.projects()) {
+      if (this.followers.has(project)) continue;
+      const follower = new AbortController();
+      this.followers.set(project, follower);
+      this.follow(project, follower.signal).catch((error: unknown) => {
+        this.sending.fail("pump", errorText(error));
+      });
     }
   }
 
-  /** The followers stop. */
   stopPumps(): void {
-    for (const c of this.pumps.values()) c.abort();
-    this.pumps.clear();
+    for (const follower of this.followers.values()) follower.abort();
+    this.followers.clear();
   }
 
-  private async pump(p: Project, signal: AbortSignal): Promise<void> {
-    const q = p.channels.subscribe();
+  private async follow(project: Project, signal: AbortSignal): Promise<void> {
+    const queue: Queue<ChannelMessage> = project.channels.subscribe();
     try {
-      // what waits already: rebind any slip already posted before a restart (no duplicate), and send the rest
-      const waiting = listSlips(p);
-      const rebound = this.route.book.rebind(p, waiting);
-      for (const ask of waiting) {
-        if (!rebound.has(ask)) await this.take(p, ask);
-      }
+      await this.routeWaitingSlips(project);
       while (true) {
-        const msg = await q.get(signal);
+        const message: ChannelMessage = await queue.get(signal);
         try {
-          await this.take(p, msg);
-        } catch (e) {
-          // one odd message must not stop the rest
-          this.send.fail("pump", errorText(e));
+          await this.route(project, message);
+        } catch (error) {
+          this.sending.fail("pump", errorText(error));
         }
       }
-    } catch (e) {
-      if (!isAbort(e)) throw e;
+    } catch (error) {
+      if (!isAbort(error)) throw error;
     } finally {
-      p.channels.unsubscribe(q);
+      project.channels.unsubscribe(queue);
     }
   }
 
-  /** `msg` into the outbox of the chat it belongs to, if any. */
-  private take(p: Project, msg: ChannelMessage): Promise<void> | void {
-    const fid = msg.channel ?? "";
-    if (fid === INBOX_CHAT || fid === ROUTINES_CHAT) {
-      if (msg.type === "notify" && this.route.reporting()) return this.report(`\n${msg.text}\n`);
+  private async routeWaitingSlips(project: Project): Promise<void> {
+    const waiting: SlipMessage[] = listSlips(project);
+    const rebound: Set<SlipMessage> = this.routing.book.rebind(project, waiting);
+    for (const ask of waiting) {
+      if (!rebound.has(ask)) await this.route(project, ask);
+    }
+  }
+
+  private async route(project: Project, message: ChannelMessage): Promise<void> {
+    const channel: string = message.channel ?? "";
+    if (channel === INBOX_CHAT || channel === ROUTINES_CHAT) {
+      if (message.type === "notify" && this.routing.reporting()) {
+        await this.report(`\n${message.text}\n`);
+      }
       return;
     }
-    const chat = chatOf(p, fid);
-    if (!chat.startsWith(this.route.prefix)) return;
-    if (!this.route.mine(chat, p)) return;
-    const out = this.out(chat, p.repo);
-    const own = msg.type === "trace" && (msg.parent ?? null) === null ? msg.kind : null;
-    if (fid !== chat) {
-      out.lines.watch(fid);
-    } else if (own === "delta") {
-      out.live = true;
-    } else if (own === "result" || msg.type === "notify") {
-      out.live = false;
+    const chat: string = chatOf(project, channel);
+    if (!chat.startsWith(this.routing.prefix) || !this.routing.mine(chat, project)) return;
+    const outbox: ChatOutbox = this.out(chat, project.repo);
+    if (channel !== chat) outbox.lines.watch(channel);
+    else this.trackDeveloper(outbox, message);
+    this.append(outbox, message);
+    if (message.type === "decision") {
+      this.withdrawSlips(outbox, channel, message.key);
+      this.routing.book.decided(project, channel, message.key);
+      this.routing.decided(chat, project, channel, message.key);
     }
-    const asks = out.lines.asks.length;
-    const line = out.lines.call(msg);
-    if (line && out.lines.asks.length === asks) out.text += line; // a slip goes out on its own
-    if (msg.type === "decision") {
-      // answered elsewhere, or withdrawn (a new turn): the buttons of a slip already sent must not answer
-      // what the lobby may put up again under the same key, and a Reject reason waiting for it goes nowhere
-      out.slips = out.slips.filter(([, a]) => !(a.channel === fid && a.key === msg.key));
-      this.route.book.decided(p, fid, msg.key);
-      this.route.decided(chat, p, fid, msg.key);
-    }
-    for (const ask of out.lines.takeAsks()) {
-      // a slip put up again replaces the one still waiting to go out
-      out.slips = out.slips.filter(([, a]) => a.channel !== ask.channel || a.key !== ask.key);
-      out.slips.push([p, ask]);
+    this.queueSlips(outbox, project);
+  }
+
+  private trackDeveloper(outbox: ChatOutbox, message: ChannelMessage): void {
+    const ownTraceKind: string | null =
+      message.type === "trace" && (message.parent ?? null) === null ? message.kind : null;
+    if (ownTraceKind === "delta") outbox.live = true;
+    else if (ownTraceKind === "result" || message.type === "notify") outbox.live = false;
+  }
+
+  private append(outbox: ChatOutbox, message: ChannelMessage): void {
+    const asksBefore: number = outbox.lines.asks.length;
+    const line: string | null = outbox.lines.call(message);
+    if (line && outbox.lines.asks.length === asksBefore) outbox.text += line;
+  }
+
+  private withdrawSlips(outbox: ChatOutbox, channel: string, key: string): void {
+    outbox.slips = outbox.slips.filter(([, ask]) => !(ask.channel === channel && ask.key === key));
+  }
+
+  private queueSlips(outbox: ChatOutbox, project: Project): void {
+    for (const ask of outbox.lines.takeAsks()) {
+      this.withdrawSlips(outbox, ask.channel, ask.key);
+      outbox.slips.push([project, ask]);
     }
   }
 
   private async report(text: string): Promise<void> {
-    const chat = await this.route.reportChat();
+    const chat: string | null = await this.routing.reportChat();
     if (chat !== null) this.out(chat).text += text;
   }
 
-  /** Looks for new projects and sends every outbox once a second, until `signal` aborts. */
   async flushing(signal: AbortSignal): Promise<void> {
     try {
       while (true) {
-        this.startPumps(); // every project built since the last tick, connected or not
-        await sleep(FLUSH_EVERY_MS, signal);
-        if (!this.route.sending()) continue;
-        for (const [chat, out] of this.all()) {
-          if (signal.aborted) return;
-          try {
-            await this.flush(chat, out);
-          } catch (e) {
-            // ponytail: dropped, not retried
-            this.send.fail("send", errorText(e));
-            out.text = "";
-            out.slips = [];
-          }
-        }
+        if (this.routing.connected()) this.startPumps();
+        else this.stopPumps();
+        await sleep(FLUSH_INTERVAL_MS, signal);
+        if (this.routing.sending()) await this.flushEvery(signal);
       }
-    } catch (e) {
-      if (!isAbort(e)) throw e;
+    } catch (error) {
+      if (!isAbort(error)) throw error;
     }
   }
 
-  /**
-   * Whole messages out; a running turn's last piece shown by `writing`; then gate slips. Text
-   * that streams in while the whole messages go out waits after that last piece.
-   */
-  async flush(chat: string, out: ChatOutbox): Promise<void> {
-    if (out.turn?.done) {
-      // every line of it is out: none to come
-      out.turn = null;
-      out.live = false;
+  private async flushEvery(signal: AbortSignal): Promise<void> {
+    for (const [chat, outbox] of this.outboxes) {
+      if (signal.aborted) return;
+      try {
+        await this.flush(chat, outbox);
+      } catch (error) {
+        this.sending.fail("send", errorText(error));
+        outbox.text = "";
+        outbox.slips = [];
+      }
+      if (this.isIdle(outbox)) this.outboxes.delete(chat);
     }
-    const running = out.live || out.turn !== null;
-    const taken = out.text;
-    const parts = this.send.split(plainLinks(taken));
-    const tail =
-      running && parts.length > 0 && out.slips.length === 0 ? (parts.pop() as string) : "";
-    for (const part of parts) await this.send.sendText(chat, part);
-    out.text = tail + out.text.slice(taken.length);
-    await this.send.writing(chat, out.slips.length > 0, tail, running);
-    for (let s = out.slips.shift(); s !== undefined; s = out.slips.shift()) {
-      const [p, ask] = s;
-      const key = randomBytes(4).toString("hex");
-      this.route.book.hold(key, p, chat, ask);
-      const slip = slipText(ask);
-      const cut = this.send.split(slip);
-      await this.send.sendSlip(chat, cut.length > 0 ? cut : [slip], key, ask);
-      if (SLIP[ask.kind].kept) this.route.book.save(key, this.send.slipMeta(key));
+  }
+
+  private isIdle(outbox: ChatOutbox): boolean {
+    return (
+      outbox.turn === null &&
+      !outbox.live &&
+      outbox.text === "" &&
+      outbox.slips.length === 0 &&
+      this.now() - (this.lastUsedAt.get(outbox) ?? 0) >= OUTBOX_IDLE_MS
+    );
+  }
+
+  async flush(chat: string, outbox: ChatOutbox): Promise<void> {
+    if (outbox.turn?.done) {
+      outbox.turn = null;
+      outbox.live = false;
+    }
+    const isRunning: boolean = outbox.live || outbox.turn !== null;
+    const taken: string = outbox.text;
+    const parts: string[] = this.sending.split(plainLinks(taken));
+    const tail: string = isRunning && outbox.slips.length === 0 ? (parts.pop() ?? "") : "";
+    for (const part of parts) await this.sending.sendText(chat, part);
+    outbox.text = tail + outbox.text.slice(taken.length);
+    await this.sending.writing(chat, { tail, isRunning, isSlipNext: outbox.slips.length > 0 });
+    await this.sendSlips(chat, outbox);
+  }
+
+  private async sendSlips(chat: string, outbox: ChatOutbox): Promise<void> {
+    for (let next = outbox.slips.shift(); next !== undefined; next = outbox.slips.shift()) {
+      const [project, ask] = next;
+      const key: string = randomBytes(SLIP_KEY_BYTES).toString("hex");
+      this.routing.book.hold(key, { project, chat, ask });
+      const slip: string = slipText(ask);
+      const cut: string[] = this.sending.split(slip);
+      await this.sending.sendSlip(chat, cut.length > 0 ? cut : [slip], key, ask);
+      if (SLIP[ask.kind].kept) this.routing.book.save(key, this.sending.slipMeta(key));
     }
   }
 }
