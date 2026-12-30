@@ -1,22 +1,36 @@
+import type { ReactNode } from "react";
 import { PDF, type Pic } from "../composer.ts";
 import Icon from "./Icon.tsx";
 
-/** What is attached to the message, with an × button each: an image as a 48px thumbnail, a PDF by its name. */
-export default function Thumbs(p: { images: readonly Pic[]; remove: (at: number) => void }) {
+type AttachmentListProps = { images: readonly Pic[]; onRemove: (index: number) => void };
+
+function keyedByName(images: readonly Pic[]): { key: string; image: Pic }[] {
+  const seen = new Map<string, number>();
+  return images.map((image) => {
+    const occurrence = (seen.get(image.name ?? "") ?? 0) + 1;
+    seen.set(image.name ?? "", occurrence);
+    return { key: `${image.name}-${occurrence}`, image };
+  });
+}
+
+export default function AttachmentList({ images, onRemove }: AttachmentListProps): ReactNode {
   return (
     <ul className="thumbs">
-      {p.images.map((s, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: the same image may be attached twice, and the list only ever drops one
-        <li key={`${s.name}-${i}`}>
-          {s.mediaType === PDF ? (
-            <span title={s.name}>
+      {keyedByName(images).map(({ key, image }, i) => (
+        <li key={key}>
+          {image.mediaType === PDF ? (
+            <span title={image.name}>
               <Icon name="file" />
-              <b>{s.name}</b>
+              <b>{image.name}</b>
             </span>
           ) : (
-            <img src={`data:${s.mediaType};base64,${s.data}`} alt={s.name} />
+            <img src={`data:${image.mediaType};base64,${image.data}`} alt={image.name} />
           )}
-          <button type="button" aria-label={`Remove ${s.name}`} onClick={() => p.remove(i)}>
+          <button
+            type="button"
+            aria-label={`Remove ${image.name}`}
+            onClick={(): void => onRemove(i)}
+          >
             <Icon name="x" />
           </button>
         </li>

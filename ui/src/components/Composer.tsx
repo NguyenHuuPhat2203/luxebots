@@ -1,4 +1,12 @@
-import { useEffect, useId, useState } from "react";
+import {
+  type ChangeEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type SyntheticEvent,
+  useEffect,
+  useId,
+  useState,
+} from "react";
 import {
   atWord,
   canSend,
@@ -9,111 +17,153 @@ import {
   type Pic,
   replaceAt,
 } from "../composer.ts";
-import type { Box, Mode, Opens, ModelPick } from "../types.ts";
-import { useDropTarget } from "../useDropTarget.ts";
-import { useComposerKeys } from "../useComposerKeys.ts";
+import type { Box, Mode, ModelPick, Opens } from "../types.ts";
 import { useCommands } from "../useCommands.ts";
+import { useComposerKeys } from "../useComposerKeys.ts";
+import { useDropTarget } from "../useDropTarget.ts";
 import { useFilePicker } from "../useFilePicker.ts";
 import { useHistoryWalk } from "../useHistoryWalk.ts";
 import { useImages } from "../useImages.ts";
 import { usePalette } from "../usePalette.ts";
 import { useRefill, useTextarea } from "../useTextarea.ts";
+import AttachmentList from "./AttachmentList.tsx";
 import CommandBox, { type WaitingFeature } from "./CommandBox.tsx";
 import ComposerBar from "./ComposerBar.tsx";
 import ComposerNotes from "./ComposerNotes.tsx";
 import FilePicker from "./FilePicker.tsx";
 import Palette from "./Palette.tsx";
-import Thumbs from "./AttachmentList.tsx";
 import "../styles/composer.css";
 
-/** The one input. Text goes to the lobby; `/commands` go to the harness; a command whose
- *  arguments are a choice opens a CommandBox instead; a bare command that has a UI (`OPENS`) opens it through
- *  `onOpen` (with the bare line, which App sends when that UI is not on offer), from Enter and from the palette alike.
- *  `@` opens the workspace's files; images and PDFs come in by paste, drop or the paper clip. While the agent works Enter steers and
- *  Ctrl+Enter or Ctrl+Q queues a follow-up; Alt+Up or Shift+Up takes the last queued message back. While a tool call
- *  waits (`slip`) an empty input approves with Ctrl+Enter and denies with Esc, and Enter sends the text as a deny;
- *  `composerKey` decides what each key does. */
-export default function Composer(p: {
+type ComposerProps = {
   features: string[];
   waiting: WaitingFeature[];
   pick: ModelPick;
   onPick: (pick: ModelPick) => void;
-  turnRuns: boolean; // the open chat's turn runs: Stop shows, Enter steers (App decides)
-  history: readonly string[]; // this chat's sent lines, oldest first (Up/Down in an empty input)
-  refill: { text: string; images: readonly Pic[]; n: number } | null; // App puts messages back (Edit, Esc, Alt+Up) before the typed text; a new `n` each time
-  queued: boolean; // a queued message can be taken back (Alt+Up)
-  slip: { tool: string; since: number } | null; // a tool call waits in this chat, and since when (ms, `Date.now()`)
-  start: { mode: Mode; onMode: ((mode: Mode) => void) | null } | null; // a new task: who it goes to is picked here
-  onSend: (d: Draft) => void; // Enter (Ctrl/Cmd+Enter when no turn runs); `/` lines too, always with images []
-  onFollowUp: (d: Draft) => void; // Ctrl/Cmd+Enter or Ctrl+Q while a turn runs: after the turn
-  onDequeue: () => void; // Alt+Up or Shift+Up
-  onApprove: (approved: boolean) => void; // the waiting tool call: Ctrl+Enter, Esc
-  onStop: () => void; // Esc (nothing open) or the Stop button, while a turn runs
-  onOpen: (ui: Opens, text: string) => void;
-  onTyping: (typing: boolean) => void; // there is text or an image in the input
-  setup: string | null; // why no agent can run here, until the human sees to it
-}) {
+  turnRuns: boolean;
+  history: readonly string[];
+  refill: { text: string; images: readonly Pic[]; n: number } | null;
+  queued: boolean;
+  slip: { tool: string; since: number } | null;
+  start: { mode: Mode; onMode: ((mode: Mode) => void) | null } | null;
+  onSend: (draft: Draft) => void;
+  onFollowUp: (draft: Draft) => void;
+  onDequeue: () => void;
+  onApprove: (approved: boolean) => void;
+  onStop: () => void;
+  onOpen: (surface: Opens, text: string) => void;
+  onTyping: (typing: boolean) => void;
+  setup: string | null;
+};
+
+type ComposerField = {
+  text: string;
+  setText: (text: string) => void;
+  box: Box | null;
+  setBox: (box: Box | null) => void;
+  attachments: ReturnType<typeof useImages>;
+  textarea: ReturnType<typeof useTextarea>;
+  historyWalk: ReturnType<typeof useHistoryWalk>;
+  commands: ReturnType<typeof useCommands>;
+  palette: ReturnType<typeof usePalette>;
+  files: ReturnType<typeof useFilePicker>;
+  chooseFile: (path: string) => void;
+  send: (options: { followUp: boolean }) => void;
+  keys: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+};
+
+function useComposerField(props: ComposerProps): ComposerField {
   const [text, setText] = useState("");
   const [box, setBox] = useState<Box | null>(null);
-  const imgs = useImages();
-  const { images } = imgs;
-  const drop = useDropTarget(imgs.add);
-  const ta = useTextarea(text);
-  const { input, caret, setCaret, placeCaret } = ta;
-  const walk = useHistoryWalk(p.history);
-  const filesId = useId();
+  const attachments = useImages();
+  const { images } = attachments;
+  const textarea = useTextarea(text);
+  const { input, caret, placeCaret } = textarea;
+  const historyWalk = useHistoryWalk(props.history);
   const commands = useCommands();
-  const palette = usePalette(text, commands.rows, { onOpen: p.onOpen, openBox: setBox, setText });
-  const files = useFilePicker(palette.word === null ? atWord(text, caret) : null);
-  const { onTyping, refill } = p;
-  const { restore } = imgs;
-  useEffect(() => onTyping(isTyping(text, images.length)), [text, images.length, onTyping]);
-  // messages put back before the typed text (Edit, Esc, Alt+Up, a refused steer)
-  useRefill(refill, ta, (next, pics) => {
-    setText(next);
-    walk.reset();
-    restore(pics); // they were attached here
+  const palette = usePalette(text, commands.rows, {
+    onOpen: props.onOpen,
+    openBox: setBox,
+    setText,
   });
-  const starting = p.start !== null;
+  const files = useFilePicker(palette.word === null ? atWord(text, caret) : null);
+  const { onTyping, refill } = props;
+  const { restore } = attachments;
+  useEffect(() => onTyping(isTyping(text, images.length)), [text, images.length, onTyping]);
+  useRefill(refill, textarea, (next, restored) => {
+    setText(next);
+    historyWalk.reset();
+    restore(restored);
+  });
+  const isStarting = props.start !== null;
   useEffect(() => {
-    if (starting) input.current?.focus(); // a new task is there to be typed
-  }, [starting, input]);
-  const chooseFile = (path: string) => {
-    const at = atWord(text, caret);
-    if (!at) return;
-    const r = replaceAt(text, at, path);
-    setText(r.text);
-    placeCaret(r.caret);
+    if (isStarting) input.current?.focus();
+  }, [isStarting, input]);
+  const chooseFile = (path: string): void => {
+    const word = atWord(text, caret);
+    if (!word) return;
+    const replaced = replaceAt(text, word, path);
+    setText(replaced.text);
+    placeCaret(replaced.caret);
     input.current?.focus();
   };
   const { send, keys } = useComposerKeys({
     text,
     setText,
-    imgs,
+    imgs: attachments,
     files,
     palette,
-    walk,
+    walk: historyWalk,
     placeCaret,
     chooseFile,
-    props: p,
+    props: {
+      turnRuns: props.turnRuns,
+      queued: props.queued,
+      slip: props.slip,
+      onSend: props.onSend,
+      onFollowUp: props.onFollowUp,
+      onDequeue: props.onDequeue,
+      onApprove: props.onApprove,
+      onStop: props.onStop,
+    },
   });
-  const stop = isStop(!!p.turnRuns, text, images.length);
-  const denying = !!p.slip && deniesOnSend(text, images.length);
-  const open = palette.hits.length > 0 || files.hits.length > 0;
+  return {
+    text,
+    setText,
+    box,
+    setBox,
+    attachments,
+    textarea,
+    historyWalk,
+    commands,
+    palette,
+    files,
+    chooseFile,
+    send,
+    keys,
+  };
+}
+
+export default function Composer(props: ComposerProps): ReactNode {
+  const field = useComposerField(props);
+  const { attachments, box, setBox, palette, files, chooseFile, textarea, send, text } = field;
+  const { images } = attachments;
+  const dropTarget = useDropTarget(attachments.add);
+  const filesId = useId();
+  const showsStop = isStop(!!props.turnRuns, text, images.length);
+  const isDenying = !!props.slip && deniesOnSend(text, images.length);
   return (
     <div className="composer-wrap">
-      {/* a drop target; the `+` button is the keyboard way in */}
-      <div className={drop.over ? "composer over" : "composer"} {...drop.drop}>
+      <div className={dropTarget.over ? "composer over" : "composer"} {...dropTarget.drop}>
         {box && (
           <CommandBox
             key={box}
             box={box}
-            features={p.features}
-            waiting={p.waiting}
-            run={(t) => p.onSend({ text: t, images: [] })}
-            close={() => {
+            features={props.features}
+            waiting={props.waiting}
+            run={(line: string): void => props.onSend({ text: line, images: [] })}
+            close={(): void => {
               setBox(null);
-              input.current?.focus();
+              textarea.input.current?.focus();
             }}
           />
         )}
@@ -123,65 +173,81 @@ export default function Composer(p: {
         {files.hits.length > 0 && (
           <FilePicker id={filesId} files={files.hits} cur={files.cur} pick={chooseFile} />
         )}
-        {images.length > 0 && <Thumbs images={images} remove={imgs.remove} />}
-        <textarea
-          className="req"
-          rows={p.start ? 2 : 1}
-          role="combobox"
-          aria-label="Message"
-          aria-autocomplete="list"
-          aria-expanded={open}
-          aria-controls={files.hits.length > 0 ? filesId : palette.id}
-          aria-activedescendant={
-            files.hits.length > 0
-              ? `${filesId}-${files.cur}`
-              : palette.hits.length > 0
-                ? `${palette.id}-${palette.cur}`
-                : undefined
-          }
-          ref={input}
-          value={text}
-          placeholder={
-            p.slip
-              ? "A tool call waits: Ctrl+Enter approves, Esc denies, or type to deny it"
-              : p.start
-                ? p.start?.mode === "analysis"
-                  ? "Ask about your data, or name a file to look into"
-                  : "Describe a fix or a feature"
-                : p.turnRuns
-                  ? "Add something while they work"
-                  : "Message the team, @ for files, / for commands"
-          }
-          onChange={(e) => {
-            setText(e.target.value);
-            setCaret(e.target.selectionStart);
-            palette.reset();
-            walk.reset();
-            if (e.target.value === "/" && commands.rows.length === 0) void commands.load();
-          }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onKeyDown={keys}
-          onPaste={drop.paste}
-        />
+        {images.length > 0 && <AttachmentList images={images} onRemove={attachments.remove} />}
+        <MessageBox props={props} field={field} filesId={filesId} paste={dropTarget.paste} />
         <ComposerBar
-          pick={p.pick}
-          onPick={p.onPick}
-          start={p.start}
-          stop={stop}
-          denying={denying}
+          pick={props.pick}
+          onPick={props.onPick}
+          start={props.start}
+          stop={showsStop}
+          denying={isDenying}
           canSend={canSend(text, images.length)}
-          attach={imgs.add}
-          onSend={() => send({ followUp: false })}
-          onStop={p.onStop}
+          attach={attachments.add}
+          onSend={(): void => send({ followUp: false })}
+          onStop={props.onStop}
         />
       </div>
       <ComposerNotes
-        setup={p.setup}
-        note={imgs.note}
+        setup={props.setup}
+        note={attachments.note}
         hasImages={images.length > 0}
-        slip={p.slip}
-        denying={denying}
+        slip={props.slip}
+        denying={isDenying}
       />
     </div>
+  );
+}
+
+function placeholderFor({ slip, start, turnRuns }: ComposerProps): string {
+  if (slip) return "A tool call waits: Ctrl+Enter approves, Esc denies, or type to deny it";
+  if (start?.mode === "analysis") return "Ask about your data, or name a file to look into";
+  if (start) return "Describe a fix or a feature";
+  return turnRuns
+    ? "Add something while they work"
+    : "Message the team, @ for files, / for commands";
+}
+
+function activeOption({ files, palette }: ComposerField, filesId: string): string | undefined {
+  if (files.hits.length > 0) return `${filesId}-${files.cur}`;
+  return palette.hits.length > 0 ? `${palette.id}-${palette.cur}` : undefined;
+}
+
+type MessageBoxProps = {
+  props: ComposerProps;
+  field: ComposerField;
+  filesId: string;
+  paste: ReturnType<typeof useDropTarget>["paste"];
+};
+
+function MessageBox({ props, field, filesId, paste }: MessageBoxProps): ReactNode {
+  const { text, setText, textarea, palette, files, historyWalk, commands, keys } = field;
+  const { input, setCaret } = textarea;
+  const isListOpen = palette.hits.length > 0 || files.hits.length > 0;
+  return (
+    <textarea
+      className="req"
+      rows={props.start ? 2 : 1}
+      role="combobox"
+      aria-label="Message"
+      aria-autocomplete="list"
+      aria-expanded={isListOpen}
+      aria-controls={files.hits.length > 0 ? filesId : palette.id}
+      aria-activedescendant={activeOption(field, filesId)}
+      ref={input}
+      value={text}
+      placeholder={placeholderFor(props)}
+      onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => {
+        setText(event.target.value);
+        setCaret(event.target.selectionStart);
+        palette.reset();
+        historyWalk.reset();
+        if (event.target.value === "/" && commands.rows.length === 0) void commands.load();
+      }}
+      onSelect={(event: SyntheticEvent<HTMLTextAreaElement>): void =>
+        setCaret(event.currentTarget.selectionStart)
+      }
+      onKeyDown={keys}
+      onPaste={paste}
+    />
   );
 }
