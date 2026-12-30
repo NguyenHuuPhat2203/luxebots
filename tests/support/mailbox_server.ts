@@ -1,79 +1,73 @@
-/**
- * A stand-in for Microsoft's Work IQ MCP server over a mock mailbox folder (the layout
- * `MockSource` in src/mail/source.ts reads): its `fetch` tool, with the argument and the answer
- * shaped as the real one's, for the two things the inbox reads through a server: one mail by
- * its id (`/me/messages/{id}`) and the meetings of a span (`/me/calendarView`).
- *
- * Run: node mailbox_server.ts <folder>   (stdio)
- */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import type { Json } from "./helpers.ts";
 
-const FOLDER = process.argv[2] as string;
-const KINDS: Record<string, string> = { to: "toRecipients", cc: "ccRecipients" };
+const FOLDER: string = process.argv[2] as string;
+const RECIPIENT_FIELDS: Record<string, string> = { to: "toRecipients", cc: "ccRecipients" };
 
-// biome-ignore lint/suspicious/noExplicitAny: JSON read from files
-type Json = Record<string, any>;
-
-/** A mock mail as Microsoft Graph shapes a message. */
-function message(file: string): Json {
-  const m = JSON.parse(readFileSync(file, "utf-8")) as Json;
-  const who = /^(.*?)\s*<(.*)>$/s.exec(m.sender) as RegExpExecArray;
-  const out: Json = {
-    id: path.basename(file, ".json"),
-    conversationId: m.thread,
-    subject: m.subject,
-    receivedDateTime: m.received,
-    from: { emailAddress: { name: who[1], address: who[2] } },
-    body: { contentType: "text", content: m.body },
-  };
-  for (const part of (m.to ?? "").split("; ").filter(Boolean)) {
-    // "to: a@x, b@x; cc: c@x"
-    const i = part.indexOf(": ");
-    const kind = part.slice(0, i);
-    out[KINDS[kind] as string] = part
-      .slice(i + 2)
+function addRecipients(graphMessage: Json, recipientLists: string): void {
+  for (const list of recipientLists.split("; ").filter(Boolean)) {
+    const separator = list.indexOf(": ");
+    const kind = list.slice(0, separator);
+    graphMessage[RECIPIENT_FIELDS[kind] as string] = list
+      .slice(separator + 2)
       .split(", ")
-      .map((a: string) => ({ emailAddress: { address: a } }));
+      .map((address: string) => ({ emailAddress: { address } }));
   }
-  return out;
 }
 
-/** The mock calendar's day as Graph events, in UTC from the span's start. */
-function events(start: string): Json[] {
+function graphMessageOf(file: string): Json {
+  const mail = JSON.parse(readFileSync(file, "utf-8")) as Json;
+  const sender = /^(.*?)\s*<(.*)>$/s.exec(mail.sender) as RegExpExecArray;
+  const graphMessage: Json = {
+    id: path.basename(file, ".json"),
+    conversationId: mail.thread,
+    subject: mail.subject,
+    receivedDateTime: mail.received,
+    from: { emailAddress: { name: sender[1], address: sender[2] } },
+    body: { contentType: "text", content: mail.body },
+  };
+  addRecipients(graphMessage, mail.to ?? "");
+  return graphMessage;
+}
+
+function graphTimeOf(midnight: number, hoursAndMinutes: string): Json {
+  const minutes = Number(hoursAndMinutes.slice(0, 2)) * 60 + Number(hoursAndMinutes.slice(3));
+  const moment = new Date(midnight + minutes * 60_000);
+  return { dateTime: `${moment.toISOString().slice(0, 19)}.0000000`, timeZone: "UTC" };
+}
+
+function graphEventsFrom(start: string): Json[] {
   const day = path.join(FOLDER, "calendar", "day.json");
   const midnight = new Date(start).getTime();
-  const at = (hm: string): Json => {
-    const t = new Date(midnight + (Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3))) * 60_000);
-    return { dateTime: `${t.toISOString().slice(0, 19)}.0000000`, timeZone: "UTC" };
-  };
-  const list: Json[] = existsSync(day) ? JSON.parse(readFileSync(day, "utf-8")) : [];
-  return list.map((e) => ({
-    subject: e.subject,
-    start: at(e.start),
-    end: at(e.end),
-    location: { displayName: e.where ?? "" },
+  const meetings: Json[] = existsSync(day) ? JSON.parse(readFileSync(day, "utf-8")) : [];
+  return meetings.map((meeting) => ({
+    subject: meeting.subject,
+    start: graphTimeOf(midnight, meeting.start),
+    end: graphTimeOf(midnight, meeting.end),
+    location: { displayName: meeting.where ?? "" },
     isAllDay: false,
   }));
 }
 
-function get(url: string): Json {
-  const parts = new URL(url, "http://x");
-  const p = parts.pathname.replace(/\/+$/, "").toLowerCase();
-  if (p === "/me/calendarview") {
-    const start = parts.searchParams.get("startDateTime") as string;
-    return { statusCode: 200, data: { value: events(start) } };
+function answerFor(url: string): Json {
+  const requested = new URL(url, "http://x");
+  const resourcePath = requested.pathname.replace(/\/+$/, "").toLowerCase();
+  if (resourcePath === "/me/calendarview") {
+    const start = requested.searchParams.get("startDateTime") as string;
+    return { statusCode: 200, data: { value: graphEventsFrom(start) } };
   }
-  if (p.startsWith("/me/messages/")) {
-    const id = decodeURIComponent(parts.pathname.slice(parts.pathname.lastIndexOf("/") + 1));
-    const file = path.join(FOLDER, `${id}.json`);
-    if (existsSync(file) && statSync(file).isFile())
-      return { statusCode: 200, data: message(file) };
+  if (resourcePath.startsWith("/me/messages/")) {
+    const lastSegment = requested.pathname.slice(requested.pathname.lastIndexOf("/") + 1);
+    const file = path.join(FOLDER, `${decodeURIComponent(lastSegment)}.json`);
+    if (existsSync(file) && statSync(file).isFile()) {
+      return { statusCode: 200, data: graphMessageOf(file) };
+    }
   }
-  return { statusCode: 404, data: { error: `no such path: ${parts.pathname}` } };
+  return { statusCode: 404, data: { error: `no such path: ${requested.pathname}` } };
 }
 
 const server = new McpServer({ name: "mailbox", version: "1.0.0" });
@@ -84,7 +78,7 @@ server.registerTool(
     inputSchema: { entityUrls: z.array(z.string()) },
   },
   async ({ entityUrls }) => ({
-    content: [{ type: "text", text: JSON.stringify({ results: entityUrls.map(get) }) }],
+    content: [{ type: "text", text: JSON.stringify({ results: entityUrls.map(answerFor) }) }],
   }),
 );
 await server.connect(new StdioServerTransport());

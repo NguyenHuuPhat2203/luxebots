@@ -1,84 +1,130 @@
-/**
- * `node try.ts <program> <picture.png>`: starts a built package, waits until its window shows luxebots, keeps a
- * picture of it and quits it as a human does. It fails when any of that does not happen. GitHub Actions runs it on
- * every package (`.github/workflows/package.yml`); it needs port 8765 free.
- */
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { ORIGIN, PORT } from "./identity.ts";
 
-const ORIGIN = "http://127.0.0.1:8765";
-const DEBUG = "http://127.0.0.1:9333";
-const START_MS = 5 * 60_000; // the portable exe unpacks itself first
-const STOP_MS = 30_000;
+const DEVTOOLS_PORT: number = 9333;
+const DEVTOOLS_ORIGIN: string = `http://127.0.0.1:${DEVTOOLS_PORT}`;
+const UNPACK_AND_START_TIMEOUT_MS: number = 5 * 60_000;
+const PAGE_TIMEOUT_MS: number = 60_000;
+const QUIT_TIMEOUT_MS: number = 30_000;
+const REQUEST_TIMEOUT_MS: number = 5_000;
+const POLL_EVERY_MS: number = 500;
+const FONTS_AND_LISTS_SETTLE_MS: number = 3_000;
+const PAGE_IS_SHOWN: string = "document.querySelector('.topbar') !== null && !!window.luxebotsApp";
 
-const [program, picture] = process.argv.slice(2);
-if (!program || !picture) throw new Error("usage: node try.ts <program> <picture.png>");
+interface Reply {
+  readonly id?: number;
+  readonly result?: { readonly data?: string; readonly result?: { readonly value?: unknown } };
+}
 
-/** The JSON at `url`; null while nothing answers there. */
-async function json<T>(url: string): Promise<T | null> {
+interface PollOptions<Found> {
+  readonly what: string;
+  readonly timeoutMs: number;
+  readonly probe: () => Promise<Found | null>;
+}
+
+async function fetchJsonOrNull(url: string): Promise<unknown> {
   try {
-    const reply = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    return (await reply.json()) as T;
+    const reply = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    return await reply.json();
   } catch {
     return null;
   }
 }
 
-/** The first answer of `look` that is not null or false. */
-async function until<T>(what: string, ms: number, look: () => Promise<T | null | false>) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) {
-    const found = await look();
-    if (found) return found;
+async function pollUntil<Found>({ what, timeoutMs, probe }: PollOptions<Found>): Promise<Found> {
+  for (const end = Date.now() + timeoutMs; Date.now() < end; await sleep(POLL_EVERY_MS)) {
+    const found = await probe();
+    if (found !== null) return found;
   }
-  throw new Error(`${what}: not within ${ms / 1000} s`);
+  throw new Error(`${what}: not within ${timeoutMs / 1000} s`);
 }
 
-/** One command of the DevTools protocol to the page or the browser at `address`. */
-async function ask<T>(address: string, method: string, params: object = {}): Promise<T> {
+async function devtoolsCommand(
+  address: string,
+  method: string,
+  params: object = {},
+): Promise<Reply["result"]> {
   const socket = new WebSocket(address);
-  const { promise, resolve, reject } = Promise.withResolvers<T>();
-  socket.onopen = () => socket.send(JSON.stringify({ id: 1, method, params }));
-  socket.onmessage = (e) => {
-    const { id, result } = JSON.parse(String(e.data)) as { id?: number; result: T };
-    if (id === 1) resolve(result);
+  const { promise, resolve, reject } = Promise.withResolvers<Reply["result"]>();
+  socket.onopen = (): void => socket.send(JSON.stringify({ id: 1, method, params }));
+  socket.onmessage = (event: MessageEvent): void => {
+    const reply = JSON.parse(String(event.data)) as Reply;
+    if (reply.id === 1) resolve(reply.result);
   };
-  socket.onerror = () => reject(new Error(`${method}: no connection`));
-  socket.onclose = () => reject(new Error(`${method}: closed without an answer`));
+  socket.onerror = (): void => reject(new Error(`${method}: no connection`));
+  socket.onclose = (): void => reject(new Error(`${method}: closed without an answer`));
   return await promise.finally(() => socket.close());
 }
 
-interface Page {
-  url: string;
-  webSocketDebuggerUrl: string;
+function debuggerAddressOf(target: unknown): string | null {
+  if (typeof target !== "object" || target === null) return null;
+  const address = "webSocketDebuggerUrl" in target ? target.webSocketDebuggerUrl : null;
+  return typeof address === "string" ? address : null;
 }
 
-if (await json(`${ORIGIN}/api/status`)) throw new Error("another luxebots runs on port 8765");
-spawn(program, ["--remote-debugging-port=9333"], { stdio: "inherit", detached: true }).unref();
+function isOwnPage(target: unknown): boolean {
+  if (typeof target !== "object" || target === null || !("url" in target)) return false;
+  return typeof target.url === "string" && target.url.startsWith(ORIGIN);
+}
 
-await until("the core answers", START_MS, () => json(`${ORIGIN}/api/status`));
-const page = await until("the window shows luxebots", 60_000, async () => {
-  const pages = (await json<Page[]>(`${DEBUG}/json`)) ?? [];
-  const own = pages.find((p) => p.url.startsWith(ORIGIN));
-  if (!own) return null;
-  const { result } = await ask<{ result: { value?: boolean } }>(
-    own.webSocketDebuggerUrl,
-    "Runtime.evaluate",
-    { expression: "document.querySelector('.topbar') !== null && !!window.luxebotsApp" },
+async function shownPageAddress(): Promise<string | null> {
+  const targets = await fetchJsonOrNull(`${DEVTOOLS_ORIGIN}/json`);
+  const own = Array.isArray(targets) ? targets.find(isOwnPage) : undefined;
+  const address = debuggerAddressOf(own);
+  if (address === null) return null;
+  const evaluated = await devtoolsCommand(address, "Runtime.evaluate", {
+    expression: PAGE_IS_SHOWN,
+  });
+  return evaluated?.result?.value ? address : null;
+}
+
+async function takePicture(pageAddress: string, file: string): Promise<void> {
+  const captured = await devtoolsCommand(pageAddress, "Page.captureScreenshot");
+  if (captured?.data === undefined) throw new Error("the page gave no picture");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, Buffer.from(captured.data, "base64"));
+}
+
+async function quitAsAHumanDoes(): Promise<void> {
+  const browser = debuggerAddressOf(await fetchJsonOrNull(`${DEVTOOLS_ORIGIN}/json/version`));
+  if (browser === null) throw new Error("the app went away by itself");
+  await devtoolsCommand(browser, "Browser.close").catch((error: unknown) =>
+    console.log(`it left before it answered: ${String(error)}`),
   );
-  return result.value ? own : null;
-});
-await sleep(3000); // the fonts, the lists
-const { data } = await ask<{ data: string }>(page.webSocketDebuggerUrl, "Page.captureScreenshot");
-mkdirSync(path.dirname(picture), { recursive: true });
-writeFileSync(picture, Buffer.from(data, "base64"));
+  await pollUntil({
+    what: "it quits",
+    timeoutMs: QUIT_TIMEOUT_MS,
+    probe: async () => {
+      const urls = [`${ORIGIN}/api/status`, `${DEVTOOLS_ORIGIN}/json/version`];
+      const left = await Promise.all(urls.map(fetchJsonOrNull));
+      return left.every((answer) => answer === null) ? true : null;
+    },
+  });
+}
 
-const browser = await json<{ webSocketDebuggerUrl: string }>(`${DEBUG}/json/version`);
-if (!browser) throw new Error("the app went away by itself");
-await ask(browser.webSocketDebuggerUrl, "Browser.close").catch(() => {}); // it may leave before it answers
-await until("it quits", STOP_MS, async () => {
-  const left = await Promise.all([json(`${ORIGIN}/api/status`), json(`${DEBUG}/json/version`)]);
-  return left.every((answer) => answer === null);
+const [program, picture] = process.argv.slice(2);
+if (!program || !picture) throw new Error("usage: node try.ts <program> <picture.png>");
+
+if (await fetchJsonOrNull(`${ORIGIN}/api/status`)) {
+  throw new Error(`another luxebots runs on port ${PORT}`);
+}
+const debugging = `--remote-debugging-port=${DEVTOOLS_PORT}`;
+spawn(program, [debugging], { stdio: "inherit", detached: true }).unref();
+
+await pollUntil({
+  what: "the core answers",
+  timeoutMs: UNPACK_AND_START_TIMEOUT_MS,
+  probe: () => fetchJsonOrNull(`${ORIGIN}/api/status`),
 });
+const shownPage: string = await pollUntil({
+  what: "the window shows luxebots",
+  timeoutMs: PAGE_TIMEOUT_MS,
+  probe: shownPageAddress,
+});
+await sleep(FONTS_AND_LISTS_SETTLE_MS);
+await takePicture(shownPage, picture);
+await quitAsAHumanDoes();
 console.log(`${program}: started, showed its page, quit`);
