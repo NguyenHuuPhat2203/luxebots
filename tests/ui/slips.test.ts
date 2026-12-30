@@ -7,7 +7,7 @@ import type {
   SlipMessage,
   ToolData,
 } from "../../src/core/wire.ts";
-import { applyBatch, bellRows } from "../../ui/src/feed.ts";
+import { applyBatch, bellRows, linesOf } from "../../ui/src/feed.ts";
 import {
   answerBody,
   applySlips,
@@ -568,22 +568,23 @@ test("test_the_bell_lists_each_waiting_slip_and_the_transcript_never_holds_a_too
   {
     const call = tool("web:a", "tool:1");
     assert.deepEqual(
-      applyBatch([], [call]),
+      [...applyBatch(new Map(), [call]).keys()],
       [],
       "a tool slip is no line of the transcript and a change slip put up again is not a second line",
     );
     const logged = { ...change("web:a", 1), id: 7 };
-    const once = applyBatch([], [logged]);
-    assert.equal(once.length, 1);
-    assert.equal(applyBatch(once, [{ ...logged, id: undefined }]).length, 1, "as it was");
+    const once = applyBatch(new Map(), [logged]);
+    assert.equal(linesOf(once, "web:a").length, 1);
+    const repeated = applyBatch(once, [{ ...logged, id: undefined }]);
+    assert.equal(linesOf(repeated, "web:a").length, 1, "as it was");
     assert.equal(
-      applyBatch(once, [{ ...logged, text: "Change #1: 2 files" }]).length,
+      linesOf(applyBatch(once, [{ ...logged, text: "Change #1: 2 files" }]), "web:a").length,
       2,
       "it changed",
     );
     const asked = gate("F", "plan");
     assert.equal(
-      applyBatch(applyBatch([], [asked]), [asked]).length,
+      linesOf(applyBatch(applyBatch(new Map(), [asked]), [asked]), "F").length,
       2,
       "a gate asked again with the same words is a new line",
     );

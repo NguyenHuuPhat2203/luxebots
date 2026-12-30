@@ -3,6 +3,7 @@ import type { McpServerView, McpStatus } from "../../../src/core/wire.ts";
 import { type CardAction, TabStatus, useCard, useRun } from "../shared.tsx";
 import CommandButton from "./CommandButton.tsx";
 import FieldForm from "./FieldForm.tsx";
+import { commandLine } from "../command_lines.ts";
 
 function audienceOf(server: McpServerView): string {
   const roles = server.roles === "all" ? "every role that writes" : server.roles.join(", ");
@@ -48,21 +49,21 @@ function ServerSwitches({ server, isBusy, commands }: ServerCommandsProps): Reac
     <div>
       <CommandButton
         action={commands}
-        command={`/mcp ${isOn ? "off" : "on"} ${name}`}
+        command={commandLine("/mcp", isOn ? "off" : "on", name)}
         commandKey={`toggle ${name}`}
         text={isOn ? "Turn off" : "Turn on"}
         isDisabled={isBusy}
       />
       <CommandButton
         action={commands}
-        command={`/mcp reads ${name} ${reads ? "off" : "on"}`}
+        command={commandLine("/mcp", "reads", name, reads ? "off" : "on")}
         commandKey={`reads ${name}`}
         text={reads ? "Not read-only" : "It only reads"}
         isDisabled={isBusy}
       />
       <CommandButton
         action={commands}
-        command={`/mcp drop ${name}`}
+        command={commandLine("/mcp", "drop", name)}
         commandKey={`drop ${name}`}
         text="Drop"
         confirmText={`Drop ${name} and its ${secretKindOf(server).toLowerCase()}?`}
@@ -88,7 +89,7 @@ function RolesForm({ server, isBusy, commands }: ServerCommandsProps): ReactNode
       submit={commands.label(key, "Set roles")}
       busy={isBusy}
       send={([roles]: string[]): Promise<boolean> =>
-        commands.run(`/mcp roles ${server.name} ${rolesList(roles)}`, key)
+        commands.run(commandLine("/mcp", "roles", server.name, rolesList(roles)), key)
       }
     />
   );
@@ -111,13 +112,13 @@ function SecretForm({ server, secretCommands }: SecretFormProps): ReactNode {
       submit={secretCommands.label(`set ${secret}`, secretSet ? "Replace" : "Keep")}
       busy={!!secretCommands.busy}
       send={([value]: string[]): Promise<boolean> =>
-        secretCommands.run(`/secret set ${secret} ${value}`, `set ${secret}`)
+        secretCommands.run(commandLine("/secret", "set", secret, value), `set ${secret}`)
       }
     >
       {secretSet && (
         <CommandButton
           action={secretCommands}
-          command={`/secret drop ${secret}`}
+          command={commandLine("/secret", "drop", secret)}
           commandKey={`drop ${secret}`}
           text={`Drop ${kind.toLowerCase()}`}
         />
@@ -193,7 +194,7 @@ function AddServers({ commands }: { commands: CardAction }): ReactNode {
         submit={label("add local", "Add")}
         busy={!!busy}
         send={([name, command]: string[]): Promise<boolean> =>
-          run(`/mcp add ${name} ${command}`, "add local")
+          run(commandLine("/mcp", "add", name, command), "add local")
         }
       />
       <h4>Add an address</h4>
@@ -205,7 +206,7 @@ function AddServers({ commands }: { commands: CardAction }): ReactNode {
         submit={label("add remote", "Add")}
         busy={!!busy}
         send={([name, url]: string[]): Promise<boolean> =>
-          run(`/mcp add ${name} --url ${url}${isSse ? " --sse" : ""}`, "add remote")
+          run(commandLine("/mcp", "add", name, "--url", url, isSse ? "--sse" : ""), "add remote")
         }
       >
         <label>

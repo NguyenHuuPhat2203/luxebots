@@ -35,8 +35,12 @@ import {
   shownQueue,
   showProgress,
 } from "../../ui/src/dock.ts";
+import { byChannel, linesOf } from "../../ui/src/feed.ts";
 import { money, tokens } from "../../ui/src/format.ts";
 import type { TraceMessage } from "../../ui/src/types.ts";
+
+const own = (lines: readonly ChannelMessage[], chat: string): ChannelMessage[] =>
+  linesOf(byChannel(lines), chat);
 
 const card = (id: string, text = id, images: Queued["images"] = []): Queued => ({
   id,
@@ -81,9 +85,13 @@ test("test_turn_messages_mark_chats_running_and_a_reconnect_or_an_unseen_end_set
       { type: "human", channel: "a", text: "x" },
     ]);
     assert.deepEqual([...turns.running], ["b"]);
-    assert.deepEqual(turns.ended.a, { ended: "stopped", n: 1 });
+    assert.deepEqual(turns.ended.a, { ended: "stopped", sequence: 1 });
     turns = applyTurns(turns, [turn("a", true), turn("a", false)]);
-    assert.deepEqual(turns.ended.a, { ended: "done", n: 2 }, "no `ended` is a turn that was done");
+    assert.deepEqual(
+      turns.ended.a,
+      { ended: "done", sequence: 2 },
+      "no `ended` is a turn that was done",
+    );
     assert.equal(applyTurns(turns, []), turns);
   }
   turnMessagesMarkAChatRunningAndKeepHowItsLastTurnEnded();
@@ -110,7 +118,7 @@ test("test_turn_messages_mark_chats_running_and_a_reconnect_or_an_unseen_end_set
     const turns = applyTurns(NO_TURNS, [turn("a", true), turn("b", true)]);
     const settled = resyncTurns(turns, [chat("b", true), chat("c", true)]);
     assert.deepEqual([...settled.running].sort(), ["b", "c"]);
-    assert.deepEqual(settled.ended.a, { ended: "unseen", n: 1 });
+    assert.deepEqual(settled.ended.a, { ended: "unseen", sequence: 1 });
     assert.equal(settled.ended.b, undefined);
   }
   aReconnectTakesTheServersListAndEndsTheChatsThatStoppedUnseenAsUnseen();
@@ -126,7 +134,7 @@ test("test_turn_messages_mark_chats_running_and_a_reconnect_or_an_unseen_end_set
     "edges: an empty batch, lines that are no turn, a chat that ends with no turn begun, and a list with nothing in it",
   );
   const lone = applyTurns(NO_TURNS, [turn("z", false, "failed")]);
-  assert.deepEqual(lone.ended.z, { ended: "failed", n: 1 });
+  assert.deepEqual(lone.ended.z, { ended: "failed", sequence: 1 });
   assert.equal(lone.known.has("z"), true);
   assert.equal(seedTurns(NO_TURNS, []), NO_TURNS);
   const busy = applyTurns(NO_TURNS, [turn("a", true), turn("b", false, "done")]);
@@ -136,8 +144,8 @@ test("test_turn_messages_mark_chats_running_and_a_reconnect_or_an_unseen_end_set
     [],
     "a reconnect with no chat running ends every chat that ran, once each; one that was idle ends nothing",
   );
-  assert.deepEqual(gone.ended.a, { ended: "unseen", n: 1 });
-  assert.deepEqual(gone.ended.b, { ended: "done", n: 1 }, "untouched");
+  assert.deepEqual(gone.ended.a, { ended: "unseen", sequence: 1 });
+  assert.deepEqual(gone.ended.b, { ended: "done", sequence: 1 }, "untouched");
   assert.deepEqual(resyncTurns(gone, []).ended, gone.ended, "nothing ran: no second end");
   assert.deepEqual(
     resyncTurns(NO_TURNS, [chat("x", false)]).running.size,
@@ -150,7 +158,7 @@ test("test_turn_messages_mark_chats_running_and_a_reconnect_or_an_unseen_end_set
   );
   assert.deepEqual(
     twice.ended.a,
-    { ended: "unseen", n: 2 },
+    { ended: "unseen", sequence: 2 },
     "an unseen end counts after a done one",
   );
 });
@@ -306,15 +314,15 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
       trace("text"),
       say("a", "one"),
     ];
-    assert.deepEqual(sentLines(messages, "a"), ["one", "two", "one"]);
-    assert.deepEqual(sentLines(messages, "a", 2), ["two", "one"]);
+    assert.deepEqual(sentLines(own(messages, "a")), ["one", "two", "one"]);
+    assert.deepEqual(sentLines(own(messages, "a"), 2), ["two", "one"]);
     const pics: ChannelMessage[] = [
       say("a", "one"),
       { type: "human", channel: "a", text: "", images: 2 },
       say("a", "two"),
     ];
     assert.deepEqual(
-      sentLines(pics, "a"),
+      sentLines(own(pics, "a")),
       ["one", "two"],
       "a line of images only has no words to bring back",
     );
@@ -333,16 +341,16 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
       use(list("completed"), { channel: "other" }),
       trace("tool_use", { tool: "Read" }),
     ];
-    const todos = latestTodos(messages, "");
+    const todos = latestTodos(own(messages, ""));
     assert.deepEqual(
       todos?.map((t) => t.status),
       ["completed", "in_progress", "pending", "pending"],
       "a subagent's list and another chat's are not the chat's",
     );
     assert.equal(todos?.[1].activeForm, "doing 1");
-    assert.equal(latestTodos([], ""), null);
-    assert.equal(latestTodos([use({ todos: "no" })], ""), null);
-    const done = latestTodos([use(list("completed", "completed"))], "");
+    assert.equal(latestTodos(own([], "")), null);
+    assert.equal(latestTodos(own([use({ todos: "no" })], "")), null);
+    const done = latestTodos(own([use(list("completed", "completed"))], ""));
     assert.equal(showProgress(todos, false), true, "items open");
     assert.equal(showProgress(done, true), true, "the turn runs");
     assert.equal(showProgress(done, false), false, "all done and over");
@@ -365,15 +373,15 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
       resultLine({ contextTokens: 9 }, { channel: "other" }),
       resultLine({ costUsd: 1 }),
     ];
-    const context = contextOf(messages, "");
+    const context = contextOf(own(messages, ""));
     assert.deepEqual(context, { used: 84_200, window: 200_000 });
     assert.equal(context && contextPct(context), 42);
     assert.equal(context && contextTip(context), "84k of 200k tokens");
-    const bare = contextOf([resultLine({ contextTokens: 84_200 })], "");
+    const bare = contextOf(own([resultLine({ contextTokens: 84_200 })], ""));
     assert.deepEqual(bare, { used: 84_200, window: undefined });
     assert.equal(bare && contextPct(bare), undefined);
     assert.equal(bare && contextTip(bare), "84k tokens");
-    assert.equal(contextOf([], ""), null);
+    assert.equal(contextOf(own([], "")), null);
   }
   contextComesFromTheLatestDeveloperResultWithItsWindow();
   assert.deepEqual([950, 1500, 1000, 9999, 10_000, 84_200, 200_000, 1_200_000].map(tokens), [
@@ -392,15 +400,15 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
   assert.equal(repoName("D:\\Work\\my-repo\\"), "my-repo");
   assert.equal(repoName("/home/me/repo"), "repo");
   assert.deepEqual(
-    sentLines([], "a"),
+    sentLines(own([], "a")),
     [],
     "edges: no line sent, a limit of one, Vietnamese lines, a repeat that is not back to back",
   );
   const say = (text: string): ChannelMessage => ({ type: "human", channel: "a", text });
-  assert.deepEqual(sentLines([say("một"), say("hai"), say("một")], "a", 1), ["một"]);
-  assert.deepEqual(sentLines([say("Sửa lỗi")], "a"), ["Sửa lỗi"]);
+  assert.deepEqual(sentLines(own([say("một"), say("hai"), say("một")], "a"), 1), ["một"]);
+  assert.deepEqual(sentLines(own([say("Sửa lỗi")], "a")), ["Sửa lỗi"]);
   assert.deepEqual(
-    sentLines([say("a"), say("b")], "a", 0),
+    sentLines(own([say("a"), say("b")], "a"), 0),
     ["a", "b"],
     "BUG?: a limit of 0 returns every line (slice(-0))",
   );
@@ -408,7 +416,7 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
   assert.equal(minutesSeconds(59.99), "0:59");
   assert.equal(minutesSeconds(Number.NaN), "NaN:NaN", 'BUG?: a NaN time reads "NaN:NaN"');
   assert.deepEqual(
-    contextOf([trace("result", { input: { contextTokens: 5, contextWindow: 0 } })], ""),
+    contextOf(own([trace("result", { input: { contextTokens: 5, contextWindow: 0 } })], "")),
     {
       used: 5,
       window: undefined,
@@ -434,7 +442,7 @@ test("test_what_the_dock_reads_off_the_lines_sent_todos_context_the_clock_and_nu
     "a todo list whose status is odd and a list that is all done and over",
   );
   assert.deepEqual(
-    latestTodos([trace("tool_use", { tool: "TodoWrite", input: { todos: [] } })], ""),
+    latestTodos(own([trace("tool_use", { tool: "TodoWrite", input: { todos: [] } })], "")),
     [],
     "an empty list is a list",
   );

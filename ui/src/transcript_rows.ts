@@ -17,7 +17,7 @@ const SENTENCE_END: RegExp = /(?<=[.!?])\s|\n/;
 const MAX_TICK_CHARS: number = 120;
 
 function speakerOf(line: TranscriptLine): SpeakerChange {
-  if ("rows" in line) return { role: line.role, at: line.rows[0]?.at };
+  if (line.type === "run") return { role: line.role, at: line.rows[0]?.at };
   switch (line.type) {
     case "steps":
       return { role: line.role, at: line.at };
@@ -38,7 +38,7 @@ function speakerOf(line: TranscriptLine): SpeakerChange {
 }
 
 function lineKey(line: TranscriptLine, index: number): string | number {
-  if ("rows" in line) return line.key;
+  if (line.type === "run") return line.key;
   switch (line.type) {
     case "steps":
     case "tasks":
@@ -70,7 +70,7 @@ export function planRows(lines: readonly TranscriptLine[]): TranscriptPlan {
 
 export function humanTicks(entries: readonly Entry[]): HumanTick[] {
   return entries.flatMap((entry): HumanTick[] => {
-    if ("rows" in entry || entry.type !== "human" || entry.id === undefined) return [];
+    if (entry.type !== "human" || entry.id === undefined) return [];
     const firstSentence = entry.text.trim().split(SENTENCE_END)[0].slice(0, MAX_TICK_CHARS);
     return [{ id: entry.id, text: firstSentence }];
   });

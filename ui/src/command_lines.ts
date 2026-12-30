@@ -1,5 +1,8 @@
 import type { RoutineKind } from "../../src/core/wire.ts";
 
+export const commandLine = (...words: readonly (string | number)[]): string =>
+  words.filter((word) => word !== "").join(" ");
+
 export function settingsLine(role: string, model: string, effort: string): string {
   if (model === "default" || !model) return `/settings ${role} default`;
   const suffix: string = effort && effort !== "default" ? ` ${effort}` : "";
@@ -42,13 +45,11 @@ export const whenLine = (when: When): string => WHEN_LINES[when.every](when);
 const KINDS_WITHOUT_TEXT: ReadonlySet<Kind> = new Set<Kind>(["cleanup", "memory"]);
 
 export function routineLine(kind: Kind, when: When, model: string, what: string): string {
-  return [
+  return commandLine(
     "/routine",
     kind === "custom" ? "add" : kind,
     whenLine(when),
     model === "default" ? "" : model,
     KINDS_WITHOUT_TEXT.has(kind) ? "" : what.trim(),
-  ]
-    .filter(Boolean)
-    .join(" ");
+  );
 }

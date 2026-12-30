@@ -19,7 +19,7 @@ import type { ModelPick, TaskLocation } from "./types";
 import type { Feed } from "./useFeed";
 import { type Queues, useQueues } from "./useQueues";
 
-export type Refill = { text: string; images: Queued["images"]; n: number };
+export type Refill = { text: string; images: Queued["images"]; sequence: number };
 
 type SendingFeed = Pick<
   Feed,
@@ -63,10 +63,11 @@ function useRefiller(): Refiller {
   const [refill, setRefill] = useState<Refill | null>(null);
   const give = useCallback((drafts: readonly Queued[]) => {
     if (drafts.length)
-      setRefill((previous) => ({ ...joinDrafts(drafts), n: (previous?.n ?? 0) + 1 }));
+      setRefill((previous) => ({ ...joinDrafts(drafts), sequence: (previous?.sequence ?? 0) + 1 }));
   }, []);
   const put = useCallback(
-    (text: string) => setRefill((previous) => ({ text, images: [], n: (previous?.n ?? 0) + 1 })),
+    (text: string) =>
+      setRefill((previous) => ({ text, images: [], sequence: (previous?.sequence ?? 0) + 1 })),
     [],
   );
   return useMemo(() => ({ refill, give, put }), [refill, give, put]);

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import type { PageSize } from "./pdf_spots.ts";
-import { type Doc, openPdf } from "./pdf_reader.ts";
+import { type LoadedPdf, openPdf } from "./pdf_reader.ts";
 import { type FileTagOptions, useFileTag } from "./useFileTag.ts";
 import { fileAt } from "./useFileText.ts";
 
-export type OpenedPdf = { readonly pdf: Doc; readonly sizes: PageSize[] };
+export type OpenedPdf = { readonly pdf: LoadedPdf; readonly sizes: PageSize[] };
 export type PdfLock = {
   readonly answer: (password: string) => void;
   readonly wrong: boolean;
@@ -15,7 +15,7 @@ export type PdfDocument = {
   readonly why: string;
 };
 
-async function sizesOf(pdf: Doc): Promise<PageSize[]> {
+async function sizesOf(pdf: LoadedPdf): Promise<PageSize[]> {
   const numbers = Array.from({ length: pdf.numPages }, (_, i) => i + 1);
   return Promise.all(
     numbers.map(async (pageNumber) => {

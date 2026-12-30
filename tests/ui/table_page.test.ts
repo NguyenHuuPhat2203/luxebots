@@ -35,8 +35,8 @@ test("test_a_reports_picture_is_a_file_beside_it_and_never_one_of_the_web_or_out
   ] as const)
     assert.equal(resolveRelative("analysis/q1/report.md", src), expected, src);
   assert.deepEqual(inline('See ![Loss *by* epoch](loss.png "t") and ![no'), [
-    { t: "text", v: "See " },
-    { t: "image", src: "loss.png", alt: "Loss by epoch" },
-    { t: "text", v: " and ![no" },
+    { type: "text", text: "See " },
+    { type: "image", src: "loss.png", alt: "Loss by epoch" },
+    { type: "text", text: " and ![no" },
   ]);
 });

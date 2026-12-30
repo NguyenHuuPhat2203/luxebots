@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import type { FeatureSummary } from "../../src/core/wire.ts";
 import { unasked } from "./chat_list";
 import { latestTodos, sentLines, showProgress } from "./dock";
-import { readTranscriptView, ownedFeatures } from "./feed";
+import { linesOf, ownedFeatures, ownedLines, readTranscriptView } from "./feed";
 import { agentsOf, type JobRow, jobRows } from "./job_rows";
 import { FEEDS } from "./types";
 import type { Feed } from "./useFeed";
@@ -58,7 +58,7 @@ function standingOf(feed: Feed, selected: string, items: Reading["items"]): Stan
 }
 
 export function useChatView(feed: Feed, selected: string): ChatPaneView {
-  const { features, messages, turns, load, refreshSlips } = feed;
+  const { features, channels, turns, load, refreshSlips } = feed;
   useEffect(() => {
     load(selected);
     void refreshSlips();
@@ -67,14 +67,18 @@ export function useChatView(feed: Feed, selected: string): ChatPaneView {
     useMemo(() => ownedFeatures(features, selected), [features, selected]),
   );
   useEffect(() => ownedFeatureIds.forEach(load), [ownedFeatureIds, load]);
+  const shown = linesOf(channels, selected);
+  const featureLines = useStableList(
+    useMemo(() => ownedLines(channels, ownedFeatureIds), [channels, ownedFeatureIds]),
+  );
   const view = useMemo(
-    () => readTranscriptView(messages, features, selected),
-    [messages, features, selected],
+    () => readTranscriptView({ shown, featureLines, features }),
+    [shown, featureLines, features],
   );
   const turnRuns = turns.running.has(selected);
   const { rows, agentCount } = useWork(feed, selected, view);
-  const todos = useMemo(() => latestTodos(messages, selected), [messages, selected]);
-  const history = useStableList(useMemo(() => sentLines(messages, selected), [messages, selected]));
+  const todos = useMemo(() => latestTodos(shown), [shown]);
+  const history = useStableList(useMemo(() => sentLines(shown), [shown]));
   const progress = todos && showProgress(todos, turnRuns) ? todos : null;
   const { feature, toStart, fresh } = standingOf(feed, selected, view.items);
   return useMemo(

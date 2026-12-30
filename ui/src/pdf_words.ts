@@ -15,8 +15,7 @@ export type Letters = ReadonlyMap<string, ReadonlyMap<string, number>>;
 export type Word = Box & { text: string; row: number; part: number };
 export type Sheet = { parts: readonly Part[]; words: readonly Word[] };
 export type Mark = { page: number; box: Box };
-type WordPlace = { page: number; i: number };
-export type { WordPlace as At };
+export type WordPlace = { page: number; i: number };
 export type PdfSelection = { from: WordPlace; to: WordPlace } | { page: number; part: number };
 export type PdfQuestionTarget = {
   page: number;
@@ -229,7 +228,7 @@ const isTakenWhole = (part: Part, x: number, y: number, whole: boolean): boolean
   Boolean(part.formula) ||
   (part.drawn && (whole || !part.caption || !holdsPoint(part.caption, x, y)));
 
-export function under(
+export function pickBeneath(
   sheet: Sheet,
   page: number,
   x: number,

@@ -36,7 +36,7 @@ const trace = (kind: string, text = "", more: object = {}): ChannelMessage =>
   }) as ChannelMessage;
 const said = (text: string): ChannelMessage => ({ type: "notify", channel: CHAT_ID, text });
 const rows = (msgs: ChannelMessage[], runs = false, queue?: QueueView): string[][] =>
-  threadsOf(msgs, queue, CHAT_ID, "a.pdf", runs).flatMap((t) =>
+  threadsOf({ lines: msgs, queue, file: "a.pdf", isRunning: runs }).flatMap((t) =>
     t.asked.map((a) => [t.spot.thread, a.ask, a.state, a.answer, a.note]),
   );
 

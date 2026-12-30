@@ -1,6 +1,6 @@
 import type { ReactNode, ChangeEvent } from "react";
 import type { ModelChoice, RoleSetting, SettingsStatus } from "../../../src/core/wire.ts";
-import { settingsLine } from "../command_lines.ts";
+import { commandLine, settingsLine } from "../command_lines.ts";
 import { money, roleName } from "../format.ts";
 import { modelNamed, nameOfModel } from "../model_pick.ts";
 import { TabStatus, useResource, useRun } from "../shared.tsx";
@@ -40,7 +40,7 @@ function cacheRow(data: SettingsStatus): SettingRow {
     key: "cache",
     value,
     choices: choicesOf(withStoredChoice(CACHES, value)),
-    commandOf: (picked: string): string => `/settings cache ${picked}`,
+    commandOf: (picked: string): string => commandLine("/settings", "cache", picked),
     note: "how long a conversation stays cached",
   };
 }
@@ -52,7 +52,7 @@ function flowsRow(data: SettingsStatus): SettingRow {
     key: "flows",
     value: data.flows ? "on" : "off",
     choices: choicesOf(["off", "on"]),
-    commandOf: (picked: string): string => `/settings flows ${picked}`,
+    commandOf: (picked: string): string => commandLine("/settings", "flows", picked),
     note: "spec, plan, code, review behind your gates; off pauses old features",
   };
 }
@@ -67,7 +67,7 @@ function costRow(data: SettingsStatus): SettingRow {
     key: "cost",
     value,
     choices: choicesOf(withStoredChoice(COSTS, value), costLabel),
-    commandOf: (picked: string): string => `/settings cost ${picked}`,
+    commandOf: (picked: string): string => commandLine("/settings", "cost", picked),
     note: "a feature that costs more halts, until you retry it",
   };
 }
@@ -84,7 +84,7 @@ function dailyRow(data: SettingsStatus): SettingRow {
     key: "daily",
     value: String(data.daily ?? "off"),
     choices: [{ value: "off", label: "no limit" }, ...limits],
-    commandOf: (picked: string): string => `/settings daily ${picked}`,
+    commandOf: (picked: string): string => commandLine("/settings", "daily", picked),
     note: (
       <>
         all agents together; {money(data.spentToday, 2)} today. Over it features wait until
@@ -102,7 +102,7 @@ function parallelRow(data: SettingsStatus): SettingRow {
     key: "parallel",
     value,
     choices: choicesOf(withStoredChoice(PARALLELS, value)),
-    commandOf: (picked: string): string => `/settings parallel ${picked}`,
+    commandOf: (picked: string): string => commandLine("/settings", "parallel", picked),
     note: "features wait their turn; a chat takes a place but never waits",
   };
 }
@@ -119,7 +119,7 @@ function approvalRow(data: SettingsStatus): SettingRow {
         label: approval.name,
       }),
     ),
-    commandOf: (picked: string): string => `/settings approval ${picked}`,
+    commandOf: (picked: string): string => commandLine("/settings", "approval", picked),
     note: "for a task of one agent; a whole team runs its commands without asking, between the steps you approve",
   };
 }
@@ -135,7 +135,9 @@ function watchdogRow(data: SettingsStatus, models: readonly ModelChoice[]): Sett
     value: idOfModel(models, data.watchdog ?? "off"),
     choices: [{ value: "off", label: "off" }, ...named],
     commandOf: (picked: string): string =>
-      picked === "off" ? "/settings watchdog off" : `/settings watchdog on ${picked}`,
+      picked === "off"
+        ? "/settings watchdog off"
+        : commandLine("/settings", "watchdog", "on", picked),
     note: "a cheap model reviews each turn as it runs and warns you",
   };
 }

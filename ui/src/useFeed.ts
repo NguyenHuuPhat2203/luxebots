@@ -10,10 +10,17 @@ import type {
   StatusBody,
 } from "../../src/core/wire.ts";
 import type { ChatTurnStates } from "./dock";
-import { type BellItem, isBellItem, loadHistory, withHistory } from "./feed";
+import {
+  type BellItem,
+  bellNotes,
+  type ChannelLines,
+  linesOf,
+  loadHistory,
+  withHistory,
+} from "./feed";
 import type { JobsByKey } from "./job_rows";
 import type { Marks } from "./steer_marks";
-import { FEEDS, type Me } from "./types";
+import { FEEDS, type ProjectAccess } from "./types";
 import { type ListResync, type StreamWiring, useFeedStream } from "./useFeedStream";
 import {
   useChats,
@@ -31,10 +38,10 @@ const LOCAL_LINE_ID_STEP = 1e-6;
 
 export type Feed = {
   features: FeatureSummary[];
-  messages: ChannelMessage[];
+  channels: ChannelLines;
   notes: (ChannelMessage & BellItem)[];
   rate: RateLimit | null;
-  me: Me | null;
+  me: ProjectAccess | null;
   chats: ChatListing[];
   connections: Connections | null;
   checkJobs: JobsByKey[string][];
@@ -56,16 +63,25 @@ export type Feed = {
 };
 
 type Transcript = {
-  messages: ChannelMessage[];
-  setMsgs: (update: (previous: ChannelMessage[]) => ChannelMessage[]) => void;
+  channels: ChannelLines;
+  setChannels: (update: (previous: ChannelLines) => ChannelLines) => void;
   loaded: { current: Set<string> };
   listeners: { current: Set<(message: ChannelMessage) => void> };
 } & Pick<Feed, "notes" | "subscribe" | "load" | "notify">;
 
+const NO_CHANNELS: ChannelLines = new Map();
+
+function lastLineId(channels: ChannelLines): number {
+  let last = 0;
+  for (const lines of channels.values())
+    for (const line of lines) last = Math.max(last, line.id ?? 0);
+  return last;
+}
+
 function useTranscript(): Transcript {
-  const [messages, setMsgs] = useState<ChannelMessage[]>([]);
-  const latestMessages = useRef(messages);
-  latestMessages.current = messages;
+  const [channels, setChannels] = useState<ChannelLines>(NO_CHANNELS);
+  const latestChannels = useRef(channels);
+  latestChannels.current = channels;
   const loaded = useRef(new Set<string>());
   const listeners = useRef(new Set<(message: ChannelMessage) => void>());
 
@@ -75,33 +91,28 @@ function useTranscript(): Transcript {
   }, []);
   const load = useCallback((channel: string): void => {
     void loadHistory(loaded.current, channel, fetch).then((history) => {
-      if (history.length) setMsgs((previous) => withHistory(previous, history));
+      if (history.length === 0) return;
+      setChannels((previous) =>
+        new Map(previous).set(channel, withHistory(linesOf(previous, channel), history)),
+      );
     });
   }, []);
   const notify = useCallback((channel: string, text: string): void => {
-    const lastId = latestMessages.current.reduce((last, line) => Math.max(last, line.id ?? 0), 0);
-    const local: ChannelMessage = {
-      type: "notify",
-      channel,
-      text,
-      id: lastId + LOCAL_LINE_ID_STEP,
-    };
+    const id = lastLineId(latestChannels.current) + LOCAL_LINE_ID_STEP;
+    const local: ChannelMessage = { type: "notify", channel, text, id };
     for (const listener of listeners.current) listener(local);
-    setMsgs((previous) => [...previous, local]);
+    setChannels((previous) =>
+      new Map(previous).set(channel, [...linesOf(previous, channel), local]),
+    );
   }, []);
   useEffect(() => FEEDS.forEach(load), [load]);
-  const notes = useStableList(
-    useMemo(
-      () => messages.filter(isBellItem).sort((first, second) => first.at - second.at),
-      [messages],
-    ),
-  );
-  return { messages, setMsgs, loaded, listeners, notes, subscribe, load, notify };
+  const notes = useStableList(useMemo(() => bellNotes(channels), [channels]));
+  return { channels, setChannels, loaded, listeners, notes, subscribe, load, notify };
 }
 
 type ServerLists = Omit<
   Feed,
-  "messages" | "notes" | "subscribe" | "load" | "notify" | "rate" | "me" | "ready"
+  "channels" | "notes" | "subscribe" | "load" | "notify" | "rate" | "me" | "ready"
 >;
 
 type ListSources = {
@@ -158,23 +169,24 @@ function useFirstLoad({ lists, resync, seedJobs }: ListSources): boolean {
 
 export function useFeed(status: StatusBody | null, onProject: (project: string) => void): Feed {
   const [rate, setRate] = useState<RateLimit | null>(status?.rateLimit ?? null);
-  const [identity] = useState<Me | null>(
+  const [identity] = useState<ProjectAccess | null>(
     status && { project: status.project, projects: status.projects, user: status.user },
   );
   const sources = useServerLists();
   const { lists, resync, moves, applySlipBatch } = sources;
-  const { messages, setMsgs, loaded, listeners, notes, subscribe, load, notify } = useTranscript();
+  const { channels, setChannels, loaded, listeners, notes, subscribe, load, notify } =
+    useTranscript();
   const ready = useFirstLoad(sources);
   const { refreshFeatures, refreshChats } = lists;
   useFeedStream({
     listeners,
     refreshChats,
     moves,
-    setters: { loaded, setMsgs, setRate, applySlipBatch, refreshFeatures, onProject },
+    setters: { loaded, setChannels, setRate, applySlipBatch, refreshFeatures, onProject },
     resync,
   });
   return useMemo(
-    () => ({ ...lists, me: identity, subscribe, load, notify, messages, notes, rate, ready }),
-    [lists, identity, subscribe, load, notify, messages, notes, rate, ready],
+    () => ({ ...lists, me: identity, subscribe, load, notify, channels, notes, rate, ready }),
+    [lists, identity, subscribe, load, notify, channels, notes, rate, ready],
   );
 }

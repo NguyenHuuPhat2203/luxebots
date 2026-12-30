@@ -46,7 +46,9 @@ function useShownSpec(isChart: boolean, current: ChartSpec | null): ChartSpec | 
 }
 
 export function useFigureContent(figure: FigureVersion, isCanvas: boolean): FigureContent {
-  const chart = useChartSpec(figure.kind === "chart" ? figure.url : null, true);
+  const chart = useChartSpec(figure.kind === "chart" ? figure.url : null, {
+    isFromCanvas: true,
+  });
   const source = useSource(figure.kind === "diagram" ? figure.url : null);
   const base = baseOf(figure, chart.spec, source.text);
   const edits = useEdits<Edited>(figure.url, base);

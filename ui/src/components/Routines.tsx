@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useState, type ChangeEvent } from "react";
 import type { RoutineStatus } from "../../../src/core/wire.ts";
-import { DAYS, KINDS, type Kind, routineLine, type When } from "../command_lines.ts";
+import { commandLine, DAYS, KINDS, type Kind, routineLine, type When } from "../command_lines.ts";
 import { money } from "../format.ts";
 import { type CardAction, TabStatus, useResource, useRun } from "../shared.tsx";
 import { ALIASES } from "../types.ts";
@@ -84,14 +84,14 @@ function RoutineButtons({ routine, action }: RoutineCardProps): ReactNode {
   const { busy, run, label } = action;
   const { id, paused } = routine;
   const deleteRoutine = (): void => {
-    if (confirm(`Delete routine ${id}?`)) void run(`/routine rm ${id}`, `rm ${id}`);
+    if (confirm(`Delete routine ${id}?`)) void run(commandLine("/routine", "rm", id), `rm ${id}`);
   };
   return (
     <div className="row">
       <button
         type="button"
         disabled={!!busy}
-        onClick={(): void => void run(`/routine run ${id}`, `run ${id}`)}
+        onClick={(): void => void run(commandLine("/routine", "run", id), `run ${id}`)}
       >
         {label(`run ${id}`, "Run now")}
       </button>
@@ -99,7 +99,7 @@ function RoutineButtons({ routine, action }: RoutineCardProps): ReactNode {
         type="button"
         disabled={!!busy}
         onClick={(): void =>
-          void run(`/routine ${paused ? "resume" : "pause"} ${id}`, `pause ${id}`)
+          void run(commandLine("/routine", paused ? "resume" : "pause", id), `pause ${id}`)
         }
       >
         {label(`pause ${id}`, paused ? "Resume" : "Pause")}
@@ -126,14 +126,14 @@ function SlackForm({ routine, action }: RoutineCardProps): ReactNode {
       submit={label(`slack ${id}`, "Set Slack")}
       busy={!!busy}
       send={([url]: string[]): Promise<boolean> =>
-        run(`/routine slack ${id} ${url}`, `slack ${id}`)
+        run(commandLine("/routine", "slack", id, url), `slack ${id}`)
       }
     >
       {slack && (
         <button
           type="button"
           disabled={!!busy}
-          onClick={(): void => void run(`/routine slack ${id} off`, `slack ${id}`)}
+          onClick={(): void => void run(commandLine("/routine", "slack", id, "off"), `slack ${id}`)}
         >
           Off
         </button>

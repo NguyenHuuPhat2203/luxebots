@@ -1,5 +1,5 @@
 import { type RefObject, useCallback, useState } from "react";
-import { type Doc, type PageLink, placeOf, readPage } from "./pdf_reader.ts";
+import { type LoadedPdf, type PageLink, placeOf, readPage } from "./pdf_reader.ts";
 import { scrollTopOf } from "./pdf_spots.ts";
 import { type Mark, marksOf, whereSaid } from "./pdf_words.ts";
 import type { ScrollTarget } from "./usePdfViewport.ts";
@@ -7,7 +7,7 @@ import type { ScrollTarget } from "./usePdfViewport.ts";
 const ANSWER_MARGIN_PX: number = 120;
 
 export type PdfJumpsOptions = {
-  readonly pdf: Doc | null;
+  readonly pdf: LoadedPdf | null;
   readonly host: HTMLDivElement | null;
   readonly tops: readonly number[];
   readonly readingPosition: RefObject<number>;

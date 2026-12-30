@@ -20,6 +20,10 @@ export const COLOURS: Readonly<Record<string, string>> = {
   Grey: "#6b655a",
 };
 
+export type TextMark = Extract<FigureMark, { k: "text" }>;
+
+export const TEXT_LINE_HEIGHT = 1.3;
+export const TEXT_HALO_RATIO = 5;
 const LINE_WIDTHS_PER_SIDE = 280;
 const FONT_SIZES_PER_SIDE = 42;
 const SLIGHT_LENGTHS_PER_SIDE = 100;

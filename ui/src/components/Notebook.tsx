@@ -186,12 +186,12 @@ const CellView = memo(CellCard);
 type OutputViewProps = { output: Output; cellNumber: number };
 
 function OutputView({ output, cellNumber }: OutputViewProps): ReactNode {
-  if (output.t === "image") return <img src={output.src} alt={`What cell ${cellNumber} drew`} />;
-  if (output.t === "chart")
+  if (output.kind === "image") return <img src={output.src} alt={`What cell ${cellNumber} drew`} />;
+  if (output.kind === "chart")
     return (
       <div className="page-chart">
         <Chart title={`The chart of cell ${cellNumber}`} spec={output.spec} />
       </div>
     );
-  return <pre className={output.failed ? "nb-out failed" : "nb-out"}>{output.v}</pre>;
+  return <pre className={output.failed ? "nb-out failed" : "nb-out"}>{output.text}</pre>;
 }

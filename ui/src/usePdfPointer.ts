@@ -18,7 +18,7 @@ import {
   samePick,
 } from "./pdf_pointer.ts";
 import {
-  type At,
+  type WordPlace,
   choiceOf,
   inOrder,
   type Mark,
@@ -27,7 +27,7 @@ import {
   type PdfQuestionTarget,
   type Sheet,
   startAt,
-  under,
+  pickBeneath,
   wordAt,
 } from "./pdf_words.ts";
 
@@ -39,7 +39,7 @@ type Press = {
   page: number;
   x: number;
   y: number;
-  word: At | null;
+  word: WordPlace | null;
   drags: boolean;
 };
 
@@ -79,7 +79,7 @@ function pointAt(pointer: PointerPoint, options: PdfPointerOptions): PagePoint {
 function underPointer(event: ReactPointerEvent, options: PdfPointerOptions): PdfSelection | null {
   const { page, x, y, isOnPage } = pointAt(event, options);
   const sheet = isOnPage && !isOnControl(event) ? options.sheets.current.get(page) : undefined;
-  return sheet ? under(sheet, page, x, y, options.takesParagraphs) : null;
+  return sheet ? pickBeneath(sheet, page, x, y, options.takesParagraphs) : null;
 }
 
 type DragResult = { picked: Picked; marks: Mark[] } | null;
@@ -102,7 +102,7 @@ function dragged(from: Press, pointer: PointerPoint, options: PdfPointerOptions)
 function pickAt(from: Press, dragPick: Picked | null, options: PdfPointerOptions): Picked | null {
   if (from.drags) return dragPick;
   const sheet = options.sheets.current.get(from.page);
-  return sheet ? under(sheet, from.page, from.x, from.y, options.takesParagraphs) : null;
+  return sheet ? pickBeneath(sheet, from.page, from.x, from.y, options.takesParagraphs) : null;
 }
 
 function deliver(picked: Picked, x: number, options: PdfPointerOptions): void {

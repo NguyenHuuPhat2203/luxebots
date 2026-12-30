@@ -69,9 +69,7 @@ function useTextView(
   id: string,
   shownAt: FormProps["openedAt"],
 ): { isText: boolean; pick: (isText: boolean) => void } {
-  const [isText, setText] = useState(
-    (): boolean => textViewByTab.get(id) ?? unsaved.get(id) !== undefined,
-  );
+  const [isText, setText] = useState((): boolean => textViewByTab.get(id) ?? unsaved.has(id));
   const [seen, setSeen] = useState<FormProps["openedAt"]>(null);
   if (shownAt !== seen) {
     setSeen(shownAt);

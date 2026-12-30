@@ -19,7 +19,10 @@ const row = (key: string, head = key): BellRow => ({
   fresh: true,
   open: { kind: "slip", id: key, chat: "c1" },
 });
-const end = (ended: Ended, n: number): { ended: Ended; n: number } => ({ ended, n });
+const end = (ended: Ended, sequence: number): { ended: Ended; sequence: number } => ({
+  ended,
+  sequence,
+});
 const titles = { c1: "Fix login", c2: "Add search" };
 
 test("test_a_row_or_a_turn_end_is_alerted_once_and_the_first_look_only_remembers", () => {

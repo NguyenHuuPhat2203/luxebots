@@ -8,16 +8,6 @@ import {
 import { type LineNote, type Row, spotOf } from "../change_view.ts";
 import Icon from "./Icon.tsx";
 
-export const hasNoteBeyondFold = (
-  fold: number,
-  rows: readonly Row[],
-  notes: readonly LineNote[],
-  file: string,
-): boolean => {
-  const spots = new Set(notes.filter((note) => note.file === file && !note.gone).map(spotOf));
-  return spots.size > 0 && rows.slice(fold).some((row) => spots.has(spotOf(row)));
-};
-
 type NotedLinesProps = {
   file: string;
   rows: readonly Row[];

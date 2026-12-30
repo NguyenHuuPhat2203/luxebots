@@ -135,28 +135,59 @@ export function mergeLiveBatch(prev: ChannelMessage[], batch: ChannelMessage[]):
   return merged;
 }
 
+export type ChannelLines = ReadonlyMap<string, ChannelMessage[]>;
+
+const NO_LINES: ChannelMessage[] = [];
+
+export const linesOf = (channels: ChannelLines, channel: string): ChannelMessage[] =>
+  channels.get(channel) ?? NO_LINES;
+
+export const ownedLines = (channels: ChannelLines, ids: readonly string[]): ChannelMessage[] =>
+  ids.flatMap((id) => linesOf(channels, id));
+
+export function byChannel(lines: readonly ChannelMessage[]): Map<string, ChannelMessage[]> {
+  const channels: Map<string, ChannelMessage[]> = new Map<string, ChannelMessage[]>();
+  for (const line of lines) {
+    const own: ChannelMessage[] | undefined = channels.get(line.channel);
+    if (own) own.push(line);
+    else channels.set(line.channel, [line]);
+  }
+  return channels;
+}
+
 export const resetChannels = (batch: readonly ChannelMessage[]): Set<string> =>
   new Set(batch.filter((message) => message.type === "reset").map((message) => message.channel));
 
 const isListOnly = (message: ChannelMessage): boolean =>
   message.type === "reset" || message.type === "state" || message.type === "decision";
 
-export function applyBatch(prev: ChannelMessage[], batch: ChannelMessage[]): ChannelMessage[] {
-  const gone: Set<string> = resetChannels(batch);
+function transcriptLines(
+  previous: readonly ChannelMessage[],
+  incoming: readonly ChannelMessage[],
+): ChannelMessage[] {
   const isRepeatedChangeSlip = (slip: SlipMessage): boolean =>
     slip.kind === "change" &&
-    prev.some(
+    previous.some(
       (line) => line.type === "ask" && slipId(line) === slipId(slip) && line.text === slip.text,
     );
-  const isTranscriptLine = (message: ChannelMessage): boolean => {
+  return incoming.filter((message) => {
     if (isListOnly(message)) return false;
     if (message.type !== "ask") return true;
     return message.kind !== "tool" && !isRepeatedChangeSlip(message);
-  };
-  return mergeLiveBatch(
-    gone.size ? prev.filter((line) => !gone.has(line.channel)) : prev,
-    batch.filter(isTranscriptLine),
-  );
+  });
+}
+
+export function applyBatch(prev: ChannelLines, batch: readonly ChannelMessage[]): ChannelLines {
+  const next: Map<string, ChannelMessage[]> = new Map(prev);
+  let isChanged: boolean = false;
+  for (const channel of resetChannels(batch)) isChanged = next.delete(channel) || isChanged;
+  for (const [channel, incoming] of byChannel(batch)) {
+    const lines: ChannelMessage[] = transcriptLines(linesOf(prev, channel), incoming);
+    if (lines.length === 0) continue;
+    next.set(channel, mergeLiveBatch(linesOf(next, channel), lines));
+    isChanged = true;
+  }
+  return isChanged ? next : prev;
 }
 
 export function withHistory(live: ChannelMessage[], history: ChannelMessage[]): ChannelMessage[] {
@@ -257,7 +288,24 @@ export const isBellItem = (message: ChannelMessage): message is ChannelMessage &
   !!message.at &&
   message.id !== undefined;
 
+type BellLine = ChannelMessage & BellItem;
+
+const bellLinesByList: WeakMap<readonly ChannelMessage[], BellLine[]> = new WeakMap();
+
+function bellLinesOf(lines: readonly ChannelMessage[]): BellLine[] {
+  let found: BellLine[] | undefined = bellLinesByList.get(lines);
+  if (!found) {
+    found = lines.filter(isBellItem);
+    bellLinesByList.set(lines, found);
+  }
+  return found;
+}
+
+export const bellNotes = (channels: ChannelLines): BellLine[] =>
+  [...channels.values()].flatMap(bellLinesOf).sort((first, second) => first.at - second.at);
+
 export type RunGroup = {
+  type: "run";
   key: string;
   fid: string;
   role: string;
@@ -286,6 +334,7 @@ function groupRuns(rows: readonly TraceMessage[]): RunGroup[] {
     let run: RunGroup | undefined = open.get(key);
     if (!run) {
       run = {
+        type: "run",
         key: `${key}#${message.id ?? runs.length}`,
         fid: message.channel,
         role: message.role,
@@ -334,30 +383,20 @@ export interface TranscriptView {
   leadBusy: boolean;
 }
 
-type ChatLines = {
-  shown: ChannelMessage[];
-  featureTraces: TraceMessage[];
-  asks: SlipMessage[];
-};
+type FeatureLines = { featureTraces: TraceMessage[]; asks: SlipMessage[] };
 
-function chatLines(
-  messages: readonly ChannelMessage[],
-  selected: string,
-  owned: ReadonlySet<string>,
-): ChatLines {
-  const lines: ChatLines = { shown: [], featureTraces: [], asks: [] };
-  for (const message of messages) {
-    if (message.channel === selected) lines.shown.push(message);
-    if (!owned.has(message.channel)) continue;
-    if (message.type === "trace") lines.featureTraces.push(message);
-    else if (message.type === "ask") lines.asks.push(message);
+function splitFeatureLines(lines: readonly ChannelMessage[]): FeatureLines {
+  const split: FeatureLines = { featureTraces: [], asks: [] };
+  for (const message of lines) {
+    if (message.type === "trace") split.featureTraces.push(message);
+    else if (message.type === "ask") split.asks.push(message);
   }
-  return lines;
+  return split;
 }
 
 type Slotted = { from: number; item: Item };
 
-const itemRow = (item: Item): number => ("rows" in item ? item.at : (item.id ?? -1));
+const itemRow = (item: Item): number => (item.type === "run" ? item.at : (item.id ?? -1));
 
 function slotIn(
   top: readonly ChannelMessage[],
@@ -366,7 +405,7 @@ function slotIn(
   const pending: Slotted[] = extras
     .map(
       (item): Slotted => ({
-        from: "rows" in item ? item.at : (item.id ?? Number.POSITIVE_INFINITY),
+        from: item.type === "run" ? item.at : (item.id ?? Number.POSITIVE_INFINITY),
         item,
       }),
     )
@@ -411,13 +450,18 @@ function isLeadBusy(shown: readonly ChannelMessage[], activity: Activity): boole
   return isStreaming || Object.values(activity).includes("running");
 }
 
-export function readTranscriptView(
-  messages: readonly ChannelMessage[],
-  features: readonly FeatureSummary[],
-  selected: string,
-): TranscriptView {
-  const owned: Set<string> = new Set(ownedFeatures(features, selected));
-  const { shown, featureTraces, asks } = chatLines(messages, selected, owned);
+export type TranscriptSource = {
+  shown: readonly ChannelMessage[];
+  featureLines: readonly ChannelMessage[];
+  features: readonly FeatureSummary[];
+};
+
+export function readTranscriptView({
+  shown,
+  featureLines,
+  features,
+}: TranscriptSource): TranscriptView {
+  const { featureTraces, asks } = splitFeatureLines(featureLines);
   const { steps, results, tasks, top, activity } = subagents(shown);
   const runs: RunGroup[] = featureRuns(featureTraces, features);
   const gateTexts: Set<string> = new Set(
@@ -582,13 +626,11 @@ export function bellRows(source: BellSource): Record<BellTab, BellRow[]> {
 }
 
 export function turnRunning(items: readonly Item[]): boolean {
-  const lastHuman: number = items.findLastIndex(
-    (item) => !("rows" in item) && item.type === "human",
-  );
+  const lastHuman: number = items.findLastIndex((item) => item.type === "human");
   if (lastHuman < 0) return false;
   let hasTrace: boolean = false;
   for (const item of items.slice(lastHuman + 1)) {
-    if ("rows" in item || item.type !== "trace" || item.kind === "rate_limit") continue;
+    if (item.type !== "trace" || item.kind === "rate_limit") continue;
     if (item.kind === "result") return false;
     hasTrace = true;
   }

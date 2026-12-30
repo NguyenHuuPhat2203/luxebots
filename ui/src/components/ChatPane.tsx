@@ -2,6 +2,7 @@ import { type ReactNode, useMemo } from "react";
 import type { Approval, ChatListing, CopyTo, CopyView, Mode } from "../../../src/core/wire.ts";
 import { post } from "../api";
 import { chatName, forkable, sourceLabel } from "../chat_list";
+import { linesOf } from "../feed";
 import { contextOf, lastQueued, repoName } from "../dock";
 import { headFeature, slipId } from "../slips";
 import type { Draft } from "../composer";
@@ -22,7 +23,8 @@ import SlipCard from "./SlipCard";
 import StatusLine from "./StatusLine";
 import TodoPanel from "./TodoPanel";
 import Log from "./Transcript";
-import { LowMemoryWarning, useUsage } from "./Usage.tsx";
+import { useUsage } from "../useUsage.ts";
+import { LowMemoryWarning } from "./Usage.tsx";
 
 type ChatPaneProps = {
   feed: Pick<
@@ -33,7 +35,7 @@ type ChatPaneProps = {
     | "subscribe"
     | "marks"
     | "me"
-    | "messages"
+    | "channels"
     | "notify"
     | "refreshChats"
   >;
@@ -169,7 +171,7 @@ export default function ChatPane(props: ChatPaneProps): ReactNode {
         start.onMode && <StartOptions start={start} />
       ) : (
         <StatusLine
-          context={contextOf(feed.messages, selected)}
+          context={contextOf(linesOf(feed.channels, selected))}
           cost={chat?.costUsd ?? 0}
           agents={view.agentCount}
           usage={usage}

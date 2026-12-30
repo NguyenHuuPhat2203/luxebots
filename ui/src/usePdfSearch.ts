@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { findIn } from "./pdf_questions.ts";
-import { type Doc, readPage } from "./pdf_reader.ts";
+import { type LoadedPdf, readPage } from "./pdf_reader.ts";
 import type { ScrollTarget } from "./usePdfViewport.ts";
 
 const SEARCH_DELAY_MS: number = 250;
@@ -21,13 +21,13 @@ export type PdfSearch = {
 };
 
 export type PdfSearchOptions = {
-  readonly pdf: Doc | null;
+  readonly pdf: LoadedPdf | null;
   readonly pageCount: number;
   readonly scrollToPage: (target: ScrollTarget) => void;
 };
 
 type SearchRequest = {
-  readonly pdf: Doc;
+  readonly pdf: LoadedPdf;
   readonly pageCount: number;
   readonly query: string;
   readonly isCancelled: () => boolean;

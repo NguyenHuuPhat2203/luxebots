@@ -1,15 +1,9 @@
-import {
-  memo,
-  type NamedExoticComponent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { memo, type NamedExoticComponent, type ReactNode } from "react";
 import { formatDuration } from "../blocks.ts";
 import { resultInput } from "../feed.ts";
 import { money, roleName } from "../format.ts";
 import type { TraceMessage } from "../types.ts";
+import { useCopyFeedback } from "../useCopyFeedback.ts";
 import Avatar from "./Avatar.tsx";
 import Face from "./Face.tsx";
 import Icon from "./Icon.tsx";
@@ -17,7 +11,6 @@ import Markdown from "./Markdown.tsx";
 
 const SPEAKER_FACE_PX: number = 44;
 const MS_PER_SECOND: number = 1000;
-const COPIED_FEEDBACK_MS: number = 1500;
 
 function RoleTag({ role }: { role: string }): ReactNode {
   return <span className={`role r-${role}`}>{role}</span>;
@@ -45,27 +38,16 @@ function SpeakerView({ role, at: startedAt }: SpeakerProps): ReactNode {
 
 export const Speaker: NamedExoticComponent<SpeakerProps> = memo(SpeakerView);
 
-function ignoreRefusedClipboard(): void {}
-
 function CopyButton({ text }: { text: string }): ReactNode {
-  const [isCopied, setCopied] = useState(false);
-  const timer = useRef(0);
-  useEffect(() => (): void => clearTimeout(timer.current), []);
+  const { isCopied, copy } = useCopyFeedback();
   const label = isCopied ? "Copied" : "Copy message";
-  const showCopied = (): void => {
-    setCopied(true);
-    clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setCopied(false), COPIED_FEEDBACK_MS);
-  };
   return (
     <button
       type="button"
       className="ghost msg-copy"
       aria-label={label}
       title={label}
-      onClick={(): void =>
-        void navigator.clipboard?.writeText(text).then(showCopied).catch(ignoreRefusedClipboard)
-      }
+      onClick={(): void => copy(text)}
     >
       <Icon name={isCopied ? "check" : "copy"} />
     </button>

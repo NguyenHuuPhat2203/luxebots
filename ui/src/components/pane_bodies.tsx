@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { fileTab, type Tab as MiddleTab, tabsKey } from "../middle_tabs";
+import { fileTab, type ColumnTab, tabsKey } from "../middle_tabs";
 import type { PaneId } from "../pane_layout";
 import { unsaved } from "../unsaved_text";
 import type { AppModel } from "../useAppModel";
@@ -26,7 +26,7 @@ function chatBody(app: AppModel): ReactNode {
       onFind={workspace.hasFiles ? middle.find : null}
       onPage={middle.openPage}
       chat={chat}
-      view={(tab: MiddleTab): ReactNode => middleTabBody(tab, app)}
+      view={(tab: ColumnTab): ReactNode => middleTabBody(tab, app)}
     />
   );
 }
@@ -63,7 +63,7 @@ function filesBody(app: AppModel): ReactNode {
       subscribe={feed.subscribe}
       openFile={openPath}
       onOpen={(file: string, loose: boolean): void => middle.openFile({ file }, loose)}
-      hasUnsaved={(file: string): boolean => unsaved.get(tabs.buffer(file)) !== undefined}
+      hasUnsaved={(file: string): boolean => unsaved.has(tabs.buffer(file))}
       onRenamed={tabs.renamed}
       onDeleted={(file: string): void => tabs.close(fileTab(file))}
       shouldFocusFind={middle.isFinding}

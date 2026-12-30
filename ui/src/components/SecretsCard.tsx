@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { SecretRow, SecretsStatus } from "../../../src/core/wire.ts";
 import { type CardAction, TabStatus, useCard, useRun } from "../shared.tsx";
 import FieldForm from "./FieldForm.tsx";
+import { commandLine } from "../command_lines.ts";
 
 function dayText(iso: string | null): string {
   return iso ? new Date(iso).toLocaleDateString() : "never";
@@ -62,7 +63,7 @@ function SecretList({ status, action }: SecretListProps): ReactNode {
               submit={label(`set ${row.name}`, row.set ? "Replace" : "Keep")}
               busy={!!busy}
               send={([value]: string[]): Promise<boolean> =>
-                run(`/secret set ${row.name} ${value}`, `set ${row.name}`)
+                run(commandLine("/secret", "set", row.name, value), `set ${row.name}`)
               }
             />
           ),
@@ -76,7 +77,8 @@ type SecretItemProps = { row: SecretRow; action: CardAction };
 function SecretItem({ row, action }: SecretItemProps): ReactNode {
   const { busy, run, label } = action;
   const drop = (): void => {
-    if (confirm(`Drop ${row.label}?`)) void run(`/secret drop ${row.name}`, `drop ${row.name}`);
+    if (confirm(`Drop ${row.label}?`))
+      void run(commandLine("/secret", "drop", row.name), `drop ${row.name}`);
   };
   return (
     <li>

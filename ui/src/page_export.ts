@@ -28,7 +28,7 @@ async function dataUrl(address: string): Promise<string> {
 async function replaceChartsWithPictures(page: HTMLElement): Promise<void> {
   for (const chart of Array.from(page.querySelectorAll<HTMLElement>("[data-chart]"))) {
     const picture = document.createElement("img");
-    picture.src = await pictureOf(await specAt(chart.dataset.chart ?? "", false));
+    picture.src = await pictureOf(await specAt(chart.dataset.chart ?? "", { isFromCanvas: false }));
     picture.alt = chart.querySelector("figcaption")?.textContent ?? "";
     chart.replaceChildren(picture, ...Array.from(chart.querySelectorAll("figcaption")));
     delete chart.dataset.chart;

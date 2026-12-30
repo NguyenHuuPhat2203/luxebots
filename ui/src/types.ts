@@ -58,8 +58,7 @@ export type ResultInput = Pick<
   TraceInput,
   "costUsd" | "durationMs" | "isError" | "tokens" | "contextTokens" | "contextWindow" | "async"
 >;
-type ProjectAccess = Pick<StatusBody, "project" | "projects" | "user">;
-export type { ProjectAccess as Me };
+export type ProjectAccess = Pick<StatusBody, "project" | "projects" | "user">;
 export const INBOX = "web:inbox";
 export const ROUTINES = "web:routines";
 export const MAILBOX_NAMES: Readonly<Record<MailboxKind, string>> = {

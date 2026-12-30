@@ -56,7 +56,9 @@ type ComparedProps = {
 };
 
 function Compared({ figure, look, setLook }: ComparedProps): ReactNode {
-  const chart = useChartSpec(figure.kind === "chart" ? figure.url : null, true);
+  const chart = useChartSpec(figure.kind === "chart" ? figure.url : null, {
+    isFromCanvas: true,
+  });
   const diagram = useDrawn(figure.kind === "diagram" ? figure.url : null);
   if (figure.kind === "chart")
     return <ChartStage figure={figure} spec={chart.spec} refusal={chart.why} tool="zoom" />;

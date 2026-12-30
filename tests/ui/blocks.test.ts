@@ -66,7 +66,7 @@ const toolResult = (call: string, text = "", input: Record<string, unknown> = {}
 const blocks = (list: Entry[]): ToolBlock[] =>
   list.filter((entry): entry is ToolBlock => "type" in entry && entry.type === "block");
 const kindOf = (entry: Entry): string => {
-  if ("rows" in entry) return "run";
+  if (entry.type === "run") return "run";
   return entry.type === "trace" ? entry.kind : entry.type;
 };
 const kinds = (list: Entry[]): string[] => list.map(kindOf);

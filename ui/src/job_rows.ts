@@ -181,7 +181,7 @@ type Scan = {
 
 function scanItem(scan: Scan, item: Item, index: number, context: ScanContext): void {
   const { source, turnFrom } = context;
-  if ("rows" in item) {
+  if (item.type === "run") {
     const row: JobRow | undefined = flowRow(item, source.features);
     if (row) scan.rows.push(row);
     return;
@@ -250,9 +250,7 @@ function chatChecks({ checks, features, chat }: JobSource): JobRow[] {
 
 export function jobRows(source: JobSource): JobRow[] {
   const { items, steps, tasks, turnResult } = source.view;
-  const turnFrom: number = items.findLastIndex(
-    (item) => !("rows" in item) && item.type === "human" && !item.told,
-  );
+  const turnFrom: number = items.findLastIndex((item) => item.type === "human" && !item.told);
   const context: ScanContext = { source, turnFrom };
   const scan: Scan = { rows: [], agentCalls: nestedAgentCalls(steps), topCalls: new Map() };
   for (const [index, item] of items.entries()) scanItem(scan, item, index, context);
@@ -275,17 +273,14 @@ type HumanLine = Extract<Item, { type: "human" }>;
 
 function typedLine(items: readonly Item[], turnFrom: number): HumanLine | undefined {
   const human: Item | undefined = turnFrom >= 0 ? items[turnFrom] : undefined;
-  return human && !("rows" in human) && human.type === "human" ? human : undefined;
+  return human?.type === "human" ? human : undefined;
 }
 
 function leadRow(context: ScanContext, result: TraceMessage | undefined): JobRow | undefined {
   const { source, turnFrom } = context;
   const turn: TraceMessage[] = source.view.items
     .slice(turnFrom + 1)
-    .filter(
-      (item): item is TraceMessage =>
-        !("rows" in item) && item.type === "trace" && item.kind !== "rate_limit",
-    );
+    .filter((item): item is TraceMessage => item.type === "trace" && item.kind !== "rate_limit");
   if (!turn.length && !source.turnRuns) return undefined;
   const typed: HumanLine | undefined = typedLine(source.view.items, turnFrom);
   const ran: TraceMessage[] | undefined = toolUses(turn);

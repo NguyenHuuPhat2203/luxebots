@@ -1,14 +1,29 @@
-import type * as PlotlyModule from "plotly.js-dist-min";
 import { request } from "./api.ts";
 import { type ChartSpec, layoutWith, type Pin } from "./chart.ts";
 
-type Plotly = typeof PlotlyModule;
+type PlotlyFigure = { data: ChartSpec["data"]; layout: Record<string, unknown> };
+
+export type Plotly = {
+  react: (
+    element: HTMLElement,
+    data: ChartSpec["data"],
+    layout: object,
+    config: Record<string, unknown>,
+  ) => Promise<unknown>;
+  toImage: (
+    figure: PlotlyFigure,
+    options: { format: "png" | "jpeg"; width: number; height: number },
+  ) => Promise<string>;
+  purge: (element: HTMLElement) => void;
+  Plots: { resize: (element: HTMLElement) => void };
+};
 let loading: Promise<Plotly> | null = null;
 
 export function plotly(): Promise<Plotly> {
-  loading ??= import("plotly.js-dist-min").then(
-    (module) => (module as Plotly & { default?: Plotly }).default ?? module,
-  );
+  loading ??= import("plotly.js-dist-min").then((module) => {
+    const loaded = module as Plotly & { default?: Plotly };
+    return loaded.default ?? loaded;
+  });
   loading.catch(() => {
     loading = null;
   });
@@ -33,8 +48,10 @@ async function fileSpec(url: string): Promise<ChartSpec> {
   return spec;
 }
 
-export function specAt(url: string, kept: boolean): Promise<ChartSpec> {
-  if (!kept) return fileSpec(url);
+export type SpecSource = { isFromCanvas: boolean };
+
+export function specAt(url: string, { isFromCanvas }: SpecSource): Promise<ChartSpec> {
+  if (!isFromCanvas) return fileSpec(url);
   const known = specByUrl.get(url);
   if (known) return known;
   const asked = canvasSpec(url);
@@ -51,8 +68,6 @@ const DEFAULT_HEIGHT_PX = 620;
 const numberOr = (value: unknown, fallback: number): number =>
   typeof value === "number" ? value : fallback;
 
-type Figure = Parameters<Plotly["toImage"]>[0];
-
 export async function pictureOf(
   spec: ChartSpec,
   format: "png" | "jpeg" = "png",
@@ -60,7 +75,10 @@ export async function pictureOf(
 ): Promise<string> {
   const plotlyLibrary = await plotly();
   const { layout = {} } = spec;
-  const figure = { data: structuredClone(spec.data), layout: layoutWith(spec, pins) } as Figure;
+  const figure: PlotlyFigure = {
+    data: structuredClone(spec.data),
+    layout: layoutWith(spec, pins),
+  };
   return plotlyLibrary.toImage(figure, {
     format,
     width: numberOr(layout.width, DEFAULT_WIDTH_PX),

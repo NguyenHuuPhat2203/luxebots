@@ -48,12 +48,12 @@ type ControlsProps = {
   onDone: () => void;
 };
 type ChartPartControlsProps = ControlsProps & { part: ChartPart };
-type PartOfKind<Kind extends ChartPart["k"]> = Extract<ChartPart, { k: Kind }>;
+type PartOfKind<Kind extends ChartPart["kind"]> = Extract<ChartPart, { kind: Kind }>;
 type TraceProps = ControlsProps & { part: PartOfKind<"trace"> };
 
 export function ChartPartControls(props: ChartPartControlsProps): ReactNode {
   const { spec, part, put, onDone } = props;
-  if (part.k === "title")
+  if (part.kind === "title")
     return (
       <PartTextField
         label="Title"
@@ -62,8 +62,9 @@ export function ChartPartControls(props: ChartPartControlsProps): ReactNode {
         onDone={onDone}
       />
     );
-  if (part.k === "axis") return <AxisControls spec={spec} part={part} put={put} onDone={onDone} />;
-  if (part.k === "mark")
+  if (part.kind === "axis")
+    return <AxisControls spec={spec} part={part} put={put} onDone={onDone} />;
+  if (part.kind === "mark")
     return <MarkAtControls spec={spec} part={part} put={put} onDone={onDone} />;
   if (part.slice) return <SliceControls spec={spec} part={part} put={put} onDone={onDone} />;
   return <TraceControls spec={spec} part={part} put={put} onDone={onDone} />;
@@ -138,7 +139,7 @@ function MarkAtControls({ spec, part, put, onDone }: MarkAtProps): ReactNode {
 }
 
 function SliceControls({ spec, part, put }: TraceProps): ReactNode {
-  const { i: traceIndex } = part;
+  const { index: traceIndex } = part;
   if (!part.slice) return null;
   const { slot: sliceIndex, colours } = part.slice;
   const marker = spec.data[traceIndex].marker as { colors?: (string | null)[] } | undefined;
@@ -154,7 +155,7 @@ function SliceControls({ spec, part, put }: TraceProps): ReactNode {
 }
 
 function TraceControls({ spec, part, put, onDone }: TraceProps): ReactNode {
-  const { i: traceIndex } = part;
+  const { index: traceIndex } = part;
   const look = lookOf(spec, traceIndex);
   const marker = spec.data[traceIndex].marker as { color?: unknown } | undefined;
   const colour = typeof marker?.color === "string" ? marker.color : part.colour;

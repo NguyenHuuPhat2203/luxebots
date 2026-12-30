@@ -3,7 +3,7 @@ export type MiddleView = keyof typeof VIEWS;
 
 export const FIGURE: string = "figure";
 
-export type Tab =
+export type ColumnTab =
   | { kind: "file"; id: string; file: string; loose?: boolean }
   | { kind: "web"; id: string; url: string; title?: string }
   | { kind: "figure"; id: string; url: string; title?: string }
@@ -13,35 +13,36 @@ export const CHAT: string = "chat";
 
 export const fileTab = (file: string): string => `file:${file}`;
 
-export function openFile(tabs: readonly Tab[], file: string, loose: boolean): Tab[] {
+export function openFile(tabs: readonly ColumnTab[], file: string, loose: boolean): ColumnTab[] {
   const id = fileTab(file);
   if (tabs.some((tab) => tab.id === id)) return loose ? [...tabs] : keepTab(tabs, id);
-  const opened: Tab = { kind: "file", id, file, ...(loose ? { loose } : {}) };
+  const opened: ColumnTab = { kind: "file", id, file, ...(loose ? { loose } : {}) };
   const looseIndex = loose ? tabs.findIndex((tab) => tab.kind === "file" && tab.loose) : -1;
   return looseIndex < 0 ? [...tabs, opened] : tabs.with(looseIndex, opened);
 }
 
-export const openView = (tabs: readonly Tab[], id: MiddleView): Tab[] =>
+export const openView = (tabs: readonly ColumnTab[], id: MiddleView): ColumnTab[] =>
   tabs.some((tab) => tab.id === id) ? [...tabs] : [...tabs, { kind: "view", id }];
 
-export function openFigure(tabs: readonly Tab[], url: string, title?: string): Tab[] {
+export function openFigure(tabs: readonly ColumnTab[], url: string, title?: string): ColumnTab[] {
   const index = tabs.findIndex((tab) => tab.id === FIGURE);
-  const figure: Tab = { kind: "figure", id: FIGURE, url, title };
+  const figure: ColumnTab = { kind: "figure", id: FIGURE, url, title };
   return index < 0 ? [...tabs, figure] : tabs.with(index, figure);
 }
 
-export const keepTab = (tabs: readonly Tab[], id: string): Tab[] =>
+export const keepTab = (tabs: readonly ColumnTab[], id: string): ColumnTab[] =>
   tabs.map((tab) =>
     tab.id === id && tab.kind === "file" && tab.loose ? { ...tab, loose: false } : tab,
   );
 
 export const moved = (
-  tabs: readonly Tab[],
+  tabs: readonly ColumnTab[],
   id: string,
   change: { url?: string; title?: string },
-): Tab[] => tabs.map((tab) => (tab.id === id && tab.kind === "web" ? { ...tab, ...change } : tab));
+): ColumnTab[] =>
+  tabs.map((tab) => (tab.id === id && tab.kind === "web" ? { ...tab, ...change } : tab));
 
-export const renamed = (tabs: readonly Tab[], file: string, newFile: string): Tab[] => {
+export const renamed = (tabs: readonly ColumnTab[], file: string, newFile: string): ColumnTab[] => {
   const oldId = fileTab(file);
   if (!tabs.some((tab) => tab.id === oldId)) return [...tabs];
   const newId = fileTab(newFile);
@@ -51,7 +52,7 @@ export const renamed = (tabs: readonly Tab[], file: string, newFile: string): Ta
   );
 };
 
-export function tabAfterClosing(tabs: readonly Tab[], id: string): string {
+export function tabAfterClosing(tabs: readonly ColumnTab[], id: string): string {
   const index = tabs.findIndex((tab) => tab.id === id);
   return (tabs[index + 1] ?? tabs[index - 1])?.id ?? CHAT;
 }
@@ -60,7 +61,7 @@ const baseName = (file: string): string => file.slice(file.lastIndexOf("/") + 1)
 
 type TabName = { name: string; folder: string };
 
-function tabName(tab: Tab, openBaseNames: readonly string[]): TabName {
+function tabName(tab: ColumnTab, openBaseNames: readonly string[]): TabName {
   if (tab.kind === "view") return { name: VIEWS[tab.id], folder: "" };
   if (tab.kind === "figure") return { name: tab.title || "Figure", folder: "" };
   if (tab.kind === "web")
@@ -70,7 +71,7 @@ function tabName(tab: Tab, openBaseNames: readonly string[]): TabName {
   return { name, folder: hasTwin ? tab.file.slice(0, -name.length - 1) || "." : "" };
 }
 
-export function names(tabs: readonly Tab[]): TabName[] {
+export function names(tabs: readonly ColumnTab[]): TabName[] {
   const openBaseNames = tabs.flatMap((tab) => (tab.kind === "file" ? [baseName(tab.file)] : []));
   return tabs.map((tab) => tabName(tab, openBaseNames));
 }
@@ -83,7 +84,7 @@ function parsedOrNull(text: string): unknown {
   }
 }
 
-export function readTabs(raw: string | null): Record<string, Tab[]> {
+export function readTabs(raw: string | null): Record<string, ColumnTab[]> {
   const data = parsedOrNull(raw ?? "null");
   if (typeof data !== "object" || data === null) return {};
   return Object.fromEntries(
@@ -93,7 +94,7 @@ export function readTabs(raw: string | null): Record<string, Tab[]> {
   );
 }
 
-function isTab(value: unknown): value is Tab {
+function isTab(value: unknown): value is ColumnTab {
   if (typeof value !== "object" || value === null) return false;
   const tab = value as Partial<Record<string, unknown>>;
   if (typeof tab.id !== "string") return false;

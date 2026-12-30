@@ -92,7 +92,7 @@ export type RowContext = {
 type TranscriptRowProps = { line: TranscriptLine; isLast: boolean; context: RowContext };
 
 export default function TranscriptRow({ line, isLast, context }: TranscriptRowProps): ReactNode {
-  if ("rows" in line) return <RunRow run={line} gateTexts={context.gateTexts} />;
+  if (line.type === "run") return <RunRow run={line} gateTexts={context.gateTexts} />;
   switch (line.type) {
     case "steps":
       return <StepsView steps={line} live={context.isLive && isLast} />;

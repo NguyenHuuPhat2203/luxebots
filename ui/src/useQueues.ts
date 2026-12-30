@@ -19,7 +19,7 @@ import {
 import type { QueueOperations } from "./send_protocol.ts";
 import type { Marks } from "./steer_marks.ts";
 
-export type EndedTurns = Readonly<Record<string, { ended: Ended; n: number }>>;
+export type EndedTurns = Readonly<Record<string, { ended: Ended; sequence: number }>>;
 
 type Change = <T>(chat: string, edit: (queue: QueueState) => { queue: QueueState; out: T }) => T;
 
@@ -36,8 +36,8 @@ function useSteerEndings(ended: EndedTurns, change: Change): void {
   const handled = useRef<Record<string, number>>({});
   useEffect(() => {
     for (const [chat, turnEnd] of Object.entries(ended)) {
-      if ((handled.current[chat] ?? 0) >= turnEnd.n) continue;
-      handled.current[chat] = turnEnd.n;
+      if ((handled.current[chat] ?? 0) >= turnEnd.sequence) continue;
+      handled.current[chat] = turnEnd.sequence;
       change(chat, (queue) => unchanged(endSteers(queue, turnEnd.ended)));
     }
   }, [ended, change]);

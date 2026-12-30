@@ -108,7 +108,7 @@ export default function MarkdownPage({
 }
 
 function PageChart({ url, title }: { url: string; title: string }): ReactNode {
-  const { spec, why } = useChartSpec(url, false);
+  const { spec, why } = useChartSpec(url, { isFromCanvas: false });
   return (
     <figure className="page-chart" data-chart={url}>
       {spec ? <Chart title={title} spec={spec} /> : <p role="status">{why || "Loading…"}</p>}
