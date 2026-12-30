@@ -1,69 +1,79 @@
-import { useMemo } from "react";
-import { waitingSlips } from "../chat_list";
-import { post } from "../api";
-import type { Act, JobRow } from "../job_rows";
-import type { ChatPaneView } from "../useChatView";
-import type { Feed } from "../useFeed";
-import type { Nav } from "../useNav";
-import Work from "./TeamBoard";
+import { type ReactNode, useMemo } from "react";
+import type { FeatureSummary } from "../../../src/core/wire.ts";
+import { post } from "../api.ts";
+import { type WaitingSlip, waitingSlips } from "../chat_list.ts";
+import type { Act, JobRow } from "../job_rows.ts";
+import type { ChatPaneView } from "../useChatView.ts";
+import type { Feed } from "../useFeed.ts";
+import type { Nav } from "../useNav.ts";
+import TeamBoard from "./TeamBoard.tsx";
 
-/** The Team pane over the feed: every slip waiting (a click opens its chat and the slip), the features that halted or ship, and the
- *  open chat's checklist, jobs and agents. `openSlip` brings a slip to the front in the chat that owns it. */
-export default function WorkPane(p: {
+const RESTED_STATES: readonly string[] = ["halted", "deployed", "declined"];
+
+function isShipping(feature: FeatureSummary): boolean {
+  if (feature.state === "halted") return false;
+  return feature.pr != null || feature.state === "shipping" || feature.state === "ship_failed";
+}
+
+type FeatureGroups = {
+  shipping: FeatureSummary[];
+  halted: FeatureSummary[];
+  working: FeatureSummary[];
+};
+
+function groupFeatures(features: readonly FeatureSummary[]): FeatureGroups {
+  return {
+    shipping: features.filter(isShipping),
+    halted: features.filter((feature) => feature.state === "halted"),
+    working: features.filter(
+      (feature) => !isShipping(feature) && !RESTED_STATES.includes(feature.state),
+    ),
+  };
+}
+
+type TeamPaneProps = {
   feed: Pick<Feed, "features" | "slips" | "chats" | "notify">;
   nav: Pick<Nav, "selected" | "jumpTo">;
   view: Pick<ChatPaneView, "progress" | "rows">;
   admin: boolean;
   openSlip: (id: string, chat: string | null) => void;
-}) {
-  const { features, slips, chats, notify } = p.feed;
-  const { selected } = p.nav;
+};
+
+export default function TeamPane({ feed, nav, view, admin, openSlip }: TeamPaneProps): ReactNode {
+  const { features, slips, chats, notify } = feed;
+  const { selected, jumpTo } = nav;
   const waiting = useMemo(() => waitingSlips(slips, features, chats), [slips, features, chats]);
-  const prs = useMemo(
-    () =>
-      features.filter(
-        (f) =>
-          f.state !== "halted" &&
-          (f.pr != null || f.state === "shipping" || f.state === "ship_failed"),
-      ),
-    [features],
-  );
-  const halted = useMemo(() => features.filter((f) => f.state === "halted"), [features]);
-  const working = useMemo(
-    () =>
-      features.filter(
-        (f) => !prs.includes(f) && !["halted", "deployed", "declined"].includes(f.state),
-      ),
-    [features, prs],
-  );
-  /** Retry, Cancel or Fix a feature, or put it ahead: its own notes say how it goes on, a refusal is told here. */
-  const act = async (fid: string, what: "retry" | "fix" | "cancel" | "urgent", on = false) => {
-    const r = await post(`/api/features/${fid}/${what}`, { reason: "", on });
-    if (!r.ok) notify(selected, r.error);
+  const groups = useMemo(() => groupFeatures(features), [features]);
+  const actOnFeature = async (
+    featureId: string,
+    action: "retry" | "fix" | "cancel" | "urgent",
+    urgent: boolean,
+  ): Promise<void> => {
+    const reply = await post(`/api/features/${featureId}/${action}`, { reason: "", on: urgent });
+    if (!reply.ok) notify(selected, reply.error);
   };
-  /** Stop, Steer or Revive one agent of the Agents table: null when the server took it (its note is a line in the chat), else why not. */
-  const actOn = async (row: JobRow, act: Act, text: string) => {
+  const actOnAgent = async (row: JobRow, action: Act, text: string): Promise<string | null> => {
     if (!row.act) return "nothing to act on";
-    const r = await post<{ note?: string }>(`/api/agents/${act}`, { ...row.act, text });
-    if (!r.ok) return r.error;
-    if (r.body.note) notify(selected, r.body.note);
+    const reply = await post<{ note?: string }>(`/api/agents/${action}`, { ...row.act, text });
+    if (!reply.ok) return reply.error;
+    if (reply.body.note) notify(selected, reply.body.note);
     return null;
   };
   return (
-    <Work
+    <TeamBoard
+      {...groups}
       waiting={waiting}
-      onOpen={(n) => p.openSlip(n.id, n.chat)}
-      halted={halted}
-      prs={prs}
-      onRetry={(fid) => void act(fid, "retry")}
-      onFix={(fid) => void act(fid, "fix")}
-      onCancel={(fid) => void act(fid, "cancel")}
-      working={working}
-      onUrgent={(fid, on) => void act(fid, "urgent", on)}
-      todos={p.view.progress}
-      rows={p.view.rows}
-      onJump={p.nav.jumpTo}
-      onAct={p.admin ? actOn : undefined}
+      onOpen={(slip: WaitingSlip): void => openSlip(slip.id, slip.chat)}
+      onRetry={(featureId: string): void => void actOnFeature(featureId, "retry", false)}
+      onFix={(featureId: string): void => void actOnFeature(featureId, "fix", false)}
+      onCancel={(featureId: string): void => void actOnFeature(featureId, "cancel", false)}
+      onUrgent={(featureId: string, urgent: boolean): void =>
+        void actOnFeature(featureId, "urgent", urgent)
+      }
+      todos={view.progress}
+      rows={view.rows}
+      onJump={jumpTo}
+      onAct={admin ? actOnAgent : undefined}
     />
   );
 }

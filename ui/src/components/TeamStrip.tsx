@@ -1,15 +1,17 @@
-import { memo } from "react";
-import Avatar from "./Avatar";
-import type { Activity } from "../feed";
-import Icon from "./Icon";
-import { CREW_NAMES } from "../types";
+import { memo, type NamedExoticComponent, type ReactNode } from "react";
+import type { Activity } from "../feed.ts";
+import { CREW_NAMES } from "../types.ts";
+import Avatar from "./Avatar.tsx";
+import Icon from "./Icon.tsx";
 
-/** Lobby header: the developer, its crew, and any custom agent seen this session;
- *  lit while a subagent run is in flight. */
-function TeamStrip(p: { activity: Activity; leadBusy: boolean }) {
-  const chip = (name: string, state: "idle" | "running" | "done") => (
-    <span key={name} className={`chip ${state}`}>
-      <Avatar name={name} size={22} />
+const CHIP_AVATAR_PX: number = 22;
+
+type ChipProps = { name: string; state: Activity[string] };
+
+function TeamChip({ name, state }: ChipProps): ReactNode {
+  return (
+    <span className={`chip ${state}`}>
+      <Avatar name={name} size={CHIP_AVATAR_PX} />
       {name}
       {state === "running" && <span className="dot" />}
       {state === "done" && (
@@ -19,13 +21,25 @@ function TeamStrip(p: { activity: Activity; leadBusy: boolean }) {
       )}
     </span>
   );
-  const others = [...CREW_NAMES, ...Object.keys(p.activity).filter((n) => !CREW_NAMES.includes(n))];
+}
+
+type TeamStripProps = { activity: Activity; leadBusy: boolean };
+
+function TeamStrip({ activity, leadBusy }: TeamStripProps): ReactNode {
+  const extraAgents = Object.keys(activity).filter((name) => !CREW_NAMES.includes(name));
+  const others = [...CREW_NAMES, ...extraAgents];
   return (
     <div className="team">
-      {chip("software-engineer", p.leadBusy ? "running" : "idle")}
+      <TeamChip name="software-engineer" state={leadBusy ? "running" : "idle"} />
       {others.length > 0 && <span className="sep" />}
-      {others.map((n) => chip(n, p.activity[n] ?? "idle"))}
+      {others.map(
+        (name): ReactNode => (
+          <TeamChip key={name} name={name} state={activity[name] ?? "idle"} />
+        ),
+      )}
     </div>
   );
 }
-export default memo(TeamStrip);
+
+const MemoizedTeamStrip: NamedExoticComponent<TeamStripProps> = memo(TeamStrip);
+export default MemoizedTeamStrip;

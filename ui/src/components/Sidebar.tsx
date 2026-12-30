@@ -1,92 +1,137 @@
-import { useState } from "react";
-import { type ChatRow, groupChats, type ChatStanding } from "../chat_list.ts";
-import { timeAgo } from "../shared.tsx";
+import { type ReactNode, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { Chat } from "../../../src/core/wire.ts";
-import Face from "./Face.tsx";
+import { type ChatRow, type ChatStanding, groupChats } from "../chat_list.ts";
+import { timeAgo } from "../shared.tsx";
+import Face, { type FaceState } from "./Face.tsx";
 import Icon from "./Icon.tsx";
 
-/** The tasks of the open project, under its name in the left column: the chats of every source (this page, VS Code, the
- *  chat apps, the terminal) grouped by what needs you, what is at work and the day (`groupChats`), Inbox and Routines
- *  last. A row has the face of the one whose work it is with a dot for how it stands, the chat's title, and under it what
- *  goes on; pointed at, it has a bin (the Delete key does the same) unless an agent is at work in it. */
-export default function Sidebar(p: {
-  chats: Chat[];
-  selected: string;
-  fresh: boolean;
-  standings: ReadonlyMap<string, ChatStanding>;
-  running: ReadonlySet<string>;
+const FACE_SIZE_PX: number = 38;
+const MS_PER_SECOND: number = 1000;
+
+function faceStateOf(row: ChatRow): FaceState {
+  if (row.waiting) return "need";
+  return row.running ? "run" : "off";
+}
+
+function copyWarning(chats: readonly Chat[], chatId: string): string {
+  const copy = chats.find((chat) => chat.id === chatId)?.copy;
+  const isSharedWithAFork = chats.some(
+    (chat) => chat.id !== chatId && chat.copy?.dir === copy?.dir,
+  );
+  if (!copy || isSharedWithAFork) return "";
+  return " So is its own copy of the code, with what you did not bring into your folder or push.";
+}
+
+type TaskRowProps = {
+  row: ChatRow;
+  isDeletable: boolean;
   onSelect: (id: string) => void;
-  /** answers why the task was kept, "" when it is gone */
-  onDelete: (id: string) => Promise<string>;
-}) {
-  const [kept, setKept] = useState("");
-  const { sections, pinned } = groupChats({
-    chats: p.chats,
-    selected: p.selected,
-    fresh: p.fresh,
-    standings: p.standings,
-    running: p.running,
-    now: Date.now() / 1000,
-  });
-  const remove = async (r: ChatRow) => {
-    const copy = p.chats.find((c) => c.id === r.id)?.copy;
-    const own = copy && !p.chats.some((c) => c.id !== r.id && c.copy?.dir === copy.dir); // no fork works in it too
-    const lost = own
-      ? " So is its own copy of the code, with what you did not bring into your folder or push."
-      : "";
-    setKept("");
-    if (confirm(`Delete the task “${r.name}”? Its conversation is gone for good.${lost}`))
-      setKept(await p.onDelete(r.id));
-  };
-  const row = (r: ChatRow, bin = true) => (
-    <li key={r.id} className={bin && !r.running ? "has-do" : undefined}>
+  onRemove: (row: ChatRow) => Promise<void>;
+};
+
+function TaskRow({ row, isDeletable, onSelect, onRemove }: TaskRowProps): ReactNode {
+  return (
+    <li className={isDeletable && !row.running ? "has-do" : undefined}>
       <button
         type="button"
-        className={r.waiting ? "task need" : "task"}
-        aria-current={r.selected || undefined}
-        title={r.name}
-        aria-keyshortcuts={bin ? "Delete" : undefined}
-        onClick={() => p.onSelect(r.id)}
-        onKeyDown={(e) => {
-          if (bin && e.key === "Delete") void remove(r);
+        className={row.waiting ? "task need" : "task"}
+        aria-current={row.selected || undefined}
+        title={row.name}
+        aria-keyshortcuts={isDeletable ? "Delete" : undefined}
+        onClick={(): void => onSelect(row.id)}
+        onKeyDown={(event: ReactKeyboardEvent): void => {
+          if (isDeletable && event.key === "Delete") void onRemove(row);
         }}
       >
-        <Face name={r.who} size={38} state={r.waiting ? "need" : r.running ? "run" : "off"} />
-        <span className="task-title">{r.name}</span>
-        {r.at > 0 && <time>{timeAgo(r.at)}</time>}
-        {r.say && <small>{r.say}</small>}
+        <Face name={row.who} size={FACE_SIZE_PX} state={faceStateOf(row)} />
+        <span className="task-title">{row.name}</span>
+        {row.at > 0 && <time>{timeAgo(row.at)}</time>}
+        {row.say && <small>{row.say}</small>}
       </button>
-      {bin && !r.running && (
+      {isDeletable && !row.running && (
         <button
           type="button"
           className="row-do"
-          tabIndex={-1} // the key does the same
+          tabIndex={-1}
           title="Delete this task (Del)"
-          aria-label={`Delete the task ${r.name}`}
-          onClick={() => void remove(r)}
+          aria-label={`Delete the task ${row.name}`}
+          onClick={(): void => void onRemove(row)}
         >
           <Icon name="trash-2" />
         </button>
       )}
     </li>
   );
+}
+
+type SidebarProps = {
+  chats: Chat[];
+  selected: string;
+  fresh: boolean;
+  standings: ReadonlyMap<string, ChatStanding>;
+  running: ReadonlySet<string>;
+  onSelect: (id: string) => void;
+  onDelete: (id: string) => Promise<string>;
+};
+
+export default function Sidebar({
+  chats,
+  selected,
+  fresh,
+  standings,
+  running,
+  onSelect,
+  onDelete,
+}: SidebarProps): ReactNode {
+  const [deleteRefusal, setDeleteRefusal] = useState("");
+  const { sections, pinned } = groupChats({
+    chats,
+    selected,
+    fresh,
+    standings,
+    running,
+    now: Date.now() / MS_PER_SECOND,
+  });
+  const remove = async (row: ChatRow): Promise<void> => {
+    const warning = copyWarning(chats, row.id);
+    setDeleteRefusal("");
+    if (confirm(`Delete the task “${row.name}”? Its conversation is gone for good.${warning}`))
+      setDeleteRefusal(await onDelete(row.id));
+  };
+  const rowsOf = (rows: readonly ChatRow[], isDeletable: boolean): ReactNode => (
+    <ul>
+      {rows.map(
+        (row): ReactNode => (
+          <TaskRow
+            key={row.id}
+            row={row}
+            isDeletable={isDeletable}
+            onSelect={onSelect}
+            onRemove={remove}
+          />
+        ),
+      )}
+    </ul>
+  );
   return (
     <div className="tasks">
-      {kept && (
+      {deleteRefusal && (
         <p className="tasks-kept" role="alert">
-          Not deleted: {kept}.
+          Not deleted: {deleteRefusal}.
         </p>
       )}
-      {sections.map((s) => (
-        <section key={s.key} aria-label={s.label}>
-          <h3>{s.label}</h3>
-          <ul>{s.rows.map((r) => row(r))}</ul>
-        </section>
-      ))}
+      {sections.map(
+        (section): ReactNode => (
+          <section key={section.key} aria-label={section.label}>
+            <h3>{section.label}</h3>
+            {rowsOf(section.rows, true)}
+          </section>
+        ),
+      )}
       {pinned.length > 0 && (
         <section aria-label="Feeds">
           <h3>Feeds</h3>
-          <ul>{pinned.map((r) => row(r, false))}</ul>
+          {rowsOf(pinned, false)}
         </section>
       )}
     </div>

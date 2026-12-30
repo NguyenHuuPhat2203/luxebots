@@ -1,37 +1,46 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { KEYS } from "../composer";
-import Icon from "./Icon";
-import { useDismiss } from "../shared";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { KEYS } from "../composer.ts";
+import { useDismiss } from "../shared.tsx";
+import Icon from "./Icon.tsx";
 
-/** Whether a key press landed where text is typed (the `?` key is then a character, not a shortcut). */
-const typing = (t: EventTarget | null) =>
-  t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+const TEXT_FIELD_TAGS: RegExp = /^(INPUT|TEXTAREA|SELECT)$/;
 
-/** The `?` button of the status line and the sheet it opens above it; the key `?` outside an input does the same.
- *  Esc closes it and the focus goes back to the button. */
-export default function Shortcuts() {
-  const [open, setOpen] = useState(false);
+function isTypingTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || TEXT_FIELD_TAGS.test(target.tagName))
+  );
+}
+
+function isShortcutsKey(event: KeyboardEvent): boolean {
+  const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
+  return event.key === "?" && !hasModifier && !isTypingTarget(event.target);
+}
+
+export default function Shortcuts(): ReactNode {
+  const [isOpen, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => {
+  const close = useCallback((): void => {
     setOpen(false);
     button.current?.focus();
   }, []);
-  useDismiss(open, box, close);
+  useDismiss(isOpen, box, close);
   useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if (e.key !== "?" || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
-      if (box.current?.closest("[inert]")) return; // the Chat pane is away: not its key
-      e.preventDefault();
-      setOpen((o) => !o);
+    const toggleOnKey = (event: KeyboardEvent): void => {
+      if (!isShortcutsKey(event)) return;
+      const isPaneAway = box.current?.closest("[inert]");
+      if (isPaneAway) return;
+      event.preventDefault();
+      setOpen((wasOpen) => !wasOpen);
     };
-    window.addEventListener("keydown", on);
-    return () => window.removeEventListener("keydown", on);
+    window.addEventListener("keydown", toggleOnKey);
+    return (): void => window.removeEventListener("keydown", toggleOnKey);
   }, []);
   useEffect(() => {
-    if (open) sheet.current?.focus();
-  }, [open]);
+    if (isOpen) sheet.current?.focus();
+  }, [isOpen]);
   return (
     <div className="pop shortcuts" ref={box}>
       <button
@@ -40,12 +49,12 @@ export default function Shortcuts() {
         className="ghost"
         title="Keyboard shortcuts"
         aria-label="Keyboard shortcuts"
-        aria-expanded={open}
-        onClick={() => (open ? close() : setOpen(true))}
+        aria-expanded={isOpen}
+        onClick={(): void => (isOpen ? close() : setOpen(true))}
       >
         <Icon name="keyboard" />
       </button>
-      {open && (
+      {isOpen && (
         <div
           className="pop-panel keys"
           role="dialog"
@@ -53,25 +62,37 @@ export default function Shortcuts() {
           tabIndex={-1}
           ref={sheet}
         >
-          <dl>
-            {KEYS.map(({ keys, does }) => (
-              <div key={does}>
-                <dt>
-                  {keys.map((chord, i) => (
-                    <span key={chord.join("+")} className="chord">
-                      {i > 0 && <span className="sr-only">or</span>}
-                      {chord.map((k) => (
-                        <kbd key={k}>{k}</kbd>
-                      ))}
-                    </span>
-                  ))}
-                </dt>
-                <dd>{does}</dd>
-              </div>
-            ))}
-          </dl>
+          <KeyList />
         </div>
       )}
     </div>
+  );
+}
+
+function KeyList(): ReactNode {
+  return (
+    <dl>
+      {KEYS.map(
+        ({ keys: chords, does }): ReactNode => (
+          <div key={does}>
+            <dt>
+              {chords.map(
+                (chord, i): ReactNode => (
+                  <span key={chord.join("+")} className="chord">
+                    {i > 0 && <span className="sr-only">or</span>}
+                    {chord.map(
+                      (cap): ReactNode => (
+                        <kbd key={cap}>{cap}</kbd>
+                      ),
+                    )}
+                  </span>
+                ),
+              )}
+            </dt>
+            <dd>{does}</dd>
+          </div>
+        ),
+      )}
+    </dl>
   );
 }

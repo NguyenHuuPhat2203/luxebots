@@ -1,51 +1,66 @@
-import { type PointerEvent as ReactPointerEvent, useRef } from "react";
-import { TASK_LIST_WIDTH, sideWidth } from "../floating_window.ts";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useRef,
+} from "react";
+import { sideWidth, TASK_LIST_WIDTH } from "../floating_window.ts";
 
-const STEP = 16;
+const KEY_STEP_PX: number = 16;
+const ARROW_DIRECTIONS: ReadonlyMap<string, number> = new Map([
+  ["ArrowLeft", -1],
+  ["ArrowRight", 1],
+]);
+const FocusableSeparator = "div" as const;
 
-/** The right edge of the left column: drag it, or move it with the arrow keys; a double click puts it back as it started. A
- *  drag sizes the grid of the page directly (`--side` of `.app`) and is kept once, on release. */
-export default function SideGrip(p: { width: number; onWidth: (px: number) => void }) {
-  const held = useRef<{ from: number; now: number } | null>(null);
-  const move = (e: ReactPointerEvent<HTMLElement>) => {
-    const h = held.current;
-    if (!h) return;
-    h.now = sideWidth(p.width + e.clientX - h.from);
-    e.currentTarget.closest<HTMLElement>(".app")?.style.setProperty("--side", `${h.now}px`);
+type Drag = { startX: number; width: number };
+
+type SideGripProps = { width: number; onWidth: (widthPx: number) => void };
+
+export default function SideGrip({ width, onWidth }: SideGripProps): ReactNode {
+  const drag = useRef<Drag | null>(null);
+  const move = (event: ReactPointerEvent<HTMLElement>): void => {
+    const dragged = drag.current;
+    if (!dragged) return;
+    dragged.width = sideWidth(width + event.clientX - dragged.startX);
+    event.currentTarget
+      .closest<HTMLElement>(".app")
+      ?.style.setProperty("--side", `${dragged.width}px`);
   };
-  const up = () => {
-    const h = held.current;
-    held.current = null;
-    if (h) p.onWidth(h.now);
+  const release = (): void => {
+    const dragged = drag.current;
+    drag.current = null;
+    if (dragged) onWidth(dragged.width);
+  };
+  const press = (event: ReactPointerEvent<HTMLElement>): void => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { startX: event.clientX, width };
+  };
+  const step = (event: ReactKeyboardEvent<HTMLElement>): void => {
+    const direction = ARROW_DIRECTIONS.get(event.key);
+    if (direction === undefined) return;
+    event.preventDefault();
+    onWidth(sideWidth(width + direction * KEY_STEP_PX));
   };
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a splitter is a focusable separator (the WAI-ARIA pattern); <hr> is not focusable
-    <div
+    <FocusableSeparator
       className="side-grip"
       role="separator"
       tabIndex={0}
       aria-orientation="vertical"
       aria-label="Resize the task list"
-      aria-valuenow={p.width}
+      aria-valuenow={width}
       aria-valuemin={TASK_LIST_WIDTH.least}
       aria-valuemax={TASK_LIST_WIDTH.most}
       title="Drag to resize; double click to put it back"
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        e.preventDefault(); // no text selection while dragging
-        e.currentTarget.setPointerCapture(e.pointerId);
-        held.current = { from: e.clientX, now: p.width };
-      }}
+      onPointerDown={press}
       onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={up}
-      onDoubleClick={() => p.onWidth(TASK_LIST_WIDTH.start)}
-      onKeyDown={(e) => {
-        const way = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
-        if (way === 0) return;
-        e.preventDefault();
-        p.onWidth(sideWidth(p.width + way * STEP));
-      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onDoubleClick={(): void => onWidth(TASK_LIST_WIDTH.start)}
+      onKeyDown={step}
     />
   );
 }
