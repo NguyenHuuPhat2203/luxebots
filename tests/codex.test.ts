@@ -13,11 +13,9 @@ import {
 } from "../src/core/domain.ts";
 import { tmpDir, tmpSecrets, withEnv } from "./support/helpers.ts";
 
-// What every CLI engine does the same (refusals, notes, key, abort, results) is in cli.test.ts.
+const inputOf = (event: TraceEvent | undefined): Record<string, unknown> =>
+  (event?.input ?? {}) as Record<string, unknown>;
 
-const inp = (e: TraceEvent | undefined) => (e?.input ?? {}) as Record<string, unknown>;
-
-/** A fake `codex` that logs argv and the prompt, then prints the events its file holds. */
 const FAKE = `
 const fs = require("node:fs");
 const stdin = fs.readFileSync(0, "utf8");
@@ -26,10 +24,10 @@ for (const line of fs.readFileSync(process.env.FAKE_EVENTS, "utf8").split("\\n")
 process.exit(Number(process.env.FAKE_EXIT ?? "0"));
 `;
 
-type Ev = Record<string, unknown>;
-const item = (kind: string, done: boolean, kw: Ev = {}): Ev => ({
+type CodexLine = Record<string, unknown>;
+const item = (kind: string, done: boolean, fields: CodexLine = {}): CodexLine => ({
   type: done ? "item.completed" : "item.started",
-  item: { id: "i1", type: kind, ...kw },
+  item: { id: "i1", type: kind, ...fields },
 });
 
 const THREAD = { type: "thread.started", thread_id: "T1" };
@@ -46,8 +44,11 @@ interface Played {
   dir: string;
 }
 
-/** One run of a CodexBrain whose program prints `events`; `kw` shapes a plain read-only request. */
-async function play(events: Ev[], kw: Partial<BrainRequest> = {}, exit = 0): Promise<Played> {
+async function play(
+  events: CodexLine[],
+  overrides: Partial<BrainRequest> = {},
+  exit: number = 0,
+): Promise<Played> {
   const dir = tmpDir();
   const script = path.join(dir, "fake_codex.js");
   writeFileSync(script, FAKE, "utf8");
@@ -59,7 +60,7 @@ async function play(events: Ev[], kw: Partial<BrainRequest> = {}, exit = 0): Pro
     model: "openai",
     tools: ["Read"],
     claudeCode: false,
-    ...kw,
+    ...overrides,
   });
   const seen: TraceEvent[] = [];
   const logFile = path.join(dir, "log.json");
@@ -72,8 +73,8 @@ async function play(events: Ev[], kw: Partial<BrainRequest> = {}, exit = 0): Pro
   return { result, seen, argv, stdin, dir };
 }
 
-const results = (seen: TraceEvent[]) => seen.filter((e) => e.kind === "tool_result");
-const uses = (seen: TraceEvent[]) => seen.filter((e) => e.kind === "tool_use");
+const results = (seen: TraceEvent[]): TraceEvent[] => seen.filter((e) => e.kind === "tool_result");
+const uses = (seen: TraceEvent[]): TraceEvent[] => seen.filter((e) => e.kind === "tool_use");
 
 test("test_is_openai", () => {
   for (const [model, want] of [
@@ -81,7 +82,7 @@ test("test_is_openai", () => {
     ["openai/gpt-5", true],
     ["openai/", true],
     ["opus", false],
-    ["codex", false], // old names and a session id are no model
+    ["codex", false],
     ["openai:T1", false],
     ["openaiish", false],
     ["", false],
@@ -95,11 +96,11 @@ test("test_events_become_trace_usage_and_a_result", async () => {
     THREAD,
     { type: "turn.started" },
     item("reasoning", true, { text: "hmm" }),
-    item("reasoning", true, { text: "  " }), // blank thinking shows nothing
+    item("reasoning", true, { text: "  " }),
     item("command_execution", false, { command: "ls" }),
     item("command_execution", true, { command: "ls", aggregated_output: "boom", exit_code: 2 }),
     item("web_search", false, { query: "q" }),
-    item("agent_message", true, { text: "  " }), // a blank answer is not shown
+    item("agent_message", true, { text: "  " }),
     item("agent_message", true, { text: "answer" }),
     item("unknown_kind", true, {}),
     DONE,
@@ -119,7 +120,7 @@ test("test_events_become_trace_usage_and_a_result", async () => {
   assert.deepEqual(
     seen.slice(0, -1).map((e) => [e.kind, e.tool, e.text]),
     [
-      ["text", null, "hmm"], // its reasoning, as the thinking it is
+      ["text", null, "hmm"],
       ["tool_use", "Bash", "ls"],
       ["tool_result", "Bash", "boom"],
       ["tool_use", "WebSearch", "q"],
@@ -127,16 +128,15 @@ test("test_events_become_trace_usage_and_a_result", async () => {
     ],
   );
   assert.deepEqual(seen[0].input, { thinking: true });
-  assert.equal(inp(seen[2]).isError, true);
-  assert.equal(inp(seen[2]).exitCode, 2);
-  assert.equal(typeof inp(seen[2]).durationMs, "number");
+  assert.equal(inputOf(seen[2]).isError, true);
+  assert.equal(inputOf(seen[2]).exitCode, 2);
+  assert.equal(typeof inputOf(seen[2]).durationMs, "number");
   assert.ok(seen[1].call === seen[2].call && seen[2].call === "i1");
   const last = seen[seen.length - 1];
   assert.equal(last.kind, "result");
   assert.equal(last.input?.tokens, 107);
   assert.equal(last.input?.isError, false);
 
-  // a turn that reports no usage, or an empty one, or only some of it: zeros for the rest
   const zeros = {
     input: 0,
     cacheRead: 0,
@@ -176,26 +176,26 @@ test("test_a_command_keeps_the_end_of_its_output_its_exit_code_and_what_a_known_
     item("command_execution", false, { command: "ls" }),
     item("command_execution", true, { command: "ls", aggregated_output: "a", exit_code: 0 }),
     item("command_execution", false, { command: "true" }),
-    item("command_execution", true, { command: "true" }), // no output, no exit code: nothing to show
+    item("command_execution", true, { command: "true" }),
     DONE,
   ]);
-  const [long, tests, ls, bare] = results(seen);
+  const [long, tests, listing, bare] = results(seen);
   const kept = (long?.text ?? "").split("\n");
   assert.equal(kept.length, 40);
   assert.equal(kept[0], "row 61");
   assert.equal(kept.at(-1), "row 100");
-  assert.equal(inp(long).exitCode, 0);
-  assert.equal(inp(long).totalLines, 100);
-  assert.equal(inp(long).clip, "tail");
+  assert.equal(inputOf(long).exitCode, 0);
+  assert.equal(inputOf(long).totalLines, 100);
+  assert.equal(inputOf(long).clip, "tail");
   assert.ok(!("isError" in (long?.input ?? {})));
-  assert.deepEqual((inp(tests).view as { meter?: unknown }).meter, {
+  assert.deepEqual((inputOf(tests).view as { meter?: unknown }).meter, {
     label: "tests passed",
     done: 60,
     total: 60,
   });
-  assert.ok(!("view" in inp(ls)));
+  assert.ok(!("view" in inputOf(listing)));
   assert.equal(bare?.text, "");
-  assert.ok(!("exitCode" in inp(bare)) && !("isError" in inp(bare)));
+  assert.ok(!("exitCode" in inputOf(bare)) && !("isError" in inputOf(bare)));
 });
 
 test("test_an_mcp_call_a_web_search_and_a_file_change_carry_their_input_and_end_in_a_result", async () => {
@@ -209,7 +209,7 @@ test("test_an_mcp_call_a_web_search_and_a_file_change_carry_their_input_and_end_
       ...call,
       result: { content: [{ text: "a" }, {}, { text: "b" }] },
     }),
-    item("mcp_tool_call", true, { ...call, result: null }), // neither a result nor an error
+    item("mcp_tool_call", true, { ...call, result: null }),
     item("command_execution", false, { id: "c", command: "ls -la" }),
     item("web_search", false, { id: "w", query: "node 24" }),
     item("web_search", true, { id: "w", query: "node 24" }),
@@ -223,10 +223,10 @@ test("test_an_mcp_call_a_web_search_and_a_file_change_carry_their_input_and_end_
   ]);
   const [ok, failed, joined, empty] = results(seen);
   assert.deepEqual([ok?.text, ok?.call, ok?.tool], ["found 2", "i1", "mem.recall"]);
-  assert.equal(typeof inp(ok).durationMs, "number");
-  assert.deepEqual([failed?.text, inp(failed).isError], ["denied", true]);
+  assert.equal(typeof inputOf(ok).durationMs, "number");
+  assert.deepEqual([failed?.text, inputOf(failed).isError], ["denied", true]);
   assert.equal(joined?.text, "a\nb");
-  assert.deepEqual([empty?.text, inp(empty).isError], ["", undefined]);
+  assert.deepEqual([empty?.text, inputOf(empty).isError], ["", undefined]);
   assert.deepEqual(
     uses(seen).map((e) => [e.tool, e.text, e.input]),
     [
@@ -235,24 +235,23 @@ test("test_an_mcp_call_a_web_search_and_a_file_change_carry_their_input_and_end_
       ["WebSearch", "node 24", { query: "node 24" }],
       ["FileChange", "a.ts, b.ts, ", { path: "a.ts, b.ts, " }],
       ["s.t", '{"query":"q"}', { query: "q" }],
-      ["s.t", "not json", null], // arguments that are no object: no input
+      ["s.t", "not json", null],
       ["s.t", "[1]", null],
       ["s.t", "", null],
     ],
   );
-  // web_search and file_change end in a result with nothing but their time
   const [web, file] = results(seen).slice(-2);
   assert.deepEqual([web?.tool, file?.tool], ["WebSearch", "FileChange"]);
-  assert.ok([web, file].every((e) => typeof inp(e).durationMs === "number" && e?.text === ""));
+  assert.ok([web, file].every((e) => typeof inputOf(e).durationMs === "number" && e?.text === ""));
   assert.deepEqual([web?.call, file?.call], [uses(seen)[2].call, uses(seen)[3].call]);
 });
 
 test("test_the_command_line_of_a_new_run_a_resumed_one_and_one_with_images", async () => {
-  const fn = {
+  const lookup = {
     name: "lookup",
     description: "d",
     schema: {},
-    handler: async () => "",
+    handler: async (): Promise<string> => "",
     readOnly: false,
     writes: null,
     shell: null,
@@ -263,38 +262,37 @@ test("test_the_command_line_of_a_new_run_a_resumed_one_and_one_with_images", asy
     model: "openai/gpt-x",
     effort: "high",
     sessionId: "claude-abc",
-    functions: [fn],
+    functions: [lookup],
   });
-  const a = fresh.argv;
-  assert.ok(a[0] === "exec" && !a.includes("resume"));
-  assert.equal(a[a.indexOf("-s") + 1], "read-only");
-  assert.ok(a.includes("--skip-git-repo-check") && a.includes("--json"));
-  assert.ok(a.includes("--ignore-user-config"));
-  assert.equal(a[a.indexOf("-m") + 1], "gpt-x");
-  assert.equal(a[a.indexOf("-C") + 1], fresh.dir);
-  assert.ok(a.includes('model_reasoning_effort="high"'));
-  assert.equal(a.at(-1), "-"); // the prompt comes on stdin
+  const argv = fresh.argv;
+  assert.ok(argv[0] === "exec" && !argv.includes("resume"));
+  assert.equal(argv[argv.indexOf("-s") + 1], "read-only");
+  assert.ok(argv.includes("--skip-git-repo-check") && argv.includes("--json"));
+  assert.ok(argv.includes("--ignore-user-config"));
+  assert.equal(argv[argv.indexOf("-m") + 1], "gpt-x");
+  assert.equal(argv[argv.indexOf("-C") + 1], fresh.dir);
+  assert.ok(argv.includes('model_reasoning_effort="high"'));
+  assert.equal(argv.at(-1), "-");
   assert.ok(fresh.stdin.startsWith("SYS\n\nINS") && fresh.stdin.includes("lookup"));
 
-  const plain = await play(ok, {}); // the default model: none named
+  const plain = await play(ok, {});
   assert.ok(!plain.argv.includes("-m"));
   assert.ok(plain.argv.includes('model_reasoning_effort="medium"'));
 
   const resumed = await play(ok, { sessionId: "openai:T9", effort: "low" });
   assert.deepEqual(resumed.argv.slice(0, 2), ["exec", "resume"]);
   assert.ok(resumed.argv.includes("T9") && !resumed.argv.includes("-m"));
-  assert.ok(!resumed.argv.includes("-s") && !resumed.argv.includes("-C")); // by -c and by cwd
+  assert.ok(!resumed.argv.includes("-s") && !resumed.argv.includes("-C"));
   assert.ok(resumed.argv.includes('sandbox_mode="read-only"'));
   assert.ok(resumed.argv.includes('model_reasoning_effort="low"'));
   assert.deepEqual(resumed.argv.slice(-2), ["T9", "-"]);
-  assert.equal(resumed.stdin, "INS"); // the thread already holds the system prompt
+  assert.equal(resumed.stdin, "INS");
   assert.equal(resumed.result.sessionId, "openai:T1");
 
-  // images are written beside the run and passed with -i, by their type's extension
   const pics = await play(ok, {
     images: [
       { mediaType: "image/jpeg", data: Buffer.from("one").toString("base64") },
-      { mediaType: "application/pdf", data: "AA==", name: "a.pdf" }, // no image: codex would refuse the run
+      { mediaType: "application/pdf", data: "AA==", name: "a.pdf" },
       { mediaType: "image/png", data: Buffer.from("two").toString("base64") },
     ],
   });
@@ -305,7 +303,6 @@ test("test_the_command_line_of_a_new_run_a_resumed_one_and_one_with_images", asy
   );
   assert.equal(pics.argv.filter((x) => x === "-i").length, 2);
 
-  // only a real effort reaches the config, never text that could set another option
   assert.equal(asEffort('x"\nsandbox_mode="danger-full-access'), null);
   assert.equal(asEffort("high"), "high");
   assert.equal(asEffort(""), null);
@@ -320,18 +317,15 @@ test("test_a_failed_turn_an_unfinished_one_and_a_program_that_never_started_say_
   ]);
   assert.ok(failed.result.isError && failed.result.error === "rate limited");
   assert.equal(failed.result.sessionId, "openai:T1");
-  // a failure with no words of its own: the last error line, else "failed"
   assert.equal(
     (await play([THREAD, reconnect, { type: "turn.failed" }])).result.error,
     "Reconnecting... 1/5",
   );
   assert.equal((await play([THREAD, { type: "turn.failed", error: {} }])).result.error, "failed");
-  // no turn ever completed: the last error line, else the stderr tail, else the exit code
   assert.equal((await play([THREAD, reconnect])).result.error, "Reconnecting... 1/5");
   const silent = await play([THREAD], {}, 5);
   assert.equal(silent.result.error, "codex exited with code 5 without a result");
-  assert.equal(silent.result.usage && Object.keys(silent.result.usage).length, 0); // no turn: no usage
-  // nothing started: a brain error that names the last error line
+  assert.equal(silent.result.usage && Object.keys(silent.result.usage).length, 0);
   await assert.rejects(
     play([reconnect], {}, 2),
     (e) =>

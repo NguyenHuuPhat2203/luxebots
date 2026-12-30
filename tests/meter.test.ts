@@ -19,8 +19,9 @@ test("test_no_run_starts_over_the_days_budget_and_the_day_is_kept_over_a_restart
   const file = path.join(tmpDir(), "spend.json");
   let now = new Date(2026, 11, 25, 23, 50).getTime();
   let most: number | null = 1;
-  const open = () => new Meter({ file, daily: () => most, now: () => now });
-  const paid = (costUsd: number, isError = false) =>
+  const open = (): Meter =>
+    new Meter({ file, daily: (): number | null => most, now: (): number => now });
+  const paid = (costUsd: number, isError: boolean = false): BrainResult =>
     newBrainResult({ sessionId: "s", text: "", costUsd, isError });
   const inner = new FakeBrain(paid(0.4), paid(0.7, true), paid(0), paid(0.2));
 
@@ -28,10 +29,10 @@ test("test_no_run_starts_over_the_days_budget_and_the_day_is_kept_over_a_restart
   let brain = new Metered(inner, meter);
   await brain.run(request);
   assert.equal(meter.over(), null);
-  await brain.run(request); // a run that failed is paid for too, and the last one may go over
+  await brain.run(request);
   assert.equal(meter.over(), "today's budget is used ($1.10 of $1.00)");
 
-  meter = open(); // a restart forgets nothing
+  meter = open();
   brain = new Metered(inner, meter);
   await assert.rejects(
     brain.run(request),
@@ -41,16 +42,16 @@ test("test_no_run_starts_over_the_days_budget_and_the_day_is_kept_over_a_restart
       /\$1\.10/.test(e.message),
   );
   assert.equal(inner.requests.length, 2);
-  most = 2; // raised: read at once
+  most = 2;
   await brain.run(request);
   most = 1;
   assert.ok(meter.over());
-  now += 20 * 60_000; // the next day
+  now += 20 * 60_000;
   assert.deepEqual([meter.spent(), meter.over()], [0, null]);
   await brain.run(request);
   assert.equal(meter.spent(), 0.2);
 
-  most = null; // no limit is the default
+  most = null;
   assert.equal(meter.over(), null);
   for (const odd of ['{"date": 3, "usd": 9}', '{"date": "2026-12-26"}', "[]"]) {
     writeFileSync(file, odd);
@@ -60,20 +61,19 @@ test("test_no_run_starts_over_the_days_budget_and_the_day_is_kept_over_a_restart
 
 test("test_a_chat_takes_a_place_the_features_wait_for_but_none_while_it_waits_for_its_human_and_is_told_when_the_day_is_used_up", async () => {
   const spec = { title: "T", userStories: [], acceptanceCriteria: [], questions: [] };
-  let go = Promise.withResolvers<void>();
+  let release = Promise.withResolvers<void>();
   const answers: (string | null)[] = [];
-  /** A developer that asks for two shell commands at once, then works until `go`; anyone else writes the spec. */
   class Asking extends FakeBrain {
-    override async run(r: BrainRequest): Promise<BrainResult> {
-      this.requests.push(r);
-      const ask = r.canUseTool;
-      if (!r.outputSchema && ask) {
+    override async run(asked: BrainRequest): Promise<BrainResult> {
+      this.requests.push(asked);
+      const ask = asked.canUseTool;
+      if (!asked.outputSchema && ask) {
         const { signal } = new AbortController();
         const calls = ["a", "b"].map((command) => ask("Bash", { command }, signal));
         answers.push(...(await Promise.all(calls)));
-        await go.promise;
+        await release.promise;
       }
-      const structured = r.outputSchema ? spec : null;
+      const structured = asked.outputSchema ? spec : null;
       return newBrainResult({ sessionId: "s", text: "ok", structured, costUsd: 1 });
     }
   }
@@ -83,12 +83,12 @@ test("test_a_chat_takes_a_place_the_features_wait_for_but_none_while_it_waits_fo
   settings.setParallel(1);
   settings.setApproval("exec");
   const until = async (what: string, ok: () => boolean): Promise<void> => {
-    for (let n = 0; n < 500 && !ok(); n++) await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 500 && !ok(); i++) await new Promise((done) => setTimeout(done, 10));
     assert.ok(ok(), what);
   };
-  const waits = (fid: string) =>
-    log.load(fid).some((m) => m.type === "notify" && /waits its turn/.test(m.text));
-  const slips = () => approvals.slips().map((a) => a.key);
+  const waits = (featureId: string): boolean =>
+    log.load(featureId).some((m) => m.type === "notify" && /waits its turn/.test(m.text));
+  const slips = (): string[] => approvals.slips().map((a) => a.key);
 
   const turn = lobby.develop("run them", { chat: "" });
   await until("two calls wait", () => slips().length === 2);
@@ -101,13 +101,13 @@ test("test_a_chat_takes_a_place_the_features_wait_for_but_none_while_it_waits_fo
   const two = await orch.startFeature("while the developer works");
   await until("it waits", () => waits(two));
   assert.equal(orch.feature(two).state, State.SPEC_DRAFTING);
-  go.resolve();
+  release.resolve();
   await turn.promise;
   await orch.waitIdle();
   assert.equal(orch.feature(two).state, State.SPEC_GATE);
 
-  settings.setDailyLimit(3); // the three runs cost that
-  go = Promise.withResolvers();
+  settings.setDailyLimit(3);
+  release = Promise.withResolvers();
   const ran = brain.requests.length;
   await lobby.develop("one more", { chat: "" }).promise;
   assert.equal(brain.requests.length, ran);
