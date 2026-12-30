@@ -63,7 +63,7 @@ Only the Inbox folder is fetched, so there is no need to skip by folder.
 
 `<home>/inbox.json` holds `mailboxes: {outlook?, gmail?, mock?}`, each mailbox `{clientId, tenantId, owner}` (Outlook uses `clientId` and `tenantId`, Gmail `clientId`, mock only `owner`), together with `on`, `intervalS`, `digestAt` (local time), `skip`, `keepDays`, `mcp`. It is written atomically, mode `0600`.
 
-- luxebots' own old file shape (before 2026-11-24: one mailbox, with `source`, `client_id`, `tenant_id`, `owner` at the root) can still be read: it becomes `mailboxes` and is written back on the first save; if `source` is `graph`, its old `inbox.token` becomes `outlook.oauth` in the store (the migration, `core/secrets_migration.ts`);
+- luxebots' own old file shape (before 2026-11-24: one mailbox, with `source`, `clientId`, `tenantId`, `owner` at the root, the two ids also as `client_id`, `tenant_id`) can still be read (`mail/inbox_config.ts`): it becomes `mailboxes` and is written back as such when the inbox is built; if `source` is `graph`, its old `inbox.token` becomes `outlook.oauth` in the store (the migration, `core/secrets_migration.ts`);
 - secrets (2026-12-04, never in `inbox.json`; see "Credentials: one store" in [auth-and-settings.md](auth-and-settings.md)): `outlook.oauth`, `gmail.oauth`, `gmail.client_secret`, `inbox.slack_webhook`, and the MCP server's `inbox.mcp_headers` / `inbox.mcp_env` (JSON objects of strings, merged into `mcp` at each call; `inbox.json` keeps only its `url` or `command`/`args`); replacing or removing the Gmail mailbox drops its client secret;
 - Gmail's client secret is `gmail.client_secret` in the store, never leaves in `GET /api/inbox`, and is not accepted in VS Code or a chat app (see "Commands").
 

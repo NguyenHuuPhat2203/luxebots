@@ -167,6 +167,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     </ul>
   </li>
   <li>When a new version writes this data differently from an older one, it converts it once, at its first start. The files it changes are first copied to <code>.luxebots/pre-field-names/&lt;time&gt;/</code>. To go back, stop luxebots, copy those files back, delete <code>.luxebots/data-format</code> and run the previous version.</li>
+  <li>Before you start a newer version, quit the running one (for example from its tray icon); if it still runs while the data is in the older form, the new one says so and converts nothing.</li>
   <li><strong>Only your account can open that folder</strong>: at start-up, luxebots closes <code>.luxebots/</code> to the other accounts on the machine (Windows: it drops inherited permissions and leaves only you, SYSTEM and Administrators). If it cannot, it prints one warning line and still runs. An agent cannot open this folder with the file-reading tool either.</li>
   <li><strong>The personal install listens only to this machine</strong>: open the web UI with <code>http://127.0.0.1:8765</code> or <code>http://localhost:8765</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
 </ul>

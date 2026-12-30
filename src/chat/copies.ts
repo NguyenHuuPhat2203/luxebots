@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
@@ -78,6 +79,7 @@ interface PushTarget {
 type PullRequest = Awaited<ReturnType<Resolved["host"]["openMergeRequest"]>>;
 
 const DEFAULT_REMOTE = "origin";
+const GIT_ENTRY = ".git";
 const ID_BYTES = 4;
 const RETRY_TAG_BYTES = 2;
 const BRANCH_TAG_LENGTH = 4;
@@ -89,6 +91,7 @@ export class Copies {
   private readonly dependencies: CopiesDependencies;
   private readonly records: CopyRecord[];
   private readonly locks = new Map<string, Lock>();
+  private hasCommittedRepo: boolean = false;
 
   constructor(dependencies: CopiesDependencies) {
     this.dependencies = dependencies;
@@ -97,7 +100,10 @@ export class Copies {
 
   async can(): Promise<boolean> {
     const { repo } = this.dependencies;
-    return (await isRepoRoot(repo)) && (await headOf(repo)) !== null;
+    if (!existsSync(path.join(repo, GIT_ENTRY))) return false;
+    if (this.hasCommittedRepo) return true;
+    this.hasCommittedRepo = (await isRepoRoot(repo)) && (await headOf(repo)) !== null;
+    return this.hasCommittedRepo;
   }
 
   choose(chat: string, title: string): void {
