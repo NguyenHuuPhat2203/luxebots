@@ -1729,7 +1729,7 @@ test("test_print_mode_that_loses_the_stream_reconnects_fails_with_a_reason_or_st
       const run = printVia(server, "work");
       await began.wait();
       const subscribers = (): unknown[] => [
-        ...(Reflect.get(server.project.channels, "subs") as Set<unknown>),
+        ...(Reflect.get(server.project.channels, "subscribers") as Set<unknown>),
       ];
       const old = subscribers();
       drop();
@@ -1788,7 +1788,7 @@ test("test_print_mode_that_loses_the_stream_reconnects_fails_with_a_reason_or_st
       const run = printVia(server, "work");
       await began.wait();
       const subscribers = (): unknown[] => [
-        ...(Reflect.get(server.project.channels, "subs") as Set<unknown>),
+        ...(Reflect.get(server.project.channels, "subscribers") as Set<unknown>),
       ];
       const old = subscribers();
       drop();

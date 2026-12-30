@@ -432,9 +432,25 @@ test("test_a_reject_in_a_fix_round_puts_back_that_round_and_not_the_work_approve
   assert.equal(text("api"), "approved\n");
 });
 
+const BROKEN_RUN = "the run broke";
+
+class BreakableBrain extends FakeBrain {
+  override async run(
+    request: BrainRequest,
+    listener?: TraceListener,
+    signal?: AbortSignal,
+  ): Promise<BrainResult> {
+    const result: BrainResult = await super.run(request, listener, signal);
+    if (result.text === BROKEN_RUN) throw new Error(BROKEN_RUN);
+    return result;
+  }
+}
+
+const brokenRun = (): BrainResult => newBrainResult({ sessionId: "s", text: BROKEN_RUN });
+
 test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_why_they_cannot", async () => {
   const dir = tmpDir();
-  const brain = new FakeBrain(newBrainResult({ sessionId: "s", text: "", structured: null }));
+  const brain = new BreakableBrain(brokenRun());
   const { app, project } = personalApp(dir, brain);
   const say = async (line: string): Promise<string> => {
     const out: string[] = [];
@@ -492,7 +508,7 @@ test("test_the_commands_and_the_web_routes_retry_and_cancel_a_feature_and_say_wh
     assert.deepEqual(await post("nope/cancel"), [409, { error: "no feature nope" }]);
 
     await say("/settings cost 3");
-    brain.queue(newBrainResult({ sessionId: "s", text: "", structured: null }));
+    brain.queue(brokenRun());
     const twice = await halt();
     await say("/settings cost default");
     assert.equal(project.orch.feature(twice).budget, 3);

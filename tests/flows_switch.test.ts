@@ -90,7 +90,6 @@ test("test_the_flow_switch_is_off_by_default_round_trips_and_settings_flows_take
 test("test_while_the_flow_is_off_the_router_start_feature_decide_and_the_flow_commands_refuse", async () => {
   {
     const brain = new FakeBrain(
-      newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE }),
       newBrainResult({ sessionId: "s-dev", text: "done" }),
       newBrainResult({ sessionId: "s-r", text: "", structured: ROUTE }),
       spec(),
@@ -100,7 +99,8 @@ test("test_while_the_flow_is_off_the_router_start_feature_decide_and_the_flow_co
     await project.lobby.say("build a login API", { chat: "web:1" }).promise;
     await project.orch.waitIdle();
     assert.equal(project.orch.featureIds().length, 0);
-    assert.ok(brain.requests[1].claudeCode, "the developer answered");
+    assert.equal(brain.requests.length, 1, "no router is asked: nothing it says could change");
+    assert.ok(brain.requests[0].claudeCode, "the developer answered");
     project.settings.setFlows(true);
     await project.lobby.say("build a login API", { chat: "web:1" }).promise;
     await project.orch.waitIdle();

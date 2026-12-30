@@ -9,14 +9,7 @@ import { mock, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { IT } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
-import {
-  chat,
-  chatApp,
-  editorToolsOf,
-  main,
-  runSecret,
-  shutdown,
-} from "../src/cli.ts";
+import { chat, chatApp, editorToolsOf, main, runSecret, shutdown } from "../src/cli.ts";
 import {
   type BrainRequest,
   type BrainResult,
@@ -186,8 +179,7 @@ function secretCli(typed = ""): SecretCli {
       action: string | undefined,
       name?: string,
       options: { noCheck: boolean } = { noCheck: false },
-    ): Promise<number> =>
-      runSecret(action, name, options.noCheck, { secrets, input, out, err }),
+    ): Promise<number> => runSecret(action, name, options.noCheck, { secrets, input, out, err }),
     stdout: () => said(out),
     stderr: () => said(err),
   };

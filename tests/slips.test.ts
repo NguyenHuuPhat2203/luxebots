@@ -285,8 +285,8 @@ test("test_approve_and_reject_with_no_id_take_the_waiting_call_then_the_change_t
 async function anAskLoggedBeforeSlipsHadKindsReadsAsAGateWithItsKey(): Promise<void> {
   freshHome();
   const log = new UiLog();
-  log.append("f1", { type: "ask", feature_id: "f1", gate: "change", text: "t", taskId: "api" });
-  log.append("f1", { type: "ask", feature_id: "f1", gate: "spec", text: "s", taskId: null });
+  log.append("f1", { type: "ask", channel: "f1", gate: "change", text: "t", taskId: "api" });
+  log.append("f1", { type: "ask", channel: "f1", gate: "spec", text: "s", taskId: null });
   const [change, spec] = log.load("f1");
   assert.deepEqual(
     [change, spec].map((m) => m.type === "ask" && [m.kind, m.key, m.channel]),

@@ -93,6 +93,7 @@ async function routerRequest(roster: Roster): Promise<BrainRequest> {
   const human = new FakeChatHumans();
   const sessions = new InMemorySessionStore();
   const settings = new Settings(path.join(tmpDir(), "settings.json"));
+  settings.setFlows(true);
   const orch = new Orchestrator(new EventStore(), brain, sessions, human, {}, { roster, settings });
   const lobby = newLobby(orch, brain, sessions, human, {
     roster,
