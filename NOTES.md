@@ -50,3 +50,56 @@ The tests assert today's answer; change both together.
 - A metric lapses by the bytes of its script only, not of what it imports; a line-ending change counts.
 - The Metrics card is read again at a slip's answer and a turn's end, not while a script is edited mid-turn.
 - Not seen in a browser: Single and Squad's new pictures, the challenge card, the Metrics card and the number's popover; the 400px at which the Git tabs drop their words is computed, not measured.
+
+## Security review (2026-12-31): left open
+
+The results, finding by finding, are in `docs/research/2026-12-31-security-review.md`.
+
+### The server, the desktop app, the disk
+
+- **STORE-5.** The older plain copies keep what is not a value the store holds now (an older or losing value of a key, one shorter than 4 characters, other secrets in an `.env`), and databases and files over 4 MB are not read. Only the kept values can be told apart from a user's own lines.
+- **PAGE-3.** A geographic chart makes the page fetch country outlines from `https://cdn.plot.ly`. Serving Plotly's outline files from the app was not done; it would mean shipping them.
+- **EDGE-4, STORE-2.** A personal install asks no key on `127.0.0.1`, so who on the machine may use it is not checked. The owner decided on 2027-01-01 to do it later, as its own change: the page in a browser and VS Code would then need the key.
+- **EDGE-5.** The terminal chat does not check that what answers on the port is this home's luxebots. It waits for the same change as EDGE-4.
+- **EDGE-7.** The 256 MiB body limit of `/v1/chat/completions` is unchanged. The quadratic reading is gone; the limit itself was not revisited.
+- **EDGE-9.** A non-streamed editor reply runs to its end after the user's key stops being valid. It has no ping to check the key on.
+- **EDGE-10.** The number of streams per user is not capped. Only the messages waiting on each one are.
+- **PAGE-3.** A web page on `[::1]` is not shown in the browser's preview. A content security policy has no spelling for an IPv6 host.
+- **EDGE-4.** The Git pane of a project that holds the home shows whatever git does not ignore there. The checkout ignores `.luxebots/`; other places were not handled.
+- **STORE-3.** The agents' file tools are fenced from the home, not from the desktop app's `data/window/` and log beside it. The fence knows only the home.
+- **STORE-4.** Cookies of sites opened in the desktop web tab are stored without Electron's cookie-encryption fuse. It needs a packaged build to try, with the keychain prompt of an unsigned macOS app.
+- **PAGE-5.** Accounts that may write to the folder the app is installed or unpacked in can replace the program. The installer was not changed, since it cannot be run where the fixes were made.
+- **PAGE-6.** The portable unpacker starts a `luxebots.exe` already beside it. Same reason as PAGE-5.
+- **PAGE-7.** Electron's debugging switches stay on in a packaged app. Same reason as PAGE-5.
+- **STORE-9.** Rights other accounts were already granted by name on the home are not reset, and a seal that fails is said only on stderr (the desktop app's log). No safe way to reset them was tried.
+- **STORE-11.** An OAuth token cache that is not JSON is still reported with the parser's own message (`OAuth.readCache`). Only `secrets.json` was changed.
+- **STORE-13.** `inbox.db` does not overwrite deleted rows, and clearing a chat does not delete its Claude Code transcript. Neither was part of the fixes made.
+- **Encryption at rest.** macOS Keychain and Linux `secret-tool` are not used as keepers, so the key file under `~/.config/luxebots/keys/` is copied with a copy of the whole user profile. Neither could be tried.
+- **Encryption at rest.** `inbox.db`, `events.db`, `memory.db` and Claude Code's files in `<home>/claude/` are not encrypted. Search needs the text, and `claude/` is not luxebots'; disk encryption covers them.
+
+### Agents, approvals, information
+
+- **NET-8.** Git follows a redirect on its first request while it carries the host's token. Switching redirects off broke fetch and push for GitLab remotes without `.git` and for renamed repos, so it was taken out again.
+- A commit, fetch or push in a repo with `include.path`, `extensions.worktreeConfig` (sparse checkout) or `git lfs install --local` is refused, and the refusal's advice to move the key to the global config does not fit `extensions.worktreeConfig`. Writes keep the whole list of keys on purpose.
+- A partial clone with its own `core.sshCommand` or `credential.helper` has its reads refused. A read there can fetch, and git before 2.45 cannot be told not to.
+- A repo's own `.claude/agents` are not spawned in a run with a shell. Which of them have no shell is not read; `/trust` says so.
+- A password of letters only (`password=correcthorse`) stays in published text, while a word with a digit after a secret-named key (`auth: OAuth2`) is removed; a letters-only string inside a JSON secret under an unnamed key is found only as part of the whole value. Telling such words from secrets was not solved.
+- A `said` fact cannot quote two words of a language written without spaces. Words are counted by the gaps between them.
+- **BOX-1, BOX-4, BOX-8.** Not run with a model: that Claude Code applies a hook's changed `Grep` input and `Glob` result, that a hook's `ask` reaches `canUseTool`, and what `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` does to a `yolo` run (its help says it forces permission mode `default`, so a call not allowed ahead of time may be refused) or needs on Linux. Try a real run before release.
+- **BOX-3.** Only the repo's first path segment `.git` is closed to file tools (a nested repo's is not), and a shell command may still write `.git/` and `.claude/settings.json` or read the home where it runs unasked. The fence covers file tools only.
+- **BOX-6, EDGE-2.** The shadow snapshot of `repo/shadow.ts` can still run a filter of a nested repo or submodule. It runs only around a shell command that was already allowed.
+- **BOX-8, STORE-14.** Checks and metric commands get the whole environment. Only Claude Code's own subprocesses were changed.
+- **PAGE-4.** A note on a pointed page part or a number's source is still sent as the owner's typed words and does not mark the chat as having read the web. Only the length and type of what a page answers were fixed.
+- **INFO-4.** A shell command that writes into the memory folder is not covered by the note refusal. In an untrusted repo every command already waits.
+- **INFO-8.** The words that approve a gate through the router are English only. `/approve <id>` always works.
+- **INFO-10.** An inbox desk answer given inside an ordinary chat is still searchable, and `search_chats` sifts only the newest 500 matches. The desk's answers are not marked as mail text.
+- **INFO-11.** An unquoted dotted value after a secret's name is read as code and not redacted. Telling the two apart was not solved.
+- **INFO-12.** A Claude run stopped in the middle of a turn reports no cost, and Codex always reports 0. Closing it needs an estimate from token use and prices.
+- **INFO-13.** Session files Claude Code already keeps, and those of chats that are not stateless, still hold removed or expired mail. luxebots deletes none of them.
+- **INFO-5.** VS Code's `message` field, which holds a long call whole, is read from VS Code's source and not tried. No VS Code was on the machine; an older one still says the rest is hidden.
+- A member's `/stop` or `/start` while a Reject waits for its reason drops that Reject. It was seen while the reason was fixed and is not a finding of the review.
+- A routine no longer gets the project's memory notes folder mounted, since it reads only its repo. Taken as the safer choice.
+
+### Dependencies
+
+- `npm audit` (2027-01-01) names `vite` (development server only), `dompurify` through `monaco-editor` and `mermaid`, `cross-spawn` and `hono` through the MCP SDK, and `tar` and others through `electron-builder` (build time). No package was changed: the owner is asked first.
