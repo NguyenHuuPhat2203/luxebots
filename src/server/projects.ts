@@ -9,20 +9,84 @@ import {
 } from "node:fs";
 import path from "node:path";
 import type { Brain } from "../brains/brain.ts";
-import { projectDir, projectsOf, userProjectDir } from "../core/home.ts";
+import { homeDir, projectDir, projectsOf, userProjectDir } from "../core/home.ts";
 import type { ProjectRow } from "../core/wire.ts";
 import { errorText } from "../std/errors.ts";
 import { isDir, isFile, resolveReal } from "../std/files.ts";
-import { BadRequest, isReadMethod, projectNamedBy, type Req } from "./http.ts";
+import { BadRequest, isReadMethod, PROJECT_HEADER, projectNamedBy, type Req } from "./http.ts";
 import { buildProject, type Project, type Shared, STATE_DB } from "./project.ts";
 import { listSlips } from "./slips.ts";
 
 const isPathThatNamesItsFolderAnywhere = (folder: string): boolean =>
   path.isAbsolute(folder) && (process.platform !== "win32" || path.parse(folder).root.length > 1);
 
+const TASK_COPY_IN_HOME: RegExp = /^(?:users\/[^/]+\/)?projects\/[^/]+\/worktrees\/[^/]+(?:\/|$)/i;
+
+function identityOf(location: string): string | null {
+  const found = statSync(location, { bigint: true, throwIfNoEntry: false });
+  return found === undefined ? null : `${found.dev}:${found.ino}`;
+}
+
+function pathBelow(folder: string, location: string): string | null {
+  const wanted: string | null = identityOf(folder);
+  if (wanted === null) return null;
+  const below: string[] = [];
+  for (let current = resolveReal(location); ; current = path.dirname(current)) {
+    if (identityOf(current) === wanted) return below.join("/");
+    if (path.dirname(current) === current) return null;
+    below.unshift(path.basename(current));
+  }
+}
+
+interface HomeVerdict {
+  readonly identity: string;
+  readonly isPrivate: boolean;
+}
+
+const MAX_HOME_VERDICTS: number = 2_000;
+const NOT_THERE: string = "not there";
+const homeVerdicts: Map<string, HomeVerdict> = new Map();
+
+function judgedPrivateToHome(home: string, location: string): boolean {
+  const inHome: string | null = pathBelow(home, location);
+  return inHome !== null && !TASK_COPY_IN_HOME.test(inHome);
+}
+
+export function isPrivateToHome(location: string): boolean {
+  const home: string = homeDir();
+  const identity: string = identityOf(location) ?? NOT_THERE;
+  const asked: string = `${home}\n${location}`;
+  const known: HomeVerdict | undefined = homeVerdicts.get(asked);
+  if (known?.identity === identity) return known.isPrivate;
+  const isPrivate: boolean = judgedPrivateToHome(home, location);
+  if (homeVerdicts.size >= MAX_HOME_VERDICTS) homeVerdicts.clear();
+  homeVerdicts.set(asked, { identity, isPrivate });
+  return isPrivate;
+}
+
+function isListedBesideHome(folder: string): boolean {
+  try {
+    return !isPrivateToHome(folder);
+  } catch {
+    return true;
+  }
+}
+
+export function outsideHome(root: string, files: string[]): string[] {
+  const home: string | null = pathBelow(root, homeDir());
+  if (home === null || home === "") return files;
+  const fold = (file: string): string => (process.platform === "win32" ? file.toLowerCase() : file);
+  const prefix: string = fold(`${home}/`);
+  return files.filter((file) => !fold(file).startsWith(prefix));
+}
+
+const HOME_IS_NO_PROJECT = (dir: string): string =>
+  `luxebots keeps its keys and state there, it is no project: ${dir}`;
+
 export function folderRefusal(dir: string): string | null {
   if (!isPathThatNamesItsFolderAnywhere(dir)) return `not a full path: ${dir}`;
-  return isDir(dir) ? null : `not a directory: ${dir}`;
+  if (!isDir(dir)) return `not a directory: ${dir}`;
+  return isPrivateToHome(dir) ? HOME_IS_NO_PROJECT(dir) : null;
 }
 
 const NO_PROJECT_NAMED: string =
@@ -95,6 +159,9 @@ export class Projects {
     const key: string = Projects.key(user, folder);
     let project: Project | undefined = this.built.get(key);
     if (project === undefined) {
+      if (!this.remote && folder !== this.repo && isPrivateToHome(folder)) {
+        throw new BadRequest(HOME_IS_NO_PROJECT(folder));
+      }
       project = this.repo === null ? this.buildRemote(user, name) : this.buildLocal(folder);
       this.built.set(key, project);
     }
@@ -122,7 +189,8 @@ export class Projects {
     }
     for (const workspace of listedWorkspaces(user)) seen.add(workspace);
     seen.delete("");
-    return [...seen].sort();
+    const open: string[] = [...seen].sort();
+    return this.remote ? open : open.filter(isListedBesideHome);
   }
 
   shownTo(user: string): Project {
@@ -140,15 +208,24 @@ export class Projects {
       if (!isReadMethod(request.method)) throw new BadRequest(NO_PROJECT_NAMED);
       return this.shownTo(user);
     }
+    if (request.header(PROJECT_HEADER) === "" && !this.isOpen(user, named)) {
+      throw new BadRequest(`the query names only an open project: ${named}`);
+    }
     const why: string | null = folderRefusal(named);
     if (why !== null) throw new BadRequest(why);
     return this.projectOf(user, resolveReal(named));
   }
 
+  private isOpen(user: string, named: string): boolean {
+    return (
+      named === this.repo ||
+      this.built.has(Projects.key(user, named)) ||
+      this.workspacesOf(user).includes(named)
+    );
+  }
+
   private workspaceOrShown(user: string, named: string): Project {
-    const isOwnWorkspace: boolean =
-      named !== "" &&
-      (this.built.has(Projects.key(user, named)) || this.workspacesOf(user).includes(named));
+    const isOwnWorkspace: boolean = named !== "" && this.isOpen(user, named);
     return isOwnWorkspace ? this.projectOf(user, named) : this.shownTo(user);
   }
 

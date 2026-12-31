@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { CHECKS_FILE } from "../core/flow.ts";
-import { isFile, sha256Hex } from "../std/files.ts";
+import { isDir, isFile, sha256Hex } from "../std/files.ts";
 import { isRecord, type Json } from "../std/values.ts";
 import { CachedJsonFile, readOnceSettled, type Stamped } from "./cache.ts";
 
@@ -14,7 +14,9 @@ interface Saved {
 const MAX_OTHER_CHECKOUT_HASHES = 20;
 const MAX_HASHED_CHECKOUTS = 64;
 const INSTRUCTION_FILES: readonly string[] = ["CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md"];
-const PROJECT_FOLDERS: readonly string[] = ["skills", "agents", "rules"];
+const PROJECT_FOLDERS: readonly string[] = ["skills", "agents", "rules", "commands"];
+const SETTINGS_FILES: readonly string[] = [".claude/settings.json", ".claude/settings.local.json"];
+const MAX_PROJECT_FOLDER_DEPTH = 6;
 
 export const NOT_TRUSTED: string =
   "this folder is not trusted yet: its CLAUDE.md, .claude/ and checks are left out, and what" +
@@ -22,10 +24,6 @@ export const NOT_TRUSTED: string =
 
 function asRecord(value: unknown): Json {
   return isRecord(value) ? value : {};
-}
-
-function asList(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
 }
 
 function recordInFile(file: string): Json {
@@ -36,15 +34,23 @@ function recordInFile(file: string): Json {
   }
 }
 
-function hookLines(settingsFile: string): string[] {
-  const hooks = asRecord(recordInFile(settingsFile).hooks);
-  return Object.entries(hooks).flatMap(([event, matchers]) =>
-    asList(matchers)
-      .flatMap((matcher) => asList(asRecord(matcher).hooks))
-      .map((entry) => asRecord(entry).command)
-      .filter((command) => typeof command === "string")
-      .map((command) => `.claude/settings.json hook (${event}): ${command}`),
-  );
+const HOOKS_KEY: RegExp = /(^|[{,])[ \t]*["']?hooks["']?[ \t]*:/m;
+const SPAWN_NOTE =
+  " (not spawned in a run with a shell, as a chat's developer is: only luxebots' own subagents are)";
+
+function markdownUnder(folder: string, depth: number): string[] {
+  if (depth > MAX_PROJECT_FOLDER_DEPTH || !existsSync(folder)) return [];
+  return readdirSync(folder)
+    .sort()
+    .flatMap((name) => {
+      const entry = path.join(folder, name);
+      if (isDir(entry)) return markdownUnder(entry, depth + 1);
+      return /\.md$/i.test(name) && isFile(entry) ? [entry] : [];
+    });
+}
+
+function carriesHooks(file: string): boolean {
+  return HOOKS_KEY.test(readFileSync(file, "utf-8"));
 }
 
 function serverLines(mcpFile: string): string[] {
@@ -98,8 +104,16 @@ export class Trust {
       : "it changed since its human read it: approve the change that edits it, or /trust on again";
   };
 
-  grant(): void {
-    this.save({ on: true, checks: this.checksHash(this.repo), also: this.saved().also });
+  grant(listed?: string): boolean {
+    const checks = this.checksHash(this.repo);
+    if (listed !== undefined && listed !== this.listing().hash) return false;
+    this.save({ on: true, checks, also: this.saved().also });
+    return true;
+  }
+
+  listing(): { holds: string[]; hash: string } {
+    const holds = this.whatTrustTurnsOn();
+    return { holds, hash: sha256Hex(JSON.stringify(holds)) };
   }
 
   revoke(): void {
@@ -126,8 +140,24 @@ export class Trust {
     return PROJECT_FOLDERS.flatMap((folder) => {
       const dir = this.inRepo(".claude", folder);
       const names = existsSync(dir) ? readdirSync(dir).sort() : [];
-      return names.length > 0 ? [`.claude/${folder}: ${names.join(", ")}`] : [];
+      const note = folder === "agents" ? SPAWN_NOTE : "";
+      return names.length > 0 ? [`.claude/${folder}: ${names.join(", ")}${note}`] : [];
     });
+  }
+
+  private wholeFiles(names: readonly string[]): string[] {
+    return names
+      .filter((name) => isFile(this.inRepo(name)))
+      .map((name) => `${name}:\n${readFileSync(this.inRepo(name), "utf-8").trimEnd()}`);
+  }
+
+  private hookedDefinitions(): string[] {
+    return PROJECT_FOLDERS.flatMap((folder) => markdownUnder(this.inRepo(".claude", folder), 0))
+      .filter(carriesHooks)
+      .map((file) => {
+        const name = path.relative(this.repo, file).split(path.sep).join("/");
+        return `${name}: carries hooks, commands that run by themselves`;
+      });
   }
 
   whatTrustTurnsOn(): string[] {
@@ -135,13 +165,11 @@ export class Trust {
       ...INSTRUCTION_FILES.filter((name) => isFile(this.inRepo(name))).map(
         (name) => `${name}: instructions every agent reads`,
       ),
-      ...hookLines(this.inRepo(".claude", "settings.json")),
+      ...this.wholeFiles(SETTINGS_FILES),
       ...serverLines(this.inRepo(".mcp.json")),
       ...this.folderLines(),
+      ...this.hookedDefinitions(),
     ];
-    if (isFile(this.inRepo(CHECKS_FILE))) {
-      lines.push(`${CHECKS_FILE}:\n${readFileSync(this.inRepo(CHECKS_FILE), "utf-8").trimEnd()}`);
-    }
-    return lines;
+    return [...lines, ...this.wholeFiles([CHECKS_FILE])];
   }
 }

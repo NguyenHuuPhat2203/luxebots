@@ -29,7 +29,7 @@ import {
   sendJson,
 } from "../http.ts";
 import type { Project } from "../project.ts";
-import type { AppContext } from "../projects.ts";
+import { type AppContext, isPrivateToHome, outsideHome } from "../projects.ts";
 
 const MAX_TABLE_ROWS: number = 500;
 const DEFAULT_TABLE_ROWS: number = 100;
@@ -48,6 +48,10 @@ function isFileBusy(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "EBUSY";
 }
 
+function isHidden(root: string, file: string): boolean {
+  return isPrivateToHome(path.join(root, file));
+}
+
 function withChatFolder(projects: AppContext["projects"], handler: FolderHandler): RouteHandler {
   return async (request: Req, response: ServerResponse): Promise<void> => {
     const project = projects.forRequest(request);
@@ -56,8 +60,11 @@ function withChatFolder(projects: AppContext["projects"], handler: FolderHandler
       return sendJson(response, { error: "The code is not on this server." }, 404);
     const copyPath = copies.where(request.query.get("chat") ?? "");
     const isCopy = copyPath !== repo && isDir(copyPath);
+    const root = isCopy ? copyPath : repo;
+    const file = queriedFile(request);
+    if (file !== "" && isHidden(root, file)) return sendMissing(response, file);
     try {
-      await handler(request, response, { project, root: isCopy ? copyPath : repo, isCopy });
+      await handler(request, response, { project, root, isCopy });
     } catch (error) {
       if (!isFileBusy(error) || response.headersSent) throw error;
       const busy = "Another program has this file open. Close it there first.";
@@ -79,7 +86,7 @@ async function list(
   response: ServerResponse,
   { root, isCopy }: ChatFolder,
 ): Promise<void> {
-  const body: CodeBody = { files: await shownFiles(root), copy: isCopy };
+  const body: CodeBody = { files: outsideHome(root, await shownFiles(root)), copy: isCopy };
   sendJson(response, body);
 }
 
@@ -198,6 +205,8 @@ async function act(request: Req, response: ServerResponse, { root }: ChatFolder)
   const run = FILE_ACTS.get(body.do);
   if (run === undefined)
     return sendJson(response, { error: 'do must be "create", "rename" or "delete"' }, 400);
+  const hidden = [file, field(body, "to")].find((name) => name !== "" && isHidden(root, name));
+  if (hidden !== undefined) return sendMissing(response, hidden);
   const outcome = await run({ root, file, body });
   if (outcome === null) return sendMissing(response, file);
   if ("why" in outcome) return sendJson(response, { error: outcome.why }, 409);

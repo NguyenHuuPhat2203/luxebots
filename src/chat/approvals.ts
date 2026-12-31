@@ -25,6 +25,14 @@ export interface Verdict {
   scope?: "once" | "chat";
 }
 
+export interface Asker {
+  readonly chat: string;
+  readonly held?: boolean;
+  readonly careful?: boolean;
+}
+
+type ShownData = ToolData & { once?: boolean };
+
 interface PendingCall {
   readonly chat: string;
   readonly tool: string;
@@ -35,6 +43,8 @@ interface PendingCall {
 
 interface ToolCall {
   readonly chat: string;
+  readonly held?: boolean;
+  readonly careful?: boolean;
   readonly tool: string;
   readonly input: Record<string, unknown>;
   readonly signal: AbortSignal;
@@ -43,7 +53,6 @@ interface ToolCall {
 
 export interface WebWatchRules {
   readonly typed: () => string;
-  readonly careful: boolean;
   readonly told: () => void;
 }
 
@@ -51,23 +60,41 @@ type Asked = Exclude<ReturnType<ToolQuestion>, { refused: string }>;
 
 const TOOL_KEY_PREFIX: string = "tool:";
 const TOOL_KEY_BYTES: number = 4;
-const DETAIL_MAX_CHARS: number = 2000;
+const MAX_SHOWN_CHARS: number = 20_000;
+const SHOWN_AS_ONE_FIELD: Readonly<Record<string, string>> = {
+  Bash: "command",
+  PowerShell: "command",
+  Monitor: "command",
+  checks: "command",
+  Write: "file_path",
+  Edit: "file_path",
+  MultiEdit: "file_path",
+  NotebookEdit: "notebook_path",
+  WebFetch: "url",
+};
 const STOPPED: string = "the run was stopped";
 const MAX_SEEN_ADDRESSES: number = 2000;
 
 export const isToolKey = (key: string): boolean => key.startsWith(TOOL_KEY_PREFIX);
 
-function detailOf(input: Record<string, unknown>): string {
-  const found =
-    input.command ??
-    input.url ??
-    input.file_path ??
-    input.filePath ??
-    input.notebook_path ??
-    input.description;
-  const text = typeof found === "string" ? found : describeForHumans(input);
-  return text.length > DETAIL_MAX_CHARS ? `${text.slice(0, DETAIL_MAX_CHARS)}…` : text;
+const madeVisible = (text: string): string =>
+  text.replace(
+    /\p{Cf}/gu,
+    (hidden) => `⟨U+${(hidden.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
+  );
+
+const isGuardedWrite = (tool: string, tier: Tier): boolean =>
+  tier === "exec" && tierOf(tool) === "write";
+
+function detailOf({ tool, input, tier }: ToolCall): string {
+  const field = isGuardedWrite(tool, tier) ? undefined : SHOWN_AS_ONE_FIELD[tool];
+  const found = field === undefined ? undefined : input[field];
+  return madeVisible(typeof found === "string" ? found : describeForHumans(input));
 }
+
+const tooLongToShow = (length: number): string =>
+  `this call is ${length} characters long, more than the ${MAX_SHOWN_CHARS} the human can be shown` +
+  " to approve it: make it shorter, or put the text into a file and name the file";
 
 function addressKey(url: string): string | null {
   const parsed = URL.parse(url);
@@ -84,11 +111,14 @@ function addressKeysIn(text: string): string[] {
 const chatsIn = (stored: unknown): string[] =>
   Array.isArray(stored) ? stored.filter((chat) => typeof chat === "string") : [];
 
+const pastFileOf = (file: string): string => `${file}.past`;
+
 export class Approvals {
   private readonly host: ToolSlipSink;
   private readonly waiting = new Map<string, PendingCall>();
   private readonly granted = new Map<string, Set<string>>();
   private readonly chatsThatReadWeb: Set<string>;
+  private readonly pastWebChats: Set<string>;
   private readonly file: string | null;
   private readonly lendSlotWhile: SlotLender;
   private readonly addressesSeen = new Map<string, Set<string>>();
@@ -102,24 +132,28 @@ export class Approvals {
     this.file = file;
     this.lendSlotWhile = lendSlotWhile;
     this.chatsThatReadWeb = new Set(file === null ? [] : chatsIn(readJson(file, [])));
+    this.pastWebChats = new Set(file === null ? [] : chatsIn(readJson(pastFileOf(file), [])));
   }
 
   private save(): void {
-    if (this.file !== null) writeJson(this.file, [...this.chatsThatReadWeb]);
+    if (this.file === null) return;
+    writeJson(pastFileOf(this.file), [...this.pastWebChats]);
+    writeJson(this.file, [...this.chatsThatReadWeb]);
   }
 
   gate(
-    chat: string,
+    asker: string | Asker,
     mode: Approval,
     questions: ReadonlyMap<string, ToolQuestion> = new Map(),
   ): NonNullable<RequestAccess["canUseTool"]> {
+    const who: Asker = typeof asker === "string" ? { chat: asker } : asker;
     return (
       tool: string,
       input: Record<string, unknown>,
       signal: AbortSignal,
       tier?: Tier,
     ): Promise<string | null> => {
-      const call = { chat, tool, input, signal, tier: tier ?? tierOf(tool) };
+      const call = { ...who, tool, input, signal, tier: tier ?? tierOf(tool) };
       const question = questions.get(tool);
       return question === undefined ? this.askUnder(mode, call) : this.askOnce(call, question);
     };
@@ -132,21 +166,31 @@ export class Approvals {
 
   private askUnder(mode: Approval, call: ToolCall): Promise<string | null> {
     const { chat, tool, tier } = call;
-    const mustAsk = (tier === "exec" || tier === "keep") && this.chatsThatReadWeb.has(chat);
+    const mustAsk =
+      (tier === "keep" && call.careful === true) ||
+      ((tier === "exec" || tier === "keep") && this.chatsThatReadWeb.has(chat));
     return needsApproval(mode, tool, tier) || mustAsk ? this.askHuman(call) : Promise.resolve(null);
   }
 
   private askHuman(call: ToolCall, asked?: Asked): Promise<string | null> {
-    const { chat, tool, input, signal, tier } = call;
-    if (asked === undefined && this.granted.get(chat)?.has(tool)) return Promise.resolve(null);
+    const { chat, tool, signal, tier } = call;
+    const onlyOnce = call.held === true || isGuardedWrite(tool, tier);
+    if (asked === undefined && !onlyOnce && this.granted.get(chat)?.has(tool)) {
+      return Promise.resolve(null);
+    }
+    const detail = asked === undefined ? detailOf(call) : madeVisible(asked.text);
+    if (detail.length > MAX_SHOWN_CHARS) return Promise.resolve(tooLongToShow(detail.length));
     const key = `${TOOL_KEY_PREFIX}${randomBytes(TOOL_KEY_BYTES).toString("hex")}`;
-    const data: ToolData = {
+    const data: ShownData = {
       tool,
       tier: tier === "exec" ? "exec" : "write",
-      detail: asked === undefined ? detailOf(input) : asked.text,
-      ...(asked !== undefined && { definition: asked.definition }),
+      detail,
+      ...(onlyOnce && { once: true }),
+      ...(asked !== undefined && {
+        definition: JSON.parse(madeVisible(JSON.stringify(asked.definition))),
+      }),
     };
-    const text = asked?.text ?? `Allow ${tool}?\n${data.detail}`;
+    const text = asked === undefined ? `Allow ${tool}?\n${detail}` : detail;
     const isFirstOfChat = ![...this.waiting.values()].some((pending) => pending.chat === chat);
     const answered = this.register({ chat, key, tool, text, data, signal });
     this.host.slip(chat, "tool", key, text, data);
@@ -159,7 +203,7 @@ export class Approvals {
     key: string;
     tool: string;
     text: string;
-    data: ToolData;
+    data: ShownData;
     signal: AbortSignal;
   }): Promise<string | null> {
     const { chat, key, tool, text, data, signal } = slip;
@@ -182,7 +226,7 @@ export class Approvals {
       taskId: null,
       data,
     };
-    const isOnce = data.definition !== undefined;
+    const isOnce = data.definition !== undefined || data.once === true;
     this.waiting.set(key, { chat, tool, isOnce, ask, settle });
     signal.addEventListener("abort", stopped, { once: true });
     return done.promise;
@@ -200,7 +244,7 @@ export class Approvals {
     const tools = this.granted.get(chat) ?? new Set<string>();
     this.granted.set(chat, tools.add(pending.tool));
     for (const other of this.pendingOf(chat)) {
-      if (other.tool === pending.tool) other.settle(null);
+      if (other.tool === pending.tool && !other.isOnce) other.settle(null);
     }
     return `approved ${pending.tool} for this chat`;
   }
@@ -227,7 +271,23 @@ export class Approvals {
   forget(chat: string): void {
     this.granted.delete(chat);
     this.addressesSeen.delete(chat);
-    if (this.chatsThatReadWeb.delete(chat)) this.save();
+    if (!this.chatsThatReadWeb.delete(chat)) return;
+    this.pastWebChats.add(chat);
+    this.save();
+  }
+
+  erased(chat: string): void {
+    if (this.pastWebChats.delete(chat)) this.save();
+  }
+
+  inherit(source: string, fork: string): void {
+    if (!this.holdsWebText(source)) return;
+    this.chatsThatReadWeb.add(fork);
+    this.save();
+  }
+
+  holdsWebText(chat: string): boolean {
+    return this.chatsThatReadWeb.has(chat) || this.pastWebChats.has(chat);
   }
 
   readWeb(chat: string): boolean {
@@ -241,9 +301,8 @@ export class Approvals {
         input: Record<string, unknown>,
         signal: AbortSignal,
       ): Promise<string | null> => {
-        const mustAsk = rules.careful || this.chatsThatReadWeb.has(chat);
         this.markReadWeb(chat, rules.told);
-        if (tool !== "WebFetch" || !mustAsk || this.isKnownAddress(chat, input.url, rules.typed)) {
+        if (tool !== "WebFetch" || this.isKnownAddress(chat, input.url, rules.typed)) {
           return Promise.resolve(null);
         }
         return this.askHuman({ chat, tool, input, signal, tier: "exec" });

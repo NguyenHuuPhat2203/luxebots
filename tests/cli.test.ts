@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -16,7 +17,7 @@ import {
   type TraceListener,
 } from "../src/core/domain.ts";
 import { homeDir, projectDir } from "../src/core/home.ts";
-import { Secrets } from "../src/core/secrets.ts";
+import { openSecretKey, Secrets } from "../src/core/secrets.ts";
 import { Users } from "../src/core/users.ts";
 import type { App } from "../src/server/server.ts";
 import {
@@ -28,6 +29,7 @@ import {
 } from "../src/server/server_record.ts";
 import { untilAborted } from "../src/std/aio.ts";
 import { resolveReal } from "../src/std/files.ts";
+import { accountKeyKeeper } from "../src/std/seal.ts";
 import {
   companyApp,
   eventually,
@@ -840,8 +842,16 @@ async function checkTheNextStartMovesOldKeyFiles(): Promise<void> {
   const listed = await run("secret", "list");
   assert.equal(listed.code, 0);
   assert.ok(!existsSync(path.join(root, "anthropic_api_key")));
-  assert.equal(Secrets.inHome(root).get("anthropic.api_key"), "sk-ant-OLDKEY");
-  assert.ok(existsSync(path.join(root, "pre-secrets")));
+  const opened = Secrets.inHome(root, await openSecretKey(root, accountKeyKeeper()));
+  assert.equal(opened.get("anthropic.api_key"), "sk-ant-OLDKEY");
+  assert.ok(!readFileSync(opened.file, "utf-8").includes("sk-ant-OLDKEY"));
+  const [copyFolder] = readdirSync(path.join(root, "pre-secrets"));
+  assert.equal(
+    readFileSync(path.join(root, "pre-secrets", copyFolder, "anthropic_api_key"), "utf-8"),
+    "[now encrypted in secrets.json: anthropic.api_key]\n",
+    "the copy keeps its place and no longer holds the key",
+  );
+  assert.match(listed.stderr, /encrypted now, and were taken out of 1 older copies/);
   const unknown = await run("secret", "set", "made.up");
   assert.equal(unknown.code, 2);
   assert.match(unknown.stderr, /unknown secret made\.up/);
@@ -891,6 +901,29 @@ test("test_a_start_beside_an_older_luxebots_on_the_same_home_changes_nothing_and
   assert.equal(existsSync(path.join(root, "data-format")), true, "converted once it is alone");
 });
 
+test("test_a_command_beside_a_running_app_leaves_a_plain_store_plain_and_seals_it_once_alone", async (): Promise<void> => {
+  freshHome();
+  const root = homeDir();
+  mkdirSync(root, { recursive: true });
+  const plain = Secrets.inHome(root);
+  plain.set("telegram.token", "a-token-the-running-app-reads");
+  const running = await serverAnswering({ project: "/somewhere", projects: [] });
+  try {
+    writeRecord({ pid: process.ppid, port: running.port, kind: "server" });
+    const beside = await run("secret", "list");
+    assert.equal(beside.code, 0);
+    assert.equal(JSON.parse(readFileSync(plain.file, "utf-8")).version, 1);
+    assert.equal(plain.get("telegram.token"), "a-token-the-running-app-reads");
+  } finally {
+    await running.close();
+  }
+  dropRecord(process.ppid);
+  const alone = await run("secret", "list");
+  assert.equal(alone.code, 0);
+  assert.equal(JSON.parse(readFileSync(plain.file, "utf-8")).version, 2);
+  assert.ok(!readFileSync(plain.file, "utf-8").includes("a-token-the-running-app-reads"));
+});
+
 test("test_the_secret_commands_set_check_list_and_drop_without_ever_printing_a_value_and_every_start_moves_the_old_files", async (): Promise<void> => {
   await checkSetKeepsAValueWithoutPrintingIt();
   await checkSetChecksAKeyUnlessToldNotTo();
@@ -898,4 +931,22 @@ test("test_the_secret_commands_set_check_list_and_drop_without_ever_printing_a_v
   await checkListShowsStatesAndNoValue();
   await checkDropSaysWhetherItWasSet();
   await checkTheNextStartMovesOldKeyFiles();
+});
+
+test("test_every_command_seals_the_home_the_one_that_adds_users_too", async () => {
+  const home = path.join(temporaryFolder(), "home");
+  await withEnv({ LUXEBOTS_HOME: home }, async () => {
+    mock.method(console, "log", () => {});
+    try {
+      assert.equal(await main(["user", "list"]), 0);
+    } finally {
+      mock.restoreAll();
+    }
+    if (process.platform === "win32") {
+      const rights = execFileSync("icacls", [home], { encoding: "utf-8" });
+      assert.doesNotMatch(rights, /Authenticated Users|BUILTIN\\Users|Everyone/);
+    } else {
+      assert.equal(statSync(home).mode & 0o777, 0o700);
+    }
+  });
 });

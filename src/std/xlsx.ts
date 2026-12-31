@@ -28,6 +28,12 @@ const CENTRAL_ENTRY_SIZE: number = 46;
 const LOCAL_HEADER_SIZE: number = 30;
 const STORED_METHOD: number = 0;
 const MAX_WHOLE_PART_BYTES: number = 64 * 1024 * 1024;
+const MAX_SHEET_ROWS: number = 1_048_576;
+const MAX_SHEET_COLUMNS: number = 16_384;
+const MAX_ELEMENT_CHARS: number = 4 * 1024 * 1024;
+const MAX_SHARED_STRING_CHARS: number = 128 * 1024 * 1024;
+const SHARED_STRING_OVERHEAD_CHARS: number = 16;
+const TOO_LARGE: string = "This workbook holds more than can be read here.";
 const STREAM_CHUNK_BYTES: number = 1 << 18;
 const MS_PER_DAY: number = 86_400_000;
 const SECONDS_PER_DAY: number = 86_400;
@@ -51,7 +57,10 @@ const BUILTIN_FORMAT_RANGES: readonly {
 ];
 
 const element = (name: string): RegExp =>
-  new RegExp(`<(?:\\w+:)?${name}(?=[\\s/>])([^>]*?)(?:/>|>([\\s\\S]*?)</(?:\\w+:)?${name}>)`, "g");
+  new RegExp(
+    `<(?:\\w+:)?${name}(?=[\\s/>])([^<>]*?)(?:/>|>((?:[^<]|<(?!(?:\\w+:)?${name}[\\s/>]))*?)</(?:\\w+:)?${name}>)`,
+    "g",
+  );
 const attribute = (name: string): RegExp =>
   new RegExp(`(?:^|\\s)(?:\\w+:)?${name}\\s*=\\s*["']([^"']*)`);
 
@@ -228,6 +237,7 @@ async function takeElements(
     held += chunk;
     closingTag ||= `</${/<(\w+:)?(?:worksheet|sst)[\s>]/.exec(held)?.[1] ?? ""}${tag}>`;
     const cut = held.lastIndexOf(closingTag);
+    if (held.length - Math.max(cut, 0) > MAX_ELEMENT_CHARS) throw new XlsxError(TOO_LARGE);
     if (cut < 0) continue;
     take(held.slice(0, cut + closingTag.length));
     held = held.slice(cut + closingTag.length);
@@ -298,12 +308,13 @@ export class Workbook {
     let rowNumber = 0;
     await this.eachElement(part, { tag: "row", pattern: ROW }, (attributes, xml): void => {
       rowNumber = Number(attributeValue(REFERENCE, attributes)) || rowNumber + 1;
+      if (rowNumber > MAX_SHEET_ROWS) throw new XlsxError(TOO_LARGE);
       const lastCellEnd = xml.lastIndexOf("c>");
       if (lastCellEnd < 0) return;
       if (lastHeldRow > 0) {
         for (let gap = lastHeldRow + 1; gap < rowNumber; gap++) sink.add([]);
       }
-      lastHeldRow = rowNumber;
+      lastHeldRow = Math.max(lastHeldRow, rowNumber);
       this.giveRow(sink, xml, lastCellEnd);
     });
   }
@@ -314,13 +325,18 @@ export class Workbook {
       return;
     }
     const reference = xml.lastIndexOf(' r="', lastCellEnd);
-    sink.skip(reference < 0 ? 0 : columnOf(xml.slice(reference + 4, reference + 8)) + 1);
+    const last = reference < 0 ? -1 : columnOf(xml.slice(reference + 4, reference + 8));
+    if (last >= MAX_SHEET_COLUMNS) throw new XlsxError(TOO_LARGE);
+    sink.skip(last + 1);
   }
 
   private async readSharedStrings(): Promise<string[]> {
     const strings: string[] = [];
     const query: ElementQuery = { tag: "si", pattern: STRING_ITEM };
+    let heldChars = 0;
     await this.eachElement("xl/sharedStrings.xml", query, (_, xml): void => {
+      heldChars += xml.length + SHARED_STRING_OVERHEAD_CHARS;
+      if (heldChars > MAX_SHARED_STRING_CHARS) throw new XlsxError(TOO_LARGE);
       strings.push(xml);
     });
     return strings;
@@ -332,6 +348,7 @@ export class Workbook {
     for (const match of xml.matchAll(CELL)) {
       const named = columnOf(attributeValue(REFERENCE, match[1]));
       column = named >= 0 ? named : column + 1;
+      if (column >= MAX_SHEET_COLUMNS) throw new XlsxError(TOO_LARGE);
       if (match[2] === undefined) continue;
       while (row.length < column) row.push("");
       row[column] = this.cell(match[1], match[2]);

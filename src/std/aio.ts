@@ -168,11 +168,22 @@ export class Slots {
 export class Queue<Item> {
   private readonly items: Item[] = [];
   private readonly receivers: Waiter<Item>[] = [];
+  private maxWaiting: number = Number.POSITIVE_INFINITY;
+  private overflowed: () => void = (): void => undefined;
+
+  boundTo(maxWaiting: number, overflowed: () => void): void {
+    this.maxWaiting = maxWaiting;
+    this.overflowed = overflowed;
+  }
 
   put(item: Item): void {
     const receive = this.receivers.shift();
-    if (receive) receive(item);
-    else this.items.push(item);
+    if (receive) {
+      receive(item);
+      return;
+    }
+    this.items.push(item);
+    if (this.items.length > this.maxWaiting) this.overflowed();
   }
 
   get(signal?: AbortSignal): Promise<Item> {

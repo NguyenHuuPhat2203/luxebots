@@ -9,6 +9,8 @@ import {
   type BrainResult,
   newBrainRequest,
   newBrainResult,
+  newTraceEvent,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { eventually, personalApp, temporaryFolder } from "./support/helpers.ts";
@@ -112,4 +114,16 @@ test("test_a_chat_takes_a_place_the_features_wait_for_but_none_while_it_waits_fo
     told.at(-1),
     "developer could not finish: today's budget is used ($3.00 of $3.00): it opens again tomorrow, or when /settings daily is raised",
   );
+});
+
+test("test_what_a_stopped_run_had_reported_as_spent_is_added_to_the_day", async () => {
+  const meter = new Meter();
+  class Stopped extends FakeBrain {
+    override async run(_: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
+      trace?.(newTraceEvent({ kind: "result", text: "", input: { costUsd: 0.3 } }));
+      throw new Error("stopped");
+    }
+  }
+  await assert.rejects(new Metered(new Stopped(), meter).run(request), /stopped/);
+  assert.equal(meter.spent(), 0.3);
 });

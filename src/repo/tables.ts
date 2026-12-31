@@ -39,6 +39,7 @@ interface TableKind {
 }
 
 const MAX_PARQUET_COLUMNS: number = 100;
+const MAX_PARQUET_PAGE_BYTES: number = 256 * 1024 * 1024;
 const PARQUET_BATCH_ROWS: number = 50_000;
 const CSV_CHUNK_BYTES: number = 1 << 20;
 const MS_PER_DAY: bigint = 86_400_000n;
@@ -136,10 +137,14 @@ async function readWholeSheet(file: string, rows: RowSink, sheet: string): Promi
   }
 }
 
-const PARQUET_COMPRESSORS: Compressors = {
-  GZIP: (bytes: Uint8Array) => gunzipSync(bytes),
-  BROTLI: (bytes: Uint8Array) => brotliDecompressSync(bytes),
-  ZSTD: (bytes: Uint8Array) => zstdDecompressSync(bytes),
+const atMost = (declaredBytes: number): { maxOutputLength: number } => ({
+  maxOutputLength: Math.min(Math.max(declaredBytes, 1), MAX_PARQUET_PAGE_BYTES),
+});
+
+export const PARQUET_COMPRESSORS: Compressors = {
+  GZIP: (bytes: Uint8Array, length: number) => gunzipSync(bytes, atMost(length)),
+  BROTLI: (bytes: Uint8Array, length: number) => brotliDecompressSync(bytes, atMost(length)),
+  ZSTD: (bytes: Uint8Array, length: number) => zstdDecompressSync(bytes, atMost(length)),
 };
 
 function utcText(milliseconds: bigint, finerDigits: string): string {

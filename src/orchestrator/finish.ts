@@ -11,6 +11,7 @@ export interface FinishDependencies {
   repo: string | null;
   limits: Limits;
   isCompanyServer: boolean;
+  secrets?: () => Readonly<Record<string, string>>;
   notify: (featureId: string, text: string) => Promise<void>;
 }
 
@@ -37,7 +38,8 @@ export class Finish {
     if (relativeTo(resolveReal(repo), resolveReal(fullPath)) === null) return;
     try {
       mkdirSync(path.dirname(fullPath), { recursive: true });
-      writeFileSync(fullPath, record(feature, limits), "utf-8");
+      const secrets = this.dependencies.secrets?.() ?? {};
+      writeFileSync(fullPath, record(feature, limits, secrets), "utf-8");
     } catch (error) {
       if (!isSystemFailure(error)) throw error;
       await notify(feature.id, `record not written: ${errorText(error)}`);

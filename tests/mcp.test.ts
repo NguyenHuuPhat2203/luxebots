@@ -281,3 +281,37 @@ test("test_the_web_ui_lists_and_changes_servers_through_the_mcp_area_and_a_compa
     await company.close();
   }
 });
+
+test("test_an_address_in_plain_http_is_taken_only_for_this_machine_and_a_saved_one_is_refused", () => {
+  const { file, mcp, secrets } = setup();
+  for (const url of ["http://wiki.example.com/mcp", "http://127.0.0.1.example.com/mcp"]) {
+    assert.throws(() => mcp.add("remote", { type: "http", url }), /https/, url);
+  }
+  mcp.add("local", { type: "http", url: "http://localhost:8/mcp" });
+  mcp.add("four", { type: "sse", url: "http://127.0.0.1/sse" });
+  mcp.add("six", { type: "http", url: "http://[::1]:8/mcp" });
+
+  const saved = JSON.parse(readFileSync(file, "utf-8"));
+  saved.servers.old = { type: "http", url: "http://wiki.example.com/mcp" };
+  writeFileSync(file, JSON.stringify(saved));
+  secrets.set("mcp.headers:old", HEADERS);
+
+  assert.deepEqual(Object.keys(mcp.forRun(LISTED)), ["local", "four", "six"]);
+  const old = mcp.status().servers.find((server) => server.name === "old");
+  assert.equal(old?.on, false);
+  assert.match(old?.target ?? "", /refused: .*https/);
+});
+
+test("test_mcp_add_refuses_what_is_shaped_like_a_credential_and_accepts_arguments_that_only_name_one", async () => {
+  const { project } = setup();
+  const accepted = [
+    "/mcp add one npx --auth=oauth --auth-mode=browser",
+    "/mcp add two npx --credentials=./creds.json --token-limit=2000000",
+    "/mcp add three --url https://mcp.example.com/mcp?auth=oauth",
+  ];
+  for (const line of accepted) assert.match(await typed(project, line), / added/, line);
+  assert.match(
+    await typed(project, "/mcp add four npx --db=postgres://user:pass@host"),
+    /holds a token/,
+  );
+});

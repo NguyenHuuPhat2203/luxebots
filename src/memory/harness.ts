@@ -69,8 +69,8 @@ export class HarnessMemory {
           "ON CONFLICT(id) DO UPDATE SET name = excluded.name, " +
           "body = CASE WHEN excluded.body <> '' THEN excluded.body ELSE body END",
         feature,
-        name,
-        request,
+        this.facts.withoutSecrets(name),
+        this.facts.withoutSecrets(request),
       );
       this.entities.search.indexEntity(feature);
     });

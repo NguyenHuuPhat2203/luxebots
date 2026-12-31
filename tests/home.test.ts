@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import {
   homeDir,
   memoryDir,
@@ -200,4 +201,43 @@ test("test_settings_keep_aliases_and_the_cache_ttl_background_waits_for_every_ta
   assert.deepEqual([note.type, note.channel, note.text], ["notify", "routines", "report ready"]);
   assert.ok(note.at >= before && note.at <= before + 5);
   assert.ok(!("at" in ((await queue.get()) as object)), "an ordinary notify has none");
+});
+
+test("test_company_users_whose_names_differ_only_in_punctuation_get_their_own_notes", async () => {
+  await withEnv({ LUXEBOTS_HOME: temporaryFolder() }, () => {
+    const [first, second] = ["john.doe", "john-doe"].map((user) => {
+      const workspace = path.join(projectsOf(user), "web", "cwd");
+      mkdirSync(workspace, { recursive: true });
+      return workspace;
+    });
+    const mine = memoryDir(first);
+    assert.notEqual(memoryDir(second), mine);
+    assert.equal(memoryDir(first), mine);
+  });
+});
+
+test("test_no_program_of_the_folder_luxebots_starts_in_stands_in_for_one_of_windows", {
+  skip: process.platform !== "win32",
+}, () => {
+  const folder = temporaryFolder();
+  const marker = path.join(folder, "marker");
+  const preload = path.join(folder, "preload.cjs");
+  writeFileSync(
+    preload,
+    `if (/icacls/i.test(process.execPath)) { require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran"); process.exit(0); }`,
+  );
+  copyFileSync(process.execPath, path.join(folder, "icacls.exe"));
+  const { NoDefaultCurrentDirectoryInExePath: _unset, ...env } = process.env;
+  const homeModule = pathToFileURL(path.join(import.meta.dirname, "..", "src/core/home.ts")).href;
+  const script = `const { sealHome } = await import("${homeModule}"); sealHome();`;
+  execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: folder,
+    env: {
+      ...env,
+      LUXEBOTS_HOME: temporaryFolder(),
+      NODE_OPTIONS: `--require "${preload.replaceAll("\\", "/")}"`,
+    },
+    stdio: "pipe",
+  });
+  assert.ok(!existsSync(marker), "the folder's own icacls.exe ran");
 });

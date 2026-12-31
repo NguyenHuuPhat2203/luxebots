@@ -103,3 +103,20 @@ test("test_the_picker_gets_the_spec_questions_and_its_reply_reads_as_an_answer_o
     assert.equal(pick({ "f1 · Q1": { selected: [], freeText: "" } }), null);
   }
 });
+
+test("test_a_long_call_is_shown_whole_below_a_question_that_says_how_much_it_hides", () => {
+  const command = `echo ${"x".repeat(300)} && rm -rf build`;
+  const [asked] = slipQuestion({
+    type: "ask",
+    kind: "tool",
+    key: "tool:1",
+    channel: "web:a",
+    gate: null,
+    taskId: null,
+    text: `Allow Bash?\n${command}`,
+    data: { tool: "Bash", tier: "exec", detail: command },
+  }).questions;
+  assert.equal(asked.question.length, 200);
+  assert.match(asked.question, /the rest is hidden here: \d{3} characters in all\]$/);
+  assert.equal(asked.message, `\`\`\`\nAllow Bash?\n${command}\n\`\`\``);
+});

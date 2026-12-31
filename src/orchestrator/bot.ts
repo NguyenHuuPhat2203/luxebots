@@ -1,4 +1,6 @@
+import { fenceUntrusted } from "../core/domain.ts";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
+import type { GitProvider } from "../core/wire.ts";
 import type { HostComment } from "../integrations/git_contract.ts";
 import { PROVIDERS } from "../integrations/git_host.ts";
 import { isAbort, Lock } from "../std/aio.ts";
@@ -18,8 +20,22 @@ export const BOT_MARKER = "<!-- luxebots -->";
 
 export const BOT_SIGN = "**luxebots:**";
 
+const START_FAILED =
+  "Could not start a feature. The reason is shown to the repository's owner in luxebots.";
+
 const MENTION = /(?<!\w)@luxebots(?![\w-])/i;
+const OPEN_TAG = /<([a-z]\w*)\b([^>]*)(?:>|$)/gi;
+const HIDING =
+  /\bhidden\b|style\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0)[^"']*["']/i;
+const VOID_ELEMENT = /^(?:br|hr|img|input|wbr)$/i;
+const LINK_DEFINITION =
+  /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?\[(?:\\.|[^[\]\\])*\]:.*(?:\n(?![ \t]*$).*)*/gm;
+const LINK_TITLE =
+  /(\]\(\s*(?:<[^<>\n]*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))+))\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))\s*\)/g;
+const BRACKET = /\\[\s\S]|!\[|\[|\]/g;
 const MAX_TEXT_CHARS = 4000;
+const MAX_RAW_CHARS = 65_536;
+const MAX_CLEANING_PASSES = 8;
 const MAX_SEEN_COMMENTS = 500;
 const MS_PER_SECOND = 1000;
 
@@ -70,25 +86,73 @@ function storedState(file: string): BotState {
   return offBot();
 }
 
-export function cleanText(raw: string): string {
-  let text = raw;
-  for (let previous = ""; previous !== text; ) {
-    previous = text;
-    text = text
-      .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
-      .replace(/<details\b[\s\S]*?(?:<\/details>|$)/gi, "")
-      .replace(
-        /<(\w+)\b[^>]*\b(?:hidden|style\s*=\s*["'][^"']*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0)[^"']*["'])[^>]*>[\s\S]*?<\/\1>/gi,
-        "",
-      )
-      .replace(/^[ \t]*\[[^\]\n]*\]:[ \t]*(?:#|<>)[ \t]*[("'].*$/gm, "")
-      .replace(/<\/?[a-z][^>]*>/gi, "");
+function withoutHiddenElements(text: string): string {
+  const openTag = new RegExp(OPEN_TAG);
+  let kept = "";
+  let from = 0;
+  for (let tag = openTag.exec(text); tag !== null; tag = openTag.exec(text)) {
+    const [, name, attributes] = tag;
+    if (VOID_ELEMENT.test(name) || !HIDING.test(attributes)) continue;
+    kept += text.slice(from, tag.index);
+    const closing = new RegExp(`</${name}\\s*>`, "gi");
+    closing.lastIndex = openTag.lastIndex;
+    from = closing.exec(text) === null ? text.length : closing.lastIndex;
+    openTag.lastIndex = from;
   }
-  text = text.replace(
-    /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu,
-    "",
-  );
-  text = text.trim();
+  return kept + text.slice(from);
+}
+
+function withoutImageTexts(text: string): string {
+  const open: { isImage: boolean; textStart: number }[] = [];
+  const hidden: { start: number; end: number }[] = [];
+  for (const { 0: token, index } of text.matchAll(BRACKET)) {
+    if (token === "[" || token === "![") {
+      open.push({ isImage: token === "![", textStart: index + token.length });
+    } else if (token === "]") {
+      const bracket = open.pop();
+      if (!bracket?.isImage) continue;
+      while ((hidden.at(-1)?.start ?? -1) >= bracket.textStart) hidden.pop();
+      hidden.push({ start: bracket.textStart, end: index });
+    }
+  }
+  let kept = "";
+  let from = 0;
+  for (const { start, end } of hidden) {
+    kept += text.slice(from, start);
+    from = end;
+  }
+  return kept + text.slice(from);
+}
+
+function withoutUnseenMarkup(text: string): string {
+  const uncommented = text
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .replace(/<details\b[\s\S]*?(?:<\/details>|$)/gi, "");
+  return withoutImageTexts(withoutHiddenElements(uncommented))
+    .replace(LINK_DEFINITION, "")
+    .replace(LINK_TITLE, "$1)")
+    .replace(/<\/?[a-z][^>]*(>|$)/gi, (whole: string, close: string): string =>
+      close === "" ? whole : "",
+    );
+}
+
+function settled(raw: string): string {
+  let text = raw;
+  for (let pass = 0; pass < MAX_CLEANING_PASSES; pass++) {
+    const cleaned = withoutUnseenMarkup(text);
+    if (cleaned === text) return text;
+    text = cleaned;
+  }
+  return "";
+}
+
+export function cleanText(raw: string): string {
+  const text = settled(raw.slice(0, MAX_RAW_CHARS))
+    .replace(
+      /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu,
+      "",
+    )
+    .trim();
   return text.length > MAX_TEXT_CHARS ? `${text.slice(0, MAX_TEXT_CHARS)}…` : text;
 }
 
@@ -199,6 +263,12 @@ export class RepoBot {
     }
   }
 
+  private async tellOwner(provider: GitProvider, reason: string): Promise<void> {
+    process.stderr.write(`repo bot: ${reason}\n`);
+    await this.dependencies.git?.setError(provider, reason);
+    await this.tellWaiting(reason);
+  }
+
   private async freshComments(
     connection: Resolved,
     waiting: readonly Readonly<Feature>[],
@@ -254,12 +324,12 @@ export class RepoBot {
   }
 
   private async triage(comment: HostComment, round: Round): Promise<number> {
-    const text = cleanText(comment.body);
-    const isForBot =
+    const mayBeForBot =
       !comment.body.includes(BOT_MARKER) &&
-      this.isAddressed(comment, text, round.waiting) &&
+      this.isAddressed(comment, comment.body, round.waiting) &&
       (await round.connection.host.canWrite(comment));
-    if (!isForBot) {
+    const text = mayBeForBot ? cleanText(comment.body) : "";
+    if (!mayBeForBot || !this.isAddressed(comment, text, round.waiting)) {
       this.remember(comment);
       return 0;
     }
@@ -301,19 +371,26 @@ export class RepoBot {
     const provider = connection.ref.provider;
     const issue = await connection.host.issue(comment.number);
     this.remember(comment);
-    const request =
-      `Issue #${comment.number}: ${cleanText(issue.title).replace(/\s+/g, " ")}\n\n${cleanText(issue.body)}` +
-      `\n\n${comment.author} asked: ${text}`;
+    const title = cleanText(issue.title).replace(/\s+/g, " ");
+    const body = fenceUntrusted(
+      "issue text, written by someone outside the team",
+      cleanText(issue.body),
+    );
+    const request = `Issue #${comment.number}: ${title}\n\n${body}\n\n${comment.author} asked: ${text}`;
     const answer = { number: comment.number, subject: "issue" as const };
     let featureId: string;
     try {
       const reference = { provider, number: comment.number, url: issue.url };
       featureId = await this.dependencies.start(request, reference);
     } catch (error) {
-      const why = `Could not start a feature: ${connection.scrub(errorText(error))}`;
-      await this.reply(connection, { ...answer, text: why, featureId: null });
+      await this.reply(connection, { ...answer, text: START_FAILED, featureId: null });
+      await this.tellOwner(
+        provider,
+        `could not start a feature for issue #${comment.number}: ${connection.scrub(errorText(error))}`,
+      );
       return 0;
     }
+    await this.dependencies.git?.setError(provider, "");
     const noun = PROVIDERS[provider].request;
     const started = `On it: feature \`${featureId}\`. Its gates wait for a human in luxebots; the ${noun} will say \`Closes #${comment.number}\`.`;
     await this.reply(connection, { ...answer, text: started, featureId });

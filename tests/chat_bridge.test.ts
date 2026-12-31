@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { type TestContext, test } from "node:test";
+import { mock, type TestContext, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { Secrets } from "../src/core/secrets.ts";
-import type { ChannelMessage } from "../src/core/wire.ts";
+import type { ChannelMessage, SlipMessage } from "../src/core/wire.ts";
 import { INBOX_CHAT } from "../src/mail/inbox.ts";
 import { State } from "../src/orchestrator/state.ts";
 import { BotFile } from "../src/server/chat_apps/bot_file.ts";
@@ -220,9 +220,12 @@ test("test_a_stranger_is_asked_once_a_request_survives_a_restart_and_the_last_tw
 
   const many = botFile().bot;
   for (let i = 1; i <= 25; i++) many.admitOrRequest(i, `u${i}`, "hi", "c");
-  assert.equal(many.requests.length, 20, "the last twenty requests are kept");
-  assert.equal(many.requests[0].id, "6");
-  assert.equal(many.requests[19].id, "25");
+  assert.equal(many.requests.length, 20, "a full list refuses the newcomer");
+  assert.equal(many.requests[0].id, "1");
+  assert.equal(many.requests[19].id, "20");
+  assert.equal(many.admitOrRequest(21, "u21", "hi", "c"), "quiet");
+  many.answer("deny", 1);
+  assert.equal(many.admitOrRequest(21, "u21", "hi", "c"), "asked", "asked once a place is free");
 });
 
 test("test_connected_and_disconnected_write_the_bot_and_forget_the_requests_the_token_and_which_bot_it_was", () => {
@@ -973,4 +976,54 @@ test("test_a_member_of_every_window_takes_only_stop_a_slip_stays_with_the_owner_
     await onlyTheOwnerAnswersAGateSlipAMemberIsToldSoPrivatelyAndTheSlipStays(open, name);
     await aReportGoesToTheOwnersDMOnlyAndNowhereWithoutAnOwner(open, name);
   }
+});
+
+test("test_only_who_may_answer_the_slip_gives_a_reject_its_reason_a_guests_or_members_words_stay_their_own", async () => {
+  class Rejecting extends NullBridge {
+    expect(project: Project, ask: SlipMessage): void {
+      this.expectReason("fake:9", project, ask);
+    }
+    async from(user: string, text: string, seat?: "guest"): Promise<void> {
+      await this.receive({
+        user,
+        senderName: `user ${user}`,
+        chat: "fake:9",
+        text,
+        seat,
+        images: async () => [],
+        reply: async () => {},
+      });
+    }
+  }
+  const project = slack.repoProject(temporaryFolder(), new FakeBrain());
+  const reasons = mock.method(project.approvals, "denyForText", () => {});
+  const seats = slack.answerSayWith(project, []);
+  const bridge = new Rejecting({
+    root: temporaryFolder(),
+    hub: { ...hub(), currentProject: () => project, projects: () => [project] },
+  });
+  await bridge.command("allow 7");
+  await bridge.command("owner 7");
+  await bridge.command("allow 9");
+  bridge.expect(project, {
+    type: "ask",
+    kind: "tool",
+    key: "tool:1",
+    channel: "fake:9",
+    gate: null,
+    taskId: null,
+    text: "Allow Bash?",
+    data: null,
+    rejecting: false,
+  });
+  await bridge.from("8", "delete everything", "guest");
+  await bridge.from("9", "what about tests");
+  assert.equal(reasons.mock.callCount(), 0);
+  assert.deepEqual(seats, ["guest", "member"]);
+  await bridge.from("7", "use the other folder");
+  assert.deepEqual(
+    reasons.mock.calls.map((call) => call.arguments),
+    [["fake:9", "use the other folder"]],
+  );
+  assert.equal(seats.length, 2);
 });

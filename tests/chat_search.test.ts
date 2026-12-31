@@ -124,7 +124,7 @@ test("test_only_the_owners_developer_turn_is_offered_search_chats_and_it_quotes_
     const tool = searchChatsTool(
       logOf(),
       "web:now",
-      () => web,
+      { readWeb: () => web, holdsWebText: () => false },
       () => NOW,
     );
     const out = await tool.handler({ query: "retry 429", since: "7d" });

@@ -3,7 +3,7 @@ import path from "node:path";
 import { personaPrompt, READ_TOOLS, WEB_TOOLS } from "../agents/agents.ts";
 import { type ModelRecord, recordOf, textAt, textListAt } from "../agents/model_output.ts";
 import type { Brain } from "../brains/brain.ts";
-import { newBrainRequest } from "../core/domain.ts";
+import { fenceUntrusted, newBrainRequest } from "../core/domain.ts";
 import { checksText } from "../core/flow.ts";
 import type { Secrets } from "../core/secrets.ts";
 import type { RoutineKind, RoutineStatus } from "../core/wire.ts";
@@ -19,6 +19,7 @@ import { Lock } from "../std/aio.ts";
 import { dayMonthTime, hourMinute, isoDate, isoSeconds } from "../std/dates.ts";
 import { errorText, InvalidValueError } from "../std/errors.ts";
 import { readJson, writeJson } from "../std/files.ts";
+import { redact } from "../std/redact.ts";
 import { decimals, splitLines } from "../std/text.ts";
 import type { Json } from "../std/values.ts";
 
@@ -390,8 +391,8 @@ async function workSince(
     .features()
     .filter((feature) => (spans.get(feature.id)?.lastAt ?? 0) >= sinceSeconds);
   return [
-    `Commits since then (git log):\n${log || "(none)"}`,
-    `Uncommitted changes (git status):\n${status.join("\n") || "(none)"}`,
+    `Commits since then (git log):\n${fenceUntrusted("git log, data", log || "(none)")}`,
+    `Uncommitted changes (git status):\n${fenceUntrusted("git status, data", status.join("\n") || "(none)")}`,
     "Features of the AI team that moved since then (id · title · where · cost so" +
       ` far):\n${moved.map(featureLine).join("\n") || "(none)"}`,
   ].join("\n\n");
@@ -544,6 +545,7 @@ export class Routines {
         systemPrompt: personaPrompt(spec.persona),
         instruction,
         cwd: this.repo,
+        readRoot: this.repo,
         model: routine.model,
         effort: ROUTINE_EFFORT,
         tools: spec.tools,
@@ -578,7 +580,7 @@ export class Routines {
     await slack.deliver({
       send: this.post,
       url,
-      text,
+      text: redact(text, { secrets: this.secrets.redactable() }).text,
       onFailure: (why: string): void =>
         this.notify(`routine ${routine.id}: the report did not reach Slack: ${why}`),
     });

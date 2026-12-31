@@ -384,3 +384,24 @@ export function without(flow: Flow, id: string): Flow {
   nodes.delete(id);
   return { ...flow, nodes, items: flow.items.flatMap((item) => withoutNode(item, id, flow.subs)) };
 }
+
+const PICTURE_TAG: RegExp =
+  /<(?:img|image)\b|<[a-z][^<>]*[\s/"'](?:src|srcset|poster|background|xlink:href)\s*=/i;
+const STYLE_STATEMENT: RegExp =
+  /(?:^|;)[ \t]*(?:style|classDef|linkStyle|UpdateElementStyle|UpdateRelStyle|UpdateBoundaryStyle)\b/i;
+const URL_CALL: RegExp = /url\s*\(/i;
+const COLOURED_BLOCK: RegExp = /(?:^|;)[ \t]*(?:rect|box)[ \t]+url\s*\(/i;
+const PICTURE_IN_ATTRIBUTES: RegExp = /\bimg\b|\\[xuU\r\n]/i;
+
+export const MAX_DIAGRAM_CHARS: number = 500_000;
+
+export function loadsFromElsewhere(source: string): boolean {
+  if (PICTURE_TAG.test(source)) return true;
+  const attributes: number = source.indexOf("@{");
+  if (attributes !== -1 && PICTURE_IN_ATTRIBUTES.test(source.slice(attributes + 2))) return true;
+  return source
+    .split(/[\r\n]/)
+    .some(
+      (line) => COLOURED_BLOCK.test(line) || (STYLE_STATEMENT.test(line) && URL_CALL.test(line)),
+    );
+}

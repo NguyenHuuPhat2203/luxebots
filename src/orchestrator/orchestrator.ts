@@ -95,6 +95,7 @@ interface OrchestratorOptions {
   editorKit?: (chat: string) => Toolkit | null;
   trust?: Trust | null;
   git?: GitConfig | null;
+  secrets?: () => Readonly<Record<string, string>>;
   now?: () => number;
 }
 
@@ -214,6 +215,7 @@ export class Orchestrator {
       repo,
       limits: this.dependencies.limits,
       isCompanyServer: this.companyServer,
+      secrets: this.dependencies.secrets,
       notify: this.notify,
     });
     this.runner = this.createRunner();
@@ -269,6 +271,7 @@ export class Orchestrator {
       sleep,
       now,
       trust: trust ?? null,
+      secrets: this.dependencies.secrets,
     });
   }
 

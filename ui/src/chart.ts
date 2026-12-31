@@ -262,6 +262,54 @@ const isInlineImage = (image: unknown): boolean =>
 
 const withoutRemoteImages = (images: unknown): unknown[] => listOf(images).filter(isInlineImage);
 
+type PlotlyObject = Record<string, unknown>;
+
+const isObject = (value: unknown): value is PlotlyObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const BUILT_IN_STYLE: RegExp = /^[a-z0-9-]+$/;
+const MAP_KEY: RegExp = /^(?:map|mapbox)\d*$/;
+
+function inlineTrace(trace: PlotlyObject): PlotlyObject {
+  if (typeof trace.geojson !== "string") return trace;
+  const { geojson: _remote, ...inline } = trace;
+  return inline;
+}
+
+export const tracesOf = (spec: ChartSpec): ChartSpec["data"] =>
+  spec.data.map((trace) => ({ ...inlineTrace(trace) }));
+
+function inlineMap(map: PlotlyObject): PlotlyObject {
+  const { style, layers, ...rest } = map;
+  return {
+    ...rest,
+    ...(typeof style === "string" && BUILT_IN_STYLE.test(style) ? { style } : {}),
+    layers: listOf(layers).filter((layer) => isObject(layer) && isObject(layer.source)),
+  };
+}
+
+function inlineLayout(layout: PlotlyObject): PlotlyObject {
+  const inline: PlotlyObject = { ...layout, images: withoutRemoteImages(layout.images) };
+  for (const [key, value] of Object.entries(layout)) {
+    if (MAP_KEY.test(key) && isObject(value)) inline[key] = inlineMap(value);
+  }
+  return inline;
+}
+
+function inlineTemplate(template: unknown): PlotlyObject | undefined {
+  if (!isObject(template)) return undefined;
+  const { layout, data } = template;
+  return {
+    layout: isObject(layout) ? inlineLayout(layout) : {},
+    data: Object.fromEntries(
+      Object.entries(isObject(data) ? data : {}).map(([type, traces]) => [
+        type,
+        listOf(traces).filter(isObject).map(inlineTrace),
+      ]),
+    ),
+  };
+}
+
 export function layoutWith(
   spec: ChartSpec,
   pins: readonly (Pin | null)[] = [],
@@ -272,11 +320,12 @@ export function layoutWith(
     (pin: Pin | null, index: number): Record<string, unknown>[] =>
       pin === null ? [] : [pinLabel(pin, index + 1)],
   );
+  const template: PlotlyObject | undefined = inlineTemplate(layout.template);
   return {
-    ...layout,
+    ...inlineLayout(layout),
     ...extra,
+    template,
     annotations: [...listOf(layout.annotations), ...labels],
-    images: withoutRemoteImages(layout.images),
     shapes: [...listOf(layout.shapes), ...pins.flatMap(pinBoxes)],
     selections: [],
   };

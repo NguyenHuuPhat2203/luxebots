@@ -33,7 +33,7 @@ import {
 } from "../http.ts";
 import { MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_PDF_BYTES } from "../images.ts";
 import { deleteChat, fork, type Project, serializedMessage, steer } from "../project.ts";
-import { type AppContext, folderRefusal } from "../projects.ts";
+import { type AppContext, folderRefusal, outsideHome } from "../projects.ts";
 import type { Answer } from "../subagents.ts";
 
 type ChatDependencies = Pick<
@@ -82,6 +82,7 @@ interface AgentTarget {
   readonly kit: ChatDependencies["nothing"];
 }
 
+const MAX_UNREAD_MESSAGES: number = 10_000;
 const MIN_SEARCH_LENGTH: number = 2;
 const MAX_ATTACHMENT_NAME_LENGTH: number = 200;
 const MAX_THREAD_LENGTH: number = 64;
@@ -478,6 +479,10 @@ async function stream(
   const { channels } = project;
   const opening: ChannelMessage = { type: "project", channel: "", repo: projects.label(project) };
   const subscription = channels.subscribe();
+  subscription.boundTo(MAX_UNREAD_MESSAGES, () => {
+    channels.unsubscribe(subscription);
+    response.destroy();
+  });
   await sse(response, async function* (signal: AbortSignal) {
     try {
       yield serializedMessage(opening);
@@ -599,7 +604,8 @@ async function removeChat(
 
 async function files(project: Project, request: Req, response: ServerResponse): Promise<void> {
   const words = (request.query.get("q") ?? "").trim();
-  sendJson(response, await searchFiles(project.repo, words));
+  const found = await searchFiles(project.repo, words);
+  sendJson(response, outsideHome(project.repo, found));
 }
 
 export function chatRoutes(dependencies: ChatDependencies): HttpRoute[] {

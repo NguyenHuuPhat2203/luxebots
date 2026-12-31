@@ -120,11 +120,13 @@ export function ToolBody({ slip }: { slip: SlipMessage }): ReactNode {
       </div>
     );
   }
+  const { line, more } = oneLine(call.detail);
   return (
     <div className="ask-body">
-      <div className="ask-call" title={call.detail}>
-        <span className="ask-detail">{call.tool}</span> {oneLine(call.detail).line}
+      <div className="ask-call">
+        <span className="ask-detail">{call.tool}</span> {more ? null : line}
       </div>
+      {more && <pre className="ask-text">{call.detail}</pre>}
     </div>
   );
 }

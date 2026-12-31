@@ -3,8 +3,8 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { deflateRawSync } from "node:zlib";
-import { readTable, type Table } from "../src/repo/tables.ts";
+import { deflateRawSync, gzipSync } from "node:zlib";
+import { PARQUET_COMPRESSORS, readTable, type Table } from "../src/repo/tables.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 
 const LOCAL_EXTRA_FIELD_BYTES: number = 4;
@@ -213,4 +213,48 @@ test("test_a_sqlite_file_is_read_by_its_tables_and_nothing_is_written_beside_it"
     String(await readTable(path.join(dir, "new.db"), { from: 0, count: 1 })),
     /has no tables/,
   );
+});
+
+const oneSheet = (rows: string, strings = "<sst/>"): Buffer =>
+  zip({
+    "xl/workbook.xml":
+      '<workbook xmlns:r="r"><sheets><sheet name="One" r:id="rId1"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels":
+      '<Relationships><Relationship Id="rId1" Target="worksheets/one.xml"/></Relationships>',
+    "xl/sharedStrings.xml": strings,
+    "xl/worksheets/one.xml": `<worksheet><sheetData>${rows}</sheetData></worksheet>`,
+  });
+
+test("test_a_small_workbook_that_claims_a_huge_sheet_is_refused_at_once", async () => {
+  const file = path.join(temporaryFolder(), "bomb.xlsx");
+  const cell = '<c r="A1"><v>1</v></c>';
+  for (const rows of [
+    `<row r="1">${cell}</row><row r="999999999999">${cell}</row>`,
+    `<row r="1">${cell}</row><row r="1048577">${cell}</row>`,
+    '<row r="1"><c r="ZZZZZZZ1"><v>1</v></c></row>',
+    '<row r="1"><c r="XFE1"><v>1</v></c></row>',
+    `<row r="1"><c r="A1"><v>${"1".repeat(17 * 1024 * 1024)}</v></c></row>`,
+    `<row r="1"><c r="A1"><v>${"1".repeat(8 * 1024 * 1024)}</v></c></row>`,
+  ]) {
+    writeFileSync(file, oneSheet(rows));
+    const started = performance.now();
+    assert.match(
+      String(await readTable(file, { from: 0, count: 5 })),
+      /holds more than can be read/,
+    );
+    assert.ok(performance.now() - started < 3000, rows.slice(0, 80));
+  }
+});
+
+test("test_rows_that_are_never_closed_are_read_in_time_that_grows_with_their_number", async () => {
+  const file = path.join(temporaryFolder(), "open.xlsx");
+  writeFileSync(file, oneSheet("<row>".repeat(100_000) + "<row ".repeat(100_000)));
+  const started = performance.now();
+  await readTable(file, { from: 0, count: 5 });
+  assert.ok(performance.now() - started < 3000);
+});
+
+test("test_a_parquet_page_is_not_unpacked_past_the_size_it_declares", () => {
+  const packed = gzipSync(Buffer.alloc(1 << 20));
+  assert.throws(() => PARQUET_COMPRESSORS.GZIP?.(packed, 1024), /larger than/i);
 });

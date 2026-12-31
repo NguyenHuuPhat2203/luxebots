@@ -46,7 +46,7 @@ export class Memory {
     const store: MemoryStore = new MemoryStore(file, now);
     const entities: Entities = new Entities(store, repo);
     const folder: Notes = new Notes(store, entities, notes);
-    const facts: Facts = new Facts(store, entities);
+    const facts: Facts = new Facts(store, entities, secrets);
     this.fresh = store.isNewFile;
     this.harness = new HarnessMemory(store, entities, facts);
     this.agents = new AgentMemory(store, entities, folder, facts, secrets);

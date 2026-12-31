@@ -84,6 +84,7 @@ export class Steering {
   private readonly reports: Reports;
   private readonly waiting: WaitingCalls;
   private readonly listening = new Map<string, RunInbox>();
+  private readonly seats = new Map<string, string | null>();
   private readonly carriedNotYetRun = new Map<string, Steer[]>();
   private readonly owedNotes = new Map<string, string[]>();
 
@@ -92,16 +93,18 @@ export class Steering {
     this.waiting = waiting;
   }
 
-  listen(chat: string): RunInbox {
+  listen(chat: string, seat: string | null = null): RunInbox {
     const carried = this.carriedNotYetRun.get(chat) ?? [];
     this.carriedNotYetRun.delete(chat);
     const inbox = new RunInbox(chat, carried, this.reports);
     this.listening.set(chat, inbox);
+    this.seats.set(chat, seat);
     return inbox;
   }
 
   leave(chat: string, inbox: RunInbox, { stopped }: { stopped: boolean }): void {
     this.listening.delete(chat);
+    this.seats.delete(chat);
     if (!stopped) inbox.instructionRead();
   }
 
@@ -117,13 +120,17 @@ export class Steering {
     if (!stopped) for (const steer of left) this.reports.delivered(chat, steer.id);
   }
 
+  serves(chat: string, seat: string | null): boolean {
+    return this.listening.has(chat) && this.seats.get(chat) === seat;
+  }
+
   tell(
     chat: string,
     text: string,
-    options: { id?: string; images?: readonly Attachment[] } = {},
+    options: { id?: string; images?: readonly Attachment[]; seat?: string } = {},
   ): boolean {
     const inbox = this.listening.get(chat);
-    if (inbox === undefined) return false;
+    if (inbox === undefined || !this.serves(chat, options.seat ?? null)) return false;
     inbox.put({ id: options.id ?? randomUUID(), text, images: options.images ?? [] });
     this.waiting.denyForText(chat, text);
     return true;

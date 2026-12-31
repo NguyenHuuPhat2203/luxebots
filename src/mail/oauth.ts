@@ -105,8 +105,11 @@ async function listenForRedirect({
 }: RedirectWait): Promise<RedirectListener> {
   const arrived: PromiseWithResolvers<RedirectOutcome> = Promise.withResolvers<RedirectOutcome>();
   const server: Server = createServer((request, response) => {
-    const query: URLSearchParams = new URL(request.url ?? "/", "http://localhost").searchParams;
-    if (query.get("state") !== state) {
+    const query: URLSearchParams | undefined = URL.parse(
+      request.url ?? "/",
+      "http://localhost",
+    )?.searchParams;
+    if (query?.get("state") !== state) {
       response.writeHead(404).end();
       return;
     }
@@ -170,6 +173,8 @@ export abstract class OAuth {
   protected abstract accountName(reply: TokenReply): string;
   protected abstract readonly clientId: string;
 
+  protected readonly revokeUrl: string | null = null;
+
   protected accept(_reply: TokenReply): void {}
 
   protected signedOut(why?: string): never {
@@ -220,9 +225,26 @@ export abstract class OAuth {
     return reply.access_token;
   }
 
+  private revoke(): void {
+    if (this.revokeUrl === null) return;
+    const cache: TokenCache | null = this.readCache();
+    const token: string = cache?.refresh_token || cache?.access_token || "";
+    if (token === "") return;
+    this.fetchFn(this.revokeUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token }),
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+    }).catch((): void => {});
+  }
+
   retire(): void {
     this.isRetired = true;
-    this.secrets.drop(this.secretName);
+    try {
+      this.revoke();
+    } finally {
+      this.secrets.drop(this.secretName);
+    }
   }
 
   async login(signal?: AbortSignal): Promise<string> {

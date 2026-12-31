@@ -203,7 +203,13 @@ export const EXEC_TOOLS: ReadonlySet<string> = new Set([
   "Agent",
   "Task",
   "SendMessage",
+  "Monitor",
 ]);
+
+export const GIT_OWN_PATH: RegExp = /^\.git[. ]*(?::[^/]*)?(?:\/|$)/i;
+
+export const CLAUDE_SETTINGS_PATH: RegExp =
+  /^\.claude[. ]*\/(?:settings(?:\.local)?\.json|(?:skills|agents|commands)[. ]*\/.*\.md)[. ]*(?::.*)?$/i;
 
 export function tierOf(tool: string): Tier {
   if (EXEC_TOOLS.has(tool) || isOwnerMcp(tool)) return "exec";

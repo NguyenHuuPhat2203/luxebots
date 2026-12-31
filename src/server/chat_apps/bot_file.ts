@@ -148,6 +148,10 @@ export class BotFile<Id extends string | number> {
     this.askedThisRun.add(user);
     const { requests } = this.config;
     if (requests.some((request) => request.id === String(user))) return "quiet";
+    if (requests.length >= MAX_REQUESTS) {
+      this.askedThisRun.delete(user);
+      return "quiet";
+    }
     requests.push({
       id: String(user),
       name: who,
@@ -155,7 +159,6 @@ export class BotFile<Id extends string | number> {
       at: unixNow(),
       chat,
     });
-    if (requests.length > MAX_REQUESTS) requests.splice(0, requests.length - MAX_REQUESTS);
     this.save();
     return "asked";
   }

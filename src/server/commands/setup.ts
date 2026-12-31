@@ -218,8 +218,14 @@ function settingsHandler(first: string | undefined): SettingsHandler {
   return Object.hasOwn(SETTINGS_HANDLERS, first) ? SETTINGS_HANDLERS[first] : setRole;
 }
 
-async function trustListing(trust: Trust, say: Say): Promise<boolean> {
-  const holds = trust.whatTrustTurnsOn().map((held) => `- ${held}`);
+interface ShownListing {
+  hash: string;
+}
+
+async function trustListing(trust: Trust, shown: ShownListing, say: Say): Promise<boolean> {
+  const listed = trust.listing();
+  shown.hash = listed.hash;
+  const holds = listed.holds.map((held) => `- ${held}`);
   const state = trust.isTrusted
     ? "this folder is trusted: what it holds counts (`/trust off` takes that back)."
     : "this folder is not trusted: what it holds is left out, and what executes waits for your OK. `/trust on` once you have read it.";
@@ -236,10 +242,19 @@ async function trustListing(trust: Trust, say: Say): Promise<boolean> {
   );
 }
 
-function runTrustCommand(trust: Trust, argument: string, say: Say): Promise<boolean> {
+async function runTrustCommand(
+  { trust, shown }: { trust: Trust; shown: ShownListing },
+  argument: string,
+  say: Say,
+): Promise<boolean> {
   if (isOnOrOff(argument)) {
-    if (argument === "on") trust.grant();
-    else trust.revoke();
+    if (argument === "off") trust.revoke();
+    else if (!trust.grant(shown.hash)) {
+      await say(
+        "not trusted yet: what this folder holds was not listed here, or changed since. Read it below, then `/trust on` again.",
+      );
+      return trustListing(trust, shown, say);
+    }
     return reply(
       say,
       argument === "on"
@@ -248,7 +263,7 @@ function runTrustCommand(trust: Trust, argument: string, say: Say): Promise<bool
     );
   }
   if (argument !== "") return refuse(say, "usage: /trust [on | off]");
-  return trustListing(trust, say);
+  return trustListing(trust, shown, say);
 }
 
 function runAgentsCommand(roster: Roster, argument: string, say: Say): Promise<boolean> {
@@ -264,13 +279,14 @@ export function setupCommands(
   onFlowsTurnedOn: () => Promise<void>,
   trust: Trust,
 ): Part {
+  const shown: ShownListing = { hash: "" };
   return {
     "/settings": (argument: string, { say }: CommandCall): Promise<boolean> => {
       const given = splitWords(argument);
       return settingsHandler(given[0])({ settings, words: given, say, onFlowsTurnedOn });
     },
     "/trust": (argument: string, { say }: CommandCall): Promise<boolean> =>
-      runTrustCommand(trust, argument, say),
+      runTrustCommand({ trust, shown }, argument, say),
     "/agents": (argument: string, { say }: CommandCall): Promise<boolean> =>
       runAgentsCommand(roster, argument, say),
   };

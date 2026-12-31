@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { mock, type TestContext, test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { newBrainResult } from "../src/core/domain.ts";
-import { projectDir, userProjectDir } from "../src/core/home.ts";
+import { projectDir, projectsOf, userProjectDir } from "../src/core/home.ts";
 import { chatSource } from "../src/core/uilog.ts";
 import { LOCAL_USER, type User, Users } from "../src/core/users.ts";
 import { EventKind, newEvent } from "../src/orchestrator/state.ts";
@@ -409,4 +409,109 @@ test("test_a_chat_app_stays_in_the_project_it_picked_when_the_web_ui_shows_anoth
   assert.equal(hub.currentProject().repo, other);
   assert.equal(projects.remove(other), null);
   assert.equal(hub.currentProject().repo, repo, "a project taken off the list is left");
+});
+
+const slipsOf = (url: string, folder: string): Promise<Response> =>
+  fetch(`${url}/api/slips?repo=${encodeURIComponent(folder)}`);
+
+const namingByHeader = (folder: string): { headers: Record<string, string> } => ({
+  headers: { [PROJECT_HEADER]: encodeURIComponent(folder) },
+});
+
+test("test_the_query_names_only_a_project_that_is_already_open", async () => {
+  freshHome();
+  const dir = realpathSync.native(temporaryFolder());
+  const other = path.join(dir, "other");
+  mkdirSync(other);
+  const { app, projects, repo } = personalApp(dir, new FakeBrain());
+  const server = await startServer(app);
+  try {
+    assert.equal((await slipsOf(server.url, other)).status, 400);
+    assert.equal((await slipsOf(server.url, "\\\\evil.invalid\\share\\x")).status, 400);
+    assert.ok(!projects.workspacesOf("").includes(other));
+    assert.ok(!existsSync(projectDir(other)));
+    assert.equal((await slipsOf(server.url, repo)).status, 200);
+    assert.equal((await fetch(`${server.url}/api/slips`, namingByHeader(other))).status, 200);
+    assert.equal((await slipsOf(server.url, other)).status, 200);
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_a_listed_project_on_a_share_that_is_gone_stays_listed_and_stops_nothing", {
+  skip: process.platform !== "win32",
+}, async () => {
+  freshHome();
+  const dir = temporaryFolder();
+  const gone = "\\\\localhost\\no-such-share-of-luxebots\\project";
+  const state = path.join(projectsOf(""), "gone");
+  mkdirSync(state, { recursive: true });
+  writeFileSync(path.join(state, "repo.txt"), gone);
+  const { app, projects } = personalApp(dir, new FakeBrain(), { repo: dir });
+  await app.start();
+  try {
+    assert.ok(projects.workspacesOf("").includes(gone));
+  } finally {
+    await app.stop();
+  }
+});
+
+test("test_the_home_is_no_project_and_a_project_around_it_does_not_show_it", async () => {
+  freshHome();
+  const dir = realpathSync.native(temporaryFolder());
+  const home = path.join(dir, ".luxebots");
+  process.env.LUXEBOTS_HOME = home;
+  const worktree = path.join(home, "projects", "p", "worktrees", "w");
+  mkdirSync(worktree, { recursive: true });
+  mkdirSync(path.join(home, "claude"));
+  writeFileSync(path.join(worktree, "a.txt"), "mine");
+  writeFileSync(path.join(home, "secrets.json"), '{"version": 2, "secrets": {}}');
+  writeFileSync(path.join(dir, "own.txt"), "own");
+  symlinkSync(home, path.join(dir, "link"), "junction");
+  const { app } = personalApp(dir, new FakeBrain(), { repo: dir });
+  const server = await startServer(app);
+  const asked = (route: string, folder: string, init: object = {}): Promise<Response> =>
+    fetch(server.url + route, { ...namingByHeader(folder), ...init });
+  try {
+    for (const folder of [home, path.join(home, "claude"), path.join(dir, "link")]) {
+      assert.equal((await asked("/api/code", folder)).status, 400, folder);
+    }
+    const alias = `\\\\localhost\\${home[0]}$${home.slice(2)}`;
+    if (process.platform === "win32" && existsSync(alias)) {
+      assert.equal((await asked("/api/code", alias)).status, 400, alias);
+    }
+    const switched = await fetch(`${server.url}/api/project`, {
+      method: "POST",
+      body: JSON.stringify({ repo: home }),
+    });
+    assert.equal(switched.status, 400);
+    assert.equal((await asked("/api/code", worktree)).status, 200);
+    assert.equal((await asked("/api/code/file?file=a.txt", worktree)).status, 200);
+
+    const { files } = (await (await asked("/api/code", dir)).json()) as { files: string[] };
+    assert.ok(files.includes("own.txt"));
+    assert.deepEqual(
+      files.filter((file) => file.startsWith(".luxebots")),
+      [],
+    );
+    const secret = encodeURIComponent(".luxebots/secrets.json");
+    assert.equal((await asked(`/api/code/file?file=${secret}`, dir)).status, 404);
+    const linked = encodeURIComponent("link/secrets.json");
+    assert.equal((await asked(`/api/code/file?file=${linked}`, dir)).status, 404);
+    for (const body of [
+      { do: "create", file: ".luxebots/new.txt" },
+      { do: "rename", file: "own.txt", to: ".luxebots/own.txt" },
+      { do: "delete", file: ".luxebots/secrets.json" },
+    ]) {
+      const reply = await asked("/api/code/file", dir, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      assert.equal(reply.status, 404, body.do);
+    }
+    const found = (await (await asked("/api/files?q=secrets", dir)).json()) as string[];
+    assert.deepEqual(found, []);
+  } finally {
+    await server.close();
+  }
 });

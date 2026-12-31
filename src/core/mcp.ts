@@ -1,6 +1,6 @@
 import { InvalidValueError } from "../std/errors.ts";
 import { readJson, writeJson } from "../std/files.ts";
-import { redactTokens } from "../std/redact.ts";
+import { holdsCredential } from "../std/redact.ts";
 import { isRecord, isStringMap, type Json } from "../std/values.ts";
 import type { McpAccess } from "./domain.ts";
 import type { Secrets } from "./secrets.ts";
@@ -40,15 +40,35 @@ export function secretNameOf(name: string, type: McpWhere["type"]): string {
   return `${type === "stdio" ? "mcp.env" : "mcp.headers"}:${name}`;
 }
 
-function refuseToken(text: string, place: string, secret: string): void {
-  if (redactTokens(text) !== text) {
+interface Guarded {
+  readonly secret: string;
+  readonly stored: Readonly<Record<string, string>>;
+}
+
+function refuseToken(text: string, place: string, { secret, stored }: Guarded): void {
+  if (holdsCredential(text, stored)) {
     throw new InvalidValueError(
       `${place} holds a token: keep it as ${secret}, which the web UI sets`,
     );
   }
 }
 
-function checkUrl(url: string, secret: string): void {
+const THIS_MACHINE: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+export function cleartextRefusal({ protocol, hostname }: URL): string | null {
+  return protocol === "http:" && !THIS_MACHINE.has(hostname)
+    ? "the url must start with https://: http:// is only for localhost, 127.0.0.1 and [::1]"
+    : null;
+}
+
+function refusalOf(where: McpWhere): string | null {
+  if (where.type === "stdio") return null;
+  const parsed: URL | null = URL.parse(where.url);
+  return parsed === null ? "not a valid url" : cleartextRefusal(parsed);
+}
+
+function checkUrl(url: string, guarded: Guarded): void {
+  const { secret } = guarded;
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -58,12 +78,14 @@ function checkUrl(url: string, secret: string): void {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new InvalidValueError("the url must start with http:// or https://");
   }
+  const cleartext = cleartextRefusal(parsed);
+  if (cleartext !== null) throw new InvalidValueError(cleartext);
   if (parsed.username !== "" || parsed.password !== "") {
     throw new InvalidValueError(
       `the url must not carry a user or password: keep them in ${secret}`,
     );
   }
-  refuseToken(url, "the url", secret);
+  refuseToken(url, "the url", guarded);
 }
 
 function parseStdio(entry: Json): McpWhere {
@@ -122,13 +144,13 @@ function checkNewName(name: string, servers: ReadonlyMap<string, Server>): void 
   if (servers.size >= MAX_SERVERS) throw new InvalidValueError(`at most ${MAX_SERVERS} servers`);
 }
 
-function checkWhere(where: McpWhere, secret: string): void {
+function checkWhere(where: McpWhere, guarded: Guarded): void {
   if (where.type !== "stdio") {
-    checkUrl(where.url, secret);
+    checkUrl(where.url, guarded);
     return;
   }
   if (where.command.trim() === "") throw new InvalidValueError("a command is needed");
-  for (const part of [where.command, ...where.args]) refuseToken(part, "the command", secret);
+  for (const part of [where.command, ...where.args]) refuseToken(part, "the command", guarded);
 }
 
 function launchOf(where: McpWhere, secret: Record<string, string> | undefined): McpLaunch {
@@ -161,11 +183,13 @@ export class McpConfig {
     const servers = [...this.load()].map(([name, server]): McpServerView => {
       const { where } = server;
       const secret = secretNameOf(name, where.type);
+      const refusal = refusalOf(where);
+      const target = where.type === "stdio" ? [where.command, ...where.args].join(" ") : where.url;
       return {
         name,
         type: where.type,
-        target: where.type === "stdio" ? [where.command, ...where.args].join(" ") : where.url,
-        on: server.on,
+        target: refusal === null ? target : `${target} (refused: ${refusal})`,
+        on: server.on && refusal === null,
         roles: server.roles === "all" ? "all" : [...server.roles],
         reads: server.reads,
         secret,
@@ -178,7 +202,10 @@ export class McpConfig {
   add(name: string, where: McpWhere): void {
     const servers = this.load();
     checkNewName(name, servers);
-    checkWhere(where, secretNameOf(name, where.type));
+    checkWhere(where, {
+      secret: secretNameOf(name, where.type),
+      stored: this.secrets.redactable(),
+    });
     servers.set(name, { where, on: true, roles: "all", reads: false });
     this.save(servers);
   }
@@ -209,7 +236,7 @@ export class McpConfig {
   forRun(access: McpAccess): Record<string, McpLaunch> {
     const launches: Record<string, McpLaunch> = {};
     for (const [name, server] of this.load()) {
-      if (!isForRun(server, access)) continue;
+      if (!isForRun(server, access) || refusalOf(server.where) !== null) continue;
       const secret = this.stringMapOf(secretNameOf(name, server.where.type));
       launches[name] = launchOf(server.where, secret);
     }

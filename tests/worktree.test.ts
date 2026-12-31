@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  assertRepoConfigSafe,
   commitAndPush,
   createWorktree,
   defaultBase,
@@ -107,6 +108,10 @@ test("test_a_tests_own_git_reaches_no_network_branch_names_are_sanitized_and_pus
   });
   assert.equal(narrowed.GIT_ALLOW_PROTOCOL, "file", "a narrower list already set stays as narrow");
   assert.equal(glEnv.GIT_CONFIG_COUNT, "1");
+  assert.ok(
+    !Object.values(glEnv).includes("http.followRedirects"),
+    "a remote named without .git, or a renamed one, answers with a redirect git has to follow",
+  );
   assert.equal(glEnv.GIT_CONFIG_KEY_0, "http.https://gitlab.com.extraHeader");
   assert.equal(
     glEnv.GIT_CONFIG_VALUE_0,
@@ -446,5 +451,24 @@ test("test_createWorktree_with_no_fetch_and_no_copy_before_stops_and_a_repo_whos
     assert.ok(!existsSync(ran), "a program the repo's config names ran");
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("test_a_config_that_names_a_signing_program_a_gc_hook_or_a_redirect_stops_the_writes", async () => {
+  const KEYS = [
+    "gpg.ssh.defaultKeyCommand",
+    "gpg.ssh.program",
+    "gc.recentObjectsHook",
+    "http.followRedirects",
+    "http.https://example.com.followRedirects",
+    "http.curloptResolve",
+  ];
+  for (const key of KEYS) {
+    const repo = mkdtempSync(path.join(tmpdir(), "luxebots-keys-"));
+    gitSync(repo, ["init", "-q"]);
+    await assertRepoConfigSafe(repo);
+    gitSync(repo, ["config", key, "x"]);
+    await assert.rejects(assertRepoConfigSafe(repo), WorktreeError, key);
+    rmSync(repo, { recursive: true, force: true });
   }
 });

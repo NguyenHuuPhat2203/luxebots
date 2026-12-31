@@ -111,6 +111,10 @@ const NOTES_CLOSED: string =
   "this chat has read the web: no note is written from it. Say what is worth keeping, for the" +
   " human to tell you in a chat that has not.";
 
+const NOTES_UNTRUSTED: string =
+  "this repo is not trusted: no note is written from it. Say what is worth keeping, for the" +
+  " human to decide.";
+
 const DATA_KEPT: string =
   "a data file is not edited in an analysis: write what you make to a new file, with a script." +
   " Say what is wrong in the data, for the human to decide.";
@@ -150,10 +154,10 @@ export interface DeveloperTurnDependencies {
     "running" | "wake" | "shared" | "elsewhere" | "wrote" | "claimWrite"
   >;
   readonly turns: Pick<Turns, "failWith" | "failed">;
-  readonly approvals: Pick<Approvals, "gate" | "readWeb" | "watch">;
+  readonly approvals: Pick<Approvals, "gate" | "readWeb" | "holdsWebText" | "watch">;
   readonly steering: Pick<
     Steering,
-    "listen" | "note" | "noteOrOwe" | "takeOwedNotes" | "leave" | "carry" | "settle"
+    "listen" | "serves" | "note" | "noteOrOwe" | "takeOwedNotes" | "leave" | "carry" | "settle"
   >;
   readonly fleet: Pick<Fleet, "watch">;
   readonly watchdog: Pick<Watchdog, "watch">;
@@ -205,7 +209,7 @@ export class DeveloperTurn {
     const { changes, conductor, turns, cwd } = this.dependencies;
     const { task, seat } = run;
     const chat = task.channel;
-    changes?.turnBegan(chat, { isHeld: policyOf(seat).held || task.cwd !== cwd });
+    changes?.turnBegan(chat, { isHeld: policyOf(seat).held || task.cwd !== cwd, seat });
     let ended: TurnEnding = "done";
     const data = this.dataGuard.guard(chat);
     try {
@@ -264,9 +268,9 @@ export class DeveloperTurn {
           isInReview(task.cwd, file) ? analysisFence(file) : OUTSIDE_REVIEW,
         watchShell: this.shellWatchFor(chat, data, null),
         approval: mode,
-        canUseTool: approvals.gate(chat, mode),
+        canUseTool: approvals.gate({ chat, careful: !this.isTrusted() }, mode),
       },
-      web: this.webWatch(task, null),
+      web: this.webWatch(task),
     });
     await data?.ready();
     const done = await slots.hold(() => agent.run(task, trace, signal));
@@ -288,7 +292,7 @@ export class DeveloperTurn {
     if (policyOf(seat).owns) {
       rewinds.mark(chat, clientId ?? "", speaker, sessions.get(chat, speaker));
     }
-    const heard = steering.listen(chat);
+    const heard = steering.listen(chat, seat);
     const owed = steering.takeOwedNotes(chat);
     const asked = recalled.task;
     const added = [this.metricsBrief(chat), owed].filter((part) => part !== "" && part !== null);
@@ -366,7 +370,8 @@ export class DeveloperTurn {
     const questions = new Map<string, ToolQuestion>(
       endorsing ? [[endorsing.tool.name, endorsing.question]] : [],
     );
-    const ask = approvals.gate(chat, mode, questions);
+    const asker = { chat, held: policyOf(seat).held, careful: !this.isTrusted() };
+    const ask = approvals.gate(asker, mode, questions);
     const checks = this.checks.prepare({
       task,
       ask,
@@ -450,7 +455,7 @@ export class DeveloperTurn {
         approval: wiring.mode,
         canUseTool: wiring.ask,
       },
-      web: this.webWatch(task, seat),
+      web: this.webWatch(task),
     });
   }
 
@@ -467,12 +472,11 @@ export class DeveloperTurn {
     return [pdfTool(task.cwd), ...figures];
   }
 
-  private webWatch(task: AgentAssignment, seat: Seat | null): WebWatch {
+  private webWatch(task: AgentAssignment): WebWatch {
     const { approvals, said, human } = this.dependencies;
     const chat = task.channel;
     return approvals.watch(chat, {
       typed: (): string => `${said?.(chat) ?? ""}\n${task.instruction}`,
-      careful: policyOf(seat).held || !this.isTrusted(),
       told: (): void => {
         void human.notify(chat, WEB_READ);
       },
@@ -487,7 +491,10 @@ export class DeveloperTurn {
     const { approvals, changes, conductor } = this.dependencies;
     const chat = task.channel;
     return (file: string): string | null => {
-      if (approvals.readWeb(chat) && this.isNote(file, task.cwd)) return NOTES_CLOSED;
+      if (this.isNote(file, task.cwd)) {
+        if (approvals.readWeb(chat)) return NOTES_CLOSED;
+        if (!this.isTrusted()) return NOTES_UNTRUSTED;
+      }
       if (isAnalysis && DATA_FILE_NAME.test(file) && isFile(path.resolve(task.cwd, file))) {
         return DATA_KEPT;
       }

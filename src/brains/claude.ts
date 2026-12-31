@@ -111,6 +111,9 @@ const MACHINE_TOOLS: readonly string[] = [
 const SPAWN_LIMIT_ENV: Readonly<Record<string, string>> = {
   CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
 };
+const CREDENTIAL_SCRUB_ENV: Readonly<Record<string, string>> = {
+  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+};
 const SECRETS_OFF_ARGV: NonNullable<Options["mcpServersDelivery"]> = "initialize";
 const HARD_STOP_EXTRA_SHARE: number = 0.5;
 const STRUCTURED_ANSWER_EXTRA_TURNS: number = 2;
@@ -154,6 +157,7 @@ export class ClaudeBrain extends Brain {
       ...hostEnv(),
       ...this.env(),
       ...SPAWN_LIMIT_ENV,
+      ...CREDENTIAL_SCRUB_ENV,
       ...cacheTtlEnv(request.session.cacheTtl),
     };
   }
@@ -180,12 +184,13 @@ export class ClaudeBrain extends Brain {
     return {
       ...repo.options,
       ...limitOptions(request, setup),
-      ...this.permissionOptions(request, access),
+      ...this.permissionOptions(request, access, repo.notes),
       ...mcpOptions(request, ownerServers),
       pathToClaudeCodeExecutable: this.cli?.programPath(),
       env: this.processEnv(request),
       cwd: request.cwd,
       resume: request.session.sessionId ?? undefined,
+      persistSession: !request.session.stateless,
       ...(resumesACopy(request)
         ? { forkSession: true, resumeSessionAt: request.session.fork?.messageId ?? undefined }
         : {}),
@@ -197,7 +202,11 @@ export class ClaudeBrain extends Brain {
     };
   }
 
-  private permissionOptions(request: BrainRequest, access: ToolAccess): Partial<Options> {
+  private permissionOptions(
+    request: BrainRequest,
+    access: ToolAccess,
+    notes: string | null,
+  ): Partial<Options> {
     const { ask, writers } = access;
     const isAsking = ask !== null;
     return {
@@ -211,7 +220,7 @@ export class ClaudeBrain extends Brain {
       disallowedTools: [
         ...request.access.sandbox.deniedCommands,
         ...this.deniedMachineTools,
-        ...(request.access.readRoot !== null ? sealedStateRules(request.cwd) : []),
+        ...sealedStateRules(request.cwd, notes),
       ],
       sandbox: this.sandbox ? sandboxOf(request, isAsking) : undefined,
     };

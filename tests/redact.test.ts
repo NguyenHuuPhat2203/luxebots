@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  holdsCredential,
   isValidIban,
   passesLuhn,
   type RedactContext,
   Redactor,
   redact,
+  redactTokens,
 } from "../src/std/redact.ts";
 
 const repeated = (count: number, unit: string = "a"): string => unit.repeat(count);
@@ -453,4 +455,96 @@ test("test_what_is_not_secret_stays_and_redacting_is_idempotent_and_linear", () 
     redact(text, { identities: ["someone"], secrets: { n: "abcdefghij" } });
   }
   assert.ok(performance.now() - started < 8000, "scanning stayed fast");
+});
+
+test("test_text_that_is_published_loses_every_credential_and_stored_value_the_export_finds", () => {
+  const secrets = { "mcp.env:db": JSON.stringify({ PGPASSWORD: "correct-horse-battery" }) };
+  const published = redactTokens(
+    "postgres://ann:hunter2secret@db/app password=Sw0rdfish! sk-proj-abcdefghij0123456789ABCDEFGH correct-horse-battery",
+    secrets,
+  );
+  assert.equal(published, "postgres://[redacted]@db/app password=[redacted] [redacted] [redacted]");
+});
+
+test("test_the_strings_inside_a_stored_json_secret_are_redacted_one_by_one", () => {
+  const secrets = {
+    "mcp.headers:search": JSON.stringify({ Authorization: "Bearer plainwordtoken" }),
+    "gmail.oauth": JSON.stringify({ tokens: { refresh_token: "opaque.refresh.value" } }),
+  };
+  assert.equal(
+    redact("sent plainwordtoken then opaque.refresh.value", { secrets }).text,
+    "sent [secret:mcp.headers:search] then [secret:gmail.oauth]",
+  );
+});
+
+test("test_redacting_published_text_stays_fast_on_long_runs_of_one_character", () => {
+  const secrets = { "mcp.env:db": JSON.stringify({ DB_PASSWORD: `${repeated(12, "a")}1` }) };
+  const runs: readonly (readonly [string, string])[] = [
+    ["", " "],
+    ["authorization:", " "],
+    ["authorization", " "],
+    ["password", " "],
+    ["", "="],
+    ["", ":"],
+    ["", "a"],
+    ["", "<"],
+    ["", "@"],
+    ["", "/"],
+    ["https://", "a"],
+  ];
+  for (const [start, unit] of runs) {
+    const text = start + repeated(200_000, unit);
+    const started = performance.now();
+    redactTokens(text, secrets);
+    holdsCredential(text, secrets);
+    assert.ok(performance.now() - started < 1000, JSON.stringify([start, unit]));
+  }
+  assert.equal(
+    redactTokens("Authorization:   Bearer   abcdefgh12345678"),
+    "Authorization:   Bearer   [redacted]",
+  );
+});
+
+test("test_only_the_secret_strings_inside_a_stored_json_secret_are_redacted", () => {
+  const stored = {
+    NODE_ENV: "production",
+    KIND: "database",
+    Accept: "application/json",
+    ENDPOINT: "https://db.internal.example/api2",
+    CONFIG: "/etc/luxebots2/config.json",
+    MODEL: "claude-sonnet-5-6",
+    AUTH_MODE: "disabled",
+    BLOB: "q7Rk2mZp9Xw4Ld81",
+    "X-Api-Key": "plainwordsonly",
+    PROXY: "Bearer anotherplainword",
+  };
+  const secrets = { "mcp.env:db": JSON.stringify(stored) };
+  const ordinary =
+    "send application/json to the production database at https://db.internal.example/api2 " +
+    "with /etc/luxebots2/config.json and claude-sonnet-5-6, disabled";
+  assert.equal(redactTokens(ordinary, secrets), ordinary);
+  assert.equal(
+    redactTokens("q7Rk2mZp9Xw4Ld81 plainwordsonly anotherplainword", secrets),
+    "[redacted] [redacted] [redacted]",
+  );
+  assert.equal(redactTokens(JSON.stringify(stored), secrets), "[redacted]");
+});
+
+test("test_published_prose_loses_an_assignment_only_when_its_value_looks_like_a_secret", () => {
+  for (const prose of [
+    "fix auth: redirect loop after login",
+    "password: reset link expires",
+    "token limit=2000000 is kept",
+    "the secret: keep it short!",
+  ]) {
+    assert.equal(redactTokens(prose), prose, prose);
+  }
+  assert.equal(
+    redactTokens("password=hunter2hunter2 postgres://user:pass@host"),
+    "password=[redacted] postgres://[redacted]@host",
+  );
+  assert.equal(
+    redactTokens('password="open sesame" secret=ab#cdefg password=12345678'),
+    'password="[redacted]" secret=[redacted] password=[redacted]',
+  );
 });

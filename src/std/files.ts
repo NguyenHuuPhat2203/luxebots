@@ -1,9 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
+  lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -50,16 +53,37 @@ export function which(command: string): string | null {
   return null;
 }
 
+const MAX_DANGLING_LINKS = 40;
+
+function danglingTargetOf(location: string): string | null {
+  try {
+    if (!lstatSync(location, { throwIfNoEntry: false })?.isSymbolicLink()) return null;
+    return path.resolve(realpathSync.native(path.dirname(location)), readlinkSync(location));
+  } catch {
+    return null;
+  }
+}
+
 export function resolveReal(location: string): string {
   const absolute = path.resolve(location);
   const missing: string[] = [];
   let existing = absolute;
+  let followed = 0;
   for (;;) {
     try {
       return path.join(realpathSync.native(existing), ...missing);
     } catch {
+      const target = danglingTargetOf(existing);
+      if (target !== null) {
+        followed += 1;
+        if (followed > MAX_DANGLING_LINKS) {
+          throw new InvalidValueError(`${location}: too many symbolic links`);
+        }
+        existing = target;
+        continue;
+      }
       const parent = path.dirname(existing);
-      if (parent === existing) return absolute;
+      if (parent === existing) return path.join(existing, ...missing);
       missing.unshift(path.basename(existing));
       existing = parent;
     }
@@ -98,8 +122,13 @@ const TEMPORARY_SUFFIX_BYTES: number = 4;
 export function writeTextAtomic(file: string, text: string, options: { mode?: number } = {}): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.${randomBytes(TEMPORARY_SUFFIX_BYTES).toString("hex")}.tmp`;
-  writeFileSync(temporary, text, { encoding: "utf-8", mode: options.mode });
-  renameSync(temporary, file);
+  try {
+    writeFileSync(temporary, text, { encoding: "utf-8", mode: options.mode });
+    renameSync(temporary, file);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 export function writeJson(file: string, data: unknown, options: { mode?: number } = {}): void {

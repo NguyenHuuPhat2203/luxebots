@@ -210,7 +210,9 @@ export class UiLog {
 
   constructor(file: string = ":memory:") {
     this.database = new DatabaseSync(file, { timeout: BUSY_TIMEOUT_MS });
-    this.database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
+    this.database.exec(
+      "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON",
+    );
     this.database.exec(
       "CREATE TABLE IF NOT EXISTS log (" +
         " id INTEGER PRIMARY KEY, feature_id TEXT NOT NULL, msg TEXT NOT NULL)",

@@ -1,5 +1,6 @@
 import { asAlias } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
+import type { MailboxKind } from "../../core/wire.ts";
 import type { Inbox } from "../../mail/inbox.ts";
 import { NoMailboxError } from "../../mail/inbox.ts";
 import { MAILBOX_LABEL, MAILBOX_ORDER } from "../../mail/mailboxes.ts";
@@ -52,6 +53,15 @@ const ROUTINE_USAGE: string =
   " too) | /routine pause <id> | /routine resume <id> (a paused one runs only with run) |" +
   " /routine run <id> | /routine rm <id>. <when>: daily HH:MM | weekly mon..sun HH:MM" +
   " | every <N>m | every <N>h";
+
+const ACCESS_AFTER_REMOVAL: Readonly<Record<MailboxKind, string>> = {
+  outlook:
+    " Microsoft keeps the permission until you remove it: https://myapps.microsoft.com (work" +
+    " account) or https://account.live.com/consent/Manage (personal account).",
+  gmail:
+    " Google was asked to revoke the sign-in; to check: https://myaccount.google.com/permissions",
+  mock: "",
+};
 
 const MAX_DATE_TIME_LENGTH: number = 16;
 
@@ -108,7 +118,9 @@ async function removeMailbox(inbox: Inbox, rest: readonly string[]): Promise<Out
   const kind = MAILBOX_ORDER.find((each) => each === rest[0]);
   if (rest.length !== 1 || kind === undefined) return refused(INBOX_USAGE);
   if (!(await inbox.remove(kind))) return refused(`inbox: no ${MAILBOX_LABEL[kind]} mailbox`);
-  return done(`inbox: ${MAILBOX_LABEL[kind]} removed; its mail and sign-in are forgotten.`);
+  return done(
+    `inbox: ${MAILBOX_LABEL[kind]} removed; its mail and sign-in are forgotten.${ACCESS_AFTER_REMOVAL[kind]}`,
+  );
 }
 
 function schedulingHandler(isOn: boolean): InboxHandler {
@@ -200,11 +212,16 @@ function withFetchHint({ apps, argument, call, text }: HintedReply): string {
   return `${text} ${hasButton ? "Fetch now in Settings › Connections." : "Fetch now with /inbox."}`;
 }
 
-export function inboxCommands(inbox: Inbox | null, apps: readonly string[]): Part {
+export function inboxCommands(
+  inbox: Inbox | null,
+  apps: readonly string[],
+  forgetFeed?: () => void,
+): Part {
   if (inbox === null) return unavailableCommands(["/inbox"]);
   return {
     "/inbox": async (argument: string, call: CommandCall): Promise<boolean> => {
       const { text, isRefused } = await inboxOutcome(inbox, argument);
+      if (!isRefused && splitWords(argument)[0] === "remove") forgetFeed?.();
       await call.say(withFetchHint({ apps, argument, call, text }));
       return !isRefused;
     },

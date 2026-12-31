@@ -184,8 +184,8 @@ test("test_a_stranger_becomes_one_request_that_is_cut_capped_kept_over_a_restart
       for (let i = 1; i <= 22; i++) await app.say(String(100 + i), `P${i}`, "hi");
       const ids = app.bridge.status().requests.map((request) => request.id);
       assert.equal(ids.length, 20, name);
-      assert.equal(ids[0], "103", name);
-      assert.equal(ids[19], "122", name);
+      assert.equal(ids[0], "101", name);
+      assert.equal(ids[19], "120", name);
     }
     {
       const app = make(temporaryFolder());

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { setTimeout as sleep } from "node:timers/promises";
 import { FakeBrain } from "../../src/brains/brain.ts";
 import {
   type BrainRequest,
@@ -21,6 +22,7 @@ const DELTAS_PER_TOOL_CALL: number = 50;
 const SEED_TURNS: number = 12;
 const REQUEST_ROUNDS: number = 60;
 const LOAD_ROUNDS: number = 5;
+const PAGE_READS_MS: number = 100;
 const ROOT: string = path.resolve(import.meta.dirname, "..", "..");
 const REQUEST_PATHS: readonly string[] = [
   "/api/status",
@@ -116,6 +118,7 @@ async function main(): Promise<void> {
   const importedAt: number = performance.now();
   const { personalApp, startServer, temporaryFolder } = await import("./helpers.ts");
   const home: string = temporaryFolder();
+  process.env.LUXEBOTS_HOME = path.join(home, "home");
   const repo: string = path.join(home, "repo");
   mkdirSync(repo, { recursive: true });
   writeFileSync(path.join(repo, "README.md"), "# bench\n");
@@ -139,6 +142,7 @@ async function main(): Promise<void> {
     await project.orch.waitIdle();
     beforeModel.push(brain.enteredAt - saidAt);
     wholeTurn.push(performance.now() - saidAt);
+    await sleep(PAGE_READS_MS);
   }
   measures.push({
     name: "message received until the model is asked",

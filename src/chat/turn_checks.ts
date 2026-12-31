@@ -1,7 +1,7 @@
 import type { StopContext } from "../core/domain.ts";
 import { type CheckResult, checksFileIn, checksText } from "../core/flow.ts";
 import * as checks from "../repo/checks.ts";
-import { fingerprint } from "../repo/repo.ts";
+import { fingerprint, repoConfigRefusal } from "../repo/repo.ts";
 import { InvalidValueError } from "../std/errors.ts";
 
 const CHECK_ROUNDS = 3;
@@ -40,6 +40,7 @@ class TurnChecks {
   private lastPassedFingerprint: string | null;
   private hasPassed: boolean = false;
   private lastSkipReason: string = "";
+  private lastUnreadReason: string = "";
 
   constructor(cwd: string, start: string | null, host: Host, signal: AbortSignal | undefined) {
     this.cwd = cwd;
@@ -50,6 +51,7 @@ class TurnChecks {
 
   async beforeStop({ wroteFile }: StopContext): Promise<string | null> {
     const now: string | null = await fingerprint(this.cwd);
+    if (now === null) await this.sayWhyGitIsNotRead();
     const taken: checks.TakenFingerprint = { value: now, takenAtMs: performance.now() };
     const isChanged: boolean =
       now !== null ? now !== this.lastPassedFingerprint : wroteFile && !this.hasPassed;
@@ -82,6 +84,13 @@ class TurnChecks {
       if (!(error instanceof InvalidValueError)) throw error;
       return { skipReason: error.message };
     }
+  }
+
+  private async sayWhyGitIsNotRead(): Promise<void> {
+    const why: string | null = await repoConfigRefusal(this.cwd);
+    if (why === null || why === this.lastUnreadReason) return;
+    this.lastUnreadReason = why;
+    await this.host.notify(`git is not read in this folder: ${why}`);
   }
 
   private async skip(why: string): Promise<null> {

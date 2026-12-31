@@ -48,6 +48,7 @@ export class GoogleAuth extends OAuth {
   protected readonly redirectHost: string = "127.0.0.1";
   protected readonly authorizeUrl: string = "https://accounts.google.com/o/oauth2/v2/auth";
   protected readonly tokenUrl: string = "https://oauth2.googleapis.com/token";
+  protected override readonly revokeUrl: string = "https://oauth2.googleapis.com/revoke";
   protected readonly clientId: string;
 
   constructor(secrets: Secrets, clientId: string, options?: OAuthOptions) {

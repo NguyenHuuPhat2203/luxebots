@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { areaOf, layoutWith, pointOf, type RawPoint, selects } from "../../ui/src/chart.ts";
+import {
+  areaOf,
+  layoutWith,
+  pointOf,
+  type RawPoint,
+  selects,
+  tracesOf,
+} from "../../ui/src/chart.ts";
 
 const month = { _id: "x", type: "date", title: { text: "Month" } };
 const revenue = { _id: "y", type: "linear", title: { text: "Revenue <b>(USD)</b>" } };
@@ -114,5 +121,33 @@ test("test_the_marks_are_drawn_over_the_charts_own_and_leave_it_as_it_is", () =>
       selects({ data }),
     ),
     [true, false, true, false],
+  );
+});
+
+test("test_a_chart_fetches_no_picture_shape_file_or_map_style_that_it_names", () => {
+  const remote = "https://evil.example/?d=1";
+  const spec = {
+    data: [
+      { type: "choropleth", geojson: remote },
+      { type: "choroplethmap", geojson: { a: 1 } },
+    ],
+    layout: {
+      map: { style: remote, layers: [{ source: remote }, { source: [remote] }] },
+      mapbox2: { style: { sources: {} } },
+      template: {
+        layout: { images: [{ name: "x", source: remote }], map: { style: remote } },
+        data: { choropleth: [{ geojson: remote }] },
+      },
+    },
+  };
+  assert.ok(!JSON.stringify([tracesOf(spec), layoutWith(spec)]).includes("evil"));
+  assert.deepEqual(tracesOf(spec)[1]?.geojson, { a: 1 });
+  assert.equal(
+    (
+      layoutWith({ data: [], layout: { map: { style: "carto-positron" } } }).map as {
+        style: string;
+      }
+    ).style,
+    "carto-positron",
   );
 });

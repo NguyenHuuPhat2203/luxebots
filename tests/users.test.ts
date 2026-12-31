@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { LOCAL_USER, Users } from "../src/core/users.ts";
@@ -74,4 +74,18 @@ test("test_users_are_kept_as_hashes_read_back_by_key_and_listed_removed_and_name
   assert.equal(users.userOfKey(key), null);
   assert.equal(users.remove("constructor"), false, "an Object.prototype name is no user");
   assert.ok(users.all().every((u) => u.name !== "ann"));
+});
+
+test("test_a_name_that_would_open_another_folder_is_refused", () => {
+  const dir = temporaryFolder();
+  const users = new Users(path.join(dir, "users.json"));
+  for (const name of ["bob.", "con", "nul.txt", "com1", "lpt9", "aux", "prn"]) {
+    assert.throws(() => users.add(name), /Windows/, name);
+  }
+  assert.doesNotThrow(() => users.add("console"));
+  users.add("bob");
+  mkdirSync(path.join(dir, "users", "bob"), { recursive: true });
+  assert.doesNotThrow(() => users.add("bob"), "a new key for a user who is there");
+  users.remove("bob");
+  assert.throws(() => users.add("bob"), /move or delete/);
 });

@@ -1,4 +1,5 @@
 import { InvalidValueError } from "../std/errors.ts";
+import { redactTokens } from "../std/redact.ts";
 import type { Entities } from "./entities.ts";
 import type { MemoryStore } from "./memory_store.ts";
 import {
@@ -102,9 +103,20 @@ export class Facts {
   private readonly store: MemoryStore;
   private readonly entities: Entities;
 
-  constructor(store: MemoryStore, entities: Entities) {
+  private readonly secrets: () => Readonly<Record<string, string>>;
+
+  constructor(
+    store: MemoryStore,
+    entities: Entities,
+    secrets: () => Readonly<Record<string, string>> = (): Record<string, string> => ({}),
+  ) {
     this.store = store;
     this.entities = entities;
+    this.secrets = secrets;
+  }
+
+  withoutSecrets(text: string): string {
+    return redactTokens(text, this.secrets());
   }
 
   add(newFact: NewFact & { key: string }, about: ReadonlyMap<string, number | null>): number | null;
@@ -137,10 +149,10 @@ export class Facts {
         "verdict, confirmed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
         "ON CONFLICT(key) DO NOTHING",
       newFact.key ?? null,
-      newFact.text,
+      this.withoutSecrets(newFact.text),
       newFact.kind,
       newFact.source,
-      newFact.quote ?? null,
+      newFact.quote == null ? null : this.withoutSecrets(newFact.quote),
       newFact.role,
       newFact.feature ?? "",
       newFact.task ?? null,
@@ -237,8 +249,11 @@ export class Facts {
   }
 
   close(who: Caller, retirement: Retirement): WriteOutcome {
-    const { fact, why, replacedBy, retiredAt = this.store.now() } = retirement;
-    if (why.length > MAX_TEXT) throw new InvalidValueError(`why is at most ${MAX_TEXT} characters`);
+    const { fact, replacedBy, retiredAt = this.store.now() } = retirement;
+    if (retirement.why.length > MAX_TEXT) {
+      throw new InvalidValueError(`why is at most ${MAX_TEXT} characters`);
+    }
+    const why: string = this.withoutSecrets(retirement.why);
     const record: FactRecord | undefined = this.record(fact);
     if (record === undefined) throw new InvalidValueError(`no fact #${fact}`);
     if (record.state === "pending" && record.feature === who.feature) {
@@ -268,7 +283,7 @@ export class Facts {
       "UPDATE fact SET state = 'retired', until = ?, why = ?, replaced_by = ?, " +
         "retiring = NULL WHERE id = ?",
       retiredAt,
-      why,
+      this.withoutSecrets(why),
       replacedBy,
       fact,
     );

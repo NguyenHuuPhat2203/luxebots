@@ -430,7 +430,6 @@ export abstract class ChatBridge<Id extends string | number> {
       if (incoming.seat === undefined) this.botFile.bind(incoming.chat, incoming.user);
     }
     const isMember = !this.company && incoming.seat === undefined && !this.owns(incoming.user);
-    if (isMember) this.pendingRejects.delete(incoming.chat);
     const text: string = incoming.text.trim();
     const imagesOfTextless: Attachment[] | null = text ? null : await incoming.images();
     const project: Project = this.hub.currentProject(account?.name);
@@ -462,7 +461,7 @@ export abstract class ChatBridge<Id extends string | number> {
       await this.runCommand(message, text);
       return;
     }
-    if (await this.rejectWithReason(incoming.chat, text)) return;
+    if (await this.rejectWithReason(incoming, text)) return;
     const images: Attachment[] = imagesOfTextless ?? (await incoming.images());
     const spoken: string = incoming.seat ? `${incoming.senderName}: ${text}` : text;
     await this.tellDeveloper(project, incoming.chat, spoken, { images, seat });
@@ -479,7 +478,9 @@ export abstract class ChatBridge<Id extends string | number> {
     await this.commands.run({ project, chat, text, seat, account });
   }
 
-  private async rejectWithReason(chat: string, reason: string): Promise<boolean> {
+  private async rejectWithReason({ chat, user }: Incoming<Id>, reason: string): Promise<boolean> {
+    const awaited: PendingReject | undefined = this.pendingRejects.get(chat);
+    if (awaited === undefined || !this.access.canAnswerSlip(user, awaited.project)) return false;
     const pending: PendingReject | undefined = this.takePendingReject(chat);
     if (pending === undefined) return false;
     pending.project.approvals.denyForText(chat, reason);

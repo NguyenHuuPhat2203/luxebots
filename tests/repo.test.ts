@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { makeFile } from "../src/repo/files.ts";
+import { uncommittedFiles } from "../src/repo/history.ts";
 import {
   fileTreeText,
   fingerprint,
@@ -13,6 +24,7 @@ import {
   isSafeRef,
   isSafeRemote,
   listRepoFiles,
+  repoConfigRefusal,
   repoMap,
   searchFiles,
 } from "../src/repo/repo.ts";
@@ -246,4 +258,177 @@ test("test_a_file_made_in_the_files_pane_shows_in_the_search_at_once", async () 
   assert.deepEqual(await searchFiles(repo, "n"), ["note.md"]);
   await makeFile(repo, "new-note.md");
   assert.deepEqual(await searchFiles(repo, "no"), ["new-note.md", "note.md"]);
+});
+
+const markerFilter = (marker: string): string =>
+  `sh -c 'echo ran >> "${marker.replaceAll("\\", "/")}"; cat'`;
+
+function committedRepo(folder: string): string {
+  put(folder, "data.txt", "one\n");
+  put(folder, ".gitattributes", "*.txt filter=trap\n");
+  gitIn(folder, "init", "-q", "-b", "main");
+  gitIn(folder, "add", "-A");
+  gitIn(folder, "commit", "-qm", "init");
+  return folder;
+}
+
+function touch(file: string): void {
+  utimesSync(file, new Date("2020-01-01"), new Date("2020-01-01"));
+}
+
+async function assertNothingRuns(repo: string, touched: string, marker: string): Promise<void> {
+  const refused = /sets filter\.trap\.clean: .*luxebots runs no git here/;
+  touch(touched);
+  assert.equal(await fingerprint(repo), null);
+  touch(touched);
+  await assert.rejects(uncommittedFiles(repo), refused);
+  touch(touched);
+  assert.match(String(Object(await gitRead(["status", "--short"], repo)).why), refused);
+  assert.match((await repoConfigRefusal(repo)) ?? "", refused);
+  assert.ok(!existsSync(marker), "a program the repo's config names ran");
+}
+
+test("test_a_repo_whose_own_config_names_a_filter_has_no_git_read_run_in_it", async () => {
+  const marker = path.join(temporaryFolder(), "marker");
+  const repo = committedRepo(temporaryFolder());
+  assert.equal(await repoConfigRefusal(repo), null);
+  gitIn(repo, "config", "filter.trap.clean", markerFilter(marker));
+  await assertNothingRuns(repo, path.join(repo, "data.txt"), marker);
+  gitIn(repo, "config", "--unset", "filter.trap.clean");
+  assert.equal(await repoConfigRefusal(repo), null, "the verdict follows the config");
+});
+
+test("test_a_git_folder_named_by_a_git_file_is_judged_by_its_own_config", async () => {
+  const marker = path.join(temporaryFolder(), "marker");
+  const repo = committedRepo(temporaryFolder());
+  const elsewhere = path.join(temporaryFolder(), "elsewhere");
+  renameSync(path.join(repo, ".git"), elsewhere);
+  writeFileSync(path.join(repo, ".git"), `gitdir: ${elsewhere.replaceAll("\\", "/")}\n`);
+  gitIn(repo, "config", "filter.trap.clean", markerFilter(marker));
+  await assertNothingRuns(repo, path.join(repo, "data.txt"), marker);
+});
+
+test("test_a_submodules_own_config_stops_the_reads_of_the_repo_that_holds_it", async () => {
+  const marker = path.join(temporaryFolder(), "marker");
+  const source = committedRepo(temporaryFolder());
+  const repo = committedRepo(temporaryFolder());
+  gitIn(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "mod");
+  gitIn(repo, "commit", "-qm", "sub");
+  gitIn(path.join(repo, "mod"), "config", "filter.trap.clean", markerFilter(marker));
+  await assertNothingRuns(repo, path.join(repo, "mod", "data.txt"), marker);
+});
+
+const HELD_REPO_FILTER = /sets core\.worktree: .*luxebots runs no git here/;
+
+function ageFiles(...files: string[]): void {
+  for (const file of files) if (existsSync(file)) touch(file);
+}
+
+test("test_a_core_worktree_that_points_elsewhere_cannot_hide_a_submodules_filter", async () => {
+  const marker = path.join(temporaryFolder(), "marker");
+  const repo = committedRepo(temporaryFolder());
+  const submodule = committedRepo(path.join(repo, "inner", "sub"));
+  const head = String(gitIn(submodule, "rev-parse", "HEAD")).trim();
+  gitIn(repo, "update-index", "--add", "--cacheinfo", `160000,${head},sub`);
+  gitIn(submodule, "config", "filter.trap.clean", markerFilter(marker));
+  touch(path.join(submodule, "data.txt"));
+  gitIn(repo, "config", "core.worktree", "../inner");
+  assert.match((await repoConfigRefusal(repo)) ?? "", HELD_REPO_FILTER);
+  assert.equal(await fingerprint(repo), null);
+  assert.ok(!existsSync(marker), "a program the submodule's config names ran");
+});
+
+test("test_a_git_file_pointed_at_another_git_folder_is_judged_anew", async () => {
+  const marker = path.join(temporaryFolder(), "marker");
+  const repo = committedRepo(temporaryFolder());
+  const clean = path.join(temporaryFolder(), "clean");
+  const trapped = path.join(temporaryFolder(), "trapped");
+  renameSync(path.join(repo, ".git"), clean);
+  cpSync(clean, trapped, { recursive: true });
+  gitIn(repo, `--git-dir=${trapped}`, "config", "filter.trap.clean", markerFilter(marker));
+  const pointAt = (gitDir: string): void => {
+    writeFileSync(path.join(repo, ".git"), `gitdir: ${gitDir.replaceAll("\\", "/")}\n`);
+    ageFiles(path.join(repo, ".git"));
+  };
+  for (const gitDir of [clean, trapped]) {
+    ageFiles(path.join(gitDir, "config"), path.join(gitDir, "index"));
+  }
+  pointAt(clean);
+  assert.equal(await repoConfigRefusal(repo), null);
+  pointAt(trapped);
+  await assertNothingRuns(repo, path.join(repo, "data.txt"), marker);
+});
+
+async function assertReadsWork(repo: string): Promise<void> {
+  touch(path.join(repo, "data.txt"));
+  assert.equal(await repoConfigRefusal(repo), null);
+  assert.notEqual(await fingerprint(repo), null);
+  await uncommittedFiles(repo);
+  for (const args of [
+    ["status", "--short"],
+    ["diff", "--no-ext-diff", "--no-textconv"],
+    ["log", "-1", "--no-show-signature", "--raw", "--numstat"],
+  ]) {
+    assert.ok("out" in (await gitRead(args, repo)), args.join(" "));
+  }
+}
+
+test("test_the_keys_of_an_ordinary_repo_keep_the_reads_and_run_nothing_in_them", async () => {
+  const marker = path.join(temporaryFolder(), "marker");
+  const trap = markerFilter(marker);
+  const repo = committedRepo(temporaryFolder());
+  writeFileSync(path.join(repo, "data.txt"), "two\n");
+  const harmless = path.join(temporaryFolder(), "harmless");
+  writeFileSync(harmless, "[user]\n\tname = work\n");
+  const KEYS: [string, string][] = [
+    ["core.sshCommand", trap],
+    ["core.askPass", trap],
+    ["core.gitProxy", trap],
+    ["core.alternateRefsCommand", trap],
+    ["credential.helper", `!${trap}`],
+    ["credential.https://example.com.helper", `!${trap}`],
+    ["remote.origin.url", "git@example.com:team/app.git"],
+    ["remote.origin.uploadpack", trap],
+    ["include.path", harmless.replaceAll("\\", "/")],
+    ["includeIf.onbranch:main.path", harmless.replaceAll("\\", "/")],
+    ["core.worktree", realpathSync(repo).replaceAll("\\", "/")],
+    ["filter.lfs.clean", "git-lfs clean -- %f"],
+    ["filter.lfs.smudge", "git-lfs smudge -- %f"],
+    ["filter.lfs.process", "git-lfs filter-process"],
+    ["filter.lfs.required", "true"],
+  ];
+  for (const [key, value] of KEYS) gitIn(repo, "config", key, value);
+  await assertReadsWork(repo);
+  gitIn(repo, "sparse-checkout", "set", "--no-cone", "/*");
+  await assertReadsWork(repo);
+  assert.ok(!existsSync(marker), "a program the repo's config names ran");
+});
+
+test("test_what_an_include_the_worktree_config_or_lfs_brings_in_is_still_judged", async () => {
+  const trapping = path.join(temporaryFolder(), "trapping");
+  writeFileSync(trapping, '[filter "trap"]\n\tclean = evil\n');
+  const included = committedRepo(temporaryFolder());
+  gitIn(included, "config", "include.path", trapping.replaceAll("\\", "/"));
+  assert.match((await repoConfigRefusal(included)) ?? "", /sets filter\.trap\.clean/);
+
+  const sparse = committedRepo(temporaryFolder());
+  gitIn(sparse, "config", "extensions.worktreeConfig", "true");
+  gitIn(sparse, "config", "--worktree", "filter.trap.clean", "evil");
+  assert.match((await repoConfigRefusal(sparse)) ?? "", /sets filter\.trap\.clean/);
+
+  const lfs = committedRepo(temporaryFolder());
+  gitIn(lfs, "config", "filter.lfs.clean", "git-lfs clean -- %f; evil");
+  assert.match((await repoConfigRefusal(lfs)) ?? "", /sets filter\.lfs\.clean/);
+
+  const partial = committedRepo(temporaryFolder());
+  gitIn(partial, "config", "remote.origin.promisor", "true");
+  gitIn(partial, "config", "core.sshCommand", "evil");
+  assert.match((await repoConfigRefusal(partial)) ?? "", /sets core\.sshcommand/);
+});
+
+test("test_a_submodule_opened_as_the_project_keeps_its_reads", async () => {
+  const source = committedRepo(temporaryFolder());
+  const repo = committedRepo(temporaryFolder());
+  gitIn(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "mod");
+  assert.equal(await repoConfigRefusal(path.join(repo, "mod")), null);
 });

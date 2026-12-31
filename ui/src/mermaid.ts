@@ -1,5 +1,6 @@
 import type mermaidDefault from "mermaid";
 import { useEffect, useState } from "react";
+import { loadsFromElsewhere, MAX_DIAGRAM_CHARS } from "./mermaid_flowchart.ts";
 
 type Mermaid = typeof mermaidDefault;
 let loading: Promise<Mermaid> | null = null;
@@ -7,7 +8,6 @@ let loading: Promise<Mermaid> | null = null;
 const SYSTEM_FONT: string = '"Segoe UI", system-ui, sans-serif';
 const OWN_WIDTH: { useMaxWidth: boolean } = { useMaxWidth: false };
 const SECURITY_LEVEL_SANITIZING: "strict" = "strict";
-const MAX_DIAGRAM_CHARS: number = 500_000;
 const MAX_DIAGRAM_EDGES: number = 2_000;
 
 function initialized(library: Mermaid): Mermaid {
@@ -142,6 +142,12 @@ function partsOf(sanitizedSvg: string): Parts {
 
 let nextMermaidId: number = 0;
 async function draw(source: string): Promise<Drawn> {
+  if (source.length > MAX_DIAGRAM_CHARS) {
+    throw new Error("This diagram is too long to draw.");
+  }
+  if (loadsFromElsewhere(source)) {
+    throw new Error("This diagram names a picture to load, so it is not drawn.");
+  }
   const library: Mermaid = await mermaid();
   const { svg } = await library.render(`mermaid-${++nextMermaidId}`, source);
   return { src: asPicture(svg), ...(svg.includes("flowchart") ? partsOf(svg) : NO_PARTS) };

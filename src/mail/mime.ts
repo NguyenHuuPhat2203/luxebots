@@ -1,5 +1,7 @@
 const HEX: number = 16;
 const MAX_CODE_POINT: number = 0x10ffff;
+const MAX_HTML_CHARS: number = 200_000;
+const MAX_HEADER_CHARS: number = 100_000;
 
 export function bytesText(bytes: Uint8Array, charset: string = "utf-8"): string {
   try {
@@ -54,12 +56,19 @@ function entityText(whole: string, name: string): string {
   return ENTITIES[name] ?? whole;
 }
 
+function withoutClosedTags(text: string): string {
+  return text.replace(/<[^>]*(>|$)/g, (whole: string, close: string): string =>
+    close === "" ? whole : "",
+  );
+}
+
 export function htmlText(html: string): string {
-  return html
-    .replace(/<(head|style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<br\b[^>]*>|<\/(p|div|tr|li|h[1-6])\s*>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
+  const unmarked: string = html
+    .slice(0, MAX_HTML_CHARS)
+    .replace(/<(head|style|script)\b[^<>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, "")
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .replace(/<br\b[^<>]*>|<\/(p|div|tr|li|h[1-6])\s*>/gi, "\n");
+  return withoutClosedTags(unmarked)
     .replace(/&(#[0-9]+|#[xX][0-9A-Fa-f]+|[a-z]+);/g, entityText)
     .replace(/[^\S\n]+/g, " ")
     .replace(/ ?\n ?/g, "\n")
@@ -68,5 +77,8 @@ export function htmlText(html: string): string {
 }
 
 export function addresses(header: string): string[] {
-  return header.match(/[^\s<>,;"()]+@[^\s<>,;"()]+/g) ?? [];
+  return header
+    .slice(0, MAX_HEADER_CHARS)
+    .split(/[\s<>,;"()]+/)
+    .filter((word) => /.@./.test(word));
 }

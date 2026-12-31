@@ -24,7 +24,7 @@ import {
 } from "./model.ts";
 import type { Notes } from "./notes.ts";
 import { type FactRecord, factRecordOf, numberAt, textAt } from "./rows.ts";
-import { scrubError } from "./scrub.ts";
+import { isEveryOrderQuoted, scrubError } from "./scrub.ts";
 import { ftsQueryOf } from "./search_index.ts";
 
 const RECALL_MAX_FACTS: number = 20;
@@ -109,15 +109,34 @@ function assertEvidenceFor(source: FactSource, targets: ReadonlyMap<string, numb
   }
 }
 
+const MIN_QUOTED_WORDS: number = 3;
+const MIN_LINE_WORDS: number = 2;
+
+const wordsOf = (text: string): string[] => casefold(text).match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+
 function assertQuoted(who: Caller, quote: string): void {
   if (quote.trim() === "") {
     throw new InvalidValueError("said needs quote: the human's exact words");
   }
-  const heard: string = casefold(oneLine(who.humanWords ? who.humanWords() : ""));
-  if (!heard.includes(casefold(oneLine(quote)))) {
+  const quoted: string = wordsOf(quote).join(" ");
+  if (quoted === "") {
+    throw new InvalidValueError("said needs a quote with words in it: the human's exact words");
+  }
+  const written: string = who.humanWords ? who.humanWords() : "";
+  if (!` ${wordsOf(written).join(" ")} `.includes(` ${quoted} `)) {
     throw new InvalidValueError(
       "that quote is not in what the human wrote here; " +
         "use source inferred, or quote them exactly",
+    );
+  }
+  const words: number = quoted.split(" ").length;
+  const isWholeLine: boolean = written
+    .split("\n")
+    .some((line) => wordsOf(line).join(" ") === quoted);
+  if (words < MIN_QUOTED_WORDS && !(isWholeLine && words >= MIN_LINE_WORDS)) {
+    throw new InvalidValueError(
+      `said needs a quote of at least ${MIN_QUOTED_WORDS} words the human wrote, or a whole line of theirs with ${MIN_LINE_WORDS}; ` +
+        "use source inferred for less",
     );
   }
 }
@@ -274,7 +293,8 @@ export class AgentMemory {
 
   private assertScrubbed(text: string, claim: FactClaim): void {
     const secrets: Readonly<Record<string, string>> = this.secrets();
-    const allowOrderPhrases: boolean = claim.source === "said";
+    const allowOrderPhrases: boolean =
+      claim.source === "said" && isEveryOrderQuoted(text, claim.quote ?? "");
     const fields: { field: string; value: string }[] = [
       { field: "text", value: text },
       { field: "quote", value: claim.quote ?? "" },

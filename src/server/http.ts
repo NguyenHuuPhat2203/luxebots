@@ -54,6 +54,18 @@ function netloc(url: string): string {
   return /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?\/\/([^/?#]*)/.exec(url)?.[1] ?? "";
 }
 
+const PRIVATE_ANSWER_HEADERS: Readonly<Record<string, string>> = {
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+};
+
+const UNFRAMED_HEADERS: Readonly<Record<string, string>> = {
+  "content-security-policy": "frame-ancestors 'none'",
+  "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+};
+
 export function sendJson(
   response: ServerResponse,
   body: unknown,
@@ -62,6 +74,7 @@ export function sendJson(
 ): void {
   const data: Buffer = Buffer.from(JSON.stringify(body));
   response.writeHead(status, {
+    ...PRIVATE_ANSWER_HEADERS,
     "content-type": "application/json",
     "content-length": data.length,
     ...headers,
@@ -75,7 +88,11 @@ export function sendPlain(
   body: string,
   headers: Json = {},
 ): void {
-  response.writeHead(status, { "content-type": "text/plain; charset=utf-8", ...headers });
+  response.writeHead(status, {
+    ...PRIVATE_ANSWER_HEADERS,
+    "content-type": "text/plain; charset=utf-8",
+    ...headers,
+  });
   response.end(body);
 }
 
@@ -83,6 +100,19 @@ const READ_METHODS: readonly string[] = ["GET", "HEAD", "OPTIONS"];
 
 export function isReadMethod(method: string): boolean {
   return READ_METHODS.includes(method);
+}
+
+const GUARDED_PATH: RegExp = /^\/(?:api|v1)\//;
+const FOREIGN_FETCH_SITES: readonly string[] = ["cross-site", "same-site"];
+
+function pathOf(url: string): string {
+  const queryStart: number = url.indexOf("?");
+  return decodedOrAsSent(queryStart < 0 ? url : url.slice(0, queryStart));
+}
+
+function isCausedByAnotherSite(request: IncomingMessage): boolean {
+  const site: string = String(request.headers["sec-fetch-site"] ?? "");
+  return FOREIGN_FETCH_SITES.includes(site) && GUARDED_PATH.test(pathOf(request.url ?? "/"));
 }
 
 function isCrossOrigin(request: IncomingMessage): boolean {
@@ -93,7 +123,7 @@ function isCrossOrigin(request: IncomingMessage): boolean {
 
 export function SameOrigin(next: Handler): Handler {
   return (request: IncomingMessage, response: ServerResponse): void | Promise<void> => {
-    if (isCrossOrigin(request)) {
+    if (isCausedByAnotherSite(request) || isCrossOrigin(request)) {
       return sendJson(response, { error: "cross-origin request refused" }, 403);
     }
     return next(request, response);
@@ -131,6 +161,17 @@ function sentKey(request: Req): string {
   return bearer.trim() || request.cookie(COOKIE);
 }
 
+const keyChecks: WeakMap<ServerResponse, () => boolean> = new WeakMap();
+
+function isStillAllowed(response: ServerResponse): boolean {
+  try {
+    return keyChecks.get(response)?.() ?? true;
+  } catch (error) {
+    console.error(error);
+    return false;
+  }
+}
+
 export function authed(users: Users | null, routes: readonly HttpRoute[]): HttpRoute[] {
   const guard =
     (handler: RouteHandler): RouteHandler =>
@@ -138,6 +179,10 @@ export function authed(users: Users | null, routes: readonly HttpRoute[]): HttpR
       const user: User | null = users ? users.userOfKey(sentKey(request)) : LOCAL_USER;
       if (user === null) return sendJson(response, { error: "luxebots: unknown key" }, 401);
       request.user = user;
+      if (users) {
+        const key: string = sentKey(request);
+        keyChecks.set(response, () => users.userOfKey(key)?.name === user.name);
+      }
       return handler(request, response);
     };
   return routes.map(
@@ -172,6 +217,7 @@ function sendFailure(response: ServerResponse, error: unknown): void {
 
 export function router(routes: readonly HttpRoute[]): Handler {
   return async (raw: IncomingMessage, response: ServerResponse): Promise<void> => {
+    for (const [name, value] of Object.entries(UNFRAMED_HEADERS)) response.setHeader(name, value);
     try {
       await dispatch(routes, new Req(raw), response);
     } catch (error) {
@@ -221,7 +267,7 @@ export class Req {
     this.method = raw.method ?? "GET";
     const url: string = raw.url ?? "/";
     const queryStart: number = url.indexOf("?");
-    this.path = decodedOrAsSent(queryStart < 0 ? url : url.slice(0, queryStart));
+    this.path = pathOf(url);
     this.query = new URLSearchParams(queryStart < 0 ? "" : url.slice(queryStart + 1));
   }
 
@@ -310,8 +356,14 @@ export function sendFile(
   headers: Record<string, string> = {},
 ): void {
   const size: number = statSync(file).size;
+  const policy: string = [headers["content-security-policy"], "frame-ancestors 'self'"]
+    .filter(Boolean)
+    .join("; ");
   response.writeHead(200, {
     ...headers,
+    "content-security-policy": policy,
+    "x-frame-options": "SAMEORIGIN",
+    "x-content-type-options": "nosniff",
     "content-type": CONTENT_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream",
     "content-length": size,
   });
@@ -339,10 +391,10 @@ export async function sse(
     "x-accel-buffering": "no",
   });
   response.flushHeaders();
-  const ping: NodeJS.Timeout = setInterval(
-    () => response.write(`: ping${separator}${separator}`),
-    SSE_PING_MS,
-  );
+  const ping: NodeJS.Timeout = setInterval(() => {
+    if (isStillAllowed(response)) response.write(`: ping${separator}${separator}`);
+    else response.destroy();
+  }, SSE_PING_MS);
   ping.unref();
   try {
     for await (const data of generate(gone.signal)) {

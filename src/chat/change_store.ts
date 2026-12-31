@@ -52,6 +52,7 @@ export class ChangeStore {
 
   constructor(databaseFile: string) {
     this.database = new DatabaseSync(databaseFile);
+    this.database.exec("PRAGMA secure_delete = ON");
     this.createTable();
     this.selectAll = this.database.prepare("SELECT * FROM changes ORDER BY id");
     this.selectOpen = this.database.prepare(

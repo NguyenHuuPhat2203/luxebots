@@ -79,6 +79,9 @@ class EditorConversation {
   }
 }
 
+const conversationKey = (project: Project, chat: string): string =>
+  `${project.user}\u0000${project.repo}\u0000${chat}`;
+
 interface TurnStart {
   project: Project;
   chat: string;
@@ -156,8 +159,16 @@ export class EditorEndpoint {
     return new Toolkit(kit.functions, kit.replacements, { readonly: kit.lendsNoWriters, note });
   }
 
-  toolkitOf(chat: string): Toolkit | null {
-    const conversation: EditorConversation | undefined = this.conversations.get(chat);
+  toolkitOf(chat: string, owner?: Project): Toolkit | null {
+    const holders: Project[] = owner
+      ? [owner]
+      : this.host.projects
+          .builtProjects()
+          .filter((project: Project): boolean => project.links.featuresOf(chat).length > 0);
+    if (holders.length > 1) return NO_TOOLS;
+    const conversation: EditorConversation | undefined = holders[0]
+      ? this.conversations.get(conversationKey(holders[0], chat))
+      : undefined;
     return conversation ? this.lend(conversation, conversation.offered) : this.host.nothing;
   }
 
@@ -192,7 +203,7 @@ export class EditorEndpoint {
 
   private async decide({ turn, ask, verb, picked }: SlipDecision): Promise<void> {
     const output: SpecData | null = picked && !ask.rejecting ? answered(ask, picked) : null;
-    const kit: Toolkit | null = this.toolkitOf(turn.chat);
+    const kit: Toolkit | null = this.toolkitOf(turn.chat, turn.project);
     const done = await answer(turn.project, ask.channel, ask.key, {
       ...answerOf(verb),
       reason: picked?.why ?? "",
@@ -339,10 +350,11 @@ export class EditorEndpoint {
     project: Project,
     completion: Completion,
   ): EditorConversation {
+    const key: string = conversationKey(project, chat);
     const conversation: EditorConversation =
-      this.conversations.get(chat) ?? new EditorConversation();
-    this.conversations.delete(chat);
-    this.conversations.set(chat, conversation);
+      this.conversations.get(key) ?? new EditorConversation();
+    this.conversations.delete(key);
+    this.conversations.set(key, conversation);
     dropOldest(this.conversations);
     if (completion.tools.length > 0) {
       const note: string = this.host.projects.remote
@@ -408,7 +420,7 @@ export class EditorEndpoint {
     if (said === null) return;
     const project: Project = this.projectFor(completion);
     const chat: string = chatId(completion.messages, project.repo);
-    const isFirstSeen: boolean = !this.conversations.has(chat);
+    const isFirstSeen: boolean = !this.conversations.has(conversationKey(project, chat));
     const conversation: EditorConversation = this.conversationOf(chat, project, completion);
     const kit: Toolkit | null = completion.isStreamed
       ? this.lend(conversation, completion.tools)

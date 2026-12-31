@@ -15,6 +15,7 @@ interface PickerOption {
 interface PickerQuestion {
   header: string;
   question: string;
+  message?: string;
   options?: PickerOption[];
   allowFreeformInput?: boolean;
 }
@@ -61,6 +62,18 @@ const PICKER_WORDING: Record<SlipKind, SlipWording> = {
   },
 };
 
+function fitted(question: string): string {
+  if (question.length <= PICKER_QUESTION_MAX_CHARS) return question;
+  const note = `… [the rest is hidden here: ${question.length} characters in all]`;
+  return `${question.slice(0, PICKER_QUESTION_MAX_CHARS - note.length)}${note}`;
+}
+
+function wholeCall(ask: SlipMessage): string {
+  const runs: number[] = (ask.text.match(/`+/g) ?? []).map((run: string): number => run.length);
+  const fence: string = "`".repeat(Math.max(2, ...runs) + 1);
+  return `${fence}\n${ask.text}\n${fence}`;
+}
+
 function isSpecData(data: unknown): data is SpecData {
   return isRecord(data) && (data.questions === undefined || Array.isArray(data.questions));
 }
@@ -91,7 +104,7 @@ function openQuestions(ask: SlipMessage): PickerQuestion[] {
   return questions.map(
     (open, index: number): PickerQuestion => ({
       header: openQuestionHeader(ask, index),
-      question: open.question.slice(0, PICKER_QUESTION_MAX_CHARS),
+      question: fitted(open.question),
       options: open.options.map(
         (label: string, position: number): PickerOption =>
           position === open.recommended ? { label, recommended: true } : { label },
@@ -104,12 +117,15 @@ function openQuestions(ask: SlipMessage): PickerQuestion[] {
 export function slipQuestion(ask: SlipMessage): PickerArguments {
   const wording: SlipWording = PICKER_WORDING[ask.kind];
   if (ask.rejecting) {
-    const question: string = wording.rejectQuestion(ask).slice(0, PICKER_QUESTION_MAX_CHARS);
+    const question: string = fitted(wording.rejectQuestion(ask));
     return { questions: [{ header: rejectHeader(ask), question }] };
   }
+  const asked: string = wording.question(ask);
   const decision: PickerQuestion = {
     header: headerOf(ask),
-    question: wording.question(ask).slice(0, PICKER_QUESTION_MAX_CHARS),
+    question: fitted(asked),
+    ...(ask.kind === "tool" &&
+      asked.length > PICKER_QUESTION_MAX_CHARS && { message: wholeCall(ask) }),
     options: verbs(ask).map((verb: Verb): PickerOption => ({ label: labelOf(verb, ask) })),
     allowFreeformInput: false,
   };

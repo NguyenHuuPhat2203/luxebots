@@ -113,7 +113,11 @@ async function alwaysAskPutsWritesAndCommandsToTheHumanAndLetsReadsRun(): Promis
   freshHome();
   const { project, brain, turn } = env("always-ask");
   const done = await turn([READ, EDIT, BASH, AGENT]);
-  assert.deepEqual(waiting(project), ["Edit a.txt", "Bash npm test", "Agent review it"]);
+  assert.deepEqual(waiting(project), [
+    "Edit a.txt",
+    "Bash npm test",
+    "Agent description: review it\nsubagent_type: review",
+  ]);
   for (const { key } of tools(project)) {
     assert.ok("note" in (await answer(project, CHAT, key, { approved: true })));
   }
@@ -127,7 +131,10 @@ async function writeAsksOnlyForCommandsAndSubagents(): Promise<void> {
   freshHome();
   const { project, brain, turn } = env("exec");
   const done = await turn([READ, EDIT, BASH, AGENT]);
-  assert.deepEqual(waiting(project), ["Bash npm test", "Agent review it"]);
+  assert.deepEqual(waiting(project), [
+    "Bash npm test",
+    "Agent description: review it\nsubagent_type: review",
+  ]);
   for (const { key } of tools(project)) await answer(project, CHAT, key, { approved: true });
   await done.promise;
   assert.deepEqual(brain.told, [null, null, null, null]);

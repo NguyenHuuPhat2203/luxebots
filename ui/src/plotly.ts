@@ -1,5 +1,5 @@
 import { request } from "./api.ts";
-import { type ChartSpec, layoutWith, type Pin } from "./chart.ts";
+import { type ChartSpec, layoutWith, type Pin, tracesOf } from "./chart.ts";
 
 type PlotlyFigure = { data: ChartSpec["data"]; layout: Record<string, unknown> };
 
@@ -76,7 +76,7 @@ export async function pictureOf(
   const plotlyLibrary = await plotly();
   const { layout = {} } = spec;
   const figure: PlotlyFigure = {
-    data: structuredClone(spec.data),
+    data: structuredClone(tracesOf(spec)),
     layout: layoutWith(spec, pins),
   };
   return plotlyLibrary.toImage(figure, {

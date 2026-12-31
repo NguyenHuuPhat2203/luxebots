@@ -3,6 +3,7 @@ import {
   areaOf,
   type ChartSpec,
   layoutWith,
+  tracesOf,
   type Picked,
   type Pin,
   pointOf,
@@ -127,7 +128,7 @@ export async function drawChart({
   const library = await plotly();
   if (!isLive()) return;
   const isFirst = element.on === undefined;
-  const traces = drawing.spec.data.map((trace) => ({ ...trace }));
+  const traces = tracesOf(drawing.spec);
   await library.react(element, traces, chartLayout(drawing), {
     displayModeBar: false,
     displaylogo: false,

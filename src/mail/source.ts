@@ -3,6 +3,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { cleartextRefusal } from "../core/mcp.ts";
 import { Slots, withTimeout } from "../std/aio.ts";
 import { comparePaths } from "../std/text.ts";
 import type { Json } from "../std/values.ts";
@@ -429,10 +430,7 @@ function gmailSender(header: string): string {
   if (name.length > 1 && name.startsWith('"') && name.endsWith('"')) {
     name = name.slice(1, -1).replace(/\\(.)/g, "$1");
   }
-  const address: string = from
-    .slice(open + 1)
-    .replace(/>.*$/, "")
-    .trim();
+  const address: string = (from.slice(open + 1).split(">", 1)[0] ?? "").trim();
   return senderText(name, address);
 }
 
@@ -607,7 +605,10 @@ function mcpTransport(config: McpServer): StdioClientTransport | StreamableHTTPC
       env: config.env,
     });
   }
-  return new StreamableHTTPClientTransport(new URL(config.url ?? ""), {
+  const address: URL = new URL(config.url ?? "");
+  const refusal: string | null = cleartextRefusal(address);
+  if (refusal !== null) throw new InboxError(refusal);
+  return new StreamableHTTPClientTransport(address, {
     requestInit: { headers: config.headers },
   });
 }

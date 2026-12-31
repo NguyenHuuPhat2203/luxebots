@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
-import { type BrainResult, newBrainResult } from "../src/core/domain.ts";
+import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
 import { BRIEF_HEAD, Caller, Memory, NOTHING_RECALLED, PENDING_HEAD } from "../src/memory/index.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
@@ -272,4 +272,25 @@ test("test_the_lobby_developer_can_remember_and_is_told_what_is_known", async ()
   const names = new Set(dev.access.functions.map((f) => f.name));
   for (const name of ["recall", "remember", "forget"]) assert.ok(names.has(name), name);
   assert.ok(dev.instruction.includes("PDF export uses wkhtmltopdf"));
+});
+
+test("test_the_words_of_an_issue_are_not_the_humans_words_for_a_fact", async () => {
+  const request: string = "the cache must be cleared before every deploy";
+  const answers: string[] = [];
+  class Remembering extends FakeBrain {
+    override async run(asked: BrainRequest): Promise<BrainResult> {
+      const remember = asked.access.functions.find((tool) => tool.name === "remember");
+      if (remember && answers.length === 0) {
+        const claim = { text: request, kind: "project", about: ["deploy"], source: "said" };
+        answers.push(await remember.handler({ ...claim, quote: request }));
+      }
+      return super.run(asked);
+    }
+  }
+  const brain = new Remembering(...results(SPEC, ONE_TASK, CHANGE, PASS, PASS));
+  const { orch } = flow(temporaryFolder(), brain);
+  const issue = { provider: "github" as const, number: 4, url: "https://github.com/a/b/issues/4" };
+  await orch.handle(newEvent("F9", EventKind.REQUESTED, { request, bypass: true, issue }));
+  await orch.waitIdle();
+  assert.match(answers[0] ?? "", /that quote is not in what the human wrote/);
 });

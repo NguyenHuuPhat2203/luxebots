@@ -498,7 +498,7 @@ export class AgentRunner {
     const said = feature.decisions
       .filter((decision) => decision.passedBy === DecisionSource.HUMAN && decision.reason)
       .map((decision) => decision.reason);
-    return [feature.request, ...said].join("\n");
+    return [feature.issue ? "" : feature.request, ...said].join("\n");
   }
 
   private buildAgent(build: AgentBuild): Agent<FlowOutput> {

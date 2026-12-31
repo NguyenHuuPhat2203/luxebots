@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, type Dirent } from "node:fs";
+import { createReadStream, type Dirent, existsSync, readFileSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { isFile, which } from "../std/files.ts";
+import { isFile, relativeTo, resolveReal, which } from "../std/files.ts";
 import { compareCodePoints } from "../std/text.ts";
-import { setBounded } from "./cache.ts";
+import { isSettled, setBounded, stampOf } from "./cache.ts";
 import {
   endingIn,
   NOTEBOOK_EXTENSIONS,
@@ -99,9 +99,251 @@ function gitFailure(error: unknown): string {
     .slice(0, MAX_GIT_ERROR_CHARS)})`;
 }
 
+const KEYS_A_READ_CAN_RUN: readonly RegExp[] = [
+  /^gpg\.(.+\.)?(program|defaultkeycommand)$/,
+  /^filter\./,
+  /^lfs\.(extension|customtransfer)\./,
+];
+const KEYS_ONLY_A_REMOTE_CAN_RUN: readonly RegExp[] = [
+  /^core\.(sshcommand|askpass|gitproxy|alternaterefscommand)$/,
+  /^credential\.(.+\.)?helper$/,
+  /^remote\..+\.uploadpack$/,
+];
+const KEYS_A_WRITE_CAN_RUN_OR_BE_REDIRECTED_BY: readonly RegExp[] = [
+  ...KEYS_A_READ_CAN_RUN,
+  ...KEYS_ONLY_A_REMOTE_CAN_RUN,
+  /^include\.path$/,
+  /^includeif\./,
+  /^extensions\.worktreeconfig$/,
+  /^core\.worktree$/,
+  /^credential\./,
+  /^gc\.recentobjectshook$/,
+  /^https?\.(.+\.)?(proxy|sslverify|sslcainfo|sslcapath|sslcert|sslkey|extraheader|cookiefile|followredirects|curloptresolve)$/,
+  /^remote\..+\.(receivepack|proxy|pushurl)$/,
+  /^url\..+\.(insteadof|pushinsteadof)$/,
+  /^merge\..+\.driver$/,
+  /^lfs\./,
+  /^submodule\..+\.update$/,
+];
+const LAZY_FETCH_KEY = /^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))$/;
+const STANDARD_LFS_FILTER: ReadonlyMap<string, string> = new Map([
+  ["filter.lfs.clean", "git-lfs clean -- %f"],
+  ["filter.lfs.smudge", "git-lfs smudge -- %f"],
+  ["filter.lfs.process", "git-lfs filter-process"],
+  ["filter.lfs.required", "true"],
+]);
+const CONDITIONAL_OR_INCLUDED_KEY = /^include(if)?\./;
+const RUNS_NOTHING_FROM_CONFIG: ReadonlySet<string> = new Set([
+  "branch",
+  "cat-file",
+  "config",
+  "for-each-ref",
+  "ls-files",
+  "remote",
+  "rev-list",
+  "rev-parse",
+  "show-ref",
+  "symbolic-ref",
+]);
+const SUBMODULE_MODE = "160000 ";
+const MAX_CONFIG_VERDICTS = 64;
+
+interface GitFolders {
+  readonly root: string;
+  readonly commonDir: string;
+  readonly gitDir: string;
+  readonly isLinkedWorktree: boolean;
+}
+
+interface ConfigInspection {
+  readonly isWrite: boolean;
+  readonly read: Map<string, string>;
+  isSettledSoFar: boolean;
+}
+
+interface ConfigVerdict {
+  readonly read: ReadonlyMap<string, string>;
+  readonly refusal: string | null;
+}
+
+interface ConfigEntry {
+  readonly name: string;
+  readonly key: string;
+  readonly value: string;
+  readonly isFromWorktreeFile: boolean;
+}
+
+const readVerdicts: Map<string, ConfigVerdict> = new Map();
+
+function gitDirIn(folder: string): string | null {
+  const dotGit = path.join(folder, ".git");
+  const stats = statSync(dotGit, { throwIfNoEntry: false });
+  if (stats === undefined) return null;
+  if (stats.isDirectory()) return dotGit;
+  const named = /^gitdir: (.+?)\r?$/m.exec(readFileSync(dotGit, "utf-8"))?.[1];
+  return named === undefined ? null : path.resolve(folder, named);
+}
+
+function gitFoldersOf(folder: string): GitFolders | null {
+  for (let root = path.resolve(folder); ; root = path.dirname(root)) {
+    const gitDir = gitDirIn(root);
+    if (gitDir !== null) {
+      const common = path.join(gitDir, "commondir");
+      const isLinkedWorktree = isFile(common);
+      const commonDir = isLinkedWorktree
+        ? path.resolve(gitDir, readFileSync(common, "utf-8").trim())
+        : gitDir;
+      return { root, commonDir, gitDir, isLinkedWorktree };
+    }
+    if (path.dirname(root) === root) return null;
+  }
+}
+
+function fileState(file: string): { stamp: string; isSettledNow: boolean } {
+  const stats = statSync(file, { throwIfNoEntry: false });
+  if (stats === undefined) return { stamp: "", isSettledNow: true };
+  if (stats.isDirectory()) return { stamp: "folder", isSettledNow: true };
+  return { stamp: stampOf(stats), isSettledNow: isSettled(stats) };
+}
+
+function noteRead(inspection: ConfigInspection, file: string): void {
+  const { stamp, isSettledNow } = fileState(file);
+  inspection.read.set(file, stamp);
+  inspection.isSettledSoFar &&= isSettledNow;
+}
+
+function noteConfigFiles(
+  inspection: ConfigInspection,
+  folder: string,
+  { root, commonDir, gitDir }: GitFolders,
+): void {
+  for (let level = path.resolve(folder); ; level = path.dirname(level)) {
+    noteRead(inspection, path.join(level, ".git"));
+    if (level === root) break;
+  }
+  noteRead(inspection, path.join(gitDir, "commondir"));
+  noteRead(inspection, path.join(commonDir, "config"));
+  noteRead(inspection, path.join(gitDir, "config.worktree"));
+}
+
+async function configEntries(
+  source: readonly string[],
+  folder: string,
+): Promise<ConfigEntry[] | null> {
+  const listed = await gitOutput(["config", ...source, "--includes", "--null", "--list"], folder);
+  if (listed === null) return null;
+  const isFromWorktreeFile = source[0] === "--file";
+  return splitNul(listed).map((entry) => {
+    const [name, ...value] = entry.split("\n");
+    return { name, key: name.toLowerCase(), value: value.join("\n"), isFromWorktreeFile };
+  });
+}
+
+async function repoConfigEntries(
+  folder: string,
+  folders: GitFolders | null,
+): Promise<ConfigEntry[] | null> {
+  const local = await configEntries(["--local"], folder);
+  const worktreeFile = folders === null ? null : path.join(folders.gitDir, "config.worktree");
+  if (local === null || worktreeFile === null || !isFile(worktreeFile)) return local;
+  const own = await configEntries(["--file", worktreeFile], folder);
+  return own === null ? null : [...local, ...own];
+}
+
+function movesTheWorkTree(entry: ConfigEntry, folders: GitFolders | null): boolean {
+  if (entry.key !== "core.worktree") return false;
+  if (folders === null) return true;
+  if (folders.isLinkedWorktree && !entry.isFromWorktreeFile) return false;
+  const named = path.resolve(resolveReal(folders.gitDir), entry.value);
+  return relativeTo(resolveReal(folders.root), resolveReal(named)) !== ".";
+}
+
+function riskyNames(
+  entries: readonly ConfigEntry[],
+  folders: GitFolders | null,
+  isWrite: boolean,
+): string[] {
+  const reachesARemoteByItself = entries.some(({ key }) => LAZY_FETCH_KEY.test(key));
+  let patterns = KEYS_A_READ_CAN_RUN;
+  if (isWrite) patterns = KEYS_A_WRITE_CAN_RUN_OR_BE_REDIRECTED_BY;
+  else if (reachesARemoteByItself) patterns = [...patterns, ...KEYS_ONLY_A_REMOTE_CAN_RUN];
+  const risky = entries.filter((entry) => {
+    if (movesTheWorkTree(entry, folders)) return true;
+    if (!isWrite && STANDARD_LFS_FILTER.get(entry.key) === entry.value) return false;
+    return patterns.some((pattern) => pattern.test(entry.key));
+  });
+  return [...new Set(risky.map(({ name }) => name))];
+}
+
+async function refusalForFolder(
+  folder: string,
+  inspection: ConfigInspection,
+): Promise<string | null> {
+  const folders = gitFoldersOf(folder);
+  if (folders !== null) noteConfigFiles(inspection, folder, folders);
+  const entries = await repoConfigEntries(folder, folders);
+  if (entries === null) {
+    return folders === null ? null : `cannot read the repo's git config in ${folder}`;
+  }
+  if (entries.some(({ key }) => CONDITIONAL_OR_INCLUDED_KEY.test(key))) {
+    inspection.isSettledSoFar = false;
+  }
+  const risky = riskyNames(entries, folders, inspection.isWrite);
+  if (risky.length > 0) {
+    return `the repo's own git config (.git/config) sets ${risky.join(", ")}: git would run a program, work in another folder or send a request elsewhere for it, so luxebots runs no git here. Move it to your global git config, or remove it`;
+  }
+  return folders === null ? null : refusalForSubmodules(folders, inspection);
+}
+
+async function refusalForSubmodules(
+  { root, gitDir }: GitFolders,
+  inspection: ConfigInspection,
+): Promise<string | null> {
+  noteRead(inspection, path.join(gitDir, "index"));
+  const staged = await gitOutput(["ls-files", "-s", "-z"], root);
+  if (staged === null) return `cannot read the repo's submodules in ${root}`;
+  for (const entry of splitNul(staged)) {
+    if (!entry.startsWith(SUBMODULE_MODE)) continue;
+    const submodule = path.join(root, entry.slice(entry.indexOf("\t") + 1));
+    noteRead(inspection, path.join(submodule, ".git"));
+    if (!existsSync(path.join(submodule, ".git"))) continue;
+    const nested: ConfigInspection = { ...inspection, isWrite: false };
+    const refusal = await refusalForFolder(submodule, nested);
+    inspection.isSettledSoFar &&= nested.isSettledSoFar;
+    if (refusal !== null) return refusal;
+  }
+  return null;
+}
+
+export function writeConfigRefusal(folder: string): Promise<string | null> {
+  return refusalForFolder(folder, { isWrite: true, read: new Map(), isSettledSoFar: true });
+}
+
+export async function repoConfigRefusal(folder: string): Promise<string | null> {
+  const key = path.resolve(folder);
+  const known = readVerdicts.get(key);
+  if (known && [...known.read].every(([file, stamp]) => fileState(file).stamp === stamp)) {
+    return known.refusal;
+  }
+  const inspection: ConfigInspection = { isWrite: false, read: new Map(), isSettledSoFar: true };
+  const refusal = await refusalForFolder(key, inspection);
+  if (inspection.isSettledSoFar && inspection.read.size > 0) {
+    const value = { read: inspection.read, refusal };
+    setBounded(readVerdicts, { key, value }, MAX_CONFIG_VERDICTS);
+  }
+  return refusal;
+}
+
+export function configRefusalFor(command: string, folder: string): Promise<string | null> | null {
+  return RUNS_NOTHING_FROM_CONFIG.has(command) ? null : repoConfigRefusal(folder);
+}
+
 export async function gitRead(args: readonly string[], cwd: string): Promise<GitResult> {
   const executable = gitExecutable();
   if (executable === null) return { why: "(git is not installed)" };
+  const command = args.find((argument) => !argument.startsWith("-")) ?? "";
+  const refusal = await configRefusalFor(command, cwd);
+  if (refusal !== null) return { why: `(git: ${refusal})` };
   try {
     const { stdout } = await execFileAsync(executable, [...SAFE_GIT_FLAGS, "-C", cwd, ...args], {
       encoding: "buffer",

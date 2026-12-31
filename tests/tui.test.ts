@@ -925,6 +925,10 @@ test("test_a_paste_a_history_tab_completion_the_keys_and_model_commands_and_expo
       const page = readFileSync(path.join(terminal.server.repo, files[0]), "utf-8");
       assert.ok(page.includes("write to [email-1]"));
       assert.ok(!page.includes("jane@corp.io"));
+      writeFileSync(path.join(terminal.server.repo, files[0]), "mine", "utf-8");
+      await terminal.say("/export html");
+      await terminal.until("the refusal", () => terminal.screen().includes("EEXIST"));
+      assert.equal(readFileSync(path.join(terminal.server.repo, files[0]), "utf-8"), "mine");
       await terminal.say("/export pdf");
       await terminal.until("the usage", () =>
         terminal.screen().includes("usage: /export [md|html] [--raw]"),

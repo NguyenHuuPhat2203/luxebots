@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChannelMessage, SlipMessage } from "../src/core/wire.ts";
-import { pickedVerb } from "../src/server/editor/picker.ts";
-import { answerOf, ChatTranscriber, labelOf, slipText } from "../src/server/lines.ts";
+import { pickedVerb, slipQuestion } from "../src/server/editor/picker.ts";
+import { answerOf, ChatTranscriber, labelOf, slipText, verbs } from "../src/server/lines.ts";
 
 const ask = (fid: string, gate = "spec"): SlipMessage => ({
   type: "ask",
@@ -173,4 +173,18 @@ test("test_a_fork_title_and_a_notice_are_italic_lines_a_list_stays_markdown_and_
   ] as const) {
     assert.deepEqual(answerOf(verb), want, verb);
   }
+});
+
+test("test_a_call_allowed_once_only_is_offered_no_grant_for_the_chat_in_any_window", () => {
+  const once: SlipMessage = {
+    ...TOOL,
+    data: { tool: "Bash", tier: "exec", detail: "d", once: true },
+  };
+  assert.deepEqual(verbs(once), ["approve", "deny"]);
+  assert.equal(pickedVerb(once, "Approve Bash for this chat"), null);
+  assert.deepEqual(
+    slipQuestion(once).questions[0].options?.map((option) => option.label),
+    ["Approve", "Deny"],
+  );
+  assert.ok(slipText(once).includes("npm test") || slipText(once).includes("Allow Bash"));
 });

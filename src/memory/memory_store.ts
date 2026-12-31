@@ -48,7 +48,9 @@ export class MemoryStore {
     this.now = now;
     this.isNewFile = file === ":memory:" || !existsSync(file);
     this.database = new DatabaseSync(file);
-    this.database.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
+    this.database.exec(
+      "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON",
+    );
     const hasSearchRefs: boolean =
       this.get("SELECT 1 FROM sqlite_master WHERE name = 'search_ref'") !== undefined;
     this.database.exec(SCHEMA);
