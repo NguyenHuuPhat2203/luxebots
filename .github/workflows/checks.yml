@@ -11,7 +11,7 @@ concurrency:
 jobs:
   checks:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -26,4 +26,4 @@ jobs:
       - run: npm run standards
       - run: npm run build
         working-directory: ui
-      - run: node --test --test-force-exit --test-concurrency=3 --test-timeout=300000 --import ./tests/support/setup.ts "tests/**/*.test.ts"
+      - run: node --test --test-concurrency=3 --test-timeout=300000 --import ./tests/support/setup.ts "tests/**/*.test.ts"
