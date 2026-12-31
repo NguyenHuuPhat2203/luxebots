@@ -295,7 +295,7 @@ Desktop app, in `desktop/` (after `npm install` there; Biome is the root's):
 
 ## Rules
 
-- No third-party package beyond those in `package.json`, `ui/package.json` and `desktop/package.json`. Ask the human before installing anything; never `npm install -g`, `npm link` or `npx` an unknown package. A refused package freezes the part that needed it.
+- No third-party package beyond those in `package.json`, `ui/package.json` and `desktop/package.json`. Ask the human before installing anything; never `npm install -g`, `npm link` or `npx` an unknown package. A refused package freezes the part that needed it. Only npm packages are added or removed: no Docker and no other program on the machine without the human's word.
 - Never restart a running luxebots or hrstcrew server without asking the human: it breaks their VS Code chats.
 - Harness state lives in `.luxebots/` (git-ignored). Never delete `.luxebots/claude`, never run `/login` or `/logout`, never touch the host `~/.claude` or hrstcrew's `.hrstcrew/`.
 - Agents never commit; the human does. Commit message: one line `type(scope): message`.
@@ -305,6 +305,9 @@ Desktop app, in `desktop/` (after `npm install` there; Biome is the root's):
 - No comment in any file: what a comment would say goes into a name, a type, an assertion, a test or `docs/architecture/`.
 - A name says what the thing is: no one- or two-letter names, no abbreviations.
 - Every function declares the types of its parameters and of what it returns.
+- A function takes as few parameters as it needs and shows what goes in and what comes out: more than three, or two of the same type, become one named options object, and it returns named fields, never a positional tuple.
+- The patterns in use, the four OOP principles and SOLID are applied as `docs/standards.md` sections 2 and 3 write them; a pattern already in use is reused before a new one is thought of.
+- Never slower than before: `tests/support/bench.ts` is run before and after a change to a hot path, and a slower number is not merged.
 - Own data fields are camelCase in code, on the wire and on disk; outside parties' payloads keep their owners' names; SQL columns and `checks.toml` keys stay snake_case.
 - A lint rule is never silenced at a line. The full text of these rules is in `docs/standards.md`.
 - Tests use `FakeBrain` and never the network.

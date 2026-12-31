@@ -24,7 +24,7 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 
 - [tool] `.github/workflows/checks.yml` runs `check`, `lint`, `standards`, the page's build and the tests on every pull request and every push to `main`.
 - [rule] Node 24 runs the TypeScript directly; the server has no build step.
-- [rule] No package beyond those in `package.json`, `ui/package.json` and `desktop/package.json`. Ask the repo's owner before adding one.
+- [rule] No package beyond those in `package.json`, `ui/package.json` and `desktop/package.json`. Ask the repo's owner before adding one. Only npm packages are added or removed: no Docker and no other program installed on the machine without the owner's word.
 - [rule] Never restart a running luxebots server without asking; never touch `.luxebots/claude` or `~/.claude`.
 
 ## 2. Architecture
