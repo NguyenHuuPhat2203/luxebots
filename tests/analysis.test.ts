@@ -14,8 +14,26 @@ import {
 } from "../src/core/domain.ts";
 import type { ChangeBody, ChatListing } from "../src/core/wire.ts";
 import { fork } from "../src/server/project.ts";
-import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
+import {
+  eventually,
+  freshHome,
+  personalApp,
+  startServer,
+  temporaryFolder,
+} from "./support/helpers.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
+
+async function writeOnceFree(file: string, text: string): Promise<void> {
+  await eventually(`${file}: still held open by a reader`, (): boolean => {
+    try {
+      writeFileSync(file, text);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "EBUSY") return false;
+      throw error;
+    }
+  });
+}
 
 class Seen extends ScriptedWriter {
   readonly runs: BrainRequest[] = [];
@@ -136,7 +154,7 @@ test("test_a_script_that_writes_over_a_data_file_is_seen_at_once_and_the_file_ca
       assert.deepEqual(await change(), null, "nothing is left of it, and no slip");
       assert.equal(project.changes.slipKeyOf(CHAT), null);
 
-      writeFileSync(repoFile("data/sales.csv"), "a\n5\n");
+      await writeOnceFree(repoFile("data/sales.csv"), "a\n5\n");
       brain.shells = [
         { run: () => command(repoFile("data/out.csv"), "o\n3\n") },
         { background: true, later: () => command(repoFile("data/sales.csv"), "a\n0\n") },

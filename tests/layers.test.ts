@@ -159,11 +159,11 @@ function importedModules(file: string, source: string): Set<string> {
   return found;
 }
 
-function typeScriptFiles(folder: string): string[] {
+function typeScriptFiles(folder: string, endings: readonly string[] = [".ts"]): string[] {
   return readdirSync(folder, { withFileTypes: true }).flatMap((entry): string[] => {
     const entryPath: string = path.join(folder, entry.name);
-    if (entry.isDirectory()) return typeScriptFiles(entryPath);
-    return entry.name.endsWith(".ts") ? [entryPath] : [];
+    if (entry.isDirectory()) return typeScriptFiles(entryPath, endings);
+    return endings.some((ending) => entry.name.endsWith(ending)) ? [entryPath] : [];
   });
 }
 
@@ -188,6 +188,24 @@ test("test_an_inner_layer_never_imports_an_outer_one", () => {
     brokenImports(path.relative(SRC, file).split(path.sep).join("/"), readFileSync(file, "utf8")),
   );
   assert.ok(broken.length === 0, broken.join("\n"));
+});
+
+test("test_the_page_shares_only_the_wire_types_with_the_server_and_those_import_nothing", () => {
+  const page: string = path.resolve(import.meta.dirname, "..", "ui", "src");
+  const strays: string[] = typeScriptFiles(page, [".ts", ".tsx"]).flatMap((file) =>
+    [...importedModules(file, readFileSync(file, "utf8"))]
+      .filter((name) => name !== "core/wire")
+      .map(
+        (name) =>
+          `ui/src/${path.relative(page, file).split(path.sep).join("/")} imports ${name}: the page is built without the server's packages, so what both share goes into core/wire.ts`,
+      ),
+  );
+  assert.deepEqual(strays, []);
+  const wire: string = readFileSync(path.join(SRC, "core", "wire.ts"), "utf8");
+  assert.deepEqual(
+    [...wire.matchAll(IMPORT)].map((match) => match[0]),
+    [],
+  );
 });
 
 test("test_cli_ts_is_in_the_ui_layer_it_may_import_ui_and_every_inner_layer_and_inner_modules_may_not_import_it", () => {

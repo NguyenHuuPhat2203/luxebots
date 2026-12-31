@@ -44,6 +44,16 @@ interface CopyRecord {
   clash: string[];
   mixed: string[];
   at?: number;
+  askedId?: number;
+}
+
+type AskedMessage = { text: string; at?: number; id?: number };
+
+function askedAfterCommit(record: CopyRecord): (message: AskedMessage) => boolean {
+  const lastId: number | undefined = record.askedId;
+  return lastId === undefined
+    ? (message: AskedMessage): boolean => (message.at ?? 0) > (record.at ?? 0)
+    : (message: AskedMessage): boolean => (message.id ?? 0) > lastId;
 }
 
 export interface CopiesDependencies {
@@ -52,7 +62,7 @@ export interface CopiesDependencies {
   git: Pick<GitConfig, "resolve"> | null;
   trust: Pick<Trust, "refusal">;
   title: (chat: string) => string;
-  asked: (chat: string) => { text: string; at?: number }[];
+  asked: (chat: string) => AskedMessage[];
   notify: (chat: string, text: string) => Promise<void>;
 }
 
@@ -384,13 +394,12 @@ export class Copies {
     }
     if ((await commitAll({ ...paths, message: this.commitMessage(chat, record) })) === null) return;
     record.at = unixNow();
+    record.askedId = this.dependencies.asked(chat).at(-1)?.id ?? record.askedId;
     this.save();
   }
 
   private commitMessage(chat: string, record: CopyRecord): string {
-    const next = this.dependencies
-      .asked(chat)
-      .find((message) => (message.at ?? 0) > (record.at ?? 0));
+    const next = this.dependencies.asked(chat).find(askedAfterCommit(record));
     if (next === undefined && record.mixed.length > 0) {
       return "Put together with the project's folder";
     }

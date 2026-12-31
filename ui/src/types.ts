@@ -1,8 +1,9 @@
-import type { Effort, Role } from "../../src/core/domain.ts";
 import type {
   Approval,
   ChannelMessage,
+  Effort,
   MailboxKind,
+  Role,
   StatusBody,
   TraceInput,
 } from "../../src/core/wire.ts";

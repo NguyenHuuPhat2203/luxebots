@@ -215,7 +215,7 @@ async function open(
       }
     },
   };
-  await rig.until("the welcome", () => screen().includes("/quit leaves"));
+  await rig.until("the welcome", () => screen().replaceAll("\n", "").includes("/quit leaves"));
   return rig;
 }
 
