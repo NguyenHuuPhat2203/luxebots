@@ -34,6 +34,18 @@ export type Approval = "yolo" | "exec" | "always-ask";
 
 export type Mode = "one" | "analysis" | "team";
 
+export type SingleAgent =
+  | "software-engineer"
+  | "analyst"
+  | "ai-engineer"
+  | "ui-engineer"
+  | "quality-assurance"
+  | "devops-engineer"
+  | "tech-lead"
+  | "business-analyst";
+
+export type SquadKind = "software" | "research";
+
 export type TurnEnding = "done" | "stopped" | "failed";
 
 export type RunState = "running" | TurnEnding;
