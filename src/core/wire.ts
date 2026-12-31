@@ -422,6 +422,21 @@ export interface TraceInput {
   [other: string]: unknown;
 }
 
+export type ObjectionWeight = "blocks" | "weakens";
+
+export interface Objection {
+  weight: ObjectionWeight;
+  lead: string;
+  text: string;
+}
+
+export interface ChallengeData {
+  card: string;
+  objections: Objection[];
+  checked: string;
+  startedBy: "human" | "app";
+}
+
 export type ChannelMessage =
   | {
       type: "state";
@@ -439,6 +454,8 @@ export type ChannelMessage =
       aside?: true;
       id?: number;
       watchdog?: WatchSeverity;
+      challenge?: ChallengeData;
+      settles?: string;
     }
   | { type: "fork"; channel: string; from: string; title: string; at?: number; id?: number }
   | { type: "reset"; channel: string; id?: number }

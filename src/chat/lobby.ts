@@ -25,6 +25,8 @@ import type { Background } from "../std/background.ts";
 import { errorText } from "../std/errors.ts";
 import type { Analyses } from "./analyses.ts";
 import { type Approvals, isToolKey } from "./approvals.ts";
+import type { Challenges } from "./challenge.ts";
+import { NOT_AN_ANALYSIS } from "./challenge.ts";
 import type { Changes } from "./changes.ts";
 import type { Copies } from "./copies.ts";
 import { DepartmentAnswers } from "./department_answers.ts";
@@ -106,6 +108,7 @@ export interface LobbyOptions {
     | null;
   canvas?: DeveloperTurnDependencies["canvas"];
   analyses?: Pick<Analyses, "has" | "add"> | null;
+  challenges?: Pick<Challenges, "claimAt" | "run" | "around" | "settle"> | null;
   originals?: DeveloperTurnDependencies["originals"];
   copies?: Pick<Copies, "enter" | "where"> | null;
   approvals: DeveloperTurnDependencies["approvals"] &
@@ -291,7 +294,49 @@ export class Lobby {
       );
       return;
     }
-    await this.developer.run({ ...run, task: { ...task, cwd } }, signal);
+    const work = (): Promise<void> =>
+      this.developer.run({ ...run, task: { ...task, cwd } }, signal);
+    const { challenges } = this.options;
+    if (!challenges || !policyOf(run.seat).owns) return work();
+    await challenges.around(work, {
+      chat: task.channel,
+      cwd,
+      model: task.model,
+      effort: task.effort,
+      reviewer: this.developer,
+      signal,
+      hasFailed: () => this.turns.failed(signal),
+    });
+  }
+
+  challenge(chat: string, row: number, pick: ModelPick): string | null {
+    const { challenges, settings } = this.options;
+    if (!challenges) return NOT_AN_ANALYSIS;
+    if (this.running(chat)) return "the agent is still at work in this task: stop it first";
+    const claim = challenges.claimAt(chat, row);
+    if (typeof claim === "string") return claim;
+    const run = runOfRole(settings, String(Role.SOFTWARE_ENGINEER), {
+      model: pick.model === null || pick.model === AUTO ? DEFAULT_MODEL : pick.model,
+      effort: asEffort(pick.effort) ?? DEFAULT_EFFORT,
+    });
+    this.turns.start(chat, (signal) =>
+      challenges.run(claim, {
+        chat,
+        cwd: this.folderOf(chat),
+        ...run,
+        reviewer: this.developer,
+        signal,
+      }),
+    );
+    return null;
+  }
+
+  settleChallenge(
+    chat: string,
+    card: string,
+    choice: "send" | "dismiss",
+  ): { instruction: string } | string {
+    return this.options.challenges?.settle(chat, card, choice) ?? NOT_AN_ANALYSIS;
   }
 
   develop(text: string, options: { chat?: string; kit?: Toolkit | null } = {}): TaskHandle<void> {

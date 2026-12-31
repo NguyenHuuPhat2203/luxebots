@@ -106,6 +106,7 @@ const LAYERS: Set<string>[] = [
   new Set([
     "agents/roster",
     "chat/answer_check",
+    "chat/challenge",
     "chat/chat_search",
     "chat/watchdog",
     "mail/inbox",

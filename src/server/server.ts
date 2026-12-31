@@ -6,6 +6,7 @@ import type { EditorEndpoint } from "./editor/endpoint.ts";
 import { authed, type HttpRoute, OwnHostOnly, type Req, router, SameOrigin } from "./http.ts";
 import type { AppContext } from "./projects.ts";
 import { canvasRoutes } from "./routes/canvas.ts";
+import { challengeRoutes } from "./routes/challenge.ts";
 import { changeRoutes } from "./routes/changes.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { codeRoutes } from "./routes/code.ts";
@@ -85,6 +86,7 @@ function routesOf(context: AppContext, editor: EditorEndpoint, users: Users | nu
       ...featureRoutes(context),
       ...slipRoutes(context),
       ...exportRoutes(context),
+      ...challengeRoutes(context),
       ...chatRoutes(context),
       ...changeRoutes(context),
       ...canvasRoutes(context),

@@ -116,6 +116,19 @@ function setWatchdog(request: SettingsRequest): Promise<boolean> {
   return describeSettings(request);
 }
 
+function setChallenge(request: SettingsRequest): Promise<boolean> {
+  const [, argument = ""] = request.words;
+  if (!isOnOrOff(argument)) {
+    return refuse(
+      request.say,
+      "usage: /settings challenge on | off (in an analysis, a second agent challenges a report" +
+        " as soon as it is written; on by default)",
+    );
+  }
+  request.settings.setAutoChallenge(argument === "on");
+  return describeSettings(request);
+}
+
 async function setCostLimit({
   settings,
   words: [, argument = ""],
@@ -194,6 +207,7 @@ const SETTINGS_HANDLERS: Readonly<Record<string, SettingsHandler>> = {
   flows: setFlows,
   approval: setApproval,
   watchdog: setWatchdog,
+  challenge: setChallenge,
   cost: setCostLimit,
   daily: setDailyLimit,
   parallel: setParallel,

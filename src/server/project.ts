@@ -11,6 +11,7 @@ import { Analyses } from "../chat/analyses.ts";
 import { Approvals } from "../chat/approvals.ts";
 import { AutoResearch } from "../chat/autoresearch.ts";
 import { Canvas } from "../chat/canvas.ts";
+import { Challenges } from "../chat/challenge.ts";
 import { Changes } from "../chat/changes.ts";
 import { Context } from "../chat/context.ts";
 import { Copies } from "../chat/copies.ts";
@@ -717,6 +718,13 @@ function lobbyOf(base: Base, orch: Orchestrator, shared: Shared, parts: LobbyPar
     changes,
     canvas: base.canvas,
     analyses,
+    challenges: new Challenges({
+      file: path.join(base.place.dir, "challenges.json"),
+      log,
+      publish: (message: ChannelMessage) => channels.publish(message),
+      analyses,
+      isAutomatic: () => base.settings.autoChallenge(),
+    }),
     originals,
     copies,
     approvals,

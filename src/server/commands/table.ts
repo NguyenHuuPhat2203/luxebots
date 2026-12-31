@@ -32,12 +32,12 @@ export const COMMANDS: readonly CommandRow[] = [
   [
     "/settings",
     "[<role> <model> [effort] | <role> default | cache 1h|5m|default | flows on|off |" +
-      " approval yolo|exec|always-ask | watchdog on [model]|off |" +
+      " approval yolo|exec|always-ask | watchdog on [model]|off | challenge on|off |" +
       " cost <usd>|default | daily <usd>|off | parallel <n>|default]",
     "per-role model and effort (roles, the developer's review and test subagents; <model> an" +
       " alias, anthropic/<name>, or openai[/<name>] or google[/<name>] for a role that only reads);" +
       " cache: how long conversations stay cached; watchdog: a cheap reviewer that steers the" +
-      " developer's turn as it runs; cost: what a feature may cost before it halts; daily: what" +
+      " developer's turn as it runs; challenge: a written report is challenged; cost: what a feature may cost before it halts; daily: what" +
       " all agents together may cost in a day; parallel: how many agents work at once",
   ],
   [

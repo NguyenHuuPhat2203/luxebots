@@ -7,12 +7,14 @@ import { contextOf, lastQueued, repoName } from "../dock";
 import { headFeature, slipId } from "../slips";
 import type { Draft } from "../composer";
 import type { ModelPick, Opens, TaskLocation } from "../types";
+import { useChallenge } from "../useChallenge";
 import type { ChatPaneView } from "../useChatView";
 import type { Feed } from "../useFeed";
 import type { Nav } from "../useNav";
 import type { PanesApi } from "../usePanes";
 import type { MessageActions } from "../useSending";
 import type { SlipDock } from "../useSlipDock";
+import { ChallengeContext } from "./Challenge";
 import ChatHead from "./ChatHead";
 import Composer from "./Composer";
 import Way from "./FeatureSteps";
@@ -203,6 +205,14 @@ function ChatStream(props: ChatStreamProps): ReactNode {
   const steering = sending.queue.stateOf(selected).steer;
   const waitingSteers = useMemo(() => new Set(steering.map((steer) => steer.id)), [steering]);
   const slipIds = useMemo(() => new Set(feed.slips.map(slipId)), [feed.slips]);
+  const challenge = useChallenge({
+    chat: selected,
+    items: view.items,
+    isAnalysis: chat?.analysis === true,
+    isRunning: view.turnRuns,
+    pick: props.composer.pick,
+    notify: feed.notify,
+  });
   return (
     <>
       <ChatHead
@@ -216,31 +226,33 @@ function ChatStream(props: ChatStreamProps): ReactNode {
         onCopy={(destination: CopyTo | "discard"): void => void onCopy(destination)}
       />
       {view.feature && <Way feature={view.feature} />}
-      <Log
-        key={selected}
-        chat={selected}
-        subscribe={feed.subscribe}
-        items={view.items}
-        steps={view.steps}
-        tasks={view.tasks}
-        results={view.results}
-        gateTexts={view.gateTexts}
-        jump={nav.jump}
-        onJumped={nav.clearJump}
-        running={view.turnRuns}
-        marks={feed.marks}
-        pendingSteerIds={waitingSteers}
-        openSlipIds={slipIds}
-        isPaneVisible={panes.visible.has("chat")}
-        forking={
-          forkable(selected)
-            ? {
-                fork: (row: number): void => void sending.forkFrom(row, null),
-                resend: (row: number, text: string): void => void sending.forkFrom(row, text),
-              }
-            : null
-        }
-      />
+      <ChallengeContext value={challenge}>
+        <Log
+          key={selected}
+          chat={selected}
+          subscribe={feed.subscribe}
+          items={view.items}
+          steps={view.steps}
+          tasks={view.tasks}
+          results={view.results}
+          gateTexts={view.gateTexts}
+          jump={nav.jump}
+          onJumped={nav.clearJump}
+          running={view.turnRuns}
+          marks={feed.marks}
+          pendingSteerIds={waitingSteers}
+          openSlipIds={slipIds}
+          isPaneVisible={panes.visible.has("chat")}
+          forking={
+            forkable(selected)
+              ? {
+                  fork: (row: number): void => void sending.forkFrom(row, null),
+                  resend: (row: number, text: string): void => void sending.forkFrom(row, text),
+                }
+              : null
+          }
+        />
+      </ChallengeContext>
     </>
   );
 }
