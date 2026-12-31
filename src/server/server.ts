@@ -13,6 +13,7 @@ import { exportRoutes } from "./routes/export.ts";
 import { featureRoutes } from "./routes/features.ts";
 import { machineRoutes } from "./routes/machine.ts";
 import { memoryRoutes } from "./routes/memory.ts";
+import { metricRoutes } from "./routes/metrics.ts";
 import { repoRoutes } from "./routes/repo.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { settingsRoutes } from "./routes/settings.ts";
@@ -93,6 +94,7 @@ function routesOf(context: AppContext, editor: EditorEndpoint, users: Users | nu
       ...machineRoutes(context),
       ...settingsRoutes(context),
       ...memoryRoutes(context),
+      ...metricRoutes(context),
       [
         ["POST"],
         /^\/v1\/chat\/completions$/,

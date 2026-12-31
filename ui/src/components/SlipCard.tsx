@@ -48,7 +48,7 @@ type SlipTitleProps = {
 
 function SlipHeading({ slip, featureId, outcome, isOpen, onToggle }: SlipTitleProps): ReactNode {
   const call = toolOf(slip);
-  const hasMore = call ? oneLine(call.detail).more : false;
+  const hasMore = call && !call.definition ? oneLine(call.detail).more : false;
   return (
     <div className="ask-title">
       <h2>{slipTitle(slip)}</h2>
@@ -162,7 +162,8 @@ export default function SlipCard({
   const isPending = outcome === "pending";
   const choose = (index: number): void => {
     const choice = options[index];
-    if (!choice.approve) answering.setRejecting(true);
+    if (choice.now) void answering.send({ isApproved: false });
+    else if (!choice.approve) answering.setRejecting(true);
     else if (edited.state !== "invalid") {
       const output = edited.state === "valid" ? edited.output : picks.answeredData;
       void answering.send({ isApproved: true, way: choice, output });

@@ -84,6 +84,19 @@ export function PlanOrCriteria({ slip }: { slip: SlipMessage }): ReactNode {
 export function ToolBody({ slip }: { slip: SlipMessage }): ReactNode {
   const call = toolOf(slip);
   if (!call) return null;
+  if (call.definition) {
+    const { name, means, script, value } = call.definition;
+    return (
+      <div className="ask-body definition">
+        <p>
+          <strong>{name}</strong>: {means}
+        </p>
+        <p>
+          Computed by <code>{script}</code>. On today's data: {value}.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="ask-body">
       <div className="ask-call" title={call.detail}>

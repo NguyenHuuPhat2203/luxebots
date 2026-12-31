@@ -222,6 +222,7 @@ type TeamBoardProps = FeatureSectionsProps &
     rows: readonly JobRow[];
     onJump: (row: number) => void;
     onAct?: OnAct;
+    children: ReactNode;
   };
 
 export default function TeamBoard({
@@ -231,6 +232,7 @@ export default function TeamBoard({
   rows,
   onJump,
   onAct,
+  children,
   ...features
 }: TeamBoardProps): ReactNode {
   const agents = useMemo(() => agentsOf(rows), [rows]);
@@ -262,6 +264,7 @@ export default function TeamBoard({
           <Agents rows={finished} onPick={onJump} onAct={onAct} />
         </section>
       )}
+      {children}
       <RestingSection names={resting} />
     </div>
   );

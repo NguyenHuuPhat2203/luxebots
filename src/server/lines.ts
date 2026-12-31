@@ -272,13 +272,22 @@ export const SLIP: Record<SlipKind, SlipFacts> = {
     verbs: ["approve", "chat", "deny"],
     named: false,
     kept: false,
-    text: (ask: SlipMessage): string => chatSlip(ask, { isCommandFenced: true }),
-    reply: (): string => "`/approve` lets it run · `/reject <why>` denies it.",
+    text: (ask: SlipMessage): string => chatSlip(ask, { isCommandFenced: !isDefinition(ask) }),
+    reply: (ask: SlipMessage): string =>
+      isDefinition(ask)
+        ? "`/approve` keeps it · `/reject <why>` does not."
+        : "`/approve` lets it run · `/reject <why>` denies it.",
     still: (): string => "tool call still waiting: `/approve` or `/reject <why>`",
   },
 };
 
-export const verbs = (ask: SlipMessage): readonly Verb[] => SLIP[ask.kind].verbs;
+const isDefinition = (ask: SlipMessage): boolean =>
+  ask.kind === "tool" && ask.data?.definition !== undefined;
+
+const DEFINITION_VERBS: readonly Verb[] = ["approve", "deny"];
+
+export const verbs = (ask: SlipMessage): readonly Verb[] =>
+  isDefinition(ask) ? DEFINITION_VERBS : SLIP[ask.kind].verbs;
 
 export const rejectTarget = (ask: SlipMessage | undefined): string =>
   `the ${ask?.gate ?? "change"}`;

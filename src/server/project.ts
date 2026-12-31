@@ -18,6 +18,7 @@ import { Fleet } from "../chat/fleet.ts";
 import { FollowUpQueue, type QueueItem } from "../chat/follow_up_queue.ts";
 import { type ChatSlipKind, watchdogLine } from "../chat/humans.ts";
 import { Lobby, type SayOptions } from "../chat/lobby.ts";
+import { Metrics } from "../chat/metrics.ts";
 import { Originals } from "../chat/originals.ts";
 import { Rewinds } from "../chat/rewinds.ts";
 import type { Seat } from "../chat/seats.ts";
@@ -347,6 +348,7 @@ export interface Project {
   readonly log: UiLog;
   readonly changes: Changes;
   readonly canvas: Canvas;
+  readonly metrics: Metrics;
   readonly analyses: Analyses;
   readonly copies: Copies | null;
   readonly channels: Channels;
@@ -545,6 +547,7 @@ interface Base {
   readonly background: Background;
   readonly links: FeatureChats;
   readonly canvas: Canvas;
+  readonly metrics: Metrics;
   readonly memory: Memory;
   readonly journal: NotesJournal;
   readonly settings: Settings;
@@ -601,6 +604,11 @@ function openProjectBase(repo: string, provider: Brain, place: ProjectDisk): Bas
       dir: path.join(place.dir, "canvas"),
       shots: place.shots,
       chatOf: (featureId: string) => links.chatOf(featureId),
+    }),
+    metrics: new Metrics({
+      file: path.join(place.dir, "metrics.json"),
+      root: repo,
+      owner: place.user,
     }),
     memory: memoryOf(repo, place),
     journal: new NotesJournal(memoryDir(repo), path.join(place.dir, "notes-journal.ndjson")),
@@ -716,6 +724,7 @@ function lobbyOf(base: Base, orch: Orchestrator, shared: Shared, parts: LobbyPar
     settings: base.settings,
     changes,
     canvas: base.canvas,
+    metrics: base.metrics,
     analyses,
     originals,
     copies,
@@ -946,6 +955,7 @@ export function buildProject(
     : buildOwnerParts(base, orch, chatParts.approvals, shared);
   const { background, log, channels, canvas, memory, journal, settings, roster, links, trust } =
     base;
+  const { metrics } = base;
   const built: BuiltProject = {
     repo,
     orch,
@@ -954,6 +964,7 @@ export function buildProject(
     log,
     channels,
     canvas,
+    metrics,
     memory,
     journal,
     settings,

@@ -676,7 +676,26 @@ export type ToolData = {
   tool: string;
   tier: "write" | "exec";
   detail: string;
+  definition?: MetricDefinition;
 };
+
+export interface MetricDefinition {
+  name: string;
+  means: string;
+  script: string;
+  value: string;
+}
+
+export interface MetricRow extends MetricDefinition {
+  slug: string;
+  endorsedBy: string;
+  endorsedAt: number;
+  changed: boolean;
+}
+
+export interface MetricsBody {
+  metrics: MetricRow[];
+}
 
 export interface SlipsBody {
   slips: SlipMessage[];

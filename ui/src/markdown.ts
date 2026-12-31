@@ -1,8 +1,11 @@
+import { type NumberSource, numberSourceOf } from "./number_source.ts";
+
 export type Inline =
   | { type: "text"; text: string }
   | { type: "code"; text: string }
   | { type: "strong" | "em" | "del"; children: Inline[] }
   | { type: "link"; href: string; children: Inline[] }
+  | { type: "source"; source: NumberSource; text: string }
   | { type: "image"; src: string; alt: string }
   | { type: "page"; page: number; near: string[]; text: string };
 
@@ -24,7 +27,7 @@ const ITEM: RegExp = /^( *)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const DELIMITER_ROW: RegExp = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const QUOTE: RegExp = /^ {0,3}>/;
 export const SAFE_HREF: RegExp = /^(https?:|mailto:)/i;
-const TARGET: RegExp = /^\(\s*<?((?:[^\s()<>]|\([^\s()]*\))*)>?(?:\s+"[^"]*")?\s*\)/;
+const TARGET: RegExp = /^\(\s*<?((?:[^\s()<>]|\([^\s()]*\))*)>?(?:\s+"([^"]*)")?\s*\)/;
 const indentOf = (line: string): number => line.length - line.trimStart().length;
 
 const MAX_CACHED_TEXTS: number = 500;
@@ -309,7 +312,7 @@ const readCodeSpan: InlineReader = (text: string, position: number): Step | null
   return { end: end + ticks, nodes: [{ type: "code", text: code }] };
 };
 
-type Labelled = { label: string; address: string; end: number };
+type Labelled = { label: string; address: string; title: string; end: number };
 
 function labelledAt(text: string, open: number): Labelled | null {
   const close: number = bracketEnd(text, open);
@@ -318,6 +321,7 @@ function labelledAt(text: string, open: number): Labelled | null {
   return {
     label: text.slice(open + 1, close),
     address: target[1],
+    title: target[2] ?? "",
     end: close + 1 + target[0].length,
   };
 }
@@ -333,6 +337,9 @@ const readLink: InlineReader = (text: string, position: number): Step | null => 
   const link: Labelled | null = labelledAt(text, position);
   if (!link) return null;
   const label: Inline[] = inline(link.label);
+  const source = numberSourceOf(link.address, link.title);
+  if (source)
+    return { end: link.end, nodes: [{ type: "source", source, text: inlineText(label) }] };
   const nodes: Inline[] = SAFE_HREF.test(link.address)
     ? [{ type: "link", href: link.address, children: label }]
     : label;
@@ -432,6 +439,7 @@ function inlineWords(node: Inline): string {
     case "text":
     case "code":
     case "page":
+    case "source":
       return node.text;
     case "image":
       return node.alt;

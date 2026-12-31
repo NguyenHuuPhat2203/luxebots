@@ -116,15 +116,27 @@ export const waysOf = (copy: CopyView): { label: string; to: CopyTo }[] => {
   return ways;
 };
 
-const toolChoices = (slip: SlipMessage): Choice[] => [
-  { label: "Approve", approve: true },
-  {
-    label: `Approve ${toolOf(slip)?.tool ?? "this tool"} for this chat`,
-    approve: true,
-    scope: "chat",
-  },
-  { label: "Deny", approve: false },
+const DEFINITION_CHOICES: readonly Choice[] = [
+  { label: "Keep", approve: true },
+  { label: "Change it", approve: false },
+  { label: "No", approve: false, now: true },
 ];
+
+const isDefinition = (slip: { kind: SlipKind; data?: unknown }): boolean =>
+  slip.kind === "tool" && (slip.data as ToolData | null)?.definition !== undefined;
+
+const toolChoices = (slip: SlipMessage): Choice[] => {
+  if (isDefinition(slip)) return [...DEFINITION_CHOICES];
+  return [
+    { label: "Approve", approve: true },
+    {
+      label: `Approve ${toolOf(slip)?.tool ?? "this tool"} for this chat`,
+      approve: true,
+      scope: "chat",
+    },
+    { label: "Deny", approve: false },
+  ];
+};
 
 const changeChoices = (slip: SlipMessage, edited: boolean): Choice[] => {
   const copy = changeOf(slip)?.copy;
@@ -136,9 +148,10 @@ const changeChoices = (slip: SlipMessage, edited: boolean): Choice[] => {
 };
 
 type GateName = { gate: string | null };
+type SlipNaming = GateName & { kind: SlipKind; data?: unknown };
 type SlipFacts = {
-  title: (slip: GateName) => string;
-  brief: (slip: GateName) => string;
+  title: (slip: SlipNaming) => string;
+  brief: (slip: SlipNaming) => string;
   says: (slip: SlipMessage, title?: string) => string;
   hint: string;
   reasonRequired: boolean;
@@ -148,10 +161,14 @@ type SlipFacts = {
 
 const SLIP: Record<SlipKind, SlipFacts> = {
   tool: {
-    title: () => "Allow this step?",
-    brief: () => "Asks to run a step",
+    title: (slip: SlipNaming) =>
+      isDefinition(slip) ? "Keep this definition?" : "Allow this step?",
+    brief: (slip: SlipNaming) =>
+      isDefinition(slip) ? "Asks to keep a definition" : "Asks to run a step",
     says: (slip: SlipMessage) =>
-      `A ${toolOf(slip)?.tool ?? "tool"} call is waiting for your approval`,
+      isDefinition(slip)
+        ? "A definition is waiting for your answer"
+        : `A ${toolOf(slip)?.tool ?? "tool"} call is waiting for your approval`,
     hint: "Tell the agent why, or what to do instead (optional; Enter sends, Esc back)",
     reasonRequired: false,
     takesFocus: false,
@@ -177,8 +194,6 @@ const SLIP: Record<SlipKind, SlipFacts> = {
     choices: approveOrChange,
   },
 };
-
-type SlipNaming = { kind: SlipKind; gate: string | null };
 
 export const slipTitle = (slip: SlipNaming): string => SLIP[slip.kind].title(slip);
 export const slipBrief = (slip: SlipNaming): string => SLIP[slip.kind].brief(slip);
@@ -259,7 +274,13 @@ export const checksNote = (data: ChangeData): string => {
   return data.checks.length === 0 ? `${round} none declared.` : round;
 };
 
-export type Choice = { label: string; approve: boolean; scope?: "chat"; to?: CopyTo };
+export type Choice = {
+  label: string;
+  approve: boolean;
+  scope?: "chat";
+  to?: CopyTo;
+  now?: true;
+};
 
 export const choices = (slip: SlipMessage, edited: boolean = false): Choice[] =>
   SLIP[slip.kind].choices(slip, edited);

@@ -105,6 +105,7 @@ export interface LobbyOptions {
     | (DeveloperTurnDependencies["changes"] & Pick<Changes, "heldFiles" | "onSlipNotes" | "answer">)
     | null;
   canvas?: DeveloperTurnDependencies["canvas"];
+  metrics?: DeveloperTurnDependencies["metrics"];
   analyses?: Pick<Analyses, "has" | "add"> | null;
   originals?: DeveloperTurnDependencies["originals"];
   copies?: Pick<Copies, "enter" | "where"> | null;
@@ -152,6 +153,7 @@ function developerDependencies(parts: LobbyParts, turns: Turns): DeveloperTurnDe
     memory: options.memory,
     changes: options.changes ?? null,
     canvas: options.canvas ?? null,
+    metrics: options.metrics ?? null,
     analyses: options.analyses ?? null,
     originals: options.originals ?? null,
     onTrace: options.onTrace ?? null,

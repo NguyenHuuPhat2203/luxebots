@@ -18,6 +18,12 @@ const OpenFileContext = createContext<FileOpener | null>(null);
 export const OpenFileProvider: Provider<FileOpener | null> = OpenFileContext.Provider;
 export const useOpenFile = (): FileOpener | null => useContext(OpenFileContext);
 
+type SourceChat = { chat: string; ask: (text: string) => void };
+
+const SourceChatContext = createContext<SourceChat | null>(null);
+export const SourceChatProvider: Provider<SourceChat | null> = SourceChatContext.Provider;
+export const useSourceChat = (): SourceChat | null => useContext(SourceChatContext);
+
 const RepoRootContext = createContext("");
 export const RepoRootProvider: Provider<string> = RepoRootContext.Provider;
 export const useRepoRoot = (): string => useContext(RepoRootContext);
