@@ -51,6 +51,7 @@ const CODE_OR_LINK =
 function writtenLink(whole: string, label: string, url: string): string {
   const name: string = label.trim();
   if (name === url) return whole;
+  if (name && url.startsWith("source:")) return name;
   return name ? `${name} (${url})` : url;
 }
 

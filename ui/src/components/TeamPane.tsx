@@ -6,6 +6,7 @@ import type { Act, JobRow } from "../job_rows.ts";
 import type { ChatPaneView } from "../useChatView.ts";
 import type { Feed } from "../useFeed.ts";
 import type { Nav } from "../useNav.ts";
+import MetricsCard from "./MetricsCard.tsx";
 import TeamBoard from "./TeamBoard.tsx";
 
 const RESTED_STATES: readonly string[] = ["halted", "deployed", "declined"];
@@ -34,7 +35,7 @@ function groupFeatures(features: readonly FeatureSummary[]): FeatureGroups {
 }
 
 type TeamPaneProps = {
-  feed: Pick<Feed, "features" | "slips" | "chats" | "notify">;
+  feed: Pick<Feed, "features" | "slips" | "chats" | "notify" | "subscribe">;
   nav: Pick<Nav, "selected" | "jumpTo">;
   view: Pick<ChatPaneView, "progress" | "rows">;
   admin: boolean;
@@ -76,6 +77,11 @@ export default function TeamPane({ feed, nav, view, admin, openSlip }: TeamPaneP
       rows={view.rows}
       onJump={jumpTo}
       onAct={admin ? actOnAgent : undefined}
-    />
+    >
+      <MetricsCard
+        subscribe={feed.subscribe}
+        onRefused={(reason: string): void => notify(selected, reason)}
+      />
+    </TeamBoard>
   );
 }

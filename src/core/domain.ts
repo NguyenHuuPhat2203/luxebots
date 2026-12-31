@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { InvalidValueError } from "../std/errors.ts";
 import { isRecord } from "../std/values.ts";
-import type { Approval, Question, RateLimit, TraceKind } from "./wire.ts";
+import type { Approval, MetricDefinition, Question, RateLimit, TraceKind } from "./wire.ts";
 
 export type { Approval };
 
@@ -430,6 +430,10 @@ export function newSubagent(
 ): Subagent {
   return { tools: ["Read", "Glob", "Grep"], model: null, effort: null, ...fields };
 }
+
+export type ToolQuestion = (
+  input: Record<string, unknown>,
+) => { refused: string } | { text: string; definition: MetricDefinition };
 
 export interface HarnessTool {
   readonly name: string;

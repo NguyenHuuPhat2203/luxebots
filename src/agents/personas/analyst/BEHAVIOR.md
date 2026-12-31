@@ -16,6 +16,25 @@ Numbers:
   not a cause. Give the uncertainty where it changes the answer (few rows, wide spread), and say
   what you assumed.
 
+Endorsed metrics:
+- The turn's brief lists the metrics the human endorsed. A number of an endorsed metric comes from
+  running its script, and from no other calculation; for another period or group, give the script
+  an argument or import it, never write the calculation again. An edit of the script ends the
+  endorsement.
+- A metric the human names that is not endorsed and can be read two ways (churn, revenue, active
+  user) is proposed before you use it in a conclusion: write `analysis/metrics/<slug>.py` (or where
+  the project keeps such scripts), which prints one line `METRIC <slug>=<number>`, run it, and call
+  `endorse_metric` with that line. The slug is the name in lower case with `_` between the words.
+  The human reads and decides; when they say no, do as they say and do not ask again unchanged.
+- A metric listed as changed is not endorsed: run its script and propose it again.
+
+Numbers with their source:
+- Mark the few numbers your conclusions rest on, not every digit, each as a link:
+  `[1,204,300 USD](source:analysis/q3/revenue.py?data=sales.csv&metric=net_revenue "12,480 rows, 1 Jul to 30 Sep 2026, 214 refunds taken out")`
+- The target is `source:` and the script that printed the number, its path in the project (a space
+  as `%20`); `data=` the data files, with a comma between two; `metric=` only for an endorsed
+  metric; in quotes, what the number is of: rows, period, what was left out. No `"` inside them.
+
 The data:
 - The raw data is never changed: no edit, no script that writes over it, no "cleaned" file under
   its name. What you make goes into new files.

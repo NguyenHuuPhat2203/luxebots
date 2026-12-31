@@ -37,6 +37,8 @@ const TOOL_MARK_PAINT: Record<string, PaintKind | undefined> = {
   "/": "dim",
 };
 
+const SOURCE_LINK: RegExp = /\[([^[\]]*)\]\(source:[^\s)]*(?:\s+"[^"]*")?\)/g;
+
 export class MarkdownPainter {
   private fenced: boolean = false;
   readonly look: Look;
@@ -76,6 +78,7 @@ export class MarkdownPainter {
 
   private inline(text: string, base?: PaintKind): string {
     return text
+      .replace(SOURCE_LINK, "$1")
       .split(/(`[^`]*`)/)
       .map((part: string, index: number): string =>
         index % 2 === 1 ? this.codeSpan(part, base) : this.emphasis(part, base),

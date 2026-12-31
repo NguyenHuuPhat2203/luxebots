@@ -17,6 +17,7 @@ import {
   type StopContext,
   type Subagent,
   type Toolkit,
+  type ToolQuestion,
   type TraceEvent,
   type TraceListener,
   type WebWatch,
@@ -48,6 +49,7 @@ import {
 } from "./developer_memory.ts";
 import type { Fleet } from "./fleet.ts";
 import type { ChatTraceListener } from "./message_routing.ts";
+import type { Endorsing, Metrics } from "./metrics.ts";
 import type { Originals } from "./originals.ts";
 import type { Rewinds } from "./rewinds.ts";
 import { modeFor, policyOf, type Seat } from "./seats.ts";
@@ -87,6 +89,7 @@ interface AgentWiring {
   readonly ask: NonNullable<RequestAccess["canUseTool"]>;
   readonly data: GuardedData | null;
   readonly checks: StopCheck | null;
+  readonly endorsing: Endorsing | null;
 }
 
 interface Listening {
@@ -152,6 +155,7 @@ export interface DeveloperTurnDependencies {
   readonly analyses: Pick<Analyses, "has"> | null;
   readonly picks: Pick<AgentPicks, "agentOf"> | null;
   readonly originals: Pick<Originals, "begin"> | null;
+  readonly metrics: Pick<Metrics, "brief" | "endorsing"> | null;
   readonly memory: DeveloperMemoryDependencies["memory"];
   readonly cwd: string;
   readonly onTrace: ChatTraceListener | null;
@@ -214,7 +218,10 @@ export class DeveloperTurn {
     const heard = steering.listen(chat);
     const owed = steering.takeOwedNotes(chat);
     const asked = recalled.task;
-    const instruction = owed ? { ...asked, instruction: `${asked.instruction}\n\n${owed}` } : asked;
+    const added = [this.metricsBrief(chat), owed].filter((part) => part !== "" && part !== null);
+    const instruction = added.length
+      ? { ...asked, instruction: [asked.instruction, ...added].join("\n\n") }
+      : asked;
     const readers = this.sideReaders(task, seat);
     return {
       speaker,
@@ -225,6 +232,17 @@ export class DeveloperTurn {
       traceToAll: traceToAll(trace, readers.all),
       control,
     };
+  }
+
+  private metricsBrief(chat: string): string {
+    const { analyses, metrics } = this.dependencies;
+    return analyses?.has(chat) ? (metrics?.brief() ?? "") : "";
+  }
+
+  private endorsingFor(task: AgentAssignment, seat: Seat | null): Endorsing | null {
+    const { analyses, metrics } = this.dependencies;
+    if (policyOf(seat).kit !== null || !analyses?.has(task.channel)) return null;
+    return metrics?.endorsing(task.cwd) ?? null;
   }
 
   private sideReaders(task: AgentAssignment, seat: Seat | null): SideReaders {
@@ -271,7 +289,11 @@ export class DeveloperTurn {
     const chat = task.channel;
     const { answers } = listening.readers;
     const mode = modeFor(settings.approval(), seat, this.isTrusted());
-    const ask = approvals.gate(chat, mode);
+    const endorsing = this.endorsingFor(task, seat);
+    const questions = new Map<string, ToolQuestion>(
+      endorsing ? [[endorsing.tool.name, endorsing.question]] : [],
+    );
+    const ask = approvals.gate(chat, mode, questions);
     const checks = this.checks.prepare({
       task,
       ask,
@@ -295,6 +317,7 @@ export class DeveloperTurn {
       ask,
       data,
       checks,
+      endorsing,
     });
     if (run.kit !== null) await data?.ready();
     try {
@@ -339,7 +362,11 @@ export class DeveloperTurn {
       agent: this.agentOf(chat),
       subagents: CREW.map((member) => this.withRoleModel(member)),
       cacheTtl: settings.cacheTtl(),
-      functions: [...recalled.functions, ...this.toolsFor(task, seat)],
+      functions: [
+        ...recalled.functions,
+        ...this.toolsFor(task, seat),
+        ...(wiring.endorsing ? [wiring.endorsing.tool] : []),
+      ],
       hooks: {
         steers: (waiting?: AbortSignal): Promise<Steer> => heard.next(waiting),
         onDelivered: (id: string | typeof INSTRUCTION_READ): void => heard.delivered(id),
