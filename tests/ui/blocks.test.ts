@@ -19,8 +19,8 @@ import {
   globPaths,
   grepTree,
   KEPT,
-  meterBar,
   meterCount,
+  meterPercent,
   moreHead,
   moreTail,
   paramsLine,
@@ -548,10 +548,10 @@ test("test_durations_ranges_and_meters_read_short", () => {
   assert.equal(rangeLabel({ from: 437, until: 448 }), ":437-448");
   assert.equal(rangeLabel({ from: 10 }), ":10-");
   assert.equal(rangeLabel({}), "");
-  assert.deepEqual(meterBar(6, 12), { filled: "██████", empty: "░░░░░░" });
-  assert.deepEqual(meterBar(0, 10), { filled: "", empty: "░░░░░░░░░░░░" });
-  assert.equal(meterBar(5, null), null, "an empty bar would read as 0 %");
-  assert.deepEqual(meterBar(20, 10), { filled: "████████████", empty: "" });
+  assert.equal(meterPercent(6, 12), 50);
+  assert.equal(meterPercent(0, 10), 0);
+  assert.equal(meterPercent(5, null), null, "an empty bar would read as 0 %");
+  assert.equal(meterPercent(20, 10), 100);
   assert.equal(meterCount({ label: "tests passed", done: 11, total: null }), "11");
   assert.equal(meterCount({ label: "tests passed", done: 11, total: 40 }), "11/40");
   const DURS: [number, string][] = [
@@ -576,13 +576,12 @@ test("test_durations_ranges_and_meters_read_short", () => {
   );
   assert.deepEqual(readRange({ offset: "3", limit: "9" }, {}), {}, "a string is no number");
   assert.deepEqual(readRange({ limit: 0 }, {}), { from: 1, until: 0 });
-  assert.deepEqual(
-    meterBar(5, 0),
-    { filled: "", empty: "░░░░░░░░░░░░" },
+  assert.equal(
+    meterPercent(5, 0),
+    0,
     "a bar over a total of zero is empty, and a negative count never draws below it",
   );
-  assert.deepEqual(meterBar(-3, 10), { filled: "", empty: "░░░░░░░░░░░░" });
-  assert.deepEqual(meterBar(1, 2, 4), { filled: "██", empty: "░░" });
+  assert.equal(meterPercent(-3, 10), 0);
 });
 
 test("test_paths_targets_partial_input_and_spoken_text_read_plainly", () => {

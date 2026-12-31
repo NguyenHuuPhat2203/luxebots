@@ -1,5 +1,6 @@
 import { memo, type ReactNode, useState } from "react";
 import { formatDuration, sameThought, type Thought } from "../blocks.ts";
+import Icon from "../components/Icon.tsx";
 import { useExpand } from "./expansion.tsx";
 
 const SHORTEST_SHOWN_MS = 1000;
@@ -37,9 +38,9 @@ function ThoughtView({ thought }: ThoughtViewProps): ReactNode {
       >
         {thought.durationMs === null
           ? "Thought"
-          : `Thought for ${formatDuration(Math.max(SHORTEST_SHOWN_MS, thought.durationMs))}`}{" "}
-        <span className="thought-arrow" aria-hidden>
-          ›
+          : `Thought for ${formatDuration(Math.max(SHORTEST_SHOWN_MS, thought.durationMs))}`}
+        <span className="thought-arrow">
+          <Icon name="chevron-right" />
         </span>
       </button>
       {open && <div className="thought-text">{thought.text}</div>}

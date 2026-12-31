@@ -8,12 +8,16 @@ import { useStoredText } from "../useStored.ts";
 import { ChartPicture } from "./Chart.tsx";
 import DiagramPicture from "./DiagramPicture.tsx";
 import FigureView from "./FigureView.tsx";
-import Icon from "./Icon.tsx";
+import Icon, { type IconName } from "./Icon.tsx";
 
 const REPORT_REQUEST =
   "Write a report of what we found in this task, with the figures on the Canvas that matter, as one Markdown file I can read and share. Write it, and your answer, in the language of my own messages above: a button typed this one.";
 
 const FIGURE_SCOPES = ["task", "all"] as const;
+const SCOPE_LOOKS: Record<(typeof FIGURE_SCOPES)[number], { label: string; icon: IconName }> = {
+  task: { label: "This task", icon: "file" },
+  all: { label: "All tasks", icon: "files" },
+};
 
 type CanvasPaneProps = {
   chat: string;
@@ -59,7 +63,8 @@ export default function CanvasPane({
                 checked={showsAllTasks === (scope === "all")}
                 onChange={(): void => setFigureScope(scope)}
               />
-              {scope === "all" ? "All tasks" : "This task"}
+              <Icon name={SCOPE_LOOKS[scope].icon} />
+              {SCOPE_LOOKS[scope].label}
             </label>
           ))}
         </fieldset>
