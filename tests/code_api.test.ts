@@ -302,7 +302,7 @@ test("test_a_table_is_read_by_its_rows_also_one_git_ignores_and_a_report_shows_t
     assert.equal(pdf.headers.get("content-type"), "application/pdf");
     assert.equal(
       pdf.headers.get("content-security-policy"),
-      null,
+      "frame-ancestors 'self'",
       "the browser's own reader of PDFs does not open in a sandbox",
     );
     for (const name of ["secret.env", file, "../loss.png"])

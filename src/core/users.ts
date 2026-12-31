@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
+import path from "node:path";
 import { InvalidValueError } from "../std/errors.ts";
-import { fileStamp, readJson, sha256Hex, writeJson } from "../std/files.ts";
+import { fileStamp, isDir, readJson, sha256Hex, writeJson } from "../std/files.ts";
 import { compareCodePoints } from "../std/text.ts";
 import { isRecord } from "../std/values.ts";
 
 const USER_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,31}$/;
+const NAME_WINDOWS_OPENS_ELSEWHERE = /\.$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/;
 const KEY_PREFIX = "hc_";
 const KEY_BYTES = 32;
 
@@ -78,6 +80,15 @@ export class Users {
     if (!USER_NAME_PATTERN.test(name)) {
       throw new InvalidValueError(
         "name: lowercase letters, digits, . _ - (max 32, no leading symbol)",
+      );
+    }
+    if (NAME_WINDOWS_OPENS_ELSEWHERE.test(name)) {
+      throw new InvalidValueError("name: Windows reads a trailing dot or a device name otherwise");
+    }
+    const folder: string = path.join(path.dirname(this.path), "users", name);
+    if (!Object.hasOwn(this.load().users, name) && isDir(folder)) {
+      throw new InvalidValueError(
+        `${folder} holds a removed user's work: move or delete it first, or pick another name`,
       );
     }
     const key = `${KEY_PREFIX}${randomBytes(KEY_BYTES).toString("base64url")}`;

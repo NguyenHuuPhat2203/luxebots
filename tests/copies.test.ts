@@ -3,13 +3,21 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { Copies } from "../src/chat/copies.ts";
 import type { BrainRequest } from "../src/core/domain.ts";
 import { CHECKS_FILE } from "../src/core/flow.ts";
 import { GitConfig } from "../src/core/git_config.ts";
 import { memoryDir } from "../src/core/home.ts";
+import type { Secrets } from "../src/core/secrets.ts";
 import type { ChangeData, ChatListing, SlipMessage, StatusBody } from "../src/core/wire.ts";
 import { FakeGitHost } from "../src/integrations/fake_git_host.ts";
-import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
+import {
+  freshHome,
+  personalApp,
+  startServer,
+  temporaryFolder,
+  tmpSecrets,
+} from "./support/helpers.ts";
 import { AUTO_APPROVE_TOML, ScriptedWriter } from "./support/writer.ts";
 
 const CHAT = "web:0000000a";
@@ -49,7 +57,7 @@ interface RepoKit {
   brain: Watched;
   put(file: string, text: string | Buffer): void;
   read(file: string): string;
-  open(): Promise<Session>;
+  open(secrets?: Secrets): Promise<Session>;
 }
 
 class Watched extends ScriptedWriter {
@@ -89,8 +97,8 @@ async function setUp(): Promise<RepoKit> {
   const hosts = new GitConfig(path.join(dir, "git.json"), { hosts: host.hosts() });
   await hosts.connect("github", "ghp_test");
   const brain = new Watched(repo);
-  const open = async (): Promise<Session> => {
-    const { app, project } = personalApp(dir, brain, { repo, git: hosts });
+  const open = async (secrets?: Secrets): Promise<Session> => {
+    const { app, project } = personalApp(dir, brain, { repo, git: hosts, secrets });
     const server = await startServer(app);
     const get = async <T>(url: string): Promise<T> =>
       (await (await fetch(`${server.url}${url}`)).json()) as T;
@@ -443,6 +451,49 @@ test("test_a_deleted_task_takes_its_own_copy_along_and_leaves_what_others_share_
     assert.equal((await remove()).status, 200);
     await left();
     assert.equal(world.read("a.txt"), "again\r\n");
+  } finally {
+    await session.server.close();
+  }
+});
+
+test("test_a_request_to_merge_a_commit_and_a_branch_name_carry_no_secret_the_redactor_can_find", async () => {
+  const world = await setUp();
+  const asked: string = "use password=Sw0rdfish! and plain-stored-value-42 to deploy";
+  const copies = new Copies({
+    repo: world.repo,
+    file: path.join(world.dir, "copies.json"),
+    git: world.hosts,
+    trust: { refusal: (): null => null },
+    title: (): string => asked,
+    asked: () => [{ text: asked, id: 1 }],
+    notify: async (): Promise<void> => undefined,
+    secrets: () => ({ "deploy.token": "plain-stored-value-42" }),
+  });
+  copies.choose(CHAT, "deploy plain-stored-value-42");
+  const copy = await copies.enter(CHAT);
+  writeFileSync(path.join(copy, "a.txt"), "changed\n");
+  await copies.request(CHAT);
+  const published: string = JSON.stringify([
+    world.host,
+    copies.view(CHAT)?.branch,
+    git(copy, "log", "-1", "--format=%B"),
+  ]);
+  assert.match(published, /\[redacted\]/);
+  assert.doesNotMatch(published, /Sw0rdfish|plain-stored-value/);
+});
+
+test("test_a_request_to_merge_a_copy_from_the_app_carries_no_stored_credential", async () => {
+  const world = await setUp();
+  const session = await world.open(tmpSecrets({ "openai.api_key": "plain-stored-value-42" }));
+  try {
+    await session.turn({ "a.txt": "changed\r\n" }, "deploy with plain-stored-value-42", {
+      place: "copy",
+    });
+    const opened = await session.answer(true, { to: "pr" });
+    assert.equal(opened.status, 200, JSON.stringify(opened));
+    const published: string = JSON.stringify(world.host.created);
+    assert.match(published, /deploy with \[redacted\]/);
+    assert.doesNotMatch(published, /plain-stored-value/);
   } finally {
     await session.server.close();
   }

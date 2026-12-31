@@ -42,19 +42,25 @@ const SHORT_SHA_CHARS = 7;
 const BRANCH_SUFFIX_BYTES = 2;
 const MS_PER_SECOND = 1000;
 
-export function commitText(feature: Readonly<Feature>): string {
+export function commitText(
+  feature: Readonly<Feature>,
+  secrets: Readonly<Record<string, string>> = {},
+): string {
+  const clean = (text: string): string => redactTokens(text, secrets);
   const changes = [...(feature.shipped.size > 0 ? feature.shipped : feature.changes)].slice(
     feature.pushedChanges,
   );
   const fixSummary =
-    feature.pushedChanges > 0 ? oneLine(changes[0]?.[1].summary ?? "", COMMIT_SUBJECT_CHARS) : "";
+    feature.pushedChanges > 0
+      ? oneLine(clean(changes[0]?.[1].summary ?? ""), COMMIT_SUBJECT_CHARS)
+      : "";
   const subject = fixSummary
     ? `fix(${feature.id}): ${fixSummary}`
-    : `feat(${feature.id}): ${featureTitle(feature, COMMIT_SUBJECT_CHARS)}`;
+    : `feat(${feature.id}): ${featureTitle(feature, COMMIT_SUBJECT_CHARS, clean)}`;
   const body = changes.map(
-    ([task, change]) => `- ${task}: ${oneLine(change.summary) || "no summary"}`,
+    ([task, change]) => `- ${task}: ${oneLine(clean(change.summary)) || "no summary"}`,
   );
-  return redactTokens(body.length > 0 ? `${subject}\n\n${body.join("\n")}` : subject);
+  return clean(body.length > 0 ? `${subject}\n\n${body.join("\n")}` : subject);
 }
 
 const SECTION_START = "<!-- luxebots:start -->";
@@ -85,7 +91,16 @@ function conflictText(base: string, files: readonly string[]): string {
   );
 }
 
-async function ciReport(connection: Resolved, number: number, head: string): Promise<string> {
+interface FailedRun {
+  number: number;
+  head: string;
+  secrets: Readonly<Record<string, string>>;
+}
+
+async function ciReport(
+  connection: Resolved,
+  { number, head, secrets }: FailedRun,
+): Promise<string> {
   const health = await connection.host.health(number);
   let jobs: string;
   try {
@@ -95,7 +110,7 @@ async function ciReport(connection: Resolved, number: number, head: string): Pro
     const runs = health.failed.map((run) => `${run.name} (${run.url})`).join(", ");
     jobs = `Failed: ${runs}; its jobs could not be read: ${errorText(error)}`;
   }
-  return `Its CI failed on commit ${head.slice(0, SHORT_SHA_CHARS)}.\n${redactTokens(connection.scrub(jobs))}`;
+  return `Its CI failed on commit ${head.slice(0, SHORT_SHA_CHARS)}.\n${redactTokens(connection.scrub(jobs), secrets)}`;
 }
 
 export interface ShippingDependencies {
@@ -109,6 +124,7 @@ export interface ShippingDependencies {
   sleep: Sleep;
   now?: () => number;
   trust: Trust | null;
+  secrets?: () => Readonly<Record<string, string>>;
 }
 
 interface Checkout {
@@ -157,6 +173,10 @@ export class Shipping {
       throw new WorktreeError(`invalid feature id for worktree: ${featureId}`);
     }
     return path.join(this.root(), featureId);
+  }
+
+  private secrets(): Readonly<Record<string, string>> {
+    return this.dependencies.secrets?.() ?? {};
   }
 
   private declared(): checks.GitDecl | null {
@@ -304,12 +324,13 @@ export class Shipping {
 
   private async pushOnce(job: PushJob): Promise<FeatureEvent> {
     const { feature, git, checkout, target, declared, signal } = job;
-    const body = prBody(feature, this.dependencies.limits);
+    const secrets: Readonly<Record<string, string>> = this.secrets();
+    const body = prBody(feature, this.dependencies.limits, secrets);
     await commitAndPush({
       ...checkout,
       branch: git.branch,
       url: target.url,
-      message: commitText(feature),
+      message: commitText(feature, secrets),
       auth: target.auth,
       signal,
     });
@@ -320,7 +341,9 @@ export class Shipping {
       (await target.host.openMergeRequest({
         branch: git.branch,
         base: git.base,
-        title: redactTokens(featureTitle(feature, REQUEST_TITLE_CHARS)),
+        title: featureTitle(feature, REQUEST_TITLE_CHARS, (text: string): string =>
+          redactTokens(text, secrets),
+        ),
         body: luxebotsSection(body),
         draft: declared?.draft ?? false,
         labels: declared?.labels ?? [],
@@ -369,7 +392,9 @@ export class Shipping {
     const health = await connection.host.health(feature.mergeRequest.number);
     const problems: string[] = [];
     if (health.checks === "failed") {
-      problems.push(await ciReport(connection, feature.mergeRequest.number, health.head));
+      const { number } = feature.mergeRequest;
+      const run: FailedRun = { number, head: health.head, secrets: this.secrets() };
+      problems.push(await ciReport(connection, run));
     }
     if (health.conflict ?? feature.mergeRequest.conflict) {
       const { base, remote } = feature.git;

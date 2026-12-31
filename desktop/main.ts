@@ -20,6 +20,7 @@ import {
   type WebContents,
 } from "electron";
 import { CORE_STOP_MS, DEFAULT_PORT } from "../src/core/defaults.ts";
+import { sealFolder } from "../src/core/home.ts";
 import { APP_ID, CHECKOUT_APP_ID, CORE_LISTENING, ORIGIN } from "./identity.ts";
 
 const APP_USER_MODEL_ID: string = app.isPackaged ? APP_ID : CHECKOUT_APP_ID;
@@ -315,6 +316,10 @@ function keepRunningWithoutWindows(): void {}
 
 refuseTranslocatedCopy();
 mkdirSync(DATA_DIR, { recursive: true });
+const dataLeftOpen: string | null = sealFolder(DATA_DIR);
+if (dataLeftOpen !== null) {
+  console.error(`luxebots: ${DATA_DIR} stays readable by other accounts: ${dataLeftOpen}`);
+}
 app.setPath("userData", path.join(DATA_DIR, "window"));
 if (!IS_MAC) app.setAppUserModelId(APP_USER_MODEL_ID);
 if (app.requestSingleInstanceLock()) {

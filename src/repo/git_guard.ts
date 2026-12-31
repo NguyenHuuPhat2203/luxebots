@@ -310,6 +310,22 @@ function runsNoProgram(args: string[]): boolean {
   return !args.some((arg) => RUNS_PROGRAM.test(arg));
 }
 
+function writesNoLocalRef(args: string[]): boolean {
+  return operandsOf(args)
+    .slice(1)
+    .every((refspec) => {
+      const target = refspec.slice(refspec.indexOf(":") + 1);
+      return !refspec.includes(":") || target === "" || target.startsWith("refs/remotes/");
+    });
+}
+
+const REFSPEC_FROM_ELSEWHERE = /^--(refm|std)/;
+
+function onlyFetches(args: string[]): boolean {
+  const namesItsRefspecs = !args.some((arg) => REFSPEC_FROM_ELSEWHERE.test(arg));
+  return namesItsRefspecs && runsNoProgram(args) && writesNoLocalRef(args);
+}
+
 type ReadCheck = (args: string[]) => boolean;
 
 const CHECKED_BY_ARGUMENTS: ReadonlyMap<string, ReadCheck> = new Map<string, ReadCheck>([
@@ -329,7 +345,7 @@ const CHECKED_BY_ARGUMENTS: ReadonlyMap<string, ReadCheck> = new Map<string, Rea
     "apply",
     (args: string[]): boolean => !args.some((arg) => /^(--(index|cached|3way)|-3)$/.test(arg)),
   ],
-  ["fetch", runsNoProgram],
+  ["fetch", onlyFetches],
   ["ls-remote", runsNoProgram],
   [
     "grep",
@@ -339,7 +355,7 @@ const CHECKED_BY_ARGUMENTS: ReadonlyMap<string, ReadCheck> = new Map<string, Rea
 ]);
 
 const RUNS_CONFIG =
-  /^(alias\..+|core\.(hookspath|fsmonitor|sshcommand|pager|editor|askpass|gitproxy)|credential(\..+)?\.helper|diff\.external|diff\..+\.(textconv|command)|pager\..+|filter\..+\.(clean|smudge|process)|gpg(\..+)?\.program|sequence\.editor|merge\..+\.driver|include\.path|includeif\..+\.path|uploadpack\.packobjecthook|protocol\.ext\.allow)$/;
+  /^(alias\..+|core\.(hookspath|fsmonitor|sshcommand|pager|editor|askpass|gitproxy)|credential(\..+)?\.helper|diff\.external|diff\..+\.(textconv|command)|pager\..+|filter\..+\.(clean|smudge|process)|gpg(\..+)?\.(program|defaultkeycommand)|gc\.recentobjectshook|https?\.(.+\.)?(followredirects|curloptresolve)|sequence\.editor|merge\..+\.driver|include\.path|includeif\..+\.path|uploadpack\.packobjecthook|protocol\.ext\.allow)$/;
 const RUNS_ENVIRONMENT =
   /^GIT_(SSH|SSH_COMMAND|PAGER|EXTERNAL_DIFF|ASKPASS|EDITOR|SEQUENCE_EDITOR|PROXY_COMMAND|EXEC_PATH|CONFIG\w*)$/i;
 
@@ -352,7 +368,9 @@ const GLOBAL_WITH_VALUE = new Set([
   "--attr-source",
 ]);
 const GLOBAL_FLAG =
-  /^(--no-pager|-p|--paginate|-P|--bare|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks|--no-lazy-fetch|--exec-path(=.*)?|--html-path|--man-path|--info-path|--list-cmds=.*|--version|-v|--help|-h)$/;
+  /^(--no-pager|-p|--paginate|-P|--bare|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-optional-locks|--no-lazy-fetch|--exec-path|--html-path|--man-path|--info-path|--list-cmds=.*|--version|-v|--help|-h)$/;
+
+const NAMES_A_PROGRAM = /^(-c$|--config-env(=|$)|--exec-path=)/;
 
 const LEFT_TO_HUMAN = "luxebots leaves that to the human";
 
@@ -454,6 +472,64 @@ function wrapper(
     refusalForCommand(skipOptions(args, withValue).slice(droppedWords), scope, isFedByPipe);
 }
 
+const SPLIT_STRING = /^(?:-[i0v]*S|--s[a-z-]*(?:=|$))(.*)$/s;
+
+function splitStringAt(args: string[]): number {
+  let position = 0;
+  while (position < args.length && args[position].startsWith("-") && args[position] !== "--") {
+    if (SPLIT_STRING.test(args[position])) return position;
+    position += ENV_WITH_VALUE.includes(args[position]) ? 2 : 1;
+  }
+  return -1;
+}
+
+function envRunner(args: string[], scope: Scope): string | null {
+  const split = splitStringAt(args);
+  if (split < 0) return refusalForCommand(skipOptions(args, ENV_WITH_VALUE), scope);
+  const attached = SPLIT_STRING.exec(args[split])?.[1] ?? "";
+  const value = attached === "" ? (args[split + 1] ?? "") : attached;
+  const rest = args.slice(split + (attached === "" ? 2 : 1));
+  return gitGuard([value, ...rest].join(" "), "bash");
+}
+
+const PRINTS_OR_SEARCHES: ReadonlySet<string> = new Set([
+  "echo",
+  "printf",
+  "grep",
+  "rg",
+  "ag",
+  "man",
+  "findstr",
+  "select-string",
+  "write-output",
+  "write-host",
+]);
+
+function refusalForNamedGit(words: string[], scope: Scope): string | null {
+  const args = words.slice(1);
+  let position = 0;
+  while (position < args.length && args[position].startsWith("-")) {
+    const arg = args[position];
+    const { refusal, wordsUsed } = readGlobalOption(args, position);
+    if (refusal !== null) return NAMES_A_PROGRAM.test(arg) ? refusal : null;
+    position += wordsUsed;
+  }
+  const subcommand = args[position] ?? "";
+  return PUBLISHES.has(subcommand) || WRITES.has(subcommand)
+    ? refusalForCommand(words, scope)
+    : null;
+}
+
+function refusalForUnknownWrapper(name: string, args: string[], scope: Scope): string | null {
+  if (PRINTS_OR_SEARCHES.has(name)) return null;
+  for (const [position, arg] of args.entries()) {
+    if (programName(arg) !== "git") continue;
+    const refusal = refusalForNamedGit(args.slice(position), scope);
+    if (refusal !== null) return refusal;
+  }
+  return null;
+}
+
 function refusalForWords(words: string[], scope: Scope, shell: Shell): string | null {
   return words.length === 1 ? gitGuard(words[0], shell) : refusalForCommand(words, scope);
 }
@@ -548,10 +624,12 @@ const XARGS_WITH_VALUE: string[] = [
   "--eof",
 ];
 
+const ENV_WITH_VALUE: string[] = ["-u", "-C", "--unset", "--chdir"];
+
 const UNIX_SHELLS: readonly string[] = ["bash", "sh", "zsh", "dash", "ksh", "ash", "fish"];
 
 const RUNNERS: ReadonlyMap<string, Runner> = new Map<string, Runner>([
-  ["env", wrapper(["-u", "-C", "-S", "--unset", "--chdir", "--split-string"])],
+  ["env", envRunner],
   ["command", lookup],
   ["builtin", wrapper([])],
   ["exec", wrapper(["-a"])],
@@ -621,7 +699,8 @@ function refusalForCommand(words: string[], scope: Scope, isFedByPipe = false): 
   if (dashed !== null) {
     return refusalForGit({ args: [dashed[1], ...args], environment, isFedByPipe });
   }
-  return RUNNERS.get(name)?.(args, scope) ?? null;
+  const runner = RUNNERS.get(name);
+  return runner ? runner(args, scope) : refusalForUnknownWrapper(name, args, scope);
 }
 
 const UNREADABLE_REFUSAL =

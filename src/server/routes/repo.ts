@@ -10,6 +10,7 @@ import {
   uncommittedDiff,
   uncommittedFiles,
 } from "../../repo/history.ts";
+import { repoConfigRefusal } from "../../repo/repo.ts";
 import { branchOf, headOf, isRepoRoot, remoteUrl } from "../../repo/worktree.ts";
 import { errorText } from "../../std/errors.ts";
 import { resolveReal } from "../../std/files.ts";
@@ -82,6 +83,8 @@ function commitLimit(asked: number): number {
 async function view(request: Req, response: ServerResponse, project: Project): Promise<void> {
   const { repo } = project;
   if (!(await isRepoRoot(repo))) return sendJson(response, { git: null } satisfies GitBody);
+  const refused: string | null = await repoConfigRefusal(repo);
+  if (refused !== null) return sendJson(response, { error: refused }, 409);
   const ref = request.query.get("ref") || null;
   if (ref !== null && !isRef(ref)) return sendJson(response, { error: "no such branch" }, 400);
   const limit = commitLimit(Number(request.query.get("limit") ?? DEFAULT_COMMITS));
@@ -120,6 +123,8 @@ async function commitDetail(
 async function diff(request: Req, response: ServerResponse, project: Project): Promise<void> {
   const file = request.query.get("file") ?? "";
   const id = request.query.get("id") ?? "";
+  const refused: string | null = await repoConfigRefusal(project.repo);
+  if (refused !== null) return sendJson(response, { error: refused }, 409);
   const body =
     id === ""
       ? await uncommittedDiff(project.repo, file)

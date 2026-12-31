@@ -3,9 +3,11 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "no
 import path from "node:path";
 import { test } from "node:test";
 import { Canvas } from "../src/chat/canvas.ts";
+import { diagramProblem } from "../src/chat/figure_formats.ts";
 import { SEATS } from "../src/chat/seats.ts";
 import type { BrainRequest, BrainResult, HarnessTool } from "../src/core/domain.ts";
 import type { CanvasBody, FigureEdit, FigureEdited, FigureVersion } from "../src/core/wire.ts";
+import { loadsFromElsewhere } from "../ui/src/mermaid_flowchart.ts";
 import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 import { CHAT, ScriptedWriter } from "./support/writer.ts";
 
@@ -77,7 +79,7 @@ test("test_what_the_developer_shows_or_leaves_in_its_change_is_on_the_canvas_ver
     const png = first.find((f) => f.file !== null);
     assert.equal(
       (await fetch(`${server.url}${png?.url}`)).headers.get("content-security-policy"),
-      null,
+      "frame-ancestors 'self'",
     );
 
     brain.script = { "out/loss.png": "two" };
@@ -343,5 +345,53 @@ test("test_what_the_human_changes_by_hand_is_the_next_version_and_the_agent_is_t
     }
   } finally {
     await server.close();
+  }
+});
+
+test("test_both_diagram_checks_draw_the_word_url_in_a_label_and_stay_fast", () => {
+  const cases: readonly (readonly [string, boolean])[] = [
+    ["sequenceDiagram\n  Page->>Server: GET url (cached)", false],
+    ['flowchart TD\n  A["Fetch url (retry)"]', false],
+    ["flowchart TD\n  A\n  style A fill:url(https://evil.example/a.svg)", true],
+    ["flowchart TD; A; style A fill:URL (https://evil.example/a.svg)", true],
+    ["flowchart TD\n  classDef far fill:url(https://evil.example/a.svg)", true],
+    ["flowchart TD\n  A-->B\n  linkStyle 0 stroke:url(https://evil.example/a.svg)", true],
+    ["sequenceDiagram\n  rect url(https://evil.example/a.svg)\n  end", true],
+    ['flowchart TD\n  A["<img src=x>"]', true],
+    ['flowchart TD\n  A@{ label: "x",\n img: "https://evil.example/a.png" }', true],
+    [`flowchart TD\n  ${"@{".repeat(200_000)}`, false],
+    [`flowchart TD\n${";style ".repeat(60_000)}`, false],
+    [`flowchart TD\n${"\n".repeat(400_000)}`, false],
+    [`flowchart TD\n  <a${" src".repeat(100_000)}`, false],
+  ];
+  for (const [source, isLoading] of cases) {
+    const started = performance.now();
+    const name = source.slice(0, 80);
+    assert.equal(loadsFromElsewhere(source), isLoading, name);
+    assert.equal(/takes no pictures/.test(diagramProblem(source) ?? ""), isLoading, name);
+    assert.ok(performance.now() - started < 1000, name);
+  }
+  assert.match(diagramProblem(`flowchart TD\n${"a".repeat(500_001)}`) ?? "", /too long/);
+});
+
+test("test_a_diagram_that_would_load_something_from_elsewhere_is_refused_by_the_server_and_the_page", () => {
+  const loading = [
+    'flowchart TD\n  A@{ img: "https://evil.example/?d=1", label: "x" }',
+    'flowchart TD\n  A@{ "img" : "https://evil.example/a.png" }',
+    'flowchart TD\n  A@{ "\\u0069mg": "https://evil.example/a.png" }',
+    "flowchart TD\n  A[\"<img src='https://evil.example/a.png'>\"]",
+    'flowchart TD\n  A["<image href=x>"]',
+    "flowchart TD\n  A\n  style A fill:url(https://evil.example/a.svg)",
+  ];
+  for (const source of loading) {
+    assert.match(diagramProblem(source) ?? "", /takes no pictures/, source);
+    assert.ok(loadsFromElsewhere(source), source);
+  }
+  for (const source of [
+    "classDiagram\n  class A {\n    <<interface>>\n  }\n  A <|-- B",
+    'flowchart TD\n  A@{ shape: rect, label: "picture" } -->|"a<br/>b"| B',
+  ]) {
+    assert.equal(diagramProblem(source), null, source);
+    assert.ok(!loadsFromElsewhere(source), source);
   }
 });

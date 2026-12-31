@@ -2,7 +2,7 @@ import { type RefObject, useCallback, useState } from "react";
 import { BoundedMap } from "./bounded_map.ts";
 import type { Draft } from "./composer.ts";
 import { overlay } from "./page_overlay.ts";
-import { type Part, type PartNote, partNotesText } from "./page_part_notes.ts";
+import { type PartNote, partFrom, partNotesText } from "./page_part_notes.ts";
 import { pictureOfPage } from "./page_picture.ts";
 import {
   EMPTY_DRAFT,
@@ -18,7 +18,7 @@ const MAX_DRAFT_TABS = 50;
 const drafts = new BoundedMap<string, PointingDraft>(MAX_DRAFT_TABS);
 
 type KeepDraft = (next: (draft: PointingDraft) => PointingDraft) => void;
-type WebviewRef = RefObject<WebviewElement | null>;
+type WebviewRef = RefObject<(WebviewElement & { getURL(): string }) | null>;
 
 const draftOf = (tab: string): PointingDraft => drafts.get(tab) ?? EMPTY_DRAFT;
 
@@ -39,7 +39,8 @@ async function pickUntilStopped(tab: string, webview: WebviewRef, keep: KeepDraf
     await askPage(webview, `(${overlay})()`);
     for (;;) {
       const id = crypto.randomUUID();
-      const part = await askPage<Part | null>(webview, `__luxebots.pick("${id}")`);
+      const answer = await askPage<unknown>(webview, `__luxebots.pick("${id}")`);
+      const part = partFrom(answer, webview.current?.getURL() ?? "");
       if (!part) break;
       keep((draft) => withPointedNote(draft, part, id));
       const ids = await askPage<string[]>(
@@ -67,9 +68,10 @@ export type PagePointing = {
 
 export function usePagePointing(
   tab: string,
-  webview: WebviewRef,
+  shown: RefObject<WebviewElement | null>,
   onSend: (draft: Draft) => void,
 ): PagePointing {
+  const webview = shown as WebviewRef;
   const [isPointing, setPointing] = useState(false);
   const [, redraw] = useState(0);
   const { notes } = draftOf(tab);

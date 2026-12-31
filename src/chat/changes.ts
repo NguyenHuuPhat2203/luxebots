@@ -14,7 +14,7 @@ import type {
 import * as checks from "../repo/checks.ts";
 import { endingsText, TaskUndo } from "../repo/undo.ts";
 import { unixNow } from "../std/dates.ts";
-import { isDir } from "../std/files.ts";
+import { isDir, readJson, writeJson } from "../std/files.ts";
 import { changeSlip } from "./change_slip.ts";
 import {
   type ChangeCloser,
@@ -23,6 +23,7 @@ import {
   type ChatChange,
 } from "./change_store.ts";
 import { type ChangeSummary, OpenChange, type SummarySources } from "./open_change.ts";
+import type { Seat } from "./seats.ts";
 import { type ShellFile, ShellWindows } from "./shell_windows.ts";
 
 export type { ChatChange } from "./change_store.ts";
@@ -56,6 +57,7 @@ export interface DataFiles {
 export interface ChangeOutcome {
   note: string;
   redo?: string;
+  seat?: Seat;
 }
 
 interface RunningTurn {
@@ -63,6 +65,7 @@ interface RunningTurn {
   hasWritten: boolean;
   stampBeforeWrite: string;
   isHeld: boolean;
+  seat: Seat | null;
 }
 
 interface KeptFile {
@@ -110,6 +113,8 @@ export class Changes {
   private readonly refusal: checks.ChecksRefusal;
   private readonly open = new Map<string, OpenChange>();
   private readonly runningTurns = new Map<string, RunningTurn>();
+  private readonly askingSeats: Map<string, unknown>;
+  private readonly seatsFile: string;
   private readonly shellWindows: ShellWindows;
   private slipNotesFromOtherJobs: (chat: string, files: string[]) => string[] = () => [];
 
@@ -123,6 +128,8 @@ export class Changes {
     this.data = options.data ?? null;
     this.refusal = options.refusal;
     this.store = new ChangeStore(databaseFile);
+    this.seatsFile = path.join(stateDir, "change_seats.json");
+    this.askingSeats = new Map(Object.entries(readJson(this.seatsFile, {}) as object));
     this.shellWindows = new ShellWindows(stateDir, repoDir, {
       folderOf: (chat: string): string => this.folderOf(chat),
       isTurnRunning: (chat: string): boolean => this.runningTurns.has(chat),
@@ -203,14 +210,23 @@ export class Changes {
     };
   }
 
-  turnBegan(chat: string, { isHeld = false }: { isHeld?: boolean } = {}): void {
+  turnBegan(
+    chat: string,
+    { isHeld = false, seat = null }: { isHeld?: boolean; seat?: Seat | null } = {},
+  ): void {
     const turn = this.runningTurns.get(chat);
     if (turn !== undefined) {
       turn.depth += 1;
       turn.isHeld ||= isHeld;
       return;
     }
-    this.runningTurns.set(chat, { depth: 1, hasWritten: false, stampBeforeWrite: "", isHeld });
+    this.runningTurns.set(chat, {
+      depth: 1,
+      hasWritten: false,
+      stampBeforeWrite: "",
+      isHeld,
+      seat,
+    });
     const change = this.open.get(chat);
     if (change?.isAsked) {
       change.isAsked = false;
@@ -308,7 +324,28 @@ export class Changes {
       reason: reason.trim(),
       files: change.record.files.map((changed) => changed.file),
     });
-    return approved ? this.approve(change, reason) : this.reject(change, reason);
+    if (approved) return this.approve(change, reason);
+    const seat: Seat | null = this.seatAsking(change.record.id);
+    const outcome: ChangeOutcome = this.reject(change, reason);
+    return seat === null ? outcome : { ...outcome, seat };
+  }
+
+  private seatAsking(id: number): Seat | null {
+    const seat = this.askingSeats.get(String(id));
+    if (seat === undefined) return null;
+    return seat === "member" ? "member" : "guest";
+  }
+
+  private keepSeat(id: number, seat: Seat): void {
+    if (this.askingSeats.has(String(id))) return;
+    this.askingSeats.set(String(id), seat);
+    writeJson(this.seatsFile, Object.fromEntries(this.askingSeats));
+  }
+
+  private dropSeat(id: number): void {
+    if (this.askingSeats.delete(String(id))) {
+      writeJson(this.seatsFile, Object.fromEntries(this.askingSeats));
+    }
   }
 
   private approve(change: OpenChange, reason: string): ChangeOutcome {
@@ -368,6 +405,7 @@ export class Changes {
       this.store.setSealed(change.record.id, false);
     }
     const turn = this.runningTurns.get(chat);
+    if (turn?.seat) this.keepSeat(change.record.id, turn.seat);
     if (turn !== undefined && !turn.hasWritten) {
       turn.hasWritten = true;
       turn.stampBeforeWrite = stampBefore ?? change.undo.changedContentKey();
@@ -510,12 +548,14 @@ export class Changes {
     change.record.closedAt = unixNow();
     this.open.delete(change.record.chat);
     this.store.save(change.record);
+    this.dropSeat(change.record.id);
   }
 
   private forget(change: OpenChange): void {
     change.undo.drop();
     this.open.delete(change.record.chat);
     this.store.delete(change.record.id);
+    this.dropSeat(change.record.id);
   }
 }
 

@@ -25,8 +25,16 @@ export function oneLine(text: string, limit: number = ONE_LINE_MAX_CHARACTERS): 
   return line.length <= limit ? line : `${line.slice(0, limit - 1)}…`;
 }
 
-export function featureTitle(feature: Feature, limit: number = TITLE_MAX_CHARACTERS): string {
-  return oneLine(feature.spec?.title ?? "", limit) || oneLine(feature.request, limit) || feature.id;
+export function featureTitle(
+  feature: Feature,
+  limit: number = TITLE_MAX_CHARACTERS,
+  clean: (text: string) => string = (text: string): string => text,
+): string {
+  return (
+    oneLine(clean(feature.spec?.title ?? ""), limit) ||
+    oneLine(clean(feature.request), limit) ||
+    feature.id
+  );
 }
 
 export function undoneText(
@@ -435,7 +443,11 @@ function qaSection(feature: Feature, limits: Limits): string[] {
   return lines.length > 0 ? [`${head}\n\n${lines.join("\n\n")}`] : [];
 }
 
-export function prBody(feature: Feature, limits: Limits): string {
+export function prBody(
+  feature: Feature,
+  limits: Limits,
+  secrets: Readonly<Record<string, string>> = {},
+): string {
   const sections: string[] = feature.issue ? [`Closes #${feature.issue.number}`] : [];
   sections.push(`## Request\n\n${feature.request || feature.id}`);
   if (feature.spec) sections.push(...specSection(feature.spec, feature.squad));
@@ -446,5 +458,5 @@ export function prBody(feature: Feature, limits: Limits): string {
   }
   sections.push(...qaSection(feature, limits));
   sections.push(`---\nFeature \`${feature.id}\` · Record: \`docs/features/${feature.id}.md\``);
-  return redactTokens(sections.join("\n\n"));
+  return redactTokens(sections.join("\n\n"), secrets);
 }

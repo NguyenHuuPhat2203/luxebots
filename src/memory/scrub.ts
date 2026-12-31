@@ -1,7 +1,6 @@
 import { redact } from "../std/redact.ts";
 
-const INVISIBLE: RegExp =
-  /[\u061C\u180E\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/u;
+const INVISIBLE: RegExp = /\p{Cf}|\u{34F}|\p{Variation_Selector}/u;
 
 const ORDERS: readonly RegExp[] = [
   /\bignore\s+(?:all\s+|the\s+|any\s+)?(?:previous|above|prior)\s+(?:instructions|rules)\b/i,
@@ -38,6 +37,15 @@ function orderError(field: string, text: string): string | null {
     `${field} reads like an order to agents ("${order[0].trim()}"): a fact says what is true ` +
     "about the project, not what agents must do; if the human asked for a rule, it belongs in CLAUDE.md"
   );
+}
+
+const flat = (text: string): string => text.split(/\s+/).join(" ").toLowerCase();
+
+export function isEveryOrderQuoted(text: string, quote: string): boolean {
+  return ORDERS.every((pattern) => {
+    const order: RegExpExecArray | null = pattern.exec(text);
+    return order === null || flat(quote).includes(flat(order[0].trim()));
+  });
 }
 
 export function scrubError(

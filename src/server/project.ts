@@ -47,7 +47,7 @@ import type {
   TurnEnding,
   WatchSeverity,
 } from "../core/wire.ts";
-import type { Inbox } from "../mail/inbox.ts";
+import { INBOX_CHAT, type Inbox } from "../mail/inbox.ts";
 import { Memory } from "../memory/index.ts";
 import { Orchestrator } from "../orchestrator/orchestrator.ts";
 import { Humans } from "../orchestrator/ports.ts";
@@ -411,7 +411,11 @@ export function steer(
   const images: readonly Attachment[] = options.images ?? [];
   const asked: string = askedText(project.log, chat, text, about);
   const read: string = options.editorContext ? `${asked}\n\n${options.editorContext}` : asked;
-  const told: boolean = project.steering.tell(chat, read, { id, images });
+  const told: boolean = project.steering.tell(chat, read, {
+    id,
+    images,
+    seat: options.seat,
+  });
   const isForkPoint: boolean = !told && options.seat === undefined;
   project.channels.human(chat, shown, {
     told,
@@ -650,6 +654,7 @@ function orchestratorOf(base: Base, shared: Shared): Orchestrator {
       editorKit: shared.editorKit,
       trust: base.trust,
       git: base.place.git,
+      secrets: () => base.place.secrets?.redactable() ?? {},
     },
   );
   if (base.place.remote) orch.rememberAll();
@@ -675,6 +680,7 @@ function copiesOf(base: Base): Copies | null {
     title: (chat: string) => log.title(chat),
     asked: (chat: string) => log.load(chat).filter((message) => message.type === "human"),
     notify: (chat: string, text: string) => channels.notify(chat, text),
+    secrets: () => base.place.secrets?.redactable() ?? {},
   });
 }
 
@@ -952,7 +958,7 @@ function commandsOf({ project, shared, place, onFlowsOn }: CommandContext): Comm
       exportCommands(),
       featureCommands(project, project.context, reset),
       forkCommands(project.log, (chat, row) => fork(project, chat, row), aside),
-      inboxCommands(shared.inbox, apps),
+      inboxCommands(shared.inbox, apps, () => project.log.clear(INBOX_CHAT)),
       gitCommands(place.git, project.orch),
       mcpCommands(place.mcp, project.roster),
       routineCommands(project.routines),

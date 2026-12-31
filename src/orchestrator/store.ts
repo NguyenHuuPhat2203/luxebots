@@ -136,6 +136,7 @@ export class EventStore {
 
   constructor(file: string = ":memory:") {
     const database = new DatabaseSync(file);
+    database.exec("PRAGMA secure_delete = ON");
     database.exec(SCHEMA);
     this.statements = prepare(database);
     this.versions = new Map(

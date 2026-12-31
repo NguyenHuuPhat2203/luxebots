@@ -192,13 +192,14 @@ const isDefinition = (slip: { kind: SlipKind; data?: unknown }): boolean =>
 
 const toolChoices = (slip: SlipMessage): Choice[] => {
   if (isDefinition(slip)) return [...DEFINITION_CHOICES];
+  const forThisChat: Choice = {
+    label: `Approve ${toolOf(slip)?.tool ?? "this tool"} for this chat`,
+    approve: true,
+    scope: "chat",
+  };
   return [
     { label: "Approve", approve: true },
-    {
-      label: `Approve ${toolOf(slip)?.tool ?? "this tool"} for this chat`,
-      approve: true,
-      scope: "chat",
-    },
+    ...(toolOf(slip)?.once ? [] : [forThisChat]),
     { label: "Deny", approve: false },
   ];
 };

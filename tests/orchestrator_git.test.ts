@@ -48,7 +48,7 @@ import {
 import { EventStore } from "../src/orchestrator/store.ts";
 import { Trust } from "../src/repo/trust.ts";
 import { InvalidValueError } from "../src/std/errors.ts";
-import { flowsOn, noWait, temporaryFolder } from "./support/helpers.ts";
+import { flowsOn, noWait, personalApp, temporaryFolder, tmpSecrets } from "./support/helpers.ts";
 import { nodeCommandJson } from "./support/writer.ts";
 
 function reachDoneGate(withGit: boolean): { feature: Feature; log: FeatureEvent[] } {
@@ -1065,7 +1065,10 @@ test("test_the_bot_starts_one_feature_for_the_mention_of_a_writer_and_neither_a_
     number: 7,
     url: "https://gitlab.com/acme/app/issues/7",
   });
-  assert.ok(feature.request.startsWith("Issue #7: Add login\n\nUsers need to sign in."));
+  assert.match(
+    feature.request,
+    /^Issue #7: Add login\n\n--- issue text[^\n]*\nUsers need to sign in\.\n--- end /,
+  );
   assert.ok(feature.request.endsWith("alice asked: @luxebots please do this"));
   assert.deepEqual(
     env.fakeHost.replies.map((r) => [r.number, r.target]),
@@ -1403,4 +1406,38 @@ test("test_a_conflict_left_unresolved_is_never_pushed_and_can_be_shipped_once_a_
   assert.equal(orch.feature(fid).state, State.WAITING_MERGE);
   assert.equal(gitSync(env.bare, ["rev-list", "--count", `refs/heads/${branch}..main`]), "0");
   assert.equal(gitSync(env.bare, ["show", `refs/heads/${branch}:app.txt`]), "built in worktree");
+});
+
+test("test_a_features_request_commit_and_record_carry_no_secret_even_where_a_line_is_cut", () => {
+  const feature = featureWithReports();
+  const stored = "plain-stored-value-4242";
+  const secrets = { "deploy.token": stored };
+  feature.request = `${"x".repeat(60)} ${stored} with password=Sw0rdfish!`;
+  feature.spec = null;
+  for (const published of [
+    prBody(feature, DEFAULT_LIMITS, secrets),
+    commitText(feature, secrets),
+    record(feature, DEFAULT_LIMITS, secrets),
+  ]) {
+    assert.doesNotMatch(published, /Sw0rdfish|plain-stor/);
+  }
+});
+
+test("test_a_features_request_commit_and_record_from_the_app_carry_no_stored_credential", async () => {
+  const env = makeGitEnv();
+  await env.gitCfg.connect("gitlab", "glpat-test-token", "https://gitlab.com");
+  const { project } = personalApp(env.root, env.brain, {
+    repo: env.repo,
+    git: env.gitCfg,
+    secrets: tmpSecrets({ "openai.api_key": "plain-stored-value-4242" }),
+  });
+  const fid = await shipped(project.orch, "Deploy with plain-stored-value-4242");
+  const branch = project.orch.feature(fid).git?.branch ?? "";
+  const published: string = [
+    JSON.stringify(env.fakeHost.created),
+    gitSync(env.bare, ["log", "-1", "--format=%B", `refs/heads/${branch}`]),
+    gitSync(env.bare, ["show", `refs/heads/${branch}:docs/features/${fid}.md`]),
+  ].join("\n");
+  assert.match(published, /Deploy with \[redacted\]/);
+  assert.doesNotMatch(published, /plain-stored-value/);
 });

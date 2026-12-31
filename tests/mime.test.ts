@@ -68,3 +68,33 @@ test("test_addresses_and_charsets_are_read", () => {
   assert.equal(bytesText(Uint8Array.from([0xff])), "\ufffd");
   assert.equal(bytesText(new Uint8Array()), "");
 });
+
+const MEGABYTE = 1_000_000;
+const LINEAR_WITHIN_MS = 1000;
+
+const filled = (piece: string): string => piece.repeat(Math.ceil(MEGABYTE / piece.length));
+
+test("test_a_megabyte_of_hostile_html_or_addresses_is_read_in_under_a_second", () => {
+  const hostile = [
+    "<",
+    "<a",
+    "<!--",
+    "<script>",
+    "<style ",
+    "<br ",
+    "</p ",
+    "<script></script ",
+    "&",
+    " ",
+  ];
+  for (const piece of hostile) {
+    const started = performance.now();
+    htmlText(filled(piece));
+    assert.ok(performance.now() - started < LINEAR_WITHIN_MS, `htmlText of ${piece}`);
+  }
+  for (const piece of ["a", "@", "a@"]) {
+    const started = performance.now();
+    addresses(filled(piece));
+    assert.ok(performance.now() - started < LINEAR_WITHIN_MS, `addresses of ${piece}`);
+  }
+});

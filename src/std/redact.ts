@@ -37,9 +37,6 @@ const TOKEN_PATTERN = new RegExp(
   "g",
 );
 
-export const redactTokens = (content: string): string =>
-  content.replace(TOKEN_PATTERN, "[redacted]");
-
 export interface RedactContext {
   readonly secrets?: Readonly<Record<string, string>>;
   readonly identities?: readonly string[];
@@ -181,7 +178,7 @@ const CREDENTIALS: readonly RegExp[] = [
 ];
 
 const AUTHORIZATION: RegExp =
-  /(?<=authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:bearer|basic|token)[ \t]+)[A-Za-z0-9._~+/=-]{8,}/gi;
+  /(authorization\\?["']?[ \t]*[:=][ \t]*\\?["']?(?:bearer|basic|token)[ \t]+)([A-Za-z0-9._~+/=-]{8,})/gi;
 
 const USERINFO: RegExp = /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/@:'"<>]+)(:[^\s/@'"<>]*)?(?=@)/gi;
 
@@ -369,7 +366,15 @@ function wholeMatch(kind: RedactionKind, pattern: RegExp, checks: MatchChecks = 
 
 const CREDENTIAL_RULES: readonly Rule[] = [
   ...CREDENTIALS.map((pattern) => wholeMatch("credential", pattern)),
-  wholeMatch("credential", AUTHORIZATION),
+  {
+    kind: "credential",
+    pattern: AUTHORIZATION,
+    spanOf: (match: RegExpExecArray): Found => ({
+      start: match.index + match[1].length,
+      end: match.index + match[0].length,
+      key: match[2],
+    }),
+  },
   wholeMatch("credential", USERINFO, {
     accepts: (match: RegExpExecArray): boolean =>
       match[2] !== undefined || match[1].length >= TOKEN_LIKE_USER_CHARS,
@@ -450,11 +455,50 @@ function alternation(
   return new RegExp(isWholeWord ? bounded : body, `${flags}u`);
 }
 
+const AUTHORIZATION_SCHEME: RegExp = /^(?:bearer|basic|token)\s+/i;
+const KEY_ENDS_IN_SECRET: RegExp = /(?:password|passwd|secret|token|apikey)$/i;
+const ADDRESS_OR_PATH: RegExp =
+  /^(?:[a-z][a-z0-9+.-]*:\/\/|\.{1,2}[\\/]|~[\\/]|[A-Za-z]:[\\/]|\/[\w.-]+\/)/i;
+const MIN_RANDOM_CHARS: number = 12;
+
+function looksRandom(value: string): boolean {
+  return (
+    value.length >= MIN_RANDOM_CHARS &&
+    !/\s/.test(value) &&
+    value.split(/[-_.:/]/).some((part) => /\d/.test(part) && /[A-Za-z]/.test(part))
+  );
+}
+
+function isSecretString(key: string, value: string): boolean {
+  if (AUTHORIZATION_SCHEME.test(value)) return true;
+  if (ADDRESS_OR_PATH.test(value) || isPlaceholderValue(value)) return false;
+  return secretKeyStrength(key) !== null || KEY_ENDS_IN_SECRET.test(key) || looksRandom(value);
+}
+
+function stringsIn(value: unknown, key: string): string[] {
+  if (typeof value === "string") {
+    return isSecretString(key, value) ? [value, value.replace(AUTHORIZATION_SCHEME, "")] : [];
+  }
+  if (typeof value !== "object" || value === null) return [];
+  const isList: boolean = Array.isArray(value);
+  return Object.entries(value).flatMap(([name, inner]) => stringsIn(inner, isList ? key : name));
+}
+
+function partsOfSecret(value: string): string[] {
+  try {
+    return [value, ...stringsIn(JSON.parse(value), "")];
+  } catch {
+    return [value];
+  }
+}
+
 function secretNamesByForm(secrets: Readonly<Record<string, string>>): Map<string, string> {
   const names = new Map<string, string>();
-  for (const [name, value] of Object.entries(secrets)) {
-    if (value.length < MIN_SECRET_CHARS) continue;
-    for (const form of encodingsOf(value)) if (!names.has(form)) names.set(form, name);
+  for (const [name, stored] of Object.entries(secrets)) {
+    for (const value of partsOfSecret(stored)) {
+      if (value.length < MIN_SECRET_CHARS) continue;
+      for (const form of encodingsOf(value)) if (!names.has(form)) names.set(form, name);
+    }
   }
   return names;
 }
@@ -518,6 +562,67 @@ function nonOverlapping(spans: Span[], length: number): Span[] {
     kept.push(span);
   }
   return kept.sort((first, second) => first.start - second.start);
+}
+
+function joined(spans: Span[]): { start: number; end: number }[] {
+  spans.sort((first, second) => first.start - second.start);
+  const runs: { start: number; end: number }[] = [];
+  for (const { start, end } of spans) {
+    const last: { start: number; end: number } | undefined = runs.at(-1);
+    if (last && start < last.end) last.end = Math.max(last.end, end);
+    else runs.push({ start, end });
+  }
+  return runs;
+}
+
+function credentialSpans(content: string, secrets: Readonly<Record<string, string>>): Span[] {
+  const spans: Span[] = [];
+  const rules: readonly Rule[] = [
+    wholeMatch("credential", TOKEN_PATTERN),
+    ...secretRules(secrets),
+    ...CREDENTIAL_RULES,
+  ];
+  for (const rule of rules) collectSpans(content, rule, spans);
+  return spans;
+}
+
+export function holdsCredential(
+  content: string,
+  secrets: Readonly<Record<string, string>> = {},
+): boolean {
+  return credentialSpans(content, secrets).length > 0;
+}
+
+const SHORTEST_SECRET_IN_PROSE: number = 6;
+
+function isSecretInProse(content: string, start: number, end: number): boolean {
+  const value: string = content.slice(start, end);
+  if (/["']/.test(content.charAt(start - 1))) return true;
+  if (/^\d{8,}$/.test(value)) return true;
+  return (
+    value.length >= SHORTEST_SECRET_IN_PROSE &&
+    /\p{L}/u.test(value) &&
+    /\d|[!@#$%^*+=~|]./.test(value)
+  );
+}
+
+export function redactTokens(
+  content: string,
+  secrets: Readonly<Record<string, string>> = {},
+): string {
+  const spans: Span[] = credentialSpans(content, secrets);
+  findSecretAssignments(content, (start: number, end: number): void => {
+    if (!isSecretInProse(content, start, end)) return;
+    spans.push(spanFound("credential", { start, end, key: "" }));
+  });
+  if (spans.length === 0) return content;
+  let redacted: string = "";
+  let position: number = 0;
+  for (const { start, end } of joined(spans)) {
+    redacted += `${content.slice(position, start)}[redacted]`;
+    position = end;
+  }
+  return redacted + content.slice(position);
 }
 
 export class Redactor {

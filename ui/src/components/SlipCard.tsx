@@ -6,7 +6,6 @@ import {
   changeOf,
   checksNote,
   choices,
-  oneLine,
   reasonHint,
   reasonRequired,
   slipId,
@@ -48,16 +47,15 @@ type SlipTitleProps = {
 };
 
 function SlipHeading({ slip, featureId, outcome, isOpen, onToggle }: SlipTitleProps): ReactNode {
-  const call = toolOf(slip);
-  const hasMore = call && !call.definition ? oneLine(call.detail).more : false;
+  const isTool = toolOf(slip) !== null;
   return (
     <div className="ask-title">
       <h2>{slipTitle(slip)}</h2>
       {featureId && <small>{featureId}</small>}
       {outcome !== "pending" ? (
-        <span className="ask-stamp">{stampText(outcome, call !== null)}</span>
+        <span className="ask-stamp">{stampText(outcome, isTool)}</span>
       ) : (
-        (slip.kind !== "tool" || hasMore) && (
+        !isTool && (
           <button type="button" className="edit" onClick={onToggle}>
             {isOpen ? "Less" : "Details"}
           </button>
@@ -162,7 +160,10 @@ export default function SlipCard({
   const call = toolOf(slip);
   const change = changeOf(slip);
   const shots = gateScreenshots(slip.gate, slip.data);
-  const options = choices(slip, edit !== null);
+  const isOnce = (call as { once?: boolean } | null)?.once === true;
+  const options = choices(slip, edit !== null).filter(
+    (choice) => !(isOnce && choice.scope === "chat"),
+  );
   const isPending = outcome === "pending";
   const choose = (index: number): void => {
     const choice = options[index];
@@ -194,7 +195,7 @@ export default function SlipCard({
       {call && <ToolBody slip={slip} />}
       {isOpen && (
         <SlipDetails
-          text={call ? call.detail : slip.text}
+          text={slip.text}
           edit={edit}
           isInvalid={edited.state === "invalid"}
           onEdit={setEdit}

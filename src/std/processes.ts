@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { cpus, freemem, totalmem } from "node:os";
-import { runToEnd } from "./proc.ts";
+import { runToEnd, windowsPowershell } from "./proc.ts";
 
 export interface ProcessInfo {
   readonly pid: number;
@@ -102,7 +102,7 @@ class Lister {
   private start(): ChildProcess {
     const { PSModulePath: _pwsh7Modules, ...windowsPowershellEnv } = process.env;
     const child = spawn(
-      "powershell.exe",
+      windowsPowershell(),
       ["-NoProfile", "-NonInteractive", "-Command", PROCESS_LIST_SCRIPT],
       { env: windowsPowershellEnv, stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
     );

@@ -288,10 +288,13 @@ export const SLIP: Record<SlipKind, SlipFacts> = {
 const isDefinition = (ask: SlipMessage): boolean =>
   ask.kind === "tool" && ask.data?.definition !== undefined;
 
-const DEFINITION_VERBS: readonly Verb[] = ["approve", "deny"];
+const isAnsweredOnce = (ask: SlipMessage): boolean =>
+  isDefinition(ask) || (ask.kind === "tool" && ask.data?.once === true);
+
+const ONCE_VERBS: readonly Verb[] = ["approve", "deny"];
 
 export const verbs = (ask: SlipMessage): readonly Verb[] =>
-  isDefinition(ask) ? DEFINITION_VERBS : SLIP[ask.kind].verbs;
+  isAnsweredOnce(ask) ? ONCE_VERBS : SLIP[ask.kind].verbs;
 
 export const rejectTarget = (ask: SlipMessage | undefined): string =>
   `the ${ask?.gate ? gateOfSlip(ask) : "change"}`;

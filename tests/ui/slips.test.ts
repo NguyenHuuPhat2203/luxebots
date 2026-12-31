@@ -590,3 +590,12 @@ test("test_the_bell_lists_each_waiting_slip_and_the_transcript_never_holds_a_too
     );
   }
 });
+
+test("test_a_call_allowed_once_only_is_offered_no_grant_for_the_chat", () => {
+  const call = tool("web:a", "tool:1");
+  const once = { ...call, data: { ...(call.data as object), tool: "Bash", once: true } };
+  assert.deepEqual(
+    choices(once as typeof call).map((choice) => choice.label),
+    ["Approve", "Deny"],
+  );
+});

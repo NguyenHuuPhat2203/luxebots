@@ -16,7 +16,16 @@ import { isAbort } from "../std/aio.ts";
 import { errorText } from "../std/errors.ts";
 import { isDir, isFile, relativeTo, resolveReal, which } from "../std/files.ts";
 import { runToEnd } from "../std/proc.ts";
-import { gitExecutable, gitOutput, isSafeRef, isSafeRemote, SAFE_GIT_FLAGS } from "./repo.ts";
+import {
+  configRefusalFor,
+  gitExecutable,
+  gitOutput,
+  isSafeRef,
+  isSafeRemote,
+  repoConfigRefusal,
+  SAFE_GIT_FLAGS,
+  writeConfigRefusal,
+} from "./repo.ts";
 
 const MAX_BRANCH_CHARS: number = 48;
 const MAX_RUN_TAG_CHARS: number = 8;
@@ -35,21 +44,6 @@ const PROMPTLESS_GIT_ENV: Readonly<Record<string, string>> = {
   GIT_TERMINAL_PROMPT: "0",
   GCM_INTERACTIVE: "never",
 };
-const CONFIG_KEYS_THAT_RUN_OR_REDIRECT: readonly RegExp[] = [
-  /^core\.(sshcommand|askpass|gitproxy|worktree|alternaterefscommand)$/,
-  /^credential\./,
-  /^gpg\.(.+\.)?program$/,
-  /^https?\.(.+\.)?(proxy|sslverify|sslcainfo|sslcapath|sslcert|sslkey|extraheader|cookiefile)$/,
-  /^remote\..+\.(uploadpack|receivepack|proxy|pushurl)$/,
-  /^url\..+\.(insteadof|pushinsteadof)$/,
-  /^filter\./,
-  /^merge\..+\.driver$/,
-  /^lfs\./,
-  /^include\.path$/,
-  /^includeif\./,
-  /^submodule\..+\.update$/,
-  /^extensions\.worktreeconfig$/,
-];
 const TRANSIENT_GIT_FAILURE: RegExp =
   /Could not resolve host|Connection timed out|Connection refused|Failed to connect|The requested URL returned error: 5|RPC failed|timed out|Temporary failure in name resolution|Recv failure|SSL_ERROR_SYSCALL|Remote end hung up/i;
 
@@ -270,7 +264,12 @@ async function nulSeparated(args: readonly string[], cwd: string): Promise<strin
   return output === null ? null : output.toString("utf-8").split("\0").filter(Boolean);
 }
 
-export function porcelainStatus(dir: string, args: readonly string[]): Promise<string[] | null> {
+export async function porcelainStatus(
+  dir: string,
+  args: readonly string[],
+): Promise<string[] | null> {
+  const refusal: string | null = await repoConfigRefusal(dir);
+  if (refusal !== null) throw new WorktreeError(refusal);
   return nulSeparated(
     ["--literal-pathspecs", "status", "--porcelain", "-z", "--no-renames", ...args],
     dir,
@@ -278,23 +277,8 @@ export function porcelainStatus(dir: string, args: readonly string[]): Promise<s
 }
 
 export async function assertRepoConfigSafe(cwd: string): Promise<void> {
-  const output: Buffer | null = await gitOutput(
-    ["config", "--local", "--name-only", "--list"],
-    cwd,
-  );
-  if (output === null) throw new WorktreeError(`cannot read the repo's git config in ${cwd}`);
-  const risky: string[] = output
-    .toString("utf-8")
-    .split(/\r?\n/)
-    .filter(
-      (key) =>
-        key !== "" &&
-        CONFIG_KEYS_THAT_RUN_OR_REDIRECT.some((pattern) => pattern.test(key.toLowerCase())),
-    );
-  if (risky.length === 0) return;
-  throw new WorktreeError(
-    `the repo's own git config (.git/config) sets ${[...new Set(risky)].join(", ")}: git would run a program or send a request elsewhere for it, so luxebots runs no git here. Move it to your global git config, or remove it`,
-  );
+  const refusal: string | null = await writeConfigRefusal(cwd);
+  if (refusal !== null) throw new WorktreeError(refusal);
 }
 
 export async function remoteUrl(repo: string, remote: string = "origin"): Promise<string | null> {
@@ -372,6 +356,8 @@ export async function gitWrite(
   const command: string =
     args.find((argument, index) => !argument.startsWith("-") && args[index - 1] !== "-c") ?? "";
   const token: string = options.token ?? "";
+  const refusal: string | null = await configRefusalFor(command, cwd);
+  if (refusal !== null) throw new WorktreeError(refusal);
   let result: { readonly exitCode: number | null; readonly output: string };
   try {
     result = await runToEnd(program, ["-C", cwd, ...SAFE_GIT_FLAGS, ...args], {

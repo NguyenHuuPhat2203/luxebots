@@ -8,8 +8,8 @@ import { AUTO, asEffort, EFFORTS } from "./core/domain.ts";
 import { holdsOlderFieldNames, migrateFieldNames } from "./core/field_names_migration.ts";
 import { homeDir, sealHome } from "./core/home.ts";
 import { VERSION } from "./core/release.ts";
-import { Secrets } from "./core/secrets.ts";
-import { migrateSecrets } from "./core/secrets_migration.ts";
+import { type KeyState, openSecretKey, PLAIN_STORE, Secrets } from "./core/secrets.ts";
+import { type Migrated, migrateSecrets, scrubPlainCopies } from "./core/secrets_migration.ts";
 import { Users } from "./core/users.ts";
 import type { SecretRow } from "./core/wire.ts";
 import type * as Composition from "./server/compose.ts";
@@ -31,6 +31,7 @@ import { withTimeout } from "./std/aio.ts";
 import { errorText, InvalidValueError } from "./std/errors.ts";
 import { resolveReal } from "./std/files.ts";
 import { openBrowser } from "./std/proc.ts";
+import { accountKeyKeeper } from "./std/seal.ts";
 
 export type { Personal } from "./server/compose.ts";
 
@@ -326,7 +327,7 @@ export interface ChatDeps {
   errorOutput: Writable;
   env: NodeJS.ProcessEnv;
   cwd: string;
-  build: () => App;
+  build: () => App | Promise<App>;
   fallbackPort?: number;
 }
 
@@ -407,10 +408,8 @@ async function startOwnApp(
     );
     return null;
   }
-  const sealed: string | null = sealHome();
-  if (sealed) errorOutput.write(`luxebots chat: ${sealed}\n`);
   await loadComposition();
-  const app: App = dependencies.build();
+  const app: App = await dependencies.build();
   try {
     const own: OwnApp = { app, server: await bind(app, port, "chat") };
     errorOutput.write(`luxebots chat: nothing answered on port ${port}: the app runs here\n`);
@@ -490,9 +489,9 @@ export async function chat(args: ChatArgs, dependencies: ChatDeps): Promise<numb
   }
 }
 
-export function chatApp(cwd: string): Composed {
+export function chatApp(cwd: string, secrets: Secrets = Secrets.inHome(homeDir())): Composed {
   const parts: Parts = composition().chatParts({
-    secrets: Secrets.inHome(homeDir()),
+    secrets,
     repo: cwd,
     editorTools: editorToolsFromEnv(),
   });
@@ -525,23 +524,58 @@ async function refuseBesideAnOlderVersion(root: string): Promise<void> {
   );
 }
 
-async function migratedSecrets(): Promise<Secrets> {
-  const root: string = homeDir();
+function openedKey(root: string): Promise<KeyState> {
+  return openSecretKey(root, accountKeyKeeper()).catch((error: unknown): KeyState => {
+    return { key: null, locked: `the kept keys cannot be opened: ${errorText(error)}` };
+  });
+}
+
+async function keyStateFor(root: string, opening: Promise<KeyState>): Promise<KeyState> {
+  const opened: KeyState = await opening;
+  if (opened.locked !== null) console.error(`luxebots: ${opened.locked}`);
+  const isServedUnsealed: boolean =
+    opened.key !== null && (await liveRecord()) !== null && !Secrets.inHome(root).isSealedOnDisk;
+  return isServedUnsealed ? PLAIN_STORE : opened;
+}
+
+async function migratedSecrets(root: string, opening: Promise<KeyState>): Promise<Secrets> {
   await refuseBesideAnOlderVersion(root);
   migrateFieldNames(root);
-  const secrets: Secrets = Secrets.inHome(root);
-  await migrateSecrets(root, secrets);
+  const opened: KeyState = await keyStateFor(root, opening);
+  const secrets: Secrets = Secrets.inHome(root, opened);
+  const migrated: Migrated = await migrateSecrets(root, secrets);
+  if (opened.key === null) return secrets;
+  const isNewlySealed: boolean = secrets.sealAtRest();
+  if (!isNewlySealed && migrated.moved.length === 0 && migrated.renamed.length === 0)
+    return secrets;
+  const scrubbed: number = scrubPlainCopies(root, secrets.redactable());
+  if (scrubbed > 0) {
+    console.error(
+      `luxebots: the kept keys are encrypted now, and were taken out of ${scrubbed} older copies in ${root}`,
+    );
+  }
   return secrets;
+}
+
+type SecretsOnce = () => Promise<Secrets>;
+
+function secretsOnce(root: string): SecretsOnce {
+  const opening: Promise<KeyState> = openedKey(root);
+  let migrated: Promise<Secrets> | null = null;
+  return (): Promise<Secrets> => {
+    migrated ??= migratedSecrets(root, opening);
+    return migrated;
+  };
 }
 
 interface Invocation {
   readonly values: Values;
   readonly rest: readonly string[];
   readonly port: number;
-  readonly secrets: Secrets;
+  readonly secrets: SecretsOnce;
 }
 
-async function chatCommand({ values, port }: Invocation): Promise<number> {
+async function chatCommand({ values, port, secrets }: Invocation): Promise<number> {
   const effort: string | undefined = values.effort;
   if (effort !== undefined && effort !== AUTO && asEffort(effort) === null) {
     throw new UsageError(invalidChoice("argument --effort", effort, [...EFFORTS, AUTO]));
@@ -561,9 +595,9 @@ async function chatCommand({ values, port }: Invocation): Promise<number> {
       errorOutput: process.stderr,
       env: process.env,
       cwd: process.cwd(),
-      build: () => {
+      build: async (): Promise<App> => {
         isOwned = true;
-        return chatApp(process.cwd()).app;
+        return chatApp(process.cwd(), await secrets()).app;
       },
     },
   );
@@ -595,19 +629,22 @@ function joinRunning(live: ServerRecord, { isPageOpened }: ServeOptions): number
   return 1;
 }
 
-async function serve(build: () => Parts, options: ServeOptions): Promise<number> {
+interface Served {
+  readonly secrets: SecretsOnce;
+  readonly parts: (secrets: Secrets) => Parts;
+}
+
+async function serve(served: Served, options: ServeOptions): Promise<number> {
   const { port, isPageOpened } = options;
   const live: ServerRecord | null = await liveRecord();
   if (live) return joinRunning(live, options);
-  const sealed: string | null = sealHome();
-  if (sealed) console.error(`luxebots: ${sealed}`);
-  await loadComposition();
-  const parts: Parts = build();
+  const [secrets] = await Promise.all([served.secrets(), loadComposition()]);
+  const parts: Parts = served.parts(secrets);
   const { app } = compose(parts);
-  const served: string = parts.personal
+  const what: string = parts.personal
     ? `repo ${resolveReal(parts.personal.repo)}`
     : "company server";
-  console.log(`${served}\nhome ${homeDir()}\nhttp://127.0.0.1:${port}`);
+  console.log(`${what}\nhome ${homeDir()}\nhttp://127.0.0.1:${port}`);
   try {
     await listen(app, port);
   } catch (error) {
@@ -627,13 +664,11 @@ const serveOptionsOf = ({ port, values }: Invocation): ServeOptions => ({
 
 function servePersonal(invocation: Invocation): Promise<number> {
   const { secrets, values } = invocation;
-  return serve(
-    () => ({
-      ...composition().personalParts(secrets, editorToolsFromEnv()),
-      app: values.app,
-    }),
-    serveOptionsOf(invocation),
-  );
+  const parts = (opened: Secrets): Parts => ({
+    ...composition().personalParts(opened, editorToolsFromEnv()),
+    app: values.app,
+  });
+  return serve({ secrets, parts }, serveOptionsOf(invocation));
 }
 
 function serveCompany(invocation: Invocation): Promise<number> {
@@ -641,17 +676,14 @@ function serveCompany(invocation: Invocation): Promise<number> {
   if (users.all().length === 0) {
     throw new UsageError("no users yet: luxebots user add <name> --admin");
   }
-  return serve(
-    () => composition().serverParts(users, invocation.secrets, editorToolsFromEnv()),
-    serveOptionsOf(invocation),
-  );
+  const parts = (opened: Secrets): Parts =>
+    composition().serverParts(users, opened, editorToolsFromEnv());
+  return serve({ secrets: invocation.secrets, parts }, serveOptionsOf(invocation));
 }
 
-function secretCommand({ rest, values, secrets }: Invocation): Promise<number> {
-  const closed: string | null = sealHome();
-  if (closed) console.error(`luxebots: ${closed}`);
+async function secretCommand({ rest, values, secrets }: Invocation): Promise<number> {
   return runSecret(rest[0], rest[1], values["no-check"], {
-    secrets,
+    secrets: await secrets(),
     input: process.stdin,
     output: process.stdout,
     errorOutput: process.stderr,
@@ -691,17 +723,19 @@ async function run(argv: string[]): Promise<number> {
   const command: Subcommand | null =
     name === undefined ? null : chosen("argument cmd", name, SUBCOMMANDS);
   const port: number = portOf(values.port);
+  const sealed: string | null = sealHome();
+  if (sealed) console.error(`luxebots: ${sealed}`);
   if (command === "user") {
     const user: UserCommand = { action: rest[0], name: rest[1], isAdmin: values.admin };
     console.log(runUser(usersOfHome(), user));
     return 0;
   }
-  const secrets: Secrets = await migratedSecrets();
   const runner = command === null ? servePersonal : RUNNERS[command];
-  return runner({ values, rest, port, secrets });
+  return runner({ values, rest, port, secrets: secretsOnce(homeDir()) });
 }
 
 export async function main(argv: string[]): Promise<number> {
+  process.env.NoDefaultCurrentDirectoryInExePath = "1";
   try {
     return await run(argv);
   } catch (error) {

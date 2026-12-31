@@ -453,7 +453,7 @@ test("test_the_router_starts_the_gated_flow_and_answers_its_gate_in_words_never_
 
     const route2 = brain.requests[2];
     assert.ok(
-      route2.systemPrompt.includes(fid) && route2.systemPrompt.includes("gate spec"),
+      route2.instruction.includes(fid) && route2.instruction.includes("gate spec"),
       "router sees it",
     );
     assert.ok(

@@ -25,6 +25,25 @@ const MARK_COLOUR = /^#[0-9a-f]{6}$/i;
 const SHAPES: readonly string[] = ["arrow", "rect", "oval"];
 const DIAGRAM_SETTINGS = /^\s*---|%%\{/;
 const DIAGRAM_KIND = /^\s*[a-z]/i;
+const PICTURE_TAG: RegExp =
+  /<(?:img|image)\b|<[a-z][^<>]*[\s/"'](?:src|srcset|poster|background|xlink:href)\s*=/i;
+const STYLE_STATEMENT: RegExp =
+  /(?:^|;)[ \t]*(?:style|classDef|linkStyle|UpdateElementStyle|UpdateRelStyle|UpdateBoundaryStyle)\b/i;
+const URL_CALL: RegExp = /url\s*\(/i;
+const COLOURED_BLOCK: RegExp = /(?:^|;)[ \t]*(?:rect|box)[ \t]+url\s*\(/i;
+const PICTURE_IN_ATTRIBUTES: RegExp = /\bimg\b|\\[xuU\r\n]/i;
+
+const MAX_DIAGRAM_CHARS: number = 500_000;
+function namesAPicture(source: string): boolean {
+  if (PICTURE_TAG.test(source)) return true;
+  const attributes: number = source.indexOf("@{");
+  if (attributes !== -1 && PICTURE_IN_ATTRIBUTES.test(source.slice(attributes + 2))) return true;
+  return source
+    .split(/[\r\n]/)
+    .some(
+      (line) => COLOURED_BLOCK.test(line) || (STYLE_STATEMENT.test(line) && URL_CALL.test(line)),
+    );
+}
 
 export const NO_CHART =
   "is not a Plotly figure: JSON with its traces in the array data (NaN is not JSON: use null)";
@@ -46,8 +65,14 @@ export function isChart(source: string): boolean {
 }
 
 export function diagramProblem(source: string): string | null {
+  if (source.length > MAX_DIAGRAM_CHARS) {
+    return `is too long to draw: a diagram has at most ${MAX_DIAGRAM_CHARS} characters`;
+  }
   if (DIAGRAM_SETTINGS.test(source)) {
     return "takes no settings: leave out %%{init}%% and the --- block";
+  }
+  if (namesAPicture(source)) {
+    return "takes no pictures: leave out img: in @{…}, <img> and url()";
   }
   const first: string | undefined = source
     .split("\n")

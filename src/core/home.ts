@@ -1,9 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { errorText } from "../std/errors.ts";
 import { isFile, relativeTo, resolveReal, sha256Hex } from "../std/files.ts";
+import { windowsProgram } from "../std/proc.ts";
 import { compareCodePoints } from "../std/text.ts";
 import { isNoteName } from "./notes_journal.ts";
 
@@ -11,6 +20,9 @@ const SYSTEM_SID = "*S-1-5-18";
 const ADMINISTRATORS_SID = "*S-1-5-32-544";
 const INHERITED_FULL_CONTROL = "(OI)(CI)F";
 const ICACLS_TIMEOUT_MS = 30_000;
+const SEALED_ENTRIES = 3;
+const ACCESS_ENTRY = /:\((?:I\))?/g;
+const INHERITED_ENTRY = ":(I)";
 const OWNER_ONLY_MODE = 0o700;
 const REPO_CLAIM_FILE = "repo.txt";
 const MEMORY_INDEX_FILE = "MEMORY.md";
@@ -20,13 +32,8 @@ export function homeDir(): string {
   return process.env.LUXEBOTS_HOME || path.resolve(import.meta.dirname, "..", "..", ".luxebots");
 }
 
-function sealWindows(dir: string): void {
-  const { USERDOMAIN, USERNAME } = process.env;
-  const owner: string = USERDOMAIN && USERNAME ? `${USERDOMAIN}\\${USERNAME}` : userInfo().username;
-  const grants: string[] = [owner, SYSTEM_SID, ADMINISTRATORS_SID].map(
-    (account) => `${account}:${INHERITED_FULL_CONTROL}`,
-  );
-  const icacls = spawnSync("icacls", [dir, "/inheritance:r", "/grant:r", ...grants], {
+function icaclsOutput(parameters: readonly string[]): string {
+  const icacls = spawnSync(windowsProgram("System32\\icacls.exe"), parameters, {
     encoding: "utf-8",
     windowsHide: true,
     timeout: ICACLS_TIMEOUT_MS,
@@ -38,10 +45,26 @@ function sealWindows(dir: string): void {
     const output: string = (icacls.stdout + icacls.stderr).trim();
     throw new Error(`icacls exited with code ${icacls.status}: ${output}`);
   }
+  return icacls.stdout;
 }
 
-export function sealHome(): string | null {
-  const dir: string = homeDir();
+function isSealedOnWindows(dir: string): boolean {
+  const rights: string = icaclsOutput([dir]).slice(dir.length);
+  const entries: number = rights.match(ACCESS_ENTRY)?.length ?? 0;
+  return entries === SEALED_ENTRIES && !rights.includes(INHERITED_ENTRY);
+}
+
+function sealWindows(dir: string): void {
+  if (isSealedOnWindows(dir)) return;
+  const { USERDOMAIN, USERNAME } = process.env;
+  const owner: string = USERDOMAIN && USERNAME ? `${USERDOMAIN}\\${USERNAME}` : userInfo().username;
+  const grants: string[] = [owner, SYSTEM_SID, ADMINISTRATORS_SID].map(
+    (account) => `${account}:${INHERITED_FULL_CONTROL}`,
+  );
+  icaclsOutput([dir, "/inheritance:r", "/grant:r", ...grants]);
+}
+
+export function sealFolder(dir: string): string | null {
   try {
     mkdirSync(dir, { recursive: true, mode: OWNER_ONLY_MODE });
     if (process.platform === "win32") {
@@ -51,9 +74,16 @@ export function sealHome(): string | null {
     }
     return null;
   } catch (error) {
-    const reason: string = errorText(error).replace(/\s+/g, " ");
-    return `the home ${dir} stays readable by other accounts on this machine: ${reason}`;
+    return errorText(error).replace(/\s+/g, " ");
   }
+}
+
+export function sealHome(): string | null {
+  const dir: string = homeDir();
+  const reason: string | null = sealFolder(dir);
+  return reason === null
+    ? null
+    : `the home ${dir} stays readable by other accounts on this machine: ${reason}`;
 }
 
 export function slugOf(text: string): string {
@@ -80,6 +110,12 @@ function unclaimedDirFor(dir: string, name: string, ...aliases: string[]): strin
   return isOurs ? dir : `${dir}-${sha256Hex(name).slice(0, DIR_SUFFIX_HASH_CHARS)}`;
 }
 
+function claimFor(dir: string, repo: string): void {
+  if (claimantOf(dir) !== null) return;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, REPO_CLAIM_FILE), repo, "utf-8");
+}
+
 function onDiskSpellingOf(folder: string): string {
   const resolved: string = path.resolve(folder);
   try {
@@ -98,7 +134,11 @@ export function projectDir(repo: string): string {
   if (owningProject !== undefined) {
     return path.join(projects, owningProject);
   }
-  return unclaimedDirFor(path.join(projects, slugOf(real)), real, resolveReal(repo));
+  const dir: string = unclaimedDirFor(path.join(projects, slugOf(real)), real, resolveReal(repo));
+  if (relativeTo(resolveReal(path.join(homeDir(), "users")), resolveReal(real)) !== null) {
+    claimFor(dir, real);
+  }
+  return dir;
 }
 
 export function projectsOf(user: string): string {

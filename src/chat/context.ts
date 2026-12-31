@@ -66,13 +66,16 @@ export class Context {
   clear(channel: string): string[] {
     this.log.clear(channel);
     this.rewinds?.drop(channel);
-    return this.new(channel);
+    const dropped = this.new(channel);
+    this.approvals?.erased(channel);
+    return dropped;
   }
 
   fork(chat: string, row: number): ForkBody {
     const { source, text, point, rewinds } = this.forkableMessage(chat, row);
     const channel = `${source}:${randomBytes(FORK_ID_BYTES).toString("hex")}`;
     const kept = this.log.fork(chat, channel, row);
+    this.approvals?.inherit(chat, channel);
     rewinds.inherit(
       chat,
       channel,

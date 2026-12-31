@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type {
@@ -17,11 +18,19 @@ import type {
   ShellWatch,
   WebWatch,
 } from "../core/domain.ts";
-import { BUILTIN_WRITERS, EXEC_TOOLS, FILE_WRITERS, writtenPaths } from "../core/domain.ts";
+import {
+  BUILTIN_WRITERS,
+  CLAUDE_SETTINGS_PATH,
+  EXEC_TOOLS,
+  FILE_WRITERS,
+  GIT_OWN_PATH,
+  isOwnerMcp,
+  writtenPaths,
+} from "../core/domain.ts";
 import { homeDir } from "../core/home.ts";
 import { gitGuard } from "../repo/git_guard.ts";
 import { errorText } from "../std/errors.ts";
-import { relativeTo, resolveReal } from "../std/files.ts";
+import { isDir, relativeTo, resolveReal } from "../std/files.ts";
 import type { Json } from "../std/values.ts";
 import {
   MCP_PREFIX,
@@ -39,6 +48,9 @@ const BUILTIN_WRITER_MATCHER: string = [...BUILTIN_WRITERS].join("|");
 const BUILTIN_READER_MATCHER: string = "Read|Grep|Glob";
 const WEB_MATCHER: string = "WebSearch|WebFetch";
 const COMMAND_MATCHER: string = "Bash|PowerShell|Monitor";
+const COMMAND_TOOLS: ReadonlySet<string> = new Set(COMMAND_MATCHER.split("|"));
+const SPAWN_MATCHER: string = SPAWN_TOOLS.join("|");
+const EXEC_MATCHER: string = [...EXEC_TOOLS].join("|");
 const EXEC_BESIDE_SHELL_MATCHER: string = [...EXEC_TOOLS]
   .filter((tool) => tool !== SHELL_TOOL)
   .join("|");
@@ -234,7 +246,12 @@ interface FenceBounds {
   readonly notes: string | null;
 }
 
+function runsProgram(toolName: string): boolean {
+  return COMMAND_TOOLS.has(toolName) || isOwnerMcp(toolName);
+}
+
 class Fence {
+  private readonly cwd: string;
   private readonly repo: string;
   private readonly root: string | null;
   private readonly state: string;
@@ -242,6 +259,7 @@ class Fence {
   private readonly isRepoInState: boolean;
 
   constructor({ cwd, readRoot, notes }: FenceBounds) {
+    this.cwd = path.resolve(cwd);
     this.repo = resolveReal(cwd);
     this.root = readRoot === null ? null : resolveReal(readRoot);
     this.state = resolveReal(homeDir());
@@ -264,10 +282,23 @@ class Fence {
     return `${toolPath} is luxebots's own state (tokens, logins, other chats): no agent's file tool opens it.`;
   }
 
+  private isInRepoAt(toolPath: string, pattern: RegExp): boolean {
+    const named = relativeTo(this.cwd, path.resolve(this.cwd, toolPath));
+    const real = relativeTo(this.repo, this.resolvedOf(toolPath, this.repo));
+    return [named, real].some((relative) => relative !== null && pattern.test(relative));
+  }
+
+  isClaudeSettings(toolPath: string): boolean {
+    return this.isInRepoAt(toolPath, CLAUDE_SETTINGS_PATH);
+  }
+
   private writeRefusal(toolPath: string): string | null {
     const real = this.resolvedOf(toolPath, this.repo);
     if (isWithin(this.notes, real)) return null;
     if (this.isClosedState(real)) return this.stateRefusal(toolPath);
+    if (this.isInRepoAt(toolPath, GIT_OWN_PATH)) {
+      return `${toolPath} is git's own: no agent's file tool writes there.`;
+    }
     if (isWithin(this.repo, real)) return null;
     return `${toolPath} is outside the repo: a file tool writes only inside it. Say what should change there, for its human to do.`;
   }
@@ -303,15 +334,74 @@ class Fence {
     return this.globRefusal(stringAt(toolInput, "pattern"), folder);
   }
 
+  private holdsState(toolInput: Json): boolean {
+    const folder = this.resolvedOf(stringAt(toolInput, "path") || ".", this.repo);
+    return folder !== this.state && isWithin(folder, this.state);
+  }
+
+  private narrowedGrep(toolInput: Json): HookJSONOutput {
+    if (!this.holdsState(toolInput)) return {};
+    const stateName = path.basename(this.state).replace(/[\s,{}[\]*?!\\]/g, "?");
+    const glob = `${stringAt(toolInput, "glob")} !**/${stateName}/**`.trim();
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "allow",
+        updatedInput: { ...toolInput, glob },
+      },
+    };
+  }
+
   readonly hook: HookCallback = async (input: HookInput): Promise<HookJSONOutput> => {
     if (input.hook_event_name !== "PreToolUse") return {};
-    return denialOrNothing(this.refusalFor(input.tool_name, objectOf(input.tool_input)));
+    const toolInput = objectOf(input.tool_input);
+    const refused = this.refusalFor(input.tool_name, toolInput);
+    if (refused !== null) return deny(refused);
+    return input.tool_name === "Grep" ? this.narrowedGrep(toolInput) : {};
+  };
+
+  readonly globResultHook: HookCallback = async (input: HookInput): Promise<HookJSONOutput> => {
+    if (input.hook_event_name !== "PostToolUse") return {};
+    if (!this.holdsState(objectOf(input.tool_input))) return {};
+    const response = objectOf(input.tool_response);
+    const found = Array.isArray(response.filenames) ? response.filenames : [];
+    const filenames = found.filter(
+      (name) => typeof name === "string" && !this.isClosedState(this.resolvedOf(name, this.repo)),
+    );
+    const updatedToolOutput = {
+      ...response,
+      filenames,
+      numFiles: filenames.length,
+      totalMatches: filenames.length,
+    };
+    return { hookSpecificOutput: { hookEventName: "PostToolUse", updatedToolOutput } };
   };
 }
 
-export function sealedStateRules(cwd: string): string[] {
-  const relative = relativeTo(resolveReal(cwd), resolveReal(homeDir()));
-  return relative === null || relative === "." ? [] : [`Read(${relative}/**)`];
+function besideTheNotes(cwd: string, state: string, notes: string): string[] {
+  const rules: string[] = [];
+  let folder = state;
+  for (const kept of (relativeTo(state, notes) ?? "").split("/")) {
+    for (const name of readdirSync(folder)) {
+      if (name === kept) continue;
+      const sibling = relativeTo(cwd, path.join(folder, name)) ?? name;
+      rules.push(`Read(${sibling})`, `Read(${sibling}/**)`);
+    }
+    folder = path.join(folder, kept);
+    if (!isDir(folder)) break;
+  }
+  return rules;
+}
+
+export function sealedStateRules(cwd: string, notes: string | null = null): string[] {
+  const repo = resolveReal(cwd);
+  const state = resolveReal(homeDir());
+  const relative = relativeTo(repo, state);
+  if (relative === null || relative === ".") return [];
+  const kept = notes === null ? null : resolveReal(notes);
+  return kept !== null && isWithin(state, kept)
+    ? besideTheNotes(repo, state, kept)
+    : [`Read(${relative}/**)`];
 }
 
 function approvalHook(ask: NonNullable<RequestAccess["canUseTool"]>): HookCallback {
@@ -320,13 +410,57 @@ function approvalHook(ask: NonNullable<RequestAccess["canUseTool"]>): HookCallba
     _toolUseId: string | undefined,
     { signal }: HookOptions,
   ): Promise<HookJSONOutput> => {
-    if (input.hook_event_name !== "PreToolUse" || input.agent_id !== undefined) return {};
+    if (input.hook_event_name !== "PreToolUse") return {};
+    if (input.agent_id !== undefined && !runsProgram(input.tool_name)) return {};
     const toolInput = objectOf(input.tool_input);
     const reason = await answeredInTime(
       (waitSignal) => ask(input.tool_name, toolInput, waitSignal),
       signal,
     );
     return denialOrNothing(reason);
+  };
+}
+
+function permit(decision: "allow" | "ask"): HookJSONOutput {
+  return {
+    hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: decision },
+  };
+}
+
+const sendToGate: HookCallback = async (): Promise<HookJSONOutput> => permit("ask");
+
+function writeGate(request: BrainRequest, fence: Fence): HookCallback | null {
+  const { canUseTool: ask, approval } = request.access;
+  if (ask === null) return null;
+  return async (
+    input: HookInput,
+    _toolUseId: string | undefined,
+    { signal }: HookOptions,
+  ): Promise<HookJSONOutput> => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const toolInput = objectOf(input.tool_input);
+    const [file] = writtenPaths(input.tool_name, toolInput);
+    if (file === undefined || !fence.isClaudeSettings(file)) {
+      return approval === "always-ask" ? permit("ask") : {};
+    }
+    const reason = await answeredInTime(
+      (waitSignal) => ask(input.tool_name, toolInput, waitSignal, "exec"),
+      signal,
+    );
+    return reason === null ? permit("allow") : deny(reason);
+  };
+}
+
+function spawnGuard(request: BrainRequest): HookCallback {
+  const listed: ReadonlySet<string> = new Set(request.access.subagents.map(({ name }) => name));
+  return async (input: HookInput): Promise<HookJSONOutput> => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const type = stringAt(objectOf(input.tool_input), "subagent_type");
+    return listed.has(type)
+      ? {}
+      : deny(
+          `no subagent "${type}" here: this run has a shell, so only its own subagents are spawned (${[...listed].join(", ") || "none"}).`,
+        );
   };
 }
 
@@ -466,10 +600,11 @@ export function permissionHandler({ ask, watch, lentWriters }: PermissionGate): 
     { signal, agentID, toolUseID }: PermissionContext,
   ): Promise<PermissionResult> => {
     const isLent = tool.startsWith(MCP_PREFIX);
+    const isAsked = agentID === undefined || runsProgram(tool);
     let reason: string | null = null;
-    if (agentID === undefined && lentWriters.has(tool)) {
+    if (isAsked && lentWriters.has(tool)) {
       reason = await ask(tool.slice(MCP_PREFIX.length), input, signal, "write");
-    } else if (agentID === undefined && !isLent) {
+    } else if (isAsked && !isLent) {
       reason = await ask(tool, input, signal);
     }
     if (reason !== null && tool === SHELL_TOOL) await watch?.after(toolUseID, { ended: true });
@@ -512,34 +647,52 @@ function yoloApprovalHook(request: BrainRequest): HookCallback | null {
     : null;
 }
 
-function fileMatchers(request: BrainRequest, notes: string | null): HookCallbackMatcher[] {
-  const fence = new Fence({ cwd: request.cwd, readRoot: request.access.readRoot, notes });
+function fileMatchers(request: BrainRequest, fence: Fence): HookCallbackMatcher[] {
   const fenced = denyOnThrow(fence.hook);
-  const writer =
-    request.hooks.beforeWrite === null
-      ? fenced
-      : firstAnswer(fenced, beforeWriteHook(request.hooks.beforeWrite));
+  const { beforeWrite } = request.hooks;
+  const gate = writeGate(request, fence);
+  const writers = [
+    fenced,
+    beforeWrite === null ? null : beforeWriteHook(beforeWrite),
+    gate === null ? null : denyOnThrow(gate),
+  ].filter((hook) => hook !== null);
+  const writer = firstAnswer(...writers);
   return [
     { matcher: BUILTIN_READER_MATCHER, hooks: [fenced] },
-    { matcher: BUILTIN_WRITER_MATCHER, hooks: [writer] },
+    gate === null
+      ? { matcher: BUILTIN_WRITER_MATCHER, hooks: [writer] }
+      : humanMatcher(BUILTIN_WRITER_MATCHER, writer),
     { matcher: COMMAND_MATCHER, hooks: [denyOnThrow(gitHook)] },
   ];
 }
 
+function approvalMatchers(
+  request: BrainRequest,
+  hook: HookCallback,
+  servers: readonly string[],
+  execMatcher: string,
+): HookCallbackMatcher[] {
+  const owners = servers.length > 0 ? [humanMatcher(`^mcp__(${servers.join("|")})__`, hook)] : [];
+  return request.access.canUseTool === null ? [] : [humanMatcher(execMatcher, hook), ...owners];
+}
+
 function preToolUseMatchers(
   request: BrainRequest,
-  { notes, servers }: HookContext,
+  { servers }: HookContext,
+  fence: Fence,
   shellStart: HookCallback | null,
 ): HookCallbackMatcher[] {
   const approval = yoloApprovalHook(request);
-  const matchers = fileMatchers(request, notes);
+  const matchers = fileMatchers(request, fence);
   const shell = [approval, shellStart].filter((hook) => hook !== null);
   if (shell.length > 0) matchers.push(humanMatcher(SHELL_TOOL, firstAnswer(...shell)));
   if (approval !== null) {
-    matchers.push(humanMatcher(EXEC_BESIDE_SHELL_MATCHER, approval));
-    if (servers.length > 0) {
-      matchers.push(humanMatcher(`^mcp__(${servers.join("|")})__`, approval));
-    }
+    matchers.push(...approvalMatchers(request, approval, servers, EXEC_BESIDE_SHELL_MATCHER));
+  } else if (request.access.approval !== "yolo") {
+    matchers.push(...approvalMatchers(request, sendToGate, servers, EXEC_MATCHER));
+  }
+  if (request.access.tools.some((tool) => COMMAND_TOOLS.has(tool))) {
+    matchers.push({ matcher: SPAWN_MATCHER, hooks: [denyOnThrow(spawnGuard(request))] });
   }
   matchers.push(humanMatcher(WEB_MATCHER, denyOnThrow(webBeforeHook(request.hooks.web))));
   return matchers;
@@ -559,13 +712,21 @@ function postToolUseMatchers(
 export function claudeHooks(request: BrainRequest, context: HookContext): Hooks {
   const shell = request.hooks.watchShell === null ? null : shellHooks(request.hooks.watchShell);
   const postToolUse = postToolUseMatchers(request, context);
+  const fence = new Fence({
+    cwd: request.cwd,
+    readRoot: request.access.readRoot,
+    notes: context.notes,
+  });
   const hooks: Hooks = {
     PostToolUse: postToolUse,
     Stop: [
       { hooks: [stopHook(context.crew, request.hooks.beforeStop)], timeout: STOP_HOOK_TIMEOUT_S },
     ],
-    PreToolUse: preToolUseMatchers(request, context, shell?.start ?? null),
+    PreToolUse: preToolUseMatchers(request, context, fence, shell?.start ?? null),
   };
+  if (request.access.tools.includes("Glob")) {
+    postToolUse.push({ matcher: "Glob", hooks: [fence.globResultHook] });
+  }
   if (shell !== null) {
     const done = { matcher: SHELL_TOOL, hooks: [shell.done] };
     postToolUse.push(done);

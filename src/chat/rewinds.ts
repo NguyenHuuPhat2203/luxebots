@@ -30,6 +30,7 @@ export class Rewinds {
 
   constructor(file: string = ":memory:") {
     this.database = new DatabaseSync(file);
+    this.database.exec("PRAGMA secure_delete = ON");
     this.createTables();
     this.selectCopy = this.database.prepare(
       "SELECT session, at FROM rewind_copy WHERE channel = ? AND who = ?",

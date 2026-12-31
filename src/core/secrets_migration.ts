@@ -1,4 +1,13 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
 import { isFile, readJson, writeJson } from "../std/files.ts";
@@ -41,6 +50,45 @@ export const RENAMED: Readonly<Record<string, string>> = {
 const CHAT_APPS: readonly string[] = ["telegram", "discord", "slack"];
 
 const SECRET_FILE_MODE: number = 0o600;
+const BACKUP_FOLDERS: readonly string[] = ["pre-secrets", "pre-field-names"];
+const DATABASE_FILE: RegExp = /\.db(?:-wal|-shm|-journal)?$/i;
+const MAX_SCRUBBED_FILE_BYTES: number = 4 * 1024 * 1024;
+const MIN_SCRUBBED_VALUE_CHARS: number = 4;
+
+function withoutValues(text: string, values: readonly (readonly [string, string])[]): string {
+  let scrubbed: string = text;
+  for (const [name, value] of values) {
+    const moved: string = `[now encrypted in secrets.json: ${name}]`;
+    for (const form of new Set([value, JSON.stringify(value).slice(1, -1)])) {
+      scrubbed = scrubbed.replaceAll(form, moved);
+    }
+  }
+  return scrubbed;
+}
+
+function backupFiles(home: string): string[] {
+  return BACKUP_FOLDERS.map((folder) => path.join(home, folder))
+    .filter((folder) => existsSync(folder))
+    .flatMap((folder) => readdirSync(folder, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile() && !DATABASE_FILE.test(entry.name))
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .filter((file) => statSync(file).size <= MAX_SCRUBBED_FILE_BYTES);
+}
+
+export function scrubPlainCopies(home: string, kept: Readonly<Record<string, string>>): number {
+  const values: (readonly [string, string])[] = Object.entries(kept)
+    .filter(([, value]) => value.length >= MIN_SCRUBBED_VALUE_CHARS)
+    .sort(([, first], [, second]) => second.length - first.length);
+  let scrubbed: number = 0;
+  for (const file of backupFiles(home)) {
+    const before: string = readFileSync(file, "utf-8");
+    const after: string = withoutValues(before, values);
+    if (after === before) continue;
+    writeFileSync(file, after, { mode: SECRET_FILE_MODE });
+    scrubbed += 1;
+  }
+  return scrubbed;
+}
 
 function reportUnreadableFile(file: string, report: Report): void {
   report(`secrets: ${file} could not be read: its credentials are left where they are`);

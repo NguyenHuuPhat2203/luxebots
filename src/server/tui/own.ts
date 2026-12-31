@@ -160,7 +160,7 @@ export class OwnCommands {
     try {
       const file: ExportedFile = await client.export(this.host.chat(), options);
       const destination: string = path.join(client.repo, file.name);
-      writeFileSync(destination, file.body, "utf-8");
+      writeFileSync(destination, file.body, { encoding: "utf-8", flag: "wx" });
       const caution: string = options.raw
         ? " (not redacted: keep it to yourself)"
         : " (redacted: read it before you share it)";

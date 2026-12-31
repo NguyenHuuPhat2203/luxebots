@@ -224,7 +224,7 @@ async function chatCompletionsStreamsOneLobbyTurn(): Promise<void> {
     assert.equal(events.at(-1), "[DONE]");
     const chunks = events.slice(0, -1).map((e) => JSON.parse(e));
     assert.ok(said(chunks).includes("Chào!") && chunks.at(-1).choices[0].finish_reason === "stop");
-    assert.equal(brain.requests[0].instruction, "xin chào", "last user message only");
+    assert.match(brain.requests[0].instruction, /\n\nxin chào$/, "last user message only");
     assert.equal(brain.requests[0].effort, "low");
     response = await post(server.url, complete, { ...body, stream: false });
     assert.equal(response.status, 200, "non-stream shape");

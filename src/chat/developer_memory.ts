@@ -14,7 +14,7 @@ export interface DeveloperMemoryDependencies {
   readonly memory: Pick<Memory, "agents" | "harness"> | null;
   readonly chats: Pick<UiLog, "find" | "title"> | null;
   readonly journal: Pick<NotesJournal, "sync"> | null;
-  readonly approvals: Pick<Approvals, "readWeb">;
+  readonly approvals: Pick<Approvals, "readWeb" | "holdsWebText">;
   readonly said: ((chat: string) => string) | null;
   readonly notify: (chat: string, text: string) => Promise<void>;
 }
@@ -35,8 +35,7 @@ export class DeveloperMemory {
     const { memory, chats, approvals, said, notify } = this.dependencies;
     const policy = policyOf(seat);
     const chat = task.channel;
-    const search =
-      policy.owns && chats ? [searchChatsTool(chats, chat, () => approvals.readWeb(chat))] : [];
+    const search = policy.owns && chats ? [searchChatsTool(chats, chat, approvals)] : [];
     if (!memory || policy.memory === "none") return { functions: search, task };
     const words = task.instruction;
     const caller = new Caller("developer", {

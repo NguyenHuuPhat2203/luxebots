@@ -1,16 +1,116 @@
-import { readFileSync } from "node:fs";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { copyFileSync, existsSync, linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { errorText } from "../std/errors.ts";
 import { fileStamp, writeJson } from "../std/files.ts";
+import type { KeyKeeper } from "../std/seal.ts";
 import { isRecord, isStringMap } from "../std/values.ts";
 import type { SecretRow } from "./wire.ts";
 
 export const SECRETS_FILE: string = "secrets.json";
 
-const SECRETS_FORMAT: number = 1;
+export const SECRET_KEY_FILE: string = "secrets.key";
+
+const PLAIN_FORMAT: number = 1;
+const SEALED_FORMAT: number = 2;
+const CIPHER: "aes-256-gcm" = "aes-256-gcm";
+const DATA_KEY_BYTES: number = 32;
+const NONCE_BYTES: number = 12;
+const TAG_BYTES: number = 16;
+const OWNER_ONLY_FILE_MODE: number = 0o600;
 const PROBE_TIMEOUT_MS: number = 20_000;
 
 export class SecretError extends Error {}
+
+const timeTag = (): string => new Date().toISOString().replace(/[:.]/g, "-");
+
+function sealValue(key: Buffer, name: string, value: string): string {
+  const nonce: Buffer = randomBytes(NONCE_BYTES);
+  const cipher = createCipheriv(CIPHER, key, nonce);
+  cipher.setAAD(Buffer.from(name, "utf-8"));
+  const sealed: Buffer = Buffer.concat([cipher.update(value, "utf-8"), cipher.final()]);
+  return Buffer.concat([nonce, cipher.getAuthTag(), sealed]).toString("base64");
+}
+
+function openValue(key: Buffer, name: string, sealed: string): string | null {
+  const bytes: Buffer = Buffer.from(sealed, "base64");
+  if (bytes.length < NONCE_BYTES + TAG_BYTES) return null;
+  try {
+    const decipher = createDecipheriv(CIPHER, key, bytes.subarray(0, NONCE_BYTES));
+    decipher.setAAD(Buffer.from(name, "utf-8"));
+    decipher.setAuthTag(bytes.subarray(NONCE_BYTES, NONCE_BYTES + TAG_BYTES));
+    const opened: Buffer = Buffer.concat([
+      decipher.update(bytes.subarray(NONCE_BYTES + TAG_BYTES)),
+      decipher.final(),
+    ]);
+    return opened.toString("utf-8");
+  } catch {
+    return null;
+  }
+}
+
+export interface KeyState {
+  readonly key: Buffer | null;
+  readonly locked: string | null;
+}
+
+export const PLAIN_STORE: KeyState = { key: null, locked: null };
+
+async function keptKey(file: string, keeper: KeyKeeper): Promise<KeyState | null> {
+  if (!existsSync(file)) return null;
+  try {
+    const sealed: Buffer = Buffer.from(readFileSync(file, "utf-8").trim(), "base64");
+    const key: Buffer = await keeper.unseal(sealed);
+    if (key.length !== DATA_KEY_BYTES) throw new Error("it does not hold a key");
+    return { key, locked: null };
+  } catch (error) {
+    return {
+      key: null,
+      locked:
+        `the kept keys do not open: ${file} is not for this account on this machine, or the system would not read it now (${errorText(error)}). ` +
+        "Nothing was changed. If this folder came from another computer or account, remove that file and set the keys again.",
+    };
+  }
+}
+
+const isAlreadyThere = (error: unknown): boolean =>
+  error instanceof Error && "code" in error && error.code === "EEXIST";
+
+function publishedAsNew(file: string, text: string): boolean {
+  const temporary: string = `${file}.${randomBytes(4).toString("hex")}.tmp`;
+  writeFileSync(temporary, text, { mode: OWNER_ONLY_FILE_MODE });
+  try {
+    try {
+      linkSync(temporary, file);
+    } catch (error) {
+      if (isAlreadyThere(error)) return false;
+      writeFileSync(file, text, { flag: "wx", mode: OWNER_ONLY_FILE_MODE });
+    }
+    return true;
+  } catch (error) {
+    if (isAlreadyThere(error)) return false;
+    throw error;
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+export async function openSecretKey(dir: string, keeper: KeyKeeper): Promise<KeyState> {
+  const file: string = path.join(dir, SECRET_KEY_FILE);
+  const kept: KeyState | null = await keptKey(file, keeper);
+  if (kept !== null) return kept;
+  const key: Buffer = randomBytes(DATA_KEY_BYTES);
+  try {
+    const sealed: Buffer = await keeper.seal(key);
+    if (publishedAsNew(file, `${sealed.toString("base64")}\n`)) return { key, locked: null };
+    return (await keptKey(file, keeper)) ?? PLAIN_STORE;
+  } catch (error) {
+    console.error(
+      `secrets: the values in ${dir} stay unencrypted, because this system would not keep their key (${errorText(error)})`,
+    );
+    return PLAIN_STORE;
+  }
+}
 
 export type SecretCheck = (value: string, fetchFn: typeof fetch) => Promise<void>;
 
@@ -245,7 +345,16 @@ interface Entry {
 interface SecretsData {
   readonly secrets: Map<string, Entry>;
   readonly unreadable: Map<string, string>;
+  readonly format: number;
+  readonly holdsUnopened: boolean;
 }
+
+const emptyData = (): SecretsData => ({
+  secrets: new Map(),
+  unreadable: new Map(),
+  format: PLAIN_FORMAT,
+  holdsUnopened: false,
+});
 
 interface SetOptions {
   readonly verified?: boolean;
@@ -253,38 +362,77 @@ interface SetOptions {
 
 type Listener = (name: string, value: string | null) => void;
 
-function parseEntry(saved: unknown): Entry | null {
-  if (!isRecord(saved) || typeof saved.value !== "string") return null;
-  return {
-    value: saved.value,
-    updatedAt: typeof saved.updatedAt === "string" ? saved.updatedAt : "",
-    verifiedAt: typeof saved.verifiedAt === "string" ? saved.verifiedAt : null,
-  };
+function savedValue(
+  name: string,
+  saved: Record<string, unknown>,
+  key: Buffer | null,
+): string | null {
+  if (typeof saved.value === "string") return saved.value;
+  return typeof saved.sealed === "string" && key !== null
+    ? openValue(key, name, saved.sealed)
+    : null;
 }
 
 function entriesOf(section: unknown): [string, unknown][] {
   return isRecord(section) ? Object.entries(section) : [];
 }
 
-function parseData(file: string): SecretsData {
+function parsedContents(file: string): Record<string, unknown> {
   let contents: unknown;
   try {
     contents = JSON.parse(readFileSync(file, "utf-8"));
-  } catch (error) {
-    throw new SecretError(`${file} is not readable JSON (${errorText(error)}): fix or remove it`);
+  } catch {
+    throw new SecretError(`${file} is not readable JSON: fix or remove it`);
   }
-  if (!isRecord(contents) || contents.version !== SECRETS_FORMAT) {
-    throw new SecretError(`${file}: expected {"version": 1, "secrets": {…}}`);
+  const isKnownFormat: boolean =
+    isRecord(contents) && (contents.version === PLAIN_FORMAT || contents.version === SEALED_FORMAT);
+  if (!isRecord(contents) || !isKnownFormat) {
+    throw new SecretError(`${file}: expected {"version": 1 or 2, "secrets": {…}}`);
   }
-  const data: SecretsData = { secrets: new Map(), unreadable: new Map() };
-  for (const [name, saved] of entriesOf(contents.secrets)) {
-    const entry = parseEntry(saved);
-    if (entry !== null) data.secrets.set(name, entry);
+  return contents;
+}
+
+interface SavedSecrets {
+  readonly secrets: Map<string, Entry>;
+  readonly unopened: string[];
+}
+
+function savedSecrets(section: unknown, key: Buffer | null): SavedSecrets {
+  const secrets: Map<string, Entry> = new Map();
+  const unopened: string[] = [];
+  for (const [name, saved] of entriesOf(section)) {
+    if (!isRecord(saved)) continue;
+    const value: string | null = savedValue(name, saved, key);
+    if (value === null) {
+      if (typeof saved.sealed === "string") unopened.push(name);
+      continue;
+    }
+    secrets.set(name, {
+      value,
+      updatedAt: typeof saved.updatedAt === "string" ? saved.updatedAt : "",
+      verifiedAt: typeof saved.verifiedAt === "string" ? saved.verifiedAt : null,
+    });
   }
+  return { secrets, unopened };
+}
+
+function parseData(file: string, key: Buffer | null): SecretsData {
+  const contents: Record<string, unknown> = parsedContents(file);
+  const { secrets, unopened }: SavedSecrets = savedSecrets(contents.secrets, key);
+  const unreadable: Map<string, string> = new Map();
   for (const [name, markedAt] of entriesOf(contents.unreadable)) {
-    if (typeof markedAt === "string") data.unreadable.set(name, markedAt);
+    if (typeof markedAt === "string") unreadable.set(name, markedAt);
   }
-  return data;
+  const foundAt: string = new Date().toISOString();
+  for (const name of unopened) {
+    if (!unreadable.has(name)) unreadable.set(name, foundAt);
+  }
+  return {
+    secrets,
+    unreadable,
+    format: contents.version === SEALED_FORMAT ? SEALED_FORMAT : PLAIN_FORMAT,
+    holdsUnopened: unopened.length > 0,
+  };
 }
 
 function notify(listeners: Iterable<Listener>, name: string, value: string | null): void {
@@ -314,19 +462,36 @@ function rowOf(name: string, data: SecretsData): SecretRow {
 
 export class Secrets {
   readonly file: string;
-  private data: SecretsData = { secrets: new Map(), unreadable: new Map() };
+  private readonly key: Buffer | null;
+  private readonly locked: string | null;
+  private data: SecretsData = emptyData();
   private readStamp: string | null = null;
   private announced: Map<string, string> = new Map();
   private readonly listeners: Map<string, Set<Listener>> = new Map();
 
-  constructor(file: string) {
+  constructor(file: string, opened: KeyState = PLAIN_STORE) {
     this.file = file;
+    this.key = opened.key;
+    this.locked = opened.locked;
     this.read();
     this.announced = this.values();
   }
 
-  static inHome(dir: string): Secrets {
-    return new Secrets(path.join(dir, SECRETS_FILE));
+  static inHome(dir: string, opened: KeyState = PLAIN_STORE): Secrets {
+    return new Secrets(path.join(dir, SECRETS_FILE), opened);
+  }
+
+  get isSealedOnDisk(): boolean {
+    this.sync();
+    return this.readStamp !== null && this.data.format === SEALED_FORMAT;
+  }
+
+  sealAtRest(): boolean {
+    this.sync();
+    const isPlainOnDisk: boolean = this.readStamp !== null && this.data.format === PLAIN_FORMAT;
+    if (this.key === null || !isPlainOnDisk) return false;
+    this.write();
+    return true;
   }
 
   knownOrThrow(name: string): KnownSecret {
@@ -363,7 +528,7 @@ export class Secrets {
         throw new SecretError(`${name}: an empty value is no secret (drop it instead)`);
       }
     }
-    this.sync();
+    this.syncToWrite();
     const updatedAt = new Date().toISOString();
     const verifiedAt = options.verified ? updatedAt : null;
     for (const [name, value] of Object.entries(values)) {
@@ -395,7 +560,7 @@ export class Secrets {
   }
 
   drop(name: string): boolean {
-    this.sync();
+    this.syncToWrite();
     if (!this.data.secrets.delete(name)) return false;
     this.write();
     this.announce();
@@ -404,7 +569,7 @@ export class Secrets {
 
   markUnreadable(name: string, markedAt: string = new Date().toISOString()): void {
     this.knownOrThrow(name);
-    this.sync();
+    this.syncToWrite();
     this.data.unreadable.set(name, markedAt);
     this.write();
   }
@@ -416,7 +581,7 @@ export class Secrets {
 
   rename(from: string, newName: string): boolean {
     this.knownOrThrow(newName);
-    this.sync();
+    this.syncToWrite();
     const entry = this.data.secrets.get(from);
     const markedAt = this.data.unreadable.get(from);
     if (entry === undefined && markedAt === undefined) return false;
@@ -469,25 +634,41 @@ export class Secrets {
 
   private read(): void {
     this.readStamp = fileStamp(this.file);
-    this.data =
-      this.readStamp === null
-        ? { secrets: new Map(), unreadable: new Map() }
-        : parseData(this.file);
+    this.data = this.readStamp === null ? emptyData() : parseData(this.file, this.key);
+  }
+
+  private syncToWrite(): void {
+    if (this.locked !== null) throw new SecretError(this.locked);
+    this.sync();
   }
 
   private sync(): void {
     if (fileStamp(this.file) !== this.readStamp) this.read();
   }
 
+  private savedEntry(name: string, entry: Entry): Record<string, string | null> {
+    if (this.key === null) return { ...entry };
+    return {
+      sealed: sealValue(this.key, name, entry.value),
+      updatedAt: entry.updatedAt,
+      verifiedAt: entry.verifiedAt,
+    };
+  }
+
   private write(): void {
+    if (this.data.holdsUnopened) copyFileSync(this.file, `${this.file}.unopened-${timeTag()}`);
+    const format: number = this.key === null ? PLAIN_FORMAT : SEALED_FORMAT;
     const body = {
-      version: SECRETS_FORMAT,
-      secrets: Object.fromEntries(this.data.secrets),
+      version: format,
+      secrets: Object.fromEntries(
+        [...this.data.secrets].map(([name, entry]) => [name, this.savedEntry(name, entry)]),
+      ),
       ...(this.data.unreadable.size > 0
         ? { unreadable: Object.fromEntries(this.data.unreadable) }
         : {}),
     };
-    writeJson(this.file, body, { mode: 0o600 });
+    writeJson(this.file, body, { mode: OWNER_ONLY_FILE_MODE });
+    this.data = { ...this.data, format, holdsUnopened: false };
     this.readStamp = fileStamp(this.file);
   }
 

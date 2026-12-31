@@ -624,7 +624,10 @@ export class Inbox {
     const earlierOf: (mail: MailRow) => MailRow[] = this.store.earlierThan(rows);
     const mails: string = rows
       .map((row, index) =>
-        mailForModel(row, { number: index + 1, nameMailbox, earlier: earlierOf(row) }),
+        fenceUntrusted(
+          "mail, data from outside the team",
+          mailForModel(row, { number: index + 1, nameMailbox, earlier: earlierOf(row) }),
+        ),
       )
       .join("\n\n");
     const result: BrainResult = await this.ask(mails);

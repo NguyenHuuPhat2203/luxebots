@@ -264,7 +264,9 @@ export class Lobby {
       squad: options.squad ?? "software",
     };
     this.keepAgent(chat, options);
-    if (!options.followUp) this.options.approvals.denyForText(chat, text);
+    const speaksForTheRun =
+      message.seat === null || this.options.steering.serves(chat, message.seat);
+    if (!options.followUp && speaksForTheRun) this.options.approvals.denyForText(chat, text);
     return this.turns.start(chat, (signal) => this.turn(message, signal));
   }
 
@@ -360,19 +362,27 @@ export class Lobby {
     return this.options.challenges?.settle(chat, card, choice) ?? NOT_AN_ANALYSIS;
   }
 
-  develop(text: string, options: { chat?: string; kit?: Toolkit | null } = {}): TaskHandle<void> {
-    const { chat = "", kit = null } = options;
+  develop(
+    text: string,
+    options: { chat?: string; kit?: Toolkit | null; seat?: Seat } = {},
+  ): TaskHandle<void> {
+    const { chat = "" } = options;
+    const seat = options.seat ?? null;
+    const kit = policyOf(seat).kit ?? options.kit ?? null;
     const turn = async (signal: AbortSignal): Promise<void> => {
       const task = newAgentTask({
         channel: chat,
         instruction: text,
         cwd: this.cwd,
-        ...runOfRole(this.options.settings, this.roleOf(chat), {
-          model: DEFAULT_MODEL,
-          effort: DEFAULT_EFFORT,
-        }),
+        ...modelFor(
+          seat,
+          runOfRole(this.options.settings, this.roleOf(chat), {
+            model: DEFAULT_MODEL,
+            effort: DEFAULT_EFFORT,
+          }),
+        ),
       });
-      await this.runInChatFolder({ task, kit, seat: null, clientId: null }, signal);
+      await this.runInChatFolder({ task, kit, seat, clientId: null }, signal);
     };
     return this.turns.start(chat, turn);
   }
@@ -388,7 +398,9 @@ export class Lobby {
       trust?.pin(...(folder === this.cwd ? [] : [folder]));
     }
     conductor.wake();
-    if (done.redo !== undefined) this.develop(done.redo, { chat, kit: answer.kit });
+    if (done.redo !== undefined) {
+      this.develop(done.redo, { chat, kit: answer.kit, seat: done.seat });
+    }
     return done.note;
   }
 

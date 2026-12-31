@@ -8,6 +8,28 @@ export type Part = {
 };
 export type PartNote = Part & { id: string; number: number; text: string };
 
+const MAX_WHAT_CHARS = 120;
+const MAX_QUOTED_CHARS = 300;
+
+const clipped = (text: string, limit: number): string => text.slice(0, limit).replace(/\s+/g, " ");
+
+export function partFrom(answer: unknown, url: string): Part | null {
+  if (typeof answer !== "object" || answer === null) return null;
+  const { what, selector, html, width, height } = answer as Record<string, unknown>;
+  if (typeof what !== "string" || typeof selector !== "string" || typeof html !== "string") {
+    return null;
+  }
+  if (!(Number.isFinite(width) && Number.isFinite(height))) return null;
+  return {
+    what: clipped(what, MAX_WHAT_CHARS),
+    selector: clipped(selector, MAX_QUOTED_CHARS),
+    html: clipped(html, MAX_QUOTED_CHARS),
+    width: width as number,
+    height: height as number,
+    url: clipped(url, MAX_QUOTED_CHARS),
+  };
+}
+
 function noteText(note: PartNote, pageUrl: string): string {
   const elsewhere = note.url === pageUrl ? "" : `, on ${note.url}`;
   return [

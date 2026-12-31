@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { MockSource, OutlookSource } from "../src/mail/source.ts";
+import { graphThroughMcp, MockSource, OutlookSource } from "../src/mail/source.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 
 const RECEIVED_AT = "2026-11-16T03:00:00Z";
@@ -72,4 +72,13 @@ test("test_a_conversation_a_meeting_and_the_mock_mailbox_read_without_their_opti
   assert.deepEqual(mails, [{ id: "a", ...mail, recipients: "" }]);
   assert.deepEqual(await mock.thread("t"), []);
   assert.deepEqual(await mock.events(new Date(RECEIVED_AT), new Date(RECEIVED_AT)), []);
+});
+
+test("test_the_inboxes_mcp_server_is_not_sent_its_headers_over_plain_http", async () => {
+  const read = graphThroughMcp({
+    type: "http",
+    url: "http://mcp.example.invalid/mcp",
+    headers: { Authorization: "Bearer value" },
+  });
+  await assert.rejects(read("/me"), { name: "InboxError", message: /https/ });
 });

@@ -715,6 +715,7 @@ export type ToolData = {
   tool: string;
   tier: "write" | "exec";
   detail: string;
+  once?: boolean;
   definition?: MetricDefinition;
 };
 

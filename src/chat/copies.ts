@@ -64,6 +64,7 @@ export interface CopiesDependencies {
   title: (chat: string) => string;
   asked: (chat: string) => AskedMessage[];
   notify: (chat: string, text: string) => Promise<void>;
+  secrets?: () => Readonly<Record<string, string>>;
 }
 
 interface CopyPaths {
@@ -122,7 +123,7 @@ export class Copies {
     const record: CopyRecord = {
       id: `task-${tag}`,
       chats: [chat],
-      branch: makeBranchName("task", tag.slice(0, BRANCH_TAG_LENGTH), title),
+      branch: makeBranchName("task", tag.slice(0, BRANCH_TAG_LENGTH), this.published(title)),
       base: null,
       from: null,
       pr: null,
@@ -357,8 +358,8 @@ export class Copies {
     return gitHost.host.openMergeRequest({
       branch: record.branch,
       base,
-      title: redactTokens(subjectOf(title(chat))),
-      body: redactTokens(`Asked for in luxebots:\n\n${firstAsked.replace(/^/gm, "> ")}`),
+      title: subjectOf(this.published(title(chat))),
+      body: `Asked for in luxebots:\n\n${this.published(firstAsked).replace(/^/gm, "> ")}`,
       draft: declared?.draft ?? false,
       labels: declared?.labels ?? [],
     });
@@ -403,7 +404,11 @@ export class Copies {
     if (next === undefined && record.mixed.length > 0) {
       return "Put together with the project's folder";
     }
-    return redactTokens(subjectOf(next?.text ?? this.dependencies.title(chat)));
+    return subjectOf(this.published(next?.text ?? this.dependencies.title(chat)));
+  }
+
+  private published(text: string): string {
+    return redactTokens(text, this.dependencies.secrets?.());
   }
 
   private recordOf(chat: string): CopyRecord | null {

@@ -260,3 +260,16 @@ test("test_spawn_runs_fn_with_a_signal_and_reports_done_with_its_value_or_its_fa
   });
   await assert.rejects(sync.promise, /thrown at once/);
 });
+
+test("test_a_bounded_queue_says_when_more_waits_than_it_may", () => {
+  const queue = new Queue<number>();
+  let overflows = 0;
+  queue.boundTo(2, () => {
+    overflows += 1;
+  });
+  queue.put(1);
+  queue.put(2);
+  assert.equal(overflows, 0);
+  queue.put(3);
+  assert.equal(overflows, 1);
+});

@@ -20,8 +20,15 @@ function whenSpawned(child: ChildProcess): Promise<ChildProcess> {
   return promise;
 }
 
+export function windowsProgram(location: string): string {
+  return path.win32.join(process.env.SystemRoot || "C:\\Windows", location);
+}
+
+export const windowsPowershell = (): string =>
+  windowsProgram("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+
 function commandShell(): string {
-  return process.env.ComSpec ?? "cmd.exe";
+  return process.env.ComSpec ?? windowsProgram("System32\\cmd.exe");
 }
 
 export function launch(
@@ -129,7 +136,7 @@ export async function recycle(file: string): Promise<void> {
   if (process.platform !== "win32")
     throw new SystemFailureError("Files are deleted here on Windows only.");
   const { exitCode, output } = await runToEnd(
-    "powershell.exe",
+    windowsPowershell(),
     ["-NoProfile", "-NonInteractive", "-Command", RECYCLE_SCRIPT],
     { env: { ...process.env, LUXEBOTS_FILE: file }, timeoutMs: RECYCLE_TIMEOUT_MS },
   );
@@ -138,16 +145,19 @@ export async function recycle(file: string): Promise<void> {
   throw new SystemFailureError(refusal);
 }
 
-const BROWSER_OPENERS: Partial<Record<NodeJS.Platform, string>> = {
-  win32: "explorer.exe",
-  darwin: "open",
-};
+function browserOpener(): string {
+  if (process.platform === "win32") return windowsProgram("explorer.exe");
+  return process.platform === "darwin" ? "open" : "xdg-open";
+}
 
 function ignoreFailure(): void {}
 
 export function openBrowser(url: string): void {
-  const opener = BROWSER_OPENERS[process.platform] ?? "xdg-open";
-  const child = spawn(opener, [url], { stdio: "ignore", windowsHide: true, detached: true });
+  const child = spawn(browserOpener(), [url], {
+    stdio: "ignore",
+    windowsHide: true,
+    detached: true,
+  });
   child.on("error", ignoreFailure);
   child.unref();
 }
@@ -166,7 +176,8 @@ export function whenExited(child: ChildProcess): Promise<void> {
 export const STOP_GRACE_MS: number = 5000;
 
 async function killWindowsTree(child: ChildProcess): Promise<void> {
-  await promisify(execFile)("taskkill", ["/T", "/F", "/PID", String(child.pid)], {
+  const taskkill = windowsProgram("System32\\taskkill.exe");
+  await promisify(execFile)(taskkill, ["/T", "/F", "/PID", String(child.pid)], {
     windowsHide: true,
   }).catch(ignoreFailure);
   child.kill();

@@ -36,6 +36,7 @@ function useOwnTempFolder(): void {
     removeIfStale(path.join(testTempRoot, leftover));
   const processTempDir = mkdtempSync(path.join(testTempRoot, "t"));
   for (const name of ["TEMP", "TMP", "TMPDIR"]) process.env[name] = processTempDir;
+  process.env.LUXEBOTS_KEYS = path.join(processTempDir, "keys");
   process.on("exit", () => removeUnlessHeldOpen(processTempDir));
 }
 

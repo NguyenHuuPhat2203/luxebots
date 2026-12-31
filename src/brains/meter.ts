@@ -103,14 +103,20 @@ export class Metered extends Brain {
   ): Promise<BrainResult> {
     const over: string | null = this.meter.budgetRefusal();
     if (over !== null) throw new UnsupportedRequestError("over_budget", over);
-    const listening: TraceListener | undefined =
-      trace &&
-      ((event: TraceEvent): void => {
-        if (event.kind === "rate_limit") this.meter.recordQuota(event.input);
-        trace(event);
-      });
-    const result: BrainResult = await this.meter.during(this.inner.run(request, listening, signal));
-    this.meter.addSpend(result.costUsd);
-    return result;
+    let seenUsd: number = 0;
+    const listening: TraceListener = (event: TraceEvent): void => {
+      if (event.kind === "rate_limit") this.meter.recordQuota(event.input);
+      if (event.kind === "result" && event.parent === null) {
+        seenUsd += Number(event.input?.costUsd) || 0;
+      }
+      trace?.(event);
+    };
+    let result: BrainResult | null = null;
+    try {
+      result = await this.meter.during(this.inner.run(request, listening, signal));
+      return result;
+    } finally {
+      this.meter.addSpend(result?.costUsd ?? seenUsd);
+    }
   }
 }

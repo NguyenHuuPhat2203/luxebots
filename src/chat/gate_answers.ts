@@ -4,6 +4,8 @@ import type { GateAnswer, Orchestrator } from "../orchestrator/orchestrator.ts";
 import { isOpen, waitingGate } from "../orchestrator/state.ts";
 
 const REQUEST_SHOWN_CHARS: number = 100;
+const APPROVING_WORD: RegExp =
+  /(?<![\p{L}\p{N}])(approved?|yes|yep|ok|okay|lgtm|ship it|go ahead|go for it|do it|proceed|accept(ed)?|agreed?|confirm(ed)?|merge it|looks good|sounds good)(?![\p{L}\p{N}])/iu;
 
 export function gateAnswerText({ gate, taskId, approved }: GateAnswer, reason: string): string {
   const what = `${gate}${taskId ? ` (task ${taskId})` : ""}`;
@@ -41,12 +43,13 @@ export class GateAnswers {
     for (const feature of flows ? this.orchestrator.chatFeatures(chat) : []) {
       const found = waitingGate(feature);
       const request = feature.request.slice(0, REQUEST_SHOWN_CHARS);
+      const about = feature.issue ? "" : `: ${request}`;
       if (found) {
         const { gate, taskId } = found;
         const task = taskId ? ` (task ${taskId})` : "";
-        waiting.set(feature.id, `gate ${gate}${task}: ${request}`);
+        waiting.set(feature.id, `gate ${gate}${task}${about}`);
       }
-      if (isOpen(feature)) open.set(feature.id, `${feature.state}: ${request}`);
+      if (isOpen(feature)) open.set(feature.id, `${feature.state}${about}`);
     }
     return { waiting, open };
   }
@@ -60,6 +63,13 @@ export class GateAnswers {
         chat,
         `Which gate? Waiting: ${gates}. Name it: \`/approve <id>\` or` +
           " `/reject <id> <what to change>`.",
+      );
+      return;
+    }
+    if (route.approved && !APPROVING_WORD.test(text) && !text.includes(featureId)) {
+      await this.notify(
+        chat,
+        `Nothing was approved: say "approve", or \`/approve ${featureId}\`, to pass its gate.`,
       );
       return;
     }

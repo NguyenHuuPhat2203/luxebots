@@ -15,7 +15,15 @@ import {
   SameOrigin,
   sendJson,
 } from "../src/server/http.ts";
-import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
+import { sleep } from "../src/std/aio.ts";
+import {
+  companyApp,
+  eventually,
+  freshHome,
+  personalApp,
+  startServer,
+  temporaryFolder,
+} from "./support/helpers.ts";
 
 const ok: HttpRoute[2] = async (_request: Req, response: ServerResponse): Promise<void> =>
   sendJson(response, { ok: true });
@@ -318,6 +326,121 @@ test("test_a_body_past_the_limit_of_its_route_is_a_413_and_the_lobby_takes_a_lar
       length: overDefaultLength,
     });
   } finally {
+    await server.close();
+  }
+});
+
+function sentBy(url: string, method: string, headers: Record<string, string>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const sent = request(url, { method, headers }, (response) => {
+      response.resume();
+      resolve(response.statusCode ?? 0);
+    });
+    sent.on("error", reject);
+    sent.end();
+  });
+}
+
+test("test_a_request_another_site_caused_reaches_no_api_route_by_any_method", async () => {
+  freshHome();
+  const server = await startServer({
+    handler: SameOrigin(
+      router([
+        [["GET"], /^\/api\/a$/, ok],
+        [["GET"], /^\/v1\/a$/, ok],
+        [["GET"], /^\/a$/, ok],
+      ]),
+    ),
+  });
+  try {
+    for (const site of ["cross-site", "same-site"]) {
+      for (const route of ["/api/a", "/v1/a", "/%61pi/a", "/api/a?repo=x"]) {
+        const headers = { "sec-fetch-site": site };
+        assert.equal(await sentBy(server.url + route, "GET", headers), 403, `${site} ${route}`);
+      }
+      assert.equal(await sentBy(`${server.url}/a`, "GET", { "sec-fetch-site": site }), 200);
+    }
+    const passing: Record<string, string>[] = [
+      {},
+      { "sec-fetch-site": "none" },
+      { "sec-fetch-site": "same-origin" },
+    ];
+    for (const headers of passing) {
+      assert.equal(await sentBy(`${server.url}/api/a`, "GET", headers), 200);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_an_answer_may_not_be_framed_kept_or_sniffed", async () => {
+  freshHome();
+  const server = await startServer({ handler: router([[["GET"], /^\/api\/a$/, ok]]) });
+  try {
+    for (const route of ["/api/a", "/api/nothing"]) {
+      const { headers } = await fetch(server.url + route);
+      assert.equal(headers.get("content-security-policy"), "frame-ancestors 'none'");
+      assert.equal(headers.get("x-frame-options"), "DENY");
+      assert.equal(headers.get("x-content-type-options"), "nosniff");
+      assert.equal(headers.get("referrer-policy"), "no-referrer");
+      assert.equal(headers.get("cache-control"), "no-store");
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+test("test_an_open_stream_ends_when_its_users_key_stops_being_valid", async () => {
+  freshHome();
+  const users = new Users(path.join(temporaryFolder(), "users.json"));
+  const key = users.add("ann");
+  mock.timers.enable({ apis: ["setInterval"] });
+  const { app } = companyApp(users);
+  const server = await startServer(app);
+  try {
+    const response = await fetch(`${server.url}/api/stream`, {
+      headers: { authorization: `Bearer ${key}` },
+    });
+    const reader = response.body?.getReader();
+    assert.ok(reader);
+    await reader.read();
+    mock.timers.tick(15_000);
+    assert.equal((await reader.read()).done, false, "a valid key keeps its stream");
+    users.remove("ann");
+    mock.timers.tick(15_000);
+    const ended = async (): Promise<boolean> => {
+      for (;;) if ((await reader.read()).done) return true;
+    };
+    const outcome = await Promise.race([ended().catch(() => true), sleep(2000).then(() => false)]);
+    assert.ok(outcome, "the stream of a removed user ends");
+  } finally {
+    mock.timers.reset();
+    await server.close();
+  }
+});
+
+test("test_a_stream_nobody_reads_is_cut_off_before_its_messages_pile_up", async () => {
+  freshHome();
+  const { app, project } = personalApp(temporaryFolder(), new FakeBrain());
+  const server = await startServer(app);
+  const sent = request(`${server.url}/api/stream`);
+  sent.on("error", () => undefined);
+  try {
+    sent.on("response", (response) => {
+      response.on("error", () => undefined);
+      response.pause();
+    });
+    sent.end();
+    await eventually("subscribed", () => project.channels.subscriptions.size === 1);
+    for (let count = 0; count < 20_000; count += 1) {
+      project.channels.publish(
+        { type: "notify", channel: "", text: "x".repeat(100), at: 0 },
+        { isKept: false },
+      );
+    }
+    assert.equal(project.channels.subscriptions.size, 0);
+  } finally {
+    sent.destroy();
     await server.close();
   }
 });
