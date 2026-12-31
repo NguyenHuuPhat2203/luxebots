@@ -1,3 +1,4 @@
+import { gateName } from "../core/flow.ts";
 import type { ChannelMessage, SlipKind, SlipMessage, TraceInput } from "../core/wire.ts";
 import { relativeTo } from "../std/files.ts";
 import { decimals } from "../std/text.ts";
@@ -246,6 +247,9 @@ function chatSlip(ask: SlipMessage, options: { isCommandFenced: boolean }): stri
   return unmark(`**${head}**${shown === "" ? "" : `\n${shown}`}`);
 }
 
+export const gateOfSlip = (ask: SlipMessage): string =>
+  gateName(ask.gate ?? "", ask.data?.squad === "research" ? "research" : "software");
+
 export const SLIP: Record<SlipKind, SlipFacts> = {
   gate: {
     verbs: ["approve", "reject"],
@@ -253,7 +257,7 @@ export const SLIP: Record<SlipKind, SlipFacts> = {
     kept: true,
     text: (ask: SlipMessage): string => {
       const task: string = ask.taskId ? ` · task ${ask.taskId}` : "";
-      return unmark(`**Gate \`${ask.gate}\` · ${ask.channel}${task}**\n${ask.text}`);
+      return unmark(`**Gate \`${gateOfSlip(ask)}\` · ${ask.channel}${task}**\n${ask.text}`);
     },
     reply: ({ channel }: SlipMessage): string =>
       `Reply here to approve it or say what to change, or \`/approve ${channel}\` · \`/reject ${channel} <what to change>\`.`,
@@ -281,7 +285,7 @@ export const SLIP: Record<SlipKind, SlipFacts> = {
 export const verbs = (ask: SlipMessage): readonly Verb[] => SLIP[ask.kind].verbs;
 
 export const rejectTarget = (ask: SlipMessage | undefined): string =>
-  `the ${ask?.gate ?? "change"}`;
+  `the ${ask?.gate ? gateOfSlip(ask) : "change"}`;
 
 export const rejectWhat = (ask: SlipMessage): string =>
   SLIP[ask.kind].named ? `${rejectTarget(ask)} of feature ${ask.channel}` : rejectTarget(ask);

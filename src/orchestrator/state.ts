@@ -20,8 +20,16 @@ import {
   type Usage,
   Verifier,
 } from "../core/domain.ts";
-import { type CheckResult, checksText, GATES, STEPS, selfPass } from "../core/flow.ts";
-import type { GitProvider, MergeRequest, Question, TaskSummary } from "../core/wire.ts";
+import {
+  type CheckResult,
+  checksText,
+  GATES,
+  gateName,
+  STEPS,
+  type Step,
+  selfPass,
+} from "../core/flow.ts";
+import type { GitProvider, MergeRequest, Question, SquadKind, TaskSummary } from "../core/wire.ts";
 import { prLabel, prRef } from "../integrations/git_contract.ts";
 import { errorText, InvalidValueError } from "../std/errors.ts";
 import { decimals } from "../std/text.ts";
@@ -30,12 +38,11 @@ import {
   changeText,
   doneText,
   earlierReviewNotes,
-  findingsText,
   isBlocking,
   oneLine,
   promptJson,
   reviewText,
-  shotsOf,
+  SQUAD_SLIPS,
   specText,
 } from "./slips.ts";
 
@@ -157,6 +164,7 @@ type Requested = {
   git?: FeatureGit;
   issue?: IssueRef;
   budget?: number;
+  squad?: SquadKind;
 };
 type Finished = {
   role: Role;
@@ -357,8 +365,14 @@ export type Stopped =
   | { readonly kind: "halted"; readonly state: State; readonly late: FeatureEvent[] }
   | { readonly kind: "unreplayable" };
 
+const SQUAD_STEPS: Record<SquadKind, readonly Step[]> = {
+  software: STEPS,
+  research: ["spec", "plan", "code", "qa"],
+};
+
 export class Feature {
   id: string;
+  squad: SquadKind = "software";
   request: string = "";
   bypass: boolean = false;
   model: string = DEFAULT_MODEL;
@@ -744,7 +758,8 @@ function sameFindingTitles(left: readonly Finding[], right: readonly Finding[]):
 function askDone(feature: Feature, limits: Limits): Action[] {
   feature.state = State.DONE_GATE;
   const text = doneText(feature, limits);
-  return [new AskHuman({ gate: Gate.DONE, text, editable: shotsOf(feature) })];
+  const editable = SQUAD_SLIPS[feature.squad].doneData(feature);
+  return [new AskHuman({ gate: Gate.DONE, text, editable })];
 }
 
 function onRequested(feature: Feature, payload: Requested): Action[] {
@@ -752,6 +767,8 @@ function onRequested(feature: Feature, payload: Requested): Action[] {
   feature.bypass = Boolean(payload.bypass ?? false);
   feature.model = payload.model || DEFAULT_MODEL;
   feature.effort = asEffort(payload.effort) ?? DEFAULT_EFFORT;
+  feature.squad = payload.squad ?? "software";
+  feature.steps = new Set(SQUAD_STEPS[feature.squad]);
   snapshotSettings(feature, payload);
   if (!feature.steps.has("spec")) {
     const instruction = `Plan this request (this flow writes no spec):\n${feature.request}`;
@@ -891,7 +908,8 @@ function onSpecDone(feature: Feature, payload: Finished): Action[] {
     return startPlanning(feature, `Plan the approved spec:\n${promptJson(spec)}`);
   }
   feature.state = State.SPEC_GATE;
-  return [new AskHuman({ gate: Gate.SPEC, text: specText(spec), editable: spec })];
+  const editable = SQUAD_SLIPS[feature.squad].gateData(spec);
+  return [new AskHuman({ gate: Gate.SPEC, text: specText(spec, feature.squad), editable })];
 }
 
 function onSpecApproved(feature: Feature, payload: Payloads["approved"]): Action[] {
@@ -916,7 +934,8 @@ function onPlanDone(feature: Feature, payload: Finished): Action[] {
   feature.plan = parsePlan(output);
   if (!humanSignsAt(feature, Gate.PLAN)) return startExecuting(feature);
   feature.state = State.PLAN_GATE;
-  return [new AskHuman({ gate: Gate.PLAN, text: describeForHumans(output), editable: output })];
+  const editable = SQUAD_SLIPS[feature.squad].gateData(output);
+  return [new AskHuman({ gate: Gate.PLAN, text: describeForHumans(output), editable })];
 }
 
 function onPlanApproved(feature: Feature, payload: Payloads["approved"]): Action[] {
@@ -1017,7 +1036,9 @@ function judgeChange(feature: Feature, finished: FinishedChange, limits: Limits)
       ? `the ${feature.flow} flow keeps no change gate`
       : verdict.reason;
   if (passedBy === null || !verdict.pass) {
-    return [new AskHuman({ gate: Gate.CHANGE, text: changeText(change, why), taskId })];
+    const text = changeText(change, why);
+    const editable = SQUAD_SLIPS[feature.squad].gateData(null);
+    return [new AskHuman({ gate: Gate.CHANGE, text, taskId, editable })];
   }
   passWithoutHuman(feature, { gate: Gate.CHANGE, taskId, reason: why, passedBy: passedBy });
   const names = results.map((check) => check.name).join(", ");
@@ -1085,15 +1106,14 @@ function onReviewDone(feature: Feature, payload: Finished, limits: Limits): Acti
     const note = new Notify(`${stuck}; moving on, the done gate lists them`);
     return [note, ...afterReview(feature, role, limits)];
   }
-  return raiseBugs(feature, { role, blocking, summary: report.summary });
+  return raiseBugs(feature, { role, blocking, report });
 }
 
 function whyNoFixRound(feature: Feature, found: Blocking, limits: Limits): string | null {
   const { role, blocking } = found;
+  const before = feature.findings.filter((finding) => isBlocking(finding, limits));
   const unchanged =
-    feature.fixRound > 0 &&
-    feature.findingsBy === role &&
-    sameFindingTitles(blocking, feature.findings);
+    feature.fixRound > 0 && feature.findingsBy === role && sameFindingTitles(blocking, before);
   if (unchanged) return `${role}: the last fix round changed none of its findings`;
   if (feature.fixRound >= limits.maxFixRounds) {
     return `${role}: all ${limits.maxFixRounds} fix rounds used`;
@@ -1101,9 +1121,10 @@ function whyNoFixRound(feature: Feature, found: Blocking, limits: Limits): strin
   return null;
 }
 
-function raiseBugs(feature: Feature, found: Blocking & { summary: string }): Action[] {
-  const { role, blocking, summary } = found;
-  feature.findings = blocking;
+function raiseBugs(feature: Feature, found: Blocking & { report: Review }): Action[] {
+  const { role, blocking, report } = found;
+  const words = SQUAD_SLIPS[feature.squad];
+  feature.findings = words.sentBack(report, blocking);
   feature.findingsBy = role;
   if (!humanSignsAt(feature, Gate.BUGS)) {
     const why = `the ${feature.flow} flow keeps no bugs gate`;
@@ -1114,13 +1135,11 @@ function raiseBugs(feature: Feature, found: Blocking & { summary: string }): Act
       passedBy: DecisionSource.FLOW,
     });
     const said = `bugs: ${why}; fixing ${blocking.length} finding(s)`;
-    return [new Notify(said), ...onBugsConfirmed(feature)];
+    return [new Notify(said), ...startFixRound(feature)];
   }
   feature.state = State.BUGS_GATE;
-  const head = summary ? `${summary}\n\n` : "";
-  const shots = role === Role.QUALITY_ASSURANCE ? shotsOf(feature) : null;
-  const text = head + findingsText(blocking);
-  return [new AskHuman({ gate: Gate.BUGS, text, editable: shots })];
+  const { text, data } = words.bugs(feature, { role, blocking, report });
+  return [new AskHuman({ gate: Gate.BUGS, text, editable: data })];
 }
 
 function afterReview(feature: Feature, role: Role, limits: Limits): Action[] {
@@ -1130,7 +1149,23 @@ function afterReview(feature: Feature, role: Role, limits: Limits): Action[] {
   return askDone(feature, limits);
 }
 
-function onBugsConfirmed(feature: Feature): Action[] {
+function bugsAnswer(output: unknown): unknown {
+  return isObject(output) ? output.answer : undefined;
+}
+
+function onBugsConfirmed(
+  feature: Feature,
+  payload: Payloads["approved"],
+  limits: Limits,
+): Action[] {
+  const role = feature.findingsBy;
+  if (role !== null && bugsAnswer(payload.output) === "accept") {
+    return afterReview(feature, role, limits);
+  }
+  return startFixRound(feature);
+}
+
+function startFixRound(feature: Feature): Action[] {
   feature.fixRound += 1;
   feature.humanFixRequest = "";
   if (feature.findings.some((finding) => finding.kind === BugKind.INTEGRATION)) {
@@ -1143,7 +1178,7 @@ function onBugsConfirmed(feature: Feature): Action[] {
       newPlanTask({
         id: `fix${feature.fixRound}-${owner}`,
         role: owner,
-        instruction: `Fix these review findings:\n${promptJson(findings)}`,
+        instruction: SQUAD_SLIPS[feature.squad].fixInstruction(promptJson(findings)),
       }),
     ),
   );
@@ -1151,6 +1186,10 @@ function onBugsConfirmed(feature: Feature): Action[] {
 }
 
 function onBugsRejected(feature: Feature, payload: Payloads["rejected"]): Action[] {
+  if (bugsAnswer(payload.output) === "drop") {
+    const where = ` at the ${gateName(Gate.BUGS, feature.squad)}`;
+    return decline(feature, { reason: payload.reason || "no reason given", where });
+  }
   const role = feature.findingsBy;
   if (role === null) throw new Error(`feature ${feature.id}: no reviewer filed the findings`);
   feature.state = reviewState(role);

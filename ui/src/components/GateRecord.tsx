@@ -19,7 +19,7 @@ function GateRecord({ kind, gate, text, data, id }: GateRecordProps): ReactNode 
     <div className="receipt" data-row={id}>
       <button type="button" aria-expanded={isOpen} onClick={(): void => setIsOpen(!isOpen)}>
         <Icon name="file-pen" />
-        {slipBrief({ kind, gate })}
+        {slipBrief({ kind, gate, data })}
         <Icon name="chevron-right" />
       </button>
       {isOpen && (

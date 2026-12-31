@@ -125,6 +125,15 @@
 .way .works, .way .waits { color: var(--fg); font-weight: 600; }
 .way .works::before { background: var(--success); }
 .way .waits::before { background: var(--accent); }
+.research-way { flex: none; display: grid; gap: 2px; margin: 0 20px; padding: 0 0 12px; list-style: none; max-height: 40vh; overflow-y: auto; }
+.research-way li { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 8px; border-radius: var(--r-lg); color: var(--dim); }
+.research-way li > span:last-child { display: grid; min-width: 0; font-size: 13.5px; }
+.research-way b { color: var(--fg); }
+.research-way small { color: var(--muted); }
+.research-way .past > svg { color: var(--success); }
+.research-way .works > svg { color: var(--success); }
+.research-way .waits > svg { color: var(--accent); }
+.research-way .works, .research-way .waits { background: var(--raised-2); }
 
 @media (max-width: 900px) {
   .app, .app[data-side] { grid-template-columns: 72px minmax(0, 1fr); }

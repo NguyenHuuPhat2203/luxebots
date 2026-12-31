@@ -15,7 +15,7 @@ import {
 } from "../core/domain.ts";
 import { checksFileIn } from "../core/flow.ts";
 import type { Settings } from "../core/settings.ts";
-import type { Mode } from "../core/wire.ts";
+import type { Mode, SquadKind } from "../core/wire.ts";
 import { INBOX_CHAT, type InboxDesk } from "../mail/inbox.ts";
 import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
@@ -62,6 +62,7 @@ export interface SayOptions {
   seat?: Seat;
   id?: string;
   mode?: Mode;
+  squad?: SquadKind;
 }
 
 export interface ChatSlipAnswer {
@@ -80,6 +81,7 @@ interface ChatMessage extends ModelPick {
   readonly seat: Seat | null;
   readonly clientId: string | null;
   readonly mode: Mode | null;
+  readonly squad: SquadKind;
 }
 
 interface RoutedMessage {
@@ -250,6 +252,7 @@ export class Lobby {
       seat: options.seat ?? null,
       clientId: options.id ?? null,
       mode: options.mode ?? null,
+      squad: options.squad ?? "software",
     };
     if (message.mode === "analysis") this.options.analyses?.add(chat);
     if (!options.followUp) this.options.approvals.denyForText(chat, text);
@@ -438,8 +441,9 @@ export class Lobby {
   }
 
   private async startFeature({ message, task, kit }: RoutedMessage): Promise<void> {
-    const { text, chat, images } = message;
+    const { text, chat, images, squad } = message;
     const featureId = await this.orchestrator.startFeature(text, {
+      squad,
       model: task.model,
       effort: task.effort,
       chat,

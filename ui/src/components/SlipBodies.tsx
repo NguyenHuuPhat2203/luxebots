@@ -3,8 +3,9 @@ import type { ChangeData, SlipMessage } from "../../../src/core/wire.ts";
 import { useOpenChangedFile } from "../blocks/openers.ts";
 import { fileNotes } from "../change_view.ts";
 import { checkText } from "../format.ts";
-import { changeOf, criteriaOf, oneLine, planOf, toolOf } from "../slips.ts";
+import { changeOf, criteriaOf, methodReviewOf, oneLine, planOf, toolOf } from "../slips.ts";
 import Face from "./Face.tsx";
+import Markdown from "./Markdown.tsx";
 
 const PLAN_FACE_PX: number = 36;
 
@@ -59,6 +60,7 @@ export function ChangeBody({ slip }: { slip: SlipMessage }): ReactNode {
 }
 
 export function PlanOrCriteria({ slip }: { slip: SlipMessage }): ReactNode {
+  if (methodReviewOf(slip)) return <MethodReviewBody slip={slip} />;
   const tasks = planOf(slip);
   const criteria = criteriaOf(slip);
   if (!tasks.length && !criteria.length) return null;
@@ -78,6 +80,27 @@ export function PlanOrCriteria({ slip }: { slip: SlipMessage }): ReactNode {
         ),
       )}
     </ol>
+  );
+}
+
+function MethodReviewBody({ slip }: { slip: SlipMessage }): ReactNode {
+  const review = methodReviewOf(slip);
+  if (!review) return null;
+  return (
+    <div className="ask-body method-review">
+      <Markdown text={review.claim} />
+      <ul>
+        {review.objections.map(
+          (objection): ReactNode => (
+            <li key={objection.text} data-blocks={objection.blocks}>
+              <b>{objection.blocks ? "Blocks the claim." : "Weakens it."}</b>
+              <Markdown text={objection.text} />
+            </li>
+          ),
+        )}
+      </ul>
+      <Markdown text={review.checked} />
+    </div>
   );
 }
 

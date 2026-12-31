@@ -42,6 +42,7 @@ import {
   Verifier,
   writtenPaths,
 } from "../core/domain.ts";
+import type { SquadKind } from "../core/wire.ts";
 import { sleep, untilAborted } from "../std/aio.ts";
 import { InvalidValueError } from "../std/errors.ts";
 import { readText, relativeTo, resolveReal } from "../std/files.ts";
@@ -140,6 +141,8 @@ export interface AgentOptions {
   prompt?: string;
   maxCalls?: number;
   maxBudgetUsd?: number;
+  rules?: string;
+  extraTools?: readonly string[];
   subagents?: readonly Subagent[];
   functions?: readonly HarnessTool[];
   kit?: Toolkit | null;
@@ -203,7 +206,7 @@ function lentEquipment(own: Omit<Equipment, "note">, kit: Toolkit | null): Equip
 function equipmentFor(options: AgentOptions & KindDefaults): Equipment {
   const equipment = lentEquipment(
     {
-      tools: options.tools ?? READ_TOOLS,
+      tools: [...(options.tools ?? READ_TOOLS), ...(options.extraTools ?? [])],
       functions: options.functions ?? [],
       subagents: options.subagents ?? [],
     },
@@ -358,6 +361,7 @@ export abstract class Agent<T> {
   private readonly restrictions: Restrictions;
   private readonly limits: Limits;
   private readonly afterEdits: readonly string[];
+  private readonly rulesInstead: string | null;
   private readonly web: RequestHooks["web"];
   private readonly cacheTtl: CacheTtl | null;
   private readonly hooks: RunHooks;
@@ -390,6 +394,7 @@ export abstract class Agent<T> {
     this.restrictions = restrictionsFor(options);
     this.limits = limitsFor(options);
     this.web = options.web ?? null;
+    this.rulesInstead = options.rules ?? null;
     this.afterEdits = options.afterEdits ?? [];
     this.cacheTtl = options.cacheTtl ?? null;
     this.hooks = options.hooks ?? {};
@@ -437,7 +442,7 @@ export abstract class Agent<T> {
     const ownSession = this.stateless ? null : this.sessions.get(task.channel, this.session);
     const copy = ownSession === null ? this.copy : null;
     return newBrainRequest({
-      systemPrompt: `${this.prompt}\n\n${COMMON}${this.rules}${NARRATE_FOR_WATCHERS}${note}`,
+      systemPrompt: `${this.prompt}\n\n${COMMON}${this.rulesInstead ?? this.rules}${NARRATE_FOR_WATCHERS}${note}`,
       instruction: task.instruction,
       cwd: task.cwd,
       sessionId: ownSession ?? copy?.session ?? null,
@@ -780,6 +785,63 @@ export class TechLeadAgent extends Agent<Plan> {
     }
   }
 }
+
+export interface SquadSeat {
+  readonly personas: readonly string[];
+  readonly rules?: string;
+  readonly extraTools?: readonly string[];
+  readonly subagents?: readonly Subagent[];
+  readonly writesOnly?: RegExp;
+}
+
+const RESEARCH_EXPERIMENTS: Omit<SquadSeat, "personas"> = {
+  extraTools: ["Bash"],
+  rules:
+    " The question and this plan were already approved by a human at their gates. Do the task" +
+    " now: no other approval or confirmation is coming. You have a shell: run your experiment" +
+    " and report only numbers your commands printed. If the task needs no change, return status" +
+    " no_change and say why in summary. Other coders may be working on other files at the same" +
+    " time: change only the files your task names.",
+};
+
+export const SQUAD_SEATS: Record<SquadKind, Partial<Record<Role, SquadSeat>>> = {
+  software: {},
+  research: {
+    [Role.BUSINESS_ANALYST]: {
+      personas: ["research/business-analyst"],
+      rules:
+        " Who can check what in this squad: the method reviewer reads the scripts and runs code" +
+        " of its own. verify=read when a script or a results file settles a criterion, run when" +
+        " it has to be computed again, human when a person must judge it." +
+        RECORDS,
+    },
+    [Role.TECH_LEAD]: {
+      personas: ["research/tech-lead"],
+      subagents: [],
+      rules:
+        ` Coder roles: ${SORTED_CODERS.join(", ")}; each reads, writes and runs commands. Tasks` +
+        " that do not depend on each other run at the same time when their files lists do not" +
+        " overlap; a task with no files listed runs alone." +
+        ` A task's model: ${DEFAULT_TASK_MODEL} is the one this feature runs on; haiku is the` +
+        " cheapest and weakest, then sonnet, then opus." +
+        RECORDS,
+    },
+    [Role.SOFTWARE_ENGINEER]: {
+      personas: ["research/software-engineer"],
+      ...RESEARCH_EXPERIMENTS,
+    },
+    [Role.AI_ENGINEER]: { personas: ["research/ai-engineer"], ...RESEARCH_EXPERIMENTS },
+    [Role.UI_ENGINEER]: { personas: ["research/ui-engineer"], ...RESEARCH_EXPERIMENTS },
+    [Role.QUALITY_ASSURANCE]: {
+      personas: ["method-review", "research/quality-assurance"],
+      extraTools: ["Edit", "Write", "Bash"],
+      writesOnly: /^research\/[^/]+\/review\//,
+      rules:
+        " You have a shell and no app to open. The harness ran the checks the repo declares on" +
+        " each change: a change's `checks` lists the results.",
+    },
+  },
+};
 
 export type FlowOutput = FeatureSpec | Changeset | ReviewReport | Plan;
 

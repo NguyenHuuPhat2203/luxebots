@@ -9,6 +9,7 @@ import type {
   JobsBody,
   PdfSpot,
   QueuedMessage,
+  SquadKind,
   StatusBody,
   StopBody,
 } from "../../core/wire.ts";
@@ -64,6 +65,7 @@ interface LobbyMessage {
   readonly images: Attachment[];
   readonly mode: MessageMode | undefined;
   readonly place: MessagePlace | undefined;
+  readonly squad: SquadKind;
   readonly about: PdfSpot | undefined;
   readonly model: string | null;
   readonly effort: ReturnType<typeof asEffort> | typeof AUTO;
@@ -187,6 +189,10 @@ function isOptionalPlace(value: unknown): value is MessagePlace | undefined {
   return value === undefined || value === "copy" || value === "folder";
 }
 
+function isOptionalSquad(value: unknown): value is SquadKind | undefined {
+  return value === undefined || value === "software" || value === "research";
+}
+
 function badMessage(error: string): Refusal {
   return { error, status: 400 };
 }
@@ -201,6 +207,8 @@ function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMes
   const { mode, place } = body;
   if (!isOptionalMode(mode)) return badMessage('mode must be "one", "analysis" or "team"');
   if (!isOptionalPlace(place)) return badMessage('place must be "copy" or "folder"');
+  const { squad } = body;
+  if (!isOptionalSquad(squad)) return badMessage('squad must be "software" or "research"');
   const about = parsePdfSpot(body.about);
   if (body.about !== undefined && about === undefined)
     return badMessage("about must be a part of a PDF");
@@ -215,6 +223,7 @@ function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMes
     images,
     mode,
     place,
+    squad: squad ?? "software",
     about,
     model: modelIn(body.model),
     effort: body.effort === AUTO ? AUTO : asEffort(body.effort),
@@ -286,7 +295,7 @@ function queueFollowUp(
 function steerTurn(
   { nothing }: ChatDependencies,
   project: Project,
-  { chat, clientId, text, images, model, effort, mode, about }: LobbyMessage,
+  { chat, clientId, text, images, model, effort, mode, squad, about }: LobbyMessage,
 ): void {
   const identity = clientId === "" ? {} : { id: clientId };
   steer(project, chat, text, {
@@ -296,6 +305,7 @@ function steerTurn(
     kit: nothing,
     images,
     mode,
+    squad,
     about,
     ...identity,
   });
