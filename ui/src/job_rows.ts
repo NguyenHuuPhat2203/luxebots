@@ -66,6 +66,7 @@ export interface JobSource {
   features: readonly FeatureSummary[];
   checks: readonly JobMsg[];
   chat: string;
+  developer?: string;
   turnRuns: boolean;
 }
 
@@ -276,6 +277,9 @@ function typedLine(items: readonly Item[], turnFrom: number): HumanLine | undefi
   return human?.type === "human" ? human : undefined;
 }
 
+const leadName = (role: string, developer: string): string =>
+  role === DEVELOPER ? developer : role;
+
 function leadRow(context: ScanContext, result: TraceMessage | undefined): JobRow | undefined {
   const { source, turnFrom } = context;
   const turn: TraceMessage[] = source.view.items
@@ -290,7 +294,7 @@ function leadRow(context: ScanContext, result: TraceMessage | undefined): JobRow
   return {
     key: "lead",
     kind: "lead",
-    name: turn.at(-1)?.role ?? DEVELOPER,
+    name: leadName(turn.at(-1)?.role ?? DEVELOPER, source.developer ?? DEVELOPER),
     label: truncate(firstLine(typed?.text ?? ""), MAX_LABEL_CHARS),
     status: leadStatus(source.turnRuns, result),
     started,

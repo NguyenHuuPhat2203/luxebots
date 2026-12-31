@@ -89,7 +89,7 @@ type ChatPaneProps = {
 };
 
 type WorkSummaryFacts = {
-  feature: { branch: string | null } | null;
+  feature: { branch: string | null; squad?: "software" | "research" } | null;
   copy: CopyView | null;
   isStarting: boolean;
   chat: ChatListing | undefined;
@@ -97,7 +97,8 @@ type WorkSummaryFacts = {
 };
 
 function workSummary({ feature, copy, isStarting, chat, repo }: WorkSummaryFacts): string {
-  if (feature) return feature.branch ? `Squad, on its own copy: ${feature.branch}` : "Squad";
+  const squad = feature?.squad === "research" ? "Squad · Research" : "Squad · Software";
+  if (feature) return feature.branch ? `${squad}, on its own copy: ${feature.branch}` : squad;
   const who = singleName(agentOfChat(chat));
   if (copy) return `${who}, on its own copy: ${copy.branch}`;
   if (isStarting) return "Nothing asked yet";
@@ -225,6 +226,7 @@ function ChatStream(props: ChatStreamProps): ReactNode {
         <Log
           key={selected}
           chat={selected}
+          developer={agentOfChat(chat)}
           subscribe={feed.subscribe}
           items={view.items}
           steps={view.steps}

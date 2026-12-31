@@ -206,6 +206,19 @@ function badMessage(error: string): Refusal {
   return { error, status: 400 };
 }
 
+type Workers = Pick<LobbyMessage, "mode" | "agent" | "place" | "squad">;
+
+function parseWorkers(body: Json): Workers | Refusal {
+  const { mode, place, agent, squad } = body;
+  if (!isOptionalMode(mode)) return badMessage('mode must be "one", "analysis" or "team"');
+  if (!isOptionalAgent(agent))
+    return badMessage(`agent must be one of ${Object.keys(SINGLE_AGENT_TRAITS).join(", ")}`);
+  if (agent !== undefined && mode !== "one") return badMessage('agent goes with mode "one"');
+  if (!isOptionalPlace(place)) return badMessage('place must be "copy" or "folder"');
+  if (!isOptionalSquad(squad)) return badMessage('squad must be "software" or "research"');
+  return { mode, agent, place, squad: squad ?? "software" };
+}
+
 function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMessage | Refusal {
   if (typeof body.text !== "string") return badMessage("text must be a string");
   const text = body.text.trim();
@@ -213,14 +226,8 @@ function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMes
   if (!isMessageKind(kind)) return badMessage('kind must be "steer" or "follow_up"');
   const attachments = parseAttachments(body.images);
   if ("error" in attachments) return attachments;
-  const { mode, place, agent } = body;
-  if (!isOptionalMode(mode)) return badMessage('mode must be "one", "analysis" or "team"');
-  if (!isOptionalAgent(agent))
-    return badMessage(`agent must be one of ${Object.keys(SINGLE_AGENT_TRAITS).join(", ")}`);
-  if (agent !== undefined && mode !== "one") return badMessage('agent goes with mode "one"');
-  if (!isOptionalPlace(place)) return badMessage('place must be "copy" or "folder"');
-  const { squad } = body;
-  if (!isOptionalSquad(squad)) return badMessage('squad must be "software" or "research"');
+  const workers = parseWorkers(body);
+  if ("error" in workers) return workers;
   const about = parsePdfSpot(body.about);
   if (body.about !== undefined && about === undefined)
     return badMessage("about must be a part of a PDF");
@@ -233,10 +240,7 @@ function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMes
     clientId: field(body, "id"),
     kind,
     images,
-    mode,
-    agent,
-    place,
-    squad: squad ?? "software",
+    ...workers,
     about,
     model: modelIn(body.model),
     effort: body.effort === AUTO ? AUTO : asEffort(body.effort),

@@ -11,12 +11,12 @@ export type AgentCard = {
 export const AGENT_CARDS: readonly AgentCard[] = [
   {
     agent: "software-engineer",
-    about: "Builds and fixes code. Today's One agent.",
+    about: "Builds and fixes code.",
     changesFiles: true,
   },
   {
     agent: "analyst",
-    about: "Reads your data, computes, draws charts. Today's Analysis.",
+    about: "Reads your data, computes, draws charts.",
     changesFiles: true,
   },
   {

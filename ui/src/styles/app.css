@@ -298,6 +298,8 @@ details.card[open] > summary::after { transform: rotate(45deg); }
 .ask-files .ask-note { margin-left: var(--s-2); color: var(--paper-muted); font: 400 var(--t-meta) var(--sans); white-space: nowrap; }
 .ask-detail { margin: 0; color: var(--paper-muted); font-size: var(--t-meta); }
 .method-review ul { display: grid; gap: 6px; margin: 0; padding-left: 18px; }
+.method-review .markdown { color: var(--paper-ink); font-size: var(--t-label); }
+.method-review .markdown strong, .method-review .markdown a { color: var(--paper-ink); }
 .method-review li b { color: var(--paper-muted); }
 .method-review li[data-blocks=true] b { color: var(--danger-ink); }
 .ask-checks { display: flex; flex-wrap: wrap; gap: 4px 6px; }

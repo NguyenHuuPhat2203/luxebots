@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useCallback, useMemo, useRef } from "react";
 import { entriesOf as toEntries, entryIndexByRowId, foldSteps } from "../blocks.ts";
 import { ExpandProvider, useExpandApi } from "../blocks/expansion.tsx";
+import { DEVELOPER } from "../chat_list.ts";
 import { type TranscriptView, turnRunning } from "../feed.ts";
 import { roleName } from "../format.ts";
 import type { Subscribe } from "../shared.tsx";
@@ -19,6 +20,7 @@ type TranscriptProps = Pick<
   "items" | "steps" | "tasks" | "results" | "gateTexts"
 > & {
   chat: string;
+  developer: string;
   subscribe: Subscribe;
   jump: { id: number } | null;
   onJumped: () => void;
@@ -56,6 +58,7 @@ function useStableForking(forking: Forking | null): Forking | null {
 
 function TranscriptBody({
   chat,
+  developer,
   subscribe,
   items,
   steps,
@@ -72,6 +75,7 @@ function TranscriptBody({
 }: TranscriptProps): ReactNode {
   const log = useRef<HTMLDivElement>(null);
   const { open } = useExpandApi();
+  const shown = (role: string): string => (role === DEVELOPER ? developer : role);
   const isLive = running && turnRunning(items);
   const entries = useMemo(
     () => toEntries(items, isLive, { tasks, results }),
@@ -108,12 +112,12 @@ function TranscriptBody({
           {plan.rows.map(
             ({ key, line, heading, isLast }): ReactNode => (
               <Fragment key={key}>
-                {heading && <Speaker role={heading.role} sentAt={heading.sentAt} />}
+                {heading && <Speaker role={shown(heading.role)} sentAt={heading.sentAt} />}
                 <TranscriptRow line={line} isLast={isLast} context={context} />
               </Fragment>
             ),
           )}
-          {isLive && plan.lastSpeaker && <TypingNote role={plan.lastSpeaker} />}
+          {isLive && plan.lastSpeaker && <TypingNote role={shown(plan.lastSpeaker)} />}
         </div>
         <MessageRail log={log} humans={humans} onGo={goTo} />
       </div>

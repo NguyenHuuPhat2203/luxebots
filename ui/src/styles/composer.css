@@ -43,9 +43,9 @@
 .who > button[aria-pressed=true] { background: var(--raised-2); color: var(--fg); }
 .who .icon { flex: none; font-size: 20px; }
 .who > button .face { width: 22px; height: 22px; }
-.who-list { position: absolute; right: -46px; top: calc(100% + var(--s-3)); z-index: 7; width: min(430px, calc(100cqw - 16px)); overflow-y: auto; padding: var(--s-2); border: 1px solid var(--border2); border-radius: var(--r-md); background: var(--surface-2); box-shadow: var(--pop); }
+.who-list { position: absolute; right: -46px; top: calc(100% + var(--s-3)); z-index: 7; width: min(540px, calc(100cqw - 16px)); overflow-y: auto; padding: 6px; border: 1px solid var(--border2); border-radius: var(--r-md); background: var(--surface-2); box-shadow: var(--pop); }
 .who-list.up { top: auto; bottom: calc(100% + var(--s-3)); }
-.who-list button { display: flex; align-items: center; gap: var(--s-3); width: 100%; height: auto; min-height: 40px; padding: 8px var(--s-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg); font: var(--t-label)/1.4 var(--sans); text-align: left; }
+.who-list button { display: flex; align-items: center; gap: var(--s-3); width: 100%; height: auto; min-height: 40px; padding: 6px var(--s-3); border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg); font: var(--t-label)/1.4 var(--sans); text-align: left; }
 .who-list button[aria-selected=true] { background: var(--pill-bg); }
 .who-list .face { flex: none; width: 36px; height: 36px; }
 .who-text { flex: 1; min-width: 0; }

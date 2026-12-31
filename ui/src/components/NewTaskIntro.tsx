@@ -59,7 +59,7 @@ const RESEARCH_EXPLANATION: string =
   "The team plans, runs experiments, has the method reviewed and writes a report. You sign each step.";
 
 const ANALYSIS_EXPLANATION: string =
-  "One agent reads your data, computes and draws charts you can click. It works in your folder and leaves the raw data as it is.";
+  "The data analyst reads your data, computes and draws charts you can click. It works in your folder and leaves the raw data as it is.";
 
 const adviserExplanation = ({ agent }: TaskPick): string =>
   `${roleName(agent)} reads your project, runs commands that change nothing and advises. It changes no file.`;
