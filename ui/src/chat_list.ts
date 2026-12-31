@@ -1,4 +1,5 @@
 import type { ChatListing, FeatureSummary, SlipMessage } from "../../src/core/wire.ts";
+import { agentOfChat } from "./agent_pick.ts";
 import { projectUrl } from "./api.ts";
 import { stageOf } from "./feature_stage.ts";
 import { slipBrief, slipChat, slipId, slipRole, slipTitle } from "./slips.ts";
@@ -132,7 +133,7 @@ function chatRow(chat: ChatListing, grouping: ChatGrouping): ChatRow {
     updatedAt: chat.updatedAt,
     running,
     waiting: !!standing?.waiting,
-    who: standing?.who ?? DEVELOPER,
+    who: standing && standing.who !== DEVELOPER ? standing.who : agentOfChat(chat),
     say: say.replace(/^from/, "From"),
     selected: chat.id === grouping.selected,
   };

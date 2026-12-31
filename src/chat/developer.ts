@@ -23,7 +23,7 @@ import {
 } from "../core/domain.ts";
 import { memoryDir } from "../core/home.ts";
 import type { Settings } from "../core/settings.ts";
-import type { TurnEnding, WatchSeverity } from "../core/wire.ts";
+import type { SingleAgent, TurnEnding, WatchSeverity } from "../core/wire.ts";
 import { type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import type { JobUpdate } from "../repo/checks.ts";
@@ -33,6 +33,7 @@ import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
 import { errorText } from "../std/errors.ts";
 import { isFile, relativeTo, resolveReal } from "../std/files.ts";
+import type { AgentPicks } from "./agent_picks.ts";
 import type { Analyses } from "./analyses.ts";
 import { AnswerCheck } from "./answer_check.ts";
 import type { Approvals } from "./approvals.ts";
@@ -149,6 +150,7 @@ export interface DeveloperTurnDependencies {
   > | null;
   readonly canvas: Pick<Canvas, "collect" | "tool"> | null;
   readonly analyses: Pick<Analyses, "has"> | null;
+  readonly picks: Pick<AgentPicks, "agentOf"> | null;
   readonly originals: Pick<Originals, "begin"> | null;
   readonly memory: DeveloperMemoryDependencies["memory"];
   readonly cwd: string;
@@ -334,7 +336,7 @@ export class DeveloperTurn {
         ? (name: string, about: string): void => memory.harness.skillSaved(name, about, chat)
         : null,
       note: task.cwd === cwd ? "" : inCopy(task.cwd, cwd),
-      analysis: isAnalysis,
+      agent: this.agentOf(chat),
       subagents: CREW.map((member) => this.withRoleModel(member)),
       cacheTtl: settings.cacheTtl(),
       functions: [...recalled.functions, ...this.toolsFor(task, seat)],
@@ -350,6 +352,12 @@ export class DeveloperTurn {
       },
       web: this.webWatch(task, seat),
     });
+  }
+
+  private agentOf(chat: string): SingleAgent {
+    const { analyses, picks } = this.dependencies;
+    if (analyses?.has(chat)) return "analyst";
+    return picks?.agentOf(chat) ?? "software-engineer";
   }
 
   private toolsFor(task: AgentAssignment, seat: Seat | null): HarnessTool[] {

@@ -12,6 +12,7 @@ export const ROLE_COLOR: Record<string, string> = {
   "ui-engineer": "#f0569b",
   "quality-assurance": "#14b8c8",
   "devops-engineer": "#f97f2e",
+  analyst: "#a6ae38",
 };
 
 type HueRange = { readonly start: number; readonly end: number };
@@ -61,6 +62,7 @@ const ROLE_LOOK: Record<string, Look> = {
   "ui-engineer": { skin: "#f9d7bd", hair: "#f07a3c", style: "long" },
   "quality-assurance": { skin: "#e8b083", hair: "#3c2b22", style: "short" },
   "devops-engineer": { skin: "#dea878", hair: "#ffcf33", style: "hardhat" },
+  analyst: { skin: "#f3c7a1", hair: "#4a2f27", style: "long" },
 };
 const CUSTOM_SKINS = ["#f8d5b9", "#eebd99", "#d49b6d", "#b07850"];
 const CUSTOM_HAIRS = ["#2c2e3a", "#5a4033", "#b5562b", "#e2b04a", "#8a8f99"];

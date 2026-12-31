@@ -8,6 +8,7 @@ const ROLE_NAME: Record<string, string> = {
   "ui-engineer": "UI engineer",
   "quality-assurance": "QA",
   "devops-engineer": "DevOps",
+  analyst: "Data analyst",
 };
 export const roleName = (role: string): string => ROLE_NAME[role] ?? role;
 

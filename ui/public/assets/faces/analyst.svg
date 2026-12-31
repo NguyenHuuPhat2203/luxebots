@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <g id="face" style="--o: var(--own, #a6ae38); --s: var(--skin, #f3c7a1); --h: var(--hair, #4a2f27)">
+    <path d="M3 24c0-4.6 3.8-7 9-7s9 2.4 9 7z" style="fill: var(--o)"/>
+    <path d="M3.4 17.4V11C3.4 5.8 7.2 2.8 12 2.8s8.6 3 8.6 8.2v6.4h-4z" style="fill: var(--h)"/>
+    <ellipse cx="12" cy="11" rx="7.6" ry="7.2" style="fill: var(--s)"/>
+    <path d="M4.4 10.5C4.4 5.6 7.6 3.8 12 3.8s7.6 1.8 7.6 6.7c-3.2-.3-5.8-1.5-7.6-3.6-1.8 2.1-4.4 3.3-7.6 3.6z" style="fill: var(--h)"/>
+    <circle cx="9" cy="12" r="1.1" fill="#27323f"/>
+    <circle cx="15" cy="12" r="1.1" fill="#27323f"/>
+    <path d="M10.5 15a2 2 0 0 0 3 0" stroke="#b3554b" fill="none" stroke-linecap="round"/>
+  </g>
+</svg>

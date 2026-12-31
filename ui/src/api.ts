@@ -1,6 +1,6 @@
-import type { ChannelMessage, PdfSpot, Mode } from "../../src/core/wire.ts";
+import type { ChannelMessage, PdfSpot } from "../../src/core/wire.ts";
+import type { StartBody } from "./agent_pick.ts";
 import { PDF, type Pic } from "./composer.ts";
-import type { TaskLocation } from "./types.ts";
 
 const SETTLE_POLL_MS = 20;
 const CALM_POLLS_WHEN_SETTLED = 2;
@@ -97,7 +97,7 @@ export const post = <T = Record<string, unknown>>(
 
 export type DeliveryMode = { mode?: "steer" | "follow_up"; id?: string; about?: PdfSpot };
 
-type LobbyPick = { model: string; effort: string; mode?: Mode; place?: TaskLocation };
+type LobbyPick = { model: string; effort: string } & StartBody;
 
 type LobbyImage = { mediaType: string; data: string; name?: string };
 

@@ -55,6 +55,7 @@ const LAYERS: Set<string>[] = [
     "brains/auth",
     "brains/brain",
     "brains/sessions",
+    "chat/agent_picks",
     "chat/analyses",
     "chat/approvals",
     "chat/fleet",

@@ -1,5 +1,6 @@
 import { type Dispatch, type SetStateAction, useCallback, useMemo, useState } from "react";
 import type { Draft } from "./composer";
+import { startBody } from "./agent_pick";
 import { post } from "./api";
 import { type ChatPaneView, useChatView } from "./useChatView";
 import { type ComposerPick, useComposerPick } from "./useComposerPick";
@@ -62,14 +63,14 @@ function useNotes(sending: MessageActions, { nav }: Workspace): Notes {
 export function useConversation(workspace: Workspace): Conversation {
   const { feed, nav, personal, status } = workspace;
   const picked = useComposerPick(status?.canUseCopies ?? false);
-  const { pick, mode, place } = picked;
+  const { pick, task, place } = picked;
   const view = useChatView(feed, nav.selected);
   const dock = useSlipDock(feed, nav.selected);
   const startsTask = view.toStart && personal;
   const sentPick = useMemo(() => {
     if (!startsTask) return pick;
-    return { ...pick, mode, ...(mode === "one" ? { place } : {}) };
-  }, [startsTask, pick, mode, place]);
+    return { ...pick, ...startBody(task, place) };
+  }, [startsTask, pick, task, place]);
   const sending = useSending({
     feed,
     selected: nav.selected,

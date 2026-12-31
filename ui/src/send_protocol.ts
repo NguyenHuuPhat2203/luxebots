@@ -1,8 +1,8 @@
-import type { QueuedMessage, StopBody, WithdrawBody, Mode } from "../../src/core/wire.ts";
+import type { QueuedMessage, StopBody, WithdrawBody } from "../../src/core/wire.ts";
 import { type CallResult, type DeliveryMode, lobbyBody } from "./api.ts";
 import { canSend, type Draft, type Pic } from "./composer.ts";
 import { lastQueued, type Queue, type Queued, queuedOf } from "./dock.ts";
-import type { TaskLocation } from "./types.ts";
+import type { StartBody } from "./agent_pick.ts";
 
 export type QueueOperations = {
   now: (chat: string) => Queue;
@@ -21,7 +21,7 @@ export type QueueOperations = {
 
 export type SendDependencies = {
   post: <T>(url: string, body: unknown) => Promise<CallResult<T>>;
-  pick: { model: string; effort: string; mode?: Mode; place?: TaskLocation };
+  pick: { model: string; effort: string } & StartBody;
   begin: (chat: string) => boolean;
   abort: (chat: string) => void;
   notify: (chat: string, text: string) => void;

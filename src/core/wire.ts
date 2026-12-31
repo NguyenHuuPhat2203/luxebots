@@ -124,6 +124,7 @@ export interface ChatListing {
   running: boolean;
   copy?: CopyView;
   analysis?: true;
+  agent?: SingleAgent;
 }
 
 export interface SearchHit {
